@@ -99,7 +99,7 @@ def test_wait_only_states_leave_no_first_visit_mark_and_count_a_reached_wait_as_
         FETCH_ROWS,
         "data",
         NOTICE.format("No plots yet"),
-        "document.querySelector('main h1').style.color = '#ccc';",
+        FAILED_NOTICE + " document.querySelector('main h1').style.color = '#ccc';",
     )
     write_site(tmp_path, HEADER + FIRST_VISIT + MAIN.replace("BODY", BONES), rows)
     target = site.replace("127.0.0.1", "localhost") + "/plots.html"
@@ -444,7 +444,7 @@ def test_an_unknown_loaded_page_keeps_the_text_wait_and_never_faults() -> None:
         still_held,
     )
 
-    replies = {PAGE_TEXT: "Plots", TEXT_AND_REQUESTS: ["Plots", 1]}
+    replies = {PAGE_TEXT: "Plots", TEXT_AND_REQUESTS: ["Plots", 1, False]}
 
     def step(*arguments: str, text: str = "") -> str:
         return json.dumps(replies.get(arguments[1], [[], [], []]))
@@ -632,3 +632,83 @@ def test_a_static_page_whose_only_requests_are_link_checks_is_judged_in_every_st
         tmp_path, browser, [f"{site}/plots.html", "--name", "plots"], "plots"
     )
     assert record.get("states_not_reached", []) == []
+
+
+def test_a_wait_selector_that_the_loading_page_shows_does_not_count_as_reached(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(browser, "WIDTHS", (1280,))
+    write_site(
+        tmp_path,
+        PLOTS,
+        state_script(FETCH_ROWS, "data", NOTICE.format("No plots yet"), ""),
+    )
+    record = capture_states(tmp_path, f"{site}/plots.html", browser, "rows", "#rows")
+    findings = record["findings"]
+    assert isinstance(findings, list)
+    assert [f["rule"] for f in findings if f.get("state") == "error"] == [
+        "failure-not-shown"
+    ]
+
+
+LONG_GAP = (
+    LIST_PAGE.replace("EMPTY", NOTICE.format("No plots yet"))
+    + " const load = (gaps) => fetch(`/rows.json?t=${Date.now()}`)"
+    ".then((reply) => reply.json()).then((data) => show(data), () => {"
+    " if (gaps.length) setTimeout(() => load(gaps.slice(1)), gaps[0]); });"
+    " load([1000, 30000]);"
+)
+
+
+def test_a_failed_page_that_retried_is_not_judged_on_quiet_alone(
+    tmp_path: Path, site: str, browser: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found, record = capture_plots(
+        tmp_path, browser, monkeypatch, (site, PLOTS, LONG_GAP)
+    )
+    assert [item for item in found if item[0] == "error"] == []
+    assert record["states_not_reached"] == ["error"]
+
+
+STATUS_DOT = (
+    '<span data-mark class=pending style="display:block;width:12px;height:12px;'
+    'background:#2a6"></span>'
+)
+WIDE = "display:block;width:200px;height:80px;border:0;background:#ccc"
+
+
+@pytest.mark.parametrize(
+    ("mark", "change"),
+    [
+        (STATUS_DOT, "el.className = 'ready'"),
+        (
+            f'<button data-mark aria-label="Sync" style="{WIDE}"></button>',
+            "el.ariaLabel = 'Synced'",
+        ),
+        (
+            f'<input data-mark class=pending aria-label="Amount" style="{WIDE}">',
+            "el.className = 'ready'",
+        ),
+        (
+            f'<a data-mark href="#" aria-label="Map" style="{WIDE}"></a>',
+            "el.ariaLabel = 'Open map'",
+        ),
+        (
+            f'<img data-mark class=pending alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7" style="{WIDE}">',
+            "el.className = 'ready'",
+        ),
+    ],
+    ids=["status-dot", "icon-button", "input", "link", "image"],
+)
+def test_a_painted_control_or_small_mark_is_no_skeleton(
+    judged: Judge, mark: str, change: str
+) -> None:
+    script = (
+        "fetch('/rows.json').then((reply) => reply.json()).then((rows) => {"
+        f" const el = document.querySelector('[data-mark]'); {change}; "
+        + SHOW
+        + "rows.map((row) => `<p>${row}</p>`).join('') || '"
+        + NOTICE.format("No plots yet")
+        + "'; }, () => {});"
+    )
+    judged(HEADER + MAIN.replace("BODY", "") + mark, script, [])

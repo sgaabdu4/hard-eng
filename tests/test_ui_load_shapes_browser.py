@@ -392,7 +392,7 @@ def write_pages(tmp_path: Path, pages: dict[str, str]) -> None:
 def held_findings(step: Callable[..., str], url: str, width: int) -> list[object]:
     import ui_load_frames as load
 
-    held = load.held_page(step, list, url, width, "", False, None, print)[1]
+    held = load.held_page(step, list, url, width, "", (), None, print)[1]
     return [item["at"] for item in load.empty_busy(held)]
 
 
@@ -444,7 +444,7 @@ def test_a_region_with_a_running_animation_takes_no_picture(
         for name in pages:
             calls.clear()
             url = f"{site}/{name}.html"
-            held = load.held_page(step, list, url, 390, "", False, None, print)[1]
+            held = load.held_page(step, list, url, 390, "", (), None, print)[1]
             judged[name], empty[name] = held["busy"], held["empty"]
             pictures[name] = calls.count("screenshot")
     finally:

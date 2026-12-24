@@ -193,3 +193,107 @@ def test_svg_skeleton_shapes_are_a_loading_view_and_an_icon_is_not(
     write_site(tmp_path, HEADER + MAIN.replace("BODY", body), SHOW_ROWS)
     records = capture_records(tmp_path, browser, f"{site}/plots.html", session())
     assert rules(records, "failure-not-shown") == expected
+
+
+def test_a_session_that_the_person_opened_keeps_its_state_and_the_record_says_so(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(browser, "WIDTHS", (1280,))
+    compact = (
+        "if (document.cookie.includes('layout=compact'))"
+        " document.querySelector('main').insertAdjacentHTML('beforeend',"
+        " '<button aria-label=Reload style=\"min-width:0;min-height:0;width:20px;"
+        "height:20px\"></button>'); "
+    )
+    write_site(tmp_path, PLOTS, compact + FILL)
+    name, url = session(), f"{site}/plots.html"
+    tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
+    for step in (
+        ("open", url),
+        ("wait", "--load", "load"),
+        ("eval", "document.cookie = 'layout=compact'"),
+    ):
+        browser.require(browser.run_tool(tool, folder, name, *step))
+    [record] = capture_records(tmp_path, browser, url, name)
+    assert rules([record], "tap-size") == ["Reload"]
+    assert record.get("session_in_use") is True
+    assert "already open" in capsys.readouterr().err
+    [record] = capture_records(tmp_path, browser, url, session())
+    assert rules([record], "tap-size") == []
+    assert "session_in_use" not in record
+
+
+@pytest.mark.parametrize(
+    ("body", "once", "expected"),
+    [
+        (PLOTS, True, []),
+        (MAIN.replace("BODY", ROWS), True, ["header 1", "nav 1"]),
+        (MAIN.replace("BODY", ROWS), False, ["page"]),
+    ],
+    ids=["blank-once", "blank-once-then-no-header", "blank-each-time"],
+)
+def test_a_page_counts_as_blank_before_code_only_when_a_second_blocked_read_is_blank(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    body: str,
+    once: bool,
+    expected: list[str],
+) -> None:
+    monkeypatch.setattr(browser, "WIDTHS", (1280,))
+    header = "" if body == PLOTS else HEADER
+    drawn = f"document.body.insertAdjacentHTML('afterbegin', '{header}');"
+    if once:
+        write_site(tmp_path, body, (drawn if header else "") + FILL)
+        first_reply_without(monkeypatch, tmp_path, body)
+    else:
+        whole = f"document.body.insertAdjacentHTML('afterbegin', {json.dumps(HEADER + body)});"
+        write_site(tmp_path, "", whole + FILL)
+    records = capture_records(tmp_path, browser, f"{site}/plots.html", session())
+    found = rules(records, "blank-before-code") + rules(records, "frame-after-code")
+    assert found == expected
+
+
+def test_a_request_that_differs_only_by_a_timestamp_is_no_later_request() -> None:
+    from ui_held_view import loading_view, read_held
+
+    def key(stamp: str) -> str:
+        return json.dumps(["same", "POST", f"http://x/rows?t={stamp}", f"at={stamp}"])
+
+    none: list[str] = []
+    early = [json.dumps(["same", "GET", "http://x/a", None]), 1, 5]
+    held_page = (0, none, none, [[key("1700000000001"), 1, 0]])
+    loaded = (none, none, [early, [key("1700000009999"), 9, 12]])
+    replies = iter([json.dumps(held_page), json.dumps("Plots"), json.dumps(loaded)])
+
+    def step(*arguments: str, text: str = "") -> str:
+        return next(replies)
+
+    held = loading_view(step, read_held(step, False), False)
+    assert held.later == 0
+
+
+def test_a_used_session_whose_kept_script_runs_past_the_block_is_refused_by_name(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(browser, "WIDTHS", (1280,))
+    write_site(tmp_path, PLOTS, FILL)
+    name, url = session(), f"{site}/plots.html"
+    tool, folder = browser.ensure_tool(), browser.output_folder(tmp_path)
+    for step in (("set", "viewport", "1280", "900"), ("open", url)):
+        browser.require(browser.run_tool(tool, folder, name, *step))
+    browser.require(browser.run_tool(tool, folder, name, "wait", "--load", "load"))
+    browser.browser_command(
+        tmp_path, ["capture", url, "--session", name, "--name", "plots"]
+    )
+    assert f"close session {name} and capture again" in capsys.readouterr().err
+    assert not (folder / "plots-1280.json").exists()
