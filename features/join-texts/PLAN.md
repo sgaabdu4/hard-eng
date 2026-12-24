@@ -28,7 +28,7 @@ Blockers: None
 Handoff: Approval
 Authority: Autonomous — the owner gave full authority for this backlog on 23 Dec 2026. Scope: local commits and checks on this branch; the coordinator owns review, push and delivery.
 Decision: the text changes, not the code. A review by the builder's own agent counts for its run only, so the builder must not decline its findings and close it alone.
-Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
+Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". Judged Claude case, 24 Dec 2026, one run each: a new agent answered from the new text, another from the old text, and a third graded both without knowing which was which: 3 of 3 points with the new text, 1 of 3 with the old. The tasks were answered on paper, not in a project, and this is not the run of `tests/agent_checks.py --judge`.
 
 | Last review with findings, all answered, only plan files changed | Result |
 | --- | --- |
@@ -38,7 +38,7 @@ Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "
 
 ## Acceptance + steps
 
-- [x] Text: the hotfix line says how a join is shipped → N/A — rule text; the judged Claude case is owed.
+- [x] Text: the hotfix line says how a join is shipped → N/A — rule text; the judged Claude case is in Verification.
 - [x] Text: the text names the reviews that are never closed without a reviewer → N/A — rule text; the existing test `tests/test_challenge_same_model.py` holds the same-agent case.
 
 ## Baseline + execution
@@ -64,7 +64,7 @@ Evidence: On this branch, `pytest` on the 10 test files of the changed functions
 E2E: N/A — no user journey; the named tests run the command path.
 Real service: N/A — no outside service is called in the tests.
 AI calls: N/A — none.
-Retro: Escaped fault on the base branch: two rule texts disagreed with the code; the judged Claude case is owed.
+Retro: Escaped fault on the base branch: two rule texts disagreed with the code.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
