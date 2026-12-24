@@ -973,6 +973,7 @@ pub(crate) struct RunLedger {
     base: String,
     expected: Vec<crate::jobs::Expected>,
     failed: std::collections::BTreeSet<&'static str>,
+    pub(crate) outcomes: Vec<(&'static str, Outcome)>,
     records: std::collections::BTreeMap<String, Result<Record, String>>,
     keys: std::collections::BTreeMap<String, Option<String>>,
 }
@@ -1001,6 +1002,7 @@ impl RunLedger {
         if *outcome != Outcome::Pass {
             self.failed.insert(name);
         }
+        self.outcomes.push((name, outcome.clone()));
     }
 
     pub(crate) fn stopped(

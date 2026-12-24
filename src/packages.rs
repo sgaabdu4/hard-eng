@@ -15,7 +15,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use toml::value::{Datetime, Offset};
 
 const LOCK: &str = "bun.lock";
-const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const EMPTY_TREE_SHA256: &str = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 const LIST_VARIABLE: &str = "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY";
 const LIST_FILE: &str = "osv-scalibr/npm/all.zip";
@@ -761,7 +760,7 @@ pub fn base_lock(root: &Path, base: &str) -> Result<Option<String>, String> {
     let empty = if commit.len() == 64 {
         EMPTY_TREE_SHA256
     } else {
-        EMPTY_TREE
+        git::EMPTY_TREE
     };
     let wanted = format!("{}{LOCK}", git::prefix(root).map_err(|error| error.0)?);
     // Every line of a file is an added line against the empty tree.

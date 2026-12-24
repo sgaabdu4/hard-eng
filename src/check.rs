@@ -123,7 +123,7 @@ pub fn run_as(
     run_checks(options, writer, ci, &mut ledger).or_else(|error| ledger.stopped(options, error))
 }
 
-fn run_checks(
+pub(crate) fn run_checks(
     options: &Options,
     writer: Writer,
     ci: Option<OsString>,

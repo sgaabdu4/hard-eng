@@ -18,6 +18,9 @@ use std::time::Duration;
 
 pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
 
+/// Commands for a whole project. The block for agents leaves them out, because no change needs them.
+const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>]";
+
 pub fn run(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -30,6 +33,10 @@ pub fn run(args: &[String]) -> ExitCode {
         ["tools", "path", name] => finish(tools_path(name)),
         ["check", rest @ ..] => run_job_command("check", rest, true, bun_tools, check::run),
         ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),
+        ["whole", rest @ ..] => {
+            let words = [&["--base", crate::git::EMPTY_TREE], rest].concat();
+            run_job_command("whole", &words, true, Rc::clone, whole)
+        }
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
         ["plan", rest @ ..] => crate::stored_proof::command(rest, pinned_bun),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
@@ -172,6 +179,7 @@ fn parse_job_args(words: &[&str], allow_records: bool) -> Option<JobArgs> {
 pub(crate) fn usage_of(command: &str) -> &'static str {
     USAGE
         .split(" | ")
+        .chain(WHOLE_USAGE.split(" | "))
         .find(|form| form.split(' ').next() == Some(command))
         .unwrap_or(USAGE)
 }
@@ -285,6 +293,19 @@ fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
         bun: work::Tool::pinned(move || resolved.path("bun"), move || pinned.pin("bun")),
         store: Some(crate::store::results(&installed.data)),
     }
+}
+
+/// Its records have their own folder, because `check` writes the same names for the same files.
+fn whole(asked: &work::Options<Rc<Installed>>) -> Result<work::Summary, work::CheckError> {
+    crate::whole::run(&work::Options {
+        root: asked.root.clone(),
+        base: asked.base.clone(),
+        records: asked.records.join("whole"),
+        tools: verify::Tools {
+            store: None,
+            ..bun_tools(&asked.tools)
+        },
+    })
 }
 
 fn installed() -> Result<Rc<Installed>, String> {

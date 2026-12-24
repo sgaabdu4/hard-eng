@@ -442,6 +442,9 @@ fn split_nul(bytes: &[u8]) -> Result<Vec<String>, GitError> {
         .collect()
 }
 
+/// The name of the tree with no file. Git knows it in each repository without an object.
+pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
 pub fn resolve(root: &Path, rev: &str) -> Result<String, GitError> {
     peeled(git_command(root)?, rev, "commit")
 }
@@ -455,8 +458,17 @@ pub struct Compared {
     pub from: String,
 }
 
-/// A branch that is behind is not judged on what only the other branch changed.
+/// A branch that is behind is not judged on what only the other branch changed. The empty tree
+/// shares no commit with HEAD, so a run against it judges every file.
 pub fn compared(root: &Path, rev: &str) -> Result<Compared, GitError> {
+    if rev == EMPTY_TREE {
+        let out = git(root, &["hash-object", "-t", "tree", "--stdin"], None)?;
+        let from = utf8(&out)?.trim().to_owned();
+        return Ok(Compared {
+            asked: from.clone(),
+            from,
+        });
+    }
     let one = format!("{rev}^{{commit}}");
     let both = format!("{one}...HEAD");
     let output = git_command(root)?
