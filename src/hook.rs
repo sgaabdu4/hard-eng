@@ -416,7 +416,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     progress.note(&root, None);
     let tree = git::TreeHasher::new(&root).hash().ok();
     if tree.is_some() && Slot::start(&event.session).read() == tree {
-        return None;
+        return unchanged(&event.session, &root);
     }
     if let Some(work) = git::half_done(&root) {
         return Some(Failure {
@@ -489,6 +489,23 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         state: format!("{kind} {base} {tree} {found}"),
         same_files: true,
         blocks: true,
+    })
+}
+
+/// Said once, so that work in another folder is not taken as checked.
+fn unchanged(session: &str, root: &Path) -> Option<Failure> {
+    let told = Slot::unchanged(session);
+    if told.read().is_some() || !told.keep("told") {
+        return None;
+    }
+    Some(Failure {
+        state: "unchanged".into(),
+        lines: vec![format!(
+            "Hard Eng saw no change in {} since the start of this session, so it checked nothing. Next step: for work in another folder or clone, run `hard-eng check --base <commit> --root <that folder>`.",
+            git::shown(root)
+        )],
+        same_files: false,
+        blocks: false,
     })
 }
 

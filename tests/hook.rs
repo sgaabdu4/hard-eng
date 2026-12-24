@@ -1482,7 +1482,7 @@ fn a_session_that_changed_no_file_is_not_blocked_by_older_changes() -> Tested {
     for client in CLIENTS {
         let mut session = Session::new(client, &root, &data);
         session.start("startup")?;
-        assert_eq!(session.turn_end()?, Value::Null);
+        assert!(session.told()?.starts_with("Hard Eng saw no change in "));
         write(&root, "more.txt", "a")?;
         session.start("compact")?;
         session.start("resume")?;
