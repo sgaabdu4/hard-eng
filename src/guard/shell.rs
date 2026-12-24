@@ -1,7 +1,9 @@
+use super::program;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
+use std::rc::Rc;
 use tree_sitter::Node;
 
 /// Stands in a word for text that the shell builds at run time.
@@ -90,8 +92,8 @@ pub(super) struct Call {
     pub assignments: Vec<Word>,
     pub words: Vec<Word>,
     pub input: Vec<Word>,
-    /// What `echo` or `printf` gives it through a pipe.
-    pub piped: Vec<Word>,
+    /// The words of each `echo` or `printf` that gives it a text through a pipe.
+    pub piped: Rc<[Vec<Word>]>,
     pub at: usize,
     /// How long `timeout` lets it run.
     pub limit: Option<Word>,
@@ -168,18 +170,20 @@ impl Reading {
     }
 
     /// The words that `echo` or `printf` gives the program at a place through a pipe.
-    pub(super) fn piped(&self, at: usize) -> Vec<Word> {
+    pub(super) fn piped(&self, at: usize) -> Rc<[Vec<Word>]> {
         let mut found = Vec::new();
         for (before, _) in self.pipes.iter().filter(|(_, part)| part.contains(&at)) {
             for call in self.calls.iter().filter(|call| before.contains(&call.at)) {
-                if let Some((first, words)) = call.words.split_first()
-                    && ["echo", "printf"].contains(&&*first.text)
+                let is_own = |word: &&Word| program(&word.text) == "command";
+                let words = &call.words[call.words.iter().take_while(is_own).count()..];
+                if let Some((first, words)) = words.split_first()
+                    && ["echo", "printf"].contains(&program(&first.text))
                 {
-                    found.extend(words.iter().cloned());
+                    found.push(words.to_vec());
                 }
             }
         }
-        found
+        found.into()
     }
 
     pub(super) fn is_function(&self, name: &str) -> bool {
