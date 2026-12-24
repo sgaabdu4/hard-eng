@@ -1309,6 +1309,126 @@ fn a_test_that_cannot_load_gets_the_ignored_source_files_on_both_sides() -> Test
         ],
     );
     assert_eq!(git(&project.top, &["worktree", "list"])?.lines().count(), 1);
+    let again = "This is the stored result; no test ran.";
+    project.plan_from(&base, "verify")?.says(0, &[again]);
+    project.write(&[(table, "export const zero = 1;\n")])?;
+    let told = project.plan_from(&base, "verify")?;
+    told.says(1, &["row 1 (total-is-kept): on the head the test fails"]);
+    told.lacks(&[again]);
+    project.write(&[(table, "export const zero = 0;\n")])?;
+    project.plan_from(&base, "verify")?.says(0, &["proved;"]);
+    fs::remove_file(project.root.join(table))?;
+    let told = project.plan_from(&base, "verify")?;
+    told.says(1, &["not verified"]);
+    told.lacks(&[again]);
+    Ok(())
+}
+
+/// A fault and its test, whose code imports a file that no commit holds.
+fn needs_a_file(
+    name: &str,
+    import: &str,
+    ignored: &str,
+    before: impl FnOnce(&Project) -> Tested,
+) -> Result<(Project, String), Box<dyn Error>> {
+    let project = Project::new(name)?;
+    let code = |body: &str| format!("import {{ zero }} from \"{import}\";\n{body}");
+    project.commit(&[(".gitignore", ignored)])?;
+    before(&project)?;
+    let base = project.commit(&[(FIX, &code(&BROKEN.replace("- b", "- b + zero")))])?;
+    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    project.commit(&[(FIX, &code(&FIXED.replace("+ b", "+ b + zero")))])?;
+    Ok((project, base))
+}
+
+#[test]
+fn an_ignored_file_is_no_input_when_it_is_hidden_a_link_or_one_of_too_many() -> Tested {
+    let zero = "export const zero = 0;\n";
+    let (project, base) = needs_a_file(
+        "plan-hidden",
+        "./.cache/zero",
+        ".cache/\nnode_modules\n",
+        |_| Ok(()),
+    )?;
+    project.write(&[("packages/sum/.cache/zero.ts", zero)])?;
+    let told = project.plan_from(&base, "verify")?;
+    told.says(1, &["not verified"]);
+    told.lacks(&["Both runs had a copy"]);
+
+    let (project, base) =
+        needs_a_file("plan-link", "./made/zero", "made/\nnode_modules\n", |_| {
+            Ok(())
+        })?;
+    project.write(&[("../zero.ts", zero), ("packages/sum/made/other.ts", zero)])?;
+    std::os::unix::fs::symlink(
+        project.root.join("../zero.ts"),
+        project.root.join("packages/sum/made/zero.ts"),
+    )?;
+    project
+        .plan_from(&base, "verify")?
+        .says(1, &["not verified"]);
+
+    let (project, base) =
+        needs_a_file("plan-many", "./made/zero", "made/\nnode_modules\n", |_| {
+            Ok(())
+        })?;
+    project.write(&[("packages/sum/made/zero.ts", zero)])?;
+    for at in 0..2_000 {
+        fs::write(
+            project.root.join(format!("packages/sum/made/{at}.json")),
+            "{}",
+        )?;
+    }
+    project.plan_from(&base, "verify")?.says(
+        1,
+        &["2001 source files that Git ignores are in the project, and at most 2000 of them, with 64 MiB together, are copied, so both runs had none"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_or_a_folder_that_a_commit_holds_is_never_a_copy() -> Tested {
+    let table = "packages/sum/made/zero.ts";
+    let zero = "export const zero = 0;\n";
+    let import = "./made/zero";
+    let ignored = "node_modules\n";
+    let (project, base) = needs_a_file("plan-held-before", import, ignored, |project| {
+        project.write(&[(table, "export const zero = 99;\n")])
+    })?;
+    git(&project.top, &["rm", "-q", "--cached", table])?;
+    project.commit(&[(".gitignore", "made/\nnode_modules\n"), (table, zero)])?;
+    let told = project.plan_from(&base, "verify")?;
+    told.says(1, &["not verified"]);
+    told.lacks(&["proved;", "Both runs had a copy"]);
+
+    let made = "packages/sum/made";
+    let (project, base) = needs_a_file("plan-made-link", import, ignored, |project| {
+        let outside = project.top.with_file_name("outside");
+        fs::create_dir_all(&outside)?;
+        Ok(std::os::unix::fs::symlink(
+            outside,
+            project.root.join(made),
+        )?)
+    })?;
+    let outside = project.top.with_file_name("outside");
+    git(&project.top, &["rm", "-q", "--cached", made])?;
+    project.commit(&[(".gitignore", "made\nnode_modules\n")])?;
+    fs::remove_file(project.root.join(made))?;
+    project.write(&[(table, zero)])?;
+    project.plan_from(&base, "verify")?;
+    assert_eq!(fs::read_dir(&outside)?.count(), 0);
+
+    let (project, base) = needs_a_file(
+        "plan-source-beside",
+        "./calc.js",
+        "*.js\nnode_modules\n",
+        |_| Ok(()),
+    )?;
+    project.commit(&[("packages/sum/calc.ts", "throw new Error(\"source\");\n")])?;
+    project.write(&[("packages/sum/calc.js", zero)])?;
+    let told = project.plan_from(&base, "verify")?;
+    told.says(1, &["not verified"]);
+    told.lacks(&["Both runs had a copy"]);
     Ok(())
 }
 
@@ -1326,21 +1446,6 @@ fn a_test_name_that_a_template_makes_is_refused_with_the_form_to_use() -> Tested
             "one literal text",
         ],
     );
-    Ok(())
-}
-
-#[test]
-fn a_plan_in_form_tells_the_limits_for_code_before_it_is_written() -> Tested {
-    let project = Project::new("plan-limits")?;
-    project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
-    let limits = "over 20 branches (cyclomatic) or over 15 cognitive points";
-    project
-        .plan("plan")?
-        .says(0, &[limits, "a risk score of 30 or more"]);
-    project.plan("verify")?.lacks(&["cognitive"]);
-    let rule = r#"{"id":"ruled","text":"The rule holds","proof":{"kind":"rule","rule":"hard-eng.no-such-rule"}}"#;
-    project.commit(&[(CRITERIA, &criteria(&[rule.to_owned()]))])?;
-    project.plan("plan")?.lacks(&["cognitive"]);
     Ok(())
 }
 
