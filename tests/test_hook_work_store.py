@@ -21,6 +21,7 @@ from test_hook_work import (
 import hook_work
 
 STORED = "stored by an earlier run"
+DROPPED = "stored counts not used: "
 OTHER_CHECKOUT = """
 import json, subprocess, sys
 from pathlib import Path
@@ -82,9 +83,9 @@ def test_a_rerun_on_the_same_base_counts_only_the_head(
     first_base, first_verdict, first = runs.run()
     again_base, again_verdict, again = runs.run()
     assert (first_verdict, again_verdict) == ("yes", "yes")
+    assert any(STORED in line for line in again), again
     assert again_base < first_base
-    assert any(STORED in line for line in again)
-    assert not any(STORED in line for line in first)
+    assert not any(STORED in line or DROPPED in line for line in first)
     assert hook_work.main(command_line(runs.source, runs.case, "no-such", runs.head))
 
 
@@ -130,11 +131,16 @@ def test_a_head_with_more_work_counts_base_again_and_is_refused(
     again, verdict, lines = runs.run()
     assert (again, verdict) == (full, "no")
     assert not any(STORED in line for line in lines)
+    [why] = [line for line in lines if DROPPED in line]
+    assert "head has more " in why and "process starts (1, stored base 0" in why
 
 
 @pytest.mark.parametrize(
-    ("step", "busy", "added"),
-    [("len('x')", 20000, 10000), ("open({times!r}).close()", 40, 5)],
+    ("step", "busy", "added", "moved"),
+    [
+        ("len('x')", 20000, 10000, "calls of base moved from "),
+        ("open({times!r}).close()", 40, 5, "file opens of base moved from "),
+    ],
     ids=["calls", "file opens"],
 )
 def test_a_stored_base_that_this_machine_no_longer_counts_is_counted_again(
@@ -144,6 +150,7 @@ def test_a_stored_base_that_this_machine_no_longer_counts_is_counted_again(
     step: str,
     busy: int,
     added: int,
+    moved: str,
 ) -> None:
     runs = Repeated(tmp_path, capsys, monkeypatch)
     times = tmp_path / "times"
@@ -159,6 +166,7 @@ def test_a_stored_base_that_this_machine_no_longer_counts_is_counted_again(
     again, verdict, lines = runs.run()
     assert (again, verdict) == (full, "no")
     assert not any(STORED in line for line in lines)
+    assert any(DROPPED in line and moved in line for line in lines), lines
 
 
 def test_a_setting_that_no_hook_gets_keeps_the_stored_record(
@@ -191,4 +199,4 @@ def test_two_commits_of_this_tool_share_the_record_of_the_standard_case(
     first = run_as("a" * 40)
     again = run_as("b" * 40)
     assert not any(STORED in line for line in first)
-    assert sum(STORED in line for line in again) == 2
+    assert sum(STORED in line for line in again) == 2, again
