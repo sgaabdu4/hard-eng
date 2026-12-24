@@ -710,7 +710,8 @@ def test_the_note_says_pull_when_the_update_is_already_on_the_base(
         f"{update_runner.UPDATE_BRANCH}:main",
     )
     note = update_runner.freshness_note(target)
-    assert "already on origin/main" in note and "git rebase origin/main" in note
+    assert "already on the default branch of origin" in note
+    assert "git rebase origin/HEAD" in note
     assert "update-pr" not in note
 
 

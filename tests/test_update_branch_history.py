@@ -42,6 +42,11 @@ from test_update_release_order import (
 from test_update_release_order import Row as RepairRow
 
 ALREADY = "is already on origin/main; this checkout does not hold it yet."
+ON_DEFAULT = (
+    "is already on the default branch of origin; this checkout does not hold it yet. "
+    "On that branch: `git pull`. On another branch: `git rebase origin/HEAD`."
+)
+DEFAULT = "refs/remotes/origin/HEAD"
 NEUTRAL = (
     "hard-eng/update holds Hard Eng update {held}. This note cannot tell if it can be "
     "published: run `python3 .hooks/hard-eng.py update`, which names the next step if "
@@ -431,14 +436,51 @@ def test_the_note_reads_the_default_branch_of_a_project_with_another_name(
 def test_the_note_reads_the_default_branch_before_a_left_over_main(
     repository: Path,
 ) -> None:
-    """The project names no shipping base, its default branch is trunk, and origin still has an old main."""
+    """The project names no shipping base and origin has two branches that can be its base; when their releases differ, one of them is stale and the note cannot tell which."""
     hold_an_update(repository, Held("same", "ready"), "trunk")
-    git(repository, "update-ref", "refs/remotes/origin/main", BRANCH)
-    assert update_runner.freshness_note(repository) == update_runner.ready_message(NEXT)
-    git(repository, "update-ref", "refs/remotes/origin/main", "origin/trunk")
-    git(repository, "update-ref", "refs/remotes/origin/trunk", BRANCH)
+    ready = update_runner.ready_message(NEXT)
+    neutral = NEUTRAL.format(held=NEXT)
+    already = f"Hard Eng update {NEXT} {ON_DEFAULT}"
+    main, trunk = "refs/remotes/origin/main", "refs/remotes/origin/trunk"
+    assert update_runner.freshness_note(repository) == ready
+    git(repository, "update-ref", main, BRANCH)
+    assert update_runner.freshness_note(repository) == neutral
+    git(repository, "update-ref", main, trunk)
+    assert update_runner.freshness_note(repository) == ready
+    git(repository, "update-ref", trunk, BRANCH)
+    assert update_runner.freshness_note(repository) == neutral
+    git(repository, "update-ref", main, BRANCH)
+    assert update_runner.freshness_note(repository) == already
+
+
+def name_the_shipping_base(root: Path, base: str) -> None:
+    settings = root / "hard-eng.gates.json"
+    named = json.loads(settings.read_text()) if settings.exists() else {}
+    named["shipping"] = {"base": base}
+    settings.write_text(json.dumps(named))
+
+
+@pytest.mark.parametrize("develop", ["no branch", "no marker", "a damaged marker"])
+def test_the_note_says_ready_only_from_the_named_shipping_base(
+    repository: Path, develop: str
+) -> None:
+    """The project ships to develop, whose release cannot be read here, and origin's default branch keeps the old release."""
+    hold_an_update(repository, Held("same", "ready"))
+    git(repository, "symbolic-ref", DEFAULT, "refs/remotes/origin/main")
+    if develop != "no branch":
+        start = git(repository, "branch", "--show-current")
+        git(repository, "switch", "-q", "--detach", "origin/main")
+        if develop == "no marker":
+            git(repository, "rm", "-q", MARKER)
+        else:
+            (repository / MARKER).write_text("{")
+        (repository / "later.txt").write_text("develop\n")
+        commit(repository, "Other work on develop")
+        git(repository, "update-ref", "refs/remotes/origin/develop", "HEAD")
+        git(repository, "switch", "-qf", start)
+    name_the_shipping_base(repository, "develop")
     note = update_runner.freshness_note(repository)
-    assert note.startswith(f"Hard Eng update {NEXT} is already on origin/trunk;")
+    assert note == NEUTRAL.format(held=NEXT)
 
 
 def test_the_note_names_no_rebase_onto_a_branch_that_is_not_the_shipping_base(
@@ -447,10 +489,7 @@ def test_the_note_names_no_rebase_onto_a_branch_that_is_not_the_shipping_base(
     """The project ships to develop, which this clone never fetched, and origin's default branch holds the update."""
     hold_an_update(repository, Held("same", "ready"), "trunk")
     git(repository, "update-ref", "refs/remotes/origin/trunk", BRANCH)
-    settings = repository / "hard-eng.gates.json"
-    named = json.loads(settings.read_text()) if settings.exists() else {}
-    named["shipping"] = {"base": "develop"}
-    settings.write_text(json.dumps(named))
+    name_the_shipping_base(repository, "develop")
     note = update_runner.freshness_note(repository)
     assert "git rebase" not in note and NEXT in note
 
@@ -469,13 +508,19 @@ print(*(found.count(event) for event in wanted))
 
 
 @pytest.mark.parametrize(
-    "name", ["the base kept its release", "the base has another release"]
+    "name",
+    [
+        "the base kept its release",
+        "the base has another release",
+        "the base has the release",
+    ],
 )
 def test_the_note_opens_and_starts_what_it_did_before(
     repository: Path, name: str
 ) -> None:
     """File opens, processes and imports of the note in a state where a branch waits, measured before the change."""
     hold_an_update(repository, NOTES[name])
+    git(repository, "symbolic-ref", DEFAULT, "refs/remotes/origin/main")
     hooks = str(Path(update_runner.__file__).parent)
     ran = subprocess.run(
         [sys.executable, "-c", COUNT, hooks],
