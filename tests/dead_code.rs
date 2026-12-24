@@ -217,6 +217,37 @@ fn a_second_copy_is_named_at_both_places_and_an_old_copy_passes() -> Fine {
 }
 
 #[test]
+fn one_more_copy_in_a_file_that_already_has_it_is_named() -> Fine {
+    let mut project = Project::new("dead-copy-again")?;
+    let one = "packages/shared/src/one.ts";
+    project.write(one, &long("one", 8))?;
+    project.write("packages/shared/src/two.ts", &long("two", 8))?;
+    project.write(INDEX, &used(&["one", "two"])?)?;
+    project.commit()?;
+    project
+        .repo
+        .append(one, &format!("\n{}", long("three", 8)))?;
+    project
+        .repo
+        .append(INDEX, "\nexport { three } from \"./one\";\n")?;
+    let (lines, passed) = project.judged()?;
+    let copies = lines
+        .iter()
+        .filter(|line| line.contains("code-duplication"));
+    let places: Vec<&str> = copies.filter_map(|line| line.split(' ').next()).collect();
+    assert!(!passed && places.len() == 1, "{lines:#?}");
+    assert!(
+        places[0].starts_with(one) && places[0] != format!("{one}:1"),
+        "{lines:#?}"
+    );
+    project.commit()?;
+    project
+        .repo
+        .append(LIST, "\nconst more = 1;\nconsole.info(more);\n")?;
+    project.passes()
+}
+
+#[test]
 fn an_old_complex_function_blocks_only_when_it_gets_more_complex() -> Fine {
     let mut project = Project::new("dead-complex")?;
     let one = "packages/shared/src/one.ts";
@@ -343,6 +374,8 @@ fn a_repair_of_a_base_that_fallow_cannot_read_passes_and_its_own_faults_do_not()
     project.commit()?;
     project.write("packages/shared/src/one.ts", "export const one = 1;\n")?;
     project.passes()?;
+    let out = said(&project.check()?);
+    assert!(out.contains("could not be read"), "{out}");
     project
         .repo
         .append("packages/shared/src/one.ts", "\nexport const two = 2;\n")?;

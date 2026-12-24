@@ -122,7 +122,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             // With no finding there is nothing to compare, so the base needs no checkout.
             if now.is_empty() || run.base_files.is_empty() {
                 let fresh = now.keys().cloned().collect();
-                return Ok(Ok((now, fresh)));
+                return Ok(Ok((now, fresh, true)));
             }
             let Ok(before) = at_base(run, start)? else {
                 // A repair of a base that Fallow cannot read must be able to pass.
@@ -133,7 +133,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                     .collect();
                 let fresh = now.keys().filter(|place| changed.contains(&*place.0));
                 let fresh = fresh.cloned().collect();
-                return Ok(Ok((now, fresh)));
+                return Ok(Ok((now, fresh, false)));
             };
             let files: BTreeSet<&str> = now.keys().map(|place| place.0.as_str()).collect();
             let moved = if run.changes.iter().any(|change| change.deleted) {
@@ -143,10 +143,10 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             };
             let from = |file: &str| moved.get(file).map_or(file, |(from, _)| from).to_owned();
             let fresh = fallow::fresh(&now, &before, from);
-            Ok(Ok((now, fresh)))
+            Ok(Ok((now, fresh, true)))
         },
     )?;
-    let (now, fresh) = match judged {
+    let (now, fresh, is_base_read) = match judged {
         Ok(judged) => judged,
         Err(why) => return refused(run, why),
     };
@@ -156,7 +156,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .filter(|place| !fresh.contains(*place))
         .map(|place| shown(&now, place))
         .collect();
-    let body = json!({ "old": old.len(), "old_findings": old, "findings": findings });
+    let body = json!({ "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
@@ -181,7 +181,14 @@ fn shown(all: &Marked, place: &Place) -> Value {
 
 fn old_note(report: &[u8]) -> Option<String> {
     let body: Value = serde_json::from_slice(report).ok()?;
-    match body.get("old")?.as_u64()? {
+    let old = body.get("old")?.as_u64()?;
+    if old > 0 && body.get("is_base_read") == Some(&Value::Bool(false)) {
+        return Some(format!(
+            "{}: the base could not be read, so it is not known if findings in files that did not change are old: {old}",
+            jobs::DEAD_CODE
+        ));
+    }
+    match old {
         0 => None,
         1 => Some(format!(
             "{}: 1 old finding, the base has it too",

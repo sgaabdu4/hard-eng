@@ -716,7 +716,9 @@ fn the_two_scans_run_side_by_side() -> Fine {
         fs::write(scanners.join(own), script)?;
         fs::set_permissions(scanners.join(own), fs::Permissions::from_mode(0o755))?;
     }
-    symlink(known.join("bun"), scanners.join("bun"))?;
+    for tool in ["bun", "fallow"] {
+        symlink(known.join(tool), scanners.join(tool))?;
+    }
     lock(&repo, &[("left-pad", "1.3.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     let folder = hard_eng::git::path_text(&scanners)?;
