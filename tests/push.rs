@@ -246,10 +246,10 @@ fn a_secret_that_a_later_commit_removes_is_refused_beside_stored_passes() -> Fin
     project.commit(key, PLANTED)?;
     fs::remove_file(project.root.join(key))?;
     project.commit_all("remove the key")?;
-    project.passed("check")?;
+    has(&project.run("check")?, false, &[&format!("{key}:1")]);
     project.passed("verify")?;
 
-    let refused = ["hard-eng push: feature: refused", &format!("{key}:1")];
+    let refused = ["hard-eng push: feature: refused", "1 failed: secrets"];
     has(&project.push("feature")?, false, &refused);
     Ok(())
 }
@@ -605,8 +605,8 @@ fn a_secret_that_another_text_of_the_same_line_replaces_is_refused() -> Fine {
     project.publish_main()?;
     project.commit("src/key.py", PLANTED)?;
     project.commit("src/key.py", "token = input()\n")?;
-    project.passed("check")?;
-    has(&project.push("feature")?, false, &["src/key.py:1"]);
+    has(&project.run("check")?, false, &["src/key.py:1"]);
+    has(&project.push("feature")?, false, &["1 failed: secrets"]);
     Ok(())
 }
 
