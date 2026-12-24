@@ -129,6 +129,30 @@ fn a_complex_function_on_one_line_is_named_because_no_line_shows_its_call() -> F
     Ok(())
 }
 
+#[test]
+fn the_inner_one_of_two_functions_with_the_same_lines_has_these_lines() -> Fine {
+    let curried = format!(
+        "export const curried = (d: string) => (a: number): string => {{\n{}",
+        body("};").replace("return \"0\"", "return d")
+    );
+    let calls = |name: &str| -> String {
+        (0..6)
+            .map(|n| format!("  expect(all.{name}(\"0\")({n})).toBe(\"{n}\");\n"))
+            .collect()
+    };
+    assert_eq!(places(&curried, &calls("curried"))?, []);
+    let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)";
+    let found = places(&curried, "  expect(all.curried(\"0\")).toBeDefined();\n")?;
+    assert_eq!(found, [(Some(1), none.to_owned())]);
+    let mapped = format!(
+        "export const mapped = (all: number[]): string[] => all.map((a): string => {{\n{}",
+        body("});")
+    );
+    let call = "  expect(all.mapped([0, 1, 2, 3, 4, 5]).join(\"\")).toBe(\"012345\");\n";
+    assert_eq!(places(&mapped, call)?, []);
+    Ok(())
+}
+
 struct Made {
     listed: Value,
     code: Option<i32>,
@@ -137,7 +161,8 @@ struct Made {
 }
 
 fn made(complexity: u32, hits: &[(u32, u64)]) -> Made {
-    let function = json!({ "path": SOURCE, "line": 1, "line_count": 11, "cyclomatic": complexity });
+    let function =
+        json!({ "path": SOURCE, "line": 1, "col": 0, "line_count": 11, "cyclomatic": complexity });
     Made {
         listed: json!({ "files": [SOURCE] }),
         code: Some(1),
@@ -219,7 +244,8 @@ type Change = fn(&mut Made);
 #[test]
 fn a_list_that_is_not_whole_is_never_read_as_a_pass() {
     assert_eq!(made(1, &[(2, 1)]).read(), Outcome::Pass);
-    let changes: [Change; 7] = [
+    let changes: [Change; 8] = [
+        |made| made.functions["workspace_diagnostics"] = Value::Null,
         |made| made.code = Some(2),
         |made| made.code = None,
         |made| made.functions["version"] = json!("3.59.0"),
