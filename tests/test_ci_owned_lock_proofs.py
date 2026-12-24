@@ -32,7 +32,7 @@ def project(root: Path, language: str = "python", depends: bool = False) -> list
         }
         for path in TESTS
     ]
-    (root / "hard-eng.gates.json").write_text(json.dumps({"packages": packages}))
+    (root / "hard-eng.gates.json").write_text(json.dumps({"packages": packages, "shared": []}))
     for test in TESTS.values():
         (root / test).parent.mkdir(parents=True, exist_ok=True)
         (root / test).write_text("def test_x(): ...\n")
@@ -135,3 +135,28 @@ def test_with_no_failed_lockfile_gate_each_proof_goes_on(
     packages = project(tmp_path)
     paths = [*BOTH, "tests/test_stray.py"]
     assert run(tmp_path, monkeypatch, packages, [], {}, paths) == paths
+
+
+def test_with_suites_left_to_ci_the_other_installs_still_run(tmp_path: Path) -> None:
+    groups: list[gate_config.Group] = [
+        {**group, "checks": [c for c in group["checks"] if c["role"] != "tests"]}
+        for group in project(tmp_path)
+    ]
+    ran: list[str] = []
+
+    def install(group: gate_config.Group, gate: gate_config.Gate) -> bool:
+        ran.append(group["path"])
+        failed = group["path"] == "one"
+        key = process_group.install_key(group)
+        process_group.note_install(key, gate["role"], failed)
+        return failed
+
+    checks = [(group, gate) for group in groups for gate in group["checks"]]
+    process_group.INSTALLS.clear()
+    gate_schedule.CI_LEAVES.set()
+    try:
+        gate_schedule.run_checks(checks, install, groups, report_root=tmp_path)
+    finally:
+        gate_schedule.CI_LEAVES.clear()
+        process_group.INSTALLS.clear()
+    assert ran == ["one", "two"]
