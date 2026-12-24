@@ -2017,3 +2017,106 @@ fn outside_a_project_only_a_merge_is_not_refused() {
         assert!(judged(command, false).contains(part), "{command}");
     }
 }
+
+#[test]
+fn the_cases_of_the_earlier_guards_are_judged_as_the_shell_runs_them() -> Tested {
+    let mut rows = all(
+        &[
+            "echo $'\\'' ; gh pr merge 12\necho '\n'",
+            "gh pr merge 919 -R o/r --merge --match-head-commit abc",
+            "gh pr merge 919 -r --match-head-commit abc",
+            "gh pr merge 5 -R --disable-auto",
+        ],
+        Some(MERGE),
+    );
+    rows.extend(all(
+        &[
+            "echo $'\\'' ; gh pr edit 12 --body-file body.md\necho '\n'",
+            "cat > notes.md <<'EOF'\ngh pr merge 12\ndon't\nEOF",
+            "gh pr edit 12 --add-label docs \\\n# don't",
+            "gh pr merge 5 -r --disable-auto",
+            "gh pr merge 5 -R o/r --disable-auto",
+            "glab api -X POST projects/:id/uploads -F file=@shot.png",
+            "gh api -X PATCH repos/a/b/pulls/5 -F body=@body.md",
+            "gh api -X POST repos/a/b/issues --input issue.json",
+            "grep -c 'gh pr merge 1700 --repo' run.log",
+            "gh api -X GET repos/a/b/branches/main/protection",
+        ],
+        None,
+    ));
+    judge("earlier", &rows)
+}
+
+#[test]
+fn the_guard_starts_no_program_of_the_checkout_that_it_judges() -> Tested {
+    let root = project("guard-foreign")?;
+    let marker = root.with_extension("started");
+    let script = format!(
+        "#!/bin/sh\necho x >> '{}'\n",
+        marker.to_str().ok_or("path")?
+    );
+    for name in [
+        ".hooks/polling.py",
+        "tool.sh",
+        ".git/hooks/reference-transaction",
+    ] {
+        support::write(&root, name, &script)?;
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        std::fs::set_permissions(root.join(name), mode)?;
+    }
+    let tool = root.join("tool.sh");
+    let tool = tool.to_str().ok_or("path")?;
+    for name in [
+        "core.fsmonitor",
+        "core.pager",
+        "core.sshCommand",
+        "core.editor",
+        "diff.external",
+        "credential.helper",
+        "filter.x.clean",
+        "alias.config",
+    ] {
+        git(&root, &["config", name, tool])?;
+    }
+    support::write(&root, ".gitattributes", "* filter=x\n")?;
+    std::fs::remove_file(&marker).ok();
+    for command in [
+        "git push --force origin feature",
+        "git log",
+        "gh pr merge 5",
+    ] {
+        answer(&claude(command, &root), Some(&root))?;
+        answer(&codex(command, &root), None)?;
+        assert!(!marker.exists(), "{command} started a program");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_input_that_the_guard_cannot_read_refuses_the_call_with_one_line() -> Tested {
+    let mut wrong_text = claude("git status", Path::new("/"));
+    *wrong_text
+        .pointer_mut("/tool_input/command")
+        .ok_or("command")? = json!(["git", "status"]);
+    for input in [
+        b"not JSON".to_vec(),
+        b"{\"hook_event_name\": \"PreToolUse\"}".to_vec(),
+        vec![b'{', 0xff, b'}'],
+        Vec::new(),
+        wrong_text.to_string().into_bytes(),
+    ] {
+        let mut child = command::program()?
+            .arg("hook")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        child.stdin.take().ok_or("stdin")?.write_all(&input)?;
+        let out = child.wait_with_output()?;
+        let said = String::from_utf8(out.stderr)?;
+        assert_eq!(out.status.code(), Some(2), "{said}");
+        assert_eq!(said.lines().count(), 1, "{said}");
+        assert!(out.stdout.is_empty());
+    }
+    Ok(())
+}
