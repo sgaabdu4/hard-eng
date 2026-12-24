@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use tree_sitter::{Parser, Tree};
 
+mod arms;
 mod reach;
 
 use reach::{Listed, Reach, UNCOVERED};
