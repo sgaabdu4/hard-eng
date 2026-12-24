@@ -405,6 +405,13 @@ The others have limits:
 - The tests use a small program in the place of the SDK. The real Dart 3.14.5 was run by hand on a project with the folders of a Flutter app, 300 files and 67 packages: 22.1 s for the first check and 0.64 to 0.76 s for the next four. No real Flutter SDK and no Flutter package was in that trial.
 - One line stands for the generated files that are missing and that Git ignores. It counts a file only when its name ends in `.g.dart`, `.gr.dart`, `.freezed.dart`, `.mocks.dart` or one of the `.pb*.dart` endings in `src/rules/generated.rs`. Another missing file, such as `app_localizations.dart` or `injection.config.dart`, stays a plain finding.
 - The line also leaves out the undefined names in each file that reads such a missing file through any number of imports, exports and parts. The program cannot tell if the generated file would hold the name, so a mistyped name in such a file is counted and not printed until the files are there. The report file holds it. Undefined names in other files, and all other findings that a missing file causes, such as an override of nothing, are printed.
+## Dead code, copies and complexity
+
+- No check calls Fallow yet, and nothing works out the list of generated files. Until then a copy in a generated file is a finding.
+- The risk score, which joins complexity and test cover, is not judged. It needs the cover of the tests.
+- React Doctor is not used. Forty rules of the lint take over a part of its findings. A React fault that only React Doctor names gets no answer.
+- Fallow judges with its own limits for complexity and copies, and a project cannot change them.
+- The text `fallow-ignore` is a finding in a string too, not only in a comment.
 
 ## Dart tests, coverage and format
 

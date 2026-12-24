@@ -1,0 +1,379 @@
+use crate::git;
+use crate::report::{Location, Outcome};
+use crate::tsc;
+use crate::work::{self, CheckError, TempFolder, io};
+use serde::Deserialize;
+use serde::de::IgnoredAny;
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+pub const VERSION: &str = "3.59.1";
+/// With these settings no file of the project gives Fallow other ones. The risk score needs the
+/// cover of the tests, so its limit is out of reach here.
+const SETTINGS: &str = r#"{
+  "sealed": true,
+  "keepExportTags": [],
+  "failOnParseError": true,
+  "health": { "maxCrap": 1000000000 }
+}
+"#;
+/// What to change first, made from the other findings.
+const ADVICE: &str = "fallow/refactoring-target";
+const COPY: &str = "fallow/code-duplication";
+const COMMENT: &str = "fallow-ignore";
+const PLUGIN_START: &str = "fallow-plugin-";
+const PLUGIN_FOLDER: &str = ".fallow/plugins";
+const IGNORE_FILE: &str = ".ignore";
+/// These parts read the history of Git, and no finding comes from them.
+const HISTORY: [&str; 2] = ["hotspots-skipped", "change-coupling-skipped"];
+
+type Places = BTreeSet<(String, Option<u32>, String)>;
+
+#[derive(Deserialize)]
+struct Sarif {
+    version: String,
+    runs: Vec<Run>,
+}
+
+#[derive(Deserialize)]
+struct Run {
+    tool: Tool,
+    results: Vec<Finding>,
+}
+
+#[derive(Deserialize)]
+struct Tool {
+    driver: Driver,
+}
+
+#[derive(Deserialize)]
+struct Driver {
+    name: String,
+    version: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Finding {
+    rule_id: String,
+    locations: Vec<Place>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Place {
+    physical_location: Physical,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Physical {
+    artifact_location: Artifact,
+    region: Option<Region>,
+}
+
+#[derive(Deserialize)]
+struct Artifact {
+    uri: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Region {
+    start_line: Option<u32>,
+}
+
+#[derive(Deserialize)]
+struct Facts {
+    check: Dead,
+    dupes: Copies,
+    health: Health,
+    #[serde(default)]
+    workspace_diagnostics: Vec<Diagnostic>,
+}
+
+#[derive(Deserialize)]
+struct Dead {
+    total_issues: usize,
+}
+
+#[derive(Deserialize)]
+struct Copies {
+    stats: CopyCount,
+}
+
+#[derive(Deserialize)]
+struct CopyCount {
+    clone_instances: usize,
+}
+
+#[derive(Deserialize)]
+struct Health {
+    summary: Summary,
+    #[serde(default)]
+    findings: Vec<IgnoredAny>,
+}
+
+#[derive(Deserialize)]
+struct Summary {
+    files_analyzed: usize,
+}
+
+#[derive(Deserialize)]
+struct Diagnostic {
+    path: String,
+    kind: String,
+    #[serde(default)]
+    degrades_analysis: bool,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    files: BTreeSet<String>,
+}
+
+/// The answers of the two starts: the list of files that Fallow reads, and its findings.
+pub struct Answers<'a> {
+    pub listed: &'a str,
+    pub code: Option<i32>,
+    pub findings: &'a str,
+    pub facts: &'a str,
+}
+
+/// The findings of Fallow in every file of the project. `sources` are the JavaScript and
+/// TypeScript files that must be read, and a copy in a `generated` one is no finding.
+pub fn read(
+    answers: &Answers<'_>,
+    sources: &BTreeSet<String>,
+    generated: &BTreeSet<String>,
+) -> Outcome {
+    judged(answers, sources, generated).map_or_else(Outcome::Invalid, |(places, _)| outcome(places))
+}
+
+fn outcome(places: Places) -> Outcome {
+    if places.is_empty() {
+        return Outcome::Pass;
+    }
+    Outcome::Findings {
+        count: places.len(),
+        locations: places
+            .into_iter()
+            .map(|(file, line, rule)| Location {
+                file,
+                line,
+                rule: Some(rule),
+            })
+            .collect(),
+    }
+}
+
+fn judged(
+    answers: &Answers<'_>,
+    sources: &BTreeSet<String>,
+    generated: &BTreeSet<String>,
+) -> Result<(Places, BTreeSet<String>), String> {
+    let code = answers.code.ok_or("Fallow ended with no exit code")?;
+    if code != 0 && code != 1 {
+        return Err(format!("Fallow failed with exit code {code}"));
+    }
+    let facts: Facts = form(answers.facts)?;
+    let unsure: Vec<String> = facts
+        .workspace_diagnostics
+        .iter()
+        .filter(|one| one.degrades_analysis || one.kind.starts_with("source-"))
+        .filter(|one| !HISTORY.contains(&one.kind.as_str()))
+        .map(|one| format!("{} ({})", one.path, one.kind))
+        .collect();
+    if !unsure.is_empty() {
+        return Err(format!(
+            "Fallow could not read all that it needs: {}. Next step: install the packages of the project, repair each named file, then run the check again.",
+            unsure.join(", ")
+        ));
+    }
+    if code != 0 {
+        return Err("Fallow failed and names no reason".into());
+    }
+    let listed: Listed = form(answers.listed)?;
+    if facts.health.summary.files_analyzed != listed.files.len() {
+        return Err(format!(
+            "Fallow judged {} of the {} files that it listed",
+            facts.health.summary.files_analyzed,
+            listed.files.len()
+        ));
+    }
+    let mut places = findings(answers.findings, &facts, &listed.files, generated)?;
+    let unread: BTreeSet<String> = sources.difference(&listed.files).cloned().collect();
+    let named = unread.iter().cloned();
+    places.extend(named.map(|file| (file, None, "fallow/not-read".to_owned())));
+    Ok((places, unread))
+}
+
+fn form<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
+    serde_json::from_str(text)
+        .map_err(|error| format!("a report of Fallow has not the expected form: {error}"))
+}
+
+fn findings(
+    text: &str,
+    facts: &Facts,
+    listed: &BTreeSet<String>,
+    generated: &BTreeSet<String>,
+) -> Result<Places, String> {
+    let sarif: Sarif = form(text)?;
+    if sarif.version != "2.1.0" || sarif.runs.is_empty() {
+        return Err("the report of Fallow is no SARIF report of a run".into());
+    }
+    let (mut copies, mut others) = (0, 0);
+    let mut places = Places::new();
+    for run in sarif.runs {
+        if run.tool.driver.name != "fallow" || run.tool.driver.version != VERSION {
+            return Err(format!("the report is not of Fallow {VERSION}"));
+        }
+        for finding in run.results {
+            if finding.locations.is_empty() {
+                return Err(format!("Fallow names no place for {}", finding.rule_id));
+            }
+            match finding.rule_id.as_str() {
+                COPY => copies += 1,
+                ADVICE => continue,
+                _ => others += 1,
+            }
+            for place in finding.locations {
+                let place = place.physical_location;
+                let mut file = place.artifact_location.uri;
+                if !listed.contains(&file) {
+                    // Fallow writes only these two characters of a path in another form.
+                    file = file.replace("%5B", "[").replace("%5D", "]");
+                }
+                if finding.rule_id != COPY || !generated.contains(&file) {
+                    let line = place.region.and_then(|region| region.start_line);
+                    places.insert((file, line, finding.rule_id.clone()));
+                }
+            }
+        }
+    }
+    // One fault can have several places in the report, but none can be left out.
+    let least = facts.check.total_issues + facts.health.findings.len();
+    if copies != facts.dupes.stats.clone_instances || others < least {
+        return Err("the two reports of Fallow do not hold the same findings".into());
+    }
+    Ok(places)
+}
+
+/// What a project can still use to hide a finding from Fallow: a comment in a source file, a
+/// plugin that names each file as a start of the program, and an ignore file.
+fn hiding(
+    root: &Path,
+    sources: &BTreeSet<String>,
+    unread: &BTreeSet<String>,
+) -> Result<Places, CheckError> {
+    let mut places = Places::new();
+    for file in sources {
+        let bytes = git::read_project_file(root, file)
+            .ok_or_else(|| CheckError(format!("{file} is not a regular file of the project")))?;
+        for (number, line) in (1..).zip(bytes.split(|byte| *byte == b'\n')) {
+            let mut parts = line.windows(COMMENT.len());
+            if parts.any(|part| part == COMMENT.as_bytes()) {
+                places.insert((file.clone(), Some(number), COMMENT.to_owned()));
+            }
+        }
+    }
+    for (folder, start) in [("", PLUGIN_START), (PLUGIN_FOLDER, "")] {
+        for name in names(&root.join(folder))? {
+            if name.starts_with(start) {
+                let path = Path::new(folder).join(name);
+                places.insert((git::shown(&path), None, "fallow/plugin".to_owned()));
+            }
+        }
+    }
+    for folder in unread
+        .iter()
+        .flat_map(|file| Path::new(file).ancestors().skip(1))
+    {
+        let path = folder.join(IGNORE_FILE);
+        if fs::symlink_metadata(root.join(&path)).is_ok() {
+            places.insert((git::shown(&path), None, "fallow/ignore-file".to_owned()));
+        }
+    }
+    Ok(places)
+}
+
+fn names(folder: &Path) -> Result<Vec<String>, CheckError> {
+    match fs::read_dir(folder) {
+        Ok(entries) => entries
+            .map(|entry| Ok(git::shown(Path::new(&entry.map_err(io)?.file_name()))))
+            .collect(),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(io(error)),
+    }
+}
+
+/// Judges dead code, copies and complexity in the whole project. It needs no result of a test.
+pub fn run(
+    fallow: &Path,
+    root: &Path,
+    sources: &BTreeSet<String>,
+    generated: &BTreeSet<String>,
+    mut output: impl FnMut(Command) -> std::io::Result<Output>,
+) -> Result<Outcome, CheckError> {
+    let sources: BTreeSet<String> = sources
+        .iter()
+        .filter(|file| tsc::is_source(file))
+        .cloned()
+        .collect();
+    if sources.is_empty() {
+        return Ok(Outcome::Pass);
+    }
+    let own = TempFolder::create("hard-eng-fallow")?;
+    let (settings, facts) = (
+        own.path().join("fallow.json"),
+        own.path().join("facts.json"),
+    );
+    fs::write(&settings, SETTINGS).map_err(io)?;
+    let command = || {
+        let mut command = work::tool_command(fallow, root);
+        command
+            .env("FALLOW_TELEMETRY_DISABLED", "1")
+            .env("FALLOW_UPDATE_CHECK", "off")
+            .args([
+                "--root",
+                ".",
+                "--quiet",
+                "--no-cache",
+                "--max-file-size",
+                "0",
+            ])
+            .arg("--config")
+            .arg(&settings);
+        command
+    };
+    let mut list = command();
+    list.args(["--format", "json", "list", "--files"]);
+    let listed = output(list).map_err(io)?;
+    if !listed.status.success() {
+        return Ok(Outcome::Invalid(
+            "Fallow could not list the files of the project".into(),
+        ));
+    }
+    let mut judge = command();
+    judge
+        .args(["--no-production", "--no-baseline", "--no-package-baselines"])
+        .args(["--format", "sarif", "--json-file"])
+        .arg(&facts);
+    let done = output(judge).map_err(io)?;
+    let answers = Answers {
+        listed: str::from_utf8(&listed.stdout).unwrap_or_default(),
+        code: done.status.code(),
+        findings: str::from_utf8(&done.stdout).unwrap_or_default(),
+        facts: &fs::read_to_string(&facts).unwrap_or_default(),
+    };
+    Ok(match judged(&answers, &sources, generated) {
+        Ok((mut places, unread)) => {
+            places.extend(hiding(root, &sources, &unread)?);
+            outcome(places)
+        }
+        Err(why) => Outcome::Invalid(why),
+    })
+}
