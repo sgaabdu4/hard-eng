@@ -430,6 +430,26 @@ fn a_text_that_hides_a_finding_is_named_in_code_and_not_in_a_record() -> Fine {
     Ok(())
 }
 
+/// After a change of branch, Git leaves the ignored files of a package that this branch does not have.
+#[test]
+fn a_folder_with_only_ignored_files_is_no_package_that_misses_its_manifest() -> Fine {
+    let project = Project::new("dead-left-folder")?;
+    project.repo.append(LIST, "\n// one more line\n")?;
+    project.write(
+        "packages/old/node_modules/kit/index.js",
+        "module.exports = 1;\n",
+    )?;
+    project.passes()?;
+    project.write("packages/old/src/one.ts", "console.log(1);\n")?;
+    let all = said(&project.check()?);
+    assert!(
+        all.contains("dead-code: the result cannot be trusted")
+            && all.contains("packages/old (glob-matched-no-package-json"),
+        "{all}"
+    );
+    Ok(())
+}
+
 #[test]
 fn a_script_in_a_hidden_folder_is_read_and_is_not_called_unused() -> Fine {
     let project = Project::new("dead-dot-folder")?;
