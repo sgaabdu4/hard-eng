@@ -68,6 +68,7 @@ Causes, checked in the code:
 | Head check still runs | Review decision | Stack base differs | Result |
 | --- | --- | --- | --- |
 | yes, author | any | any | the words of the base |
+| yes, another author | none or approved | any | the words that an author gets |
 | no | none or approved | no | the first unmet: head check, then merge rule, then "not an outstanding required review" with the note that no other cause is reported |
 | no | other | no | the words of the base |
 | no | any, base refuses, a cause is found by the rows above | yes | that cause first, then the stack base and the unstack step, only as a condition |
@@ -89,7 +90,7 @@ Causes, checked in the code:
 
 | Count in the command | Last count in `PYTEST_ADDOPTS`, else the settings file | Result |
 | --- | --- | --- |
-| automatic | any | as on the base, which includes unchanged when `PYTEST_ADDOPTS` is set |
+| automatic | any | as on the base, which includes unchanged when `PYTEST_ADDOPTS` is set; a word that names no existing path and no argument file, such as the value of `--log-level`, no longer stops the cap |
 | fixed, also when it is only joined to short options as in `-vn4` | any | unchanged, no read |
 | none | none or fixed | unchanged, no memory read |
 | none | automatic | the cap, when every stop of the base allows it for all the words together |
@@ -131,6 +132,7 @@ Execution: One builder made the four fixes in the order #1658, #1596, #1458, #14
 - Existing words that stay: `tests/test_shipping.py` needs "required review" in the refusal when no review is required and all checks pass. The sentence says that the block is not a review, so it stays, with a note after it.
 - Deleting: the sweep removes whole folders. The table above is closed, and the live-change folder is named as kept in the test. A linked `tree` inside a red-proof folder is never given to Git.
 - Shared reach: every installed project gets the wider sweep at its next update run. A folder that a run uses for more than 24 hours with no change at its top level can go, as on the base.
+- Limit: a run whose option value is also a folder with an own settings file, as in `--ignore tests`, keeps the command when the two readings differ.
 - Cost: a tests gate with no count in its command opens its pytest settings file one time more; no other run opens a file more. The recorder in `tests/test_temp_budget.py::test_one_case_for_each_line_of_the_closed_rule_keeps_the_command` watches the reader for named paths only, so it does not see that read; `tests/test_worker_cap_settings.py::test_a_run_with_no_count_in_its_command_opens_its_settings_file_one_time` counts it. The sweep makes at most five file status calls for a folder with a word new to it and as many as the base for each other one, and starts Git only for an old red-proof tree. A failed fetch can take the time of two.
 - Boundary: the stack text uses only `stack.base.ref`. The person puts in the stack number.
 - Recovery: revert the fix commits of the issue; each issue stands alone.

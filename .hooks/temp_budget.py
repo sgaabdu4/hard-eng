@@ -79,6 +79,19 @@ def own_launcher(words: list[str]) -> bool:
     return False
 
 
+def path_words(words: list[str], directory: Path) -> set[int] | None:
+    """The indexes of the words that name a test path; None when another word names an argument file, which can hold any option, or a path that the reader does not take. Pytest looks for its settings file only beside paths that exist, so each other word, such as the value of `--log-level`, changes nothing."""
+    from zone_rerun import pytest_word_indexes
+
+    found, others = pytest_word_indexes(words, directory)
+    unread = any(
+        words[index].startswith("@")
+        or (directory / words[index].split("::")[0]).exists()
+        for index in others
+    )
+    return None if unread else found
+
+
 def settings_options(words: list[str], directory: Path) -> list[str] | None:
     """The addopts of the settings file that a pytest run with these words reads; None when Hard Eng cannot tell which file that is."""
     from shard_discovery import (
@@ -87,23 +100,31 @@ def settings_options(words: list[str], directory: Path) -> list[str] | None:
         pytest_addopts,
         pytest_config_for_paths,
     )
-    from zone_rerun import _moves_pytest_config, pytest_word_indexes
+    from zone_rerun import _moves_pytest_config
 
-    found, rejected = pytest_word_indexes(words, directory)
+    found = path_words(words, directory)
     if (
-        rejected
+        found is None
         or _moves_pytest_config(words)
         or any(override_given(words, index) for index in range(len(words)))
     ):
         return None
-    if not found:
-        return pytest_addopts(directory)[1]
-    paths = [directory / words[index].split("::")[0] for index in sorted(found)]
-    _, name, table = pytest_config_for_paths(directory, paths)
-    if not name and len(paths) > 1:
-        # pytest then takes the first settings file that each named path finds.
-        return None
-    return _addopts_from_table(table)
+
+    def options_beside(indexes: set[int]) -> list[str] | None:
+        if not indexes:
+            return pytest_addopts(directory)[1]
+        paths = [directory / words[index].split("::")[0] for index in sorted(indexes)]
+        _, name, table = pytest_config_for_paths(directory, paths)
+        if not name and len(paths) > 1:
+            # pytest then takes the first settings file that each named path finds.
+            return None
+        return _addopts_from_table(table)
+
+    # A path behind an option can be the value of that option, as in `-k tests`.
+    values = {index for index in found if index and words[index - 1].startswith("-")}
+    options = options_beside(found)
+    same = not values or options == options_beside(found - values)
+    return options if same else None
 
 
 def read_in_full(
@@ -133,12 +154,10 @@ def read_in_full(
             return False
         if counted:
             return True
-        from zone_rerun import pytest_word_indexes
-
         return (
             worker_count([*settings, *words]) in AUTOMATIC
             and not count_in_short_options(settings)
-            and not pytest_word_indexes(settings, directory)[1]
+            and path_words(settings, directory) is not None
         )
     except (OSError, ValueError):
         # A word that is too long for a file name cannot be looked up as a path.
