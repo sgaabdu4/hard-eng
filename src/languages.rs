@@ -2,6 +2,7 @@
 
 mod python;
 mod python_types;
+mod python_version;
 mod shell;
 mod switch_offs;
 mod workflows;
