@@ -39,6 +39,8 @@ def stop_reason(repository: Path, line: str) -> str:
         "- A span ``with ` and excluded by the user`` in it.",
         '| `a"b` | "excluded by the user" | passes |',
         '- The 7" screen shows "excluded by the user" in grey.',
+        "- E2E lines and Sources lines may hold `N/A — user, <reason>`.",
+        "- [ ] " * 40 + "it reads `excluded by the user`.",
     ],
 )
 def test_a_line_that_only_names_the_mark_passes(repository: Path, line: str) -> None:

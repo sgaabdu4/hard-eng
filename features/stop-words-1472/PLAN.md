@@ -50,7 +50,7 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 
 | Line | Mark outside code spans and quotes | Mark only inside them |
 | --- | --- | --- |
-| starts with `Sources:`, `E2E` or `Real service` after list, tick and emphasis marks | words are checked | words are checked, because the plan check reads the mark there too |
+| starts with `Sources:`, `E2E:` or `Real service:` after list, tick and emphasis marks | words are checked | words are checked, because the plan check reads the mark there too |
 | any other line | words are checked | passes |
 
 A quote opens after a character that is no letter or digit and closes before one, so an inch mark opens no quote. Code spans and quotes are read from left to right.
