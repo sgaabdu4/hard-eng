@@ -106,6 +106,7 @@ pub mod store;
 mod stored_proof;
 mod supply;
 pub mod test_calls;
+pub mod test_rules;
 pub mod tools;
 pub mod tsc;
 mod unjudged;
