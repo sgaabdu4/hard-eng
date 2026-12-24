@@ -431,6 +431,7 @@ fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
         (jobs::DART_FORMAT, None),
         (jobs::DART_TEST, None),
         (jobs::DART_COVERED, Some(jobs::DART_TEST)),
+        (jobs::DESIGN, None),
     ];
     assert_eq!(
         names,
