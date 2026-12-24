@@ -1253,6 +1253,11 @@ fn a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once()
     let both = owed("js-test, changed-lines-covered");
     assert_eq!(session.told()?, both);
     assert_eq!(session.turn_end()?, Value::Null, "told once in a session");
+    let fine = fs::read(repo.root.join(LIST))?;
+    repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+    session.blocked()?;
+    fs::write(repo.root.join(LIST), fine)?;
+    assert_eq!(session.turn_end()?, Value::Null, "nor after a repair");
     let records = repo.xdg.join("hard-eng/records");
     fs::remove_dir_all(&records)?;
     session.id = "next".into();
