@@ -78,6 +78,14 @@ fn command(args: &[String]) -> ExitCode {
         ["delivered", rest @ ..] => crate::delivered::command(rest),
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
         ["old", rest @ ..] => crate::old::command(rest),
+        ["pin", rest @ ..] => crate::pin::command(rest, |root| {
+            let args = JobArgs {
+                root,
+                base: crate::git::EMPTY_TREE.to_owned(),
+                records: None,
+            };
+            prepare_job(args, bun_tools)
+        }),
         ["version-only", rest @ ..] => crate::version_only::command(rest),
         ["versions", rest @ ..] => crate::versions::command(rest),
         ["apps", rest @ ..] => crate::apps::command(rest, pinned_bun),

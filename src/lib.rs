@@ -73,6 +73,7 @@ pub mod owed;
 mod own_format;
 mod own_rules;
 pub mod packages;
+mod pin;
 mod plain;
 pub mod plan_run;
 mod plan_text;

@@ -2,20 +2,23 @@
 //! request must clear.
 
 mod first;
+mod renew;
 mod set;
 
 use crate::debt::{self, Cohort, Estimate, Fault, Inputs, Kind, Row};
 use crate::git::{self, TreeHasher, shell_word};
+use crate::pin;
 use crate::version_only::{self, Answer};
 use crate::whole::some;
 use crate::work::{CheckError, io};
-use first::FILE;
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+pub(crate) use first::FILE;
+pub(crate) use renew::{Fate, Judged, fitting, judge, wanted};
 pub(crate) use set::{Place, Set};
 use set::{Stored, stored, stored_of};
 
@@ -287,6 +290,40 @@ fn counted_once_more(cohorts: &[Cohort]) -> Vec<Cohort> {
     raised.collect()
 }
 
+/// The first counts of the base commit and those of the present files.
+pub(crate) struct Ground {
+    pub(crate) base: Vec<Cohort>,
+    pub(crate) present: Option<Vec<Cohort>>,
+}
+
+pub(crate) fn ground(root: &Path, base: &str, tip: &str) -> Result<Ground, CheckError> {
+    if tip != base && at(root, base)?.is_none() && at(root, tip)?.is_some() {
+        return Err(CheckError(later(tip)));
+    }
+    Ok(Ground {
+        base: at(root, base)?.unwrap_or_default(),
+        present: here(root)?,
+    })
+}
+
+/// The findings of the last finished run of this program over this tree.
+pub(crate) fn known(root: &Path, tree: &str) -> Result<Option<Set>, CheckError> {
+    Ok(match stored(root, tree)? {
+        Stored::Set(set) => Some(set),
+        Stored::None | Stored::Damaged(_) => None,
+    })
+}
+
+/// Writes the first counts of a moved version in place of those of the base commit.
+pub(crate) fn renew(root: &Path, cohorts: &[Cohort]) -> Result<(), CheckError> {
+    if git::is_ignored(root, Path::new(FILE))? {
+        return Err(CheckError(format!(
+            "nothing is written, because Git ignores {FILE}"
+        )));
+    }
+    write(root, cohorts, false).map(|_| ())
+}
+
 /// Writes the file. The stored findings of the files before it are also those of the files with
 /// it, because no job judges this file, and Git shows that nothing else differs.
 fn write(root: &Path, cohorts: &[Cohort], is_new: bool) -> Result<bool, CheckError> {
@@ -408,6 +445,12 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     if is_there(root) && !git::is_project_file(root, FILE) {
         return Err(refused("", "it is not a regular file"));
     }
+    let cohorts = match (renewal(root, &from, &cohorts, asked)?, here(root)) {
+        (Renewal::Known(judged, _), Ok(present)) => {
+            fitting(&judged, present.as_deref().unwrap_or_default()).unwrap_or(cohorts)
+        }
+        _ => cohorts,
+    };
     let raised = counted_once_more(&cohorts);
     let is_known = write(root, &raised, false)?;
     let mut lines = vec![format!(
@@ -423,6 +466,43 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         lines,
         is_free: true,
     })
+}
+
+/// What a moved `hard-eng.lock` means for the first counts.
+enum Renewal {
+    /// The program stays, so the first counts of the base commit hold.
+    None,
+    /// What this version gives, and the command that writes it.
+    Known(Vec<Judged>, String),
+    NotKnown(Vec<String>),
+}
+
+/// A first count rises only here: the lock names this program, the lock of the base commit names
+/// another one, and a finished run of this program over the base commit is stored.
+fn renewal(
+    root: &Path,
+    base: &str,
+    cohorts: &[Cohort],
+    asked: &Asked,
+) -> Result<Renewal, CheckError> {
+    match pin::is_moved(root, base) {
+        Ok(false) => return Ok(Renewal::None),
+        Ok(true) => {}
+        Err(why) => return Ok(Renewal::NotKnown(vec![why])),
+    }
+    let step = pin::step(&asked.base, &asked.root_flag());
+    let Some(of_base) = known(root, &git::tree_of(root, base)?)? else {
+        return Ok(Renewal::NotKnown(vec![
+            format!(
+                "{} moves the program, and it is not known what this version finds on the base commit",
+                pin::LOCK
+            ),
+            format!("Next step: {step}"),
+        ]));
+    };
+    let of_present = known(root, &TreeHasher::new(root).hash()?)?;
+    let judged = judge(cohorts, &of_base, of_present.as_ref()).map_err(CheckError)?;
+    Ok(Renewal::Known(judged, step))
 }
 
 /// A complete set has no finding of a rule that it does not name.
@@ -679,7 +759,39 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
             now.beyond(base)
         ));
     }
-    let (named, kind) = asked.kind(root, &base, &tree, &mut lines)?;
+    let renewal = renewal(root, &base, &cohorts, asked)?;
+    let (named, kind) = if asked.kind.is_none() && matches!(renewal, Renewal::Known(..)) {
+        lines.push(format!(
+            "the kind is {VERSION_ONLY}, because this change moves {}",
+            pin::LOCK
+        ));
+        (VERSION_ONLY, Kind::VersionOnly)
+    } else {
+        asked.kind(root, &base, &tree, &mut lines)?
+    };
+    let cohorts = match renewal {
+        Renewal::None => cohorts,
+        Renewal::NotKnown(why) => {
+            lines.extend(why);
+            return Ok(Said {
+                lines,
+                is_free: false,
+            });
+        }
+        Renewal::Known(judged, step) => {
+            let Some(held) = fitting(&judged, present.as_deref().unwrap_or_default()) else {
+                lines.push(format!(
+                    "{FILE} is not that of the base commit with what this version finds there"
+                ));
+                lines.push(format!("Next step: {step}"));
+                return Ok(Said {
+                    lines,
+                    is_free: false,
+                });
+            };
+            held
+        }
+    };
     let is_same = present.as_ref() == Some(&cohorts);
     let is_counted = present.as_ref() == Some(&counted_once_more(&cohorts));
     let count = format!("hard-eng old count{}{flag}", asked.base_flag());
