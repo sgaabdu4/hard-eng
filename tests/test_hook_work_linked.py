@@ -7,11 +7,10 @@ from conftest import init
 from test_hook_work import (
     case_repository,
     hooks_repository,
+    quiet_calls,
     run_command,
     write_hooks,
 )
-
-import hook_work
 
 CHECKED = "if {negate}os.path.isfile(Path.cwd() / '.git'):\n        {then}"
 START = "subprocess.run(['git', '--version'], capture_output=True)"
@@ -115,8 +114,7 @@ def test_a_true_rise_in_linked_calls_still_fails_after_more_runs(
 def test_linked_calls_that_fit_make_no_extra_run(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # These small runs differ by 7 calls under load, which would rightly count again.
-    monkeypatch.setattr(hook_work, "CALL_SHARE", 100)
+    quiet_calls(monkeypatch)
     said, starts = stepped_run(tmp_path, capsys, 0)
     assert "counts head <= base: yes" in said
     assert starts == 3 * (1 + 2)

@@ -149,6 +149,18 @@ def test_a_quoted_ready_says_when_it_was_true(installed: Path, spawned: Path) ->
     )
 
 
+def test_a_quoted_ready_is_judged_before_the_lines_after_it(
+    installed: Path, spawned: Path
+) -> None:
+    ready = f"earlier: {update_runner.ready_message('b' * 40)}"
+    result = installed / update_runner.RESULT_FILE
+    result.parent.mkdir(exist_ok=True)
+    result.write_text(f"{ready}\nTidy: removed 1 branches\n")
+    message = update_runner.start_update(installed)
+    assert worker_record(spawned)
+    assert f"{ready}{update_runner.READY_THEN}\nTidy: removed" in message
+
+
 def test_running_update_is_reported_not_duplicated(
     installed: Path, spawned: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
