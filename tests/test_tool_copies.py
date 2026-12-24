@@ -173,3 +173,126 @@ def test_a_report_that_cannot_be_read_keeps_its_own_error(tmp_path: Path) -> Non
     gate: Gate = {"name": "unused", "command": ["fallow"]}
     with pytest.raises((ValueError, AttributeError, TypeError)):
         checked_fallow(report, tmp_path, gate, ["fallow"])
+
+
+def project_files(root: Path, files: dict[str, object]) -> None:
+    for name, content in files.items():
+        text = content if isinstance(content, str) else json.dumps(content)
+        (root / name).write_text(text)
+
+
+RANGE: dict[str, object] = {"devDependencies": {"fallow": "^3.0.0"}}
+OWN_PINS: dict[str, dict[str, object]] = {
+    "manifest": {"package.json": {"devDependencies": {"fallow": OLD}}},
+    "bun.lock": {
+        "package.json": RANGE,
+        "bun.lock": f'{{"packages": {{"fallow": ["fallow@{OLD}", "", {{}}, "sha"],}},}}',
+    },
+    "package-lock": {
+        "package.json": RANGE,
+        "package-lock.json": {"packages": {"node_modules/fallow": {"version": OLD}}},
+    },
+    "pnpm": {
+        "package.json": RANGE,
+        "pnpm-lock.yaml": "importers:\n\n  .:\n    devDependencies:\n      fallow:\n"
+        f"        specifier: ^3.0.0\n        version: {OLD}\n",
+    },
+}
+
+
+def judged(root: Path) -> str:
+    """The refusal of the report that the gate of `fallow_gate` writes, or nothing."""
+    from tool_copies import refuse_other_version
+
+    try:
+        refuse_other_version(root / "wrote.json", root)
+    except ValueError as error:
+        return str(error)
+    return ""
+
+
+@pytest.mark.parametrize("source", list(OWN_PINS))
+def test_a_copy_of_the_version_that_the_project_pins_is_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, source: str
+) -> None:
+    fallow_gate(tmp_path, OLD)
+    project_files(tmp_path, OWN_PINS[source])
+    assert judged(tmp_path) == ""
+    monkeypatch.setitem(TOOL_VERSIONS, "fallow", "99.0.0")
+    assert judged(tmp_path) == ""
+
+
+@pytest.mark.parametrize("ci", ["", "true"])
+def test_a_copy_that_matches_neither_pin_is_refused_in_words_that_are_true_in_ci(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ci: str
+) -> None:
+    path = fallow_gate(tmp_path, OLD)
+    project_files(tmp_path, {"package.json": {"devDependencies": {"fallow": "3.50.0"}}})
+    monkeypatch.setenv("CI", ci)
+    said = judged(tmp_path)
+    assert f"fallow {OLD} ran from {path}" in said
+    assert f"Hard Eng pins fallow {PIN}" in said
+    assert "this project pins fallow 3.50.0" in said
+    assert "CI gets" not in said
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["bash", "-c", "node_modules/.bin/no-such-tool"],
+        ["bash", "-c", "./no-such-tool test"],
+    ],
+    ids=["bash-bin", "bash-local"],
+)
+def test_the_missing_program_is_read_from_bash_paths(
+    tmp_path: Path, command: list[str]
+) -> None:
+    from tool_copies import missing_program
+
+    done = subprocess.run(
+        command, capture_output=True, text=True, check=False, cwd=tmp_path
+    )
+    assert done.returncode == 127
+    name = missing_program(done.stderr)
+    assert name is not None
+    assert name.endswith("no-such-tool")
+
+
+@pytest.mark.parametrize(
+    ("said", "name"),
+    [
+        (
+            "timeout: failed to run command 'no-such-tool': No such file or directory",
+            "no-such-tool",
+        ),
+        (
+            "timeout: failed to run command ‘no-such-tool’: No such file or directory",
+            "no-such-tool",
+        ),
+        ("nice: 'no-such-tool': No such file or directory", "no-such-tool"),
+        ("nice: ‘no-such-tool’: No such file or directory", "no-such-tool"),
+        (
+            "timeout: failed to execute process: No such file or directory (os error 2)",
+            None,
+        ),
+        ("nice: No such file or directory", None),
+    ],
+)
+def test_a_starter_that_names_the_missing_program_is_read(
+    said: str, name: str | None
+) -> None:
+    """The words of GNU `timeout` and `nice`, plain and in a UTF-8 locale, and of the Rust ones, which name no program."""
+    from tool_copies import missing_program
+
+    assert missing_program(f"{said}\n") == name
+
+
+def test_the_missing_program_of_an_env_shebang_is_read(tmp_path: Path) -> None:
+    from tool_copies import missing_program
+
+    script = tmp_path / "start"
+    script.write_text("#!/usr/bin/env no-such-tool\n")
+    script.chmod(0o755)
+    done = subprocess.run([str(script)], capture_output=True, text=True, check=False)
+    assert done.returncode == 127
+    assert missing_program(done.stderr) == "no-such-tool"
