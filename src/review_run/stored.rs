@@ -121,6 +121,7 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
         git::resolve(root, &format!("refs/heads/{branch}")).is_ok_and(|tip| tip == head)
     };
     let (mut clean, mut open, mut outdated) = (false, None, None::<(&String, &Round, usize)>);
+    let (mut documents, mut is_own_open) = (None, false);
     for Record { branch, lives, .. } in &records {
         for life in lives {
             let Some(round) = life.rounds.last() else {
@@ -146,12 +147,22 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
                 }
             } else if own.contains(read) || stands_here(branch) {
                 let points = open_points(life)?;
-                if outdated.is_none_or(|(.., most)| points >= most) {
+                is_own_open |= points > 0 && stands_here(branch);
+                // Git can have lost a read head that HEAD no longer holds.
+                if points == 0
+                    && from == start
+                    && own.contains(read)
+                    && is_documents_since(root, read, head).map_err(fault)?
+                {
+                    documents = Some((branch, round, points));
+                } else if outdated.is_none_or(|(.., most)| points >= most) {
                     outdated = Some((branch, round, points));
                 }
             }
         }
     }
+    // Such a round holds for the head, so no open point of another branch on an older commit hides it.
+    let outdated = documents.filter(|_| !is_own_open).or(outdated);
     if !clean
         && open.is_none()
         && outdated.is_none_or(|(.., points)| points == 0)

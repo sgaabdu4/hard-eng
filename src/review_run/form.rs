@@ -1,4 +1,4 @@
-use crate::forms::is_path;
+use crate::forms::{is_path, told_faults};
 use serde_json::{Map, Value};
 
 const KINDS: [&str; 2] = ["must_fix", "worth_fixing"];
@@ -9,7 +9,17 @@ pub(super) fn faults(text: &str) -> Vec<String> {
         return vec!["it is not one JSON object".to_owned()];
     };
     let mut found = fields("the reply", &reply, &["findings"], &["diff", "end"]);
-    let Some(Value::Array(findings)) = reply.get("findings") else {
+    for field in ["diff", "end"] {
+        let is_text = |text: &Value| text.is_string() || text.is_null();
+        if reply.get(field).is_some_and(|text| !is_text(text)) {
+            found.push(format!("the field {field} of the reply is not a text"));
+        }
+    }
+    let Some(findings) = reply.get("findings") else {
+        return found;
+    };
+    let Value::Array(findings) = findings else {
+        found.push("the field findings of the reply is not a list".to_owned());
         return found;
     };
     for (at, finding) in findings.iter().enumerate() {
@@ -29,16 +39,29 @@ pub(super) fn faults(text: &str) -> Vec<String> {
             ));
         }
         for field in ["claim", "trigger", "remedy"] {
-            if finding.get(field).is_some_and(|text| !text.is_string()) {
-                found.push(format!("the {field} of {name} is not a text"));
+            match finding.get(field) {
+                Some(Value::String(text)) if !told_faults(text).is_empty() => found.push(format!(
+                    "the {field} of {name} needs an ASCII letter or digit, and no control character but a tab or a line end"
+                )),
+                Some(Value::String(_)) | None => {}
+                Some(_) => found.push(format!("the field {field} of {name} is not a text")),
             }
+        }
+        if finding.get("point").is_some_and(|point| !is_number(point)) {
+            found.push(format!(
+                "the field point of {name} is not a whole number from 1"
+            ));
         }
         if let Some(place) = finding.get("place") {
             found.extend(place_faults(&format!("the place of {name}"), place));
         }
-        if let Some(Value::Array(places)) = finding.get("other_places") {
-            let place = |place| place_faults(&format!("another place of {name}"), place);
-            found.extend(places.iter().flat_map(place));
+        match finding.get("other_places") {
+            Some(Value::Array(places)) => {
+                let place = |place| place_faults(&format!("another place of {name}"), place);
+                found.extend(places.iter().flat_map(place));
+            }
+            Some(_) => found.push(format!("the field other_places of {name} is not a list")),
+            None => {}
         }
     }
     found
@@ -56,11 +79,16 @@ fn place_faults(name: &str, place: &Value) -> Vec<String> {
             "the file of {name} is not a name as the brief writes it: {file}"
         ));
     }
-    let is_line = |line: &Value| line.is_null() || line.as_u64().is_some_and(|line| line > 0);
-    if place.get("line").is_some_and(|line| !is_line(line)) {
+    if place.get("line").is_some_and(|line| !is_number(line)) {
         found.push(format!("the line of {name} is not a whole number from 1"));
     }
     found
+}
+
+/// A line or a point, which can also be left out as null.
+fn is_number(value: &Value) -> bool {
+    let number = value.as_u64().and_then(|number| u32::try_from(number).ok());
+    value.is_null() || number.is_some_and(|number| number > 0)
 }
 
 fn fields(name: &str, given: &Map<String, Value>, needed: &[&str], free: &[&str]) -> Vec<String> {

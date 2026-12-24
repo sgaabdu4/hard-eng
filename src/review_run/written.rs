@@ -37,7 +37,8 @@ pub(super) fn written(change: &Change, args: &Args) -> Result<Vec<String>, GitEr
 pub(super) fn without(patch: Vec<u8>, files: &[String]) -> Vec<u8> {
     let headers: Vec<String> = files
         .iter()
-        .map(|file| format!("diff --git a/{file} b/{file}\n"))
+        .filter_map(|file| git::name_of(file))
+        .map(|name| format!("diff --git a/{name} b/{name}\n"))
         .collect();
     if headers.is_empty() {
         return patch;
