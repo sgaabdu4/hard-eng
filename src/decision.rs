@@ -43,6 +43,7 @@ pub enum Reason {
     NotOpen(String),
     OtherRepository(String),
     Fork(Option<String>),
+    Prototype(String),
     WorkflowChanged(Vec<String>),
     HeadMoved { was: String, now: String },
     BaseMoved { was: String, now: String },
@@ -82,6 +83,7 @@ impl Reason {
             Reason::NotOpen(_) => "not-open",
             Reason::OtherRepository(_) => "other-repository",
             Reason::Fork(_) => "fork",
+            Reason::Prototype(_) => "prototype",
             Reason::WorkflowChanged(_) => "workflow-changed",
             Reason::HeadMoved { .. } => "head-moved",
             Reason::BaseMoved { .. } => "base-moved",
@@ -122,6 +124,7 @@ impl Reason {
             Reason::OtherRepository(name) => format!("the pull request belongs to {name}, not to the repository asked for"),
             Reason::Fork(None) => "the head repository is gone or hidden; only a pull request inside one repository is supported".into(),
             Reason::Fork(Some(name)) => format!("the head repository is {name}; only a pull request inside one repository is supported"),
+            Reason::Prototype(branch) => format!("the head branch {branch:?} is a prototype branch, and nothing ships from it. Next step: build the change again on a task branch from the base branch, and open a new pull request from it"),
             Reason::WorkflowChanged(files) => format!(
                 "a person decides: this pull request adds, changes or removes {}, and a pull request cannot change its own judge",
                 files.join(", ")
@@ -242,7 +245,12 @@ pub fn pull_gate(repo: &str, first: &Pull) -> Option<Reason> {
     if !head_repo.is_some_and(|name| name.eq_ignore_ascii_case(repo)) {
         return Some(Reason::Fork(head_repo.map(str::to_owned)));
     }
-    None
+    let prototype = first.head.git_ref.as_deref().filter(|branch| {
+        branch
+            .split_once('/')
+            .is_some_and(|(part, _)| part.eq_ignore_ascii_case("proto"))
+    });
+    prototype.map(|branch| Reason::Prototype(branch.to_owned()))
 }
 
 fn pull_problem(facts: &Facts<'_>) -> Option<Reason> {

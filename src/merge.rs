@@ -4,11 +4,13 @@ use crate::decision::Decision;
 use crate::forms::is_object_id;
 use crate::git;
 use crate::host::Host;
-use crate::host_write::{Put, WriteHost};
+use crate::host_write::{MergePull, Put, WriteHost};
+use std::path::Path;
 use std::process::ExitCode;
 
 const NOTHING: &str = "Nothing was merged.";
 const RIGHTS: &str = "merge pull requests (contents: write) and read pull requests and actions";
+const UNPROVED: &str = "The cause is not proved beyond what the host says.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Method {
@@ -63,10 +65,11 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
         host,
         head: &judged.head,
     };
-    landing.may_start(&judged.base).map_err(not_merged)?;
+    let branch = landing.may_start(&judged.base).map_err(not_merged)?;
     let tree = git::tree_of(&config.root, &judged.head).map_err(|error| not_merged(error.0))?;
     let commit = landing.merged_commit()?;
     let told = landing.read_back(&commit, &tree)?;
+    let told = format!("{told}. {}", still_to_come(config, &branch));
     Ok(if judged.settled.is_read {
         told
     } else {
@@ -74,12 +77,37 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
     })
 }
 
+fn still_to_come(config: &decide::Config, branch: &str) -> String {
+    let decide::Config {
+        repo, pull, root, ..
+    } = config;
+    let root = if root == Path::new(".") {
+        String::new()
+    } else {
+        format!(" --root {}", git::shell_word(root))
+    };
+    format!(
+        "The run of the base branch {} on it is still to come: `hard-eng delivered --repo {repo} --pr {pull}{root}`",
+        branch.escape_default()
+    )
+}
+
 fn not_merged(why: String) -> Vec<String> {
     vec![why, NOTHING.into()]
 }
 
 impl Landing<'_> {
-    fn may_start(&self, base: &str) -> Result<(), String> {
+    fn only_owner(&self, found: &MergePull) -> Option<String> {
+        let repo = &self.config.repo;
+        let branch = &found.base.git_ref;
+        let author = &found.user.as_ref()?.login;
+        let proved = self.host.only_the_author_could_review(repo, branch, author);
+        matches!(proved, Ok(true)).then(|| format!(
+            "review-only-owner: the base branch {branch:?} asks for an approving review, and {author:?}, who wrote the pull request, is the only account that can write to {repo}. Nobody can approve their own pull request, and hard-eng never uses an administrator's bypass. Next step for a person: give a second account write access and let it approve, then run the command again."
+        ))
+    }
+
+    fn may_start(&self, base: &str) -> Result<String, String> {
         const UPDATE: &str = "Next step: bring the branch up to date with its base branch, push, let the checks run, then run the command again.";
         let decide::Config {
             repo, pull, root, ..
@@ -89,18 +117,38 @@ impl Landing<'_> {
             return Err("draft: the pull request is a draft. Next step: mark it as ready for review, then run the command again.".into());
         }
         let branch = &found.base.git_ref;
+        if let Some(stack) = found
+            .stack
+            .as_ref()
+            .filter(|stack| stack.base.git_ref != *branch)
+        {
+            let leave = stack.number.map_or_else(
+                || "take it out of the stack on the pull request's page".to_owned(),
+                |number| format!("take it out of the stack with gh api --method POST repos/{repo}/stacks/{number}/unstack"),
+            );
+            return Err(format!(
+                "stack: the pull request is in a stack with base {:?}, and its own base is {branch:?}, so the rules and checks of the base of the stack apply to it, and no check here judged for them. Next step: {leave}, push a new commit, let the checks run, then run the command again.",
+                stack.base.git_ref
+            ));
+        }
         let tip = self.host.tip(repo, branch).map_err(|error| error.0)?;
         if tip != base {
             return Err(format!(
                 "base-moved: the base branch {branch:?} is at {tip:?}, and the checks ran against {base}. {UPDATE}"
             ));
         }
-        match git::merge_base(root, base, self.head) {
-            Ok(shared) if shared == base => Ok(()),
-            _ => Err(format!(
+        if !git::merge_base(root, base, self.head).is_ok_and(|shared| shared == base) {
+            return Err(format!(
                 "behind: this checkout does not show that the head {} holds the base commit {base}, so the merge could give a tree that no check judged. If the checkout does not hold the whole history, fetch it with git fetch --unshallow. {UPDATE}",
                 self.head
-            )),
+            ));
+        }
+        match found.mergeable_state.as_deref() {
+            Some("blocked") => Err(self.only_owner(&found).unwrap_or_else(|| format!(
+                "blocked: the host says that a rule of the base branch {branch:?} is not met. {UNPROVED} The merge was not asked for, because a token with a right to bypass would pass the rule. Next step: open the pull request's page, meet the rule that it names, then run the command again."
+            ))),
+            Some("unknown") => Err("not-computed: the host has not yet worked out if the pull request can be merged. Next step: run the command again.".into()),
+            _ => Ok(branch.clone()),
         }
     }
 
@@ -115,12 +163,17 @@ impl Landing<'_> {
             Put::Unclear(what) => (what, None),
         };
         match self.host.pull(repo, *pull) {
-            Ok(found) if !found.merged => Err(vec![refused.map_or_else(|| format!(
+            Ok(found) if !found.merged => {
+                if let Some(why) = refused.and_then(|_| self.only_owner(&found)) {
+                    return Err(vec![why, format!("{unclear}.")]);
+                }
+                Err(vec![refused.map_or_else(|| format!(
                 "merge-not-seen: {unclear}, and the pull request says that it is not merged. The host can still finish a request that it took. Next step: open the pull request's page; if it is still open there, run the command again."
             ), |status| format!(
-                "merge-refused: {unclear}, and the pull request then said that it is not merged. Next step: {}",
+                "merge-refused: {unclear}, and the pull request then said that it is not merged. {UNPROVED} Next step: {}",
                 step(status)
-            ))]),
+            ))])
+            }
             Ok(found) => found.merge_commit_sha.filter(|id| is_object_id(id)).ok_or_else(|| {
                 vec![format!(
                     "merged-not-read: The merge happened ({unclear}), and the host names no merged commit, so it is not known if the base branch holds the tree that the checks judged. {}",

@@ -1,5 +1,5 @@
 use crate::forms::is_object_id;
-use crate::host::HostError;
+use crate::host::{HostError, PAGE, READ_AGAIN};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::time::Duration;
@@ -19,6 +19,32 @@ pub struct MergePull {
     pub merged: bool,
     pub merge_commit_sha: Option<String>,
     pub base: BaseRef,
+    pub mergeable_state: Option<String>,
+    pub user: Option<Login>,
+    pub stack: Option<Stack>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Stack {
+    pub number: Option<u64>,
+    pub base: BaseRef,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Login {
+    pub login: String,
+}
+
+#[derive(Deserialize)]
+struct Rule {
+    #[serde(rename = "type")]
+    kind: String,
+    parameters: Option<Parameters>,
+}
+
+#[derive(Deserialize)]
+struct Parameters {
+    required_approving_review_count: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -94,9 +120,17 @@ impl WriteHost {
     }
 
     fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, HostError> {
-        let request = self.headers(self.agent.get(format!("{}{path}", self.api)));
-        let (status, body) = read(request.call())
-            .map_err(|_| HostError(format!("GET {path}: no whole answer was read.")))?;
+        let ask = || {
+            let request = self.headers(self.agent.get(format!("{}{path}", self.api)));
+            read(request.call())
+        };
+        let mut answer = ask();
+        if matches!(answer, Ok((500..=599, _))) {
+            std::thread::sleep(READ_AGAIN);
+            answer = ask();
+        }
+        let (status, body) =
+            answer.map_err(|_| HostError(format!("GET {path}: no whole answer was read.")))?;
         if status != 200 {
             return Err(HostError(format!(
                 "GET {path}: the host answered {status}. Next step: check the token's rights (contents: write, pull-requests: read) and the repository name."
@@ -133,6 +167,33 @@ impl WriteHost {
             )));
         }
         Ok(found.tree.sha)
+    }
+
+    /// Whether a rule of `branch` asks for a review, and `author` is the only one who can write.
+    pub fn only_the_author_could_review(
+        &self,
+        repo: &str,
+        branch: &str,
+        author: &str,
+    ) -> Result<bool, HostError> {
+        let rules: Vec<Rule> = self.get(&format!(
+            "/repos/{repo}/rules/branches/{}?per_page={PAGE}",
+            url_path(branch)
+        ))?;
+        let asks = rules.iter().any(|rule| {
+            rule.kind == "pull_request"
+                && rule.parameters.as_ref().is_some_and(|set| {
+                    set.required_approving_review_count
+                        .is_some_and(|count| count > 0)
+                })
+        });
+        if !asks {
+            return Ok(false);
+        }
+        let writers: Vec<Login> = self.get(&format!(
+            "/repos/{repo}/collaborators?permission=push&per_page={PAGE}"
+        ))?;
+        Ok(matches!(writers.as_slice(), [one] if one.login.eq_ignore_ascii_case(author)))
     }
 
     pub fn merge(&self, repo: &str, number: u64, head: &str, method: &str) -> Put {
