@@ -76,6 +76,7 @@ The word `full` without `:` and a route stays prose, so no plan of today asks fo
 
 - [x] Regression: an unchanged plan needs a pair of each changed screen (#1712, Problem) → `tests/test_ui_screens.py::test_an_unchanged_plan_needs_a_pair_of_each_changed_screen`; fix in `.hooks/ui_screens.py`
 - [x] Regression: each pair of the unchanged line is compared (#1712, Suggestion) → `tests/test_ui_screens.py::test_each_pair_of_the_unchanged_line_is_compared`; fix in `.hooks/ui_unchanged.py`
+- [x] Regression: a pair that an editor wrapped over two lines is compared, a pair in a list is read, and a line with no readable pair is refused (second reader) → `tests/test_ui_screens.py::test_a_pair_that_an_editor_wrapped_is_compared`, `tests/test_ui_screens.py::test_an_unchanged_line_with_no_readable_pair_is_refused`, `tests/test_ui_screen_names.py::test_pairs_on_more_lines_are_all_read`; fix in `.hooks/ui_unchanged.py`
 - [x] Regression: a screen with no readable route is named, and the pair line can name its file (start message) → `tests/test_ui_screens.py::test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair`; fix in `.hooks/ui_screens.py`
 - [x] Logic: one pair is enough for a changed part that several screens share (#1712, Suggestion) → `tests/test_ui_screens.py::test_one_pair_is_enough_for_a_part_that_screens_share`
 - [x] Logic: one changed part, one changed screen, a base path, a query and a named page stay accepted → `tests/test_ui_screens.py::test_changes_that_one_pair_proves_stay_accepted`
