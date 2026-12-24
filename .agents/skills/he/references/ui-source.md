@@ -11,13 +11,13 @@ It also names each HTML entry of a client-rendered web app (a page that loads a 
 Only the library styles a part. The full check reads the stylesheets of each web app for two faults:
 
 - Page style over a part = a rule in a stylesheet outside `ui_library` that sets the colour, background, padding, border, corner, shadow or type of a library part.
-  - A rule belongs to a part in two cases. One: a screen gives the class to a part that it imports. Two: the class is in the part's own file, a library stylesheet styles it, and no screen uses it.
+  - A rule belongs to a part in two cases. One: a screen gives the class to a part that it imports. Two: the class is in the part's own file, a library stylesheet styles it, and no screen uses it. A state class that the library styles only together with another class (`.active` in `.tab.active`) belongs to no part alone.
   - To fix it, delete the rule. Then use a variant that the part has, or add a variant to the part.
   - A rule that sets only the place or the size of the part passes, such as `margin`, `grid-area` or `width`. A rule that sets only custom properties (`--name`) also passes.
-- Paint over the parts = 10 or more rules that set a colour, background, border, corner or shadow of library parts under one root switch. A root switch is a class or an attribute on `html`, `body` or `:root`. Stylesheets inside the library count too. Write each part again with the new look, then delete these rules.
+- Paint over the parts = 10 or more rules that set a colour, background, border, corner or shadow of library parts under one root switch. The class of the part is one that no screen uses. A root switch is a class or an attribute on `html`, `body` or `:root`. Stylesheets inside the library count too. Write each part again with the new look, then delete these rules.
   - Two things pass: a switch that changes only token values, and any switch whose name or value holds `dark`, `light` or `contrast`, or has the word `dir`, `rtl`, `ltr`, `lang` or `locale`.
 
-The two rules do not read: `@apply`, a `<style>` block, a CSS module, a tag selector such as `.hero button`, a class that a screen gives to a part from a package import, and a rule for print or forced colours.
+The two rules do not read: `@apply`, a `<style>` block, a CSS module, a Less mixin, an `@at-root` block, a part class inside `:is()` or `:where()`, a tag selector such as `.hero button`, a class that a screen gives to a part from a package import, and a rule for print or forced colours. The rule for a page style also does not read a theme or token file.
 
 In Dart, a library part is a public class that extends a class whose name ends in `Widget`. It may have the word `base`, `final` or `interface` before `class`. It may have type parameters. The base may have an import prefix (`w.StatelessWidget`).
 
