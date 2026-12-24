@@ -273,7 +273,10 @@ fn a_second_faulty_version_of_a_package_is_new() -> Fine {
         )
     })?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    has(&repo.run("check")?, false, &["lodash@4.17.21: GHSA-old"]);
+    let second = repo.run("check")?;
+    has(&second, false, &["lodash@4.17.21: GHSA-old"]);
+    let all = said(&second);
+    assert!(!all.contains("lodash@4.17.20: GHSA-old"), "{all}");
 
     repo.edit("bun.lock", |text| {
         text.replacen(&entry("lodash", "4.17.20"), "", 1)
@@ -332,5 +335,135 @@ fn verify_counts_the_jobs_of_check_that_passed_here() -> Fine {
     store_list(&repo, NONE_KNOWN, 0)?;
     let other = said(&repo.run("verify")?);
     assert!(other.contains("packages (other-inputs)"), "{other}");
+    Ok(())
+}
+
+/// Adds a script to the root `package.json`, which brings no package.
+fn add_script(repo: &Repo) -> Fine {
+    repo.edit("package.json", |text| {
+        text.replacen('{', "{\n  \"license\": \"MIT\",", 1)
+    })
+}
+
+#[test]
+fn each_package_counts_as_new_when_git_ignores_the_lock() -> Fine {
+    let mut repo = project("supply-ignored-lock")?;
+    repo.append(".gitignore", "\nbun.lock\n")?;
+    git(&repo.root, &["rm", "-q", "--cached", "bun.lock"])?;
+    git(&repo.root, &["commit", "-qam", "no lock"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    lock(&repo, &[("lodash", "4.17.20")])?;
+    add_script(&repo)?;
+    store_list(&repo, &format!("{LODASH} GHSA-new CWE-79\n"), 0)?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    has(&repo.run("check")?, false, &["lodash@4.17.20: GHSA-new"]);
+    Ok(())
+}
+
+#[test]
+fn a_package_file_with_the_lock_of_the_base_needs_no_list() -> Fine {
+    let repo = based_on("supply-script", &[("lodash", "4.17.20")])?;
+    add_script(&repo)?;
+    let none = repo.run("check")?;
+    has(&none, true, &[]);
+    assert!(!started(&none, "packages"), "{}", said(&none));
+    assert_eq!(result_of(&repo, "packages")?, Some(Outcome::Success));
+    let faults = format!("{LODASH} GHSA-old CWE-79\n");
+    store_list(&repo, &faults, 86_401)?;
+    has(&repo.run("check")?, true, &[]);
+    store_list(&repo, &faults, 0)?;
+    has(&repo.run("check")?, true, &["packages: 1 old fault"]);
+    Ok(())
+}
+
+#[test]
+fn the_lock_of_the_base_is_scanned_only_when_the_change_has_a_fault() -> Fine {
+    let repo = based_on("supply-one-scan", &[("chalk", "4.0.0")])?;
+    let starts = |out: &Output| {
+        said(out)
+            .matches("memory booking: starts, packages project")
+            .count()
+    };
+    store_list(&repo, "left-pad@1.3.0 GHSA-new CWE-79\n", 0)?;
+    lock(&repo, &[("lodash", "4.17.20")])?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    let clean = repo.run("check")?;
+    has(&clean, true, &[]);
+    assert_eq!(starts(&clean), 1, "{}", said(&clean));
+    lock(&repo, &[("left-pad", "1.3.0")])?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    let faulty = repo.run("check")?;
+    has(&faulty, false, &["left-pad@1.3.0: GHSA-new"]);
+    assert_eq!(starts(&faulty), 2, "{}", said(&faulty));
+    Ok(())
+}
+
+#[test]
+fn a_new_version_that_can_be_malware_blocks_in_place_of_a_faulty_one() -> Fine {
+    let repo = based_on("supply-malware", &[("lodash", "4.17.20")])?;
+    for (id, kind, passes) in [
+        ("GHSA-same", "CWE-79", true),
+        ("MAL-same", "CWE-506", false),
+    ] {
+        store_list(
+            &repo,
+            &format!("{LODASH} {id} {kind}\nlodash@4.17.21 {id} {kind}\n"),
+            0,
+        )?;
+        repo.edit("bun.lock", |text| {
+            text.replace("lodash@4.17.20", "lodash@4.17.21")
+        })?;
+        has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+        has(
+            &repo.run("check")?,
+            passes,
+            &["lodash@4.17.21"][usize::from(passes)..],
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_package_from_outside_a_registry_blocks() -> Fine {
+    let repo = project("supply-outside")?;
+    repo.edit("bun.lock", |text| {
+        text.replacen(
+            "  \"packages\": {\n",
+            "  \"packages\": {\n    \"dep\": [\"dep@github:a/b#abc1234\", {}, \"a-b-abc1234\"],\n",
+            1,
+        )
+    })?;
+    store_list(&repo, NONE_KNOWN, 0)?;
+    has(
+        &repo.run("check")?,
+        false,
+        &["is not from a package registry"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_list_file_that_does_not_match_its_record_is_owed() -> Fine {
+    let repo = project("supply-cut-list")?;
+    lock(&repo, &[("left-pad", "1.3.0")])?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    fs::write(list(&repo).join("osv-scalibr/npm/all.zip"), "a@1.0.0")?;
+    has(&repo.run("check")?, false, &["packages (no-list)"]);
+    assert_eq!(result_of(&repo, "packages")?, None);
+    Ok(())
+}
+
+#[test]
+fn each_package_counts_as_new_when_the_lock_of_the_base_cannot_be_read() -> Fine {
+    let mut repo = project("supply-broken-base")?;
+    let good = fs::read_to_string(repo.root.join("bun.lock"))?;
+    fs::write(repo.root.join("bun.lock"), "no lock\n")?;
+    git(&repo.root, &["commit", "-qam", "broken"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    fs::write(repo.root.join("bun.lock"), good)?;
+    lock(&repo, &[("lodash", "4.17.20")])?;
+    store_list(&repo, &format!("{LODASH} GHSA-new CWE-79\n"), 0)?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    has(&repo.run("check")?, false, &["lodash@4.17.20: GHSA-new"]);
     Ok(())
 }
