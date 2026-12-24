@@ -1,5 +1,5 @@
-use super::command;
 use super::scratch::scratch;
+use super::ws::command;
 use hard_eng::versions::store::{Copy, Stored, read};
 use serde_json::{Value, json};
 use std::error::Error;

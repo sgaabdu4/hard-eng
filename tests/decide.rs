@@ -489,6 +489,57 @@ fn a_run_that_the_host_witnesses_with_matching_records_is_allowed() -> Result<()
     Ok(())
 }
 
+/// Stores a copy that names an overdue package of the project, where `decide` could read it.
+fn store_an_overdue_copy(case: &Case) -> Result<(), Box<dyn Error>> {
+    use hard_eng::versions::{rule::Known, store};
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let known = Known {
+        latest: Some("99.0.0".into()),
+        releases: [("99.0.0".into(), Some(1))].into(),
+        ..Known::default()
+    };
+    let copy = store::Copy {
+        read: now.as_secs(),
+        no_faults: None,
+        names: [("package @types/bun".into(), Ok(known))].into(),
+    };
+    let mut command = program()?;
+    let data = command
+        .get_envs()
+        .find(|(name, _)| *name == "XDG_DATA_HOME")
+        .and_then(|(_, value)| value.map(PathBuf::from))
+        .ok_or("the test has no data folder")?;
+    let common = git(
+        &case.repo.root,
+        &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+    )?;
+    let name = hard_eng::tools::sha256_hex(common.as_bytes());
+    let file = data.join(format!("hard-eng/versions/{name}.json"));
+    store::save(&file, &copy)?;
+    let told = command
+        .arg("versions")
+        .current_dir(&case.project)
+        .output()?;
+    assert_eq!(told.status.code(), Some(1), "{told:?}");
+    assert!(
+        text(&told.stdout).starts_with("overdue package"),
+        "{told:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_overdue_version_changes_no_byte_of_the_decision() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-overdue")?;
+    let before = judged(&case)?;
+    assert_eq!(before.code, Some(0), "{}{}", before.out, before.err);
+    store_an_overdue_copy(&case)?;
+    let after = judged(&case)?;
+    assert_eq!(after.code, before.code);
+    assert_eq!((after.out, after.err), (before.out, before.err));
+    Ok(())
+}
+
 #[test]
 fn a_record_that_claims_a_ci_writer_does_not_pass_when_the_host_says_the_job_failed()
 -> Result<(), Box<dyn Error>> {
