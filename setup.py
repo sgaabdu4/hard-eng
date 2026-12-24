@@ -791,11 +791,11 @@ def plan_install(
         adapt_boundaries,
         add_freshness,
         browser_test_coverage,
-        refresh_scanner_gates,
         retire_boundary_gate,
     )
+    from script_reports import refresh_scanner_gates
 
-    refresh_scanner_gates(config)
+    refresh_scanner_gates(root, config)
     for package in config.get("packages", []):
         add_freshness(root, SOURCE, package)
         adapt_boundaries(package)
