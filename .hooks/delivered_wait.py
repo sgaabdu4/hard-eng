@@ -57,6 +57,14 @@ class MissingCheck(PendingCheck):
         return self.stopped and not self.cancelled and (self.ended or not self.runs)
 
 
+class _LaterFailed(ShippingError):
+    """A required check of a later base commit ended without success, so a newer commit can still prove the merge."""
+
+    def __init__(self, message: str, check: str) -> None:
+        super().__init__(message)
+        self.check = check
+
+
 def held(
     waiting: PendingCheck | None,
     check: str,
@@ -171,13 +179,15 @@ def _later(root: Path, commit: str, base: str, remote: str) -> list[str]:
 
 
 def _failed(error: ShippingError, commit: str, merged: str, base: str) -> ShippingError:
+    check = error.check if isinstance(error, (FailedCheck, MissingCheck)) else ""
     if isinstance(error, MissingCheck):
-        error = ShippingError(f"required check is not successful: {error.check}")
+        error = ShippingError(f"required check is not successful: {check}")
     if commit == merged:
         return error
-    return ShippingError(
+    message = (
         f"{error} on later {base} commit {commit}, which contains merge commit {merged}"
     )
+    return _LaterFailed(message, check) if check else ShippingError(message)
 
 
 def _judge(
@@ -196,16 +206,35 @@ def _judge(
             raise
         raise _failed(error, commit, merged, base) from error
     if commit != merged:
-        if problem := later_base_problem(root, merged, commit, base):
-            raise ShippingError(
-                f"later {base} commit {commit} cannot prove merge commit "
-                f"{merged}: {problem}"
-            )
-        print(
-            f"Hard Eng: required checks passed on later {base} commit {commit[:12]}, "
-            f"which contains merge commit {merged[:12]}.",
-            flush=True,
+        _prove(root, commit, merged, base)
+
+
+def _prove(root: Path, commit: str, merged: str, base: str) -> None:
+    if problem := later_base_problem(root, merged, commit, base):
+        raise ShippingError(
+            f"later {base} commit {commit} cannot prove merge commit "
+            f"{merged}: {problem}"
         )
+    print(
+        f"Hard Eng: required checks passed on later {base} commit {commit[:12]}, "
+        f"which contains merge commit {merged[:12]}.",
+        flush=True,
+    )
+
+
+def _newest_passed(
+    check: Callable[[str], None], ahead: list[str], deadline: float
+) -> str:
+    """The newest of these commits whose required checks pass now; empty when none does or the time ends."""
+    for commit in reversed(ahead):
+        if time.monotonic() >= deadline:
+            break
+        try:
+            check(commit)
+        except ShippingError:
+            continue
+        return commit
+    return ""
 
 
 def head_proves(
@@ -289,10 +318,11 @@ def wait_for_delivered_checks(
     check: Callable[[str], None],
     head_passed: Callable[[], bool],
 ) -> None:
-    """Poll base-branch checks until they pass or ci_seconds ends; a cancelled base run, or a failed one the PR head did not cause, moves on to later base commits."""
+    """Poll base-branch checks until they pass or ci_seconds ends; a cancelled base run, a failed one the PR head did not cause, or a failed later commit moves on to later base commits."""
     deadline = time.monotonic() + limit
     commit, ahead, said = merged, list[str](), ("", "", "")
     proven: bool | None = None
+    searched = False
     while True:
         try:
             return _judge(root, check, commit, merged, base)
@@ -317,6 +347,22 @@ def wait_for_delivered_checks(
                 continue
         except PendingCheck as error:
             pending = error
+        except _LaterFailed as later:
+            ahead = ahead or _later(root, commit, base, remote)
+            if not ahead or time.monotonic() >= deadline:
+                raise
+            print(
+                f"Hard Eng: required check {later.check} is not successful on later "
+                f"{base} commit {commit[:12]}; judging the newer {base} commits that "
+                f"contain merge commit {merged[:12]}.",
+                flush=True,
+            )
+            passed = "" if searched else _newest_passed(check, ahead, deadline)
+            searched = True
+            if passed:
+                return _prove(root, passed, merged, base)
+            commit = ahead.pop(0)
+            continue
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             if isinstance(pending, FailedCheck):
