@@ -747,6 +747,21 @@ fn a_message_that_no_person_typed_answers_nothing() -> Tested {
         assert_eq!(desk.say(words)?, "", "{words}");
         desk.holds(&id, "open")?;
     }
+    for opening in [
+        "[MESSAGE FROM NON-USER SOURCE - NOT USER INPUT]",
+        "[SYSTEM NOTIFICATION - NOT USER INPUT]",
+        "<system-note>The state of the thread.</system-note>",
+        "<coordinator-relay>",
+        "[Request interrupted by user]",
+        "[T3 Code: this message came through T3 Code's tools, not from the user]",
+        "Delegated task node:delegated-task:7",
+        "Update on pull request #7 (https://host.invalid/7), which T3 Code is watching for you:",
+        "Pull request #7 was merged, so T3 Code stopped watching it.",
+    ] {
+        let words = format!("{opening}\n{id} 1");
+        assert_eq!(desk.say(&words)?, "", "{words}");
+        desk.holds(&id, "open")?;
+    }
     let mut helper = desk.message("s1", "yes");
     helper["agent_id"] = json!("agent-1");
     assert_eq!(desk.event(&helper)?, "");
