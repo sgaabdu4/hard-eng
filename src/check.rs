@@ -707,8 +707,8 @@ pub(crate) fn run_checks(
             write_record(&context.stamp(), &job)?
         };
         ledger.ran(&job, record);
-        if let (Some(_), Some(entry)) = (&store, entry)
-            && let Some(change) = entry.named.change(hit)
+        if let (Some(store), Some(entry)) = (&store, entry)
+            && let Some(change) = entry.named.change(hit, store, &context.root, job.name)
         {
             reason.get_or_insert(change);
         }
