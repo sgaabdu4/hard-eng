@@ -2283,6 +2283,15 @@ fn a_stored_pass_that_cannot_be_removed_counts_no_more() -> Result<(), Box<dyn E
     let code = root.join("packages/sum/index.ts");
     let kept = fs::read(&code)?;
     let proofs = data.join("hard-eng/proofs");
+    fs::create_dir_all(&proofs)?;
+    fs::set_permissions(&proofs, fs::Permissions::from_mode(0o555))?;
+    fs::write(&code, "changed")?;
+    let failed = verify();
+    fs::write(&code, &kept)?;
+    fs::set_permissions(&proofs, fs::Permissions::from_mode(0o755))?;
+    let (passed, told) = failed?;
+    assert!(!passed);
+    assert!(!told.contains("earlier pass"), "there was none: {told}");
     for file_mode in [0o644, 0o444] {
         assert!(verify()?.0);
         ask_env(&case, &fake, &[], &env)?.allows("Proof: 1 criteria file");

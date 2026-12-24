@@ -239,6 +239,83 @@ fn stored_passes_let_the_push_go_and_no_test_starts() -> Fine {
 }
 
 #[test]
+fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -> Fine {
+    let (mut project, _) = workspace("push-proof")?;
+    let money = "packages/shared/src/money.ts";
+    let wrong = "\nexport function negateCents(value: Cents): Cents {\n  return value;\n}\n";
+    project.append(money, wrong)?;
+    project.commit_all("wrong")?;
+    git(&project.root, &["checkout", "-q", "-B", "main"])?;
+    git(&project.root, &["branch", "-q", "-D", "feature"])?;
+    let base = project.publish_main()?;
+    let test = "packages/shared/src/negate.test.ts";
+    write(
+        &project.root,
+        test,
+        "import { expect, test } from \"bun:test\";\nimport { negateCents } from \"./money\";\n\ntest(\"changes the sign\", () => {\n  expect(negateCents(1)).toBe(-1);\n});\n",
+    )?;
+    let plan = |file: &str| {
+        format!(
+            r#"{{"schema_version":1,"outcome":"The sign is right","scope":"money","undo":"revert","criteria":[{{"id":"sign","text":"The sign changes","proof":{{"kind":"regression","file":"{file}","test":"changes the sign","fixes":["{money}"],"same_cause":["no other place"]}}}}]}}"#
+        )
+    };
+    let (good, bad) = ("features/sign/criteria.json", "features/late/criteria.json");
+    project.commit(good, &plan(test))?;
+    project.edit(money, |text| {
+        text.replace("return value;", "return -value;")
+    })?;
+    project.commit(bad, &plan("packages/shared/src/none.test.ts"))?;
+    let refused = project.push("feature")?;
+    let verify = format!("hard-eng plan --base {base} --file {good} --moment verify");
+    let missing = format!(
+        "not proved yet: no stored run proves the regression rows of {good}. A merge needs it. Next step: run `{verify}`."
+    );
+    let faulty = format!("not proved yet: {bad} does not hold: row 1");
+    has(&refused, false, &["(no-record)", &missing, &faulty]);
+
+    fs::remove_file(project.root.join(bad))?;
+    project.commit_all("without the bad one")?;
+    project.passed("check")?;
+    project.passed("verify")?;
+    has(
+        &project.push("feature")?,
+        true,
+        &["feature: pass", &missing],
+    );
+
+    let words = [
+        "plan", "--base", &base, "--file", good, "--moment", "verify",
+    ];
+    has(&project.push_with(&words, "")?, true, &["proved;"]);
+    let proved = project.push("feature")?;
+    has(&proved, true, &["feature: pass"]);
+    assert!(
+        !said(&proved).contains("not proved yet"),
+        "{}",
+        said(&proved)
+    );
+
+    // The proof stays the one of the branch when the base branch moves on.
+    let tree = git(&project.root, &["rev-parse", "main^{tree}"])?;
+    let next = git(
+        &project.root,
+        &["commit-tree", &tree, "-p", "main", "-m", "next"],
+    )?;
+    let remote = "refs/remotes/origin/main";
+    git(&project.root, &["update-ref", remote, &next])?;
+    let proved = project.push("feature")?;
+    has(&proved, true, &[]);
+    assert!(
+        !said(&proved).contains("not proved yet"),
+        "{}",
+        said(&proved)
+    );
+    let proto = project.push("proto/x")?;
+    assert!(!said(&proto).contains("not proved yet"), "{}", said(&proto));
+    Ok(())
+}
+
+#[test]
 fn a_secret_that_a_later_commit_removes_is_refused_beside_stored_passes() -> Fine {
     let (project, _) = workspace("push-removed-secret")?;
     change_with_a_marking_test(&project)?;

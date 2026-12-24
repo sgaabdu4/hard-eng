@@ -1493,6 +1493,57 @@ fn a_rule_that_only_a_later_release_holds_is_refused_and_a_test_can_name_it() ->
 }
 
 #[test]
+fn a_commit_that_a_rebase_replaced_is_no_word_for_a_criteria_file() -> Tested {
+    let project = Project::new("plan-lost-commit")?;
+    let first = project.commit(&[("notes.txt", "one\n")])?;
+    git(
+        &project.top,
+        &["commit", "-q", "--amend", "-m", "another text"],
+    )?;
+    let now = git(&project.top, &["rev-parse", "HEAD"])?;
+    let row = test_row("old", "pin", "packages/app/old.test.ts", "is old");
+    let with = |words: &str| criteria(&[row.clone()]).replace("revert", words);
+    let short = first.get(..9).ok_or("a commit has 40 digits")?;
+    for name in [first.as_str(), short] {
+        for text in [
+            format!("revert {name}"),
+            format!("revert ({name})\\nthen push"),
+        ] {
+            project.commit(&[(CRITERIA, &with(&text))])?;
+            let lost =
+                format!("the file names the commit {name}, which neither HEAD nor the base holds");
+            for moment in ["plan", "verify"] {
+                project.plan(moment)?.says(1, &[&lost]);
+            }
+        }
+    }
+    let held = format!(
+        "revert {now} or {}, not 0123456789abcdef or decade",
+        project.base
+    );
+    project.commit(&[(CRITERIA, &with(&held))])?;
+    project.plan("plan")?.says(0, &["is in form"]);
+    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    // The same files and the same base, but the named commit is gone.
+    let kept = project.commit(&[(CRITERIA, &with(&format!("revert {now}")))])?;
+    project.plan("verify")?.says(0, &["verified 1 rows"]);
+    let tree = git(&project.top, &["rev-parse", "HEAD^{tree}"])?;
+    let joined = git(
+        &project.top,
+        &["commit-tree", &tree, "-p", &project.base, "-m", "joined"],
+    )?;
+    git(&project.top, &["reset", "-q", "--hard", &joined])?;
+    let told = project.plan("verify")?;
+    told.says(1, &[&format!("names the commit {now}")]);
+    told.lacks(&["stored result"]);
+    git(&project.top, &["reset", "-q", "--hard", &kept])?;
+    project
+        .plan("verify")?
+        .says(0, &["This is the stored result; no test ran."]);
+    Ok(())
+}
+
+#[test]
 fn a_rule_that_no_check_reads_proves_no_row() -> Tested {
     let project = Project::new("plan-unread-rule")?;
     for rule in ["ui-atomic-layers", "ui-typed-values"] {
