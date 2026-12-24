@@ -1,6 +1,10 @@
 //! Which ignored files a tool or the main checkout can give again.
+use std::collections::HashSet;
+use std::ffi::OsStr;
 use std::fs;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
+
+use crate::tidy_git;
 
 /// Folders that a tool makes again. A name that a person can give to own work is not here.
 const FOLDERS: [&str; 28] = [
@@ -43,6 +47,9 @@ const FILES: [&str; 5] = [
 ];
 const ENDINGS: [&str; 2] = [".pyc", ".tsbuildinfo"];
 
+/// Files that only hold a folder in Git.
+const PLACEHOLDERS: [&str; 3] = [".gitignore", ".gitkeep", ".keep"];
+
 /// How many names a line holds.
 pub(crate) const NAMED: usize = 3;
 
@@ -55,16 +62,17 @@ pub(crate) struct Places<'a> {
 
 impl Places<'_> {
     /// The first files below the entries that would be lost with the worktree.
-    pub(crate) fn lost(&self, entries: &[PathBuf]) -> Vec<PathBuf> {
+    pub(crate) fn lost(&self, entries: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+        let sources = source_folders(&tidy_git::tracked(self.tree)?);
         let mut found = Vec::new();
         for entry in entries {
             let name: PathBuf = entry.components().collect();
-            self.look(&name, &mut found);
+            self.look(&name, &sources, &mut found);
         }
-        found
+        Ok(found)
     }
 
-    fn look(&self, name: &Path, found: &mut Vec<PathBuf>) {
+    fn look(&self, name: &Path, sources: &HashSet<PathBuf>, found: &mut Vec<PathBuf>) {
         if found.len() >= NAMED {
             return;
         }
@@ -73,7 +81,7 @@ impl Places<'_> {
             found.push(name.to_owned());
             return;
         };
-        if is_made(name, kind.is_dir()) {
+        if is_made(name, kind.is_dir(), sources) {
             return;
         }
         if kind.is_dir() {
@@ -88,7 +96,7 @@ impl Places<'_> {
                 .collect();
             names.sort();
             for inner in names {
-                self.look(&inner, found);
+                self.look(&inner, sources, found);
             }
             return;
         }
@@ -132,30 +140,44 @@ impl Places<'_> {
     }
 }
 
-fn is_made(name: &Path, is_folder: bool) -> bool {
-    let parts: Vec<&str> = name
-        .components()
-        .map(|part| match part {
-            Component::Normal(one) => one.to_str().unwrap_or_default(),
-            _ => "",
-        })
-        .collect();
-    let Some((last, parents)) = parts.split_last() else {
-        return false;
+/// The folders that hold a tracked file of their own. The name of one makes it no tool folder.
+fn source_folders(tracked: &[PathBuf]) -> HashSet<PathBuf> {
+    let is_source = |name: &&PathBuf| {
+        let last = name.file_name().and_then(OsStr::to_str);
+        !last.is_some_and(|one| PLACEHOLDERS.contains(&one))
     };
-    let is_folder_name = |part: &&str| FOLDERS.contains(part) || OTHER_FOLDERS.contains(part);
-    if parents.iter().any(is_folder_name) {
+    tracked
+        .iter()
+        .filter(is_source)
+        .flat_map(|name| name.ancestors().skip(1))
+        .map(Path::to_owned)
+        .collect()
+}
+
+fn is_made(name: &Path, is_folder: bool, sources: &HashSet<PathBuf>) -> bool {
+    let is_tool_folder = |folder: &Path| {
+        let last = folder.file_name().and_then(OsStr::to_str);
+        last.is_some_and(|one| FOLDERS.contains(&one) || OTHER_FOLDERS.contains(&one))
+            && !sources.contains(folder)
+    };
+    if name.ancestors().skip(1).any(is_tool_folder) {
         return true;
     }
     if is_folder {
-        is_folder_name(last)
-    } else {
-        FILES.contains(last) || ENDINGS.iter().any(|ending| last.ends_with(ending))
+        return is_tool_folder(name);
     }
+    let last = name.file_name().and_then(OsStr::to_str);
+    last.is_some_and(|last| {
+        FILES.contains(&last) || ENDINGS.iter().any(|ending| last.ends_with(ending))
+    })
 }
 
 #[test]
-fn a_tool_folder_name_counts_for_folders_only() {
+fn a_tool_folder_name_counts_for_folders_without_own_files_only() {
+    let sources = source_folders(&[
+        PathBuf::from("scripts/build/run.sh"),
+        PathBuf::from("dist/.gitkeep"),
+    ]);
     for (name, is_folder, wanted) in [
         ("build", true, true),
         ("build", false, false),
@@ -166,7 +188,13 @@ fn a_tool_folder_name_counts_for_folders_only() {
         ("x.pyc", false, true),
         (".env.local", false, false),
         ("notes/x.log", false, false),
+        ("scripts/build/.env", false, false),
+        ("scripts/build/notes", true, false),
+        ("scripts/build/x.pyc", false, true),
+        ("scripts/build/node_modules/a", false, true),
+        ("dist/app.js", false, true),
     ] {
-        assert_eq!(is_made(Path::new(name), is_folder), wanted, "{name}");
+        let found = is_made(Path::new(name), is_folder, &sources);
+        assert_eq!(found, wanted, "{name}");
     }
 }

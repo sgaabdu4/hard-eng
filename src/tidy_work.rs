@@ -137,7 +137,7 @@ fn checkout(places: &Places<'_>, prefix: &Path) -> Result<(), Why> {
             "clear the mark with `git update-index --no-assume-unchanged` or `--no-skip-worktree`",
         ));
     }
-    let lost = places.lost(&ignored(&entries));
+    let lost = places.lost(&ignored(&entries)).map_err(unread)?;
     if lost.is_empty() {
         Ok(())
     } else {
@@ -161,7 +161,7 @@ fn ignored(entries: &[Entry]) -> Vec<PathBuf> {
 
 /// The ignored files of the worktree that only it has.
 pub(crate) fn lost_ignored(places: &Places<'_>) -> Result<Vec<PathBuf>, String> {
-    Ok(places.lost(&ignored(&tidy_git::status(places.tree)?)))
+    places.lost(&ignored(&tidy_git::status(places.tree)?))
 }
 
 pub(crate) fn names(prefix: &Path, found: &[PathBuf]) -> String {
