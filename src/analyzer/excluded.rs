@@ -24,10 +24,17 @@ fn regex(pattern: &str) -> Option<Regex> {
     let mut text = String::from("^");
     let mut rest = pattern.trim_end_matches('/').chars().peekable();
     let mut depth = 0_usize;
+    let mut is_after_slash = false;
     while let Some(one) = rest.next() {
+        // Several slashes side by side are one for Dart.
+        if one == '/' && is_after_slash {
+            continue;
+        }
+        is_after_slash = one == '/';
         match one {
             '*' if rest.next_if_eq(&'*').is_some() => {
                 let is_folders = rest.next_if_eq(&'/').is_some();
+                is_after_slash = is_folders;
                 text.push_str(if is_folders { "(?:.*/)?" } else { ".*" });
             }
             '*' => text.push_str("[^/]*"),
@@ -222,6 +229,13 @@ fn a_pattern_means_the_same_as_for_dart() {
         ("lib/**.dart", "lib/src/z.dart", true),
         ("lib/z+dart", "lib/zzdart", false),
         ("lib/[z", "lib/z.dart", false),
+        ("lib//z.dart", "lib/z.dart", true),
+        ("lib///src//z.dart", "lib/src/z.dart", true),
+        ("lib/**//z.dart", "lib/z.dart", true),
+        ("lib//", "lib/z.dart", true),
+        ("lib{/,//}z.dart", "lib/z.dart", true),
+        ("lib/{a,//z.dart}", "lib/z.dart", false),
+        ("lib/./z.dart", "lib/z.dart", false),
     ] {
         let patterns = Patterns(regex(pattern).into_iter().collect());
         assert_eq!(patterns.leaves_out(None, path), want, "{pattern} {path}");
