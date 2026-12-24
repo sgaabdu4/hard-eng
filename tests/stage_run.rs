@@ -687,30 +687,32 @@ fn repo(name: &str) -> Result<Repo, Box<dyn Error>> {
     })
 }
 
-/// The second release of a project: `before` is the merge of the first one, which the base branch does not hold.
-fn released(name: &str, changed_after: bool) -> Result<Repo, Box<dyn Error>> {
-    let first = repo(name)?;
-    let root = &first.root;
-    let empty = git(root, &["commit-tree", &first.tree, "-m", "start"])?;
-    let mut tree = git(root, &["rev-parse", &format!("{}^{{tree}}", first.before)])?;
-    if changed_after {
-        git(root, &["checkout", "-q", "--detach", &first.before])?;
-        let fix = commit(root, &[("proj/fix.txt", "fix\n")], "fix")?;
-        tree = git(root, &["rev-parse", &format!("{fix}^{{tree}}")])?;
-        git(root, &["checkout", "-q", BRANCH])?;
-    }
-    let merge = |tree: &str, one: &str, two: &str| {
-        git(
-            root,
-            &["commit-tree", tree, "-p", one, "-p", two, "-m", "release"],
-        )
+/// A merge into the release branch with the files of `files`.
+fn release(
+    root: &Path,
+    files: &str,
+    before: Option<&str>,
+    head: &str,
+) -> Result<String, Box<dyn Error>> {
+    let files = git(root, &["rev-parse", &format!("{files}^{{tree}}")])?;
+    let before = match before {
+        Some(before) => before.to_owned(),
+        None => git(root, &["commit-tree", &files, "-m", "start"])?,
     };
-    let before = merge(&tree, &empty, &first.before)?;
-    let pushed = merge(&first.tree, &before, &first.head)?;
-    Ok(Repo {
-        before,
-        pushed,
-        ..first
+    let parents = ["-p", &before, "-p", head, "-m", "release"];
+    git(
+        root,
+        &[&["commit-tree", files.as_str()], &parents[..]].concat(),
+    )
+}
+
+/// The answer of the host about a head that lacks the merge of the last release.
+fn lacking(before: &str, shared: &str) -> Value {
+    json!({
+        "status": "diverged",
+        "behind_by": 1,
+        "base_commit": {"sha": before},
+        "merge_base_commit": {"sha": shared}
     })
 }
 
@@ -2361,13 +2363,14 @@ struct Request {
     world: World,
 }
 
-fn request_run(name: &str) -> Result<Request, Box<dyn Error>> {
+/// `later`: the base commit is the merge of an earlier release, which the head lacks.
+fn request_run(later: bool, name: &str) -> Result<Request, Box<dyn Error>> {
     let top = scratch::scratch(name)?;
     let project = top.join("ws");
     copy_tree(Path::new(FIXTURE), &project)?;
     git(&top, &["init", "-q", "-b", BRANCH])?;
     git(&top, &["add", "ws"])?;
-    let before = commit(
+    let shared = commit(
         &top,
         &[
             (".github/workflows/ci.yml", "name: ci\n"),
@@ -2380,7 +2383,14 @@ fn request_run(name: &str) -> Result<Request, Box<dyn Error>> {
     let source = std::fs::read_to_string(&text)? + "\nexport const stageKey = 1;\n";
     let head = commit(&top, &[("ws/packages/shared/src/text.ts", &source)], "head")?;
     let tree = git(&top, &["rev-parse", &format!("{head}^{{tree}}")])?;
-    let pushed = git(&top, &["commit-tree", &tree, "-p", &before, "-m", "pushed"])?;
+    let (before, pushed) = if later {
+        let before = release(&top, &shared, None, &shared)?;
+        let pushed = release(&top, &head, Some(&before), &head)?;
+        (before, pushed)
+    } else {
+        let pushed = git(&top, &["commit-tree", &tree, "-p", &shared, "-m", "pushed"])?;
+        (shared.clone(), pushed)
+    };
     let mut archives = Vec::new();
     for part in ["check", "verify"] {
         let records = scratch::scratch(&format!("{name}-{part}"))?;
@@ -2415,6 +2425,10 @@ fn request_run(name: &str) -> Result<Request, Box<dyn Error>> {
         tree,
     };
     let mut world = covering_world(&repo, &repo.head, &[])?;
+    if later {
+        git(&repo.root, &["checkout", "-q", "--detach", &repo.pushed])?;
+        world.compare = Some(lacking(&repo.before, &shared));
+    }
     world.verify = archives.pop();
     world.blob = archives.pop();
     Ok(Request {
@@ -2434,7 +2448,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         repo,
         project,
         world,
-    } = request_run("stage-run-key-real")?;
+    } = request_run(false, "stage-run-key-real")?;
     let asked = Cell::new(0);
     let owner = |project: &Path, before: &str| {
         asked.set(asked.get() + 1);
@@ -5173,7 +5187,7 @@ fn the_program_prints_an_equal_key_for_each_job_of_a_real_request_run_and_none_w
         repo,
         project,
         world,
-    } = request_run("stage-run-key-program")?;
+    } = request_run(false, "stage-run-key-program")?;
     let dir = scratch::scratch("stage-run-key-program-files")?;
     let printed = |keep: &str| -> Result<Vec<String>, Box<dyn Error>> {
         let program = command::program()?;
@@ -5352,24 +5366,45 @@ fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothi
 #[test]
 fn a_release_merge_is_covered_by_its_request_when_the_last_release_brought_no_change_of_its_own()
 -> Result<(), Box<dyn Error>> {
-    for (name, changed_after, want) in [
-        ("stage-run-release", false, "check covered, verify covered"),
-        ("stage-run-release-fix", true, "check run, verify run"),
-    ] {
-        let repo = released(name, changed_after)?;
-        let mut world = all_jobs_world(&repo, &[])?;
-        let shared = git(&repo.root, &["merge-base", &repo.before, &repo.head])?;
-        world.compare = Some(json!({
-            "status": "diverged",
-            "behind_by": 1,
-            "base_commit": {"sha": repo.before},
-            "merge_base_commit": {"sha": shared}
-        }));
-        let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
-        let listed = Some(PROJECT_JOBS.to_vec());
-        let (lines, _, parts) = told_in(&repo, world, &push, listed, &repo.root)?;
-        assert_eq!(parts.to_string(), want, "{name}: {lines:#?}");
-    }
+    let name = "stage-run-release";
+    let Request {
+        repo,
+        project,
+        world,
+    } = request_run(true, name)?;
+    let dir = scratch::scratch("stage-run-release-files")?;
+    let program = command::program()?;
+    let (code, out, err) = stage_program(program, &repo, &project, world, &dir, "keep")?;
+    assert_eq!(code, Some(0), "{err}");
+    assert!(
+        out.ends_with("parts: check covered, verify covered\n"),
+        "{out}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_release_merge_runs_every_job_when_the_last_release_brought_a_change_of_its_own()
+-> Result<(), Box<dyn Error>> {
+    let first = repo("stage-run-release-fix")?;
+    let root = &first.root;
+    git(root, &["checkout", "-q", "--detach", &first.before])?;
+    let fix = commit(root, &[("proj/fix.txt", "fix\n")], "fix")?;
+    git(root, &["checkout", "-q", BRANCH])?;
+    let before = release(root, &fix, None, &first.before)?;
+    let pushed = release(root, &first.head, Some(&before), &first.head)?;
+    let shared = first.before.clone();
+    let repo = Repo {
+        before,
+        pushed,
+        ..first
+    };
+    let mut world = all_jobs_world(&repo, &[])?;
+    world.compare = Some(lacking(&repo.before, &shared));
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let listed = Some(PROJECT_JOBS.to_vec());
+    let (lines, _, parts) = told_in(&repo, world, &push, listed, &repo.root)?;
+    assert_eq!(parts, Parts::default(), "{lines:#?}");
     Ok(())
 }
 
@@ -5535,7 +5570,7 @@ fn a_part_whose_covered_output_is_not_written_is_printed_as_run() -> Result<(), 
         repo,
         project,
         world,
-    } = request_run("stage-run-output-lost")?;
+    } = request_run(false, "stage-run-output-lost")?;
     let fake = serve_world(world)?;
     let mut vars = push_vars(&repo.pushed);
     vars.insert("GITHUB_REPOSITORY", REPO.to_owned());
