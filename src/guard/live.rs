@@ -1,7 +1,7 @@
 use super::deploy::started;
 use super::options::{Argument, Form, scan};
 use super::shell::{Call, RUN_TIME, Reading, Word};
-use super::{Refusal, programs, unwrap};
+use super::{Refusal, unwrap};
 use std::collections::BTreeSet;
 
 const LOADERS: [&str; 4] = ["dotenv", "dotenv-cli", "dotenvx", "env-cmd"];
@@ -430,12 +430,7 @@ impl Live {
     }
 
     pub(super) fn refusal(self, ask: &Ask) -> Option<Refusal> {
-        let of_mode = || {
-            let folder = self.mode.as_ref()?;
-            let names = [".env.production.local", ".env.production"];
-            let found = names.into_iter().find(|name| (ask.has)(folder, name))?;
-            Some(found.to_owned())
-        };
+        let of_mode = || file_of_mode(self.mode.as_ref()?, ask);
         let mut file = self.file.clone().or_else(of_mode);
         let mut scripts = self.scripts;
         for (folder, name) in self.packaged {
@@ -454,6 +449,13 @@ impl Live {
     }
 }
 
+/// The file that Bun reads by itself in the mode for production.
+fn file_of_mode(folder: &str, ask: &Ask) -> Option<String> {
+    let names = [".env.production.local", ".env.production"];
+    let found = names.into_iter().find(|name| (ask.has)(folder, name))?;
+    Some(found.to_owned())
+}
+
 /// What a script of the package does: it starts a script, and names a file with production values.
 #[derive(Default)]
 struct Packaged {
@@ -470,18 +472,32 @@ fn packaged(folder: &str, name: &str, ask: &Ask, seen: &mut BTreeSet<String>) ->
         return found;
     };
     let mut inner = Live::default();
-    if let Ok(reading) = super::shell::read(&text) {
+    let mut texts = vec![text];
+    while let Some(text) = texts.pop() {
+        let Ok(reading) = super::shell::read(&text) else {
+            continue;
+        };
         inner.keep(&reading);
-    }
-    for words in programs(&text) {
-        let words: Vec<Word> = words.iter().map(|word| Word::plain(word)).collect();
-        if words.first().is_some_and(|word| word.text.contains('=')) {
-            inner.look(&words);
+        for call in &reading.calls {
+            let mut call = call.clone();
+            call.piped = reading.piped(call.at);
+            call.files.extend(reading.poured(call.at));
+            inner.see(&call);
+            unwrap(&mut call, &mut texts);
+            if let Some((first, rest)) = call.words.split_first()
+                && super::SHELLS.contains(&super::program(&first.text))
+            {
+                texts.extend(super::shell_text(rest, &call.input));
+            }
         }
-        inner.start(&Call::default(), &words);
     }
+    let of_mode = |inside: &String| match inside.as_str() {
+        "" => file_of_mode(folder, ask),
+        inside if folder.is_empty() || inside.starts_with('/') => file_of_mode(inside, ask),
+        inside => file_of_mode(&format!("{folder}/{inside}"), ask),
+    };
     found.is_script = !inner.scripts.is_empty();
-    found.file = inner.file;
+    found.file = inner.file.or_else(|| of_mode(inner.mode.as_ref()?));
     for (_, next) in inner.packaged {
         let next = packaged(folder, &next, ask, seen);
         found.is_script |= next.is_script;

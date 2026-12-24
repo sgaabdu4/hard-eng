@@ -7,6 +7,8 @@ use yaml_serde::Value as Yaml;
 
 const REQUESTS: [&str; 2] = ["pull_request", "pull_request_labeled"];
 const PRODUCTION: &str = "production";
+/// The host lets this variable win over the track of the file.
+const TRACK: &str = "GOOGLE_PLAY_TRACK";
 
 /// The end of a group and, for one in braces, that a comma parts it.
 struct Group {
@@ -44,6 +46,8 @@ fn wildcard(text: &str) -> Option<Pattern> {
                 loop {
                     match rest.next()? {
                         ']' => break,
+                        // A class of characters by its name.
+                        '[' if rest.peek().is_some_and(|c| ":=.".contains(*c)) => return None,
                         c @ ('[' | '\\' | '&' | '~') => body.extend(['\\', c]),
                         c => body.push(c),
                     }
@@ -130,14 +134,28 @@ fn flag(value: Option<&Yaml>) -> Can {
     }
 }
 
-/// If the workflow gives the app to the people who use the store.
+/// The value of a variable that the workflow itself sets.
+fn variable<'a>(workflow: &'a Yaml, name: &str) -> Option<&'a str> {
+    let all = workflow.get("environment")?.get("vars")?;
+    all.get(name)?.as_str()
+}
+
+/// If the workflow sends the app to the review of the store or to all people who use it.
 fn releases(workflow: &Yaml) -> Can {
     let publishing = workflow.get("publishing");
     let place = |name: &str| publishing.and_then(|it| it.get(name));
-    let track = |place: Option<&Yaml>, draft: &str| {
-        let Some(name) = place.and_then(|it| it.get("track")?.as_str()) else {
+    let track = |place: Option<&Yaml>, winner: Option<&str>, draft: &str| {
+        let given = || place.and_then(|it| it.get("track")?.as_str());
+        let Some(name) = winner.or_else(given) else {
             return Can::NO;
         };
+        let inside = name.strip_prefix('$').map(|own| {
+            let braced = own.strip_prefix('{').and_then(|own| own.strip_suffix('}'));
+            braced.unwrap_or(own)
+        });
+        let name = inside
+            .and_then(|own| variable(workflow, own))
+            .unwrap_or(name);
         let is_production = match name.rsplit(':').next() {
             Some(PRODUCTION) => Can::YES,
             _ if name.contains('$') => Can::HIDDEN,
@@ -149,9 +167,10 @@ fn releases(workflow: &Yaml) -> Can {
     let play = place("google_play");
     let promoted = play.and_then(|it| it.get("release_promotion"));
     let apple = place("app_store_connect").and_then(|it| it.get("submit_to_app_store"));
+    let winner = play.and_then(|_| variable(workflow, TRACK));
     flag(apple)
-        .or(track(play, "submit_as_draft"))
-        .or(track(promoted, "promote_as_draft"))
+        .or(track(play, winner, "submit_as_draft"))
+        .or(track(promoted, None, "promote_as_draft"))
 }
 
 fn names(project: &Project<'_>, filters: &[Filter]) -> BTreeSet<String> {
