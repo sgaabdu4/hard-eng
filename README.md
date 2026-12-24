@@ -237,6 +237,7 @@ The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the change
 - It runs the jobs of `check` against the empty tree. It uses no stored result, and it writes nothing to the repository.
 - The rules of this program also judge a project that the other jobs refuse. The line with `stopped` then gives the reason, and the answer is never a pass.
 - The lines with `not judged` name what a job left out: rules, files that a job judged in part, and files that no job read. The last line gives the number of each, and `whole.json` lists the files.
+- It needs the tools of `check` and, when the project has packages, the list of known faults from `hard-eng packages refresh`. Without one of them the job is a `stopped` line. It judges the known faults of each package, and it does not judge the age, because no package is new.
 - The records folder must be outside the project, or Git must ignore it.
 - Exit code 0 means that each job ran and found nothing in the parts that it judged. Exit code 1 means a finding or a job that stopped.
 - `whole.json` in the records folder holds the counts, the findings and the reasons.

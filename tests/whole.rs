@@ -1,3 +1,4 @@
+mod faults;
 mod scratch;
 mod ws;
 
@@ -109,6 +110,12 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
     let unread = "$brand: #336699;\n.a {\n  @include wide(20px);\n}\n";
     fs::write(repo.root.join("packages/shared/src/brand.scss"), unread)?;
     commit(&repo)?;
+    let without = whole(&repo)?;
+    assert_eq!(without.code, Some(1), "{}", without.said);
+    let step = "stopped: packages: not run, there is no list of known faults on this machine. Next step: run hard-eng packages refresh";
+    assert!(without.has(step), "{}", without.said);
+    fs::remove_dir_all(repo.records.join("whole"))?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let told = whole(&repo)?;
     assert_eq!(told.code, Some(0), "{}", told.said);
     let numbers = "hard-eng whole: 0 findings. 36 files: 32 judged in full, 1 in part, 3 read by no job. 8 rules not judged. ";
@@ -125,6 +132,8 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
         "switch-offs-added",
         "own-rules",
         "js-types",
+        "secrets",
+        "packages",
     ];
     assert_eq!(told.report["jobs"], serde_json::json!(jobs));
     assert!(told.has("not judged: rule ui-typed-values: the project names no screen folders"));
