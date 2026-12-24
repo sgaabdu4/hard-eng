@@ -1,6 +1,6 @@
 # The screen review keeps its points and reasons
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -107,6 +107,7 @@ Execution: One builder: for each issue the red tests, then the fix; rule text la
 
 A repeat accepted in error can only keep or add a Fail; it never removes one. A rename stop in error asks for one more `look` run. Each issue is its own commit set and reverts alone.
 New refusal: the stored-name stop. This repository and its two skill submodules hold 0 look records, so it reports 0 there; a count on installed private projects is owed.
+Changed expectations: two rows of `tests/fixtures/look_ties/develop.json` (`folders-phone`, `folders-tablet`) held an item that quotes the added design line as `new in a closing read`; #1565 asks that it counts, so they now hold it as a finding. The other 122 rows are unchanged.
 Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". Judged Claude case, 24 Dec 2026, one run each: a new agent answered from the new text, another from the old text, and a third graded both without knowing which was which: 5 of 5 points with the new text, 0 of 5 with the old. The tasks were answered on paper, not in a project, and this is not the run of `tests/agent_checks.py --judge`.
 
 ## ux_reference

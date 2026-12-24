@@ -297,33 +297,31 @@ class Ends:
         """The text that tells the reviewer which images are in a closing read, which ones are in a design-delta read with their lines, and which ones the change did not touch; for images with no measure record, also the measured rules whose items still count. Every image in a design-delta read gets its lines, also an untouched one: `judged` leaves the whole design out only when each image has them."""
         closing = sorted(self.closing - self.untouched - set(self.delta))
         text = CLOSING_NOTE.format(names=", ".join(closing)) if closing else ""
-        for note, delta, names in [
-            *_grouped(DELTA_NOTE, self.delta),
-            *_grouped(ADDED_NOTE, self.added),
-        ]:
-            lines = "\n".join(f"{file}: {line}" for file, line in delta.lines)
-            text += note.format(
-                names=", ".join(names),
-                lines=lines,
-                measured=" or ".join(sorted(reviewer_measured_names())),
-                least=CITE_MIN,
-                place=QUOTE_PLACE,
-            )
+        text += _with_lines(DELTA_NOTE, self.delta)
         if self.untouched:
             text += UNTOUCHED_NOTE.format(names=", ".join(sorted(self.untouched)))
         if text and unmeasured:
             text += MEASURED_NOTE.format(
                 rules=", ".join(sorted(reviewer_measured_names()))
             )
-        return text
+        return text + _with_lines(ADDED_NOTE, self.added)
 
 
-def _grouped(note: str, frames: dict[str, Delta]) -> list[tuple[str, Delta, list[str]]]:
-    """The frames that share their design lines, so each list of lines is sent once."""
+def _with_lines(note: str, frames: dict[str, Delta]) -> str:
+    """This note for each group of frames that share their design lines, so each list of lines is sent once."""
     groups: dict[Delta, list[str]] = {}
     for name in sorted(frames):
         groups.setdefault(frames[name], []).append(name)
-    return [(note, delta, names) for delta, names in groups.items()]
+    return "".join(
+        note.format(
+            names=", ".join(names),
+            lines="\n".join(f"{file}: {line}" for file, line in delta.lines),
+            measured=" or ".join(sorted(reviewer_measured_names())),
+            least=CITE_MIN,
+            place=QUOTE_PLACE,
+        )
+        for delta, names in groups.items()
+    )
 
 
 def heads_before(
