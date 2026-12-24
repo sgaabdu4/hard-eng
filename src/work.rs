@@ -1107,6 +1107,8 @@ pub(crate) struct RunLedger {
     steps: std::collections::BTreeMap<&'static str, (crate::owed::Why, String)>,
     /// The jobs that did not run, each with a step of its own.
     pub(crate) not_run: std::collections::BTreeSet<&'static str>,
+    /// Lines that a run prints whether it passes or not.
+    pub(crate) told: Vec<String>,
 }
 
 /// The answer of a command whose own jobs pass on a tree where a job of another command failed.

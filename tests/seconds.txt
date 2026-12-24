@@ -25,7 +25,7 @@
 10 plan_run
 10 setup
 10 stage_run
-9 python_tests
+66 python_tests
 10 design_styles
 8 design_own
 8 batch

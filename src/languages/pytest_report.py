@@ -2,6 +2,8 @@
 
 import json
 import os
+import resource
+import signal
 from pathlib import Path
 
 import pytest
@@ -20,6 +22,45 @@ USED = set()
 OPTIONS = {"xdist": "--numprocesses", "pytest_cov": "--no-cov"}
 
 
+# The tests that run, for a run of removed tests only. A removed test can fail to end, so each one has a limit.
+ONLY = os.environ.get("HARD_ENG_PYTEST_ONLY")
+SECONDS = 60
+MEMORY = 3 * 1024**3
+
+
+def stop(*_):
+    pytest.fail("does not end")
+
+
+def limit_time():
+    if ONLY:
+        signal.signal(signal.SIGALRM, stop)
+        signal.alarm(SECONDS)
+
+
+def limit_memory():
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (MEMORY, resource.getrlimit(resource.RLIMIT_AS)[1]))
+    except (OSError, ValueError):
+        return
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(items):
+    if ONLY:
+        wanted = set(json.loads(Path(ONLY).read_text(encoding="utf-8")))
+        items[:] = [item for item in items if case_of(item) in wanted]
+
+
+def case_of(item):
+    return f"{item.parent.nodeid}::{getattr(item, 'originalname', None) or item.name}"
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup():
+    limit_time()
+
+
 def pytest_addoption(parser, pluginmanager):
     for plugin, option in OPTIONS.items():
         if pluginmanager.is_blocked(plugin):
@@ -27,6 +68,9 @@ def pytest_addoption(parser, pluginmanager):
 
 
 def pytest_configure(config):
+    limit_time()
+    if ONLY:
+        limit_memory()
     config.option.collectonly = False
     # The tests run in the order of the file, each time the same.
     for name in ("randomly_reorganize", "randomly_reset_seed"):

@@ -992,3 +992,162 @@ fn cases_that_only_unittest_would_start_are_a_finding() -> Tested {
     judge(&repo, "test_a.py", &format!("{test}{more}"), Some(wanted))?;
     judge(&repo, "test_a.py", &format!("{test}# One.\n"), None)
 }
+
+const TOLD: &str =
+    "these removed tests fail against the new code, and they ran no changed line of code: ";
+const UNRUN: &str =
+    "it fails against the new code, and no new or changed test runs the changed line";
+const MINUS: &str =
+    "from money import add\n\n\ndef test_minus() -> None:\n    assert add(-1, -1) == -2\n";
+const BROKEN: &str = "def add(one: int, two: int) -> int:\n    return abs(one) + abs(two)\n";
+
+/// A change of the project: each file with its new text, or `None` for a deleted one.
+fn change(repo: &Repo, files: &[(&str, Option<&str>)]) -> Tested {
+    for (file, now) in files {
+        match now {
+            Some(now) => write(&repo.root, file, now)?,
+            None => fs::remove_file(repo.root.join(file))?,
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_removed_python_test_that_the_new_code_breaks_is_a_finding() -> Tested {
+    let rows = |rows: &str| {
+        format!(
+            "import pytest\n\nfrom money import add\n\n\n@pytest.mark.parametrize(\"one\", [{rows}])\ndef test_twice(one: int) -> None:\n    assert add(one, one) == one * 2\n"
+        )
+    };
+    let (both, fewer) = (rows("1, -1"), rows("1"));
+    let class = "from money import add\n\n\nclass TestAdd:\n    def test_plus(self) -> None:\n        assert add(1, 1) == 2\n\n    def test_minus(self) -> None:\n        assert add(-1, -1) == -2\n";
+    let (kept, _) = class
+        .split_once("\n    def test_minus")
+        .ok_or("no second test")?;
+    let same_lines = MINUS
+        .replace("test_minus", "test_other")
+        .replace("-1, -1) == -2", "5, 5) == 10");
+    let repo = project(
+        "py-removed",
+        &[
+            ("test_minus.py", MINUS),
+            ("test_rows.py", &both),
+            ("test_class.py", class),
+        ],
+    )?;
+    let cases: [(&str, Option<&str>, &str); 3] = [
+        (
+            "test_minus.py",
+            None,
+            "test_minus.py:4 removed-test: test_minus",
+        ),
+        (
+            "test_rows.py",
+            Some(&fewer),
+            "test_rows.py:6 removed-test: test_twice",
+        ),
+        (
+            "test_class.py",
+            Some(kept),
+            "test_class.py:8 removed-test: test_minus",
+        ),
+    ];
+    for (file, now, wanted) in cases {
+        git(&repo.root, &["checkout", "-q", "--", "."])?;
+        let clean = [
+            ("test_minus.py", None),
+            ("test_rows.py", Some(fewer.as_str())),
+            ("test_class.py", Some(kept)),
+        ];
+        change(&repo, &clean)?;
+        git(&repo.root, &["checkout", "-q", "--", file])?;
+        change(&repo, &[("money.py", Some(BROKEN))])?;
+        has(&verify(&repo, 1)?, &[&format!("{file}:"), "test-failed"]);
+        change(&repo, &[(file, now)])?;
+        has(
+            &verify(&repo, 1)?,
+            &[&format!("{wanted}: {UNRUN} money.py:2")],
+        );
+    }
+    change(&repo, &[("test_new.py", Some(&same_lines))])?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    Ok(())
+}
+
+#[test]
+fn a_removed_python_test_can_go_with_its_code_or_when_it_failed_before() -> Tested {
+    let more = format!("{MONEY}{SUBTRACT}");
+    let old =
+        "import money\n\n\ndef test_subtract() -> None:\n    assert money.subtract(3, 1) == 2\n";
+    let wrong =
+        "from money import add\n\n\ndef test_wrong() -> None:\n    assert add(-1, -1) == 7\n";
+    let repo = project(
+        "py-removed-gone",
+        &[
+            ("money.py", &more),
+            ("test_subtract.py", old),
+            ("test_wrong.py", wrong),
+        ],
+    )?;
+    let gone = [
+        ("money.py", Some(MONEY)),
+        ("test_subtract.py", None),
+        ("test_wrong.py", None),
+    ];
+    change(&repo, &gone)?;
+    let said = verify(&repo, 0)?;
+    for word in ["removed-test", TOLD, "not judged"] {
+        assert!(!said.contains(word), "{word} in {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_removed_python_test_that_ran_no_changed_line_is_named() -> Tested {
+    let prices = "import json\nfrom pathlib import Path\n\n\ndef price() -> int:\n    return int(json.loads(Path(\"prices.json\").read_text())[\"tea\"])\n";
+    let least = "from prices import price\n\n\ndef test_least() -> None:\n    assert price() > 0\n";
+    let tea = "from prices import price\n\n\ndef test_tea() -> None:\n    assert price() == 3\n";
+    let repo = project(
+        "py-removed-told",
+        &[
+            ("prices.py", prices),
+            ("prices.json", "{\"tea\": 3}\n"),
+            ("test_least.py", least),
+            ("test_tea.py", tea),
+        ],
+    )?;
+    change(
+        &repo,
+        &[
+            ("prices.json", Some("{\"tea\": 4}\n")),
+            ("test_tea.py", None),
+        ],
+    )?;
+    has(
+        &verify(&repo, 0)?,
+        &[&format!("{TOLD}test_tea.py:4 test_tea")],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_removed_python_test_that_does_not_end_any_more_is_a_finding() -> Tested {
+    let repo = project("py-removed-endless", &[("test_minus.py", MINUS)])?;
+    let slow = "import time\n\n\ndef add(one: int, two: int) -> int:\n    while one < 0:\n        time.sleep(1)\n    return one + two\n";
+    let new = "import money\n\n\ndef test_ends(monkeypatch) -> None:\n    monkeypatch.setattr(money.time, \"sleep\", lambda _: 1 / 0)\n    try:\n        money.add(-1, 1)\n    except ZeroDivisionError:\n        assert money.add(1, 1) == 2\n";
+    change(
+        &repo,
+        &[
+            ("money.py", Some(slow)),
+            ("test_minus.py", None),
+            ("test_ends.py", Some(new)),
+        ],
+    )?;
+    has(
+        &verify(&repo, 1)?,
+        &[
+            "test_minus.py:4 removed-test: test_minus: it, or another removed case of its file, does not end against the new code",
+        ],
+    );
+    Ok(())
+}
