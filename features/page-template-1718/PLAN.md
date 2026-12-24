@@ -55,7 +55,7 @@ A Next app is the nearest folder above the file whose `package.json` names `next
 
 | File | Judged | Where its layout is |
 | --- | --- | --- |
-| Next: `app/**/page` with `.tsx`, `.jsx`, `.js` or `.ts`, also in `src/app` | yes | each `layout` and `template` file in a folder above it |
+| Next: `page` with `.tsx`, `.jsx`, `.js` or `.ts` in `app/**`, also in `src/app`, that has a default export | yes | each `layout` and `template` file in a folder above it |
 | Next: a script in `pages/**`, also in `src/pages`, that has a default export | yes | `_app` |
 | `src/app` or `src/pages` when `app` or `pages` stands beside `src` | no | Next ignores it |
 | Next: a folder whose name starts with `_` | no | it is no route |
@@ -88,6 +88,7 @@ A page can use a template in its own package, in a package above it, or in a pac
 ## Acceptance + steps
 
 - [ ] Logic: A page that uses no template gives one finding that names the page and the template → `tests/test_ui_page_template.py::test_a_page_with_no_template_is_named`
+- [ ] Logic: Each kind of page in Table 1 is judged → `tests/test_ui_page_template.py::test_each_kind_of_page_is_judged`
 - [ ] Logic: A page that uses a template, directly or through its layout, gives no finding → `tests/test_ui_page_template.py::test_a_page_that_uses_a_template_passes`
 - [ ] Logic: A file that is no judged page gives no finding → `tests/test_ui_page_template.py::test_a_file_that_is_no_judged_page_passes`
 - [ ] Logic: A page that the reader cannot follow gives no finding → `tests/test_ui_page_template.py::test_a_page_that_the_reader_cannot_follow_passes`
