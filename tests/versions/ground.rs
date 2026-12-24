@@ -109,8 +109,7 @@ pub fn ground(name: &str) -> Result<Ground, Box<dyn Error>> {
         tools: top.join("tools"),
         xdg: top.join("data"),
     };
-    write(&ground.tools.join("bun"), BUN)?;
-    fs::set_permissions(ground.tools.join("bun"), fs::Permissions::from_mode(0o755))?;
+    ground.executable(&ground.tools.join("bun"), BUN)?;
     fs::create_dir_all(ground.tools.join("answers"))?;
     fs::write(ground.tools.join("host"), "registry.npmjs.org:443")?;
     symlink(
@@ -132,6 +131,14 @@ pub fn project(name: &str, held: &[(&str, &str)]) -> Result<Ground, Box<dyn Erro
 }
 
 impl Ground {
+    pub fn executable(&self, file: &Path, text: &str) -> Fine {
+        write(file, text)?;
+        Ok(fs::set_permissions(
+            file,
+            fs::Permissions::from_mode(0o755),
+        )?)
+    }
+
     pub fn write(&self, file: &str, text: &str) -> Fine {
         write(&self.root.join(file), text)
     }

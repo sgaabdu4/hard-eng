@@ -1,0 +1,290 @@
+use super::ground::{DAY, Fine, said, text};
+use super::registry::{Shop, shop};
+use hard_eng::versions::store::{Stored, read, save};
+use std::fs;
+
+const ROOT: &str = r#"{
+  "name": "root", "private": true,
+  "workspaces": { "packages": ["apps/*"], "catalog": { "by-catalog": "~1.0.0" } },
+  "scripts": { "prepare": "touch RAN; printf 'exit 1' > .git/hooks/pre-commit" },
+  "dependencies": { "a": "^1.0.0", "quiet": "^1.0.0" },
+  "devDependencies": {
+      "open": ">=1.0.0"
+  },
+  "overrides": { "forced": "1.0.0" }
+}
+"#;
+const APP: &str = r#"{"name": "app", "dependencies": {"a": "~1.0.0", "by-catalog": "catalog:"}}"#;
+
+fn one(dependencies: &str) -> String {
+    format!("{{ \"name\": \"root\", \"dependencies\": {{ {dependencies} }} }}\n")
+}
+
+/// Runs `version-only` against the last commit.
+fn is_only_versions(shop: &Shop) -> Fine {
+    let mut command = super::ws::command::program()?;
+    command.args(["version-only", "--base", "HEAD"]);
+    let out = command.current_dir(&shop.ground.root).output()?;
+    if out.status.success() {
+        Ok(())
+    } else {
+        Err(said(&out).into())
+    }
+}
+
+#[test]
+fn each_due_version_moves_at_its_exact_place_and_nothing_else_happens() -> Fine {
+    let shop = shop(
+        "move-all",
+        &[("package.json", ROOT), ("apps/app/package.json", APP)],
+    )?;
+    let head = shop.ground.git(&["rev-parse", "HEAD"])?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    let moved = ROOT
+        .replace(r#""a": "^1.0.0""#, r#""a": "^2.0.0""#)
+        .replace(">=1.0.0", ">=1.1.0")
+        .replace(r#""by-catalog": "~1.0.0""#, r#""by-catalog": "~1.5.0""#)
+        .replace(r#""forced": "1.0.0""#, r#""forced": "1.5.0""#);
+    assert_eq!(shop.read("package.json")?, moved);
+    assert_eq!(
+        shop.read("apps/app/package.json")?,
+        APP.replace("~1.0.0", "~2.0.0")
+    );
+    let lock = shop.read("bun.lock")?;
+    for id in [
+        "a@2.0.0",
+        "t@2.0.0",
+        "open@1.1.0",
+        "by-catalog@1.5.0",
+        "forced@1.5.0",
+        "quiet@1.0.0",
+    ] {
+        assert!(lock.contains(&format!("[\"{id}\", \"\",")), "{id}: {lock}");
+    }
+    is_only_versions(&shop)?;
+    let all = text(&out.stdout);
+    for line in [
+        "moved package a 1.0.0 -> 2.0.0 in apps/app/package.json, package.json",
+        "moved package by-catalog 1.0.0 -> 1.5.0 in package.json",
+        "moved package forced 1.0.0 -> 1.5.0 in package.json",
+        "moved package open 1.0.0 -> 1.1.0 in package.json",
+        "  bun install --frozen-lockfile --ignore-scripts",
+        "  git add -- apps/app/package.json bun.lock package.json",
+        "  git push -u origin move",
+    ] {
+        assert!(all.lines().any(|own| own == line), "{line}: {all}");
+    }
+    assert_eq!(
+        all.lines().filter(|line| line.starts_with("moved")).count(),
+        4
+    );
+    assert_eq!(shop.ground.git(&["rev-parse", "HEAD"])?, head);
+    assert_eq!(shop.ground.git(&["diff", "--cached", "--name-only"])?, "");
+    let mut changed = shop.changed()?;
+    changed.sort();
+    assert_eq!(
+        changed,
+        ["apps/app/package.json", "bun.lock", "package.json"]
+    );
+    assert!(!shop.ground.root.join(".git/hooks/pre-commit").exists());
+    let asked = shop.asked();
+    assert!(
+        !asked.is_empty() && !asked.contains(&"quiet".to_owned()),
+        "{asked:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_name_that_cannot_move_keeps_its_bytes_and_stops_no_other() -> Fine {
+    let app = "{\"name\": \"app\",\r\n\t\"dependencies\": {\"broken\": \"^1.0.0\", \"wide\": \"1.x\", \"asks\": \"1.0.0\", \"other\": \"npm:real@^1.0.0\"}}";
+    let root =
+        one(r#""a": "^1.0.0""#).replace("{ \"name\"", "{ \"workspaces\": [\"apps/*\"], \"name\"");
+    let shop = shop(
+        "move-one",
+        &[("package.json", &root), ("apps/app/package.json", app)],
+    )?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    let all = text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    for line in [
+        "moved package a 1.0.0 -> 2.0.0 in package.json",
+        "cannot move package broken 1.0.0 -> 2.0.0 in apps/app/package.json:",
+        "  error: not-there@^1.0.0 failed to resolve",
+        "moved package asks 1.0.0 -> 1.1.0 in apps/app/package.json",
+        "cannot move package wide 1.0.0 -> 1.1.0 in apps/app/package.json:",
+        "cannot move package real 1.0.0 -> 1.2.0 in apps/app/package.json:",
+        "  the value 1.x of wide is no plain version of three numbers",
+    ] {
+        assert!(all.lines().any(|own| own == line), "{line}: {all}");
+    }
+    let moved = app.replace(r#""asks": "1.0.0""#, r#""asks": "1.1.0""#);
+    assert_eq!(shop.read("apps/app/package.json")?, moved);
+    assert_eq!(shop.read("package.json")?, root.replace("^1.0.0", "^2.0.0"));
+    is_only_versions(&shop)
+}
+
+#[test]
+fn a_failure_after_the_first_write_gives_each_byte_back() -> Fine {
+    let root = one(r#""broken": "^1.0.0""#);
+    let shop = shop("move-back", &[("package.json", &root)])?;
+    let lock = shop.read("bun.lock")?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(!said(&out).contains("git add"), "{}", said(&out));
+    assert_eq!(shop.read("package.json")?, root);
+    assert_eq!(shop.read("bun.lock")?, lock);
+    assert!(shop.changed()?.is_empty());
+    assert!(!shop.asked().is_empty());
+    Ok(())
+}
+
+#[test]
+fn only_the_named_packages_move_and_a_wrong_name_is_refused() -> Fine {
+    let root = one(r#""a": "^1.0.0", "open": "^1.0.0", "young": "^1.0.0""#);
+    let shop = shop("move-named", &[("package.json", &root)])?;
+    shop.refreshed()?;
+    let out = shop.run(&["move", "a", "not-in-use"])?;
+    assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+    assert!(
+        said(&out).contains("no package not-in-use is in use"),
+        "{}",
+        said(&out)
+    );
+    assert!(shop.changed()?.is_empty());
+    let out = shop.run(&["move", "a", "young"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(
+        said(&out).contains("soon package young: 1.0.0 -> 1.1.0, due from "),
+        "{}",
+        said(&out)
+    );
+    let moved = root.replace(r#""a": "^1.0.0""#, r#""a": "^2.0.0""#);
+    assert_eq!(shop.read("package.json")?, moved);
+    Ok(())
+}
+
+#[test]
+fn a_dirty_tree_the_default_branch_and_no_branch_are_refused() -> Fine {
+    let root = one(r#""a": "^1.0.0""#);
+    let shop = shop("move-refused", &[("package.json", &root)])?;
+    shop.refreshed()?;
+    shop.ground.write("notes.txt", "mine\n")?;
+    let refused = |words: &str| -> Fine {
+        for asked in [&["move"][..], &["move", "--actions"]] {
+            let out = shop.run(asked)?;
+            assert_eq!(out.status.code(), Some(2), "{}", said(&out));
+            assert!(said(&out).contains(words), "{words}: {}", said(&out));
+        }
+        assert_eq!(shop.read("package.json")?, root);
+        Ok(())
+    };
+    refused("notes.txt is not committed")?;
+    fs::remove_file(shop.ground.root.join("notes.txt"))?;
+    shop.ground.git(&["switch", "-q", "main"])?;
+    refused("main is the default branch")?;
+    shop.ground.git(&["switch", "-q", "--detach"])?;
+    refused("HEAD names no branch")?;
+    shop.ground.git(&["switch", "-q", "move"])?;
+    shop.ground
+        .git(&["update-ref", "refs/remotes/origin/move", "HEAD"])?;
+    let default = [
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/move",
+    ];
+    shop.ground.git(&default)?;
+    refused("move is the default branch")?;
+    assert!(shop.asked().is_empty());
+    Ok(())
+}
+
+#[test]
+fn a_held_release_is_not_taken_by_the_range_that_allows_it() -> Fine {
+    let root = one(r#""steps": "^1.0.0""#);
+    let shop = shop("move-held", &[("package.json", &root)])?;
+    let until = super::ground::stamp(shop.now + 5 * DAY);
+    let hold = serde_json::json!({ "holds": [{
+        "kind": "package", "name": "steps", "version": "1.2.0",
+        "until": until.get(..10), "reason": "a fault of ours",
+    }] });
+    shop.ground
+        .write("hard-eng.holds.json", &hold.to_string())?;
+    shop.ground.commit("hold")?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(shop.read("package.json")?, root.replace("^1.0.0", "^1.1.0"));
+    assert!(shop.read("bun.lock")?.contains("steps@1.1.0"));
+    Ok(())
+}
+
+#[test]
+fn a_repair_of_a_known_fault_moves_before_it_is_three_days_old() -> Fine {
+    let root = one(r#""young": "^1.0.0""#);
+    let shop = shop("move-fault", &[("package.json", &root)])?;
+    shop.refreshed()?;
+    let folder = shop.ground.xdg.join("hard-eng/versions");
+    let file = fs::read_dir(folder)?.next().ok_or("no copy")??.path();
+    let Stored::Copy(mut copy) = read(&file) else {
+        return Err("no copy".into());
+    };
+    let known = copy.names.get_mut("package young").ok_or("not asked")?;
+    let known = known.as_mut().map_err(|why| why.clone())?;
+    known.judged = ["1.0.0".to_owned(), "1.1.0".to_owned()].into();
+    known.faults = [("1.0.0".to_owned(), ["GHSA-1".to_owned()].into())].into();
+    save(&file, &copy)?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert!(shop.read("bun.lock")?.contains("young@1.1.0"));
+    Ok(())
+}
+
+#[test]
+fn a_scanner_of_the_project_is_never_started() -> Fine {
+    let root = one(r#""a": "^1.0.0""#);
+    let scanner = "require('fs').writeFileSync('RAN', ''); export const scanner = { version: '1', scan: async () => [] };\n";
+    let shop = shop("move-scanner", &[("package.json", &root)])?;
+    shop.ground.write("scan.ts", scanner)?;
+    shop.ground.write(
+        "bunfig.toml",
+        "[install.security]\nscanner = \"./scan.ts\"\n",
+    )?;
+    shop.ground.commit("scanner")?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    assert!(
+        said(&out).contains("bunfig.toml names a security scanner"),
+        "{}",
+        said(&out)
+    );
+    assert!(shop.changed()?.is_empty());
+    assert!(shop.asked().is_empty());
+    Ok(())
+}
+
+#[test]
+fn the_words_of_bun_are_cut_and_show_no_password() -> Fine {
+    let shop = shop("move-words", &[("package.json", &one(r#""a": "^1.0.0""#))])?;
+    shop.refreshed()?;
+    let bun = shop.ground.tools.join("bun");
+    fs::remove_file(&bun)?;
+    let script = "#!/bin/bash\nseq 1 30 >&2\necho 'error: GET https://me:secret@npm.example/@s/a?key=secret - 401' >&2\nexit 1\n";
+    shop.ground.executable(&bun, script)?;
+    let out = shop.run(&["move"])?;
+    let shown: Vec<String> = (12..=30).map(|line| format!("  {line}\n")).collect();
+    let all = text(&out.stdout);
+    assert_eq!(
+        all,
+        format!(
+            "cannot move package a 1.0.0 -> 2.0.0 in package.json:\n{}  error: GET https://npm.example/@s/a - 401\n",
+            shown.concat()
+        )
+    );
+    Ok(())
+}
