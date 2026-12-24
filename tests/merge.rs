@@ -844,6 +844,13 @@ fn a_merge_from_a_linked_worktree_says_that_it_is_done_and_what_keeps_it() -> Te
     git(&tree, &["commit", "-q", "--allow-empty", "-m", "more"])?;
     let answer = ask(&linked, standard(&linked)?)?;
     assert_eq!(answer.out.lines().count(), 1, "{}", answer.out);
+    // A bare repository has no checkout to run `tidy` from.
+    git(&tree, &["checkout", "-q", "--detach", &case.head])?;
+    git(root, &["config", "core.bare", "true"])?;
+    let answer = ask(&linked, standard(&linked)?)?;
+    git(root, &["config", "core.bare", "false"])?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    assert!(!answer.out.contains("tidy"), "{}", answer.out);
     let answer = ask(&case, standard(&case)?)?;
     assert_eq!(answer.out.lines().count(), 1, "{}", answer.out);
     Ok(())
