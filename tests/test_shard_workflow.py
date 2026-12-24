@@ -366,6 +366,21 @@ def test_an_update_replaces_only_the_old_generated_job_limit(
     assert LIMIT.findall(text) == expected
 
 
+@pytest.mark.parametrize("own", ["checks", "apple"])
+def test_an_update_keeps_the_limit_of_a_job_that_the_project_added(
+    tmp_path: Path, own: str
+) -> None:
+    config = suite_config(None, 300)
+    made = generated(tmp_path, SOURCE, config).replace("minutes: 10\n", "minutes: 5\n")
+    workflow = tmp_path / "project" / OLD_PATH
+    workflow.parent.mkdir(parents=True, exist_ok=True)
+    mine = f"  {own}:\n    runs-on: x\n    timeout-minutes: 5\n    steps: [run: y]\n"
+    workflow.write_text(f"{made.rstrip()}\n{mine}")
+    changes: dict[str, str] = {}
+    configure_ci(tmp_path / "project", SOURCE, config, changes)
+    assert LIMIT.findall(changes[OLD_PATH]) == ["10", "5"]
+
+
 def test_an_edit_under_github_selects_the_package_checks(repository: Path) -> None:
     config = json.loads(OWN_GATES.read_text())
     groups: list[Group] = [

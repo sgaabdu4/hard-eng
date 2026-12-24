@@ -20,7 +20,10 @@ from test_shard_split_safe import (
 from test_shards import cov_json, keep_shard, pytest_group, shard_gate
 
 SLOW = "tests/test_slow.py"
+BIG = "tests/test_b_big.py"
 STEADY = {f"tests/test_{job}{number}.py": 20 for job in "ab" for number in range(10)}
+
+FEW = {f"tests/test_{job}{number}.py": 60 for job in "ab" for number in range(2)}
 
 
 def jobs(
@@ -222,7 +225,8 @@ def test_the_join_names_a_slow_file_with_the_number_to_store(
 @pytest.mark.parametrize(
     ("stored", "measured", "pace"),
     [
-        pytest.param({**STEADY, SLOW: 60}, {**STEADY, SLOW: 60}, 2.0, id="slow runner"),
+        pytest.param({**STEADY, BIG: 60}, {**STEADY, BIG: 60}, 2.0, id="slow runner"),
+        pytest.param(FEW, FEW, 1.6, id="slow runner with few files"),
         pytest.param({**STEADY, SLOW: 60}, {**STEADY, SLOW: 75}, 1.0, id="small extra"),
         pytest.param(
             dict.fromkeys(STEADY, 1), {**dict.fromkeys(STEADY, 1), SLOW: 9}, 1.0, id="s"
