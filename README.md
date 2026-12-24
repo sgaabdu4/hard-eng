@@ -401,6 +401,50 @@ Claude Code reads the MCP servers of a project from `.mcp.json`, Codex from `.co
 - The records folder must be outside the project, or Git must ignore it.
 - Exit code 0 means that each job ran and found nothing in the parts that it judged. Exit code 1 means a finding or a job that stopped.
 - `whole.json` in the records folder holds the counts, the findings and the reasons.
+- A part that the types job refuses, such as a package with a setting that is not allowed, is a `stopped` line too. So is a file that changed during the run.
+- A finished run stores its findings in the data folder of the machine, for `hard-eng old`. A run with a `stopped` line stores nothing.
+
+## Old findings
+
+`hard-eng old` tells how many of the findings that a project had at its start the next request must clear. The rule: after each request that owes, a tenth of the first count of each rule must be gone, rounded so that a small count falls due late. After ten such requests nothing is allowed. No other command refuses a change for it yet.
+
+The steps of a project:
+
+1. `hard-eng whole` judges the project and stores the findings.
+2. `hard-eng old start [--root <dir>]` writes the first counts to `hard-eng.old.json`. Commit this file.
+3. On a branch, `hard-eng old --base <commit> [--root <dir>] [--kind <kind>]` tells what the request must clear.
+4. After the repair, `hard-eng whole` counts again. Then `hard-eng old count --base <commit> [--root <dir>]` writes one request more into `hard-eng.old.json`. Commit it with the request.
+
+What it stores:
+
+- A finding is named by its rule and a digest of its line without the space around it. The path is no part of the name, so a moved file changes nothing. Two equal lines are two findings.
+- A finding with no line gets the digest of its file. One with no file is only counted.
+- The entry holds the rules, the digests, the counts and the places, never the output of a tool. Its key holds the Git tree of the files, the folder of the project, the build of the program and the pins of the tools. The newest finished run of the same files counts.
+- A damaged entry is named and counts as none.
+
+`hard-eng.old.json` has one entry for each rule: `rule`, `first` and `counted`, the number of requests that owed until now. An unknown field, two entries of one rule, a first count of 0 or a rule of a job that is never old is refused by name.
+
+- `old start` refuses when the file is there, when the last commit holds it, or when no finished run of the present files is stored. No command raises a first count.
+- A finding of the jobs `secrets` and `switch-offs-added` is never old. `old start` leaves it out, names it and exits 1.
+- `old start` and `old count` also store the findings for the files with the new `hard-eng.old.json`, when Git shows that nothing else differs. So no second run is needed.
+
+What `old --base` tells:
+
+- The short ID of the base commit and how many findings it holds. When no finished run is stored for that commit, it says so and gives the commands that make one. It never guesses a number.
+- For each rule: the first count, the counted requests, the count now, the allowed count and how many must go. A line says if the count now is that of the present files or that of the base commit.
+- How many findings are gone and new against the base commit, when both runs are stored.
+- At most 20 findings with place and rule, those of a rule that owes first. Then the next command.
+- A rule with no first count, or with more findings than its first count, is named. Those findings are not old.
+- A `hard-eng.old.json` that is neither that of the base commit nor that with one request more is named, and the exit code is 1. `old count` writes it again from the base commit.
+- The first counts are read from the base commit. A request that brings the file owes nothing.
+
+`--kind` is `ordinary`, `small`, `version-only` or `hotfix`. Only an ordinary request owes. For the others the text says that nothing is owed, and what the next request that owes must clear. Such a request does not run `old count`.
+
+Exit code 0 means that nothing must go. Exit code 1 means that something must go, or that it is not known. Exit code 2 means wrong words.
+
+When the project has a `hard-eng.old.json`, `hard-eng whole` prints one more line: what the next request that owes must clear.
+
+Measured in December 2026 with the release build, on a 4 core Linux machine that also ran other work (load 4 to 6): `old --base` on a project of 11 files with 5,000 findings takes 54 ms, the median of 41 runs, and the worst was 72 ms.
 
 ## Setup of a project
 
