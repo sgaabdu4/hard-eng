@@ -502,7 +502,7 @@ The others have limits:
 - A script in a hidden folder is never named as unused, also when nothing starts it.
 - The base is judged with the packages that are installed now. When the change adds or removes a package, a finding of the base that comes from its old packages can be missing, and then an old finding is named as new.
 - A complex function that gets a new name is new, also when its code is the same.
-- A copy that the change makes longer is a new finding at each of its places.
+- A copy that the change makes longer is a new finding at each place where the longer text is new.
 - When Fallow cannot read the base, an unused export that this change caused in a file that it does not touch counts as old.
 - The risk score takes the cover of whole test runs. A file that is not in the cover counts as loaded by no test. `test-rules` gives it the cover after a passed `js-test`, and leaves generated files out.
 - The risk score is no longer the one of Fallow in one case: a function value that is made and never called has no tested line. Fallow counts its first line.
