@@ -270,6 +270,9 @@ class Branch:
         )
 
 
+LateRow = tuple[str, Branch, str, tuple[str, str], frozenset[str]]
+
+
 def _rows(lines: list[str]) -> bool:
     return any(
         CHECKBOX_LABEL.match(line) and not PLACEHOLDERS.search(line) for line in lines
@@ -776,9 +779,9 @@ def old_fix_plans(
 
 
 def regression_first(
-    branch: Branch, fixes: dict[str, list[Regression]], whole: Branch | None = None
+    branch: Branch, fixes: dict[str, list[Regression]], left: list[LateRow]
 ) -> list[str]:
-    """A fix plan names a Regression test, which lands before the first commit that changes a file the row names; a plan written before the rule is not judged. With `whole`, the last pass, an own moved test or repair row is not refused."""
+    """A fix plan names a Regression test, which lands before the first commit that changes a file the row names; a plan written before the rule is not judged. `left` gets each refused row."""
     problems: list[str] = []
     missing = {
         plan for plan, rows in fixes.items() if not rows or not all(f for _, f in rows)
@@ -793,7 +796,7 @@ def regression_first(
                     "fix. A change that fixes no bug writes `Same cause: N/A — <reason>`"
                 )
             continue
-        problems += _late_rows(branch, plan, rows, whole)
+        problems += _late_rows(branch, plan, rows, left)
     return problems
 
 
@@ -805,7 +808,7 @@ def _added(branch: Branch, rows: list[Regression]) -> dict[tuple[str, str], int 
 
 
 def _late_rows(
-    branch: Branch, plan: str, rows: list[Regression], whole: Branch | None
+    branch: Branch, plan: str, rows: list[Regression], left: list[LateRow]
 ) -> list[str]:
     """Each late row, judged again on the commits that the shipping base lacks; a row that passes keeps the whole range's verdict."""
     added = _added(branch, rows)
@@ -818,12 +821,9 @@ def _late_rows(
             again = _added(fresh, rows) if again is None else again
             judged = fresh
             problem = _late_regression(fresh, plan, test, files, again)
-        if problem and whole:
-            from plan_order_full import push_row_passes
-
-            if push_row_passes(whole, judged, plan, test, files):
-                continue
-        late += [problem] if problem else []
+        if problem:
+            late.append(problem)
+            left.append((problem, judged, plan, test, files))
     return late
 
 
@@ -905,18 +905,23 @@ def _order_problems(
     screens: set[str],
 ) -> list[str]:
     plan_issues = plan_first(branch, plans)
-    fix_issues = regression_first(branch, fixes)
+    left: list[LateRow] = []
+    fix_issues = regression_first(branch, fixes, left)
     mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or mock_issues):
         return []
     landed, unlanded = _landed(branch, texts)
-    judged = branch
     if unlanded is not None:
-        judged, fixes = branch.only(unlanded), _judged_fixes(fixes, landed)
-        fix_issues = regression_first(judged, fixes)
-    if fix_issues:
-        fix_issues = regression_first(judged, fixes, branch)
-    if (own := branch.own_shas(unlanded)) is None:
+        left.clear()
+        extra = branch.only(unlanded)
+        fix_issues = regression_first(extra, _judged_fixes(fixes, landed), left)
+    if left:
+        from plan_order_full import push_row_passes
+
+        for problem, part, plan, test, files in left:
+            if push_row_passes(branch, part, plan, test, files):
+                fix_issues.remove(problem)
+    if not (plan_issues or mock_issues) or (own := branch.own_shas(unlanded)) is None:
         return plan_issues + fix_issues + mock_issues
     if plan_issues:
         plan_issues = plan_first(branch, plans, branch.only(own))
