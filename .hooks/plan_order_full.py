@@ -16,6 +16,7 @@ from test_boundaries import (
     TEMPLATE_SUFFIXES,
     first_test_commit,
     has_todo_placeholder,
+    holds_test,
     same_test,
     test_only_commit,
 )
@@ -46,7 +47,9 @@ def _norm_path(raw: str) -> str:
     return PurePosixPath(raw).as_posix()
 
 
-def _is_repo_file(root: Path, changed: set[str], raw: str) -> str | None:
+def _is_repo_file(
+    root: Path, changed: set[str] | frozenset[str], raw: str
+) -> str | None:
     if not plain_path(raw):
         return None
     norm = _norm_path(raw)
@@ -219,28 +222,42 @@ def row_first_change(
     return first_change(branch, path, files, by_commit, start)
 
 
-def _regression_tests(text: str) -> set[tuple[str, str]]:
-    """The path and node of each test that a `Regression:` row of a plan text names."""
+def _row_tests(text: str, label: str = "") -> set[tuple[str, str]]:
+    """The path and node of each test that an acceptance row of a plan text names, of rows with this label only when one is given."""
     return {
         (path, node)
         for rest in plan_order.CHECKBOX_REST.findall(text)
-        if rest.strip().startswith("Regression:")
+        if rest.strip().startswith(label)
         for path, _, node in row_references(rest)
     }
 
 
 def moved_test(branch: Branch, plan: str, row: OrderedRow) -> bool:
-    """Whether a row only follows its test to a new file: the plan at the branch point names the test at another path, which holds it there with the body of the head (#1586)."""
-    path, _, node, _ = row
-    old = _regression_tests("\n".join(branch.lines_before(plan, 0)))
-    places = sorted(where for where, name in old if name == node and where != path)
+    """Whether a row only follows its test to a new file (#1586): the plan at the branch point has the row with the same fixed files and another path, that path held the test with the body of the head, and at the head neither that file nor a row of the plan still has it there."""
+    path, leaf, node, files = row
+    root = branch.root
+    sections, _ = _parse_sections(
+        "\n".join(branch.lines_before(plan, 0)), allow_placeholders=True
+    )
+    old, _ = full_ordered_rows(
+        sections, "Regression:", repo_file=lambda raw: _is_repo_file(root, files, raw)
+    )
+    places = {r[0] for r in old if r[2:] == (node, files) and r[0] != path}
     if not places:
         return False
-    after = plan_order._held(branch.root, branch.head, path) or ""
+    places -= {
+        where
+        for where, name in _row_tests(judged_text(root, plan, branch.head))
+        if name == node
+    }
+    after = plan_order._held(root, branch.head, path) or ""
     return any(
         same_test(path, before, after, node)
-        for where in places
-        if (before := plan_order._held(branch.root, branch.point, where))
+        and not holds_test(
+            where, plan_order._held(root, branch.head, where), leaf, node
+        )
+        for where in sorted(places)
+        if (before := plan_order._held(root, branch.point, where))
     )
 
 
@@ -279,7 +296,8 @@ def repair_change(
         return None
     shas = {c.sha for c in commits if plan in c.files}
     for sha in (branch.point, commits[-1].sha, *shas):
-        held = _regression_tests(plan_order._held(branch.root, sha, plan) or "")
+        text = plan_order._held(branch.root, sha, plan) or ""
+        held = _row_tests(text, "Regression:")
         if any(node == name for _, name in held):
             return None
     return later
@@ -299,7 +317,11 @@ def push_row_passes(
     where, named = _norm_path(test[0]), {_norm_path(name) for name in files}
     rows = [
         row
-        for row in full_ordered_rows(sections, "Regression:")[0]
+        for row in full_ordered_rows(
+            sections,
+            "Regression:",
+            repo_file=lambda raw: _is_repo_file(branch.root, set(), raw),
+        )[0]
         if row[:2] == (where, test[1]) and row[3] <= named
     ]
     tests = _added(branch, rows)
