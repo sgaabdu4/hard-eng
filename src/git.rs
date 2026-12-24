@@ -2687,9 +2687,10 @@ pub(crate) fn passed(root: &Path, base: &str, has_commits: bool) -> Result<Vec<P
     Ok(found)
 }
 
-/// The staged texts that neither HEAD nor the working tree holds.
+/// The staged texts that neither HEAD nor the working tree holds. With no commit yet each staged text
+/// is one that HEAD does not hold.
 fn only_staged(root: &Path) -> Result<Vec<Passed>, GitError> {
-    let staged = compared_entries(root, &["--cached", "HEAD"])?;
+    let staged = compared_entries(root, &["--cached"])?;
     if staged.is_empty() {
         return Ok(Vec::new());
     }
@@ -2697,7 +2698,8 @@ fn only_staged(root: &Path) -> Result<Vec<Passed>, GitError> {
         .into_iter()
         .map(|(entry, _)| entry.path)
         .collect();
-    let has_text = |entry: &Entry| entry.dst_mode.starts_with("100") && entry.status != 'U';
+    // A link, a submodule and an unmerged entry hold no text of a file.
+    let has_text = |entry: &Entry| entry.dst_mode.starts_with("100");
     Ok(staged
         .into_iter()
         .filter(|(entry, _)| has_text(entry) && edited.contains(&entry.path))
@@ -2807,11 +2809,18 @@ pub(crate) fn earlier(
     root: &Path,
     base: &str,
     passed: &[Passed],
+    changes: &[Change],
 ) -> Result<Vec<Earlier>, GitError> {
     if passed.is_empty() {
         return Ok(Vec::new());
     }
     let old = objects(root, base)?;
+    // The folder can hold a file that Git ignores now, and nobody reads that one.
+    let read: BTreeSet<&str> = changes
+        .iter()
+        .filter(|change| !change.deleted)
+        .map(|change| change.path.as_str())
+        .collect();
     let mut ids = BTreeSet::new();
     for one in passed {
         ids.insert(one.after.as_str());
@@ -2827,7 +2836,10 @@ pub(crate) fn earlier(
     };
     let added = |one: &Passed| {
         let after = text(&one.after)?;
-        let here = read_project_file(root, &one.path).unwrap_or_default();
+        let here = read
+            .contains(one.path.as_str())
+            .then(|| read_project_file(root, &one.path));
+        let here = here.flatten().unwrap_or_default();
         let here = str::from_utf8(&here).unwrap_or_default();
         let base = old.get(&one.path).and_then(|id| text(id));
         let known = base.unwrap_or_default().lines().chain(here.lines());

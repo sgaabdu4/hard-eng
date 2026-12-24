@@ -42,9 +42,10 @@ pub(crate) fn beside_its_name(text: &[u8]) -> Option<Vec<u8>> {
     let value_first = |found: &Captures<'_, str>| {
         let part = |name: &str| found.name(name).map_or("", |part| part.as_str());
         let all = found.get(0).map_or("", |all| all.as_str());
-        let lines = "\n".repeat(all.matches('\n').count());
         let (name, value) = (part("name"), part("value"));
-        format!("{lines}{value}; {name} = {value}")
+        let (front, behind) = all.rsplit_once(value).unwrap_or_default();
+        let [front, behind] = [front, behind].map(|side| "\n".repeat(side.matches('\n').count()));
+        format!("{front}{value}; {name} = {value}{behind}")
     };
     if has(&["??", "||", " or "]) {
         let done = compiled(fallback, FALLBACK)?.replace_all(&new, value_first);
@@ -73,22 +74,42 @@ fn is_id(value: &str) -> bool {
     is_length && parts.into_iter().all(is_hex)
 }
 
-/// The name says that its value names something, or is a hash of it.
+/// The words of a name in small letters: `authUserId`, `AUTH_USER_ID` and `auth-user-id` have three.
+fn words(name: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut is_after_small = false;
+    for one in name.chars() {
+        let is_mark = one == '_' || one == '-';
+        if is_mark || is_after_small && one.is_uppercase() {
+            words.push(String::new());
+        }
+        if !is_mark && let Some(word) = words.last_mut() {
+            word.extend(one.to_lowercase());
+        }
+        is_after_small = one.is_lowercase() || one.is_ascii_digit();
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// The name says that its value names something, or is a hash of it. Its end decides, because the
+/// front says only whose value it is: `cacheKey` names an entry, and `cacheToken` opens a cache.
 fn names_an_id(name: &str) -> bool {
-    let is_id = ["Id", "ID", "_id", "-id"]
+    let words = words(name);
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    if ["secret", "password"]
         .iter()
-        .any(|end| name.ends_with(end));
-    let name = name.to_lowercase();
-    let words = [
-        "idempotency",
-        "cache",
-        "hash",
-        "digest",
-        "checksum",
-        "fingerprint",
-        "etag",
-    ];
-    is_id || name == "id" || words.iter().any(|word| name.contains(word))
+        .any(|word| words.contains(word))
+    {
+        return false;
+    }
+    matches!(
+        words.as_slice(),
+        [
+            ..,
+            "id" | "hash" | "digest" | "checksum" | "fingerprint" | "etag"
+        ] | [.., "idempotency" | "cache", "key"]
+    )
 }
 
 /// Whether the value from `start` to `end` of the line is an ID or a hash, and no key. A test makes
