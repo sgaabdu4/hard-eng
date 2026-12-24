@@ -539,7 +539,10 @@ fn a_dart_app_that_owes_no_secret_job_gets_the_whole_scan() -> Fine {
     checked()?;
     let clean = project.git_push(&["push", "--dry-run", "origin", "feature"], &path)?;
     has(&clean, true, &["hard-eng push: feature: pass"]);
-    project.commit("lib/key.dart", PLANTED)?;
+    project.commit(
+        "lib/key.dart",
+        &format!("const {PLANTED}").replace('\n', ";\n"),
+    )?;
     checked()?;
     has(&project.git_push(&push, &path)?, false, &["lib/key.dart:1"]);
     assert_eq!(project.remote_branch("feature")?, "");
@@ -893,6 +896,7 @@ fn only_a_plain_setting_may_stand_above_the_line() -> Fine {
         "set -- one two",
         "set one",
         "PATH=/x exec cat",
+        "PATH=/x \"cat\"",
         "export A=1 && exit 0",
         "export A=1 | cat",
         "export A=\"",
