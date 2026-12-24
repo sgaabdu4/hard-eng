@@ -23,6 +23,7 @@ fn commit(repo: &mut Repo) -> Fine {
 /// A project from before Hard Eng, with a file in another format and loose type settings.
 fn old_project(name: &str) -> Result<Repo, Box<dyn Error>> {
     let mut repo = ready(name)?;
+    git(&repo.root, &["switch", "-q", "-c", "prepare"])?;
     fs::write(repo.root.join(SHARED), OLD)?;
     let base = |text: String| text.replace("    \"checkJs\": true,\n", "");
     repo.edit("tsconfig.base.json", base)?;
@@ -145,7 +146,184 @@ fn the_hooks_of_the_project_run_on_the_commit() -> Fine {
     let (code, said) = setup(&repo)?;
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("the hook says no"), "{said}");
-    assert_eq!(made(&repo)?, "0");
-    assert_eq!(fs::read_to_string(repo.root.join(SHARED))?, NEW);
+    assert!(said.contains("Each file is as it was before"), "{said}");
+    untouched(&repo)?;
+    fs::remove_file(place)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
     Ok(())
+}
+
+fn hook(repo: &Repo, name: &str, body: &str) -> Fine {
+    let place = repo.root.join(".git/hooks").join(name);
+    fs::create_dir_all(repo.root.join(".git/hooks"))?;
+    fs::write(&place, format!("#!/bin/sh\n{body}\n"))?;
+    Ok(fs::set_permissions(
+        place,
+        fs::Permissions::from_mode(0o755),
+    )?)
+}
+
+fn untouched(repo: &Repo) -> Fine {
+    assert_eq!(made(repo)?, "0");
+    assert_eq!(git(&repo.root, &["status", "--porcelain"])?, "");
+    assert_eq!(fs::read_to_string(repo.root.join(SHARED))?, OLD);
+    Ok(())
+}
+
+#[test]
+fn work_that_starts_during_the_run_stops_setup_or_stays_out_of_the_commit() -> Fine {
+    let mut repo = old_project("setup-during")?;
+    fs::write(repo.root.join("notes.txt"), "old\n")?;
+    commit(&mut repo)?;
+    let (root, records) = (repo.root.clone(), repo.records.clone());
+    let person = std::thread::spawn(move || {
+        while !records.exists() {
+            std::thread::yield_now();
+        }
+        fs::write(root.join("notes.txt"), "mine\n")
+    });
+    let (code, said) = setup(&repo)?;
+    person.join().map_err(|_| "the person stopped")??;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("a file changed during the run"), "{said}");
+    assert_eq!(made(&repo)?, "0");
+    assert_eq!(fs::read_to_string(repo.root.join(SHARED))?, OLD);
+    assert_eq!(git(&repo.root, &["status", "--porcelain"])?, "M notes.txt");
+
+    git(&repo.root, &["commit", "-qam", "notes"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    hook(
+        &repo,
+        "pre-commit",
+        "echo later > notes.txt; echo new > new.txt",
+    )?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    let files = git(&repo.root, &["show", "--name-only", "--format=", "HEAD"])?;
+    assert!(files.contains(SHARED) && !files.contains("txt"), "{files}");
+    let open = git(&repo.root, &["status", "--porcelain"])?;
+    assert_eq!(open, "M notes.txt\n?? new.txt");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_git_status_hides_by_a_setting_is_open_work_too() -> Fine {
+    let repo = old_project("setup-hidden")?;
+    git(&repo.root, &["config", "status.showUntrackedFiles", "no"])?;
+    let mine = repo.root.join("packages/app-one/src/mine.ts");
+    fs::write(&mine, "export const mine  =  1\n")?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("not in a commit"), "{said}");
+    assert_eq!(fs::read_to_string(&mine)?, "export const mine  =  1\n");
+    untouched(&repo)
+}
+
+#[test]
+fn a_hook_that_writes_a_file_and_adds_it_leaves_no_open_work_and_its_format_is_judged() -> Fine {
+    let repo = old_project("setup-hook-writes")?;
+    let tidy = format!("echo 'export const wide = \"hook\";' > {WIDE}; git add {WIDE}");
+    hook(&repo, "pre-commit", &tidy)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(git(&repo.root, &["status", "--porcelain"])?, "");
+    let held = git(&repo.root, &["show", &format!("HEAD:{WIDE}")])?;
+    assert_eq!(held, "export const wide = \"hook\";");
+
+    let repo = old_project("setup-hook-untidy")?;
+    let untidy = format!("echo \"export const wide  =  'hook'\" > {WIDE}; git add {WIDE}");
+    hook(&repo, "pre-commit", &untidy)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(1), "{said}");
+    assert_eq!(git(&repo.root, &["status", "--porcelain"])?, "");
+    let told = format!("a hook of the project gave 1 file another format: {WIDE}");
+    assert!(said.contains(&told), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_stop_during_the_commit_leaves_each_file_as_it_was() -> Fine {
+    for (at, signal) in ["INT", "TERM"].into_iter().enumerate() {
+        let repo = old_project(&format!("setup-stop-{at}"))?;
+        let stop = format!("kill -{signal} $(ps -o ppid= -p $PPID); exit 1");
+        hook(&repo, "pre-commit", &stop)?;
+        let (code, said) = setup(&repo)?;
+        assert_eq!(code, None, "{said}");
+        untouched(&repo)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_that_leaves_out_javascript_gets_settings_that_the_compiler_accepts() -> Fine {
+    let mut repo = old_project("setup-allow")?;
+    let base = |text: String| text.replace("\"allowJs\": true", "\"allowJs\": false");
+    repo.edit("tsconfig.base.json", base)?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert!(
+        said.contains(&format!("{SHARED}: allowJs: true, checkJs: true")),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_byte_order_mark_at_the_start_of_a_settings_file_stays() -> Fine {
+    let mut repo = old_project("setup-mark")?;
+    fs::write(repo.root.join(SHARED), format!("\u{feff}{OLD}"))?;
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(
+        fs::read_to_string(repo.root.join(SHARED))?,
+        format!("\u{feff}{NEW}")
+    );
+    Ok(())
+}
+
+#[test]
+fn half_done_work_of_git_and_a_checkout_without_a_branch_are_refused() -> Fine {
+    let repo = old_project("setup-half")?;
+    git(&repo.root, &["branch", "side"])?;
+    git(&repo.root, &["commit", "-q", "--allow-empty", "-m", "mine"])?;
+    git(&repo.root, &["switch", "-q", "side"])?;
+    git(
+        &repo.root,
+        &["commit", "-q", "--allow-empty", "-m", "other"],
+    )?;
+    git(
+        &repo.root,
+        &["merge", "-q", "--no-commit", "-s", "ours", "prepare"],
+    )?;
+    let refused = |words: &str| -> Fine {
+        let head = git(&repo.root, &["rev-parse", "HEAD"])?;
+        let (code, said) = setup(&repo)?;
+        assert_eq!(code, Some(1), "{said}");
+        assert!(said.contains(words), "{words}: {said}");
+        assert_eq!(git(&repo.root, &["rev-parse", "HEAD"])?, head);
+        assert_eq!(fs::read_to_string(repo.root.join(SHARED))?, OLD);
+        Ok(())
+    };
+    refused("a merge is in progress")?;
+    git(&repo.root, &["merge", "--abort"])?;
+    git(&repo.root, &["switch", "-q", "--detach"])?;
+    refused("no branch")?;
+    git(&repo.root, &["switch", "-q", "side"])?;
+    for (file, words) in [
+        ("CHERRY_PICK_HEAD", "a cherry-pick is in progress"),
+        ("REVERT_HEAD", "a revert is in progress"),
+    ] {
+        let head = git(&repo.root, &["rev-parse", "HEAD"])?;
+        git(&repo.root, &["update-ref", file, &head])?;
+        refused(words)?;
+        git(&repo.root, &["update-ref", "-d", file])?;
+    }
+    fs::create_dir(repo.root.join(".git/rebase-merge"))?;
+    refused("a rebase is in progress")?;
+    fs::remove_dir(repo.root.join(".git/rebase-merge"))?;
+    git(&repo.root, &["switch", "-q", "-C", "main"])?;
+    refused("the default branch of the project is not known, and this one is main")
 }
