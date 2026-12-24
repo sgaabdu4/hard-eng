@@ -1,0 +1,258 @@
+use std::fmt;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// What one job may use, with all its starts of a tool together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Processor time of the tools.
+    pub work: Duration,
+    /// Time in which the tools use less than `STILL` of processor time.
+    pub silence: Duration,
+    pub whole: Duration,
+}
+
+pub const LIMITS: Limits = Limits {
+    work: Duration::from_secs(3600),
+    silence: Duration::from_secs(300),
+    whole: Duration::from_secs(7200),
+};
+
+const STILL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Limit {
+    Work,
+    Silence,
+    Whole,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reached {
+    pub job: String,
+    pub limit: Limit,
+    pub limits: Limits,
+    pub used: Option<Duration>,
+    pub passed: Duration,
+}
+
+impl std::error::Error for Reached {}
+
+impl fmt::Display for Reached {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (job, passed) = (&self.job, self.passed.as_secs());
+        let used = self.used.map_or_else(
+            || "a processor time that this system does not tell".to_owned(),
+            |used| format!("{} s of processor time", used.as_secs()),
+        );
+        let (why, step) = match self.limit {
+            Limit::Work => (
+                format!(
+                    "the limit of {} s of processor time. Other programs on the machine do not count",
+                    self.limits.work.as_secs()
+                ),
+                "look for an endless loop, or make the work of the job smaller",
+            ),
+            Limit::Silence => (
+                format!(
+                    "the limit against a tool that hangs: less than {} s of processor time in {} s",
+                    STILL.as_secs(),
+                    self.limits.silence.as_secs()
+                ),
+                "look for a test or a tool that waits for something that never comes",
+            ),
+            Limit::Whole => (
+                format!(
+                    "the limit of {} s for the whole job, which only stops a job that never ends",
+                    self.limits.whole.as_secs()
+                ),
+                "look for a test or a tool that never ends; on a very busy machine, run it again when the machine is free",
+            ),
+        };
+        write!(
+            out,
+            "{job} was stopped by {why}. It used {used} in {passed} s. Next step: {step}"
+        )
+    }
+}
+
+/// Counts what one job uses, over each start of a tool in it.
+pub(crate) struct Meter {
+    job: String,
+    limits: Limits,
+    begun: Instant,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    /// Processor time of the starts that have ended.
+    ended: Duration,
+    current: Duration,
+    last: Duration,
+    /// When the tools last did real work, and the reading then.
+    moved: (Duration, Duration),
+}
+
+impl Meter {
+    pub(crate) fn new(job: &str, limits: Limits) -> Self {
+        Self {
+            job: job.to_owned(),
+            limits,
+            begun: Instant::now(),
+            state: Mutex::default(),
+        }
+    }
+
+    /// A new start: its processor time counts from zero, and the time before it was no silence of a tool.
+    pub(crate) fn start(&self) {
+        self.start_at(self.begun.elapsed());
+    }
+
+    fn start_at(&self, passed: Duration) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let current = std::mem::take(&mut state.current);
+        state.ended += current;
+        state.last = Duration::ZERO;
+        state.moved = (passed, Duration::ZERO);
+    }
+
+    pub(crate) fn reached(&self, used: Option<Duration>) -> Option<Reached> {
+        self.reached_at(self.begun.elapsed(), used)
+    }
+
+    fn reached_at(&self, passed: Duration, used: Option<Duration>) -> Option<Reached> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let now = used.unwrap_or_default();
+        state.current = state.current.max(now);
+        let total = state.ended + state.current;
+        // A lower reading means that a process ended and took its time with it.
+        if now < state.last || now.saturating_sub(state.moved.1) >= STILL {
+            state.moved = (passed, now);
+        }
+        state.last = now;
+        let limit = if total >= self.limits.work {
+            Limit::Work
+        } else if passed >= self.limits.whole {
+            Limit::Whole
+        } else if used.is_some() && passed.saturating_sub(state.moved.0) >= self.limits.silence {
+            Limit::Silence
+        } else {
+            return None;
+        };
+        Some(Reached {
+            job: self.job.clone(),
+            limit,
+            limits: self.limits,
+            used: used.map(|_| total),
+            passed,
+        })
+    }
+}
+
+pub(crate) fn limits() -> Limits {
+    #[cfg(debug_assertions)]
+    if let Some(given) = std::env::var("HARD_ENG_TEST_LIMITS").ok().and_then(read) {
+        return given;
+    }
+    LIMITS
+}
+
+#[cfg(debug_assertions)]
+fn read(text: String) -> Option<Limits> {
+    let mut seconds = text.split(',').map(|part| part.parse().ok());
+    let mut next = || seconds.next().flatten().map(Duration::from_secs);
+    Some(Limits {
+        work: next()?,
+        silence: next()?,
+        whole: next()?,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const S: fn(u64) -> Duration = Duration::from_secs;
+
+    fn meter() -> Meter {
+        let limits = Limits {
+            work: S(100),
+            silence: S(30),
+            whole: S(1000),
+        };
+        Meter::new("js-test", limits)
+    }
+
+    fn limit(meter: &Meter, passed: u64, used: Option<u64>) -> Option<Limit> {
+        meter
+            .reached_at(S(passed), used.map(S))
+            .map(|reached| reached.limit)
+    }
+
+    #[test]
+    fn a_busy_machine_ends_no_job_that_still_works() {
+        let job = meter();
+        job.start_at(S(0));
+        for step in 1..=40 {
+            assert_eq!(limit(&job, step * 20, Some(step)), None, "step {step}");
+        }
+    }
+
+    #[test]
+    fn the_work_of_all_starts_of_a_job_counts_against_one_limit() {
+        let job = meter();
+        job.start_at(S(0));
+        assert_eq!(limit(&job, 10, Some(60)), None);
+        job.start_at(S(11));
+        assert_eq!(limit(&job, 12, Some(39)), None);
+        assert_eq!(limit(&job, 13, Some(40)), Some(Limit::Work));
+    }
+
+    #[test]
+    fn a_tool_that_hangs_is_stopped_and_the_time_before_a_start_is_no_silence() {
+        let job = meter();
+        job.start_at(S(0));
+        assert_eq!(limit(&job, 5, Some(5)), None);
+        assert_eq!(limit(&job, 34, Some(5)), None);
+        job.start_at(S(34));
+        assert_eq!(limit(&job, 63, Some(0)), None);
+        assert_eq!(limit(&job, 64, Some(0)), Some(Limit::Silence));
+    }
+
+    #[test]
+    fn work_after_a_process_took_its_time_with_it_is_no_silence() {
+        let job = meter();
+        job.start_at(S(0));
+        assert_eq!(limit(&job, 10, Some(50)), None);
+        for step in 0..8 {
+            assert_eq!(limit(&job, 12 + step * 10, Some(step * 4)), None, "{step}");
+        }
+        assert_eq!(limit(&job, 112, Some(28)), Some(Limit::Silence));
+    }
+
+    #[test]
+    fn a_system_that_tells_no_processor_time_has_only_the_whole_limit() {
+        let job = meter();
+        job.start_at(S(0));
+        assert_eq!(limit(&job, 999, None), None);
+        assert_eq!(limit(&job, 1000, None), Some(Limit::Whole));
+    }
+
+    #[test]
+    fn the_message_names_the_job_the_limit_and_what_was_used() {
+        let job = meter();
+        job.start_at(S(0));
+        let told = job
+            .reached_at(S(31), Some(S(0)))
+            .map(|reached| reached.to_string())
+            .unwrap_or_default();
+        for text in [
+            "js-test was stopped by the limit against a tool that hangs",
+            "It used 0 s of processor time in 31 s",
+            "Next step: look for a test",
+        ] {
+            assert!(told.contains(text), "{told}");
+        }
+    }
+}

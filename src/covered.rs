@@ -215,7 +215,9 @@ fn has_no_code(
     cmd.args(PROBE).args(work::path_args(&[file.to_owned()]));
     match lease.output(cmd) {
         Ok(output) => Ok(output.status.success() && output.stdout.trim_ascii().is_empty()),
-        Err(error) if error.kind() == ErrorKind::Interrupted => Err(work::bun_error(error)),
+        Err(error) if matches!(error.kind(), ErrorKind::Interrupted | ErrorKind::TimedOut) => {
+            Err(work::bun_error(error))
+        }
         Err(_) => Ok(false),
     }
 }

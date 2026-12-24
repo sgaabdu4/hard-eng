@@ -39,11 +39,25 @@ impl From<git::GitError> for CheckError {
     }
 }
 
+/// A time limit of a job is told as it is, not as a fault of a file or of Bun.
+fn time_limit(error: &std::io::Error) -> Option<CheckError> {
+    error
+        .get_ref()
+        .and_then(|inner| inner.downcast_ref::<crate::limits::Reached>())
+        .map(|reached| CheckError(reached.to_string()))
+}
+
 pub fn io(error: std::io::Error) -> CheckError {
+    if let Some(reached) = time_limit(&error) {
+        return reached;
+    }
     CheckError(format!("a file operation failed: {error}"))
 }
 
 pub(crate) fn bun_error(error: std::io::Error) -> CheckError {
+    if let Some(reached) = time_limit(&error) {
+        return reached;
+    }
     if error.kind() == std::io::ErrorKind::Interrupted {
         return CheckError("Bun was interrupted".into());
     }
