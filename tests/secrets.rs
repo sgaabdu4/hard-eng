@@ -1015,14 +1015,14 @@ fn an_id_or_a_hash_under_the_name_of_an_id_is_no_finding() -> Result<(), Box<dyn
         }
     }
     // The public half of a web push key is a point: 65 bytes, the first is 4. Each visitor gets it.
-    let public = format!("BB1O9l62{}rz8JtA", "aZ9_-x7Q".repeat(9));
+    let public = format!("BB1O9l62{}Vrz8JtA", "aZ9_-x7Q".repeat(9));
     let private = "7KKsbnv8Ct0uxADAa6mvCJkUrsZWfkY4TiOFM2Wm4G0";
     for front in ["vapidKey: ", "PUSH_PUBLIC_KEY = "] {
         assert!(!is_found(code, front, &public)?, "{front}");
         assert!(!is_found(code, front, &format!("{public}="))?, "{front}");
         for value in [
             private,
-            &public[1..],
+            public.trim_start_matches('B'),
             &format!("{public}A"),
             &public.replacen("BB", "CB", 1),
             &public.replacen("BB", "BQ", 1),
