@@ -151,7 +151,11 @@ def test_the_offered_note_joins_only_the_line_that_holds_the_quote() -> None:
         "Craft: Fail — image-1.png: Save [judgement] is 14px Fix: a.",
         'Alignment: Fail — "Chips are 24px high": image-1.png: chip [judgement] low Fix: b.',
     ]
-    cited = {"image-2.png": lambda quote: quote == "Chips are 24px high"}
+
+    def given(quote: str) -> bool:
+        return quote == "Chips are 24px high"
+
+    cited = {"image-2.png": given}
     refusal = look_answer.rule_refusal(
         lines,
         ["image-1.png", "image-2.png"],
