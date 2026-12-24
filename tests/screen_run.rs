@@ -164,6 +164,27 @@ fn each_bad_word_is_named() {
 }
 
 #[test]
+fn the_digests_of_the_two_apps_come_together_and_with_the_browser() {
+    let [base, head] = ["1", "2"].map(|letter| letter.repeat(64));
+    let read = |more: &[&str]| refused(&[&words(&["/"], &["390"])[..], more].concat());
+    let both = ["--base-digest", &base, "--head-digest", &head];
+    let browser = ["--browser", "/opt/chrome"];
+    assert_eq!(read(&[&both[..], &browser].concat()), vec![]);
+    assert_eq!(read(&both), vec![BadWord::Missing("--browser")]);
+    for (one, other) in [(&both[..2], "--head-digest"), (&both[2..], "--base-digest")] {
+        let words = [one, &browser].concat();
+        assert_eq!(read(&words), vec![BadWord::Missing(other)]);
+    }
+    for (at, app) in [(1, App::Base), (3, App::Head)] {
+        for bad in ["", "1", &"A".repeat(64)] {
+            let mut words = [&both[..], &browser].concat();
+            words[at] = bad;
+            assert_eq!(read(&words), vec![BadWord::Digest(app)]);
+        }
+    }
+}
+
+#[test]
 fn only_an_address_of_this_machine_is_opened() {
     for bad in [
         "https://example.invalid",
