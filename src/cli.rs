@@ -79,6 +79,7 @@ fn command(args: &[String]) -> ExitCode {
         ["delivered", rest @ ..] => crate::delivered::command(rest),
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
         ["old", rest @ ..] => crate::old::command(rest),
+        ["pin", "move", rest @ ..] => crate::pin_arrive::command(rest),
         ["pin", rest @ ..] => crate::pin::command(rest, |root| {
             let args = JobArgs {
                 root,

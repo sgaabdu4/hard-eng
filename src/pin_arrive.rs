@@ -1,0 +1,305 @@
+//! Brings the lock file of a release into a project: one commit on the remote base, in a folder
+//! of its own, so no open work is touched. It pushes nothing.
+
+use crate::git::{self, own_git, shell_word, shown};
+use crate::hook;
+use crate::install::pin::{LOCK, PROGRAM};
+use crate::pin::{Builds, TAG, builds, release};
+use crate::plain::one_line;
+use crate::tools::platform;
+use crate::version_only::number::Version;
+use crate::work::{CheckError, io};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitCode, Output};
+
+const USAGE: &str =
+    "usage: hard-eng pin move <lock file> --into <new folder> [--base <branch>] [--root <dir>]";
+/// The last lines of each stream of a program that failed. The reason stands there.
+const TOLD: usize = 12;
+
+struct Asked {
+    lock: PathBuf,
+    into: PathBuf,
+    base: Option<String>,
+    root: PathBuf,
+}
+
+pub(crate) fn command(words: &[&str]) -> ExitCode {
+    let Some(asked) = parse(words) else {
+        eprintln!("{USAGE}");
+        return ExitCode::from(2);
+    };
+    match arrive(&asked) {
+        Ok(lines) => {
+            for line in lines {
+                println!("{}", one_line(&line));
+            }
+            ExitCode::SUCCESS
+        }
+        Err(CheckError(why)) => {
+            for line in format!("hard-eng pin move: {why}").lines() {
+                eprintln!("{}", one_line(line));
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn parse(words: &[&str]) -> Option<Asked> {
+    let (mut lock, mut into, mut base, mut root) = (None, None, None, None);
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        let (slot, value) = match *word {
+            "--into" => (&mut into, *rest.next()?),
+            "--base" => (&mut base, *rest.next()?),
+            "--root" => (&mut root, *rest.next()?),
+            flag if flag.starts_with('-') => return None,
+            file => (&mut lock, file),
+        };
+        if value.is_empty() || slot.replace(value).is_some() {
+            return None;
+        }
+    }
+    Some(Asked {
+        lock: lock?.into(),
+        into: into?.into(),
+        base: base.map(str::to_owned),
+        root: root.unwrap_or(".").into(),
+    })
+}
+
+/// A name of its own for each version and each base, so two of them never meet on one branch.
+fn branch_name(builds: &Builds, base: &str) -> String {
+    let version = release(builds).map(|(_, version)| version);
+    let named = version.unwrap_or_else(|_| {
+        let first = builds.values().next().map(|build| build.program.as_str());
+        first
+            .and_then(|all| all.get(..12))
+            .unwrap_or_default()
+            .to_owned()
+    });
+    format!("{TAG}{named}-into-{}", base.replace('/', "-"))
+}
+
+fn older(new: &Builds, there: &Builds) -> Option<(String, String)> {
+    let (repo, version) = release(new).ok()?;
+    let (repo_there, version_there) = release(there).ok()?;
+    let is_older = Version::read(&version)? < Version::read(&version_there)?;
+    (repo == repo_there && is_older).then_some((version, version_there))
+}
+
+fn base_of(root: &Path, asked: &Asked) -> Result<String, CheckError> {
+    let named = match &asked.base {
+        Some(named) => Some(named.clone()),
+        None => hook::base_branch(root).map_err(CheckError)?,
+    };
+    named.ok_or_else(|| {
+        CheckError("the base branch of this project is not known. Next step: run `git ls-remote --symref origin HEAD`, which names it, then this command with --base <branch>".into())
+    })
+}
+
+/// The base as the remote holds it now.
+fn fetched(root: &Path, base: &str) -> Result<String, CheckError> {
+    let from = format!("refs/remotes/origin/{base}");
+    let mut fetch = own_git(root)?;
+    fetch.args(["fetch", "--quiet", "--no-tags", "origin"]);
+    fetch.arg(format!("+refs/heads/{base}:{from}"));
+    let out = fetch.output().map_err(io)?;
+    if !out.status.success() {
+        return Err(CheckError(format!(
+            "the branch {base} of origin cannot be fetched, so nothing is written. Next step: repair what Git says here, then run this command again.\n{}",
+            last_lines(&out)
+        )));
+    }
+    Ok(git::resolve(root, &from)?)
+}
+
+/// The full path of the new folder. In the checkout it would be a change, unless Git ignores it.
+fn new_folder(root: &Path, into: &Path) -> Result<PathBuf, CheckError> {
+    if fs::symlink_metadata(into).is_ok() {
+        return Err(CheckError(format!(
+            "{} is there already, so nothing is written. Next step: name a new folder with --into",
+            shown(into)
+        )));
+    }
+    let full = std::path::absolute(into).map_err(io)?;
+    let parent = full.parent().and_then(|parent| parent.canonicalize().ok());
+    let (Some(parent), Some(name)) = (parent, full.file_name()) else {
+        return Err(CheckError(format!(
+            "the folder above {} is not there. Next step: name a new folder in one that is there with --into",
+            shown(into)
+        )));
+    };
+    let place = parent.join(name);
+    let top = git::repository(root)?.canonicalize().map_err(io)?;
+    if place.starts_with(&top) && !git::is_ignored(&top, &place)? {
+        return Err(CheckError(format!(
+            "{} is inside the project, where it is a change of this checkout. Next step: name a new folder beside the project with --into",
+            shown(into)
+        )));
+    }
+    Ok(place)
+}
+
+fn refuse_branch(root: &Path, branch: &str) -> Result<(), CheckError> {
+    let Ok(head) = git::resolve(root, &format!("refs/heads/{branch}")) else {
+        return Ok(());
+    };
+    let held = git::branches_checked_out(root, &head)?;
+    let folder = held.into_iter().find(|(_, held)| held == branch);
+    let step = folder.map_or_else(
+        || format!("git worktree add <new folder> {branch}, and finish it there"),
+        |(folder, _)| format!("finish it in {}, which holds that branch", shown(&folder)),
+    );
+    Err(CheckError(format!(
+        "the branch {branch} is there already, and it stays as it is. Next step: {step}. When nothing in it is wanted, remove it, then run this command again"
+    )))
+}
+
+fn last_lines(out: &Output) -> String {
+    let mut told = String::new();
+    for bytes in [&out.stdout, &out.stderr] {
+        let text = git::escaped(bytes);
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .collect();
+        let from = lines.len().saturating_sub(TOLD);
+        for line in lines.iter().skip(from) {
+            told += &format!("  {line}\n");
+        }
+    }
+    told
+}
+
+fn done(mut command: Command) -> Result<Result<Output, String>, CheckError> {
+    let out = command.output().map_err(io)?;
+    Ok(if out.status.success() {
+        Ok(out)
+    } else {
+        Err(last_lines(&out))
+    })
+}
+
+fn git_done(folder: &Path, words: &[&str]) -> Result<Result<Output, String>, CheckError> {
+    let mut command = own_git(folder)?;
+    command.args(words);
+    done(command)
+}
+
+/// Puts the lock file in its place and lets the program that it names write its files.
+fn written(project: &Path, lock: &str) -> Result<String, CheckError> {
+    fs::write(project.join(LOCK), lock).map_err(io)?;
+    let mut install = Command::new("sh");
+    install.args([PROGRAM, "install"]).current_dir(project);
+    for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
+        install.env_remove(name);
+    }
+    let out = done(install)?.map_err(|why| {
+        CheckError(format!(
+            "`{PROGRAM} install` of the new version failed on the base commit, so nothing is kept. Next step: repair what it says here on the base branch, then run this command again.\n{why}"
+        ))
+    })?;
+    Ok(git::escaped(&out.stdout))
+}
+
+/// The hooks that ran are not always those of the new folder: Git copies the settings of a worktree.
+fn whose_hooks(folder: &Path) -> String {
+    match git::hooks_path(folder) {
+        Ok(Some(path))
+            if Path::new(&path).is_absolute() && !Path::new(&path).starts_with(folder) =>
+        {
+            format!(
+                " The hooks came from {path}, which is outside that folder: core.hooksPath names it."
+            )
+        }
+        _ => String::new(),
+    }
+}
+
+fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
+    let root = asked.root.canonicalize().map_err(io)?;
+    let file = shown(&asked.lock);
+    let lock = fs::read_to_string(&asked.lock)
+        .map_err(|error| CheckError(format!("{file} cannot be read: {}", error.kind())))?;
+    let new = builds(&lock).map_err(|why| {
+        CheckError(format!("{file} is not a lock file of Hard Eng: {why}. Next step: take the hard-eng.lock of a release"))
+    })?;
+    let here =
+        platform().ok_or_else(|| CheckError("this platform has no build of the program".into()))?;
+    if !new.contains_key(here) {
+        return Err(CheckError(format!(
+            "{file} has no line for {here}, so its program cannot start here. Next step: take the hard-eng.lock of a release as it is"
+        )));
+    }
+    let base = base_of(&root, asked)?;
+    let tip = fetched(&root, &base)?;
+    let at_base = |name: &str| git::file_at(&root, &tip, name);
+    let Some(there) = at_base(LOCK)?.filter(|_| at_base(PROGRAM).is_ok_and(|it| it.is_some()))
+    else {
+        return Err(CheckError(format!(
+            "origin/{base} holds no {LOCK} with its {PROGRAM} in this folder, so there is no version to move. Next step: bring the first one as the README says under `The pinned program of a project`"
+        )));
+    };
+    let there = String::from_utf8(there)
+        .ok()
+        .and_then(|text| builds(&text).ok());
+    if there.as_ref() == Some(&new) {
+        return Ok(vec![format!(
+            "hard-eng pin move: origin/{base} names this program already, so there is nothing to do"
+        )]);
+    }
+    if let Some((version, newer)) = there.and_then(|there| older(&new, &there)) {
+        return Err(CheckError(format!(
+            "{file} names hard-eng {version}, and origin/{base} names {newer}, which is newer. Nothing is written"
+        )));
+    }
+    let branch = branch_name(&new, &base);
+    refuse_branch(&root, &branch)?;
+    let into = new_folder(&root, &asked.into)?;
+    let folder = git::path_text(&into)?;
+    let prefix = git::prefix(&root)?;
+    let add = ["worktree", "add", "--quiet", "--detach", folder, &tip];
+    git_done(&root, &add)?.map_err(|why| CheckError(format!("{folder} cannot be made.\n{why}")))?;
+    let made = written(&into.join(prefix), &lock).and_then(|said| {
+        for words in [
+            &["switch", "--quiet", "--create", &branch][..],
+            &["add", "--all"],
+        ] {
+            git_done(&into, words)?
+                .map_err(|why| CheckError(format!("git {words:?} failed.\n{why}")))?;
+        }
+        Ok(said)
+    });
+    let installed = match made {
+        Ok(said) => said,
+        Err(why) => {
+            let remove = ["worktree", "remove", "--force", folder];
+            git_done(&root, &remove)?.map_err(|left| {
+                CheckError(format!("{}\n{folder} is left there.\n{left}", why.0))
+            })?;
+            return Err(why);
+        }
+    };
+    let title = branch.split_once("-into-").map_or(&*branch, |(one, _)| one);
+    let message = format!(
+        "Move Hard Eng to {}",
+        title.strip_prefix(TAG).unwrap_or(title)
+    );
+    let place = shell_word(&into);
+    git_done(&into, &["commit", "--quiet", "--message", &message])?.map_err(|why| {
+        CheckError(format!(
+            "the commit was refused. The files of the new version are ready in {place}, on the branch {branch}.{} Next step: a hook that needs more than a fresh checkout is a fault of the project, so repair it on the base branch, then commit in that folder. Never go around the hook.\n{why}",
+            whose_hooks(&into)
+        ))
+    })?;
+    let mut lines: Vec<String> = installed.lines().map(str::to_owned).collect();
+    lines.push(format!(
+        "hard-eng pin move: the branch {branch} in {place} holds one commit on origin/{base}. Your checkouts are as they were, and nothing is pushed"
+    ));
+    lines.push(format!(
+        "Next step: cd {place}, then {PROGRAM} pin --base origin/{base}. When it asks for nothing more: git push -u origin {branch}, and open a request into {base}"
+    ));
+    Ok(lines)
+}

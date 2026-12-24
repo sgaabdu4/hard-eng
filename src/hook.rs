@@ -295,7 +295,7 @@ fn nearest(starts: &[PathBuf]) -> Result<PathBuf, NoProject> {
     )))
 }
 
-fn base_branch(root: &Path) -> Result<Option<String>, String> {
+pub(crate) fn base_branch(root: &Path) -> Result<Option<String>, String> {
     match Project::base_branch(root).map_err(|error| error.to_string())? {
         Some(branch) => Ok(Some(branch)),
         None => git::origin_default(root).map_err(|error| stepped(&error.0)),

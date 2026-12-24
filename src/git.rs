@@ -416,7 +416,7 @@ fn next_blob(rest: &mut &[u8], id: &str) -> Option<Vec<u8>> {
     Some(blob.to_owned())
 }
 
-fn escaped(bytes: &[u8]) -> String {
+pub(crate) fn escaped(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 
@@ -2480,7 +2480,7 @@ pub(crate) fn has_lost_worktree(root: &Path) -> Result<bool, GitError> {
 }
 
 /// Git as the person starts it in this project, with the hooks.
-fn own_git(root: &Path) -> Result<Command, GitError> {
+pub(crate) fn own_git(root: &Path) -> Result<Command, GitError> {
     let mut command = Command::new(trusted_git(root)?);
     command.current_dir(root).env("GIT_TERMINAL_PROMPT", "0");
     for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
