@@ -4188,51 +4188,8 @@ fn base_workflow() -> Value {
                     }
                 ]
             },
-            "project": {
-                "if": "github.event_name == 'pull_request'",
-                "name": "${{ matrix.command }}",
-                "runs-on": "ubuntu-24.04",
-                "timeout-minutes": 30,
-                "strategy": {"fail-fast": false, "matrix": {"command": ["check", "verify"]}},
-                "env": {
-                    "BASE_SHA": "${{ github.event.pull_request.base.sha }}",
-                    "PROJECT": "tests/fixtures/ts-workspace"
-                },
-                "steps": [
-                    {
-                        "uses": CHECKOUT,
-                        "with": {
-                            "ref": "${{ github.event.pull_request.head.sha }}",
-                            "fetch-depth": 0,
-                            "persist-credentials": false
-                        }
-                    },
-                    toolchain,
-                    cache("tests"),
-                    tools,
-                    {
-                        "name": "Install the project's locked packages without lifecycle scripts",
-                        "working-directory": "tests/fixtures/ts-workspace",
-                        "run": BUN_INSTALL
-                    },
-                    {
-                        "name": "Run the command",
-                        "run": "cargo run --locked --quiet -- ${{ matrix.command }} --base \"$BASE_SHA\" --root \"$PROJECT\" --records \"$RUNNER_TEMP/records\""
-                    },
-                    {
-                        "name": "Keep the records",
-                        "if": "success()",
-                        "uses": UPLOAD,
-                        "with": {
-                            "name": "records-${{ matrix.command }}-${{ github.run_attempt }}",
-                            "path": "${{ runner.temp }}/records/**/*.json\n${{ runner.temp }}/records/**/lcov.info\n",
-                            "if-no-files-found": "ignore",
-                            "retention-days": 14
-                        }
-                    },
-                    keep_always
-                ]
-            }
+            "check": project_job("check", &toolchain, &cache("tests"), &tools, &keep_always),
+            "verify": project_job("verify", &toolchain, &cache("tests"), &tools, &keep_always)
         }
     })
 }
@@ -4263,7 +4220,7 @@ fn no_step_of_a_job_that_keeps_records_is_skipped_in_a_passed_run() -> Result<()
         jobs.iter()
             .map(|(name, _)| name.as_str())
             .collect::<Vec<_>>(),
-        ["project"]
+        ["check", "verify"]
     );
     for (name, steps) in jobs {
         for step in steps {
@@ -4370,6 +4327,241 @@ fn only_a_later_run_of_the_same_request_cancels_a_run_and_each_push_has_its_own_
     Ok(())
 }
 
+fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep: &Value) -> Value {
+    json!({
+        "needs": "stage",
+        "if": format!("${{{{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || needs.stage.outputs.{part} != 'covered') }}}}"),
+        "runs-on": "ubuntu-24.04",
+        "timeout-minutes": 30,
+        "env": {
+            "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
+            "PROJECT": "tests/fixtures/ts-workspace"
+        },
+        "steps": [
+            {
+                "uses": CHECKOUT,
+                "with": {
+                    "ref": "${{ github.event.pull_request.head.sha || github.sha }}",
+                    "fetch-depth": 0,
+                    "persist-credentials": false
+                }
+            },
+            toolchain,
+            cache,
+            tools,
+            {
+                "name": "Install the project's locked packages without lifecycle scripts",
+                "working-directory": "tests/fixtures/ts-workspace",
+                "run": BUN_INSTALL
+            },
+            {
+                "name": "Run the command",
+                "run": "cargo run --locked --quiet -- ${{ github.job }} --base \"$BASE_SHA\" --root \"$PROJECT\" --records \"$RUNNER_TEMP/records\""
+            },
+            {
+                "name": "Keep the records",
+                "if": "success()",
+                "uses": UPLOAD,
+                "with": {
+                    "name": "records-${{ github.job }}-${{ github.run_attempt }}",
+                    "path": "${{ runner.temp }}/records/**/*.json\n${{ runner.temp }}/records/**/lcov.info\n",
+                    "if-no-files-found": "ignore",
+                    "retention-days": 14
+                }
+            },
+            keep
+        ]
+    })
+}
+
+/// Reads the few forms that the `if` lines of this workflow use, and refuses every other one.
+struct Condition<'a> {
+    rest: &'a str,
+    facts: &'a BTreeMap<&'a str, &'a str>,
+    cancelled: bool,
+}
+
+impl Condition<'_> {
+    fn eat(&mut self, word: &str) -> bool {
+        let Some(rest) = self.rest.trim_start().strip_prefix(word) else {
+            return false;
+        };
+        self.rest = rest;
+        true
+    }
+
+    fn either(&mut self) -> Result<bool, String> {
+        let mut held = self.both()?;
+        while self.eat("||") {
+            held |= self.both()?;
+        }
+        Ok(held)
+    }
+
+    fn both(&mut self) -> Result<bool, String> {
+        let mut held = self.one()?;
+        while self.eat("&&") {
+            held &= self.one()?;
+        }
+        Ok(held)
+    }
+
+    fn one(&mut self) -> Result<bool, String> {
+        if self.eat("!cancelled()") {
+            return Ok(!self.cancelled);
+        }
+        if self.eat("(") {
+            let held = self.either()?;
+            return if self.eat(")") {
+                Ok(held)
+            } else {
+                Err(format!("no end at {}", self.rest))
+            };
+        }
+        let left = self.text()?;
+        let equal = if self.eat("==") {
+            true
+        } else if self.eat("!=") {
+            false
+        } else {
+            return Err(format!("no compare at {}", self.rest));
+        };
+        let right = self.text()?;
+        Ok(left.eq_ignore_ascii_case(&right) == equal)
+    }
+
+    fn text(&mut self) -> Result<String, String> {
+        if self.eat("'") {
+            let (text, rest) = self.rest.split_once('\'').ok_or("an open quote")?;
+            self.rest = rest;
+            return Ok(text.to_owned());
+        }
+        let from = self.rest.trim_start();
+        let rest = from.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || "._".contains(c));
+        let name = from.strip_suffix(rest).unwrap_or_default();
+        self.rest = rest;
+        let fact = self.facts.get(name);
+        fact.map(|text| (*text).to_owned())
+            .ok_or_else(|| format!("unknown fact {name:?}"))
+    }
+}
+
+fn starts(
+    condition: &Value,
+    facts: &BTreeMap<&str, &str>,
+    cancelled: bool,
+) -> Result<bool, Box<dyn Error>> {
+    let text = condition.as_str().ok_or("no if line")?;
+    let inner = text
+        .strip_prefix("${{")
+        .and_then(|text| text.strip_suffix("}}"));
+    let mut condition = Condition {
+        rest: inner.unwrap_or(text),
+        facts,
+        cancelled,
+    };
+    let held = condition.either()?;
+    if condition.rest.trim().is_empty() {
+        Ok(held)
+    } else {
+        Err(format!("unread: {}", condition.rest).into())
+    }
+}
+
+#[test]
+fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said_covered()
+-> Result<(), Box<dyn Error>> {
+    let file = workflow()?;
+    let jobs = &file["jobs"];
+    let base = "refs/heads/rebuild/from-scratch";
+    for (part, other) in [("check", "verify"), ("verify", "check")] {
+        let mut left_out = Vec::new();
+        let mut rows = 0;
+        for event in ["pull_request", "push", "workflow_dispatch", "schedule"] {
+            for branch in [base, "refs/heads/other", "refs/pull/7/merge"] {
+                for result in ["success", "failure", "cancelled", "skipped", ""] {
+                    for own in ["covered", "run", "", "covered run", "true"] {
+                        for others in ["covered", "run"] {
+                            let mut facts = BTreeMap::from([
+                                ("github.event_name", event),
+                                ("github.ref", branch),
+                            ]);
+                            let stage = starts(&jobs["stage"]["if"], &facts, false)?;
+                            let (result, own, others) = if stage {
+                                (result, own, others)
+                            } else {
+                                ("skipped", "", "")
+                            };
+                            let outputs =
+                                [part, other].map(|name| format!("needs.stage.outputs.{name}"));
+                            facts.insert("needs.stage.result", result);
+                            facts.insert(&outputs[0], own);
+                            facts.insert(&outputs[1], others);
+                            rows += 1;
+                            if !starts(&jobs[part]["if"], &facts, false)? {
+                                left_out.push([event, branch, result, own, others]);
+                            }
+                            assert!(!starts(&jobs[part]["if"], &facts, true)?, "{facts:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(rows, 600);
+        assert_eq!(
+            left_out,
+            [
+                ["push", base, "success", "covered", "covered"],
+                ["push", base, "success", "covered", "run"],
+            ],
+            "{part}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn the_reader_of_the_if_lines_refuses_a_form_that_it_does_not_know() {
+    let facts = BTreeMap::from([("github.ref", "a")]);
+    for text in [
+        "success()",
+        "github.ref",
+        "github.head_ref == 'a'",
+        "(github.ref == 'a'",
+        "github.ref == 'a",
+        "github.ref == 'a' github.ref",
+        "",
+    ] {
+        assert!(starts(&json!(text), &facts, false).is_err(), "{text}");
+    }
+}
+
+#[test]
+fn the_outputs_of_the_stage_job_are_the_two_words_that_the_stage_step_writes()
+-> Result<(), Box<dyn Error>> {
+    let file = workflow()?;
+    let stage = &file["jobs"]["stage"];
+    let step = stage["steps"]
+        .as_array()
+        .ok_or("no stage steps")?
+        .iter()
+        .find(|step| step["run"] == json!(STAGE_LINE))
+        .ok_or("no stage line")?;
+    let id = step["id"].as_str().ok_or("the stage step has no id")?;
+    let parts = Parts::default().to_string();
+    let words: Vec<&str> = parts
+        .split(", ")
+        .filter_map(|part| part.split(' ').next())
+        .collect();
+    let wanted: BTreeMap<&str, String> = words
+        .iter()
+        .map(|part| (*part, format!("${{{{ steps.{id}.outputs.{part} }}}}")))
+        .collect();
+    assert_eq!(stage["outputs"], json!(wanted));
+    assert_eq!(stage["continue-on-error"], Value::Null);
+    Ok(())
+}
+
 #[test]
 fn every_job_but_the_stage_job_is_the_base_job_in_every_key() -> Result<(), Box<dyn Error>> {
     let mut file = workflow()?;
@@ -4383,7 +4575,7 @@ fn every_job_but_the_stage_job_is_the_base_job_in_every_key() -> Result<(), Box<
 }
 
 #[test]
-fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_no_power_to_fail()
+fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_two_outputs()
 -> Result<(), Box<dyn Error>> {
     assert_eq!(
         workflow()?["jobs"]["stage"],
@@ -4391,7 +4583,10 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_no_p
             "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
             "runs-on": "ubuntu-24.04",
             "timeout-minutes": 16,
-            "continue-on-error": true,
+            "outputs": {
+                "check": "${{ steps.stage.outputs.check }}",
+                "verify": "${{ steps.stage.outputs.verify }}"
+            },
             "permissions": {"contents": "read", "actions": "read", "pull-requests": "read"},
             "steps": [
                 {
@@ -4424,7 +4619,8 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_no_p
                     "run": BUN_INSTALL
                 },
                 {
-                    "name": "Print the stage list",
+                    "name": "Say which part is covered",
+                    "id": "stage",
                     "timeout-minutes": 5,
                     "env": {
                         "BEFORE": "${{ github.event.before }}",
