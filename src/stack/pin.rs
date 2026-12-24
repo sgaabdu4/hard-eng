@@ -29,15 +29,17 @@ pub(crate) enum Cli {
 
 impl Cli {
     pub(crate) fn command(&self) -> Command {
-        match self {
+        let mut command = match self {
             Cli::Installed(path) => Command::new(path),
             Cli::Mise { tool, program } => {
                 let mut command = Command::new("mise");
                 command.args(["exec", tool, "--", program]);
-                keep_mise_folders(&mut command);
                 command
             }
-        }
+        };
+        // An installed CLI can run on a `node` that is a shim of mise.
+        keep_mise_folders(&mut command);
+        command
     }
 }
 

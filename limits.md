@@ -640,13 +640,17 @@ The others have limits:
 ## Local backend limits
 
 - `hard-eng stack` that is killed with no chance to act leaves the stack running. `hard-eng stack --stop` stops it.
-- A Supabase container with no `com.supabase.cli.workdir` label counts as one of this checkout. Containers that Appwrite starts outside its compose file, such as function runtimes, are not stopped.
+- With a Supabase CLI before 2.110, a stack that was started by hand has no folder label, so it is refused. A stack that this command started is known by its container IDs while one of them is there. Containers that Appwrite starts outside its compose file, such as function runtimes, are not stopped.
+- A failure of Compose hides the values of `.env`, `.env.example` and `environment`. A value of an `env_file` or of the shell can still show, and so can a value of under three characters, a number of under six digits, a word such as `true` or `localhost`, and the name of a service, network or volume.
 - `--stop` needs the pinned CLI and, for Appwrite, a compose file with no shared name, as a start does.
 - The key is given to the Appwrite CLI as an argument, so another program of the same machine can read it while the CLI runs.
 - The rule reads the workflows of `.github/workflows`, their local actions, `.gitlab-ci.yml` and its local files. An action, a workflow or a GitLab file of another repository is not read. A reusable workflow or an include of another repository makes the job name the backend as not judged.
 - A condition such as `if:` or `rules:` is not judged, so a job that never runs counts.
 - One start counts for each backend of its kind. A `docker compose up` of another compose file also counts.
-- A script in another language, a Makefile or a test config that names a start makes the job name the backend as not judged. So do `nx`, `lerna` and `yarn workspaces`.
+- A script in another language, a task file or a test config that names a start makes the job name the backend as not judged. So do `nx`, `lerna`, `yarn workspaces`, a command or a path that is built at run time, a script that is not in the repository, and an import of a local package or of a `#` alias.
+- A script or a test config is followed to the files of the repository that its texts and imports name. A name that is put together in code, such as `path.join(__dirname, "db")`, is not followed. The same holds for an alias of `tsconfig` other than `@/` and `~/`.
+- A program that is not a script of the repository, such as a binary that the job builds or a tool on the `PATH`, is not read. A path under the home folder, `node_modules` or outside the repository is not read either.
+- The inputs of an action of another repository are read only for a start that they name. An action with `compose` in its name makes the job not judged.
 - An app is a `package.json` with a known web framework or a `dev`, `serve` or `start` script, or a Flutter `pubspec.yaml`. A project that `check` gives no `own-rules` job gets neither finding.
 - The compose rule reads the compose file of the folder and its override. Files of `include` and `extends`, and names from other variables, are named as not judged. The label `traefik.constraint-label-stack` is not judged.
 - No test here runs Docker. The labels and the output of the real Supabase CLI, the Console calls and key scopes on a real Appwrite server, the push of the real Appwrite CLI and the form of `docker compose config` are proved against stand-in programs only.
