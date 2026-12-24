@@ -1039,3 +1039,68 @@ fn a_kept_flutter_with_no_dart_sdk_yet_stops_the_dart_jobs() -> Fine {
     assert!(project.starts()?.is_empty(), "{said}");
     Ok(())
 }
+
+#[test]
+fn a_package_that_goes_away_starts_the_tests_of_all_others() -> Fine {
+    let base = [
+        ("one/pubspec.yaml", "name: one\n"),
+        ("one/test/a_test.dart", TEST),
+        ("two/pubspec.yaml", "name: two\n"),
+        ("two/lib/b.dart", CODE),
+    ];
+    let project = Project::new("dart-jobs-away", &base, &[])?;
+    fs::remove_dir_all(project.root.join("two"))?;
+    project.tests("one", "test/a_test.dart", false, "")?;
+    project.run("verify", 1)?;
+    assert_eq!(project.starts()?, ["test one"]);
+    Ok(())
+}
+
+#[test]
+fn a_package_that_loses_its_pubspec_is_refused_while_its_files_stay() -> Fine {
+    let base = [
+        ("pubspec.yaml", "name: top\n"),
+        ("one/pubspec.yaml", "name: one\n"),
+        ("one/test/a_test.dart", TEST),
+    ];
+    let project = Project::new("dart-jobs-lost", &base, &[])?;
+    fs::remove_file(project.root.join("one/pubspec.yaml"))?;
+    let said = project.run("check", 1)?;
+    assert!(
+        said.contains("one/test/a_test.dart"),
+        "tests that stay: {said}"
+    );
+    write(&project.root, ".git/info/exclude", "one/\n")?;
+    let said = project.run("check", 1)?;
+    assert!(
+        said.contains("one/test/a_test.dart"),
+        "and that Git ignores: {said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn data_of_a_test_and_a_package_of_scripts_ask_for_no_dart_test() -> Fine {
+    let base = [
+        ("pubspec.yaml", "name: own\n"),
+        ("fixtures/one/pubspec.yaml", "name: one\n"),
+        ("web/package.json", "{\"private\": true}\n"),
+        ("test/a_test.dart", "void main() {}\n"),
+    ];
+    let edits = [("web/note.txt", "a\n")];
+    let project = Project::new("dart-jobs-data", &base, &edits)?;
+    project.run("verify", 0)?;
+    assert!(
+        project.starts()?.is_empty(),
+        "a file of the inner package.json"
+    );
+    write(&project.root, "fixtures/one/lib/a.dart", CODE)?;
+    project.tests("project", "test/a_test.dart", true, "")?;
+    project.run("verify", 0)?;
+    assert_eq!(
+        project.starts()?,
+        ["test project"],
+        "its lines need no test"
+    );
+    Ok(())
+}
