@@ -625,3 +625,49 @@ fn a_push_finds_the_stored_pass_of_the_python_tests_and_of_the_covered_lines() -
     assert_ne!(now["py-test"], Ok(written["py-test"].inputs.clone()));
     Ok(())
 }
+
+#[test]
+fn a_python_change_with_stored_results_is_pushed() -> Tested {
+    let mut repo = project("py-push", &[])?;
+    repo.records = repo.xdg.join("hard-eng/records");
+    git(
+        &repo.root,
+        &["init", "-q", "--bare", "-b", "main", "../origin.git"],
+    )?;
+    git(&repo.root, &["remote", "add", "origin", "../origin.git"])?;
+    git(&repo.root, &["push", "-q", "origin", "HEAD:main"])?;
+    git(&repo.root, &["remote", "set-head", "origin", "main"])?;
+    git(&repo.root, &["switch", "-q", "-c", "task"])?;
+    write(
+        &repo.root,
+        "money.py",
+        &MONEY.replace("one + two", "two + one"),
+    )?;
+    git(&repo.root, &["commit", "-q", "-a", "-m", "change"])?;
+    for command in ["check", "verify"] {
+        let out = repo.run(command)?;
+        assert!(
+            out.status.success(),
+            "{}{}",
+            text(&out.stdout),
+            text(&out.stderr)
+        );
+    }
+    let head = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let line = format!("HEAD {head} refs/heads/task {}\n", "0".repeat(40));
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+        .args(["push", "origin", "../origin.git"])
+        .current_dir(&repo.root)
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .env_remove("GIT_EXEC_PATH")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()?;
+    std::io::Write::write_all(&mut child.stdin.take().ok_or("no stdin")?, line.as_bytes())?;
+    let out = child.wait_with_output()?;
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert!(out.status.success(), "{said}");
+    has(&said, &["task: pass"]);
+    Ok(())
+}

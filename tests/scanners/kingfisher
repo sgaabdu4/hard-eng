@@ -12,11 +12,14 @@ for arg in "$@"; do
     ./*) set -- "$@" "$arg" ;;
     esac
 done
-places=$(grep -arn -e PLANTED- "$@" | sed -n 's/^\([^:]*\):\([0-9]*\):.*/\1 \2/p')
+places=$(grep -arn -e PLANTED- "$@" | LC_ALL=C awk -F: 'match($0, /^[^:]*:[0-9]+:/) {
+    line = substr($0, RLENGTH + 1)
+    if (match(line, /PLANTED-[A-Za-z0-9-]*/)) print $1, $2, RSTART, RSTART + RLENGTH
+}')
 {
     printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"semanticVersion":"2.23.0"}},"results":['
     printf '%s\n' "$places" | awk 'NF {
-        printf "%s{\"ruleId\":\"test.planted\",\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"%s\"},\"region\":{\"startLine\":%s,\"startColumn\":1,\"endLine\":%s,\"endColumn\":2}}}]}", (n++ ? "," : ""), $1, $2, $2
+        printf "%s{\"ruleId\":\"test.planted\",\"locations\":[{\"physicalLocation\":{\"artifactLocation\":{\"uri\":\"%s\"},\"region\":{\"startLine\":%s,\"startColumn\":%s,\"endLine\":%s,\"endColumn\":%s}}}]}", (n++ ? "," : ""), $1, $2, $3, $2, $4
     }'
     printf '],"properties":{"repository_audit":{"schema":"kingfisher.repository-audit.v1","summary":{"discovered":%s,"scan_succeeded":%s,"scan_partial":0,"scan_failed":0,"pending":0},"repositories":[' "$#" "$#"
     comma=

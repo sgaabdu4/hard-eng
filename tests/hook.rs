@@ -2038,7 +2038,7 @@ fn each_hook_starts_a_fixed_number_of_git_programs_in_a_clone_and_in_a_worktree(
         };
         let mut counts = Vec::new();
         for (what, most, ran) in [
-            ("a session start", 7, started(&|| session.start("startup"))?),
+            ("a session start", 8, started(&|| session.start("startup"))?),
             (
                 "a plain command",
                 0,
@@ -2117,6 +2117,70 @@ fn a_session_start_names_the_base_branch_and_the_open_findings_and_runs_no_check
     );
     write(root, "AGENTS.md", "Our own rules.\n")?;
     assert_eq!(session.start("startup")?, Value::Null);
+    Ok(())
+}
+
+#[test]
+fn a_session_start_tells_an_absent_pre_push_hook_with_the_one_step() -> Tested {
+    let (root, data) = plain("hook-no-push-hook")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let base = "Hard Eng: the base branch is `main`.";
+    let absent = format!(
+        "{base} The pre-push hook of this clone does not run hard-eng, so a push is not checked. Next step: run `hard-eng install`."
+    );
+    assert_eq!(session.context("startup")?, absent);
+    let hook = root.join(".git/hooks/pre-push");
+    assert!(!hook.exists(), "the session start writes nothing");
+
+    fs::create_dir_all(root.join(".git/hooks"))?;
+    fs::write(&hook, "#!/bin/sh\necho own\n")?;
+    fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))?;
+    let refused = session.context("startup")?;
+    for part in [
+        "pre-push hook of your own",
+        "Next step: run `hard-eng install`",
+    ] {
+        assert!(refused.contains(part), "{refused}");
+    }
+
+    fs::remove_file(&hook)?;
+    let out = program()?.arg("install").current_dir(&root).output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(session.context("startup")?, base);
+
+    fs::remove_file(&hook)?;
+    git(&root, &["remote", "remove", "origin"])?;
+    name_the_base(&root)?;
+    assert_eq!(session.context("startup")?, base, "no remote");
+    Ok(())
+}
+
+#[test]
+fn a_turn_end_before_the_first_push_is_judged_against_the_empty_tree() -> Tested {
+    let repo = ready("hook-empty-remote")?;
+    let root = &repo.root;
+    write(root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "install"])?;
+    let bare = ["init", "-q", "--bare", "-b", "main", "../remote.git"];
+    git(root, &bare)?;
+    git(root, &["remote", "add", "origin", "../remote.git"])?;
+    ws::command::link_tools(&repo.xdg.join("hard-eng/tools"))?;
+    write(&compiled_rules(&repo.xdg), "rules.vscdb", "")?;
+
+    repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+    let reason = Session::new(Client::Claude, root, &repo.xdg).blocked()?;
+    assert!(reason.contains("list.ts format"), "{reason}");
+    assert!(!reason.contains("is not known"), "{reason}");
+
+    git(root, &["checkout", "--", LIST])?;
+    let mut session = Session::new(Client::Codex, root, &repo.xdg);
+    session.id = "after".into();
+    let whole = session.blocked()?;
+    assert!(
+        whole.contains("--base 4b825dc642cb6eb9a060e54bf8d69288fbee4904"),
+        "{whole}"
+    );
     Ok(())
 }
 
@@ -2368,7 +2432,7 @@ fn antigravity_gets_the_line_at_a_session_start_and_is_not_judged_by_older_chang
     assert_eq!(
         send("SessionStart")?,
         json!({ "injectSteps": [{ "systemMessage": {
-            "systemMessage": "Hard Eng: the base branch is `main`.",
+            "systemMessage": "Hard Eng: the base branch is `main`. The pre-push hook of this clone does not run hard-eng, so a push is not checked. Next step: run `hard-eng install`.",
         }}]})
     );
     assert_eq!(send("Stop")?, Value::Null);
