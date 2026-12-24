@@ -258,3 +258,202 @@ fn a_move_to_a_folder_where_the_rule_reads_the_file_makes_its_finding_new() -> F
     git(&repo.root, &["mv", "tests/match.py", "tools/match.py"])?;
     assert_own(&repo, &[regex_at("tools/match.py", 4)], false)
 }
+
+#[test]
+fn a_broken_part_with_an_added_line_blocks_and_an_older_broken_part_is_only_named() -> Fine {
+    let mut repo = ready("own-unread")?;
+    let path = ".github/workflows/build.yml";
+    let good = "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: make\n";
+    let broken = "jobs:\n  build:\n    runs-on: ubuntu-latest\n    steps: [\n      - run: make\n";
+    put(&repo, path, good)?;
+    put(
+        &repo,
+        "web/old.css",
+        ".a {\n  color: ;;}}\n}\n.b {\n  top: 0;\n}\n",
+    )?;
+    commit(&mut repo)?;
+
+    repo.edit(path, |_| broken.to_owned())?;
+    assert_own(&repo, &[at(path, 4, "unread-syntax")], false)?;
+
+    repo.edit(path, |_| good.to_owned())?;
+    repo.append("web/old.css", ".c {\n  left: 0;\n}\n")?;
+    let ran = check(&repo)?;
+    let own = ran.own();
+    assert_eq!(own.len(), 1, "{}", ran.said);
+    assert!(
+        own[0].starts_with("own-rules: web/old.css not fully read (line 1, column"),
+        "{}",
+        ran.said
+    );
+    assert!(own[0].ends_with("; a finding that needs this part can be missing"));
+    assert_eq!(ran.result, Some(Outcome::Success));
+    Ok(())
+}
+
+#[test]
+fn a_broken_typescript_part_is_named_and_left_to_the_jobs_that_judge_the_file() -> Fine {
+    let repo = ready("own-unread-ts")?;
+    put(
+        &repo,
+        "packages/shared/src/broken.ts",
+        "export const kept = 1;\nexport const lost = (;\n",
+    )?;
+    let ran = check(&repo)?;
+    let own = ran.own();
+    assert_eq!(own.len(), 1, "{}", ran.said);
+    assert!(
+        own[0].starts_with("own-rules: packages/shared/src/broken.ts not fully read (line 2, "),
+        "{}",
+        ran.said
+    );
+    assert!(!ran.passed, "{}", ran.said);
+    assert_eq!(ran.result, Some(Outcome::Success));
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_that_is_no_utf8_text_or_no_regular_file_blocks_by_name() -> Fine {
+    let mut repo = ready("own-unread-file")?;
+    put(&repo, "tools/latin.py", b"NAME = '\xe9'\n")?;
+    commit(&mut repo)?;
+    put(&repo, "tools/latin.py", b"NAME = '\xe9t\xe9'\n")?;
+    std::os::unix::fs::symlink("latin.py", repo.root.join("tools/link.py"))?;
+    assert_own(
+        &repo,
+        &[
+            at("tools/latin.py", 1, "unread-file"),
+            at("tools/link.py", 1, "unread-file"),
+        ],
+        false,
+    )
+}
+
+#[test]
+fn a_new_switch_off_in_the_shell_settings_blocks_and_an_old_one_is_counted() -> Fine {
+    let mut repo = ready("own-settings")?;
+    put(&repo, ".shellcheckrc", "disable=SC2086\n")?;
+    commit(&mut repo)?;
+    repo.append(".shellcheckrc", "# reason\n")?;
+    assert_own(&repo, &[old_line(1)], true)?;
+    repo.append(".shellcheckrc", "disable=SC2046\n")?;
+    assert_own(
+        &repo,
+        &[old_line(1), at(".shellcheckrc", 3, "shellcheckrc-guard")],
+        false,
+    )
+}
+
+#[test]
+fn the_evidence_names_each_rule_that_needs_the_screen_folders_of_the_project() -> Fine {
+    use hard_eng::rules::{Context, Engine};
+    let engine = Engine::embedded()?;
+    let extensions = [
+        "ts", "tsx", "js", "jsx", "py", "dart", "sh", "json", "arb", "html", "css", "yml", "rs",
+        "swift",
+    ];
+    let folders = ["src", "tests", "e2e", ".github/workflows"];
+    let paths: Vec<String> = folders
+        .iter()
+        .flat_map(|folder| extensions.map(|end| format!("{folder}/name.{end}")))
+        .collect();
+    let screens = Context {
+        ui: true,
+        ..Context::default()
+    };
+    let library = Context {
+        library: true,
+        ..screens
+    };
+    let mut unreached = engine.ids();
+    unreached.retain(|id| {
+        paths.iter().any(|path| {
+            !engine.reads(id, path, Context::default())
+                && (engine.reads(id, path, screens) || engine.reads(id, path, library))
+        })
+    });
+
+    let repo = ready("own-not-read")?;
+    put(&repo, PLANTED[1].path, PLANTED[1].good)?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.result, Some(Outcome::Success), "{}", ran.said);
+    let tree = ws::single_entry(&repo.records)?.ok_or("no records")?;
+    let text = fs::read(tree.join("own-rules.evidence.json"))?;
+    let evidence: Value = serde_json::from_slice(&text)?;
+    let named: std::collections::BTreeSet<String> = evidence["rules_not_read"]
+        .as_array()
+        .ok_or("no list")?
+        .iter()
+        .filter(|one| one["why"] == "the project names no screen folders")
+        .filter_map(|one| one["rule"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(named, unreached);
+    Ok(())
+}
+
+fn listed(repo: &Repo) -> Result<Vec<String>, Box<dyn Error>> {
+    let out = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
+    let answer: Value = serde_json::from_slice(&out.stdout)?;
+    Ok(answer["jobs"]
+        .as_array()
+        .ok_or("no job list")?
+        .iter()
+        .filter_map(|pair| pair["job"].as_str().map(str::to_owned))
+        .collect())
+}
+
+fn weighed(said: &str) -> Result<usize, Box<dyn Error>> {
+    let line = said
+        .lines()
+        .find(|line| line.contains(" passed here, "))
+        .ok_or("no end line")?;
+    let count = |word: &str| -> Result<usize, Box<dyn Error>> {
+        let before = line.split(word).next().ok_or("no count")?;
+        Ok(before.rsplit(' ').next().ok_or("no number")?.parse()?)
+    };
+    Ok(count(" passed here")? + count(" failed")? + count(" owed")?)
+}
+
+#[test]
+fn the_job_list_check_and_the_line_of_verify_agree_for_each_pair_of_changed_files() -> Fine {
+    let kinds = [
+        ("packages/shared/src/more.ts", "export const more = 1;\n"),
+        ("tools/more.py", "MORE = 1\n"),
+        ("docs/more.md", "More\n"),
+        (".shellcheckrc", "# more\n"),
+    ];
+    for mix in (1_usize..1 << kinds.len()).filter(|mix| mix.count_ones() < 3) {
+        let mut repo = ready(&format!("own-mix-{mix}"))?;
+        for (place, (path, body)) in kinds.iter().enumerate() {
+            if mix & (1 << place) != 0 {
+                put(&repo, path, body)?;
+            }
+        }
+        if mix & 8 != 0 {
+            put(&repo, "tools/gone.py", "")?;
+            commit(&mut repo)?;
+            fs::remove_file(repo.root.join("tools/gone.py"))?;
+            for (place, (path, _)) in kinds.iter().enumerate() {
+                if mix & (1 << place) != 0 {
+                    repo.append(path, "\n")?;
+                }
+            }
+        }
+        let jobs = listed(&repo)?;
+        let is_ruled = mix & 0b1011 != 0;
+        assert_eq!(jobs.iter().any(|job| job == "own-rules"), is_ruled, "{mix}");
+        let ran = check(&repo)?;
+        assert_eq!(
+            ran.result.is_some_and(|it| it != Outcome::Skipped),
+            is_ruled,
+            "{mix}: {}",
+            ran.said
+        );
+        assert_eq!(weighed(&ran.said)?, jobs.len(), "{mix}: {}", ran.said);
+        let verified = repo.run("verify")?;
+        let said = text(&verified.stdout) + &text(&verified.stderr);
+        assert_eq!(weighed(&said)?, jobs.len(), "{mix} {jobs:?}: {said}");
+        assert!(!said.contains("own-rules ("), "{mix}: {said}");
+    }
+    Ok(())
+}
