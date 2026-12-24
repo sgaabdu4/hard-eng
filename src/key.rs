@@ -39,6 +39,15 @@ impl Unnamed {
         Self(self.0, self.1, Part::Settings)
     }
 
+    /// The first line of a run whose jobs found nothing, but whose results count for no job.
+    pub(crate) fn unsettled(&self, command: &str) -> String {
+        format!(
+            "hard-eng {command}: fail, the jobs ran and found nothing, but no result counts, because {}. {}",
+            self.0,
+            self.1.step()
+        )
+    }
+
     pub(crate) fn store_note(&self) -> String {
         format!("result store: not used ({}. {})", self.0, self.1.step())
     }

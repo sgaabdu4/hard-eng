@@ -129,10 +129,14 @@ fn external_dependency(name: &str, spec: &str) -> Fine {
         fs::metadata(&source)?.ino()
     );
     value_test(&repo, "ext")?;
-    let first = passed(&repo)?;
+    let first = if spec == "link:ext" {
+        unsettled(&repo)?
+    } else {
+        passed(&repo)?
+    };
     if spec == "link:ext" {
         assert!(note(&first).contains("outside"), "{first}");
-        assert!(note(&passed(&repo)?).contains("outside"));
+        assert!(note(&unsettled(&repo)?).contains("outside"));
         write(&ext, "next", "export const value = 2;\n")?;
         fs::rename(ext.join("next"), source)?;
     } else {
@@ -288,8 +292,8 @@ fn an_unexplained_install_link_must_resolve_inside_the_project() -> Fine {
         repo.root.join("packages/shared/node_modules"),
     ] {
         std::os::unix::fs::symlink(&outside, &link)?;
-        let first = passed(&repo)?;
-        let second = passed(&repo)?;
+        let first = unsettled(&repo)?;
+        let second = unsettled(&repo)?;
         assert!(note(&first).contains("outside"), "{first}");
         assert!(note(&second).contains("outside"), "{second}");
         fs::remove_file(link)?;
@@ -365,8 +369,8 @@ fn sibling_environment_and_hoisted_executable_links_are_named() -> Fine {
         let link = top.join(path);
         fs::create_dir_all(link.parent().ok_or("parent")?)?;
         std::os::unix::fs::symlink(target, &link)?;
-        let said = passed(&repo)?;
         if target.starts_with("..") {
+            let said = passed(&repo)?;
             assert!(note(&said).starts_with("miss, stored"), "{said}");
             assert!(passed(&repo)?.contains("result store: hit"));
             write(
@@ -377,6 +381,7 @@ fn sibling_environment_and_hoisted_executable_links_are_named() -> Fine {
             assert!(passed(&repo)?.contains("miss, stored"));
             continue;
         }
+        let said = unsettled(&repo)?;
         assert!(note(&said).starts_with("not used"), "{said}");
         let why = fs::read_to_string(records_dir(&repo)?.join("result-store.txt"))?;
         assert!(
@@ -1454,8 +1459,19 @@ fn a_run_with_no_change_in_its_inputs_starts_no_tool() -> Fine {
     Ok(())
 }
 
-fn root_run_passes_without_store_use(repo: &Repo, why: &str) -> Fine {
-    let said = passed(repo)?;
+fn unsettled(repo: &Repo) -> Result<String, Box<dyn Error>> {
+    let out = repo.run("verify")?;
+    let said = say(&out);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("hard-eng verify: fail, the jobs ran"),
+        "{said}"
+    );
+    Ok(said)
+}
+
+fn root_run_ends_as_failed_without_store_use(repo: &Repo, why: &str) -> Fine {
+    let said = unsettled(repo)?;
     assert!(
         note(&said).starts_with(&format!("not used ({why}")),
         "{said}"
@@ -1465,7 +1481,7 @@ fn root_run_passes_without_store_use(repo: &Repo, why: &str) -> Fine {
 }
 
 #[test]
-fn an_input_that_cannot_be_named_means_the_job_runs_and_nothing_is_stored() -> Fine {
+fn an_input_that_cannot_be_named_means_the_run_fails_and_nothing_is_stored() -> Fine {
     let hoisted = ready("store-unnamed-layout")?;
     fs::create_dir_all(hoisted.root.join("node_modules/left-pad"))?;
     fs::write(hoisted.root.join("node_modules/left-pad/index.js"), "")?;
@@ -1474,7 +1490,7 @@ fn an_input_that_cannot_be_named_means_the_job_runs_and_nothing_is_stored() -> F
     assert!(passed(&hoisted)?.contains("result store: hit"));
     let parent = hoisted.root.parent().ok_or("parent")?;
     fs::create_dir(parent.join("node_modules"))?;
-    let said = passed(&hoisted)?;
+    let said = unsettled(&hoisted)?;
     assert!(note(&said).contains("node_modules lies above"), "{said}");
 
     let outside = ready("store-unnamed-link")?;
@@ -1482,7 +1498,7 @@ fn an_input_that_cannot_be_named_means_the_job_runs_and_nothing_is_stored() -> F
     fs::write(&target, "x")?;
     std::os::unix::fs::symlink(&target, outside.root.join("packages/shared/outside.txt"))?;
     change(&outside)?;
-    root_run_passes_without_store_use(
+    root_run_ends_as_failed_without_store_use(
         &outside,
         "R2: the link packages/shared/outside.txt points outside the project",
     )?;
@@ -1492,7 +1508,7 @@ fn an_input_that_cannot_be_named_means_the_job_runs_and_nothing_is_stored() -> F
         body.replace("../../tsconfig.base.json", "@fixture/base/tsconfig.json")
     })?;
     change(&package)?;
-    root_run_passes_without_store_use(
+    root_run_ends_as_failed_without_store_use(
         &package,
         "packages/shared/tsconfig.json extends @fixture/base/tsconfig.json",
     )?;
@@ -1501,7 +1517,7 @@ fn an_input_that_cannot_be_named_means_the_job_runs_and_nothing_is_stored() -> F
     let parent = above.root.parent().ok_or("no parent")?;
     fs::write(parent.join("tsconfig.json"), "{}")?;
     change(&above)?;
-    root_run_passes_without_store_use(&above, "")?;
+    root_run_ends_as_failed_without_store_use(&above, "")?;
     Ok(())
 }
 
@@ -2142,7 +2158,7 @@ fn a_type_check_with_nested_git_metadata_cannot_hit() -> Fine {
     for body in ["one", "one", "two"] {
         fs::write(nested.join("data"), body)?;
         let out = repo.run("check")?;
-        assert!(out.status.success(), "{}", say(&out));
+        assert_eq!(out.status.code(), Some(1), "{}", say(&out));
         assert!(matches!(
             record_of(&repo, "js-types")?.evidence,
             Evidence::ToolReport { .. }

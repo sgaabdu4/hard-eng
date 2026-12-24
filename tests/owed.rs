@@ -1533,8 +1533,7 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
             } else {
                 repo.run(host)?
             };
-            let code = i32::from(!failing(case, host).is_empty());
-            assert_eq!(last(&out, code, false), wanted(host), "{case} {host}");
+            assert_eq!(last(&out, 1, false), wanted(host), "{case} {host}");
             for stream in [&out.stdout, &out.stderr] {
                 assert!(!ws::text(stream).contains("run hard-eng"));
             }
@@ -1546,7 +1545,7 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
     do_the_step(&mut repo, case, &records)?;
     let mut settled = expected.len();
     if case == "no-tests-folder" {
-        let line = last(&repo.run("check")?, 0, false);
+        let line = last(&repo.run("check")?, 1, false);
         assert!(line.ends_with(SOURCE), "{case}: {line}");
         do_the_step(&mut repo, "source", &records)?;
         settled = RUN.len();
@@ -2491,7 +2490,7 @@ fn a_git_folder_in_any_letter_case_has_one_answer_in_the_walk() -> Fine {
         let repo = ws::ready("owed-git-letter-case")?;
         fs::create_dir_all(repo.root.join(folder))?;
         repo.append("packages/shared/src/money.ts", EDIT)?;
-        let line = last(&repo.run("verify")?, 0, false);
+        let line = last(&repo.run("verify")?, 1, false);
         assert!(line.contains("Digest refused ("), "{folder}: {line}");
         assert!(line.ends_with(step), "{folder}: {line}");
     }
@@ -2684,7 +2683,7 @@ fn mapped_package(shape: &Shape) -> Fine {
         value = shape.value
     );
     for host in ["check", "verify", "check"] {
-        let line = last(&repo.run(host)?, i32::from(host == "check"), false);
+        let line = last(&repo.run(host)?, 1, false);
         assert!(line.ends_with(&refused), "{name} {host}: {line}");
         assert!(line.starts_with("0 passed here, "), "{name} {host}: {line}");
     }
@@ -2806,10 +2805,10 @@ fn a_refused_digest_also_blocks_runs_without_tests_or_lintable_files() -> Fine {
         let mut repo = ws::ready(&format!("owed-refused-{kind}"))?;
         change(&mut repo, kind)?;
         repo.records = repo.root.join("node_modules/records");
-        let check = last(&repo.run("check")?, 0, false);
+        let check = last(&repo.run("check")?, 1, false);
         assert!(check.contains("(digest-refused)"), "{check}");
         assert!(!check.contains("run hard-eng"), "{check}");
-        assert_eq!(last(&repo.run("verify")?, 0, false), check);
+        assert_eq!(last(&repo.run("verify")?, 1, false), check);
     }
     Ok(())
 }
@@ -2823,14 +2822,14 @@ fn moving_ignored_records_outside_restores_the_commands_in_both_orders() -> Fine
         let run = |name: &str, dir: &str| {
             ws::hard_eng(&repo.root, &[name, "--base", &repo.base, "--records", dir])
         };
-        let line = last(&run(host, "rec")?, 0, false);
+        let line = last(&run(host, "rec")?, 1, false);
         assert!(
             line.contains("Move the store and records folders outside the project."),
             "{line}"
         );
         assert!(!line.contains("run hard-eng"), "{line}");
         for other in ["check", "verify"] {
-            assert_eq!(last(&run(other, "rec")?, 0, false), line);
+            assert_eq!(last(&run(other, "rec")?, 1, false), line);
         }
         fs::rename(repo.root.join("rec"), &repo.records)?;
         assert!(run("check", "../records")?.status.success());

@@ -955,20 +955,20 @@ fn a_focused_test_in_a_package_with_its_own_bunfig_is_still_refused() -> Result<
 }
 
 #[test]
-fn a_bunfig_in_a_third_place_is_refused_by_name_with_the_two_supported_places()
+fn a_bunfig_in_a_third_place_is_named_as_not_read_and_does_not_stop_the_run()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-third-bunfig")?;
     fs::create_dir_all(repo.root.join("docs"))?;
     fs::write(repo.root.join("docs/bunfig.toml"), "[test]\n")?;
     for command in ["verify", "check"] {
         let out = repo.run(command)?;
-        assert_eq!(out.status.code(), Some(1), "{command}");
-        let errors = text(&out.stderr);
-        assert!(errors.contains("docs/bunfig.toml"), "{errors}");
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{command}: {said}");
         assert!(
-            errors.contains("project root and a package folder"),
-            "{errors}"
+            said.contains("not read: docs/bunfig.toml, 0 more, because"),
+            "{said}"
         );
+        assert!(!said.contains("not read: bunfig.toml"), "{said}");
     }
     Ok(())
 }

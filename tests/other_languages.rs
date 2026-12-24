@@ -338,6 +338,16 @@ fn a_package_of_javascript_with_no_compiler_settings_is_named_and_the_others_are
         assert!(said(&repo, "check", 0)?.contains(&named));
     }
     assert!(jobs(&repo)?.contains("js-types"));
+    let the_test = repo.root.join(dir).join("a.test.js");
+    fs::remove_file(&the_test)?;
+    let alone = said(&repo, "check", 1)?;
+    assert!(
+        alone.contains("hard-eng check: fail, the jobs ran and found nothing")
+            && alone.contains(&format!("because {dir}/a.js is outside"))
+            && alone.contains("Add a test file to the package"),
+        "{alone}"
+    );
+    fs::write(the_test, A_TEST)?;
 
     let fault = format!("{dir}/tsconfig.json this package has no tsconfig.json");
     for (file, content, code) in [

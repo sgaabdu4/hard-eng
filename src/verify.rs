@@ -222,8 +222,11 @@ fn no_package(
         vec!["hard-eng verify: no test ran, because the project has no JavaScript package".into()];
     lines.extend(loaded.unjudged());
     lines.push(end);
+    if let Some(cause) = &refusal {
+        lines.insert(0, cause.unsettled("verify"));
+    }
     Ok(Summary {
-        passed: true,
+        passed: refusal.is_none(),
         lines,
     })
 }
@@ -395,21 +398,20 @@ fn verify_changed(
         .collect();
     if lines.is_empty() {
         let store = note.map_or_else(String::new, |note| format!("; {note}"));
+        let unsettled = refusal.as_ref().map(|cause| cause.unsettled("verify"));
         return Ok(Summary {
-            passed: true,
-            lines: vec![
-                format!(
+            passed: refusal.is_none(),
+            lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
                     finished.len(),
                     tests.len(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                ),
-                end,
-            ],
+                )]).chain(loaded.unread_bunfigs()).chain([end]).collect(),
         });
     }
     lines.extend(note);
+    lines.extend(loaded.unread_bunfigs());
     let retry = if refusal.is_none() {
         ", then run hard-eng verify again"
     } else {
