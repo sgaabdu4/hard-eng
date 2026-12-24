@@ -523,21 +523,134 @@ fn an_address_in_two_parts_and_an_import_with_a_longer_path_count() -> Tested {
     )
 }
 
-/// Each address climbed to the top before, so this took minutes.
+/// Each of these took from half a minute to minutes when a node or a name was read again for each call around it.
 #[test]
-fn many_addresses_inside_each_other_are_read_at_once() -> Tested {
-    let deep = 2000;
-    let text = format!(
-        "export const a = {}1{};\n",
-        "f(\"x/chat/completions\", ".repeat(deep),
-        ")".repeat(deep)
+fn calls_names_and_texts_inside_each_other_are_read_one_time() -> Tested {
+    let nest = |open: &str, close: &str, deep: usize| {
+        format!(
+            "import OpenAI from \"openai\";\nconst m = \"a\";\nexport const a = {}1{};\n",
+            open.repeat(deep),
+            close.repeat(deep)
+        )
+    };
+    let names = format!(
+        "import OpenAI from \"openai\";\n{}{}",
+        "const m = \"a\";\n".repeat(20_000),
+        "c.responses.create({ model: m });\n".repeat(15_000)
     );
     let lab = Lab::new("model-deep", &[])?;
-    lab.commit(&[("src/a.ts", &text)])?;
-    let start = std::time::Instant::now();
-    assert_eq!(lab.places()?.len(), 1);
-    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    for (number, text) in [
+        nest("f(\"x/chat/completions\", ", ")", 2000),
+        nest("c.responses.create({ model: m, a: ", "})", 4000),
+        nest("`${", "}`", 40_000) + "c.responses.create({ model: m });\n",
+        names,
+    ]
+    .iter()
+    .enumerate()
+    {
+        lab.git(&["switch", "-q", "-C", &format!("case-{number}"), "main"])?;
+        lab.commit(&[("src/a.ts", text)])?;
+        let start = std::time::Instant::now();
+        assert!(!lab.places()?.is_empty(), "case {number}");
+        let took = start.elapsed();
+        assert!(took.as_secs() < 20, "case {number}: {took:?}");
+    }
     Ok(())
+}
+
+#[test]
+fn a_value_that_is_written_in_another_usual_form_counts() -> Tested {
+    let web = |body: &str| format!("import OpenAI from \"openai\";\n{body}\n");
+    let call = "c.responses.create({ model, input });";
+    let later = web(&format!(
+        "function f(p: boolean) {{\n  let model = \"a\";\n  if (p) {{\n    model = \"near\";\n  }}\n  {call}\n}}"
+    ));
+    let default = web(&format!(
+        "function f(input: string,\n  model = \"near\") {{\n  {call}\n}}"
+    ));
+    let taken = web(&format!(
+        "function f(options: Options) {{\n  const {{\n    model = \"near\",\n  }} = options;\n  {call}\n}}"
+    ));
+    let tagged = web(&format!("const input = dedent`near`;\n{call}"));
+    let trimmed = web(&format!("const input = `near`.trim();\n{call}"));
+    let joined = web(&format!(
+        "const input = [\"near\", \"b\"].join(\" \");\n{call}"
+    ));
+    let retry = "const M = \"near\";\nexport const f = () =>\n  retry(() => fetch(\"https://api.openai.com/v1/responses\", { body: JSON.stringify({ model: M }) }));\n";
+    let python = |body: &str| format!("from openai import OpenAI\n\n\n{body}\n");
+    let branch = python(
+        "def f(pro):\n    if pro:\n        model = \"near\"\n    else:\n        model = \"b\"\n    c.responses.create(model=model)",
+    );
+    let given = python("def f(\n    model=\"near\",\n):\n    c.responses.create(model=model)");
+    let more = python("P = \"a\"\nP += \"near\"\nc.responses.create(input=P)");
+    let dart = |body: &str| {
+        format!("import 'package:firebase_ai/firebase_ai.dart';\n\nvoid f(p) {{\n{body}\n}}\n")
+    };
+    let content = "  model.generateContent([Content.text(text)]);";
+    let typed = dart(&format!("  final String text = 'near';\n{content}"));
+    let again = dart(&format!(
+        "  var text = 'a';\n  if (p) {{\n    text = 'near';\n  }}\n{content}"
+    ));
+    let named = "import 'package:firebase_ai/firebase_ai.dart';\n\nvoid f({\n  String text = 'near',\n}) {\n  model.generateContent([Content.text(text)]);\n}\n";
+    let value = "value for generateContent";
+    changes(
+        "model-forms",
+        &[
+            ("src/a.ts", &later, "near", "far", 5, VALUE),
+            ("src/b.ts", &default, "near", "far", 3, VALUE),
+            ("src/c.ts", &taken, "near", "far", 4, VALUE),
+            ("src/d.ts", &tagged, "near", "far", 2, VALUE),
+            ("src/e.ts", &trimmed, "near", "far", 2, VALUE),
+            ("src/f.ts", &joined, "near", "far", 2, VALUE),
+            (
+                "src/g.ts",
+                retry,
+                "near",
+                "far",
+                1,
+                "value for model address",
+            ),
+            ("app/a.py", &branch, "near", "far", 6, VALUE),
+            ("app/b.py", &given, "near", "far", 5, VALUE),
+            ("app/c.py", &more, "near", "far", 5, VALUE),
+            ("lib/a.dart", &typed, "near", "far", 4, value),
+            ("lib/b.dart", &again, "near", "far", 6, value),
+            ("lib/c.dart", named, "near", "far", 4, value),
+        ],
+    )
+}
+
+#[test]
+fn a_name_that_a_parameter_or_a_run_time_value_hides_is_silent() -> Tested {
+    let web =
+        |body: &str| format!("import OpenAI from \"openai\";\nconst text = \"near\";\n{body}\n");
+    let call = "c.responses.create({ input: text })";
+    let parameter = web(&format!("function f(text: string) {{\n  {call};\n}}"));
+    let short = web(&format!("const f = text => {call};"));
+    let parts = web(&format!("function f({{ text }}: P) {{\n  {call};\n}}"));
+    let read = web(&format!(
+        "async function f() {{\n  const text = await read();\n  {call};\n}}"
+    ));
+    let own = web("const input = own(text);\nc.responses.create({ input });");
+    let entry = web("const input = all[text];\nc.responses.create({ input });");
+    let python = "from openai import OpenAI\n\nstrip = \"near\"\n\n\ndef f(text):\n    c.responses.create(input=text.strip(), key=lambda: strip)\n";
+    let argument = "from openai import OpenAI\n\ntext = \"near\"\n\n\ndef f(text):\n    c.responses.create(input=text)\n";
+    let dart = "import 'package:firebase_ai/firebase_ai.dart';\n\nconst id = 'near';\nconst model = 'near';\nvoid f(x, m) {\n  m.generateContent(x.id, model: x);\n}\n";
+    changes(
+        "model-hidden",
+        &[
+            ("src/a.ts", &parameter, "near", "far", 0, ""),
+            ("src/b.ts", &short, "near", "far", 0, ""),
+            ("src/c.ts", &parts, "near", "far", 0, ""),
+            ("src/d.ts", &read, "near", "far", 0, ""),
+            ("src/e.ts", &own, "near", "far", 0, ""),
+            ("src/f.ts", &entry, "near", "far", 0, ""),
+            ("app/a.py", python, "near", "far", 0, ""),
+            ("app/b.py", argument, "near", "far", 0, ""),
+            ("lib/a.dart", dart, "id = 'near'", "id = 'far'", 0, ""),
+            ("lib/b.dart", dart, "model = 'near'", "model = 'far'", 0, ""),
+        ],
+    )
 }
 
 #[test]
