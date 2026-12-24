@@ -265,6 +265,17 @@ fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, Check
     Ok(found.into_values().collect())
 }
 
+fn file_inputs(loaded: &Loaded, files: &[String]) -> String {
+    identity(&loaded.root, jobs::COVERED, &[], files)
+}
+
+/// The inputs of the coverage record when no test starts, so that `verify` makes no coverage key.
+pub(crate) fn inputs_without_run(loaded: &Loaded) -> Result<String, CheckError> {
+    let changed = changed_source(loaded)?;
+    let files: Vec<String> = changed.into_iter().map(|item| item.file).collect();
+    Ok(file_inputs(loaded, &files))
+}
+
 pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
     Ok(!changed_source(loaded)?.is_empty())
 }
@@ -410,7 +421,7 @@ fn judge(
     let added = owed_added(loaded)?;
     let mut changed = from_added(loaded, &added)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
-    let inputs = identity(&loaded.root, jobs::COVERED, &[], &files);
+    let inputs = file_inputs(loaded, &files);
     let evidence = dir.join(crate::store::COVERAGE);
     let mut required: BTreeSet<_> = files.into_iter().collect();
     if changed.is_empty() {
