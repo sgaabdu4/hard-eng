@@ -423,6 +423,140 @@ fn an_app_that_does_not_serve_stops_the_run_and_is_told() -> Tested {
     Ok(())
 }
 
+/// The processes that work below a folder.
+fn working_in(folder: &Path) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir("/proc")? {
+        let at = entry?.path();
+        if fs::read_link(at.join("cwd")).is_ok_and(|cwd| cwd.starts_with(folder)) {
+            let line = fs::read(at.join("cmdline")).unwrap_or_default();
+            if let Some(id) = at.file_name().and_then(std::ffi::OsStr::to_str)
+                && !line.is_empty()
+            {
+                found.push((id.to_owned(), line.escape_ascii().to_string()));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Runs `apps` with its own limits, and ends what is left when it does not end.
+fn limited(project: &Project, mut command: Command, limits: &str) -> Result<Told, Box<dyn Error>> {
+    let mut child = command
+        .env("HARD_ENG_TEST_LIMITS", limits)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let end = Instant::now() + Duration::from_secs(40);
+    while child.try_wait()?.is_none() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let ended = child.try_wait()?.is_some();
+    child.kill()?;
+    let left = working_in(&project.top)?;
+    for (id, _) in &left {
+        Command::new("kill").args(["-KILL", id]).status()?;
+    }
+    let out = child.wait_with_output()?;
+    let told = Told {
+        code: out.status.code(),
+        out: String::from_utf8(out.stdout)?,
+        err: String::from_utf8(out.stderr)?,
+    };
+    assert!(ended, "the program did not end: {}", told.err);
+    assert_eq!(left, Vec::<(String, String)>::new());
+    Ok(told)
+}
+
+#[test]
+fn a_git_start_that_hangs_is_stopped_with_the_limit_and_the_next_step() -> Tested {
+    let project = Project::new("apps-hung-git")?;
+    let (settings, pipe) = (project.top.join("settings"), project.top.join("pipe"));
+    fs::write(&settings, "")?;
+    assert!(Command::new("mkfifo").arg(&pipe).status()?.success());
+    let config = project.root.join(".git/config");
+    let own = fs::read_to_string(&config)?;
+    let include = |file: &Path| -> Tested {
+        let path = hard_eng::git::path_text(file)?;
+        Ok(fs::write(
+            &config,
+            format!("{own}[include]\n\tpath = {path}\n"),
+        )?)
+    };
+    include(&settings)?;
+    project.run(&[], "zero", "red")?.says(0, &[]);
+    for (limits, limit) in [
+        ("3600,4,7200", "the limit against a tool that hangs"),
+        ("3600,7200,4", "the limit of 4 s for the whole job"),
+    ] {
+        let command = project.judged(&[], "zero", "red")?;
+        include(&pipe)?;
+        let told = limited(&project, command, limits)?;
+        include(&settings)?;
+        told.says(
+            1,
+            &[
+                "git rev-parse was stopped by",
+                limit,
+                "Next step:",
+                "nothing is judged",
+            ],
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_git_start_with_an_index_of_its_own_has_the_limit_too() -> Tested {
+    let project = Project::new("apps-hung-filter")?;
+    fs::write(
+        project.root.join(".git/info/attributes"),
+        "text.txt filter=slow\n",
+    )?;
+    git(
+        &project.root,
+        &["config", "filter.slow.clean", "sleep 1; cat"],
+    )?;
+    fs::write(project.root.join("text.txt"), "a\nb\n")?;
+    let command = project.judged(&[], "zero", "red")?;
+    limited(&project, command, "3600,4,7200")?.says(0, &[]);
+    git(
+        &project.root,
+        &["config", "filter.slow.clean", "exec sleep 60"],
+    )?;
+    fs::write(project.root.join("text.txt"), "a\nb\n")?;
+    let command = project.judged(&[], "zero", "red")?;
+    limited(&project, command, "3600,4,7200")?.says(
+        1,
+        &[
+            "git add was stopped by the limit against a tool that hangs",
+            "Next step:",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_build_that_hangs_is_stopped_and_a_quiet_short_one_is_not() -> Tested {
+    let project = Project::new("apps-hung-build")?;
+    let build = "await Bun.sleep(Number(process.env.SHADE) * 1000);\n";
+    project.commit(&[("build.ts", build)])?;
+    let words = ["--setting", "SHADE", "--build", "build"];
+    let command = project.judged(&words, "zero", "2")?;
+    limited(&project, command, "3600,6,7200")?.says(0, &[]);
+    let command = project.judged(&words, "zero", "60")?;
+    let told = limited(&project, command, "3600,6,7200")?;
+    told.says(
+        1,
+        &[
+            "the build of the base app was stopped by the limit against a tool that hangs",
+            "Next step:",
+            "nothing is judged",
+        ],
+    );
+    project.nothing_is_left(&told)
+}
+
 #[test]
 fn an_unclear_ground_is_refused_before_an_app_starts() -> Tested {
     let project = Project::new("apps-ground")?;
