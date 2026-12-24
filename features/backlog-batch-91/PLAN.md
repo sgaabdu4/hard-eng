@@ -1,6 +1,6 @@
 # Backlog batch 91: a native unchanged pair and a Real service record from an MCP call (#1468 #1452)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -9,18 +9,18 @@ Journeys: N/A — no person uses a screen or a message channel here; an agent re
 
 ## Sources + coverage
 
-Sources: issue #1468 (`1468.md`), read in full; issue #1452 (`1452.md`), read in full; the coordinator's builder brief (`builder-brief.md`), read in full; the coordinator's batch notes for batch 91, read in full.
-Reviewer: N/A — the brief starts no second agent; the builder checked each row against the four sources.
+Sources: issue #1468 (`1468.md`), read in full; issue #1452 (`1452.md`), read in full; the coordinator's builder brief (`builder-brief.md`), read in full; the coordinator's batch notes for batch 91, read in full; the coordinator's start message for batch 91, read in full.
+Reviewer: a second reader read the sources and this plan. It found that the rows did not name the Flutter case, the background call, the untested log form and the picture at an unchanged path, that five rows quoted a start message as if it were the batch notes, and that the plan's own choices were not marked. Repaired: each is a row, a limit or a marked choice here.
 Deliverables: None
 
-- #1468, "Let the unchanged form accept a native or widget-test render pair with equal bytes": In scope — a native project proves an unchanged screen with two tracked pictures
-- Batch note, "Find out how a picture could be stale (After never re-rendered) and close that hole or state it as a limit": In scope — a stale After picture is refused
-- Batch note, "a web project's browser route must not get weaker": In scope — a project with web code keeps the browser route
+- #1468, "Let the unchanged form accept a native or widget-test render pair with equal bytes" (tested with a Flutter app that has no `web/` folder): In scope — a native project proves an unchanged screen with two tracked pictures
+- Start message, "Find out how a picture could be stale (After never re-rendered) and close that hole or state it as a limit" (a hand copy of Before under a new name is a stated limit): In scope — a stale After picture is refused
+- Start message, "a web project's browser route must not get weaker": In scope — a project with web code keeps the browser route
 - #1452, "When the line is unchanged from the base, say \"unchanged from base, no record needed\" in the refusal itself": In scope — the record refusal names the exit for a line equal to the base
-- #1452, "Accept a Real service record written from an MCP call log": In scope — `real-service` writes a record from an MCP call of the session's log
-- Batch note, "That record must hold which tool, when, and that the call returned without an error": In scope — `real-service` writes a record from an MCP call of the session's log
-- Batch note, "an agent's own words or a failed call never count": In scope — words and failed calls give no record
-- Batch note, "never store the call's data or secrets in the record": In scope — the record holds no data of the call
+- #1452, "Accept a Real service record written from an MCP call log" (tested with hand-made log rows only; a real log was not on the build machine): In scope — `real-service` writes a record from an MCP call of the session's log
+- Start message, "That record must hold which tool, when, and that the call returned without an error" (a call that the harness moved to the background is a stated limit): In scope — `real-service` writes a record from an MCP call of the session's log
+- Start message, "an agent's own words or a failed call never count": In scope — words and failed calls give no record
+- Start message, "never store the call's data or secrets in the record": In scope — the record holds no data of the call
 
 ## Repository context
 
@@ -33,31 +33,52 @@ Single source: freshness of a tracked picture uses `capture_current`, the rule o
 Blockers: None
 Authority: Autonomous — the coordinator's builder brief for batch 91 authorizes local commits and checks on this branch; the coordinator owns review, push and delivery.
 
-Pair: the tracked route opens only when a link is outside `.hard-eng/browser` and the repository holds native code and no web code at the base and at the head. Before is read from the base commit, After from the head commit, and their Git blobs must be equal. A golden that nobody rendered again is equal at both commits, so After must also be written by a commit of this branch, and only screen-neutral files may change after that commit. Uncommitted screen edits refuse the pair. A hand copy of Before under a new name passes these rules; no check can see a render, so this is a stated limit.
+Pair: the tracked route opens only when a link is outside `.hard-eng/browser` and the repository holds native code and no web code at the base and at the head. Before is read from the base commit, After from the head commit, and their Git blobs must be equal. A golden that nobody rendered again is equal at both commits, so After must also be written by a commit of this branch, and neither that commit nor a later one may change a file that can change the screen. A commit that changes only the file mode of After does not write it; the check reads on to the newest commit that changed its content. A merge commit writes After when its picture differs from each parent. It is judged from its first parent, so each screen file that the merge brought refuses the pair. When the commit that wrote After has no parent here, the screen cannot be compared: a shallow clone is told to run `git fetch --unshallow`, and any other repository to render again. The check compares from the parent of that commit and leaves out After itself, a picture that neither the base nor the head holds, such as a removed older After, and a new one that copies a file of the base, such as the After of another pair. A file under `ui_paths` is left out for these two reasons only in a test folder, where Flutter goldens are, since elsewhere an app can pick an asset by its path. A leading `./` of the After link is dropped. The author time of the commit that wrote After must not be before the committer time of its first parent; else a rebase or a fixup moved the picture onto code that it may not show. This is a chosen cost: a rebase that replays a commit before the After needs a new render, also when it changed no screen file, because Git keeps no trace of the tree that the picture was rendered from. An amend of the After commit keeps its parent and stays accepted. The reads of `git log` turn off a person's rename following and signature display, which refused or crashed on a good pair. Uncommitted screen edits refuse the pair. A hand copy of Before under a new name, or a moved older After, passes these rules; no check can see a render, so this is a stated limit. A new render with equal bytes at the old path leaves nothing to commit, so it is refused; the refusal says to render into a new file. With no merge base, as in a shallow clone, the refusal names `git fetch --unshallow`.
+Stated limit: the rewrite check reads commit times in whole seconds. It does not see a rewrite in the same second as the render, or one that sets the dates anew. A rebase or reset that only drops the commits just before the After is not seen, also when a dropped commit took back a screen change: the new parent is older than the picture. Commit data cannot tell this from an accepted amend, since each keeps the author time, has a newer committer time and stands on an older parent. A parent from a machine whose clock is ahead refuses the pair until that time has passed. A project whose `ui_paths` does not match an asset folder can have a new asset there with the bytes of a base file left out, and so can an app that reads assets from a test folder.
 
-MCP record: `real-service --plan <plan> --target <target> -- mcp__<server>__<tool>`, the one word after `--` in place of a command, so no new option. It reads the Claude Code log of this session by `CLAUDE_CODE_SESSION_ID`. The last returned call of that tool decides: it must have no error, and it must have started at or after the head commit, as a shell run starts after it. The record holds the tool name and the time of the call, and no input, result or digest.
+MCP record: `real-service --plan <plan> --target <target> -- mcp__<server>__<tool>`, the one word after `--` in place of a command, so no new option. That the call must start after the head commit is this plan's own choice, as a shell run starts after it. It reads the Claude Code log of this session by `CLAUDE_CODE_SESSION_ID`. The last returned call of that tool decides: its result must carry no error mark from the host, and its start must be at or after the head commit. With an open change in any file but Markdown there is no record, because the call may have run other code. The record holds the tool name and the time of the call, and no input, result or digest.
 
 ## Acceptance + steps
 
-- [ ] Regression: a native project proves an unchanged screen with two tracked pictures (#1468) → `tests/test_native_unchanged.py::test_a_native_pair_of_tracked_pictures_proves_an_unchanged_screen`; fix in `.hooks/ui_unchanged.py`
-- [ ] Logic: a stale After picture is refused: one not written on the branch, one older than a screen change, an uncommitted screen edit; different bytes and an untracked picture are refused (batch note) → `tests/test_native_unchanged.py::test_a_stale_or_different_picture_is_refused`
-- [ ] Logic: a project with web code keeps the browser route (batch note) → `tests/test_native_unchanged.py::test_a_project_with_web_code_keeps_the_browser_route`
-- [ ] Regression: the record refusal names the exit for a line equal to the base (#1452, Suggestion) → `tests/test_real_service.py::test_the_refusal_says_that_a_line_equal_to_the_base_needs_no_record`; fix in `.hooks/real_service.py`
-- [ ] Regression: `real-service` writes a record from an MCP call of the session's log (#1452, Reproduction) → `tests/test_real_service.py::test_a_returned_mcp_call_of_the_session_is_recorded`; fix in `.hooks/real_service.py`
-- [ ] Logic: words and failed calls give no record: a failed, refused or unfinished call, a call before the head commit, a call named only in the agent's text, a shell tool, no session log → `tests/test_real_service.py::test_words_and_failed_calls_give_no_record`
-- [ ] Logic: the record holds no data of the call → `tests/test_real_service.py::test_a_returned_mcp_call_of_the_session_is_recorded`
-- [ ] Logic: the rule texts say what the two checks now accept → N/A — text for agents; `tests/test_skill_links.py` checks its links, and the coordinator runs the Reader and the judge case
+- [x] Regression: a native project proves an unchanged screen with two tracked pictures (#1468) → `tests/test_native_unchanged.py::test_a_native_pair_of_tracked_pictures_proves_an_unchanged_screen`; fix in `.hooks/ui_unchanged.py`
+- [x] Logic: a stale After picture is refused: one not written on the branch, one older than a screen change, an uncommitted screen edit; different bytes and an untracked picture are refused (start message) → `tests/test_native_unchanged.py::test_a_stale_or_different_picture_is_refused`
+- [x] Logic: a project with web code keeps the browser route (start message) → `tests/test_native_unchanged.py::test_a_project_with_web_code_keeps_the_browser_route`
+- [x] Regression: the record refusal names the exit for a line equal to the base (#1452, Suggestion) → `tests/test_real_service.py::test_the_refusal_says_that_a_line_equal_to_the_base_needs_no_record`; fix in `.hooks/real_service.py`
+- [x] Regression: `real-service` writes a record from an MCP call of the session's log (#1452, Reproduction) → `tests/test_real_service.py::test_a_returned_mcp_call_of_the_session_is_recorded`; fix in `.hooks/real_service.py`
+- [x] Logic: words and failed calls give no record: a failed, refused or unfinished call, a call before the head commit, a call named only in the agent's text, a shell tool, no session log → `tests/test_real_service.py::test_words_and_failed_calls_give_no_record`
+- [x] Logic: an After picture committed together with a screen change is refused, also with the bytes of Before (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_a_picture_in_one_commit_with_a_screen_change_is_refused`
+- [x] Logic: the After pictures of two pairs do not refuse each other → `tests/test_native_unchanged.py::test_the_after_pictures_of_two_pairs_do_not_refuse_each_other`
+- [x] Logic: a call beside an uncommitted code change gives no record; an open plan or Markdown edit does not matter (a reader's finding on this branch) → `tests/test_real_service.py::test_a_call_beside_an_uncommitted_code_change_is_not_recorded`
+- [x] Logic: a new picture under `ui_paths` with the bytes of a base file is a screen change (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_a_new_app_asset_with_the_bytes_of_a_base_file_is_a_screen_change`
+- [x] Logic: an After picture older than the commit before it is refused, and an amend of its commit is not (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_an_after_older_than_a_rewrite_of_its_history_is_refused`
+- [x] Logic: an older After picture can be removed or moved (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_an_older_after_picture_can_be_removed_or_moved`
+- [x] Logic: a change of only the file mode does not write the After picture (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_a_change_of_the_file_mode_does_not_write_the_after`
+- [x] Logic: a `*` in the name of the After picture is not read as a pattern (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_an_after_name_with_a_star_is_not_read_as_a_pattern`
+- [x] Logic: a shallow clone is told to fetch the merge base (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_a_shallow_clone_is_told_to_fetch_the_merge_base`
+- [x] Logic: the record refusal names a renamed file in full (a reader's finding on this branch) → `tests/test_real_service.py::test_a_renamed_file_is_named_with_both_names`
+- [x] Logic: web code only at the base keeps the browser route (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_web_code_only_at_the_base_keeps_the_browser_route`
+- [x] Logic: an After picture whose commit has no parent here is refused with a way out, in a shallow clone and after a merge of an unrelated history (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_a_shallow_clone_without_the_parent_of_the_after_is_told_to_fetch_it`, `tests/test_native_unchanged.py::test_an_after_from_a_commit_with_no_parent_asks_for_a_new_render`
+- [x] Logic: two pairs in a test folder under `ui_paths` do not refuse each other, and a `./` link does not refuse itself (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_two_pairs_in_a_test_folder_under_the_app_do_not_refuse_each_other`, `tests/test_native_unchanged.py::test_a_link_with_a_leading_dot_does_not_refuse_itself`
+- [x] Logic: a `git log` that follows renames or shows signatures keeps a good pair (a reader's finding on this branch; the signature case was found in its repair) → `tests/test_native_unchanged.py::test_a_git_log_that_follows_renames_keeps_a_good_pair`, `tests/test_native_unchanged.py::test_a_git_log_that_shows_signatures_keeps_a_good_pair`
+- [x] Logic: a later change of the file mode keeps a good pair, and a picture with only a new mode is named so (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_a_later_change_of_the_file_mode_keeps_a_good_pair`, `tests/test_native_unchanged.py::test_a_picture_with_only_a_new_file_mode_is_named_so`
+- [x] Logic: an After picture of a merge commit is judged from the first parent, and a new mode in a merge commit does not write it (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_an_after_committed_in_a_merge_commit_is_judged_from_the_branch`, `tests/test_native_unchanged.py::test_an_after_in_a_merge_commit_with_a_screen_change_is_refused`, `tests/test_native_unchanged.py::test_a_new_file_mode_in_a_merge_commit_does_not_write_the_after`
+- [x] Logic: a merge that keeps the old After with a new file mode is judged from the commit that wrote that picture, not from a commit of the merged branch that wrote another one (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_a_merge_that_keeps_the_old_after_with_a_new_mode_is_judged_from_its_writer`
+- [x] Logic: a merge that takes the After of the other branch does not write it, so that picture is judged from its own commit (a reader's finding on this branch) → `tests/test_native_unchanged.py::test_a_merge_that_takes_the_after_of_the_other_branch_does_not_write_it`
+- [x] Logic: the record holds no data of the call → `tests/test_real_service.py::test_a_returned_mcp_call_of_the_session_is_recorded`
 
 ## Baseline + execution
 
 Result: Passed
 Evidence: On the unchanged code of `39e9b3cc5`, `tests/test_real_service.py`, `tests/test_look_untouched.py`, `tests/test_one_refusal_families.py` and `tests/test_local_ui_proof.py` passed: 64 tests, exit code 0.
-Execution: one builder. Commits: this plan; for each fault the failing test, then the fix; the rule texts. The coordinator runs the code-defect review through `challenge`.
+Execution: one builder. Commits: this plan; for each fault the failing test, then the fix. The rule texts of this batch land as a change of their own, so this code does not wait for them; the plan of that change names the Reader and the judged agent case. The coordinator runs the code-defect review through `challenge`.
 
 ## Risks + recovery
 
 A wrong "native" accepts a tracked pair on a web screen. The route asks for the strict native test at both commits, so a web marker anywhere refuses it. Recovery: revert the fix commit.
+Newly accepted: the tracked pair and the MCP record. Newly refused: one thing, a command of one word that starts with `mcp__`, which is no longer run as a shell command. No plan in `features/` holds an `N/A — unchanged:` line, and the plan check does not change.
 An MCP record proves only that a tool call returned. It cannot prove that the call made the changed calls, reached the named target, or ran the code of the branch, as a shell record cannot. Any MCP tool of the session counts. The log and the record are local files that a process on this machine can write.
+Stated limit: a call beside a code change that was taken back before `real-service` ran is not seen.
+Stated limit: a call that the harness moved to the background is not told apart from a returned call. An HTML or CSS file outside test folders makes the repository a web project.
 Stated limit: Codex session logs and Claude Code subagent log files are not read; such a call gives no record, and the owner's words stay the way out. No Claude Code log was on the build machine, so the row shape was not compared with a real log.
 
 ## ux_reference
@@ -66,12 +87,12 @@ N/A — no screen changes; only printed lines of a command.
 
 ## Verification
 
-Result: Pending
-Evidence: Not run yet.
+Result: Passed
+Evidence: On 24 Dec 2026, after the repair of later findings on this branch (a commit with no parent, two goldens in a test folder, a `./` link, rename following, shown signatures, a later mode change and a merge commit): 15 new or changed tests failed before the repair. On `a3ee395e0` as the base, three new sessions ran probes on these repairs; their last findings are the two rows on a merge that keeps or takes a picture. Static and quick passed; rest failed only at `source-freshness` (HTTP 403); the red proof gave `bad: 0`. Before that, on the same day, on `60ac003be` as the base: the changed test files gave 36 passed; static and quick passed; rest failed only at `source-freshness` (HTTP 403); the commit order check printed `None` and the red proof `bad: 0`; `hook_work.py` gave counts at or under the base and CPU inside the band for stop, session, guard and guard-sibling, and before the last repairs for pre-push too. Before the move to that base, the 21 test files that name a changed module gave 1,162 passed. After the repair of a second reader's findings (copied assets, a rewritten history, a removed picture, a mode change, a shallow clone, a renamed file), the new tests failed before the repair and pass after it. Before that, on the same day, after the repair of the reader's findings on this branch (a picture in one commit with a screen change, a call beside an open code change, and which call counts): the new tests failed before the repair, 1,113 tests of the 21 test files that name a changed module passed, and static, quick and the rest shard gave the result below again. A new Reader read the changed lines and its three points on them are repaired. A new session answered five cases from the text (two pairs, three MCP records), and each answer follows the rule. On 23 Dec 2026, on `4707ee6db` as the base: static, quick and the rest shard passed, but for `source-freshness`, which this machine may not read (HTTP 403). Two Readers read the changed rule text, and each point is repaired. A new session answered four cases from the text (a native pair, a mixed project, an MCP record, a review), and each answer follows the rule. Before the rebase: 734 tests of the callers of the unchanged pair passed. 1,579 of 1,580 tests in the other files that name a changed module passed; `tests/test_pr_text_local.py::test_a_guarded_retry_starts_no_smudge_filter_program` fails the same way on `39e9b3cc5`. 750 of 751 tests of the log readers passed; `tests/test_challenge_host.py::test_a_session_that_cannot_write_the_record_is_told_so` fails the same way on `39e9b3cc5`. The commit order check printed `None` and the red proof ended with `bad: 0`. `hook_work.py` gave counts at or under the base and CPU inside the band for five entries.
 E2E: N/A — no user journey; the tests run the real `git` and the real command.
 Real service: N/A — the changed code calls no outside service; it reads Git and a local session log.
 AI calls: N/A — no model call in the changed code.
-Retro: Not written yet.
+Retro: Two false stops were on the base branch: a native project had no unchanged proof (#1468) → `tests/test_native_unchanged.py::test_a_native_pair_of_tracked_pictures_proves_an_unchanged_screen`; an MCP-only project had no record (#1452) → `tests/test_real_service.py::test_a_returned_mcp_call_of_the_session_is_recorded`. No new rule or check is needed.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator pushes the branch, opens the PR, runs the ship stages and lands it.
