@@ -1,8 +1,11 @@
 use super::fake_host::{Reply, Seen, serve};
 use super::ground::{DAY, Fine, READ, said, stamp, text};
-use super::registry::shop;
+use super::moves::hold;
+use super::registry::{Shop, shop};
 use serde_json::json;
+use std::error::Error;
 use std::fs;
+use std::process::Output;
 
 const OLD: &str = "1111111111111111111111111111111111111111";
 const NEW: &str = "2222222222222222222222222222222222222222";
@@ -108,5 +111,59 @@ fn with_no_action_due_the_files_stay() -> Fine {
     let out = shop.ground.run(&["move", "--action"], READ)?;
     assert_eq!(out.status.code(), Some(2));
     assert!(fs::exists(shop.ground.root.join("package.json"))?);
+    Ok(())
+}
+
+fn refresh(shop: &Shop, address: String) -> Result<Output, Box<dyn Error>> {
+    Ok(shop
+        .command(&["refresh"])?
+        .env("NO_PROXY", "127.0.0.1")
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_API_URL", address)
+        .env("GITHUB_TOKEN", "test-token")
+        .output()?)
+}
+
+/// `o/steps` has the releases v1.0.0, v1.1.0 and v1.2.0, and each has a commit.
+fn steps(seen: &Seen, now: u64) -> Reply {
+    let release = |tag: &str, days: u64| json!({ "tag_name": tag, "draft": false, "prerelease": false, "published_at": stamp(now - days * DAY) });
+    let commit = |sha: &str| Reply::json(&json!({ "object": { "type": "commit", "sha": sha } }));
+    match seen.target.strip_prefix("/repos/o/steps/") {
+        Some("releases/latest") => Reply::json(&release("v1.2.0", 9)),
+        Some("releases?per_page=100&page=1") => Reply::json(&json!([
+            release("v1.2.0", 9),
+            release("v1.1.0", 12),
+            release("v1.0.0", 90)
+        ])),
+        Some("git/ref/tags/v1.0.0") => commit(OLD),
+        Some("git/ref/tags/v1.1.0") => commit(NEW),
+        Some("git/ref/tags/v1.2.0") => commit(OLD),
+        _ => Reply::missing(),
+    }
+}
+
+#[test]
+fn an_action_with_a_held_release_moves_to_the_one_before_and_a_higher_pin_stays() -> Fine {
+    let shop = shop("move-held-action", &[("package.json", MANIFEST)])?;
+    let file = ".github/workflows/ci.yml";
+    let high = "3333333333333333333333333333333333333333";
+    let workflow = format!(
+        "jobs:\n  a:\n    steps:\n      - uses: o/steps@{OLD} # v1.0.0\n      - uses: o/steps@{high} # v1.3.0\n"
+    );
+    shop.ground.write(file, &workflow)?;
+    shop.ground.commit("workflow")?;
+    let now = shop.now;
+    let host = serve(move |seen: &Seen, _| steps(seen, now))?;
+    let out = refresh(&shop, host.address())?;
+    assert!(out.status.success(), "{}", said(&out));
+    // The hold came after the refresh, and the commit is known all the same.
+    hold(&shop, "action", "o/steps", "v1.2.0")?;
+    let out = shop.run(&["move", "--actions"])?;
+    let all = said(&out);
+    assert_eq!(out.status.code(), Some(0), "{all}");
+    let line = "moved action o/steps v1.0.0 -> v1.1.0 in .github/workflows/ci.yml:4";
+    assert!(all.lines().any(|own| own == line), "{all}");
+    let moved = workflow.replace(&format!("{OLD} # v1.0.0"), &format!("{NEW} # v1.1.0"));
+    assert_eq!(shop.read(file)?, moved);
     Ok(())
 }
