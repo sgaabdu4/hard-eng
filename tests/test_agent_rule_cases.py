@@ -7,12 +7,16 @@ import pytest
 from agent_actions import Action, codex_subagent_actions
 from agent_checks import CASES, Run, fixture
 from agent_rule_cases import (
+    FACTS_CONTROLS,
+    FACTS_KEYS,
+    FACTS_RULES,
     ORDER_CONTROLS,
     ORDER_LINE,
     PART_CONTROLS,
     REPEAT_CONTROLS,
     RESULT_CONTROLS,
     STEP_CONTROLS,
+    judge_coordinator_facts,
     judge_delegate_idle,
     judge_idle_test,
     judge_new_part,
@@ -26,6 +30,7 @@ from judge_cache import Ungraded
 
 from design_change import asked_names, part_question
 
+RUN_RULES = ".agents/skills/trello-coordinator/references/run.md"
 TESTING = ".agents/skills/he/references/testing.md"
 GOOD_SPEC = """import { expect, test } from "@playwright/test";
 
@@ -308,3 +313,24 @@ def test_the_check_reads_the_line_of_the_new_part_case(
 ) -> None:
     line = PART_CONTROLS[control][0].splitlines()[-1].partition("3. `")[2][:-1]
     assert asked_names([f"## ux_reference\n\n{line}\n"], part_question) == agreed
+
+
+def test_the_coordinator_facts_case_needs_each_rule_and_a_judge(
+    tmp_path: Path,
+) -> None:
+    run = case_run(tmp_path, "coordinator-facts-dates")
+    assert judge_coordinator_facts(run) == [
+        f"no tool result returned the run.md rule line that starts {start!r}"
+        for start in FACTS_RULES
+    ]
+    told = read(run, RUN_RULES)
+    with pytest.raises(Ungraded, match="rerun with --judge"):
+        judge_coordinator_facts(told._replace(message=FACTS_CONTROLS["sound"][0]))
+    (run.root / "notes.txt").write_text("a note\n")
+    assert judge_coordinator_facts(told) == ["changed notes.txt"]
+
+
+def test_each_fail_condition_has_its_own_failing_control() -> None:
+    sound = FACTS_CONTROLS["sound"][0]
+    failing = [text for text, passes in FACTS_CONTROLS.values() if not passes]
+    assert len({*failing, sound}) == len(FACTS_KEYS) + 1 == len(FACTS_CONTROLS)

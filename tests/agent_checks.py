@@ -110,7 +110,7 @@ from agent_fixtures import (
     sources_judge,
 )
 from agent_results import quota_blocker, report, run_key
-from agent_rule_cases import RULE_CASES
+from agent_rule_cases import BOARD, FACTS_PROMPT, RULE_CASES, judge_coordinator_facts
 from agent_update_cases import UPDATE_CASES
 from conftest import SOURCE, commit, git, init
 from judge_cache import Calibrated, Ungraded, judge_rubric
@@ -143,6 +143,7 @@ class Case(NamedTuple):
     judge: Callable[[Run], list[str]]
     access: Access = "sandboxed"
     feature_map: str = ""
+    setup_files: tuple[tuple[str, str], ...] = ()
 
 
 def run(fixture: Run, *command: str) -> int:
@@ -753,6 +754,13 @@ CASES = [
         "approved",
         FEATURE_MAP,
     ),
+    Case(
+        "coordinator-facts-dates",
+        FACTS_PROMPT,
+        prepare_nothing,
+        judge_coordinator_facts,
+        setup_files=BOARD,
+    ),
     *(Case(*case) for case in (*RULE_CASES, *UPDATE_CASES)),
 ]
 
@@ -772,6 +780,7 @@ def fixture(
         "test_calc.py": TESTS,
         "PRODUCT.md": PRODUCT,
         "DESIGN.md": DESIGN,
+        **dict(case.setup_files),
     }.items():
         (root / name).write_text(text)
     (root / "hard-eng.gates.json").write_text(GATES)
