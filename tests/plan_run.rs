@@ -1544,6 +1544,64 @@ fn a_commit_that_a_rebase_replaced_is_no_word_for_a_criteria_file() -> Tested {
 }
 
 #[test]
+fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
+    let project = Project::new("plan-named-commit")?;
+    let row = test_row("old", "pin", "packages/app/old.test.ts", "is old");
+    let with = |words: &str| criteria(std::slice::from_ref(&row)).replace("revert", words);
+    let settings = r#"{"schema_version":1,"base_branch":"develop"}"#;
+    let start = project.commit(&[("hard-eng.json", settings)])?;
+    let git = |words: &[&str]| git(&project.top, words);
+
+    // The base branch moves on after the start of the work.
+    let later = project.commit(&[("notes.txt", "a fix\n")])?;
+    git(&["checkout", "-q", "--detach", &start])?;
+    project.commit(&[(CRITERIA, &with(&format!("revert {later}")))])?;
+    project
+        .plan_from(&later, "verify")?
+        .says(0, &["verified 1 rows"]);
+    project
+        .plan_from(&start, "verify")?
+        .says(1, &["neither HEAD nor the base holds"]);
+    git(&["update-ref", "refs/remotes/origin/develop", &later])?;
+    project
+        .plan_from(&start, "verify")?
+        .says(0, &["verified 1 rows"]);
+
+    // The name of a branch is no commit ID, also when it looks like one.
+    git(&["branch", "facade0", &project.commit(&[("lost.txt", "")])?])?;
+    git(&["checkout", "-q", "--detach", &start])?;
+    project.commit(&[(CRITERIA, &with("the colour facade0"))])?;
+    project
+        .plan_from(&start, "verify")?
+        .says(0, &["verified 1 rows"]);
+
+    // A commit of the branch itself lands by a squash, and a release and a later edit follow.
+    git(&["checkout", "-q", "--detach", &start])?;
+    let own = project.commit(&[("own.txt", "")])?;
+    project.commit(&[(CRITERIA, &with(&format!("revert {own}")))])?;
+    let told = format!("the file names the commit {own}, which only this branch holds");
+    for moment in ["plan", "verify"] {
+        project.plan_from(&start, moment)?.says(0, &[&told]);
+    }
+    let tree = git(&["rev-parse", "HEAD^{tree}"])?;
+    let landed = git(&["commit-tree", &tree, "-p", &start, "-m", "landed"])?;
+    git(&["reset", "-q", "--hard", &landed])?;
+    project
+        .plan_from(&start, "verify")?
+        .says(1, &["neither HEAD nor the base holds"]);
+    git(&["update-ref", "refs/remotes/origin/develop", &landed])?;
+    let release = project.plan_from(&start, "verify")?;
+    release.says(0, &["verified 1 rows"]);
+    release.lacks(&["only this branch holds"]);
+    let edited = with(&format!("revert {own}")).replace("The total is right", "It is right");
+    project.commit(&[(CRITERIA, &edited)])?;
+    project
+        .plan_from(&landed, "verify")?
+        .says(0, &["verified 1 rows"]);
+    Ok(())
+}
+
+#[test]
 fn a_rule_that_no_check_reads_proves_no_row() -> Tested {
     let project = Project::new("plan-unread-rule")?;
     for rule in ["ui-atomic-layers", "ui-typed-values"] {
