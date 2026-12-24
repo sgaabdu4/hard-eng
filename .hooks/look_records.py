@@ -605,7 +605,7 @@ def renamed_problem(root: Path, record: dict[str, object]) -> str | None:
     return None
 
 
-def mark_uncaptured(root: Path, record: dict[str, object]) -> None:
+def mark_uncaptured(root: Path, record: dict[str, object]) -> dict[str, object]:
     """Note each entry whose name has no capture of its bytes at this run, as a copy or a mockup has none: such a name was never a capture's, so `renamed_problem` does not wait for it."""
     held = {
         (str(capture.get("image")), str(capture.get("sha256")))
@@ -615,6 +615,7 @@ def mark_uncaptured(root: Path, record: dict[str, object]) -> None:
         item.pop("uncaptured", None)
         if (str(item.get("file")), str(item.get("sha256"))) not in held:
             item["uncaptured"] = True
+    return record
 
 
 def lacks_record(root: Path | None, digests: list[str]) -> bool:

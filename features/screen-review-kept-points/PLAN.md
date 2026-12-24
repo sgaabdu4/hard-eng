@@ -81,9 +81,9 @@ Several plans: the first `--plan` gives the scope, the Rules lines and the plan 
 - [ ] Logic: the named step ends the refusal, and a changed picture under its own name gets none → `tests/test_look_renamed_stored.py::test_the_named_step_ends_the_refusal`
 - [ ] Regression: a repeat of a shown finding was refused (#1571 points 2 and 3) → `tests/test_look_repeat.py::test_a_part_repeated_as_shown_is_accepted`; a part repeated as shown passes the item and cite checks; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
 - [ ] Logic: a copy with no capture stops nothing → `tests/test_look_uncaptured_copy.py::test_a_copy_with_no_capture_stops_nothing`
-- [ ] Logic: two renamed pictures stop, and a reused old name stops → `tests/test_look_renamed_equal.py`
-- [ ] Logic: a plan path with a space keeps its record, and a first Decision line in a further plan ends the carry → `tests/test_look_plans.py`
-- [ ] Logic: a quote does not move to one item of two, and the offered-for note joins only the refused line → `tests/test_look_repeat.py`
+- [ ] Logic: two renamed pictures stop, and a reused old name stops → `tests/test_look_renamed_equal.py::test_both_renamed_stops`
+- [ ] Logic: a plan path with a space keeps its record, and a first Decision line in a further plan ends the carry → `tests/test_look_plans.py::test_a_first_decision_in_the_second_plan_ends_the_carry`
+- [ ] Logic: a quote does not move to one item of two, and the offered-for note joins only the refused line → `tests/test_look_repeat.py::test_a_quote_does_not_move_to_one_item_of_two`
 - [ ] Logic: at least 10 near-miss repeats are still refused → `tests/test_look_repeat.py::test_a_near_repeat_is_still_refused`
 - [ ] Regression: a continued finding lost its design quote one read later (#1571 point 1) → `tests/test_look_repeat.py::test_a_repeated_point_keeps_its_quote`; a repeated point keeps the quote that it was first counted for; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
 - [ ] Regression: a quote stayed without its item (#1571 comment) → `tests/test_look_repeat.py::test_a_quote_leaves_with_the_last_item_of_its_line`; a joined line drops a quote when its Fail line keeps no item; fixes `.hooks/look_answer.py`, `.hooks/look_repair.py`
