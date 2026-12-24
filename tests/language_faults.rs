@@ -358,6 +358,11 @@ fn an_action_that_cannot_run_is_a_finding_at_its_step() -> Tested {
     let old = "    deprecationMessage: Use whom\n";
     let text = steps("run: echo one\n      shell: bash");
     passes(&repo, file, &text.replace("Who\n", &format!("Who\n{old}")))?;
+    let chosen = steps("run: echo one\n      shell: ${{ inputs.who }}");
+    passes(&repo, file, &chosen)?;
+    let timed = steps("run: echo one\n      shell: bash\n      timeout-minutes: 3");
+    let wanted = "action.yml:16 syntax-check: a step of an action cannot have timeout-minutes";
+    stops(&repo, file, &timed, wanted)?;
     let secret =
         "run: echo \"$KEY\"\n      shell: bash\n      env:\n        KEY: ${{ secrets.KEY }}";
     let wanted = "action.yml:19 expression: an action has no secrets";
@@ -543,5 +548,109 @@ fn a_comment_that_asks_for_more_or_only_names_a_tool_is_no_switch_off() -> Teste
             "app.py:1 switch-off",
         )?;
     }
+    Ok(())
+}
+
+#[test]
+fn a_template_of_a_script_is_named_and_not_judged() -> Tested {
+    let repo = project("faults-template", &[])?;
+    let text = "#!/usr/bin/env bash\n%{ for name in names }\necho \"${name}\"\n%{ endfor }\n";
+    for file in ["user-data.sh.tftpl", "entry.sh.j2", "run.tmpl"] {
+        let heard = passes(&repo, file, text)?;
+        has(&heard, &["not judged by any job for its language: Shell"]);
+    }
+    stops(&repo, "run.prod", text, "run.prod:2 SC1083")
+}
+
+#[test]
+fn packages_beside_a_list_count_for_the_code_in_a_folder_below() -> Tested {
+    let site = "backend/.venv/lib/python3.12/site-packages/paint";
+    let files = [
+        (".gitignore", ".venv\n"),
+        ("backend/requirements.txt", "paint\n"),
+        ("backend/app/__init__.py", ""),
+    ];
+    let repo = project("faults-app", &files)?;
+    write(
+        &repo.root,
+        "backend/.venv/pyvenv.cfg",
+        "version_info = 3.12\n",
+    )?;
+    write(
+        &repo.root,
+        &format!("{site}/__init__.py"),
+        "def draw() -> int:\n    return 1\n",
+    )?;
+    write(&repo.root, &format!("{site}/py.typed"), "")?;
+    let file = "backend/app/main.py";
+    passes(&repo, file, "from paint import draw\n\nprint(draw())\n")?;
+    stops(
+        &repo,
+        file,
+        "from pain import draw\n\nprint(draw())\n",
+        "missing-import",
+    )
+}
+
+#[test]
+fn a_workflow_that_starts_a_deleted_or_moved_file_is_a_finding() -> Tested {
+    let action = "name: A\ndescription: A\nruns:\n  using: node24\n  main: dist/index.js\n";
+    let flow = "name: T\non:\n  push:\n    paths: [scripts/other.sh]\njobs:\n  t:\n    steps:\n      - uses: ./.github/actions/a\n      # scripts/deploy.sh\n      - run: ./scripts/deploy.sh one\n";
+    let script = "#!/usr/bin/env bash\necho hi\n";
+    let files = [
+        (".github/actions/a/action.yml", action),
+        (".github/actions/a/dist/index.js", "// one\n"),
+        (".github/workflows/t.yml", flow),
+        ("scripts/deploy.sh", script),
+        ("scripts/other.sh", script),
+    ];
+    let repo = project("faults-started", &files)?;
+    let lost = |line: &str, file: &str| {
+        format!("{line} lost-file: this starts {file}, which the change took away")
+    };
+    let flow = ".github/workflows/t.yml";
+    for (file, wanted) in [
+        (".github/actions/a/action.yml", format!("{flow}:8")),
+        (
+            ".github/actions/a/dist/index.js",
+            ".github/actions/a/action.yml:5".to_owned(),
+        ),
+        ("scripts/deploy.sh", format!("{flow}:10")),
+    ] {
+        let text = fs::read(repo.root.join(file))?;
+        fs::remove_file(repo.root.join(file))?;
+        let heard = said(&repo, "check", 1)?;
+        has(&heard, &[&lost(&wanted, file)]);
+        assert_eq!(heard.matches("lost-file").count(), 1, "{heard}");
+        fs::write(repo.root.join(file), text)?;
+    }
+    fs::remove_file(repo.root.join("scripts/other.sh"))?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn a_script_that_finds_its_source_from_a_folder_above_is_right() -> Tested {
+    let library = "#!/usr/bin/env bash\necho hi\n";
+    let caller = |file: &str| {
+        format!(
+            "#!/usr/bin/env bash\nAPP=\"$(cd \"$(dirname \"$0\")/..\" && pwd)\"\nsource \"$APP/{file}\"\n"
+        )
+    };
+    let own = caller("util.sh");
+    let files = [
+        ("old/util.sh", library),
+        ("apps/x/util.sh", library),
+        ("apps/x/scripts/run.sh", own.as_str()),
+        ("caller.sh", "#!/usr/bin/env bash\nsource old/util.sh\n"),
+    ];
+    let repo = project("faults-near", &files)?;
+    passes(&repo, "apps/x/scripts/new.sh", &own)?;
+    let missing = "apps/x/scripts/new.sh:3 SC1091";
+    stops(&repo, "apps/x/scripts/new.sh", &caller("none.sh"), missing)?;
+    fs::remove_file(repo.root.join("old/util.sh"))?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["caller.sh:2 SC1091"]);
+    assert!(!heard.contains("run.sh:"), "{heard}");
     Ok(())
 }

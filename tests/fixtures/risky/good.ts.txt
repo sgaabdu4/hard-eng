@@ -43,3 +43,10 @@ app.get('/z', async (req, res) => {
   const next = await answer.json();
   await fetch(next.link);
 });
+const SORTS = new Map([["id", "id"]]);
+export async function checked(req, res) {
+  await pool.query(`SELECT a FROM t ORDER BY ${SORTS.get(req.query.sort) ?? "id"}`);
+  const sort = z.enum(["id", "name"]).parse(req.query.sort);
+  await pool.query(`SELECT a FROM t ORDER BY ${sort}`);
+  await pool.query(`SELECT ${"a"} FROM t WHERE b = $1`, [req.query.id]);
+}

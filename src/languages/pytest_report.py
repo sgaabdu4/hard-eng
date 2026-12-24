@@ -36,6 +36,9 @@ def pytest_configure(config):
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_pycollect_makeitem(collector, name, obj):
+    if name == "load_tests" and os.environ.get("HARD_ENG_PYTEST_PINNED") and hasattr(obj, "__code__"):
+        said = "only unittest starts load_tests. Write its cases as tests with subTest"
+        CLASSES[obj] = {"file": str(collector.path), "line": obj.__code__.co_firstlineno, "said": said}
     if isinstance(obj, type) and obj.__module__ == getattr(collector.obj, "__name__", None) and is_named(name):
         tests = [getattr(one, "__code__", None) for test, one in vars(obj).items() if test.startswith("test")]
         lines = [code.co_firstlineno for code in tests if code]

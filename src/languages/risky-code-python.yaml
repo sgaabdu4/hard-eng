@@ -6,6 +6,8 @@ rules:
     severity: ERROR
     languages: [python]
     mode: taint
+    options:
+      taint_intrafile: true
     pattern-sources: &request
       - pattern-either:
           - pattern: flask.request.args
@@ -93,6 +95,8 @@ rules:
     severity: ERROR
     languages: [python]
     mode: taint
+    options:
+      taint_intrafile: true
     pattern-sources: *request
     pattern-sanitizers:
       - pattern: flask.url_for(...)
@@ -147,6 +151,7 @@ rules:
     languages: [python]
     mode: taint
     options:
+      taint_intrafile: true
       taint_assume_safe_functions: true
     pattern-sources: *request
     pattern-sanitizers: *cleaner

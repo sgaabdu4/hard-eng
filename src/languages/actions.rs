@@ -22,6 +22,21 @@ const FILES: [&str; 7] = [
     "pre-entrypoint",
     "post-entrypoint",
 ];
+/// What GitHub knows in a step of an action. A step of a workflow can have more.
+const STEP: [&str; 10] = [
+    "continue-on-error",
+    "env",
+    "id",
+    "if",
+    "name",
+    "run",
+    "shell",
+    "uses",
+    "with",
+    "working-directory",
+];
+/// Values that a workflow has and an action does not.
+const OF_WORKFLOWS: [&str; 3] = ["needs", "secrets", "vars"];
 /// The first line of the steps in the workflow that `workflow` writes.
 const STEPS_AT: usize = 3;
 
@@ -48,6 +63,18 @@ fn write(place: &Path, text: &str) -> Result<(), CheckError> {
         fs::create_dir_all(above).map_err(io)?;
     }
     fs::write(place, text).map_err(io)
+}
+
+/// The file `lost` as the action names it.
+pub(super) fn named(path: &str, action: &Value, lost: &str) -> Vec<String> {
+    let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+    let named = FILES
+        .iter()
+        .filter_map(|key| action.pointer(&format!("/runs/{key}"))?.as_str());
+    named
+        .filter(|name| beside(folder, name).as_deref() == Some(lost))
+        .map(str::to_owned)
+        .collect()
 }
 
 /// The action with an empty file for each one that it names and the project has.
@@ -119,12 +146,23 @@ fn workflow(path: &str, action: &Value) -> String {
     let steps = steps.map(Vec::as_slice).unwrap_or_default();
     for (number, step) in steps.iter().enumerate() {
         text += if number == 0 { "\n" } else { ",\n" };
-        text += &step.to_string();
+        text += &with_plain_shell(step).to_string();
     }
     if steps.is_empty() {
         text += "\n{\"run\": \"true\"}";
     }
     text + "\n]}}}\n"
+}
+
+/// An action can take its shell from an input, and a workflow cannot.
+fn with_plain_shell(step: &Value) -> Value {
+    let mut step = step.clone();
+    if let Some(shell) = step.get_mut("shell")
+        && shell.as_str().is_some_and(|shell| shell.contains("${{"))
+    {
+        *shell = json!("bash");
+    }
+    step
 }
 
 /// The line of `runs`, and the line of each of its steps.
@@ -168,19 +206,34 @@ fn without_shell(action: &Value) -> Vec<usize> {
         .collect()
 }
 
+/// The keys of each step that GitHub refuses in an action.
+fn unknown_keys(action: &Value) -> Vec<(usize, String)> {
+    let steps = action.pointer("/runs/steps").and_then(Value::as_array);
+    let steps = steps.map(Vec::as_slice).unwrap_or_default();
+    let keys = steps.iter().enumerate().flat_map(|(number, step)| {
+        let keys = step.as_object().into_iter().flat_map(Map::keys);
+        keys.map(move |key| (number, key.clone()))
+    });
+    keys.filter(|(_, key)| !STEP.contains(&key.as_str()))
+        .collect()
+}
+
 /// GitHub gives an action no secrets. The workflow that stands for it here has them, so actionlint says nothing.
-fn with_secrets(text: &str) -> Vec<u32> {
-    let names = |line: &str| {
+fn of_workflows(text: &str) -> Vec<(u32, &'static str)> {
+    let named = |line: &str| {
         let mut inside = line.split("${{").skip(1);
-        inside.any(|rest| {
+        inside.find_map(|rest| {
             let inner = rest.split("}}").next().unwrap_or(rest);
             let mut words = inner.split(|c: char| !(c.is_alphanumeric() || "_-.'".contains(c)));
-            words.any(|word| word == "secrets" || word.starts_with("secrets."))
+            words.find_map(|word| {
+                let first = word.split('.').next()?;
+                OF_WORKFLOWS.into_iter().find(|one| *one == first)
+            })
         })
     };
     let code = text.lines().zip(1..);
-    code.filter(|(line, _)| !line.trim_start().starts_with('#') && names(line))
-        .map(|(_, number)| number)
+    code.filter(|(line, _)| !line.trim_start().starts_with('#'))
+        .filter_map(|(line, number)| Some((number, named(line)?)))
         .collect()
 }
 
@@ -215,14 +268,28 @@ pub(super) fn lint(
                 "a step of an action with run needs its own shell, such as shell: bash".to_owned(),
             ),
         }));
-        silent.extend(with_secrets(&text).into_iter().map(|line| Location {
-            file: (*path).clone(),
-            line: Some(line),
-            rule: Some("expression".to_owned()),
-            message: Some(
-                "an action has no secrets. Take the value as an input of the action".to_owned(),
-            ),
-        }));
+        silent.extend(
+            unknown_keys(&action)
+                .into_iter()
+                .map(|(step, key)| Location {
+                    file: (*path).clone(),
+                    line: Some(at.1.get(step).copied().unwrap_or(at.0)),
+                    rule: Some(SYNTAX.to_owned()),
+                    message: Some(format!("a step of an action cannot have {key}")),
+                }),
+        );
+        silent.extend(
+            of_workflows(&text)
+                .into_iter()
+                .map(|(line, name)| Location {
+                    file: (*path).clone(),
+                    line: Some(line),
+                    rule: Some("expression".to_owned()),
+                    message: Some(format!(
+                        "an action has no {name}. Take the value as an input of the action"
+                    )),
+                }),
+        );
         own.push((file, *path, at));
     }
     if own.is_empty() {
