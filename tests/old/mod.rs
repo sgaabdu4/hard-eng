@@ -789,7 +789,7 @@ fn a_rule_with_no_first_count_stops_a_request_that_brings_the_file() -> Fine {
 
 /// A project in a folder of the repository, with files that Git can follow and its first counts.
 fn shop(top: &Repo, place: &str, count: usize) -> Fine {
-    for part in ["cart", "till"] {
+    for part in ["cart", "shelf", "till"] {
         let text: String = (0..9)
             .map(|line| format!("{part}_{line} = \"{place} {line}\"\n"))
             .collect();
@@ -923,6 +923,29 @@ fn a_new_project_takes_no_first_counts_of_a_removed_or_a_copied_one() -> Fine {
     assert_eq!(said.code, Some(1), "{}", said.text);
     assert!(said.has(&line), "{}", said.text);
     assert!(!said.holds("moved here"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_part_of_a_project_that_moves_out_takes_no_first_counts_along() -> Fine {
+    let top = plain("old-split")?;
+    shop(&top, "apps/shop", 10)?;
+    first_of(&top, "apps/shop", 10)?;
+    let base = commit(&top)?;
+    fs::create_dir_all(top.root.join("apps/part"))?;
+    for part in ["src", "tests"] {
+        let from = format!("apps/shop/{part}");
+        git(&top.root, &["mv", &from, &format!("apps/part/{part}")])?;
+    }
+    let part = inside(&top, "apps/part");
+    let said = old(&part, &["count", "--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    first_of(&top, "apps/part", 10)?;
+    whole(&part)?;
+    let said = old(&part, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let line = format!("{WAITS}: the first count is 10, and the base commit holds 0");
+    assert!(said.has(&line), "{}", said.text);
     Ok(())
 }
 
