@@ -121,8 +121,11 @@ def _failing_join(
     opened = (_gitlab_joining if gitlab else _github_joining)(root, base, task)
     _fetch_heads(root, [head for _, head, *_ in opened])
     for joining in opened:
-        if _carries(root, joining[1], tip, default_tip) and _fails(
-            root, tip, joining, gitlab
+        # The step after the repair is a merge into the joining branch, which the default branch must not get.
+        if (
+            joining[2] != default
+            and _carries(root, joining[1], tip, default_tip)
+            and _fails(root, tip, joining, gitlab)
         ):
             return (
                 f"Hard Eng: newer verified revision {release} came before this PR opened. "
