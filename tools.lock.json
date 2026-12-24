@@ -1,6 +1,25 @@
 {
   "schema": 1,
   "tools": {
+    "agent-browser": {
+      "version": "0.45.1",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://registry.npmjs.org/@agent-browser/cli-linux-x64-gnu/-/cli-linux-x64-gnu-0.45.1.tgz",
+          "sha256": "1ef2edd9df1c5522ccc9b2d68ce3469e17815205025ca41929aee6291a74f7a6",
+          "root": "package/",
+          "binary": "bin/agent-browser",
+          "content_sha256": "5a89e29a763985b01d09a492b0fa3c2455490dac30155d420b8f82c5778892ff"
+        },
+        "darwin-arm64": {
+          "url": "https://registry.npmjs.org/@agent-browser/cli-darwin-arm64/-/cli-darwin-arm64-0.45.1.tgz",
+          "sha256": "3b7c1c18aaef89fb0f4c0753a175357e7eec76a0b825db81ba573392095a931d",
+          "root": "package/",
+          "binary": "bin/agent-browser",
+          "content_sha256": "8af3f72ee96155665a6c30c2e3c3716121297cead0727a281034ebd5d400e912"
+        }
+      }
+    },
     "bun": {
       "version": "1.5.0",
       "platforms": {
