@@ -354,7 +354,9 @@ fn a_dart_app_counts_the_job_in_its_answer_and_in_the_jobs_it_needs() -> Fine {
         "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n",
     )?;
     fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
-    let path = format!("{}:/usr/bin:/bin", sdk.join("bin").display());
+    let folder = sdk.join("bin");
+    let bin = hard_eng::git::path_text(&folder)?;
+    let path = format!("{bin}:/usr/bin:/bin");
     repo.root = repo.root.join("app");
     let button = "class PrimaryButton extends StatelessWidget {}\n";
     screens::put(&repo, "pubspec.yaml", "name: app\n")?;

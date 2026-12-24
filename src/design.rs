@@ -9,7 +9,7 @@ use crate::git::{self, Change};
 use crate::jobs;
 use crate::project::{Project, Screens};
 use crate::report::{Location, Outcome};
-use crate::work::{CheckError, Job, Options, Summary, identity, io};
+use crate::work::{CheckError, Job, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -777,44 +777,4 @@ fn written(run: &Run<'_>, judged: Judged) -> Result<(Job, Vec<String>), CheckErr
         evidence,
     };
     Ok((job, notes))
-}
-
-/// Adds the job to the answer of the check of a Dart app, which has a path of its own.
-pub(crate) fn also<T>(
-    options: &Options<T>,
-    in_ci: bool,
-    mut told: Summary,
-) -> Result<Summary, CheckError> {
-    let root = options.root.canonicalize().map_err(io)?;
-    let base = git::compared(&root, &options.base)?.from;
-    let changes = git::changes(&root, &base)?;
-    let Some(config) = config(&root, &base, &changes)? else {
-        return Ok(told);
-    };
-    if changes.is_empty() {
-        return Ok(told);
-    }
-    let folder = git::temp_dir().join(format!(
-        "hard-eng-design-{}-{}",
-        std::process::id(),
-        crate::work::unique()
-    ));
-    fs::create_dir_all(&folder).map_err(io)?;
-    let run = Run {
-        root: &root,
-        dir: &folder,
-        base: &base,
-        tree: None,
-        changes: &changes,
-        config: &config,
-        in_ci,
-    };
-    let found = job(&run);
-    fs::remove_dir_all(&folder).ok();
-    let (job, notes) = found?;
-    told.passed &= job.outcome == Outcome::Pass;
-    let mut lines = crate::work::describe(&job);
-    lines.extend(notes);
-    told.lines.splice(0..0, lines);
-    Ok(told)
 }
