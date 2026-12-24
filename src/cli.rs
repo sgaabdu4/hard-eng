@@ -72,7 +72,7 @@ fn command(args: &[String]) -> ExitCode {
         ),
         ["review", rest @ ..] => crate::review_run::command(rest, USAGE),
         ["ask" | "answers", ..] => crate::approval::command(&words),
-        ["hook"] => crate::hook::command(|root, base| {
+        ["hook"] => crate::hook::command(|root, base, found| {
             let args = JobArgs {
                 root,
                 base,
@@ -82,7 +82,11 @@ fn command(args: &[String]) -> ExitCode {
                 is_turn_end: true,
                 ..bun_tools(installed)
             })?;
-            check::run(&options).map_err(|error| error.to_string())
+            let mut ledger = crate::work::RunLedger::telling(found);
+            let writer = crate::origin::current().map_err(|error| error.to_string())?;
+            check::run_checks(&options, writer, std::env::var_os("CI"), &mut ledger)
+                .or_else(|error| ledger.stopped(&options, error))
+                .map_err(|error| error.to_string())
         }),
         ["install"] => run_install(Path::new("."), "hard-eng install".into()),
         ["install", "--root", dir] => run_install(
