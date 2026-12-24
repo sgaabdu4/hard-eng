@@ -14,13 +14,14 @@ use crate::work::{CheckError, io, stat, unique};
 use crate::{jobs, store, tools};
 use linux::Process;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self as sys, ErrorKind};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 static HAS_WAITED: AtomicBool = AtomicBool::new(false);
@@ -269,6 +270,7 @@ impl Scheduler {
                     booked,
                     whole: true,
                     meter: Meter::new(job, limits::limits()),
+                    tools: Arc::default(),
                 });
             }
             waiting = true;
@@ -286,6 +288,12 @@ pub struct Booking<'a> {
     booked: u64,
     whole: bool,
     meter: Meter,
+    /// The programs that run under this booking now. Another booking of this process has its own.
+    tools: Arc<Mutex<BTreeSet<u32>>>,
+}
+
+fn running(tools: &Mutex<BTreeSet<u32>>) -> std::sync::MutexGuard<'_, BTreeSet<u32>> {
+    tools.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn inherited(dir: &Path, id: &str) -> sys::Result<bool> {
@@ -315,6 +323,7 @@ impl Booking<'_> {
             booked: 0,
             whole: false,
             meter: Meter::new(job, limits::limits()),
+            tools: Arc::default(),
         }
     }
 
@@ -375,8 +384,12 @@ impl Booking<'_> {
                 .insert(child.id(), linux::leader_start(child.id())?);
             Ok(child)
         })?;
+        let id = child.id();
+        running(&self.tools).insert(id);
         self.meter.start();
-        child.wait_within(&self.meter)
+        let output = child.wait_within(&self.meter);
+        running(&self.tools).remove(&id);
+        output
     }
 
     fn finish(&self, peak: Cost) -> sys::Result<()> {
@@ -416,12 +429,13 @@ impl Booking<'_> {
         };
         let id = self.id.clone();
         let booked = self.booked;
+        let started = Arc::clone(&self.tools);
         let (result, measurement) = std::thread::scope(|scope| {
             let monitor = scope.spawn(move || -> sys::Result<Cost> {
                 let mut held = booked;
                 let mut peak = Cost::default();
                 loop {
-                    let (shared, tools) = linux::sample();
+                    let (shared, tools) = linux::sample(&running(&started));
                     Self::correct(scheduler, &id, shared.saturating_add(tools), &mut held)?;
                     peak.shared = peak.shared.max(shared);
                     peak.worker = peak.worker.max(tools.div_ceil(workers));

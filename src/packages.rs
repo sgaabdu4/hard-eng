@@ -246,7 +246,10 @@ impl fmt::Display for Advisory {
         write!(out, "{package}@{version}: {id} ({severity}), ")?;
         match release {
             Some(release) => write!(out, "fixed in {release}"),
-            None => write!(out, "the advisory names no release that fixes it"),
+            None => write!(
+                out,
+                "the advisory names no fixed release that the program can read"
+            ),
         }
     }
 }
@@ -304,11 +307,13 @@ struct Affected {
 
 #[derive(Deserialize)]
 struct Range {
+    #[serde(rename = "type", default)]
+    kind: String,
     #[serde(default)]
     events: Vec<BTreeMap<String, Value>>,
 }
 
-fn ranges_of<'a>(vulnerability: &'a Vulnerability, name: &str) -> Vec<&'a Events> {
+fn ranges_of<'a>(vulnerability: &'a Vulnerability, name: &str) -> Vec<&'a Range> {
     vulnerability
         .affected
         .iter()
@@ -317,14 +322,20 @@ fn ranges_of<'a>(vulnerability: &'a Vulnerability, name: &str) -> Vec<&'a Events
             package.is_some_and(|package| package.name == name && package.ecosystem == "npm")
         })
         .flat_map(|affected| &affected.ranges)
-        .map(|range| range.events.as_slice())
         .collect()
 }
 
-fn states_a_fix(ranges: &[&Events]) -> bool {
+/// A range of commits says the same as the one of versions beside it, in words that no version has.
+fn repaired(version: &str, ranges: &[&Range]) -> Option<String> {
+    let ranges = ranges.iter().filter(|range| range.kind != "GIT");
+    let events: Vec<&Events> = ranges.map(|range| range.events.as_slice()).collect();
+    repair::release(version, &events)
+}
+
+fn states_a_fix(ranges: &[&Range]) -> bool {
     !ranges.is_empty()
-        && ranges.iter().all(|events| {
-            let mut ends = events.iter().flat_map(BTreeMap::keys);
+        && ranges.iter().all(|range| {
+            let mut ends = range.events.iter().flat_map(BTreeMap::keys);
             ends.any(|event| event == "fixed" || event == "last_affected")
         })
 }
@@ -400,7 +411,7 @@ pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<
                 id: vulnerability.id.clone(),
                 severity: severity(vulnerability, &scanned.groups),
                 fixed: states_a_fix(&ranges),
-                release: repair::release(&version, &ranges),
+                release: repaired(&version, &ranges),
                 malware: can_be_malware(vulnerability),
             });
         }

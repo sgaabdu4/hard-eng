@@ -20,6 +20,7 @@ pub(super) fn limited(work: u64, silence: u64, whole: u64) -> Booking<'static> {
         whole: Duration::from_secs(whole),
     };
     Booking {
+        tools: Arc::default(),
         meter: Meter::new("js-test", limits),
         ..Booking::unbooked(jobs::TEST, 1)
     }
