@@ -111,6 +111,6 @@
 3 model_calls
 2 clean_store
 11 tidy
-2 service
 2 stack
 2 local_backend
+6 service

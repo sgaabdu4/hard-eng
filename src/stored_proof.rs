@@ -347,6 +347,13 @@ pub(crate) fn owed_at_push(
         let line = match fault {
             None => continue,
             Some(Fault::TestGone(why)) => format!("{file} does not hold: {why}. {next}"),
+            Some(Fault::Service(service::Owed { what, step })) => {
+                let step = match step {
+                    service::Step::Run(words) => format!("run `{words}`."),
+                    service::Step::Say(step) => step,
+                };
+                format!("{file} does not hold: {what}. Next step: {step}")
+            }
             Some(_) if is_stored_for_one(root, others, head, &file) => continue,
             Some(Fault::NotRun) => format!(
                 "no stored run proves the regression rows of {file}. A merge needs it. {next}"
