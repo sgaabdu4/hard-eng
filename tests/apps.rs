@@ -4,6 +4,7 @@ mod scratch;
 use scratch::scratch;
 use std::error::Error;
 use std::fs;
+use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::ExitStatusExt;
@@ -53,7 +54,7 @@ Bun.serve({
   port,
   fetch(request) {
     if (new URL(request.url).pathname === "/end") process.exit(4);
-    return new Response(page, { status: process.env.SHADE === "broken" ? 503 : 404 });
+    return new Response(page, { status: process.env.SHADE === "broken" ? 503 : 404, headers: { folder: import.meta.dir } });
   },
 });
 "#;
@@ -125,6 +126,17 @@ fn bun() -> Result<PathBuf, Box<dyn Error>> {
     Ok(version.path().join("bun"))
 }
 
+/// What the server at this address says, or nothing when there is none.
+fn answer(host: &str) -> String {
+    let mut said = Vec::new();
+    if let Ok(mut stream) = TcpStream::connect(host) {
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(20)));
+        let _ = stream.write_all(b"GET / HTTP/1.0\r\n\r\n");
+        let _ = stream.read_to_end(&mut said);
+    }
+    said.escape_ascii().to_string()
+}
+
 impl Project {
     fn new(name: &str) -> Result<Project, Box<dyn Error>> {
         let top = scratch(name)?;
@@ -143,7 +155,7 @@ impl Project {
             ("package.json", "{\"name\":\"t\",\"private\":true,\"workspaces\":[\"packages/*\"],\"scripts\":{\"start\":\"bun server.ts\",\"build\":\"bun build.ts\",\"behind\":\"bun server.ts $PORT & sleep 30\"}}\n"),
             ("bun.lock", LOCK),
             ("packages/web/package.json", "{\"name\":\"web\",\"version\":\"1.0.0\",\"scripts\":{\"start\":\"bun page.ts\"}}\n"),
-            ("packages/web/page.ts", "Bun.serve({ hostname: \"127.0.0.1\", port: Number(process.env.PORT), fetch: () => new Response(\"{\\\"text\\\":\\\"WEB\\\"}\") });\n"),
+            ("packages/web/page.ts", "Bun.serve({ hostname: \"127.0.0.1\", port: Number(process.env.PORT), fetch: () => new Response(\"{\\\"text\\\":\\\"WEB\\\"}\", { headers: { folder: import.meta.dir } }) });\n"),
             ("server.ts", SERVER),
             ("text.txt", "a\nb\n"),
             ("build.ts", "await Bun.write(\"built.txt\", \"built \" + process.env.SHADE);\nif (process.env.SHADE === \"stop\") { console.log(\"no build\"); process.exit(1); }\n"),
@@ -223,9 +235,13 @@ impl Project {
             .collect::<Result<_, _>>()?;
         let ours = |name: &std::ffi::OsString| name.as_encoded_bytes().starts_with(b"hard-eng-");
         assert!(!left.iter().any(ours), "{left:?}");
+        // Another test may hold the port by now, so only an answer from this project's folder counts.
+        let name = self.top.file_name().and_then(|name| name.to_str());
+        let own = format!("/{}/", name.ok_or("no name")?);
         for address in told.after("at ") {
             let host = address.strip_prefix("http://").ok_or("no address")?;
-            assert!(TcpStream::connect(host).is_err(), "{host} still answers");
+            let answer = answer(host);
+            assert!(!answer.contains(&own), "{host} still answers from {answer}");
         }
         Ok(())
     }
