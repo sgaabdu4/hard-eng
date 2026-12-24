@@ -32,6 +32,8 @@ mod design_imports;
 mod design_pages;
 mod design_parts;
 mod design_styles;
+pub mod evals;
+mod evals_run;
 pub mod fallow;
 mod fault_index;
 mod first_scan;
