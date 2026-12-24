@@ -797,6 +797,44 @@ fn a_listed_package_inside_the_app_uses_the_list_of_the_app() -> Fine {
     project.each_edit_runs(&[(app, &format!("packages/part/{CONFIG}"))])
 }
 
+#[test]
+fn an_older_dart_starts_without_the_option_and_its_plugins_leave_the_store_off() -> Fine {
+    let project = Project::new("dart-store-older")?;
+    let sdk = project.home.join("flutter/bin/cache/dart-sdk");
+    write(&sdk, "version", "3.11.4")?;
+    let (_, passed, _) = project.check()?;
+    let starts = fs::read_to_string(project.home.join("starts"))?;
+    assert!(
+        passed && starts.contains("--fatal-infos") && !starts.contains("--no-plugins"),
+        "{starts}"
+    );
+    assert!(project.check()?.2, "with no plugin the store answers");
+    write(&project.app, OPTIONS, "plugins: {lints: ^1.0.0}")?;
+    project.refused(&["the analyzer plugin lints runs"])?;
+    let (said, _, _) = project.check()?;
+    assert!(!said.contains("not judged by dart-analyze"), "{said}");
+    write(&sdk, "version", "3.12.0")?;
+    project.check()?;
+    assert!(project.check()?.2, "the newer Dart leaves the plugin out");
+    Ok(())
+}
+
+#[test]
+fn a_usage_error_of_dart_is_told() -> Fine {
+    let project = Project::new("dart-store-usage")?;
+    let dart = project.home.join("flutter/bin/cache/dart-sdk/bin/dart");
+    fs::write(
+        &dart,
+        "#!/bin/sh\necho start >> \"$HOME/starts\"\necho 'no such option' >&2\nexit 64\n",
+    )?;
+    let (said, passed, _) = project.check()?;
+    assert!(
+        !passed && said.contains("the report is empty: no such option"),
+        "{said}"
+    );
+    Ok(())
+}
+
 /// The report that the stand-in for Dart gives.
 struct Report<'a> {
     project: &'a Project,

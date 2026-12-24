@@ -18,13 +18,33 @@ pub(crate) const REPORT: &str = "dart-analyze.report.json";
 const CONFIG: &str = ".dart_tool/package_config.json";
 const OPTIONS: &str = "analysis_options.yaml";
 /// A plugin starts apart from the analyzer, and the same files gave another count of its findings from run to run.
+const NO_PLUGINS: &str = "--no-plugins";
 const FLAGS: [&str; 5] = [
     "--suppress-analytics",
     "analyze",
     "--format=json",
     "--fatal-infos",
-    "--no-plugins",
+    NO_PLUGINS,
 ];
+
+/// Dart 3.12.0 is the first version that takes the option. An older one ends with a usage error.
+fn can_leave_plugins_out(version: &str) -> bool {
+    let mut parts = version.trim().split('.').map(str::parse::<u32>);
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor)), Some(patch)) => {
+            (major, minor) > (3, 12) || (major, minor) == (3, 12) && patch.is_ok()
+        }
+        _ => false,
+    }
+}
+
+/// The options for this SDK, and whether they leave the plugins out.
+fn flags(sdk: &Path) -> Result<(&'static [&'static str], bool), CheckError> {
+    let version = fs::read_to_string(sdk.join("version")).map_err(io)?;
+    let is_left_out = can_leave_plugins_out(&version);
+    let end = FLAGS.len() - usize::from(!is_left_out);
+    Ok((FLAGS.get(..end).unwrap_or_default(), is_left_out))
+}
 
 pub(crate) fn app(root: &Path) -> bool {
     git::is_project_file(root, "pubspec.yaml") && !root.join("package.json").exists()
@@ -164,6 +184,12 @@ struct Inputs<'a> {
 impl Inputs<'_> {
     fn key(&self, mut inspect: impl FnMut(&Path, &Packages)) -> Result<String, String> {
         let top = git::repository(self.root).map_err(|e| e.0)?;
+        let (flags, is_left_out) = flags(self.sdk).map_err(|e| e.0)?;
+        if !is_left_out && let Some(name) = Packages::plugins(self.root, &top).first() {
+            return Err(format!(
+                "the analyzer plugin {name} runs, because Dart before 3.12 has no option that leaves it out"
+            ));
+        }
         let prefix = self.root.strip_prefix(&top).map_err(|e| e.to_string())?;
         let packages = Packages::read(self.root, &top)?;
         let scope = Scope::read(self.root, &packages).map_err(|e| e.0)?;
@@ -183,7 +209,7 @@ impl Inputs<'_> {
             self.tree.into(),
             git::shown(prefix),
             sha256_hex(&fs::read(self.sdk.join("version")).map_err(|e| e.to_string())?),
-            format!("{FLAGS:?}"),
+            format!("{flags:?}"),
         ];
         for name in work::KEPT_ENV {
             inputs.push(format!("{name} {:?}", std::env::var_os(name)));
@@ -362,12 +388,19 @@ pub(crate) fn run(
         let cache = work::TempFolder::create("analyzer-cache")?;
         let output = booking::run(&root, jobs::ANALYZE, ["."], |lease| {
             let mut cmd = work::tool_command(&sdk.join("bin/dart"), &root);
-            cmd.args(FLAGS)
+            cmd.args(flags(&sdk)?.0)
                 .arg(format!("--cache={}", git::shown(cache.path())));
             lease.output(cmd).map_err(io)
         })?;
         fs::write(&evidence, &output.stdout).map_err(io)?;
-        let outcome = read(output.status.code());
+        let mut outcome = read(output.status.code());
+        let said = str::from_utf8(&output.stderr).unwrap_or_default();
+        if let Outcome::Invalid(why) = &mut outcome
+            && output.stdout.is_empty()
+            && let Some(line) = said.lines().map(str::trim).find(|line| !line.is_empty())
+        {
+            why.push_str(&format!(": {line}"));
+        }
         ledger.note_outcome(jobs::ANALYZE, &outcome);
         let mut refusal = None;
         let mut seen = BTreeSet::new();
@@ -443,8 +476,26 @@ pub(crate) fn run(
         if passed { "pass" } else { "fail" },
         git::shown(&dir)
     ));
-    lines.extend(plugins(&root)?);
+    if flags(&sdk)?.1 {
+        lines.extend(plugins(&root)?);
+    }
     lines.extend(unjudged::lines(&changes, &BTreeSet::new(), &[], true));
     lines.push(ledger.finish(options, &tree).1);
     Ok(Summary { passed, lines })
+}
+
+#[test]
+fn only_a_released_dart_from_3_12_on_leaves_the_plugins_out() {
+    for (version, can) in [
+        ("3.12.0\n", true),
+        ("3.14.5", true),
+        ("4.0.0", true),
+        ("3.13.0-12.0.dev", true),
+        ("3.12.0-1.0.beta", false),
+        ("3.11.4", false),
+        ("2.19.6", false),
+        ("main", false),
+    ] {
+        assert_eq!(can_leave_plugins_out(version), can, "{version}");
+    }
 }
