@@ -288,3 +288,23 @@ fn nothing_is_judged_when_a_test_leaves_something_behind_that_fails_the_next_run
     );
     Ok(())
 }
+
+/// A fault can make a loop that never ends and takes more memory with each turn.
+#[test]
+fn a_fault_that_eats_memory_is_stopped_long_before_the_time_limit() -> Fine {
+    let source = "export function fill(n: number) {\n  const all: number[][] = [];\n  let i = 0;\n  while (i < n) {\n    all.push(new Array(100000).fill(i));\n    i = i + 1;\n  }\n  return all.length;\n}\n";
+    let test = "import { expect, test } from \"bun:test\";\nimport { fill } from \"./check\";\ntest(\"fills\", () => expect(fill(3)).toBe(3));\n";
+    let project = added("planted-memory", "src/check.ts", source, test)?;
+    let started = Instant::now();
+    let printed = report(&project)?;
+    assert!(
+        printed.starts_with("hard-eng faults: 5 planted in the changed lines: 5 killed"),
+        "{printed}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+    Ok(())
+}
