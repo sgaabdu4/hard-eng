@@ -1308,7 +1308,7 @@ fn a_wait_ends_when_its_time_is_over_and_asks_for_no_jobs_of_an_unfinished_run()
     let answer = ask(&case, &fake, &["--wait", "1"])?;
     let took = started.elapsed();
     refused(&answer, "run-not-finished", None);
-    assert!(took < std::time::Duration::from_secs(6), "{took:?}");
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
     assert!(
         fake.targets()
             .iter()

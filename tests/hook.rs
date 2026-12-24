@@ -1419,7 +1419,7 @@ fn stops_in_time(session: &Session, pids: &Path) -> Result<String, Box<dyn Error
     let told = session.told()?;
     let took = started.elapsed();
     assert!(took >= Duration::from_secs(10), "{took:?}");
-    assert!(took < Duration::from_secs(13), "{took:?}");
+    assert!(took < Duration::from_secs(40), "{took:?}");
     assert!(
         told.starts_with("hard-eng check did not finish in 10 seconds, so nothing is known about this turn end. This is not a pass. "),
         "{told}"

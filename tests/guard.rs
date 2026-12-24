@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::io::Write;
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 
 type Tested = Result<(), Box<dyn Error>>;
 
@@ -71,7 +71,31 @@ fn answer_with(
     claude_root: Option<&Path>,
     env: &[(&str, &str)],
 ) -> Result<Option<String>, Box<dyn Error>> {
-    let mut program = command::program()?;
+    answer_of(command::program()?, input, claude_root, env)
+}
+
+/// The program, stopped after one second of processor time. A busy machine cannot use that up.
+fn one_second_of_work() -> Result<Command, Box<dyn Error>> {
+    let program = command::program()?;
+    let mut limited = Command::new("sh");
+    limited
+        .args(["-c", "ulimit -t 1; exec \"$@\"", "sh"])
+        .arg(program.get_program());
+    for (name, value) in program.get_envs() {
+        match value {
+            Some(value) => limited.env(name, value),
+            None => limited.env_remove(name),
+        };
+    }
+    Ok(limited)
+}
+
+fn answer_of(
+    mut program: Command,
+    input: &Value,
+    claude_root: Option<&Path>,
+    env: &[(&str, &str)],
+) -> Result<Option<String>, Box<dyn Error>> {
     program.envs(env.iter().copied());
     program.arg("hook").env_remove("CLAUDE_PROJECT_DIR");
     if let Some(root) = claude_root {
@@ -1330,15 +1354,9 @@ fn many_values_do_not_slow_the_guard() -> Tested {
             true,
         ),
     ] {
-        let start = std::time::Instant::now();
-        let found = answer(&claude(&command, &cwd), None)?;
-        let took = start.elapsed();
+        let found = answer_of(one_second_of_work()?, &claude(&command, &cwd), None, &[])?;
         let shown: String = command.chars().take(80).collect();
         assert_eq!(found.is_some(), refused, "{shown}: {found:?}");
-        assert!(
-            took < std::time::Duration::from_secs(1),
-            "{shown}: {took:?}"
-        );
     }
     Ok(())
 }
