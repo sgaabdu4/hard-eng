@@ -1,6 +1,7 @@
 use super::ground::{Fine, said, text};
 use super::moves::one;
 use super::registry::{Shop, shop};
+use hard_eng::git::shown;
 use std::error::Error;
 use std::fs;
 use std::path::PathBuf;
@@ -32,7 +33,7 @@ fn a_project_in_the_workspaces_of_a_file_above_it_is_not_moved_and_no_file_above
     for file in [above.join("RAN"), shop.ground.root.join("RAN")] {
         assert!(!file.exists(), "a file of the project ran: {all}");
     }
-    let line = format!("  {} {COVERS}", outer.display());
+    let line = format!("  {} {COVERS}", shown(&outer));
     assert!(
         all.lines().any(|own| own.starts_with(&line)),
         "{line}: {all}"
@@ -103,8 +104,8 @@ fn only_a_file_that_bun_would_climb_to_stops_the_move() -> Fine {
     let shop = shop("covered-forms", &[("package.json", &root)])?;
     shop.refreshed()?;
     let above = above(&shop)?;
-    let absolute = format!(r#"{{"workspaces": ["{}/project"]}}"#, above.display());
-    let own = above.file_name().ok_or("no name")?.to_string_lossy();
+    let absolute = format!(r#"{{"workspaces": ["{}/project"]}}"#, shown(&above));
+    let own = shown(above.file_name().ok_or("no name")?.as_ref());
     let around = format!(r#"{{"workspaces": ["../{own}/project"]}}"#);
     for (outer, stops) in [
         (r#"{"name": "outer"}"#, None),
@@ -128,7 +129,7 @@ fn only_a_file_that_bun_would_climb_to_stops_the_move() -> Fine {
         fs::write(above.join("package.json"), outer)?;
         let out = shop.run(&["move"])?;
         let all = said(&out);
-        let named = above.join("package.json").display().to_string();
+        let named = shown(&above.join("package.json"));
         match stops {
             None => {
                 assert_eq!(out.status.code(), Some(0), "{outer}: {all}");
