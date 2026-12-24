@@ -72,3 +72,9 @@ pub fn has(said: &str, parts: &[&str]) {
         assert!(said.contains(part), "no {part:?} in {said}");
     }
 }
+
+pub fn workflow(step: &str, runner: &str) -> String {
+    format!(
+        "name: tests\non: push\npermissions: {{}}\nconcurrency:\n  group: tests-${{{{ github.ref }}}}\n  cancel-in-progress: true\njobs:\n  tests:\n    name: tests\n    runs-on: {runner}\n    permissions:\n      contents: read # to read the code\n    steps:\n      - {step}\n"
+    )
+}
