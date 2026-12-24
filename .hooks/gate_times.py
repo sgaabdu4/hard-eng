@@ -9,7 +9,7 @@ import threading
 import time
 import typing
 from collections.abc import Callable, Generator
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, redirect_stdout, suppress
 from functools import partial
 from io import StringIO
 from pathlib import Path
@@ -32,8 +32,13 @@ WALL_GUARD = 3
 LOOK_SECONDS = 30.0
 WORKING_SHARE = 0.01
 LOCK_WAIT_SECONDS = 5.0
+KILL_WAIT_SECONDS = 5.0
 COMMON_FOLDER_LOCK = threading.Lock()
+TimeLeft = Callable[[], float]
 STOPPED_AT_LIMIT: set[str] = set()
+BEGAN: dict[str, float] = {}
+USED: dict[str, float] = {}
+FIRST_RUN: dict[str, float] = {}
 MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
 STOP_LOOK: list[str] = []
@@ -271,12 +276,15 @@ def gate_peaks(
 def stopped_at_limit(
     root: Path, group: Group, gate: Gate, related_base: str | None, error: Exception
 ) -> tuple[Exception, str | None]:
-    """The time-out behind the gate's error, which a later error such as a cleanup fault can hide, and the note for under the FAIL line."""
+    """The time-out behind the gate's error, which a later error such as a cleanup fault can hide, and the note for under the FAIL line. The time-out names whole seconds."""
+    import math
+
     cause = error if isinstance(error, subprocess.TimeoutExpired) else error.__context__
     while cause is not None and not isinstance(cause, subprocess.TimeoutExpired):
         cause = cause.__context__
     if not isinstance(cause, subprocess.TimeoutExpired):
         return error, None
+    cause.timeout = math.ceil(cause.timeout)
     work = "; ".join(getattr(cause, "__notes__", []))
     note = timeout_note(root, group, gate, related_base, cause.cmd, work)
     return (
@@ -377,6 +385,75 @@ def gate_limit(root: Path, key: str, budget: float) -> float:
     return min(budget, max(GATE_FLOOR_SECONDS, 3 * max(passes)))
 
 
+def time_left(
+    command: list[str], limit: float, spent: float = 0.0, key: str | None = None
+) -> TimeLeft:
+    """One limit for all runs of a command: each call answers the exact seconds left, so that a layer below adds nothing, and stops the gate when none are. With `key`, the run of that gate begins here."""
+    if key is not None:
+        begin_run(key)
+    end = time.monotonic() + limit - spent
+
+    def left() -> float:
+        if (seconds := end - time.monotonic()) <= 0:
+            raise subprocess.TimeoutExpired(command, limit)
+        return seconds
+
+    return left
+
+
+@contextmanager
+def second_run() -> Generator[None]:
+    """The gates run again because the first run changed files: each keeps its stop mark and takes what the first run left of its limit."""
+    FIRST_RUN.update(USED)
+    try:
+        yield
+    finally:
+        FIRST_RUN.clear()
+
+
+def start_gate(key: str) -> None:
+    """The second of two runs starts with the seconds that the first ran; any other run starts with none and with no stop mark."""
+    if key not in FIRST_RUN:
+        STOPPED_AT_LIMIT.discard(key)
+    BEGAN.pop(key, None)
+    USED[key] = FIRST_RUN.get(key, 0.0)
+
+
+def begin_run(key: str) -> None:
+    """The command of the gate is ready, so its time counts from here."""
+    BEGAN[key] = time.monotonic()
+
+
+def used(key: str) -> float:
+    """The seconds that this gate took from its limit; its preparation, before `begin_run`, takes none."""
+    now = time.monotonic()
+    USED[key] = USED.get(key, 0.0) + now - BEGAN.pop(key, now)
+    return USED[key]
+
+
+def kill_group(process: "subprocess.Popen[str]") -> tuple[str, str]:
+    """Kill a command with its group and return what it wrote."""
+    import signal
+
+    with suppress(ProcessLookupError):
+        os.killpg(process.pid, signal.SIGKILL)
+    return drained(process)
+
+
+def drained(process: "subprocess.Popen[str]") -> tuple[str, str]:
+    """What a killed command wrote; a child in a session of its own can hold the pipe open, so the wait has a limit."""
+    from process_group import _text
+
+    try:
+        return process.communicate(timeout=KILL_WAIT_SECONDS)
+    except subprocess.TimeoutExpired as held:
+        process.poll()
+        for pipe in (process.stdout, process.stderr):
+            if pipe is not None:
+                pipe.close()
+        return _text(held.stdout), _text(held.stderr)
+
+
 @contextmanager
 def lock_gate_times(root: Path) -> Generator[bool]:
     lock_path = gate_times(root).with_suffix(".lock")
@@ -439,6 +516,7 @@ def settle_gate_time(root: Path, key: str, failed: bool, seconds: float) -> bool
     peak = MEASURED.pop(key, None)
     part_run = key in PART_RUNS
     PART_RUNS.discard(key)
+    used(key)
     if key in STOPPED_AT_LIMIT:
         record_gate_timeout(root, key)
         return True

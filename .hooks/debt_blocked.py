@@ -15,6 +15,7 @@ from debt import (
 )
 from debt_update import UPDATE_ADOPT, flat
 from gate_config import DEBT_FILE, Group
+from gate_times import USED
 from project_files import KEPT
 
 
@@ -22,6 +23,7 @@ def start_recording(root: Path, updating: bool) -> None:
     """An update names its root, so a blocked Fallow gate runs its preview as in a check; the judge after a check's own run keeps what that run blocked."""
     if not AFTER_RUN:
         BLOCKED.clear()
+    USED.clear()
     kept = KEPT.get("references", {})
     named = cast("tuple[Path, str] | None", kept.get(("freshness base",)))
     if updating and not (named and named[1]):
