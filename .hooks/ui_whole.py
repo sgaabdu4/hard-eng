@@ -19,7 +19,6 @@ from ui_library import (
     base_element_hits,
     box_findings,
     index_findings,
-    listed_exports,
     part_findings,
     read_index,
     read_index_layers,
@@ -763,6 +762,7 @@ def held_classes(body: str, allowed: set[str]) -> list[str]:
 def library_class_exports(
     texts: dict[str, str], library: list[str], allowed: set[str]
 ) -> dict[str, set[str]]:
+    from ui_exports import listed_exports
     from ui_raw import SCRIPT_SUFFIXES
 
     exports: dict[str, set[str]] = {}
