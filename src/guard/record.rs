@@ -1,45 +1,53 @@
-use super::shell::{Call, Reading, Word};
+use super::shell::{Call, Word};
 use super::{Refusal, program, unwrap};
 use crate::approval;
-use ast_grep_core::tree_sitter::StrDoc;
-use ast_grep_language::SupportLang;
 
-const WRITERS: [&str; 16] = [
-    "chmod", "cp", "dd", "install", "ln", "mkdir", "mv", "rm", "rmdir", "rsync", "sed", "shred",
-    "tee", "touch", "truncate", "unlink",
+const WRITERS: [&str; 11] = [
+    "chmod", "dd", "mkdir", "mv", "rm", "rmdir", "shred", "tee", "touch", "truncate", "unlink",
 ];
-const LANGUAGES: [&str; 7] = ["bun", "deno", "node", "perl", "php", "python", "ruby"];
-const CLIENTS: [&str; 2] = ["claude", "codex"];
+/// Programs whose last word is where they write.
+const COPIERS: [&str; 4] = ["cp", "install", "ln", "rsync"];
 
 /// Refuses to make an answer of the person: by the hook, by a client that gets the words, or by a file.
-pub(super) fn judge(source: &str, reading: &Reading, made: &Call) -> Option<Refusal> {
+pub(super) fn judge(source: &str, made: &Call) -> Option<Refusal> {
     let mut call = made.clone();
     unwrap(&mut call, &mut Vec::new());
     let first = call.words.first().map_or("", |first| program(&first.text));
     let words = call.words.get(1..).unwrap_or_default();
-    let mut texts = words.iter().chain(&call.input);
     let is_forged = match first {
         "hard-eng" => words.first().is_some_and(|word| word.text == "hook"),
-        _ if CLIENTS.contains(&first) => texts.any(|word| approval::reads_as_answer(&word.text)),
-        "sed"
-            if !words
-                .iter()
-                .any(|word| word.text.starts_with("-i") || word.text.starts_with("--in-place")) =>
-        {
-            false
+        "claude" => answers(&call, &["--resume", "-r", "--continue", "-c"]),
+        "codex" => answers(&call, &["resume"]),
+        "sed" => {
+            let mut options = words.iter().map(|word| &*word.text);
+            options.any(|word| word.starts_with("-i") || word.starts_with("--in-place"))
+                && words.iter().any(names_folder)
         }
         _ if WRITERS.contains(&first) => words.iter().any(names_folder),
-        _ => {
-            LANGUAGES.contains(&first.trim_end_matches(|c: char| c.is_ascii_digit() || c == '.'))
-                && texts.any(names_folder)
-        }
+        _ if COPIERS.contains(&first) => words.last().is_some_and(names_folder),
+        _ => false,
     };
-    (is_forged || redirects(source, reading)).then(|| {
+    (is_forged || redirects(source)).then(|| {
         Refusal::Named(
             "This writes an answer in the name of the person. Only the hook that the client starts stores one, from the person's own message. Ask with `hard-eng ask`, show the text to the person, and read the answer with `hard-eng answers`."
                 .into(),
         )
     })
+}
+
+/// Whether a client gets an answer as its message. The value of a long option, such as `--max-turns 1`, is no message.
+fn answers(call: &Call, resumes: &[&str]) -> bool {
+    let mut words = call.words.iter().map(|word| &*word.text);
+    let goes_on = words.any(|word| resumes.contains(&word));
+    let pairs = call.words.iter().zip(call.words.iter().skip(1));
+    let is_value = |option: &str| {
+        option.starts_with("--") && !["--", "--print", "--continue", "--last"].contains(&option)
+    };
+    let messages = pairs.filter(|(before, _)| !is_value(&before.text));
+    messages
+        .map(|(_, word)| word)
+        .chain(&call.input)
+        .any(|word| approval::reads_as_answer(&word.text, goes_on))
 }
 
 fn is_folder(text: &str) -> bool {
@@ -53,43 +61,10 @@ fn names_folder(word: &Word) -> bool {
     is_folder(&word.text)
 }
 
-/// Whether the text sends output into the folder of the answers, also through a variable or after `cd`.
-fn redirects(source: &str, reading: &Reading) -> bool {
-    if !is_folder(source) {
-        return false;
-    }
-    let mut assigned = reading.assigned.iter().flat_map(|own| &own.values);
-    let is_held = assigned.any(names_folder);
-    let is_inside = reading.calls.iter().any(|call| {
-        let is_cd = call.words.first().is_some_and(|first| first.text == "cd");
-        is_cd && call.words.iter().any(names_folder)
-    });
-    let Ok(doc) = StrDoc::try_new(source, SupportLang::Bash) else {
-        return false;
-    };
-    let mut open = vec![doc.tree.root_node()];
-    while let Some(node) = open.pop() {
-        open.extend(node.children(&mut node.walk()));
-        let sign = node
-            .child_by_field_name("descriptor")
-            .and_then(|one| one.next_sibling());
-        let sign = sign
-            .or_else(|| node.child(0))
-            .map_or("", |sign| sign.kind());
-        if node.kind() != "file_redirect"
-            || !matches!(sign, ">" | ">>" | "&>" | "&>>" | ">|" | "<>")
-        {
-            continue;
-        }
-        let target = node.child_by_field_name("destination");
-        let target = target.and_then(|target| source.get(target.byte_range()));
-        let target = target.unwrap_or_default().trim_start_matches(['"', '\'']);
-        if is_folder(target)
-            || is_held && target.starts_with('$')
-            || is_inside && !target.starts_with(['/', '$', '~'])
-        {
-            return true;
-        }
-    }
-    false
+/// Whether the text sends output into the folder of the answers by its name.
+fn redirects(source: &str) -> bool {
+    source.split('>').skip(1).any(|target| {
+        let target = target.trim_start_matches(['|', '>', ' ', '"', '\'']);
+        is_folder(target.split_whitespace().next().unwrap_or_default())
+    })
 }

@@ -30,7 +30,7 @@ struct Desk {
 fn act() -> Value {
     json!({
         "act": "skip:real-service",
-        "scope": "this task",
+        "scope": "branch a",
         "question": "Skip the run against the real service?",
         "options": [
             { "label": "Yes", "consequence": "The change ships without that run." },
@@ -170,7 +170,7 @@ impl Desk {
     fn holds(&self, id: &str, word: &str) -> Tested {
         let (line, passed) = self.state(id)?;
         assert!(line.starts_with(&format!("{id}: {word}")), "{line}");
-        assert_eq!(passed, word == "yes", "{line}");
+        assert_eq!(passed, ["yes", "chosen"].contains(&word), "{line}");
         assert!(line.contains(" Next step: "), "{line}");
         assert_eq!(line.lines().count(), 1, "{line}");
         Ok(())
@@ -221,10 +221,6 @@ fn a_question_is_printed_with_numbers_and_the_mark_of_the_program() -> Tested {
     desk.holds(id, "open")?;
     let (again, _) = desk.run(&["ask", "--id", id], "")?;
     assert_eq!(again, printed, "the step of an open question works");
-    let file = desk.root.join("question.json");
-    fs::write(&file, choice().to_string())?;
-    let (from_file, _) = desk.run(&["ask", "question.json"], "")?;
-    assert_eq!(from_file, printed);
     Ok(())
 }
 
@@ -243,6 +239,12 @@ fn a_record_that_is_no_question_is_refused_and_the_printed_record_works() -> Tes
         (with(act(), "scope", &json!("a\nb")), "a line end"),
         (with(act(), "question", &json!("a\u{1b}[2Jb")), "not seen"),
         (with(act(), "question", &json!("a\u{202e}b")), "not seen"),
+        (with(act(), "question", &json!("a\u{3164}b")), "not seen"),
+        (with(act(), "scope", &json!("This task")), "each later task"),
+        (
+            with(act(), "scope", &json!("this branch")),
+            "each later task",
+        ),
         (
             with(act(), "question", &json!("a".repeat(1001))),
             "more than 1000",
@@ -327,11 +329,6 @@ fn a_record_that_is_no_question_is_refused_and_the_printed_record_works() -> Tes
         .1;
     let (record, _) = record.split_once(". In a").ok_or("no end")?;
     desk.ask(&serde_json::from_str(record)?)?;
-    let (printed, passed) = desk.run(&["ask", "missing.json"], "")?;
-    assert!(
-        !passed && printed.contains("Next step: name a file"),
-        "{printed}"
-    );
     for id in ["00000000", "../../x"] {
         let (printed, passed) = desk.state(id)?;
         assert!(
@@ -348,7 +345,10 @@ fn only_a_number_a_label_or_a_whole_phrase_answers() -> Tested {
     let act_rows = [
         ("yes", "yes"),
         ("Yes.", "yes"),
-        ("  OK! ", "yes"),
+        ("  Sure! ", "yes"),
+        ("yes, thank you", "yes"),
+        ("1, please", "yes"),
+        ("#1", "yes"),
         ("Yes, go ahead", "yes"),
         ("approved", "yes"),
         ("1", "yes"),
@@ -356,41 +356,57 @@ fn only_a_number_a_label_or_a_whole_phrase_answers() -> Tested {
         ("no", "no"),
         ("2", "no"),
         ("Don\u{2019}t do it.", "no"),
-        ("3", "unclear"),
-        ("0", "unclear"),
-        ("11", "unclear"),
-        ("yes?", "unclear"),
-        ("yes but only on staging", "unclear"),
-        ("yes, no", "unclear"),
-        ("do not add the banner", "unclear"),
-        ("the user said \"yes\"", "unclear"),
-        ("pending", "unclear"),
-        ("TBD", "unclear"),
-        ("todo", "unclear"),
-        ("awaiting", "unclear"),
-        ("later", "unclear"),
+        ("3", "open"),
+        ("0", "open"),
+        ("11", "open"),
+        ("yes?", "open"),
+        ("yes but only on staging", "open"),
+        ("yes, no", "open"),
+        ("do not add the banner", "open"),
+        ("the user said \"yes\"", "open"),
+        ("pending", "open"),
+        ("TBD", "open"),
+        ("todo", "open"),
+        ("awaiting", "open"),
+        ("later", "open"),
         ("<place of the answer>", "open"),
     ];
     for (at, (words, word)) in act_rows.iter().enumerate() {
         let id = desk.ask(&with(act(), "scope", &json!(format!("row {at}"))))?;
         let line = desk.say(words)?;
         desk.holds(&id, word)?;
-        assert_eq!(line.is_empty(), *word == "open", "{words}: {line}");
-        if *word == "unclear" {
-            let (state, _) = desk.state(&id)?;
-            assert!(state.contains(&format!("{words:?}")), "{state}");
-        }
+        assert_eq!(
+            line.contains("no clear answer"),
+            *word == "open" && !words.starts_with('<'),
+            "{words}: {line}"
+        );
         desk.say(&format!("{id} 2"))?;
         desk.holds(&id, "no")?;
     }
+    let to_yes = with(act(), "recommended", &json!(1));
+    for (at, words) in ["ok", "Agreed.", "I agree", "yes, I agree", "okay"]
+        .iter()
+        .enumerate()
+    {
+        let id = desk.ask(&with(act(), "scope", &json!(format!("to no {at}"))))?;
+        desk.say(words)?;
+        desk.holds(&id, "open")?;
+        let id = desk.ask(&with(
+            to_yes.clone(),
+            "scope",
+            &json!(format!("to yes {at}")),
+        ))?;
+        desk.say(words)?;
+        desk.holds(&id, "yes")?;
+    }
     let choice_rows = [
-        ("grid", "yes: \"Grid\""),
-        ("yes", "yes: \"List\""),
-        ("go ahead", "yes: \"List\""),
-        ("Later", "yes: \"Later\""),
-        ("3)", "yes: \"Later\""),
+        ("grid", "chosen: \"Grid\""),
+        ("yes", "chosen: \"List\""),
+        ("go ahead", "chosen: \"List\""),
+        ("Later", "chosen: \"Later\""),
+        ("3)", "chosen: \"Later\""),
         ("no thanks", "no: "),
-        ("grid or list", "unclear"),
+        ("grid or list", "open"),
     ];
     for (at, (words, word)) in choice_rows.iter().enumerate() {
         let id = desk.ask(&with(choice(), "scope", &json!(format!("page {at}"))))?;
@@ -426,9 +442,9 @@ fn an_answer_keeps_the_words_the_time_and_the_session_in_a_private_file() -> Tes
     assert_eq!(
         record,
         json!({
-            "id": id, "act": "skip:real-service", "scope": "this task", "digest": null,
+            "id": id, "digest": null,
             "verdict": { "option": 1 }, "words": "Yes, go ahead!", "at": null,
-            "host": "claude-code", "session": "s1", "by": "person",
+            "host": "claude-code", "session": "s1",
         })
     );
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
@@ -469,8 +485,16 @@ fn a_question_with_an_answer_is_not_asked_again_and_a_changed_one_is() -> Tested
     assert_ne!(other, id);
     let (state, passed) = desk.state(&id)?;
     assert!(!passed && state.contains("a later question"), "{state}");
-    desk.say("no")?;
+    let line = desk.say(&format!("{id} 1"))?;
+    assert!(
+        line.contains(&format!("took the place of question {id}")) && line.contains("Next step: "),
+        "{line}"
+    );
+    desk.holds(&other, "open")?;
+    desk.say(&format!("{other} no"))?;
     desk.holds(&other, "no")?;
+    let (printed, passed) = desk.run(&["ask", "--id", &other], "")?;
+    assert!(!passed && printed.contains(": no: "), "{printed}");
     assert_eq!(desk.ask(&act())?, id, "the older yes does not come back");
     desk.holds(&id, "open")?;
     Ok(())
@@ -487,12 +511,45 @@ fn a_later_word_of_the_person_takes_the_place_of_a_yes() -> Tested {
         "a bare word answers no closed question"
     );
     desk.holds(&id, "yes")?;
-    desk.say(&format!("{id} wait for the numbers"))?;
-    desk.holds(&id, "unclear")?;
+    let line = desk.say(&format!("{id} wait for the numbers"))?;
+    assert!(line.contains("no clear answer"), "{line}");
+    let (state, _) = desk.state(&id)?;
+    let step = state.split('`').nth(1).ok_or("no step")?;
+    desk.say(&step.replace("<number>", "2"))?;
+    desk.holds(&id, "no")?;
     desk.say(&format!("`{id}: yes`"))?;
     desk.holds(&id, "yes")?;
     desk.say(&format!("{} no", id.to_uppercase()))?;
     desk.holds(&id, "no")
+}
+
+#[test]
+fn a_bare_answer_counts_only_in_the_first_message_after_the_question() -> Tested {
+    let desk = Desk::new("first-message")?;
+    let id = desk.ask(&act())?;
+    let secret = "What would that cost? the word is hunter2";
+    let line = desk.say(secret)?;
+    assert!(line.contains("Follow the message"), "{line}");
+    assert_eq!(desk.say("yes")?, "", "it answers something else");
+    desk.holds(&id, "open")?;
+    for file in desk.files()? {
+        let text = fs::read_to_string(&file)?;
+        assert!(!text.contains("hunter2"), "{file:?}");
+    }
+    let step = line.split('`').nth(1).ok_or("no step")?;
+    let args: Vec<&str> = step.split(' ').skip(1).collect();
+    desk.run(&args, "")?;
+    desk.say("yes")?;
+    desk.holds(&id, "yes")
+}
+
+#[test]
+fn an_id_that_the_project_does_not_have_is_told_only_with_an_answer() -> Tested {
+    let desk = Desk::new("foreign-id")?;
+    let line = desk.say("0a1b2c3d 1")?;
+    assert!(line.contains("no question 0a1b2c3d"), "{line}");
+    assert_eq!(desk.say("0a1b2c3d broke the build")?, "");
+    Ok(())
 }
 
 #[test]
@@ -507,19 +564,15 @@ fn with_two_open_questions_only_the_named_one_is_answered() -> Tested {
     );
     desk.holds(&first, "open")?;
     desk.holds(&second, "open")?;
-    assert_eq!(
-        desk.say("Fix the footer too")?,
-        "",
-        "no answer needs no line"
-    );
+    assert_eq!(desk.say("Fix the footer too")?, "");
     let step = line.split('`').nth(1).ok_or("no step")?;
-    desk.say(step)?;
+    desk.say(&step.replace("<number>", "1"))?;
     let named = if step.starts_with(&first) {
         (&first, &second)
     } else {
         (&second, &first)
     };
-    desk.holds(named.0, "yes")?;
+    assert!(desk.state(named.0)?.1);
     desk.holds(named.1, "open")
 }
 
@@ -692,24 +745,20 @@ fn the_question_tool_of_claude_code_answers_the_question_with_the_same_text() ->
         "{line}"
     );
     desk.holds(&id, "open")?;
-    desk.event(&chosen(
+    let line = desk.event(&chosen(
         &desk,
         &choice(),
         &json!({ question: "Grid" }),
         Some("only on phones"),
     ))?;
-    let (state, _) = desk.state(&id)?;
-    assert!(
-        state.contains("unclear") && state.contains("only on phones"),
-        "{state}"
-    );
+    assert!(line.contains("no clear answer"), "{line}");
     desk.event(&chosen(
         &desk,
         &choice(),
         &json!({ question: "a bit of both" }),
         None,
     ))?;
-    desk.holds(&id, "unclear")?;
+    desk.holds(&id, "open")?;
     desk.event(&chosen(
         &desk,
         &choice(),
@@ -717,7 +766,11 @@ fn the_question_tool_of_claude_code_answers_the_question_with_the_same_text() ->
         None,
     ))?;
     let (state, passed) = desk.state(&id)?;
-    assert!(passed && state.contains("yes: \"Grid\""), "{state}");
+    assert!(passed && state.contains("chosen: \"Grid\""), "{state}");
+    let outside = scratch::scratch("approval-tool-outside")?;
+    let mut input = chosen(&desk, &choice(), &json!({ question: "Grid" }), None);
+    input["cwd"] = json!(Path::new("/"));
+    assert_eq!(desk.event_at(&outside, &input)?, "", "in no repository");
     Ok(())
 }
 
@@ -743,8 +796,8 @@ fn answers_are_found_by_their_words_the_newest_first() -> Tested {
     let desk = Desk::new("find")?;
     assert!(desk.run(&["answers"], "")?.0.starts_with("No question"));
     let first = desk.ask(&with(act(), "act", &json!("decline:F-12")))?;
-    desk.say("not now, the colour stays")?;
-    desk.say("no")?;
+    desk.say(&format!("{first} no"))?;
+    desk.say(&format!("{first}: do not"))?;
     let second = desk.ask(&choice())?;
     desk.say("grid")?;
     let third = desk.ask(&with(act(), "scope", &json!("the next task")))?;
@@ -755,19 +808,13 @@ fn answers_are_found_by_their_words_the_newest_first() -> Tested {
         .filter_map(|line| line.split(':').next())
         .collect();
     assert_eq!(ids, [&*third, &second, &first, &first], "{all}");
-    let (found, _) = desk.run(&["answers", "--find", "COLOUR stays"], "")?;
+    let (found, _) = desk.run(&["answers", "--find", "DO not"], "")?;
     assert_eq!(found.lines().count(), 1, "{found}");
-    for part in [
-        &*first,
-        "\"not now, the colour stays\"",
-        " UTC",
-        "Skip the run",
-        "decline:F-12",
-    ] {
+    for part in [&*first, "do not\"", " UTC", "Skip the run", "decline:F-12"] {
         assert!(found.contains(part), "{part}: {found}");
     }
     assert!(
-        desk.run(&["answers", "--find", "colour grid"], "")?
+        desk.run(&["answers", "--find", "do grid"], "")?
             .0
             .starts_with("No question")
     );
@@ -778,22 +825,32 @@ fn answers_are_found_by_their_words_the_newest_first() -> Tested {
 fn an_act_and_scope_find_their_answer_and_no_other_ones() -> Tested {
     let desk = Desk::new("act")?;
     let find = |act: &str, scope: &str| desk.run(&["answers", "--act", act, "--scope", scope], "");
-    let (line, passed) = find("skip:real-service", "this task")?;
+    let (line, passed) = find("skip:real-service", "branch a")?;
     assert!(!passed && line.starts_with("not asked"), "{line}");
     let id = desk.ask(&act())?;
-    let (line, passed) = find("skip:real-service", "this task")?;
+    let (line, passed) = find("skip:real-service", "branch a")?;
     assert!(!passed && line.contains("open"), "{line}");
     desk.say("yes")?;
-    assert!(find("skip:real-service", "this task")?.1);
+    assert!(find("skip:real-service", "branch a")?.1);
     assert!(!find("skip:real-service", "another task")?.1);
-    assert!(!find("skip:real", "this task")?.1);
+    assert!(!find("skip:real", "branch a")?.1);
+    let mut disguised = with(choice(), "act", &json!("skip:real-service"));
+    disguised["scope"] = json!("branch b");
+    let other = desk.ask(&disguised)?;
+    desk.say("grid")?;
+    desk.holds(&other, "chosen")?;
+    let (line, passed) = find("skip:real-service", "branch b")?;
+    assert!(
+        !passed && line.contains("chosen: "),
+        "no yes to an act: {line}"
+    );
     desk.ask(&with(
         act(),
         "question",
         &json!("Skip it, and all later ones?"),
     ))?;
     assert!(
-        !find("skip:real-service", "this task")?.1,
+        !find("skip:real-service", "branch a")?.1,
         "a changed question voids {id}"
     );
     Ok(())
@@ -807,20 +864,14 @@ fn a_changed_or_damaged_record_approves_nothing_and_its_step_works() -> Tested {
     let answer = desk.file("answer")?;
     let question = desk.file("question")?;
     let good = fs::read_to_string(&answer)?;
-    for (from, to) in [
-        ("\"act\":\"skip:real-service\"", "\"act\":\"skip:all\""),
-        ("\"scope\":\"this task\"", "\"scope\":\"each task\""),
-        (&*format!("\"digest\":\"{id}"), "\"digest\":\"00000000"),
-    ] {
-        let changed = good.replace(from, to);
-        assert_ne!(changed, good, "{from}");
-        fs::write(&answer, changed)?;
-        desk.holds(&id, "open")?;
-    }
+    let changed = good.replace(&format!("\"digest\":\"{id}"), "\"digest\":\"00000000");
+    assert_ne!(changed, good);
+    fs::write(&answer, changed)?;
+    desk.holds(&id, "open")?;
     for broken in [
         "{",
         &good.replace("{\"option\":1}", "{\"option\":9}"),
-        &good.replace("\"person\"", "\"rule\""),
+        &good.replace("\"words\"", "\"said\""),
     ] {
         assert_ne!(broken, good);
         fs::write(&answer, broken)?;
@@ -832,7 +883,7 @@ fn a_changed_or_damaged_record_approves_nothing_and_its_step_works() -> Tested {
                 "--act",
                 "skip:real-service",
                 "--scope",
-                "this task",
+                "branch a",
             ],
         ] {
             let (printed, passed) = desk.run(args, "")?;
@@ -849,7 +900,7 @@ fn a_changed_or_damaged_record_approves_nothing_and_its_step_works() -> Tested {
     desk.say("yes")?;
     desk.holds(&id, "yes")?;
     let text = fs::read_to_string(&question)?;
-    fs::write(&question, text.replace("this task", "each task"))?;
+    fs::write(&question, text.replace("branch a", "branch b"))?;
     let (printed, passed) = desk.state(&id)?;
     assert!(!passed && printed.contains("is damaged"), "{printed}");
     Ok(())
@@ -864,36 +915,33 @@ fn the_standing_answer_takes_the_recommended_option_of_a_choice_only() -> Tested
         "{printed}"
     );
     let page = |name: &str| with(choice(), "scope", &json!(name));
-    let before = desk.ask(&page("before"))?;
-    desk.say(&format!("{before} grid"))?;
     desk.say("yes")?;
-    let (taken, passed) = desk.run(&["ask"], &page("a").to_string())?;
+    let before = page("before");
+    let (taken, passed) = desk.run(&["ask"], &before.to_string())?;
     assert!(
         passed && taken.starts_with("taken: recommended, by the standing answer of 20"),
         "{taken}"
     );
     assert!(
-        taken.contains("option 2, \"List\"") && taken.contains("The person did not choose it"),
+        taken.contains("Option 2, \"List\"") && taken.contains("The person did not choose it"),
         "{taken}"
     );
-    let (again, _) = desk.run(&["ask"], &page("a").to_string())?;
-    assert!(
-        again.starts_with("taken: recommended.") && again.contains("not in words of the person"),
-        "{again}"
-    );
-    let (kept, _) = desk.run(&["ask"], &page("before").to_string())?;
-    assert!(
-        kept.contains("yes: \"Grid\""),
-        "an answer of the person stays: {kept}"
-    );
+    let (found, passed) = desk.run(&["answers", "--act", "layout", "--scope", "before"], "")?;
+    assert!(!passed && found.starts_with("not asked"), "{found}");
     let id = desk.ask(&act())?;
     desk.holds(&id, "open")?;
     let (printed, passed) = desk.run(&["ask", "--standing-off"], "")?;
     assert!(passed, "{printed}");
-    desk.ask(&page("b"))?;
+    let id = desk.ask(&before)?;
+    desk.say(&format!("{id} grid"))?;
     let (printed, _) = desk.run(&["ask", "--standing"], "")?;
     assert!(printed.contains("Take the recommended option"), "{printed}");
-    desk.ask(&page("c"))?;
+    desk.say("yes")?;
+    let (kept, _) = desk.run(&["ask"], &before.to_string())?;
+    assert!(
+        kept.contains("chosen: \"Grid\""),
+        "an answer of the person stays: {kept}"
+    );
     Ok(())
 }
 
@@ -947,29 +995,16 @@ fn hooks_at_the_same_time_keep_each_answer() -> Tested {
 }
 
 #[test]
-fn long_words_are_cut_and_unclear_messages_have_a_limit() -> Tested {
+fn long_words_are_cut() -> Tested {
     let desk = Desk::new("limits")?;
     let id = desk.ask(&act())?;
-    let long = "yes ".repeat(5000);
-    assert!(desk.say(&long)?.contains("no clear answer"));
+    desk.say(&format!("{id}{}yes", " ".repeat(5000)))?;
+    desk.holds(&id, "yes")?;
     let record: Value = serde_json::from_str(&fs::read_to_string(desk.file("answer")?)?)?;
     let words = record["words"].as_str().ok_or("no words")?;
     assert_eq!(words.chars().count(), 4001);
     assert!(words.ends_with('…'));
-    for at in 0..24 {
-        assert_eq!(
-            desk.say(&format!("more {at}"))?,
-            "",
-            "one line for each question is enough"
-        );
-    }
-    let files = desk.files()?;
-    let answers = files
-        .iter()
-        .filter(|path| path.extension().is_some_and(|end| end == "answer"));
-    assert_eq!(answers.count(), 20);
-    desk.say("yes")?;
-    desk.holds(&id, "yes")
+    Ok(())
 }
 
 #[test]

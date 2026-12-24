@@ -66,7 +66,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 return Some(refusal.text());
             }
             for mut made in values::calls(&reading, call, &mut left) {
-                if let Some(refusal) = record::judge(&text, &reading, &made) {
+                if let Some(refusal) = record::judge(&text, &made) {
                     return Some(refusal.text());
                 }
                 staging.see(&reading, call, &made);

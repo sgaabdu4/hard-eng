@@ -5,15 +5,13 @@ mod shelf;
 use question::{Kind, Question};
 use reader::Verdict;
 use serde_json::Value;
-use shelf::{Asked, By, Reply, Session, Shelf, State, now};
+use shelf::{Asked, Reply, Session, Shelf, State, now};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 const MOST_INPUT: u64 = 16 * 1024;
 const MOST_WORDS: usize = 4000;
-/// How many unclear messages one question keeps.
-const MOST_UNCLEAR: usize = 20;
 
 /// The answer to one question.
 pub struct Given {
@@ -21,19 +19,19 @@ pub struct Given {
     pub question: String,
     /// The label of the chosen option.
     pub option: Option<String>,
-    /// The exact words of the person; empty for an answer by rule.
+    /// The exact words of the person.
     pub words: String,
     /// Milliseconds since 1970.
     pub at: u64,
-    pub by_rule: bool,
 }
 
 /// What is known of one act in one scope. Only `Yes` approves.
 pub enum Answer {
     NotAsked,
     Open(String),
-    Unclear(Given),
     No(Given),
+    /// The chosen option of a `choice`, which approves no act.
+    Chosen(Given),
     Yes(Given),
 }
 
@@ -50,7 +48,7 @@ pub fn find(root: &Path, act: &str, scope: &str) -> Result<Answer, String> {
 fn answer(question: &Question, reply: Reply) -> Answer {
     let option = match reply.verdict {
         Verdict::Option(number) => question.option(number),
-        _ => None,
+        Verdict::Refusal => None,
     };
     let given = Given {
         id: reply.id,
@@ -58,13 +56,10 @@ fn answer(question: &Question, reply: Reply) -> Answer {
         option: option.map(|option| option.label.clone()),
         words: reply.words,
         at: reply.at,
-        by_rule: reply.by == By::Rule,
     };
     match reply.verdict {
-        Verdict::Unclear => Answer::Unclear(given),
-        Verdict::Option(number) if number == 1 || question.kind == Kind::Choice => {
-            Answer::Yes(given)
-        }
+        Verdict::Option(_) if question.kind == Kind::Choice => Answer::Chosen(given),
+        Verdict::Option(1) => Answer::Yes(given),
         _ => Answer::No(given),
     }
 }
@@ -84,7 +79,7 @@ fn date(at: u64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
 }
 
-const USAGE: &str = "usage: hard-eng ask [<file>] | ask --id <id> | ask --standing | ask --standing-off | answers [--find <words>] | answers --id <id> | answers --act <act> --scope <scope>";
+const USAGE: &str = "usage: hard-eng ask < <record> | ask --id <id> | ask --standing | ask --standing-off | answers [--find <words>] | answers --id <id> | answers --act <act> --scope <scope>";
 
 pub(crate) fn command(words: &[&str]) -> ExitCode {
     let done = match words {
@@ -92,17 +87,16 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         ["ask", "--standing"] => ask(&Question::standing()),
         ["ask", "--standing-off"] => standing_off(),
         ["ask", "--id", id] => stored(id).and_then(|(_, asked)| ask(&asked.question)),
-        ["ask", file] if !file.starts_with('-') => std::fs::File::open(file)
-            .map_err(|why| {
-                format!("{file:?} cannot be read: {why}. Next step: name a file with the record, or give the record on standard input.")
-            })
-            .and_then(read)
-            .and_then(|text| ask(&Question::read(&text)?)),
         ["answers"] => list(""),
         ["answers", "--find", words] => list(words),
         ["answers", "--id", id] => stored(id).and_then(|(shelf, asked)| {
             Ok(match shelf.state(&asked)? {
-                State::Answered(reply) => told(&answer(&asked.question, reply)),
+                State::Answered(reply) => {
+                    let answer = answer(&asked.question, reply);
+                    let is_chosen = matches!(answer, Answer::Chosen(_));
+                    let (line, passed) = told(&answer);
+                    (line, passed || is_chosen)
+                }
                 State::Open => told(&Answer::Open(asked.question.id())),
                 State::Replaced => (format!("{id}: no answer counts, because a later question on the same act and scope took its place. Next step: {}", again(id)), false),
             })
@@ -164,30 +158,31 @@ fn stored(id: &str) -> Result<(Shelf, Asked), String> {
 /// What one answer says, and the step after it.
 fn parts(answer: &Answer) -> (String, String) {
     let source = |given: &Given| {
-        let words = if given.by_rule {
-            "by the rule of the standing answer, not in words of the person".into()
-        } else {
-            format!("in the words {:?}", given.words)
-        };
         let option = given.option.as_ref().map(|label| format!("{label:?}, "));
-        format!("{}{words}, {}", option.unwrap_or_default(), date(given.at))
+        let option = option.unwrap_or_default();
+        format!("{option}in the words {:?}, {}", given.words, date(given.at))
+    };
+    let change = |given: &Given| {
+        format!(
+            "To change the answer, the person writes `{} <number>`.",
+            given.id
+        )
     };
     match answer {
         Answer::Yes(given) => (
             format!("{}: yes: {}", given.id, source(given)),
-            "do what the question names, and nothing more.".into(),
+            format!(
+                "do what the question names, and nothing more. {}",
+                change(given)
+            ),
+        ),
+        Answer::Chosen(given) => (
+            format!("{}: chosen: {}", given.id, source(given)),
+            format!("do that option. {}", change(given)),
         ),
         Answer::No(given) => (
             format!("{}: no: {}", given.id, source(given)),
-            "leave the act undone.".into(),
-        ),
-        Answer::Unclear(given) => (
-            format!(
-                "{}: unclear, so it approves nothing: {}",
-                given.id,
-                source(given)
-            ),
-            again(&given.id),
+            format!("leave it undone. {}", change(given)),
         ),
         Answer::Open(id) => (format!("{id}: open, with no answer yet"), again(id)),
         Answer::NotAsked => (
@@ -225,50 +220,29 @@ fn ask(question: &Question) -> Result<(String, bool), String> {
         .as_ref()
         .map(|asked| shelf.state(asked))
         .transpose()?;
-    let is_standing = *question == Question::standing();
-    match &state {
-        Some(State::Answered(reply))
-            if reply.verdict != Verdict::Unclear && !(is_standing && reply.by == By::Rule) =>
-        {
-            let (text, _) = told(&answer(question, reply.clone()));
-            let taken = if reply.by == By::Rule {
-                "taken: recommended. "
-            } else {
-                ""
-            };
-            return Ok((
-                format!("{taken}The question is not asked again. {text}"),
-                true,
-            ));
-        }
-        _ => {}
+    if let Some(State::Answered(reply)) = state {
+        let answer = answer(question, reply);
+        let (text, _) = told(&answer);
+        let is_no = matches!(answer, Answer::No(_));
+        return Ok((format!("The question is not asked again. {text}"), !is_no));
     }
     let standing = Question::standing();
-    let rule = if question.kind == Kind::Choice {
-        shelf.newest(&standing.act, &standing.scope)?
-    } else {
-        None
-    };
-    if !state.is_some_and(|state| state.is_open()) {
-        shelf.ask(question)?;
-    }
-    if let Some((_, Some(yes))) = rule
-        && yes.by == By::Person
-        && yes.verdict == Verdict::Option(1)
+    if question.kind == Kind::Choice
+        && let Answer::Yes(yes) = find(Path::new("."), &standing.act, &standing.scope)?
     {
-        let verdict = Verdict::Option(question.recommended);
-        shelf.keep(&reply(question, verdict, By::Rule, "", ("", "")))?;
-        let label = question
-            .option(question.recommended)
-            .map_or("", |option| &option.label);
+        let option = question.option(question.recommended);
         return Ok((
             format!(
-                "taken: recommended, by the standing answer of {}. Question {id}: option {}, {label:?}. The person did not choose it. Next step: do it, and name it in your report.",
+                "taken: recommended, by the standing answer of {}. Option {}, {:?}. The person did not choose it, and nothing is stored. Next step: do it, and name it in your report.",
                 date(yes.at),
-                question.recommended
+                question.recommended,
+                option.map_or("", |option| &option.label)
             ),
             true,
         ));
+    }
+    if !matches!(state, Some(State::Open)) {
+        shelf.ask(question)?;
     }
     let session = own_session();
     if let Some(session) = &session {
@@ -292,31 +266,12 @@ fn standing_off() -> Result<(String, bool), String> {
     let shelf = Shelf::of(Path::new("."))?;
     let question = Question::standing();
     if shelf.asked(&question.id())?.is_some() {
-        shelf.keep(&reply(&question, Verdict::Refusal, By::Rule, "", ("", "")))?;
+        shelf.ask(&question)?;
     }
     Ok((
-        "The standing answer is off. Each choice is asked again.".into(),
+        "The standing answer is off. The person is asked each new choice.".into(),
         true,
     ))
-}
-
-fn reply(question: &Question, verdict: Verdict, by: By, words: &str, from: (&str, &str)) -> Reply {
-    let mut kept: String = words.chars().take(MOST_WORDS).collect();
-    if kept.len() < words.len() {
-        kept.push('…');
-    }
-    Reply {
-        id: question.id(),
-        act: question.act.clone(),
-        scope: question.scope.clone(),
-        digest: question.digest(),
-        verdict,
-        words: kept,
-        at: now(),
-        host: from.0.to_owned(),
-        session: from.1.to_owned(),
-        by,
-    }
 }
 
 /// Each question and answer with the words in it, the newest first.
@@ -370,9 +325,13 @@ fn list(words: &str) -> Result<(String, bool), String> {
     Ok((lines.join("\n"), is_whole))
 }
 
-/// Whether a client that gets these words as a message can take them as an answer.
-pub(crate) fn reads_as_answer(words: &str) -> bool {
-    reader::named(words).is_some() || reader::agrees(&reader::plain(words))
+/// Whether a client that gets these words as a message can take them as an answer. A bare answer counts only in a session that goes on.
+pub(crate) fn reads_as_answer(words: &str, goes_on: bool) -> bool {
+    let is_answer = |words: &str| {
+        let words = reader::plain(words);
+        reader::number(&words).is_some() || reader::agrees(&words)
+    };
+    reader::named(words).is_some_and(|(_, rest)| is_answer(rest)) || goes_on && is_answer(words)
 }
 
 /// An event of a client with words of the person.
@@ -397,8 +356,9 @@ impl Heard<'_> {
             .unwrap_or_else(|why| Some(unstored(&why)))
     }
 
+    /// Each message of the person ends the time in which a bare answer counts.
     fn answered(&self, words: &str) -> Result<Option<String>, String> {
-        let open = Session::of(self.session)?.open()?;
+        let open = Session::of(self.session)?.close()?;
         if let Some((id, rest)) = reader::named(words) {
             let own = open.iter().find(|(_, asked)| asked.question.id() == id);
             if let Some((shelf, asked)) = own {
@@ -409,17 +369,19 @@ impl Heard<'_> {
             {
                 return self.store(&shelf, &asked, reader::read(&asked.question, rest), words);
             }
+            if open.is_empty() && reads_as_answer(words, false) {
+                return Err(format!(
+                    "this project has no question {id}. Next step: ask the person to write it in a session of the project that asked."
+                ));
+            }
         }
         if let [(shelf, asked)] = &*open {
             let verdict = reader::read(&asked.question, words);
             return self.store(shelf, asked, verdict, words);
         }
-        let is_answer = open
-            .iter()
-            .any(|(_, asked)| reader::read(&asked.question, words) != Verdict::Unclear);
         let ids: Vec<String> = open.iter().map(|(_, asked)| asked.question.id()).collect();
-        Ok(is_answer.then(|| {
-            format!("Hard Eng: {} questions are open ({}), so the person's {:?} answers none of them. Next step: ask the person to answer with the id, such as `{} 1`.", ids.len(), ids.join(", "), words.trim(), ids.first().map_or("", String::as_str))
+        Ok(ids.first().map(|first| {
+            format!("Hard Eng: {} questions are open ({}), and the person's message answers none of them by its id. Follow the message. If you still need the answers, ask the person to answer with the id, such as `{first} <number>`.", ids.len(), ids.join(", "))
         }))
     }
 
@@ -427,46 +389,44 @@ impl Heard<'_> {
         &self,
         shelf: &Shelf,
         asked: &Asked,
-        verdict: Verdict,
+        verdict: Option<Verdict>,
         words: &str,
     ) -> Result<Option<String>, String> {
         let question = &asked.question;
         let id = question.id();
+        let Some(verdict) = verdict else {
+            return Ok(Some(format!(
+                "Hard Eng: the person's message is no clear answer to question {id}, so it approves nothing. Follow the message. If you still need the answer, {}",
+                again(&id)
+            )));
+        };
         if self
             .transcript
             .is_some_and(|path| reader::is_scheduled(path, words))
         {
-            return Ok(Some(unstored(&format!(
+            return Err(format!(
                 "a tool call of this session gave the same words as a prompt, so question {id} is still open. Next step: ask the person to answer with `{id} <number>`."
-            ))));
+            ));
         }
-        if verdict == Verdict::Unclear {
-            let replies = shelf.replies(question)?;
-            let unclear = replies
-                .iter()
-                .filter(|reply| reply.verdict == Verdict::Unclear);
-            let is_first = replies
-                .last()
-                .is_none_or(|reply| reply.verdict != Verdict::Unclear || reply.at < asked.at);
-            if !is_first && unclear.count() >= MOST_UNCLEAR {
-                return Ok(None);
-            }
-            shelf.keep(&reply(
-                question,
-                verdict,
-                By::Person,
-                words,
-                (self.host, self.session),
-            ))?;
-            return Ok(is_first.then(|| format!("Hard Eng: the person's message is no clear answer to question {id}, so it approves nothing. Follow the message. If you still need the answer, {}", again(&id))));
+        if matches!(shelf.state(asked)?, State::Replaced) {
+            return Err(format!(
+                "a later question on the same act and scope took the place of question {id}. Next step: {}",
+                again(&id)
+            ));
         }
-        let reply = reply(
-            question,
+        let mut kept: String = words.chars().take(MOST_WORDS).collect();
+        if kept.len() < words.len() {
+            kept.push('…');
+        }
+        let reply = Reply {
+            id,
+            digest: question.digest(),
             verdict,
-            By::Person,
-            words,
-            (self.host, self.session),
-        );
+            words: kept,
+            at: now(),
+            host: self.host.to_owned(),
+            session: self.session.to_owned(),
+        };
         shelf.keep(&reply)?;
         let (text, _) = told(&answer(question, reply));
         Ok(Some(format!(
@@ -505,7 +465,9 @@ impl Heard<'_> {
         words: &str,
         notes: Option<&str>,
     ) -> Result<Option<String>, String> {
-        let shelf = Shelf::of(self.cwd)?;
+        let Ok(shelf) = Shelf::of(self.cwd) else {
+            return Ok(None);
+        };
         let mut same = Vec::new();
         for asked in shelf.all() {
             let asked = asked?;
@@ -531,14 +493,7 @@ impl Heard<'_> {
                 "the tool showed other labels than question {id} has. Next step: ask again with exactly the labels of `hard-eng ask --id {id}`."
             ));
         }
-        match notes {
-            Some(notes) => self.store(
-                &shelf,
-                asked,
-                Verdict::Unclear,
-                &format!("{words}\n{notes}"),
-            ),
-            None => self.store(&shelf, asked, reader::read(&asked.question, words), words),
-        }
+        let verdict = reader::read(&asked.question, words).filter(|_| notes.is_none());
+        self.store(&shelf, asked, verdict, words)
     }
 }

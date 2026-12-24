@@ -33,7 +33,7 @@ pub(super) struct Question {
 /// Characters that change what a terminal or a person sees around them.
 fn is_hidden(c: char) -> bool {
     c.is_control()
-        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{feff}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+        || matches!(c, '\u{ad}' | '\u{61c}' | '\u{feff}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}')
 }
 
 impl Question {
@@ -103,6 +103,14 @@ impl Question {
                 "an act that starts with `standing:` is kept for `hard-eng ask --standing`".into(),
             );
         }
+        if ["this task", "this branch", "this session", "this change"]
+            .contains(&&*self.scope.to_lowercase())
+        {
+            return Some(format!(
+                "the scope {:?} fits each later task too, so name the one that you mean, such as `branch fix/login`",
+                self.scope
+            ));
+        }
         let labels: Vec<String> = self
             .options
             .iter()
@@ -168,4 +176,4 @@ impl Question {
     }
 }
 
-pub(super) const FORM: &str = r#"Next step: correct the record and run the command again. A record that works: {"act": "skip:real-service", "scope": "this task", "question": "Skip the run against the real service?", "options": [{"label": "Yes", "consequence": "The change ships without that run."}, {"label": "No", "consequence": "The task waits for the service."}], "recommended": 2, "kind": "act"}. In a `choice`, no label starts with yes or no."#;
+pub(super) const FORM: &str = r#"Next step: correct the record and run the command again. A record that works: {"act": "skip:real-service", "scope": "branch fix/login", "question": "Skip the run against the real service?", "options": [{"label": "Yes", "consequence": "The change ships without that run."}, {"label": "No", "consequence": "The task waits for the service."}], "recommended": 2, "kind": "act"}. In a `choice`, no label starts with yes or no."#;

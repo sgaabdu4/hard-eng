@@ -424,7 +424,7 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 - staging without a path: `git add -A`, `git add .`, `git add -u`, `git commit -a` and `git stash -u`, because each also takes the changes of another agent in the folder. A named path passes. So does a command that makes the repository itself with `git init`, `git clone` or `git worktree add`, that goes to a folder for temporary files, or that sets `GIT_INDEX_FILE`;
 - a deploy or a change of production settings with `supabase`, `vercel`, `netlify`, `firebase`, `wrangler`, `fly`, `eas`, `fastlane`, `terraform`, `kubectl` or `gh secret set`, also through a package runner such as `npx`. `src/guard/deploy.rs` holds the list. `--dry-run`, `--help` and local forms pass;
 - a wait in the foreground: a `sleep` of 30 seconds or more, and a loop in which one `sleep` can come to more than 60 seconds over all rounds. A command in the background (`&`, or `run_in_background: true`) and one under `timeout` of less than 30 seconds pass;
-- an answer in the name of the person: `hard-eng hook`, a write into the `answers` folder of the data folder, and `claude` or `codex` with words that are an agreement or start with the id of a question. Reading the folder passes;
+- an answer in the name of the person: `hard-eng hook`, a write into the `answers` folder of the data folder by its name, and `claude` or `codex` with the id of a question and an answer, or with a bare answer in a session that goes on (`--resume`). Reading the folder passes;
 - a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;
 - a part that the grammar cannot read, when it holds `git`, `gh` or `glab` and after it a word that one of these refusals can follow from.
 
@@ -440,12 +440,12 @@ Time for the other events, on a machine of the same kind that also ran other wor
 
 A yes counts only as a record of the person's own answer. `hard-eng ask` stores a question, and only the hook stores an answer, from the event in which the client gives the person's words. An agent cannot give an answer as an argument.
 
-`hard-eng ask` reads one question as JSON on standard input, and `hard-eng ask <file>` from a file:
+`hard-eng ask` reads one question as JSON on standard input:
 
 ```json
 {
   "act": "skip:real-service",
-  "scope": "this task",
+  "scope": "branch fix/login",
   "question": "Skip the run against the real service?",
   "options": [
     { "label": "Yes", "consequence": "The change ships without that run." },
@@ -456,21 +456,21 @@ A yes counts only as a record of the person's own answer. `hard-eng ask` stores 
 }
 ```
 
-- `act` is what the yes covers, and `scope` is where it holds. `recommended` is the number of an option, from 1.
+- `act` is what the yes covers, and `scope` is where it holds. A scope such as `this task` is refused, because it would fit each later task too. `recommended` is the number of an option, from 1.
 - `kind` is `act` or `choice`, and `act` when it is absent. In an act, the label of option 1 starts with `Yes`, and no other label does. In a choice, no label starts with yes or no.
 - The command prints an id and the text for the person, with numbers and the mark `(recommended)`. The id comes from the content, so the same question finds its answer and is not asked again. `hard-eng ask --id <id>` prints the text again.
 
-**Reader.** A message is a clear answer when it is only the number, the exact label, or one of the phrases of agreement or refusal in `src/approval/reader.rs`, also after the id (`3f2a91bc 2`). Case, commas and a full stop or exclamation mark at the end do not count. An agreement means option 1 of an act and the recommended option of a choice. Every other message to a session with one open question is stored word for word as unclear and approves nothing; the question stays open. With more than one open question in the session, an answer needs the id, and the agent gets one line that says so. An answer with the id counts from each session of the project, also when the question has an answer already. The newest answer holds.
+**Reader.** A message is a clear answer when it is only the number, the exact label, or one of the phrases of agreement or refusal in `src/approval/reader.rs`, also after the id (`3f2a91bc 2`). Case, commas and a full stop or exclamation mark at the end do not count. An agreement means option 1 of an act and the recommended option of a choice. In an act whose recommended option is not the yes, `ok`, `okay` and `agreed` are no clear answer. A bare answer counts only in the first message of the person after the question was printed in the session. Every other message approves nothing, and nothing of it is stored; the agent gets one line that says so, and `hard-eng ask --id <id>` starts anew. With more than one open question in the session, an answer needs the id. An answer with the id counts at any time and from each session of the project, also when the question has an answer already. The newest answer holds.
 
 **Who speaks.** An event with `agent_id` is not read. A message that starts with a tag (`<task-notification>`, `<cross-session-message>`, `<system-reminder>`) or with a known notice of another session or agent is not stored. A message with the same words as the `prompt` of a tool call in the transcript of Claude Code, such as a scheduled task, is not stored, and the agent gets a line that says so. A message that the person types during a turn arrives in the same event: this was seen in a run of Claude Code 2.1.357, and is so in the source of Codex.
 
-**Question tool.** In Claude Code, `AskUserQuestion` answers a stored question when its text and its labels are those of the question. Only `tool_response` is read, never the input that the agent wrote. An answer with a note of the person is unclear.
+**Question tool.** In Claude Code, `AskUserQuestion` answers a stored question when its text and its labels are those of the question. Only `tool_response` is read, never the input that the agent wrote. An answer with a note of the person is no clear answer.
 
-**Record.** Each answer is one file with mode 0600 in `answers/<project>` of the data folder. It holds the id, act, scope, option, exact words, time, client, session and the digest of the question. `<project>` is the digest of the Git common folder, so each worktree and session of the clone reads it. An answer does not count for a question with another text, act or scope. When a later question has the same act and scope, only that one counts. A damaged file is named and approves nothing.
+**Record.** Each answer is one file with mode 0600 in `answers/<project>` of the data folder. It holds the id, option, exact words, time, client, session and the digest of the question. `<project>` is the digest of the Git common folder, so each worktree and session of the clone reads it. An answer does not count for a question with another text, act or scope. When a later question has the same act and scope, only that one counts and can be answered. A damaged file is named and approves nothing.
 
-**Reading.** `hard-eng answers` lists each answer and each open question, the newest first, and `--find <words>` only those that hold all the words. `hard-eng answers --id <id>` and `hard-eng answers --act <act> --scope <scope>` print one line and end with 0 for a yes and for a chosen option of a choice, and with 1 for everything else.
+**Reading.** `hard-eng answers` lists each answer and each open question, the newest first, and `--find <words>` only those that hold all the words. `hard-eng answers --id <id>` and `hard-eng answers --act <act> --scope <scope>` print one line. They end with 0 for a yes to an act and with 1 for everything else, except that `--id` also ends with 0 for the chosen option of a choice. A chosen option never counts as a yes to its act.
 
-**Standing answer.** `hard-eng ask --standing` asks "Take the recommended option from now on?". After a yes, `hard-eng ask` takes the recommended option of each new `choice` in this project and prints `taken: recommended, by the standing answer of <date>`. The record says that a rule took it and holds no words of the person. An `act` is always asked. `hard-eng ask --standing-off` ends it.
+**Standing answer.** `hard-eng ask --standing` asks "Take the recommended option from now on?". After a yes, `hard-eng ask` takes the recommended option of each new `choice` in this project and prints `taken: recommended, by the standing answer of <date>`. Nothing is stored, and an answer of the person goes first. An `act` is always asked. `hard-eng ask --standing-off` ends it.
 
 Time, with a release build on Linux x86-64 with 4 processors that also ran other work, three sets of 20 runs each, and 300 stored answers: a message with no open question has a median of at most 4.0 ms and a worst run of 7.7 ms, and starts no program. `hard-eng answers --find` has a median of at most 12 ms.
 
