@@ -977,8 +977,8 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
 
 def release_findings(
     root: Path, ci: dict[str, str], gates: str = ""
-) -> tuple[list[str], list[str]]:
-    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`. Second, in the release flow, the staging deploys that no one run owns."""
+) -> tuple[list[str], list[str], list[str]]:
+    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`. Second, in the release flow, the staging deploys that no one run owns, and third, why."""
     from importlib.util import find_spec
 
     from forge import release_branch
@@ -1006,8 +1006,9 @@ def release_findings(
     if first and base == release:
         hits.append(move_steps(first, release))
     owners: list[str] = []
+    why: list[str] = []
     if documents:
         from release_owner import owner_hits
 
-        owners = owner_hits(documents)
-    return hits + staged_hits, owners
+        owners, why = owner_hits(documents, base, release)
+    return hits + staged_hits, owners, why

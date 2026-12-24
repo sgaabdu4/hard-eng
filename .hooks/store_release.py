@@ -29,16 +29,19 @@ def release_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str
 
     hits: list[str] = []
     owners: list[str] = []
+    why: list[str] = []
     if production:
         deploys = {
             name: texts[name]
             for name, text in ci.items()
             if "production" in text or "staging" in text or "preview" in text
         }
-        hits, owners = release_findings(root, deploys, gates)
+        hits, owners, why = release_findings(root, deploys, gates)
     moved = any("Move to the release flow" in hit for hit in hits)
     hits += codemagic_hits(root, store, gates, moved)
-    found = [(RELEASE_HEADER, hits), (OWNER_HEADER, owners)]
+    # The reasons stand in the header, which no record holds: a recorded line stays the same when another job or file changes.
+    header = "".join([OWNER_HEADER, *(f"\n  Why: {reason}" for reason in why)])
+    found = [(RELEASE_HEADER, hits), (header, owners)]
     return [(header, lines) for header, lines in found if lines]
 
 
@@ -116,12 +119,33 @@ def started(triggering: object, release: str) -> tuple[list[str], bool]:
     return ways, from_release
 
 
+def parts(condition: str, joint: str) -> list[str] | None:
+    """The parts that `joint` joins at the top level; None when a quote or bracket does not close."""
+    from release_deploys import cut_points, unwrapped
+
+    text = unwrapped(condition.strip())
+    cuts = cut_points(text, joint)
+    if cuts is None:
+        return None
+    starts = [0, *(at + len(joint) for at in cuts)]
+    ends = [*cuts, len(text)]
+    return [unwrapped(text[a:b].strip()) for a, b in zip(starts, ends, strict=True)]
+
+
 def guarded(body: dict[object, object], release: str) -> bool:
-    """Whether the workflow's `when` condition is exactly the one that skips every build but one of the release branch."""
+    """Whether one part of the workflow's `when` condition, joined by `&&` or `and` alone, skips every build but one of the release branch."""
     when = body.get("when")
     condition = when.get("condition") if isinstance(when, dict) else None
     exact = (GUARD.format(release), GUARD.format(release).replace('"', "'"))
-    return isinstance(condition, str) and condition.strip() in exact
+    if not isinstance(condition, str):
+        return False
+    if any(len(parts(condition, joint) or []) != 1 for joint in ("||", " or ")):
+        return False
+    return any(
+        arm in exact
+        for part in parts(condition, "&&") or []
+        for arm in parts(part, " and ") or []
+    )
 
 
 def codemagic_hits(root: Path, text: str, gates: str, moved: bool) -> list[str]:
