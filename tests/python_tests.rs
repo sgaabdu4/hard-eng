@@ -405,3 +405,73 @@ fn a_change_of_a_text_starts_no_python_test_and_a_deleted_source_starts_them() -
     has(&verify(&repo, 1)?, &["test_money.py test-failed: "]);
     Ok(())
 }
+
+const FAILS: &str = "def test_fails() -> None:\n    assert False\n";
+
+#[test]
+fn a_change_in_one_member_of_a_workspace_starts_the_tests_of_each_other_member() -> Tested {
+    let member = |name: &str| format!("[project]\nname = \"{name}\"\nversion = \"1\"\n");
+    let (one, two) = (member("one"), member("two"));
+    let files = [
+        ("one/pyproject.toml", one.as_str()),
+        ("one/rate.py", "RATE = 1\n"),
+        ("two/pyproject.toml", two.as_str()),
+        ("two/test_two.py", FAILS),
+    ];
+    let alone = project("py-members-alone", &files)?;
+    write(&alone.root, "one/rate.py", "RATE = 1\n# Same.\n")?;
+    verify(&alone, 0)?;
+    let joined = format!("{MANIFEST}[tool.uv.workspace]\nmembers = [\"one\", \"two\"]\n");
+    let files = [&files[..], &[("pyproject.toml", joined.as_str())]].concat();
+    let repo = project("py-members", &files)?;
+    write(&repo.root, "one/rate.py", "RATE = 1\n# Same.\n")?;
+    has(&verify(&repo, 1)?, &["two/test_two.py:1 test-failed"]);
+    Ok(())
+}
+
+#[test]
+fn a_new_line_in_a_file_that_no_python_test_loads_is_a_finding_and_a_comment_is_none() -> Tested {
+    let repo = project("py-unloaded", &[("tools/run.py", "RATE = 1\n")])?;
+    write(&repo.root, "tools/run.py", "# The rate.\nRATE = 1\n")?;
+    verify(&repo, 0)?;
+    write(&repo.root, "tools/run.py", "RATE = 1\nMORE = 2\n")?;
+    let wanted = "tools/run.py:2 not-covered: no test loads this file";
+    has(&verify(&repo, 1)?, &[wanted]);
+    Ok(())
+}
+
+#[test]
+fn a_python_run_that_does_not_end_well_proves_nothing_and_judges_no_line() -> Tested {
+    for (name, conftest, why) in [
+        (
+            "code",
+            "import os\n\n\ndef pytest_unconfigure() -> None:\n    os._exit(7)\n",
+            "pytest did not end well for",
+        ),
+        (
+            "no-fault",
+            "import pytest\n\n\n@pytest.hookimpl(tryfirst=True, wrapper=True)\ndef pytest_runtestloop(session):\n    yield\n    session.testsfailed = 1\n    return True\n",
+            "pytest ended with 1 and names no fault",
+        ),
+    ] {
+        let repo = project(&format!("py-ends-{name}"), &[])?;
+        write(&repo.root, "conftest.py", conftest)?;
+        repo.append("money.py", SUBTRACT)?;
+        let heard = verify(&repo, 1)?;
+        has(&heard, &[why, "so no line is judged"]);
+        assert!(!heard.contains("money.py:6"), "{name}: {heard}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_setting_that_stops_at_the_first_fault_hides_no_second_one() -> Tested {
+    let two = format!("{FAILS}\n\ndef test_second() -> None:\n    assert False\n");
+    let repo = project("py-first", &[("test_fails.py", &two)])?;
+    write(&repo.root, "pytest.ini", "[pytest]\naddopts = -x\n")?;
+    has(
+        &verify(&repo, 1)?,
+        &["test_fails.py:1 test-failed", "test_fails.py:5 test-failed"],
+    );
+    Ok(())
+}
