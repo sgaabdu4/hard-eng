@@ -7,7 +7,7 @@ use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::START;
-use crate::last_message::{self, Fault};
+use crate::last_message;
 use crate::project::Project;
 use crate::tools::sha256_hex;
 use crate::work::{self, Summary};
@@ -101,39 +101,25 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let root = project(&event).ok()?;
             let is_stored = |text: &str| approval::is_question(&root, text);
             let fault = last_message::card_fault(input, is_stored)?;
-            Some(Reply::Deny(fault.reason().into()))
+            Some(Reply::Deny(fault.into()))
         }
         Kind::TurnEnd { has_helper, said } => {
             let has_helper = *has_helper;
             // Once in a turn, so that a wrong reading costs one step and never a loop.
-            if !event.is_continued
-                && let Some(fault) = said_fault(&event, said)
-            {
-                return Some(Reply::Block(fault.reason().into()));
+            if !event.is_continued && is_empty_promise(&event, said) {
+                return Some(Reply::Block(last_message::PROMISE.into()));
             }
             turn_end(event, has_helper, check)
         }
     }
 }
 
-/// The first fault of the last message that holds in this session.
-fn said_fault(event: &Event, said: &Said) -> Option<Fault> {
-    let faults = last_message::faults(&said.message, said.is_woken);
-    if faults.is_empty() {
-        return None;
-    }
-    let root = project(event).ok()?;
-    let has_work = || {
-        let tree = git::TreeHasher::new(&root).hash().ok();
-        tree.is_some() && Slot::start(&event.session).read() != tree
-    };
-    faults.into_iter().find(|fault| {
-        if fault.needs_work() {
-            has_work()
-        } else {
-            *fault != Fault::PromisesCheck || !is_woken(said.transcript.as_deref())
-        }
-    })
+/// Whether the last message promises a later look, while the client says that nothing wakes the session.
+fn is_empty_promise(event: &Event, said: &Said) -> bool {
+    said.is_woken == Some(false)
+        && last_message::promises_check(&said.message)
+        && project(event).is_ok()
+        && !is_woken(said.transcript.as_deref())
 }
 
 /// Whether the session called a tool of a cloud session that wakes it. The client does not list these.
@@ -142,6 +128,7 @@ fn is_woken(transcript: Option<&Path>) -> bool {
         "subscribe_pr_activity\"",
         "send_later\"",
         "create_trigger\"",
+        "watch_url\"",
     ];
     let Some(file) = transcript.and_then(|path| fs::File::open(path).ok()) else {
         return false;
