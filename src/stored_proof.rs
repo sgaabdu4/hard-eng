@@ -4,6 +4,7 @@ use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
 use crate::plan_run;
 use crate::prepared::Copied;
 use crate::regression_run;
+use crate::service;
 use crate::store::Store;
 use crate::test_calls::{self, Calls};
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -24,6 +25,8 @@ pub(crate) enum Fault {
     Fails(String),
     /// The change takes away a test that a landed row still names.
     TestGone(String),
+    /// A service row has no run that counts.
+    Service(service::Owed),
 }
 
 /// The record that every row of one criteria file holds, for the files of one commit and the commit that it is
@@ -117,6 +120,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     let before = proof();
     if let Some(mut lines) = before.as_ref().and_then(|proof| proof.stored(&config.root))
         && is_at_head(&config.root)
+        && service::all_held(&config.root, &config.base, &config.file)
     {
         lines.push("This is the stored result; no test ran.".into());
         return plan_run::tell(&Ok(Summary {
@@ -148,7 +152,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     plan_run::tell(&told.map(|(summary, _)| summary))
 }
 
-fn is_criteria(file: &str, body: &[u8]) -> bool {
+pub(crate) fn is_criteria(file: &str, body: &[u8]) -> bool {
     let has = |value: Value| value["criteria"].is_array() && !value["schema_version"].is_null();
     file.rsplit('/').next() == Some("criteria.json") || serde_json::from_slice(body).is_ok_and(has)
 }
@@ -182,7 +186,9 @@ pub(crate) fn judge(
         {
             continue;
         }
-        if Proof::of(root, base, head, &file)?.stored(root).is_some() {
+        let is_stored = Proof::of(root, base, head, &file)?.stored(root).is_some();
+        let has_service = std::str::from_utf8(&body).is_ok_and(service::has_rows);
+        if is_stored && !has_service {
             judged.push((file, None));
             continue;
         }
@@ -203,6 +209,14 @@ pub(crate) fn judge(
             file: file.clone(),
             moment: Moment::Verify,
         };
+        if has_service && let Some(owed) = service::owed(&config.root, base, &file)? {
+            judged.push((file, Some(Fault::Service(owed))));
+            continue;
+        }
+        if is_stored {
+            judged.push((file, None));
+            continue;
+        }
         let fault = match plan_run::run(&config, || Err(NO_RUN.into())) {
             Ok(summary) if summary.passed => None,
             Ok(summary) => Some(Fault::Fails(

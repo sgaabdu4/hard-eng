@@ -801,7 +801,7 @@ fn each_proof_kind_is_judged_by_the_trees_that_hold_its_file_at_each_moment() {
                 | Proof::Journey(test)
                 | Proof::Pin(test)
                 | Proof::Regression { test, .. } => test.file = path.to_string(),
-                Proof::Rule { .. } => {}
+                Proof::Rule { .. } | Proof::Service { .. } => {}
             }
             let no_base = fault(field, Reason::NotInBase(path.to_string()));
             let absent = fault(field, absent(field, path));

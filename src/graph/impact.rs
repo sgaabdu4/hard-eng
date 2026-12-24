@@ -245,7 +245,7 @@ impl<'a> Resolver<'a> {
 
 /// The name that a JavaScript or TypeScript node imports. The outer `None`: an import of which the
 /// text does not show the name.
-fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<&'a str>> {
+pub(super) fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<&'a str>> {
     let text = |node: Node<'_>| source.get(node.byte_range());
     let named = match node.kind() {
         "import_statement" => node.child_by_field_name("source")?,

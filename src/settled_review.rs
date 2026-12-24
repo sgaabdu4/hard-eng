@@ -4,6 +4,7 @@ use crate::design;
 use crate::evals_run;
 use crate::git::{self, shell_word, shown};
 use crate::review_run::{Stored, is_documents_since, stored};
+use crate::service::{Owed, Step};
 use crate::small_change::{package_folders, small};
 use crate::stored_proof::{self, Fault};
 use crate::work::CheckError;
@@ -74,6 +75,14 @@ pub(crate) fn settle(
                 let why = why.split(". Next step: ").next().unwrap_or_default();
                 let next = place.at_head(None, &words)?;
                 let why = format!("{why}. Next step: {next}, and repair what it prints.");
+                Reason::ProofFailed { file, why }
+            }
+            Fault::Service(Owed { what, step }) => {
+                let step = match step {
+                    Step::Run(words) => format!("{}.", place.at_head(None, &words)?),
+                    Step::Say(step) => step,
+                };
+                let why = format!("{what}. Next step: {step}");
                 Reason::ProofFailed { file, why }
             }
             Fault::TestGone(row) => {

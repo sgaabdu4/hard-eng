@@ -98,7 +98,7 @@ pub(crate) fn id_of(record: &str) -> Result<String, String> {
 }
 
 /// The time in UTC, by the calendar of the years 1970 and later.
-fn date(at: u64) -> String {
+pub(crate) fn date(at: u64) -> String {
     let seconds = at / 1000;
     let days = seconds / 86_400 + 719_468;
     let (era, day) = (days / 146_097, days % 146_097);
