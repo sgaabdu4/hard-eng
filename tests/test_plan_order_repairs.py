@@ -311,6 +311,20 @@ def test_a_test_that_misses_one_fact_of_a_move_is_a_new_test(
     )
 
 
+def test_a_javascript_test_that_the_old_file_keeps_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    old, new, name, before, after = PAIRS["javascript"]
+    base = steps(
+        repository,
+        {FIX: "TOTAL = 0\n", old: before, PLAN: fix_plan(moved_row(old, name))},
+    )[0]
+    copied = {new: after, PLAN: fix_plan(moved_row(new, name))}
+    fixed, late = steps(repository, {FIX: "TOTAL = 1\n"}, copied)
+    said = refusal(name, late, fixed, new)
+    assert verdicts(repository, base, monkeypatch) == (said, said, [])
+
+
 def test_a_copy_of_a_test_for_another_file_is_a_new_test(
     repository: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
