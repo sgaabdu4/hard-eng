@@ -52,8 +52,108 @@ pub enum Verdict {
     NotKnown(String),
 }
 
-/// The version in use against the releases, on the UTC day of the second `read`.
+fn first_day(released: u64, age: u64) -> u64 {
+    released.saturating_add(age).div_ceil(DAY)
+}
+
+/// A release that can take the place of the version in use, with its known faults.
+struct Offer<'a> {
+    order: Version,
+    text: &'a str,
+    released: Option<u64>,
+    faults: BTreeSet<&'a str>,
+}
+
+impl Offer<'_> {
+    fn is_old(&self, today: u64) -> bool {
+        self.released
+            .is_some_and(|released| first_day(released, AGE) <= today)
+    }
+
+    fn next(&self) -> Option<Next> {
+        Some(Next {
+            to: self.text.to_owned(),
+            day: first_day(self.released?, AGE),
+        })
+    }
+}
+
+/// `v1.2.3` of a Git tag and `1.2.3` are one version.
+pub(crate) fn order(text: &str) -> Option<Version> {
+    Version::read(text.strip_prefix('v').unwrap_or(text))
+}
+
+fn faults_of<'a>(known: &'a Known, version: &str) -> BTreeSet<&'a str> {
+    let found = known.faults.get(version).into_iter().flatten();
+    found.map(String::as_str).collect()
+}
+
+/// The version in use against the releases, on the UTC day of the second `read`. The start of
+/// that day counts, so each release that is due is old enough at every hour of it.
 pub fn judge(version: &str, known: &Known, barred: &BTreeSet<&str>, read: u64) -> Verdict {
-    let _ = (version, known, barred, read, Version::read, AGE, LATE);
-    Verdict::Newest
+    let today = read / DAY;
+    let Some(now) = order(version) else {
+        return Verdict::NotKnown(format!("the version {version} cannot be ordered"));
+    };
+    let Some(latest) = known.latest.as_deref().and_then(order) else {
+        return Verdict::NotKnown(
+            "the registry names no latest version that can be ordered".into(),
+        );
+    };
+    let own = faults_of(known, version);
+    let mut offers: Vec<Offer> = known
+        .releases
+        .iter()
+        .filter(|(text, _)| !barred.contains(text.as_str()))
+        .filter_map(|(text, released)| {
+            let order = order(text).filter(|one| one.is_release() && *one > now && *one <= latest);
+            Some(Offer {
+                order: order?,
+                text,
+                released: released.filter(|released| *released <= read),
+                faults: faults_of(known, text),
+            })
+        })
+        .filter(|offer| offer.faults.is_subset(&own))
+        .collect();
+    offers.sort_by(|one, other| one.order.cmp(&other.order));
+    let highest = |fits: &dyn Fn(&Offer) -> bool| offers.iter().rfind(|offer| fits(offer));
+    let is_dated = |offer: &Offer| offer.released.is_some();
+    let is_repair = |offer: &Offer| offer.faults.len() < own.len();
+    let can_wait = known.malware.contains(version);
+    if !own.is_empty()
+        && let Some(offer) = highest(&|offer| is_repair(offer) && offer.is_old(today))
+            .or_else(|| highest(&|offer| is_repair(offer) && is_dated(offer) && !can_wait))
+    {
+        return Verdict::Fault {
+            to: offer.text.to_owned(),
+            faults: own.into_iter().map(str::to_owned).collect(),
+        };
+    }
+    let newest = highest(&is_dated);
+    if let Some(offer) = highest(&|offer| offer.is_old(today)) {
+        let first = offers.iter().filter_map(|offer| offer.released).min();
+        let first = first.unwrap_or_default();
+        return Verdict::Due {
+            to: offer.text.to_owned(),
+            since: first_day(first, AGE),
+            is_late: first_day(first, LATE) <= today,
+            next: newest
+                .filter(|newest| newest.order > offer.order)
+                .and_then(Offer::next),
+        };
+    }
+    if let Some(next) = newest.and_then(Offer::next) {
+        return Verdict::Soon(next);
+    }
+    if let Some(offer) = offers.last() {
+        return Verdict::NotKnown(format!(
+            "the release {} has no date that can be used",
+            offer.text
+        ));
+    }
+    if own.is_empty() {
+        return Verdict::Newest;
+    }
+    Verdict::NoRepair(own.into_iter().map(str::to_owned).collect())
 }

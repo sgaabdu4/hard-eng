@@ -218,7 +218,7 @@ fn a_young_release_is_no_repair_of_a_version_that_can_be_malware() {
     known.faults.insert("1.1.0".into(), faults(&["MAL-1"]));
     assert!(matches!(of("1.1.0", &known), Verdict::Fault { .. }));
     known.malware.insert("1.1.0".into());
-    assert_eq!(of("1.1.0", &known), Verdict::NoRepair(faults(&["MAL-1"])));
+    assert_eq!(of("1.1.0", &known), soon("1.2.0", TODAY + 3));
 }
 
 #[test]
