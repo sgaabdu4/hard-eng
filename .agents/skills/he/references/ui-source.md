@@ -49,7 +49,7 @@ Each page of a web app uses a template of the library. The full check names each
 
 - Fix = put the content of the page inside the named part, in the page file or in a layout above it. A part that itself renders a template also counts. If no template fits, use the nearest one, and write in the plan which template you want. A new template is a new part and needs its yes.
 - Named part = a template that the page can import. It is in a `templates` folder, or `UI-LIBRARY.md` puts it below `### template` by hand, or its name is `Page` or ends in `PageFrame`, `PageShell` or `PageLayout`. A library with none gives no finding.
-- No finding = a page that draws nothing, such as a redirect; a slot, a pop-up route, an API route or an error, loading or not-found file; and a page with an import that the check cannot follow.
+- No finding = a page that draws nothing, such as a redirect; a page inside another library part whose name ends in `Layout`, `Shell` or `Template`, or that is in a `layouts` folder; a slot, a pop-up route, an API route or an error, loading or not-found file; and a page with an import that the check cannot follow.
 - Not checked: a page with two templates, and a page of React Router, TanStack Router, Nuxt, Flutter or SwiftUI. Each still uses one template.
 
 In a `.tsx`, `.jsx` or `.js` library file, a part is an exported name with a capital first letter that the file declares. `export { Name }`, `export { inner as Name }` and `export default Name` count too. `export default memo(Name)` and other calls are not read: export the name itself.
