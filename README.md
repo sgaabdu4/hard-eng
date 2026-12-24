@@ -570,20 +570,20 @@ The same command works on a push to a release branch, with that branch as `--bas
 
 `hard-eng push <remote> <url>` is what the pre-push hook of Git runs. It reads the lines of refs that Git gives the hook on standard input. It starts no test, no lint and no install, and makes no network call. `--root <dir>` names a project folder below the top of the repository.
 
-- A deleted ref, and a ref that is no branch, is not judged. A branch is known by its name on the remote.
+- A deleted ref, and a ref that is no branch, is not judged. A branch is known by its name on the remote. A commit that goes to many branches is judged one time.
 - The base is the commit that the branch shares with the default branch of the remote, as this clone knows it. A remote with no branch is judged against the empty tree, so the whole project is judged. When the default branch is not known, the push is refused with the Git commands that make it known.
 - More than 100 commits since the base are refused, with their count. A remote with no branch has no such limit.
 - A change of documents only passes after the secret scan of its added lines. A document is a `.md` file that is no instruction file and lies in no package.
 - Each other change needs a stored pass of each job that `check` and `verify` owe for it. The pushed commit has to be `HEAD`, and the files have to be those of `HEAD`. A refusal names the reason and the next command.
 - A branch `proto/<name>` needs no stored result: only the secret scan of its added lines runs. Only the first part `proto` does this, so `fix/proto-x` gets every rule.
-- Each branch with more than one commit gets the secret scan of its history too: the lines that a commit adds and that `HEAD` no longer adds, because the stored pass covers only those of `HEAD`. So a secret that a later commit removes is found on every branch. Each commit is read against its parent, and a merge against all its parents. Where the scanner or its rules are missing, the push is refused with the command that gets them.
+- Each branch gets the secret scan of its history too. Only the lines that `HEAD` adds in the project folder are left out, and only beside a stored pass of the secret job, which read them. So a secret that a later commit removes, or that lies outside the project folder, is found on every branch. Each commit is read against its parent, and a merge against all its parents. Where the scanner or its rules are missing, the push is refused with the command that gets them.
 
 `hard-eng install` writes the hook:
 
 - The file is the `pre-push` in the folder of `core.hooksPath`, or in the hooks folder of Git. With husky it is `.husky/pre-push`. Install never changes `core.hooksPath`.
 - Install writes one line, marked `# hard-eng pre-push`. The line stops the push when `hard-eng` is not on `PATH`, gives the lines of refs to `hard-eng push`, and gives the same lines to the commands below it.
 - A new hook is `#!/bin/sh` and that line. A hook that Git tracks gets the line below its `#!` line, and its other lines stay. A hook of your own that Git does not track is refused with the line to add. An older line of Hard Eng is replaced.
-- Install refuses, and changes no file, for a hook that is not executable or is no POSIX shell script, a line below commands other than `set`, `export` and `PATH=`, a link on the way to the file, and a hooks folder outside the repository that does not hold the line.
+- Install refuses, and changes no file, for a hook that is not executable or is no POSIX shell script, a line below other commands, a link on the way to the file, and a hooks folder outside the repository that does not hold the line. Above the line only a comment, `set` with plain options, `export` and `PATH=` may stand, each with a plain value: no second command, `$(...)`, redirection, single quote or backslash. A hook outside the repository that holds the line is judged in the same way.
 - The output names the written hook and says whether to commit it, or that no commit holds it.
 - A project folder that Git ignores, or with no `.git` in it or above it, gets no hook.
 - The hook is written like the other files of [Install](#install): a temporary file, one more read, then a rename.

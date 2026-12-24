@@ -653,7 +653,10 @@ fn a_secret_that_another_text_of_the_same_line_replaces_is_refused() -> Fine {
 
 #[test]
 fn a_change_that_no_test_can_reach_passes_with_its_stored_results() -> Fine {
-    let (project, _) = workspace("push-no-test-run")?;
+    let (mut project, _) = workspace("push-no-test-run")?;
+    fs::remove_file(project.root.join("packages/consumer/src/summary.test.ts"))?;
+    project.0.base = project.commit_all("no test")?;
+    git(&project.root, &["push", "-q", "origin", "feature:main"])?;
     write(
         &project.root,
         "packages/consumer/src/note.ts",
