@@ -69,7 +69,7 @@ impl Project {
         write(
             &sdk,
             "bin/dart",
-            "#!/bin/sh\necho start >> \"$HOME/starts\"\ncat \"$HOME/answer\"\n",
+            "#!/bin/sh\necho start \"$@\" >> \"$HOME/starts\"\ncat \"$HOME/answer\"\n",
         )?;
         write(&home, "flutter/bin/flutter", "#!/bin/sh\nexit 2\n")?;
         for tool in [sdk.join("bin/dart"), home.join("flutter/bin/flutter")] {
@@ -229,13 +229,6 @@ fn settings_that_name_no_plugin_and_no_lost_include_are_reused_until_a_byte_chan
     )?;
     project.reused()?;
     for (body, words) in [
-        ("plugins: {lints: ^1.0.0}", ["plugin lints", OPTIONS]),
-        (
-            "plugins: {lints: {path: ../lints}}",
-            ["plugin lints", OPTIONS],
-        ),
-        ("analyzer: {plugins: [lints]}", ["plugin lints", OPTIONS]),
-        ("analyzer: {plugins: lints}", ["plugin lints", OPTIONS]),
         (
             "include: package:lost/all.yaml",
             ["package:lost/all.yaml", OPTIONS],
@@ -249,16 +242,150 @@ fn settings_that_name_no_plugin_and_no_lost_include_are_reused_until_a_byte_chan
         write(app, OPTIONS, body)?;
         project.refused(&words)?;
     }
+    Ok(())
+}
+
+#[test]
+fn an_analyzer_plugin_does_not_run_is_named_and_leaves_the_store_on() -> Fine {
+    let project = Project::new("dart-store-plugin")?;
+    let (app, dep) = (&project.app, project.dep());
+    let named = |words: &str| -> Fine {
+        for hit in [false, true] {
+            let (said, passed, stored) = project.check()?;
+            let line = format!("not judged by dart-analyze: the analyzer {words}");
+            assert!(passed && stored == hit && said.contains(&line), "{said}");
+        }
+        Ok(())
+    };
+    for body in [
+        "plugins: {lints: ^1.0.0}",
+        "plugins: {lints: {path: ../lints}}",
+        "analyzer: {plugins: [lints]}",
+        "analyzer: {plugins: lints}",
+    ] {
+        write(app, OPTIONS, body)?;
+        named("plugin lints")?;
+    }
     write(app, OPTIONS, "include: package:dep/base.yaml")?;
-    write(&dep, "lib/strict.yaml", "plugins: {lints: ^1.0.0}")?;
-    project.refused(&["plugin lints", "lib/strict.yaml"])
+    write(&dep, "lib/base.yaml", "plugins: {far: ^1.0.0}")?;
+    write(app, "tool/analysis_options.yaml", "plugins: {near: any}")?;
+    named("plugins far, near")?;
+    let starts = fs::read_to_string(project.home.join("starts"))?;
+    assert!(
+        !starts.is_empty() && starts.lines().all(|line| line.contains(" --no-plugins")),
+        "{starts}"
+    );
+    write(&dep, "lib/base.yaml", "plugins: {}")?;
+    fs::remove_file(app.join("tool/analysis_options.yaml"))?;
+    let (said, passed, _) = project.check()?;
+    assert!(passed && !said.contains("the analyzer plugin"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn the_analyzer_gets_the_whole_app_and_each_level_of_finding() -> Fine {
+    let project = Project::new("dart-store-arguments")?;
+    write(&project.app, OPTIONS, "plugins: {lints: ^1.0.0}")?;
+    project.check()?;
+    let starts = fs::read_to_string(project.home.join("starts"))?;
+    let (known, cache) = starts.trim().rsplit_once(" --cache=").ok_or("no cache")?;
+    assert_eq!(
+        known,
+        "start --suppress-analytics analyze --format=json --fatal-infos --no-plugins"
+    );
+    assert!(!cache.contains(' '), "{starts}");
+    Ok(())
+}
+
+#[test]
+fn a_package_with_a_list_of_its_own_inside_the_app_is_reused_until_one_of_its_inputs_changes()
+-> Fine {
+    let project = Project::new("dart-store-example")?;
+    let app = &project.app;
+    let example = app.join("example");
+    let far = project.home.join("cache/far-1.0.0");
+    write(&far, "lib/far.dart", "int far = 1;\n")?;
+    write(&far, "lib/far.yaml", "linter: {rules: [a]}\n")?;
+    write(&example, "pubspec.yaml", "name: example\n")?;
+    write(&example, OPTIONS, "include: package:far/far.yaml\n")?;
+    write(
+        &example,
+        "lib/main.dart",
+        "import 'package:far/far.dart';\nimport 'package:app/main.dart';\n",
+    )?;
+    let list = |far: &Path| -> Result<String, Box<dyn Error>> {
+        Ok(serde_json::json!({
+            "configVersion": 2,
+            "packages": [
+                {"name": "example", "rootUri": "../", "packageUri": "lib/"},
+                {"name": "app", "rootUri": "../../", "packageUri": "lib/"},
+                {"name": "far", "rootUri": uri(far)?, "packageUri": "lib/"},
+                {"name": "dep", "rootUri": uri(&project.dep())?, "packageUri": "lib/"}
+            ]
+        })
+        .to_string())
+    };
+    write(&example, CONFIG, &list(&far)?)?;
+    project.each_edit_runs(&[
+        (&example, "lib/main.dart"),
+        (&example, OPTIONS),
+        (&example, CONFIG),
+        (&far, "lib/far.dart"),
+        (&far, "lib/far.yaml"),
+        (app, "lib/main.dart"),
+    ])?;
+
+    write(app, "lib/other.dart", "import 'package:far/far.dart';\n")?;
+    project.refused(&["lib/other.dart", "package:far/far.dart"])?;
+    fs::remove_file(app.join("lib/other.dart"))?;
+    write(
+        &example,
+        "lib/main.dart",
+        "import 'package:gone/gone.dart';\n",
+    )?;
+    project.refused(&["example/lib/main.dart", "package:gone/gone.dart"])?;
+    write(&example, "lib/main.dart", "")?;
+    project.reused()?;
+    write(&example, CONFIG, "{}")?;
+    project.refused(&["nested package", "example"])
+}
+
+#[test]
+fn a_failed_analysis_is_answered_again_until_an_input_changes() -> Fine {
+    let project = Project::new("dart-store-failed")?;
+    let app = &project.app;
+    write(app, "lib/bad.dart", "int bad = 'x';\n")?;
+    let mut report = Report::new(&project);
+    report.add("lib/bad.dart", "invalid_assignment", "'x'")?;
+    let failed = |hit: bool| -> Fine {
+        let (said, passed, stored) = project.check()?;
+        assert!(!passed && stored == hit, "hit {hit}: {said}");
+        assert!(
+            said.lines()
+                .any(|line| line == "lib/bad.dart:1 invalid_assignment (dart-analyze)"),
+            "{said}"
+        );
+        Ok(())
+    };
+    failed(false)?;
+    failed(true)?;
+    write(app, "lib/bad.dart", "int bad = 'x'; \n")?;
+    failed(false)?;
+    write(app, "lib/lost.dart", "import 'gone.dart';\n")?;
+    failed(false)?;
+    failed(false)?;
+    fs::remove_file(app.join("lib/lost.dart"))?;
+    failed(true)?;
+    write(&project.home, "answer", CLEAN)?;
+    write(app, "lib/bad.dart", "int bad = 1;\n")?;
+    project.reused()
 }
 
 #[test]
 fn settings_that_the_analyzer_never_reads_do_not_switch_the_store_off() -> Fine {
     let project = Project::new("dart-store-unread")?;
     let app = &project.app;
-    let lost = "include: package:lost/all.yaml\nplugins: {lints: ^1.0.0}\n";
+    let lost = "include: package:lost/all.yaml\n";
     let agent = ".agents/skills/dart/analysis_options.yaml";
     write(app, agent, lost)?;
     write(app, ".agents/skills/dart/pubspec.yaml", "name: example\n")?;
@@ -409,7 +536,6 @@ fn the_settings_of_the_workspace_root_count_beside_those_of_the_member() -> Fine
     for (body, word) in [
         ("include: ../outside/o.yaml", "../outside/o.yaml"),
         ("include: package:lost/all.yaml", "package:lost/all.yaml"),
-        ("plugins: {lints: ^1.0.0}", "plugin lints"),
     ] {
         write(root, OPTIONS, body)?;
         project.refused(&[word, "ws/analysis_options.yaml"])?;
@@ -667,7 +793,7 @@ fn a_listed_package_inside_the_app_uses_the_list_of_the_app() -> Fine {
     )?;
     project.each_edit_runs(&[(app, "packages/part/lib/part.dart")])?;
     write(app, &format!("packages/part/{CONFIG}"), &list)?;
-    project.refused(&["nested package"])
+    project.each_edit_runs(&[(app, &format!("packages/part/{CONFIG}"))])
 }
 
 /// The report that the stand-in for Dart gives.
@@ -828,7 +954,7 @@ fn only_undefined_names_that_can_come_from_a_missing_generated_file_are_left_out
     let (said, passed, _) = project.check()?;
     assert!(!passed, "{said}");
     for (file, code, _, line) in kept {
-        let place = format!("app/{file}:{line} {code} (dart-analyze)");
+        let place = format!("{file}:{line} {code} (dart-analyze)");
         assert!(said.contains(&place), "{place}: {said}");
     }
     for words in [
