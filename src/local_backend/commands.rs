@@ -6,6 +6,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 const DEPTH: u32 = 8;
+/// A tool and the word that together on one line can start a backend.
+const STARTS: [(&str, &str); 4] = [
+    ("compose", "up"),
+    ("docker-compose", "up"),
+    ("hard-eng", "stack"),
+    ("supabase", "start"),
+];
 /// Programs that take each of their words as one shell command.
 const TEXT_RUNNERS: [&str; 2] = ["concurrently", "start-server-and-test"];
 /// Programs that run the program after `--`.
@@ -244,7 +251,8 @@ impl<'a> Shell<'a> {
             }
             "docker-compose" => self.compose(rest),
             "bun" | "npm" | "pnpm" | "yarn" => self.package(name, rest, dir, file, depth),
-            "make" | "just" | "task" | "mise" => self.tasks(name, dir),
+            "make" | "just" | "task" => self.tasks(name, dir),
+            "mise" if verb == "run" => self.tasks(name, dir),
             name if SHELLS.contains(&name) => {
                 // A text given with -c is already among the programs.
                 if !rest.iter().any(|word| word == "-c")
@@ -307,12 +315,14 @@ impl<'a> Shell<'a> {
         }
     }
 
-    /// A file that is not read as commands, and names what would start a backend.
+    /// A file that is not read as commands, with a line that names what would start a backend.
     fn mention(&mut self, path: &str, text: &str) {
-        let supabase = names(text, "supabase") && names(text, "start");
-        let stack = names(text, "hard-eng") && names(text, "stack");
-        let compose = names(text, "compose") && names(text, "up");
-        if supabase || stack || compose {
+        let starts = |line: &str| {
+            STARTS
+                .iter()
+                .any(|(tool, verb)| names(line, tool) && names(line, verb))
+        };
+        if text.lines().any(starts) {
             self.unknown(path);
         }
     }
