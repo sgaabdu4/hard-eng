@@ -558,7 +558,7 @@ The exit is 0 only when the decision is complete and at least one pull request s
 
 ## Planning and proof
 
-`hard-eng plan --base <commit> --file <criteria> --moment plan|verify [--root <dir>]` judges one criteria file of the project, for example `features/total/criteria.json`. The path starts at the project root. The file holds `schema_version` 1, `outcome`, `scope`, `undo` and the list `criteria`. Each row holds `id`, `text` and `proof`. The kind of a proof is `test`, `journey` or `pin` (with `file` and `test`), `rule` (with `rule`), or `regression` (with `file`, `test`, `fixes` and `same_cause`).
+`hard-eng plan --base <commit> --file <criteria> --moment plan|verify [--root <dir>]` judges one criteria file of the project, for example `features/total/criteria.json`. The path starts at the project root. The file holds `schema_version` 1, `outcome`, `scope`, `undo` and the list `criteria`. Each row holds `id`, `text` and `proof`. The kind of a proof is `test`, `journey` or `pin` (with `file` and `test`), `rule` (with `rule`), `regression` (with `file`, `test`, `fixes` and `same_cause`), or `service`; see "A run against a real service".
 
 - `--moment plan` judges the form against the files that are there now. A row may name a file or a test that the work still adds: it waits, its line names what is missing, and the exit is 0. A fault gives exit 1, and so does a test file of another language or runner, because the work cannot mend it. No test runs.
 - `--moment verify` judges the commits from the base to HEAD, so a working tree that is not the tree of HEAD is refused. Each named file must be there. Each named test must be there as one plain `test` or `it` call, read with a parser. A row whose test Playwright runs is told as `not run`, because no command starts that test. A rule that no check reads proves no row. The name of a test is the literal title, or the literal titles of all groups around it and its own, such as `calls > saves a note`. A `pin` row names a test that the base holds.
@@ -571,6 +571,38 @@ The exit is 0 only when the decision is complete and at least one pull request s
 The program prints row IDs, paths and rule names that have the right form, and its own words. It prints no `text`, `outcome` or test title of the file. The exit is 0 only when every row holds, and 2 for a wrong command line.
 
 When every row holds, `--moment verify` stores that in `proofs/` of the data folder, for the files of HEAD, the base commit, the criteria file and the build of the program. The next run on the same four prints the stored lines and starts no test. `hard-eng decide` reads the result too. A later run on them that does not pass, also because of a change that is not committed, removes it. A result in a data folder that is read-only, so that no run can remove it, does not count.
+
+## A run against a real service
+
+A test with a stand-in does not show that the stand-in answers as the real service does. A row of the kind `service` is proved only by a run that the program saw, never by a sentence.
+
+```json
+{"kind": "service", "service": "payments", "environment": "staging", "script": "live/create-order.ts", "due": "2027-01-10"}
+```
+
+- `service` and `environment` are names. `environment` is any name but `production`, `prod`, `prd` and `live`, in any case of letters.
+- `script` is a JavaScript or TypeScript file of the project. In its place a row can name `tool`, an MCP tool `mcp__<server>__<tool>`, with `input`, an object.
+- `due` is a day as `YYYY-MM-DD`. A row can leave it out.
+
+**A script.** `hard-eng service --base <commit> --file <criteria> --row <id> [--root <dir>]` runs the script of one row. The working tree has to be the tree of HEAD. The program starts the script itself in the project folder with the pinned Bun, with memory booking and the time limit of the other tools. The script gets the environment of the person, which holds the keys, and two more variables:
+
+- `HARD_ENG_SERVICE_ENVIRONMENT`: the environment of the row. The script has to pick its address and keys by it.
+- `HARD_ENG_SERVICE_REPORT`: the path of a file. The script writes there a JSON list of its calls, each `{"call": text, "status": text or number, "ok": true or false}` and no other key. `call` is one line of at most 200 characters.
+
+```ts
+const environment = process.env.HARD_ENG_SERVICE_ENVIRONMENT;
+const answer = await fetch(`https://payments.${environment}.example.com/orders`, { method: "POST" });
+const calls = [{ call: "create an order", status: answer.status, ok: answer.ok }];
+await Bun.write(`${process.env.HARD_ENG_SERVICE_REPORT}`, JSON.stringify(calls));
+```
+
+The run passes with exit code 0, a report in this form, at least one call and each call `ok`. A script that ends with 0 and writes no report, or an empty list, fails. The program shows the last 20 lines of the output and stores none of them. It keeps the count and the names of the calls, so a name must hold no key and no data of a person. A run that fails is recorded too and takes the place of an earlier pass.
+
+**An MCP tool.** The agent calls the tool in the client, and the installed `PostToolUse` hook writes the record. It does so for a row that the base does not hold unchanged, when the input of the call contains `input` and the answer is no error. An object of the call may have more keys than the one of `input`, at each depth. Each other value must be the same. Put the argument that names the environment, such as the ID of a staging project, into `input`. Claude Code and Codex send such an event. A call in Antigravity writes no record.
+
+**The record** lies in `services/` of the data folder, on the machine that made the run. It holds for a later commit while the row, the script and each file of the project that the script imports stay the same. When an import cannot be followed, such as a path alias, the record holds only while no file of the commit changes, and the line names the file with the import. The record of an MCP call holds while the row stays the same.
+
+**Who asks.** `plan --moment plan` accepts the row. `plan --moment verify`, and with it `hard-eng decide` and `hard-eng merge`, refuse while the record is missing, failed or stale, and print the command to run. `check`, `verify`, a push and the opening of a pull request never ask, so a row with a later `due` holds only the merge. A `due` in the past with no record changes only the words of the refusal. A row that the base holds unchanged needs no run, and its line says `unchanged since the base, no run needed`.
 
 ## A project of one package
 
@@ -673,7 +705,7 @@ The same command works on a push to a release branch, with that branch as `--bas
 - Limit: an unreadable CLAUDE file gets the advice to make it readable, and the next run can then refuse it for its content.
 - The rule files, the CLAUDE files, the hook files and the folders `.claude`, `.codex` and `.agents` may not be links. The root may be a link, or be below one. Install never writes through a link and never reads a rule file through one.
 - The CLAUDE files pass by their exact bytes. `CLAUDE.md` passes when its whole content is `@AGENTS.md` or `@./AGENTS.md`, with at most one LF or CRLF after it. `.claude/CLAUDE.md` passes in the same way with `@../AGENTS.md`. `CLAUDE.local.md` passes when its first line is exactly `@AGENTS.md` or `@./AGENTS.md`; any bytes may follow that line, and they stay private.
-- In a hook file, install writes only its own groups, one for each event. Every other setting and group stays, and so do their bytes, except that a list or object that gets a new entry can be set on more lines, and that a changed file gets LF line ends. A second run changes nothing. An own group in another form (another timeout or matcher, a path before `hard-eng hook`, or `hook` in `args`) is replaced in its place, and a second own group is removed. A handler of the person in the same group stays. A command is Hard Eng's own only when it is an optional path, `hard-eng` and `hook`, and nothing else. Every other command in which the shell starts `hard-eng hook`, also through a program that the guard looks through, such as `env`, is a wrapper of the person: it stays as it is, and install then leaves no own group for that event. A program name that is built at run time (`$H hook`) does not count. For `PreToolUse` this counts only when the matcher, or a part of it between `|` signs, is empty, `*`, `.*` or the shell tool of the client, for `PostToolUse` in the same way with `AskUserQuestion`, and for `SessionStart` only when it is empty, `*` or `.*`. The command of another hook stays as it is written, in each spelling of its folder.
+- In a hook file, install writes only its own groups, one for each event. Every other setting and group stays, and so do their bytes, except that a list or object that gets a new entry can be set on more lines, and that a changed file gets LF line ends. A second run changes nothing. An own group in another form (another timeout or matcher, a path before `hard-eng hook`, or `hook` in `args`) is replaced in its place, and a second own group is removed. A handler of the person in the same group stays. A command is Hard Eng's own only when it is an optional path, `hard-eng` and `hook`, and nothing else. Every other command in which the shell starts `hard-eng hook`, also through a program that the guard looks through, such as `env`, is a wrapper of the person: it stays as it is, and install then leaves no own group for that event. A program name that is built at run time (`$H hook`) does not count. For `PreToolUse` this counts only when the matcher, or a part of it between `|` signs, is empty, `*`, `.*` or the shell tool of the client, for `PostToolUse` in the same way with `AskUserQuestion` and with `mcp__.*`, each for itself (install leaves what a wrapper covers out of its matcher, and writes no own group when wrappers cover all), and for `SessionStart` only when it is empty, `*` or `.*`. The command of another hook stays as it is written, in each spelling of its folder.
 - In `.agents/hooks.json` the own entries stand under the name `hard-eng`, and an own command under another name moves there. Install refuses the file when `enabled` of `hard-eng` is false. A wrapper under a name with `enabled: false` does not count.
 - Install refuses a hook file, and changes no file, for: text that is not one strict JSON object (a comment, a comma after a last item, a name that stands two times in one object); a byte order mark; bytes that are not UTF-8; a `hooks` value of another shape; `"disableAllHooks": true` in `.claude/settings.json`; and a hook that runs `hard-eng.py`, `failures.py`, `polling.py` or `previews.py` in a `.hooks` folder, which is an older Hard Eng and has to go first.
 - Install refuses, and changes no file, for: a link or a folder in place of a rule file or a CLAUDE file; a link or a file in place of `.claude`, `.codex` or `.agents`; a rule file (`AGENTS.md` or `AGENTS.override.md`) that is not UTF-8 or that starts with a byte order mark; a lone, doubled or reversed marker line; a block below line 1; other text beside the start marker at line 1; a block whose text does not match the digest in its end marker; a CLAUDE file that does not pass; a file that changed while install ran. Each refusal ends with `Next step:` and the command as it was given.
@@ -724,7 +756,7 @@ Install refuses a lock file that names another program than the one that runs, s
 
 ## Agent hooks
 
-Install writes one command, `hard-eng hook`, for events of [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks) and [Antigravity](https://antigravity.google/docs/hooks): `SessionStart` and `PreToolUse` with a timeout of 10 seconds, and `Stop` with a timeout of 20 seconds. Claude Code and Codex also get `UserPromptSubmit`, and Claude Code gets `PostToolUse` with the matcher `AskUserQuestion`, each with a timeout of 10 seconds. The matcher of `PreToolUse` is `Bash` in Codex, `Bash|Monitor|PowerShell|AskUserQuestion|Artifact` in Claude Code and `run_command` in Antigravity. `SessionStart` has no matcher, so it runs for each source. `hard-eng` has to be on the `PATH` of the client. The command reads the JSON of the event on standard input and acts by `hook_event_name`. Another event or another tool gets no answer. Input that is not such JSON ends with exit code 2 and the reason on standard error.
+Install writes one command, `hard-eng hook`, for events of [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks) and [Antigravity](https://antigravity.google/docs/hooks): `SessionStart` and `PreToolUse` with a timeout of 10 seconds, and `Stop` with a timeout of 20 seconds. Claude Code and Codex also get `UserPromptSubmit` and `PostToolUse`, each with a timeout of 10 seconds. The matcher of `PostToolUse` is `AskUserQuestion|mcp__.*` for Claude Code and `mcp__.*` for Codex, so the hook starts for no other tool. The matcher of `PreToolUse` is `Bash` in Codex, `Bash|Monitor|PowerShell|AskUserQuestion|Artifact` in Claude Code and `run_command` in Antigravity. `SessionStart` has no matcher, so it runs for each source. `hard-eng` has to be on the `PATH` of the client. The command reads the JSON of the event on standard input and acts by `hook_event_name`. Another event or another tool gets no answer. Input that is not such JSON ends with exit code 2 and the reason on standard error.
 
 Claude Code and Codex use the same fields and accept the same answers:
 
@@ -737,6 +769,7 @@ Claude Code and Codex use the same fields and accept the same answers:
 | Page (Claude Code) | `hook_event_name`, `cwd`, `tool_name` (`Artifact`), `tool_input.action`, `tool_input.file_path`, `transcript_path` | `hookSpecificOutput` with `additionalContext`, or `permissionDecision: "deny"` |
 | Question card (Claude Code) | `hook_event_name`, `cwd`, `session_id`, `tool_name` (`AskUserQuestion`), `tool_input` with `questions` | `permissionDecision: "deny"` with `permissionDecisionReason` |
 | Question tool (Claude Code) | `hook_event_name`, `cwd`, `session_id`, `tool_name` (`AskUserQuestion`), `tool_response` with `questions`, `answers` and `annotations`, `transcript_path` | `hookSpecificOutput` with `additionalContext` |
+| MCP tool | `hook_event_name` (`PostToolUse`), `cwd`, `tool_name` (`mcp__…`), `tool_input`, `tool_response` | `hookSpecificOutput` with `additionalContext`, or no answer |
 
 Antigravity has its own form. An event with the field `hookEventName` is read in this form:
 
