@@ -264,6 +264,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let tool_configs = crate::covered::unnamed_configs(
         &root,
         &pick.packages(),
+        &head_packages,
         paths.iter().map(String::as_str),
         &listed,
     );

@@ -1,5 +1,6 @@
 use crate::booking::{self, Booking};
 use crate::git;
+use crate::graph;
 use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::tsc;
@@ -74,47 +75,99 @@ fn separator(bytes: &[u8]) -> Option<String> {
         })
 }
 
-/// A file such as next.config.ts, directly in the folder of its package. A tool reads it, so it owes
-/// no test and no place in the compiled files.
+/// The tools whose settings stand in one file at the root of a package. Another `NAME.config.ts` is
+/// source like each other file, because its name does not show who reads it.
+const TOOLS: [&str; 50] = [
+    "app",
+    "astro",
+    "ava",
+    "babel",
+    "cdk",
+    "codegen",
+    "commitlint",
+    "contentlayer",
+    "craco",
+    "cypress",
+    "docusaurus",
+    "drizzle",
+    "esbuild",
+    "eslint",
+    "gatsby",
+    "hardhat",
+    "jest",
+    "karma",
+    "keystatic",
+    "knip",
+    "lint-staged",
+    "metro",
+    "next",
+    "nuxt",
+    "orval",
+    "panda",
+    "playwright",
+    "postcss",
+    "prettier",
+    "prisma",
+    "react-router",
+    "release",
+    "rolldown",
+    "rollup",
+    "rspack",
+    "sanity",
+    "solid",
+    "stylelint",
+    "svelte",
+    "svgr",
+    "tailwind",
+    "trigger",
+    "tsdown",
+    "tsup",
+    "uno",
+    "unocss",
+    "vite",
+    "vitest",
+    "wdio",
+    "webpack",
+];
+
 pub fn is_tool_config(package: &str, path: &str) -> bool {
-    path.strip_prefix(package)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .filter(|name| !name.contains('/') && tsc::is_source(name))
+    let name = if package.is_empty() {
+        Some(path)
+    } else {
+        path.strip_prefix(package)
+            .and_then(|rest| rest.strip_prefix('/'))
+    };
+    name.filter(|name| !name.contains('/') && tsc::is_source(name))
         .and_then(|name| name.split_once(".config."))
-        .is_some_and(|(tool, extension)| !tool.is_empty() && !extension.contains('.'))
+        .is_some_and(|(tool, extension)| TOOLS.contains(&tool) && !extension.contains('.'))
 }
 
-/// The changed tool settings that no source file of their package names. Code that the project itself
-/// uses owes its tests under any name.
+/// The changed tool settings that no code of the project imports. Only its tool reads such a file.
 pub(crate) fn unnamed_configs<'a>(
     root: &Path,
     packages: &BTreeSet<&str>,
+    all: &BTreeSet<String>,
     changed: impl Iterator<Item = &'a str>,
     listed: &BTreeSet<String>,
 ) -> BTreeSet<String> {
-    let mut found = BTreeSet::new();
-    for path in changed {
-        let Some(package) = packages.iter().find(|one| is_tool_config(one, path)) else {
+    let mut found: BTreeSet<String> = changed
+        .filter(|path| packages.iter().any(|one| is_tool_config(one, path)))
+        .map(str::to_owned)
+        .collect();
+    if found.is_empty() {
+        return found;
+    }
+    let every = all.iter().map(String::as_str).collect();
+    for file in listed {
+        if !counted(&every, file) || all.iter().any(|one| is_tool_config(one, file)) {
             continue;
-        };
-        let word = path
-            .strip_prefix(package)
-            .and_then(|rest| rest.trim_start_matches('/').rsplit_once('.'))
-            .map_or(path, |(stem, _)| stem);
-        let own = BTreeSet::from([*package]);
-        let is_named = listed
-            .iter()
-            .filter(|file| counted(&own, file) && !is_tool_config(package, file))
-            .any(|file| {
-                fs::read(root.join(file)).map_or(true, |bytes| {
-                    bytes
-                        .windows(word.len())
-                        .any(|part| part == word.as_bytes())
-                })
-            });
-        if !is_named {
-            found.insert(path.to_owned());
         }
+        let text = git::read_project_file(root, file).and_then(|raw| String::from_utf8(raw).ok());
+        found.retain(|setting| {
+            !text
+                .as_deref()
+                .is_none_or(|text| graph::imports_file(file, text, setting))
+        });
     }
     found
 }

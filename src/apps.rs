@@ -247,7 +247,7 @@ struct Ground {
 impl Config {
     fn run(&self, bun: &Tool) -> Result<ExitStatus, CheckError> {
         let root = self.root.canonicalize().map_err(io)?;
-        let base = git::resolve(&root, &self.base)?;
+        let base = git::compared(&root, &self.base)?.from;
         git::refuse_hidden(&root)?;
         refuse_files_above(&git::temp_dir())?;
         let head = git::resolve(&root, "HEAD")?;
