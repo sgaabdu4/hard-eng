@@ -532,6 +532,52 @@ The answer is yes only when each changed file is one of these, and no file is ad
 
 For a change with any other file `decide` looks at the names of the changed files only and reads no lock. Measured in December 2026 with the development build on a project of 2,000 files with a stand-in for the host: 206 ms with this rule and 204 ms before it, the medians of 31 runs, with the same 35 starts of Git. A move of one Bun package took 201 ms, and 185 ms before.
 
+## Versions that fell behind
+
+`hard-eng versions refresh` asks what is new, and `hard-eng versions` tells it. The answer is a statement and stops nothing: no job, no `check`, no `decide` and no hook reads it, and none of them starts one of these commands.
+
+| Command | What it does |
+| --- | --- |
+| `hard-eng versions refresh [--root <dir>]` | asks the registries and the host for each version in use, and stores one dated copy in the data folder of this machine |
+| `hard-eng versions [--base <commit>] [--root <dir>]` | compares the versions in the files with that copy. It opens no connection |
+| `hard-eng versions move [<name> ...] [--root <dir>]` | moves the due packages, or the named ones of them |
+| `hard-eng versions move --actions [<name> ...] [--root <dir>]` | moves the due pins of actions |
+
+For a scheduler of any host this is one line: `git fetch origin && hard-eng versions refresh && hard-eng versions`. The program writes no schedule.
+
+**What is read.** The direct packages of each `package.json` with its `bun.lock`, with the ones of catalogs and overrides. The actions that files in `.github/workflows` and each `action.yml` pin as `owner/name@<commit> # <tag>`. The tools of a `tools.lock.json` in the form of this program. A file of Dart, Rust, Python, Deno or GitLab gets a line `not read`. `refresh` reads the default branch of `origin` too, as it was fetched, when `origin/HEAD` is set.
+
+**When a version is due.** The words count from the day of the copy, not from now, so the same copy and the same files always give the same lines.
+
+| Word | Meaning |
+| --- | --- |
+| `soon` | a newer release is there and is less than 3 days old. The line names the day on which it is offered |
+| `due` | a newer release is at least 3 days old. The line names the highest of them |
+| `overdue` | the first newer release that was not taken is at least 7 days old |
+| `fault` | the version in use has a known fault, and a newer release has fewer. This one does not wait 3 days, unless the fault can be malware |
+| `no repair` | the version in use has a known fault, and no newer release is without it |
+| `held` | an entry of `hard-eng.holds.json` keeps the release back |
+| `pin and comment differ` | the tag in the comment is another commit than the pin |
+| `not known` | the registry or the host gave no answer that can be used, and the line gives the reason |
+
+A release later than the `latest` of the registry does not count, and no pre-release does. A release with no date, or with a date in the future, is never old enough. With `--base` each line also says if the base holds the version too, so that it moves in a change of its own, or if this branch added it. Exit 0: nothing is overdue. Exit 1: something is `overdue` or `fault`, or a version in use can be malware. Exit 2: there is no copy, the copy is damaged or older than 7 days, or the words are wrong.
+
+**What leaves the machine.** Only `refresh` and `move` use the network. `refresh` asks with the pinned Bun, one name in each request, at the registry that the Bun settings of the project name. When the lock takes a package from another registry than the public one and the settings would ask the public one, the name is not sent, and the line says how to repair that. The releases of actions and tools come from the host with `GITHUB_TOKEN`; without a token they are `not known` and the packages are still asked. The known faults come from the list that `hard-eng packages refresh` stored. One name that fails stops no other. When no name is known, the old copy stays.
+
+**A release that has to wait.** `hard-eng.holds.json` in the project root holds one entry for each name:
+
+```json
+{ "holds": [{ "kind": "package", "name": "ms", "version": "2.1.3", "until": "2026-12-31", "reason": "our issue 12" }] }
+```
+
+`kind` is `package`, `action` or `tool`, and `version` is the release that waits. A hold lasts at most 14 days from the commit that added the entry. An entry that is wrong, too long or over is named and does not count.
+
+**Moving packages.** `versions move` starts only from a clean tree and on a branch that is not the default one. It writes each version at its exact place in the package files, with the sign that it had, also in catalogs and overrides, and lets the pinned Bun write `bun.lock` alone (`--lockfile-only`, `--ignore-scripts`, and no release under 3 days old but the repair of a known fault). So no script of the project runs, no Git hook is installed and `node_modules` stays. Then the result must be a yes of `hard-eng version-only`. When it is not, or when Bun fails, each file gets its old bytes back. When all packages together fail, each one goes alone, and one that cannot move is shown with the last 20 lines of Bun. The command never commits, pushes or opens a request. It prints these steps, so that the request comes from your own sign-in and its checks start. Exit 1: a package could not move.
+
+`versions move --actions` changes the commit and the tag in the comment on the line of each due pin, and nothing else. `decide` keeps a change of a workflow for a person, so pins go in a request of their own. A due action never stops the move of the packages.
+
+Measured in December 2026 with the development build: `refresh` for 101 packages took 14 seconds with the public registry and the real list of known faults, and telling them took 0.12 seconds.
+
 ## Merging
 
 `hard-eng merge --repo <owner>/<name> --pr <number> --method rebase|merge|squash [--root <dir>] [--wait <seconds>]` merges one pull request that the decision above allows. It exits 0 only when the pull request is merged and the merged commit holds the tree that the checks judged.
