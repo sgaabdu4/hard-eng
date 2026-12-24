@@ -678,12 +678,14 @@ def explicit_project(command: list[str]) -> list[str]:
 def validate_typescript(
     root: Path, command: list[str], directory: Path, expected: set[Path], timeout: float
 ) -> None:
+    from gate_times import time_left
+
+    left = time_left(command, timeout)
     compiler = list(takewhile(lambda argument: not argument.startswith("-"), command))
     selected = explicit_project(command)
-    files: set[Path] = set()
-    read: list[Path] = []
+    files, read = set[Path](), list[Path]()
     for project in typescript_projects(root, command, directory):
-        options = shown_config(project_command(command, project), directory, timeout)
+        options = shown_config(project_command(command, project), directory, left())
         target = project or selected
         if (
             not strict_options(options)
@@ -718,7 +720,7 @@ def validate_typescript(
             + (f" and {len(shown) - 3} more" if len(shown) > 3 else "")
             + f". Add the folder of each file to the `include` list of {where}, and remove any `exclude` entry that matches the file"
         )
-    build_composites(root, compiler, selected, directory, timeout)
+    build_composites(root, compiler, selected, directory, left())
 
 
 def build_composites(
@@ -740,10 +742,13 @@ def build_composites(
         for target in referenced(config)
         for reached in project_configs(root, target)
     }
+    from gate_times import time_left
+
+    left = time_left([*compiler, "-b"], timeout)
     composites: list[str] = []
     for config in [config for config in configs if config in read]:
         name = os.path.relpath(config, directory)
-        own = shown_config([*compiler, "-p", name], directory, timeout)
+        own = shown_config([*compiler, "-p", name], directory, left())
         if own.get("composite") is True:
             composites.append(name)
         loose = (
@@ -774,7 +779,7 @@ def build_composites(
         cwd=directory,
         capture_output=True,
         text=True,
-        timeout=timeout,
+        timeout=left(),
         check=False,
     )
     if build.returncode != 0:

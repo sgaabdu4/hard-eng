@@ -106,7 +106,7 @@ def changed_pass(
         )
         return False
     timing = (
-        f"; elapsed {time.monotonic() - started:.3f}s; limit {limit:g}s per command"
+        f"; elapsed {time.monotonic() - started:.3f}s; limit {limit:g}s per gate"
         if files
         else ""
     )

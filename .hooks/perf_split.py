@@ -7,8 +7,12 @@ import sys
 import tempfile
 import threading
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 from gate_config import Gate, Group
+
+if TYPE_CHECKING:
+    from gate_times import TimeLeft
 
 type Owner = tuple[Path, Group, Gate]
 type Split = tuple[list[str], list[str]]
@@ -344,7 +348,7 @@ def judge_tests(
     owner: Owner,
     reports: tuple[Path, Path],
     expected: set[Path],
-    timeout: float,
+    limit: "TimeLeft",
 ) -> subprocess.CompletedProcess[bytes]:
     """Judge the reports of a tests run and give the result that counts, after a second run when only the left-out files can give what the first one lacks."""
     from reports import judge_test_reports
@@ -373,7 +377,7 @@ def judge_tests(
         else ([], False)
     )
     if left and command:
-        again = run_again(owner, left, command, reports, timeout)
+        again = run_again(owner, left, command, reports, limit())
         if decides:
             result = again
         elif again.returncode:

@@ -231,7 +231,7 @@ def run_gate(
     limit = gate_times.gate_limit(ROOT, key, timeout)
     name = f"{group['path']}/{gate['name']}"
     OUTPUTS.pop(name, None)
-    gate_times.STOPPED_AT_LIMIT.discard(key)
+    gate_times.start_gate(key)
     files = CHANGED_DART.get(name)
     if files is not None:
         from dart_changed import changed_pass
@@ -240,20 +240,23 @@ def run_gate(
             gate,
             files,
             group["path"],
-            partial(passes_alone, group, timeout=limit, groups=groups),
+            partial(passes_alone, group, key=key, timeout=limit, groups=groups),
             limit,
         ):
             return False
     role = gate.get("role")
     build_note = role == "build" and build_note_maker(group, gate)
     started = time.monotonic()
+    spent = gate_times.used(key)
     with gate_memory.tracking(key) if gate_memory_bytes(gate) else nullcontext():
-        failed = run_limited_gate(group, gate, limit, output_lock, groups, related_base)
+        failed = run_limited_gate(
+            group, gate, limit, output_lock, groups, related_base, spent
+        )
     build_note = failed and build_note
     if gate_config.cached_role(gate):
         from gate_cache import skipped
 
-        if skipped():
+        if skipped() and key not in gate_times.STOPPED_AT_LIMIT:
             gate_times.MEASURED.pop(key, None)
             return False
     if not RECORDING.is_set():
@@ -284,9 +287,10 @@ def build_note_maker(group: Group, gate: Gate) -> "BuildNote":
 
 
 def passes_alone(
-    group: Group, gate: Gate, timeout: float, groups: list[Group] | None
+    group: Group, gate: Gate, key: str, timeout: float, groups: list[Group] | None
 ) -> bool:
     command = prepare_command(group, gate, timeout, groups)
+    gate_times.begin_run(key)
     with tempfile.TemporaryFile(mode="w+") as log:
         ran = run_projects(
             group, gate, command, ROOT / group["path"], timeout, log, log
@@ -316,12 +320,13 @@ def run_projects(
         from temp_budget import budget_bytes
 
         space = budget_bytes(gate)
+    left = gate_times.time_left(command, timeout)
     results = [
         run_gate_command(
             gate.get("role"),
             untrusted_input.project_command(command, project),
             directory,
-            timeout,
+            left(),
             stdout,
             stderr,
             space,
@@ -332,7 +337,7 @@ def run_projects(
 
 
 def after_run(
-    group: Group, gate: Gate, command: list[str], timeout: float, rerun: bool
+    group: Group, gate: Gate, command: list[str], left: gate_times.TimeLeft, rerun: bool
 ) -> None:
     """Keep a shard part's reports, and run the changed test files of a passing full tests run again behind UTC."""
     if gate.get("part"):
@@ -344,7 +349,7 @@ def after_run(
     ):
         from zone_rerun import rerun_behind_utc
 
-        rerun_behind_utc(ROOT, group, gate, command, (timeout, base))
+        rerun_behind_utc(ROOT, group, gate, command, (left, base))
 
 
 def prepared_command(
@@ -366,17 +371,20 @@ def run_limited_gate(
     output_lock: AbstractContextManager[object],
     groups: list[Group] | None = None,
     related_base: str | None = None,
+    spent: float = 0.0,
 ) -> bool:
-    started = time.monotonic()
+    started = time.monotonic() - spent
     result = report_path = coverage_path = None
     print(f"CHECK {group['path']}/{gate['name']}", flush=True)
     try:
-        directory = ROOT / group["path"]
-        expected_sources: set[Path] = set()
+        directory, expected_sources = ROOT / group["path"], set[Path]()
         command = prepared_command(group, gate, timeout, groups)
         if not command:
             gate_times.print_covered(gate, started)
             return False
+        left = gate_times.time_left(
+            command, timeout, spent, gate_times.gate_key(group, gate, related_base)
+        )
         from process_group import (
             gate_status_line,
             judge_scanner_log,
@@ -413,7 +421,7 @@ def run_limited_gate(
             leave_out_tests(ROOT, command, group, gate, related_base is not None),
             group,
             every_group(groups),
-            timeout,
+            left(),
         )
         command, coverage_path = related_command(
             command, coverage_path, gate, groups or [group], directory, related_base
@@ -422,7 +430,7 @@ def run_limited_gate(
             from shards import shard_command
 
             command, coverage_path = shard_command(
-                ROOT, group, gate, command, coverage_path, timeout
+                ROOT, group, gate, command, coverage_path, left()
             )
         uncut = command
         if gate_config.cached_role(gate):
@@ -455,7 +463,7 @@ def run_limited_gate(
                         (group, gate),
                         command,
                         directory,
-                        timeout,
+                        left(),
                         (output if capture else log, log),
                         report_path if scanner == "semgrep" and not capture else None,
                         uncut,
@@ -481,7 +489,7 @@ def run_limited_gate(
                 report_path,
                 command,
                 directory,
-                timeout,
+                timeout if result.returncode else left(),
             )
         )
         if coverage_path is not None and report_path is not None:
@@ -492,13 +500,13 @@ def run_limited_gate(
                 (ROOT, group, gate),
                 (report_path, coverage_path),
                 expected_sources,
-                timeout,
+                left,
             )
         after_run(
             group,
             gate,
             command,
-            timeout,
+            left,
             tests and not (result.returncode or related_base),
         )
         print(

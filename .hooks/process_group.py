@@ -83,9 +83,9 @@ def watched_output(
                 raise
             input = None
             if watch(_text(expired.stdout), _text(expired.stderr)):
-                with suppress(ProcessLookupError):
-                    os.killpg(process.pid, signal.SIGKILL)
-                return process.communicate()
+                from gate_times import kill_group
+
+                return kill_group(process)
 
 
 def plain_output(
@@ -172,9 +172,9 @@ def run_in_group(
             out, err = plain_output(process, input, timeout, gate)
     except BaseException:
         if process is not None:
-            with suppress(ProcessLookupError):
-                os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
+            from gate_times import kill_group
+
+            kill_group(process)
         raise
     finally:
         if process is not None:
@@ -281,7 +281,7 @@ def gate_status_line(
     hint = stop or parallel_hint(code, tests, command, report_path)
     return (
         f"{'FAIL' if failed else 'PASS'} {gate['name']} "
-        f"(exit {code}; elapsed {elapsed:.3f}s; limit {timeout:g}s per command)"
+        f"(exit {code}; elapsed {elapsed:.3f}s; limit {timeout:g}s per gate)"
         f" @ {group['path']}{hint}"
     )
 
@@ -373,7 +373,7 @@ def gate_error_line(
     sig = stopped_note(code) if code is not None else ""
     return (
         f"FAIL {gate['name']}: {text}; "
-        f"elapsed {elapsed:.3f}s; limit {timeout:g}s per command @ {group['path']}"
+        f"elapsed {elapsed:.3f}s; limit {timeout:g}s per gate @ {group['path']}"
         f"{extra}{sig}"
     )
 

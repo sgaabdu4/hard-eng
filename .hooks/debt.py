@@ -683,12 +683,15 @@ def settled_run(
         from debt_update import enable_send_limits
 
         enable_send_limits(root)
+    from gate_times import second_run
+
     before = worktree(root)
     run()
     if worktree(root) != before:
         for held in (OUTPUTS, BLOCKED):
             held.clear()
-        run()
+        with second_run():
+            run()
 
 
 def recorded_gates(
