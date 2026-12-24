@@ -378,7 +378,7 @@ import contextlib, io, json, runpy, sys
 sys.path.insert(0, {hooks!r})
 for command in {commands!r}:
     payload = {{"tool_name": "Bash", "cwd": {folder!r}, "tool_input": {{"command": command}}}}
-    sys.stdin = io.StringIO(json.dumps(payload))
+    sys.stdin = io.TextIOWrapper(io.BytesIO(json.dumps(payload).encode()))
     with contextlib.suppress(SystemExit):
         runpy.run_path({entry!r}, run_name="__main__")
 print(sorted({{"production_scan", "env_config_names", "live_change"}} & set(sys.modules)))
