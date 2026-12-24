@@ -346,7 +346,10 @@ fn api(
                 .to_owned(),
         ));
     }
-    if matches!(parts, [.., "workflows", _, "disable"]) {
+    let is_for_all = parts
+        .windows(2)
+        .any(|two| two == ["actions", "permissions"]);
+    if is_for_all || matches!(parts, [.., "workflows", _, "disable"]) {
         return Some(disable_refusal());
     }
     let rules = parts.contains(&"rulesets")
