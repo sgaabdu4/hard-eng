@@ -6,7 +6,7 @@ on:
     tags: ["hard-eng-*"]
   pull_request:
     branches: ["rebuild/**"]
-    paths: ["release/**", ".github/workflows/build.yml", "src/booking/**"]
+    paths: ["release/**", ".github/workflows/build.yml", "src/booking.rs", "src/booking/**", "src/limits.rs", "tests/release.rs"]
 
 permissions:
   contents: read

@@ -47,6 +47,11 @@ step "check of a type error" 1 "$source:2 TS2322" "$program" check --base HEAD
 printf 'export function count(items: readonly string[]): number {\n  return items.length;\n}\n' >"$source"
 step "check of the repaired file" 0 "0 failed" "$program" check --base HEAD
 step "verify of a file with no test" 1 "$source:1 no test loads this file" "$program" verify --base HEAD
-printf 'import { expect, test } from "bun:test";\nimport { count } from "./count";\n\ntest("each item counts one time", () => {\n  expect(count(["a", "b"])).toBe(2);\n});\n' >packages/shared/src/count.test.ts
+test_of() {
+    printf 'import { expect, test } from "bun:test";\nimport { count } from "./count";\n\ntest("each item counts one time", () => {\n  expect(count(["a", "b"])).toBe(%s);\n});\n' "$1" >packages/shared/src/count.test.ts
+}
+test_of 3
+step "verify of a failing test" 1 "each item counts one time" "$program" verify --base HEAD
+test_of 2
 step "check of the tested change" 0 "0 failed" "$program" check --base HEAD
 step "verify of the tested change" 0 "0 failed, 0 owed" "$program" verify --base HEAD
