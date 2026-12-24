@@ -9,7 +9,7 @@ from pathlib import Path
 PRIVATE_MARKS = (
     (
         re.compile(
-            r"(?<![\w.~})%-])(?:/private)?(?:(?:/var)?/tmp|/var/folders)/[A-Za-z0-9_]"
+            r"(?<![\w.~})\]%-])(?:/private)?(?:(?:/var)?/tmp|/var/folders)/[A-Za-z0-9_]"
         ),
         "holds a temp-folder path; write the path relative to the project, or as `$TMPDIR/…`",
     ),

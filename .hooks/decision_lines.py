@@ -255,5 +255,7 @@ def print_decisions(root: Path, words: list[str]) -> int:
                 print(f"{path.relative_to(root).as_posix()}:{number}: {line}")
                 found = True
     if not found:
-        print("No Decision line of a plan holds these words.")
+        print(
+            "No Decision line in the `ux_reference` part of a plan holds these words."
+        )
     return 0

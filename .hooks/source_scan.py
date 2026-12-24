@@ -576,8 +576,14 @@ def private_body_text(body: str) -> list[str]:
     from agent_hooks import without_attribution_footer
     from plan_private import marked_lines
 
-    lines = enumerate(without_attribution_footer(body).splitlines(), 1)
-    return text_home_paths("PR body", body) + marked_lines("PR body", lines)
+    lines = body.rstrip().splitlines()
+    end = len(lines)
+    # A tool can write a hidden comment after the footer; the comment itself is judged.
+    while end and (not lines[end - 1].strip() or lines[end - 1].startswith("<!--")):
+        end -= 1
+    kept = without_attribution_footer("\n".join(lines[:end])).splitlines()
+    judged = [*enumerate(kept, 1), *enumerate(lines[end:], end + 1)]
+    return text_home_paths("PR body", body) + marked_lines("PR body", judged)
 
 
 def home_diff_headers(diff: str) -> Iterator[str]:

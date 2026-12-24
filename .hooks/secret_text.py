@@ -512,6 +512,10 @@ def web_route(line: str, found: re.Match[str]) -> bool:
     )
 
 
+# The end of a folder name of a project path, as in `src/[locale]/home/page.tsx`.
+PROJECT_FOLDER = re.compile(r"[)\]@]$|/\*$")
+
+
 def passing_home(line: str, found: re.Match[str], document: bool) -> bool:
     """A home-folder match that is no private path. `found[1]` is `/home/` or `/Users/`; it is empty for the drive forms, where a plan and a PR body pass a shared account too."""
     account = found[2].rstrip(".")
@@ -522,6 +526,7 @@ def passing_home(line: str, found: re.Match[str], document: bool) -> bool:
         return shared and not found[1]
     return (
         shared
+        or bool(PROJECT_FOLDER.search(line, 0, found.start()))
         or account in PLACEHOLDER_ACCOUNTS
         or account.isdigit()
         or (bool(found[1]) and web_route(line, found))
