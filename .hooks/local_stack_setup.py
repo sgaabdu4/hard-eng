@@ -29,7 +29,6 @@ from local_stack import (
     runs_local_e2e,
 )
 from local_stack_layout import SCRIPT
-from mcp_start import MCP_KEY, MCP_LAUNCH, installed_lines, moved_start
 
 JOB_NAME = f"  {JOB}:\n"
 MCP_MODE = '[ "${1:-}" = mcp ]'
@@ -410,6 +409,24 @@ supabase migration up
 {serve}
 """
 )
+MCP_ENV = 'APPWRITE_ENDPOINT="$endpoint" APPWRITE_PROJECT_ID="$project" APPWRITE_API_KEY="$(cat .local-stack/appwrite-key)" '
+MCP_LAUNCH = MCP_ENV + "exec uvx mcp-server-appwrite@"
+MCP_PIN = re.compile(rf"(?m)^([ \t]*{re.escape(MCP_LAUNCH)}){EXACT}$")
+MCP_KEY = '  [ -s .local-stack/appwrite-key ] || { echo "Start the local stack first: sh scripts/local-stack.sh" >&2; exit 1; }\n'
+# `uvx` holds the lock of the uv cache while the server runs; an installed tool of the same version does not (#1620).
+MCP_INSTALLED = (
+    """  installed="$(uv tool dir 2>/dev/null || :)/mcp-server-appwrite/bin/mcp-server-appwrite"
+  if [ -x "$installed" ] && uv tool list 2>/dev/null | grep -qxF 'mcp-server-appwrite v{mcp}'; then
+    """
+    + MCP_ENV
+    + """exec "$installed"
+  fi
+"""
+)
+MCP_INSTALLED_PIN = re.compile(rf"(grep -qxF 'mcp-server-appwrite v){EXACT}(')")
+MCP_BARE = re.compile(
+    rf"(?m)^({re.escape(MCP_KEY)})(?=  {re.escape(MCP_LAUNCH)}{EXACT}\nfi$)"
+)
 CALL_REASON = """
 import json, os, pathlib, sys
 name, status, jar = sys.argv[1:]
@@ -684,7 +701,7 @@ def start_script(root: Path, backends: list[str]) -> tuple[str | None, str]:
             reason=CALL_REASON,
             secret=KEY_SECRET,
             key=MCP_KEY,
-            installed=installed_lines(TOOL_VERSIONS["mcp-server-appwrite"]),
+            installed=MCP_INSTALLED.format(mcp=TOOL_VERSIONS["mcp-server-appwrite"]),
             launch=MCP_LAUNCH,
             mcp=TOOL_VERSIONS["mcp-server-appwrite"],
             serve=serve,
@@ -799,7 +816,11 @@ def plan_local_stack(root: Path, changes: dict[str, str]) -> None:
             from tool_setup import TOOL_VERSIONS
 
             server = TOOL_VERSIONS["mcp-server-appwrite"]
-            new = moved_start(new, server)
+            new = MCP_INSTALLED_PIN.sub(rf"\g<1>{server}\2", new)
+            new = MCP_PIN.sub(rf"\g<1>{server}", new)
+            new = MCP_BARE.sub(
+                lambda found: found[1] + MCP_INSTALLED.format(mcp=server), new
+            )
         if new != old:
             changes[SCRIPT] = new
         return
