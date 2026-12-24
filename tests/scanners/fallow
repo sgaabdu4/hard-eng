@@ -1,0 +1,20 @@
+#!/bin/sh
+# Stands in for the pinned Fallow: it reads each source file that Git lists and finds nothing.
+facts=
+kind=judge
+while [ $# -gt 0 ]; do
+    case "$1" in
+    list) kind=list ;;
+    --json-file) facts=$2 ;;
+    esac
+    shift
+done
+files=$(git -c core.quotePath=false ls-files -co --exclude-standard |
+    grep -E '\.([cm]?[jt]s|[jt]sx)$' | while IFS= read -r file; do [ -f "$file" ] && printf '%s\n' "$file"; done)
+if [ "$kind" = list ]; then
+    printf '%s\n' "$files" | awk 'BEGIN { printf "{\"files\":[" } NF { printf "%s\"%s\"", (n++ ? "," : ""), $0 } END { printf "]}" }'
+    exit
+fi
+count=$(printf '%s\n' "$files" | grep -c .)
+printf '{"kind":"combined","version":"3.59.1","check":{"total_issues":0},"dupes":{"stats":{"clone_instances":0},"clone_groups":[]},"health":{"summary":{"files_analyzed":%s},"findings":[]},"workspace_diagnostics":[]}' "$count" > "$facts"
+printf '{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"fallow","version":"3.59.1"}},"results":[]}]}'
