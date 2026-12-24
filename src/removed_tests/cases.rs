@@ -3,7 +3,7 @@ use crate::graph;
 use crate::test_calls::{MODIFIERS, literal, parsed};
 use crate::verify::{self, is_test_file};
 use crate::work::{self, CheckError};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -20,7 +20,11 @@ pub(super) struct Case {
     pub(super) uses: BTreeSet<String>,
 }
 
-pub(super) fn removed(loaded: &work::Loaded) -> Result<Vec<Case>, CheckError> {
+/// The lines of the test cases in each test file.
+pub(super) type Written = BTreeMap<String, BTreeSet<u32>>;
+
+/// The cases that the change removes, and those that it writes or changes.
+pub(super) fn removed(loaded: &work::Loaded) -> Result<(Vec<Case>, Written), CheckError> {
     let changed: Vec<&str> = loaded
         .changes
         .iter()
@@ -28,7 +32,7 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<Vec<Case>, CheckError> {
         .filter(|file| is_test_file(file) && !work::has_modules_folder(file))
         .collect();
     if changed.is_empty() {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Written::new()));
     }
     let skipped = |packages: &BTreeSet<String>, file: &str| {
         graph::owner(packages.iter(), file)
@@ -59,7 +63,15 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<Vec<Case>, CheckError> {
             now.extend(cases(file, &source));
         }
     }
-    Ok(unmatched(before, &now))
+    let mut written = Written::new();
+    for new in &now {
+        let is_same = |old: &Case| old.key == new.key && old.body == new.body;
+        if !before.iter().any(is_same) {
+            let lines = written.entry(new.file.clone()).or_default();
+            lines.insert(new.line);
+        }
+    }
+    Ok((unmatched(before, &now), written))
 }
 
 fn unmatched(mut before: Vec<Case>, now: &[Case]) -> Vec<Case> {

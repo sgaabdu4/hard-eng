@@ -154,7 +154,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
                 evidence,
                 inputs: inputs_of(&[]),
             };
-            let note = left_note(&job.evidence);
+            let note = said(&job.evidence);
             return Ok(Answer::Done {
                 job,
                 hit: true,
@@ -173,6 +173,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
             findings,
             files,
             left,
+            broken,
         } => {
             let findings: Vec<Value> = findings
                 .into_iter()
@@ -185,7 +186,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
                     })
                 })
                 .collect();
-            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: left });
+            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: left, BROKEN: broken });
             fs::write(&evidence, body.to_string()).map_err(io)?;
             (read_evidence(&evidence), files)
         }
@@ -197,7 +198,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
         evidence,
         inputs: inputs_of(&files),
     };
-    let note = left_note(&job.evidence);
+    let note = said(&job.evidence);
     Ok(Answer::Done {
         job,
         hit: false,
@@ -206,14 +207,29 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
 }
 
 const LEFT: &str = "faults_not_planted_for_removed_tests";
+const BROKEN: &str = "removed_tests_that_fail_against_the_new_code";
 
-fn left_note(evidence: &Path) -> Option<String> {
+/// What the job tells beside its findings.
+fn said(evidence: &Path) -> Option<String> {
     let body: Value = serde_json::from_slice(&fs::read(evidence).ok()?).ok()?;
-    let left = body.get(LEFT)?.as_u64().filter(|left| *left > 0)?;
-    Some(format!(
-        "{}: the removed tests run much code, so {left} of its faults were not planted",
-        jobs::TEST_RULES
-    ))
+    let left = body.get(LEFT).and_then(Value::as_u64).unwrap_or(0);
+    let left = (left > 0).then(|| {
+        format!("the removed tests run much code, so {left} of its faults were not planted")
+    });
+    let broken = body.get(BROKEN).and_then(Value::as_array);
+    let broken: Vec<&str> = broken
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let broken = (!broken.is_empty()).then(|| {
+        format!(
+            "these removed tests fail against the new code, because the change takes lines away: {}",
+            broken.join(", ")
+        )
+    });
+    let parts: Vec<String> = left.into_iter().chain(broken).collect();
+    (!parts.is_empty()).then(|| format!("{}: {}", jobs::TEST_RULES, parts.join("; ")))
 }
 
 fn slow_files(starts: &[Start]) -> Result<Vec<Location>, String> {
@@ -245,6 +261,7 @@ enum Judgement {
         findings: Vec<Location>,
         files: Vec<String>,
         left: usize,
+        broken: Vec<String>,
     },
     NotProven(String),
     Owed {
@@ -322,8 +339,8 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
         Ok(slow) => findings.extend(slow),
         Err(why) => return Ok(Judgement::NotProven(why)),
     }
-    let (removed, left) = removed_tests::judge_loaded(loaded, inputs.bun)?;
-    match removed {
+    let removed = removed_tests::judge_loaded(loaded, inputs.bun)?;
+    match removed.outcome {
         Outcome::Pass => {}
         Outcome::Findings { locations, .. } => findings.extend(locations),
         Outcome::Invalid(why) => return Ok(Judgement::NotProven(why)),
@@ -332,7 +349,8 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
         packages: packages.len(),
         findings,
         files: wanted.into_iter().collect(),
-        left,
+        left: removed.left,
+        broken: removed.broken,
     })
 }
 
