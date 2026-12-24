@@ -1,4 +1,5 @@
 mod event;
+mod mockup;
 mod state;
 
 use crate::approval::{self, Heard};
@@ -105,6 +106,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             project(&event).ok()?;
             Some(Reply::Deny(question_card::HELPER.into()))
         }
+        Kind::Page { input, transcript } => mockup::reply(input, &event.cwd, transcript.as_deref()),
         Kind::TurnEnd { has_helper } => {
             let has_helper = *has_helper;
             turn_end(event, has_helper, check)

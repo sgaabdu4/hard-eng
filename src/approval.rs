@@ -4,6 +4,7 @@ mod shelf;
 
 use question::{Kind, Question};
 use reader::Verdict;
+pub(crate) use reader::{agrees, is_notice, plain, prompts};
 use serde_json::Value;
 use shelf::{Asked, Reply, Session, Shelf, State, now};
 use std::io::Read;

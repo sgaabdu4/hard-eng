@@ -71,7 +71,7 @@ const REFUSE: [&str; 20] = [
 ];
 
 /// The words without case, commas, a closing sign and the kind of quote.
-pub(super) fn plain(words: &str) -> String {
+pub(crate) fn plain(words: &str) -> String {
     let words = words
         .to_lowercase()
         .replace('\u{2019}', "'")
@@ -80,7 +80,7 @@ pub(super) fn plain(words: &str) -> String {
     words.trim_end_matches(['.', '!']).trim_end().to_owned()
 }
 
-pub(super) fn agrees(plain: &str) -> bool {
+pub(crate) fn agrees(plain: &str) -> bool {
     AGREE.contains(&plain)
 }
 
@@ -157,7 +157,7 @@ const TAGS: [&str; 7] = [
 ];
 
 /// Words that a client wrote around a message of another agent, a task or a tool.
-pub(super) fn is_notice(words: &str) -> bool {
+pub(crate) fn is_notice(words: &str) -> bool {
     let words = words.trim_start().to_lowercase();
     let mut rest = words.as_str();
     if let Some((mark, after)) = words
@@ -178,6 +178,16 @@ pub(super) fn is_notice(words: &str) -> bool {
         || NOTICES.iter().any(|notice| words.starts_with(notice))
 }
 
+/// The prompts that the tool calls of one row of a session record gave.
+pub(crate) fn prompts(row: &Value) -> impl Iterator<Item = &str> {
+    let parts = row.pointer("/message/content").and_then(Value::as_array);
+    parts
+        .into_iter()
+        .flatten()
+        .filter(|part| part["type"] == "tool_use")
+        .filter_map(|part| part.pointer("/input/prompt").and_then(Value::as_str))
+}
+
 /// Whether a tool call of this session gave the same words as a prompt, such as a scheduled task.
 pub(super) fn is_scheduled(transcript: &Path, words: &str) -> bool {
     let Ok(file) = File::open(transcript) else {
@@ -191,11 +201,7 @@ pub(super) fn is_scheduled(transcript: &Path, words: &str) -> bool {
             return false;
         }
         let entry: Value = serde_json::from_str(text).unwrap_or_default();
-        let parts = entry.pointer("/message/content").and_then(Value::as_array);
-        parts.into_iter().flatten().any(|part| {
-            let prompt = part.pointer("/input/prompt").and_then(Value::as_str);
-            part["type"] == "tool_use" && prompt.is_some_and(|own| own.trim() == words.trim())
-        })
+        prompts(&entry).any(|own| own.trim() == words.trim())
     };
     let lines = BufReader::new(file).split(b'\n');
     lines.map_while(Result::ok).any(|line| is_same(&line))

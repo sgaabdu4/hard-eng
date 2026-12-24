@@ -26,6 +26,11 @@ pub(super) enum Kind {
     Card(Value),
     /// A helper shows it.
     HelperCard,
+    /// The agent publishes a page with this input.
+    Page {
+        input: Value,
+        transcript: Option<PathBuf>,
+    },
     /// A message to the session, or an answer in the question tool.
     Heard {
         words: Words,
@@ -163,6 +168,10 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         "PreToolUse" if input.tool_name == "AskUserQuestion" => match input.agent_id {
             None => Kind::Card(input.tool_input),
             Some(_) => Kind::HelperCard,
+        },
+        "PreToolUse" if input.tool_name == "Artifact" => Kind::Page {
+            input: input.tool_input,
+            transcript: input.transcript_path,
         },
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),

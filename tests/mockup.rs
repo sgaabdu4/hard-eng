@@ -1,7 +1,8 @@
+mod command;
 mod scratch;
 mod support;
-mod ws;
 
+use command::program;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
@@ -9,13 +10,16 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use support::write;
-use ws::{program, text};
 
 type Tested = Result<(), Box<dyn Error>>;
 
 const ASKED: &str = "The orders page is ugly.\nShow me something  totally different.";
 const QUOTE: &str = "show me something totally different";
 const QUESTION: &str = "Do you want a free redesign mockup?";
+
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
+}
 
 #[derive(Debug, PartialEq)]
 enum Reply {
@@ -519,7 +523,8 @@ fn a_page_that_cannot_be_read_gets_the_rule_and_is_named() -> Tested {
     assert!(Command::new("mkfifo").arg(&pipe).status()?.success());
     let large = fs::File::create(dir.join("large.html"))?;
     large.set_len(17 * 1024 * 1024)?;
-    for name in ["missing.html", ".", "pipe.html", "large.html"] {
+    fs::write(dir.join("latin.html"), [0x3c, 0x70, 0x3e, 0xe9])?;
+    for name in ["missing.html", ".", "pipe.html", "large.html", "latin.html"] {
         let input = json!({ "file_path": dir.join(name) });
         let reply = hook(&dir, &event(&dir, "Artifact", input, None))?;
         assert!(is_rule(&reply), "{name}: {reply:?}");
