@@ -601,7 +601,7 @@ fn a_checkout_without_the_shared_commit_is_told_to_fetch_it() -> Fine {
     let root = project.root.with_file_name("shallow");
     let url = format!(
         "file://{}",
-        project.root.with_file_name("origin.git").display()
+        hard_eng::git::path_text(&project.root.with_file_name("origin.git"))?
     );
     let to = hard_eng::git::path_text(&root)?;
     let clone = [
