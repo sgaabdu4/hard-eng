@@ -210,6 +210,12 @@ fn with_no_moved_lock_nothing_runs_and_nothing_is_written() -> Fine {
         "{}",
         moved.text
     );
+    git(&world.root, &["rm", "-qf", LOCK])?;
+    world.commit()?;
+    world.put(LOCK, &newer()?)?;
+    let first = world.pin(&[])?;
+    first.ends(0);
+    first.shows(&["hard-eng pin: the version does not move"]);
     assert!(!world.has_started_a_job());
     assert!(!world.root.join(FILE).exists());
     Ok(())

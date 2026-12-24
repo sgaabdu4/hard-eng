@@ -438,6 +438,9 @@ What `old --base` tells:
 - A `hard-eng.old.json` that is neither that of the base commit nor that with one request more is named, and the exit code is 1. `old count` writes it again from the base commit.
 - The first counts are read from the base commit. A request that brings the file owes nothing when three things are true: no first count in it is higher than what the stored run of the base commit holds, no `counted` in it is above 0, and in the stored run of the present files each rule has a first count and is not above it. A finding of `secrets` or `switch-offs-added` never has one. When one of the three is not true, or when one of the two runs is not stored, the exit code is 1 and the text says why.
 - When the project folder was renamed, the first counts of the old folder hold, and a line says so. It counts as renamed when the base commit has no file in the present folder, and Git shows more than half of the present files as renamed from one other folder, each with the same path below it. That folder must not hold the file any more. When more than one folder gave files and none gave more than half, the exit code is 1 and the text names them. In each other case the project did not move, and a folder that the base commit does not have held no finding. When only a later commit of the base has the file, the text says to bring the branch up to date, and the exit code is 1.
+- A `hard-eng.old.json` that is neither that of the base commit nor that with one request more is named, and the exit code is 1. A request that moves `hard-eng.lock` is judged as the next section says. `old count` writes it again from the base commit.
+- The first counts are read from the base commit. A request that brings the file owes nothing, as long as no first count in it is higher than what the stored run of the base commit holds. With no such run it is not known, and the exit code is 1.
+- When the project folder was renamed, the first counts of the old folder hold, and a line says so. When only a later commit of the base has the file, the text says to bring the branch up to date, and the exit code is 1.
 - With no stored run of the present files it is not known what an ordinary request must clear, and the exit code is 1. The lines then show the numbers of the base commit.
 
 `--kind` is `ordinary`, `small`, `version-only` or `hotfix`. With no `--kind` the program finds out if the change only moves versions, as `hard-eng version-only` does. When it does, the kind is `version-only`, and a line says so. Each other change is `ordinary`. A `--kind version-only` for a change that does more ends with exit code 2 and names the file and the reason. The program does not judge the words `small` and `hotfix`. Only an ordinary request owes. For the others the text says that nothing is owed, and what the next request that owes must clear. Such a request does not run `old count`.
@@ -447,6 +450,39 @@ Exit code 0 means that nothing must go. Exit code 1 means that something must go
 When the project has a `hard-eng.old.json`, `hard-eng whole` prints one more line: what the next request that owes must clear.
 
 Measured in December 2026 with the release build, on a 4 core Linux machine that also ran other work (load 4 to 6): `old --base` on a project of 11 files with 5,000 findings takes 54 ms, the median of 41 runs, and the worst was 72 ms.
+
+## A new version of the program
+
+A request that moves `hard-eng.lock` changes no source file, so `check` has nearly nothing to judge in it. `hard-eng pin` tells what the new version finds in the old code, before the merge.
+
+1. Move `hard-eng.lock` on a branch of its own, and get that program with `fetch.sh`.
+2. `hard-eng pin --base <commit> [--root <dir>]` tells the findings of the new version on the base commit.
+3. Repair what is new, or run the same command with `--write`. It writes the new findings into `hard-eng.old.json` as old ones. Commit it with the lock file.
+
+What it does:
+
+- With the same program in both lock files it says that the version does not move. It then starts no tool, and the exit code is 0. A first `hard-eng.lock` and a new address for the same program are no move.
+- Else the running program must be the one that the new lock file names for this platform. It compares the SHA-256 of its own file. Another program, a lock file in another form, and a lock file in which only one platform moves are refused with exit code 2, before a tool starts.
+- It puts the base commit into a folder of its own, installs the packages of its lock file there and runs `hard-eng whole`. When a finished run of this program over that commit is stored, it uses that one. A finding that the request itself brings is not on the base commit, so it is never counted as old.
+- For each rule it tells the count on the base commit, the first count, the counted requests and how many the file allows. A rule with more than that is `new with this version`, and its first 3 places follow.
+- When a run of the present files is stored too, it also tells which new findings the request repairs, and which findings the request brings.
+- When a job stops, its line follows, nothing is written, and the exit code is 2.
+
+What `--write` changes:
+
+- A rule that is not in `hard-eng.old.json` gets its first count. A rule that finds more than the file allows starts again with that number and `counted` 0. Each other entry stays as it was. A second run writes the same bytes.
+- It writes only in a request that moves the program of `hard-eng.lock`.
+- A finding of the jobs `secrets` and `switch-offs-added` is never old. Clear it in the request.
+- A finding of `js-format` or `js-types` gets no first count here. Faults of a new format tool or of type settings are repaired in the same request: `hard-eng setup`, then `hard-eng whole`.
+- A finding of `js-lint` gets a first count. `check` still judges a changed file whole for this job, so such a finding stops the first change of its file, and a line says so.
+
+`hard-eng old --base` accepts these first counts under the same three conditions: the lock file moves, the running program is the one that it names, and a finished run of that program over the base commit is stored. Each entry must be what `pin` writes. Such a request owes nothing. The next request that owes must clear a tenth.
+
+The counts must not depend on the machine. To compare two platforms, run `hard-eng pin --base <commit>` on each. It counts again and ends with exit code 1 when `hard-eng.old.json` is not what it finds.
+
+Exit code 0: nothing is new, or all of it is repaired or counted. Exit code 1: something new is left. Exit code 2: it is not known, `--write` is refused, or the words are wrong.
+
+The program holds the version of Bun that it uses. `tests/bun_forms.rs` states what that Bun does with the test forms that projects use: module mocks above and below an import, a mock and another test file, fake timers, stored snapshots, and a mock that is put back. When another Bun does one of them in another way, this test fails in the change that moves the pin.
 
 ## Setup of a project
 
@@ -545,7 +581,7 @@ For a change with any other file `decide` looks at the names of the changed file
 
 For a scheduler of any host this is one line: `git fetch origin && hard-eng versions refresh && hard-eng versions`. The program writes no schedule.
 
-**What is read.** The direct packages of each `package.json` with its `bun.lock`, with the ones of catalogs and overrides. The actions that files in `.github/workflows` and each `action.yml` pin as `owner/name@<commit> # <tag>`. The tools of a `tools.lock.json` in the form of this program. A file of Dart, Rust, Python, Deno or GitLab gets a line `not read`. `refresh` reads the default branch of `origin` too, as it was fetched, when `origin/HEAD` is set.
+**What is read.** The direct packages of each `package.json` with its `bun.lock`, with the ones of catalogs and overrides. The actions that files in `.github/workflows` and each `action.yml` pin as `owner/name@<commit> # <tag>`. The tools of a `tools.lock.json` in the form of this program. The program of a `hard-eng.lock`, by the release in its addresses. A file of Dart, Rust, Python, Deno or GitLab gets a line `not read`. `refresh` reads the default branch of `origin` too, as it was fetched, when `origin/HEAD` is set.
 
 **When a version is due.** The words count from the day of the copy, not from now, so the same copy and the same files always give the same lines.
 
@@ -565,6 +601,9 @@ The 3 days are the least. When `minimumReleaseAge` in the `bunfig.toml` beside a
 A release later than the `latest` of the registry does not count, and no pre-release does. A release with no date, or with a date in the future, is never old enough, but it can still be the repair of a known fault. With `--base` each line also says if the base holds the version too, so that it moves in a change of its own, or if this branch added it. Exit 0: nothing is overdue. Exit 1: something is `overdue` or `fault`, or a version in use can be malware or has a known fault and is `not known`. Exit 2: there is no copy, the copy is damaged or older than 7 days, or the words are wrong.
 
 **What leaves the machine.** Only `refresh` and `move` use the network. `refresh` asks with the pinned Bun, one name in each request, at the registry that the Bun settings of the project name. When the lock takes a package from another registry than the public one and the settings would ask the public one, the name is not sent, and the line says how to repair that. The releases of actions and tools come from the host with `GITHUB_TOKEN`; without a token they are `not known` and the packages are still asked. The known faults come from the list that `hard-eng packages refresh` stored. One name that fails stops no other. Bun gets 60 seconds, 64 MiB of words and, on Linux, 1 GiB of memory for each name. Then it is stopped, and the name is `not known`. No line and no stored copy shows the login of an address, or what stands behind its `?` or `#`. When no name is known, the old copy stays.
+For the program of `hard-eng.lock` one more line gives its version with the date, and the newest release with the date. While no release is published it says `not known` and `no release is known`. The age of the program stops nothing.
+
+**What leaves the machine.** Only `refresh` and `move` use the network. `refresh` asks with the pinned Bun, one name in each request, at the registry that the Bun settings of the project name. When the lock takes a package from another registry than the public one and the settings would ask the public one, the name is not sent, and the line says how to repair that. The releases of actions and tools come from the host with `GITHUB_TOKEN`; without a token they are `not known` and the packages are still asked. The known faults come from the list that `hard-eng packages refresh` stored. One name that fails stops no other. When no name is known, the old copy stays.
 
 **A release that has to wait.** `hard-eng.holds.json` in the project root holds one entry for each name:
 

@@ -805,7 +805,7 @@ The others have limits:
 - Git calls a file renamed when at least half of its content is the same. When a request renames a project and changes so much that half of the files or fewer count as renamed, the project does not count as renamed, and each entry is refused. The same is true for a project that is split, when the old folder keeps its `hard-eng.old.json`.
 - A request that copies a project into a new folder brings no old findings there: each finding of the copy counts as new.
 - `old count` must be run by the person or the agent of the request. When nobody runs it, the allowed count stays as it is.
-- A rule that a later version of the program brings has no first count. Its findings are then named as not old, and no command adds an entry for it.
+- A rule that a later version of the program brings has no first count. Its findings are then named as not old. Only `hard-eng pin --write` adds an entry for it, in the request that moves `hard-eng.lock`.
 - A new build of the program or another pin of a tool makes each stored run a miss. The base commit and the present files each need a new run of `whole`.
 - The stored findings are on one machine. Another machine needs its own runs.
 - The key does not name what Git ignores, such as the installed packages, nor the Dart SDK, the list of known faults and the settings of the machine. The newest finished run of the same files counts. An import that finds no module counts as any other finding, so install the packages first.
@@ -814,6 +814,20 @@ The others have limits:
 - `--base` compares with the commit where the branch started. When the base has later commits, a line says so, and their numbers need the branch brought up to date. When the branch and its base share more than one such commit, the named commit itself is taken, and no line says that the branch is behind.
 - A line ends only at a line feed. A tool that counts other characters as line ends can name another line of such a file. The finding still counts once.
 - Nothing removes an old entry from the store.
+
+## Limits of a new version of the program
+
+- No job of `check` or `verify` runs `hard-eng pin`, and nothing refuses a request that moves `hard-eng.lock` without it. A workflow must run it.
+- `hard-eng.lock` is read in the folder of the project. A lock file in a folder above it is not seen.
+- A rule can find more than the file allows because nobody cleared the tenth, and not because of the new version. `pin` cannot tell the two apart, because the old program is not there. Such a rule starts again too.
+- A request that moves the program owes nothing, also when it changes other files. `pin` gives the number of those files. A person must see that they are only the repairs of this version.
+- The stored run of the base commit is trusted. When the packages, the list of known faults or the Dart SDK changed since then, run `hard-eng whole` again in a checkout of that commit.
+- The job `packages` counts the known faults of the list on each machine. Two machines with lists of other days can give other counts for it, and an SDK of another version can do that for `dart-analyze`.
+- A `js-types` finding cannot be split by line. It stays for `hard-eng setup` and for a repair by hand.
+- A new finding of the request is seen only by its count for each rule. A repair of an old one and a new one of the same rule give the same number. `check` judges the added lines.
+- The request that renames the project folder cannot move the program too. The base commit then has no lock file in that folder.
+- `pin` names the run before it starts, and not each job of it. In a large project it takes minutes.
+- `tests/bun_forms.rs` shows the forms that it holds and no others. Another change of Bun is not seen.
 
 ## Limits of the setup
 
@@ -1054,8 +1068,10 @@ The others have limits:
 - The releases of actions and tools were tested with a stand-in for GitHub whose answers follow its documentation. An action on another host, a pin on a tag, a pin without a comment and a comment with a tag of one or two numbers are named as `not a full pin`.
 - `pin and comment differ` does not change the exit code.
 - The day on which a hold was added is the date in its commit, and the author of a commit can write any date. In a clone with a part of the history it is the oldest commit that is there. A release that was held once and is held again a month later has no days left. An entry that is not committed counts from the day of the copy.
+- The version of the program is read from an address in the form that `release/join.sh` writes for GitHub. Another address, or lines of two releases, get a line `not read`. The releases were tested with a stand-in, because none is published yet.
+- The day on which a hold was added is the date in its commit, and the author of a commit can write any date. In a clone with a part of the history it is the oldest commit that is there. An entry that is not committed counts from the day of the copy.
 - `versions move` judges the default branch by `origin/HEAD`. Without it only `main` and `master` count as the default branch.
-- `versions move` moves only what `version-only` can answer with yes. So an alias (`npm:<name>@<range>`), a range such as `1.x`, a package of a private registry and a tool cannot move, and the lines say why for the first three. A `bun.lock` with no `configVersion` cannot move either, because Bun adds that field. Run `bun install` in a change of its own first.
+- `versions move` moves only what `version-only` can answer with yes. So an alias (`npm:<name>@<range>`), a range such as `1.x`, a package of a private registry, a tool and the program of `hard-eng.lock` cannot move, and the lines say why for the first three. A `bun.lock` with no `configVersion` cannot move either, because Bun adds that field. Run `bun install` in a change of its own first.
 - A `bunfig.toml` that names a security scanner stops the move of its folder, because Bun runs that scanner at each install, also with `--ignore-scripts`. A scanner in the settings of the user is not seen.
 - `versions move` refuses a lock below a `package.json` whose `workspaces` hold a pattern that starts with `/`, without asking Bun if it fits.
 - The release age of a lock is read from the `bunfig.toml` in its own folder, as Bun reads it. The one at the project root does not count for a lock in another folder, and a setting of the user is not read.
