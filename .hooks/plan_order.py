@@ -523,6 +523,31 @@ def _unchanged(root: Path, plans: list[str], head: str) -> bool:
     )
 
 
+def _unproven_mock(branch: Branch, plans: list[str], screens: set[str]) -> str | None:
+    """The first Autonomous mock of these plans that lacks its local records; none for a release head."""
+    problem = next(
+        (
+            problem
+            for name in plans
+            if (
+                problem := autonomous_problem(
+                    branch.root,
+                    name,
+                    branch.lines_before(name, len(branch.commits)),
+                    screens,
+                )
+            )
+        ),
+        None,
+    )
+    if problem:
+        from ship_record import skips_local_proof
+
+        if skips_local_proof(branch.root, branch.point):
+            return None
+    return problem
+
+
 def mock_first(
     branch: Branch,
     plans: list[str],
@@ -579,21 +604,7 @@ def mock_first(
         if not plan:
             return None
         judged = [n for n in plans if _redrawn(branch, n, unlanded)]
-        return next(
-            (
-                problem
-                for name in judged
-                if (
-                    problem := autonomous_problem(
-                        branch.root,
-                        name,
-                        branch.lines_before(name, len(branch.commits)),
-                        screens,
-                    )
-                )
-            ),
-            None,
-        )
+        return _unproven_mock(branch, judged, screens)
     return (
         f"mock first — {branch.short(screen[0])} changes screen code ({screen[1]}), "
         f"and no earlier commit of {', '.join(plans)} records an approved mock. To "

@@ -71,6 +71,34 @@ def _remote_tip(root: Path, branch: str) -> str | None:
     return done.stdout.strip() if done.returncode == 0 else None
 
 
+def skips_local_proof(root: Path, base: str | None) -> bool:
+    """Whether this checkout is a release head, for which `ship` and CI ask no local plan proof; says so one time. `_release_base` also accepts a feature branch, so HEAD must be on the remote shipping base with nothing uncommitted. Ask only when a proof was found missing, so a check that passes does no more work."""
+    if base is None:
+        return False
+    from pr_text import _release_base, load_pr_policy
+    from project_files import git_stdout, tell_once
+    from shipping import ShippingError
+
+    try:
+        policy = load_pr_policy(root, guarded=False)
+    except ShippingError:
+        return False
+    if policy is None or not _release_base(root, base, policy["base"]):
+        return False
+    tip = _remote_tip(root, policy["base"])
+    if tip is None or not _is_ancestor(root, "HEAD", tip):
+        return False
+    if git_stdout(root, "status", "--porcelain", "--untracked-files=all") != "":
+        return False
+    head = (git_stdout(root, "rev-parse", "HEAD") or "").strip()[:12]
+    tell_once(
+        "Hard Eng: skipped the local plan proof (captures, `look` records, mock pictures and "
+        f"Real service records), because {head} is a release into {base}: origin/{policy['base']} "
+        "holds each of its commits, and `ship` and CI ask no such proof of a release.\n"
+    )
+    return True
+
+
 def _carries_own_work(root: Path, head: str, tip: str, base_tip: str) -> bool:
     """Whether a non-merge commit between the base and the head is not on the default branch."""
     span = base_tip + ".." + head
