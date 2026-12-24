@@ -458,6 +458,7 @@ The others have limits:
 ## Time limit limits
 
 - The processor time is read once a second, on Linux from `/proc` and on a Mac from `/bin/ps`. A system that gives neither has only the limit for the whole job.
+- When `ps` gives no whole answer in 5 seconds, or a sandbox refuses it, that look counts as a system that gives neither.
 - `ps` on a Mac does not tell the time of a process that has ended. The program keeps the last reading of each process, so work after that reading does not count against the work limit. A tool that starts at least one process that a look sees in each 300 s counts as moving there, also when it does nothing else.
 - The time is not read at the end of a start. A start shorter than a second does not count at all, so a job of many such starts has no limit.
 - A process that is started in another group in the moment of the stop can live on.
