@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import shlex
 import time
@@ -33,6 +34,10 @@ SESSION_MARKS = {
     "CODEX_THREAD_ID": "codex",
     "ANTIGRAVITY_CONVERSATION_ID": "agy",
 }
+# GitHub also answers a spent rate limit with 403; that one passes on a later run.
+REFUSED = re.compile(
+    r"FAIL (\S+): Registry unreachable: HTTP Error 403: (?!.*rate limit)", re.IGNORECASE
+)
 STATUS = ("status", "--porcelain", "--untracked-files=all")
 VIA = "host session"
 SAME_AGENT = "the harness started a session of the same agent"
@@ -244,6 +249,23 @@ def not_accepted(root: Path) -> str:
     )
 
 
+def refused_registries(output: str) -> list[str]:
+    """The gates of a failed check when each failure is only that a registry refuses this machine with HTTP 403, as the network of a cloud machine does; such a failure says nothing about the change under review. Else none."""
+    from run_recap import BLOCK, GATE
+
+    failed = [line for line in output.splitlines() if line.startswith("FAIL ")]
+    reached = [REFUSED.match(line) for line in failed]
+    items = output.rpartition(BLOCK)[2].splitlines()[1:]
+    listed = [line[2:] for line in items if line.startswith("  ")]
+    if not all(line.startswith(GATE) for line in listed):
+        return []
+    names = {found[1] for found in reached if found}
+    gates = {line.removeprefix(GATE).rpartition("/")[2] for line in listed}
+    if BLOCK not in output or None in reached or gates != names:
+        return []
+    return sorted(names)
+
+
 def code_gates(root: Path, revision: str, start: str | None = None) -> bool:
     import subprocess
 
@@ -261,7 +283,12 @@ def code_gates(root: Path, revision: str, start: str | None = None) -> bool:
         errors="replace",
         check=False,
     )
-    if result.returncode:
+    if result.returncode and (names := refused_registries(result.stdout)):
+        print(
+            f"Not checked on this machine: {', '.join(names)} may not read its registry (HTTP 403). "
+            "The check in CI still decides it."
+        )
+    elif result.returncode:
         for line in result.stdout.splitlines():
             if not line.startswith(f"Rerun: {CHECK_CMD}"):
                 print(line)
