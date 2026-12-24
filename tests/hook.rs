@@ -102,6 +102,34 @@ impl Session {
         Ok(serde_json::from_slice(&out.stdout)?)
     }
 
+    fn start(&self, source: &str) -> Result<Value, Box<dyn Error>> {
+        self.reply(&json!({
+            "session_id": self.id,
+            "transcript_path": "/transcripts/abc123.jsonl",
+            "cwd": self.cwd,
+            "hook_event_name": "SessionStart",
+            "source": source,
+        }))
+    }
+
+    /// The one line of context at the start of a session.
+    fn context(&self, source: &str) -> Result<String, Box<dyn Error>> {
+        let reply = self.start(source)?;
+        let line = reply["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned();
+        assert_eq!(line.lines().count(), 1, "{reply}");
+        assert_eq!(
+            reply,
+            json!({ "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": line,
+            }})
+        );
+        Ok(line)
+    }
+
     fn turn_end(&self) -> Result<Value, Box<dyn Error>> {
         self.reply(&self.stop(false))
     }
@@ -483,7 +511,7 @@ fn another_event_or_tool_gets_no_answer() -> Tested {
     let (root, data) = plain("hook-others")?;
     for client in CLIENTS {
         let session = Session::new(client, &root, &data);
-        for event in ["SubagentStop", "PostToolUse", "SessionStart", "stop"] {
+        for event in ["SubagentStop", "PostToolUse", "SessionEnd", "stop"] {
             let mut input = session.stop(false);
             input["hook_event_name"] = event.into();
             assert_eq!(session.reply(&input)?, Value::Null, "{event}");
@@ -1322,6 +1350,91 @@ fn a_git_that_hangs_is_stopped_too() -> Tested {
         told.contains("run `hard-eng check --base <commit> --root "),
         "{told}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_session_that_changed_no_file_is_not_blocked_by_older_changes() -> Tested {
+    let (root, data) = plain("hook-start")?;
+    write(&root, "note.txt", "of an older session")?;
+    for client in CLIENTS {
+        let mut session = Session::new(client, &root, &data);
+        session.start("startup")?;
+        assert_eq!(session.turn_end()?, Value::Null);
+        write(&root, "more.txt", "a")?;
+        session.start("compact")?;
+        session.start("resume")?;
+        session.start("fork")?;
+        assert!(session.blocked()?.contains("no package was found"));
+        fs::remove_file(root.join("more.txt"))?;
+        assert_eq!(session.turn_end()?, Value::Null);
+        write(&root, "more.txt", "a")?;
+        session.blocked()?;
+        session.start("clear")?;
+        assert_eq!(session.turn_end()?, Value::Null);
+        fs::remove_file(root.join("more.txt"))?;
+
+        session.id = format!("{client:?} without a start");
+        session.start("compact")?;
+        session.blocked()?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_start_older_than_a_week_is_removed_by_the_next_start() -> Tested {
+    let (root, data) = plain("hook-old-start")?;
+    let folder = data.join("hard-eng/turn-starts");
+    write(&folder, "old", "x")?;
+    fs::File::options()
+        .write(true)
+        .open(folder.join("old"))?
+        .set_modified(SystemTime::now() - Duration::from_secs(8 * 24 * 60 * 60))?;
+    Session::new(Client::Codex, &root, &data).start("startup")?;
+    assert!(!folder.join("old").exists());
+    assert_eq!(fs::read_dir(&folder)?.count(), 1);
+    Ok(())
+}
+
+#[test]
+fn a_session_start_names_the_base_branch_and_the_open_findings_and_runs_no_check() -> Tested {
+    let repo = workspace("hook-start-line")?;
+    let root = &repo.root;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    let base = "Hard Eng: the base branch is `main`.";
+    assert_eq!(session.context("startup")?, base);
+    repo.append(
+        LIST,
+        "\nexport const   dirty = 1;\nexport const wrong: number = \"\";\n",
+    )?;
+    assert_eq!(session.context("startup")?, base);
+    assert!(!repo.xdg.join("hard-eng/records").exists(), "no check ran");
+    let commit = git(root, &["rev-parse", "HEAD"])?;
+    Session::new(Client::Codex, root, &repo.xdg).blocked()?;
+    for source in ["startup", "resume", "clear", "compact"] {
+        assert_eq!(
+            session.context(source)?,
+            format!(
+                "{base} The last turn end with these files left 2 findings open: `hard-eng check --base {commit}` shows them."
+            )
+        );
+    }
+    write(root, "note.txt", "a")?;
+    assert_eq!(session.context("startup")?, base, "other files");
+    fs::remove_file(root.join("note.txt"))?;
+    git(root, &["checkout", "--", LIST])?;
+    assert_eq!(session.context("startup")?, base);
+
+    git(
+        root,
+        &["symbolic-ref", "--delete", "refs/remotes/origin/HEAD"],
+    )?;
+    assert_eq!(
+        session.context("startup")?,
+        "Hard Eng: the base branch is not known."
+    );
+    write(root, "AGENTS.md", "Our own rules.\n")?;
+    assert_eq!(session.start("startup")?, Value::Null);
     Ok(())
 }
 

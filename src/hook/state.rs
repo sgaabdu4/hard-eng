@@ -26,6 +26,11 @@ impl Slot {
         Slot::of("turn-ends", session.as_bytes())
     }
 
+    /// The tree at the start of one session.
+    pub(super) fn start(session: &str) -> Slot {
+        Slot::of("turn-starts", session.as_bytes())
+    }
+
     /// The result of the last turn end of one project, in any session.
     fn result(root: &Path) -> Slot {
         Slot::of("turn-results", root.as_os_str().as_encoded_bytes())
@@ -75,6 +80,10 @@ pub(super) struct Last {
 impl Last {
     fn of(root: &Path) -> Option<Last> {
         serde_json::from_str(&Slot::result(root).read()?).ok()
+    }
+
+    pub(super) fn failure(root: &Path, tree: &str) -> Option<Last> {
+        Last::of(root).filter(|last| !last.passed && last.tree == tree)
     }
 }
 

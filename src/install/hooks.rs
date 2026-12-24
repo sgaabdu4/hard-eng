@@ -13,9 +13,15 @@ pub(super) const CLAUDE: &str = ".claude/settings.json";
 pub(super) const CODEX: &str = ".codex/hooks.json";
 pub(super) const TRUST: &str = "Codex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.";
 const COMMAND: &str = "hard-eng hook";
-fn wanted() -> [(&'static str, CstInputValue); 2] {
+fn wanted() -> [(&'static str, CstInputValue); 3] {
     let turn_end = CstInputValue::Number((hook::LIMIT * 2).as_secs().to_string());
     [
+        (
+            "SessionStart",
+            json!({
+                "hooks": [{ "type": "command", "command": COMMAND, "timeout": 10 }],
+            }),
+        ),
         (
             "PreToolUse",
             json!({

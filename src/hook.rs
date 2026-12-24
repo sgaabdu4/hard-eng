@@ -11,7 +11,7 @@ use crate::tools::sha256_hex;
 use crate::work::{self, Summary};
 use event::{Event, Kind, Reply};
 use serde_json::Value;
-use state::{Slot, Subject};
+use state::{Last, Slot, Subject};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -53,8 +53,34 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             let base = || base_branch(&project(&event).ok()?).ok().flatten();
             guard::refusal(command, &base).map(Reply::Deny)
         }
+        Kind::Start { is_new } => session_start(&event, *is_new).map(Reply::Context),
         Kind::TurnEnd => turn_end(event, check),
     }
+}
+
+fn session_start(event: &Event, is_new: bool) -> Option<String> {
+    let root = project(event).ok()?;
+    let tree = git::TreeHasher::new(&root).hash().ok();
+    if is_new && let Some(tree) = &tree {
+        Slot::start(&event.session).keep(tree);
+    }
+    let base = match base_branch(&root).ok().flatten() {
+        Some(branch) => format!("is `{branch}`"),
+        None => "is not known".into(),
+    };
+    let open = tree
+        .and_then(|tree| Last::failure(&root, &tree))
+        .map(|last| {
+            let word = if last.findings == 1 { "finding" } else { "findings" };
+            format!(
+                " The last turn end with these files left {} {word} open: `hard-eng check --base {}` shows them.",
+                last.findings, last.base
+            )
+        });
+    Some(format!(
+        "Hard Eng: the base branch {base}.{}",
+        open.unwrap_or_default()
+    ))
 }
 
 fn stepped(why: &str) -> String {
@@ -319,6 +345,9 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     };
     progress.note(&root, None);
     let tree = git::TreeHasher::new(&root).hash().ok();
+    if tree.is_some() && Slot::start(&event.session).read() == tree {
+        return None;
+    }
     if let Some(work) = git::half_done(&root) {
         return Some(Failure {
             state: format!("half done {work}"),
