@@ -8,7 +8,7 @@ use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, TempFolder, Tool, io};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::net::{Ipv4Addr, TcpListener};
+use std::net::{Ipv4Addr, TcpListener, UdpSocket};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -273,10 +273,10 @@ impl Config {
             None
         };
         let [base, head] = &grounds;
-        let [first, second] = free_ports()?;
-        let mut base = self.start(base, first, bun)?;
+        let ports = [Port::claim()?, Port::claim()?];
+        let mut base = self.start(base, ports[0].number, bun)?;
         self.until_ready(&mut base)?;
-        let mut head = self.start(head, second, bun)?;
+        let mut head = self.start(head, ports[1].number, bun)?;
         self.until_ready(&mut head)?;
         self.judge([&mut base, &mut head], digests.as_ref())
     }
@@ -616,11 +616,33 @@ fn answer(address: &str, time: Duration) -> Result<u16, ureq::Error> {
     Ok(agent.get(format!("{address}/")).call()?.status().as_u16())
 }
 
-fn free_ports() -> Result<[u16; 2], CheckError> {
-    let bind = || TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(io);
-    let held = [bind()?, bind()?];
-    let port = |at: &TcpListener| at.local_addr().map(|address| address.port()).map_err(io);
-    Ok([port(&held[0])?, port(&held[1])?])
+/// A free port that no other run of the program takes until this is dropped.
+struct Port {
+    number: u16,
+    /// The app needs the port for TCP, so the claim is the same number for UDP. The system ends it with the process.
+    _claim: UdpSocket,
+}
+
+impl Port {
+    /// Below the ports that Linux and macOS give to a program that asks for any.
+    const RANGE: std::ops::Range<u16> = 20_000..32_000;
+
+    fn claim() -> Result<Port, CheckError> {
+        let count = Self::RANGE.len();
+        let start = usize::try_from(work::unique() % 1_000_003).unwrap_or_default();
+        for number in Self::RANGE.cycle().skip(start % count).take(count) {
+            let at = (Ipv4Addr::LOCALHOST, number);
+            if let Ok(claim) = UdpSocket::bind(at)
+                && TcpListener::bind(at).is_ok()
+            {
+                return Ok(Port {
+                    number,
+                    _claim: claim,
+                });
+            }
+        }
+        Err(CheckError("no port is free for the apps".into()))
+    }
 }
 
 /// Starts `command` in a process group of its own, with its output in a file.
@@ -808,4 +830,24 @@ fn copy(
     }
     told.push(format!("{} {name}", file_line(first, &bytes)?));
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claimed_port_goes_to_no_other_run_before_its_app_listens() -> Result<(), CheckError> {
+        let claims = (0..200)
+            .map(|_| Port::claim())
+            .collect::<Result<Vec<_>, _>>()?;
+        let numbers: std::collections::BTreeSet<u16> =
+            claims.iter().map(|port| port.number).collect();
+        assert_eq!(numbers.len(), claims.len());
+        for number in numbers {
+            assert!(Port::RANGE.contains(&number));
+            TcpListener::bind((Ipv4Addr::LOCALHOST, number)).map_err(io)?;
+        }
+        Ok(())
+    }
 }
