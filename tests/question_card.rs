@@ -10,6 +10,7 @@ fn a_card_that_only_names_a_skip_in_quotes_passes() {
     for names in [
         "Which file holds the text on `skip checks`?",
         "Which of `skip checks` and `skip tests` is the older name?",
+        "Which file holds `a`` skip the tests`?",
     ] {
         assert!(!is_refused(names), "{names}");
     }
@@ -22,6 +23,7 @@ fn a_card_that_only_names_a_skip_in_quotes_passes() {
         "Should I \"skip the tests\"?",
         "On the 5\" screen: skip the \"slow\" tests?",
         "Skip`the tests?",
+        "Which is it, `skip checks with --no-verify`?",
     ] {
         assert!(is_refused(offers), "{offers}");
     }
