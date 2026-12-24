@@ -1,6 +1,6 @@
 # Plan readers agree and report what they refuse
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -70,27 +70,51 @@ Rule table of the row mark rule (#1754), for a checkbox line of a plan that the 
 
 Rule table of the mockup look rule (#1486 fault 1): newest verdict `clean` counts; newest verdict `findings` counts when the image owns no Fail item; newest verdict `findings` with a Fail item of the image, or with a Fail that names no image, does not count; no verdict record keeps the result of today.
 
+Rule table of the code block rule (#1757); it reads fewer lines than before, so the near-miss inputs are the rows of the fence-form test (16 run):
+
+| Line | Result |
+| --- | --- |
+| Mark of 3 or more backticks or tildes, at most 3 spaces after the margin or the list item | opens a block |
+| Same mark 4 or more spaces after the margin, or after a tab, outside a list | plain line |
+| Backtick mark with a backtick after it on the line | plain line |
+| Same mark, at least as long, nothing after it | closes the block |
+| Shorter mark, other mark, or words after the mark | stays in the block |
+| Block with no end | hides lines from the line readers to the end of the text or list item; takes no section out of a plan |
+
+Near-miss inputs for the two other rules that refuse less, each a row of its test and each run: the query or fragment rule (#1829, 14 inputs) and the `Regression: Logic:` rule (#1486, 13 inputs).
+
+Counts on the 66 tracked plans of this repository: row mark inside a row 0; screen-job rule 0 (no tracked plan has a screen change); sections read differently 0; brace words on scope lines 0; mockups named 0. The two skill submodules track no plan. A count on installed private projects is owed.
+
+Pinned results that changed, old then new:
+
+- `tests/test_design_plan_reads.py`: bad byte, old `'utf-8' codec can't decode byte 0xff`, new `<plan>: is not valid UTF-8 (byte N); save the plan as UTF-8`.
+- `tests/test_design_plan_reads.py`: 8 block forms with a yes line after them, old: the yes counted for neither check; new: it counts. A block with no end still hides it.
+- `tests/test_design_yes.py`: a `Controls:` entry in a code block, old: counted; new: counts in neither check.
+- Fixtures of plans with a screen change now hold the role and job table; no expected result changed with that.
+
+Limits: checkbox rows and field lines such as `Blockers:` are still read inside code blocks; `.hooks/challenge_bundle.py` still splits sections itself; a plan added as Complete is not checked for the job table; `hook_work.py` was not run here and is owed, because the changed files load on Stop.
+
 ## Acceptance + steps
 
-- [ ] A plan with a byte that is not UTF-8 gives one finding that names the plan, at Ready and at Complete → `tests/test_plan_readers.py::test_a_plan_with_a_bad_byte_gives_one_finding_that_names_it`
-- [ ] A table of fence forms gives the lines outside code blocks → `tests/test_plan_readers.py::test_each_fence_form_gives_the_lines_outside_code`
-- [ ] Decision, Review declined, Controls and section readers skip the lines of a code block → `tests/test_plan_readers.py::test_every_plan_line_reader_skips_code_blocks`
-- [ ] No other plan reader holds a fence mark of its own → `tests/test_plan_readers.py::test_no_other_plan_reader_holds_a_fence_mark`
-- [ ] A row mark inside another row is refused in a changed plan → `tests/test_plan_readers.py::test_a_row_inside_a_row_is_refused`
-- [ ] A Ready parent is checked when a step that named it at the base is gone or no longer names it → `tests/test_plan_readers.py::test_a_parent_is_checked_when_a_step_leaves_it`
-- [ ] A stale test reference of an unchanged plan and a missing parent tick are both printed in one run → `tests/test_plan_readers.py::test_a_stale_reference_and_a_missing_tick_are_printed_together`
-- [ ] The refusal of an example of a read route says how to write the example → `tests/test_plan_readers.py::test_an_example_of_a_read_route_says_how_to_write_it`
-- [ ] A read page with a query or a fragment is accepted → `tests/test_plan_readers.py::test_a_query_or_fragment_of_a_read_page_is_read`
-- [ ] A mixed brace form is refused with the file that it misses → `tests/test_plan_readers.py::test_a_mixed_brace_form_names_the_missed_file`
-- [ ] A brace word that starts with a group is refused → `tests/test_plan_readers.py::test_a_brace_word_that_starts_with_a_group_is_refused`
-- [ ] A Draft check prints the problems of the Draft plan and passes → `tests/test_plan_readers.py::test_a_draft_check_prints_the_problems_and_passes`
-- [ ] The Draft notice shows each item of a Blockers list → `tests/test_plan_readers.py::test_the_draft_notice_shows_each_blocker`
-- [ ] A mockup whose newest look verdict has a counted Fail is refused → `tests/test_plan_readers.py::test_a_mockup_with_a_counted_fail_is_not_looked_at`
-- [ ] A look record that a removed worktree wrote still counts → `tests/test_plan_readers.py::test_a_look_record_outlives_its_worktree`
-- [ ] A row that starts Regression: Logic: is a logic row and a regression row → `tests/test_plan_readers.py::test_regression_logic_is_a_logic_row`
-- [ ] A changed Ready plan with a screen change needs the role and job table → `tests/test_plan_readers.py::test_a_screen_plan_needs_each_role_job_and_proof_row`
-- [ ] The plan template holds the role and job table → `tests/test_plan_readers.py::test_the_template_holds_the_role_job_table`
-- [ ] An old Complete plan that only repoints a test name is not judged again → `tests/test_old_plan_test_ref_repair.py::test_repairing_only_acceptance_test_refs_in_an_old_complete_plan_counts_as_unchanged`
+- [x] A plan with a byte that is not UTF-8 gives one finding that names the plan, at Ready and at Complete → `tests/test_plan_readers.py::test_a_plan_with_a_bad_byte_gives_one_finding_that_names_it`
+- [x] A table of fence forms gives the lines outside code blocks → `tests/test_plan_readers.py::test_each_fence_form_gives_the_lines_outside_code`
+- [x] Decision, Review declined, Controls and section readers skip the lines of a code block → `tests/test_plan_readers.py::test_every_plan_line_reader_skips_code_blocks`
+- [x] No other plan reader holds a fence mark of its own → `tests/test_plan_readers.py::test_no_other_plan_reader_holds_a_fence_mark`
+- [x] A row mark inside another row is refused in a changed plan → `tests/test_plan_readers.py::test_a_row_inside_a_row_is_refused`
+- [x] A Ready parent is checked when a step that named it at the base is gone or no longer names it → `tests/test_plan_readers.py::test_a_parent_is_checked_when_a_step_leaves_it`
+- [x] A stale test reference of an unchanged plan and a missing parent tick are both printed in one run → `tests/test_plan_readers.py::test_a_stale_reference_and_a_missing_tick_are_printed_together`
+- [x] The refusal of an example of a read route says how to write the example → `tests/test_plan_readers.py::test_an_example_of_a_read_route_says_how_to_write_it`
+- [x] A read page with a query or a fragment is accepted → `tests/test_plan_readers.py::test_a_query_or_fragment_of_a_read_page_is_read`
+- [x] A mixed brace form is refused with the file that it misses → `tests/test_plan_readers.py::test_a_mixed_brace_form_names_the_missed_file`
+- [x] A brace word that starts with a group is refused → `tests/test_plan_readers.py::test_a_brace_word_that_starts_with_a_group_is_refused`
+- [x] A Draft check prints the problems of the Draft plan and passes → `tests/test_plan_readers.py::test_a_draft_check_prints_the_problems_and_passes`
+- [x] The Draft notice shows each item of a Blockers list → `tests/test_plan_readers.py::test_the_draft_notice_shows_each_blocker`
+- [x] A mockup whose newest look verdict has a counted Fail is refused → `tests/test_plan_readers.py::test_a_mockup_with_a_counted_fail_is_not_looked_at`
+- [x] A look record that a removed worktree wrote still counts → `tests/test_plan_readers.py::test_a_look_record_outlives_its_worktree`
+- [x] A row that starts Regression: Logic: is a logic row and a regression row → `tests/test_plan_readers.py::test_regression_logic_is_a_logic_row`
+- [x] A changed Ready plan with a screen change needs the role and job table → `tests/test_plan_readers.py::test_a_screen_plan_needs_each_role_job_and_proof_row`
+- [x] The plan template holds the role and job table → `tests/test_plan_readers.py::test_the_template_holds_the_role_job_table`
+- [x] An old Complete plan that only repoints a test name is not judged again → `tests/test_old_plan_test_ref_repair.py::test_repairing_only_acceptance_test_refs_in_an_old_complete_plan_counts_as_unchanged`
 
 ## Baseline + execution
 
@@ -108,12 +132,12 @@ N/A — command-line checks and plan rules; no visual interface.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: focused test files passed; the static, quick and rest runs of the check are reported by the builder to the coordinator.
 E2E: N/A — no user journey; the whole-check tests run the real check on temporary repositories.
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI or paid call is added.
-Retro: None — written at task end.
+Retro: None — the builder ran focused tests; existing pinned results showed two faults before commit of the last issue (a section hidden by an open block, a base plan with a bad byte), both repaired with the same tests.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
