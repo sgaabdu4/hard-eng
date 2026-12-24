@@ -4077,7 +4077,7 @@ fn base_workflow() -> Value {
     });
     let bun = json!({
         "name": "Install the tools that the tests start",
-        "run": "for tool in bun agent-browser fallow ruff actionlint zizmor shellcheck; do cargo run --locked -- tools install \"$tool\"; done"
+        "run": "for tool in bun agent-browser fallow ruff pyrefly actionlint zizmor shellcheck; do cargo run --locked -- tools install \"$tool\"; done"
     });
     let download = json!({
         "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
