@@ -16,6 +16,8 @@ mod blocked;
 mod check;
 #[path = "../clean_run.rs"]
 mod clean_run;
+#[path = "../clean_store.rs"]
+mod clean_store;
 #[path = "../cli.rs"]
 mod cli;
 #[path = "../criteria.rs"]
@@ -208,6 +210,8 @@ mod store_gaps;
 mod supply;
 #[path = "../test_rules.rs"]
 mod test_rules;
+#[path = "../tidy.rs"]
+mod tidy;
 #[path = "../tools.rs"]
 mod tools;
 #[path = "../tools_tls.rs"]
