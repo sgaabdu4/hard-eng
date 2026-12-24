@@ -385,6 +385,21 @@ def added_since(
     return found
 
 
+def design_reads(
+    root: Path,
+    head: str,
+    point: str,
+    run: list[RunEntry],
+    keyed: Callable[[str], list[str]],
+    design: str,
+    every: bool,
+    links: Mapping[str, str],
+) -> tuple[dict[str, "Delta"], list[RunEntry], dict[tuple[str, str], "Delta"]]:
+    """The design-delta reads and keys of the run (see `design_deltas`), and the design lines that each full read names (see `added_since`)."""
+    deltas, wanted = design_deltas(root, head, point, run, keyed, design, every, links)
+    return deltas, wanted, added_since(root, head, point, run, design, links)
+
+
 def _old_items(record: dict[str, object], item: dict[str, object]) -> bool:
     """Whether the record lists an old measured item on the frame of this entry, its place in the record as `look_ends.carry_uncounted` numbers it (see `look_ends.OLD_MEASURED`); any design change makes such an item count again, so its picture needs a read."""
     from look_ends import OLD_MEASURED

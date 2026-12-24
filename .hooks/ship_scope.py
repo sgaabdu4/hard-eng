@@ -619,19 +619,29 @@ def ready_threads_and_text(
     threads = _complete_nodes(
         _graphql_pull(root, *identity, _THREADS_QUERY)[1].get("reviewThreads")
     )
-    if threads is None or any(node.get("isResolved") is not True for node in threads):
-        raise ShippingError("a review conversation is unresolved or uncounted")
-    if problem := (
-        ready_problem(pull, root, identity[2])
-        or body_problem(pull.body)
-        or (None if found in ("release", "join") else commits_problem(pull.commits))
-        or (
-            rebase_problem(root, "/".join(identity[:2]), pull.base_ref, pull.head_sha)
-            if needs_rebase_check
-            else None
-        )
-    ):
-        raise ShippingError(problem)
+    unresolved = threads is None or any(
+        node.get("isResolved") is not True for node in threads
+    )
+    text = ready_problem(pull, root, identity[2])
+    said = text.split("\n") if text else []
+    extra = [
+        line
+        for line in (body_problem(pull.body) or "").split("\n")
+        if not any(shown.startswith(line) for shown in said)
+    ]
+    problems = [
+        "a review conversation is unresolved or uncounted" if unresolved else None,
+        text,
+        *extra,
+        None if found in ("release", "join") else commits_problem(pull.commits),
+        rebase_problem(root, "/".join(identity[:2]), pull.base_ref, pull.head_sha)
+        if needs_rebase_check
+        else None,
+    ]
+    if lines := [
+        line for problem in problems if problem for line in problem.split("\n")
+    ]:
+        raise ShippingError("\n".join(dict.fromkeys(lines)))
 
 
 def run_parallel_when(
