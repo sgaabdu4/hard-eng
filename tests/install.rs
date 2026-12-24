@@ -2551,7 +2551,7 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         .lines()
         .find(|line| line.contains("`hard-eng check "))
         .ok_or("check line")?;
-    assert!(check_line.contains("format, lint, types, switch-offs, rules"));
+    assert!(check_line.contains("format, lint, types, switch-offs, rules, dead code"));
     let records = workspace.records(&["js-format", "js-lint", "js-types", "switch-offs-added"])?;
     assert_eq!(records.len(), 4, "{:?}", records.keys());
     assert_eq!(any_repository.len(), 1, "{any_repository:?}");

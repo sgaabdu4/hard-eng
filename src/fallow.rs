@@ -42,6 +42,7 @@ const ADVICE: &str = "fallow/refactoring-target";
 const COMPLEX: &str = "fallow/high-";
 const COPY: &str = "fallow/code-duplication";
 const UNUSED_FILE: &str = "fallow/unused-file";
+const UNUSED_MEMBER: &str = "fallow/unused-class-member";
 /// Each of these texts takes a finding away, and no setting stops that.
 const MARKS: [&str; 2] = ["fallow-ignore", "@expected-unused"];
 const PLUGIN_START: &str = "fallow-plugin-";
@@ -541,6 +542,50 @@ fn covers(old: &Mark, now: &Mark) -> bool {
     }
 }
 
+/// Fallow does not see the use of a class member through a name with no known type. So a member
+/// is unused only when no file reads its name from any value.
+fn drop_read_members(
+    root: &Path,
+    read: &BTreeSet<&String>,
+    places: &mut Marked,
+) -> Result<(), CheckError> {
+    if !places.keys().any(|place| place.2 == UNUSED_MEMBER) {
+        return Ok(());
+    }
+    let texts = read
+        .iter()
+        .map(|file| text_of(root, file))
+        .collect::<Result<Vec<_>, _>>()?;
+    let is_read = |words: &str| {
+        let member = words.split('\'').nth(1);
+        let member = member.and_then(|name| name.rsplit_once('.'));
+        member.is_some_and(|(_, name)| texts.iter().any(|text| reads_member(text, name)))
+    };
+    places.retain(|place, told| {
+        if place.2 == UNUSED_MEMBER {
+            told.words.retain(|words| !is_read(words));
+            let is_unread = |mark: &Mark| !matches!(mark, Mark::Said(words) if is_read(words));
+            told.marks.retain(is_unread);
+        }
+        !told.words.is_empty()
+    });
+    Ok(())
+}
+
+fn text_of(root: &Path, file: &str) -> Result<Vec<u8>, CheckError> {
+    git::read_project_file(root, file)
+        .ok_or_else(|| CheckError(format!("{file} is not a regular file of the project")))
+}
+
+fn reads_member(text: &[u8], name: &str) -> bool {
+    let wanted = format!(".{name}");
+    let goes_on = |byte: &u8| byte.is_ascii_alphanumeric() || b"_$".contains(byte);
+    let mut parts = text.windows(wanted.len()).enumerate();
+    parts.any(|(at, part)| {
+        part == wanted.as_bytes() && !text.get(at + part.len()).is_some_and(goes_on)
+    })
+}
+
 /// What a project can still use to hide a finding from Fallow: a comment in a file that it reads, a
 /// plugin that names each file as a start of the program, and an ignore file.
 fn hiding(
@@ -550,8 +595,7 @@ fn hiding(
 ) -> Result<Marked, CheckError> {
     let mut places = Marked::new();
     for file in read {
-        let bytes = git::read_project_file(root, file)
-            .ok_or_else(|| CheckError(format!("{file} is not a regular file of the project")))?;
+        let bytes = text_of(root, file)?;
         for (number, line) in (1..).zip(bytes.split(|byte| *byte == b'\n')) {
             for mark in MARKS {
                 let mut parts = line.windows(mark.len());
@@ -696,9 +740,10 @@ pub(crate) fn marked(
         match judged(&answers, &sources, generated, installs_nothing(root)) {
             Ok((mut places, unread, listed)) => {
                 let read = sources.union(&listed);
-                let read = read
+                let read: BTreeSet<&String> = read
                     .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
                     .collect();
+                drop_read_members(root, &read, &mut places)?;
                 places.extend(hiding(root, &read, &unread)?);
                 Ok(places)
             }
