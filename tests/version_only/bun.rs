@@ -412,6 +412,15 @@ fn a_lock_with_another_change_is_a_no() {
             form("beta"),
         ),
         no(
+            "a new version with the hash of the old one",
+            &[
+                (INNER, "~1.2.0", "~1.3.1"),
+                (LOCKED, "~1.2.0", "~1.3.1"),
+                (LOCKED, "gamma@1.2.0", "gamma@1.3.1"),
+            ],
+            "bun.lock gives gamma@1.3.1 the hash of another package",
+        ),
+        no(
             "an entry of three parts",
             &with((
                 LOCKED,
