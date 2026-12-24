@@ -2,6 +2,7 @@ use crate::criteria::Moment;
 use crate::forms;
 use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
 use crate::plan_run;
+use crate::prepared::{self, Digests};
 use crate::regression_run;
 use crate::store::Store;
 use crate::test_calls::{self, Calls};
@@ -36,7 +37,7 @@ impl Proof {
     fn of(root: &Path, base: &str, head: &str, file: &str) -> Result<Proof, CheckError> {
         let (base, head) = (git::resolve(root, base)?, git::resolve(root, head)?);
         let key = serde_json::json!({
-            "format": 3,
+            "format": 4,
             "program": env!("PROGRAM_BUILD"),
             "project": git::prefix(root)?,
             "file": file,
@@ -52,17 +53,21 @@ impl Proof {
         Ok(Proof { place, key })
     }
 
-    /// The lines of the run that proved it.
-    fn stored(&self) -> Option<Vec<String>> {
+    /// The lines of the run that proved it, while each ignored file that the run had is still the same.
+    fn stored(&self, root: &Path) -> Option<Vec<String>> {
         let mut record: Value = serde_json::from_slice(&fs::read(&self.place).ok()?).ok()?;
         if record["key"] != self.key {
+            return None;
+        }
+        let copies = serde_json::from_value(record["copies"].take()).ok()?;
+        if !prepared::are_unchanged(root, &copies) {
             return None;
         }
         serde_json::from_value(record["lines"].take()).ok()
     }
 
-    fn keep(&self, lines: &[String]) -> std::io::Result<()> {
-        let record = serde_json::json!({ "key": self.key, "lines": lines });
+    fn keep(&self, lines: &[String], copies: &Digests) -> std::io::Result<()> {
+        let record = serde_json::json!({ "key": self.key, "lines": lines, "copies": copies });
         Store::save_stats(&self.place, record.to_string().as_bytes())
     }
 }
@@ -85,7 +90,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     }
     let proof = || Proof::of(&config.root, &config.base, "HEAD", &config.file).ok();
     let before = proof();
-    if let Some(mut lines) = before.as_ref().and_then(Proof::stored)
+    if let Some(mut lines) = before.as_ref().and_then(|proof| proof.stored(&config.root))
         && is_at_head(&config.root)
     {
         lines.push("This is the stored result; no test ran.".into());
@@ -94,12 +99,12 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
             lines,
         }));
     }
-    let told = plan_run::run(&config, bun);
+    let told = plan_run::run_and_name_copies(&config, bun);
     if let Some(proof) = proof() {
         match &told {
-            Ok(summary) if summary.passed => {
+            Ok((summary, copies)) if summary.passed => {
                 if before.as_ref() == Some(&proof)
-                    && let Err(error) = proof.keep(&summary.lines)
+                    && let Err(error) = proof.keep(&summary.lines, copies)
                 {
                     eprintln!(
                         "hard-eng plan: the result is not stored, so hard-eng decide does not see it: {error}. Next step: make the data folder writable, then run the same command again."
@@ -111,7 +116,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
             }
         }
     }
-    plan_run::tell(&told)
+    plan_run::tell(&told.map(|(summary, _)| summary))
 }
 
 fn is_criteria(file: &str, body: &[u8]) -> bool {
@@ -148,7 +153,7 @@ pub(crate) fn judge(
         {
             continue;
         }
-        if Proof::of(root, base, head, &file)?.stored().is_some() {
+        if Proof::of(root, base, head, &file)?.stored(root).is_some() {
             judged.push((file, None));
             continue;
         }

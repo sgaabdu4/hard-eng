@@ -1,8 +1,7 @@
 use crate::criteria::{self, Field, Missing, NotIn, Place, Reason};
-use crate::fallow;
 use crate::plan_run::Kept;
+use crate::prepared::Digests;
 use crate::regression::{self, Run, Side, State};
-use crate::risk;
 use crate::test_calls::Calls;
 
 fn field(field: &Field) -> String {
@@ -131,17 +130,8 @@ pub(crate) fn not_pinned(file: &str) -> String {
     )
 }
 
-pub(crate) fn limits() -> String {
-    format!(
-        "hard-eng check refuses a TypeScript or JavaScript function with over {} branches (cyclomatic) or over {} cognitive points, and one with a risk score of {} or more (branches² × untested share³ + branches).",
-        fallow::MOST_BRANCHES,
-        fallow::MOST_COGNITIVE,
-        risk::LIMIT
-    )
-}
-
-pub(crate) fn copies(files: &[String]) -> String {
-    let Some(first) = files.first() else {
+pub(crate) fn copies(files: &Digests) -> String {
+    let Some(first) = files.keys().next() else {
         return String::new();
     };
     let first = crate::git::plain_path(first.as_bytes());

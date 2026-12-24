@@ -362,7 +362,7 @@ fn asked_ignored(root: &Path, paths: &[(String, bool)]) -> Result<Vec<String>, G
     Ok(split_nul(&told)?.into_iter().map(plain).collect())
 }
 
-/// Every file under `root` that Git ignores, outside the folders of installed packages.
+/// Every file under `root` that Git ignores, outside the folders of installed packages. A name that is not UTF-8 is left out.
 pub(crate) fn ignored_files(root: &Path) -> Result<Vec<String>, GitError> {
     let args = [
         "ls-files",
@@ -374,7 +374,11 @@ pub(crate) fn ignored_files(root: &Path) -> Result<Vec<String>, GitError> {
         ".",
         ":(exclude,glob)**/node_modules/**",
     ];
-    split_nul(&git(root, &args, None)?)
+    let out = git(root, &args, None)?;
+    let names = out.split(|byte| *byte == 0).filter(|name| !name.is_empty());
+    Ok(names
+        .filter_map(|name| utf8(name).ok().map(str::to_owned))
+        .collect())
 }
 
 /// The bytes of each blob, in the order of `ids`, from one start of Git.
