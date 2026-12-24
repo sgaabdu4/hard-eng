@@ -324,6 +324,7 @@ struct Start {
 fn starts(
     root: &Path,
     dir: &Path,
+    job: &str,
     files: &[String],
 ) -> Result<Result<Vec<Start>, String>, CheckError> {
     let mut all = Vec::new();
@@ -332,7 +333,8 @@ fn starts(
             Ok(lowest) => lowest,
             Err(why) => return Ok(Err(why)),
         };
-        let place = dir.join(format!("python-{number}"));
+        // Two jobs run at once, and a file that one of them writes is empty for a moment.
+        let place = dir.join(format!("python-{job}-{number}"));
         fs::create_dir_all(&place).map_err(io)?;
         let settings = place.join(MANIFEST);
         fs::write(&settings, self::settings(lowest)).map_err(io)?;
@@ -383,7 +385,8 @@ fn judge(
     tools: &Tools<'_, '_>,
     command: &[&str],
 ) -> Result<Told, CheckError> {
-    let starts = match starts(run.root, run.dir, &files.judged)? {
+    let job = command.first().copied().unwrap_or_default();
+    let starts = match starts(run.root, run.dir, job, &files.judged)? {
         Ok(starts) => starts,
         Err(why) => return Ok(Told::fault(why)),
     };
@@ -459,7 +462,7 @@ pub(super) fn write_format(
     files: &[String],
 ) -> Result<Result<String, String>, CheckError> {
     let place = TempFolder::create("hard-eng-format")?;
-    let starts = match starts(root, place.path(), files)? {
+    let starts = match starts(root, place.path(), "format", files)? {
         Ok(starts) => starts,
         Err(why) => return Ok(Err(why)),
     };
@@ -486,4 +489,23 @@ pub(super) fn write_format(
         "hard-eng format: {changed} Python files changed ({} files judged)",
         files.len()
     )))
+}
+
+#[test]
+fn two_jobs_of_one_run_share_no_settings_file() -> Result<(), Box<dyn std::error::Error>> {
+    let place = std::env::temp_dir().join(format!("hard-eng-settings-{}", std::process::id()));
+    fs::create_dir_all(&place)?;
+    let files = ["app.py".to_owned()];
+    fs::write(
+        place.join(MANIFEST),
+        "[project]\nrequires-python = \">=3.12\"\n",
+    )?;
+    let mut all = BTreeSet::new();
+    for job in ["check", "format"] {
+        let starts = starts(&place, &place, job, &files).map_err(|error| error.0)??;
+        all.extend(starts.into_iter().map(|start| start.settings));
+    }
+    fs::remove_dir_all(&place)?;
+    assert_eq!(all.len(), 2, "{all:?}");
+    Ok(())
 }
