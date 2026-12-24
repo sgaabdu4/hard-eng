@@ -1491,7 +1491,6 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
     settings_input(&mut repo, case)?;
     if case == "graph" {
         locks::commit_matching_lock(&mut repo)?;
-        faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     }
     let bunfig = repo.root.join("bunfig.toml");
     let probe = if matches!(case, "text" | "toml") {
@@ -1515,13 +1514,8 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
         Ok(found) => found.fault().ok_or("no refusal")?.0.clone(),
         Err(cause) => cause.0,
     };
-    let supply = [jobs::SECRETS, jobs::PACKAGES];
     let expected: Vec<_> = RUN
         .into_iter()
-        .flat_map(|name| match name {
-            jobs::SECRETS if case == "graph" => supply.to_vec(),
-            _ => vec![name],
-        })
         .filter(|name| case != "no-tests-folder" || *name != jobs::TEST)
         .collect();
     let wanted = |host: &str| {
@@ -1562,6 +1556,10 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
     }
     do_the_step(&mut repo, case, &records)?;
     let mut settled = expected.len();
+    if case == "graph" {
+        faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+        settled += 1;
+    }
     if case == "no-tests-folder" {
         let line = last(&repo.run("check")?, 1, false);
         assert!(line.ends_with(SOURCE), "{case}: {line}");
