@@ -1,5 +1,6 @@
 use crate::booking::Hashing;
 use crate::forms;
+use crate::private::PrivateFolder;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
@@ -2583,18 +2584,44 @@ pub(crate) fn blob(root: &Path, id: &str) -> Result<Vec<u8>, GitError> {
     git(root, &["cat-file", "blob", id], None)
 }
 
-/// The blobs that Git would store now for these files of the working tree, in their order.
-pub(crate) fn blobs_here(root: &Path, names: &[String]) -> Result<Vec<String>, GitError> {
+/// The blobs that `git add` of the person would store now for these files of the working tree, by name.
+/// A filter, `core.autocrlf` and the line ends that the index already holds decide it, so the files go into a copy of the index.
+pub(crate) fn blobs_here(
+    root: &Path,
+    names: &[String],
+) -> Result<BTreeMap<String, String>, GitError> {
     if names.is_empty() {
-        return Ok(Vec::new());
+        return Ok(BTreeMap::new());
     }
-    let names = names.iter().map(String::as_str);
-    let args: Vec<&str> = ["hash-object", "--"].into_iter().chain(names).collect();
     let program = trusted_git(root)?;
     accepted(&program, root)?;
-    // `git add` of the person follows these settings too, such as a filter or `core.autocrlf`.
-    let out = finished(person_git(&program, root), &args)?;
-    Ok(utf8(&out)?.lines().map(str::to_owned).collect())
+    let failed = |error: std::io::Error| GitError(format!("the index cannot be copied: {error}"));
+    let folder = PrivateFolder::create(&temp_dir(), "hard-eng-index-").map_err(failed)?;
+    let copy = folder.path().join("index");
+    let real = git(root, &["rev-parse", "--git-path", "index"], None)?;
+    let real = root.join(utf8(&real)?.trim());
+    match fs::copy(&real, &copy).and_then(|_| keep_index_time(&real, &copy)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(failed(error)),
+        _ => {}
+    }
+    let run = |args: &[&str]| {
+        let mut command = person_git(&program, root);
+        command
+            .env("GIT_INDEX_FILE", &copy)
+            .env("GIT_LITERAL_PATHSPECS", "1");
+        let names = names.iter().map(String::as_str);
+        let args: Vec<&str> = args.iter().copied().chain(["--"]).chain(names).collect();
+        finished(command, &args)
+    };
+    run(&["add", "--force"])?;
+    let mut blobs = BTreeMap::new();
+    for row in split_nul(&run(&["ls-files", "--stage", "-z"])?)? {
+        let (facts, name) = row.split_once('\t').unwrap_or_default();
+        if let Some(blob) = facts.split(' ').nth(1) {
+            blobs.insert(name.to_owned(), blob.to_owned());
+        }
+    }
+    Ok(blobs)
 }
 
 /// The newest commits up to `rev`, at most 50, that added or removed `word` in `path`, which starts at `root`.

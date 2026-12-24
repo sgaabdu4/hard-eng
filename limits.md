@@ -379,7 +379,7 @@ The others have limits:
 - A feature that calls a model and has no `hard-eng-eval.json` is not refused.
 - A held-out case that has more checks than at the base is not compared. The `allow` line names it, and the floor `test_per_1000` still counts it.
 - When the merge base holds an eval or a record that cannot be read, only the floors are judged.
-- When each file of a feature moved and also changed, and its eval is gone, nothing is refused. The `allow` line then names the eval and its floors.
+- When the eval of a feature is gone, a file with the same text at a new path counts as moved. Nothing is refused when each file also changed, holds less than 32 bytes, went to another project of the repository, or was copied in an earlier change. The `allow` line then names the eval and its floors.
 
 ## Review command limits
 
