@@ -3,12 +3,13 @@ mod disk;
 mod tests;
 use crate::bunfig;
 use crate::git;
-use crate::graph;
+use crate::graph::{self, DEPENDENCY_SECTIONS};
 use crate::jobs;
 use crate::store::Store;
 use crate::tools::sha256_hex;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
 pub(crate) use disk::{Disk, Packages};
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
@@ -678,4 +679,20 @@ pub(crate) fn installed(root: &Path, top: &Path) -> bool {
     root.ancestors()
         .take_while(|dir| dir.starts_with(top))
         .any(|dir| dir.join("node_modules").is_dir())
+        || installs_nothing(root)
+}
+
+/// Whether the root package has no dependency and no workspace, so that no install makes a folder.
+pub(crate) fn installs_nothing(root: &Path) -> bool {
+    let manifest = git::read_project_file(root, "package.json");
+    let manifest = manifest.and_then(|text| serde_json::from_slice::<Value>(&text).ok());
+    manifest.is_some_and(|manifest| {
+        let mut parts = DEPENDENCY_SECTIONS.iter().chain(&["workspaces"]);
+        manifest.is_object()
+            && parts.all(|part| {
+                manifest
+                    .get(part)
+                    .is_none_or(|part| part.as_object().is_some_and(serde_json::Map::is_empty))
+            })
+    })
 }
