@@ -141,3 +141,20 @@ fn a_sheet_with_words_of_a_tool_is_still_judged_and_a_part_style_in_a_value_is_n
     );
     Ok(())
 }
+
+#[test]
+fn a_module_sheet_that_changes_alone_is_judged_by_the_parts_that_get_its_class() -> Fine {
+    let mut files = base_files();
+    let shop = format!("{APP}/shop/view.tsx");
+    let module = format!("{APP}/shop/shop.module.css");
+    let placed = view(PLACED);
+    files.push((&shop, &placed));
+    files.push((&module, ".cta {\n  margin-top: 4px;\n}\n"));
+    let repo = based("design-style-sheet", &folders(), &files)?;
+    let painted = ".cta {\n  margin-top: 4px;\n  color: red;\n}\n.other {\n  color: red;\n}\n";
+    put(&repo, &module, painted)?;
+    let ran = check(&repo)?;
+    let line = format!("{module}:3 part-style");
+    assert_eq!(ran.found(), [line], "{}", ran.said);
+    Ok(())
+}
