@@ -23,6 +23,13 @@ fn a_path_with_a_word_for_rights_payments_or_data_is_delicate() {
         ".github/workflows/ci.yml",
         "src/oauth2.py",
         "src/pass%20word.ts",
+        "src/guard.ts",
+        "src/cookie.ts",
+        "lib/crypto.dart",
+        "src/tenant.ts",
+        "src/privileges.go",
+        "src/balance.ts",
+        "src/couponCode.ts",
     ] {
         assert!(is_delicate(path), "{path}");
     }
