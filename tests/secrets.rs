@@ -15,12 +15,13 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.sarif");
+const PARTS: &str = include_str!("fixtures/supply-chain/secrets-parts.sarif");
 const STAND_IN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/supply-chain/stand-in-tool"
 );
-const APP_COPY: u64 = 135;
-const KEY_COPY: u64 = 137;
+const APP_COPY: u64 = 125;
+const KEY_COPY: u64 = 121;
 const PAT: &str = "betterleaks.github-pat";
 const KEY: &str = "betterleaks.private-key";
 
@@ -68,6 +69,11 @@ fn audit(report: &mut Value) -> &mut Value {
     &mut report["runs"][0]["properties"]["repository_audit"]
 }
 
+fn folder<'a>(report: &'a mut Value, name: &str) -> &'a mut Value {
+    let place = ["m", "n", "p", "q"].iter().position(|one| *one == name);
+    &mut audit(report)["repositories"][place.unwrap_or(9)]
+}
+
 fn uri(result: &Value) -> String {
     result["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
         .as_str()
@@ -75,17 +81,24 @@ fn uri(result: &Value) -> String {
         .to_owned()
 }
 
+/// Sets the count of findings of each folder to the number of its results.
+fn count(report: &mut Value) {
+    let uris: Vec<String> = report["runs"][0]["results"]
+        .as_array()
+        .map(|results| results.iter().map(uri).collect())
+        .unwrap_or_default();
+    for name in ["m", "n", "p", "q"] {
+        let start = format!("./{name}/");
+        let count = uris.iter().filter(|uri| uri.starts_with(&start)).count();
+        folder(report, name)["stats"]["findings"] = json!(count);
+    }
+}
+
 fn keep(report: &mut Value, wanted: impl Fn(&str) -> bool) {
-    let mut counts = [0, 0];
     if let Some(results) = report["runs"][0]["results"].as_array_mut() {
         results.retain(|result| wanted(&uri(result)));
-        for result in results.iter() {
-            counts[usize::from(uri(result).starts_with("./p/"))] += 1;
-        }
     }
-    for (place, count) in counts.into_iter().enumerate() {
-        audit(report)["repositories"][place]["stats"]["findings"] = json!(count);
-    }
+    count(report);
 }
 
 fn clean() -> Result<String, Box<dyn Error>> {
@@ -164,6 +177,91 @@ fn a_report_with_no_finding_and_every_byte_read_passes() -> Result<(), Box<dyn E
     Ok(())
 }
 
+#[test]
+fn a_part_that_the_scanner_counts_and_does_not_report_is_no_fault() -> Result<(), Box<dyn Error>> {
+    let counted = |text: &str| -> Result<String, Box<dyn Error>> {
+        let mut report: Value = serde_json::from_str(text)?;
+        folder(&mut report, "n")["stats"]["findings"] = json!(7);
+        Ok(report.to_string())
+    };
+    assert_eq!(
+        read(&counted(FOUND)?, Some(200), &files(&[3], &[])),
+        found(vec![at("src/app.ts", Some(3), PAT)])
+    );
+    assert_eq!(
+        read(&counted(&clean()?)?, Some(0), &files(&[1], &[1])),
+        Outcome::Pass
+    );
+    Ok(())
+}
+
+const AWS: &str = "betterleaks.aws-access-token";
+const PROJECT_KEY: &str = "betterleaks.supabase-project-api-key";
+
+#[test]
+fn a_secret_of_two_parts_counts_when_the_change_brings_one_of_them() {
+    let files = [
+        changed("src/aws.ts", 91, &[2]),
+        changed("src/base.ts", 125, &[3]),
+        changed("src/late.ts", 143, &[32]),
+    ];
+    assert_eq!(
+        read(PARTS, Some(200), &files),
+        found(vec![
+            at("src/aws.ts", Some(1), AWS),
+            at("src/late.ts", Some(1), PROJECT_KEY),
+        ])
+    );
+}
+
+#[test]
+fn an_edit_near_the_first_part_of_a_secret_counts() -> Result<(), Box<dyn Error>> {
+    let one = |rule: &str, line: u32| {
+        report(|report| {
+            keep(report, |uri| ["./n/0", "./m/0"].contains(&uri));
+            for result in report["runs"][0]["results"]
+                .as_array_mut()
+                .into_iter()
+                .flatten()
+            {
+                result["ruleId"] = json!(rule);
+                let region = &mut result["locations"][0]["physicalLocation"]["region"];
+                region["startLine"] = json!(11);
+                region["endLine"] = json!(11);
+            }
+        })
+        .map(|text| read(&text, Some(200), &files(&[line], &[])))
+    };
+    for near in [5, 11, 15] {
+        let counts = found(vec![at("src/app.ts", Some(10), AWS)]);
+        assert_eq!(one(AWS, near)?, counts, "line {near}");
+    }
+    for far in [4, 16] {
+        assert_eq!(one(AWS, far)?, Outcome::Pass, "line {far}");
+    }
+    assert_eq!(one(PAT, 11)?, Outcome::Pass, "a rule with no parts");
+    Ok(())
+}
+
+#[test]
+fn the_scanner_also_gets_each_file_without_its_changed_lines() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-before")?;
+    project.write("src/app.ts", b"one\ntwo\nthree")?;
+    project.write("src/new.ts", b"new\n")?;
+    let change = added(
+        &[("src/app.ts", 1), ("src/app.ts", 3), ("src/new.ts", 1)],
+        &[],
+    );
+    let sizes = [copy_size(b"one\ntwo\nthree"), copy_size(b"new\n")];
+    project.answer("report.json", &answer(&[], &sizes))?;
+    assert_eq!(project.scan(&change), Outcome::Pass);
+    assert_eq!(project.given("m/0")?, b"\n\ntwo\n\n");
+    assert_eq!(project.given("q/src/app.ts")?, b"\ntwo\n");
+    assert!(project.given("m/1").is_err(), "a new file has no old line");
+    assert!(project.given("q/src/new.ts").is_err());
+    Ok(())
+}
+
 fn not_proved(text: &str, exit: Option<i32>, files: &[File], needle: &str) {
     let outcome = read(text, exit, files);
     assert!(
@@ -204,23 +302,26 @@ fn a_report_that_does_not_prove_the_scan_is_no_pass() -> Result<(), Box<dyn Erro
             "did not complete",
         ),
         (
-            |report| audit(report)["repositories"][1]["scan"]["status"] = json!("failed"),
+            |report| folder(report, "p")["scan"]["status"] = json!("failed"),
             "did not complete",
         ),
         (
-            |report| audit(report)["repositories"][0]["stats"]["findings"] = json!(4),
+            |report| {
+                folder(report, "n")["stats"]["findings"] = json!(2);
+                folder(report, "p")["stats"]["findings"] = json!(9);
+            },
             "count",
         ),
         (
-            |report| audit(report)["repositories"][0]["stats"]["blobs_scanned"] = json!(1),
-            "272 of 272 bytes in 1 of 2 files",
+            |report| folder(report, "n")["stats"]["blobs_scanned"] = json!(1),
+            "246 of 246 bytes in 1 of 2 files",
         ),
         (
-            |report| audit(report)["repositories"][0]["stats"]["bytes_scanned"] = json!(135),
-            "135 of 272 bytes in 2 of 2 files",
+            |report| folder(report, "n")["stats"]["bytes_scanned"] = json!(125),
+            "125 of 246 bytes in 2 of 2 files",
         ),
         (
-            |report| audit(report)["repositories"][0]["repository"] = json!("/tmp/scan/x"),
+            |report| folder(report, "n")["repository"] = json!("/tmp/scan/x"),
             "did not read its copies",
         ),
     ];
@@ -256,7 +357,7 @@ fn the_secret_is_in_no_outcome() -> Result<(), Box<dyn Error>> {
     assert!(!format!("{outcome:?}").contains(&secret));
 
     let wrong_type = report(|report| {
-        audit(report)["repositories"][0]["stats"]["bytes_scanned"] = json!(secret);
+        folder(report, "n")["stats"]["bytes_scanned"] = json!(secret);
     })?;
     let outcome = read(&wrong_type, Some(200), &files(&[3], &[]));
     assert!(matches!(outcome, Outcome::Invalid(_)));
