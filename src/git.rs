@@ -1529,8 +1529,7 @@ pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
         .map(str::to_owned))
 }
 
-/// Whether the word is the whole name of a tag, a remote branch or a branch other than `own`, so that
-/// no commit on `own` moves it.
+/// Whether the word is the whole name of a tag, or of a local or remote branch not named `own`.
 pub(crate) fn names_another_ref(root: &Path, word: &str, own: &str) -> Result<bool, GitError> {
     const KINDS: [&str; 3] = ["refs/heads/", "refs/remotes/", "refs/tags/"];
     let args = [
@@ -1544,7 +1543,9 @@ pub(crate) fn names_another_ref(root: &Path, word: &str, own: &str) -> Result<bo
     let output = git_output(root, &args, None)?;
     let full = utf8(&output.stdout)?.trim_end_matches('\n');
     let is_word = |start: &&str| full.strip_prefix(*start) == Some(word);
+    let is_pushed = full.starts_with("refs/remotes/") && full.ends_with(&format!("/{own}"));
     Ok(full != format!("refs/heads/{own}")
+        && !is_pushed
         && KINDS.iter().any(|kind| full.starts_with(kind))
         && ["", "refs/"].iter().chain(&KINDS).any(is_word))
 }

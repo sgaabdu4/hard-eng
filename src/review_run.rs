@@ -533,7 +533,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
     match &args.act {
         Act::Show => match &life {
             Some(life) if life.has_read(&change) => decision(life, &change, left_out.as_deref()),
-            _ => Ok((brief(args, &change, &objects, life.as_ref(), ended)?, false)),
+            _ => Ok((brief(&change, &objects, life.as_ref(), ended)?, false)),
         },
         Act::Reply(file) => {
             let Answer { diff, reply } = read_answer(file)?;
@@ -843,7 +843,6 @@ fn data_of_bytes(bytes: &[u8]) -> String {
 }
 
 fn brief(
-    args: &Args,
     change: &Change,
     objects: &ObjectGit,
     life: Option<&Life>,
@@ -852,8 +851,8 @@ fn brief(
     let Change {
         top,
         head,
-        base,
         start,
+        again,
         ..
     } = change;
     let binaries = objects.binaries(start, head)?;
@@ -903,10 +902,9 @@ Write a file name from the top folder as in the list of changed files. In a name
         let bytes = bytes.strip_suffix(b"\n").unwrap_or(bytes);
         line(&mut out, &data_of_bytes(bytes));
     }
-    let root = root_flag(args);
     let _ = write!(
         out,
-        "\nEnd of the diff. For the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `hard-eng review --base {base}{root} --reply <file>`.\n"
+        "\nEnd of the diff. For the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`.\n"
     );
     Ok(out)
 }
