@@ -752,15 +752,22 @@ def unsure_config(walk: Walk, name: str, text: str) -> str:
 
 
 def file_pattern(root: Path, names: Iterable[str], name: str, path: str) -> str:
-    """The argument of Playwright for one spec. It takes each file whose full path holds the argument, so a path that ends or starts another one is written in full."""
-
-    def escaped(text: str) -> str:
-        return re.escape(text) if set(text) & set("[](){}+$^|?*\\") else text
-
-    pattern = escaped(path)
-    if any(one != name and re.search(pattern, one, re.IGNORECASE) for one in names):
-        return f"{escaped(str(root / name))}$"
+    """The argument of Playwright for one spec. It takes each file whose full path matches the argument, in any case of letters, so a path that matches another file too is written in full, as a regular expression in slashes."""
+    marks = set(path) & set("[](){}+$^|?*\\")
+    pattern = re.escape(path) if marks else path
+    others = (str(root / one) for one in names if one != name)
+    if any(re.search(pattern, one, re.IGNORECASE) for one in others):
+        return f"/{re.escape(str(root / name))}$/"
     return pattern
+
+
+def job_place(root: Path, run: Run, folder: str) -> tuple[str, list[str]]:
+    """The folder of the job and the flag that names its config; the package folder when only CI makes the folder of the job."""
+    config, flags = config_of(run)
+    if (root / run.cwd).is_dir():
+        return run.cwd, flags
+    away = posixpath.relpath(config or ".", folder or ".")
+    return folder, [f"--config={away}"] if flags else []
 
 
 def spec_runner(
@@ -777,14 +784,10 @@ def spec_runner(
     )
     runs = todays_runs(walk, name, texts[name])
     run = next((one for one in runs if config_of(one)[0]), runs[0] if runs else None)
-    config, flags = config_of(run) if run else (None, [])
-    if run and not (root / run.cwd).is_dir():
-        # only CI makes the folder of this job
-        flags = flags and [
-            f"--config={posixpath.relpath(config or '.', folder or '.')}"
-        ]
-    elif run:
-        folder, folders = run.cwd, [run.cwd]
+    flags: list[str] = []
+    if run:
+        folder, flags = job_place(root, run, folder)
+        folders = [folder]
         while folders[-1]:
             folders.append(folder_of(folders[-1]))
     path = posixpath.relpath(name, folder or ".")
