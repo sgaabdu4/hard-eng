@@ -1,6 +1,7 @@
 (async (targets) => {
   const isListed = IS_LISTED;
   const LISTED = 5000;
+  const LONGEST = 4000;
   const FRAME_PARTS = {
     header: "header, [role=banner]",
     nav: "nav, [role=navigation]",
@@ -115,7 +116,12 @@
     if (pseudo && ["none", "normal"].includes(style.content)) return "";
     return [...style].map((name) => style.getPropertyValue(name)).join(";");
   };
-  const look = (order) => (element) => {
+  const partsOfLook = new Map();
+  const ownLook = (element) => {
+    if (!partsOfLook.has(element)) partsOfLook.set(element, JSON.stringify(lookOf(element)));
+    return partsOfLook.get(element);
+  };
+  const lookOf = (element) => {
     const box = element.getBoundingClientRect();
     const attributes = [...element.attributes]
       .filter(({ name }) => !BUILD_ATTRIBUTES.test(name))
@@ -123,11 +129,11 @@
       .sort();
     const styles = [null, "::before", "::after"].map((pseudo) => styleOf(element, pseudo));
     const size = [box.width, box.height];
-    return [element.localName, order.get(above(element)), attributes, ownText(element), element.value, element.checked, size, styles];
+    return [element.localName, attributes, ownText(element), element.value, element.checked, size, styles];
   };
   const digestOf = async (elements) => {
     const order = new Map(elements.map((element, at) => [element, at]));
-    const text = steady(JSON.stringify(elements.map(look(order))));
+    const text = steady(JSON.stringify(elements.map((element) => [order.get(above(element)), ownLook(element)])));
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
     return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   };
@@ -242,6 +248,6 @@
     overflow,
     objects: window[Symbol.for("hard-eng")]?.objects ?? [],
     refused: window[Symbol.for("hard-eng")]?.refused ?? [],
-    elements: isListed ? await Promise.all(everyElement.filter(isShown).slice(0, LISTED).map(shapeOf)) : [],
+    elements: isListed ? (await Promise.all(everyElement.filter(isShown).slice(0, LISTED).map(shapeOf))).filter(([way]) => way.length <= LONGEST) : [],
   });
 })(TARGETS)

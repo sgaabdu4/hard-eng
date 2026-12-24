@@ -1195,6 +1195,71 @@ fn a_view_without_its_data_is_judged_like_the_full_page() -> Fine {
     Ok(())
 }
 
+#[test]
+fn the_error_view_is_judged_after_the_last_try_and_a_missing_one_is_told() -> Fine {
+    let again = "let left=2;const ask=()=>fetch('/a.txt').then(()=>{d.textContent='full'}).catch(()=>{if(left-->0)setTimeout(ask,1000);else fail()});ask()";
+    let state = "const r=new XMLHttpRequest();r.open('GET','/a.txt');r.onreadystatechange=()=>{if(r.readyState===4)r.status===0?fail():d.textContent='full'};r.send()";
+    let never = "fetch('/a.txt').then(()=>{d.textContent='full'},()=>{})";
+    let app = |wide: &str| {
+        let page = |script: &str| {
+            html(&format!(
+                "<div id=d>wait</div><script>const fail=()=>{{d.innerHTML=`<b {wide}>failed</b>`}};{script}</script>"
+            ))
+        };
+        let pages = [("/again", again), ("/state", state), ("/never", never)];
+        let pages = pages.map(|(path, script)| (path, page(script)));
+        let data = ("/a.txt", Page::Shown("full".into()));
+        serve(pages.into_iter().chain([data]).collect())
+    };
+    let words = [
+        "--route", "/again", "--route", "/state", "--route", "/never", "--views",
+    ];
+    let plan = plan(&app("")?, &app("class=wide style='display:block'")?, &words)?;
+    let told = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;
+    let lines = told.new_lines();
+    for path in ["/again", "/state"] {
+        let start = format!("{path} in state data-fails at 390 px");
+        let own = lines.iter().filter(|line| line.starts_with(&start));
+        assert_eq!(own.count(), 1, "{lines:?}");
+    }
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let never = ("/never".to_owned(), Some("data-fails".to_owned()), 390);
+    assert_eq!(told.no_error_view, [never]);
+    Ok(())
+}
+
+#[test]
+fn a_deep_page_is_measured_and_a_block_in_front_is_the_only_new_element() -> Fine {
+    let deep = |text: &str| {
+        let (open, close) = ("<div>".repeat(330), "</div>".repeat(330));
+        html(&format!("{open}{text}{close}"))
+    };
+    let parts = "<header>h</header><main>m</main><footer>f</footer>";
+    let front = format!("<div style='height:30px'>news</div>{parts}");
+    let base = serve(BTreeMap::from([
+        ("/deep", deep("a")),
+        ("/front", html(parts)),
+    ]))?;
+    let head = serve(BTreeMap::from([
+        ("/deep", deep("b")),
+        ("/front", html(&front)),
+    ]))?;
+    let plan = plan(&base, &head, &["--route", "/deep", "--route", "/front"])?;
+    let told = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;
+    assert_eq!(told.changed.len(), 2, "{:?}", told.changed);
+    let what = told.what_moved(&("/front".to_owned(), None, 390));
+    let new: Vec<&String> = what
+        .iter()
+        .filter(|line| line.ends_with("is new"))
+        .collect();
+    assert_eq!(new, ["body > div:nth-child(2) is new"], "{what:?}");
+    assert!(
+        !what.iter().any(|line| line.ends_with("is gone")),
+        "{what:?}"
+    );
+    Ok(())
+}
+
 /// #1046, #1533 and #1438: the answer names what moved, old faults on request, and a page whose data fails in both apps.
 #[test]
 fn the_answer_names_what_moved_the_old_faults_and_a_page_that_can_be_an_error_view() -> Fine {

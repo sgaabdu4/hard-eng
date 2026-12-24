@@ -19,9 +19,18 @@ pub(crate) const START_SCRIPT: &str = include_str!("screen_start.js");
 /// The views that `--views` adds to each route.
 pub(crate) const VIEWS: [&str; 2] = ["data-waits", "data-fails"];
 
-/// The start script for a page, whose data waits or fails when the state is one of `VIEWS`.
+/// `data-fails` once more, with time for each further try of the page. It is told as `data-fails`.
+pub(crate) const LATE_VIEW: &str = "data-fails-late";
+/// Ends when the page has made its last try to get its data.
+pub(crate) const LAST_TRY_SCRIPT: &str = "window[Symbol.for('hard-eng')].quiet()";
+
+pub(crate) fn is_view(state: &str) -> bool {
+    VIEWS.contains(&state) || state == LATE_VIEW
+}
+
+/// The start script for a page, whose data waits or fails when the state is a view.
 pub(crate) fn start_script(state: Option<&str>, path: &str) -> String {
-    let view = state.filter(|state| VIEWS.contains(state)).unwrap_or("");
+    let view = state.filter(|state| is_view(state)).unwrap_or("");
     START_SCRIPT.replace("VIEW", &serde_json::json!([view, path]).to_string())
 }
 

@@ -27,6 +27,135 @@ fn above(way: &str) -> &str {
     way.rsplit_once(" > ").map_or("", |(above, _)| above)
 }
 
+/// The tag of an element: the last step of its way without its number.
+fn tag(way: &str) -> &str {
+    let last = way.rsplit_once(" > ").map_or(way, |(_, last)| last);
+    last.split_once(':').map_or(last, |(tag, _)| tag)
+}
+
+fn number(way: &str) -> usize {
+    let digits = way
+        .rsplit_once('(')
+        .and_then(|(_, end)| end.strip_suffix(')'));
+    digits.and_then(|digits| digits.parse().ok()).unwrap_or(0)
+}
+
+/// The elements of one app below the nearest listed element that holds them, in the order of the page.
+fn children(shapes: &Shapes) -> BTreeMap<&str, Vec<&str>> {
+    let mut all: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for way in shapes.keys() {
+        let mut holder = above(way);
+        while !holder.is_empty() && !shapes.contains_key(holder) {
+            holder = above(holder);
+        }
+        all.entry(holder).or_default().push(way);
+    }
+    for ways in all.values_mut() {
+        ways.sort_by_key(|way| (above(way), number(way)));
+    }
+    all
+}
+
+/// Most pairs of children that are compared with each other to find those that stayed.
+const MOST_PAIRS: usize = 1_000_000;
+
+struct Pairs<'a> {
+    same: Vec<(&'a str, &'a str)>,
+    gone: Vec<&'a str>,
+    new: Vec<&'a str>,
+}
+
+impl<'a> Pairs<'a> {
+    /// The children of one element at the base and at the head. Those with one tag and one look stay in their order; between them, those with one tag belong together.
+    fn add(&mut self, old: &[&'a str], new: &[&'a str], is_equal: &impl Fn(&str, &str) -> bool) {
+        let start = old.iter().zip(new).take_while(|(a, b)| is_equal(a, b));
+        let start = start.count();
+        let (first_old, old) = old.split_at(start);
+        let (first_new, new) = new.split_at(start);
+        self.same
+            .extend(first_old.iter().copied().zip(first_new.iter().copied()));
+        let ends = old.iter().rev().zip(new.iter().rev());
+        let end = ends.take_while(|(a, b)| is_equal(a, b)).count();
+        let (old, last_old) = old.split_at(old.len() - end);
+        let (new, last_new) = new.split_at(new.len() - end);
+        self.same
+            .extend(last_old.iter().copied().zip(last_new.iter().copied()));
+        if old.is_empty() || new.is_empty() || old.len() * new.len() > MOST_PAIRS {
+            self.by_tag(old, new);
+            return;
+        }
+        // The length of the longest common row from each pair of places on.
+        let wide = new.len() + 1;
+        let mut long = vec![0_u32; (old.len() + 1) * wide];
+        for (a, one) in old.iter().enumerate().rev() {
+            for (b, other) in new.iter().enumerate().rev() {
+                long[a * wide + b] = if is_equal(one, other) {
+                    long[(a + 1) * wide + b + 1] + 1
+                } else {
+                    long[(a + 1) * wide + b].max(long[a * wide + b + 1])
+                };
+            }
+        }
+        // Where nothing was put in or taken out, the place decides between equal elements.
+        let by_place = || old.iter().zip(new);
+        let equal = by_place().filter(|(a, b)| is_equal(a, b)).count();
+        let has_places = old.len() == new.len() && by_place().all(|(a, b)| tag(a) == tag(b));
+        if has_places && u32::try_from(equal) == Ok(long[0]) {
+            self.same.extend(by_place().map(|(a, b)| (*a, *b)));
+            return;
+        }
+        let (mut a, mut b, mut from) = (0, 0, (0, 0));
+        while a < old.len() && b < new.len() {
+            if is_equal(old[a], new[b]) {
+                self.by_tag(&old[from.0..a], &new[from.1..b]);
+                self.same.push((old[a], new[b]));
+                (a, b) = (a + 1, b + 1);
+                from = (a, b);
+            } else if long[(a + 1) * wide + b] >= long[a * wide + b + 1] {
+                a += 1;
+            } else {
+                b += 1;
+            }
+        }
+        self.by_tag(&old[from.0..], &new[from.1..]);
+    }
+
+    fn by_tag(&mut self, old: &[&'a str], new: &[&'a str]) {
+        let mut left: Vec<&'a str> = new.to_vec();
+        for one in old {
+            match left.iter().position(|other| tag(one) == tag(other)) {
+                Some(at) => {
+                    self.same.push((one, left.remove(at)));
+                }
+                None => self.gone.push(one),
+            }
+        }
+        self.new.extend(left);
+    }
+}
+
+fn pairs<'a>(base: &'a Shapes, head: &'a Shapes) -> Pairs<'a> {
+    let (old, new) = (children(base), children(head));
+    let mut pairs = Pairs {
+        same: Vec::new(),
+        gone: Vec::new(),
+        new: Vec::new(),
+    };
+    let is_equal = |a: &str, b: &str| {
+        let look = |shapes: &'a Shapes, way: &str| Some(shapes.get(way)?.split_once(' ')?.1);
+        tag(a) == tag(b) && look(base, a) == look(head, b)
+    };
+    let of =
+        |all: &BTreeMap<&str, Vec<&'a str>>, way: &str| all.get(way).cloned().unwrap_or_default();
+    pairs.add(&of(&old, ""), &of(&new, ""), &is_equal);
+    let mut at = 0;
+    while let Some(&(from, to)) = pairs.same.get(at) {
+        pairs.add(&of(&old, from), &of(&new, to), &is_equal);
+        at += 1;
+    }
+    pairs
+}
+
 /// The elements that came, went or changed size, then those that moved, then those that only look different. Of a chain of elements with one cause, only the outer or the inner end is named.
 pub(crate) fn moved(base: &Shapes, head: &Shapes) -> Vec<String> {
     // A capture with no list of its elements names nothing.
@@ -34,15 +163,20 @@ pub(crate) fn moved(base: &Shapes, head: &Shapes) -> Vec<String> {
         return Vec::new();
     }
     let (mut sized, mut moved, mut looks) = (Vec::new(), Vec::new(), Vec::new());
-    let mut lines = Vec::new();
-    for (from, to, word) in [(base, head, "is new"), (head, base, "is gone")] {
-        let only = to.keys().filter(|way| !from.contains_key(*way));
-        let outer = only.filter(|way| from.contains_key(above(way)));
-        lines.extend(outer.map(|way| format!("{way} {word}")));
-    }
-    for (way, new) in head {
-        let old = base.get(way).filter(|old| *old != new);
-        let Some((old, new)) = old.and_then(|old| Some((shape(old)?, shape(new)?))) else {
+    let mut pairs = pairs(base, head);
+    pairs.same.sort_by_key(|(_, way)| *way);
+    let mut lines: Vec<String> = pairs
+        .new
+        .iter()
+        .map(|way| format!("{way} is new"))
+        .collect();
+    lines.extend(pairs.gone.iter().map(|way| format!("{way} is gone")));
+    for (from, way) in pairs.same {
+        let both = base
+            .get(from)
+            .zip(head.get(way))
+            .filter(|(old, new)| old != new);
+        let Some((old, new)) = both.and_then(|(old, new)| Some((shape(old)?, shape(new)?))) else {
             continue;
         };
         if old.size != new.size {
@@ -58,7 +192,7 @@ pub(crate) fn moved(base: &Shapes, head: &Shapes) -> Vec<String> {
             looks.push((way, format!("{way} has another look")));
         }
     }
-    let inner = |all: Vec<(&String, String)>| -> Vec<String> {
+    let inner = |all: Vec<(&str, String)>| -> Vec<String> {
         let is_inner = |way: &str| {
             let start = format!("{way} > ");
             !all.iter().any(|(other, _)| other.starts_with(&start))
@@ -125,6 +259,38 @@ mod tests {
             ]
         );
         assert_eq!(moved(&shapes(&base), &shapes(&base[..2])).len(), 2);
+        // One element put in front is the only new one; the others moved.
+        let front = [
+            ("body", "0,0,390,100 a"),
+            ("body > div:nth-child(1)", "0,0,100,30 d"),
+            ("body > p:nth-child(2)", "0,30,100,20 a"),
+            ("body > p:nth-child(3)", "0,50,100,20 b"),
+        ];
+        let before = [
+            ("body", "0,0,390,100 a"),
+            ("body > p:nth-child(1)", "0,0,100,20 a"),
+            ("body > p:nth-child(2)", "0,20,100,20 b"),
+        ];
+        let put = [
+            "body > div:nth-child(1) is new",
+            "body > p:nth-child(2) moved by 0,30 px",
+            "body > p:nth-child(3) moved by 0,30 px",
+        ];
+        assert_eq!(moved(&shapes(&before), &shapes(&front)), put);
+        let item = [
+            before[0],
+            ("body > p:nth-child(1)", "0,0,100,20 n"),
+            front[2],
+            front[3],
+        ];
+        assert_eq!(
+            moved(&shapes(&before), &shapes(&item))[0],
+            "body > p:nth-child(1) is new"
+        );
+        assert_eq!(
+            moved(&shapes(&item), &shapes(&before))[0],
+            "body > p:nth-child(1) is gone"
+        );
         assert!(moved(&Shapes::new(), &shapes(&base)).is_empty());
         let many: Vec<String> = (1..9)
             .map(|at| format!("body > p:nth-child({at})"))
