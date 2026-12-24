@@ -2456,6 +2456,81 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
     Ok(())
 }
 
+/// Checks a project with three changed files, then checks it again. In the second check a stand-in for Git
+/// writes each start to a file and runs `also` after it.
+fn check_again(name: &str, also: &str) -> Result<(Output, Vec<String>), Box<dyn Error>> {
+    let repo = ready(name)?;
+    for file in [MONEY, LIST, "packages/shared/src/clock.ts"] {
+        repo.append(file, "\nexport const touched = 1;\n")?;
+    }
+    let dir = scratch(&format!("{name}-git"))?;
+    let (stub, log) = (dir.join("git"), dir.join("calls"));
+    let again = dir.join("again");
+    let git = Command::new("sh").args(["-c", "command -v git"]).output()?;
+    fs::write(
+        &stub,
+        format!(
+            "#!/bin/sh\necho \"$*\" >> '{}'\n'{}' \"$@\"\nend=$?\nif [ -e '{}' ]; then {also}; fi\nexit $end\n",
+            hard_eng::git::shown(&log),
+            text(&git.stdout).trim(),
+            hard_eng::git::shown(&again)
+        ),
+    )?;
+    fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:{}", hard_eng::git::shown(&dir), std::env::var("PATH")?);
+    let run = || repo.run_with_env("check", &[("PATH", &path)]);
+    let first = run()?;
+    assert!(first.status.success(), "{}", say(&first));
+    fs::remove_file(&log)?;
+    fs::write(again, "")?;
+    let out = run()?;
+    let calls = fs::read_to_string(log)?
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    Ok((out, calls))
+}
+
+fn count(calls: &[String], command: &str) -> usize {
+    calls.iter().filter(|call| call.contains(command)).count()
+}
+
+#[test]
+fn a_repeated_check_takes_the_tree_at_its_start_and_at_its_end() -> Fine {
+    let (out, calls) = check_again("again-tree", ":")?;
+    assert!(out.status.success(), "{}", say(&out));
+    assert_eq!(count(&calls, " write-tree"), 2, "{calls:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_repeated_check_reads_the_old_files_of_each_kind_in_one_start() -> Fine {
+    let (out, calls) = check_again("again-blobs", ":")?;
+    assert!(out.status.success(), "{}", say(&out));
+    assert_eq!(count(&calls, " show "), 0, "{calls:#?}");
+    assert_eq!(count(&calls, " cat-file "), 2, "{calls:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_repeated_check_starts_git_sixteen_times() -> Fine {
+    let (out, calls) = check_again("again-all", ":")?;
+    assert!(out.status.success(), "{}", say(&out));
+    assert_eq!(calls.len(), 16, "{calls:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_changes_while_stored_results_are_read_voids_the_check() -> Fine {
+    let late = "case \"$*\" in *write-tree*) printf '\\nexport const late = 1;\\n' >> packages/app-one/src/index.ts ;; esac";
+    let (out, calls) = check_again("again-late", late)?;
+    let said = say(&out);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("a file changed during the run"), "{said}");
+    assert!(count(&calls, " write-tree") >= 2, "{calls:#?}");
+    Ok(())
+}
+
 #[test]
 fn an_ignored_inherited_setting_changes_both_test_and_coverage_keys() -> Fine {
     inherited_probe_setting("tsconfig.json")
