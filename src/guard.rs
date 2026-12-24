@@ -5,6 +5,7 @@ mod shell;
 mod values;
 
 use options::{Argument, Form};
+pub(crate) use shell::is_pair;
 use shell::{Call, RUN_TIME, Word};
 use std::cell::OnceCell;
 
