@@ -1261,20 +1261,17 @@ pub(crate) fn owed_since(
             owed.not_judged.push(format!("{}: {NATIVE}", change.path));
         }
     }
-    let mut changed = Paths::new();
-    for change in &changes {
-        let path = &change.path;
-        let is_script = SCRIPTS
-            .split(' ')
-            .any(|end| path.rsplit_once('.').is_some_and(|(_, own)| own == end));
-        if is_script
-            && let Some(before) = git::file_at(&root, &from, path)?
-            && let Some(now) = git::read_project_file(&root, path)
-            && format::is_same_code(path, &before, &now)
-        {
-            continue;
+    let mut changed: Paths = changes.iter().map(|change| change.path.clone()).collect();
+    let is_script = |path: &&String| {
+        let own = path.rsplit_once('.').map(|(_, own)| own);
+        own.is_some_and(|own| SCRIPTS.split(' ').any(|end| own == end))
+    };
+    let scripts: Vec<String> = changed.iter().filter(is_script).cloned().collect();
+    for (path, before) in git::texts_at(&root, &from, &scripts)? {
+        let now = git::read_project_file(&root, &path);
+        if now.is_some_and(|now| format::is_same_code(&path, &before, &now)) {
+            changed.remove(&path);
         }
-        changed.insert(path.clone());
     }
     let data = changed.iter().filter(|path| gives_data(app, path));
     owed.not_judged
