@@ -1,0 +1,143 @@
+"""Page script text for the edge rules of `browser measure`: text or a drawn button that touches a visible border or a divider between two panes, and a tab bar that lines up with nothing in the frame under it. It reads the shared element pass of ui_shape."""
+
+import json
+
+FLUSH_LIMITS = {
+    "flush_px": 2,
+    "pane_width": 120,
+    "pane_height": 60,
+    "lead_px": 6,
+    "line_contrast": 1.05,
+    "divider_px": 4,
+    "bar_gap": 48,
+}
+FLUSH_JS = r"""{
+const FL = FLUSH_JSON;
+const OWN_EDGES = "table,[role=grid],[role=treegrid],[role=tree],pre,code,[contenteditable],[role=textbox],[role=toolbar],[role=tablist],[role=menu],[role=menubar],[role=listbox],[role=group],[role=radiogroup],[role=img],[aria-hidden=true],[inert],svg,legend";
+const roomy = (el) => { const { s, b } = info.get(el); return b.width >= FL.pane_width && b.height >= FL.pane_height && !s.display.startsWith("inline") && !el.matches(CONTROLS + "," + OWN_EDGES); };
+const seenOn = (colour, el) => {
+  const under = solid(el);
+  if (!under) return true;
+  const c = rgb(colour), over = under.map((v, i) => c[i] * c[3] + v * (1 - c[3]));
+  return (Math.max(lum(over), lum(under)) + 0.05) / (Math.min(lum(over), lum(under)) + 0.05) >= FL.line_contrast;
+};
+const lineAt = memo((el) => {
+  const { s, b } = info.get(el), lines = {};
+  for (const side of ["Left", "Right", "Top", "Bottom"]) {
+    const wide = parseFloat(s[`border${side}Width`]) || 0, colour = s[`border${side}Color`];
+    if (wide < 1 || s[`border${side}Style`] === "none" || !opaque(colour) || !seenOn(colour, el)) continue;
+    const key = side.toLowerCase(), way = side === "Left" || side === "Top" ? 1 : -1;
+    lines[key] = { v: b[key] + way * wide, outer: b[key], colour };
+  }
+  return lines;
+});
+const inFlow = (el) => !/^(absolute|fixed)$/.test(info.get(el).s.position);
+const isDivider = (el, b) => { const s = getComputedStyle(el); return b.width >= 1 && b.width <= FL.divider_px && s.visibility !== "hidden" && !/^(absolute|fixed)$/.test(s.position) && opaque(s.backgroundColor) && seenOn(s.backgroundColor, el.parentElement); };
+const paneLines = memo((el) => {
+  const lines = {};
+  if (!roomy(el)) return lines;
+  const b = info.get(el).b;
+  for (const other of [el.previousElementSibling, el.nextElementSibling]) {
+    if (!other) continue;
+    const ob = other.getBoundingClientRect(), side = ob.right <= b.left + 1 ? "left" : ob.left >= b.right - 1 ? "right" : "";
+    if (!side || Math.min(b.bottom, ob.bottom) - Math.max(b.top, ob.top) < FL.pane_height) continue;
+    const far = side === "left" ? "right" : "left", line = info.has(other) && inFlow(other) && roomy(other) && lineAt(other)[far];
+    if (line && seenOn(line.colour, el)) lines[side] = { v: line.outer, by: other };
+    else if (isDivider(other, ob)) lines[side] = { v: ob[far], by: other };
+  }
+  return lines;
+});
+const flushAt = (item, start, judge) => {
+  const open = new Set(item.top === undefined ? ["left", "right"] : ["left", "right", "top"]);
+  for (let p = start; p && p !== document.body && open.size; p = p.parentElement) {
+    if (!info.has(p)) { if (getComputedStyle(p).display === "contents") continue; return; }
+    const { s, b } = info.get(p), lines = lineAt(p), panes = paneLines(p), framed = Object.keys(lines).length === 4;
+    if (p.scrollWidth > p.clientWidth + 1 && /auto|scroll/.test(s.overflowX)) { open.delete("left"); open.delete("right"); }
+    if (p.scrollTop > 0) open.delete("top");
+    if (s.overflowX !== "visible") { if (item.left < b.left - 0.5) open.delete("left"); if (item.right > b.right + 0.5) open.delete("right"); }
+    for (const side of [...open]) {
+      const line = side === "top" && !framed ? null : lines[side] || panes[side];
+      if (!line) continue;
+      open.delete(side);
+      const gap = side === "right" ? line.v - item.right : item[side] - line.v;
+      if (roomy(p) && gap >= (side === "top" ? -1.5 : -0.5) && gap <= FL.flush_px) judge(side, gap, line.by || p, p);
+    }
+    if (!inFlow(p) || s.transform !== "none" || s.translate !== "none" || (box.has(p) && s.display.startsWith("inline")) || (p.matches(CONTROLS) && box.has(p))) return;
+  }
+};
+const told = new Map();
+const tell = (el) => (side, gap, owner, pane) => {
+  if (!told.has(pane)) told.set(pane, new Set());
+  if (told.get(pane).has(side)) return;
+  told.get(pane).add(side);
+  report({ rule: "flush-content", at: gist(el), selector: pathOf(el), side, gap: px1(Math.max(0, gap)), border: gist(owner), border_selector: pathOf(owner), limit: FL.flush_px });
+};
+const headingTop = (host, rects) => {
+  if (!host.closest("h1,h2,h3,h4,h5,h6,[role=heading]")) return undefined;
+  const first = rects.reduce((up, r) => (r.top < up.top ? r : up)), lead = (parseFloat(info.get(host).s.lineHeight) - first.height) / 2 || 0;
+  return lead > FL.lead_px ? undefined : first.top - lead;
+};
+for (const host of texts) {
+  if (!info.has(host) || host.closest(OWN_EDGES)) continue;
+  const rects = [], range = document.createRange();
+  for (const n of host.childNodes) {
+    if (n.nodeType !== 3 || !n.nodeValue.trim()) continue;
+    range.selectNodeContents(n);
+    rects.push(...[...range.getClientRects()].filter((r) => r.width > 1 && r.height > 1));
+  }
+  if (!rects.length) continue;
+  flushAt({ left: Math.min(...rects.map((r) => r.left)), right: Math.max(...rects.map((r) => r.right)), top: headingTop(host, rects) }, host, tell(host));
+}
+const PRESSED = "button,a[href],[role=button],[role=link],input[type=button],input[type=submit],input[type=reset]";
+const drawnButtons = controls.filter((c) => c.matches(PRESSED) && info.has(c) && boxed(c));
+const joined = (b, side) => drawnButtons.some((o) => { const ob = info.get(o).b; return overlaps({ ...ob.toJSON(), left: ob.left - 1, right: ob.right + 1 }, b) && (side === "left" ? ob.left >= b.right - 1 : ob.right <= b.left + 1); });
+const onRule = (el, b) => { for (let p = el.parentElement; p && info.has(p); p = p.parentElement) { const { top, bottom } = lineAt(p); if ((top && Math.abs(b.top - top.v) <= FL.flush_px) || (bottom && Math.abs(bottom.v - b.bottom) <= FL.flush_px)) return true; } return false; };
+const spansPane = (el, b, pane) => {
+  for (let p = el.parentElement; p; p = p.parentElement) {
+    if ((p === pane || /auto|scroll/.test(getComputedStyle(p).overflowY)) && b.width >= p.clientWidth - 2 * FL.flush_px) return true;
+    if (p === pane) return false;
+  }
+  return false;
+};
+for (const el of drawnButtons) {
+  const { b } = info.get(el), up = el.parentElement;
+  if (!inFlow(el) || el.closest(OWN_EDGES)) continue;
+  flushAt({ left: b.left, right: b.right }, up, (side, gap, owner, pane) => {
+    if (joined(b, side) || onRule(el, b) || spansPane(el, b, pane) || b.height >= info.get(pane).b.height - 2 * FL.flush_px) return;
+    tell(el)(side, gap, owner, pane);
+  });
+}
+
+const besideLeft = (el, b) => kids.get(el.parentElement).some((o) => { const ob = info.get(o).b; return o !== el && ob.right <= b.left + 1 && Math.min(b.bottom, ob.bottom) > Math.max(b.top, ob.top) + 1; });
+const underBar = (bar, b) => {
+  for (let n = bar; kids.has(n.parentElement) && !besideLeft(n, b); n = n.parentElement) {
+    if (n !== bar && box.has(n)) return null;
+    const row = kids.get(n.parentElement);
+    const next = row.slice(row.indexOf(n) + 1).find((o) => info.get(o).b.top >= b.bottom - 1);
+    if (next) return next;
+    if (n.parentElement.matches("body,main,[role=main]")) return null;
+  }
+  return null;
+};
+const frameIn = (el) => { for (let n = el; n && inFlow(n) && !hasText(n); n = kids.get(n)[0]) { if (autoSide(n, "left")) return null; if (Object.keys(lineAt(n)).length === 4) return roomy(n) ? n : null; } return null; };
+for (const bar of els) {
+  if (!bar.matches("[role=tablist]:not([aria-orientation=vertical])") || !inFlow(bar) || bar.scrollWidth > bar.clientWidth + 1) continue;
+  const { s, b } = info.get(bar), tabs = [...bar.querySelectorAll("[role=tab]")].filter((t) => info.has(t)).sort((x, y) => info.get(x).b.left - info.get(y).b.left);
+  if (tabs.length < 2 || autoSide(bar, "left") || /center|end|right|space/.test(s.justifyContent)) continue;
+  const frame = frameIn(underBar(bar, b));
+  if (!frame) continue;
+  const fb = info.get(frame).b, first = info.get(tabs[0]).b, last = info.get(tabs[tabs.length - 1]).b, away = fb.top - b.bottom;
+  if (away < FL.flush_px || away > FL.bar_gap || last.top >= first.bottom || Math.abs(last.right - fb.right) <= FL.flush_px || Math.abs(first.left + last.right - fb.left - fb.right) <= 2 * FL.flush_px) continue;
+  const edges = [box.has(bar) ? b.left : null, first.left, firstTextOf(tabs[0])?.left].filter((v) => v != null);
+  const lines = [fb.left, fb.left + (parseFloat(info.get(frame).s.borderLeftWidth) || 0) + (parseFloat(info.get(frame).s.paddingLeft) || 0), firstTextOf(frame)?.left].filter((v) => v !== undefined);
+  for (let n = kids.get(frame)[0]; n; n = kids.get(n)[0]) lines.push(info.get(n).b.left);
+  if (edges.some((v) => lines.some((x) => Math.abs(v - x) <= FL.flush_px))) continue;
+  report({ rule: "tab-bar-edge", at: gist(bar), selector: pathOf(bar), frame: gist(frame), frame_selector: pathOf(frame), bar_edges: edges.map(px1), frame_edges: [...new Set(lines.map(px1))], limit: FL.flush_px });
+}
+}
+"""
+
+
+def flush_script() -> str:
+    """The edge rules of a page, after the shared element pass."""
+    return FLUSH_JS.replace("FLUSH_JSON", json.dumps(FLUSH_LIMITS))

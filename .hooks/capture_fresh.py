@@ -31,7 +31,6 @@ TAKING_FILES = frozenset(
         ".hooks/ui_load_frames.py",
         ".hooks/ui_shell.py",
         ".hooks/ui_rows.py",
-        ".hooks/ui_reach.py",
         ".hooks/ui_fold.py",
         ".hooks/ui_shape.py",
         ".hooks/ui_spacing.py",
@@ -46,6 +45,7 @@ TAKING_FILES = frozenset(
         ".hooks/ui_view_behind.py",
         ".hooks/ui_view_svg.py",
         ".hooks/ui_faults.py",
+        *(".hooks/ui_flush.py", ".hooks/ui_reach.py"),
         ".hooks/ui_late.py",
     )
 )
