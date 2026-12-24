@@ -196,3 +196,36 @@ fn a_svelte_and_an_astro_page_use_a_template_of_their_own_kind() -> Fine {
     assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
     Ok(())
 }
+
+#[test]
+fn only_the_file_that_next_takes_as_a_page_is_judged_as_one() -> Fine {
+    let mut files = base_files();
+    files.push((
+        "packages/shared/web/next.config.ts",
+        "const pageExtensions = [\"page.tsx\"];\nexport default { pageExtensions };\n",
+    ));
+    files.push(("packages/shared/docs/next.config.ts", "import { all } from \"./all\";\n// pageExtensions: [\"jsx\"]\nexport default { pageExtensions: all };\n"));
+    let places = json!({
+        "pages": [APP, "packages/shared/web/app", "packages/shared/docs/app"],
+        "library": [UI],
+    });
+    let repo = based("design-page-beside", &places, &files)?;
+    let framed = FRAMED.replace("<div>bill</div>", "<Client />");
+    let framed = format!("import {{ Client }} from \"./page.client\";\n{framed}");
+    put(&repo, &page("bill"), &framed)?;
+    let client = "\"use client\";\nexport function Client() {\n  return <div>bill</div>;\n}\n";
+    put(&repo, &format!("{APP}/bill/page.client.tsx"), client)?;
+    put(&repo, "packages/shared/web/app/one/page.tsx", DRAWN)?;
+    put(&repo, "packages/shared/web/app/two/page.page.tsx", DRAWN)?;
+    put(&repo, "packages/shared/docs/app/three/page.tsx", DRAWN)?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        ["packages/shared/web/app/two/page.page.tsx page-template"],
+        "{}",
+        ran.said
+    );
+    let told = ran.told();
+    assert!(told.contains("pageExtensions"), "{}", ran.said);
+    Ok(())
+}

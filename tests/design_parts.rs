@@ -218,7 +218,7 @@ fn a_change_of_the_design_rules_needs_a_yes_to_that_text() -> Fine {
     put(
         &repo,
         "DESIGN.md",
-        "# Design\n\n- A page has\n  one action.\n",
+        "# Design\n\n* A page has\n  one action.\n",
     )?;
     let ran = check(&repo)?;
     assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
@@ -267,6 +267,11 @@ fn each_form_of_an_export_counts_and_a_value_that_is_no_part_does_not() -> Fine 
             "import { memo } from \"react\";\nfunction Kept() {\n  return null;\n}\nexport default memo(Kept);\n",
             "Kept",
         ),
+        (
+            "classed",
+            "import { Component } from \"react\";\nexport class Classed extends Component {}\n",
+            "Classed",
+        ),
         ("lone-card", "export default () => null;\n", "LoneCard"),
         (
             "barrel",
@@ -277,7 +282,7 @@ fn each_form_of_an_export_counts_and_a_value_that_is_no_part_does_not() -> Fine 
     for (file, body, _) in forms {
         put(&repo, &format!("{UI}/{file}.tsx"), body)?;
     }
-    let quiet = "export const SIZES = [1, 2];\nexport const Theme = { dark: true };\nexport type Shape = string;\nexport interface Row { id: string }\nexport function useRow() {\n  return 1;\n}\nexport { Button } from \"./button\";\n";
+    let quiet = "export const SIZES = [1, 2];\nexport const Theme = { dark: true };\nexport type Shape = string;\nexport interface Row { id: string }\nexport function useRow() {\n  return 1;\n}\nexport class Store {\n  a = 1;\n}\nexport function Width(): number {\n  return 1;\n}\nexport const Height = (): number => 1;\nexport class Lost extends Error {}\nexport { Button } from \"./button\";\n";
     put(&repo, &format!("{UI}/quiet.tsx"), quiet)?;
     put(
         &repo,
