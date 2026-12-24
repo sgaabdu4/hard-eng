@@ -7,6 +7,7 @@ use hard_eng::record::{Evidence, Outcome};
 use scratch::scratch;
 use std::error::Error;
 use std::fs;
+use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -306,6 +307,102 @@ fn one_run_names_each_faulty_package_and_the_release_that_fixes_it() -> Fine {
             "left-pad@1.3.0: GHSA-two (HIGH), fixed in 99.0.0",
         ],
     );
+    Ok(())
+}
+
+/// The scanner of the tests, with a list in the form of the real one and a report for each lock.
+const SCANNER_OF_PARTS: &str = r#"#!/bin/sh
+list=$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/npm/all.zip
+case " $* " in
+*" --download-offline-databases "*)
+    mkdir -p "$(dirname "$list")"
+    cp "$HOME/all.zip" "$list"
+    exit 1
+    ;;
+esac
+unzip -Z1 "$list" | tr '\n' ' ' >> "$HOME/read"
+echo >> "$HOME/read"
+export OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY=$PWD/plain
+mkdir -p "$PWD/plain/osv-scalibr/npm"
+unzip -p "$list" | sed -n 's/.*"line":"\([^"]*\)".*/\1/p' > "$PWD/plain/osv-scalibr/npm/all.zip"
+[ -f "$HOME/no-fault" ] && echo 'a@1.0.0 X CWE-1' > "$PWD/plain/osv-scalibr/npm/all.zip"
+of() {
+    report=$(cd "$1" && "$HOME/plain-scanner")
+    report=${report#'{"results":[{'}
+    printf '{"source":{"path":"%s/bun.lock"},%s' "$1" "${report%']}'}"
+}
+printf '{"results":['
+of "$PWD"
+case " $* " in *" --lockfile=probe/bun.lock "*) printf ,; of "$PWD/probe" ;; esac
+printf ']}'
+exit 1
+"#;
+
+#[test]
+fn a_scan_reads_only_the_part_of_the_list_that_names_the_packages() -> Fine {
+    let repo = project("supply-part")?;
+    let home = scratch("supply-part-home")?;
+    let known = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scanners");
+    for tool in ["bun", "kingfisher"] {
+        symlink(known.join(tool), home.join(tool))?;
+    }
+    symlink(known.join("osv-scanner"), home.join("plain-scanner"))?;
+    fs::write(home.join("osv-scanner"), SCANNER_OF_PARTS)?;
+    fs::set_permissions(home.join("osv-scanner"), fs::Permissions::from_mode(0o755))?;
+    let mut zip = zip::ZipWriter::new(fs::File::create(home.join("all.zip"))?);
+    for (file, package, version) in [
+        ("known.json", "flatmap-stream", "0.1.1"),
+        ("one.json", "lodash", "4.17.20"),
+        ("two.json", "left-pad", "1.3.0"),
+        ("three.json", "lodash", "3.0.0"),
+        ("four.json", "chalk", "4.0.0"),
+    ] {
+        zip.start_file(file, zip::write::SimpleFileOptions::default())?;
+        writeln!(
+            zip,
+            r#"{{"line":"{package}@{version} GHSA-{package} CWE-79","affected":[{{"package":{{"ecosystem":"npm","name":"{package}"}}}}]}}"#
+        )?;
+    }
+    zip.finish()?;
+    let folder = hard_eng::git::path_text(&home)?;
+    let env = [("HARD_ENG_TEST_SCANNERS", folder), ("HOME", folder)];
+    lock(&repo, &[("lodash", "4.17.20")])?;
+    let mut program = ws::program()?;
+    let refreshed = program
+        .args(["packages", "refresh", "--base", &repo.base])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .envs(env)
+        .current_dir(&repo.root)
+        .output()?;
+    has(&refreshed, true, &["1 release time"]);
+    let read = || fs::read_to_string(home.join("read"));
+    assert_eq!(read()?.lines().count(), 1, "the scan that proves the list");
+    let found = repo.run_with_env("check", &env)?;
+    has(&found, false, &["lodash@4.17.20: GHSA-lodash (HIGH)"]);
+    assert!(!said(&found).contains("flatmap-stream"), "{}", said(&found));
+    let parts = read()?;
+    let parts: Vec<&str> = parts.lines().skip(1).collect();
+    // The packages of the fixture have no record.
+    assert_eq!(parts, ["known.json one.json three.json ", "known.json "]);
+
+    lock(&repo, &[("left-pad", "1.3.0")])?;
+    has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
+    fs::write(home.join("no-fault"), "")?;
+    let silent = repo.run_with_env("check", &env)?;
+    has(&silent, false, &["does not name the known bad package"]);
+
+    // With no index the whole list is read.
+    let index = list(&repo).join("npm-names.json");
+    assert!(index.exists());
+    fs::write(index, "{}")?;
+    fs::remove_file(home.join("no-fault"))?;
+    has(
+        &repo.run_with_env("check", &env)?,
+        false,
+        &["GHSA-lodash", "GHSA-left-pad"],
+    );
+    let all = "known.json one.json two.json three.json four.json ";
+    assert_eq!(read()?.lines().last(), Some(all));
     Ok(())
 }
 
