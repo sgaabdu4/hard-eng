@@ -1,11 +1,12 @@
 //! The job `test-rules`: the floor of line cover of a changed package, the risk score of the changed
-//! functions and the test files that are too slow.
+//! functions, the test files that are too slow and the removed test cases that are still needed.
 
 use crate::booking;
 use crate::covered::{self, Changed, project_path};
 use crate::git;
 use crate::graph;
 use crate::jobs;
+use crate::removed_tests;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::risk::{self, Cover};
 use crate::rules;
@@ -91,7 +92,7 @@ pub(crate) fn key(
         tools::platform().ok_or_else(|| CheckError("this platform has no pinned tools".into()))?;
     let pin = tools::pin(&lock, TOOL, platform).map_err(failed)?;
     let mut parts = vec![
-        "hard-eng test-rules 1".to_owned(),
+        "hard-eng test-rules 2".to_owned(),
         test_key.to_owned(),
         loaded.base.clone(),
         loaded.diff_identity.clone(),
@@ -295,6 +296,11 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
     match slow_files(inputs.starts) {
         Ok(slow) => findings.extend(slow),
         Err(why) => return Ok(Judgement::NotProven(why)),
+    }
+    match removed_tests::judge_loaded(loaded, inputs.bun)? {
+        Outcome::Pass => {}
+        Outcome::Findings { locations, .. } => findings.extend(locations),
+        Outcome::Invalid(why) => return Ok(Judgement::NotProven(why)),
     }
     Ok(Judgement::Judged {
         packages: packages.len(),
