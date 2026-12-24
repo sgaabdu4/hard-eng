@@ -750,3 +750,27 @@ fn exact_annotated_lines_from_17f491410() -> Result<(), String> {
     }
     Ok(())
 }
+
+#[test]
+fn a_name_is_read_by_its_ending_and_a_text_file_is_read_by_no_rule() {
+    use hard_eng::rules::{Reading, reading};
+    for ending in [
+        "ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "py", "css", "yml",
+    ] {
+        for name in [format!("src/a.{ending}"), format!("src/.{ending}")] {
+            assert_eq!(reading(&name), Some(Reading::Syntax), "{name}");
+        }
+    }
+    for name in [".shellcheckrc", "lib/shellcheckrc"] {
+        assert_eq!(reading(name), Some(Reading::Settings), "{name}");
+    }
+    for name in [
+        "README.md",
+        "notes.txt",
+        "ts",
+        "src.ts/Makefile",
+        "shellcheckrc/a",
+    ] {
+        assert_eq!(reading(name), None, "{name}");
+    }
+}
