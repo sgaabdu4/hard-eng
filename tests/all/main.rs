@@ -106,6 +106,8 @@ mod languages;
 mod lint_rules;
 #[path = "../live_data.rs"]
 mod live_data;
+#[path = "../local_backend.rs"]
+mod local_backend;
 #[path = "../merge.rs"]
 mod merge;
 #[path = "../mockup.rs"]
@@ -198,6 +200,8 @@ mod setup;
 mod short_output;
 #[path = "../small_change.rs"]
 mod small_change;
+#[path = "../stack.rs"]
+mod stack;
 #[path = "../stage.rs"]
 mod stage;
 #[path = "../stage_host.rs"]

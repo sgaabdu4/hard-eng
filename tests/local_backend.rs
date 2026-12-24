@@ -1,0 +1,329 @@
+mod command;
+mod scratch;
+
+use scratch::scratch;
+use std::error::Error;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const APP: &str = "{\"name\":\"t\",\"private\":true,\"dependencies\":{\"vite\":\"7.0.0\"},\"scripts\":{\"test:e2e\":\"hard-eng stack -- playwright test\",\"test:e2e:smoke\":\"playwright test smoke\",\"db\":\"supabase start\",\"pretest:journey\":\"bun run db\",\"test:journey\":\"playwright test\"}}\n";
+const SUPABASE: [(&str, &str); 2] = [
+    ("package.json", APP),
+    ("supabase/config.toml", "project_id = \"demo\"\n"),
+];
+const COMPOSE: &str = "services:\n  appwrite:\n    image: appwrite/appwrite:2.8.2\n    labels:\n      - traefik.docker.network=${COMPOSE_PROJECT_NAME}_appwrite\nnetworks:\n  appwrite: {}\n";
+const APPWRITE: [(&str, &str); 3] = [
+    ("package.json", APP),
+    ("appwrite.config.json", "{\"projectId\":\"demo\"}\n"),
+    ("appwrite/docker-compose.yml", COMPOSE),
+];
+const WORKFLOW: &str = ".github/workflows/e2e.yml";
+
+struct Project {
+    root: PathBuf,
+    records: PathBuf,
+    base: String,
+}
+
+struct Ran {
+    said: String,
+}
+
+impl Ran {
+    /// Each finding of the job as `file:line rule`.
+    fn found(&self) -> Vec<String> {
+        self.said
+            .lines()
+            .filter_map(|line| line.strip_suffix(" (own-rules)"))
+            .filter_map(|line| line.split_once(": "))
+            .filter_map(|(place, rest)| Some(format!("{place} {}", rest.split(':').next()?)))
+            .collect()
+    }
+
+    fn named(&self, text: &str) -> bool {
+        self.said
+            .lines()
+            .any(|line| line.starts_with("own-rules: ") && line.contains(text))
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("git {args:?}: {}", out.stderr.escape_ascii()).into());
+    }
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+impl Project {
+    /// The files are the change of the branch; the base holds only a readme.
+    fn new(name: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> {
+        let top = scratch(name)?;
+        let mut project = Project {
+            root: top.join("repo"),
+            records: top.join("records"),
+            base: String::new(),
+        };
+        fs::create_dir_all(&project.root)?;
+        git(&project.root, &["init", "-q"])?;
+        project.write("README.md", "A project.\n")?;
+        project.commit()?;
+        for (path, text) in files {
+            project.write(path, text)?;
+        }
+        Ok(project)
+    }
+
+    fn commit(&mut self) -> Tested {
+        git(&self.root, &["add", "-A"])?;
+        git(&self.root, &["commit", "-q", "-m", "base"])?;
+        self.base = git(&self.root, &["rev-parse", "HEAD"])?;
+        Ok(())
+    }
+
+    fn write(&self, path: &str, text: &str) -> Tested {
+        let file = self.root.join(path);
+        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        fs::write(file, text)?;
+        Ok(())
+    }
+
+    fn check(&self) -> Result<Ran, Box<dyn Error>> {
+        if self.records.exists() {
+            fs::remove_dir_all(&self.records)?;
+        }
+        let out = command::program()?
+            .args(["check", "--base", &self.base, "--records"])
+            .arg(&self.records)
+            .current_dir(&self.root)
+            .output()?;
+        let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
+        said.push_str(&String::from_utf8_lossy(&out.stderr));
+        assert!(self.records.exists(), "check judged nothing:\n{said}");
+        Ok(Ran { said })
+    }
+}
+
+fn step(run: &str) -> String {
+    let run: String = run
+        .lines()
+        .map(|line| format!("          {line}\n"))
+        .collect();
+    format!(
+        "on: pull_request\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - run: |\n{run}"
+    )
+}
+
+const MISSING: &str = "supabase/config.toml:1 no-local-backend";
+
+#[test]
+fn a_backend_with_no_job_that_starts_it_is_found_when_the_change_touches_it() -> Tested {
+    let mut project = Project::new("backend-missing", &SUPABASE)?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [MISSING], "{}", ran.said);
+
+    project.commit()?;
+    project.write("src/page.ts", "export const title = \"page\";\n")?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [""; 0], "{}", ran.said);
+    assert!(ran.named("supabase/config.toml"), "{}", ran.said);
+
+    project.write("package.json", &APP.replace("\"t\"", "\"u\""))?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [MISSING], "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_step_that_starts_the_stack_counts_only_as_a_whole_command() -> Tested {
+    let project = Project::new("backend-steps", &SUPABASE)?;
+    project.write(
+        "scripts/e2e.sh",
+        "#!/bin/sh\nset -eu\nsupabase start -x studio\nbun run test:journey\n",
+    )?;
+    project.write("web/package.json", "{\"name\":\"web\",\"scripts\":{\"test:e2e\":\"cd .. && hard-eng stack --wait 300 -- playwright test\"}}\n")?;
+    for (run, counts) in [
+        ("hard-eng stack -- bun run test:e2e", true),
+        ("supabase start", true),
+        ("bunx supabase@3.8.0 start --ignore-health-check", true),
+        ("npx --yes supabase --workdir . start", true),
+        ("mise exec aqua:supabase/cli@2.1.0 -- supabase start", true),
+        ("bun run test:e2e", true),
+        ("bun run test:e2e -- --headed", true),
+        ("cd web && bun run test:e2e", true),
+        ("npm run --prefix web test:e2e", true),
+        ("sh scripts/e2e.sh", true),
+        ("./scripts/e2e.sh", true),
+        ("bun run test:journey", true),
+        ("timeout 600 bash -c 'supabase start'", true),
+        ("bun run test:e2e:smoke", false),
+        ("supabase db start", false),
+        ("supabase status", false),
+        ("hard-eng stack --stop", false),
+        ("echo supabase start", false),
+        ("echo ready # supabase start", false),
+        ("supabase-start", false),
+        ("docker compose up -d", false),
+    ] {
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        let wanted: &[&str] = if counts { &[] } else { &[MISSING] };
+        assert_eq!(ran.found(), wanted, "{run:?}:\n{}", ran.said);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_working_directory_and_an_action_of_the_repository_are_followed() -> Tested {
+    let project = Project::new("backend-actions", &SUPABASE)?;
+    project.write(
+        "web/package.json",
+        "{\"name\":\"web\",\"scripts\":{\"journey\":\"supabase start\"}}\n",
+    )?;
+    project.write(
+        ".github/actions/stack/action.yml",
+        "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: supabase start\n",
+    )?;
+    let in_web = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bun run journey\n        working-directory: web\n";
+    let action = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/actions/stack\n";
+    let elsewhere = "on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - run: bun run journey\n";
+    for (workflow, counts) in [(in_web, true), (action, true), (elsewhere, false)] {
+        project.write(WORKFLOW, workflow)?;
+        let ran = project.check()?;
+        let wanted: &[&str] = if counts { &[] } else { &[MISSING] };
+        assert_eq!(ran.found(), wanted, "{workflow}:\n{}", ran.said);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_gitlab_job_counts_with_the_lines_that_it_takes_from_a_template_or_a_local_file() -> Tested {
+    let project = Project::new("backend-gitlab", &SUPABASE)?;
+    let template = ".stack:\n  before_script:\n    - supabase start\n";
+    let extends =
+        format!("{template}e2e:\n  extends: .stack\n  script:\n    - bun run test:journey\n");
+    let reference = format!(
+        "{template}e2e:\n  script:\n    - !reference [.stack, before_script]\n    - playwright test\n"
+    );
+    let included = "include:\n  - local: /ci/e2e.yml\n";
+    project.write("ci/e2e.yml", "e2e:\n  script: supabase start\n")?;
+    for (pipeline, counts) in [
+        (extends.as_str(), true),
+        (reference.as_str(), true),
+        (included, true),
+        (template, false),
+        ("e2e:\n  script:\n    - playwright test\n", false),
+    ] {
+        project.write(".gitlab-ci.yml", pipeline)?;
+        let ran = project.check()?;
+        let wanted: &[&str] = if counts { &[] } else { &[MISSING] };
+        assert_eq!(ran.found(), wanted, "{pipeline}:\n{}", ran.said);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_removed_job_is_found_and_a_script_in_another_language_is_named_as_not_judged() -> Tested {
+    let mut project = Project::new("backend-removed", &SUPABASE)?;
+    project.write(WORKFLOW, &step("supabase start"))?;
+    project.commit()?;
+    fs::remove_file(project.root.join(WORKFLOW))?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [MISSING], "{}", ran.said);
+
+    project.write("scripts/e2e.mjs", "spawn(\"supabase\", [\"start\"]);\n")?;
+    project.write(WORKFLOW, &step("node scripts/e2e.mjs"))?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [""; 0], "{}", ran.said);
+    assert!(ran.named("scripts/e2e.mjs"), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn an_appwrite_backend_is_started_by_compose_up_and_found_without_it() -> Tested {
+    let project = Project::new("backend-appwrite", &APPWRITE)?;
+    let ran = project.check()?;
+    assert_eq!(
+        ran.found(),
+        ["appwrite.config.json:1 no-local-backend"],
+        "{}",
+        ran.said
+    );
+    for (run, counts) in [
+        (
+            "docker compose -f appwrite/docker-compose.yml up -d --wait",
+            true,
+        ),
+        ("docker-compose up -d", true),
+        ("hard-eng stack -- bun run test:journey", true),
+        (
+            "docker compose -f appwrite/docker-compose.yml config",
+            false,
+        ),
+        ("supabase start", false),
+    ] {
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        assert_eq!(ran.found().is_empty(), counts, "{run:?}:\n{}", ran.said);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_with_no_backend_or_no_app_gets_no_finding() -> Tested {
+    let plain = Project::new("backend-none", &[("package.json", APP)])?;
+    let ran = plain.check()?;
+    assert_eq!(ran.found(), [""; 0], "{}", ran.said);
+    assert!(!ran.said.contains("no-local-backend"), "{}", ran.said);
+
+    let only = Project::new(
+        "backend-no-app",
+        &[
+            (
+                "package.json",
+                "{\"name\":\"db\",\"private\":true,\"scripts\":{\"start\":\"supabase start\"}}\n",
+            ),
+            ("supabase/config.toml", "project_id = \"demo\"\n"),
+        ],
+    )?;
+    let ran = only.check()?;
+    assert_eq!(ran.found(), [""; 0], "{}", ran.said);
+    assert!(ran.named("no app"), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_fixed_name_in_the_compose_file_of_the_change_is_found_at_its_line() -> Tested {
+    let bad = "services:\n  appwrite:\n    container_name: appwrite\n    image: appwrite/appwrite:2.8.2\n    labels:\n      - traefik.docker.network=appwrite\n  extra:\n    image: redis\n    labels:\n      traefik.docker.network: outside\nnetworks:\n  appwrite: {}\n  outside:\n    external: true\nvolumes:\n  data:\n    name: appwrite-data\n  held:\n    external: true\n    name: kept\n";
+    let mut project = Project::new("backend-compose", &APPWRITE)?;
+    project.write(WORKFLOW, &step("docker compose up -d"))?;
+    project.write("appwrite/docker-compose.yml", bad)?;
+    project.write(
+        "docker-compose.yml",
+        "services:\n  web:\n    container_name: web\n    image: nginx\n",
+    )?;
+    let ran = project.check()?;
+    let at = |line: u32| format!("appwrite/docker-compose.yml:{line} compose-fixed-name");
+    assert_eq!(ran.found(), [at(3), at(6), at(17)], "{}", ran.said);
+    assert!(
+        ran.named("${COMPOSE_PROJECT_NAME}_data")
+            && ran.named("traefik.docker.network=${COMPOSE_PROJECT_NAME}_appwrite"),
+        "{}",
+        ran.said
+    );
+
+    project.commit()?;
+    project.write("src/page.ts", "export const title = \"page\";\n")?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [""; 0], "{}", ran.said);
+    project.write("appwrite/docker-compose.yml", COMPOSE)?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [""; 0], "{}", ran.said);
+    Ok(())
+}
