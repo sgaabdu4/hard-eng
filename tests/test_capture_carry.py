@@ -427,6 +427,48 @@ def test_an_edit_after_the_capture_refuses_it_whatever_the_file_time(
     assert "src/App.tsx" in problem
 
 
+def proven_beside(tmp_path: Path, name: str, *, tracked: bool) -> tuple[Path, Path]:
+    """A proven dirty checkout that also held an edit of `name` when the captures were taken."""
+    root = web_change_repo(tmp_path, commit_work=False)
+    other = root / name
+    other.parent.mkdir(exist_ok=True)
+    if tracked:
+        other.write_text("first\n")
+        git(root, "add", name)
+        git(root, "commit", "-qm", "other file", "--", name)
+    other.write_text("second\n")
+    after = write_clean_browser(root, route="/account")
+    write_look(root, git(root, "rev-parse", "HEAD"), after)
+    record = json.loads((root / ".hard-eng/browser/after-390.json").read_text())
+    assert name in record["dirty_files"]
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+    return root, other
+
+
+@pytest.mark.parametrize(
+    ("name", "tracked"),
+    [("server/api.py", True), ("server/run.log", False)],
+    ids=["server file", "untracked log"],
+)
+def test_an_edit_of_no_screen_file_after_the_capture_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, tracked: bool
+) -> None:
+    clear_ci(monkeypatch)
+    root, other = proven_beside(tmp_path, name, tracked=tracked)
+    other.write_text("third\n")
+    assert local_ui_proof.local_ui_proof_problem(root, "origin/main") is None
+
+
+def test_a_screen_file_put_back_after_the_capture_refuses_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clear_ci(monkeypatch)
+    root, other = proven_beside(tmp_path, "src/theme.css", tracked=True)
+    other.write_text("first\n")
+    problem = local_ui_proof.local_ui_proof_problem(root, "origin/main")
+    assert problem is not None and "UI edit of src/theme.css" in problem
+
+
 def recaptured(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, int]:
     """A proven checkout, then an edit that draws the same picture and a new capture; the returned time is later than the first capture."""
     clear_ci(monkeypatch)
