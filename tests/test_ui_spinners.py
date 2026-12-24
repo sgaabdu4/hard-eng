@@ -1,4 +1,4 @@
-"""HE-UI-SOURCE loading states: no spinner beside a shared skeleton part, and the refusal names that part."""
+"""HE-UI-SOURCE loading states: the refusal names the shared skeleton part, and a spinner alone is no finding."""
 
 from pathlib import Path
 
@@ -59,7 +59,6 @@ export function Orders({ saving, syncing }: Props) {
     "src/pages/Orders.test.tsx": """export const probe = <Spinner />;
 """,
 }
-SPINNER = "a spinner in a project that has a shared skeleton part"
 DART_SPINNERS = {
     "lib/ui/list_skeleton.dart": """class ListSkeleton extends StatelessWidget {
   Widget build(BuildContext context) => const SizedBox(height: 16);
@@ -77,30 +76,21 @@ DART_SPINNERS = {
 }
 
 
-def spinner_places(files: dict[str, str]) -> list[str]:
-    return [line.split(": ", 1)[0] for line in findings(files) if SPINNER in line]
+def test_a_spinner_alone_is_no_loading_finding() -> None:
+    assert findings(SPINNER_SCREENS) == []
+    assert findings(DART_SPINNERS) == []
 
 
-def test_a_spinner_is_found_outside_a_button_where_a_shared_skeleton_part_exists() -> (
-    None
-):
-    assert spinner_places(SPINNER_SCREENS) == [
-        "src/pages/Orders.tsx:7",
-        "src/pages/Orders.tsx:8",
-    ]
-    assert spinner_places(DART_SPINNERS) == ["lib/screens/plots.dart:4"]
-
-
-def test_a_spinner_is_not_found_in_a_project_with_no_shared_skeleton_part() -> None:
+def test_a_spinner_is_no_finding_in_a_project_with_no_shared_skeleton_part() -> None:
     files = {
         name: text
         for name, text in SPINNER_SCREENS.items()
         if name != "src/ui/Skeleton.tsx" and name != "src/pages/Rows.tsx"
     }
-    assert spinner_places(files) == []
-    assert spinner_places(files | {"src/ui/Skeleton.tsx": SHARED_SKELETON}) == []
+    assert findings(files) == []
+    assert findings(files | {"src/ui/Skeleton.tsx": SHARED_SKELETON}) == []
     screen = DART_SPINNERS["lib/screens/plots.dart"].replace("ListSkeleton(),", "")
-    assert spinner_places(DART_SPINNERS | {"lib/screens/plots.dart": screen}) == []
+    assert findings(DART_SPINNERS | {"lib/screens/plots.dart": screen}) == []
 
 
 def refusal(root: Path) -> str:
@@ -143,9 +133,7 @@ def spinner_project(files: dict[str, str]) -> dict[str, str]:
 SPIN = '<Loader2 className="animate-spin" />'
 
 
-def test_only_a_spinner_part_owns_its_file_and_a_page_loader_is_found_where_used() -> (
-    None
-):
+def test_a_page_loader_that_shows_a_spinner_is_no_finding() -> None:
     files = {
         "src/ui/PageLoader.tsx": f"export function PageLoader() {{\n  return {SPIN};\n}}\n",
         "src/ui/FileUploader.tsx": f"export function FileUploader() {{\n  return {SPIN};\n}}\n",
@@ -163,14 +151,10 @@ def test_only_a_spinner_part_owns_its_file_and_a_page_loader_is_found_where_used
 }
 """,
     }
-    assert spinner_places(spinner_project(files)) == [
-        "src/pages/Home.tsx:4",
-        "src/ui/FileUploader.tsx:2",
-        "src/ui/PageLoader.tsx:2",
-    ]
+    assert findings(spinner_project(files)) == []
 
 
-def test_a_spinner_that_the_source_shows_inside_an_action_is_quiet() -> None:
+def test_a_spinner_in_an_icon_value_is_no_finding() -> None:
     files = {
         "src/pages/Save.tsx": f"""export function Save() {{
   const icon = saving ? {SPIN} : <SaveIcon />;
@@ -195,10 +179,10 @@ def test_a_spinner_that_the_source_shows_inside_an_action_is_quiet() -> None:
 }}
 """,
     }
-    assert spinner_places(spinner_project(files)) == ["src/pages/Loose.tsx:2"]
+    assert findings(spinner_project(files)) == []
 
 
-def test_a_spinner_that_takes_the_place_of_a_button_is_quiet() -> None:
+def test_a_spinner_in_place_of_a_button_is_no_finding() -> None:
     swaps = """export function Save() {
   return (
     <main>
@@ -215,7 +199,7 @@ def test_a_spinner_that_takes_the_place_of_a_button_is_quiet() -> None:
 }
 """
     files = spinner_project({"src/pages/Save.tsx": swaps})
-    assert spinner_places(files) == ["src/pages/Save.tsx:10", "src/pages/Save.tsx:11"]
+    assert findings(files) == []
     dart = """class Save extends StatelessWidget {
   Widget build(BuildContext context) => Column(children: [
     isSaving ? const CircularProgressIndicator() : FilledButton(onPressed: save, child: label),
@@ -223,13 +207,10 @@ def test_a_spinner_that_takes_the_place_of_a_button_is_quiet() -> None:
   ]);
 }
 """
-    assert spinner_places({**DART_SPINNERS, "lib/screens/save.dart": dart}) == [
-        "lib/screens/plots.dart:4",
-        "lib/screens/save.dart:4",
-    ]
+    assert findings({**DART_SPINNERS, "lib/screens/save.dart": dart}) == []
 
 
-def test_a_spinner_beside_other_parts_in_the_arm_of_a_button_is_named() -> None:
+def test_a_spinner_beside_other_parts_is_no_finding() -> None:
     page = """export function Orders() {
   return (
     <main>
@@ -250,9 +231,7 @@ def test_a_spinner_beside_other_parts_in_the_arm_of_a_button_is_named() -> None:
 }
 """
     files = spinner_project({"src/pages/Orders.tsx": page})
-    assert spinner_places(files) == [
-        f"src/pages/Orders.tsx:{line}" for line in (6, 12, 13)
-    ]
+    assert findings(files) == []
     dart = """class Orders extends StatelessWidget {
   Widget build(BuildContext context) => session == null
       ? FilledButton(onPressed: signIn, child: label)
@@ -265,7 +244,4 @@ def test_a_spinner_beside_other_parts_in_the_arm_of_a_button_is_named() -> None:
       : FilledButton(onPressed: save, child: label);
 }
 """
-    assert spinner_places({**DART_SPINNERS, "lib/screens/orders.dart": dart}) == [
-        "lib/screens/orders.dart:5",
-        "lib/screens/plots.dart:4",
-    ]
+    assert findings({**DART_SPINNERS, "lib/screens/orders.dart": dart}) == []
