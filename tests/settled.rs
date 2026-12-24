@@ -863,6 +863,38 @@ fn a_refused_check_reads_the_disk_one_time_as_no_job_gets_a_key() -> Fine {
 }
 
 #[test]
+fn the_first_check_starts_its_jobs_before_it_has_read_the_installed_files() -> Fine {
+    let repo = ws::ready("settled-first-reading")?;
+    let large = fs::File::create(repo.root.join("node_modules/large.bin"))?;
+    large.set_len(400 << 20)?;
+    repo.append(INVOICE, "\nexport const touched = 1;\n")?;
+    let run = || {
+        Ok::<_, Box<dyn Error>>(said(
+            &repo.run_with_env("check", &[("HARD_ENG_STATS", "1")])?,
+        ))
+    };
+    let first = run()?;
+    let at = |word: &str| {
+        first
+            .find(word)
+            .ok_or_else(|| format!("no {word}: {first}"))
+    };
+    assert!(
+        at("memory booking: starts, js-format")? < at("disk walk: ")?,
+        "{first}"
+    );
+    let again = run()?;
+    assert!(!again.contains("memory booking: starts, js-"), "{again}");
+    large.set_len(1)?;
+    let changed = run()?;
+    assert!(
+        changed.contains("memory booking: starts, js-format"),
+        "{changed}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_verify_with_two_faults_names_the_settings_fault_first() -> Fine {
     let repo = with_settings_fault("settled-two-faults")?;
     fs::create_dir_all(repo.root.join("packages/app-one/src/bunfig.toml"))?;
