@@ -1,6 +1,7 @@
 """HE-UI-SOURCE (#1718): each page of a web app uses a template of its library, itself or through its layout."""
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -482,6 +483,29 @@ PLAIN_IMPORTS = {
 def test_a_plain_import_hides_no_missing_template(tmp_path: Path, head: str) -> None:
     files = KIT | {PAGE: page("<p>{useSWR}</p>", head), "lib/swr.ts": VIEW}
     assert found(tmp_path / "app", files) == [SAYS.format(PAGE, "PageFrame")]
+
+
+def test_a_long_chain_of_files_is_read_to_its_end(tmp_path: Path) -> None:
+    """A chain of 1,500 imports is longer than Python's limit for recursion."""
+    chain = {
+        f"lib/V{n}.tsx": f'import {{ V{n + 1} }} from "./V{n + 1}";\n'
+        + part(f"V{n}", f"<V{n + 1} />")
+        for n in range(1500)
+    }
+    files = {PAGE: page("<V0 />", 'import { V0 } from "@/lib/V0";\n'), **chain}
+    last = "lib/V1500.tsx"
+    bare = files | {last: part("V1500")}
+    assert found(tmp_path / "a", bare) == [SAYS.format(PAGE, "PageFrame")]
+    frame = files | {last: IMPORT_FRAME + part("V1500", "<PageFrame />")}
+    assert found(tmp_path / "b", frame) == []
+
+
+def test_a_call_that_never_closes_is_read_fast(tmp_path: Path) -> None:
+    """The old pattern looked at the rest of the file again for each open call: 80 s for this text."""
+    start = time.process_time()
+    text = page("<p>Two</p>") + "x(import(" * 50000
+    assert found(tmp_path / "app", {PAGE: text}) == []
+    assert time.process_time() - start < 20
 
 
 def test_a_library_with_no_template_for_the_page_gives_no_finding(
