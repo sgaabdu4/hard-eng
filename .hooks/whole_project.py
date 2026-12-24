@@ -833,14 +833,10 @@ def whole_kinds(
     removed: dict[str, list[tuple[int, str]]] | None = None,
     renames: dict[str, str] | None = None,
     times: RuleTimes | None = None,
+    base: str | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Each rule's header and hits; the setup step to list UI files comes last under an empty header."""
-    from doc_checks import (
-        DOC_HEADER,
-        SKILL_HEADER,
-        doc_hits,
-        skill_hits,
-    )
+    from doc_checks import DOC_HEADER, SKILL_HEADER, doc_hits, skill_hits
     from env_config import ENV_CONFIG_HEADER, env_config_findings
     from formal_gates import FORMAL_HEADER, formal_prover_gate_hits
     from python_dead_code import DEAD_CODE_HEADER, dead_code_hits
@@ -887,7 +883,7 @@ def whole_kinds(
                 *long_reference_hits(root, texts, changed, added, removed, names),
             ],
         ),
-        lap(DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames)),
+        lap(DOC_HEADER, doc_hits(root, names, texts, changed, removed, renames, base)),
         lap(SKILL_HEADER, skill_hits(root, names, texts)),
         (RLS_AUTH_HEADER, rls_hits),
         (SQL_INVARIANT_HEADER, sql_hits),
@@ -979,7 +975,7 @@ def whole_blocks(
     times: RuleTimes | None = None,
 ) -> list[str]:
     """The findings beyond `hard-eng.debt.json`, one block per rule."""
-    kinds = whole_kinds(root, changed, added, removed, renames, times)
+    kinds = whole_kinds(root, changed, added, removed, renames, times, base)
     if (root / "hard-eng.debt.json").is_file():
         from debt_rules import recorded_rules
 

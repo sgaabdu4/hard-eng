@@ -511,6 +511,44 @@ def _doc_matches(line: str, flags: set[str], names: set[str]) -> list[str]:
     return sorted(found)
 
 
+def _listed_by_record(root: Path, base: str, names: set[str]) -> set[str]:
+    """The names that the install record lists, in the checkout or at `base`, where a file that an update dropped still stands."""
+    import json
+
+    from project_files import SOURCE_FILE, git_file, installed_record, scan_exclusions
+
+    try:
+        before = json.loads(git_file(root, base, SOURCE_FILE) or "null")
+    except ValueError:
+        before = None
+    found: set[str] = set()
+    for record in (installed_record(root), before):
+        if isinstance(record, dict):
+            files, folders = scan_exclusions(root, legacy_hooks=True, record=record)
+            found.update(n for n in names if n in files or n.startswith(folders))
+    return found
+
+
+def _written_by_update(root: Path, base: str, names: set[str]) -> set[str]:
+    """The names that a verified update of this branch wrote exactly, such as a generated workflow that no record lists."""
+    from local_edits import setup_may_write
+    from project_files import SOURCE_FILE, keeping
+
+    if not (candidates := {name for name in names if setup_may_write(name)}):
+        return set()
+    from update import update_since, update_wrote
+
+    if (found := update_since(root, base)) is None:
+        return set()
+    # One proof per file: a project's own file must not void the proof of the others.
+    with keeping("references", "listings"):
+        return {
+            name
+            for name in candidates
+            if name in update_wrote(root, base, {name, SOURCE_FILE}, found)
+        }
+
+
 def removed_symbol_hits(
     root: Path,
     listed: list[str],
@@ -518,8 +556,28 @@ def removed_symbol_hits(
     docs: list[str],
     removed: dict[str, list[tuple[int, str]]],
     renames: dict[str, str] | None = None,
+    base: str | None = None,
 ) -> list[str]:
-    """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources."""
+    """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources; lines of a file that Hard Eng installed or updated since `base` are not the project's."""
+    hits = _symbol_hits(root, listed, texts, docs, removed, renames)
+    for installed in (_listed_by_record, _written_by_update):
+        if not hits or base is None:
+            break
+        origin = {path: (renames or {}).get(path, path) for path in removed}
+        if found := installed(root, base, set(origin.values())):
+            removed = {p: ls for p, ls in removed.items() if origin[p] not in found}
+            hits = _symbol_hits(root, listed, texts, docs, removed, renames)
+    return hits
+
+
+def _symbol_hits(
+    root: Path,
+    listed: list[str],
+    texts: dict[str, str],
+    docs: list[str],
+    removed: dict[str, list[tuple[int, str]]],
+    renames: dict[str, str] | None,
+) -> list[str]:
     from doc_checks import doc_lines
 
     flags, names, scoped = _extract_candidates(removed, renames)
