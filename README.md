@@ -880,7 +880,7 @@ A yes of the person can stand in for all of these: a question of the kind `act` 
 
 ## Dead code, copies and complexity
 
-`hard-eng check` has the job `dead-code`. It finds unused files, exports and packages, copied code and functions that are too complex. The tool is [Fallow](https://github.com/fallow-rs/fallow) 3.59.1, pinned in `tools.lock.json`. The job is expected when the project has a JavaScript or TypeScript package and the change has a file that can alter the answer. A change of text, Python, Dart, Go, Rust or SQL files alone starts no Fallow. Without the pinned Fallow the job is owed, with `hard-eng tools install fallow`.
+`hard-eng check` has the job `dead-code`. It finds unused files, exports and packages, copied code and functions that are too complex. The tool is [Fallow](https://github.com/fallow-rs/fallow) 3.59.1, pinned in `tools.lock.json`. The job is expected when the project has a JavaScript or TypeScript package and the change has a file that can alter the answer. A change of text, Python, Dart, Go, Rust or SQL files alone starts no Fallow. Without the pinned Fallow the job is owed, with `hard-eng tools install fallow`. It runs beside the other jobs of `check`.
 
 Only a finding that the base does not have stops a change:
 
