@@ -798,7 +798,8 @@ def in_worktree(case: Path, clone: Clone) -> Clone:
     if not path.exists():
         git(clone.path, "worktree", "add", "-q", "--force", str(path), "hook-work")
         link_submodules(case, path)
-    return clone._replace(path=path, home=clone.path)
+    roots = (("clone ", str(clone.path)), *clone.roots)
+    return clone._replace(path=path, home=clone.path, roots=roots)
 
 
 def measure_entry(
