@@ -905,14 +905,17 @@ fn a_bad_added_line_is_refused_at_the_turn_end() -> Tested {
     let trial = Trial::new("trial-turn-end")?;
     trial.change(HALF_CENT)?;
     for (line, found) in [
-        ("export const   wide = 1;", "list.ts format (js-format)"),
+        (
+            "export const   wide = 1;",
+            "list.ts format: not in the standard format. Run `bun fmt` on it (js-format)",
+        ),
         (
             "export const loose: any = 1;",
-            "list.ts:24 typescript(no-explicit-any) (js-lint)",
+            "list.ts:24 typescript(no-explicit-any): ",
         ),
         (
             "export const wrong: number = \"one\";",
-            "list.ts:24 TS2322 (js-types)",
+            "list.ts:24 TS2322: Type 'string' is not assignable to type 'number'. (js-types)",
         ),
     ] {
         trial.append(LIST, &format!("{line}\n"))?;
@@ -937,7 +940,7 @@ fn a_failing_test_of_a_dependent_package_is_refused_by_verify() -> Tested {
     trial.commit("Whole amounts show no cents")?;
     let (stage, why) = refusal(trial.walk(PUSH, None)?)?;
     assert_eq!(stage, Stage::Verify);
-    let found = "packages/consumer/src/summary.test.ts:4 (js-test)";
+    let found = "packages/consumer/src/summary.test.ts:4 failed test: a summary lists each line, the count and the total: expect(";
     assert!(why.contains(found), "{why}");
     assert!(why.contains(" 1 failed: js-test"), "{why}");
     Ok(())

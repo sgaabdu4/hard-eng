@@ -155,7 +155,7 @@ fn check_alone_owes_both_verify_jobs_even_with_a_failure() {
     let mut records = successes();
     records.remove(jobs::TEST);
     records.remove(jobs::COVERED);
-    let debts = "2 owed: js-test (no-record) run hard-eng verify --base def456, changed-lines-covered (needs-job js-test) run hard-eng verify --base def456";
+    let debts = "2 owed: js-test (no-record), changed-lines-covered (needs-job js-test) run hard-eng verify --base def456";
     let lines = ledger(&expected(&JOBS), &records, TREE, BASE);
     assert_eq!(lines[4].state, owed(Why::NoRecord, VERIFY));
     assert_eq!(
@@ -360,7 +360,7 @@ fn unavailable_and_absent_keys_cannot_prove_a_job() {
     assert_eq!(
         incomplete(&lines),
         format!(
-            "4 passed here, 0 failed, 2 owed: js-format (no-key) run {CHECK}, js-lint (no-key) run {CHECK}"
+            "4 passed here, 0 failed, 2 owed: js-format (no-key), js-lint (no-key) run {CHECK}"
         )
     );
 }
@@ -388,7 +388,7 @@ fn owed_commands_quote_the_base_and_keep_both_folders() {
         lines[1].state,
         owed(Why::NeedsJob(jobs::TEST.into()), quoted)
     );
-    assert_eq!(incomplete(&lines).matches(quoted).count(), 2);
+    assert_eq!(incomplete(&lines).matches(quoted).count(), 1);
 }
 
 #[test]
@@ -503,7 +503,7 @@ fn last(out: &std::process::Output, code: i32, ready: bool) -> String {
 
 fn verify_debt(run: &str) -> String {
     format!(
-        "5 passed here, 0 failed, 2 owed: js-test (no-key) run {run}, changed-lines-covered (needs-job js-test) run {run}"
+        "5 passed here, 0 failed, 2 owed: js-test (no-key), changed-lines-covered (needs-job js-test) run {run}"
     )
 }
 
@@ -531,7 +531,7 @@ fn shell(
 }
 
 #[test]
-fn check_prints_both_verify_commands_and_each_works_verbatim() -> Fine {
+fn check_prints_one_verify_command_for_both_jobs_and_it_works_verbatim() -> Fine {
     let repo = ws::ready("owed-commands")?;
     repo.append(MONEY, EDIT)?;
     let top = repo.root.parent().ok_or("missing parent")?;
@@ -579,11 +579,14 @@ fn verify_alone_prints_four_working_check_commands() -> Fine {
     );
     let jobs = RUN[..5]
         .iter()
-        .map(|job| format!("{job} (no-record) run {command}"))
+        .map(|job| format!("{job} (no-record)"))
         .collect::<Vec<_>>();
     assert_eq!(
         debt,
-        format!("2 passed here, 0 failed, 5 owed: {}", jobs.join(", "))
+        format!(
+            "2 passed here, 0 failed, 5 owed: {} run {command}",
+            jobs.join(", ")
+        )
     );
     for printed in debt.split(" run ").skip(1) {
         let replay = printed.split(", ").next().ok_or("no command")?;
@@ -606,7 +609,7 @@ fn a_failed_test_keeps_exit_one_and_names_the_failure() -> Fine {
     let line = last(&repo.run("verify")?, 1, false);
     assert!(line.contains(", 1 failed: js-test, 5 owed:"), "{line}");
     assert!(
-        line.contains("js-lint (no-record) run hard-eng check "),
+        line.contains(", js-types (no-record) run hard-eng check "),
         "{line}"
     );
     assert!(!line.contains(jobs::COVERED), "{line}");
@@ -690,11 +693,8 @@ fn verify_rejects_an_old_tree_base_key_or_unreadable_check_record() -> Fine {
     }
     fs::write(repo.root.join("node_modules/extra"), "different input")?;
     let line = last(&repo.run("verify")?, 0, false);
-    assert_eq!(
-        line.matches("(other-inputs) run hard-eng check ").count(),
-        5,
-        "{line}"
-    );
+    assert_eq!(line.matches("(other-inputs)").count(), 5, "{line}");
+    assert_eq!(line.matches(" run hard-eng check ").count(), 1, "{line}");
     Ok(())
 }
 
@@ -755,7 +755,7 @@ fn moved(host: &str, file: &str, name: &str) -> Fine {
         line.starts_with("0 passed here, 0 failed, 7 owed: "),
         "{line}"
     );
-    assert_eq!(line.matches(" run hard-eng ").count(), 7);
+    assert_eq!(line.matches(" run hard-eng ").count(), 2);
     assert_eq!(line.matches("(run-stopped)").count(), 7);
     Ok(())
 }
@@ -946,17 +946,15 @@ fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
                 let (_, owed) = line
                     .split_once(" owed: ")
                     .ok_or_else(|| format!("{kind} {host}: {line}"))?;
-                let mut next = BTreeSet::new();
-                for entry in owed.split(", ") {
-                    let (debt, command) = entry.split_once(" run ").ok_or("missing command")?;
+                let (debts, command) = owed.split_once(" run ").ok_or("missing command")?;
+                for debt in debts.split(", ") {
                     assert!(
                         seen.insert(debt.to_owned()),
                         "{kind} {host} repeated {debt}: {line}"
                     );
-                    next.insert(command);
                 }
-                assert_eq!(next.len(), 1, "{kind} {host}: {line}");
-                run = next.first().ok_or("no next command")?.to_string();
+                assert!(!command.contains(" run "), "{kind} {host}: {line}");
+                run = command.to_owned();
                 assert!(commands.insert(run.clone()), "{kind} {host} repeated {run}");
             }
         }
@@ -965,15 +963,22 @@ fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
 }
 
 fn stopped(repo: &ws::Repo, out: &std::process::Output, missing: &[&str]) {
-    let commands = missing
-        .iter()
-        .map(|name| {
-            let host = jobs::host_job(name).unwrap_or_default();
-            format!(
-                "{name} (run-stopped) run hard-eng {host} --base {} --records {}",
-                repo.base,
-                hard_eng::git::shell_word(&repo.records)
-            )
+    let commands = ["check", "verify"]
+        .into_iter()
+        .filter_map(|host| {
+            let names: Vec<String> = missing
+                .iter()
+                .filter(|name| jobs::host_job(name) == Some(host))
+                .map(|name| format!("{name} (run-stopped)"))
+                .collect();
+            (!names.is_empty()).then(|| {
+                format!(
+                    "{} run hard-eng {host} --base {} --records {}",
+                    names.join(", "),
+                    repo.base,
+                    hard_eng::git::shell_word(&repo.records)
+                )
+            })
         })
         .collect::<Vec<_>>();
     assert_eq!(
@@ -1431,8 +1436,8 @@ fn runs_again(case: &str, step: &str) -> Fine {
         "{case}: {why}"
     );
     let verify = |repo: &ws::Repo, note: &str, runs: bool| -> Result<[String; 2], Box<dyn Error>> {
-        let out = repo.run("verify")?;
-        let said = ws::text(&out.stdout);
+        let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
+        let said = format!("{}{}", ws::text(&out.stdout), ws::text(&out.stderr));
         assert_eq!(last(&out, 0, true), ALL, "{case}");
         assert!(said.contains(note), "{case}: {said}");
         let ran = started(repo, &[jobs::TEST, jobs::COVERED])?;
@@ -2877,7 +2882,7 @@ fn a_stop_keeps_a_failure_even_when_the_next_hash_fails() -> Fine {
             )),
             "{line}"
         );
-        assert_eq!(line.matches("(run-stopped) run hard-eng ").count(), count);
+        assert_eq!(line.matches("(run-stopped)").count(), count);
     }
     Ok(())
 }

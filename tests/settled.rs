@@ -845,7 +845,7 @@ fn with_settings_fault(name: &str) -> Result<ws::Repo, Box<dyn Error>> {
 #[test]
 fn a_refused_check_reads_the_disk_one_time_as_no_job_gets_a_key() -> Fine {
     let repo = with_settings_fault("settled-one-walk")?;
-    let out = said(&repo.run("check")?);
+    let out = said(&repo.run_with_env("check", &[("HARD_ENG_STATS", "1")])?);
     let end = out.lines().last().unwrap_or_default();
     assert!(
         end.contains("Settings refused (") && end.contains(REFUSED),
@@ -1249,7 +1249,7 @@ fn opens(host: &str, repo: &ws::Repo, file: &str) -> Result<usize, Box<dyn Error
         &repo.root.join(file),
         AddWatchFlags::IN_OPEN | AddWatchFlags::IN_CLOSE_NOWRITE,
     )?;
-    let out = said(&repo.run(host)?);
+    let out = said(&repo.run_with_env(host, &[("HARD_ENG_STATS", "1")])?);
     assert!(
         !out.contains(" failed:") && !out.contains("result store: hit"),
         "{host}: {out}"

@@ -883,7 +883,7 @@ fn a_conditional_skip_or_todo_form_is_refused_by_the_switch_off_rule() -> Result
     let errors = text(&out.stderr);
     for offset in [2, 3, 4] {
         let expected = format!(
-            "packages/shared/src/money.test.ts:{} switch-off (switch-offs-added)",
+            "packages/shared/src/money.test.ts:{} switch-off: this line switches a check off. Remove it and repair what the check reports (switch-offs-added)",
             before + offset
         );
         assert!(errors.contains(&expected), "{errors}");
@@ -919,7 +919,7 @@ fn an_if_call_on_application_code_is_not_a_switch_off_and_a_conditional_run_form
     let errors = text(&out.stderr);
     for offset in [2, 3, 4] {
         let expected = format!(
-            "packages/shared/src/money.test.ts:{} switch-off (switch-offs-added)",
+            "packages/shared/src/money.test.ts:{} switch-off: this line switches a check off. Remove it and repair what the check reports (switch-offs-added)",
             before + offset
         );
         assert!(errors.contains(&expected), "{errors}");
@@ -1170,7 +1170,7 @@ fn a_focused_or_skipped_each_form_is_refused_by_the_switch_off_rule() -> Result<
         let out = repo.run("check")?;
         assert_eq!(out.status.code(), Some(1), "{form}");
         let expected = format!(
-            "packages/shared/src/money.test.ts:{} switch-off (switch-offs-added)",
+            "packages/shared/src/money.test.ts:{} switch-off: this line switches a check off. Remove it and repair what the check reports (switch-offs-added)",
             before + 2
         );
         let errors = text(&out.stderr);
