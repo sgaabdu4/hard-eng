@@ -1,5 +1,7 @@
 """The PR body has the sentence measure: 20 words a sentence and 4 sentences a paragraph (#1122)."""
 
+import time
+
 import pytest
 from pr_text import body_problems
 from test_pr_text import _VALID
@@ -116,3 +118,76 @@ def test_a_short_line_ends_its_sentence_and_a_long_line_does_not() -> None:
     assert body_problems(f"{_VALID}\n{short}\n{short.split(chr(10))[0]}\n") == []
     [long] = body_problems(f"{_VALID}\n**Lead:** {LONG}\n")
     assert "at most 20" in long
+
+
+def test_a_long_issue_list_with_words_after_it_is_read_fast() -> None:
+    # 14 issues first: a reader that backtracks fails here and never starts on the 200.
+    for count in (14, 200):
+        listed = ", ".join(f"#{n}" for n in range(1800, 1800 + count))
+        start = time.monotonic()
+        body_problems(f"{_VALID}\nCloses {listed} (see the plan).\n")
+        assert time.monotonic() - start < 1
+    bare = body_problems(f"{_VALID}\nCloses {listed} and #7.\n")
+    assert not any("sentence" in problem for problem in bare)
+    [long] = body_problems(f"{_VALID}\nCloses #1, #2 and then {LONG}\n")
+    assert "at most 20" in long
+
+
+TEN = "The new run of the check takes the same files as"
+AFTER = "it did on the last day of work."
+
+
+@pytest.mark.parametrize(
+    "stop",
+    [
+        "about 12 s.",
+        "team A.",
+        "61 ms.",
+        "plan B.",
+        "for 5 min.",
+        "`the run`, grade C.",
+    ],
+    ids=["unit", "letter", "milliseconds", "label-before-the", "minutes", "grade"],
+)
+def test_a_letter_or_unit_before_a_stop_ends_the_sentence(stop: str) -> None:
+    assert body_problems(f"{_VALID}\n{TEN} {stop} The {AFTER}\n") == []
+
+
+def test_a_lower_case_start_after_a_full_stop_ends_the_sentence_before() -> None:
+    assert body_problems(f"{_VALID}\n{TEN} before. npm {AFTER}\n") == []
+
+
+@pytest.mark.parametrize(
+    "join",
+    ["J. Smith and", "text by J. K. Rowling and", "a part, e.g. the", "a part etc. and"]
+    + ["a part vs. the", "about... and the"],
+    ids=["initial", "two-initials", "example", "and-so-on", "versus", "ellipsis"],
+)
+def test_an_initial_or_an_abbreviation_does_not_end_the_sentence(join: str) -> None:
+    [long] = body_problems(f"{_VALID}\n{TEN} {join} {AFTER}\n")
+    assert "at most 20" in long
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "✅ Test {} passes.",
+        "✓ Test {} passes.",
+        ":white_check_mark: Test {} passes.",
+        "[part{}]: https://example.org/{}",
+    ],
+    ids=["check-mark-emoji", "check-mark", "shortcode", "link-definition"],
+)
+def test_check_mark_lines_and_link_definitions_are_no_paragraph(line: str) -> None:
+    five = "\n".join(line.format(n, n) for n in range(1, 6))
+    assert body_problems(f"{_VALID}\n{five}\n") == []
+    plain = "\n".join(f"Test {n} passes." for n in range(1, 6))
+    [many] = body_problems(f"{_VALID}\n{plain}\n")
+    assert "5 sentences" in many
+
+
+def test_the_message_names_the_line_of_the_sentence() -> None:
+    first = len(_VALID.split("\n")) + 1
+    body = f"{_VALID}\nThe check reads each file of the project and then it prints one line.\n{LONG}\n"
+    [long] = body_problems(body)
+    assert f"line {first + 1} " in long
