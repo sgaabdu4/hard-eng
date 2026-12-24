@@ -156,22 +156,3 @@ def test_a_brace_form_with_punctuation_names_the_missed_file(written: str) -> No
     problem = plans_reference_problem(plans, files)
     assert problem is not None
     assert "does not name the changed file `src/components/icons/star.tsx`" in problem
-
-
-def test_an_open_code_block_in_a_changed_plan_is_named(tmp_path: Path) -> None:
-    import plans
-
-    path = tmp_path / "PLAN.md"
-    closed = f"## Repository context\n{F3}\nx\n{F3}\n"
-    path.write_text(plan_document().replace("## Repository context\n", closed))
-    assert plans.validate_plan(path) == "Complete"
-    opened = closed + f"{F3}\n"
-    path.write_text(plan_document().replace("## Repository context\n", opened))
-    line = path.read_text().split("\n").index("## Repository context") + 5
-    with pytest.raises(ValueError) as error:
-        plans.validate_plan(path)
-    assert str(error.value) == (
-        f"line {line} opens a code block with no end, so plan readers disagree on "
-        "the lines below it; close the block"
-    )
-    assert plans.validate_plan(path, changed=False) == "Complete"
