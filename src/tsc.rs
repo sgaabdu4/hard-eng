@@ -312,6 +312,9 @@ pub fn judge(show_config: &str, default_strict: bool) -> Vec<String> {
             problems.push(format!("{name} is off"));
         }
     }
+    if flag("allowJs") == Some(false) {
+        problems.push("allowJs is off".to_owned());
+    }
     if flag("checkJs") != Some(true) {
         problems.push("checkJs is not on".to_owned());
     }
@@ -332,6 +335,7 @@ pub fn judge(show_config: &str, default_strict: bool) -> Vec<String> {
 pub(crate) fn repair(problem: &str) -> Option<(&'static str, bool)> {
     let is_off = |name: &&&str| problem.strip_suffix(" is off") == Some(**name);
     match problem {
+        "allowJs is off" => Some(("allowJs", true)),
         "checkJs is not on" => Some(("checkJs", true)),
         "noCheck is on" => Some(("noCheck", false)),
         "strict is off" => Some(("strict", true)),

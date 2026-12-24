@@ -1,7 +1,10 @@
+use crate::booking::Hashing;
 use crate::check::{self, Options};
 use crate::git;
+use crate::own_format::Split;
 use crate::report::Outcome;
-use crate::work::{CheckError, RunLedger, Summary, io};
+use crate::whole::some;
+use crate::work::{self, CheckError, RunLedger, Summary, TempFolder, Tool, io};
 use crate::{jobs, origin, tsc};
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,52 +15,117 @@ const MESSAGE: &str = "Hard Eng setup: format all files and set the type setting
 const NAMED: usize = 20;
 
 type Places = BTreeSet<(String, String)>;
+type Texts = BTreeMap<String, Vec<u8>>;
+
+/// The text of a file before and after setup.
+struct Change {
+    old: Vec<u8>,
+    new: Vec<u8>,
+}
 
 /// Formats every file and corrects the type settings in one commit, so that a first change is judged on its own work.
 pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
     ready(&root)?;
-    let before = types(options)?;
     let mut lines = Vec::new();
-    for (file, keys) in wanted(&before) {
-        let path = root.join(&file);
-        let new = git::read_project_file(&root, &file)
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .ok_or_else(|| "it is no plain text file of the project".to_owned())
-            .and_then(|text| with_settings(&text, &keys))
-            .map_err(|why| CheckError(format!("{file} was not changed: {why}")))?;
-        fs::write(&path, new).map_err(io)?;
+    let mut changes = BTreeMap::new();
+    for (file, keys) in wanted(&types(options)?) {
+        let old = git::read_project_file(&root, &file)
+            .ok_or_else(|| CheckError(format!("{file} is no regular file of the project")))?;
+        let new = std::str::from_utf8(&old)
+            .map_err(|_| "it is no UTF-8 text".to_owned())
+            .and_then(|text| with_settings(text, &keys))
+            .map_err(|why| CheckError(format!("{file} cannot be changed: {why}")))?
+            .into_bytes();
         let keys: Vec<String> = keys
             .iter()
             .map(|(key, on)| format!("{key}: {on}"))
             .collect();
         lines.push(format!("{file}: {}", keys.join(", ")));
+        changes.insert(file, Change { old, new });
     }
-    let formatted = check::format(options)?;
-    let is_formatted = formatted.passed;
-    lines.extend(formatted.lines);
-    let changed = git::uncommitted(&root)?;
-    if changed.is_empty() {
+    let sources: Vec<String> = git::tree_files(&root, "")?
+        .into_iter()
+        .filter(|file| tsc::is_source(file) && !work::has_modules_folder(file))
+        .collect();
+    let split = Split::of(&root, &sources)?;
+    let note = split.note();
+    let texts: Texts = split
+        .judged
+        .into_iter()
+        .filter_map(|file| Some((git::read_project_file(&root, &file)?, file)))
+        .map(|(old, file)| (file, old))
+        .collect();
+    let (tidy, mut heard) = formatted(&options.tools.bun, &texts)?;
+    let is_formatted = heard.is_empty();
+    lines.append(&mut heard);
+    lines.extend(note);
+    let pairs = texts.into_iter().zip(tidy);
+    changes.extend(
+        pairs
+            .filter(|((_, old), (_, new))| old != new)
+            .map(|((file, old), (_, new))| (file, Change { old, new })),
+    );
+    if changes.is_empty() {
         lines.push("hard-eng setup: nothing to change, so there is no commit.".into());
     } else {
-        git::commit_only(&root, MESSAGE, &changed).map_err(|error| {
-            CheckError(format!(
-                "the files are changed, but the commit failed: {error}. Next step: repair the cause, then commit these files yourself."
-            ))
-        })?;
+        put(&root, &changes)?;
         lines.push(format!(
-            "hard-eng setup: {} files in one commit.",
-            changed.len()
+            "hard-eng setup: {} in one commit.",
+            counted(changes.len(), "file")
+        ));
+    }
+    let (is_kept, is_done) = judged(options, &root, &changes, &mut lines).unwrap_or_else(|error| {
+        lines.push(format!(
+            "The files are ready, but they were not judged after that: {error}"
+        ));
+        (false, false)
+    });
+    Ok(Summary {
+        passed: is_formatted && is_kept && is_done,
+        lines,
+    })
+}
+
+fn counted(count: usize, one: &str) -> String {
+    some(u64::try_from(count).unwrap_or(u64::MAX), one)
+}
+
+/// Whether the hooks of the project kept the format, and whether no finding of the types is left.
+fn judged(
+    options: &Options,
+    root: &Path,
+    changes: &BTreeMap<String, Change>,
+    lines: &mut Vec<String>,
+) -> Result<(bool, bool), CheckError> {
+    let mut by_hook = Texts::new();
+    for (file, change) in changes.iter().filter(|(file, _)| tsc::is_source(file)) {
+        match git::file_at(root, "HEAD", file)? {
+            Some(held) if held != change.new => {
+                by_hook.insert(file.clone(), held);
+            }
+            _ => {}
+        }
+    }
+    let (tidy, _) = formatted(&options.tools.bun, &by_hook)?;
+    let untidy: Vec<&str> = by_hook
+        .iter()
+        .filter(|(file, held)| tidy.get(*file) != Some(*held))
+        .map(|(file, _)| file.as_str())
+        .collect();
+    if !untidy.is_empty() {
+        lines.push(format!(
+            "a hook of the project gave {} another format: {}. check wants the format of hard-eng format, so change the hook first.",
+            counted(untidy.len(), "file"),
+            untidy.join(", ")
         ));
     }
     let left = types(options)?;
-    let is_done = left.is_empty();
-    if !is_done {
-        let count = u64::try_from(left.len()).unwrap_or(u64::MAX);
+    if !left.is_empty() {
         lines.push(format!(
             "{} of js-types {} left. Each one stops the first change in its package, so repair them first:",
-            crate::whole::some(count, "finding"),
-            if count == 1 { "is" } else { "are" }
+            counted(left.len(), "finding"),
+            if left.len() == 1 { "is" } else { "are" }
         ));
         let named = left.iter().take(NAMED);
         lines.extend(named.map(|(place, why)| format!("{place} {why}")));
@@ -65,22 +133,127 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
             lines.push("Run hard-eng whole to see all of them.".into());
         }
     }
-    Ok(Summary {
-        passed: is_formatted && is_done,
-        lines,
-    })
+    Ok((untidy.is_empty(), left.is_empty()))
+}
+
+/// The new text of each file, and what the format tool said about a file that it cannot read. It
+/// works on copies, so nothing in the project changes before each new text is known.
+fn formatted(bun: &Tool, texts: &Texts) -> Result<(Texts, Vec<String>), CheckError> {
+    const AT_ONCE: usize = 1000;
+    let mut heard = Vec::new();
+    if texts.is_empty() {
+        return Ok((Texts::new(), heard));
+    }
+    let copies = TempFolder::create("hard-eng-format")?;
+    for (file, text) in texts {
+        let copy = copies.path().join(file);
+        if let Some(folder) = copy.parent() {
+            fs::create_dir_all(folder).map_err(io)?;
+        }
+        fs::write(copy, text).map_err(io)?;
+    }
+    let files: Vec<String> = texts.keys().cloned().collect();
+    for part in files.chunks(AT_ONCE) {
+        let mut command = work::tool_command(&bun.path()?, copies.path());
+        command.args(check::format_args("--write", part));
+        let output = command.output().map_err(work::bun_error)?;
+        if !output.status.success() {
+            let said = check::escaped_output(&[output.stdout, output.stderr].concat());
+            heard.extend(said.lines().map(str::to_owned));
+            heard.push("The format tool cannot read each file, see above.".into());
+        }
+    }
+    let new = files.iter().map(|file| {
+        let text = fs::read(copies.path().join(file)).map_err(io)?;
+        Ok((file.clone(), text))
+    });
+    Ok((new.collect::<Result<_, CheckError>>()?, heard))
+}
+
+/// Writes the files and makes the commit. When one of both fails, each file gets its old text back.
+fn put(root: &Path, changes: &BTreeMap<String, Change>) -> Result<(), CheckError> {
+    // A signal waits until the files are in a commit or as they were.
+    let _hold = Hashing::begin().map_err(io)?;
+    ready_for_commit(root)?;
+    let now = |file: &str| git::read_project_file(root, file);
+    if let Some((file, _)) = changes
+        .iter()
+        .find(|(file, change)| now(file).as_ref() != Some(&change.old))
+    {
+        return Err(CheckError(format!(
+            "{file} changed during the run, so setup wrote nothing. Next step: commit your work, then run hard-eng setup again."
+        )));
+    }
+    let folder = TempFolder::create("hard-eng-setup")?;
+    let list = folder.path().join("files");
+    let names: String = changes.keys().map(|file| format!("{file}\0")).collect();
+    fs::write(&list, names).map_err(io)?;
+    let written = changes
+        .iter()
+        .try_for_each(|(file, change)| fs::write(root.join(file), &change.new))
+        .map_err(|error| error.to_string())
+        .and_then(|()| git::commit_files(root, MESSAGE, &list).map_err(|error| error.to_string()));
+    let Err(why) = written else {
+        return Ok(());
+    };
+    let mut kept: Vec<&str> = Vec::new();
+    for (file, change) in changes {
+        let held = now(file);
+        let is_back = held.as_ref() == Some(&change.old)
+            || held.as_ref() == Some(&change.new)
+                && fs::write(root.join(file), &change.old).is_ok();
+        if !is_back {
+            kept.push(file);
+        }
+    }
+    let state = match (git::take_from_index(root, &list), kept.is_empty()) {
+        (Err(error), _) => format!("The files are still in the index: {error}."),
+        (Ok(()), true) => "Each file is as it was before.".to_owned(),
+        (Ok(()), false) => format!(
+            "Each file is as it was before, but not these, which someone changed after setup wrote them: {}.",
+            kept.join(", ")
+        ),
+    };
+    Err(CheckError(format!("setup made no commit: {why}. {state}")))
+}
+
+/// The state of Git in which a commit holds nothing but the files that setup adds to it.
+fn ready_for_commit(root: &Path) -> Result<(), CheckError> {
+    let refuse = |why: &str| Err(CheckError(format!("{why} Then run hard-eng setup again.")));
+    if let Some(work) = git::in_progress(root)? {
+        return refuse(&format!(
+            "{work} is in progress, and setup makes a commit of its own. Next step: finish or stop it."
+        ));
+    }
+    let Some(on) = git::branch(root)? else {
+        return refuse(
+            "this checkout is on no branch, so the commit would be lost. Next step: make a branch.",
+        );
+    };
+    match git::origin_default(root)? {
+        Some(default) if default == on => {
+            return refuse(
+                "this is the default branch, and setup makes a commit. Next step: make a branch.",
+            );
+        }
+        None if ["main", "master"].contains(&on.as_str()) => {
+            return refuse(&format!(
+                "the default branch of the project is not known, and this one is {on}. Next step: make a branch."
+            ));
+        }
+        _ => {}
+    }
+    if !git::staged(root)?.is_empty() {
+        return refuse("the index holds changes that are not in a commit. Next step: commit them.");
+    }
+    Ok(())
 }
 
 fn ready(root: &Path) -> Result<(), CheckError> {
+    ready_for_commit(root)?;
     if !git::uncommitted(root)?.is_empty() {
         return Err(CheckError(
             "the project has changes that are not in a commit. Next step: commit them, then run hard-eng setup again.".into(),
-        ));
-    }
-    let on = git::branch(root)?;
-    if on.is_some() && on == git::origin_default(root)? {
-        return Err(CheckError(
-            "this is the default branch, and setup makes a commit. Next step: make a branch, then run hard-eng setup again.".into(),
         ));
     }
     Ok(())
@@ -89,15 +262,16 @@ fn ready(root: &Path) -> Result<(), CheckError> {
 /// The findings of the types job for all files, as place and reason.
 fn types(options: &Options) -> Result<Places, CheckError> {
     let mut ledger = RunLedger::default();
-    check::run_checks(options, origin::current()?, None, &mut ledger)?;
+    let summary = check::run_checks(options, origin::current()?, None, &mut ledger)?;
     let told = ledger
         .outcomes
         .into_iter()
         .find(|(job, _)| *job == jobs::TYPES);
     match told {
-        None => Err(CheckError(
-            "the job js-types did not run, so setup changed nothing".into(),
-        )),
+        None => Err(CheckError(format!(
+            "the types were not judged: {}",
+            summary.lines.first().map_or("", String::as_str)
+        ))),
         Some((_, Outcome::Invalid(why))) => Err(CheckError(format!("{}: {why}", jobs::TYPES))),
         Some((_, Outcome::Pass)) => Ok(Places::new()),
         Some((_, Outcome::Findings { locations, .. })) => Ok(locations
@@ -124,6 +298,11 @@ fn wanted(found: &Places) -> BTreeMap<String, Vec<(&'static str, bool)>> {
 
 /// The own value of a file wins over each file that it extends, so only this file changes.
 fn with_settings(text: &str, keys: &[(&'static str, bool)]) -> Result<String, String> {
+    const MARK: &str = "\u{feff}";
+    let (mark, text) = match text.strip_prefix(MARK) {
+        Some(rest) => (MARK, rest),
+        None => ("", text),
+    };
     let root = CstRootNode::parse(text, &Default::default()).map_err(|error| error.to_string())?;
     let object = root.object_value().ok_or("it holds no object")?;
     let compiler = object
@@ -137,5 +316,46 @@ fn with_settings(text: &str, keys: &[(&'static str, bool)]) -> Result<String, St
             }
         }
     }
-    Ok(root.to_string())
+    Ok(format!("{mark}{root}"))
+}
+
+#[test]
+fn the_commit_holds_only_the_files_of_setup_when_other_work_is_open() -> Result<(), CheckError> {
+    let folder = TempFolder::create("setup-own-files")?;
+    let root = folder.path().canonicalize().map_err(io)?;
+    let run = |args: &[&str]| -> Result<String, CheckError> {
+        let output = std::process::Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .map_err(io)?;
+        assert!(output.status.success(), "{args:?}: {output:?}");
+        String::from_utf8(output.stdout).map_err(|error| CheckError(error.to_string()))
+    };
+    run(&["init", "-q", "-b", "prepare"])?;
+    run(&["config", "user.name", "t"])?;
+    run(&["config", "user.email", "t@t"])?;
+    for file in ["a.ts", "notes.txt"] {
+        fs::write(root.join(file), "old\n").map_err(io)?;
+    }
+    run(&["add", "a.ts", "notes.txt"])?;
+    run(&["commit", "-q", "-m", "old"])?;
+    for file in ["new.txt", "notes.txt"] {
+        fs::write(root.join(file), "mine\n").map_err(io)?;
+    }
+    let change = Change {
+        old: b"old\n".to_vec(),
+        new: b"new\n".to_vec(),
+    };
+    put(&root, &BTreeMap::from([("a.ts".to_owned(), change)]))?;
+    assert_eq!(
+        run(&["show", "--name-only", "--format=", "HEAD"])?,
+        "a.ts\n"
+    );
+    assert_eq!(
+        run(&["status", "--porcelain"])?,
+        " M notes.txt\n?? new.txt\n"
+    );
+    Ok(())
 }

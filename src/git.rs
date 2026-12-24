@@ -668,7 +668,16 @@ pub(crate) fn joined<T>(
 pub(crate) fn uncommitted(root: &Path) -> Result<Vec<String>, GitError> {
     let mut command = person_git(&trusted_git(root)?, root);
     command.env("GIT_OPTIONAL_LOCKS", "0");
-    let out = finished(command, &["status", "--porcelain", "-z", "--no-renames"])?;
+    let out = finished(
+        command,
+        &[
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--untracked-files=normal",
+        ],
+    )?;
     let records = out.split(|byte| *byte == 0).filter(|part| !part.is_empty());
     records
         .map(|record| match record {
@@ -2028,23 +2037,60 @@ pub(crate) fn has_lost_worktree(root: &Path) -> Result<bool, GitError> {
     Ok(folders.any(|folder| !Path::new(OsStr::from_bytes(folder)).is_dir()))
 }
 
-/// The branch that HEAD names, or none for a detached HEAD.
-/// One commit of these files as the person makes it, with the hooks of the project.
-pub(crate) fn commit_only(root: &Path, message: &str, paths: &[String]) -> Result<(), GitError> {
+/// Git as the person starts it in this project, with the hooks.
+fn own_git(root: &Path) -> Result<Command, GitError> {
     let mut command = Command::new(trusted_git(root)?);
     command.current_dir(root).env("GIT_TERMINAL_PROMPT", "0");
     for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
         command.env_remove(name);
     }
-    let mut args = vec!["commit", "--quiet", "--message", message, "--only", "--"];
-    let paths: Vec<String> = paths
-        .iter()
-        .map(|path| format!(":(top,literal){path}"))
-        .collect();
-    args.extend(paths.iter().map(String::as_str));
-    finished(command, &args).map(drop)
+    Ok(command)
 }
 
+fn with_list(root: &Path, args: &[&str], list: &Path) -> Result<(), GitError> {
+    let mut command = own_git(root)?;
+    command.env("GIT_LITERAL_PATHSPECS", "1");
+    let from = format!("--pathspec-from-file={}", path_text(list)?);
+    finished(command, &[args, &[&from, "--pathspec-file-nul"]].concat()).map(drop)
+}
+
+/// One commit of the files that `list` names, as the person makes it. A hook can add to the index.
+pub(crate) fn commit_files(root: &Path, message: &str, list: &Path) -> Result<(), GitError> {
+    with_list(root, &["add", "--update"], list)?;
+    finished(own_git(root)?, &["commit", "--quiet", "--message", message]).map(drop)
+}
+
+/// The files that `list` names stand in the index as in HEAD again.
+pub(crate) fn take_from_index(root: &Path, list: &Path) -> Result<(), GitError> {
+    with_list(root, &["reset", "--quiet"], list)
+}
+
+pub(crate) fn staged(root: &Path) -> Result<Vec<String>, GitError> {
+    split_nul(&git(
+        root,
+        &["diff", "--cached", "--name-only", "-z"],
+        None,
+    )?)
+}
+
+/// The work of Git that waits for its end, also with no open change.
+pub(crate) fn in_progress(root: &Path) -> Result<Option<&'static str>, GitError> {
+    let out = git(root, &["rev-parse", "--absolute-git-dir"], None)?;
+    let folder = Path::new(OsStr::from_bytes(out.strip_suffix(b"\n").unwrap_or(&out)));
+    Ok([
+        ("rebase-merge", "a rebase"),
+        ("rebase-apply", "a rebase"),
+        ("MERGE_HEAD", "a merge"),
+        ("CHERRY_PICK_HEAD", "a cherry-pick"),
+        ("REVERT_HEAD", "a revert"),
+        ("sequencer", "a cherry-pick or a revert"),
+        ("BISECT_LOG", "a bisect"),
+    ]
+    .into_iter()
+    .find_map(|(file, work)| folder.join(file).exists().then_some(work)))
+}
+
+/// The branch that HEAD names, or none for a detached HEAD.
 pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
     let args = ["symbolic-ref", "--quiet", "HEAD"];
     let output = git_output(root, &args, None)?;

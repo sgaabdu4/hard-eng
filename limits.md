@@ -480,5 +480,7 @@
 - A package with no `tsconfig.json`, and a source file in no compile, are named and not repaired.
 - The new type settings can show type errors in old code. They stay for a person or an agent to repair, and they stop the first change in that package.
 - Findings of the lint and of the rules in old code are not repaired. `check` counts those of the rules as old. A lint finding in a file stops the first change of that file.
-- When the format or the commit fails after the first write, the changed files stay in the project with no commit. The error names the cause.
+- Setup writes the files only when each new text is known, and a commit follows at once. When a write, the commit or a hook fails, or a signal stops the run, each file gets its old text back. A file that someone changes in that time keeps the change and is named. Only a kill that no program can catch leaves changed files with no commit.
+- A file that the format tool cannot read, for example one with a syntax error, stays as it is and is named. The other files still get their commit, and the exit code is 1.
+- When no default branch of `origin` is known, setup refuses the branches `main` and `master`. A default branch with another name is then not seen.
 - `setup` does not write the line that pins the version of Hard Eng, the file `hard-eng.json` or the workflow of the host. So a project is not ready for its host after `setup` alone.
