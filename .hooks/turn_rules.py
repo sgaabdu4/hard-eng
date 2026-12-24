@@ -482,9 +482,7 @@ def plan_problems(
         added += [
             (name, line.strip())
             for line in text.splitlines()
-            if skips.search(line)
-            and line not in before
-            and not names_only(line, skips)
+            if skips.search(line) and line not in before and not names_only(line, skips)
         ]
     if not (added or decided) or (data := log()) is None:
         return []
