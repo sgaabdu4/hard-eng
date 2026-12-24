@@ -943,7 +943,7 @@ def validate_suppressions(
     if "DESIGN.md" in changed and not empty:
         from design_change import edit_refusals
 
-        refusals += edit_refusals(root, changed)
+        refusals += edit_refusals(root, changed, diff_point)
     if any(added.values()):
         from secret_text import one_piece_keys, private_text
 
