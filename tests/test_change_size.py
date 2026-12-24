@@ -771,13 +771,13 @@ def test_a_removed_line_of_a_test_data_file_keeps_a_change_big(
 def test_removed_import_lines_of_a_test_file_count_toward_the_line_limit(
     repository: Path,
 ) -> None:
-    on_base(repository, "tests/test_i.py", "".join(f"import m{n}\n" for n in range(11)))
+    on_base(repository, "tests/test_i.py", "".join(f"import m{n}\n" for n in range(21)))
     (repository / "tests/test_i.py").write_text(
-        "".join(f"import n{n}\n" for n in range(11))
+        "".join(f"import n{n}\n" for n in range(21))
     )
     assert change_size.size_verdict(repository) == (
         False,
-        "it changes 22 lines, more than 20",
+        "it changes 21 lines, more than 20",
     )
 
 
