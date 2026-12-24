@@ -49,9 +49,11 @@ def reach_gates(root, words):
     if os.environ.get("FAKE_TIMED_SKIP") and not counted:
         return
     missed = os.environ.get("FAKE_MISS_ONCE")
-    if missed and counted and not Path(missed).exists():
-        Path(missed).touch()
-        return
+    if missed and counted:
+        seen = Path(missed).read_text() if Path(missed).exists() else ""
+        Path(missed).write_text(seen + "x")
+        if seen == "x":
+            return
     if not (Path(root) / "marker.txt").is_file():
         return
     store = os.environ.get("FAKE_NEEDS_STORE")
