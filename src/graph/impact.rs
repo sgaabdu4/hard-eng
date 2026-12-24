@@ -34,7 +34,7 @@ fn test(path: &str) -> bool {
         || name.starts_with("test_") && name.ends_with(".py")
 }
 
-pub(super) fn local(dir: &Path, spec: &str) -> Option<String> {
+pub(crate) fn local(dir: &Path, spec: &str) -> Option<String> {
     let mut target = dir.to_path_buf();
     for part in Path::new(spec).components() {
         match part {

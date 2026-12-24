@@ -576,9 +576,9 @@ fn is_interpreter(folder: &Path, name: &str) -> bool {
         })
 }
 
-/// The folders that the test tools of Dart write into on each run. No tool reads a source or a setting there.
+/// The folders that the test tools and the build hooks of Dart write into on each run. No tool reads a source or a setting there.
 const DART_OUTPUT: [(&str, &[&str]); 2] = [
-    (".dart_tool", &["dartdev", "pub", "test"]),
+    (".dart_tool", &["dartdev", "hooks_runner", "pub", "test"]),
     (
         "build",
         &["native_assets", "test_cache", "unit_test_assets"],

@@ -19,7 +19,8 @@ type Named<'a> = &'a [(&'a str, &'a str)];
 const CONFIG: &str =
     r#"{"configVersion":2,"packages":[{"name":"own","rootUri":"../","packageUri":"lib/"}]}"#;
 const CODE: &str = "int a() {\n  return 1;\n}\n";
-const TEST: &str = "void main() {}\n";
+/// It can read any file, so each change starts it.
+const TEST: &str = "import 'dart:io';\nvoid main() {}\n";
 /// Each start of the analyzer or of the tests is written down with its folder.
 const SDK: &str = r#"part=$(basename "$PWD")
 case " $* " in *" test/performance/"*) part=$part.alone ;; esac
@@ -29,7 +30,8 @@ if [ "$2" = analyze ]; then
   cat "$HOME/answer"
   exit 0
 fi
-mkdir -p .dart_tool/test .dart_tool/pub/bin
+mkdir -p .dart_tool/test .dart_tool/pub/bin .dart_tool/hooks_runner/own
+date +%N > .dart_tool/hooks_runner/own/.lock
 date +%N > .dart_tool/test/incremental_kernel
 date +%N > .dart_tool/pub/bin/stamp
 for word in "$@"; do
@@ -108,22 +110,26 @@ impl Project {
         self.root.with_file_name("home")
     }
 
-    /// What the tests of the package in `folder` report.
-    fn tests(&self, folder: &str, file: &str, is_pass: bool, lcov: &str) -> Fine {
+    /// What the tests of the package in `folder` report. `files` holds the test files with a space between two.
+    fn tests(&self, folder: &str, files: &str, is_pass: bool, lcov: &str) -> Fine {
         let result = if is_pass { "success" } else { "failure" };
+        let files: Vec<&str> = files.split(' ').collect();
         let mut lines = vec![
             r#"{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":1,"type":"start","time":0}"#.to_owned(),
-            format!(r#"{{"suite":{{"id":0,"platform":"vm","path":"{file}"}},"type":"suite","time":0}}"#),
-            r#"{"count":1,"time":1,"type":"allSuites"}"#.to_owned(),
-            r#"{"group":{"id":1,"suiteID":0,"parentID":null,"name":"","testCount":1,"line":null,"column":null,"url":null},"type":"group","time":1}"#.to_owned(),
-            r#"{"test":{"id":2,"name":"adds","suiteID":0,"groupIDs":[1],"line":1,"column":1,"url":null},"type":"testStart","time":1}"#.to_owned(),
+            format!(r#"{{"count":{},"time":1,"type":"allSuites"}}"#, files.len()),
         ];
-        if !is_pass {
-            lines.push(r#"{"testID":2,"error":"Expected: 2","stackTrace":"","isFailure":true,"type":"error","time":2}"#.to_owned());
+        for (suite, file) in files.iter().enumerate() {
+            let (group, test) = (100 + suite, 200 + suite);
+            lines.push(format!(r#"{{"suite":{{"id":{suite},"platform":"vm","path":"{file}"}},"type":"suite","time":0}}"#));
+            lines.push(format!(r#"{{"group":{{"id":{group},"suiteID":{suite},"parentID":null,"name":"","testCount":1,"line":null,"column":null,"url":null}},"type":"group","time":1}}"#));
+            lines.push(format!(r#"{{"test":{{"id":{test},"name":"adds","suiteID":{suite},"groupIDs":[{group}],"line":1,"column":1,"url":null}},"type":"testStart","time":1}}"#));
+            if !is_pass {
+                lines.push(format!(r#"{{"testID":{test},"error":"Expected: 2","stackTrace":"","isFailure":true,"type":"error","time":2}}"#));
+            }
+            lines.push(format!(
+                r#"{{"testID":{test},"result":"{result}","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":2}}"#
+            ));
         }
-        lines.push(format!(
-            r#"{{"testID":2,"result":"{result}","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":2}}"#
-        ));
         lines.push(format!(r#"{{"success":{is_pass},"type":"done","time":3}}"#));
         let home = self.home();
         write(
@@ -847,7 +853,7 @@ fn a_package_with_only_tests_that_measure_time_starts_one_time() -> Fine {
 fn a_run_that_starts_no_test_says_what_the_tool_wrote() -> Fine {
     let project = Project::new("dart-jobs-said", APP, &[("lib/a.dart", CODE)])?;
     let dart = project.root.with_file_name("sdk/bin/dart");
-    let words = "echo 'Building native assets failed. See the logs for more details.'";
+    let words = "echo Noise; echo Noise; echo Noise; echo 'Building native assets failed. See the logs for more details.'";
     dart_sdk::dart(&dart, &format!("{words}\nexit 1\n"))?;
     let said = project.run("verify", 1)?;
     assert!(said.contains("Building native assets failed."), "{said}");
@@ -855,5 +861,115 @@ fn a_run_that_starts_no_test_says_what_the_tool_wrote() -> Fine {
     dart_sdk::dart(&dart, &format!("{words}\n{SDK}"))?;
     let said = project.run("verify", 1)?;
     assert!(said.contains("Building native assets failed."), "{said}");
+    Ok(())
+}
+
+const REACHED: &str = "SF:lib/a.dart\nDA:1,1\nDA:2,1\nend_of_record\nSF:lib/b.dart\nDA:3,1\nend_of_record\nSF:lib/lonely.dart\nDA:1,1\nDA:2,1\nend_of_record\n";
+/// `a_test` names `a.dart` through two files, `b_test` has nothing to do with it, and `io_test` can read any file.
+const LINKED: Named = &[
+    ("pubspec.yaml", "name: own\n"),
+    ("lib/a.dart", "int a() => 0;\n"),
+    ("lib/b.dart", "import 'dart:io';\nint b() => 0;\n"),
+    ("lib/lonely.dart", "int c() => 0;\n"),
+    (
+        "lib/page.dart",
+        "export 'src/deep.dart' if (dart.library.io) 'b.dart';\n",
+    ),
+    (
+        "lib/src/deep.dart",
+        "part 'deep.g.dart';\nimport 'package:own/a.dart';\n",
+    ),
+    ("lib/src/deep.g.dart", "part of 'deep.dart';\n"),
+    ("assets/a.json", "{}\n"),
+    (
+        "test/a_test.dart",
+        "import 'helper.dart';\nvoid main() {}\n",
+    ),
+    (
+        "test/b_test.dart",
+        "import 'package:own/b.dart';\nimport 'package:test/test.dart';\nvoid main() {}\n",
+    ),
+    (
+        "test/deep/c_test.dart",
+        "import '../../lib/b.dart';\nvoid main() {}\n",
+    ),
+    ("test/helper.dart", "import 'package:own/page.dart';\n"),
+    ("test/io_test.dart", "import 'dart:io';\nvoid main() {}\n"),
+    ("test/data/sample.dart", "int sample = 0;\n"),
+];
+const EACH: &str = "test/a_test.dart test/b_test.dart test/deep/c_test.dart test/io_test.dart";
+
+/// The test files that `verify` names for these edits, or an empty text for all of them.
+fn started(
+    name: &str,
+    edits: Named,
+    gone: &[&str],
+    reports: &str,
+) -> Result<String, Box<dyn Error>> {
+    let project = Project::new(&format!("dart-reach-{name}"), LINKED, edits)?;
+    for file in gone {
+        fs::remove_file(project.root.join(file))?;
+    }
+    project.tests("project", reports, true, REACHED)?;
+    project.run("verify", 0)?;
+    let words = fs::read_to_string(project.home().join("words.project"))?;
+    let names = words
+        .split_whitespace()
+        .filter(|word| word.starts_with("test/"));
+    Ok(names.collect::<Vec<_>>().join(" "))
+}
+
+#[test]
+fn only_the_tests_that_a_dart_change_can_reach_are_started() -> Fine {
+    let both = "test/a_test.dart test/io_test.dart";
+    assert_eq!(started("lib", &[("lib/a.dart", CODE)], &[], both)?, both);
+    let part = [("lib/src/deep.g.dart", "part of 'deep.dart';\n\n")];
+    assert_eq!(started("part", &part, &[], both)?, both);
+    let other = [("lib/b.dart", "import 'dart:io';\n\nint b() => 0;\n")];
+    assert_eq!(started("condition", &other, &[], EACH)?, "", "all four");
+    let own = [("test/b_test.dart", "void main() {}\n\n")];
+    let two = "test/b_test.dart test/io_test.dart";
+    assert_eq!(started("test", &own, &[], two)?, two);
+    let config = [(
+        "test/deep/flutter_test_config.dart",
+        "import 'package:own/a.dart';\n",
+    )];
+    let two = "test/deep/c_test.dart test/io_test.dart";
+    assert_eq!(started("config", &config, &[], two)?, two);
+    Ok(())
+}
+
+#[test]
+fn each_test_starts_when_a_change_can_reach_it_with_no_import() -> Fine {
+    let cases: [(&str, Named, &[&str]); 5] = [
+        ("asset", &[("assets/a.json", "[]\n")], &[]),
+        ("settings", &[("dart_test.yaml", "retry: 0\n")], &[]),
+        (
+            "sample",
+            &[("test/data/sample.dart", "int sample = 1;\n")],
+            &[],
+        ),
+        ("gone", &[("lib/a.dart", CODE)], &["lib/lonely.dart"]),
+        (
+            "name",
+            &[("lib/a.dart", CODE), ("other/pubspec.yaml", "name: own\n")],
+            &[],
+        ),
+    ];
+    for (name, edits, gone) in cases {
+        assert_eq!(started(name, edits, gone, EACH)?, "", "{name}");
+    }
+    let broken = [
+        ("lib/a.dart", CODE),
+        ("test/b_test.dart", "import 'gone.dart';\nvoid main() {}\n"),
+    ];
+    let three = "test/a_test.dart test/b_test.dart test/io_test.dart";
+    assert_eq!(started("missing", &broken, &[], three)?, three);
+    let strange = [
+        ("lib/lonely.dart", CODE),
+        ("test/b_test.dart", "import 'x%20y.dart';\nvoid main() {}\n"),
+    ];
+    let two = "test/b_test.dart test/io_test.dart";
+    assert_eq!(started("strange", &strange, &[], two)?, two);
     Ok(())
 }
