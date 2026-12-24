@@ -193,17 +193,21 @@ fn a_moved_file_keeps_its_old_findings() -> Fine {
 }
 
 #[test]
-fn a_second_copy_is_named_at_both_places_and_an_old_copy_passes() -> Fine {
+fn a_second_copy_is_named_with_the_first_one_and_an_old_copy_passes() -> Fine {
     let mut project = Project::new("dead-copy")?;
     project.write("packages/shared/src/one.ts", &long("one", 8))?;
     project.write(INDEX, &used(&["one"])?)?;
     project.commit()?;
     project.write("packages/shared/src/two.ts", &long("two", 8))?;
     project.write(INDEX, &used(&["one", "two"])?)?;
-    project.names(&[
-        "packages/shared/src/one.ts:1 fallow/code-duplication: copied code",
-        "packages/shared/src/two.ts:1 fallow/code-duplication: copied code",
-    ])?;
+    let (lines, passed) = project.judged()?;
+    assert!(!passed && lines.len() == 1, "{lines:#?}");
+    let place = "packages/shared/src/two.ts:1 fallow/code-duplication: copied code";
+    assert!(lines[0].starts_with(place), "{lines:#?}");
+    assert!(
+        lines[0].contains("also in packages/shared/src/one.ts:1"),
+        "{lines:#?}"
+    );
     project.commit()?;
     let split = |text: String| text.replace("total += 4 * n;", "total += 4 * n + 1;");
     project.repo.edit("packages/shared/src/one.ts", split)?;
@@ -244,6 +248,39 @@ fn one_more_copy_in_a_file_that_already_has_it_is_named() -> Fine {
     project
         .repo
         .append(LIST, "\nconst more = 1;\nconsole.info(more);\n")?;
+    project.passes()
+}
+
+#[test]
+fn old_copies_that_change_places_or_fall_into_pieces_are_not_new() -> Fine {
+    let mut project = Project::new("dead-copy-swap")?;
+    let one = "packages/shared/src/one.ts";
+    let part = |name: &str, from: usize, to: usize| {
+        let head = format!("export function {name}(n: number): number {{\n  let total = 0;\n");
+        let body: String = (from..to)
+            .map(|n| format!("  if (n > {n}) {{\n    total += {n} * n;\n  }}\n"))
+            .collect();
+        format!("{head}{body}  return total;\n}}\n")
+    };
+    let (big, small) = (part("big", 0, 14), part("small", 3, 10));
+    project.write(one, &format!("{big}\n{small}"))?;
+    project.write("packages/shared/src/two.ts", &part("other", 0, 14))?;
+    let index = used(&["one", "two"])?
+        .replace("{ one }", "{ big, small }")
+        .replace("{ two }", "{ other }");
+    project.write(INDEX, &index)?;
+    project.commit()?;
+    project.write(one, &format!("{small}\n{big}"))?;
+    project.passes()?;
+
+    let three = |middle: &str| {
+        let two = long("o2", 14).replace("  if (n > 7) {", &format!("{middle}  if (n > 7) {{"));
+        format!("{}\n{two}\n{}", long("o1", 14), long("o3", 14))
+    };
+    project.write(one, &three(""))?;
+    project.write(INDEX, &index.replace("{ big, small }", "{ o1, o2, o3 }"))?;
+    project.commit()?;
+    project.write(one, &three("  total -= n;\n"))?;
     project.passes()
 }
 
