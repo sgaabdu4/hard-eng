@@ -1583,6 +1583,7 @@ fn each_step_that_a_refusal_gives_passes_when_it_is_followed() {
         is_project: &|| true,
         in_background: false,
         packaged: &|_, _| None,
+        has: &|_, _| false,
         unmerged: &|_, _| None,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place);
@@ -2496,6 +2497,7 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         is_project: &|| true,
         in_background,
         packaged: &|_, _| None,
+        has: &|_, _| false,
         unmerged: &|_, _| None,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place(false));
@@ -2524,6 +2526,7 @@ fn outside_a_project_only_a_merge_is_not_refused() {
             is_project: &|| is_project,
             in_background: false,
             packaged: &|_, _| None,
+            has: &|_, _| false,
             unmerged: &|_, _| None,
         };
         hard_eng::guard::refusal(command, &place).unwrap_or_default()
