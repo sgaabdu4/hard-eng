@@ -8,7 +8,7 @@ use crate::stack::compose;
 use crate::stack::find::{self, Backend, Kind};
 use crate::work::CheckError;
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const MISSING: &str = "no-local-backend";
@@ -119,16 +119,28 @@ impl Judging<'_> {
             }
         };
         self.notes.extend(found.not_judged);
+        // The job prints a few notes only, so each kind of name gets one, with its first place.
+        let mut kinds: BTreeMap<(String, String), (String, usize)> = BTreeMap::new();
         for fault in found.faults {
             if !self.is_changed(&fault.file) {
                 continue;
             }
             let line = u32::try_from(fault.line).unwrap_or(u32::MAX);
-            self.notes.push(format!(
-                "{}:{line}: {}: {}",
-                fault.file, fault.found, fault.wanted
-            ));
+            let kind = fault.found.split([':', '=']).next().unwrap_or_default();
+            let first = || {
+                let place = format!("{}:{line}: {}: {}", fault.file, fault.found, fault.wanted);
+                (place, 0)
+            };
+            let key = (fault.file.clone(), kind.to_owned());
+            kinds.entry(key).or_insert_with(first).1 += 1;
             self.findings.insert((fault.file, line, SHARED.to_owned()));
+        }
+        for ((_, kind), (first, count)) in kinds {
+            let others = match count - 1 {
+                0 => String::new(),
+                more => format!(" ({more} more {kind} in this file, each at its finding)"),
+            };
+            self.notes.push(format!("{first}{others}"));
         }
     }
 
