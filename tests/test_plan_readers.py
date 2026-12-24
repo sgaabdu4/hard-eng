@@ -28,7 +28,7 @@ def test_a_plan_with_a_bad_byte_gives_one_finding_that_names_it(
     _, late = change_size.deferred_stage(repository, base, stage, False, True)
     at = path.read_bytes().index(0xFF)
     assert late == [f"{PLAN}: is not valid UTF-8 (byte {at}); save the plan as UTF-8"]
-    assert change_size.plan_tests(repository, base, late=True) == set()
+    assert change_size.plan_references(repository, base, late=True) == set()
 
 
 F3, F4, T3 = "`" * 3, "`" * 4, "~" * 3
