@@ -284,7 +284,9 @@ def test_unchanged_draft_session_gets_a_freshness_note_without_blocking(
     monkeypatch.setattr(update, "latest_verified", Mock(side_effect=AssertionError))
     response = agent_hooks.completion(repository, payload, "codex")
     assert response.get("decision") != "block"
-    assert "did not change: 1 (PLAN.md)" in str(response["systemMessage"])
+    assert "outside this session's open changes: 1 (PLAN.md)" in str(
+        response["systemMessage"]
+    )
     assert "freshness unknown" in str(response["systemMessage"])
 
 
