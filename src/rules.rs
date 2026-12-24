@@ -15,6 +15,7 @@ mod tokens;
 mod view;
 use view::{Syntax, View};
 
+pub(crate) use generated::has_generated_name;
 pub use generated::is_generated;
 use schema::Scope;
 pub use scope::Context;
