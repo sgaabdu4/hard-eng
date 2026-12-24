@@ -1,13 +1,15 @@
 use crate::forms::is_digest;
 use crate::screen::CaptureFacts;
-use crate::screen_page::{AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SETTLE_SCRIPT, is_way};
+use crate::screen_page::{
+    AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SETTLE_SCRIPT, START_SCRIPT, is_way,
+};
 use crate::screen_state::Step;
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const FORMAT: &str = "hard-eng-screen 2";
+const FORMAT: &str = "hard-eng-screen 3";
 
 pub struct Sources {
     /// The digest of all that the app is built from and serves: files, settings and data. The same for `head`.
@@ -84,6 +86,7 @@ impl KeptApp<'_> {
             text.push('\n');
         };
         line(&[FORMAT]);
+        line(&["program", env!("CARGO_PKG_VERSION"), env!("PROGRAM_BUILD")]);
         line(&["system", std::env::consts::OS, std::env::consts::ARCH]);
         line(&["app", self.app]);
         line(&["tool", &self.sources.tool]);
@@ -91,6 +94,7 @@ impl KeptApp<'_> {
         line(&["audit", AUDIT_TAGS]);
         line(&[
             "scripts",
+            &sha256_hex(START_SCRIPT.as_bytes()),
             &sha256_hex(SETTLE_SCRIPT.as_bytes()),
             &sha256_hex(BLOCK_SCRIPT.as_bytes()),
             &sha256_hex(PAGE_SCRIPT.as_bytes()),

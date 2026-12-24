@@ -12,7 +12,7 @@ This branch is the from-scratch rebuild. It starts empty. The version that proje
 
 The gate runs the format check, the lints as errors, the switch-off scan and the tests. `./gate.sh lint` runs all but the tests. `./gate.sh tests <part>/<parts>` runs one part of the test files. CI runs the same file in these parts, side by side. A test file that cargo knows is always in exactly one part; `tests/seconds.txt` only makes the parts even.
 
-The command tests use a private `XDG_DATA_HOME` for each test. They take only the pinned Bun installation from the caller's data folder. Tests that call the job runner directly run in a child process so their memory bookings stay private too.
+The command tests use a private `XDG_DATA_HOME` for each test. They take only the pinned Bun and agent-browser installations from the caller's data folder. `tests/screen_browser.rs` needs a Chrome or Chromium: the program file in `HARD_ENG_TEST_BROWSER`, or one in its usual place. Tests that call the job runner directly run in a child process so their memory bookings stay private too.
 
 ## Commands
 
@@ -546,6 +546,17 @@ The decision runs from a workflow with the event `pull_request_target`. GitHub's
 Whole-file mode uses the current snapshot, including unchanged files, and selects every line of each text file. It needs no base. Both modes refuse a change in the snapshot during selection. Neither mode runs a rule or starts a stored job.
 
 The generated comparison uses `git diff -U0 --no-renames` against a test-only staged snapshot that includes untracked files. On supported conversions the only allowed difference is another valid alignment of matching lines, including repeated lines or a block that moved. For a modified file containing CRLF the selector compares the current blob in Git’s private snapshot with the working bytes converted to LF. If they match, it compares the cleaned bytes with the base. It always returns the original source. The added-lines reader retains its existing CRLF normalization. Coverage uses Bun's line numbers for the separators listed above.
+
+## Screens
+
+`hard-eng screen --base <address> --head <address> --route <path> --width <pixels>` opens each route of two running apps in a real browser and compares them. The caller starts both apps, on this machine and on two ports. No other check starts this command.
+
+- A new fault is a part that is too wide or cut off, a text with too little contrast, a touch target that is too small, an error of a script, or a script, stylesheet, image or other request that fails.
+- A fault that the base has in the same place is old. It is counted and does not block. The answer gives the reason for each new fault and the way to its element.
+- A page that cannot be measured is never a pass. The command then names the page and the reason, and judges nothing.
+- `--state <name>` after a route adds a screen that needs steps: `--click`, `--hover`, `--press` and `--fill`. The steps must change the page by more than a pointer on the element does. The page must look the same each time it opens, because a clock or a random text would look like the work of a dead button.
+- With `--browser` and a digest of each app, the captures are kept for the next run. A changed byte in the folder of the browser, in the tool, in this program or in an app makes them void. A browser file that only starts a browser in another folder does not tell when that browser changes.
+- The browser starts with empty settings, so the user's own agent-browser settings do not count.
 
 ## Dart tests, coverage and format
 
