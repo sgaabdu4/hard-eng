@@ -1,5 +1,6 @@
 //! Sets the versions in the package files and lets the pinned Bun write the lock. `bun update`
 //! is not used: it lays the package files out anew, and it leaves overrides and catalogs as they are.
+use super::above;
 use super::bun::{self, INSTALL};
 use super::manifest::{Form, moved};
 use super::moves::{Before, Step, Why};
@@ -35,15 +36,26 @@ pub(super) fn run(root: &Path, steps: &[Step<'_>]) -> Result<Vec<Option<Why>>, S
     }
     let bun = supply::program("bun")
         .map_err(|why| format!("{why}. Next step: run hard-eng tools install bun"))?;
-    let all: Vec<&Step> = steps.iter().collect();
-    match (attempt(root, &bun, &all)?, steps) {
-        (None, _) => Ok(steps.iter().map(|_| None).collect()),
-        (Some(why), [_]) => Ok(vec![Some(why)]),
-        (Some(_), _) => all
-            .into_iter()
-            .map(|step| attempt(root, &bun, &[step]))
-            .collect(),
+    let mut stops = BTreeMap::new();
+    for step in steps {
+        stops
+            .entry(step.folder)
+            .or_insert_with(|| above::stops(&bun, root, step.folder));
     }
+    let stop = |step: &Step| stops.get(step.folder).cloned().flatten();
+    let free: Vec<&Step> = steps.iter().filter(|step| stop(step).is_none()).collect();
+    let mut failed = match free.as_slice() {
+        [] => None,
+        free => attempt(root, &bun, free)?,
+    };
+    let (is_done, is_alone) = (failed.is_none(), free.len() == 1);
+    let one = |step: &Step<'_>| match stop(step) {
+        Some(why) => Ok(Some(vec![why])),
+        None if is_done => Ok(None),
+        None if is_alone => Ok(failed.take()),
+        None => attempt(root, &bun, &[step]),
+    };
+    steps.iter().map(one).collect()
 }
 
 /// An error means that the tree could not be put back.
