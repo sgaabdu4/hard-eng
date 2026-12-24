@@ -19,7 +19,7 @@ use std::sync::{OnceLock, PoisonError};
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
-const MANIFEST: &str = "package.json";
+pub(crate) const MANIFEST: &str = "package.json";
 pub const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 pub const TOOL_ENV: [(&str, &str); 3] = [
     ("DO_NOT_TRACK", "1"),

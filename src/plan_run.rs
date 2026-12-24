@@ -12,7 +12,7 @@ use crate::regression_run::{self, Ask, History, plain};
 use crate::service;
 use crate::test_calls::{self, Calls};
 use crate::verify::is_test_file;
-use crate::work::{CheckError, Summary, Tool, has_modules_folder};
+use crate::work::{CheckError, MANIFEST, Summary, Tool, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -352,6 +352,9 @@ impl Verifying<'_> {
             lines.extend(waits.iter().map(|wait| format!("{name}: waiting: {wait}")));
         }
         lines.extend(self.own_commits());
+        if !is_blocked && self.trees.head.contains(MANIFEST) {
+            lines.push(plan_text::limits());
+        }
         let rows = reading.rows().len();
         lines.push(if is_blocked {
             "hard-eng plan: the criteria file has faults. Fix the lines above, then run the same command again.".into()
