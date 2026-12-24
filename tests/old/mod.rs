@@ -692,6 +692,162 @@ fn a_request_that_brings_the_first_counts_owes_nothing() -> Fine {
 }
 
 #[test]
+fn a_request_cannot_make_its_own_new_findings_old() -> Fine {
+    let repo = plain("old-own")?;
+    put(&repo, "tests/pages.py", &waits(1..=10))?;
+    let base = commit(&repo)?;
+    put(&repo, "tests/pages.py", &waits(1..=40))?;
+    commit(&repo)?;
+    whole(&repo)?;
+    assert_eq!(old(&repo, &["start"])?.code, Some(0));
+    commit(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(
+        said.holds("the findings of the base commit"),
+        "{}",
+        said.text
+    );
+
+    let with_file = git(&repo.root, &["rev-parse", "HEAD"])?;
+    git(&repo.root, &["switch", "-q", "--detach", &base])?;
+    whole(&repo)?;
+    git(&repo.root, &["switch", "-q", "--detach", &with_file])?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let line = format!("{WAITS}: the first count is 40, and the base commit holds 10");
+    assert!(said.has(&line), "{}", said.text);
+    assert!(!said.holds("owes nothing"), "{}", said.text);
+
+    for (first, counted, code) in [(10, 0, 0), (9, 0, 0), (11, 0, 1), (10, 1, 1)] {
+        put(&repo, FILE, &entries(&[(WAITS, first, counted)]))?;
+        let said = old(&repo, &["--base", &base])?;
+        assert_eq!(said.code, Some(code), "{first} {counted}: {}", said.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn two_projects_of_one_repository_never_share_a_stored_run() -> Fine {
+    let mut repo = plain("old-two-projects")?;
+    let top = repo.root.clone();
+    put(&repo, "one/tests/pages.py", &waits(1..=2))?;
+    put(&repo, "two/tests/pages.py", &waits(1..=5))?;
+    commit(&repo)?;
+    repo.root = top.join("one");
+    whole(&repo)?;
+    repo.root = top.join("two");
+    let said = old(&repo, &["start"])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.holds("no finished run"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_moved_project_folder_keeps_its_first_counts() -> Fine {
+    let mut repo = plain("old-folder-move")?;
+    let top = repo.root.clone();
+    put(&repo, "apps/shop/tests/pages.py", &waits(1..=10))?;
+    commit(&repo)?;
+    repo.root = top.join("apps/shop");
+    let base = started(&repo)?;
+    repo.root = top.clone();
+    git(&repo.root, &["mv", "apps/shop", "apps/store"])?;
+    repo.root = top.join("apps/store");
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert!(
+        said.holds("apps/shop/hard-eng.old.json moved here"),
+        "{}",
+        said.text
+    );
+    assert!(said.has(&row(WAITS, [10, 0, 10, 9, 1])), "{}", said.text);
+    assert_eq!(old(&repo, &["count", "--base", &base])?.code, Some(0));
+    assert_eq!(
+        fs::read_to_string(repo.root.join(FILE))?,
+        entries(&[(WAITS, 10, 1)])
+    );
+    put(&repo, FILE, &entries(&[(WAITS, 30, 0)]))?;
+    put(&repo, "tests/pages.py", &waits(1..=30))?;
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base, "--kind", "hotfix"])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn first_counts_that_the_base_got_later_are_not_brought_by_the_branch() -> Fine {
+    let repo = plain("old-later")?;
+    put(&repo, "tests/pages.py", &waits(1..=10))?;
+    commit(&repo)?;
+    git(&repo.root, &["branch", "behind"])?;
+    let tip = started(&repo)?;
+    git(&repo.root, &["switch", "-q", "behind"])?;
+    git(&repo.root, &["checkout", "-q", &tip, "--", FILE])?;
+    put(&repo, "note.txt", "one\n")?;
+    commit(&repo)?;
+    let said = old(&repo, &["--base", &tip])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.holds("bring the branch up to date"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn present_files_with_no_stored_run_are_not_known_also_when_the_base_owes_nothing() -> Fine {
+    let repo = plain("old-unknown")?;
+    put(&repo, "tests/pages.py", &waits(1..=5))?;
+    let base = started(&repo)?;
+    put(&repo, "tests/pages.py", &waits(1..=50))?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(
+        said.holds("It is not known what this request must clear"),
+        "{}",
+        said.text
+    );
+    assert!(!said.holds("must clear 0"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_file_name_cannot_send_a_control_character() -> Fine {
+    let repo = plain("old-names")?;
+    put(&repo, "tests/a\u{1b}[31m.py", &waits(1..=2))?;
+    let base = started(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert!(
+        said.has(&format!("tests/a [31m.py:2 {WAITS}")),
+        "{:?}",
+        said.text
+    );
+    assert!(!said.text.contains('\u{1b}'), "{:?}", said.text);
+    Ok(())
+}
+
+#[test]
+fn the_space_around_a_line_is_no_part_of_a_finding_and_an_ignored_file_is_not_written() -> Fine {
+    let repo = plain("old-space")?;
+    put(&repo, ".gitignore", "hard-eng.old.json\n")?;
+    put(&repo, "tests/pages.py", &waits([1, 2]))?;
+    whole(&repo)?;
+    let said = old(&repo, &["start"])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.holds("Git ignores"), "{}", said.text);
+    fs::remove_file(repo.root.join(".gitignore"))?;
+    let base = started(&repo)?;
+    let inside = "from playwright.sync_api import Page\nif True:\n    page.wait_for_timeout(1)\n    page.wait_for_timeout(2)\n";
+    put(&repo, "tests/pages.py", inside)?;
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert!(
+        said.has("against the base: 0 findings gone, 0 new"),
+        "{}",
+        said.text
+    );
+    Ok(())
+}
+
+#[test]
 fn a_move_of_versions_owes_nothing_and_no_word_makes_another_change_one() -> Fine {
     let repo = plain("old-versions")?;
     let manifest = "tools/other/package.json";
@@ -737,7 +893,7 @@ fn a_move_of_versions_owes_nothing_and_no_word_makes_another_change_one() -> Fin
     assert_eq!(said.text, refused(&why));
     let said = old(&repo, &["--base", &base])?;
     assert_eq!(said.code, Some(1), "{}", said.text);
-    let line = "This request must clear 2 findings";
+    let line = "It is not known what this request must clear. For the findings of the base commit it is 2 findings";
     assert!(said.has(line), "{}", said.text);
     Ok(())
 }
