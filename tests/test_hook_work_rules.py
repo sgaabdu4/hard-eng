@@ -16,7 +16,6 @@ from test_hook_work import (
 )
 
 import hook_work
-import hook_work_case
 import hook_work_probes
 import hook_work_replay
 import hook_work_rules
@@ -33,9 +32,11 @@ def calls_of(series: Series, side: int) -> list[hook_work_rules.Calls]:
 
 
 def steady_of(series: Series) -> list[str]:
-    return hook_work_rules.steady_lines(
-        "session", *(calls_of(series, side) for side in range(3))
-    )
+    counted = hook_work_rules.SideRuns(hook_work.SIDES)
+    counted.functions = {
+        side: calls_of(series, at) for at, side in enumerate(hook_work.SIDES)
+    }
+    return hook_work_rules.steady_lines("session", [counted])
 
 
 @pytest.mark.parametrize(
@@ -362,7 +363,7 @@ def test_an_older_python_that_a_hook_starts_still_runs_and_counts(
     tmp_path: Path,
 ) -> None:
     for name, text in (
-        ("counter", hook_work_case.COUNTER.replace("co_qualname", "co_missing")),
+        ("counter", hook_work_probes.COUNTER.replace("co_qualname", "co_missing")),
         ("recorder", hook_work_probes.RECORDER.replace("monitoring", "missing")),
     ):
         folder = tmp_path / name
