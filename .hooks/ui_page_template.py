@@ -37,7 +37,7 @@ RE_EXPORT = re.compile(
 UNREAD_IMPORT = re.compile(
     r"""\b(?:import|export)\b[^;'"()]{0,2000}?\bfrom\s*['"]|\bimport\.meta\.glob|\brequire\.context\b"""
 )
-LOADED = re.compile(r"\b(?:import|require)\s*\(\s*([^)]*)\)")
+LOADED = re.compile(r"\b(?:import|require)\s*\(\s*([^()]*)")
 PLAIN_PATH = re.compile(r"""(['"`])([^'"`$]+)\1\s*,?\s*""")
 WORD = re.compile(r"[A-Za-z_$][\w$]*")
 DECLARED = re.compile(
@@ -167,6 +167,7 @@ class Project:
         self.modules: dict[str, Module] = {}
         self.provided: dict[str, dict[str, list[str]]] = {}
         self.parts: dict[str, list[str]] = {}
+        self.targets: dict[tuple[str, str, str], list[str] | None] = {}
         self.templates: dict[str, set[str]] = {}
         self.frames: dict[str, set[str]] = {}
         held = {
@@ -232,6 +233,12 @@ class Project:
         return self.provided[folder]
 
     def files_of(self, name: str, spec: str, part: str) -> list[str] | None:
+        key = (name, spec, part)
+        if key not in self.targets:
+            self.targets[key] = self.found_files(name, spec, part)
+        return self.targets[key]
+
+    def found_files(self, name: str, spec: str, part: str) -> list[str] | None:
         """The held files that an import names; none for an outside package or an asset, and None when this reader cannot tell."""
         spec = spec.partition("?")[0]
         if spec.endswith(TEXT_PAGES):
@@ -341,17 +348,23 @@ class Walk:
         self.open = False
         self.draws = False
         self.seen: set[tuple[str, str, bool]] = set()
+        self.next: list[tuple[str, str, bool]] = []
+
+    def start(self, name: str, part: str, shown: bool) -> None:
+        """Read a file and each file that it leads to, from a list and not by recursion: a chain of imports can be longer than Python's limit."""
+        self.next.append((name, part, shown))
+        while self.next and not self.open:
+            self.visit(*self.next.pop())
 
     def follow(self, name: str, spec: str, part: str, shown: bool) -> None:
         files = self.project.files_of(name, spec, part)
         if files is None or part in self.project.template_names:
             self.open = True
-        for file in files or ():
-            self.visit(file, part, shown)
+        self.next += [(file, part, shown) for file in files or ()]
 
     def visit(self, name: str, part: str, shown: bool) -> None:
         """Read the holder of one exported name (`default` too), or with `*` the whole file."""
-        if self.open or (name, part, shown) in self.seen:
+        if (name, part, shown) in self.seen:
             return
         self.seen.add((name, part, shown))
         held = self.project.templates.get(name)
@@ -429,8 +442,7 @@ class Walk:
         for part in sorted(module.unbound):
             holders = self.project.parts.get(part, [])
             self.open |= not holders
-            for file in holders:
-                self.visit(file, part, shown)
+            self.next += [(file, part, shown) for file in holders]
 
 
 def next_base(project: Project, name: str) -> str | None:
@@ -524,9 +536,9 @@ def page_template_findings(
         if not (usable := project.usable(name)):
             continue
         walk = Walk(project)
-        walk.visit(name, "default" if name.endswith(NEXT_SUFFIXES) else "*", True)
+        walk.start(name, "default" if name.endswith(NEXT_SUFFIXES) else "*", True)
         for layout in layouts:
-            walk.visit(layout, "*", False)
+            walk.start(layout, "*", False)
         if walk.draws and not walk.open:
             found.append(f"{name}: the page uses no template. Use {usable[0]}.")
     return found
