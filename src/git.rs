@@ -2295,7 +2295,36 @@ impl ChangedText {
     }
 }
 
-/// The wanted files of a change that hold text. A file that only moved is not among them.
+/// The wanted files that a change adds or changes. A file that only moved is not among them.
+fn filled(entries: &[(Entry, String)], is_wanted: impl Fn(&str) -> bool) -> Vec<&(Entry, String)> {
+    let gone: BTreeSet<&str> = entries
+        .iter()
+        .filter(|(entry, _)| entry.status == 'D')
+        .map(|(entry, _)| entry.src_sha.as_str())
+        .collect();
+    let is_filled = |(entry, object): &&(Entry, String)| {
+        !has_no_lines(entry)
+            && is_wanted(&entry.path)
+            && !(entry.status == 'A' && gone.contains(object.as_str()))
+    };
+    entries.iter().filter(is_filled).collect()
+}
+
+/// The path and the new bytes of each wanted file of a change.
+pub(crate) fn blobs_between(
+    root: &Path,
+    from: &str,
+    to: &str,
+    is_wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+    let entries = entries_between(root, from, to)?;
+    let wanted = filled(&entries, is_wanted);
+    let ids: Vec<&str> = wanted.iter().map(|(_, object)| object.as_str()).collect();
+    let paths = wanted.iter().map(|(entry, _)| entry.path.clone());
+    Ok(paths.zip(blobs(root, &ids)?).collect())
+}
+
+/// The wanted files of a change that hold text.
 pub(crate) fn texts_between(
     root: &Path,
     from: &str,
@@ -2303,19 +2332,7 @@ pub(crate) fn texts_between(
     is_wanted: impl Fn(&str) -> bool,
 ) -> Result<Vec<ChangedText>, GitError> {
     let entries = entries_between(root, from, to)?;
-    let gone: BTreeSet<&str> = entries
-        .iter()
-        .filter(|(entry, _)| entry.status == 'D')
-        .map(|(entry, _)| entry.src_sha.as_str())
-        .collect();
-    let wanted: Vec<_> = entries
-        .iter()
-        .filter(|(entry, object)| {
-            !has_no_lines(entry)
-                && is_wanted(&entry.path)
-                && !(entry.status == 'A' && gone.contains(object.as_str()))
-        })
-        .collect();
+    let wanted = filled(&entries, is_wanted);
     let ids: Vec<&str> = wanted
         .iter()
         .flat_map(|(entry, object)| {

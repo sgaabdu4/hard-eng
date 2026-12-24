@@ -12,6 +12,7 @@ use written::{without, written};
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::hidden_errors;
+use crate::made_images;
 use crate::model_calls;
 use crate::record::decimal;
 use crate::review::{
@@ -1109,6 +1110,7 @@ Write a file name from the top folder as in the list of changed files. In a name
     };
     out.push_str(&hidden_errors::question(top, seen, head)?);
     out.push_str(&model_calls::questions(root, top, seen, head)?);
+    out.push_str(&made_images::question(top, seen, head)?);
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {
         let note = if own.contains(&path) {
