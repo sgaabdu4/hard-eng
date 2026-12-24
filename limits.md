@@ -335,8 +335,11 @@
 - Only the root `bunfig.toml` can ask for more than three days. A duration written as text, such as `"3d"`, is refused, although Bun reads it.
 - An entry of the lock counts as new when its name, version or integrity is not in the base lock. The age is measured with the clock of the machine. The lookups run one after another.
 
-## Limits of one package
+## Limits of one package and of test settings
 
+- `coverageThreshold` is refused, because a run of a part of the tests does not meet a threshold for all of them. The rule for changed lines stands in its place.
+- A test file that the project leaves out on purpose with `pathIgnorePatterns`, for example in vendored code, runs and can fail. Rename such a file, or move it out of the project.
+- `Bun.spawn` of `bun test` inside a test reads the `bunfig.toml` of the project, not the copy.
 - A tool file of the project, such as `eslint.config.js` or `vite.config.ts`, is source of the one package. It must be in the compiled files of a `tsconfig.json`, and a changed line of it needs a test that loads it.
 - A test file below the root that Git ignores, for example a built copy in `dist`, runs too and can fail.
 - A project of one package whose last source file is in another language than JavaScript or TypeScript, for example only `.vue`, has nothing that a test is owed for.

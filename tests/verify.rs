@@ -273,12 +273,12 @@ fn a_changed_file_with_no_executable_line_is_not_refused() -> Result<(), Box<dyn
 }
 
 #[test]
-fn a_project_setting_that_hides_a_source_file_from_the_coverage_report_is_refused()
+fn a_project_setting_that_hides_a_source_file_from_the_coverage_report_hides_no_finding()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("covered-hidden")?;
     repo.append(
         "packages/shared/src/list.ts",
-        "\nexport const touched = 1;\n",
+        "\nexport function untested(value: number): number {\n  return value + 1;\n}\n",
     )?;
     repo.append(
         "bunfig.toml",
@@ -287,8 +287,7 @@ fn a_project_setting_that_hides_a_source_file_from_the_coverage_report_is_refuse
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
-    assert!(errors.contains("coveragePathIgnorePatterns"), "{errors}");
-    assert!(errors.contains("bunfig.toml"), "{errors}");
+    assert!(errors.contains("no test reaches this line"), "{errors}");
     Ok(())
 }
 
@@ -392,11 +391,11 @@ fn a_test_file_that_cannot_load_is_refused_and_named() -> Result<(), Box<dyn Err
 }
 
 #[test]
-fn a_project_setting_that_hides_a_test_file_is_refused() -> Result<(), Box<dyn Error>> {
+fn a_project_setting_that_hides_a_test_file_hides_no_failure() -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-hidden")?;
     repo.append(
-        "packages/shared/src/money.ts",
-        "\nexport const touched = 1;\n",
+        "packages/shared/src/money.test.ts",
+        "\ntest(\"a planted failure\", () => {\n  expect(1).toBe(2);\n});\n",
     )?;
     repo.append(
         "bunfig.toml",
@@ -405,8 +404,7 @@ fn a_project_setting_that_hides_a_test_file_is_refused() -> Result<(), Box<dyn E
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
-    assert!(errors.contains("pathIgnorePatterns"), "{errors}");
-    assert!(errors.contains("bunfig.toml"), "{errors}");
+    assert!(errors.contains("money.test.ts:17 (js-test)"), "{errors}");
     Ok(())
 }
 
@@ -1319,19 +1317,15 @@ fn a_package_inside_a_package_that_holds_its_own_bunfig_is_refused_by_name()
 }
 
 #[test]
-fn a_test_table_key_outside_the_two_supported_ones_is_refused_by_name() -> Result<(), Box<dyn Error>>
-{
+fn a_test_table_key_outside_the_supported_ones_is_refused_by_name() -> Result<(), Box<dyn Error>> {
     let forms = [
-        ("[test]\ncoverage = false\n", "coverage"),
+        ("[test]\nrerunEach = 2\n", "rerunEach"),
+        ("test.rerunEach = 2\n", "rerunEach"),
+        ("test = { rerunEach = 2 }\n", "rerunEach"),
         (
-            "[test]\ncoverageReporter = [\"text\"]\n",
-            "coverageReporter",
+            "[test]\npreload = [\"./setup.ts\"]\nroot = \"src\"\n",
+            "key root",
         ),
-        ("[test]\ncoverageDir = \"other\"\n", "coverageDir"),
-        ("[test.reporter]\njunit = \"x.xml\"\n", "reporter"),
-        ("test.coverage = false\n", "coverage"),
-        ("test = { coverage = false }\n", "coverage"),
-        ("[test]\npreload = [\"./setup.ts\"]\nsmol = true\n", "smol"),
         ("test = 1\n", "not a table"),
         ("[test]\npreload = [\"./a.ts\"\n", "cannot be checked"),
     ];
@@ -1349,15 +1343,15 @@ fn a_test_table_key_outside_the_two_supported_ones_is_refused_by_name() -> Resul
         }
     }
     let repo = ready("verify-test-keys-root")?;
-    repo.append("bunfig.toml", "\n[test]\ncoverage = false\n")?;
+    repo.append("bunfig.toml", "\n[test]\nrerunEach = 2\n")?;
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1));
     let errors = text(&out.stderr);
     assert!(
-        errors.contains("bunfig.toml holds the key coverage"),
+        errors.contains("bunfig.toml holds the key rerunEach"),
         "{errors}"
     );
-    assert!(errors.contains("only the key preload"), "{errors}");
+    assert!(errors.contains("only these keys: clearMocks"), "{errors}");
     Ok(())
 }
 

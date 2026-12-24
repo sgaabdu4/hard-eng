@@ -454,6 +454,24 @@ fn a_package_with_its_own_settings_runs_its_test_with_them() -> Tested {
 }
 
 #[test]
+fn a_setting_that_hides_the_test_or_its_failure_does_not_reach_the_old_run() -> Tested {
+    let project = Project::new("plan-hiding-settings")?;
+    project.commit(&[
+        (CRITERIA, &criteria(&[total_row()])),
+        (
+            "packages/app/bunfig.toml",
+            "[test]\npathIgnorePatterns = [\"**\"]\nretry = 3\n[test.reporter]\njunit = \"own.xml\"\n",
+        ),
+        (TEST, &plain_test()),
+    ])?;
+    project.commit(&[(FIX, FIXED)])?;
+    project
+        .plan("verify")?
+        .says(0, &["row 1 (total-is-kept): proved"]);
+    Ok(())
+}
+
+#[test]
 fn an_old_commit_whose_packages_cannot_be_installed_leaves_its_row_owed() -> Tested {
     let project = Project::new("plan-no-install")?;
     project.commit(&[

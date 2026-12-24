@@ -17,6 +17,56 @@ pub fn preloads(text: &str) -> Result<Vec<Found>, String> {
 
 pub const TEST_KEY: &str = "preload";
 
+/// Bun gives these to the tests as the project wrote them.
+const KEPT: [&str; 11] = [
+    "clearMocks",
+    "concurrentTestGlob",
+    "environment",
+    "mockReset",
+    "randomize",
+    "restoreMocks",
+    "seed",
+    "smol",
+    "unstubEnvs",
+    "unstubGlobals",
+    TEST_KEY,
+];
+
+/// Bun prefers most of these to the flags of the program, so the program leaves them out.
+const LEFT_OUT: [&str; 10] = [
+    "coverage",
+    "coverageDir",
+    "coverageIgnoreSourcemaps",
+    "coveragePathIgnorePatterns",
+    "coverageReporter",
+    "coverageSkipTestFiles",
+    "onlyFailures",
+    "pathIgnorePatterns",
+    "reporter",
+    "retry",
+];
+
+pub fn test_keys() -> String {
+    let mut all = [&KEPT[..], &LEFT_OUT[..]].concat();
+    all.sort_unstable();
+    all.join(", ")
+}
+
+/// The settings as JSON for the test start, when the file holds a key that is left out.
+pub fn for_tests(text: &str) -> Result<Option<String>, String> {
+    let mut all: serde_json::Value =
+        toml::from_str(text).map_err(|_| "the file does not parse as TOML".to_owned())?;
+    let Some(test) = all
+        .get_mut("test")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return Ok(None);
+    };
+    let before = test.len();
+    test.retain(|key, _| !LEFT_OUT.contains(&key.as_str()));
+    Ok((test.len() < before).then(|| all.to_string()))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TestIssue {
     Key(String),
@@ -56,6 +106,7 @@ pub fn test_table_issue(text: &str) -> Result<Option<TestIssue>, String> {
         let issue = match key.get_ref().as_ref() {
             TEST_KEY => preload_value_issue(entry.get_ref()),
             "timeout" => Some(TestIssue::IgnoredTimeout),
+            known if KEPT.contains(&known) || LEFT_OUT.contains(&known) => None,
             other => Some(TestIssue::Key(other.to_owned())),
         };
         if issue.is_some() {
