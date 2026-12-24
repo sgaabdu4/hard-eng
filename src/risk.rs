@@ -14,7 +14,8 @@ pub const LIMIT: u32 = 30;
 const SETTINGS: &str = r#"{
   "sealed": true,
   "failOnParseError": true,
-  "health": { "maxCyclomatic": 0, "maxCognitive": 0 }
+  "ignorePatterns": ["!**/build/**", "!**/dist/**", "!**/coverage/**", "!**/*.min.js"],
+  "health": { "maxCyclomatic": 0, "maxCognitive": 0, "inlineThresholdOverrides": false }
 }
 "#;
 
@@ -27,7 +28,6 @@ struct Report {
     version: String,
     findings: Vec<Function>,
     summary: Summary,
-    #[serde(default)]
     workspace_diagnostics: Vec<Diagnostic>,
 }
 
@@ -41,6 +41,7 @@ struct Summary {
 struct Function {
     path: String,
     line: u32,
+    col: u32,
     line_count: u32,
     cyclomatic: u32,
 }
@@ -98,7 +99,7 @@ fn scored(
     }
     let unloaded = BTreeMap::new();
     for (file, mut functions) in files {
-        functions.sort_by_key(|one| (one.line, std::cmp::Reverse(one.end())));
+        functions.sort_by_key(|one| (one.line, std::cmp::Reverse(one.end()), one.col));
         let hits = cover.get(file).unwrap_or(&unloaded);
         for (function, lines) in functions.iter().zip(own_lines(&functions, hits)) {
             if let Some(rule) = fault(function.cyclomatic, &lines) {
