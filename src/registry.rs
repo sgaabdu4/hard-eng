@@ -34,7 +34,22 @@ pub(crate) fn elsewhere(address: &str) -> Option<String> {
     let host = rest.map_or(address, |rest| {
         rest.split(['/', '?', '#', '\\']).next().unwrap_or(rest)
     });
-    (rest.is_none() || !PUBLIC_HOSTS.contains(&host)).then(|| host.to_owned())
+    // A login stands before the last `@`, and it is not for a line or a stored copy.
+    let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+    if rest.is_some() && PUBLIC_HOSTS.contains(&host) {
+        return None;
+    }
+    let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-._:[]".contains(&byte);
+    let has_port = |(_, port): (&str, &str)| port.bytes().all(|byte| byte.is_ascii_digit());
+    let is_read = rest.is_some()
+        && host.bytes().all(is_plain)
+        && (host.ends_with(']') || host.rsplit_once(':').is_none_or(has_port));
+    let shown = if is_read {
+        host
+    } else {
+        "an address that is not read"
+    };
+    Some(shown.to_owned())
 }
 
 pub(crate) fn is_public(registry: &str) -> bool {

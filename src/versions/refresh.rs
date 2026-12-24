@@ -4,6 +4,7 @@ use super::store::{self, Copy};
 use super::tell::Said;
 use super::tools::{self, Source};
 use super::tree::{From, Held, Tree};
+use super::words::safe;
 use super::{actions, bun, packages};
 use crate::cli;
 use crate::git;
@@ -159,7 +160,7 @@ fn ask_all(root: &Path, asked: &Asked<'_>, read: u64) -> Result<Names, String> {
 /// The words of a registry are data: one line, and not without an end.
 pub(super) fn cut(why: &str) -> String {
     const WIDTH: usize = 400;
-    let line = plain::one_line(why);
+    let line = safe(&plain::one_line(why));
     match line.char_indices().nth(WIDTH) {
         Some((at, _)) => format!("{}...", line.get(..at).unwrap_or_default()),
         None => line,

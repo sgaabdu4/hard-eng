@@ -200,13 +200,11 @@ pub(super) fn ask(
     answer(name, &String::from_utf8(run.stdout).unwrap_or_default())
 }
 
-/// The first words of Bun without an address, because that can hold a password.
+/// The first line of Bun that is no warning. The caller takes the login out of an address.
 fn cause(said: &str) -> &str {
     let mut lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
     let first = lines.clone().find(|line| !line.starts_with("warn"));
-    let words = first
+    first
         .or_else(|| lines.next_back())
-        .unwrap_or("Bun said nothing");
-    let words = words.split_once("http").map_or(words, |(words, _)| words);
-    words.trim_end_matches([' ', ':', '"', '\''])
+        .unwrap_or("Bun said nothing")
 }

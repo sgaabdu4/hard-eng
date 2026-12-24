@@ -162,26 +162,7 @@ fn install(program: &Path, folder: &Path, young: &[&str]) -> Result<(), Why> {
         .filter(|line| !line.trim().is_empty())
         .collect();
     let from = lines.len().saturating_sub(SHOWN);
-    Err(lines
-        .iter()
-        .skip(from)
-        .map(|line| cut(&without_secrets(line)))
-        .collect())
-}
-
-/// An address can hold a name with a password, or a key behind the question mark.
-fn without_secrets(line: &str) -> String {
-    let word = |word: &str| {
-        let Some((scheme, rest)) = word.split_once("://") else {
-            return word.to_owned();
-        };
-        let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
-        let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
-        let path = path.split(['?', '#']).next().unwrap_or_default();
-        format!("{scheme}://{host}/{path}")
-    };
-    let words: Vec<String> = line.split(' ').map(word).collect();
-    words.join(" ")
+    Err(lines.iter().skip(from).map(|line| cut(line)).collect())
 }
 
 fn stays_behind(root: &Path, steps: &[&Step<'_>]) -> Result<(), String> {
