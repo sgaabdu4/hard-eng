@@ -4,7 +4,6 @@ use crate::jobs;
 use crate::key::{self, Disk};
 use crate::origin;
 use crate::owed;
-use crate::project::Project;
 use crate::record::{Outcome, Record};
 use crate::store::{self, Store};
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -249,8 +248,7 @@ impl Subject<'_> {
         let build = env!("PROGRAM_BUILD");
         let list = crate::supply::list_word();
         // Two branches can end in one tree, and the secrets job reads how they came there.
-        let named = Project::base_branch(self.root).ok()?;
-        let passed = git::passed(self.root, self.base, named.as_deref()).ok()?;
+        let passed = git::passed(self.root, self.base, true).ok()?;
         let parts = (
             (build, self.base, self.tree, digest),
             (kept, list, dart, passed),

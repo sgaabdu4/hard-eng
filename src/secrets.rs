@@ -1,6 +1,7 @@
 use crate::address;
 use crate::first_scan;
 use crate::git::{self, Added, Earlier};
+use crate::named_value::{self, beside_its_name};
 use crate::plain;
 use crate::private::PrivateFolder;
 use crate::private_text;
@@ -49,6 +50,7 @@ const STRIPE: &str = "betterleaks.stripe-access-token";
 const OWN_STRIPE: &str = "hard-eng.stripe-key";
 const KEY_STORE: &str = "hard-eng.pkcs12-file";
 const PASSWORD: &str = "hard-eng.password";
+const FIREBASE: &str = "betterleaks.gcp-api-key";
 /// The endings of program text. Settings in a folder of tests can hold a password that works.
 const PROGRAM_TEXT: [&str; 22] = [
     "c", "cjs", "cpp", "cs", "cts", "dart", "ex", "exs", "go", "java", "js", "jsx", "kt", "mjs",
@@ -121,8 +123,11 @@ pub struct File {
     pub named: bool,
     /// `None`: the changed lines are not known, so every finding in the file counts.
     pub added: Option<BTreeSet<u32>>,
-    /// The commit of the branch that holds this state of the file, when the working tree does not.
+    /// The commit of the branch that holds this state of the file, when the working tree does not,
+    /// or zeros for a staged one.
     pub commit: Option<String>,
+    /// The copy holds only the path of the file.
+    pub is_name: bool,
 }
 
 impl File {
@@ -403,10 +408,13 @@ impl Place {
     }
 }
 
-/// The lines of the copies with a password in an address.
-fn addresses<'a>(results: &'a [Finding], copies: &Path) -> BTreeMap<(&'a str, u32), String> {
+/// The lines of the copies whose value decides whether they count: a password in an address, and
+/// what stands under a common name of a key.
+fn read_lines<'a>(results: &'a [Finding], copies: &Path) -> BTreeMap<(&'a str, u32), String> {
     let mut wanted: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
-    let found = results.iter().filter(|finding| finding.rule_id == ADDRESS);
+    let is_read =
+        |finding: &&Finding| [ADDRESS, first_scan::GENERIC].contains(&finding.rule_id.as_str());
+    let found = results.iter().filter(is_read);
     for place in found.flat_map(|finding| &finding.locations) {
         let line = place.physical_location.region.start_line;
         wanted.entry(place.uri()).or_default().insert(line);
@@ -431,11 +439,19 @@ fn places(
     copies: &Path,
     window: impl Fn(&str) -> u32,
 ) -> Result<Places, String> {
-    let addresses = addresses(results, copies);
+    let lines = read_lines(results, copies);
     let is_local = |place: &Place| {
         let region = &place.physical_location.region;
-        let line = addresses.get(&(place.uri(), region.start_line))?;
+        let line = lines.get(&(place.uri(), region.start_line))?;
         address::is_local(line, region.start_column, region.end_column)
+    };
+    let is_id = |place: &Place, path: &str| {
+        let region = &place.physical_location.region;
+        let line = lines.get(&(place.uri(), region.start_line))?;
+        let start = address::offset(line, region.start_column)?;
+        let end = address::offset(line, region.end_column)?;
+        let is_one_line = region.start_line == region.end_line;
+        Some(is_one_line && named_value::is_made_up_id(line, start, end, is_test_code(path)))
     };
     let mut before = BTreeSet::new();
     let mut now = Vec::new();
@@ -459,6 +475,8 @@ fn places(
             let is_made_up = match finding.rule_id.as_str() {
                 ADDRESS => is_local(place) == Some(true),
                 PASSWORD => is_example(&file.path),
+                first_scan::GENERIC => is_id(place, &file.path) == Some(true),
+                FIREBASE => has_firebase_name(&file.path),
                 _ => false,
             };
             if !is_made_up {
@@ -484,10 +502,15 @@ fn places(
             }
             _ => None,
         };
+        let rule = if file.is_name {
+            format!("{rule} in the name of the file or of a folder")
+        } else {
+            rule.to_owned()
+        };
         places.insert((
             file.path.clone(),
             line,
-            named_in(rule, file.commit.as_deref()),
+            named_in(&rule, file.commit.as_deref()),
         ));
     }
     // The own rule is for the made-up keys that the filters of the scanner drop.
@@ -503,12 +526,17 @@ fn places(
 }
 
 /// The line belongs to the file in that commit, which a push sends also when a later one takes the
-/// secret out.
+/// secret out, or to its staged text.
 fn named_in(rule: &str, commit: Option<&str>) -> String {
     match commit.map(|commit| commit.get(..12).unwrap_or(commit)) {
+        Some(_) if commit == Some(git::STAGED) => {
+            format!(
+                "{rule} in the staged text, which the next commit takes: run `git add` for the repaired file"
+            )
+        }
         Some(commit) => {
             format!(
-                "{rule} in commit {commit}, which a push still sends: rewrite that commit. If other people build on its branch, name the branch as `base_branch` in hard-eng.json"
+                "{rule} in commit {commit}, which a push still sends: rewrite that commit. If other people build on its branch, name the branch as `base_branch` in the hard-eng.json of that branch"
             )
         }
         None => rule.to_owned(),
@@ -526,6 +554,18 @@ fn is_example(path: &str) -> bool {
             .skip(1)
             .any(|folder| folder == "skills");
     is_skill_text || is_test_code(&path)
+}
+
+/// The files that Firebase writes for an app. Its key goes out with each app and opens nothing by
+/// itself, and the build reads the file from the project.
+fn has_firebase_name(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    [
+        "google-services.json",
+        "GoogleService-Info.plist",
+        "firebase_options.dart",
+    ]
+    .contains(&name)
 }
 
 fn is_test_code(path: &str) -> bool {
@@ -780,6 +820,7 @@ fn copy_changes(
                 named,
                 added: lines.clone(),
                 commit: commit.map(str::to_owned),
+                is_name: false,
             };
             let name = file.copy_name();
             if named {
@@ -794,6 +835,24 @@ fn copy_changes(
                 }
             }
             files.push(file);
+            if let Some(again) = beside_its_name(&text) {
+                let copy = read_as_is(&again);
+                let number = files.len();
+                write(folder, &format!("n/{number}"), &copy)?;
+                let old = lines.as_ref().and_then(|lines| without(&text, lines));
+                if let Some(old) = old {
+                    let old = beside_its_name(&old).unwrap_or(old);
+                    write(folder, &format!("m/{number}"), &read_as_is(&old))?;
+                }
+                files.push(File {
+                    path: path.to_owned(),
+                    size: copy.len() as u64,
+                    named: false,
+                    added: lines.clone(),
+                    commit: commit.map(str::to_owned),
+                    is_name: false,
+                });
+            }
             if let Some(text) = without_zeros(&text) {
                 here.extend(database_addresses(path, &text, None));
                 let copy = read_as_is(&text);
@@ -804,13 +863,33 @@ fn copy_changes(
                     named: false,
                     added: None,
                     commit: commit.map(str::to_owned),
+                    is_name: false,
                 });
             }
+        }
+        if can_hold_a_key(path) {
+            let copy = read_as_is(format!("{path}\n").as_bytes());
+            write(folder, &format!("n/{}", files.len()), &copy)?;
+            files.push(File {
+                path: path.to_owned(),
+                size: copy.len() as u64,
+                named: false,
+                added: None,
+                commit: commit.map(str::to_owned),
+                is_name: true,
+            });
         }
         let place = |(path, line, rule): (_, _, String)| (path, line, named_in(&rule, commit));
         own.extend(here.into_iter().map(place));
     }
     Ok((files, own))
+}
+
+/// A key has at least 16 letters and digits in one piece, and it has a digit.
+fn can_hold_a_key(path: &str) -> bool {
+    let is_part = |one: char| one.is_ascii_alphanumeric() || one == '_' || one == '-';
+    path.split(|one| !is_part(one))
+        .any(|part| part.len() >= 16 && part.contains(|one: char| one.is_ascii_digit()))
 }
 
 /// Kingfisher drops such an address when its own database code cannot read a parameter of it.

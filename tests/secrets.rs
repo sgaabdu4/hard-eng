@@ -50,6 +50,7 @@ fn changed(path: &str, size: u64, lines: &[u32]) -> File {
         named: true,
         added: Some(lines.iter().copied().collect()),
         commit: None,
+        is_name: false,
     }
 }
 
