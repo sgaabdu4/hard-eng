@@ -289,6 +289,29 @@ fn a_must_fix_point_blocks_and_a_second_one_in_the_same_file_changes_the_approac
 }
 
 #[test]
+fn a_later_brief_lists_the_repaired_points_and_no_declined_one() -> Tested {
+    let lab = Lab::new("review-repaired")?;
+    let part = "in a part that the change can do without";
+    assert!(!lab.review(&[])?.out.contains(part));
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.commit("a.txt", "second\n")?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains(part), "{brief:?}");
+    assert!(!brief.out.contains("Repaired point"), "{brief:?}");
+    lab.reply(&must_fix("base.txt"))?;
+    lab.review(&["--decline", "2", "--reason", "It is right."])?;
+    lab.commit("a.txt", "third\n")?;
+    let brief = lab.review(&[])?;
+    let told = "\nRepaired point 1 a.txt:1\n  claim: It is wrong.\n";
+    assert!(brief.out.contains(told), "{brief:?}");
+    assert!(!brief.out.contains("Repaired point 2"), "{brief:?}");
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("a.txt", "fourth\n")?;
+    assert!(!lab.review(&[])?.out.contains("Repaired point 2"));
+    Ok(())
+}
+
+#[test]
 fn a_must_fix_point_in_another_file_is_a_repair() -> Tested {
     let lab = Lab::new("review-other-file")?;
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
@@ -534,7 +557,7 @@ fn a_later_brief_names_the_new_commits_as_the_focus() -> Tested {
     assert!(brief.out.contains(&focus), "{brief:?}");
     assert!(brief.out.contains("\n  a.txt\n"));
     lab.git(&["commit", "-q", "--allow-empty", "-m", "empty"])?;
-    lab.reply(NONE)?.is(0, "clean");
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
     lab.git(&["commit", "-q", "--allow-empty", "-m", "empty"])?;
     assert!(lab.review(&[])?.out.contains("They change:\n  no file\n"));
     lab.git(&["switch", "-q", "main"])?;
@@ -550,11 +573,129 @@ fn a_later_brief_names_the_new_commits_as_the_focus() -> Tested {
 }
 
 #[test]
+fn a_clean_review_holds_while_the_change_stays_the_same_on_another_base() -> Tested {
+    let lab = Lab::new("review-holds")?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    let read = lab.head()?;
+    let holds = |said: Said| {
+        said.is(0, "clean");
+        let told = format!("The clean review of {read} holds");
+        assert!(said.out.contains(&told), "{said:?}");
+    };
+    lab.git(&["reset", "-q", "--soft", "HEAD~1"])?;
+    lab.git(&["commit", "-q", "--amend", "-m", "joined"])?;
+    holds(lab.review(&[])?);
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", "one\ntwo\nthree\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    let before = lab
+        .stored()?
+        .iter()
+        .map(fs::read)
+        .collect::<Result<Vec<_>, _>>()?;
+    holds(lab.review(&[])?);
+    let after = lab
+        .stored()?
+        .iter()
+        .map(fs::read)
+        .collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(before, after, "a read stores nothing");
+    let rebased = lab.head()?;
+    write(&lab.root, "base.txt", "one\ntwo\nthree\nfour\n")?;
+    lab.git(&["commit", "-q", "-a", "--amend", "-m", "more than the join"])?;
+    lab.review(&[])?.is_brief(2);
+    lab.git(&["reset", "-q", "--hard", &rebased])?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("a.txt", "of the base\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "-X", "theirs", "main"])?;
+    lab.review(&[])?.is_brief(2);
+    Ok(())
+}
+
+#[test]
+fn a_clean_review_holds_for_a_branch_that_was_put_together_again_from_its_base() -> Tested {
+    let lab = Lab::new("review-again")?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["reset", "-q", "--soft", "main"])?;
+    lab.git(&["commit", "-q", "-m", "joined"])?;
+    lab.review(&[])?.is(0, "clean");
+    lab.commit("b.txt", "c\n")?;
+    lab.review(&[])?.is_brief(1);
+    Ok(())
+}
+
+#[test]
+fn an_open_point_on_the_same_change_goes_before_an_older_clean_review() -> Tested {
+    let lab = Lab::new("review-open-same")?;
+    lab.reply(NONE)?.is(0, "clean");
+    let moved = |text: &str, own: &str| -> Tested {
+        lab.git(&["switch", "-q", "main"])?;
+        lab.commit("base.txt", text)?;
+        lab.git(&["switch", "-q", own])?;
+        lab.git(&["rebase", "-q", "main"])?;
+        Ok(())
+    };
+    moved("two\n", "work")?;
+    lab.review(&[])?.is(0, "clean");
+    lab.git(&["switch", "-q", "-c", "other"])?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "-c", "second"])?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    moved("three\n", "work")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    for branch in ["other", "second"] {
+        let told = format!(
+            "\nThe rounds of the branch {branch} read the same change and have an open must-fix point.\n  must fix: a.txt:1\n  claim: It is wrong.\n"
+        );
+        assert!(brief.out.contains(&told), "{brief:?}");
+    }
+    lab.reply(NONE)?.is(0, "clean");
+    moved("four\n", "work")?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_conflict_that_a_setting_of_the_project_hides_ends_a_clean_review() -> Tested {
+    let lab = Lab::new("review-union")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(".gitattributes", "*.txt merge=union\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("base.txt", "mine\ntwo\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", "theirs\ntwo\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    assert_eq!(lab.git(&["show", "HEAD:base.txt"])?, "theirs\nmine\ntwo");
+    lab.review(&[])?.is_brief(2);
+    Ok(())
+}
+
+#[test]
+fn a_review_with_an_open_point_does_not_hold_on_another_base() -> Tested {
+    let lab = Lab::new("review-open-moved")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", "one\ntwo\nthree\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.review(&[])?.is_brief(2);
+    Ok(())
+}
+
+#[test]
 fn a_brief_says_only_what_happened_since_the_last_round() -> Tested {
     let lab = Lab::new("review-since")?;
     let older = lab.head()?;
     lab.commit("b.txt", "b\n")?;
-    lab.reply(NONE)?.is(0, "clean");
+    lab.reply(&must_fix("b.txt"))?.is(1, "repair");
     let read = lab.head()?;
     let main = lab.git(&["rev-parse", "main"])?;
     let brief = lab.review_on("HEAD~1", &[])?;
@@ -565,7 +706,8 @@ fn a_brief_says_only_what_happened_since_the_last_round() -> Tested {
     let back = format!("HEAD went back to a commit before the last read head {read}, so read");
     assert!(brief.out.contains(&back), "{brief:?}");
     lab.git(&["reset", "-q", "--hard", &read])?;
-    lab.git(&["commit", "-q", "--amend", "-m", "other words"])?;
+    write(&lab.root, "b.txt", "other\n")?;
+    lab.git(&["commit", "-q", "-a", "--amend", "-m", "other words"])?;
     let brief = lab.review(&[])?;
     let lost = format!("HEAD does not hold the last read head {read}, as after a rebase");
     assert!(brief.out.contains(&lost), "{brief:?}");
@@ -716,6 +858,8 @@ fn the_rounds_belong_to_one_branch_of_one_repository() -> Tested {
     lab.start(&["review", "--base", "origin/main", "--root", to])?
         .is_brief(1);
     lab.git(&["switch", "-q", "-c", "other"])?;
+    lab.review(&[])?.is(0, "clean");
+    lab.commit("b.txt", "b\n")?;
     lab.review(&[])?.is_brief(1);
     let tree = lab.replies.join("tree");
     let tree = hard_eng::git::path_text(&tree)?;
@@ -1061,6 +1205,8 @@ fn a_round_with_an_old_base_does_not_hide_the_rounds_after_a_landing() -> Tested
     assert!(brief.out.contains("\nPoint 1 (must fix) b.txt:1\n"));
     lab.review(&["--decline", "1", "--reason", "Old."])?
         .is(1, "new round needed");
+    lab.review(&[])?.is(0, "clean");
+    lab.commit("d.txt", "d\n")?;
     let brief = lab.review(&[])?;
     brief.is_brief(2);
     assert!(

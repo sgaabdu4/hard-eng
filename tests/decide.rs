@@ -1459,6 +1459,59 @@ fn a_review_that_is_older_than_the_last_commit_is_refused_with_the_other_reasons
 }
 
 #[test]
+fn a_clean_review_counts_after_a_rebase_that_changes_no_line_of_it() -> Result<(), Box<dyn Error>> {
+    let case = unread("decide-rebased")?;
+    case.review("[]")?;
+    let root = case.repo.root.clone();
+    let read = case.head.clone();
+    let root_git = |words: &[&str]| git(&root, words);
+    let onto_a_newer_base = |mut case: Case, file: &str| -> Result<Case, Box<dyn Error>> {
+        let from = case.repo.base.clone();
+        git(&root, &["checkout", "-q", "--detach", &from])?;
+        fs::write(root.join(file), "export const other = 1;\n")?;
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-q", "-m", "another landing"])?;
+        case.repo.base = git(&root, &["rev-parse", "HEAD"])?;
+        let onto = case.repo.base.clone();
+        let rebase = [
+            "rebase", "-q", "-X", "theirs", "--onto", &onto, &from, &case.head,
+        ];
+        git(&root, &rebase)?;
+        case.head = git(&root, &["rev-parse", "HEAD"])?;
+        case.tree = git(&root, &["rev-parse", "HEAD^{tree}"])?;
+        git(&root, &["checkout", "-q", "--detach", &onto])?;
+        Ok(case)
+    };
+    let case = onto_a_newer_base(case, "packages/shared/src/other.ts")?;
+    judged(&case)?.allows("Review: the stored review");
+    // The branch has rounds of its own with an open point, and nothing shows that the point is gone.
+    root_git(&["checkout", "-q", "-B", "older", &read])?;
+    fs::write(root.join("left.ts"), "")?;
+    root_git(&["add", "-A"])?;
+    root_git(&["commit", "-q", "-m", "left"])?;
+    let left = root_git(&["rev-parse", "HEAD"])?;
+    reviewed(program()?, &root, &format!("{read}~1"), &left, MUST_FIX)?;
+    let own = format!("reviewed-{left}");
+    root_git(&["branch", "-f", &own, &case.head])?;
+    judged(&case)?.line("review-outdated: ")?;
+    root_git(&["branch", "-D", &own])?;
+    judged(&case)?.allows("Review: the stored review");
+    // The same change with an open point on another base goes before the clean round.
+    reviewed(
+        program()?,
+        &root,
+        &format!("{}~1", case.head),
+        &case.head,
+        MUST_FIX,
+    )?;
+    let case = onto_a_newer_base(case, "packages/shared/src/third.ts")?;
+    judged(&case)?.line("review-open: ")?;
+    let case = onto_a_newer_base(case, "packages/shared/src/more.ts")?;
+    judged(&case)?.allows("Review: not needed for a small change");
+    Ok(())
+}
+
+#[test]
 fn an_amended_head_still_names_the_commit_that_its_branch_had_reviewed()
 -> Result<(), Box<dyn Error>> {
     let case = unread("decide-amended")?;

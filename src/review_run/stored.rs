@@ -1,5 +1,5 @@
-use super::{Life, Loop, Point, Record, Refusal, Round, Step, decide, shelf_folder};
-use crate::git;
+use super::{Change, Life, Loop, Point, Record, Refusal, Round, Step, decide, shelf_folder};
+use crate::git::{self, ObjectGit, TreeJoin};
 use crate::tools::sha256_hex;
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,7 +24,89 @@ pub(crate) enum Stored {
     Unreadable(Vec<PathBuf>),
 }
 
-/// A round counts for the diff that starts at `start` and ends in the tree of `head`.
+/// A stored round that read the same change on another base commit or in other commits.
+pub(super) struct Held {
+    pub life: Life,
+    pub branch: String,
+    pub read: String,
+    start: String,
+    points: usize,
+}
+
+/// The change is the same when Git's own join of a read diff with the present start gives the tree of HEAD.
+/// An open round goes before a clean one, unless the clean one read the change on a later base.
+/// These are each open round that no clean one settles, or else one clean round.
+fn held(root: &Path, records: &[Record], start: &str, tree: &str) -> Result<Vec<Held>, String> {
+    let Ok(objects) = ObjectGit::open(root) else {
+        return Ok(Vec::new());
+    };
+    let fault = |error: git::GitError| error.0;
+    let empty = git::empty_tree(root).map_err(fault)?;
+    let (mut clean, mut open) = (Vec::new(), Vec::new());
+    for record in records {
+        for life in &record.lives {
+            let Some(round) = life.rounds.last() else {
+                continue;
+            };
+            let joined = objects.join_by(&empty, [&round.start, start, &round.head]);
+            if !matches!(joined, Ok(TreeJoin::Tree(joined)) if joined == tree) {
+                continue;
+            }
+            let points = open_points(life)?;
+            let found = Held {
+                life: life.clone(),
+                branch: record.branch.clone(),
+                read: round.head.clone(),
+                start: round.start.clone(),
+                points,
+            };
+            if points > 0 { &mut open } else { &mut clean }.push(found);
+        }
+    }
+    let mut unsettled = Vec::new();
+    for held in open {
+        let mut is_settled = false;
+        for later in clean.iter().filter(|later| later.start != held.start) {
+            let outside =
+                git::commits_outside(root, &later.start, &[&held.start]).map_err(fault)?;
+            is_settled |= !outside.contains(&held.start);
+        }
+        if !is_settled {
+            unsettled.push(held);
+        }
+    }
+    if unsettled.is_empty() {
+        unsettled.extend(clean.pop());
+    }
+    Ok(unsettled)
+}
+
+/// What the rounds of all branches say about the change of a HEAD that this branch has not read.
+pub(super) enum Elsewhere {
+    Clean(Held),
+    Open(Vec<Held>),
+    Nothing,
+}
+
+pub(super) fn elsewhere(change: &Change) -> Result<Elsewhere, Refusal> {
+    let Change {
+        top, start, head, ..
+    } = change;
+    let Ok(records) = records(top)? else {
+        return Ok(Elsewhere::Nothing);
+    };
+    let tree = git::tree_of(top, head)?;
+    let mut found = held(top, &records, start, &tree).map_err(Refusal)?;
+    if found.iter().any(|held| held.points > 0) {
+        return Ok(Elsewhere::Open(found));
+    }
+    // The merge decision has to say the same.
+    let is_settled = stored(top, start, head).map_err(Refusal)? == Stored::Clean;
+    let clean = found.pop().filter(|_| is_settled);
+    Ok(clean.map_or(Elsewhere::Nothing, Elsewhere::Clean))
+}
+
+/// A round counts for the diff that starts at `start` and ends in the tree of `head`. A clean one also counts when it holds there.
 pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, String> {
     let records = match records(root).map_err(|Refusal(why)| why)? {
         Ok(records) => records,
@@ -67,6 +149,19 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
                 }
             }
         }
+    }
+    if !clean
+        && open.is_none()
+        && outdated.is_none_or(|(.., points)| points == 0)
+        && let Some(held) = held(root, &records, start, &tree)?.pop()
+    {
+        return Ok(match held.points {
+            0 => Stored::Clean,
+            points => Stored::Open {
+                branch: held.branch,
+                points,
+            },
+        });
     }
     Ok(match (clean, open, outdated) {
         (true, ..) => Stored::Clean,

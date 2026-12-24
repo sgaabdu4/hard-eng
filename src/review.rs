@@ -575,6 +575,27 @@ impl History {
             .collect()
     }
 
+    /// The must-fix points that an earlier round gave and the newest one no longer has, each in its last words.
+    pub fn repaired(&self) -> Vec<Point> {
+        let mut rounds = self.rounds().rev();
+        let newest = rounds.next().unwrap_or_default();
+        let mut found: Vec<Point> = Vec::new();
+        for held in rounds.flatten() {
+            let number = held.number;
+            let is_told = holds(newest, number) || found.iter().any(|one| one.number == number);
+            if held.finding.kind == Kind::MustFix && !is_told && !self.declined(number) {
+                let finding = held.finding.clone();
+                found.push(Point {
+                    number,
+                    finding,
+                    open: false,
+                });
+            }
+        }
+        found.sort_by_key(|point| point.number);
+        found
+    }
+
     fn points(&self, round: &[Numbered]) -> Vec<Point> {
         round
             .iter()
