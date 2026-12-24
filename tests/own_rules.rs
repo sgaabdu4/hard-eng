@@ -255,6 +255,21 @@ fn a_renamed_file_keeps_its_old_findings_and_only_its_new_line_blocks() -> Fine 
 }
 
 #[test]
+fn a_file_that_moves_to_another_language_keeps_its_old_finding_with_no_other_file_in_the_change()
+-> Fine {
+    let mut repo = ready("own-language")?;
+    let (from, to) = ("packages/shared/src/flags.js", PLANTED[0].path);
+    put(&repo, from, PLANTED[0].bad)?;
+    commit(&mut repo)?;
+    git(&repo.root, &["mv", from, to])?;
+    assert_own(&repo, &[old_line(1)], true)?;
+
+    repo.append(to, "export const more = new Array(size).fill(true);\n")?;
+    let added = at(to, 3, "hot-path-bool-array");
+    assert_own(&repo, &[old_line(1), added], false)
+}
+
+#[test]
 fn a_move_to_a_folder_where_the_rule_reads_the_file_makes_its_finding_new() -> Fine {
     let mut repo = ready("own-reached")?;
     put(&repo, "tests/match.py", VALID)?;
@@ -289,6 +304,11 @@ fn a_broken_part_with_an_added_line_blocks_and_an_older_broken_part_is_only_name
     put(&repo, "action.yml", "name: ${{ inputs.name }}\nruns: [\n")?;
     assert_own(&repo, &[at("action.yml", 1, "unread-syntax")], false)?;
     fs::remove_file(repo.root.join("action.yml"))?;
+
+    let pipeline = "build:\n  script:\n    - docker inspect -f \"{{.Id}}\" app\n  tags: [\n";
+    put(&repo, ".gitlab-ci.yml", pipeline)?;
+    assert_own(&repo, &[at(".gitlab-ci.yml", 1, "unread-syntax")], false)?;
+    fs::remove_file(repo.root.join(".gitlab-ci.yml"))?;
 
     repo.append("web/old.css", ".c {\n  left: 0;\n}\n")?;
     let ran = check(&repo)?;
@@ -638,12 +658,36 @@ fn a_yaml_file_that_outgrows_the_grammar_is_named_and_does_not_block_or_stop_the
     put(&repo, "data/deep.yaml", format!("# @generated\n{deep}"))?;
     let dashes = format!("# @generated\n{}a\n", "- ".repeat(300));
     put(&repo, "data/dashes.yaml", dashes)?;
+    let marked = format!("\u{feff}{}a\n", "- ".repeat(300));
+    put(&repo, "data/marked.yaml", marked)?;
+    put(&repo, "data/returns.yaml", deep.replace('\n', "\r"))?;
+    let noted: String = deep
+        .split_inclusive('\n')
+        .enumerate()
+        .map(|(level, line)| match level % 40 {
+            39 => format!("{line}# note\n\t# note\n"),
+            _ => line.to_owned(),
+        })
+        .collect();
+    put(&repo, "data/noted.yaml", noted)?;
+    let windows = "names:\r\n".to_owned() + &"  - name\r\n".repeat(17_000);
+    put(&repo, "data/windows.yaml", windows)?;
+    let wide = format!("\"{}\": 1\nb: 2\n", "x".repeat(40_000));
+    put(&repo, "data/wide.yaml", wide)?;
     put(&repo, "data/nested.yaml", nested)?;
+    let quoted = format!("a: {}1{}\n", "[\"]\",\n ".repeat(3_000), "]".repeat(3_000));
+    put(&repo, "data/quoted.yaml", quoted)?;
     put(&repo, "data/broken.yaml", "a: [\n")?;
+    let rows: String = (0..400)
+        .map(|row| format!("- name: n{row}\n  run: |\n    a - b | c\n# note: x\n"))
+        .collect();
+    put(&repo, "data/flat.yaml", rows)?;
     assert_own(
         &repo,
         &[
-            "own-rules: 4 files not judged, larger or deeper than the YAML grammar can read: data/dashes.yaml and others".to_owned(),
+            "own-rules: 2 files not judged, the engine gave an error: data/nested.yaml and others"
+                .to_owned(),
+            "own-rules: 8 files not judged, larger or deeper than the YAML grammar can read: data/dashes.yaml and others".to_owned(),
             at("data/broken.yaml", 1, "unread-syntax"),
         ],
         false,
