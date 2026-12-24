@@ -2748,6 +2748,18 @@ fn a_project_that_pins_another_bun_is_stopped_before_any_test_starts() -> Result
             Some("0.0.1\n"),
             format!("set .bun-version to {bun}"),
         ),
+        (
+            "verify-pin-release",
+            "",
+            Some("bun-v0.0.1\n"),
+            format!("set .bun-version to {bun}"),
+        ),
+        (
+            "verify-pin-dev",
+            "\"devEngines\": { \"packageManager\": { \"name\": \"bun\", \"version\": \"0.0.1\" } },\n",
+            None,
+            format!("set devEngines.packageManager to {bun}"),
+        ),
     ] {
         let repo = pinning(name, field, file)?;
         let out = repo.run("verify")?;
@@ -2778,6 +2790,7 @@ fn a_pin_of_this_bun_a_range_and_another_manager_let_the_tests_run() -> Result<(
     for (name, field) in [
         ("verify-pin-same", same.as_str()),
         ("verify-pin-other", other),
+        ("verify-pin-range", "\"packageManager\": \"bun@^1.4.0\",\n"),
     ] {
         let repo = pinning(name, field, None)?;
         let out = repo.run("verify")?;

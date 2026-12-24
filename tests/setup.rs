@@ -805,6 +805,46 @@ fn a_pin_of_another_bun_gets_the_bun_of_hard_eng_in_the_setup_commit() -> Fine {
 }
 
 #[test]
+fn a_pin_in_the_file_of_a_version_manager_gets_the_bun_of_hard_eng() -> Fine {
+    let bun = pinned_bun()?;
+    let fields = "\"devEngines\": { \"runtime\": [{ \"name\": \"node\", \"version\": \"0.0.1\" }, { \"name\": \"bun\", \"version\": \"0.0.1\" }] }";
+    let mut repo = pinning("setup-pin-tools", fields, "bun-v0.0.1\n")?;
+    let files = [
+        (".tool-versions", "node 0.0.1\nbun  0.0.1 0.0.2 # own\n"),
+        (
+            "mise.toml",
+            "[tools]\nnode = \"0.0.1\"\nbun = \"0.0.1\" # own\n",
+        ),
+        (
+            ".mise.toml",
+            "[tools.bun]\npostinstall = \"0.0.1\"\nversion = '0.0.1'\n",
+        ),
+    ];
+    for (name, text) in files {
+        fs::write(repo.root.join(name), text)?;
+    }
+    commit(&mut repo)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    for (name, old) in files {
+        let now = fs::read_to_string(repo.root.join(name))?;
+        let wanted = match name {
+            ".tool-versions" => old.replace("bun  0.0.1", &format!("bun  {bun}")),
+            "mise.toml" => old.replace("bun = \"0.0.1\"", &format!("bun = \"{bun}\"")),
+            _ => old.replace("'0.0.1'", &format!("'{bun}'")),
+        };
+        assert_eq!(now, wanted, "{name}");
+        assert!(said.contains(&format!("bun in {name} is {bun}")), "{said}");
+    }
+    let manifest = fs::read_to_string(repo.root.join("package.json"))?;
+    assert!(manifest.contains("\"name\": \"node\", \"version\": \"0.0.1\""));
+    assert!(manifest.contains(&format!("\"name\": \"bun\", \"version\": \"{bun}\"")));
+    let file = fs::read_to_string(repo.root.join(".bun-version"))?;
+    assert_eq!(file, format!("bun-v{bun}\n"));
+    second_run_changes_nothing(&mut repo)
+}
+
+#[test]
 fn a_pin_of_this_bun_a_range_and_another_manager_stay_as_they_are() -> Fine {
     let bun = pinned_bun()?;
     let same = format!("\"packageManager\": \"bun@{bun}+sha512.abc\"");
