@@ -1,9 +1,9 @@
 use super::{Existing, InstallError, Target, failed, read, refuse_no_folder};
 use crate::git::{self, shell_word, shown};
 use crate::jobs::WORKFLOW;
+use crate::pin::{Builds, builds};
 use crate::project::{self, Project};
 use crate::tools::{platform, sha256_hex};
-use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -12,13 +12,14 @@ const FOLDER: &str = ".he";
 pub(crate) const LOCK: &str = ".he/hard-eng.lock";
 pub(super) const PROGRAM: &str = ".he/hard-eng";
 const FETCH: &str = ".he/fetch.sh";
+/// The lock file and what install writes beside it. The settings are left out, because people change them.
+pub(super) const FILES: [&str; 4] = [LOCK, PROGRAM, FETCH, WORKFLOW];
 const LAUNCH_TEXT: &str = include_str!("../../release/launch.sh");
 const FETCH_TEXT: &str = include_str!("../../release/fetch.sh");
 const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
 const PACKAGES: &str = r#"      - name: Install the project's locked packages without lifecycle scripts
         run: '"$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
 "#;
-const PLATFORMS: [&str; 2] = ["linux-x64", "darwin-arm64"];
 const HOSTED: &str = "linux-x64";
 const GITLAB: &str = ".gitlab-ci.yml";
 
@@ -86,43 +87,7 @@ fn step_for_ignored(name: &str) -> String {
     format!("take out the line that `git check-ignore -v {name}` names")
 }
 
-/// The program of each platform, by the rules of `release/fetch.sh`.
-fn builds(text: &str) -> Result<BTreeMap<&str, &str>, String> {
-    let is_sha256 = |word: &str| {
-        word.len() == 64
-            && word
-                .bytes()
-                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-    };
-    let is_allowed = |c: char| c.is_ascii_alphanumeric() || " ./:_-".contains(c);
-    let mut lines = text.strip_suffix('\n').unwrap_or(text).split('\n');
-    if lines.next() != Some("hard-eng-lock 1") {
-        return Err("its first line is not `hard-eng-lock 1`".into());
-    }
-    let mut builds = BTreeMap::new();
-    for line in lines {
-        let words: Vec<&str> = line.split(' ').collect();
-        match *words {
-            [name, archive, program, address]
-                if line.chars().all(is_allowed)
-                    && PLATFORMS.contains(&name)
-                    && is_sha256(archive)
-                    && is_sha256(program)
-                    && address
-                        .strip_prefix("https://")
-                        .is_some_and(|rest| !rest.is_empty()) =>
-            {
-                if builds.insert(name, program).is_some() {
-                    return Err(format!("it has two lines for {name}"));
-                }
-            }
-            _ => return Err(format!("it holds the line {line:?}")),
-        }
-    }
-    Ok(builds)
-}
-
-fn is_this_program(builds: &BTreeMap<&str, &str>) -> Result<(), InstallError> {
+fn is_this_program(builds: &Builds) -> Result<(), InstallError> {
     let again = || {
         format!(
             "run `sh {FETCH} {LOCK} <new file>` with the two files of the release, and start install with that file"
@@ -136,7 +101,7 @@ fn is_this_program(builds: &BTreeMap<&str, &str>) -> Result<(), InstallError> {
     })?;
     let own = sha256_hex(&bytes);
     let pinned = platform().and_then(|name| builds.get(name));
-    if pinned.is_some_and(|pinned| *pinned == own) {
+    if pinned.is_some_and(|pinned| pinned.program == own) {
         return Ok(());
     }
     Err(InstallError::new(
@@ -164,10 +129,7 @@ fn own_file(root: &Path, name: &str, text: &str, mode: u32) -> Result<Target, In
 }
 
 /// The workflow and the settings that it needs, or why this project gets none.
-fn workflow(
-    root: &Path,
-    builds: &BTreeMap<&str, &str>,
-) -> Result<Result<Vec<Target>, String>, InstallError> {
+fn workflow(root: &Path, builds: &Builds) -> Result<Result<Vec<Target>, String>, InstallError> {
     let Ok(place) = root.canonicalize() else {
         return Ok(Err("the project folder cannot be read".into()));
     };

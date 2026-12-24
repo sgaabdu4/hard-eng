@@ -63,19 +63,19 @@ fn told(
 #[test]
 fn the_program_of_the_lock_is_judged_like_any_other_version() -> Fine {
     let ground = ground("program")?;
-    ground.write("hard-eng.lock", &of("1.1.0"))?;
+    ground.write(".he/hard-eng.lock", &of("1.1.0"))?;
     let (_, out) = told(&ground, two)?;
     let wanted = "\
-overdue tool hard-eng in hard-eng.lock: 1.1.0 -> 1.2.0, due since 2026-12-18
-hard-eng.lock names hard-eng 1.1.0 of 2026-11-14, and the newest release is 1.2.0 of 2026-12-15
+overdue tool hard-eng in .he/hard-eng.lock: 1.1.0 -> 1.2.0, due since 2026-12-18
+.he/hard-eng.lock names hard-eng 1.1.0 of 2026-11-14, and the newest release is 1.2.0 of 2026-12-15
 hard-eng versions: by the copy of 2026-12-24: 1 overdue
 ";
     assert_eq!(text(&out.stdout), wanted, "{}", said(&out));
 
-    ground.write("hard-eng.lock", &of("1.2.0"))?;
+    ground.write(".he/hard-eng.lock", &of("1.2.0"))?;
     let out = ground.run(&[], READ)?;
     let wanted = "\
-hard-eng.lock names hard-eng 1.2.0 of 2026-12-15, and the newest release is 1.2.0 of 2026-12-15
+.he/hard-eng.lock names hard-eng 1.2.0 of 2026-12-15, and the newest release is 1.2.0 of 2026-12-15
 hard-eng versions: by the copy of 2026-12-24: 1 newest
 ";
     assert_eq!(text(&out.stdout), wanted, "{}", said(&out));
@@ -86,7 +86,7 @@ hard-eng versions: by the copy of 2026-12-24: 1 newest
 #[test]
 fn a_program_with_no_published_release_is_not_known_and_stops_nothing() -> Fine {
     let ground = ground("program-none")?;
-    ground.write("hard-eng.lock", &of("1.0.0"))?;
+    ground.write(".he/hard-eng.lock", &of("1.0.0"))?;
     // One name that is known, so that a copy is stored.
     ground.holds(&[("a", "1.0.0")])?;
     ground.answers("a", "1.0.0", &[("1.0.0", MIDNIGHT - 90 * DAY)])?;
@@ -97,7 +97,7 @@ fn a_program_with_no_published_release_is_not_known_and_stops_nothing() -> Fine 
         said(&refreshed)
     );
     assert!(
-        said(&out).contains("not known tool hard-eng in hard-eng.lock: no release is known\n"),
+        said(&out).contains("not known tool hard-eng in .he/hard-eng.lock: no release is known\n"),
         "{}",
         said(&out)
     );
@@ -126,12 +126,12 @@ fn a_lock_that_names_no_single_release_is_named_and_not_read() -> Fine {
         ),
         (
             "hard-eng-lock 2\n".to_owned(),
-            "hard-eng.lock is refused: the first line is not 'hard-eng-lock 1'",
+            "the first line is not 'hard-eng-lock 1'",
         ),
     ] {
-        ground.write("hard-eng.lock", &content)?;
+        ground.write(".he/hard-eng.lock", &content)?;
         let out = ground.run(&[], READ)?;
-        let line = format!("not read hard-eng.lock: {why}\n");
+        let line = format!("not read .he/hard-eng.lock: {why}\n");
         assert!(text(&out.stdout).contains(&line), "{line}{}", said(&out));
     }
     Ok(())

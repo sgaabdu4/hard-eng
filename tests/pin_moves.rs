@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 type Fine = Result<(), Box<dyn Error>>;
 
-const LOCK: &str = "hard-eng.lock";
+const LOCK: &str = ".he/hard-eng.lock";
 const FILE: &str = "hard-eng.old.json";
 const WAITS: &str = "own-rules fixed-waits-tests";
 const README: &str = "missing starter-readme";
@@ -99,7 +99,7 @@ fn newer() -> Result<String, Box<dyn Error>> {
 
 /// Each wait is one finding on a line of its own.
 fn waits(count: usize) -> String {
-    let mut text = "from playwright.sync_api import Page\n".to_owned();
+    let mut text = "page = __import__(\"playwright\")\n".to_owned();
     for number in 1..=count {
         let _ = writeln!(text, "page.wait_for_timeout({number})");
     }
@@ -257,7 +257,7 @@ fn a_rule_that_the_file_does_not_know_is_told_then_counted_and_then_owed() -> Fi
     world.pin(&[])?.ends(0);
     let old = world.old()?;
     old.ends(0);
-    old.shows(&["the kind is version-only, because this change moves hard-eng.lock"]);
+    old.shows(&["the kind is version-only, because this change moves .he/hard-eng.lock"]);
 
     let base = world.commit()?;
     world.put("notes.txt", "a next change\n")?;
@@ -288,7 +288,7 @@ fn a_rule_that_finds_more_old_places_starts_again_and_the_others_stay() -> Fine 
     for more in [&[][..], &["--write"]] {
         let said = world.pin(more)?;
         said.ends(0);
-        said.shows(&["hard-eng pin: no new finding"]);
+        said.shows(&["hard-eng pin: this version finds nothing new on the base commit"]);
         assert_eq!(world.held()?, rows);
     }
     Ok(())
@@ -335,6 +335,50 @@ fn a_finding_that_the_request_repairs_needs_no_first_count() -> Fine {
 }
 
 #[test]
+fn an_older_release_than_that_of_the_base_is_refused() -> Fine {
+    let at = |version: &str, program: &str| -> Result<String, Box<dyn Error>> {
+        let text = lock(program, &"3".repeat(64))?;
+        let release = format!("https://github.com/o/he/releases/download/hard-eng-{version}/");
+        Ok(text.replace(
+            "https://example.invalid/hard-eng-",
+            &format!("{release}hard-eng-{version}-"),
+        ))
+    };
+    let rows = entries(&[(WAITS, 1, 0)]);
+    let world = World::new("pin-older", &[(PAGES, &waits(1)), (FILE, &rows)])?;
+    let old = at("1.10.0", &"1".repeat(64))?.replace(&"3".repeat(64), &"2".repeat(64));
+    world.put(LOCK, &old)?;
+    world.commit()?;
+    world.whole()?;
+    world.put(LOCK, &at("1.9.0", own()?)?)?;
+    let why = ".he/hard-eng.lock names hard-eng 1.9.0, and the base commit names 1.10.0, which is newer. Next step: take .he/hard-eng.lock from the base branch";
+    let said = world.pin(&["--write"])?;
+    said.ends(2);
+    assert!(said.text.contains(why), "{}", said.text);
+    let said = world.old()?;
+    said.ends(1);
+    said.shows(&[why]);
+    world.put(LOCK, &at("1.11.0", own()?)?)?;
+    world.pin(&["--write"])?.ends(0);
+    Ok(())
+}
+
+#[test]
+fn pin_reads_the_lock_file_that_install_reads_and_leaves_out_what_install_writes() -> Fine {
+    let world = World::new("pin-install", &[(PAGES, &waits(0))])?;
+    let refused = world.run(&["install"])?;
+    refused.ends(1);
+    assert!(refused.text.contains(LOCK), "{}", refused.text);
+    world.put(LOCK, &newer()?)?;
+    world.run(&["install"])?.ends(0);
+    assert!(world.root.join(".he/hard-eng").exists());
+    let said = world.pin(&[])?;
+    said.ends(0);
+    assert!(!said.text.contains("other file"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
 fn a_fault_of_the_format_is_repaired_in_the_request_and_never_counted() -> Fine {
     let rows = entries(&[(README, 1, 1)]);
     let base = [("a.js", "export var  wide = 1\n"), (FILE, rows.as_str())];
@@ -363,6 +407,7 @@ fn a_job_that_stops_is_named_and_nothing_is_written() -> Fine {
     let files = [
         ("pubspec.yaml", "name: app\n"),
         ("lib/a.dart", "void main() {}\n"),
+        (".gitignore", ".dart_tool/\n"),
         (PAGES, &waits(2)),
     ];
     let mut world = World::new("pin-stopped", &files)?;
@@ -380,7 +425,9 @@ fn a_job_that_stops_is_named_and_nothing_is_written() -> Fine {
         )?)
     };
     world.put(LOCK, &newer()?)?;
-    analyzer("echo 'timed out'\nexit 1")?;
+    let resolves =
+        "[ $1 != pub ] || { mkdir .dart_tool; echo '{}' >.dart_tool/package_config.json; exit; }";
+    analyzer(&format!("{resolves}\necho 'timed out'\nexit 1"))?;
     let said = world.pin(&["--write"])?;
     said.ends(2);
     assert!(
@@ -393,7 +440,18 @@ fn a_job_that_stops_is_named_and_nothing_is_written() -> Fine {
     let old = world.old()?;
     old.ends(1);
 
-    analyzer("echo '{\"version\":1,\"diagnostics\":[]}'")?;
+    analyzer("[ \"$1\" != pub ]")?;
+    let said = world.pin(&["--write"])?;
+    said.ends(2);
+    assert!(
+        said.text.contains("the Dart packages of the commit"),
+        "{}",
+        said.text
+    );
+
+    analyzer(&format!(
+        "{resolves}\n[ $2 != format ] || {{ printf '%s\\n' '{{\"path\":\"lib/a.dart\",\"source\":\"void main() {{}}\\n\"}}'; exit; }}\necho '{{\"version\":1,\"diagnostics\":[]}}'"
+    ))?;
     world.pin(&["--write"])?.ends(0);
     assert_eq!(world.held()?, entries(&[(WAITS, 2, 0)]));
     Ok(())
@@ -408,7 +466,7 @@ fn another_program_than_the_new_lock_names_and_a_wrong_lock_are_refused() -> Fin
     for (content, why) in [
         (
             lock(&other, &"3".repeat(64))?,
-            "Next step: sh fetch.sh hard-eng.lock <program>, then run that program",
+            "Next step: sh .he/fetch.sh .he/hard-eng.lock <new file>, then run that program",
         ),
         (
             lock(own()?, &"2".repeat(64))?,
@@ -434,7 +492,7 @@ fn another_program_than_the_new_lock_names_and_a_wrong_lock_are_refused() -> Fin
     let gone = world.pin(&["--write"])?;
     gone.ends(2);
     assert!(
-        gone.text.contains("there is no hard-eng.lock"),
+        gone.text.contains("there is no .he/hard-eng.lock"),
         "{}",
         gone.text
     );
