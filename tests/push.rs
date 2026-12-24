@@ -310,6 +310,35 @@ fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -
         "{}",
         said(&proved)
     );
+    // The files of a big project are not checked out again for the lines.
+    let traces = project.root.with_file_name("traces");
+    let trace = format!(
+        "[trace2]\n\teventTarget = {}\n",
+        hard_eng::git::path_text(&traces)?
+    );
+    let settings = project.root.with_file_name("gitconfig");
+    fs::create_dir(&traces)?;
+    fs::write(&settings, trace)?;
+    fs::remove_dir_all(project.xdg.join("hard-eng/proofs"))?;
+    let mut child = project
+        .command(env!("CARGO_BIN_EXE_hard-eng"))?
+        .args(["push", "origin", "../origin.git"])
+        .env("GIT_CONFIG_GLOBAL", &settings)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let line = format!("HEAD {} refs/heads/feature {NONE}\n", project.head()?);
+    let mut stdin = child.stdin.take().ok_or("no stdin")?;
+    stdin.write_all(line.as_bytes())?;
+    drop(stdin);
+    has(&child.wait_with_output()?, true, &["not proved yet"]);
+    let mut started = 0;
+    for entry in fs::read_dir(&traces)? {
+        let text = fs::read_to_string(entry?.path())?;
+        started += 1;
+        assert!(!text.contains("\"name\":\"worktree\""), "{text}");
+    }
+    assert!(started > 0, "Git wrote no trace");
     let proto = project.push("proto/x")?;
     assert!(!said(&proto).contains("not proved yet"), "{}", said(&proto));
     Ok(())

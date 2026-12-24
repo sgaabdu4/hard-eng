@@ -63,6 +63,7 @@ mod missing;
 mod model_calls;
 mod model_values;
 mod named_value;
+mod named_commits;
 pub mod origin;
 pub mod owed;
 mod own_format;
