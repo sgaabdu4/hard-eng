@@ -1072,8 +1072,11 @@ Write a file name from the top folder as in the list of changed files. In a name
             "{left_out}Report one of these as a new finding, with no number, when it is still there.\n"
         );
     }
-    let read = newer.as_ref().map_or(start, |(read, _)| *read);
-    out.push_str(&hidden_errors::question(top, read, head)?);
+    let seen = match &part {
+        Part::Whole { .. } => start,
+        Part::New { from, .. } => from,
+    };
+    out.push_str(&hidden_errors::question(top, seen, head)?);
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {
         let note = if own.contains(&path) {
