@@ -735,6 +735,7 @@ pub(crate) fn verified(
     if !fs::metadata(&binary).is_ok_and(|found| found.is_file()) {
         return Err(damaged());
     }
+    crate::clean_store::used_tool(&dir);
     Ok(binary)
 }
 
@@ -808,6 +809,7 @@ pub fn install(
         }
         return Err(error);
     }
+    crate::clean_store::new_tool(&dir);
     Ok(Installed {
         path: dir.join(&found.binary),
         version: tool.version.clone(),

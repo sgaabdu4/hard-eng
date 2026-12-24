@@ -295,6 +295,19 @@ fn a_changed_checksum_in_the_lock_replaces_the_old_install() -> Result<(), Box<d
 }
 
 #[test]
+fn a_new_install_does_not_keep_the_stamp_of_an_earlier_one() -> Result<(), Box<dyn Error>> {
+    let case = good_case("tools-old-stamp")?;
+    let stamp = case.data.join("tools/tool/.used-1.0.0");
+    fs::create_dir_all(case.data.join("tools/tool"))?;
+    fs::write(&stamp, "")?;
+    install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert!(!stamp.exists());
+    binary_path(&case.lock, "tool", PLATFORM, &case.data)?;
+    assert!(stamp.is_file(), "a use is not stamped");
+    Ok(())
+}
+
+#[test]
 fn a_tar_gz_archive_installs_its_binary_and_the_binary_runs() -> Result<(), Box<dyn Error>> {
     let case = tar_case("tools-tar-install", tar::EntryType::Regular)?;
     let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;

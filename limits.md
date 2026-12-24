@@ -811,7 +811,6 @@ The others have limits:
 - Git and the browser of `screen` are not marked. Git ends by itself. A browser that is left stays, with the `hs-` folder of its connection for one day.
 - A folder stays while another process has the process ID of the killed run, and while the parent of the killed run has not taken note of its end.
 - A folder below which the account may not delete, for example with the mode 000, stays.
-- A download of a tool or a store entry that was cut off stays in the data folder.
 - An entry in Git's list whose folder is gone already stays. `git worktree prune` removes it.
 - A checkout that Git cannot remove in 10 seconds is removed as a folder, and its entry stays in Git's list until `git worktree prune`.
 
@@ -896,3 +895,12 @@ The others have limits:
 - Events of users and teams are not compared with writes.
 - Code of a function whose `path` leads out of the folder of its config is judged only when the change touches the config.
 - A write that looped before the change stays old when an event is added that watches the same table with the same method.
+
+## Limits of old files in the data folder
+
+- A build of the program from before this cleaning writes no stamp for a tool. A newer build can then remove the version that only the older one uses, after 30 days, and the older one says to run `hard-eng tools install`.
+- Records of jobs, compiled rules of the secrets scanner (`secret-rules`), the indexes in `install-stat` and the files of the advisory list are never removed, so they still grow.
+- A `check` or `verify` that a Git hook of the project or a script starts cleans like one from a terminal.
+- The size of the store is the length of its files, not the space that they take on the disk.
+- A system without `/proc`, such as macOS, has no memory bookings, so another run is not seen there. The times of use still keep what it uses.
+- The command ends when the cleaning is done. The first cleaning of a large data folder can take a while.

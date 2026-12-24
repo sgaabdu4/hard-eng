@@ -131,8 +131,9 @@ fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
 
 fn bun() -> Result<PathBuf, Box<dyn Error>> {
     let version = fs::read_dir(command::bun_dir()?)?
-        .next()
-        .ok_or("the pinned Bun is not installed")??;
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().is_dir())
+        .ok_or("the pinned Bun is not installed")?;
     Ok(version.path().join("bun"))
 }
 
