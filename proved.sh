@@ -40,6 +40,7 @@ why="the newest run of the request did not pass"
 ask "$repo/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" \
     --arg repo "$GITHUB_REPOSITORY" --arg head "$head" --arg path ".github/workflows/$workflow" '
     select(length == 1) | .[0] | select(.total_count == (.workflow_runs | length)) | .workflow_runs
+    | select(all(.[]; .run_number | type == "number"))
     | max_by(.run_number).run_number as $newest | map(select(.run_number == $newest)) | select(length == 1) | .[0]
     | select(.event == "pull_request" and .status == "completed" and .conclusion == "success")
     | select(.head_sha == $head and .path == $path and .head_repository.full_name == $repo)
@@ -51,12 +52,14 @@ why="run $run did not judge this tree on this base"
 ask "$repo/actions/runs/$run/artifacts?name=$note&per_page=100" --arg name "$note" '
     select(length == 1) | .[0] | any(.artifacts[]; .name == $name and .expired == false)'
 
-[ -n "$CACHES" ] || no "no cache is named"
+named=0
 for key in $CACHES; do
     why="the base branch has no cache $key"
     ask "$repo/actions/caches?ref=refs/heads/$GITHUB_REF_NAME&key=$key&per_page=100" --arg key "$key" '
         select(length == 1) | .[0] | any(.actions_caches[]; .key == $key)'
+    named=$((named + 1))
 done
+[ "$named" -gt 0 ] || no "no cache is named"
 
 echo "gate parts left out: run $run passed on tree $tree" >&2
 echo proved=yes
