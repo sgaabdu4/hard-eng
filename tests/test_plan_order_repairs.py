@@ -28,7 +28,17 @@ OLD, NEW = "tests/test_a.py", "tests/test_b.py"
 FEE = "src/fee.py"
 CALC, CALC_TEST = "src/calc.py", "tests/test_calc.py"
 
+GATES = "hard-eng.gates.json"
+
 Step = dict[str, str]
+
+
+@pytest.fixture
+def repository(repository: Path) -> Path:
+    """The shared repository with a tests gate that the replay can run, which the first commit of a test adds."""
+    config: dict[str, object] = {"packages": [_python_group()], "shared": []}
+    write(repository, GATES, json.dumps(config))
+    return repository
 
 
 def steps(root: Path, *made: Step) -> list[str]:
@@ -174,11 +184,7 @@ def test_the_replay_refuses_a_fix_that_came_before_its_repair_row(
     more = "\n\ndef test_zero():\n    assert total(0) == 1\n"
     one = "def total(x):\n    return x + 1 if x else 0\n"
     both = "def total(x):\n    return x + 1\n"
-    gates = json.dumps({"packages": [_python_group()], "shared": []})
-    base = steps(
-        repository,
-        {calc: "def total(x):\n    return x\n", "hard-eng.gates.json": gates},
-    )[0]
+    base = steps(repository, {calc: "def total(x):\n    return x\n"})[0]
     red = {
         PLAN: fix_plan(f"{row}test_one`\n{row}test_zero`"),
         "tests/test_calc.py": test + more,
@@ -198,6 +204,85 @@ def test_the_replay_refuses_a_fix_that_came_before_its_repair_row(
     )
     found = _ordered_red(repository, base, [_python_group()])
     assert found == ([passes] if fixed_first else [])
+
+
+def gate_of(language: str, command: list[str], path: str = ".") -> dict[str, object]:
+    gate = {"name": "tests", "role": "tests", "command": command}
+    group = {"name": path, "path": path, "language": language}
+    return {**group, "depends_on": [], "checks": [gate]}
+
+
+BUN = gate_of("javascript", ["bun", "test"])
+VITEST = ["bunx", "vitest", "run"]
+JS_ROW = ("src/calc.ts", "src/calc.test.ts", 'test("{}", () => {{}});\n')
+WEB_ROW = ("web/calc.ts", "web/calc.test.ts", JS_ROW[2])
+DENO_ROW = ("src/calc.ts", "src/calc_test.ts", 'Deno.test("{}", () => {{}});\n')
+GO_ROW = (
+    "calc.go",
+    "calc_test.go",
+    "package calc\n\nfunc {}(t *testing.T) {{\n}}\n",
+)
+REPLAYS: dict[str, tuple[tuple[str, str, str], list[dict[str, object]] | None, bool]]
+REPLAYS = {
+    "bun": (JS_ROW, [BUN], True),
+    "deno": (DENO_ROW, [gate_of("deno", ["deno", "test"])], False),
+    "vitest": (JS_ROW, [gate_of("javascript", VITEST)], False),
+    "vitest below bun": (
+        WEB_ROW,
+        [BUN, gate_of("javascript", VITEST, "web")],
+        False,
+    ),
+    "bun below vitest": (
+        WEB_ROW,
+        [
+            gate_of("javascript", VITEST),
+            gate_of("javascript", ["bun", "test"], "web"),
+        ],
+        True,
+    ),
+    "vitest beside bun": (JS_ROW, [BUN, gate_of("javascript", VITEST)], False),
+    "python outside the paths of its gate": (
+        ("src/calc.py", "checks/test_calc.py", "def {}():\n    assert True\n"),
+        [gate_of("python", ["pytest", "tests"])],
+        False,
+    ),
+    "go beside python": (
+        GO_ROW,
+        [gate_of("python", ["pytest"]), gate_of("go", ["go", "test", "./..."])],
+        False,
+    ),
+    "no tests gate": (JS_ROW, [], False),
+    "no gates file": (JS_ROW, None, False),
+}
+
+
+@pytest.mark.parametrize("case", list(REPLAYS))
+def test_a_late_row_is_a_repair_only_when_the_replay_can_run_its_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    (fixed, path, text), packages, replayed = REPLAYS[case]
+    row = f"- [ ] Regression: the total; `{fixed}` → `{path}::"
+    start = {fixed: "0\n"}
+    (repository / GATES).unlink()
+    if packages is not None:
+        start[GATES] = json.dumps({"packages": packages, "shared": []})
+    base = steps(repository, start)[0]
+    first = text.format("TestOne")
+    second = "\n" + text.format("TestZero").removeprefix("package calc\n\n")
+    made = steps(
+        repository,
+        {PLAN: fix_plan(f"{row}TestOne`")},
+        {path: first},
+        {fixed: "1\n"},
+        {fixed: "2\n"},
+        {PLAN: fix_plan(f"{row}TestOne`\n{row}TestZero`"), path: first + second},
+        {fixed: "3\n"},
+    )
+    said = "" if replayed else refusal("TestZero", made[4], made[2], path)
+    replays = [("TestOne", made[2])]
+    if replayed:
+        replays.append(("TestZero", made[5]))
+    assert verdicts(repository, base, monkeypatch) == (said, said, replays)
 
 
 def moved_row(path: str, name: str = "test_tax", box: str = "x") -> str:
@@ -601,7 +686,7 @@ def calc_start(root: Path) -> str:
     return steps(
         root,
         {
-            "hard-eng.gates.json": json.dumps(gates),
+            GATES: json.dumps(gates),
             CALC: "def total(x):\n    return x\n",
         },
     )[0]

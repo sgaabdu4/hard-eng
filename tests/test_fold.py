@@ -789,6 +789,11 @@ def test_a_fold_keeps_the_fix_of_a_repair_row_apart(repository: Path) -> None:
     first, second = (f"{TEST}::test_{number}" for number in (0, 1))
     zero = "def test_0():\n    assert True\n"
     both = zero + "\n\ndef test_1():\n    assert True\n"
+    tests = {"name": "tests", "role": "tests", "command": ["pytest"]}
+    group = {"name": "app", "path": ".", "language": "python", "checks": [tests]}
+    gates = json.dumps({"packages": [group], "shared": []})
+    write(repository, "hard-eng.gates.json", gates)
+    commit(repository, "gates")
     base = planned_steps(
         repository,
         regression_plan((first, fixed)),
