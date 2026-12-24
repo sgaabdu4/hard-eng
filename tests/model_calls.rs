@@ -197,6 +197,66 @@ fn each_known_way_to_call_a_model_from_python_and_dart_is_asked_about() -> Teste
 }
 
 #[test]
+fn a_call_through_an_own_client_with_only_the_type_of_the_kit_is_asked_about() -> Tested {
+    asks_about(
+        "model-type",
+        &[(
+            "src/read.ts",
+            "import type Anthropic from \"@anthropic-ai/sdk\";\nimport { clientOf } from \"./client\";\nexport const read = (request: Anthropic.MessageCreateParams) =>\n  clientOf(key).messages.create({ ...request, max_tokens: 9 });\n",
+            4,
+            "messages.create",
+        )],
+    )
+}
+
+#[test]
+fn a_request_to_the_address_of_a_model_is_asked_about_without_a_kit() -> Tested {
+    asks_about(
+        "model-address",
+        &[
+            (
+                "src/a.ts",
+                "export async function ask(input: string) {\n  const reply = await fetch(\"https://api.openai.com/v1/responses\", {\n    method: \"POST\",\n    body: JSON.stringify({ model: \"m\", input }),\n  });\n  return reply.json();\n}\n",
+                2,
+                "model address",
+            ),
+            (
+                "src/b.ts",
+                "const key = 1;\nawait fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { body });\n",
+                2,
+                "model address",
+            ),
+            (
+                "app/a.py",
+                "import httpx\n\n\nasync def ask(base, text):\n    async with httpx.AsyncClient() as client:\n        return await client.post(\n            f\"{base}/chat/completions\",\n            json={\"model\": \"m\", \"messages\": text},\n        )\n",
+                6,
+                "model address",
+            ),
+            (
+                "lib/a.dart",
+                "final other = Uri.https('api.example.com', '/v1/items');\nfinal chat = Uri.https('router.huggingface.co', '/v1/chat/completions');\n",
+                2,
+                "model address",
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_changed_line_of_the_body_of_such_a_request_counts() -> Tested {
+    let file = "export const ask = (input: string) =>\n  fetch(\"https://api.anthropic.com/v1/messages\", {\n    body: JSON.stringify({ model: \"m\", input }),\n  });\nexport const other = 1;\n";
+    let lab = Lab::new("model-address-body", &[("src/a.ts", file)])?;
+    lab.commit(&[("src/a.ts", &file.replace("other = 1", "other = 2"))])?;
+    assert_eq!(lab.places()?, Vec::<String>::new());
+    lab.commit(&[("src/a.ts", &file.replace("\"m\"", "\"n\""))])?;
+    assert_eq!(
+        lab.places()?,
+        [format!("src/a.ts:3 (model address), {NO_EVAL}")]
+    );
+    Ok(())
+}
+
+#[test]
 fn code_that_only_looks_like_a_model_call_is_not_asked_about() -> Tested {
     stays_silent(
         "model-near",
@@ -224,6 +284,18 @@ fn code_that_only_looks_like_a_model_call_is_not_asked_about() -> Tested {
             (
                 "src/note.ts",
                 "import OpenAI from \"openai\";\n// client.responses.create({ model })\nexport const text = \"client.responses.create({ model })\";\n",
+            ),
+            (
+                "src/usage.ts",
+                "export const usage = () => fetch(\"https://api.anthropic.com/api/oauth/usage\");\n",
+            ),
+            (
+                "src/told.ts",
+                "export const told = \"The address must end in /chat/completions of your provider.\";\n",
+            ),
+            (
+                "src/weights.ts",
+                "export const weights = () => fetch(\"https://huggingface.co/a/b/resolve/main/model.onnx\");\n",
             ),
             ("src/a.test.ts", CHAT),
             ("node_modules/x/a.ts", CHAT),
