@@ -2566,3 +2566,72 @@ fn a_file_named_like_a_finding_part_is_listed_and_compiled_and_its_type_error_is
     }
     Ok(())
 }
+
+fn switched(repo: &Repo) -> Result<Vec<String>, Box<dyn Error>> {
+    let out = repo.run("check")?;
+    let said = text(&out.stderr) + &text(&out.stdout);
+    let mut found: Vec<String> = said
+        .lines()
+        .filter(|line| line.ends_with("(switch-offs-added)"))
+        .filter_map(|line| line.split_once(": "))
+        .map(|(place, _)| place.to_owned())
+        .collect();
+    found.sort();
+    Ok(found)
+}
+
+#[test]
+fn a_failing_or_fixme_form_and_a_no_check_comment_in_any_letter_case_switch_off()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-failing-forms")?;
+    let folder = repo.root.join("packages/shared/src");
+    let forms = [
+        "import { it, test } from \"bun:test\";",
+        "test.failing(\"a\", () => {});",
+        "it.failing.each([1])(\"b\", () => {});",
+        "test.fixme(\"c\", () => {});",
+        "test.fixme();",
+    ];
+    fs::write(folder.join("forms.test.ts"), forms.join("\n") + "\n")?;
+    let product = "type Control = { failing: (id: string) => void; fixme: (id: string) => void };\n\nexport function mark(ctl: Control, id: string): void {\n  ctl.failing(id);\n  ctl.fixme(id);\n}\n";
+    fs::write(folder.join("people.ts"), product)?;
+    let loud = "// @TS-NoCheck\nexport const size: number = 1;\n// @TS-IGNORE\n";
+    fs::write(folder.join("loud.ts"), loud)?;
+    let mut wanted: Vec<String> = [2, 3, 4, 5]
+        .map(|line| format!("packages/shared/src/forms.test.ts:{line} switch-off"))
+        .to_vec();
+    wanted.push("packages/shared/src/loud.ts:1 switch-off".to_owned());
+    assert_eq!(switched(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
+fn an_added_conflict_marker_blocks_but_not_in_a_fenced_block_or_a_fixture_folder()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-conflict-markers")?;
+    let put = |path: &str, body: &str| -> Result<(), Box<dyn Error>> {
+        let place = repo.root.join(path);
+        fs::create_dir_all(place.parent().ok_or("no folder")?)?;
+        Ok(fs::write(place, body)?)
+    };
+    let conflict = "<<<<<<< HEAD\nselect 1;\n=======\nselect 2;\n>>>>>>> other\n";
+    put("db/a.sql", conflict)?;
+    put("tests/fixtures/merge.sql", conflict)?;
+    put("src/__fixtures__/merge.txt", conflict)?;
+    put(
+        "db/quoted.sql",
+        "-- <<<<<<< HEAD\n    >>>>>>> other\n=======\n<<<<<<<\n",
+    )?;
+    let page = "# Merging\n\n<<<<<<< HEAD\n\n```text\n<<<<<<< ours\n>>>>>>> theirs\n```\n\n- step\n\n  ~~~\n<<<<<<< in a list\n  ~~~\n\n>>>>>>> other\n";
+    put("notes/merging.md", page)?;
+    let wanted: Vec<String> = [
+        "db/a.sql:1",
+        "db/a.sql:5",
+        "notes/merging.md:16",
+        "notes/merging.md:3",
+    ]
+    .map(|place| format!("{place} left-over-conflict-marker"))
+    .to_vec();
+    assert_eq!(switched(&repo)?, wanted);
+    Ok(())
+}
