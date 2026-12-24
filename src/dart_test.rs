@@ -43,6 +43,8 @@ pub struct Start<'a> {
     pub runner: Runner<'a>,
     pub package: &'a Path,
     pub out: &'a Path,
+    /// The test files in the package, or none for all of them.
+    pub files: &'a [String],
     pub workers: u64,
 }
 
@@ -102,7 +104,8 @@ fn command(start: &Start<'_>, report: &Path, lcov: &Path) -> Command {
     command
         .arg("--branch-coverage")
         .arg(joined("--coverage-path=", lcov))
-        .arg(format!("--concurrency={}", start.workers));
+        .arg(format!("--concurrency={}", start.workers))
+        .args(start.files);
     command
 }
 
@@ -177,6 +180,18 @@ pub struct Report {
 
 pub fn is_test_file(in_package: &str) -> bool {
     in_package.starts_with("test/") && in_package.ends_with("_test.dart")
+}
+
+/// Such a test fails on a busy machine, so nothing may run beside it.
+pub(crate) fn measures_time(in_package: &str) -> bool {
+    const FOLDERS: [&str; 4] = ["performance", "perf", "benchmark", "benchmarks"];
+    const NAMES: [&str; 2] = ["performance_test.dart", "benchmark_test.dart"];
+    let (folders, name) = in_package.rsplit_once('/').unwrap_or(("", in_package));
+    folders.split('/').any(|part| FOLDERS.contains(&part))
+        || NAMES.iter().any(|end| {
+            name.strip_suffix(end)
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('_'))
+        })
 }
 
 pub fn read(

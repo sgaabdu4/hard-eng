@@ -21,7 +21,10 @@ const CONFIG: &str =
 const CODE: &str = "int a() {\n  return 1;\n}\n";
 const TEST: &str = "void main() {}\n";
 /// Each start of the analyzer or of the tests is written down with its folder.
-const SDK: &str = r#"echo "$2 $(basename "$PWD")" >> "$HOME/starts"
+const SDK: &str = r#"part=$(basename "$PWD")
+case " $* " in *" test/performance/"*) part=$part.alone ;; esac
+echo "$2 $part" >> "$HOME/starts"
+echo "$*" > "$HOME/words.$part"
 if [ "$2" = analyze ]; then
   cat "$HOME/answer"
   exit 0
@@ -31,11 +34,11 @@ date +%N > .dart_tool/test/incremental_kernel
 date +%N > .dart_tool/pub/bin/stamp
 for word in "$@"; do
   case "$word" in
-    --file-reporter=json:*) cat "$HOME/report.$(basename "$PWD")" > "${word#*json:}" ;;
-    --coverage-path=*) cat "$HOME/lcov.$(basename "$PWD")" > "${word#*=}" 2> /dev/null ;;
+    --file-reporter=json:*) cat "$HOME/report.$part" > "${word#*json:}" ;;
+    --coverage-path=*) cat "$HOME/lcov.$part" > "${word#*=}" 2> /dev/null ;;
   esac
 done
-grep -q '"success":true' "$HOME/report.$(basename "$PWD")" || exit 1
+grep -q '"success":true' "$HOME/report.$part" || exit 1
 "#;
 
 struct Project {
@@ -763,5 +766,79 @@ fn a_push_of_a_dart_app_takes_the_stored_results_of_check_and_verify() -> Fine {
     git(&project.root, &["commit", "-qam", "more"])?;
     let (is_free, said) = project.push()?;
     assert!(!is_free && said.contains("hard-eng verify"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_test_that_measures_time_runs_alone_after_the_tests_of_all_packages() -> Fine {
+    let slow = "test/performance/scroll_test.dart";
+    let base = [
+        ("app/pubspec.yaml", "name: app\n"),
+        ("app/lib/a.dart", CODE),
+        ("app/test/a_test.dart", TEST),
+        ("app/test/performance/scroll_test.dart", TEST),
+        ("own/pubspec.yaml", "name: own\n"),
+        ("own/lib/b.dart", CODE),
+        ("own/test/b_test.dart", TEST),
+    ];
+    let edited = CODE.replace('1', "2");
+    let edits = [("app/lib/a.dart", &*edited), ("own/lib/b.dart", &*edited)];
+    let project = Project::new("dart-jobs-alone", &base, &edits)?;
+    let missed = "SF:lib/a.dart\nDA:2,0\nend_of_record\n";
+    let reached = missed.replace("2,0", "2,1");
+    project.tests("app", "test/a_test.dart", true, missed)?;
+    project.tests("app.alone", slow, true, &reached)?;
+    project.tests(
+        "own",
+        "test/b_test.dart",
+        true,
+        &reached.replace("a.dart", "b.dart"),
+    )?;
+    project.run("verify", 0)?;
+    assert_eq!(
+        project.starts()?,
+        ["test app", "test own", "test app.alone"]
+    );
+    let words = |part: &str| fs::read_to_string(project.home().join(format!("words.{part}")));
+    let all = words("app")?;
+    assert!(all.ends_with(" test/a_test.dart\n"), "{all}");
+    let alone = words("app.alone")?;
+    assert!(
+        alone.contains(&format!("--concurrency=1 {slow}\n")),
+        "{alone}"
+    );
+    assert!(
+        words("own")?
+            .trim_end()
+            .rsplit(' ')
+            .next()
+            .is_some_and(|word| word.starts_with("--concurrency="))
+    );
+
+    project.run("verify", 0)?;
+    assert!(project.starts()?.is_empty(), "both starts are stored");
+
+    project.tests("app.alone", slow, false, &reached)?;
+    write(&project.root, "app/lib/a.dart", &CODE.replace('1', "3"))?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains(&format!("app/{slow} test failed")), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_package_with_only_tests_that_measure_time_starts_one_time() -> Fine {
+    let base = [
+        ("pubspec.yaml", "name: own\n"),
+        ("lib/a.dart", CODE),
+        ("test/speed_benchmark_test.dart", TEST),
+    ];
+    let edits = [("lib/a.dart", &*CODE.replace('1', "2"))];
+    let project = Project::new("dart-jobs-only-alone", &base, &edits)?;
+    let reached = "SF:lib/a.dart\nDA:2,1\nend_of_record\n";
+    project.tests("project", "test/speed_benchmark_test.dart", true, reached)?;
+    project.run("verify", 0)?;
+    assert_eq!(project.starts()?, ["test project"]);
+    let words = fs::read_to_string(project.home().join("words.project"))?;
+    assert!(words.contains("--concurrency=1"), "{words}");
     Ok(())
 }

@@ -12,7 +12,7 @@ use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Job, io};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -38,6 +38,49 @@ struct Kept {
     lcov: Option<String>,
 }
 
+/// The tests of one start. Those that measure time get a start of their own.
+struct Unit<'a> {
+    folder: &'a str,
+    tests: BTreeSet<String>,
+    /// The files to name, or none when the start runs all tests of the package.
+    files: Vec<String>,
+    is_alone: bool,
+}
+
+/// The starts that measure time come last, after those of all packages.
+fn units(tests: &BTreeMap<String, BTreeSet<String>>) -> Vec<Unit<'_>> {
+    let mut found = Vec::new();
+    for (folder, tests) in tests {
+        let inside = |file: &String| {
+            let rest = file.strip_prefix(folder.as_str()).unwrap_or(file);
+            rest.trim_start_matches('/').to_owned()
+        };
+        let (alone, others): (BTreeSet<String>, BTreeSet<String>) = tests
+            .iter()
+            .cloned()
+            .partition(|file| dart_test::measures_time(&inside(file)));
+        let is_split = !alone.is_empty() && !others.is_empty();
+        for (tests, is_alone) in [(others, false), (alone, true)] {
+            if tests.is_empty() {
+                continue;
+            }
+            let files = if is_split {
+                tests.iter().map(inside).collect()
+            } else {
+                Vec::new()
+            };
+            found.push(Unit {
+                folder,
+                tests,
+                files,
+                is_alone,
+            });
+        }
+    }
+    found.sort_by_key(|unit| unit.is_alone);
+    found
+}
+
 struct Part {
     folder: String,
     outcome: Outcome,
@@ -59,6 +102,7 @@ impl Ran<'_> {
         sdk: &Sdk,
         package: &Path,
         is_flutter: bool,
+        files: &[String],
         disk: &str,
     ) -> Result<String, String> {
         let outside = analyzer::outside(package, sdk, self.store, self.dir, is_flutter)?;
@@ -67,7 +111,7 @@ impl Ran<'_> {
             (std::env::consts::OS, std::env::consts::ARCH),
             (package, self.tree, disk, is_flutter),
             work::KEPT_ENV.map(std::env::var_os),
-            std::env::var_os("PUB_CACHE"),
+            (std::env::var_os("PUB_CACHE"), files),
             outside,
         );
         Ok(sha256_hex(format!("{parts:?}").as_bytes()))
@@ -79,19 +123,14 @@ impl Ran<'_> {
             .map_err(|why| why.0)
     }
 
-    fn part(
-        &self,
-        sdk: &Sdk,
-        number: usize,
-        folder: &str,
-        tests: &BTreeSet<String>,
-    ) -> Result<Part, CheckError> {
+    fn part(&self, sdk: &Sdk, number: usize, unit: &Unit<'_>) -> Result<Part, CheckError> {
+        let folder = unit.folder;
         let package = self.root.join(folder);
         let is_flutter = dart_test::uses_flutter(&package)?;
         let out = self.dir.join(jobs::DART_TEST).join(number.to_string());
         let report = out.join(REPORT);
         let judged = |bytes: &[u8], lines, code| {
-            dart_test::read(self.root, folder, (bytes, lines), code, tests).outcome
+            dart_test::read(self.root, folder, (bytes, lines), code, &unit.tests).outcome
         };
         let lines = if is_flutter {
             Lines::EventsAndText
@@ -99,7 +138,7 @@ impl Ran<'_> {
             Lines::Events
         };
         let key = |digest: Result<String, String>| {
-            digest.and_then(|disk| self.key(sdk, &package, is_flutter, &disk))
+            digest.and_then(|disk| self.key(sdk, &package, is_flutter, &unit.files, &disk))
         };
         let before = self.store.map(|store| (store, key(self.digest())));
         if let Some((store, Ok(key))) = &before
@@ -141,11 +180,17 @@ impl Ran<'_> {
                 )));
             }
         };
-        let ran = booking::run(self.root, jobs::DART_TEST, [folder], |lease| {
+        let alone = unit.is_alone.then_some("alone");
+        let units = std::iter::once(folder).chain(alone);
+        let ran = booking::run(self.root, jobs::DART_TEST, units, |lease| {
+            if unit.is_alone {
+                lease.workers = 1;
+            }
             let start = Start {
                 runner,
                 package: &package,
                 out: &out,
+                files: &unit.files,
                 workers: lease.workers,
             };
             dart_test::run(&start, |command| lease.output(command))
@@ -292,8 +337,8 @@ pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
     let mut parts = Vec::new();
     if !ran.scope.tests.is_empty() {
         let sdk = analyzer::dart_sdk(ran.root, ran.store)?;
-        for (number, (folder, tests)) in ran.scope.tests.iter().enumerate() {
-            parts.push(ran.part(&sdk, number, folder, tests)?);
+        for (number, unit) in units(&ran.scope.tests).iter().enumerate() {
+            parts.push(ran.part(&sdk, number, unit)?);
         }
     }
     let mut done = Vec::new();
@@ -310,8 +355,34 @@ pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
 
 #[cfg(test)]
 mod tests {
-    use super::merged;
+    use super::{merged, units};
     use crate::report::Outcome;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn only_a_folder_or_a_name_that_says_so_measures_time() {
+        let alone = [
+            "test/benchmarks/a_test.dart",
+            "test/performance/deep/a_test.dart",
+            "test/scroll_performance_test.dart",
+            "test/benchmark_test.dart",
+        ];
+        let others = [
+            "test/a_test.dart",
+            "test/performance_page/a_test.dart",
+            "test/nonperformance_test.dart",
+            "test/performance_card_test.dart",
+        ];
+        let in_app = |file: &&str| format!("app/{file}");
+        let tests = alone.iter().chain(&others).map(in_app).collect();
+        let tests = BTreeMap::from([("app".to_owned(), tests)]);
+        let found = units(&tests);
+        let files: Vec<BTreeSet<&str>> = found
+            .iter()
+            .map(|unit| unit.files.iter().map(String::as_str).collect())
+            .collect();
+        assert_eq!(files, [others, alone].map(BTreeSet::from));
+    }
 
     #[test]
     fn a_part_that_cannot_be_trusted_is_never_hidden_by_a_finding() {
