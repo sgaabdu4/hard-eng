@@ -509,7 +509,11 @@ fn json(facts: Facts, known: &Known<'_>) -> Result<String, String> {
     blocked.to_json().or_else(|error| refuse(error, REPORT))
 }
 
+/// The top folder holds `.git`, so its empty prefix needs no start of Git.
 fn prefix(root: &Path) -> Result<String, String> {
+    if root.join(".git").symlink_metadata().is_ok() {
+        return Ok(String::new());
+    }
     git::prefix(root).map_err(|GitError(why)| why)
 }
 
