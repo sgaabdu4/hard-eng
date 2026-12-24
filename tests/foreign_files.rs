@@ -345,6 +345,10 @@ fn whole_judges_no_file_of_a_skill_but_scans_it_and_names_them() -> Fine {
             (nested, FAULTS),
             (".codex/skills/three/run.sh", "echo $1\n"),
             (".claude/skills/four/key.mjs", secret),
+            (
+                "src/.agents/skills/five/test_hidden.py",
+                "def test_a():\n    pass\n",
+            ),
         ],
     )?;
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
@@ -371,13 +375,13 @@ fn whole_judges_no_file_of_a_skill_but_scans_it_and_names_them() -> Fine {
         serde_json::json!([".claude/skills/four/key.mjs:1 secrets test.planted"]),
         "{told}"
     );
-    let line = "not judged: 4 files with no job but secrets and packages, installed for agents: .agents/skills/one/scripts/a.mjs and others";
+    let line = "not judged: 5 files installed for agents and left to their tool: .agents/skills/one/scripts/a.mjs and others";
     assert!(has(&told, line), "{told}");
     for list in ["files_read_by_no_job", "files_read_only_by_the_secret_scan"] {
         let listed = report[list].to_string();
         assert!(!listed.contains("skills/"), "{list}: {told}");
     }
-    assert_eq!(report["files_not_judged_in_full"], 4, "{told}");
+    assert_eq!(report["files_not_judged_in_full"], 5, "{told}");
 
     put(&repo, &[("src/copied.ts", FAULTS)])?;
     git(&repo.root, &["add", "-A"])?;

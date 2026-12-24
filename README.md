@@ -283,7 +283,7 @@ The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the change
 
 `hard-eng setup` prepares a project one time, on a branch of its own, so that its first change is judged on its own work.
 
-- It writes the format of every JavaScript and TypeScript file, as `hard-eng format` does for a change.
+- It writes the format of every JavaScript and TypeScript file of the project, as `hard-eng format` does for a change.
 - It corrects the type settings that `check` refuses: `checkJs` with the `allowJs` that it needs, `strict`, the nine settings that `strict` holds, and `noCheck`. It writes them into the file that `check` names, also when an inherited file holds the old value. Comments and all other settings stay.
 - Both go into one commit, with no other file. The commit runs the Git hooks of the project. When a hook gives a file another format than `check` wants, that is named and is no pass. A second run finds nothing to change and makes no commit.
 - It never makes a rule weaker and never repairs a type error. After the commit it runs the types job again. A finding that is left is named, and the exit code is then 1.
@@ -447,12 +447,24 @@ In each project, `check` names what no type job and no test job judges, with a c
 
 | The line starts with | When |
 |---|---|
-| `not judged by types or tests: the older Hard Eng` | The change holds a program of the older Hard Eng in `.hooks/`. All changed files of that folder stand in this one line |
+| `not judged by any job: the older Hard Eng` | `.hooks/` holds a program of the older Hard Eng, and the change holds a file of that folder. See the next section |
+| `not judged by any job: skills of agents` | The change holds a file of a skill of an agent. See the next section |
 | `not judged by types or tests: <language>` | A changed file is in a language that only the rules read, or JavaScript or TypeScript that no package owns |
 | `not judged by any job: <language>` | The rules do not read that language either, such as Go or Ruby |
 | `not judged by types: <package>` | A picked package holds JavaScript, no TypeScript file and no `tsconfig.json`. Format, lint and tests still judge it |
 
 The type job still fails for a package with no `tsconfig.json` when it holds a TypeScript file, or when a `jsconfig.json` or `tsconfig*.json` in the package, or a `jsconfig.json` or `tsconfig.json` in a folder above it, sets `checkJs` or extends another file. It fails too when the change deletes such a file of the package, or deletes one anywhere and adds a file to the package. The same holds when a JavaScript file goes away from a folder whose settings asked for types at the base, and a file comes to the package. `js-types` is expected when it judges one picked package or more. The hook at the turn end tells each of these lines once in a session. A Dart app names every other language as `not judged by any job`.
+
+## Files that a tool installed for agents
+
+A tool can put files for coding agents into a project, such as the scripts of a skill. They belong to that tool and not to the project. These are:
+
+- each file below `.agents/skills/`, `.claude/skills/` or `.codex/skills/`, at the project root or below any folder;
+- each file below `.hooks/` at the root, when that folder holds a program of the older Hard Eng: `hard-eng.py`, `failures.py`, `polling.py` or `previews.py`.
+
+The format, lint, type, switch-off and rule jobs do not judge them, `verify` owes no test and no covered line for them, `setup` does not write them, and the search for dead code and the risk score leave them out. The secret scan and the package check still read them. They are not left out in silence: `check` and `verify` name the changed ones in one line with their count and the first name, and `whole` counts them as judged in part.
+
+A source of the project that imports such a file still compiles. A project whose only JavaScript files are such files has no JavaScript package. When a change takes a source of the project away and brings such files, they still count as code where the program asks whether code is left, so a move into these folders loses no test in silence.
 
 ## Test settings of a project
 

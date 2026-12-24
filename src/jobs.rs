@@ -1,5 +1,4 @@
 use crate::covered;
-use crate::git::Change;
 use crate::own_rules;
 use crate::supply;
 use crate::verify;
@@ -49,7 +48,7 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
         has_tests,
         has_changed_source,
         loaded.has_types(),
-        &loaded.changes,
+        loaded,
     ))
 }
 
@@ -58,13 +57,14 @@ pub(crate) fn planned(
     has_tests: bool,
     has_changed_source: bool,
     has_types: bool,
-    changes: &[Change],
+    loaded: &Loaded,
 ) -> Vec<Expected> {
+    let changes = &loaded.changes;
     let wanted = [
         (FORMAT, has_lintable),
         (LINT, has_lintable),
         (SWITCH_OFFS, true),
-        (OWN_RULES, own_rules::reads(changes)),
+        (OWN_RULES, own_rules::reads(&loaded.root, changes)),
         (TYPES, has_types),
         (SECRETS, supply::has_new_text(changes)),
         (PACKAGES, supply::has_package_file(changes)),

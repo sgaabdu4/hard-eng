@@ -1,4 +1,5 @@
 use crate::bunfig;
+use crate::foreign;
 use crate::git::{self, Change};
 use crate::graph::{self, Cause, Pick};
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
@@ -220,19 +221,22 @@ impl Loaded {
     }
 
     pub(crate) fn unjudged(&self) -> Vec<String> {
-        let mut lines =
-            unjudged::lines(&self.changes, &self.known_packages(), &self.untyped, false);
+        let packages = self.known_packages();
+        let mut lines = unjudged::lines(&self.root, &self.changes, &packages, &self.untyped, false);
         lines.extend(self.unread_bunfigs());
         lines
     }
 
     /// The project is one package and its last source file is gone, also from the disk, where Git can ignore it.
     pub(crate) fn is_emptied(&self) -> bool {
+        let moved = foreign::moved(&self.root, &self.changes);
+        let is_left = |file: &str| is_own_source(&self.root, file) || moved.contains(file);
         self.head_packages.contains(graph::ONE_PACKAGE)
-            && !self.listed.iter().any(|file| is_own_source(file))
-            && !self.base_files.iter().any(|file| {
-                is_own_source(file) && fs::symlink_metadata(self.root.join(file)).is_ok()
-            })
+            && !self.listed.iter().any(|file| is_left(file))
+            && !self
+                .base_files
+                .iter()
+                .any(|file| is_left(file) && fs::symlink_metadata(self.root.join(file)).is_ok())
     }
 }
 
@@ -252,7 +256,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let test_settings = supported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
-    if !holds_package(&root, &head_packages, &listed, &base_files)? {
+    if !holds_package(&root, &head_packages, &listed, &base_files, &changes)? {
         return Ok(Loaded {
             tool_configs: BTreeSet::new(),
             diff_identity,
@@ -277,7 +281,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         });
     }
     refuse_unsure(&pick)?;
-    refuse_orphans(&root, &head_packages, &base_packages)?;
+    refuse_orphans(&root, &head_packages, &base_packages, &changes)?;
     let untyped = unjudged::untyped(&unjudged::Project {
         root: &root,
         pick: &pick,
@@ -470,7 +474,7 @@ fn is_left(
     root: &Path,
     listed: &BTreeSet<String>,
     base_files: &[String],
-    is_one: fn(&str) -> bool,
+    is_one: impl Fn(&str) -> bool,
 ) -> bool {
     listed.iter().any(|file| is_one(file))
         || base_files
@@ -488,7 +492,10 @@ fn holds_package(
     packages: &BTreeSet<String>,
     listed: &BTreeSet<String>,
     base_files: &[String],
+    changes: &[Change],
 ) -> Result<bool, CheckError> {
+    let moved = foreign::moved(root, changes);
+    let is_code = |file: &str| is_own_source(root, file) || moved.contains(file);
     let had = |file: &str| base_files.iter().any(|one| one == file);
     let has_dart = is_left(root, listed, base_files, is_dart);
     let lost = || {
@@ -499,14 +506,14 @@ fn holds_package(
     if is_there(root, MANIFEST)? {
         let is_one = packages.iter().map(String::as_str).eq([graph::ONE_PACKAGE]);
         let mut files = listed.iter().chain(base_files);
-        let is_package = !is_one || files.any(|file| is_own_source(file));
+        let is_package = !is_one || files.any(|file| is_code(file));
         let was_app = had(DART) && !had(MANIFEST);
         if has_dart && was_app {
             return Err(lost());
         }
         return Ok(is_package);
     }
-    if had(MANIFEST) && is_left(root, listed, base_files, is_own_source) {
+    if had(MANIFEST) && is_left(root, listed, base_files, is_code) {
         return Ok(true);
     }
     if crate::analyzer::app(root) {
@@ -523,12 +530,14 @@ fn holds_package(
 /// The analyzer reads no JavaScript, so a package that becomes a Dart app must take its source with it.
 pub(crate) fn refuse_replaced_package(root: &Path, base: &str) -> Result<(), CheckError> {
     let base_files = git::files_at(root, base, ".")?;
-    let had = |is_one: fn(&str) -> bool| base_files.iter().any(|file| is_one(file));
-    if !had(|file| file == MANIFEST) || !had(is_own_source) {
+    let is_code = |file: &str| is_own_source(root, file);
+    if !base_files.iter().any(|file| file == MANIFEST)
+        || !base_files.iter().any(|file| is_code(file))
+    {
         return Ok(());
     }
     let listed = git::tree_paths(root, ".")?.into_iter().collect();
-    if is_left(root, &listed, &base_files, is_own_source) {
+    if is_left(root, &listed, &base_files, is_code) {
         return Err(CheckError(format!(
             "no package was found: the root {MANIFEST} is gone, but JavaScript or TypeScript files remain, so their checks and tests would vanish. Next step: restore {MANIFEST}, or delete the files that remain."
         )));
@@ -536,8 +545,8 @@ pub(crate) fn refuse_replaced_package(root: &Path, base: &str) -> Result<(), Che
     Ok(())
 }
 
-pub(crate) fn is_own_source(file: &str) -> bool {
-    tsc::is_source(file) && !has_modules_folder(file)
+pub(crate) fn is_own_source(root: &Path, file: &str) -> bool {
+    tsc::is_source(file) && !has_modules_folder(file) && !foreign::is_foreign(root, file)
 }
 
 /// A tool reads such a file at the root of a workspace too, for example `eslint.config.js`.
@@ -549,11 +558,13 @@ fn refuse_orphans(
     root: &Path,
     head: &BTreeSet<String>,
     base: &BTreeSet<String>,
+    changes: &[Change],
 ) -> Result<(), CheckError> {
+    let moved = foreign::moved(root, changes);
     for dir in base.difference(head) {
         if dir == graph::ONE_PACKAGE {
             let left = git::tree_files(root, dir)?.into_iter().find(|file| {
-                is_own_source(file)
+                (is_own_source(root, file) || moved.contains(file.as_str()))
                     && !is_root_settings(file)
                     && graph::owner(head.iter(), file).is_none()
             });
@@ -626,8 +637,7 @@ pub fn lintable(root: &Path, changes: &[Change]) -> Vec<String> {
         .iter()
         .filter(|change| {
             !change.deleted
-                && tsc::is_source(&change.path)
-                && !has_modules_folder(&change.path)
+                && is_own_source(root, &change.path)
                 && git::is_project_file(root, &change.path)
         })
         .map(|change| change.path.clone())

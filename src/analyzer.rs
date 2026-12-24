@@ -479,7 +479,13 @@ pub(crate) fn run(
     if flags(&sdk)?.1 {
         lines.extend(plugins(&root)?);
     }
-    lines.extend(unjudged::lines(&changes, &BTreeSet::new(), &[], true));
+    lines.extend(unjudged::lines(
+        &root,
+        &changes,
+        &BTreeSet::new(),
+        &[],
+        true,
+    ));
     lines.push(ledger.finish(options, &tree).1);
     Ok(Summary { passed, lines })
 }
