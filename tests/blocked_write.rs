@@ -545,8 +545,7 @@ fn a_new_stop_joins_that_of_the_same_word_and_drops_a_cause_that_passed() -> Tes
     let next = lab.stop("review", "silence", Some("claude"))?;
     next.lacks("runner stopped");
     assert_eq!(lab.record()?.causes.len(), 1);
-    lab.blocked(&["--base", "work~1"])?
-        .holds(1, &["gave no answer"]);
+    lab.blocked(&[])?.holds(1, &["gave no answer"]);
     Ok(())
 }
 
