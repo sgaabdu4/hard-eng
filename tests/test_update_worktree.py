@@ -105,7 +105,7 @@ def test_an_unfinished_update_checkout_with_edits_still_asks_to_save_them(
     assert update_runner.apply_update(target) == 0
 
     result = (target / update_runner.RESULT_FILE).read_text()
-    assert "stash push --include-untracked" in result
+    assert "switch --detach" in result
     assert "ready on" not in result
     assert edit.read_text() == "Work in progress.\n"
 
