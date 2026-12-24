@@ -644,6 +644,102 @@ fn a_changed_dart_file_that_the_settings_leave_out_is_named() -> Fine {
 }
 
 #[test]
+fn lints_that_a_change_takes_away_are_named() -> Fine {
+    let include = "include: package:lints/recommended.yaml\n";
+    let strict = "analyzer:\n  language:\n    strict-casts: true\n";
+    let rules = "linter:\n  rules:\n    - camel_case_types\n";
+    let all = format!("{include}{strict}{rules}");
+    let named = "package:lints/recommended.yaml";
+    let shared = "include: more/lints.yaml\n";
+    let own = "lib/src/analysis_options.yaml";
+    let root = "analysis_options.yaml";
+    let cases: [(&str, &str, &str, Named, &str); 9] = [
+        (
+            "include",
+            root,
+            &all,
+            &[(root, &format!("{strict}{rules}"))],
+            named,
+        ),
+        (
+            "strict",
+            root,
+            &all,
+            &[(root, &format!("{include}{rules}"))],
+            "strict-casts",
+        ),
+        (
+            "rules",
+            root,
+            &all,
+            &[(root, &format!("{include}{strict}linter:\n"))],
+            "the rules under linter",
+        ),
+        (
+            "below",
+            own,
+            &all,
+            &[(own, "")],
+            &format!("{named}, strict-casts, the rules under linter"),
+        ),
+        (
+            "shared",
+            root,
+            shared,
+            &[("more/lints.yaml", strict)],
+            named,
+        ),
+        (
+            "moved",
+            root,
+            &all,
+            &[(root, shared), ("more/lints.yaml", &all)],
+            "",
+        ),
+        (
+            "above",
+            own,
+            &all,
+            &[(own, "include: ../../analysis_options.yaml\n")],
+            "",
+        ),
+        (
+            "other",
+            root,
+            &all,
+            &[(root, &format!("{all}    - avoid_print\n"))],
+            "",
+        ),
+        (
+            "empty",
+            "docs/analysis_options.yaml",
+            &all,
+            &[("docs/analysis_options.yaml", "")],
+            "",
+        ),
+    ];
+    for (name, file, settings, edits, lost) in cases {
+        let base = [
+            APP,
+            &[
+                (root, settings),
+                ("more/lints.yaml", include),
+                ("lib/src/b.dart", "int b() => 0;\n"),
+            ],
+        ]
+        .concat();
+        let project = Project::new(&format!("dart-jobs-lints-{name}"), &base, edits)?;
+        let said = project.run("check", 0)?;
+        let start = "not judged by dart-analyze: the change takes lints away";
+        let line = said.lines().find(|line| line.contains(start));
+        let wanted = format!("{start}: {lost}, 1 settings file, first {file}");
+        let wanted = (!lost.is_empty()).then_some(wanted.as_str());
+        assert_eq!(line, wanted, "{name}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_added_rule_that_the_analyzer_ignores_is_refused() -> Fine {
     let old = "analyzer:\n  errors:\n    dead_code: ignore\n";
     let base = [APP, &[("analysis_options.yaml", old)]].concat();

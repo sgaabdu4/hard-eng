@@ -243,6 +243,16 @@ pub(crate) fn left_out(files: &BTreeSet<String>) -> Option<String> {
     ))
 }
 
+/// The settings files after which the analyzer asks for less than at the base.
+pub(crate) fn lost_lints(lost: &str, files: &BTreeSet<&str>) -> Option<String> {
+    let all: Vec<&str> = files.iter().copied().collect();
+    let shown = places("settings", &all)?;
+    Some(format!(
+        "{START}{}: the change takes lints away: {lost}, {shown}",
+        crate::jobs::ANALYZE
+    ))
+}
+
 /// The manifests that no Dart job can read, in folders that the change does not touch.
 pub(crate) fn broken(files: &[String]) -> Option<String> {
     let all: Vec<&str> = files.iter().map(String::as_str).collect();

@@ -1433,6 +1433,11 @@ fn dart_checks(
     if !dart.needs_sdk_for_check() {
         return Ok(done);
     }
+    notes.extend(crate::analyzer::lost_lints(
+        &context.root,
+        &context.base,
+        &context.changes,
+    )?);
     let sdk = crate::analyzer::dart_sdk(&context.root, context.store)?;
     if let Some(why) = dart.stale(&context.root, &sdk)? {
         let names = [
