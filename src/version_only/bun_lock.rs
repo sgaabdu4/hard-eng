@@ -27,7 +27,7 @@ struct Entry<'a> {
     path: Vec<String>,
 }
 
-impl Entry<'_> {
+impl<'a> Entry<'a> {
     fn version(&self) -> Option<Version> {
         Version::read(self.source)
     }
@@ -46,6 +46,11 @@ impl Entry<'_> {
 
     fn id(&self) -> (&str, &str) {
         (self.name, self.source)
+    }
+
+    fn hash(&self) -> Option<&'a str> {
+        let hash = self.value.as_array()?.get(3)?.as_str();
+        hash.filter(|_| self.is_standard())
     }
 
     /// What must stay with the same version.
@@ -305,6 +310,7 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
             .push(one.content());
         all
     });
+    let hashes: BTreeSet<&str> = old.entries.values().filter_map(Entry::hash).collect();
     let mut brought = BTreeMap::new();
     let changed = |one: &Lock<'_>, key: &str, value: &Value| {
         one.entries
@@ -324,6 +330,10 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
             }
         } else if *brought.entry(entry.id()).or_insert(entry.content()) != entry.content() {
             return Err(format!("has two different entries of {name}@{version}"));
+        } else if entry.hash().is_some_and(|hash| hashes.contains(hash)) {
+            return Err(format!(
+                "gives {name}@{version} the hash of another package"
+            ));
         }
     }
     for (one, other) in [(new, old), (old, new)] {
