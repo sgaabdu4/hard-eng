@@ -228,6 +228,24 @@ What this stops, and what it does not. With one login for the person and the age
 
 The token in `GITHUB_TOKEN` needs the rights `contents: write`, `pull-requests: read` and `actions: read`. When the command stops, its lines go to the error stream and the exit is 1. A wrong command line gives exit 2 and asks the host nothing.
 
+## Batch
+
+`hard-eng batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>]` judges two or more approved pull requests as one joined tree, so that one check run on the host can answer for all of them. It merges nothing and writes nothing to the host. It works in a workspace.
+
+- It makes the decision of `hard-eng decide` for each pull request. A pull request that is refused, that is a draft, that has no expected check job or that has another base branch than the first one stops the batch. Every such pull request is told in one run, by number.
+- The base is the commit that the host names as the tip of the shared base branch. The clone must hold it and each head.
+- Git joins the heads on that base, in the order of the command line, with no checkout. A pull request in conflict is set aside.
+- The program checks the joined tree in a scratch worktree, with the packages of the tree's own lock file and no install script. It runs `verify` and `check` against a commit with no file. Every package is then a changed package, so `js-test` and `js-types` judge all of them.
+- Only the records of `js-test` and `js-types` count. The other jobs of that run depend on the base, so the batch does not read them.
+- When the joined tree fails, the program checks the base tree next. If the base fails, no pull request is set aside. Else it halves the list to find the first pull request that makes the tree fail, sets it aside and joins the others again.
+- The checks of a pull request on the host ran only the packages that it reaches. So the program runs every package of its tree too, before it blames another pull request or keeps it alone. One that fails there stops the batch with `fails-alone`.
+- A failed install, a run that stops and a missing record are `no-answer`. They are never a failure of a pull request. The line gives the commands that show the reason.
+- A joined tree with no test file in any package has no test that can fail. It stays when `js-types` passes, and the line `no-test` says that no test ran.
+
+The answer names who stays and who is set aside, with the jobs or the paths and with whom. A cause that is not proved is told as possible. The last step is a `git commit-tree` command that makes one commit of the joined tree, with the base and the kept heads as parents. A person pushes it as a new branch and opens one pull request for it.
+
+The exit is 0 only when the decision is complete and at least one pull request stays, 1 when there is no such answer, and 2 for a wrong command line. The token in `GITHUB_TOKEN` needs the rights `contents: read`, `pull-requests: read` and `actions: read`.
+
 ## Planning and proof
 
 `hard-eng plan --base <commit> --file <criteria> --moment plan|verify [--root <dir>]` judges one criteria file of the project, for example `features/total/criteria.json`. The path starts at the project root. The file holds `schema_version` 1, `outcome`, `scope`, `undo` and the list `criteria`. Each row holds `id`, `text` and `proof`. The kind of a proof is `test`, `journey` or `pin` (with `file` and `test`), `rule` (with `rule`), or `regression` (with `file`, `test`, `fixes` and `same_cause`).
