@@ -725,6 +725,22 @@ fn a_later_brief_prints_the_new_commits_and_names_the_command_for_the_whole_diff
 }
 
 #[test]
+fn a_file_that_became_text_after_the_read_head_is_shown_in_the_whole_diff() -> Tested {
+    let lab = Lab::new("review-became-text")?;
+    lab.commit("late.ts", "a\0b\n")?;
+    lab.commit("long.txt", &"a long line of the first round\n".repeat(40))?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("late.ts", "export const late = 1;\n")?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains("\nThe whole diff, "), "{brief:?}");
+    assert!(
+        brief.out.contains("\n+export const late = 1;\n"),
+        "{brief:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_brief_says_only_what_happened_since_the_last_round() -> Tested {
     let lab = Lab::new("review-since")?;
     let older = lab.head()?;

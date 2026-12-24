@@ -461,7 +461,10 @@ fn parse_format(text: &str, expected: usize) -> Result<Parsed, String> {
             file: file.to_owned(),
             line: None,
             rule: Some("format".into()),
-            message: Some("not in the standard format. Run `bun fmt` on it".into()),
+            message: Some(
+                "not in the standard format. `hard-eng format` with the same --base repairs it"
+                    .into(),
+            ),
         })
         .collect();
     let count = locations.len();
