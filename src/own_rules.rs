@@ -51,6 +51,27 @@ pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
     is_known.then_some(NO_FILE)
 }
 
+/// The one rule that reads settings files and no syntax.
+const SHELL_SETTINGS: &str = "shellcheckrc-guard";
+
+/// Whether the rule can read this file in one of the places that a project can name for it.
+fn can_read(engine: &Engine, rule: &str, file: &str) -> bool {
+    let library = Context {
+        library: true,
+        ..Context::default()
+    };
+    let ui = Context {
+        ui: true,
+        ..Context::default()
+    };
+    if rule == SHELL_SETTINGS {
+        return rules::reading(file) == Some(Reading::Settings);
+    }
+    [Context::default(), library, ui]
+        .into_iter()
+        .any(|context| engine.reads(rule, file, context))
+}
+
 /// The rules of `named` that a check reads. With `files`, only the ones that read one of them.
 pub(crate) fn read_of(
     named: BTreeSet<String>,
@@ -69,7 +90,7 @@ pub(crate) fn read_of(
             }
             ids.contains(rule)
                 && !NOT_READ.iter().any(|(name, _)| name == rule)
-                && has(&|file| engine.can_read(rule, file))
+                && has(&|file| can_read(&engine, rule, file))
         })
         .collect())
 }
