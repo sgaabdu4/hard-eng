@@ -2,14 +2,14 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 A workspace is a root package.json whose workspaces field finds a package, or with source and no such field. A Dart app is a root pubspec.yaml and no root package.json. decide, merge and batch need GITHUB_TOKEN.
 - `hard-eng install`: writes this block and the agent hooks.
 - `hard-eng check --base <commit>`: the turn-end check. In a workspace with installed packages and a tsconfig.json in each TypeScript package reached: format, lint, types, switch-offs, rules. In a Dart app: dart analyze. Else: rules.
-- `hard-eng verify --base <commit>`: in a workspace with installed packages: runs the tests of reached packages.
+- `hard-eng verify --base <commit>`: in a workspace with installed packages: tests the reached packages.
 - `hard-eng format --base <commit>`: in a workspace: formats changed JS and TS files.
-- `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges a criteria file. Moments: plan; verify, which also runs regression tests.
+- `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges a criteria file. Moments: plan; verify, with the regression tests.
 - `hard-eng jobs --base <commit>`: in a workspace or a Dart app: needed CI jobs as JSON.
-- `hard-eng units --base <commit>`: in a workspace with a deploy map: reached deploy units as JSON.
+- `hard-eng units --base <commit>`: in a workspace with a deploy map: reached units as JSON.
 - `hard-eng impact --base <commit>`: in a workspace with a deploy map: reached packages as JSON.
 - `hard-eng decide --repo <owner>/<name> --pr <number>`: says if a pull request may merge. Read-only.
-- `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`: merges only if decide allows it. Methods: rebase, merge, squash.
-- `hard-eng batch --repo <owner>/<name> --pr <number> --pr <number>`: in a workspace: judges approved pull requests as one tree. Never merges.
-- `hard-eng review --base <commit>`: in any Git repository: prints a review brief; `--reply <file>` takes the reply.
-- `hard-eng tools install` installs the pinned tools; `hard-eng tools path <name>` prints one's path.
+- `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`: merges if decide allows it. Methods: rebase, merge, squash.
+- `hard-eng batch --repo <owner>/<name> --pr <number> --pr <number>`: in a workspace: judges approved requests as one tree. Never merges.
+- `hard-eng review --base <commit>`: in any Git repository: prints a brief; `--reply <file>` takes the reply.
+- `hard-eng tools install` installs the pinned tools; `hard-eng tools path <name>` prints its path; `hard-eng packages refresh` gets the package faults for check.
