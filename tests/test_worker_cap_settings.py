@@ -188,7 +188,7 @@ def test_a_run_with_no_count_in_its_command_opens_its_settings_file_one_time(
     assert (started, reads, len(read)) == ([command], 0, opened)
 
 
-def test_an_option_value_too_long_for_a_file_name_keeps_the_command(
+def test_an_option_value_too_long_for_a_file_name_is_no_path(
     tmp_path: Path, plain: pytest.MonkeyPatch
 ) -> None:
     text = "%(message)s" * 60
@@ -200,4 +200,4 @@ def test_an_option_value_too_long_for_a_file_name_keeps_the_command(
         (tmp_path / "pytest.ini").write_text(INI.format(given))
         command = ["pytest", *words]
         started = gate_words(plain, tmp_path, 4 * GIB, ("tests", command))[0]
-        assert started == [command]
+        assert started == [["pytest", "--maxprocesses=2", *words]]
