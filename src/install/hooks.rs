@@ -30,7 +30,7 @@ fn handler(seconds: String) -> CstInputValue {
 fn wanted(name: &str) -> Vec<(&'static str, &'static str, CstInputValue)> {
     let short = || handler(SHORT.to_string());
     let tools = match name {
-        CLAUDE => "Bash|AskUserQuestion",
+        CLAUDE => "Bash|AskUserQuestion|Artifact",
         _ => "Bash",
     };
     let mut events = vec![
