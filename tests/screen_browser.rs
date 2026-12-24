@@ -845,7 +845,21 @@ fn a_page_with_random_values_or_a_memory_gives_the_same_capture_each_time() -> F
     let memory = format!(
         "{BUTTON}<p id=q hidden>shown</p><script>b.onclick=()=>{{q.hidden=false}};if(localStorage.seen||document.cookie)document.body.append('again');localStorage.seen=1;document.cookie='seen=1'</script>"
     );
-    let pages = BTreeMap::from([("/random", html(&random)), ("/memory", html(&memory))]);
+    // A sound of one second in a video that plays by itself, with its place as a text.
+    let video = "<video id=v width=200 height=100 autoplay loop muted></video><p id=p>0</p><script>
+        const all = new DataView(new ArrayBuffer(8044));
+        [...'RIFF....WAVEfmt '].forEach((one, at) => all.setUint8(at, one.charCodeAt()));
+        [...'data'].forEach((one, at) => all.setUint8(36 + at, one.charCodeAt()));
+        for (const [at, value] of [[4, 8036], [16, 16], [24, 8000], [28, 8000], [40, 8000]]) all.setUint32(at, value, true);
+        for (const [at, value] of [[20, 1], [22, 1], [32, 1], [34, 8]]) all.setUint16(at, value, true);
+        v.ontimeupdate = v.onseeked = () => { p.textContent = v.currentTime; };
+        v.src = URL.createObjectURL(new Blob([all], { type: 'audio/wav' }));
+        </script>";
+    let pages = BTreeMap::from([
+        ("/random", html(&random)),
+        ("/memory", html(&memory)),
+        ("/video", html(video)),
+    ]);
     let (base, head) = (serve(pages.clone())?, serve(pages)?);
     let step = ["--state", "open", "--click", "#b"];
     let words = [
@@ -853,11 +867,17 @@ fn a_page_with_random_values_or_a_memory_gives_the_same_capture_each_time() -> F
         &step[..],
         &["--route", "/memory"],
         &step,
+        &["--route", "/video"],
     ]
     .concat();
     let plan = plan(&base, &head, &[&words[..], &["--width", "800"]].concat())?;
     let told = run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?;
-    assert_eq!((told.measured, told.changed), (16, vec![]));
+    let moved: Vec<_> = told
+        .changed
+        .iter()
+        .map(|place| told.what_moved(place))
+        .collect();
+    assert_eq!((told.measured, &told.changed), (20, &vec![]), "{moved:?}");
     Ok(())
 }
 
@@ -1113,5 +1133,108 @@ fn a_sign_in_counts_for_each_place_that_keeps_it_and_when_a_new_opening_still_sh
         let plan = plan(&base, &head, &[&sign_in[..], &used].concat())?;
         run(&plan, &tool()?, None).map_err(|why| format!("{kept} {why:?}"))?;
     }
+    Ok(())
+}
+
+/// #1201: the view while the data does not come, and the one after it failed, are held to the same rules as the full page.
+#[test]
+fn a_view_without_its_data_is_judged_like_the_full_page() -> Fine {
+    let page = |waits: &str, fails: &str| {
+        html(&format!(
+            "<div id=d>{waits}</div><script>fetch('/a.txt').then((all)=>all.text()).then((text)=>{{d.textContent=text}}).catch(()=>{{d.innerHTML=`{fails}`}})</script>"
+        ))
+    };
+    let wide = "<b class=wide style='display:block'>a</b>";
+    let still = ("/still", html("<p>no data</p>"));
+    let app = |shown: Page| {
+        serve(BTreeMap::from([
+            ("/a", shown),
+            still.clone(),
+            ("/a.txt", Page::Shown("full".into())),
+        ]))
+    };
+    let base = app(page("wait", "failed"))?;
+    let words = ["--route", "/a", "--route", "/still", "--views"];
+    let told = run(
+        &plan(&base, &app(page(wide, wide))?, &words)?,
+        &tool()?,
+        None,
+    );
+    let lines = told.map_err(|why| format!("{why:?}"))?.new_lines();
+    let again = run(
+        &plan(&base, &app(page(wide, wide))?, &words)?,
+        &tool()?,
+        None,
+    );
+    let again = again.map_err(|why| format!("{why:?}"))?.new_lines();
+    assert_eq!(again, lines, "the same views have other findings");
+    for view in ["data-waits", "data-fails"] {
+        let start = format!("/a in state {view} at 390 px");
+        assert!(
+            lines.iter().any(|line| line.starts_with(&start)),
+            "{lines:?}"
+        );
+    }
+    assert!(
+        lines
+            .iter()
+            .all(|line| line.starts_with("/a in state data-")),
+        "{lines:?}"
+    );
+    let blank = "<!doctype html><title>a</title><link rel=icon href='data:,'><div id=d></div><script>fetch('/a.txt').then((all)=>all.text()).then((text)=>{d.textContent=text})</script>";
+    let head = app(Page::Shown(blank.into()))?;
+    let told = run(&plan(&base, &head, &words)?, &tool()?, None);
+    let Err(Stopped::NotMeasured(all)) = told else {
+        return Err(format!("{told:?}").into());
+    };
+    assert_eq!(all.len(), 2, "{all:?}");
+    assert!(
+        all.iter()
+            .all(|one| one.why == Why::Unread(Unread::PageBlank))
+    );
+    Ok(())
+}
+
+/// #1046, #1533 and #1438: the answer names what moved, old faults on request, and a page whose data fails in both apps.
+#[test]
+fn the_answer_names_what_moved_the_old_faults_and_a_page_that_can_be_an_error_view() -> Fine {
+    let data = TempFolder::create("screen-moved")?;
+    let name = "tools/agent-browser";
+    link_tree(
+        &data_home()?.join(name),
+        &data.path().join("hard-eng").join(name),
+    )?;
+    let page = |height: u32| {
+        html(&format!(
+            "<p style='height:{height}px;margin:0'>a</p><p class=wide>b</p><script>fetch('/none').then(()=>{{}})</script>"
+        ))
+    };
+    let base = serve(BTreeMap::from([("/a", page(20))]))?;
+    let head = serve(BTreeMap::from([("/a", page(50))]))?;
+    let told = |more: &[&str]| -> Result<_, Box<dyn std::error::Error>> {
+        let out = program()?
+            .env("XDG_DATA_HOME", data.path())
+            .args(["screen", "--base", &base, "--head", &head, "--width", "390"])
+            .args(["--route", "/a"])
+            .args(more)
+            .args(browser()?)
+            .output()?;
+        Ok(String::from_utf8([out.stdout, out.stderr].concat())?)
+    };
+    let text = told(&["--old"])?;
+    for part in [
+        "body > p:nth-child(2) is 390 x 50 px, before 390 x 20",
+        "body > p:nth-child(3) moved by 0,30 px",
+        "not proved: /a at 390 px: a request for data fails in both apps",
+        "old: /a at 390 px, page: ",
+        "px too wide",
+    ] {
+        assert!(text.contains(part), "no {part:?} in\n{text}");
+    }
+    let text = told(&["--see", "p"])?;
+    assert!(
+        !text.contains("not proved") && !text.contains("old: "),
+        "{text}"
+    );
     Ok(())
 }

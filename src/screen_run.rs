@@ -5,10 +5,11 @@ use crate::screen::{
     is_route, judge,
 };
 use crate::screen_browser::NoBrowser;
+use crate::screen_moved::{Shapes, moved};
 use crate::screen_page::{
     AUDIT_TAGS, Answers, Asked, Audit, AuditParts, BLOCK_SCRIPT, Capture, SAVED_SCRIPT,
-    SETTLE_SCRIPT, START_SCRIPT, Saved, Unread, capture, done, elements, elements_script,
-    is_filled, is_shown, is_still, look, look_script, place_key,
+    SETTLE_SCRIPT, Saved, Unread, VIEWS, capture, done, elements, elements_script, is_filled,
+    is_shown, is_still, look, look_script, place_key, start_script,
 };
 use crate::screen_state::{BadState, Reader, Routes, SignIn, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
@@ -27,6 +28,8 @@ use std::time::{Duration, Instant};
 use url::{Host, Url};
 
 pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... --width <pixels> [--width <pixels>]... [--browser <file>] [--base-digest <64 hex> --head-digest <64 hex> [--steps-keep-data]]
+  --views: adds two views to each route, one while its data does not come and one after it failed
+  --old: names each old fault too; with --from HEAD and a --route it lists all faults that a page has now
   the digests: keep the captures of each app for the next run; --steps-keep-data: keep those of the states too, because no step changes data of the app
   after a --route: --state <name> with its steps: --click <element> | --hover <element> | --press <key> | --fill <element> <text>
   --see <element> after a --route: what each screen of it must show; as a step: wait until the page shows it
@@ -167,7 +170,11 @@ impl fmt::Display for BadWord {
                     write!(out, "--state number {} comes before each --route", at + 1)
                 }
                 BadState::Name(at) => {
-                    write!(out, "--state number {} must be one word", at + 1)
+                    write!(
+                        out,
+                        "--state number {} must be one word, and not a view of --views",
+                        at + 1
+                    )
                 }
                 BadState::Twice(at) => write!(
                     out,
@@ -196,6 +203,8 @@ pub struct Plan {
     digests: Option<[String; 2]>,
     is_data_kept: bool,
     browsers: usize,
+    lists_old: bool,
+    has_views: bool,
 }
 
 impl Plan {
@@ -206,6 +215,8 @@ impl Plan {
         let (mut base_digest, mut head_digest) = (Vec::new(), Vec::new());
         let mut states = Reader::default();
         let mut keep_flags = 0;
+        let mut lists_old = false;
+        let mut has_views = false;
         let mut rest = words.iter();
         while let Some(word) = rest.next() {
             let step: Option<(&'static str, MakeStep)> = match *word {
@@ -253,6 +264,14 @@ impl Plan {
                     Some(name) => states.role(name),
                     None => bad.push(BadWord::NoValue("--as")),
                 }
+                continue;
+            }
+            if *word == "--old" {
+                lists_old = true;
+                continue;
+            }
+            if *word == "--views" {
+                has_views = true;
                 continue;
             }
             if *word == "--steps-keep-data" {
@@ -362,6 +381,8 @@ impl Plan {
                 },
                 is_data_kept: keep_flags > 0,
                 browsers: 1,
+                lists_old,
+                has_views,
             }),
             _ => {
                 bad.sort_unstable();
@@ -546,7 +567,7 @@ impl<'a> Browser<'a> {
     ) -> Result<Self, CheckError> {
         let folder = connection_folder()?;
         fs::write(folder.path().join(SETTINGS_FILE), "{}").map_err(io)?;
-        fs::write(folder.path().join(START_FILE), START_SCRIPT).map_err(io)?;
+        fs::write(folder.path().join(START_FILE), start_script(None, "")).map_err(io)?;
         Ok(Self {
             tool,
             program,
@@ -651,6 +672,8 @@ impl<'a> Browser<'a> {
         let width = asked.width.to_string();
         let address = format!("{}{}", asked.origin, asked.path);
         self.close();
+        let start = start_script(asked.state, asked.path);
+        fs::write(self.folder.path().join(START_FILE), start).map_err(|_| Why::NoStart)?;
         let started = self.call(&["open", "about:blank"], "")?;
         done(&started).map_err(|why| match why {
             Unread::ToolFailed => Why::NoBrowser(NoBrowser::read(&started)),
@@ -771,7 +794,8 @@ impl<'a> Entry<'a> {
     fn of(shown: &Shown<'a>) -> Self {
         Self {
             sign_in: shown.sign_in,
-            see: shown.see,
+            // An element of the full view is not there without the data.
+            see: if is_view(shown) { &[] } else { shown.see },
         }
     }
 }
@@ -961,6 +985,41 @@ pub struct Outcome {
     ways: BTreeMap<String, String>,
     /// Each screen of the head that does not look the same as at the base, also when it has no fault.
     pub changed: Vec<Place>,
+    moved: BTreeMap<Place, Vec<String>>,
+}
+
+impl Outcome {
+    /// The first elements that are not the same in both apps.
+    pub fn what_moved(&self, place: &Place) -> &[String] {
+        self.moved.get(place).map_or(&[], Vec::as_slice)
+    }
+
+    fn old_lines(&self) -> Vec<String> {
+        let old = self.judged.old_findings().iter();
+        old.map(|seen| {
+            let screen = screen_text(&seen.route, seen.state.as_deref(), seen.width);
+            let finding = &seen.finding;
+            format!("{screen}, {}: {}", finding.part, fault_text(&finding.fault))
+        })
+        .collect()
+    }
+
+    /// Each screen whose data fails in both apps, so that it can be the error view of the app.
+    fn without_data(&self) -> BTreeSet<Place> {
+        let fails = |fault: &Fault| {
+            matches!(
+                fault,
+                Fault::FailedRequest {
+                    kind: RequestKind::Data,
+                    ..
+                }
+            )
+        };
+        let old = self.judged.old_findings().iter();
+        old.filter(|seen| fails(&seen.finding.fault))
+            .map(|seen| (seen.route.clone(), seen.state.clone(), seen.width))
+            .collect()
+    }
 }
 
 impl Outcome {
@@ -988,6 +1047,10 @@ fn asked<'a>(origin: &'a str, path: &'a str, shown: &Shown<'a>) -> (Asked<'a>, &
     (asked, shown.state.map_or(&[], |(_, steps)| steps))
 }
 
+fn is_view(shown: &Shown<'_>) -> bool {
+    shown.state.is_some_and(|(name, _)| VIEWS.contains(&name))
+}
+
 /// What one app shows.
 #[derive(Default)]
 struct Taken {
@@ -996,6 +1059,7 @@ struct Taken {
     alone: Vec<NotMeasured>,
     ways: BTreeMap<String, String>,
     looks: BTreeMap<Place, String>,
+    shapes: BTreeMap<Place, Shapes>,
     measured: usize,
     stored: usize,
 }
@@ -1008,6 +1072,7 @@ impl Taken {
             self.ways.insert(key, way);
         }
         let place = (facts.route.clone(), facts.state.clone(), facts.width);
+        self.shapes.insert(place.clone(), capture.shapes);
         self.looks.insert(place, capture.look);
         self.found.push(facts);
     }
@@ -1037,7 +1102,18 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         (base.join(), head)
     });
     let base = base.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-    let head = head?;
+    let mut head = head?;
+    let is_old = |one: &NotMeasured| {
+        let same = |old: &NotMeasured| {
+            (&old.route, &old.state, old.width, &old.why)
+                == (&one.route, &one.state, one.width, &one.why)
+        };
+        one.state
+            .as_deref()
+            .is_some_and(|name| VIEWS.contains(&name))
+            && base.alone.iter().any(same)
+    };
+    head.missed.retain(|one| !is_old(one));
     let mut missed = [base.missed.clone(), head.missed.clone()].concat();
     if !missed.is_empty() {
         missed.sort_unstable();
@@ -1048,12 +1124,18 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
             Stopped::AlsoNew(missed, known)
         });
     }
-    let changed = head
+    let changed: Vec<Place> = head
         .looks
         .iter()
         .filter(|(place, look)| base.looks.get(*place) != Some(*look))
         .map(|(place, _)| place.clone())
         .collect();
+    let what = |place: &Place| {
+        let shapes = base.shapes.get(place).zip(head.shapes.get(place));
+        let told = shapes.map_or_else(Vec::new, |(base, head)| moved(base, head));
+        (place.clone(), told)
+    };
+    let moved = changed.iter().map(what).collect();
     let facts = Facts {
         head: head.found,
         base: base.found,
@@ -1065,6 +1147,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         measured: base.measured + head.measured,
         stored: base.stored + head.stored,
         ways: head.ways,
+        moved,
         changed,
     })
 }
@@ -1261,7 +1344,8 @@ fn take_app(
     });
     let (open, signed): (Vec<_>, Vec<_>) =
         plains.partition(|shown| shown.sign_in.is_none() || plan.is_data_kept);
-    let most = open.len().clamp(1, MOST_BROWSERS);
+    let views = if plan.has_views { VIEWS.len() } else { 0 };
+    let most = (open.len() * (1 + views)).clamp(1, MOST_BROWSERS);
     let mut takers = (0..plan.browsers.clamp(1, most))
         .map(|at| {
             Ok(Taker {
@@ -1308,7 +1392,8 @@ fn take_app(
         &states.concat(),
     )
     .into_iter();
-    for ((_, plain), states) in plains.into_iter().zip(states) {
+    let mut full = Vec::new();
+    for ((plain_shown, plain), states) in plains.into_iter().zip(states) {
         for (shown, take) in states.iter().zip(takes.by_ref()) {
             let is_dead = |capture: &Capture| {
                 capture.look == plain.look || capture.dead_look.as_ref() == Some(&capture.look)
@@ -1324,11 +1409,57 @@ fn take_app(
                 }
             }
         }
+        full.push((plain_shown, plain));
+    }
+    if plan.has_views {
+        take_views(app, &mut takers, plan, &full, &mut taken);
+    }
+    for (_, plain) in full {
         taken.keep(plain);
     }
     taken.measured = takers.iter().map(|taker| taker.measured).sum();
     taken.stored = takers.iter().map(|taker| taker.stored).sum();
     Ok(taken)
+}
+
+/// Takes each page while its data does not come and after it failed. A view that looks like the full page needs no data from the page, so it is no view of its own. That requests fail in it is no fault.
+fn take_views(
+    app: App,
+    takers: &mut [Taker<'_>],
+    plan: &Plan,
+    full: &[(Shown<'_>, Capture)],
+    taken: &mut Taken,
+) {
+    let views = full.iter().flat_map(|(shown, plain)| {
+        let state = |name| Shown {
+            state: Some((name, &[])),
+            ..*shown
+        };
+        VIEWS.map(|name| (state(name), plain))
+    });
+    let (open, signed): (Vec<_>, Vec<_>) =
+        views.partition(|(shown, _)| shown.sign_in.is_none() || plan.is_data_kept);
+    for (views, count) in [(open, takers.len()), (signed, 1)] {
+        let shown: Vec<Shown<'_>> = views.iter().map(|(shown, _)| *shown).collect();
+        let takes = in_turns(takers.get_mut(..count).unwrap_or_default(), &shown);
+        for ((shown, plain), take) in views.into_iter().zip(takes) {
+            match take {
+                Ok(capture) if capture.look == plain.look => {}
+                Ok(mut capture) => {
+                    let is_own = |fault: &Fault| {
+                        !matches!(
+                            fault,
+                            Fault::ConsoleError { .. } | Fault::FailedRequest { .. }
+                        )
+                    };
+                    capture.facts.findings.retain(|one| is_own(&one.fault));
+                    taken.keep(capture);
+                }
+                // A view that shows nothing in both apps is old, so the base only tells it.
+                Err(all) => taken.miss(app, &shown, all, app == App::Base),
+            }
+        }
+    }
 }
 
 impl Taker<'_> {
@@ -1337,7 +1468,8 @@ impl Taker<'_> {
         if is_given_up() {
             return Err(vec![Why::Interrupted]);
         }
-        let is_plain = shown.state.is_none();
+        // A view has no steps, so it changes no data.
+        let is_plain = shown.state.is_none() || is_view(shown);
         let kept = self
             .kept
             .as_ref()
@@ -1646,9 +1778,27 @@ fn report(plan: &Plan, outcome: &Outcome) -> ExitCode {
     for line in plan.told.role_lines(&plan.routes) {
         println!("{line}");
     }
-    for (route, state, width) in &outcome.changed {
+    for place in &outcome.changed {
+        let (route, state, width) = place;
+        let what = match outcome.what_moved(place) {
+            [] => String::new(),
+            all => format!(": {}", all.join("; ")),
+        };
         let place = screen_text(route, state.as_deref(), *width);
-        println!("looks different from the base: {place}");
+        println!("looks different from the base: {place}{what}");
+    }
+    for (route, state, width) in outcome.without_data() {
+        if !plan.told.see.contains_key(&route) {
+            let place = screen_text(&route, state.as_deref(), width);
+            println!(
+                "not proved: {place}: a request for data fails in both apps, so this can be the error view. Give the route a --see with an element of the full view"
+            );
+        }
+    }
+    if plan.lists_old {
+        for line in outcome.old_lines() {
+            println!("old: {line}");
+        }
     }
     if outcome.changed.is_empty() {
         println!("each screen looks the same as at the base");

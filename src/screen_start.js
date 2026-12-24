@@ -33,6 +33,18 @@
       return request;
     });
   }
+  // The views of a page while its data does not come, or fails.
+  const [view, at] = VIEW;
+  if (view !== "" && location.pathname === at) {
+    const fails = view === "data-fails";
+    window.fetch = () => (fails ? Promise.reject(new TypeError("Failed to fetch")) : new Promise(() => {}));
+    XMLHttpRequest.prototype.send = function () {
+      if (!fails) return;
+      setTimeout(() => {
+        for (const name of ["error", "loadend"]) this.dispatchEvent(new ProgressEvent(name));
+      });
+    };
+  }
   let seed = 1;
   // Each opening of a page then gets the same values, in the same order.
   Math.random = () => {
