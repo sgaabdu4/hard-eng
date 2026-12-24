@@ -1560,8 +1560,7 @@ fn a_landed_row_that_names_the_group_of_its_own_test_stays_settled() -> Tested {
 fn a_name_that_the_report_gives_two_times_proves_nothing() -> Tested {
     let project = Project::new("plan-two-in-report")?;
     let test = format!(
-        "import {{ describe }} from \"bun:test\";\n{}describe(\"calls\", () => {{\n  test(\"{NAME}\", () => {{}});\n}});\n",
-        test_text("calls > keeps the total", "expect(sum(2, 3)).toBe(5);")
+        "import {{ describe, expect, test }} from \"bun:test\";\nimport {{ sum }} from \"@t/sum\";\ndescribe(\"sums\", () => {{\n  test(\"calls > {NAME}\", () => {{ expect(sum(2, 3)).toBe(5); }});\n}});\ndescribe(\"calls\", () => {{\n  test(\"{NAME}\", () => {{}});\n}});\n"
     );
     let name = "calls > keeps the total";
     let row = criteria(&[regression_row("total-is-kept", TEST, name, FIX)]);
