@@ -690,16 +690,21 @@ def spec_run_problems(root: Path, changed: set[str]) -> list[str]:
     if not missing:
         return []
     listed = ", ".join(f"{name} ({linked[name]})" for name in sorted(missing))
-    command = f"python3 .hooks/hard-eng.py spec-run {shlex.join(sorted(missing))}"
+    today = follow(root, texts)
+    unsure = {
+        one: why
+        for one in sorted(missing)
+        if (why := unsure_config(today, one, texts[one]))
+    }
+    clear = sorted(missing - unsure.keys())
+    steps = [f"`{spec_command(clear)}`"] if clear else []
+    steps += [own_command(one, why) for one, why in unsure.items()]
     problem = (
         "HE-TEST-RUNS: no gate runs these browser specs, and the change reaches them: "
         f"{listed}. Each needs a passing run at this head. Commit your changes, then run "
-        f"`{command}`."
+        f"{', then '.join(steps)}."
     )
-    runs = follow(root, texts).playwright_runs
-    if left := [
-        one for one in sorted(missing) if not spec_runner(root, texts, runs, one)[2]
-    ]:
+    if left := [one for one in clear if not spec_runner(root, texts, today, one)[2]]:
         problem += (
             f" No test config selects {', '.join(left)}: add each to one, or delete it, "
             "before you run the command."
@@ -707,24 +712,49 @@ def spec_run_problems(root: Path, changed: set[str]) -> list[str]:
     return [problem]
 
 
-def todays_config(runs: Mapping[str, Run], name: str, folder: str) -> list[str]:
-    """The `--config` flag, from `folder`, of the Playwright command that runs the spec today, when that command names its config or takes it from another folder."""
-    if (run := runs.get(name)) is None:
-        return []
+def spec_command(specs: list[str]) -> str:
+    return f"python3 .hooks/hard-eng.py spec-run {shlex.join(specs)}"
+
+
+def own_command(name: str, why: str) -> str:
+    """The step for a spec whose command cannot be derived: the person names it."""
+    return f"`{spec_command([name])} -- <the command that runs it>` ({why})"
+
+
+def config_of(run: Run) -> tuple[str | None, list[str]]:
+    """The config of a Playwright command, empty for none and None when the text does not show it, and the flag that names it from the folder of the command."""
     options = run.parsed(PLAYWRIGHT_VALUES, frozenset({"--project"}))[1]
-    if given := any_of(options, "-c", "--config"):
-        found = placed(run.cwd, given[-1])
-    else:
-        found = run.project.settings.first(run.cwd, ("playwright.config",))
-    if found is None or not (given or folder_of(found) != folder):
+    if not (given := any_of(options, "-c", "--config")):
+        return run.project.settings.first(run.cwd, ("playwright.config",)) or "", []
+    if unclear(given[-1]):
+        return None, []
+    found = placed(run.cwd, given[-1])
+    return found, [f"--config={posixpath.relpath(found or '.', run.cwd or '.')}"]
+
+
+def todays_runs(walk: Walk, name: str, text: str) -> list[Run]:
+    """The Playwright commands that run the spec today; those that only may run it count when none surely does."""
+    if name.endswith(".py") or "cy.visit(" in text:
         return []
-    return [f"--config={posixpath.relpath(found, folder or '.')}"]
+    return walk.playwright_runs.get(name) or walk.playwright_doubts.get(name, [])
+
+
+def unsure_config(walk: Walk, name: str, text: str) -> str:
+    """Why the config of the spec cannot be chosen from the commands that only may run it, or empty."""
+    if name in walk.playwright_runs:
+        return ""
+    configs = {config_of(run)[0] for run in todays_runs(walk, name, text)}
+    if None in configs:
+        return "the config of a job that may run it cannot be read"
+    if len(configs) > 1:
+        return "the jobs that may run it use different configs"
+    return ""
 
 
 def spec_runner(
-    root: Path, texts: Mapping[str, str], runs: Mapping[str, Run], name: str
+    root: Path, texts: Mapping[str, str], walk: Walk, name: str
 ) -> tuple[str, list[str], bool]:
-    """The package folder of a spec, the command of its runner there with the config that selects the spec, and whether one does."""
+    """The folder and the command that run a spec, and whether a config selects it: those of the job that runs it today, else those of its package."""
     python = name.endswith(".py")
     markers = ("pyproject.toml",) if python else ("package.json",)
     folders = [folder_of(name)]
@@ -733,7 +763,15 @@ def spec_runner(
     folder = next(
         (one for one in folders if any(join(one, end) in texts for end in markers)), ""
     )
-    path = name.removeprefix(f"{folder}/") if folder else name
+    runs = todays_runs(walk, name, texts[name])
+    run = next((one for one in runs if config_of(one)[0]), runs[0] if runs else None)
+    if run:
+        folder, folders = run.cwd, [run.cwd]
+        while folders[-1]:
+            folders.append(folder_of(folders[-1]))
+    path = posixpath.relpath(name, folder or ".")
+    while path.startswith("../"):
+        path = path.removeprefix("../")
     if python:
         locked = any(join(one, "uv.lock") in texts for one in folders)
         head = ["uv", "run", "pytest"] if locked else ["python3", "-m", "pytest"]
@@ -754,6 +792,8 @@ def spec_runner(
     if "cy.visit(" in texts[name]:
         return folder, [*start, "cypress", "run", "--spec", path], True
     pattern = re.escape(path) if set(path) & set("[](){}+$^|?*\\") else path
+    if run:
+        return folder, [*start, "playwright", "test", pattern, *config_of(run)[1]], True
     configs = [
         each.rpartition("/")[2]
         for each, text in texts.items()
@@ -765,8 +805,6 @@ def spec_runner(
     default = [each for each in configs if each.startswith("playwright.config.")]
     others = [[f"--config={each}"] for each in sorted({*configs} - {*default})]
     tried = [[], *others] if default else [*others, []]
-    if today := todays_config(runs, name, folder):
-        tried = [today, *tried]
     for flags in tried:
         trial = Walk(project, {})
         trial.command(["playwright", "test", *flags], Place(folder, {}, ""))
@@ -775,11 +813,35 @@ def spec_runner(
     return folder, [*start, "playwright", "test", pattern], False
 
 
+def derived_runs(
+    root: Path, names: list[str]
+) -> list[tuple[Path, list[str], list[str]]] | None:
+    """The run of each spec, or None, said in words, when the command of a spec cannot be chosen."""
+    from whole_project import text_files
+
+    listed = subprocess.check_output(
+        ["git", "ls-files", "-z"], cwd=root, text=True
+    ).split("\0")
+    texts = text_files(root, [one for one in listed if one])
+    walk = follow(root, texts)
+    if unsure := [
+        own_command(name, why)
+        for name in names
+        if (why := unsure_config(walk, name, texts[name]))
+    ]:
+        print(f"spec-run: run {', then '.join(unsure)}", file=sys.stderr)
+        return None
+    runs = []
+    for name in names:
+        folder, command, _ = spec_runner(root, texts, walk, name)
+        runs.append((root / folder, command, [name]))
+    return runs
+
+
 def spec_run_command(words: list[str]) -> int:
-    """`spec-run`: run each spec from its package folder, or the given command once, and record each run that exits 0."""
+    """`spec-run`: run each spec as its job does, or the given command once, and record each run that exits 0."""
     from plans import is_plan_path
     from real_service import _git, checkout_head, recorded_run
-    from whole_project import text_files
 
     at = words.index("--") if "--" in words else len(words)
     specs, command = words[:at], words[at + 1 :]
@@ -807,16 +869,8 @@ def spec_run_command(words: list[str]) -> int:
     kind = ("spec-run", SPEC_RECORDS)
     if command:
         runs = [(root, command, names)]
-    else:
-        listed = subprocess.check_output(
-            ["git", "ls-files", "-z"], cwd=root, text=True
-        ).split("\0")
-        texts = text_files(root, [one for one in listed if one])
-        today = follow(root, texts).playwright_runs
-        runs = []
-        for name in names:
-            folder, derived, _ = spec_runner(root, texts, today, name)
-            runs.append((root / folder, derived, [name]))
+    elif (runs := derived_runs(root, names)) is None:
+        return 2
     failed = 0
     for cwd, run, proved in runs:
         code = recorded_run(

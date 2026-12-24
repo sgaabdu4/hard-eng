@@ -148,7 +148,8 @@ class Walk:
     done: set[tuple[object, ...]] = field(default_factory=set)
     forks: int = 1
     written: set[str] = field(default_factory=set)
-    playwright_runs: dict[str, Run] = field(default_factory=dict)
+    playwright_runs: dict[str, list[Run]] = field(default_factory=dict)
+    playwright_doubts: dict[str, list[Run]] = field(default_factory=dict)
 
     def take(self, picked: Picked, place: Place) -> None:
         picked = picked.doubted() if self.doubtful or place.cwd is None else picked
@@ -449,10 +450,15 @@ class Walk:
         self.script_text(" ".join(words), place, named=False)
 
     def note_playwright(self, head: str, picked: Picked, run: Run) -> None:
-        """Keep the Playwright command that runs each file, for the config that it names."""
-        if head == "playwright":
-            for name in picked.sure:
-                self.playwright_runs.setdefault(name, run)
+        """Keep the Playwright commands that run or may run each file, for the config that they name."""
+        if head != "playwright":
+            return
+        for runs, names in (
+            (self.playwright_runs, picked.sure),
+            (self.playwright_doubts, picked.maybe),
+        ):
+            for name in names:
+                runs.setdefault(name, []).append(run)
 
     def runner(self, head: str, words: list[str], place: Place) -> None:
         kind, select = RUNNERS[head]
