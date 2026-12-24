@@ -216,7 +216,7 @@ fn a_missing_tool_is_named_and_the_command_still_asks_for_each_other_one()
         text.contains("agent-browser is not installed: the download of "),
         "{text}"
     );
-    let end = "Missing: agent-browser. Fix each line above, then run hard-eng tools install again.";
+    let end = "Missing: agent-browser, kingfisher, osv-scanner. Fix each line above, then run hard-eng tools install again.";
     assert_eq!(text.lines().last(), Some(end));
     Ok(())
 }

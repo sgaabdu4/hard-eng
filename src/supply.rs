@@ -375,12 +375,18 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
     Ok(Ok(Answer::Done { job, hit, note }))
 }
 
+/// A run over a whole project compares with the empty tree, so no package of it is new.
+fn is_whole(run: &Run<'_>) -> bool {
+    run.base == crate::git::EMPTY_TREE
+}
+
 fn refresh_owed(run: &Run<'_>, why: Why, said: String) -> Owed {
     let word = |path: &Path| crate::git::shell_word(path);
-    let mut command = format!(
-        "hard-eng packages refresh --base {}",
-        word(Path::new(&run.base))
-    );
+    let mut command = "hard-eng packages refresh".to_owned();
+    if is_whole(run) {
+        return Owed { why, said, command };
+    }
+    command.push_str(&format!(" --base {}", word(Path::new(&run.base))));
     if run.options.root != Path::new(".") {
         command.push_str(&format!(" --root {}", word(&run.options.root)));
     }
@@ -500,6 +506,10 @@ fn young<'a>(
     base: &'a Lock,
 ) -> Result<(Young<'a>, Vec<String>), String> {
     let (mut found, mut unknown) = (Vec::new(), Vec::new());
+    // The age is a condition for a new package. A run over a whole project has none.
+    if is_whole(run) {
+        return Ok((found, unknown));
+    }
     let added: Vec<&Package> = head.published.difference(&base.published).collect();
     if added.is_empty() {
         return Ok((found, unknown));

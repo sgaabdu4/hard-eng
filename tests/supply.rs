@@ -22,6 +22,11 @@ fn said(out: &Output) -> String {
     format!("{}{}", text(&out.stdout), text(&out.stderr))
 }
 
+/// The lines about memory are told only on demand.
+fn check(repo: &Repo) -> Result<Output, Box<dyn Error>> {
+    repo.run_with_env("check", &[("HARD_ENG_STATS", "1")])
+}
+
 /// The jobs that started a tool.
 fn started(out: &Output, job: &str) -> bool {
     said(out).contains(&format!("memory booking: starts, {job} project"))
@@ -123,13 +128,13 @@ fn a_new_secret_outside_every_package_blocks_and_its_text_is_nowhere() -> Fine {
     let repo = project("supply-secret")?;
     fs::create_dir_all(repo.root.join("ops"))?;
     fs::write(repo.root.join("ops/notes.txt"), format!("a\n{PLANTED}\n"))?;
-    let first = repo.run("check")?;
+    let first = check(&repo)?;
     let line = "ops/notes.txt:2 test.planted (secrets)";
     has(&first, false, &[line]);
     assert!(started(&first, "secrets"), "{}", said(&first));
     assert_eq!(result_of(&repo, "secrets")?, Some(Outcome::Failure));
     forget_records(&repo)?;
-    let second = repo.run("check")?;
+    let second = check(&repo)?;
     has(&second, false, &[line]);
     assert!(
         !said(&second).contains("memory booking"),
@@ -164,7 +169,7 @@ fn an_old_secret_on_a_line_that_the_change_does_not_touch_passes() -> Fine {
     git(&repo.root, &["commit", "-qm", "notes"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     repo.append("notes.txt", "c\n")?;
-    let out = repo.run("check")?;
+    let out = check(&repo)?;
     has(&out, true, &["3 passed here, 0 failed"]);
     assert_eq!(result_of(&repo, "secrets")?, Some(Outcome::Success));
     assert_eq!(count(&repo, "secrets", "files")?, 1);
@@ -196,22 +201,22 @@ fn a_change_of_the_lock_without_a_fault_list_is_owed_until_the_refresh() -> Fine
     let repo = project("supply-no-list")?;
     lock(&repo, &[("left-pad", "1.3.0")])?;
     let step = format!("run hard-eng packages refresh --base {}", repo.base);
-    let owed = repo.run("check")?;
+    let owed = check(&repo)?;
     has(&owed, false, &[&format!("packages (no-list) {step}")]);
     assert_eq!(result_of(&repo, "packages")?, None);
 
     store_list(&repo, NONE_KNOWN, 86_401)?;
-    let owed = repo.run("check")?;
+    let owed = check(&repo)?;
     has(&owed, false, &[&format!("packages (old-list) {step}")]);
 
     let done = refresh(&repo, &["--base", &repo.base])?;
     has(&done, true, &["1 release time"]);
-    let first = repo.run("check")?;
+    let first = check(&repo)?;
     has(&first, true, &["hard-eng check: "]);
     assert!(started(&first, "packages"), "{}", said(&first));
     assert_eq!(result_of(&repo, "packages")?, Some(Outcome::Success));
     forget_records(&repo)?;
-    let second = repo.run("check")?;
+    let second = check(&repo)?;
     has(&second, true, &[]);
     assert!(
         !said(&second).contains("memory booking"),
@@ -226,7 +231,7 @@ fn a_change_of_the_lock_without_a_fault_list_is_owed_until_the_refresh() -> Fine
 fn a_change_that_touches_no_lock_file_needs_no_list() -> Fine {
     let repo = project("supply-no-lock-change")?;
     repo.append("packages/shared/src/money.ts", "\nexport const more = 1;\n")?;
-    let out = repo.run("check")?;
+    let out = check(&repo)?;
     has(&out, true, &[]);
     assert!(!said(&out).contains("packages ("), "{}", said(&out));
     let done = refresh(&repo, &["--base", &repo.base])?;
@@ -242,14 +247,14 @@ fn an_old_fault_is_counted_and_a_new_one_blocks() -> Fine {
     store_list(&repo, &faults, 0)?;
     lock(&repo, &[("chalk", "4.0.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    let old = repo.run("check")?;
+    let old = check(&repo)?;
     has(&old, true, &["packages: 1 old fault"]);
     assert_eq!(count(&repo, "packages", "old")?, 1);
 
     lock(&repo, &[("left-pad", "1.3.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     forget_records(&repo)?;
-    let new = repo.run("check")?;
+    let new = check(&repo)?;
     has(
         &new,
         false,
@@ -273,7 +278,7 @@ fn a_second_faulty_version_of_a_package_is_new() -> Fine {
         )
     })?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    let second = repo.run("check")?;
+    let second = check(&repo)?;
     has(&second, false, &["lodash@4.17.21: GHSA-old"]);
     let all = said(&second);
     assert!(!all.contains("lodash@4.17.20: GHSA-old"), "{all}");
@@ -281,7 +286,7 @@ fn a_second_faulty_version_of_a_package_is_new() -> Fine {
     repo.edit("bun.lock", |text| {
         text.replacen(&entry("lodash", "4.17.20"), "", 1)
     })?;
-    has(&repo.run("check")?, true, &["packages: 1 old fault"]);
+    has(&check(&repo)?, true, &["packages: 1 old fault"]);
     Ok(())
 }
 
@@ -290,7 +295,7 @@ fn a_young_package_blocks_and_an_unknown_release_time_is_owed() -> Fine {
     let repo = project("supply-young")?;
     store_list(&repo, NONE_KNOWN, 0)?;
     lock(&repo, &[("brand-new", "9.0.0")])?;
-    let owed = repo.run("check")?;
+    let owed = check(&repo)?;
     let step = format!("run hard-eng packages refresh --base {}", repo.base);
     has(
         &owed,
@@ -298,7 +303,7 @@ fn a_young_package_blocks_and_an_unknown_release_time_is_owed() -> Fine {
         &[&format!("packages (no-release-time) {step}")],
     );
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    let young = repo.run("check")?;
+    let young = check(&repo)?;
     has(&young, false, &["brand-new@9.0.0: published", "(packages)"]);
     Ok(())
 }
@@ -308,15 +313,15 @@ fn a_newer_fault_list_starts_the_job_again_and_counts_without_blocking() -> Fine
     let repo = based_on("supply-newer", &[("lodash", "4.17.20")])?;
     repo.append("packages/shared/src/money.ts", "\nexport const more = 1;\n")?;
     store_list(&repo, NONE_KNOWN, 0)?;
-    let first = repo.run("check")?;
+    let first = check(&repo)?;
     has(&first, true, &[]);
     assert!(started(&first, "packages"), "{}", said(&first));
-    assert!(!started(&repo.run("check")?, "packages"));
+    assert!(!started(&check(&repo)?, "packages"));
     store_list(&repo, &format!("{LODASH} GHSA-late CWE-79\n"), 0)?;
-    let newer = repo.run("check")?;
+    let newer = check(&repo)?;
     has(&newer, true, &["packages: 1 old fault"]);
     assert!(started(&newer, "packages"), "{}", said(&newer));
-    assert!(!started(&repo.run("check")?, "packages"));
+    assert!(!started(&check(&repo)?, "packages"));
     Ok(())
 }
 
@@ -325,7 +330,7 @@ fn verify_counts_the_jobs_of_check_that_passed_here() -> Fine {
     let repo = project("supply-verify")?;
     lock(&repo, &[("left-pad", "1.3.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    has(&repo.run("check")?, true, &[]);
+    has(&check(&repo)?, true, &[]);
     let out = repo.run("verify")?;
     let all = said(&out);
     assert!(
@@ -356,7 +361,7 @@ fn each_package_counts_as_new_when_git_ignores_the_lock() -> Fine {
     add_script(&repo)?;
     store_list(&repo, &format!("{LODASH} GHSA-new CWE-79\n"), 0)?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    has(&repo.run("check")?, false, &["lodash@4.17.20: GHSA-new"]);
+    has(&check(&repo)?, false, &["lodash@4.17.20: GHSA-new"]);
     Ok(())
 }
 
@@ -364,15 +369,15 @@ fn each_package_counts_as_new_when_git_ignores_the_lock() -> Fine {
 fn a_package_file_with_the_lock_of_the_base_needs_no_list() -> Fine {
     let repo = based_on("supply-script", &[("lodash", "4.17.20")])?;
     add_script(&repo)?;
-    let none = repo.run("check")?;
+    let none = check(&repo)?;
     has(&none, true, &[]);
     assert!(!started(&none, "packages"), "{}", said(&none));
     assert_eq!(result_of(&repo, "packages")?, Some(Outcome::Success));
     let faults = format!("{LODASH} GHSA-old CWE-79\n");
     store_list(&repo, &faults, 86_401)?;
-    has(&repo.run("check")?, true, &[]);
+    has(&check(&repo)?, true, &[]);
     store_list(&repo, &faults, 0)?;
-    has(&repo.run("check")?, true, &["packages: 1 old fault"]);
+    has(&check(&repo)?, true, &["packages: 1 old fault"]);
     Ok(())
 }
 
@@ -387,12 +392,12 @@ fn the_lock_of_the_base_is_scanned_only_when_the_change_has_a_fault() -> Fine {
     store_list(&repo, "left-pad@1.3.0 GHSA-new CWE-79\n", 0)?;
     lock(&repo, &[("lodash", "4.17.20")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    let clean = repo.run("check")?;
+    let clean = check(&repo)?;
     has(&clean, true, &[]);
     assert_eq!(starts(&clean), 1, "{}", said(&clean));
     lock(&repo, &[("left-pad", "1.3.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    let faulty = repo.run("check")?;
+    let faulty = check(&repo)?;
     has(&faulty, false, &["left-pad@1.3.0: GHSA-new"]);
     assert_eq!(starts(&faulty), 2, "{}", said(&faulty));
     Ok(())
@@ -415,7 +420,7 @@ fn a_new_version_that_can_be_malware_blocks_in_place_of_a_faulty_one() -> Fine {
         })?;
         has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
         has(
-            &repo.run("check")?,
+            &check(&repo)?,
             passes,
             &["lodash@4.17.21"][usize::from(passes)..],
         );
@@ -434,11 +439,7 @@ fn a_new_package_from_outside_a_registry_blocks() -> Fine {
         )
     })?;
     store_list(&repo, NONE_KNOWN, 0)?;
-    has(
-        &repo.run("check")?,
-        false,
-        &["is not from a package registry"],
-    );
+    has(&check(&repo)?, false, &["is not from a package registry"]);
     Ok(())
 }
 
@@ -448,7 +449,7 @@ fn a_list_file_that_does_not_match_its_record_is_owed() -> Fine {
     lock(&repo, &[("left-pad", "1.3.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     fs::write(list(&repo).join("osv-scalibr/npm/all.zip"), "a@1.0.0")?;
-    has(&repo.run("check")?, false, &["packages (no-list)"]);
+    has(&check(&repo)?, false, &["packages (no-list)"]);
     assert_eq!(result_of(&repo, "packages")?, None);
     Ok(())
 }
@@ -464,6 +465,6 @@ fn each_package_counts_as_new_when_the_lock_of_the_base_cannot_be_read() -> Fine
     lock(&repo, &[("lodash", "4.17.20")])?;
     store_list(&repo, &format!("{LODASH} GHSA-new CWE-79\n"), 0)?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
-    has(&repo.run("check")?, false, &["lodash@4.17.20: GHSA-new"]);
+    has(&check(&repo)?, false, &["lodash@4.17.20: GHSA-new"]);
     Ok(())
 }

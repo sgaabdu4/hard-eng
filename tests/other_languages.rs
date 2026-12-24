@@ -89,7 +89,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     let owed = said(&repo, "verify", 0)?;
     assert!(owed.contains("no test ran, because the project has no JavaScript package"));
     assert!(
-        owed.contains("own-rules (no-record) run hard-eng check"),
+        owed.contains("own-rules (no-record), secrets (no-record) run hard-eng check"),
         "{owed}"
     );
     let heard = said(&repo, "check", 0)?;
@@ -112,10 +112,13 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     assert!(heard.contains(line), "{heard}");
     let owed = said(&repo, "verify", 0)?;
     assert!(
-        owed.contains("\n2 passed here, 0 failed, 0 owed\n"),
+        owed.contains("\n3 passed here, 0 failed, 0 owed\n"),
         "{owed}"
     );
-    assert_eq!(jobs(&repo)?, names(["own-rules", "switch-offs-added"]));
+    assert_eq!(
+        jobs(&repo)?,
+        names(["own-rules", "secrets", "switch-offs-added"])
+    );
     fs::remove_dir_all(&repo.records)?;
     said(&repo, "check", 0)?;
     let records = repo.records(&["own-rules", "js-types", "js-test"])?;
@@ -168,7 +171,13 @@ fn script_with_no_package_gets_format_and_lint_and_is_named() -> Tested {
     assert!(
         heard.contains("\nnot read: web/bunfig.toml, 0 more, because a bunfig.toml counts only")
     );
-    let wanted = names(["js-format", "js-lint", "own-rules", "switch-offs-added"]);
+    let wanted = names([
+        "js-format",
+        "js-lint",
+        "own-rules",
+        "secrets",
+        "switch-offs-added",
+    ]);
     assert_eq!(jobs(&repo)?, wanted);
     Ok(())
 }

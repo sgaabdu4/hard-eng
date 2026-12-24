@@ -261,7 +261,8 @@ fn a_certificate_file_that_cannot_be_used_in_full_is_refused_by_name_before_any_
         for part in [name, "SSL_CERT_FILE", "Nothing was downloaded", reason] {
             assert!(text.contains(part), "{name} lacks {part:?}: {text}");
         }
-        assert!(text.len() < 1_000, "{name} prints file content: {text}");
+        // One line for each of the four tools and one that names them again.
+        assert!(text.len() < 2_000, "{name} prints file content: {text}");
         for content in ["45, 45, 45", "-----", "67, 69, 82"] {
             assert!(!text.contains(content), "{name} prints {content:?}: {text}");
         }
