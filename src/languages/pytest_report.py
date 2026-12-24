@@ -51,6 +51,8 @@ def pytest_collection_modifyitems(items):
     if ONLY:
         wanted = set(json.loads(Path(ONLY).read_text(encoding="utf-8")))
         items[:] = [item for item in items if case_of(item) in wanted]
+    if DJANGO:
+        make_databases(items)
 
 
 def case_of(item):
@@ -68,6 +70,52 @@ def pytest_addoption(parser, pluginmanager):
             parser.addoption(option, nargs="?")
 
 
+# The runner of Django with what its databases were called, for a project whose tests `manage.py` starts.
+DJANGO = []
+
+
+def start_django():
+    if not os.environ.get("HARD_ENG_DJANGO"):
+        return
+    import django
+    from django.conf import settings
+    from django.test.utils import get_runner
+
+    django.setup()
+    runner = get_runner(settings)(verbosity=0, interactive=False)
+    runner.setup_test_environment()
+    DJANGO.append([runner, None])
+
+
+def make_databases(items):
+    from django.db import connections
+    from django.test import TestCase, TransactionTestCase
+
+    def empties(item):
+        kind = getattr(item, "cls", None) or object
+        return issubclass(kind, TransactionTestCase) and not issubclass(kind, TestCase)
+
+    # A test that empties the tables goes last, as Django does it.
+    items.sort(key=empties)
+    wanted = set()
+    for item in items:
+        named = getattr(getattr(item, "cls", None), "databases", ())
+        wanted.update(connections if named == "__all__" else named)
+    for name in wanted:
+        one = connections[name]
+        if one.vendor != "sqlite":
+            one.settings_dict["TEST"]["NAME"] = f"{one.creation._get_test_db_name()}_{os.getpid()}"
+    if wanted:
+        DJANGO[0][1] = DJANGO[0][0].setup_databases(aliases=wanted)
+
+
+def end_django():
+    for runner, databases in DJANGO:
+        if databases:
+            runner.teardown_databases(databases)
+        runner.teardown_test_environment()
+
+
 def pytest_configure(config):
     limit_time()
     if ONLY:
@@ -77,6 +125,7 @@ def pytest_configure(config):
     for name in ("randomly_reorganize", "randomly_reset_seed"):
         if hasattr(config.option, name):
             setattr(config.option, name, False)
+    start_django()
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -156,6 +205,7 @@ def last(text):
 
 
 def pytest_sessionfinish(session, exitstatus):
+    end_django()
     told = {**SEEN, "files": sorted(FILES), "left_out": [left(place) for place in FOUND.values()] + unused()}
     path = Path(os.environ["HARD_ENG_PYTEST_REPORT"])
     path.write_text(json.dumps({**told, "exit": int(exitstatus)}), encoding="utf-8")

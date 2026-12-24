@@ -1,4 +1,6 @@
-use super::python::{MANIFEST, is_source, lowest, manifest, names_version, projects};
+use super::python::{
+    MANIFEST, is_source, lowest, manifest, names_version, projects, takes_from, takes_from_root,
+};
 use super::{
     Files, NAMED, Run, Told, Tools, agrees, is_generated, is_in_pack, python_names, report, text_of,
 };
@@ -245,7 +247,12 @@ fn named_paths(root: &Path, owner: &str) -> Result<Vec<PathBuf>, String> {
 }
 
 /// The settings as TOML. Each value here has the same form in JSON. The imports start in `sources`, which is the project or a copy of it.
-fn settings(root: &Path, owner: &str, sources: &Path) -> Result<String, String> {
+fn settings(
+    root: &Path,
+    owner: &str,
+    sources: &Path,
+    is_from_root: bool,
+) -> Result<String, String> {
     let packages = installed(root, owner);
     if packages.is_none()
         && let Some(why) = needs_packages(root, owner)
@@ -256,6 +263,9 @@ fn settings(root: &Path, owner: &str, sources: &Path) -> Result<String, String> 
     let mut search = named_paths(root, owner)?;
     search.push(own.join("src"));
     search.push(own);
+    if is_from_root {
+        search.push(root.to_owned());
+    }
     let (packages, linked) =
         packages.map_or_else(Default::default, |found| (found.packages, found.linked));
     search.extend(linked);
@@ -311,8 +321,15 @@ pub(super) fn workspace(root: &Path, owner: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// The projects of the changed files, and each other member of their workspaces.
-fn judged(run: &Run<'_>, changed: &[String]) -> Vec<(String, Vec<String>)> {
+/// One project with its files.
+struct Judged {
+    owner: String,
+    sources: Vec<String>,
+    is_from_root: bool,
+}
+
+/// The projects of the changed files, each other member of their workspaces, and the ones that share code with them with no project above.
+fn judged(run: &Run<'_>, changed: &[String]) -> Vec<Judged> {
     let root = run.root;
     let all = run.files(|path| is_source(path) && !has_modules_folder(path) && !is_in_pack(path));
     let reached = projects(root, changed);
@@ -321,9 +338,22 @@ fn judged(run: &Run<'_>, changed: &[String]) -> Vec<(String, Vec<String>)> {
         .filter_map(|owner| workspace(root, owner))
         .collect();
     let is_joined = |owner: &str| workspace(root, owner).is_some_and(|one| joined.contains(&one));
-    let found = projects(root, &all).into_iter();
+    let found = projects(root, &all)
+        .into_iter()
+        .map(|(owner, sources)| Judged {
+            is_from_root: takes_from_root(root, &owner, &sources),
+            owner,
+            sources,
+        });
+    let shares = |one: &Judged| {
+        one.is_from_root
+            || one.owner.is_empty()
+                && reached
+                    .keys()
+                    .any(|other| takes_from(root, other, &one.sources))
+    };
     found
-        .filter(|(owner, _)| reached.contains_key(owner) || is_joined(owner))
+        .filter(|one| reached.contains_key(&one.owner) || is_joined(&one.owner) || shares(one))
         .collect()
 }
 
@@ -331,6 +361,7 @@ fn judged(run: &Run<'_>, changed: &[String]) -> Vec<(String, Vec<String>)> {
 struct Start<'a> {
     owner: &'a str,
     sources: &'a [String],
+    is_from_root: bool,
     settings: PathBuf,
 }
 
@@ -341,7 +372,7 @@ fn errors(
     folder: &Path,
     start: &Start<'_>,
 ) -> Result<Result<(Vec<Location>, Value), String>, CheckError> {
-    let text = match settings(run.root, start.owner, folder) {
+    let text = match settings(run.root, start.owner, folder, start.is_from_root) {
         Ok(text) => text,
         Err(why) => return Ok(Err(why)),
     };
@@ -442,6 +473,21 @@ fn can_be_module(link: &str) -> bool {
     !is_in_pack(link) && !ending.is_some_and(|ending| TEXTS.contains(&ending))
 }
 
+fn files_below(root: &Path, folder: &str, found: &mut Vec<String>) {
+    let entries = fs::read_dir(root.join(folder)).into_iter().flatten();
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(path) = name.to_str().map(|name| join(folder, name)) else {
+            continue;
+        };
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => files_below(root, &path, found),
+            Ok(kind) if kind.is_file() => found.push(path),
+            _ => {}
+        }
+    }
+}
+
 /// A copy of the Python files as they were before the change, or none when the copy could hold a fault of its own: a change of a list of packages counts for the installed ones only, and a copy holds no links.
 fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     let changed = || run.changes.iter().map(|change| &change.path);
@@ -458,6 +504,10 @@ fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     {
         return Ok(None);
     }
+    let submodules = git::submodules_at(run.root, run.base)?;
+    if changed().any(|path| submodules.contains(path) || run.root.join(path).is_dir()) {
+        return Ok(None);
+    }
     let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-types").map_err(io)?;
     let changed: BTreeSet<&String> = changed().collect();
     let same = run.files(|path| is_source(path) && !has_modules_folder(path));
@@ -469,6 +519,20 @@ fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
         .map(|path| (*path).clone())
         .collect();
     let old = git::texts_at(run.root, run.base, &own)?.into_iter();
+    // Code that a tool writes and that Git ignores, and the code of submodules, is the same before and after.
+    let mut others = git::ignored_files(run.root)?;
+    for submodule in &submodules {
+        files_below(run.root, submodule, &mut others);
+    }
+    let is_installed = |path: &str| {
+        path.split('/')
+            .any(|part| ENVIRONMENTS.contains(&part) || part == "site-packages")
+    };
+    others.retain(|path| is_source(path) && !is_installed(path) && !has_modules_folder(path));
+    let others = others
+        .into_iter()
+        .filter_map(|path| Some((fs::read(run.root.join(&path)).ok()?, path)));
+    let same = same.chain(others);
     for (bytes, path) in same.chain(old.map(|(path, bytes)| (bytes, path))) {
         let place = folder.path().join(path);
         if let Some(above) = place.parent() {
@@ -483,7 +547,7 @@ fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
 fn leave_old(
     run: &Run<'_>,
     tools: &Tools<'_, '_>,
-    owner: &str,
+    now: &Start<'_>,
     found: &mut Vec<Location>,
 ) -> Result<Vec<Location>, CheckError> {
     let changed: BTreeSet<&str> = run.changes.iter().map(|one| one.path.as_str()).collect();
@@ -500,16 +564,22 @@ fn leave_old(
         return Ok(Vec::new());
     };
     let start = Start {
-        owner,
+        owner: now.owner,
+        is_from_root: now.is_from_root,
         sources: &far.into_iter().collect::<Vec<_>>(),
         settings: run.dir.join("py-types-before.toml"),
     };
-    let Ok((known, _)) = errors(run, tools, copy.path(), &start)? else {
+    let Ok((mut known, _)) = errors(run, tools, copy.path(), &start)? else {
         return Ok(Vec::new());
+    };
+    // Each known fault stands for one fault only.
+    let mut is_known = |one: &Location| {
+        let at = known.iter().position(|old| old == one);
+        at.map(|at| known.swap_remove(at)).is_some()
     };
     let (old, new) = std::mem::take(found)
         .into_iter()
-        .partition(|one| is_far(one) && known.contains(one));
+        .partition(|one| is_far(one) && is_known(one));
     *found = new;
     Ok(old)
 }
@@ -576,7 +646,8 @@ pub(super) fn judge(
     let mut told = Told::default();
     let mut old = Vec::new();
     let mut notes = BTreeSet::new();
-    for (number, (owner, mut sources)) in judged(run, &files.judged).into_iter().enumerate() {
+    for (number, one) in judged(run, &files.judged).into_iter().enumerate() {
+        let (owner, mut sources) = (one.owner, one.sources);
         sources.retain(|path| !is_generated(run.root, path));
         if sources.is_empty() {
             continue;
@@ -584,13 +655,14 @@ pub(super) fn judge(
         let start = Start {
             owner: &owner,
             sources: &sources,
+            is_from_root: one.is_from_root,
             settings: run.dir.join(format!("py-types-{number}.toml")),
         };
         let (mut found, raw) = match errors(run, tools, run.root, &start)? {
             Ok(read) => read,
             Err(why) => return Ok(Told::fault(why)),
         };
-        old.extend(leave_old(run, tools, &owner, &mut found)?);
+        old.extend(leave_old(run, tools, &start, &mut found)?);
         found.extend(hidden(run, &sources));
         notes.extend(untold(run.root, &owner, &found));
         told.findings.extend(found);
