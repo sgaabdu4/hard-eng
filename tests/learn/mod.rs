@@ -334,6 +334,22 @@ fn a_pass_starts_the_count_again_and_keeps_the_record() -> Tested {
 }
 
 #[test]
+fn a_smaller_count_after_a_pass_is_no_progress() -> Tested {
+    let app = app("learn-pass-count")?;
+    let session = app.session(Client::Claude);
+    let two: &[Found] = &[(MAIN, 1, "unused_import"), (MAIN, 2, "unused_import")];
+    app.report(two)?;
+    assert!(is_silent(&app.fails(&session)?));
+    app.report(&[])?;
+    app.edit()?;
+    session.told()?;
+    app.report(ONE)?;
+    assert!(is_silent(&app.fails(&session)?), "after a pass");
+    last_asks(&app.fails(&session)?, "unused_import", MAIN)?;
+    Ok(())
+}
+
+#[test]
 fn a_stopped_run_a_bad_report_and_a_helper_at_work_count_nothing() -> Tested {
     let app = app("learn-stopped")?;
     let session = app.session(Client::Claude);
