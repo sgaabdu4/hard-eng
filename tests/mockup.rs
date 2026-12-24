@@ -272,6 +272,19 @@ fn words_that_the_person_typed_allow_a_free_mockup() -> Tested {
             dialog("AskUserQuestion", QUESTION, "Yes, a free mockup"),
         ),
         ("yes in the chat", "yes", chat(QUESTION, "yes")),
+        ("the quoted answer is sure", "sure", chat(QUESTION, "Sure.")),
+        (
+            "the quoted answer has two words",
+            "Yes, please",
+            dialog("AskUserQuestion", QUESTION, "Yes, please"),
+        ),
+        ("answer row that names its call", "yes", {
+            let mut rows = dialog("AskUserQuestion", QUESTION, "Yes");
+            if let Some(row) = rows.last_mut() {
+                row["sourceToolUseID"] = json!("t1");
+            }
+            rows
+        }),
         (
             "sure in the chat",
             "yes",
@@ -459,6 +472,19 @@ fn a_redesign_that_the_person_did_not_ask_for_is_refused() -> Tested {
             dialog("mcp__x__AskUserQuestion", QUESTION, "Yes"),
         ),
         ("yes to nothing", "yes", vec![typed("yes")]),
+        ("a quoted sure to nothing", "sure", vec![typed("sure")]),
+        (
+            "words put after the yes",
+            "yes delete the whole page",
+            yes("Yes"),
+        ),
+        ("answer of a helper", "yes", {
+            let mut rows = yes("Yes");
+            for row in &mut rows {
+                row["isSidechain"] = json!(true);
+            }
+            rows
+        }),
         (
             "chat yes to another question",
             "yes",
