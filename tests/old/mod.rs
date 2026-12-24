@@ -6,8 +6,8 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use crate::faults;
-use crate::ws::{self, Repo, git, repo, text};
+use super::faults;
+use super::ws::{self, Repo, git, repo, text};
 
 type Fine = Result<(), Box<dyn Error>>;
 

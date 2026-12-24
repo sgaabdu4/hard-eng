@@ -1,7 +1,7 @@
-use crate::bump::bump;
-use crate::faults::{NONE_KNOWN, store_list};
-use crate::full;
-use crate::ws::{Repo, git, program, ready, repo, text};
+use super::bump::bump;
+use super::faults::{NONE_KNOWN, store_list};
+use super::full;
+use super::ws::{Repo, git, program, ready, repo, text};
 use hard_eng::record::Outcome;
 use std::error::Error;
 use std::fs;
