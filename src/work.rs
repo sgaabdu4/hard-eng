@@ -280,7 +280,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     refuse_nested_settings(&head_packages, &bunfigs)?;
     let test_settings = supported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
-    let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
+    let (pick, base_packages, base_files) =
+        pick_packages(&root, &base, &paths, forced, (&head_packages, &listed))?;
     let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
     let dart = crate::dart_jobs::Scope::of(&crate::dart_jobs::Files {
         root: &root,
@@ -801,12 +802,15 @@ fn pick_packages(
     base: &str,
     paths: &[String],
     forced: Vec<Cause>,
+    (packages, listed): (&BTreeSet<String>, &BTreeSet<String>),
 ) -> Result<(Pick, BTreeSet<String>, Vec<String>), CheckError> {
     let folder = TempFolder::create("hard-eng-base")?;
     let files = git::write_base_manifests(root, base, folder.path())?;
+    let at_base = graph::packages(folder.path());
+    let by_path = graph::by_path(root, &[packages, &at_base], listed);
     Ok((
-        graph::pick_with(folder.path(), root, &[], paths, forced),
-        graph::packages(folder.path()),
+        graph::pick_with(folder.path(), root, &[], paths, forced, by_path),
+        at_base,
         files,
     ))
 }

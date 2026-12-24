@@ -1,8 +1,10 @@
+mod by_path;
 mod directives;
 mod forced;
 mod impact;
 mod installed;
 mod played;
+pub(crate) use by_path::{ByPath, by_path};
 pub(crate) use directives::{always as dart_imports, head as dart_head, test_on};
 pub(crate) use impact::{
     Edges, dart_uris, impact, imports_file, literal, local, named_by, passes_names_on, relative,
@@ -143,15 +145,16 @@ struct State {
 }
 
 pub fn pick(base: &Path, head: &Path, links: &[Link], changed: &[String]) -> Pick {
-    pick_with(base, head, links, changed, Vec::new())
+    pick_with(base, head, links, changed, Vec::new(), ByPath::new())
 }
 
-pub fn pick_with(
+pub(crate) fn pick_with(
     base: &Path,
     head: &Path,
     links: &[Link],
     changed: &[String],
     forced: Vec<Cause>,
+    by_path: ByPath,
 ) -> Pick {
     let real_root = head.canonicalize().unwrap_or_else(|_| head.to_owned());
     let lock = installed::lock(head);
@@ -176,7 +179,7 @@ pub fn pick_with(
         causes.insert(Cause::OtherShape);
     }
 
-    let mut extra: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut extra = by_path;
     for link in links {
         let from = dirs_named(&states, &link.from);
         let to = dirs_named(&states, &link.to);
