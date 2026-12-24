@@ -1,5 +1,6 @@
 use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, project, said, text};
 use hard_eng::versions::store::{Stored, read, save};
+use serde_json::json;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 
@@ -266,5 +267,57 @@ fn a_copy_that_cannot_be_opened_is_damaged_and_not_missing() -> Fine {
     fs::remove_dir(&file)?;
     save(&file, &copy)?;
     assert_eq!(ground.run(&[], READ)?.status.code(), Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_known_fault_is_named_when_the_registry_gives_no_date_or_no_latest_version() -> Fine {
+    let ground = project(
+        "no-dates",
+        &[
+            ("bad", "1.0.0"),
+            ("clean", "1.0.0"),
+            ("lost", "1.0.0"),
+            ("undated", "1.0.0"),
+        ],
+    )?;
+    for (name, latest) in [
+        ("bad", "1.1.0"),
+        ("clean", "1.1.0"),
+        ("lost", "next"),
+        ("undated", "1.1.0"),
+    ] {
+        let answer = json!({
+            "name": name, "versions": ["1.0.0", "1.1.0"], "dist-tags": { "latest": latest },
+        });
+        ground.answer(name, &answer.to_string())?;
+    }
+    ground.refresh()?;
+    let out = ground.run(&[], READ)?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+
+    ground.list("undated@1.0.0 GHSA-1 CWE-1\nlost@1.0.0 GHSA-2 CWE-1\n", 0)?;
+    ground.refresh()?;
+    let out = ground.run(&[], READ)?;
+    let wanted = "\
+fault package undated in package.json: 1.0.0 -> 1.1.0, due at once, because 1.0.0 has the known fault GHSA-1
+not known package bad in package.json: the release 1.1.0 has no date that can be used
+not known package clean in package.json: the release 1.1.0 has no date that can be used
+not known package lost in package.json: the registry names no latest version that can be ordered, and 1.0.0 has the known fault GHSA-2
+hard-eng versions: by the copy of 2026-12-24: 1 fault, 3 not known
+";
+    assert_eq!(text(&out.stdout), wanted, "{}", said(&out));
+    assert_eq!(out.status.code(), Some(1));
+
+    // A fault with no other line that is late gives exit 1 too.
+    ground.list("lost@1.0.0 GHSA-2 CWE-1\n", 0)?;
+    ground.refresh()?;
+    assert_eq!(ground.run(&[], READ)?.status.code(), Some(1));
+    ground.list("bad@1.0.0 MAL-1 CWE-506\n", 0)?;
+    ground.refresh()?;
+    let out = ground.run(&[], READ)?;
+    let named = "has no date that can be used, and 1.0.0 has the known fault MAL-1";
+    assert!(said(&out).contains(named), "{}", said(&out));
+    assert_eq!(out.status.code(), Some(1));
     Ok(())
 }
