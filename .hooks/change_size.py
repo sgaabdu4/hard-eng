@@ -9,11 +9,9 @@ from dependency_graph import owner_language
 from gate_config import DEBT_FILE, SOURCE_FILE, Group, changed_files, parse_config
 from plan_parent import changed_parents, history_jobs, judge_plans
 from plan_tests import (
-    acceptance_rows,
     plan_text_unchanged,
     plan_words,
-    repo_paths,
-    words_without_acceptance_refs,
+    verified_test_ref_repair,
 )
 from plans import (
     SMALL_SIZE,
@@ -716,49 +714,6 @@ def fails_todays_rules(root: Path, path: Path) -> bool:
 def held_words(root: Path, reference: str, name: str) -> list[str] | None:
     text = held_text(root, reference, name)
     return None if text is None else plan_words(text)
-
-
-def verified_test_ref_repair(
-    root: Path, references: set[str], name: str, changed: set[str]
-) -> bool:
-    """True when an old Complete plan changed only the proof targets on its checkboxes, whatever the form of the plan, and every new or affected target exists."""
-    from plan_tests import missing_tests
-
-    current = (root / name).read_text()
-    normalized = words_without_acceptance_refs(current)
-    if normalized is None:
-        return False
-    base_texts = [held_text(root, reference, name) for reference in references]
-    if not base_texts or any(
-        text is None or words_without_acceptance_refs(text) != normalized
-        for text in base_texts
-    ):
-        return False
-    new_rows = [references for _, references in acceptance_rows(current)]
-    base_rows = [
-        [references for _, references in acceptance_rows(text)]
-        for text in base_texts
-        if text is not None
-    ]
-    checked: list[tuple[str, str]] = []
-    for index, row in enumerate(new_rows):
-        common = (
-            set.intersection(*(set(rows[index]) for rows in base_rows))
-            if base_rows and all(index < len(rows) for rows in base_rows)
-            else set()
-        )
-        checked.extend(
-            ref
-            for ref in row
-            if ref not in common or (repo_paths(root, ref[0]) & changed)
-        )
-    if missing := missing_tests(root, checked):
-        raise ValueError(
-            f"{name}: acceptance names tests that do not exist: "
-            + ", ".join(missing)
-            + ". Update that plan to the replacement test"
-        )
-    return True
 
 
 def reformatted_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
