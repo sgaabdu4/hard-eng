@@ -373,6 +373,21 @@ fn a_download_sends_only_the_known_bad_package_and_proves_the_stored_list()
 }
 
 #[test]
+fn a_download_that_a_killed_run_left_is_removed() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("packages-refresh-left")?;
+    project.serve("the list")?;
+    fs::create_dir_all(project.list().join("new-1/osv-scalibr"))?;
+    let live = project.list().join("new-2");
+    fs::create_dir_all(&live)?;
+    let held = fs::File::open(&live)?;
+    held.try_lock()?;
+    project.refresh(NOW)?;
+    assert!(!project.list().join("new-1").exists());
+    assert!(live.exists(), "a download that goes on is gone");
+    Ok(())
+}
+
+#[test]
 fn a_download_that_does_not_prove_its_list_keeps_the_old_one() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-refresh-failed")?;
     project.write("bun.lock", &recorded_lock())?;

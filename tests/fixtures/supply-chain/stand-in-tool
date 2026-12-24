@@ -8,6 +8,7 @@ if [ ! -d "$fake" ]; then
 fi
 printf '%s\n' "$@" >> "$fake/args"
 printf '%s %s\n' "${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY-none}" "${HTTPS_PROXY-none}" >> "$fake/env"
+ls -ld . | cut -c 1-10 >> "$fake/mode"
 output=
 case "$1" in info) name=$(printf '%s' "$2" | tr / _) ;; esac
 for arg in "$@"; do
