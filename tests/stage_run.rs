@@ -30,6 +30,9 @@ use std::time::Duration;
 const REPO: &str = "owner/name";
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const BRANCH: &str = "develop";
+/// A time limit that a busy machine does not reach before its first call.
+const SHORT: Duration = Duration::from_secs(1);
+const SLOW: Duration = Duration::from_secs(2);
 const EVENT_FILE: &str = "/event.json";
 const B40: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const A40: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -2594,8 +2597,8 @@ fn a_slow_host_or_a_large_body_ends_the_step_with_a_refused_line() -> Result<(),
         ]
     };
     let mut slow = whole_world(&repo)?;
-    slow.pause = Duration::from_secs(1);
-    slow.limits = Limits::new(Duration::from_millis(250), 10, 1024 * 1024);
+    slow.pause = SLOW;
+    slow.limits = Limits::new(SHORT, 10, 1024 * 1024);
     let (lines, targets) = reported(&repo, slow, &push, Some(Vec::new()))?;
     assert_eq!(lines, want("time-limit", "time-limit"));
     assert_eq!(targets.len(), 1);
@@ -2867,7 +2870,7 @@ fn outcome_reply(outcome: Ending, port: u16) -> Reply {
         },
         Ending::OverCap => Reply::bytes(vec![b'a'; 100]),
         Ending::Slow => Reply {
-            pause: Duration::from_secs(1),
+            pause: SLOW,
             ..Reply::bytes(SERVED.to_vec())
         },
     }
@@ -2909,7 +2912,7 @@ fn closed_address() -> Result<String, Box<dyn Error>> {
 
 fn bounded(address: String, outcome: Ending) -> Host {
     let time = if outcome == Ending::Slow {
-        Duration::from_millis(250)
+        SHORT
     } else {
         Duration::from_secs(60)
     };
@@ -3051,7 +3054,7 @@ fn a_reply_is_fetched_once_and_a_limit_stops_every_later_call() -> Result<(), Bo
     let fake = serve(|seen, _| {
         if seen.target.contains("/slow/") {
             Reply {
-                pause: Duration::from_secs(1),
+                pause: SLOW,
                 ..Reply::bytes(SERVED.to_vec())
             }
         } else {
@@ -3074,11 +3077,11 @@ fn a_reply_is_fetched_once_and_a_limit_stops_every_later_call() -> Result<(), Bo
 
     let dir = scratch::scratch("stage-run-deadline")?.join("keep");
     let host = Host::new(fake.address(), true, TOKEN.into())
-        .limited(Limits::new(Duration::from_millis(300), 10, 1000))
+        .limited(Limits::new(SHORT, 10, 1000))
         .keeping(dir.clone());
     assert!(host.artifacts(REPO, 6).is_err());
     assert_eq!(host.stopped(), None);
-    std::thread::sleep(Duration::from_millis(400));
+    std::thread::sleep(SHORT);
     let before = fake.targets().len();
     assert!(host.artifacts(REPO, 7).is_err());
     assert_eq!(host.stopped(), Some(Stop::Time));
@@ -3102,11 +3105,7 @@ fn a_reply_is_fetched_once_and_a_limit_stops_every_later_call() -> Result<(), Bo
         "0001\t/repos/owner/name/actions/runs/1/artifacts?per_page=100\t200\tnext no\t0001.body\n0002\t/repos/owner/name/actions/runs/2/artifacts?per_page=100\tover-cap\t-\t-\n"
     );
 
-    let host = Host::new(fake.address(), true, TOKEN.into()).limited(Limits::new(
-        Duration::from_millis(250),
-        10,
-        1000,
-    ));
+    let host = Host::new(fake.address(), true, TOKEN.into()).limited(Limits::new(SHORT, 10, 1000));
     assert!(host.compare("owner/slow", B40, A40).is_err());
     assert_eq!(host.stopped(), Some(Stop::Time));
     let before = fake.targets().len();
@@ -3322,12 +3321,12 @@ fn a_stalled_body_a_failure_before_a_status_and_a_signed_203_each_give_their_own
 -> Result<(), Box<dyn Error>> {
     let mut wrong = Vec::new();
     let fake = serve(|_, _| Reply {
-        stall: Duration::from_secs(1),
+        stall: SLOW,
         ..Reply::bytes(SERVED.to_vec())
     })?;
     let dir = scratch::scratch("stage-run-row-stalled-body")?.join("keep");
     let host = Host::new(fake.address(), true, TOKEN.into())
-        .limited(Limits::new(Duration::from_millis(250), 10, 64))
+        .limited(Limits::new(SHORT, 10, 64))
         .keeping(dir.clone());
     assert!(host.artifacts(REPO, 5).is_err());
     let index = std::fs::read_to_string(dir.join("index.tsv"))?;
