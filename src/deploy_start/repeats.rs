@@ -20,6 +20,17 @@ pub(super) struct Goes {
     pub(super) start: Start,
     pub(super) default: String,
     pub(super) can: Can,
+    /// Two deploys with the same text bring the same to the place.
+    pub(super) work: String,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct Asked {
+    file: String,
+    job: String,
+    place: String,
+    branch: String,
+    work: String,
 }
 
 impl<'a> Flow<'a> {
@@ -43,42 +54,48 @@ impl<'a> Flow<'a> {
 
     pub(super) fn found(&self, all: Vec<Goes>) -> Vec<(String, Mixed)> {
         type Worlds = BTreeMap<String, Can>;
-        let mut pushes: BTreeMap<String, Worlds> = BTreeMap::new();
-        let mut requests: BTreeMap<(String, String, String, String), Worlds> = BTreeMap::new();
+        let mut pushes: BTreeMap<(String, String), Worlds> = BTreeMap::new();
+        let mut requests: BTreeMap<Asked, Worlds> = BTreeMap::new();
         for one in all {
             let worlds = match one.start {
                 Start::Request(branch) => requests
-                    .entry((one.file, one.job, one.place, branch))
+                    .entry(Asked {
+                        file: one.file,
+                        job: one.job,
+                        place: one.place,
+                        branch,
+                        work: one.work,
+                    })
                     .or_default(),
-                _ => pushes.entry(one.place).or_default(),
+                _ => pushes.entry((one.place, one.work)).or_default(),
             };
             let can = worlds.entry(one.default).or_insert(Can::NO);
             *can = can.or(one.can);
         }
         let worlds = self.project.defaults(&BTreeSet::new());
-        let found = requests
-            .into_iter()
-            .filter_map(|((file, job, place, branch), asked)| {
-                let pushed = pushes.get(&place)?;
-                let both = |world: &String| -> Option<Can> {
-                    Some(asked.get(world)?.and(*pushed.get(world)?))
-                };
+        let found = requests.into_iter().filter_map(|(ask, asked)| {
+            let both = |pushed: &Worlds| -> Option<bool> {
+                let both = |world: &String| Some(asked.get(world)?.and(*pushed.get(world)?));
                 let cans = worlds.iter().map(both).collect::<Option<Vec<Can>>>()?;
-                if !cans.iter().all(|can| can.yes || can.hidden) {
-                    return None;
-                }
-                let by = format!(
-                    "a request from `{}` into `{branch}` deploys to `{place}` again",
-                    self.work
-                );
-                let mixed = Mixed {
-                    rule: REPEATED,
-                    job,
-                    by,
-                    is_sure: cans.iter().all(|can| *can == Can::YES),
-                };
-                Some((file, mixed))
-            });
+                let is_open = cans.iter().all(|can| can.yes || can.hidden);
+                is_open.then(|| cans.iter().all(|can| *can == Can::YES))
+            };
+            let there = pushes.iter().filter(|((place, _), _)| *place == ask.place);
+            let sure =
+                there.filter_map(|((_, work), pushed)| Some(both(pushed)? && *work == ask.work));
+            let is_sure = sure.reduce(|one, other| one || other)?;
+            let by = format!(
+                "a request from `{}` into `{}` deploys to `{}` again",
+                self.work, ask.branch, ask.place
+            );
+            let mixed = Mixed {
+                rule: REPEATED,
+                job: ask.job,
+                by,
+                is_sure,
+            };
+            Some((ask.file, mixed))
+        });
         found.collect()
     }
 }

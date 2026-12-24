@@ -302,6 +302,15 @@ fn gate(job: &Yaml) -> Gate {
     expr::parse(inner, Dialect::GitHub).map_or(Gate::Fixed(Can::HIDDEN), Gate::Read)
 }
 
+/// If a step of a job that runs does so too.
+pub(super) fn step(step: &Yaml, scene: &Scene<'_>) -> Can {
+    match gate(step) {
+        Gate::Open => Can::YES,
+        Gate::Fixed(can) => can,
+        Gate::Read(read) => Can::of(&expr::worked(&read, scene)),
+    }
+}
+
 pub(super) fn words(value: Option<&Yaml>) -> Vec<String> {
     match value {
         Some(Yaml::String(one)) => vec![one.clone()],
@@ -649,7 +658,7 @@ impl Filters {
 }
 
 /// Each text below a field.
-fn texts<'a>(value: &'a Yaml, found: &mut Vec<&'a str>) {
+pub(super) fn texts<'a>(value: &'a Yaml, found: &mut Vec<&'a str>) {
     match value {
         Yaml::String(text) => found.push(text),
         Yaml::Sequence(all) => all.iter().for_each(|one| texts(one, found)),
@@ -766,18 +775,18 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
                         default,
                     };
                     let is_called = event == "workflow_call";
+                    let mut calls = Calls {
+                        files: &workflows,
+                        seen: BTreeMap::new(),
+                    };
+                    if !is_called {
+                        together.add(&workflow, text, &run, let_in, &calls);
+                    }
                     let inputs = if is_called {
                         open_inputs(text)
                     } else {
                         Inputs::new()
                     };
-                    let mut calls = Calls {
-                        files: &workflows,
-                        seen: BTreeMap::new(),
-                    };
-                    if let_in.yes && !is_called {
-                        together.add(&workflow, text, &run, &inputs, &calls);
-                    }
                     for (file, job, can) in workflow.deploys(&run, &inputs, &mut calls, 0) {
                         deploys.found.push(Deploy {
                             file,
@@ -817,6 +826,13 @@ fn goes(
     let names = flow.names(named);
     let mut found = Vec::new();
     for (event, filter) in events(text) {
+        // With a filter for paths the two runs can be about different files.
+        let has_paths = |key: &str| filter.and_then(|it| it.get(key)).is_some();
+        let by_paths = if has_paths("paths") || has_paths("paths-ignore") {
+            Can::HIDDEN
+        } else {
+            Can::YES
+        };
         for (start, let_in, actions) in starts(project, &event, filter, &names) {
             if !flow.has(&start) {
                 continue;
@@ -840,7 +856,8 @@ fn goes(
                             place: name,
                             start: start.clone(),
                             default: default.clone(),
-                            can: let_in.and(place.can),
+                            can: let_in.and(place.can).and(by_paths),
+                            work: place.work.clone(),
                         });
                     }
                 }
