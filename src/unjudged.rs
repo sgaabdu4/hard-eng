@@ -1,6 +1,6 @@
 //! What no type job and no test job judges. A check that passes names it, so that no part of a change passes in silence.
 
-use crate::git::{self, Change};
+use crate::git::{self, Change, GitError};
 use crate::graph::{self, Pick};
 use crate::own_rules;
 use crate::plain;
@@ -62,7 +62,11 @@ fn asks_for_types(root: &Path, file: &str) -> bool {
         return false;
     }
     let bytes = git::read_project_file(root, file);
-    let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+    bytes.is_none_or(asks)
+}
+
+fn asks(bytes: Vec<u8>) -> bool {
+    let Ok(text) = String::from_utf8(bytes) else {
         return true;
     };
     match plain::object(&text) {
@@ -109,10 +113,36 @@ pub(crate) struct Project<'a> {
     pub(crate) listed: &'a BTreeSet<String>,
     pub(crate) base_files: &'a [String],
     pub(crate) changes: &'a [Change],
+    pub(crate) base: &'a str,
+}
+
+/// A JavaScript file leaves a folder whose settings at the base, there or above, asked for types.
+fn typed_source_left(project: &Project<'_>, before: &BTreeSet<&String>) -> Result<bool, GitError> {
+    let gone = |change: &&Change| {
+        let path = &change.path;
+        change.deleted && is_own_source(path) && !TYPED.contains(&ending(path))
+    };
+    let folders: BTreeSet<&Path> = project
+        .changes
+        .iter()
+        .filter(gone)
+        .flat_map(|change| Path::new(&change.path).ancestors().skip(1))
+        .collect();
+    for folder in folders.into_iter().filter_map(Path::to_str) {
+        for name in ["jsconfig.json", "tsconfig.json"] {
+            let file = graph::join(folder, name);
+            if before.contains(&file)
+                && git::file_at(project.root, project.base, &file)?.is_none_or(asks)
+            {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// A package that lost settings in this change, or got files while another one did, stays out. So a delete or a move frees nothing.
-pub(crate) fn untyped(project: &Project<'_>) -> Vec<Untyped> {
+pub(crate) fn untyped(project: &Project<'_>) -> Result<Vec<Untyped>, GitError> {
     let root = project.root;
     let on_disk = project
         .base_files
@@ -131,6 +161,7 @@ pub(crate) fn untyped(project: &Project<'_>) -> Vec<Untyped> {
         .filter(|change| change.deleted && is_settings(&change.path))
         .map(|change| change.path.as_str())
         .collect();
+    let has_left = !lost.is_empty() || typed_source_left(project, &before)?;
     let mut found = Vec::new();
     for package in project.pick.packages() {
         if !is_missing(&root.join(graph::join(package, "tsconfig.json"))) {
@@ -147,7 +178,7 @@ pub(crate) fn untyped(project: &Project<'_>) -> Vec<Untyped> {
         let is_typed = files.iter().any(|file| TYPED.contains(&ending(file)));
         let is_new = files.iter().any(|file| !before.contains(file));
         if is_typed
-            || !lost.is_empty() && is_new
+            || has_left && is_new
             || lost.iter().any(|file| owns(file))
             || has_settings_for_types(root, package, project.listed)
         {
@@ -158,7 +189,7 @@ pub(crate) fn untyped(project: &Project<'_>) -> Vec<Untyped> {
             files,
         });
     }
-    found
+    Ok(found)
 }
 
 fn places(kind: &str, files: &[&str]) -> Option<String> {
@@ -276,7 +307,8 @@ mod tests {
             listed: &listed.collect(),
             base_files: &base,
             changes: &changes,
-        });
+            base: "HEAD",
+        })?;
         Ok(!found.is_empty())
     }
 

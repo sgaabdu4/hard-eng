@@ -249,7 +249,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         listed: &listed,
         base_files: &base_files,
         changes: &changes,
-    });
+        base: &base,
+    })?;
     Ok(Loaded {
         diff_identity,
         root,
@@ -454,7 +455,7 @@ fn holds_package(
         let mut files = listed.iter().chain(base_files);
         let is_package = !is_one || files.any(|file| is_own_source(file));
         let was_app = had(DART) && !had(MANIFEST);
-        if has_dart && (was_app || !is_package && is_there(root, DART)?) {
+        if has_dart && was_app {
             return Err(lost());
         }
         return Ok(is_package);
