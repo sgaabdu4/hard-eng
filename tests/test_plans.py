@@ -411,7 +411,7 @@ def test_native_stop_reports_incomplete_visual_planning(
     expected_notice = {
         "incomplete": "Planning incomplete — PLAN.md: ux_reference",
         "template": "Handoff",
-        "unchanged-question": "did not change: 1 (PLAN.md)",
+        "unchanged-question": "outside this session's open changes: 1 (PLAN.md)",
     }.get(state, "waiting for: choose the target screen")
     assert expected_notice in response["systemMessage"]
     assert (response.get("decision") == "block") is not question

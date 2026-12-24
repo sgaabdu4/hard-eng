@@ -81,7 +81,7 @@ def test_a_stop_with_no_changed_file_names_the_folder_and_no_planning(
     assert "Planning" not in shown
     assert QUESTION not in shown
     paths = "features/first/PLAN.md, features/second/PLAN.md"
-    assert f"did not change: 2 ({paths})" in shown
+    assert f"outside this session's open changes: 2 ({paths})" in shown
 
 
 def test_more_than_three_waiting_plans_give_the_count_and_three_paths(
@@ -95,7 +95,7 @@ def test_more_than_three_waiting_plans_give_the_count_and_three_paths(
     notice, holds = planning_feedback(repository, set())
 
     shown = ", ".join(f"features/{name}/PLAN.md" for name in "abc")
-    assert notice.endswith(f"did not change: 4 ({shown}, …)")
+    assert notice.endswith(f"outside this session's open changes: 4 ({shown}, …)")
     assert not holds
 
 
@@ -112,3 +112,63 @@ def test_a_plan_that_the_session_changed_keeps_its_question(
     assert f"features/own/PLAN.md: waiting for: {QUESTION}" in shown
     assert "Planning-only" in shown
     assert "features/first" not in shown
+
+
+def pushed_plan(repository: Path, plan: str, target: str) -> None:
+    """A session that commits its own waiting plan on a task branch and pushes the commit to `target`."""
+    hooked(repository, plan)
+    commit(repository, "hooks and plans of other tasks")
+    git(repository, "branch", "-M", "main")
+    git(repository.parent, "clone", "-q", "--bare", str(repository), "shared.git")
+    git(repository, "remote", "add", "origin", "../shared.git")
+    git(repository, "fetch", "-q", "origin")
+    git(repository, "checkout", "-q", "-b", "task")
+    started(repository)
+    waiting(repository, "own", plan)
+    commit(repository, "own plan")
+    git(repository, "push", "-q", "origin", f"HEAD:{target}")
+
+
+def test_a_plan_that_the_session_pushed_keeps_its_question(
+    repository: Path, completed_plan: str
+) -> None:
+    pushed_plan(repository, completed_plan, "task")
+
+    shown = stop(repository)["systemMessage"]
+
+    assert f"features/own/PLAN.md: waiting for: {QUESTION}" in shown
+    assert "No changes since session base" in shown
+    assert "features/first" not in shown
+
+
+def test_a_plan_that_the_session_put_on_the_default_branch_is_only_counted(
+    repository: Path, completed_plan: str
+) -> None:
+    pushed_plan(repository, completed_plan, "main")
+
+    shown = stop(repository)["systemMessage"]
+
+    assert "outside this session's open changes: 3 (features/first/PLAN.md" in shown
+    assert "did not change" not in shown
+
+
+@pytest.mark.parametrize(("pushed", "reads"), [(True, 1), (False, 0)])
+def test_a_stop_reads_the_pushed_commits_once_and_only_after_a_push(
+    repository: Path,
+    completed_plan: str,
+    monkeypatch: pytest.MonkeyPatch,
+    pushed: bool,
+    reads: int,
+) -> None:
+    if pushed:
+        pushed_plan(repository, completed_plan, "task")
+    else:
+        hooked(repository, completed_plan)
+        commit(repository, "hooks and plans of other tasks")
+        started(repository)
+    events = repository.parent / "git-events"
+    monkeypatch.setenv("GIT_TRACE2_EVENT", str(events))
+    stop(repository)
+    starts = [json.loads(line) for line in events.read_text().splitlines()]
+    logs = [e for e in starts if e["event"] == "start" and "log" in e["argv"]]
+    assert len(logs) == reads
