@@ -391,7 +391,7 @@ fn the_workflow_leaves_out_only_the_gate_parts_of_a_proved_push() -> Tested {
         jobs["proved"]["if"],
         json!("github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'")
     );
-    for part in ["lint", "tests"] {
+    for part in ["lint", "build"] {
         assert_eq!(jobs[part]["needs"], json!("proved"), "{part}");
         assert_eq!(
             jobs[part]["if"],
@@ -399,6 +399,13 @@ fn the_workflow_leaves_out_only_the_gate_parts_of_a_proved_push() -> Tested {
             "{part}"
         );
     }
+    assert_eq!(jobs["tests"]["needs"], json!(["proved", "build"]));
+    assert_eq!(
+        jobs["tests"]["if"],
+        json!(
+            "${{ !cancelled() && needs.proved.outputs.proved != 'yes' && needs.build.result == 'success' }}"
+        )
+    );
     let steps = |job: &str| jobs[job]["steps"].as_array().cloned().unwrap_or_default();
     let asks = steps("proved")
         .into_iter()
@@ -406,7 +413,7 @@ fn the_workflow_leaves_out_only_the_gate_parts_of_a_proved_push() -> Tested {
         .ok_or("no question")?;
     assert_eq!(asks["run"], json!("./proved.sh >> \"$GITHUB_OUTPUT\""));
     let caches = asks["env"]["CACHES"].as_str().ok_or("no caches")?;
-    for part in ["lint", "tests"] {
+    for part in ["lint", "build"] {
         let key = steps(part)
             .iter()
             .find_map(|step| step["with"]["key"].as_str().map(str::to_owned))
@@ -472,7 +479,7 @@ fn a_job_behind_the_question_starts_also_when_nobody_asked_it() -> Tested {
     }
     behind.remove(0);
     behind.sort();
-    assert_eq!(behind, ["gate", "lint", "reference", "tests"]);
+    assert_eq!(behind, ["build", "gate", "lint", "reference", "tests"]);
     for job in behind {
         let condition = jobs[&job]["if"].as_str().unwrap_or_default();
         assert!(
