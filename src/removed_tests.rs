@@ -30,23 +30,26 @@ type Caught = Vec<(String, Fault, Case)>;
 type Over = BTreeMap<String, Vec<u8>>;
 
 pub fn judge(root: &Path, base: &str, bun: &work::Tool) -> Result<Outcome, CheckError> {
-    let loaded = work::load(root, base)?;
+    judge_loaded(&work::load(root, base)?, bun)
+}
+
+pub(crate) fn judge_loaded(loaded: &work::Loaded, bun: &work::Tool) -> Result<Outcome, CheckError> {
     if !loaded.has_package {
         return Ok(Outcome::Pass);
     }
-    let removed = removed(&loaded)?;
+    let removed = removed(loaded)?;
     if removed.is_empty() {
         return Ok(Outcome::Pass);
     }
     let units = removed.iter().map(|case| case.file.as_str()).collect();
-    planted_run::with_copy(&loaded, bun, &units, |bench| {
+    planted_run::with_copy(loaded, bun, &units, |bench| {
         let folder = TempFolder::create("hard-eng-removed")?;
         let checkout =
             DetachedCheckout::new(&loaded.root, &folder.path().join("tree"), &loaded.base)?;
         let old = checkout.path().join(git::prefix(&loaded.root)?);
         let base_files: Paths = loaded.base_files.iter().cloned().collect();
         let base = graph::script_edges(&old, &base_files);
-        Judge::new(&loaded, bench, base)?.judge(&removed)
+        Judge::new(loaded, bench, base)?.judge(&removed)
     })
 }
 
