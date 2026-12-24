@@ -1,0 +1,56 @@
+use super::{Args, Change};
+use crate::git::{self, GitError};
+use crate::install;
+use std::path::Path;
+
+/// The changed files that hold exactly what `install` of this program makes of the file at the start.
+/// One other byte or a changed file mode makes such a file one of the project.
+pub(super) fn written(change: &Change, args: &Args) -> Result<Vec<String>, GitError> {
+    let Change {
+        top, start, head, ..
+    } = change;
+    let folder = git::prefix(Path::new(args.root.as_deref().unwrap_or(".")))?;
+    let place = |name: &str| format!("{folder}{name}");
+    let folder = git::plain_path(folder.as_bytes());
+    let mut found = Vec::new();
+    for edit in git::edits_between(top, start, head)? {
+        let name = edit.path.strip_prefix(&folder);
+        let Some(name) = name.filter(|name| install::FILES.contains(name)) else {
+            continue;
+        };
+        let old = git::file_at(top, start, &place(name))?;
+        let new = git::file_at(top, head, &place(name))?;
+        let is_same_mode = edit.is_edit || old.is_none();
+        let made = match old.map(String::from_utf8).transpose() {
+            Ok(old) => install::text_of(name, old.as_deref()),
+            Err(_) => None,
+        };
+        let is_made = made.is_some() && made.map(String::into_bytes) == new;
+        if edit.is_plain && is_same_mode && is_made {
+            found.push(edit.path);
+        }
+    }
+    Ok(found)
+}
+
+/// The patch with no part of these files. A line of content never starts with the word of a file header.
+pub(super) fn without(patch: Vec<u8>, files: &[String]) -> Vec<u8> {
+    let headers: Vec<String> = files
+        .iter()
+        .map(|file| format!("diff --git a/{file} b/{file}\n"))
+        .collect();
+    if headers.is_empty() {
+        return patch;
+    }
+    let mut kept = Vec::new();
+    let mut is_written = false;
+    for line in patch.split_inclusive(|byte| *byte == b'\n') {
+        if line.starts_with(b"diff --git ") {
+            is_written = headers.iter().any(|header| header.as_bytes() == line);
+        }
+        if !is_written {
+            kept.extend_from_slice(line);
+        }
+    }
+    kept
+}
