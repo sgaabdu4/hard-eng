@@ -280,7 +280,7 @@ impl Subject<'_> {
         &self,
         check: impl FnOnce(Option<Run>) -> Result<work::Summary, E>,
     ) -> Result<work::Summary, E> {
-        // Read before the jobs also on a first run: a tool that changes later answers for no result of this one.
+        // Read before the jobs, also on a first run: a tool that changes later answers for no result of this one.
         let dart = self.dart(false);
         let key = dart.as_ref().and_then(|dart| self.key(dart, false));
         if let Some(last) = Last::of(self.root)

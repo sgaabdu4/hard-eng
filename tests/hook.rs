@@ -1457,14 +1457,14 @@ fn a_check_that_takes_too_long_is_stopped_with_its_programs_and_is_no_pass() -> 
 
 /// A PATH whose Git, from the moment the named report of a job is written, does `then` for each new tree.
 fn git_after(
-    repo: &Repo,
+    data: &Path,
     records: &Path,
     report: &str,
     then: &str,
 ) -> Result<PathBuf, Box<dyn Error>> {
     let records = hard_eng::git::shell_word(records);
     let path = std::env::var("PATH")?;
-    let bin = repo.xdg.join("git-after");
+    let bin = data.join("git-after");
     stub(
         &bin,
         "git",
@@ -1475,6 +1475,30 @@ fn git_after(
     Ok(bin)
 }
 
+#[test]
+fn an_sdk_that_changes_after_the_analyzer_of_a_first_run_gets_none_of_its_answer() -> Tested {
+    let mark = scratch("hook-dart-later-mark")?.join("ran");
+    let script = format!(
+        "#!/bin/sh\necho ran >> {}\necho '{{\"version\":1,\"diagnostics\":[]}}'\n",
+        hard_eng::git::shell_word(&mark)
+    );
+    let (root, data, path) = dart("hook-dart-later", &script)?;
+    let version = root.with_file_name("sdk").join("version");
+    let change = format!("echo 3.14.2 > {}", hard_eng::git::shell_word(&version));
+    let records = data.join("hard-eng/records");
+    let later = git_after(&data, &records, "secrets.evidence.json", &change)?;
+    let both = std::env::split_paths(&path).collect::<Vec<_>>();
+    let both = std::env::join_paths(std::env::split_paths(&later).take(1).chain(both))?;
+    let mut session = Session::new(Client::Codex, &root, &data);
+    session.env = vec![("PATH", both.into())];
+    session.turn_end()?;
+    assert_eq!(fs::read_to_string(&version)?.trim(), "3.14.2");
+    session.id = "next".into();
+    session.turn_end()?;
+    assert_eq!(fs::read_to_string(&mark)?.lines().count(), 2);
+    Ok(())
+}
+
 const FAULTS: &str = "\nexport const   dirty = 1;\ndebugger;\n";
 
 #[test]
@@ -1483,7 +1507,12 @@ fn a_turn_end_that_is_out_of_time_still_gives_the_findings_it_has() -> Tested {
     repo.append(LIST, FAULTS)?;
     let mut session = Session::new(Client::Claude, &repo.root, &repo.xdg);
     let records = repo.xdg.join("hard-eng/records");
-    let bin = git_after(&repo, &records, "js-lint.evidence.json", "exec sleep 60")?;
+    let bin = git_after(
+        &repo.xdg,
+        &records,
+        "js-lint.evidence.json",
+        "exec sleep 60",
+    )?;
     session.env = vec![("PATH", bin)];
     let told = session.told()?;
     assert!(
@@ -1506,7 +1535,7 @@ fn a_turn_end_that_is_out_of_time_still_gives_the_findings_it_has() -> Tested {
 fn a_check_that_cannot_go_on_still_prints_the_findings_it_has() -> Tested {
     let repo = workspace("hook-partial-check")?;
     repo.append(LIST, FAULTS)?;
-    let bin = git_after(&repo, &repo.records, "js-format.txt", "exit 1")?;
+    let bin = git_after(&repo.xdg, &repo.records, "js-format.txt", "exit 1")?;
     let path = hard_eng::git::path_text(&bin)?.to_owned();
     let out = repo.run_with_env("check", &[("PATH", &path)])?;
     assert_eq!(out.status.code(), Some(1));
