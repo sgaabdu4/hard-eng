@@ -47,8 +47,7 @@ pub(crate) fn formatted(bun: &Tool, texts: &Texts) -> Result<(Texts, Vec<String>
     Ok((new.collect::<Result<_, CheckError>>()?, heard))
 }
 
-/// A changed script file, with LF line ends: its base, its base as the format tool writes it, and
-/// its head.
+/// A changed script file: its base, its base as the format tool writes it, and its head.
 pub(crate) struct Sides {
     base: String,
     pub(crate) tidy: String,
@@ -62,6 +61,8 @@ impl Sides {
         added(&self.tidy) < added(&self.base)
     }
 
+    /// Byte for byte, so line ends that the format rewrites count, and a base that the tool cannot
+    /// read never stands for its own format.
     pub(crate) fn is_format_only(&self) -> bool {
         self.head == self.tidy && self.head != self.base
     }
@@ -69,7 +70,8 @@ impl Sides {
     /// Of the added lines with one text, as many stay as the diff with the formatted base has,
     /// when those are not more.
     fn real(&self, added: &[&AddedLine]) -> Vec<AddedLine> {
-        let head: Vec<&str> = self.head.split('\n').collect();
+        let head = self.head.replace("\r\n", "\n");
+        let head: Vec<&str> = head.split('\n').collect();
         let mut tidy: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
         for number in git::inserted_lines(&self.tidy, &self.head) {
             let at = usize::try_from(number).unwrap_or(usize::MAX);
@@ -166,7 +168,6 @@ impl<'a> Reformatted<'a> {
         }
         // A file that the tool cannot read keeps its bytes, so each of its lines stays added.
         let (mut tidy, _) = formatted(self.bun, &bases)?;
-        let lf = |text: String| text.replace("\r\n", "\n");
         let mut found = BTreeMap::new();
         for (file, base) in bases {
             let texts = (
@@ -175,11 +176,7 @@ impl<'a> Reformatted<'a> {
                 heads.remove(&file),
             );
             if let (Some(base), Some(Ok(tidy)), Some(head)) = texts {
-                let sides = Sides {
-                    base: lf(base),
-                    tidy: lf(tidy),
-                    head: lf(head),
-                };
+                let sides = Sides { base, tidy, head };
                 found.insert(file, Rc::new(sides));
             }
         }
