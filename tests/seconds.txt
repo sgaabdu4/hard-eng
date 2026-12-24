@@ -3,6 +3,7 @@
 33 store
 27 batch_run
 23 settled
+22 delivered
 22 stage_host
 20 check
 17 plan_run
