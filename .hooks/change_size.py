@@ -919,14 +919,16 @@ def _validated(root: Path, base: str | None, stage: str | None) -> str:
         return validate_plans(root, base, stage)
 
 
-def plan_tests(root: Path, base: str | None, late: bool = False) -> set[str]:
-    """Test names that the active plans' acceptance lines depend on."""
+def plan_references(
+    root: Path, base: str | None, late: bool = False
+) -> set[tuple[str, str]]:
+    """The test file and name of each test that the active plans depend on."""
     _, _, applicable = judged_plans(
         root, base, changed_files(root, base or "HEAD") or set()
     )
     from requirement_registry import requirement_tests
 
-    names = set()
+    found = set[tuple[str, str]]()
     for path in applicable:
         content = path.read_text()
         if plan_status(content) in {"Ready", "Complete"}:
@@ -936,12 +938,14 @@ def plan_tests(root: Path, base: str | None, late: bool = False) -> set[str]:
             else:
                 sections = plan_sections(content, allow_placeholders=True)
             references, requirements = acceptance_tests(sections, late=late)
-            names.update(name for _, name in references)
+            found.update(references)
             if requirements:
                 tests = requirement_tests(root)
                 for requirement in requirements:
-                    names.update(name for _, _, name in tests.get(requirement, []))
-    return names
+                    found.update(
+                        (test, name) for test, _, name in tests.get(requirement, [])
+                    )
+    return found
 
 
 def plan_skips(
@@ -949,7 +953,14 @@ def plan_skips(
 ) -> list[str]:
     from reports import skipped_tests
 
-    skipped = sorted(plan_tests(root, base, late) & skipped_tests(root, groups, since))
+    references = plan_references(root, base, late)
+    reported = skipped_tests(root, groups, since)
+    found = {name for _, name in references} & reported
+    if reported and references:
+        from skipped_names import skipped_by_form
+
+        found |= skipped_by_form(root, groups, since, references)
+    skipped = sorted(found)
     if skipped:
         print("FAIL plan acceptance tests were skipped: " + ", ".join(skipped))
     return skipped
