@@ -1,5 +1,8 @@
 #!/bin/sh
 # Stands in for the pinned secret scanner: each line with the word PLANTED- is a finding, in the form of the real report.
+if [ "$1" = rules ]; then
+    exec printf '[{"id":"betterleaks.generic-api-key","pattern":"key","confidence":"low","visible":true}]'
+fi
 output=report.sarif
 for arg in "$@"; do
     shift
