@@ -346,6 +346,21 @@ fn unstored(why: &str) -> String {
     format!("Hard Eng did not store an answer of the person: {why}")
 }
 
+/// The line on questions that wait for an answer with the id.
+fn left(open: &[(Shelf, Asked)], is_left: impl Fn(&str) -> bool) -> Option<String> {
+    let ids = open.iter().map(|(_, asked)| asked.question.id());
+    let ids: Vec<String> = ids.filter(|id| is_left(id)).collect();
+    let first = ids.first()?;
+    let count = match ids.len() {
+        1 => "1 question is".to_owned(),
+        many => format!("{many} questions are"),
+    };
+    Some(format!(
+        "Hard Eng: {count} still open ({}). If you still need an answer, ask the person to answer with the id, such as `{first} <number>`.",
+        ids.join(", ")
+    ))
+}
+
 impl Heard<'_> {
     /// Stores a message that answers a question. Gives the line for the agent.
     pub(crate) fn message(&self, words: &str) -> Option<String> {
@@ -359,30 +374,54 @@ impl Heard<'_> {
     /// Each message of the person ends the time in which a bare answer counts.
     fn answered(&self, words: &str) -> Result<Option<String>, String> {
         let open = Session::of(self.session)?.close()?;
-        if let Some((id, rest)) = reader::named(words) {
-            let own = open.iter().find(|(_, asked)| asked.question.id() == id);
-            if let Some((shelf, asked)) = own {
-                return self.store(shelf, asked, reader::read(&asked.question, rest), words);
-            }
-            if let Ok(shelf) = Shelf::of(self.cwd)
-                && let Some(asked) = shelf.asked(&id)?
-            {
-                return self.store(&shelf, &asked, reader::read(&asked.question, rest), words);
-            }
-            if open.is_empty() && reads_as_answer(words, false) {
-                return Err(format!(
-                    "this project has no question {id}. Next step: ask the person to write it in a session of the project that asked."
-                ));
-            }
+        let lines = words.lines().filter(|line| !line.trim().is_empty());
+        let named: Option<Vec<_>> = lines.map(reader::named).collect();
+        let named = named.filter(|named| named.len() > 1);
+        let named = named.or_else(|| Some(vec![reader::named(words)?]));
+        let mut told = Vec::new();
+        for (id, rest) in named.iter().flatten() {
+            let line = self.by_id(&open, id, rest, words);
+            told.extend(line.unwrap_or_else(|why| Some(unstored(&why))));
+        }
+        if !told.is_empty() {
+            let is_left = |id: &str| !named.iter().flatten().any(|(own, _)| own == id);
+            told.extend(left(&open, is_left));
+            return Ok(Some(told.join("\n")));
         }
         if let [(shelf, asked)] = &*open {
             let verdict = reader::read(&asked.question, words);
             return self.store(shelf, asked, verdict, words);
         }
-        let ids: Vec<String> = open.iter().map(|(_, asked)| asked.question.id()).collect();
-        Ok(ids.first().map(|first| {
-            format!("Hard Eng: {} questions are open ({}), and the person's message answers none of them by its id. Follow the message. If you still need the answers, ask the person to answer with the id, such as `{first} <number>`.", ids.len(), ids.join(", "))
+        Ok(left(&open, |_| true).map(|line| {
+            format!(
+                "{line} The person's message answers none of them by its id. Follow the message."
+            )
         }))
+    }
+
+    /// The line on an answer with the id, or nothing when no question has it.
+    fn by_id(
+        &self,
+        open: &[(Shelf, Asked)],
+        id: &str,
+        rest: &str,
+        words: &str,
+    ) -> Result<Option<String>, String> {
+        let own = open.iter().find(|(_, asked)| asked.question.id() == id);
+        if let Some((shelf, asked)) = own {
+            return self.store(shelf, asked, reader::read(&asked.question, rest), words);
+        }
+        if let Ok(shelf) = Shelf::of(self.cwd)
+            && let Some(asked) = shelf.asked(id)?
+        {
+            return self.store(&shelf, &asked, reader::read(&asked.question, rest), words);
+        }
+        if reader::is_answer(rest) || Shelf::is_known(id)? {
+            return Err(format!(
+                "this project has no question {id}. Next step: ask the person to write it in a session of the project that asked."
+            ));
+        }
+        Ok(None)
     }
 
     fn store(
@@ -454,8 +493,31 @@ impl Heard<'_> {
             self.picked(text, &labels?, words, notes)
                 .unwrap_or_else(|why| Some(unstored(&why)))
         });
-        let lines: Vec<String> = lines.collect();
+        let mut lines: Vec<String> = lines.collect();
+        if !lines.is_empty() {
+            let open = Session::of(self.session).and_then(|session| session.close());
+            let is_left = |asked: &Asked| !answers.contains_key(&asked.question.question);
+            match open {
+                Ok(mut open) => {
+                    open.retain(|(_, asked)| is_left(asked));
+                    lines.extend(left(&open, |_| true));
+                }
+                Err(why) => lines.push(unstored(&why)),
+            }
+        }
         (!lines.is_empty()).then(|| lines.join("\n"))
+    }
+
+    /// The projects of the folder and of the questions that this session printed.
+    fn shelves(&self) -> Result<Vec<Shelf>, String> {
+        let mut projects = Session::of(self.session)?.projects()?;
+        projects.extend(Shelf::of(self.cwd).map(|shelf| shelf.project));
+        projects.sort();
+        projects.dedup();
+        projects
+            .iter()
+            .map(|project| Shelf::named(project))
+            .collect()
     }
 
     fn picked(
@@ -465,21 +527,34 @@ impl Heard<'_> {
         words: &str,
         notes: Option<&str>,
     ) -> Result<Option<String>, String> {
-        let Ok(shelf) = Shelf::of(self.cwd) else {
-            return Ok(None);
-        };
-        let mut same = Vec::new();
-        for asked in shelf.all() {
-            let asked = asked?;
-            if asked.question.question == text.trim() {
-                let is_replaced = matches!(shelf.state(&asked)?, State::Replaced);
-                same.extend((!is_replaced).then_some(asked));
+        let shelves = self.shelves()?;
+        let (mut same, mut replaced, mut fault) = (Vec::new(), Vec::new(), None);
+        for shelf in &shelves {
+            for asked in shelf.all() {
+                let asked = match asked {
+                    Ok(asked) => asked,
+                    Err(why) => {
+                        fault = Some(why);
+                        continue;
+                    }
+                };
+                if asked.question.question != text.trim() {
+                    continue;
+                }
+                if matches!(shelf.state(&asked)?, State::Replaced) {
+                    replaced.push((shelf, asked));
+                } else {
+                    same.push((shelf, asked));
+                }
             }
         }
-        let asked = match &*same {
-            [] => return Ok(None),
-            [asked] => asked,
-            _ => return Err("this project has more than one question with that text. Next step: ask the person to answer with `<id> <number>`.".into()),
+        if same.is_empty() {
+            same.extend(replaced.pop());
+        }
+        let (shelf, asked) = match &*same {
+            [] => return fault.map_or(Ok(None), Err),
+            [(shelf, asked)] => (*shelf, asked),
+            _ => return Err("more than one question has that text. Next step: ask the person to answer with `<id> <number>`.".into()),
         };
         let id = asked.question.id();
         if !asked
@@ -494,6 +569,6 @@ impl Heard<'_> {
             ));
         }
         let verdict = reader::read(&asked.question, words).filter(|_| notes.is_none());
-        self.store(&shelf, asked, verdict, words)
+        self.store(shelf, asked, verdict, words)
     }
 }

@@ -94,6 +94,12 @@ pub(super) fn number(plain: &str) -> Option<usize> {
     is_number.then(|| text.parse().ok()).flatten()
 }
 
+/// Whether the words answer some question, whatever its labels are.
+pub(super) fn is_answer(words: &str) -> bool {
+    let words = plain(words);
+    number(&words).is_some() || agrees(&words) || REFUSE.contains(&&*words)
+}
+
 /// The answer, or none when the words are not clearly one.
 pub(super) fn read(question: &Question, words: &str) -> Option<Verdict> {
     let words = plain(words);
@@ -133,6 +139,17 @@ const NOTICES: [&str; 7] = [
     "activity in the bound conversation",
 ];
 
+/// The tags of a client. Each other tag is text of the person, such as markup.
+const TAGS: [&str; 7] = [
+    "task-notification",
+    "cross-session-message",
+    "system-reminder",
+    "agent-message",
+    "teammate-message",
+    "channel",
+    "wake",
+];
+
 /// Words that a client wrote around a message of another agent, a task or a tool.
 pub(super) fn is_notice(words: &str) -> bool {
     let words = words.trim_start().to_lowercase();
@@ -149,8 +166,9 @@ pub(super) fn is_notice(words: &str) -> bool {
         }
         rest = after.trim_start();
     }
-    let mut start = rest.chars();
-    start.next() == Some('<') && start.next().is_some_and(char::is_alphabetic)
+    let tag = rest.strip_prefix('<').unwrap_or_default();
+    let tag = tag.split(|c: char| c.is_whitespace() || c == '>').next();
+    tag.is_some_and(|tag| TAGS.contains(&tag))
         || NOTICES.iter().any(|notice| words.starts_with(notice))
 }
 

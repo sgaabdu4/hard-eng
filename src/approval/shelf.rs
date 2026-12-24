@@ -114,6 +114,14 @@ impl Session {
         write(&self.0, &format!("{}.{id}", shelf.project), "")
     }
 
+    /// The projects of the questions.
+    pub(super) fn projects(&self) -> Result<Vec<String>, String> {
+        let names = names(&self.0)?;
+        let projects = names.iter().filter_map(|name| name.split_once('.'));
+        let projects = projects.filter(|(project, _)| !project.is_empty());
+        Ok(projects.map(|(project, _)| project.to_owned()).collect())
+    }
+
     /// Takes out each question that is still open, with its shelf.
     pub(super) fn close(&self) -> Result<Vec<(Shelf, Asked)>, String> {
         let mut open = Vec::new();
@@ -135,6 +143,16 @@ impl Session {
 }
 
 impl Shelf {
+    /// Whether some project of this machine has the question.
+    pub(super) fn is_known(id: &str) -> Result<bool, String> {
+        let folder = data()?;
+        let name = format!("{id}.question");
+        let projects = names(&folder)?;
+        Ok(projects
+            .iter()
+            .any(|project| folder.join(project).join(&name).is_file()))
+    }
+
     pub(super) fn named(project: &str) -> Result<Shelf, String> {
         let folder = data()?.join(project);
         Ok(Shelf {

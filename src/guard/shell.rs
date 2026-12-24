@@ -138,6 +138,8 @@ pub(super) struct Assigned {
 #[derive(Debug, Default)]
 pub(super) struct Reading {
     pub calls: Vec<Call>,
+    /// `tee <target>` for each file that a redirect writes.
+    pub writes: Vec<Call>,
     /// Assignments that stay for later commands.
     pub kept: Vec<Word>,
     /// Words in the parts that the grammar cannot read.
@@ -609,7 +611,8 @@ impl Reader<'_> {
     }
 
     /// The grammar puts the words after a redirect's target into the redirect.
-    fn redirect(&self, node: Node<'_>, call: &mut Call) {
+    fn redirect(&mut self, node: Node<'_>, call: &mut Call) {
+        let is_output = children(node).iter().any(|part| part.kind().contains('>'));
         let mut targets = 0;
         for part in children(node) {
             match part.kind() {
@@ -620,8 +623,15 @@ impl Reader<'_> {
                 _ if node.kind() == "heredoc_redirect" => call.words.push(self.word(part)),
                 _ => {
                     targets += 1;
+                    let word = self.word(part);
                     if targets > 1 {
-                        call.words.push(self.word(part));
+                        call.words.push(word);
+                    } else if is_output {
+                        self.reading.writes.push(Call {
+                            words: vec![Word::plain("tee"), word],
+                            at: node.start_byte(),
+                            ..Call::default()
+                        });
                     }
                 }
             }
