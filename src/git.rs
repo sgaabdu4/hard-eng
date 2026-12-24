@@ -1301,6 +1301,26 @@ pub fn tree_of(root: &Path, rev: &str) -> Result<String, GitError> {
     peeled(git_command(root)?, rev, "tree")
 }
 
+pub(crate) fn empty_tree(root: &Path) -> Result<String, GitError> {
+    written_id(git_command(root)?, &["mktree"])
+}
+
+/// A commit of a tree that no name points to. The same tree gives the same commit every time.
+pub(crate) fn unnamed_commit(root: &Path, tree: &str) -> Result<String, GitError> {
+    let mut command = git_command(root)?;
+    for side in ["AUTHOR", "COMMITTER"] {
+        command
+            .env(format!("GIT_{side}_NAME"), "hard-eng")
+            .env(format!("GIT_{side}_EMAIL"), "hard-eng@example.invalid")
+            .env(format!("GIT_{side}_DATE"), "@0 +0000");
+    }
+    written_id(command, &["commit-tree", tree, "-m", "hard-eng batch"])
+}
+
+fn written_id(command: Command, args: &[&str]) -> Result<String, GitError> {
+    Ok(utf8(&finished(command, args)?)?.trim().to_owned())
+}
+
 pub fn prefix(root: &Path) -> Result<String, GitError> {
     let out = git(root, &["rev-parse", "--show-prefix"], None)?;
     Ok(utf8(&out)?.trim().to_owned())
