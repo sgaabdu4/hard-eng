@@ -101,7 +101,12 @@ impl Files<'_> {
     }
 }
 
-pub(super) fn verdicts(top: &Path, prefix: &str, entries: &[Entry]) -> Result<Verdicts, Unnamed> {
+/// The verdict of each settings file, and every file that one of them reads.
+pub(super) fn verdicts(
+    top: &Path,
+    prefix: &str,
+    entries: &[Entry],
+) -> Result<(Verdicts, BTreeSet<String>), Unnamed> {
     let mut files = Files {
         top,
         entries,
@@ -148,5 +153,5 @@ pub(super) fn verdicts(top: &Path, prefix: &str, entries: &[Entry]) -> Result<Ve
             verdict => found.insert(path.to_owned(), verdict.err().map(Unnamed::in_settings)),
         };
     }
-    Ok(found)
+    Ok((found, files.read.into_keys().collect()))
 }
