@@ -5,7 +5,7 @@ use crate::own_format::Split;
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{self, CheckError, Summary, TempFolder, Tool, io};
-use crate::{jobs, tsc};
+use crate::{analyzer, jobs, tsc};
 use jsonc_parser::cst::{CstInputValue, CstRootNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -13,6 +13,7 @@ use std::path::Path;
 
 const MESSAGE: &str = "Hard Eng setup: format all files and set the type settings";
 const NAMED: usize = 20;
+const DART: &str = "hard-eng setup: there is nothing for setup to do in a Dart app, because it formats JavaScript and TypeScript files and sets their type settings. To judge the app, run hard-eng check --base <commit>.";
 
 type Places = BTreeSet<(String, String)>;
 type Texts = BTreeMap<String, Vec<u8>>;
@@ -26,6 +27,12 @@ struct Change {
 /// Formats every file and corrects the type settings in one commit, so that a first change is judged on its own work.
 pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
+    if analyzer::app(&root) {
+        return Ok(Summary {
+            passed: true,
+            lines: vec![DART.into()],
+        });
+    }
     ready(&root)?;
     let mut lines = Vec::new();
     let mut changes = BTreeMap::new();
