@@ -2,6 +2,8 @@ use crate::analyzer;
 use crate::jobs;
 use crate::key::{self, Disk};
 use crate::origin;
+use crate::owed;
+use crate::record::{Outcome, Record};
 use crate::store::{self, Store};
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::work::{self, KEPT_ENV};
@@ -118,6 +120,26 @@ impl Subject<'_> {
         let build = env!("PROGRAM_BUILD");
         let parts = (build, self.base, self.tree, disk.digest(), kept);
         Some(sha256_hex(format!("{parts:?}").as_bytes()))
+    }
+
+    /// The names of the test jobs that have no passed record for these files and this base, and the line for the person.
+    pub(super) fn owed(&self, lines: &[String]) -> Option<(String, String)> {
+        let (_, owed) = lines.last()?.split_once(" owed: ")?;
+        let records = data_dir_from_env().map(|data| data.join("records").join(self.tree));
+        let is_passed = |job: &str| {
+            let text = fs::read_to_string(records.as_ref().ok()?.join(format!("{job}.json"))).ok();
+            let record = Record::from_json(&text?).ok()?;
+            Some(record.subject.base == self.base && record.result == Outcome::Success)
+        };
+        let jobs = [jobs::TEST, jobs::COVERED]
+            .into_iter()
+            .filter(|job| owed.contains(&format!("{job} (")) && is_passed(job) != Some(true))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let command = owed::command(jobs::TEST, self.base, Some(self.root), None)?;
+        let line =
+            format!("hard-eng check passes. Still owed: {jobs}. Next step: run `{command}`.");
+        (!jobs.is_empty()).then_some((jobs, line))
     }
 
     /// The result of the last turn end when its inputs were the same, and else that of `check`.

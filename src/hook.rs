@@ -441,7 +441,15 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     };
     let judged = subject.judged(|| check(root.clone(), base.clone()));
     let (lines, kind) = match judged {
-        Ok(summary) if summary.passed => return None,
+        Ok(summary) if summary.passed => {
+            let (jobs, line) = subject.owed(&summary.lines)?;
+            return Some(Failure {
+                state: format!("owed {base} {jobs}"),
+                lines: vec![line],
+                same_files: false,
+                blocks: false,
+            });
+        }
         Ok(summary) => {
             let first = summary.lines.first();
             let stopped = first.is_some_and(|line| line.starts_with("hard-eng: "));

@@ -1240,19 +1240,49 @@ fn a_failure_with_settings_that_no_key_covers_is_not_stored() -> Tested {
 }
 
 #[test]
-fn a_passed_turn_end_is_answered_without_a_check_of_the_same_files() -> Tested {
+fn a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once() -> Tested {
     let repo = workspace("hook-stored-pass")?;
     repo.append(LIST, "\nexport const fine = 1;\n")?;
     let mut session = Session::new(Client::Claude, &repo.root, &repo.xdg);
-    assert_eq!(session.turn_end()?, Value::Null);
+    let root = hard_eng::git::shown(&repo.root.canonicalize()?);
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let command = format!("hard-eng verify --base {base} --root {root}");
+    let owed = |jobs: &str| {
+        format!("hard-eng check passes. Still owed: {jobs}. Next step: run `{command}`.")
+    };
+    let both = owed("js-test, changed-lines-covered");
+    assert_eq!(session.told()?, both);
+    assert_eq!(session.turn_end()?, Value::Null, "told once in a session");
     let records = repo.xdg.join("hard-eng/records");
     fs::remove_dir_all(&records)?;
     session.id = "next".into();
-    assert_eq!(session.turn_end()?, Value::Null);
+    assert_eq!(session.told()?, both);
     assert!(!records.exists(), "no check ran");
     write(&repo.root, "node_modules/added/index.js", "1\n")?;
     assert_eq!(session.turn_end()?, Value::Null);
     assert!(records.exists(), "a check ran");
+
+    let tree = ws::single_entry(&records)?.ok_or("no records")?;
+    let record = |job: &str, base: &str, result: &str| -> Tested {
+        let mut record: Value =
+            serde_json::from_slice(&fs::read(tree.join("switch-offs-added.json"))?)?;
+        record["kind"]["job"] = job.into();
+        record["subject"]["base"] = base.into();
+        record["result"] = result.into();
+        Ok(fs::write(
+            tree.join(format!("{job}.json")),
+            record.to_string(),
+        )?)
+    };
+    record("js-test", &base, "success")?;
+    assert_eq!(session.told()?, owed("changed-lines-covered"));
+    for (at, result) in [(&*base, "failure"), (&*"0".repeat(40), "success")] {
+        record("changed-lines-covered", at, result)?;
+        session.id = format!("{result} at {at}");
+        assert_eq!(session.told()?, owed("changed-lines-covered"));
+    }
+    record("changed-lines-covered", &base, "success")?;
+    assert_eq!(session.turn_end()?, Value::Null, "nothing is owed");
     Ok(())
 }
 
@@ -1573,7 +1603,7 @@ fn the_base_follows_a_rebase_and_a_new_branch() -> Tested {
     session.start("startup")?;
     repo.append("packages/shared/src/index.ts", "\nexport const next = 1;\n")?;
     git(root, &["commit", "-q", "-a", "-m", "next"])?;
-    assert_eq!(session.turn_end()?, Value::Null);
+    assert!(session.told()?.contains("Still owed: js-test"));
 
     git(root, &["switch", "-q", "-c", "theirs", "origin/main"])?;
     repo.append(LIST, "\nexport const   theirs = 1;\n")?;
@@ -1581,7 +1611,11 @@ fn the_base_follows_a_rebase_and_a_new_branch() -> Tested {
     git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
     git(root, &["switch", "-q", "task"])?;
     git(root, &["rebase", "-q", "origin/main"])?;
-    assert_eq!(session.turn_end()?, Value::Null, "after a rebase");
+    assert_eq!(
+        session.turn_end()?["decision"],
+        Value::Null,
+        "after a rebase"
+    );
 
     repo.append(LIST, "\nexport const   lands = 1;\n")?;
     git(root, &["commit", "-q", "-a", "-m", "of another task"])?;
@@ -1589,7 +1623,11 @@ fn the_base_follows_a_rebase_and_a_new_branch() -> Tested {
     git(root, &["switch", "-q", "-c", "from-develop"])?;
     let map = "{\"schema_version\": 1, \"base_branch\": \"develop\"}";
     write(root, "hard-eng.json", map)?;
-    assert_eq!(session.turn_end()?, Value::Null, "on a new branch");
+    assert_eq!(
+        session.turn_end()?["decision"],
+        Value::Null,
+        "on a new branch"
+    );
     repo.append(LIST, "\nexport const   own = 1;\n")?;
     assert!(session.blocked()?.contains("list.ts format"));
     Ok(())
