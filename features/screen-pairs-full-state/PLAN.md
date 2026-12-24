@@ -1,6 +1,6 @@
 # A pair of each changed screen, and a full data state (#1712 #1088)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -118,7 +118,7 @@ N/A — no screen changes; only the reading of plan lines and refusal texts.
 Result: Passed
 Evidence: On 24 Dec 2026: the two new test files gave 28 passed. 30 other test files, picked by caller, gave 1,448 passed and none failed; two more, `test_capture_carry.py` and `test_ui_plan_ownership.py`, passed during the build. Before the fixes, 11 of the 25 tests of that time failed, and the 14 near misses passed. The commit order check printed `None`, and the four `Regression:` tests failed on the tree before the first fix.
 Repair after the second reader: `tests/test_ui_screen_names.py` gave 19 passed; without the repair, 14 of them failed and the 5 near misses passed. That file and 30 others, picked by the changed modules and rule texts, gave 1,480 passed and none failed.
-Repair after the replay on real projects: `tests/test_ui_screen_names.py` holds a case with style and helper files, red before the repair, and a case of a script file that draws a screen, which is still refused.
+Repair after the replay on real projects: `tests/test_ui_screen_names.py` holds a case with style and helper files, red before the repair, and a case of a script file that draws a screen, which is still refused. Two cases more, a start file with its HTML shell and Dart styles with a file of texts, were red before their repair; with it the two files of the screen check gave 44 passed.
 Measures of #1088: the three test files of the five rules gave 100 passed in a real browser.
 Speed: in a made project of 3,300 script files, the read of its pages and imports took 1.4 s. Only a plan with the unchanged line pays it; this was measured before the repair. `hook_work.py` gave counts at or under the base and CPU inside the band for the Stop, pre-push, session and guard entries.
 E2E: N/A — no user journey.

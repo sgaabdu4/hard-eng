@@ -1,6 +1,6 @@
 # One refusal for the last capture checks, and a release head without local plan proof (#1513 #1465)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
