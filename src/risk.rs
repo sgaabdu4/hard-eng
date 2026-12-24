@@ -192,6 +192,7 @@ pub fn run(
     root: &Path,
     judged: &BTreeSet<String>,
     cover: &Cover,
+    _keep: impl Fn(&str, u32, u32) -> bool,
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Outcome, CheckError> {
     let judged: BTreeSet<String> = judged
