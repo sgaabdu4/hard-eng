@@ -36,7 +36,7 @@ Decision: a false stop is the smaller harm. The person writes the text with a fi
 - [x] Regression: every script text with landing words is refused → `tests/test_program_text.py::test_every_script_text_with_landing_words_is_refused`. The fix changes `.hooks/merge_guard.py`, `.hooks/gitlab_merge.py`, `.hooks/program_text.py`.
 - [x] Regression: the hook that runs before a command refuses such a script → `tests/test_program_text.py::test_the_command_hook_refuses_a_script_that_only_writes_a_text`. The fix changes `.hooks/merge_guard.py`.
 - [x] Regression: the guards refuse a long script without reading it as Python → `tests/test_program_text.py::test_the_guards_refuse_a_long_script_without_reading_it`. The fix changes `.hooks/merge_guard.py`.
-- [x] Logic: a search, a view and a GET read with landing words pass → `tests/test_program_text.py::test_a_read_with_landing_words_passes`
+- [x] Logic: a search, a view and a GET read with landing words pass → `tests/test_merge_refusal.py::test_near_misses_and_a_recorded_merge_stay_allowed`
 
 Removed test: tests/test_program_text.py :: test_a_script_that_only_holds_landing_words_is_no_landing :: the rule is gone; `test_every_script_text_with_landing_words_is_refused` holds each of its rows and proves the opposite
 Removed test: tests/test_program_text.py :: test_a_script_that_can_start_a_program_or_cannot_be_read_stays_refused :: `test_every_script_text_with_landing_words_is_refused` holds each of its rows with the same assertions
