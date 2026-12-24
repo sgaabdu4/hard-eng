@@ -318,25 +318,83 @@ def _single_local_look_problem(
     return None, opened
 
 
-def _newest_look_problem(
+UNCOVERED = "Look review: clean look records do not cover every changed route's capture; run `look` on each route's After images"
+type Refused = tuple[Path, dict[str, object], str]
+
+
+def _read_images(record: dict[str, object]) -> dict[str, str]:
+    """The digest and the name of each image that a look record opened."""
+    images = cast(list[dict[str, object]], record.get("images", []))
+    return {
+        str(item["sha256"]): str(item.get("name") or item["sha256"])
+        for item in images
+        if item.get("read") is True
+    }
+
+
+def _counting_records(
+    files: Sequence[tuple[Path, dict[str, object]]], refused: Sequence[Refused]
+) -> list[tuple[set[str], Problem]]:
+    """The images and the problem of each refused look record that counts: no newer record opened all the images that it opened."""
+    read = [
+        (path.stat().st_mtime_ns, _read_images(record).keys()) for path, record in files
+    ]
+    counted: list[tuple[set[str], Problem]] = []
+    for path, record, problem in refused:
+        taken, images = path.stat().st_mtime_ns, _read_images(record)
+        if not any(at > taken and images.keys() <= other for at, other in read):
+            names = list(images.values())
+            more = f" and {len(names) - 2} more" if len(names) > 2 else ""
+            label = ", ".join(names[:2]) + more
+            counted.append((set(images), Problem(label, problem)))
+    return counted
+
+
+def _unclean_look_problem(
+    counted: list[tuple[set[str], Problem]], route_hashes: list[set[str]]
+) -> str | None:
+    """The look problem when no record is clean: the records that opened a clean capture of a route group and the routes that none of them covers, else every record that counts."""
+    covering = [
+        item for item in counted if any(item[0] & hashes for hashes in route_hashes)
+    ]
+    problems = [problem for _, problem in covering or counted]
+    if covering and not all(
+        any(images & hashes for images, _ in covering) for hashes in route_hashes
+    ):
+        problems.append(Problem("", UNCOVERED))
+    return problem_text("the look records", problems)
+
+
+def _look_records_problem(
     clean: list[tuple[int, set[str]]],
     stray: list[tuple[int, set[str]]],
     route_hashes: list[set[str]],
+    counting: Callable[[], list[tuple[set[str], Problem]]],
     opened_problem: Callable[[set[str]], str | None],
 ) -> str | None:
-    """Each route is judged by the newest clean look record that covers it, so a later `look` on the clean captures replaces an earlier one that held strays. A refused record of this head counts only when it is newer than those."""
+    """Each route is judged by the newest clean look record that covers it, so a later `look` on the clean captures replaces an earlier one that held strays. A refused record of this head counts only when it is newer than those, or when it covers a route that no clean record covers."""
     chosen: list[tuple[int, set[str]]] = []
+    bare: list[set[str]] = []
     for hashes in route_hashes:
         covering = [item for item in clean if item[1] & hashes]
-        if not covering:
-            return "Look review: clean look records do not cover every changed route's capture; run `look` on each route's After images"
-        chosen.append(max(covering, key=lambda item: item[0]))
-    cutoff = max(item[0] for item in chosen)
-    chosen += [item for item in stray if item[0] > cutoff]
-    for _, opened in chosen:
-        if problem := opened_problem(opened):
-            return problem
-    return None
+        if covering:
+            chosen.append(max(covering, key=lambda item: item[0]))
+        else:
+            bare.append(hashes)
+    texts: list[str | None] = []
+    if bare:
+        failed = [
+            problem
+            for images, problem in counting()
+            if any(images & hashes for hashes in bare)
+        ]
+        problems = [Problem("", UNCOVERED), *failed]
+        texts.append(problem_text("the look records", problems))
+    if chosen:
+        cutoff = max(item[0] for item in chosen)
+        chosen += [item for item in stray if item[0] > cutoff]
+        texts.append(opened_problem(set[str]().union(*(item[1] for item in chosen))))
+    return "\n".join(filter(None, texts)) or None
 
 
 def _local_look_problem(
@@ -367,7 +425,7 @@ def _local_look_problem(
     }
     clean: list[tuple[int, set[str]]] = []
     stray: list[tuple[int, set[str]]] = []
-    first_problem: str | None = None
+    refused: list[Refused] = []
     for path, record in files:
         problem, opened = _single_local_look_problem(
             record,
@@ -381,7 +439,7 @@ def _local_look_problem(
             hashed,
         )
         if problem is not None:
-            first_problem = first_problem or problem
+            refused.append((path, record, problem))
             if path.stem.rpartition("-")[0] == head and opened:
                 stray.append((path.stat().st_mtime_ns, opened))
             continue
@@ -389,11 +447,14 @@ def _local_look_problem(
             return None
         clean.append((path.stat().st_mtime_ns, opened))
     if clean:
-        return _newest_look_problem(clean, stray, route_hashes, opened_problem)
-    return (
-        first_problem
-        or f"Look review: no clean record for {head[:12]}; run `python3 .hooks/hard-eng.py look <After images>`"
-    )
+        return _look_records_problem(
+            clean,
+            stray,
+            route_hashes,
+            partial(_counting_records, files, refused),
+            opened_problem,
+        )
+    return _unclean_look_problem(_counting_records(files, refused), route_hashes)
 
 
 def _active_plan_texts(
