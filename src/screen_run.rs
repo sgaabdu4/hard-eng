@@ -844,11 +844,11 @@ impl Installed {
         })
     }
 
-    fn path(&self) -> Result<PathBuf, tools::ToolsError> {
-        tools::binary_path(&self.lock, TOOL, self.platform, &self.data)
+    fn path(&self, store: &Store) -> Result<PathBuf, tools::ToolsError> {
+        tools::verified(&self.lock, TOOL, self.platform, &self.data, Some(store))
     }
 
-    fn sources(&self, plan: &Plan) -> Option<Result<Sources, tools::ToolsError>> {
+    fn sources(&self, plan: &Plan, store: &Store) -> Option<Result<Sources, tools::ToolsError>> {
         let [base, head] = plan.digests.clone()?;
         let program = plan.browser.as_deref()?;
         let folder = program.parent()?;
@@ -858,7 +858,7 @@ impl Installed {
                 base,
                 head,
                 tool: tools::pin(&self.lock, TOOL, self.platform)?.content_sha256,
-                browser: tools::content_hash(folder)?,
+                browser: tools::content_hash_with(folder, Some(store))?,
                 program: name.clone(),
             })
         };
@@ -877,16 +877,18 @@ pub fn command(words: &[&str]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let found = Installed::find().and_then(|installed| Ok((installed.path()?, installed)));
-    let (tool, installed) = match found {
+    let found = Installed::find().and_then(|installed| {
+        let store = Store::new(store::results(&installed.data));
+        Ok((installed.path(&store)?, installed, store))
+    });
+    let (tool, installed, store) = match found {
         Ok(found) => found,
         Err(error) => {
             eprintln!("hard-eng: {error}\n{NOT_JUDGED}");
             return ExitCode::FAILURE;
         }
     };
-    let store = Store::new(store::results(&installed.data));
-    let kept = match installed.sources(&plan) {
+    let kept = match installed.sources(&plan, &store) {
         Some(Ok(sources)) => Kept::new(&store, sources),
         Some(Err(error)) => {
             println!("screen store: not used ({error}); each page is still measured two times");
