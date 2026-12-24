@@ -430,6 +430,9 @@ fn no_package(
         Some(dir) if !origin::in_ci(writer, ci) => Some(Store::new(work::absolute(dir)?)),
         _ => None,
     };
+    if !loaded.changes.is_empty() {
+        loaded.dart.outside(&loaded.root, store.as_ref());
+    }
     let dart_store = store.as_ref().filter(|_| loaded.dart.has_tests());
     let hasher = TreeHasher::new(&loaded.root);
     let tree = hasher.hash()?;
@@ -1125,7 +1128,7 @@ fn dart_key(
     disk: &key::Disk,
 ) -> Result<String, CheckError> {
     let key = diff_key(loaded, tree, job, disk);
-    crate::check::dart_key(&key, &loaded.root, None)
+    crate::check::dart_key(&key, &loaded.root, &loaded.dart, None)
 }
 
 /// The keys that hold the digests of the coverage reports: of the changed lines and of the test rules.
@@ -1177,6 +1180,10 @@ impl Reuse {
             Some(dir) if !ci => Some(Store::new(work::absolute(dir)?)),
             _ => None,
         };
+        naming
+            .loaded
+            .dart
+            .outside(&naming.loaded.root, store.as_ref());
         let (tree, disk, named) = std::thread::scope(|scope| {
             let git = scope.spawn(|| hasher.hash());
             let tree = || {

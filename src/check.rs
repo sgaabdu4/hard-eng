@@ -955,7 +955,7 @@ fn attempt(
                 disk,
             );
             if jobs::is_dart(job.name) {
-                job.inputs = dart_key(&job.inputs, &context.root, context.store)?;
+                job.inputs = dart_key(&job.inputs, &context.root, &dart, context.store)?;
             }
             if job.name == jobs::PACKAGES {
                 job.inputs = crate::supply::packages_key(&job.inputs);
@@ -1439,6 +1439,7 @@ fn dart_checks(
         &context.changes,
     )?);
     let sdk = crate::analyzer::dart_sdk(&context.root, context.store)?;
+    dart.outside(&context.root, context.store);
     if let Some(why) = dart.stale(&context.root, &sdk)? {
         let names = [
             (!dart.format.is_empty()).then_some(jobs::DART_FORMAT),
@@ -1531,14 +1532,18 @@ fn dart_format_job(
     Ok((job, line))
 }
 
-/// The version of the Dart SDK belongs to the key of a record of its jobs.
+/// The version of the Dart SDK and the packages outside the repository belong to the key of a record of its jobs.
 pub(crate) fn dart_key(
     key: &str,
     root: &Path,
+    dart: &crate::dart_jobs::Scope,
     store: Option<&Store>,
 ) -> Result<String, CheckError> {
     let version = crate::analyzer::dart_sdk(root, store)?.version()?;
-    Ok(tools::sha256_hex(format!("{key} {version}").as_bytes()))
+    let outside = dart.outside(root, store);
+    Ok(tools::sha256_hex(
+        format!("{key} {version} {outside}").as_bytes(),
+    ))
 }
 
 /// Each language has its own formatter, and one that fails stops no other.
@@ -1908,7 +1913,7 @@ pub(crate) fn prior(
         ledger.prior(stamp.dir, name, owner.diff_job(name));
     }
     for name in owner.dart_jobs() {
-        if let Ok(key) = dart_key(&owner.diff_job(name), &loaded.root, None) {
+        if let Ok(key) = dart_key(&owner.diff_job(name), &loaded.root, &loaded.dart, None) {
             ledger.prior(stamp.dir, name, key);
         }
     }
@@ -1970,7 +1975,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
         jobs.insert(name.to_owned(), Ok(owner.diff_job(name)));
     }
     for name in owner.dart_jobs() {
-        let key = dart_key(&owner.diff_job(name), &loaded.root, None);
+        let key = dart_key(&owner.diff_job(name), &loaded.root, &loaded.dart, None);
         jobs.insert(name.to_owned(), key.map_err(|error| error.0));
     }
     for name in KEYED {

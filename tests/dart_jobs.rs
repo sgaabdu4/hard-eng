@@ -800,6 +800,31 @@ fn a_stored_pass_of_the_dart_tests_ends_with_each_file_that_they_can_read() -> F
     run("such a pass is not kept", 1)
 }
 
+#[test]
+fn a_record_of_a_dart_job_ends_with_a_package_outside_the_repository() -> Fine {
+    let project = Project::new("dart-jobs-outside", APP, &[("lib/a.dart", CODE)])?;
+    let root = &project.root;
+    let outside = root.with_file_name("dep");
+    write(&outside, "lib/dep.dart", "int dep = 1;\n")?;
+    let dep = r#"{"name":"dep","rootUri":"../../dep","packageUri":"lib/"}"#;
+    let list = CONFIG.replace("}]", &format!("}},{dep}]"));
+    write(root, ".dart_tool/package_config.json", &list)?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    project.run("check", 0)?;
+    let said = project.run("verify", 0)?;
+    assert!(said.contains(" 0 failed, 0 owed"), "{said}");
+    write(&outside, "lib/dep.dart", "int dep = 2;\n")?;
+    let said = project.run("verify", 0)?;
+    assert!(
+        said.contains(" 2 owed: dart-analyze (other-inputs), dart-format (other-inputs)"),
+        "{said}"
+    );
+    project.run("check", 0)?;
+    let said = project.run("verify", 0)?;
+    assert!(said.contains(" 0 failed, 0 owed"), "{said}");
+    Ok(())
+}
+
 /// Writes a Flutter whose analyzer says `mark` when it starts.
 fn flutter(root: &Path, version: &str, mark: &str) -> Fine {
     write(root, "bin/flutter", "#!/bin/sh\nexit 2\n")?;

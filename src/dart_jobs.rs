@@ -3,9 +3,11 @@
 use crate::analyzer::Excluded;
 use crate::git::{self, Added, Change};
 use crate::graph;
+use crate::store::Store;
 use crate::work::{CheckError, has_dot_folder, has_modules_folder, is_own_source};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 use yaml_serde::Value;
 
 mod platform;
@@ -77,6 +79,8 @@ pub(crate) struct Scope {
     /// Tests in a folder that counts as data.
     data_tests: BTreeSet<String>,
     generated: BTreeSet<String>,
+    /// The packages outside the repository as they were when this command first asked.
+    outside: Arc<OnceLock<String>>,
     /// The changed files that name the packages.
     manifests: BTreeSet<String>,
 }
@@ -361,6 +365,14 @@ impl Scope {
     /// Whether a Dart job reads this file.
     pub(crate) fn owns(&self, file: &str) -> bool {
         is_dart(file) && owner(&self.packages, file).is_some()
+    }
+
+    /// Names the packages outside the repository in the key of a record. A change of them during the run ends the record.
+    pub(crate) fn outside(&self, root: &Path, store: Option<&Store>) -> &str {
+        self.outside.get_or_init(|| {
+            let packages: Vec<_> = self.picked.iter().map(|dir| root.join(dir)).collect();
+            format!("{:?}", crate::analyzer::outside_state(&packages, store))
+        })
     }
 
     pub(crate) fn needs_sdk_for_check(&self) -> bool {
