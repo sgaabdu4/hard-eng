@@ -54,6 +54,8 @@ ASK = (
     "the branch it is on. Other checkouts and branches are free.\n"
     "- Then run `{command}` again for the result. Each later round takes a new line "
     "and a new session.\n"
+    "Only in a second clone, for example on another machine: run `{command} --send "
+    "<file outside this checkout>`, which prints the next steps.\n"
     "No, or that session cannot run: run `{command} --local`. It uses the local agent "
     "programs.\n"
     "This command ends with code 1 while the review is open. That is no fault of the "
@@ -411,8 +413,13 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
         "command": COMMAND,
         "line": LINE.format(root=root, command=COMMAND, token=token),
     }
+    sent = own_request(root, revision, None).get("sent")
     if agent:
         print(WAIT.format(agent=agent, **said))
+    elif isinstance(sent, dict):
+        from challenge_away import waiting
+
+        print(waiting(revision, sent))
     else:
         folder = store(root, revision).parent
         print(ASK.format(state=note + NOT_TAKEN, folder=folder, **said))
@@ -426,13 +433,18 @@ def elsewhere(root: Path, asked: dict[str, object]) -> str:
     return f"this is another checkout than the one that asked; run the command in {asked.get('root')}"
 
 
+def told_apart(asker: object, marks: dict[str, str]) -> bool:
+    """Whether a session with these marks is another one than the asking session."""
+    return isinstance(asker, dict) and any(
+        asker.get(name) != value for name, value in marks.items()
+    )
+
+
 def task_problem(root: Path, asked: dict[str, object], mine: dict[str, str]) -> str:
     theirs = asked["asker"]
     if wrong := elsewhere(root, asked):
         return wrong
-    if not isinstance(theirs, dict) or not any(
-        theirs.get(n) != v for n, v in mine.items()
-    ):
+    if not told_apart(theirs, mine):
         return (
             "this session cannot be told from the session that asked; that session "
             f"starts a separate session of its harness, or runs `{COMMAND} --local`"
@@ -444,20 +456,24 @@ def task_problem(root: Path, asked: dict[str, object], mine: dict[str, str]) -> 
     return ""
 
 
+def review_text(root: Path, asked: dict[str, object]) -> str:
+    """The review task of a request, made from the review records of this Git folder."""
+    start, covers = asked_point(asked)
+    point = start or covers or default_branch_point(root)
+    if point is None:
+        raise refusal("the branch point cannot be found")
+    with contextlib.redirect_stdout(io.StringIO()):
+        return prompt_for(root, point, str(asked["revision"]), branch=covers or point)
+
+
 def task(root: Path, token: str) -> int:
     path, asked = open_request(root, token)
     mine = session_marks()
     if problem := task_problem(root, asked, mine):
         raise refusal(problem)
-    revision = str(asked["revision"])
-    start, covers = asked_point(asked)
-    point = start or covers or default_branch_point(root)
-    if point is None:
-        raise refusal("the branch point cannot be found")
     from challenge_bundle import CUT_MARK
 
-    with contextlib.redirect_stdout(io.StringIO()):
-        prompt = prompt_for(root, point, revision, branch=covers or point)
+    prompt = str(asked.get("prompt") or review_text(root, asked))
     taken = json.dumps(
         {
             **asked,
@@ -519,6 +535,49 @@ def reviewer_of(mine: dict[str, str], theirs: dict[str, str]) -> str:
     return SESSION_MARKS[new[0]]
 
 
+def checked(
+    root: Path, asked: dict[str, object], cut: bool, text: str
+) -> tuple[str, list[str]]:
+    """The outcome and closing points of a handed-in review; a review with no exact verdict, or of a cut diff that was not read, is refused."""
+    from challenge_bundle import checked_verdict
+
+    reviewed = (str(asked["revision"]), asked_point(asked)[1])
+    outcome, closing = checked_verdict(root, "the review", reviewed, cut, text)
+    if outcome.endswith("no exact VERDICT line"):
+        raise ValueError(
+            "challenge: the last line of the review is no exact VERDICT line; hand "
+            "the whole review in again with that line last"
+        )
+    if outcome.startswith("not done"):
+        raise ValueError(
+            f"challenge: the diff was cut; read each cut file, then hand the whole "
+            f"review in again with the line `{CUT_READ}` just before the VERDICT line"
+        )
+    return outcome, closing
+
+
+def record_answer(
+    root: Path,
+    asked: dict[str, object],
+    mine: dict[str, str],
+    result: tuple[str, list[str], str],
+    said: tuple[str, str],
+) -> int:
+    """Store a checked review of the session with the marks `mine`; `said` names where it ran and what it is when its agent is the asking one."""
+    outcome, closing, text = result
+    theirs = asked["asker"] if isinstance(asked["asker"], dict) else {}
+    reviewer = reviewer_of(mine, theirs)
+    return save(
+        root,
+        (str(asked["revision"]), asked_point(asked)[1]),
+        reviewer,
+        (outcome, text),
+        said[1] if reviewer == asked["host"] else "",
+        said[0],
+        closing=closing,
+    )
+
+
 def answer(root: Path, token: str, text: str) -> int:
     path, asked = open_request(root, token)
     mine = session_marks()
@@ -532,37 +591,17 @@ def answer(root: Path, token: str, text: str) -> int:
     if asked.get("snapshot") != snapshot(root):
         path.write_text(json.dumps({**asked, "closed": CHANGED}))
         raise refusal(CHANGED)
-    from challenge_bundle import checked_verdict
+    result = checked(root, asked, asked.get("cut") is True, text)
+    if "away" in asked:
+        from challenge_away import hand_over
 
-    covers = asked["covers"] if isinstance(asked["covers"], str) else None
-    reviewed = (str(asked["revision"]), covers)
-    outcome, closing = checked_verdict(
-        root, "the review", reviewed, asked.get("cut") is True, text
-    )
-    if outcome.endswith("no exact VERDICT line"):
-        raise ValueError(
-            "challenge: the last line of the review is no exact VERDICT line; hand "
-            "the whole review in again with that line last"
-        )
-    if outcome.startswith("not done"):
-        raise ValueError(
-            f"challenge: the diff was cut; read each cut file, then hand the whole "
-            f"review in again with the line `{CUT_READ}` just before the VERDICT line"
-        )
+        hand_over(root, asked, mine, text)
     path.unlink()
     for value in new_marks(mine, asked["asker"]):
         review_mark(root, value).unlink(missing_ok=True)
-    theirs = asked["asker"] if isinstance(asked["asker"], dict) else {}
-    reviewer = reviewer_of(mine, theirs)
-    code = save(
-        root,
-        reviewed,
-        reviewer,
-        (outcome, text),
-        SAME_AGENT if reviewer == asked["host"] else "",
-        VIA,
-        closing=closing,
-    )
+    if "away" in asked:
+        return 0
+    code = record_answer(root, asked, mine, (*result, text), (VIA, SAME_AGENT))
     if isinstance(taken := asked.get("taken"), float):
         from ship_status import record_step
 

@@ -38,6 +38,7 @@ REVIEW_INPUTS = frozenset(
         "docs/requirements.md",
         ".agents/models.json",
         ".hooks/challenge.py",
+        ".hooks/challenge_away.py",
         ".hooks/challenge_bundle.py",
         ".hooks/challenge_carry.py",
         ".hooks/challenge_host.py",
