@@ -262,6 +262,11 @@ fn dart_places_are_named() -> Tested {
                 6,
             ),
             (
+                "lib/g.dart",
+                "Future<int?> age() => api.age().catchError((_) => Future<int?>.value(null));\n",
+                1,
+            ),
+            (
                 "lib/f.dart",
                 "Future<Set<int>> ids() => api.ids().catchError((_) => <int>{});\n",
                 1,

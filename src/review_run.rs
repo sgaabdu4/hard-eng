@@ -11,6 +11,7 @@ use written::{without, written};
 
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
+use crate::hidden_errors;
 use crate::record::decimal;
 use crate::review::{
     Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
@@ -1071,6 +1072,8 @@ Write a file name from the top folder as in the list of changed files. In a name
             "{left_out}Report one of these as a new finding, with no number, when it is still there.\n"
         );
     }
+    let read = newer.as_ref().map_or(start, |(read, _)| *read);
+    out.push_str(&hidden_errors::question(top, read, head)?);
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {
         let note = if own.contains(&path) {
