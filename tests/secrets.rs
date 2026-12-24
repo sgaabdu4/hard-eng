@@ -829,6 +829,216 @@ fn a_made_up_stripe_key_in_one_piece_is_found_as_the_host_finds_it() -> Result<(
     Ok(())
 }
 
+/// The scanner gets such a value a second time, right behind its name, where its rules look for it.
+#[test]
+fn a_value_behind_a_type_or_as_a_fallback_is_also_given_behind_its_name()
+-> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-fallback")?;
+    let value = "q7Rt2LmXv9Zk4BnWc8";
+    let cases = [
+        (
+            "const a = process.env.API_TOKEN ?? '{v}';",
+            "const a = '{v}'; API_TOKEN = '{v}';",
+        ),
+        (
+            "a ||= process.env[\"API_TOKEN\"] || \"{v}\";",
+            "a ||= \"{v}\"; API_TOKEN = \"{v}\";",
+        ),
+        (
+            "api = os.environ.get('TOKEN') or '{v}'",
+            "api = '{v}'; TOKEN = '{v}'",
+        ),
+        (
+            "api = os.getenv(\"TOKEN\", \"{v}\")",
+            "api = \"{v}\"; TOKEN = \"{v}\"",
+        ),
+        (
+            "const k = String.fromEnvironment('KEY', defaultValue: '{v}');",
+            "const k = '{v}'; KEY = '{v}';",
+        ),
+        ("options.token ??= `{v}`;", "`{v}`; token = `{v}`;"),
+        ("const token: string = \"{v}\";", "const token = \"{v}\";"),
+        ("token?: string | undefined = \"{v}\";", "token = \"{v}\";"),
+        ("api_token: str = \"{v}\"", "api_token = \"{v}\""),
+        (
+            "const token = env.TOKEN ??\n  '{v}';",
+            "const token = \n'{v}'; TOKEN = '{v}';",
+        ),
+        (
+            "a(\"b\", token || \"{v}\")",
+            "a(\"b\", \"{v}\"; token = \"{v}\")",
+        ),
+    ];
+    for (source, wanted) in cases {
+        let [source, wanted] = [source, wanted].map(|text| text.replace("{v}", value) + "\n");
+        project.write("src/a.ts", source.as_bytes())?;
+        let last = u32::try_from(source.lines().count())?;
+        let sizes = [copy_size(source.as_bytes()), copy_size(wanted.as_bytes())];
+        let report = answer(&[("./n/1", last + 1)], &sizes, 1);
+        project.answer("report.json", &report)?;
+        project.answer("report.exit", "200")?;
+        let lines: Vec<_> = (1..=last).map(|line| ("src/a.ts", line)).collect();
+        assert_eq!(
+            project.scan(&added(&lines, &[])),
+            found(vec![at("src/a.ts", Some(last), PAT)]),
+            "{source}"
+        );
+        let given = String::from_utf8(project.given("n/1")?)?;
+        assert_eq!(given.trim_matches('\n'), wanted.trim_matches('\n'));
+    }
+    // The line did not change, so its secret is an old one.
+    let old = format!("const a = process.env.TOKEN ?? '{value}';\nb\n");
+    let same = format!("const a = '{value}'; TOKEN = '{value}';\nb\n");
+    project.write("src/a.ts", old.as_bytes())?;
+    let sizes = [copy_size(old.as_bytes()), copy_size(same.as_bytes())];
+    let report = answer(&[("./n/1", 2), ("./m/1", 2)], &sizes, 1);
+    project.answer("report.json", &report)?;
+    assert_eq!(project.scan(&added(&[("src/a.ts", 2)], &[])), Outcome::Pass);
+    Ok(())
+}
+
+#[test]
+fn a_text_with_no_such_value_is_given_one_time() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-no-fallback")?;
+    for source in [
+        "const a = process.env.API_TOKEN ?? \"\";\n",
+        "const a: string = process.env.API_TOKEN;\n",
+        "const a = first ?? second;\n",
+        "if (a || b === \"q7Rt2LmXv9Zk4BnWc8\") {}\n",
+        "type A = { mode: string };\n",
+    ] {
+        project.write("src/a.ts", source.as_bytes())?;
+        let sizes = [copy_size(source.as_bytes())];
+        project.answer("report.json", &answer(&[], &sizes, 1))?;
+        let outcome = project.scan(&added(&[("src/a.ts", 1)], &[]));
+        assert_eq!(outcome, Outcome::Pass, "{source}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_large_text_with_many_fallbacks_is_read_in_seconds() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-fallback-time")?;
+    for part in ["a.", "a || ", "a ?? \"", "b: string ", "getenv(\"a\", "] {
+        let source = part.repeat(1_000_000 / part.len());
+        project.write("src/a.ts", source.as_bytes())?;
+        let sizes = [copy_size(source.as_bytes())];
+        project.answer("report.json", &answer(&[], &sizes, 1))?;
+        let start = Instant::now();
+        let outcome = project.scan(&added(&[("src/a.ts", 1)], &[]));
+        assert_eq!(outcome, Outcome::Pass, "{part}");
+        assert!(start.elapsed() < Duration::from_secs(20), "{part}");
+    }
+    Ok(())
+}
+
+/// The rule for a key with a common name also takes an ID or a hash for one.
+#[test]
+fn an_id_or_a_hash_under_the_name_of_an_id_is_no_finding() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-ids")?;
+    let rule = GENERIC;
+    let id = "3f2b8c1e-7a4d-4e9b-b1c6-0d5e8f7a9c21";
+    let hash = "da39a3ee5e6b4b0d3255bfef95601890afd80709";
+    let short = "9f86d081884c7d659a2feaa0c55ad01d";
+    let is_found = |path: &str, front: &str, value: &str| -> Result<bool, Box<dyn Error>> {
+        let source = format!("{front}\"{value}\",\n");
+        project.write(path, source.as_bytes())?;
+        let mut report: Value =
+            serde_json::from_str(&answer(&[("./n/0", 2)], &[copy_size(source.as_bytes())], 1))?;
+        let result = &mut report["runs"][0]["results"][0];
+        result["ruleId"] = rule.into();
+        let region = &mut result["locations"][0]["physicalLocation"]["region"];
+        region["startColumn"] = (front.chars().count() + 2).into();
+        region["endColumn"] = (front.chars().count() + 2 + value.len()).into();
+        project.answer("report.json", &report.to_string())?;
+        project.answer("report.exit", "200")?;
+        let outcome = project.scan(&added(&[(path, 1)], &[]));
+        if outcome != Outcome::Pass {
+            assert_eq!(outcome, found(vec![at(path, Some(1), rule)]));
+        }
+        Ok(outcome != Outcome::Pass)
+    };
+    let (code, test) = ("src/a.ts", "src/a.test.ts");
+    for front in [
+        "authUserId: ",
+        "const auth_user_id = ",
+        "idempotencyKey: ",
+        "é; \"Idempotency-Key\": ",
+        "cacheKey = ",
+        "tokenHash = ",
+        "keyChecksum: ",
+    ] {
+        for value in [id, hash, short, &id.to_uppercase()] {
+            assert!(!is_found(code, front, value)?, "{front} {value}");
+        }
+    }
+    for front in [
+        "apiKey: ",
+        "SERVICE_API_TOKEN = ",
+        "paid: x, token: ",
+        "secret_grid = ",
+    ] {
+        assert!(is_found(code, front, id)?, "{front}");
+        assert!(is_found(test, front, hash)?, "{front}");
+        assert!(!is_found(test, front, id)?, "{front}");
+    }
+    for value in [
+        "q7Rt2LmXv9Zk4BnWc8",
+        &format!("{id}0"),
+        short.trim_end_matches('d'),
+    ] {
+        assert!(is_found(test, "cacheKey: ", value)?, "{value}");
+    }
+    Ok(())
+}
+
+/// Firebase puts this key into each app that it ships, and its file has to be in the project.
+#[test]
+fn the_key_in_the_settings_file_of_firebase_is_no_finding() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-firebase")?;
+    let source = b"one\n";
+    let rule = "betterleaks.gcp-api-key";
+    let report = answer(&[("./n/0", 2)], &[copy_size(source)], 1);
+    project.answer("report.exit", "200")?;
+    let is_found = |path: &str, rule: &str| -> Result<bool, Box<dyn Error>> {
+        fs::create_dir_all(project.root.join(path).parent().ok_or("no folder")?)?;
+        project.write(path, source)?;
+        project.answer("report.json", &report.replace(PAT, rule))?;
+        Ok(project.scan(&added(&[(path, 1)], &[])) != Outcome::Pass)
+    };
+    for path in [
+        "android/app/google-services.json",
+        "ios/App/GoogleService-Info.plist",
+        "lib/firebase_options.dart",
+    ] {
+        assert!(!is_found(path, rule)?, "{path}");
+        assert!(is_found(path, PAT)?, "{path}");
+    }
+    for path in [
+        "src/maps.ts",
+        "my-google-services.json",
+        "google-services.json/a.ts",
+    ] {
+        assert!(is_found(path, rule)?, "{path}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_key_in_the_name_of_a_file_or_folder_is_found() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-name")?;
+    let path = format!("ops/{}/log.txt", planted());
+    fs::create_dir_all(project.root.join(&path).parent().ok_or("no folder")?)?;
+    project.write(&path, b"a\n")?;
+    let sizes = [copy_size(b"a\n"), copy_size(format!("{path}\n").as_bytes())];
+    project.answer("report.json", &answer(&[("./n/1", 2)], &sizes, 1))?;
+    project.answer("report.exit", "200")?;
+    let outcome = project.scan(&added(&[(&path, 1)], &[]));
+    let rule = format!("{PAT} in the name of the file or of a folder");
+    assert_eq!(outcome, found(vec![at(&path, None, &rule)]));
+    Ok(())
+}
+
 // In two parts, so that this file does not hold such a path itself.
 fn folder_of(start: &str, rest: &str) -> String {
     [start, rest].concat()
