@@ -1508,3 +1508,197 @@ int quiet(int all) { //!d-
   const a = 1; //!d-
   return a; //!d-
 }
+=== arms_dead | $stmts(false, 1, [1]);;$elems(false, 1, [1]);;$pick(false, 1);;$map(false, 1)
+int call(bool run, int Function() f) => run ? f() : 0; //!d-
+int stmts(bool run, int k, List<int> l) { //!d-
+  final all = {'a': 1}; //!d-
+  var x = 0; //!d-
+  if (k == 1) //!d-
+    x = all.putIfAbsent(run ? 'b' : 'a', () { //!d-
+      return 2; //!dc
+    });
+  if (k == 2) //!d-
+    x = 3; //!dd
+  else //!d-
+    x += call(run, () { //!d-
+      return 1; //!dc
+    });
+  for (var i = 0; i < 1; i++) //!d-
+    x += call(run, () { //!d-
+      return 1; //!dc
+    });
+  for (final y in l) //!d-
+    x += y + call(run, () { //!d-
+      return 1; //!dd
+    }); //!d-
+  if (k == 1) //!d-
+    for (final y in l) //!d-
+      x += y + call(run, () { //!d-
+        return 1; //!dd
+      }); //!d-
+  if (k == 1) //!d-
+    l //!d-
+        .map((y) { //!d-
+          return 1; //!d-
+        })
+        .forEach((y) => x += call(run, () { //!d-
+          return 1; //!dc
+        }));
+  while (x > 99) call(run, () { //!d-
+    return 1; //!dd
+  });
+  switch (k) { //!d-
+    case 1: x += call(run, () { //!d-
+      return 1; //!dc
+    });
+    default: x = 0; //!dd
+  }
+  for (final y in l) if (y > 0) { //!d-
+    x = 1; //!d-
+  }
+  if (k == 1) return x + call(run, () { //!d-
+    return 1; //!dc
+  });
+  return x; //!d-
+}
+List<int?> elems(bool run, int k, List<int> l) => [ //!d-
+  if (k == 1) //!d-
+    call(run, () { //!d-
+      return 1; //!dc
+    }),
+  if (k == 2) //!d-
+    0 //!dd
+  else //!d-
+    call(run, () { //!d-
+      return 1; //!dc
+    }),
+  if (k == 1) for (final y in l) call(run, () { //!d-
+    return 1; //!dd
+  }),
+  for (final y in l) //!d-
+    if (y > 0) //!d-
+      call(run, () { //!d-
+        return 1; //!dc
+      }),
+  if (k == 1) //!d-
+    ...l.followedBy([call(run, () { //!d-
+      return 1; //!dc
+    })]),
+  if (k == 1) //!d-
+    ...l.map((y) { //!d-
+      return 1; //!d-
+    }).where((y) => run), //!d-
+  ...?maybe(call(run, () { //!d-
+    return 1; //!dc
+  })),
+];
+List<int>? maybe(int a) => [a]; //!d-
+int pick(bool run, int k) => switch (k) { //!d-
+  1 => call(run, () { //!d-
+    return 1; //!dc
+  }),
+  _ => 0, //!dd
+};
+Map<String, int> map(bool run, int k) => { //!d-
+  if (k == 1) //!d-
+    'a': call(run, () { //!d-
+      return 1; //!dc
+    }),
+};
+=== arms_live | $stmts(true, 1, [1]);;$elems(true, 1, [1]);;$pick(true, 1);;$map(true, 1)
+int call(bool run, int Function() f) => run ? f() : 0; //!d-
+int stmts(bool run, int k, List<int> l) { //!d-
+  final all = {'a': 1}; //!d-
+  var x = 0; //!d-
+  if (k == 1) //!d-
+    x = all.putIfAbsent(run ? 'b' : 'a', () { //!d-
+      return 2; //!d-
+    });
+  if (k == 2) //!d-
+    x = 3; //!dd
+  else //!d-
+    x += call(run, () { //!d-
+      return 1; //!d-
+    });
+  for (var i = 0; i < 1; i++) //!d-
+    x += call(run, () { //!d-
+      return 1; //!d-
+    });
+  for (final y in l) //!d-
+    x += y + call(run, () { //!d-
+      return 1; //!d-
+    }); //!d-
+  if (k == 1) //!d-
+    for (final y in l) //!d-
+      x += y + call(run, () { //!d-
+        return 1; //!d-
+      }); //!d-
+  if (k == 1) //!d-
+    l //!d-
+        .map((y) { //!d-
+          return 1; //!d-
+        })
+        .forEach((y) => x += call(run, () { //!d-
+          return 1; //!d-
+        }));
+  while (x > 99) call(run, () { //!d-
+    return 1; //!dd
+  });
+  switch (k) { //!d-
+    case 1: x += call(run, () { //!d-
+      return 1; //!d-
+    });
+    default: x = 0; //!dd
+  }
+  for (final y in l) if (y > 0) { //!d-
+    x = 1; //!d-
+  }
+  if (k == 1) return x + call(run, () { //!d-
+    return 1; //!d-
+  });
+  return x; //!d-
+}
+List<int?> elems(bool run, int k, List<int> l) => [ //!d-
+  if (k == 1) //!d-
+    call(run, () { //!d-
+      return 1; //!d-
+    }),
+  if (k == 2) //!d-
+    0 //!dd
+  else //!d-
+    call(run, () { //!d-
+      return 1; //!d-
+    }),
+  if (k == 1) for (final y in l) call(run, () { //!d-
+    return 1; //!d-
+  }),
+  for (final y in l) //!d-
+    if (y > 0) //!d-
+      call(run, () { //!d-
+        return 1; //!d-
+      }),
+  if (k == 1) //!d-
+    ...l.followedBy([call(run, () { //!d-
+      return 1; //!d-
+    })]),
+  if (k == 1) //!d-
+    ...l.map((y) { //!d-
+      return 1; //!d-
+    }).where((y) => run), //!d-
+  ...?maybe(call(run, () { //!d-
+    return 1; //!d-
+  })),
+];
+List<int>? maybe(int a) => [a]; //!d-
+int pick(bool run, int k) => switch (k) { //!d-
+  1 => call(run, () { //!d-
+    return 1; //!d-
+  }),
+  _ => 0, //!dd
+};
+Map<String, int> map(bool run, int k) => { //!d-
+  if (k == 1) //!d-
+    'a': call(run, () { //!d-
+      return 1; //!d-
+    }),
+};
