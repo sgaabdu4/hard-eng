@@ -641,7 +641,7 @@ impl Makes {
             ),
             Makes::Preload => (
                 format!("the preload \"early\" in {file} is not a plain path to a project file"),
-                "Use a plain ./ path to a project file for the preload.",
+                "Use a plain ./ or ../ path to a project file for the preload.",
             ),
         })
     }

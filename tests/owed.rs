@@ -1253,7 +1253,7 @@ fn a_refused_setting_names_the_repair_until_the_cause_is_removed() -> Fine {
         &[
             (
                 "preload",
-                "Use a plain ./ path to a project file for the preload.",
+                "Use a plain ./ or ../ path to a project file for the preload.",
             ),
             ("graph", "Fix the workspace package names and dependencies."),
             ("text", "Save the settings file as UTF-8 text."),

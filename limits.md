@@ -429,10 +429,12 @@
 
 ## Limits of one package and of test settings
 
-- `coverageThreshold` is refused, because a run of a part of the tests does not meet a threshold for all of them. The rule for changed lines stands in its place.
+- `coverageThreshold` is left out, because a run of a part of the tests does not meet a threshold for all of them. The rule for changed lines stands in its place.
+- A `preload` outside the project folder is refused, also when the file is in the same repository.
+- One `preload` in a form that cannot be named, or one other setting of that kind, ends every run with exit 1, although the jobs of `check` do not read it.
 - A test file that the project leaves out on purpose with `pathIgnorePatterns`, for example in vendored code, runs and can fail. Rename such a file, or move it out of the project.
 - `Bun.spawn` of `bun test` inside a test reads the `bunfig.toml` of the project, not the copy.
-- A tool file of the project, such as `eslint.config.js` or `vite.config.ts`, is source of the one package. When the package has a `tsconfig.json`, the file must be in its compiled files.
+- A tool file of the project, such as `eslint.config.js` or `vite.config.ts`, is source of the one package. When the package has a `tsconfig.json`, the file must be in its compiled files, and a changed line of it needs a test that loads it.
 - A test file below the root that Git ignores, for example a built copy in `dist`, runs too and can fail.
 - A project of one package whose last source file is in another language than JavaScript or TypeScript, for example only `.vue`, has nothing that a test is owed for.
 - When one package becomes several, tests that stood in a folder with no source of its own, such as `test/` at the root, can go without a finding.
