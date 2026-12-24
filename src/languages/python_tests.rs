@@ -1,7 +1,7 @@
 mod removed;
 
 use super::python::{MANIFEST, is_source, lowest, projects, takes_from_root, test_paths};
-use super::python_code::{self, code_of, is_code, is_script, is_settings, is_test_file};
+use super::python_code::{self, Arm, code_of, is_code, is_script, is_settings, is_test_file};
 use super::python_types::{install_step, installed, is_input, lists, needs_packages, workspace};
 use super::{Told, answer_of, is_in_pack, text_of};
 use crate::booking::{self, Booking};
@@ -25,6 +25,8 @@ const PLUGIN: &str = "hard_eng_pytest_report";
 const PLUGIN_TEXT: &str = include_str!("pytest_report.py");
 const COVER: &str = "hard_eng_cover.py";
 const COVER_TEXT: &str = include_str!("pytest_cover.py");
+const ARMS: &str = "hard_eng_arms.py";
+const ARMS_TEXT: &str = include_str!("pytest_arms.py");
 const REPORT_VARIABLE: &str = "HARD_ENG_PYTEST_REPORT";
 /// These lines hold no code that a test can run.
 const COVERAGE_SETTINGS: &str = r#"[run]
@@ -443,6 +445,8 @@ struct Tests<'a> {
     python: Python,
     /// Folders whose modules win over the installed ones. Their code counts as the project's own.
     first: Vec<PathBuf>,
+    /// The new code has parts of a statement that can be left out. Their cover costs a slower way to count.
+    has_arms: bool,
 }
 
 impl<'a> Tests<'a> {
@@ -474,16 +478,25 @@ impl<'a> Tests<'a> {
             folder,
             python,
             first: Vec::new(),
+            has_arms: false,
         })
     }
 
     fn command(&self) -> Command {
+        let mut command = self.python();
+        command.args(["-m", "coverage"]);
+        command
+    }
+
+    fn python(&self) -> Command {
         let mut command = work::tool_command(&self.python.program, &self.root.join(self.folder));
         command
             .envs(work::TEST_ENV)
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .env("PYTHONHASHSEED", "0");
-        if self.python.minor >= 12 {
+        if self.has_arms {
+            command.env("COVERAGE_CORE", "ctrace");
+        } else if self.python.minor >= 12 {
             command.env("COVERAGE_CORE", "sysmon");
         }
         let own = &self.python.own;
@@ -491,7 +504,6 @@ impl<'a> Tests<'a> {
         if let Ok(paths) = std::env::join_paths(paths) {
             command.env("PYTHONPATH", paths);
         }
-        command.args(["-m", "coverage"]);
         command
     }
 
@@ -535,6 +547,7 @@ impl<'a> Tests<'a> {
         command
             .env(REPORT_VARIABLE, report)
             .arg("run")
+            .args(self.has_arms.then_some("--branch"))
             .arg(self.settings())
             .arg(self.data())
             .arg(self.sources())
@@ -552,6 +565,24 @@ impl<'a> Tests<'a> {
 struct Ran {
     told: Told,
     lcov: Option<PathBuf>,
+    seen: Vec<(String, Seen)>,
+}
+
+/// The lines of one file in one run.
+#[derive(Default, Deserialize)]
+struct Seen {
+    can: BTreeSet<u32>,
+    ran: BTreeSet<u32>,
+    entered: BTreeSet<u32>,
+}
+
+impl Seen {
+    fn is_missed(&self, line: u32, arm: Arm) -> bool {
+        match arm {
+            Arm::Lambda => !self.entered.contains(&line),
+            Arm::Side => self.can.contains(&line) && !self.ran.contains(&line),
+        }
+    }
 }
 
 fn said(output: &Output) -> String {
@@ -662,6 +693,7 @@ fn run_project(
     let fault = |why: String| Ran {
         told: Told::fault(why),
         lcov: None,
+        seen: Vec::new(),
     };
     let python = match python(run.root, &project.folder) {
         Ok(python) => python,
@@ -669,6 +701,14 @@ fn run_project(
     };
     let dir = run.dir.join(format!("py-test-{number}"));
     let mut tests = Tests::new(run.root, dir, &project.folder, python)?;
+    let armed: Vec<&String> = changed
+        .iter()
+        .filter(|path| {
+            let is_near = project.is_from_root || Path::new(path).starts_with(&project.folder);
+            is_near && run.has_new_arm(path)
+        })
+        .collect();
+    tests.has_arms = !armed.is_empty();
     if project.is_from_root {
         tests.first.push(run.root.to_owned());
     }
@@ -729,6 +769,13 @@ fn run_project(
             None
         }
     };
+    let seen = match seen(&tests, &armed, lease)? {
+        Ok(seen) => seen,
+        Err(why) => {
+            told.fault = told.fault.or(Some(why));
+            Vec::new()
+        }
+    };
     if told.fault.is_none() && told.findings.is_empty() {
         let is_own = |path: &str| {
             let owner = owner_of(run.projects, path);
@@ -739,7 +786,42 @@ fn run_project(
         told.fault = removed.fault;
         told.note = removed.note;
     }
-    Ok(Ran { told, lcov })
+    Ok(Ran { told, lcov, seen })
+}
+
+fn seen(
+    tests: &Tests<'_>,
+    files: &[&String],
+    lease: &Booking<'_>,
+) -> Result<Result<Vec<(String, Seen)>, String>, CheckError> {
+    let data = tests.dir.join("coverage.data");
+    if files.is_empty() || !data.exists() {
+        return Ok(Ok(Vec::new()));
+    }
+    let script = tests.dir.join(ARMS);
+    fs::write(&script, ARMS_TEXT).map_err(io)?;
+    let target = tests.dir.join("arms.json");
+    let mut command = tests.python();
+    command.arg(script).arg(data).arg(&target);
+    let mut paths = BTreeMap::new();
+    for path in files {
+        let full = tests.root.join(path);
+        command.arg(&full);
+        paths.insert(git::path_text(&full)?.to_owned(), (*path).clone());
+    }
+    let output = lease.output(command).map_err(io)?;
+    let text = fs::read(&target).unwrap_or_default();
+    let Ok(read) = serde_json::from_slice::<BTreeMap<String, Seen>>(&text) else {
+        return Ok(Err(format!(
+            "the cover of {} cannot be read: {}",
+            shown(tests.folder),
+            said(&output)
+        )));
+    };
+    let named = read
+        .into_iter()
+        .filter_map(|(full, seen)| Some((paths.get(&full)?.clone(), seen)));
+    Ok(Ok(named.collect()))
 }
 
 /// Coverage reads a name such as `[slug].py` as a pattern. A place more or less is no harm, because each file has its own answer.
@@ -823,6 +905,7 @@ fn uncovered(
     run: &Verify<'_>,
     changed: &[String],
     lcovs: &[(String, PathBuf)],
+    seen: &[(String, Seen)],
 ) -> Result<Told, CheckError> {
     let mut texts = Vec::new();
     for (folder, lcov) in lcovs {
@@ -870,17 +953,26 @@ fn uncovered(
         if code.has_only_types {
             continue;
         }
-        let new = run.moved.get(file);
-        let is_own = |line: &&AddedLine| {
-            line.path == *file && new.is_none_or(|new| new.contains(&line.line))
-        };
-        let own = run.added.lines.iter().filter(is_own);
-        let mut lines = own.filter_map(|line| Some((line.line, *code.lines.get(&line.line)?)));
+        let own = run.new_lines(file);
+        let mut lines = own.filter_map(|line| Some((line, *code.lines.get(&line)?)));
         if let Some(hits) = hits.get(file) {
             let is_missed =
                 |(line, start): &(u32, u32)| hits.get(line).or_else(|| hits.get(start)) == Some(&0);
-            for (line, _) in lines.filter(is_missed) {
-                tell(file, line, UNCOVERED);
+            let seen: Vec<&Seen> = seen
+                .iter()
+                .filter(|(path, _)| path == file)
+                .map(|(_, seen)| seen)
+                .collect();
+            let is_left_out = |line: u32| {
+                let arm = code.arms.get(&line);
+                arm.is_some_and(|arm| {
+                    !seen.is_empty() && seen.iter().all(|one| one.is_missed(line, *arm))
+                })
+            };
+            for (line, start) in lines {
+                if is_missed(&(line, start)) || is_left_out(line) {
+                    tell(file, line, UNCOVERED);
+                }
             }
         } else if let Some((line, _)) = lines.next() {
             tell(file, line, NOT_LOADED);
@@ -897,6 +989,25 @@ struct Verify<'a> {
     projects: &'a [Project],
     /// The new lines of each file that came from another path.
     moved: BTreeMap<String, BTreeSet<u32>>,
+}
+
+impl Verify<'_> {
+    fn new_lines(&self, file: &str) -> impl Iterator<Item = u32> {
+        let new = self.moved.get(file);
+        let is_own = move |line: &&AddedLine| {
+            line.path == *file && new.is_none_or(|new| new.contains(&line.line))
+        };
+        self.added.lines.iter().filter(is_own).map(|line| line.line)
+    }
+
+    fn has_new_arm(&self, file: &str) -> bool {
+        code_of(self.root, file).is_some_and(|code| {
+            !code.arms.is_empty()
+                && self
+                    .new_lines(file)
+                    .any(|line| code.arms.contains_key(&line))
+        })
+    }
 }
 
 #[derive(Default)]
@@ -926,6 +1037,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Verified
     let mut tested = Told::default();
     let mut lcovs = Vec::new();
     let mut notes = Vec::new();
+    let mut seen = Vec::new();
     let lost = projects.iter().filter_map(|one| one.lost.clone());
     tested.findings.extend(lost.map(|file| Location {
         file,
@@ -940,6 +1052,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Verified
             tested.findings.extend(ran.told.findings);
             tested.reports.extend(ran.told.reports);
             notes.extend(ran.told.note);
+            seen.extend(ran.seen);
             tested.fault = tested.fault.take().or(ran.told.fault);
             lcovs.extend(ran.lcov.map(|lcov| (project.folder.clone(), lcov)));
         }
@@ -961,7 +1074,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Verified
             Some(why) => Told::fault(format!(
                 "the test run is not proven, so no line is judged: {why}"
             )),
-            None => uncovered(run, &changed, &lcovs)?,
+            None => uncovered(run, &changed, &lcovs, &seen)?,
         };
         done.push(answer_of(
             run.root,
