@@ -2234,10 +2234,10 @@ fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
     let question = json!({
         "act": "design-part:Promo",
         "scope": "branch task/promo",
-        "question": "Add the new part Promo to the design library?",
+        "question": "Add the new part Promo (packages/shared/src/ui/promo.tsx) to the design library? The library holds no other part.",
         "options": [
-            {"label": "Yes", "consequence": "It stays."},
-            {"label": "No", "consequence": "It goes."},
+            {"label": "Yes", "consequence": "The part stays in the library."},
+            {"label": "No", "consequence": "The task uses the parts that exist."},
         ],
         "recommended": 2,
         "kind": "act",

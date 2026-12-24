@@ -65,6 +65,11 @@ fn answer(question: &Question, reply: Reply) -> Answer {
     }
 }
 
+/// The id of a question, which stands for its act, its scope and each of its words.
+pub(crate) fn id_of(record: &str) -> Result<String, String> {
+    Ok(Question::read(record)?.id())
+}
+
 /// The time in UTC, by the calendar of the years 1970 and later.
 fn date(at: u64) -> String {
     let seconds = at / 1000;

@@ -232,6 +232,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 **What counts as a part**
 
 - A `.ts` file counts only a value that `styled`, `forwardRef`, `memo` or `lazy` makes. CommonJS exports, a Dart function that returns a widget and a widget of a private class are not parts. Kotlin, Java, Python, Go, Rust, Ruby, PHP, Objective-C and C# files are named as not read.
+- Of the variants of a part, only those are seen that a call of `cva` or `tv` in a library file writes out. The first such list of a part owes nothing. A removed variant, a new class in a variant and a variant that a type or an object map allows are not told.
 - A `export * from` line that names a package is named as not read.
 
 **Pages**

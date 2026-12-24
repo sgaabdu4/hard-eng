@@ -1,6 +1,6 @@
 use crate::verify::is_test_file;
 use ast_grep_language::{LanguageExt, SupportLang};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tree_sitter::{Node, Parser, Tree};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,6 +27,9 @@ pub(crate) struct Read {
     pub unread: Option<&'static str>,
     /// The sources of the `export * from` lines.
     pub stars: Vec<String>,
+    /// Each `group=key` of the variants that `cva` and `tv` get in this file, with the line of the first call.
+    pub variants: BTreeSet<String>,
+    pub variants_at: Option<u32>,
 }
 
 const BROKEN: &str = "not read in full, with syntax that the grammar cannot read";
@@ -518,6 +521,44 @@ impl<'a> Script<'a> {
     }
 }
 
+fn pairs<'t>(source: &str, object: Node<'t>) -> Vec<(String, Node<'t>)> {
+    let mut cursor = object.walk();
+    let pairs = object
+        .named_children(&mut cursor)
+        .filter(|one| one.kind() == "pair");
+    pairs
+        .filter_map(|pair| {
+            let key = pair.child_by_field_name("key")?;
+            let value = pair.child_by_field_name("value")?;
+            Some((unquoted(text(source, key)).to_owned(), unwrapped(value)))
+        })
+        .collect()
+}
+
+/// The variants that one call of `cva` or `tv` writes out, and nothing for another node.
+fn variants_of(source: &str, node: Node<'_>) -> BTreeSet<String> {
+    let callee = node
+        .child_by_field_name("function")
+        .filter(|_| node.kind() == "call_expression");
+    if !callee.is_some_and(|it| matches!(text(source, it), "cva" | "tv")) {
+        return BTreeSet::new();
+    }
+    let given = node.child_by_field_name("arguments");
+    let mut cursor = node.walk();
+    let groups = given
+        .into_iter()
+        .flat_map(|given| given.named_children(&mut cursor).collect::<Vec<_>>())
+        .flat_map(|one| pairs(source, unwrapped(one)))
+        .filter(|(name, _)| name == "variants")
+        .flat_map(|(_, groups)| pairs(source, groups));
+    groups
+        .flat_map(|(group, keys)| {
+            let keys = pairs(source, keys).into_iter();
+            keys.map(move |(key, _)| format!("{group}={key}"))
+        })
+        .collect()
+}
+
 fn web(path: &str, source: &str, grammar: &tree_sitter::Language) -> Read {
     let Some(tree) = parse(source, grammar) else {
         return Read {
@@ -541,6 +582,13 @@ fn web(path: &str, source: &str, grammar: &tree_sitter::Language) -> Read {
     for statement in &statements {
         if statement.kind() == "export_statement" {
             script.export(*statement);
+        }
+    }
+    for node in nodes(root) {
+        let found = variants_of(source, node);
+        if !found.is_empty() {
+            script.read.variants_at.get_or_insert(line(node));
+            script.read.variants.extend(found);
         }
     }
     let is_common = |node: &Node<'_>| {
@@ -577,7 +625,7 @@ fn tree_parts(
     Read {
         parts: parts.collect(),
         unread: tree.root_node().has_error().then_some(BROKEN),
-        stars: Vec::new(),
+        ..Read::default()
     }
 }
 
