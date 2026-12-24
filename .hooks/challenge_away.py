@@ -45,8 +45,8 @@ SENT = (
     "review, so you need no other approval) and do what it prints.\n"
     "\n"
     "Leave this checkout as it is until its answer is back: its files, its commit, and "
-    "the branch it is on. Then bring the answer file here and run "
-    "`{command} --receive <answer file>`.\n"
+    "the branch it is on. Then put the answer file in a folder outside this checkout "
+    "and run `{command} --receive <answer file>` here.\n"
     "Only an answer to the request that was sent last is accepted."
 )
 UNTOLD = "the reviewing session cannot be told from the session that asked"
@@ -222,13 +222,14 @@ def hand_over(
         ) from error
     print(
         f"The answer is in {path}. Nothing is recorded yet. The session that asked "
-        f"brings it to its checkout and runs `{COMMAND} --receive <that file>`."
+        "puts it in a folder outside its checkout and runs "
+        f"`{COMMAND} --receive <that file>` in its checkout."
     )
 
 
 def receive(root: Path, name: str) -> int:
     """In the asking checkout: record an answer to this session's open request."""
-    held = opened(Path(name).resolve(), ANSWER)
+    held = opened(outside(root, Path(name).resolve()), ANSWER)
     found = [
         (path, asked)
         for path, asked in requests(root)
