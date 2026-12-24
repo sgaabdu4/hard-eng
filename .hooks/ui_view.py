@@ -949,8 +949,7 @@ const coveredAt = (el, hit, paintsHit, x, y) => {
   return { by, layer };
 };
 const viewKinds = new Set([...controls, ...texts, ...[...document.querySelectorAll("img,video,canvas,svg")].filter((el) => shownOf(el) && !el.closest('[aria-hidden="true"]') && !el.closest(CONTROLS) && !el.parentElement.closest("svg"))]);
-const viewCounts = new Map(), textKinds = new Set(texts);
-const viewItems = [];
+CLEAR_COVER_JSconst viewCounts = new Map(), textKinds = new Set(texts), viewItems = [];
 for (const el of document.body.querySelectorAll("*")) {
   if (!viewKinds.has(el)) continue;
   const key = name(el), index = viewCounts.get(key) || 0;
@@ -979,6 +978,7 @@ for (const el of document.body.querySelectorAll("*")) {
   }
   const item = [key, index, Math.round(b.left), Math.round(b.top), Math.round(b.width), Math.round(b.height), cut < 0 ? "" : room.by[cut] || "the window", cover];
   if (bottomCover && cover) item.push(true);
+  else if (cover && barText && clearOver(el, x, y)) item.push(false, true);
   viewItems.push(item);
 }
 const view = { window: [innerWidth, innerHeight], items: viewItems, coverRule: 1, ...behindModal() };

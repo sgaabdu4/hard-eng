@@ -1,4 +1,4 @@
-"""The page behind an open modal dialog, for the same-on-base compare of `look` only: the box of each element outside the dialog, the area of each dialog and the names on the top dialog. No measured rule, finding or reviewer fact reads them."""
+"""The page behind an open modal dialog, for the same-on-base compare of `look` only: the box of each element outside the dialog, the area of each dialog and the names on the top dialog. No measured rule, finding or reviewer fact reads them. Also the layers over a text that paint nothing, for the base comparison."""
 
 BEHIND_JS = r"""const behindModal = () => {
   const inside = modals.flatMap((dialog) => [dialog, ...dialog.querySelectorAll("*")]);
@@ -87,8 +87,74 @@ BEHIND_JS = r"""const behindModal = () => {
 """
 
 
+# Whether each layer over a text paints nothing: a press area with no paint hides no word. What cannot be read exactly counts as paint.
+CLEAR_COVER_JS = r"""const lengths = (...values) => values.flatMap((value) => value.match(/-?[\d.]+(?=px)/g) ?? []).reduce((sum, value) => sum + Math.abs(value), 0);
+const outlined = (s) => s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0 && opaque(s.outlineColor);
+const surfaced = (n, s) => visibleFill(n, s) || edged(s) || s.boxShadow !== "none" || s.borderImageSource !== "none" || outlined(s);
+const outreach = (s) => lengths(s.boxShadow, s.filter, outlined(s) ? s.outlineWidth + " " + s.outlineOffset : "");
+const overlaid = (n) => n.matches(":modal,:popover-open,:fullscreen");
+// How far the shapes of an icon whose overflow is visible reach past its box, their strokes included.
+const iconReach = (svg, b) => Math.max(0, ...[...svg.querySelectorAll("*")].filter((n) => n.getClientRects().length).map((n) => {
+  const r = n.getBoundingClientRect(), stroke = lengths(getComputedStyle(n).strokeWidth) * Math.abs(n.getScreenCTM?.()?.a ?? 1);
+  return stroke + Math.max(b.left - r.left, b.top - r.top, r.right - b.right, r.bottom - b.bottom);
+}));
+// How far outside its own box an element can paint: -1 for no paint, Infinity when its place cannot be read.
+const paintReach = memo((n) => {
+  const s = getComputedStyle(n), b = n.getBoundingClientRect(), shown = visiblePaint(n), boxless = boxlessPaint(n, s);
+  if (!boxless && !n.checkVisibility({ opacityProperty: true })) return -1;
+  if (n.shadowRoot || n.localName.includes("-") || (overlaid(n) && visibleFill(document.body, getComputedStyle(n, "::backdrop")))) return Infinity;
+  let reach = shown && surfaced(n, s) ? outreach(s) : -1;
+  if (n.matches("iframe,frame,object,embed,input,select,textarea,meter,progress")) reach = Math.max(reach, 0);
+  if (n.matches("svg")) reach = Math.max(reach, outreach(s) + (s.overflow === "visible" ? iconReach(n, b) : 0));
+  if (s.display === "list-item" && shown && (/["(]/.test(s.listStyleType) || getComputedStyle(n, "::marker").content !== "normal")) return Infinity;
+  for (const p of generatedParts(n)) {
+    if (!surfaced(n, p) && /^(""|'')$/.test(p.content)) continue;
+    const spills = n.scrollWidth > n.clientWidth + 1 || n.scrollHeight > n.clientHeight + 1;
+    if (boxless || partCanExtend(p) || p.float !== "none" || (n.clientWidth && spills)) return Infinity;
+    const wide = lengths(p.width, p.paddingLeft, p.paddingRight, p.borderLeftWidth, p.borderRightWidth, p.marginLeft, p.marginRight);
+    const high = lengths(p.height, p.paddingTop, p.paddingBottom, p.borderTopWidth, p.borderBottomWidth, p.marginTop, p.marginBottom, p.verticalAlign);
+    reach = Math.max(reach, outreach(p) + Math.max(0, wide - b.width, high - b.height));
+  }
+  return reach;
+});
+const pressless = (s) => s.pointerEvents === "none";
+// Paint that takes no press is in no list of what lies at a point.
+const unpressed = memo((root) => [...root.querySelectorAll("*")].filter((n) => pressless(getComputedStyle(n)) || overlaid(n) || generatedParts(n).some(pressless)));
+const clearOver = (el, x, y) => {
+  const b = el.getBoundingClientRect();
+  const zone = { left: b.left + 1, right: b.right - 1, top: b.top + b.height / 4, bottom: b.bottom - b.height / 4 };
+  const meets = (r, by = 0) => r.left - by < zone.right && r.right + by > zone.left && r.top - by < zone.bottom && r.bottom + by > zone.top;
+  const words = (n) => [...n.childNodes].some((node) => {
+    if (node.nodeType !== 3 || !node.nodeValue.trim()) return false;
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    return [...range.getClientRects()].some((r) => meets(r));
+  });
+  const clear = (n) => {
+    const reach = paintReach(n);
+    if (reach === Infinity || (reach >= 0 && meets(n.getBoundingClientRect(), reach))) return false;
+    const s = getComputedStyle(n);
+    return !(visiblePaint(n) || (boxlessPaint(n, s) && s.visibility === "visible")) || !words(n);
+  };
+  const overAncestor = (n) => generatedParts(n).some((p) => pressless(p) && (partCanExtend(p) || p.float !== "none") && (surfaced(n, p) || !/^(""|'')$/.test(p.content)));
+  if (unpressed(document.documentElement).some((n) => !el.contains(n) && (n.contains(el) ? overAncestor(n) : !clear(n)))) return false;
+  for (const hit of document.elementsFromPoint(x, y)) {
+    if (el.contains(hit)) return true;
+    if (hit.contains(el)) return false;
+    let top = hit;
+    if (!clear(top)) return false;
+    while (!top.parentElement.contains(el)) top = top.parentElement;
+    if (![top, ...top.querySelectorAll("*")].every(clear)) return false;
+  }
+  return false;
+};
+"""
+
+
 def joined(view_js: str) -> str:
-    """The view script with its parts: the page behind a dialog, and SVG paint."""
+    """The view script with its parts: the page behind a dialog, SVG paint, and the layers with no paint."""
     from ui_view_svg import SVG_PAINT_JS
 
-    return (BEHIND_JS + view_js).replace("SVG_PAINT_JS", SVG_PAINT_JS)
+    return (BEHIND_JS + view_js.replace("CLEAR_COVER_JS", CLEAR_COVER_JS)).replace(
+        "SVG_PAINT_JS", SVG_PAINT_JS
+    )
