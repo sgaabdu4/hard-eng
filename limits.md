@@ -312,6 +312,7 @@
 - The values are fixed. No project can change them, and no run on a very large project has tested them yet.
 - The agent host or CI can stop the program earlier with its own limit. Then no line of the program tells it.
 - The starts of Git, `hard-eng apps` and the read of a report have none of these limits.
+
 ## Supply chain checks
 
 - No command, job, record or result store entry uses the secrets and package checks. The tools lock has no pin for Kingfisher or osv-scanner, so their tests use a stand-in tool. The real tools were run by hand once. Nothing books memory for them.
