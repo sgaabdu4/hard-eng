@@ -68,5 +68,6 @@ pub mod tools;
 pub mod tsc;
 mod unjudged;
 pub mod verify;
+mod whole;
 pub mod work;
 mod written;

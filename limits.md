@@ -461,3 +461,11 @@
 - A standalone Dart app gets only the analyzer.
 - Code that the type job judged leaves it when its lines go into a JavaScript file that another package held before, or when the settings go in one change and the code moves in a later one. The line `not judged by types` still names that package.
 - `verify` counts a test file whose name or ending has upper case letters, such as `a.test.TS`, because Bun runs it. No job of `check` judges such a file yet: a type fault or a skipped test in it is not found there. `verify` does refuse the skipped test.
+
+## Limits of the check of a whole project
+
+- `whole` runs no test and measures no coverage. `verify` does that for a change.
+- Exit code 0 is possible while files are not judged in full. The answer names them, and names each rule that needs a setting of the project. A file that a tool wrote is one of them.
+- An app of Dart gets `dart-analyze` and the rules of this program only.
+- A project with no JavaScript package gets only the rules of this program, and the answer is never a pass.
+- A finding about something that is missing, such as a test that no workflow runs, needs a rule of its own. No rule does that yet.

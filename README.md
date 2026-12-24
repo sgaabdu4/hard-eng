@@ -223,6 +223,17 @@ The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the change
 - The evidence file `own-rules.evidence.json` holds the count of the files and of the old findings, the findings, the unread parts, the files that were not judged with the cause and the rules that were not read with their languages.
 - The engine loads the rules of the changed languages only, and one Git process reads all base files. The answer goes to the store under the key of the record, so a second check of the same state loads no rule and starts no Git process for this job.
 
+## A check of a whole project
+
+`hard-eng whole` judges every file of a project, not only a change. It is for the first run in a project and for a run each night. No other check starts it, so an old finding stops nobody.
+
+- It names each finding with its file and line. Then it gives the count of each rule. No finding is called old.
+- It runs the jobs of `check` against the empty tree. It uses no stored result, and it writes nothing to the repository.
+- The rules of this program also judge a project that the other jobs refuse. The line with `stopped` then gives the reason, and the answer is never a pass.
+- The lines with `not judged` name the rules and the files that the job `own-rules` did not read in full. The last line and `whole.json` give the number of both.
+- Exit code 0 means that each job ran and found nothing in the parts that it judged. Exit code 1 means a finding or a job that stopped.
+- `whole.json` in the records folder holds the counts, the findings and the reasons.
+
 ## The merge decision
 
 `hard-eng decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]` says whether a pull request may merge. It prints `allow` and exits 0, or prints one line for each refusal, each starting with a reason word, and exits 1. It changes nothing on the host.

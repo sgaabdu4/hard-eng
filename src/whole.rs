@@ -1,0 +1,232 @@
+use crate::check::{self, Options};
+use crate::git::{self, Change, TreeHasher};
+use crate::own_rules;
+use crate::report::{Location, Outcome};
+use crate::work::{self, CheckError, RunLedger, Summary, io};
+use crate::{jobs, origin};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+const REPORT: &str = "whole.json";
+
+/// What a job answered, or why there is no answer.
+struct Seen {
+    findings: Vec<String>,
+    counts: BTreeMap<String, u64>,
+    stopped: Vec<String>,
+}
+
+/// Every file counts as new against the empty tree, so each finding is told and none is old.
+pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
+    let root = options.root.canonicalize().map_err(io)?;
+    let base = git::compared(&root, &options.base)?.from;
+    let changes = git::changes(&root, &base)?;
+    let tree = TreeHasher::new(&root).hash()?;
+    let dir = work::absolute(&options.records)?.join(&tree);
+    let mut ledger = RunLedger::default();
+    let ran = check::run_checks(options, origin::current()?, None, &mut ledger);
+    let mut seen = Seen {
+        findings: Vec::new(),
+        counts: BTreeMap::new(),
+        stopped: Vec::new(),
+    };
+    match ran {
+        Err(error) => seen.stopped.push(error.to_string()),
+        Ok(told)
+            if !told.passed
+                && ledger
+                    .outcomes
+                    .iter()
+                    .all(|(_, told)| *told == Outcome::Pass) =>
+        {
+            seen.stopped.extend(told.lines.into_iter().take(1));
+        }
+        Ok(_) => {}
+    }
+    fs::create_dir_all(&dir).map_err(io)?;
+    let has_rules = ledger
+        .outcomes
+        .iter()
+        .any(|(job, _)| *job == jobs::OWN_RULES);
+    if own_rules::reads(&changes) && !has_rules {
+        match rules_alone(&root, &dir, &base, &tree, &changes) {
+            Ok(outcome) => ledger.outcomes.push((jobs::OWN_RULES, outcome)),
+            Err(error) => seen.stopped.push(format!("{}: {error}", jobs::OWN_RULES)),
+        }
+    }
+    for (job, outcome) in &ledger.outcomes {
+        seen.add(job, outcome, &dir);
+    }
+    if TreeHasher::new(&root).hash()? != tree {
+        seen.stopped.push("a file changed during the run".into());
+    }
+    let judged: Vec<&str> = ledger.outcomes.iter().map(|(job, _)| *job).collect();
+    let files = u64::try_from(changes.len()).unwrap_or(u64::MAX);
+    seen.summary(&dir, files, &judged)
+}
+
+/// The rules need no package and no tool, so they also judge a project that the other jobs refuse.
+fn rules_alone(
+    root: &Path,
+    dir: &Path,
+    base: &str,
+    tree: &str,
+    changes: &[Change],
+) -> Result<Outcome, CheckError> {
+    let (added, texts) = git::added_lines_keeping(
+        root,
+        base,
+        changes,
+        own_rules::is_ruled,
+        own_rules::is_ruled,
+    )?;
+    let (job, _) = own_rules::job(own_rules::Run {
+        root,
+        dir,
+        base,
+        tree,
+        changes,
+        added: &added,
+        texts,
+    })?;
+    Ok(job.outcome)
+}
+
+impl Seen {
+    fn add(&mut self, job: &str, outcome: &Outcome, dir: &Path) {
+        match outcome {
+            Outcome::Pass => {}
+            Outcome::Invalid(why) => self
+                .stopped
+                .push(format!("{job}: the result cannot be trusted: {why}")),
+            Outcome::Findings { count, locations } => {
+                for place in locations {
+                    self.found(job, place);
+                }
+                let more = u64::try_from(count.saturating_sub(locations.len())).unwrap_or(u64::MAX);
+                if more > 0 {
+                    *self.counts.entry(job.to_owned()).or_default() += more;
+                    self.findings.push(format!(
+                        "{job}: {} with no place, see {}",
+                        some(more, "finding"),
+                        git::shown(dir)
+                    ));
+                }
+            }
+        }
+    }
+
+    fn found(&mut self, job: &str, place: &Location) {
+        let rule = place
+            .rule
+            .as_ref()
+            .map_or_else(|| job.to_owned(), |rule| format!("{job} {rule}"));
+        let at = place.line.map_or_else(
+            || place.file.clone(),
+            |line| format!("{}:{line}", place.file),
+        );
+        self.findings.push(format!("{at} {rule}"));
+        *self.counts.entry(rule).or_default() += 1;
+    }
+
+    fn summary(self, dir: &Path, files: u64, judged: &[&str]) -> Result<Summary, CheckError> {
+        let NotJudged {
+            notes,
+            files: unread,
+            rules,
+        } = not_judged(dir)?;
+        let report = dir.join(REPORT);
+        let body = json!({
+            "files": files,
+            "jobs": judged,
+            "counts": self.counts,
+            "findings": self.findings,
+            "stopped": self.stopped,
+            "not_judged": notes,
+            "files_not_judged_in_full": unread,
+            "rules_not_judged": rules,
+        });
+        fs::write(&report, body.to_string()).map_err(io)?;
+        let total: u64 = self.counts.values().sum();
+        let mut lines = self.findings;
+        lines.extend(
+            self.counts
+                .iter()
+                .map(|(rule, count)| format!("count: {count} {rule}")),
+        );
+        lines.extend(notes.iter().map(|note| format!("not judged: {note}")));
+        lines.extend(self.stopped.iter().map(|why| format!("stopped: {why}")));
+        let names = if judged.is_empty() {
+            "none".to_owned()
+        } else {
+            judged.join(", ")
+        };
+        let cut = if self.stopped.is_empty() {
+            ""
+        } else {
+            " The check is not complete, see each line with \"stopped\"."
+        };
+        lines.push(format!(
+            "hard-eng whole: {} in {}. Not judged in full: {} and {}. Jobs that ran: {names}.{cut} Tests and coverage are not part of this command. Report: {}",
+            some(total, "finding"),
+            some(files, "file"),
+            some(unread, "file"),
+            some(rules, "rule"),
+            git::shown(&report)
+        ));
+        Ok(Summary {
+            passed: total == 0 && self.stopped.is_empty(),
+            lines,
+        })
+    }
+}
+
+fn some(count: u64, one: &str) -> String {
+    let end = if count == 1 { "" } else { "s" };
+    format!("{count} {one}{end}")
+}
+
+/// The files and the rules that the job own-rules names as not judged in full.
+#[derive(Default)]
+struct NotJudged {
+    notes: Vec<String>,
+    files: u64,
+    rules: u64,
+}
+
+fn not_judged(dir: &Path) -> Result<NotJudged, CheckError> {
+    let Ok(bytes) = fs::read(dir.join(own_rules::EVIDENCE)) else {
+        return Ok(NotJudged::default());
+    };
+    let body: Value = serde_json::from_slice(&bytes)
+        .map_err(|error| CheckError(format!("{}: {error}", own_rules::EVIDENCE)))?;
+    let each = |name: &str| {
+        body.get(name)
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+    };
+    let word = |of: &Value, name: &str| Some(of.get(name)?.as_str()?.to_owned());
+    let rules: Vec<String> = each("rules_not_read")
+        .filter_map(|rule| {
+            Some(format!(
+                "rule {}: {}",
+                word(rule, "rule")?,
+                word(rule, "why")?
+            ))
+        })
+        .collect();
+    let files: BTreeSet<String> = each("not_judged")
+        .chain(each("unread"))
+        .filter_map(|place| word(place, "file"))
+        .collect();
+    let count = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
+    let noted = each("notes").filter_map(Value::as_str).map(str::to_owned);
+    Ok(NotJudged {
+        files: count(files.len()),
+        rules: count(rules.len()),
+        notes: noted.chain(rules).collect(),
+    })
+}

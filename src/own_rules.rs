@@ -10,7 +10,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const WORKERS: usize = 8;
-const EVIDENCE: &str = "own-rules.evidence.json";
+pub(crate) const EVIDENCE: &str = "own-rules.evidence.json";
 const NOTED_FILES: usize = 10;
 const EACH_STACK: &[&str] = &["dart", "javascript", "swift", "typescript"];
 const WEB: &[&str] = &["javascript", "typescript"];
