@@ -390,8 +390,8 @@ fn names_no_secret(code: &str) -> bool {
         SECRETS.iter().any(|word| {
             text.match_indices(word).any(|(at, _)| {
                 let after = text.get(at + word.len()..).unwrap_or_default();
-                let after = after.trim_start_matches([' ', ':', '=', '\'', '"', '(', '[']);
-                after.starts_with("%s")
+                let next = after.trim_start_matches([' ', ':', '=', '\'', '"', '(', '[']);
+                next.starts_with("%s") || after.contains(" is %s") || after.contains("=%s")
             })
         })
     };

@@ -50,3 +50,14 @@ export async function checked(req, res) {
   await pool.query(`SELECT a FROM t ORDER BY ${sort}`);
   await pool.query(`SELECT ${"a"} FROM t WHERE b = $1`, [req.query.id]);
 }
+export async function fixed(req, res) {
+  const id = req.query.id;
+  await fetch(`${baseUrl}/x/${id}/${req.query.two}`);
+  await fetch(baseUrl + "/x/" + id + "/y");
+  const address = `${config.api}/x/${id}`;
+  await fetch(address);
+  await fetch(`${this.api}/x/${id}`);
+  res.write(clean(id));
+  res.write("size " + id.length);
+  res.end();
+}

@@ -1164,7 +1164,7 @@ fn data_for_search_engines_with_each_bracket_escaped_is_no_open_html() -> Tested
 #[test]
 fn a_log_line_that_only_speaks_of_a_password_passes_and_one_that_shows_it_does_not() -> Tested {
     let repo = project("lang-log", &[])?;
-    let text = "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef told(user: str, password: str, given: str) -> None:\n    logger.info(\"password reset asked for user %s\", user)\n    logger.info(\"password reset asked for user %s\", password)  # python-logger-credential-disclosure\n    logger.info(\"the password: %s\", given)  # python-logger-credential-disclosure\n";
+    let text = "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef told(user: str, password: str, given: str) -> None:\n    logger.info(\"password reset asked for user %s\", user)\n    logger.info(\"password reset asked for user %s\", password)  # python-logger-credential-disclosure\n    logger.info(\"the password: %s\", given)  # python-logger-credential-disclosure\n    logger.info(\"password for %s is %s\", user, given)  # python-logger-credential-disclosure\n";
     assert_eq!(risky(&repo, "app.py", text)?, marked(text));
     Ok(())
 }
