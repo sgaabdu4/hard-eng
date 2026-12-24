@@ -10,7 +10,9 @@ from fallow_report import located
 
 READ_ERRORS = (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError)
 TOOL_MISSING = "This gate did not run: exit 127 means that"
-OTHER_VERSION = "so this result is not the one that CI gets"
+OTHER_VERSION = (
+    "so this result is not from a version that Hard Eng or this project pins"
+)
 # Semgrep prints this when its own engine rejects a rule file and a weaker check takes over.
 SEMGREP_FELL_BACK = "semgrep-core rule validation failed"
 # Semgrep prints each of these titles on a line of its own, in a box, in every scan that is not quiet; quiet mode hides the line above.

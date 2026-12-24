@@ -468,14 +468,6 @@ def persistent_tool_folder() -> Path:
     return shared_tool_folder()
 
 
-def lost_scanner_note(output: str) -> str:
-    """The step for a failed quick gate whose pinned scanner left uv's cache."""
-    before, lost, _ = output.partition(UV_LOST_SCANNER)
-    if not (lost and before.split() and quick_mode()):
-        return ""
-    return NOT_INSTALLED.format(error=f"{before.split()[-1]} is not in uv's cache")
-
-
 def install_folder(package: str) -> str:
     """The folder that mise installs a tool in, below `installs`."""
     return package.replace(":", "-").replace("/", "-").replace("@", "")
@@ -530,9 +522,15 @@ def provision_batch(
         return
     print("Prepare native tools: " + ", ".join(batch), flush=True)
     provision_pinned(batch, storage, environment, timeout, launchers)
-    from tool_copies import print_started
-
     print_started(batch)
+
+
+def print_started(batch: list[str]) -> None:
+    """The version and the path of each native tool that the check just prepared; the setup proved that the path holds this version."""
+    names = {f"{pack}@{TOOL_VERSIONS[name]}": name for name, pack in PACKAGES.items()}
+    for spec in batch:
+        if (name := names.get(spec)) and (path := shutil.which(name)):
+            print(f"Tool: {name} {TOOL_VERSIONS[name]} at {path}", flush=True)
 
 
 def _flock(handle: IO[str], exclusive: bool = False, nonblock: bool = False) -> bool:

@@ -36,7 +36,7 @@ from python_setup import (
     types_command,
     validate_pyrefly,
 )
-from tool_setup import gate_scanner, lost_scanner_note, managed_command, provision_tools
+from tool_setup import gate_scanner, managed_command, provision_tools
 
 if TYPE_CHECKING:
     from argparse import Namespace
@@ -269,6 +269,8 @@ def run_gate(
     if failed:
         FAILED_GATES.append(key)
         rerun_groups = all_groups or groups
+        from tool_copies import lost_scanner_note
+
         note = lost_scanner_note(OUTPUTS.get(name, ""))
         note += build_note(key, rerun_groups) if build_note else ""
         emit_rerun(output_lock, group, gate, rerun_groups, note)
@@ -580,7 +582,7 @@ def run_gates(groups: list[Group], timeout: float, related: str | None) -> bool 
     from gate_schedule import run_checks
     from process_group import emit_rerun
 
-    swift_setup.require_first_launch(groups)
+    swift_setup.require_first_launch(groups, ROOT)
     gate_times.name_scope(groups)
     lock = threading.Lock()
     FAILED_GATES.clear()
