@@ -446,7 +446,7 @@ def save_worktree_edits(
                 "--",
                 path,
             ):
-                return UpdateWorktreeBlocked(edits_stay(nested, holder))
+                return UpdateWorktreeBlocked(edits_stay(worktree, holder))
             return UpdateWorktreeBlocked(
                 f"Save the commit in {nested} on a branch and restore its recorded checkout, then rerun `python3 .hooks/hard-eng.py update`."
             )

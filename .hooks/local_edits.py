@@ -27,7 +27,7 @@ def leave_step(holder: Path) -> str:
 
 def edits_stay(checkout: Path, holder: Path) -> str:
     """The refusal for edits in `checkout`, which is the update checkout `holder` or a submodule in it."""
-    return f"The checkout {checkout} has edits that are not committed. Leave {UPDATE_BRANCH} with `{leave_step(holder)}`; the edits stay in {checkout}, {RERUN}"
+    return f"The checkout {checkout} has edits that are not committed. Leave {UPDATE_BRANCH} with `{leave_step(holder)}`; the edits stay in {checkout} with no branch checked out, {RERUN}"
 
 
 def edits_back(holder: Path) -> str:

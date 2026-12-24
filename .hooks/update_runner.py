@@ -141,7 +141,7 @@ def waiting_note(root: Path) -> str | None:
         found = ((name, read(f"refs/remotes/origin/{name}")) for name in order)
         base, landed = next((pair for pair in found if pair[1]), ("main", None))
         ready = moved_from(read, waiting, landed)
-    if landed != waiting:
+    if landed != waiting or (named and base != named):
         return ready_message(waiting) if ready else WAITING.format(waiting)
     if base == "HEAD":
         from project_files import git_stdout
