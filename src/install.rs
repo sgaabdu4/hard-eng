@@ -1,7 +1,8 @@
 mod hooks;
+pub(crate) mod pin;
 mod push_hook;
 
-use crate::git::shown;
+use crate::git::{GitError, shown};
 use crate::tools::sha256_hex;
 use crate::work::unique;
 use std::fmt;
@@ -33,16 +34,22 @@ pub(crate) const FILES: [&str; 5] = [
 ];
 
 /// What install makes of the text of one of its files, or none for a file that it leaves out or refuses.
-pub(crate) fn text_of(name: &str, existing: Option<&str>) -> Option<String> {
-    made(name, existing).ok().flatten()
+/// `pinned` is the project folder when the project holds a lock file.
+pub(crate) fn text_of(name: &str, existing: Option<&str>, pinned: Option<&Path>) -> Option<String> {
+    let from_top = pinned.map(pin::from_top).transpose().ok()?;
+    made(name, existing, from_top.as_deref()).ok().flatten()
 }
 
-fn made(name: &str, text: Option<&str>) -> Result<Option<String>, InstallError> {
+fn made(
+    name: &str,
+    text: Option<&str>,
+    from_top: Option<&str>,
+) -> Result<Option<String>, InstallError> {
     Ok(Some(match name {
         "AGENTS.md" => place(name, &marked_block(), text)?,
         "AGENTS.override.md" if text.is_none() => return Ok(None),
         "AGENTS.override.md" => place(name, &wrap(OVERRIDE_BODY), text)?,
-        _ => hooks::place(name, text)?,
+        _ => hooks::place(name, text, from_top)?,
     }))
 }
 
@@ -56,6 +63,17 @@ fn end_marker(body: &str) -> String {
         "{END_MARK} sha256:{} -->",
         digest.get(..16).unwrap_or(&digest)
     )
+}
+
+/// Only the words count, because a formatter adds blank lines and wraps long ones.
+fn words_digest(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let digest = sha256_hex(words.join(" ").as_bytes());
+    digest.get(..16).unwrap_or(&digest).to_owned()
+}
+
+fn failed(error: GitError) -> InstallError {
+    InstallError::new(error.0, "repair that fault".into())
 }
 
 fn wrap(body: &str) -> String {
@@ -86,12 +104,14 @@ pub struct Outcome {
     pub written: Vec<String>,
     /// What the person must know about a file that was written.
     pub note: String,
+    /// What install left out, with the next step.
+    pub open: Option<String>,
 }
 
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         if self.written.is_empty() {
-            write!(f, "hard-eng install: unchanged")
+            write!(f, "hard-eng install: unchanged")?;
         } else {
             write!(f, "hard-eng install: wrote {}", self.written.join(", "))?;
             if !self.note.is_empty() {
@@ -100,7 +120,10 @@ impl fmt::Display for Outcome {
             if self.written.iter().any(|name| name == hooks::CODEX) {
                 write!(f, "\n{}", hooks::TRUST)?;
             }
-            Ok(())
+        }
+        match &self.open {
+            Some(open) => write!(f, "\n{open}."),
+            None => Ok(()),
         }
     }
 }
@@ -136,12 +159,17 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
     for (name, pointer) in CLAUDE_POINTERS {
         claude_pointer(root, name, pointer)?;
     }
+    let (pinned, open) = match pin::plan(root)? {
+        Some(pin) => (Some(pin.files), pin.open),
+        None => (None, None),
+    };
+    let from_top = pinned.is_some().then(|| pin::from_top(root)).transpose()?;
     let mut files = Vec::new();
     for name in FILES {
         let path = root.join(name);
         let old = read(&path, name)?;
         let text = old.as_ref().map(|old| old.text.as_str());
-        let new = made(name, text)?;
+        let new = made(name, text, from_top.as_deref())?;
         let mode = old.as_ref().map(|old| old.permissions.clone());
         let new = new
             .filter(|new| text != Some(new.as_str()))
@@ -153,6 +181,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             new,
         });
     }
+    files.extend(pinned.into_iter().flatten());
     let mut note = String::new();
     if let Some(hook) = push_hook::plan(root)? {
         note = hook.note;
@@ -167,7 +196,11 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
     }
     let mut written = Vec::new();
     if prepared.temps.is_empty() {
-        return Ok(Outcome { written, note });
+        return Ok(Outcome {
+            written,
+            note,
+            open,
+        });
     }
     for file in &files {
         let now = read(&file.path, &file.name)?.map(|now| now.text);
@@ -180,7 +213,11 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         fs::rename(temp, &file.path).map_err(|error| write_failed(&file.name, &error, &written))?;
         written.push(file.name.clone());
     }
-    Ok(Outcome { written, note })
+    Ok(Outcome {
+        written,
+        note,
+        open,
+    })
 }
 
 /// One file that install looks after.

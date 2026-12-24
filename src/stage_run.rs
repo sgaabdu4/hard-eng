@@ -3,6 +3,7 @@ use crate::decision::Found;
 use crate::forms::{is_name, is_object_id};
 use crate::git::{self, TreeHasher};
 use crate::host::{CommitPull, Host, HostError, Limits, Run, RunRef};
+use crate::install::pin::LOCK;
 use crate::jobs;
 use crate::plain::one_line;
 use crate::record::{Record, Unread, decimal, read_archive};
@@ -17,6 +18,12 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 const TOOL_LOCK: &str = "tools.lock.json";
+/// A project names the program and its tools with one lock file, and this repository only its tools.
+fn tool_lock(top: &Path, tree: &str) -> &'static str {
+    let is_pinned = git::files_at(top, tree, LOCK).is_ok_and(|files| files == [LOCK]);
+    if is_pinned { LOCK } else { TOOL_LOCK }
+}
+
 const WALK: usize = 1000;
 const UNPROVED: &str = "though the merged request was up to date, changed the project and passed";
 const USAGE: &str =
@@ -804,6 +811,7 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
         }
         same
     };
+    let tool_lock = tool_lock(place.top, tree);
     let mut specs = Vec::new();
     for name in names.iter().copied() {
         let spec = class_of(name).and_then(|class| {
@@ -811,7 +819,7 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
                 place.top,
                 tree,
                 jobs::WORKFLOW,
-                TOOL_LOCK,
+                tool_lock,
                 name,
                 class,
                 scope.clone(),
@@ -829,7 +837,7 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
             root: place.top,
             repo: push.repo(),
             workflow: jobs::WORKFLOW,
-            tool_lock: TOOL_LOCK,
+            tool_lock,
             base_branch: push.base_branch(),
             release_branch: "",
             pushed: push.after(),
