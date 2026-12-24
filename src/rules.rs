@@ -811,7 +811,7 @@ fn lines(tree: &Tree, rule: &Rule, facts: Option<&scope::Facts<'_>>) -> Result<V
     Ok(result)
 }
 
-fn production(path: &str) -> bool {
+pub(crate) fn production(path: &str) -> bool {
     !path.split('/').any(|part| {
         matches!(
             part,

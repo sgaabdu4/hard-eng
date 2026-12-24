@@ -5,6 +5,7 @@ use crate::jobs;
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
+use crate::self_start;
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -410,6 +411,7 @@ struct Judged {
     unread: Vec<Value>,
     not_judged: BTreeMap<&'static str, BTreeSet<String>>,
     deploys: Weighed,
+    self_starts: self_start::Weighed,
 }
 
 impl Judged {
@@ -504,6 +506,7 @@ impl Judged {
             ));
         }
         notes.extend(self.deploys.notes());
+        notes.extend(self.self_starts.notes());
         if self.old > 0 {
             let word = if self.old == 1 { "finding" } else { "findings" };
             notes.push(format!(
@@ -544,6 +547,7 @@ impl Judged {
             "findings": findings,
             "unread": self.unread,
             "deploys": self.deploys.body(),
+            "self_starts": self.self_starts.body(),
             "not_judged": not_judged,
             "rules_not_read": not_read,
             "notes": self.notes(),
@@ -629,6 +633,7 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let engine = Engine::embedded_for(languages(run.root, run.changes)).map_err(CheckError)?;
     let mut judged = Judged::default();
     let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
+    let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts);
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
     let Scanned { found, partial } = scan(&engine, &texts)?;
     let mut fresh = Fresh::of(run.added);
@@ -691,6 +696,15 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.block(&found.file, found.line, found.rule);
     }
     judged.deploys = deploys;
+    let mut starts = before_starts.weigh(&fresh)?;
+    starts
+        .unread
+        .retain(|(path, _)| !partial.contains_key(path));
+    judged.old += starts.old;
+    for found in &starts.new {
+        judged.block(&found.file, found.line, self_start::RULE);
+    }
+    judged.self_starts = starts;
     let body = judged.body(texts.len());
     Ok((written(&run, &body)?, judged.notes()))
 }

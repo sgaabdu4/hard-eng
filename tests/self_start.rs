@@ -417,3 +417,84 @@ fn a_function_folder_that_the_change_does_not_touch_is_not_judged() -> Fine {
     )?;
     assert_said(&repo, &[], &[OLD.to_owned()])
 }
+
+#[test]
+fn a_name_counts_when_one_constant_with_a_literal_holds_it() -> Fine {
+    let repo = ready("self-constants")?;
+    let event = "databases.main.collections.posts.documents.*.create";
+    let functions = [("ts", event), ("js", event), ("dart", event), ("py", event)];
+    let listed: Vec<String> = functions
+        .iter()
+        .map(|(name, event)| {
+            format!(
+                "{{\"$id\": \"{name}\", \"path\": \"./fn/{name}/\", \"events\": [\"{event}\"]}}"
+            )
+        })
+        .collect();
+    let config = format!("{{\"functions\": [{}]}}\n", listed.join(", "));
+    put(&repo, "backend/appwrite.config.json", &config)?;
+    put(
+        &repo,
+        "backend/fn/ts/main.ts",
+        "enum Db { main = 'main' }\nclass Ids { static readonly posts = 'posts'; }\nexport default async (db: any) => {\n  await db.createDocument<object>(Db.main, Ids.posts, 'a', {});\n};\n",
+    )?;
+    put(
+        &repo,
+        "backend/fn/js/main.js",
+        "const { Client } = require('node-appwrite');\nconst table = 'posts';\nconst row = 'posts';\nexport default (db, rows, { env }) => {\n  const main = 'main';\n  db.createDocument(main, table, 'a', {});\n  for (const row of rows) db.createDocument(main, row, 'a', {});\n};\nexport const other = ({ first, main: x }, id = row) => first;\n",
+    )?;
+    put(
+        &repo,
+        "backend/fn/dart/main.dart",
+        "final posts = 'posts';\n\nvoid main(databases) {\n  const db = 'main';\n  databases.createDocument(databaseId: db, collectionId: posts);\n}\n",
+    )?;
+    put(
+        &repo,
+        "backend/fn/py/main.py",
+        "from ids import TABLE\n\n\ndef main(context, db):\n    db.create_document(\"main\", TABLE, \"a\", {})\n    for table in context.req.body:\n        db.create_document(\"main\", table, \"a\", {})\n",
+    )?;
+    put(
+        &repo,
+        "backend/fn/py/ids.py",
+        "TABLE = 'posts'\ntable = 'posts'\n",
+    )?;
+    let (found_lines, notes, _) = said(&repo)?;
+    let places = [
+        "backend/fn/dart/main.dart:5",
+        "backend/fn/js/main.js:6",
+        "backend/fn/py/main.py:5",
+        "backend/fn/ts/main.ts:4",
+    ];
+    assert_eq!(found_lines, places.map(found), "{notes:?}");
+    // A name that a loop also binds does not count as that constant.
+    let unknown: Vec<String> = notes
+        .into_iter()
+        .filter(|it| it.contains("not known"))
+        .collect();
+    let wanted = [
+        not_known("backend/fn/js/main.js", "js"),
+        not_known("backend/fn/py/main.py", "py"),
+    ];
+    assert_eq!(unknown, wanted);
+    Ok(())
+}
+
+#[test]
+fn a_config_that_cannot_be_read_and_a_file_in_part_are_named() -> Fine {
+    let mut repo = ready("self-unread")?;
+    put(&repo, CONFIG, "{\"functions\": [,]}\n")?;
+    commit(&mut repo)?;
+    put(&repo, "functions/a/main.js", "export default () => 1;\n")?;
+    let (found, notes, _) = said(&repo)?;
+    assert!(found.is_empty(), "{found:?}");
+    let named = |notes: &[String], start: &str| notes.iter().any(|it| it.starts_with(start));
+    let start = "own-rules: appwrite.json: not judged for self-starting functions, ";
+    assert!(named(&notes, start), "{notes:?}");
+
+    put(&repo, CONFIG, &config(&[("a", &[ON_POSTS])]))?;
+    put(&repo, "functions/a/broken.js", "export const = ;\n")?;
+    commit(&mut repo)?;
+    repo.append("functions/a/main.js", "// later\n")?;
+    let note = "own-rules: functions/a/broken.js: not judged for self-starting functions, the grammar did not read all of it";
+    assert_said(&repo, &[], &[note.to_owned()])
+}
