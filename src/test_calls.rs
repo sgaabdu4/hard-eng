@@ -35,6 +35,8 @@ struct Call<'a> {
     start: usize,
     /// With the titles of its groups. `None`: one of them is no literal text.
     path: Option<String>,
+    /// It stands at the top of the file or directly in groups, so each run of the file registers it.
+    is_plain: bool,
 }
 
 /// The `test` and `it` calls that `name` names: by the literal title, or by the literal titles of every group
@@ -63,6 +65,32 @@ pub(crate) fn path_of(file: &str, source: &str, name: &str) -> Option<String> {
     let mut calls = found(file, source, name).ok()?;
     let call = calls.pop()?;
     calls.is_empty().then_some(call.path).flatten()
+}
+
+/// Whether the one test that a name means stands under a condition, in a loop or in a function that is no group.
+pub(crate) fn can_be_left_out(file: &str, source: &str, name: &str) -> bool {
+    let calls = found(file, source, name).unwrap_or_default();
+    matches!(calls.as_slice(), [call] if !call.is_plain)
+}
+
+fn is_plain(call: Node<'_>, source: &str) -> bool {
+    let mut inner = call;
+    while let Some(outer) = inner.parent() {
+        let is_open = match outer.kind() {
+            "program" | "expression_statement" | "statement_block" | "arguments" => true,
+            "arrow_function" | "function_expression" => outer
+                .parent()
+                .and_then(|arguments| arguments.parent())
+                .is_some_and(|group| group_title(group, source).is_some()),
+            "call_expression" => group_title(outer, source).is_some(),
+            _ => false,
+        };
+        if !is_open {
+            return false;
+        }
+        inner = outer;
+    }
+    true
 }
 
 /// Whether the file still has the test `old`, whose groups and title were `path`, beside the test that `own` names.
@@ -236,6 +264,7 @@ fn call_of<'a>(node: Node<'_>, source: &'a str, callees: &[&str]) -> Option<(&'a
         is_failing: words.contains(&"failing"),
         start,
         path: None,
+        is_plain: is_plain(node, source),
     };
     Some((literal(title, source)?, call))
 }

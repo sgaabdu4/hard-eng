@@ -231,6 +231,12 @@ pub(crate) fn not_run(file: &str) -> String {
     )
 }
 
+pub(crate) fn can_be_left_out(file: &str) -> String {
+    format!(
+        "not seen in a run: the test in {file} stands under a condition, in a loop or in a function, so a run can leave it out with no word. Next step: look for its name in the output of bun test, or put it at the top of the file or in a group."
+    )
+}
+
 pub(crate) fn language_fault(file: &str) -> String {
     format!(
         "{file} is not a test file that this command can read. Next step: name a file that ends in .test, .spec, _test or _spec and then .js, .jsx, .ts, .tsx, .mjs, .cjs, .mts or .cts."
