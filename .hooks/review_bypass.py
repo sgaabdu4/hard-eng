@@ -363,7 +363,9 @@ def bypass_problem(
     data, pull = _graphql_pull(root, owner, name, number, _REVIEW_QUERY)
     viewer = _text(_object(data.get("viewer"), "viewer"), "login", "viewer")
     running = _running_check(_head_commit(pull), head_sha)
-    if pull.get("viewerDidAuthor") is True and running is not None:
+    outstanding = pull.get("reviewDecision") not in (None, "APPROVED")
+    foreign = pull.get("viewerDidAuthor") is not True
+    if running is not None and not (outstanding and foreign):
         return f"a head check still runs: {running}; wait for it, then run this stage again"
     problem = _unmet(root, (owner, name), pull, viewer, head_sha)
     stacked = _dict(_dict(base[1]).get("base")).get("ref")
