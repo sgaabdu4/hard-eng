@@ -326,6 +326,46 @@ fn a_newer_fault_list_starts_the_job_again_and_counts_without_blocking() -> Fine
 }
 
 #[test]
+fn a_run_that_stops_at_the_packages_keeps_the_answer_about_secrets() -> Fine {
+    let repo = project("supply-stopped")?;
+    let scanners = scratch("supply-stopped-scanners")?;
+    let known = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scanners");
+    fs::copy(known.join("kingfisher"), scanners.join("kingfisher"))?;
+    fs::write(scanners.join("osv-scanner"), "a program that cannot start")?;
+    lock(&repo, &[("left-pad", "1.3.0")])?;
+    store_list(&repo, NONE_KNOWN, 0)?;
+    let env = [
+        (
+            "HARD_ENG_TEST_SCANNERS",
+            hard_eng::git::path_text(&scanners)?,
+        ),
+        ("HARD_ENG_STATS", "1"),
+    ];
+    let first = repo.run_with_env("check", &env)?;
+    has(&first, false, &["secrets (run-stopped)"]);
+    assert!(started(&first, "secrets"), "{}", said(&first));
+    let second = repo.run_with_env("check", &env)?;
+    has(&second, false, &[]);
+    assert!(!started(&second, "secrets"), "{}", said(&second));
+    Ok(())
+}
+
+#[test]
+fn a_newer_list_blocks_no_change_of_a_project_whose_lock_git_ignores() -> Fine {
+    let mut repo = project("supply-ignored-newer")?;
+    lock(&repo, &[("lodash", "4.17.20")])?;
+    repo.append(".gitignore", "\nbun.lock\n")?;
+    git(&repo.root, &["rm", "-q", "--cached", "bun.lock"])?;
+    git(&repo.root, &["commit", "-qam", "no lock"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append("packages/shared/src/money.ts", "\nexport const more = 1;\n")?;
+    store_list(&repo, &format!("{LODASH} GHSA-old CWE-79\n"), 0)?;
+    has(&check(&repo)?, true, &["packages: 1 old fault"]);
+    has(&check(&repo)?, true, &[]);
+    Ok(())
+}
+
+#[test]
 fn verify_counts_the_jobs_of_check_that_passed_here() -> Fine {
     let repo = project("supply-verify")?;
     lock(&repo, &[("left-pad", "1.3.0")])?;

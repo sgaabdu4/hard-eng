@@ -68,6 +68,7 @@ fn a_fault_that_is_in_the_project_already_is_told_and_counted() -> Fine {
     fs::write(repo.root.join("packages/shared/src/load.ts"), DROP_NONE)?;
     fs::write(repo.root.join("packages/app-one/src/load.ts"), DROP_NONE)?;
     commit(&repo)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let before = git(&repo.root, &["count-objects", "-v"])?;
     let told = whole(&repo)?;
     assert_eq!(told.code, Some(1), "{}", told.said);
@@ -115,6 +116,18 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
     assert_eq!(without.code, Some(1), "{}", without.said);
     let step = "stopped: packages: not run, there is no list of known faults on this machine. Next step: run hard-eng packages refresh";
     assert!(without.has(step), "{}", without.said);
+    fs::remove_dir_all(repo.records.join("whole"))?;
+    let bad = repo.root.join("packages/shared/src/wrong.ts");
+    fs::write(&bad, "export   const wrong = 1;\n")?;
+    git(&repo.root, &["add", "-A"])?;
+    let beside = whole(&repo)?;
+    assert!(
+        beside.has("packages/shared/src/wrong.ts js-format format"),
+        "{}",
+        beside.said
+    );
+    assert!(beside.has(step), "{}", beside.said);
+    git(&repo.root, &["rm", "-qf", "packages/shared/src/wrong.ts"])?;
     fs::remove_dir_all(repo.records.join("whole"))?;
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let told = whole(&repo)?;
