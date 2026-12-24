@@ -818,7 +818,7 @@ The others have limits:
 - The rules for Terraform also ask for good habits, such as a log of a database. An old one in a changed file is reported too.
 - `risky-code` does not know a cleaner of the project. HTML that an own function made safe is still a finding at `dangerouslySetInnerHTML`; it needs the cleaner of a library, such as `DOMPurify.sanitize`, at that place.
 - `risky-code` does not see that a value of a request was compared with a list of allowed words before it reaches a shell or a database command. Take the value out of a constant list instead, such as `ALLOWED[name]`, with its name in capitals. It also does not know a request under another name than the usual ones.
-- The own rules of `risky-code` do not follow a value into an own function, not even one of the same file. The rule for an address and the one for a page also stop at each other call, such as `String(url)`. A database command counts when its words are all small or all capital, not `Select a From t`.
+- The rule of `risky-code` for an address and the one for a page stop at each call of an unknown function, such as `String(url)`. A database command counts when its words are all small or all capital, not `Select a From t`.
 - Before an address each function counts as a check when its name starts with a word such as `is`, `validate` or `check` and it gets the value in an `if`. Whether it really checks the host is not judged.
 - In FastAPI the fields of a body model are not known as a request.
 - `risky-code` names an old finding of a changed file too, as the lint jobs do.
@@ -848,10 +848,11 @@ The others have limits:
 - When only an installed package changes and no file of the repository does, the record of `py-types` stays.
 - `hard-eng setup` does not write the format of Python files.
 - A Python file with no ending is not read. A notebook is not read.
-- A `zsh` script and a `.bats` file are not judged, because ShellCheck does not read them. A script that starts a deleted one, as in `bash ./b.sh`, is no finding; one that reads it with `source` is. When a script with no ending or another ending than those of a shell is deleted, the scripts that read it are not judged again.
+- A `zsh` script and a `.bats` file are not judged, because ShellCheck does not read them. A script that starts a deleted one, as in `bash ./b.sh`, is no finding; one that reads it with `source` is. A path that starts with a variable, such as `$APP/lib.sh`, counts as right when any folder above the script has that file. When a script with no ending or another ending than those of a shell is deleted, the scripts that read it are not judged again.
 - An old comment that switches ShellCheck off keeps its effect until its line changes, because ShellCheck cannot be told to pass over it.
 - zizmor starts with no network, so its audits that ask GitHub do not run, for example for an action with a known fault.
 - One answer of zizmor is left out: the `$/` path of an own action, because actionlint 1.7.12 refuses that path. Its opinions are left out too, such as a permission with no comment, a secret in a job with no environment, and an image with a tag and no hash.
+- `lost-file` reads the files of `.github` and an `action.yml` at the root, and only for a file that the change took away. It does not know the `working-directory` of a step.
 - A step of a workflow in Python is not judged. A finding in a step of an `action.yml` names the first line of the step.
 - Of a change with thousands of files the list can be too long for one start of a program. The job then says so and gives no pass.
 

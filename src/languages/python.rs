@@ -225,10 +225,17 @@ fn has_own_packages(root: &Path, folder: &str) -> bool {
             .flatten()
             .flatten()
     };
+    // The usual layout with the code in `app` has its packages in `.venv` beside the list.
+    let has_environment = || {
+        super::python_types::ENVIRONMENTS
+            .iter()
+            .any(|name| root.join(folder).join(name).join("pyvenv.cfg").is_file())
+    };
     !folder.is_empty()
         && holds(folder, PACKAGES)
         && !above(folder).skip(1).any(is_named)
-        && entries().any(|entry| entry.file_name().to_str().is_some_and(is_program))
+        && (entries().any(|entry| entry.file_name().to_str().is_some_and(is_program))
+            || has_environment())
 }
 
 fn above(folder: &str) -> impl Iterator<Item = &str> {

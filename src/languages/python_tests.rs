@@ -212,6 +212,7 @@ struct Python {
     /// The folders of the pinned packages that the project does not bring.
     own: Vec<PathBuf>,
     is_of_machine: bool,
+    brings_pytest: bool,
 }
 
 /// The pinned pytest and coverage with all that they start, for a project that names neither.
@@ -329,6 +330,7 @@ fn python(root: &Path, folder: &str) -> Result<Python, String> {
         minor,
         own,
         is_of_machine: found.is_none(),
+        brings_pytest: has("pytest"),
     })
 }
 
@@ -354,6 +356,36 @@ fn version(root: &Path, folder: &str, packages: &[PathBuf]) -> Result<u32, Strin
         ));
     }
     Ok(minor)
+}
+
+/// Python keeps one module of each name, so two folders that are no package cannot have a file of the same name in one start. The tool `unittest`, which starts in each folder, allows it.
+fn alone(root: &Path, tests: &[String]) -> BTreeMap<String, Vec<String>> {
+    let mut folders: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for path in tests {
+        let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+        if folders.contains_key(folder) || root.join(folder).join("__init__.py").is_file() {
+            continue;
+        }
+        let entries = fs::read_dir(root.join(folder)).into_iter().flatten();
+        let names = entries.flatten().filter_map(|entry| {
+            let name = entry.file_name().into_string().ok()?;
+            name.ends_with(".py").then_some(name)
+        });
+        folders.insert(folder, names.collect());
+    }
+    let mut count: BTreeMap<&String, usize> = BTreeMap::new();
+    for name in folders.values().flatten() {
+        *count.entry(name).or_default() += 1;
+    }
+    let is_twice = |names: &BTreeSet<String>| names.iter().any(|name| count.get(name) > Some(&1));
+    let twice = folders.iter().filter(|(_, names)| is_twice(names));
+    let own = |folder: &str| {
+        let is_own = |path: &&String| path.rsplit_once('/').map_or("", |(own, _)| own) == folder;
+        tests.iter().filter(is_own).cloned().collect()
+    };
+    twice
+        .map(|(folder, _)| ((*folder).to_owned(), own(folder)))
+        .collect()
 }
 
 /// The files in as many parts as the machine has room for, with about the same size of text each.
@@ -421,6 +453,9 @@ impl Tests<'_> {
             let rest = Path::new(path).strip_prefix(self.folder).ok();
             rest.and_then(Path::to_str).unwrap_or(path).to_owned()
         });
+        if !self.python.brings_pytest {
+            command.env("HARD_ENG_PYTEST_PINNED", "1");
+        }
         command
             .env(REPORT_VARIABLE, report)
             .arg("run")
@@ -582,25 +617,39 @@ fn run_project(
         python,
     };
     let count = usize::try_from(lease.workers).unwrap_or(1);
-    let parts = parts(run.root, &project.tests, count);
+    let alone = if tests.python.brings_pytest {
+        BTreeMap::new()
+    } else {
+        alone(run.root, &project.tests)
+    };
+    let shared = project.tests.iter();
+    let shared: Vec<String> = shared
+        .filter(|path| !alone.values().any(|files| files.contains(path)))
+        .cloned()
+        .collect();
+    let mut parts = parts(run.root, &shared, count);
+    parts.retain(|files| !files.is_empty());
+    parts.extend(alone.into_values());
     let starts: Vec<_> = parts
         .iter()
         .enumerate()
         .map(|(part, files)| (files, tests.dir.join(format!("report-{part}.json"))))
         .collect();
     let ended: Vec<std::io::Result<Output>> = thread::scope(|scope| {
-        let running: Vec<_> = starts
-            .iter()
-            .map(|(files, report)| {
-                let command = tests.start(files, report);
-                scope.spawn(move || lease.output(command))
-            })
-            .collect();
         let lost = |_| Err(std::io::Error::other("a test run was lost"));
-        running
-            .into_iter()
-            .map(|one| one.join().unwrap_or_else(lost))
-            .collect()
+        let mut ended = Vec::new();
+        for some in starts.chunks(count.max(1)) {
+            let running: Vec<_> = some
+                .iter()
+                .map(|(files, report)| {
+                    let command = tests.start(files, report);
+                    scope.spawn(move || lease.output(command))
+                })
+                .collect();
+            let running = running.into_iter();
+            ended.extend(running.map(|one| one.join().unwrap_or_else(lost)));
+        }
+        ended
     });
     let mut told = Told::default();
     let mut log = Vec::new();

@@ -6,6 +6,8 @@ rules:
     severity: ERROR
     languages: [javascript, typescript]
     mode: taint
+    options:
+      taint_intrafile: true
     pattern-sources: &request
       - patterns:
           - pattern-either:
@@ -45,6 +47,106 @@ rules:
           - metavariable-regex:
               metavariable: $METHOD
               regex: ^(GET|POST|PUT|PATCH|DELETE)$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({ ..., query, ... }, $RES, ...) => $DO"
+              - pattern-inside: "({ ..., query, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "async ({ ..., query, ... }, $RES, ...) => $DO"
+              - pattern-inside: "async ({ ..., query, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "function $NAME({ ..., query, ... }, $RES, ...) { ... }"
+              - pattern-inside: "async function $NAME({ ..., query, ... }, $RES, ...) { ... }"
+          - pattern: query
+          - metavariable-regex:
+              metavariable: $RES
+              regex: ^(_?res|response|reply)\b
+      - patterns:
+          - pattern-inside: |
+              const { ..., query, ... } = $REQ
+              ...
+          - pattern: query
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({ ..., params, ... }, $RES, ...) => $DO"
+              - pattern-inside: "({ ..., params, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "async ({ ..., params, ... }, $RES, ...) => $DO"
+              - pattern-inside: "async ({ ..., params, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "function $NAME({ ..., params, ... }, $RES, ...) { ... }"
+              - pattern-inside: "async function $NAME({ ..., params, ... }, $RES, ...) { ... }"
+          - pattern: params
+          - metavariable-regex:
+              metavariable: $RES
+              regex: ^(_?res|response|reply)\b
+      - patterns:
+          - pattern-inside: |
+              const { ..., params, ... } = $REQ
+              ...
+          - pattern: params
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({ ..., body, ... }, $RES, ...) => $DO"
+              - pattern-inside: "({ ..., body, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "async ({ ..., body, ... }, $RES, ...) => $DO"
+              - pattern-inside: "async ({ ..., body, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "function $NAME({ ..., body, ... }, $RES, ...) { ... }"
+              - pattern-inside: "async function $NAME({ ..., body, ... }, $RES, ...) { ... }"
+          - pattern: body
+          - metavariable-regex:
+              metavariable: $RES
+              regex: ^(_?res|response|reply)\b
+      - patterns:
+          - pattern-inside: |
+              const { ..., body, ... } = $REQ
+              ...
+          - pattern: body
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({ ..., headers, ... }, $RES, ...) => $DO"
+              - pattern-inside: "({ ..., headers, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "async ({ ..., headers, ... }, $RES, ...) => $DO"
+              - pattern-inside: "async ({ ..., headers, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "function $NAME({ ..., headers, ... }, $RES, ...) { ... }"
+              - pattern-inside: "async function $NAME({ ..., headers, ... }, $RES, ...) { ... }"
+          - pattern: headers
+          - metavariable-regex:
+              metavariable: $RES
+              regex: ^(_?res|response|reply)\b
+      - patterns:
+          - pattern-inside: |
+              const { ..., headers, ... } = $REQ
+              ...
+          - pattern: headers
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "({ ..., cookies, ... }, $RES, ...) => $DO"
+              - pattern-inside: "({ ..., cookies, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "async ({ ..., cookies, ... }, $RES, ...) => $DO"
+              - pattern-inside: "async ({ ..., cookies, ... }, $RES, ...) => { ... }"
+              - pattern-inside: "function $NAME({ ..., cookies, ... }, $RES, ...) { ... }"
+              - pattern-inside: "async function $NAME({ ..., cookies, ... }, $RES, ...) { ... }"
+          - pattern: cookies
+          - metavariable-regex:
+              metavariable: $RES
+              regex: ^(_?res|response|reply)\b
+      - patterns:
+          - pattern-inside: |
+              const { ..., cookies, ... } = $REQ
+              ...
+          - pattern: cookies
+          - metavariable-regex:
+              metavariable: $REQ
+              regex: ^(req|request|_req|_request|ctx|ctx\.req|ctx\.request|c\.req|event|event\.request)$
     pattern-sanitizers:
       - pattern: Number(...)
       - pattern: parseInt(...)
@@ -81,6 +183,16 @@ rules:
           - pattern-not-inside: |
               const $LIST = await $ANY.json()
               ...
+    pattern-propagators:
+      - patterns:
+          - pattern-either:
+              - pattern: $LIST.$EACH(($ONE, ...) => ...)
+              - pattern: $LIST.$EACH(async ($ONE, ...) => ...)
+          - metavariable-regex:
+              metavariable: $EACH
+              regex: ^(forEach|map|flatMap)$
+        from: $LIST
+        to: $ONE
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -171,6 +283,8 @@ rules:
     severity: ERROR
     languages: [javascript, typescript]
     mode: taint
+    options:
+      taint_intrafile: true
     pattern-sources: *request
     pattern-sanitizers:
       - pattern: Number(...)
@@ -218,7 +332,48 @@ rules:
           - pattern-not-inside: |
               const $LIST = await $ANY.json()
               ...
+      - patterns:
+          - pattern: $LIST.get(...)
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^[A-Z][A-Z0-9_]*$
+      - pattern: z.enum(...).parse(...)
+      - patterns:
+          - pattern-inside: |
+              const $SCHEMA = z.enum(...)
+              ...
+          - pattern: $SCHEMA.parse(...)
+    pattern-propagators:
+      - patterns:
+          - pattern-either:
+              - pattern: $LIST.$EACH(($ONE, ...) => ...)
+              - pattern: $LIST.$EACH(async ($ONE, ...) => ...)
+          - metavariable-regex:
+              metavariable: $EACH
+              regex: ^(forEach|map|flatMap)$
+        from: $LIST
+        to: $ONE
+      - pattern: $LIST.push($VALUE)
+        from: $VALUE
+        to: $LIST
     pattern-sinks:
+      - patterns:
+          - pattern: String.raw`...`
+          - pattern: $TEXT
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: (?s)^String\.raw`\s*(select|SELECT|with|WITH|insert|INSERT|update|UPDATE|delete|DELETE)\s
+      - patterns:
+          - pattern: "`...`"
+          - pattern-not-inside: $TAG`...`
+          - pattern-not-inside: new Error(...)
+          - pattern-not-inside: console.$SAY(...)
+          - pattern-not-inside: logger.$SAY(...)
+          - pattern-not-inside: log.$SAY(...)
+          - pattern: $TEXT
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: ^`\s*(select|SELECT)\s[^`]*\$\{[\s\S]*\}[^`]*\s(from|FROM)\s
       - patterns:
           - pattern-either:
               - pattern: "`$SQL${...}...`"
@@ -235,6 +390,10 @@ rules:
       - patterns:
           - pattern-either:
               - pattern: $DB.unsafe($TEXT, ...)
+              - pattern: $DB.whereRaw($TEXT, ...)
+              - pattern: $DB.orderByRaw($TEXT, ...)
+              - pattern: $DB.havingRaw($TEXT, ...)
+              - pattern: $DB.joinRaw($TEXT, ...)
               - pattern: $DB.$queryRawUnsafe($TEXT, ...)
               - pattern: $DB.$executeRawUnsafe($TEXT, ...)
           - focus-metavariable: $TEXT
@@ -268,6 +427,7 @@ rules:
     languages: [javascript, typescript]
     mode: taint
     options:
+      taint_intrafile: true
       taint_assume_safe_functions: true
     pattern-sources:
       - patterns:
@@ -349,6 +509,16 @@ rules:
           - metavariable-regex:
               metavariable: $CHECK
               regex: ^([\w.]*\.)?(is(?!String|Array|Empty|NaN|Nil|Null|Undefined)|validate|assert|allow|check)\w*$
+    pattern-propagators:
+      - patterns:
+          - pattern-either:
+              - pattern: $LIST.$EACH(($ONE, ...) => ...)
+              - pattern: $LIST.$EACH(async ($ONE, ...) => ...)
+          - metavariable-regex:
+              metavariable: $EACH
+              regex: ^(forEach|map|flatMap)$
+        from: $LIST
+        to: $ONE
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -385,6 +555,7 @@ rules:
     languages: [javascript, typescript]
     mode: taint
     options:
+      taint_intrafile: true
       taint_assume_safe_functions: true
       taint_assume_safe_comparisons: true
     pattern-sources:
@@ -423,6 +594,16 @@ rules:
           - pattern-not-inside: |
               const $LIST = await $ANY.json()
               ...
+    pattern-propagators:
+      - patterns:
+          - pattern-either:
+              - pattern: $LIST.$EACH(($ONE, ...) => ...)
+              - pattern: $LIST.$EACH(async ($ONE, ...) => ...)
+          - metavariable-regex:
+              metavariable: $EACH
+              regex: ^(forEach|map|flatMap)$
+        from: $LIST
+        to: $ONE
     pattern-sinks:
       - patterns:
           - pattern: $RES.send($TEXT)

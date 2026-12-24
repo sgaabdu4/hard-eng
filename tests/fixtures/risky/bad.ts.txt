@@ -44,3 +44,21 @@ app.get('/z', async (req, res) => {
   await axios({ url: req.query.url }); // request-in-address
   await fetch(req.query.url as string); // request-in-address
 });
+app.get("/x", async ({ query }, res) => {
+  await pool.query(`SELECT a FROM t WHERE b = '${query.id}'`); // request-in-query
+});
+export async function parts(req, res) {
+  const { body } = req;
+  await pool.query(`SELECT a FROM t WHERE b = '${body.id}'`); // request-in-query
+  await pool.query(`SELECT ${req.query.columns} FROM t`); // request-in-query
+  const where = [];
+  where.push(`name = '${req.query.name}'`);
+  await pool.query(`SELECT a FROM t WHERE ${where.join(" AND ")}`); // request-in-query
+  await knex("users").whereRaw(`name = '${req.query.name}'`); // request-in-query
+  await pool.query(String.raw`SELECT a FROM t WHERE b = ${req.query.id}`); // request-in-query
+  req.body.names.forEach((name) => exec(`ls ${name}`)); // request-in-shell
+  list(req.query.name);
+}
+function list(name) {
+  exec(`ls ${name}`); // request-in-shell
+}

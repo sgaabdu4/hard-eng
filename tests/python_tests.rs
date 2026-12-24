@@ -950,3 +950,45 @@ fn a_plug_in_that_the_project_switches_off_does_not_break_the_python_tests() -> 
     }
     Ok(())
 }
+
+#[test]
+fn folders_with_files_of_one_name_run_their_tests_apart() -> Tested {
+    let main = |name: &str| format!("def name() -> str:\n    return \"{name}\"\n");
+    let test = |name: &str| {
+        format!(
+            "import unittest\n\nimport main\n\n\nclass Tests(unittest.TestCase):\n    def test_name(self) -> None:\n        self.assertEqual(main.name(), \"{name}\")\n"
+        )
+    };
+    let (one, two) = (main("one"), main("two"));
+    let (test_one, test_two) = (test("one"), test("two"));
+    let repo = bare(
+        "py-same-names",
+        &[
+            ("pyproject.toml", MANIFEST),
+            ("jobs/one/main.py", &one),
+            ("jobs/one/test_main.py", &test_one),
+            ("jobs/two/main.py", &two),
+            ("jobs/two/test_main.py", &test_two),
+        ],
+    )?;
+    write(&repo.root, "jobs/two/main.py", &two.replace("two", "2"))?;
+    let heard = verify(&repo, 1)?;
+    has(&heard, &["jobs/two/test_main.py:7 test-failed"]);
+    assert!(!heard.contains("jobs/one/"), "{heard}");
+    write(&repo.root, "jobs/two/main.py", &format!("# Two.\n{two}"))?;
+    verify(&repo, 0)?;
+    Ok(())
+}
+
+#[test]
+fn cases_that_only_unittest_would_start_are_a_finding() -> Tested {
+    let test = "import unittest\n\n\nclass Tests(unittest.TestCase):\n    def test_one(self) -> None:\n        self.assertTrue(True)\n";
+    let more = "\n\ndef load_tests(loader, tests, pattern):\n    return tests\n";
+    let repo = bare(
+        "py-load-tests",
+        &[("pyproject.toml", MANIFEST), ("test_a.py", test)],
+    )?;
+    let wanted = "test_a.py:9 test-left-out: only unittest starts load_tests";
+    judge(&repo, "test_a.py", &format!("{test}{more}"), Some(wanted))?;
+    judge(&repo, "test_a.py", &format!("{test}# One.\n"), None)
+}
