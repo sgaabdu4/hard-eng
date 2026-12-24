@@ -69,7 +69,8 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
         .canonicalize()
         .map_err(|error| format!("the project folder cannot be read: {error}"))?;
     let base = git::resolve(&root, base).map_err(failed)?;
-    if !supply::has_package_file(&git::changes(&root, &base).map_err(failed)?) {
+    let changes = git::changes(&root, &base).map_err(failed)?;
+    if !supply::has_package_file(&changes) {
         return Ok(vec![
             "the change touches no lock file and no package file, so its check needs no fault list"
                 .to_owned(),
@@ -82,18 +83,14 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
         }
         _ => new_list()?,
     };
-    let Some(text) = packages::head_lock(&root)? else {
-        return Ok(lines);
-    };
-    let head = packages::lock(&root, &text)?;
-    let old = packages::base_lock(&root, &base)?
-        .and_then(|text| packages::lock(&root, &text).ok())
-        .unwrap_or_else(Lock::default);
-    let added = head.published.difference(&old.published);
-    let open: Vec<&Package> = added
-        .filter(|package| supply::release_time(&list, &root, package).is_none())
-        .collect();
-    let faults = ask_all(&root, &list, &head, &open)?;
+    let (mut asked, mut faults) = (None, Vec::new());
+    for folder in supply::lock_folders(&root, &changes) {
+        let told = |why: String| supply::in_folder(&folder, &why);
+        let (count, found) =
+            ask_for_lock(&supply::folder_at(&root, &folder), &base, &list).map_err(told)?;
+        asked = count.map(|count| asked.unwrap_or(0) + count).or(asked);
+        faults.extend(found);
+    }
     if let Some(first) = faults.first() {
         let shown: Vec<&str> = faults.iter().take(NAMED).map(String::as_str).collect();
         let more = faults.len().saturating_sub(NAMED);
@@ -109,9 +106,32 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
             ),
         });
     }
-    let word = if open.len() == 1 { "time" } else { "times" };
-    lines.push(format!("{} release {word} stored", open.len()));
+    if let Some(count) = asked {
+        let word = if count == 1 { "time" } else { "times" };
+        lines.push(format!("{count} release {word} stored"));
+    }
     Ok(lines)
+}
+
+/// The number of new packages with no stored release time, and why one got none. `None`: there is
+/// no lock.
+fn ask_for_lock(
+    root: &Path,
+    base: &str,
+    list: &Path,
+) -> Result<(Option<usize>, Vec<String>), String> {
+    let Some(text) = packages::head_lock(root)? else {
+        return Ok((None, Vec::new()));
+    };
+    let head = packages::lock(root, &text)?;
+    let old = packages::base_lock(root, base)?
+        .and_then(|text| packages::lock(root, &text).ok())
+        .unwrap_or_else(Lock::default);
+    let added = head.published.difference(&old.published);
+    let open: Vec<&Package> = added
+        .filter(|package| supply::release_time(list, root, package).is_none())
+        .collect();
+    Ok((Some(open.len()), ask_all(root, list, &head, &open)?))
 }
 
 fn ask_all(

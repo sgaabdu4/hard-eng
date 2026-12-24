@@ -70,11 +70,58 @@ pub(crate) fn has_new_text(changes: &[Change], passed: &[Passed]) -> bool {
 }
 
 pub(crate) fn has_package_file(changes: &[Change]) -> bool {
-    changes.iter().any(|change| {
-        let path = change.path.as_str();
-        LOCKS.contains(&path)
-            || (path.rsplit('/').next() == Some("package.json") && !has_modules_folder(path))
-    })
+    changes
+        .iter()
+        .any(|change| is_package_file(&change.path) || is_lock(&change.path))
+}
+
+/// The lock of the root holds the packages of each workspace folder.
+fn is_package_file(path: &str) -> bool {
+    LOCKS.contains(&path)
+        || (path.rsplit('/').next() == Some("package.json") && !has_modules_folder(path))
+}
+
+/// A lock of this project or of one in a folder of it, which `bun install` there writes.
+pub(crate) fn is_lock(path: &str) -> bool {
+    let name = path.rsplit('/').next();
+    name.is_some_and(|name| LOCKS.contains(&name)) && !has_modules_folder(path)
+}
+
+/// The folders whose lock answers for the change, from the root, which is the empty name.
+pub(crate) fn lock_folders(root: &Path, changes: &[Change]) -> BTreeSet<String> {
+    let changed = || changes.iter().map(|change| change.path.as_str());
+    let inner = changed().filter(|path| is_lock(path));
+    let mut folders: BTreeSet<String> = inner
+        .filter_map(|path| Some(path.rsplit_once('/')?.0))
+        // A folder with no lock left joined the workspace of the root, or is gone.
+        .filter(|folder| {
+            let is_there = |name| fs::symlink_metadata(root.join(folder).join(name)).is_ok();
+            LOCKS.into_iter().any(is_there)
+        })
+        .map(str::to_owned)
+        .collect();
+    // With no package file in the change a newer fault list is the reason, and it is for the root.
+    if !has_package_file(changes) || changed().any(is_package_file) {
+        folders.insert(String::new());
+    }
+    folders
+}
+
+pub(crate) fn folder_at(root: &Path, folder: &str) -> PathBuf {
+    if folder.is_empty() {
+        root.to_owned()
+    } else {
+        root.join(folder)
+    }
+}
+
+/// What cannot be read, with the folder when it is not the root.
+pub(crate) fn in_folder(folder: &str, why: &str) -> String {
+    if folder.is_empty() {
+        why.to_owned()
+    } else {
+        format!("in {folder}: {why}")
+    }
 }
 
 pub(crate) fn list_folder() -> Result<PathBuf, String> {
@@ -339,13 +386,72 @@ fn not_run(stopped: &RefCell<Option<CheckError>>, tool: &str, error: Error) -> S
 }
 
 fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
-    let refuse = |why: String| {
-        let job = refused(run, jobs::PACKAGES, PACKAGES_REPORT, why)?;
-        let (hit, note) = (true, None);
-        Ok(Ok(Answer::Done { job, hit, note }))
-    };
-    let known = |text: &str| packages::lock(run.root, text);
-    let (text, head) = match packages::head_lock(run.root) {
+    let (mut hit, mut packages) = (true, 0);
+    let (mut old_faults, mut findings) = (BTreeSet::new(), Vec::new());
+    for folder in lock_folders(run.root, run.changes) {
+        let part = match judge_lock(run, &folder_at(run.root, &folder))? {
+            Ok(part) => part,
+            Err(Unread::Owed(owed)) => return Ok(Err(owed)),
+            Err(Unread::Refused(why)) => {
+                let why = in_folder(&folder, &why);
+                let job = refused(run, jobs::PACKAGES, PACKAGES_REPORT, why)?;
+                let (hit, note) = (true, None);
+                return Ok(Ok(Answer::Done { job, hit, note }));
+            }
+        };
+        hit &= part.is_hit;
+        packages += part.packages;
+        old_faults.extend(part.judged.old);
+        let file = if folder.is_empty() {
+            LOCK.to_owned()
+        } else {
+            format!("{folder}/{LOCK}")
+        };
+        for (id, rule) in &part.judged.found {
+            findings.push(json!({ "file": file, "line": line_of(&part.text, id), "rule": rule }));
+        }
+    }
+    let report = json!({
+        "packages": packages,
+        "old": old_faults.len(),
+        "old_faults": old_faults,
+        "findings": findings,
+    });
+    let job = placed(
+        run,
+        jobs::PACKAGES,
+        PACKAGES_REPORT,
+        report.to_string().as_bytes(),
+    )?;
+    let note = (!old_faults.is_empty()).then(|| {
+        let word = if old_faults.len() == 1 {
+            "fault"
+        } else {
+            "faults"
+        };
+        format!(
+            "{}: {} old {word} in packages that the base has too, listed in {PACKAGES_REPORT}",
+            jobs::PACKAGES,
+            old_faults.len()
+        )
+    });
+    Ok(Ok(Answer::Done { job, hit, note }))
+}
+
+/// What one lock says about the change.
+struct Part {
+    text: String,
+    packages: usize,
+    judged: Judged,
+    /// No tool started.
+    is_hit: bool,
+}
+
+/// `root` holds the lock: the project folder or a folder in it.
+fn judge_lock(run: &Run<'_>, root: &Path) -> Result<Result<Part, Unread>, CheckError> {
+    let refuse = |why: String| Ok(Err(Unread::Refused(why)));
+    let known = |text: &str| packages::lock(root, text);
+    let (text, head) = match packages::head_lock(root) {
         Ok(None) => (String::new(), Lock::default()),
         Ok(Some(text)) => match known(&text) {
             Ok(lock) => (text, lock),
@@ -356,7 +462,7 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
     // A lock that Git ignores is in no change, so the base is asked each time. A change with no
     // package file brings no package, and only a newer fault list is the reason for this job.
     let base_text = if has_package_file(run.changes) {
-        match packages::base_lock(run.root, run.base) {
+        match packages::base_lock(root, run.base) {
             Ok(text) => text.unwrap_or_default(),
             Err(why) => return refuse(why),
         }
@@ -369,7 +475,7 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
         Err(_) => (String::new(), Lock::default()),
     };
     let mut judged = Judged::default();
-    let mut hit = true;
+    let mut is_hit = true;
     let state = list_state();
     let brings_new = !head.published.is_subset(&base.published) || head.elsewhere != base.elsewhere;
     let needs_list = brings_new || matches!(state, Stored::Fresh(_));
@@ -378,28 +484,26 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
             Stored::Fresh(list) => list,
             Stored::Old => {
                 let said = "the list of known faults is older than 24 hours";
-                return Ok(Err(refresh_owed(run, Why::OldList, said.into())));
+                let owed = refresh_owed(run, Why::OldList, said.into());
+                return Ok(Err(Unread::Owed(owed)));
             }
             Stored::None => {
                 let said = "there is no list of known faults on this machine";
-                return Ok(Err(refresh_owed(run, Why::NoList, said.into())));
+                let owed = refresh_owed(run, Why::NoList, said.into());
+                return Ok(Err(Unread::Owed(owed)));
             }
         };
         let mut faults_of = |text: &str, lock: &Lock| -> Result<_, CheckError> {
             Ok(faults(run, &list, text, lock)?.map(|(found, started)| {
-                hit &= !started;
+                is_hit &= !started;
                 found
             }))
         };
-        let stop = |unread| match unread {
-            Unread::Owed(owed) => Ok(Err(owed)),
-            Unread::Refused(why) => refuse(why),
-        };
         let after = match faults_of(&text, &head)? {
             Ok(found) => found,
-            Err(unread) => return stop(unread),
+            Err(unread) => return Ok(Err(unread)),
         };
-        let (young, unknown) = match young(run, &head, &base) {
+        let (young, unknown) = match young(run, root, &head, &base) {
             Ok(young) => young,
             Err(why) => return refuse(why),
         };
@@ -409,7 +513,7 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
         } else {
             match faults_of(&base_text, &base)? {
                 Ok(found) => found,
-                Err(unread) => return stop(unread),
+                Err(unread) => return Ok(Err(unread)),
             }
         };
         judged.faults(&after, &before);
@@ -420,7 +524,8 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
                 unknown.len(),
                 unknown.first().map_or("", String::as_str)
             );
-            return Ok(Err(refresh_owed(run, Why::NoReleaseTime, said)));
+            let owed = refresh_owed(run, Why::NoReleaseTime, said);
+            return Ok(Err(Unread::Owed(owed)));
         }
     }
     for (name, source) in head.other.difference(&base.other) {
@@ -429,36 +534,13 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
             format!("{name}@{source} is not from a package registry, so no fault list covers it"),
         ));
     }
-    let findings: Vec<Value> = judged
-        .found
-        .iter()
-        .map(|(id, rule)| json!({ "file": LOCK, "line": line_of(&text, id), "rule": rule }))
-        .collect();
-    let report = json!({
-        "packages": head.published.len(),
-        "old": judged.old.len(),
-        "old_faults": judged.old,
-        "findings": findings,
-    });
-    let job = placed(
-        run,
-        jobs::PACKAGES,
-        PACKAGES_REPORT,
-        report.to_string().as_bytes(),
-    )?;
-    let note = (!judged.old.is_empty()).then(|| {
-        let word = if judged.old.len() == 1 {
-            "fault"
-        } else {
-            "faults"
-        };
-        format!(
-            "{}: {} old {word} in packages that the base has too, listed in {PACKAGES_REPORT}",
-            jobs::PACKAGES,
-            judged.old.len()
-        )
-    });
-    Ok(Ok(Answer::Done { job, hit, note }))
+    let packages = head.published.len();
+    Ok(Ok(Part {
+        text,
+        packages,
+        judged,
+        is_hit,
+    }))
 }
 
 /// A run over a whole project compares with the empty tree, so no package of it is new.
@@ -588,6 +670,7 @@ type Young<'a> = Vec<(&'a Package, String)>;
 /// The new packages that are too young, and those whose release time is not stored.
 fn young<'a>(
     run: &Run<'_>,
+    root: &Path,
     head: &'a Lock,
     base: &'a Lock,
 ) -> Result<(Young<'a>, Vec<String>), String> {
@@ -601,9 +684,9 @@ fn young<'a>(
         return Ok((found, unknown));
     }
     let list = list_folder()?;
-    let age = packages::setting(run.root)?;
+    let age = packages::setting(root)?;
     for package in added {
-        let Some(published) = release_time(&list, run.root, package) else {
+        let Some(published) = release_time(&list, root, package) else {
             unknown.push(format!("{}@{}", package.name, package.version));
             continue;
         };
