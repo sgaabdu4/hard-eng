@@ -388,8 +388,13 @@ No command calls these parts yet. They are readers and process starts for the Da
 
 `dart_cover::judge` gives the changed lines that no test reaches, per file. A changed Dart file outside `test/`, `integration_test/` and `test_driver/` is judged.
 
-- A changed line with 0 hits is a finding. So is a changed line with text inside a function none of whose listed lines was reached, because Dart lists only some lines.
-- A changed file that the report does not list is named and is a finding. The one exception is a file whose syntax tree holds only directives, type names, constants, and interfaces, mixins and enums with no body.
+- A changed line with 0 hits is a finding.
+- Dart lists only some lines. A changed line with code that the report does not list is judged by the syntax tree: it passes only when the function, callback or branch that holds it ran by the line and branch counts. When the report lists no count for that body, or counts fewer runs than bodies that start on that line, it is a finding with its own text.
+- Dart never lists the initializer of an instance field. A constructor of the class, or a member of an object of it, must have run. A class with neither and an initializer that computes something is a finding that asks for one.
+- Forms that Dart never lists are no finding: directives, type names, simple constants, abstract members, redirecting factories, and the constructors and fields of an enum.
+- A changed file that the report does not list is a finding when it holds code that Dart always lists once a test loads the file by its `package:` name. A file with only forms that Dart never lists has no record even when it is tested, so it is judged line by line.
+- The table of forms is `tests/fixtures/dart/forms.txt`. The two reports beside it come from two real runs of all forms with branch coverage: in one the test only imports them, in the other it calls them by the text after `|`. The mark at the end of a line is the expected answer for each run.
+- A changed file that is not text, or a changed line that the report does not list in a file with a syntax that the program cannot read, is a finding.
 - A changed file that holds `coverage:ignore` is a finding.
 - A report that is cut off is invalid.
 

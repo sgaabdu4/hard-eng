@@ -265,11 +265,15 @@
 ## Dart tests, coverage and format
 
 - No Flutter run has been made. The report reader, the start flags, the absolute test file paths, the place of a `testWidgets` test and the relative coverage paths follow the JSON reporter protocol and the `flutter_tools` source. The Dart cases are recorded from Dart 3.14.5 with test 1.34.0.
-- Dart lists only some lines as executable. In a function that ran, a changed line that the report does not list is not judged, such as a `return` of a constant in a branch that no test takes. Branch coverage is not read.
-- `dart test` reports only files under `lib/` of the package that it runs in. A changed file with code in `bin/`, `tool/` or another folder is always a finding, and a line that only the test of another package reaches counts as not reached.
-- An unlisted file with anything else than the listed forms stays a finding until a test loads it. This includes generated files that hold `coverage:ignore-file`.
-- A tag that `dart_test.yaml` excludes hides single tests, and no check sees it while the file still has a test case. A test that passes on a retry is passed. A test file for a browser only makes the run invalid.
+- Dart gives no count for some code, so these changed lines can pass although no test reached them: a constant arm of `? :`, `??` or a collection `if` on lines of their own; a `late` local variable whose initializer never ran; a constant `return`, `break` or `continue` after branches or a loop that always left; and code on a line that did run. In 17 published packages, 23 of 266 such statement lines that no test reached passed. One reached line was a finding, because Dart itself counts 0 for it.
+- When two callbacks or branches start on one line and one ran in two test files, the counts look the same as when each ran once. The callback that never ran then passes.
+- A class with no constructor and no method, and a field initializer that computes something, is a finding even when a test makes an object of it, because Dart lists nothing for it.
+- After an import changed, Dart can keep an old compile for one run and write an empty report. A test that imports `../lib/a.dart` by a relative path also gets no coverage. Both read as a file that the report does not list, and the text names both causes.
+- `dart test` reports files under `lib/` of the package that it runs in, and in a pub workspace also those of the other packages of the workspace. A changed file with code in `bin/`, `tool/` or another folder is always a finding. Outside a workspace, a line that only the test of another package reaches counts as not reached.
+- An unlisted file with code that Dart always lists stays a finding until a test loads it. This includes generated files that hold `coverage:ignore-file`, and files that only a browser can load.
+- Tests can be hidden with no trace in the report: by `exclude_tags`, `include_tags` or `names` in `dart_test.yaml`, and by `testOn` on one test or group. No check sees it while the file still has a test case. A test that passes on a retry is passed.
+- A test file for a browser only, beside a file for the VM, is left out with exit code 0 and no trace. The run passes unless that file is in the list of files that must have a test case. Alone, it makes the run invalid.
 - `integration_test/` is not run.
 - `dart test` has no flag that stops it from resolving packages itself when `pubspec.yaml` changed. `flutter test` is started with `--no-pub`.
-- Flutter prints its report on standard output. A test that writes there with no line end can damage an event, and the run is then invalid.
+- Flutter prints its report on standard output. It prints each line of a test with `Shell: ` before it (read from its source), so the output of a test cannot damage an event.
 - `dart format` applies the formatter settings of the project and obeys `// dart format off`. No part refuses that comment.
