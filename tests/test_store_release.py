@@ -174,6 +174,24 @@ def test_a_right_store_set_up_passes(released: Path, text: str) -> None:
     assert found(released, text) == []
 
 
+def test_a_guard_that_is_one_part_of_the_condition_stops_the_other_ways(
+    released: Path,
+) -> None:
+    for condition in (
+        'env.CM_BRANCH == "main" && env.CM_PULL_REQUEST != "true"',
+        'env.SHIP == "yes" and env.CM_BRANCH == "main"',
+    ):
+        text = codemagic(events="[tag]", when=guard(condition))
+        assert found(released, text) == []
+    for condition in (
+        'env.CM_BRANCH == "main" || env.SHIP == "yes"',
+        'env.CM_BRANCH == "main" && env.SHIP == "a" or env.SHIP == "b"',
+        'env.CM_BRANCH != "main" && env.SHIP == "yes"',
+    ):
+        text = codemagic(events="[tag]", when=guard(condition))
+        assert found(released, text) == [refusal("a tag")]
+
+
 def test_a_guarded_release_with_the_release_branch_as_base_names_the_move(
     released: Path,
 ) -> None:
