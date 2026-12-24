@@ -1049,6 +1049,8 @@ Before the checks, the workflow gets the project ready:
 - For each Python project it installs uv, and then the packages from `uv.lock`, `requirements.txt`, `poetry.lock` or `pyproject.toml`.
 - `"prepare": ["bun run generate"]` in `hard-eng.json` names more commands, such as a code generator. Each is a step of its own after the packages. It starts in the top folder with the pinned Bun on the `PATH`, and the first that fails ends the job. Each entry is one line, with no `${{`. Run `.he/hard-eng install` after a change of this field.
 
+The job `own-rules` compares these files when a change touches one of them. `pinned-program-files` blocks when `.he/hard-eng`, `.he/fetch.sh` or the workflow is not what `install` of the pinned program writes, when one of them or the lock file is gone, or when Git holds `.he/hard-eng` without its execute bit. A new lock file asks for all of them, so a version never lands without its files. On a disk where Git does not read the execute bit (`core.fileMode=false`), install names the command that sets it.
+
 A `hard-eng` of another version, such as an older one on the `PATH`, gives each command to the pinned program when that one is on the machine. If not, it stops and names the command that fetches it. `install`, `pin`, `versions` and `--version` stay with the program that was started. The commands that Hard Eng prints start with `.he/hard-eng`.
 
 A formatter may also change the blank lines and line ends of the block in `AGENTS.md`. Install writes no workflow, and says why each time, in a project below the top of its repository, on GitLab, with only Dart, with no known base branch, or with a lock file that has no `linux-x64` line.

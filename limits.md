@@ -944,6 +944,8 @@ The others have limits:
 - A run of `pin move` that is stopped from outside can leave the new folder. Remove it with `git worktree remove --force <folder>`.
 - The pre-push hook that the new version writes is that of the whole clone, as with each `install`.
 - An edit of `.he/hard-eng` or `.he/fetch.sh` is lost with the next install, because both belong to Hard Eng.
+- `pinned-program-files` judges a change of these files, not a project whose base has them wrong already. `hard-eng whole` does not judge them. A new `prepare` in `hard-eng.json` with no install after it is not named.
+- A change that takes the whole folder `.he` away is named only where the written workflow is still there. The agent hooks and the pre-push hook are not compared.
 - Only the folder of `--root`, or the current folder, is asked for the lock file that names the pinned program. A version from before this rule does not give its command away.
 - The hosted Python steps use fixed versions of uv and Poetry. A project that needs a system library or a private package index names that step in `prepare`; a secret is not reachable there.
 - The hosted run has no Dart, no Flutter and no browser. A project that has Dart beside its packages gets the workflow, and its Dart jobs are owed there.

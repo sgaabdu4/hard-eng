@@ -4,6 +4,7 @@ use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
 use crate::local_backend;
+use crate::pin_files;
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
@@ -135,7 +136,9 @@ pub(crate) struct Run<'a> {
 pub(crate) fn is_ruled(root: &Path, path: &str) -> bool {
     !has_modules_folder(path)
         && !foreign::is_foreign(root, path)
-        && (rules::reading(path).is_some() || server_lists::is_list(path))
+        && (rules::reading(path).is_some()
+            || server_lists::is_list(path)
+            || pin_files::is_one(path))
 }
 
 fn ruled<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a str> {
@@ -151,7 +154,10 @@ fn languages<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a
 }
 
 pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
-    ruled(root, changes).next().is_some() || local_backend::reads(changes)
+    // A lost file of the pin is a finding too.
+    ruled(root, changes).next().is_some()
+        || changes.iter().any(|change| pin_files::is_one(&change.path))
+        || local_backend::reads(changes)
 }
 
 fn ending(path: &str) -> &str {
@@ -482,6 +488,7 @@ struct Judged {
     deploys: Weighed,
     self_starts: self_start::Weighed,
     servers: server_lists::Weighed,
+    pinned: Vec<(String, String)>,
 }
 
 impl Judged {
@@ -578,6 +585,8 @@ impl Judged {
         notes.extend(self.deploys.notes());
         notes.extend(self.self_starts.notes());
         notes.extend(self.servers.notes());
+        let told = self.pinned.iter();
+        notes.extend(told.map(|(file, why)| format!("{file}: {why}")));
         if self.old > 0 {
             let word = if self.old == 1 { "finding" } else { "findings" };
             notes.push(format!(
@@ -788,6 +797,10 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         &mut judged.findings,
         &mut judged.files,
     )?;
+    judged.pinned = pin_files::strange(run.root, run.base, run.changes)?;
+    for (file, _) in judged.pinned.clone() {
+        judged.block(&file, 1, pin_files::RULE);
+    }
     let body = judged.body(texts.len());
     Ok((written(&run, &body)?, judged.notes()))
 }
