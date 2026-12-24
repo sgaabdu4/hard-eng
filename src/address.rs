@@ -72,11 +72,42 @@ fn names_a_value(password: &str) -> bool {
     let is_name = !password.contains(|one: char| !one.is_ascii_uppercase() && one != '_');
     let is_secret = |word: &&str| ["PASS", "PASSWORD", "PASSWD", "PWD", "SECRET"].contains(word);
     (is_name && words.len() > 1 && words.iter().any(is_secret))
-        || (words.len() > 1
-            && words
-                .first()
-                .is_some_and(|word| word.eq_ignore_ascii_case("your")))
+        || words.split_first().is_some_and(|(first, rest)| {
+            let asked = |word: &&str| ASKED.iter().any(|one| word.eq_ignore_ascii_case(one));
+            first.eq_ignore_ascii_case("your") && !rest.is_empty() && rest.iter().all(asked)
+        })
 }
+
+/// The words that may follow `your-` in a request for a password. Any other word is a finding.
+const ASKED: [&str; 27] = [
+    "admin",
+    "app",
+    "database",
+    "db",
+    "here",
+    "key",
+    "mongo",
+    "mongodb",
+    "mysql",
+    "own",
+    "pass",
+    "passwd",
+    "password",
+    "pg",
+    "postgres",
+    "postgresql",
+    "pw",
+    "pwd",
+    "root",
+    "secret",
+    "secure",
+    "strong",
+    "super",
+    "token",
+    "user",
+    "username",
+    "value",
+];
 
 /// A value such as `${NAME}`, `<name>` or `%s`. In an address, `%` and two hex digits are one character.
 fn is_filled_in(password: &str) -> bool {
@@ -104,12 +135,25 @@ fn is_example_host(after: &str) -> bool {
     let host = after.strip_prefix('@').unwrap_or(after);
     let ends = |one: char| !one.is_ascii_alphanumeric() && !".-,".contains(one);
     let host = host.split(ends).next().unwrap_or_default();
-    EXAMPLE_HOSTS.iter().any(|name| {
-        let front = host.strip_suffix(name);
-        front
-            .is_some_and(|front| !front.contains(',') && (front.is_empty() || front.ends_with('.')))
+    !names_a_host(whole(after))
+        && EXAMPLE_HOSTS.iter().any(|name| {
+            let front = host.strip_suffix(name);
+            front.is_some_and(|front| {
+                !front.contains(',') && (front.is_empty() || front.ends_with('.'))
+            })
+        })
+}
+
+/// Whether a parameter names a host or a socket. A client goes there instead.
+fn names_a_host(address: &str) -> bool {
+    let mut parameters = address.split(['?', '&']).skip(1);
+    parameters.any(|one| {
+        let name = one.split('=').next().unwrap_or_default();
+        HOST_PARAMETERS.contains(&name)
     })
 }
+
+const HOST_PARAMETERS: [&str; 3] = ["host", "hostaddr", "socket"];
 
 /// The address with no port, because a port that is filled in later stops a URL reader. `None`:
 /// it names more than one host.
@@ -142,7 +186,7 @@ fn is_local_at(line: &str, start: usize, end: usize) -> Option<bool> {
     url.password()?;
     // A client takes the host or the socket that such a parameter names instead.
     let mut names = url.query_pairs().map(|(name, _)| name);
-    if names.any(|name| ["host", "hostaddr", "socket"].contains(&name.as_ref())) {
+    if names.any(|name| HOST_PARAMETERS.contains(&name.as_ref())) {
         return Some(false);
     }
     Some(match Host::parse(url.host_str()?).ok()? {
