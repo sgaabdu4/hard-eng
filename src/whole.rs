@@ -2,6 +2,7 @@ use crate::check::{self, Options};
 use crate::git::{self, Change, TreeHasher};
 use crate::own_rules;
 use crate::report::{Location, Outcome};
+use crate::unread::Unread;
 use crate::work::{self, CheckError, RunLedger, Summary, io};
 use crate::{jobs, origin};
 use serde_json::{Value, json};
@@ -21,6 +22,7 @@ struct Seen {
 /// Every file counts as new against the empty tree, so each finding is told and none is old.
 pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
+    refuse_records(&root, options)?;
     let base = git::compared(&root, &options.base)?.from;
     let changes = git::changes(&root, &base)?;
     let tree = TreeHasher::new(&root).hash()?;
@@ -64,7 +66,26 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     }
     let judged: Vec<&str> = ledger.outcomes.iter().map(|(job, _)| *job).collect();
     let files = u64::try_from(changes.len()).unwrap_or(u64::MAX);
-    seen.summary(&dir, files, &judged)
+    let unread = Unread::of(&root, &changes, &ledger.outcomes)?;
+    seen.summary(&dir, files, &judged, &unread)
+}
+
+/// Such records are files of the project, so each run would judge its own and stop.
+fn refuse_records(root: &Path, options: &Options) -> Result<(), CheckError> {
+    let folder = work::absolute(&options.records)?;
+    let inside = work::absolute(&options.root)?;
+    let within = folder
+        .strip_prefix(root)
+        .or_else(|_| folder.strip_prefix(&inside));
+    if let Ok(within) = within
+        && !git::is_ignored(root, within)?
+    {
+        return Err(CheckError(format!(
+            "the records folder {} is in the project, and Git does not ignore it. Next step: name a folder outside the project with --records, or add this one to .gitignore.",
+            git::shown(within)
+        )));
+    }
+    Ok(())
 }
 
 /// The rules need no package and no tool, so they also judge a project that the other jobs refuse.
@@ -131,12 +152,23 @@ impl Seen {
         *self.counts.entry(rule).or_default() += 1;
     }
 
-    fn summary(self, dir: &Path, files: u64, judged: &[&str]) -> Result<Summary, CheckError> {
+    fn summary(
+        self,
+        dir: &Path,
+        files: u64,
+        judged: &[&str],
+        unread: &Unread,
+    ) -> Result<Summary, CheckError> {
         let NotJudged {
-            notes,
-            files: unread,
+            mut notes,
+            files: mut in_part,
             rules,
         } = not_judged(dir)?;
+        notes.extend(unread.notes());
+        in_part.extend(unread.in_part.values().flatten().cloned());
+        let count = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
+        let (parts, none) = (count(in_part.len()), count(unread.by_no_job.len()));
+        let full = files.saturating_sub(parts).saturating_sub(none);
         let report = dir.join(REPORT);
         let body = json!({
             "files": files,
@@ -145,7 +177,10 @@ impl Seen {
             "findings": self.findings,
             "stopped": self.stopped,
             "not_judged": notes,
-            "files_not_judged_in_full": unread,
+            "files_judged_in_full": full,
+            "files_not_judged_in_full": parts,
+            "files_in_part": in_part,
+            "files_read_by_no_job": unread.by_no_job,
             "rules_not_judged": rules,
         });
         fs::write(&report, body.to_string()).map_err(io)?;
@@ -169,10 +204,9 @@ impl Seen {
             " The check is not complete, see each line with \"stopped\"."
         };
         lines.push(format!(
-            "hard-eng whole: {} in {}. Not judged in full: {} and {}. Jobs that ran: {names}.{cut} Tests and coverage are not part of this command. Report: {}",
+            "hard-eng whole: {}. {}: {full} judged in full, {parts} in part, {none} read by no job. {} not judged. Jobs that ran: {names}.{cut} Tests and coverage are not part of this command. Report: {}",
             some(total, "finding"),
             some(files, "file"),
-            some(unread, "file"),
             some(rules, "rule"),
             git::shown(&report)
         ));
@@ -183,7 +217,7 @@ impl Seen {
     }
 }
 
-fn some(count: u64, one: &str) -> String {
+pub(crate) fn some(count: u64, one: &str) -> String {
     let end = if count == 1 { "" } else { "s" };
     format!("{count} {one}{end}")
 }
@@ -192,7 +226,7 @@ fn some(count: u64, one: &str) -> String {
 #[derive(Default)]
 struct NotJudged {
     notes: Vec<String>,
-    files: u64,
+    files: BTreeSet<String>,
     rules: u64,
 }
 
@@ -225,7 +259,7 @@ fn not_judged(dir: &Path) -> Result<NotJudged, CheckError> {
     let count = |len: usize| u64::try_from(len).unwrap_or(u64::MAX);
     let noted = each("notes").filter_map(Value::as_str).map(str::to_owned);
     Ok(NotJudged {
-        files: count(files.len()),
+        files,
         rules: count(rules.len()),
         notes: noted.chain(rules).collect(),
     })

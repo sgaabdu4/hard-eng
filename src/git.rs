@@ -899,6 +899,15 @@ pub struct Selection {
     pub unknown: Vec<String>,
 }
 
+pub(crate) fn is_ignored(root: &Path, path: &Path) -> Result<bool, GitError> {
+    let args = ["check-ignore", "--quiet", "--", path_text(path)?];
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) {
+        return Ok(false);
+    }
+    succeeded(&args, output).map(|_| true)
+}
+
 /// The files that `.gitattributes` gives one of these marks.
 pub(crate) fn marked(
     root: &Path,

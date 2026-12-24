@@ -1391,6 +1391,31 @@ fn types_job(
     }
 
     if !refusals.is_empty() {
+        let mut more = 0;
+        // `check` keeps to the settings first. A run over the whole project tells each finding.
+        let told = if context.base == git::EMPTY_TREE {
+            compiled.as_slice()
+        } else {
+            &[]
+        };
+        for run in told {
+            match &run.verdict {
+                Outcome::Pass => {}
+                Outcome::Invalid(why) => refusals.push(refusal(
+                    run.file.clone(),
+                    format!("the result cannot be trusted: {why}"),
+                )),
+                Outcome::Findings { count, locations } => {
+                    more += count.saturating_sub(locations.len());
+                    for place in locations {
+                        if !refusals.contains(place) {
+                            refusals.push(place.clone());
+                        }
+                    }
+                    outputs.push(run.text.clone());
+                }
+            }
+        }
         let text: String = refusals
             .iter()
             .map(|place| format!("{} {}\n", place.file, place.rule.as_deref().unwrap_or("")))
@@ -1400,7 +1425,7 @@ fn types_job(
         return Ok(Job {
             name: NAME,
             outcome: Outcome::Findings {
-                count: refusals.len(),
+                count: refusals.len() + more,
                 locations: refusals,
             },
             skipped: false,

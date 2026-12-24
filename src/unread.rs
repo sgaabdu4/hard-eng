@@ -1,0 +1,137 @@
+use crate::git::Change;
+use crate::own_format::Split;
+use crate::report::Outcome;
+use crate::whole::some;
+use crate::work::{self, CheckError};
+use crate::{covered, graph, jobs, own_rules};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const NO_ANSWER: &str = "with no answer of the types job";
+const NO_PACKAGE: &str = "with no types job, no package owns it";
+const REFUSED: &str = "with no types job, the type settings of its package are refused";
+const TOOL: &str = "with no types job, a setting that a tool reads";
+const NO_ANALYZER: &str = "with no analyzer, it is in no app at the root";
+const NO_FORMAT: &str = "with no format, written by a tool or marked";
+
+/// The files of the project that no job read, and those that a job left out, by the reason.
+#[derive(Default)]
+pub(crate) struct Unread {
+    pub(crate) by_no_job: Vec<String>,
+    pub(crate) in_part: BTreeMap<&'static str, BTreeSet<String>>,
+}
+
+impl Unread {
+    pub(crate) fn of(
+        root: &Path,
+        changes: &[Change],
+        ran: &[(&'static str, Outcome)],
+    ) -> Result<Unread, CheckError> {
+        let told = |job: &str| {
+            ran.iter()
+                .find(|(name, _)| *name == job)
+                .map(|(_, told)| told)
+        };
+        let types = told(jobs::TYPES).filter(|told| !matches!(told, Outcome::Invalid(_)));
+        let packages = graph::packages(root);
+        let refused = refused_packages(types, &packages);
+        let sources = work::lintable(root, changes);
+        let mut found = Unread::default();
+        if told(jobs::FORMAT).is_some() {
+            for file in Split::of(root, &sources)?.left {
+                found.leave(NO_FORMAT, &file);
+            }
+        }
+        let sources: BTreeSet<String> = sources.into_iter().collect();
+        for path in changes
+            .iter()
+            .filter(|one| !one.deleted)
+            .map(|one| &one.path)
+        {
+            let is_ruled = told(jobs::OWN_RULES).is_some() && own_rules::is_ruled(path);
+            let is_dart = path.ends_with(".dart");
+            let has_analyzer = told(jobs::ANALYZE).is_some();
+            let is_script = sources.contains(path);
+            let has_script_job = [jobs::FORMAT, jobs::LINT, jobs::TYPES]
+                .iter()
+                .any(|job| told(job).is_some());
+            if !is_ruled && !(is_dart && has_analyzer) && !(is_script && has_script_job) {
+                found.by_no_job.push(path.clone());
+                continue;
+            }
+            if is_dart && !has_analyzer {
+                found.leave(NO_ANALYZER, path);
+            }
+            if is_script {
+                let why = match (types, graph::owner(packages.iter(), path)) {
+                    (None, _) => Some(NO_ANSWER),
+                    (_, None) => Some(NO_PACKAGE),
+                    (_, Some(package)) if refused.contains(package) => Some(REFUSED),
+                    (_, Some(package)) => covered::is_tool_config(package, path).then_some(TOOL),
+                };
+                if let Some(why) = why {
+                    found.leave(why, path);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn leave(&mut self, why: &'static str, file: &str) {
+        self.in_part.entry(why).or_default().insert(file.to_owned());
+    }
+
+    pub(crate) fn notes(&self) -> Vec<String> {
+        let mut endings: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+        for path in &self.by_no_job {
+            endings.entry(ending(path)).or_default().push(path);
+        }
+        let parts = self.in_part.iter().filter_map(|(why, files)| {
+            let first = files.first()?;
+            Some(format!(
+                "{} {why}: {}",
+                counted(files.len()),
+                named(first, files.len())
+            ))
+        });
+        let none = endings.iter().filter_map(|(ending, files)| {
+            let first = files.first()?;
+            Some(format!(
+                "{} read by no job: {ending}, {}",
+                counted(files.len()),
+                named(first, files.len())
+            ))
+        });
+        parts.chain(none).collect()
+    }
+}
+
+fn counted(files: usize) -> String {
+    some(u64::try_from(files).unwrap_or(u64::MAX), "file")
+}
+
+fn named(first: &str, count: usize) -> String {
+    let others = if count == 1 { "" } else { " and others" };
+    format!("{first}{others}")
+}
+
+fn ending(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.')
+        .map_or_else(|| "no ending".to_owned(), |(_, end)| format!(".{end}"))
+}
+
+/// A finding on a settings file has no line. The compiler then did not judge the package.
+fn refused_packages<'a>(
+    types: Option<&Outcome>,
+    packages: &'a BTreeSet<String>,
+) -> BTreeSet<&'a String> {
+    let Some(Outcome::Findings { locations, .. }) = types else {
+        return BTreeSet::new();
+    };
+    locations
+        .iter()
+        .filter(|place| place.line.is_none() && place.file.ends_with(".json"))
+        .filter_map(|place| graph::owner(packages.iter(), &place.file))
+        .collect()
+}
