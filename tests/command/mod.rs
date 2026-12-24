@@ -62,7 +62,7 @@ pub fn link_tools(tools: &Path) -> io::Result<()> {
 }
 
 fn data() -> io::Result<TempFolder> {
-    let data = TempFolder::create("test-data").map_err(io::Error::other)?;
+    let data = TempFolder::create("hard-eng-test-data").map_err(io::Error::other)?;
     link_tools(&data.path().join("hard-eng/tools"))?;
     Ok(data)
 }
