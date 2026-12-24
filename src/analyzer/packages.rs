@@ -31,6 +31,7 @@ pub(super) struct Packages {
     /// Each package folder as the list names it, with its real folder.
     pub(super) roots: BTreeMap<PathBuf, PathBuf>,
     real: BTreeSet<PathBuf>,
+    folders: BTreeMap<String, PathBuf>,
     libraries: BTreeMap<String, Url>,
     /// The folder of the list, which is the workspace root for Dart.
     holder: PathBuf,
@@ -57,6 +58,7 @@ impl Packages {
         let base = Url::from_file_path(holder.join(CONFIG)).map_err(|()| CONFIG)?;
         let mut roots = BTreeMap::new();
         let mut libraries = BTreeMap::new();
+        let mut folders = BTreeMap::new();
         for entry in config["packages"].as_array().ok_or("no package list")? {
             let uri = base
                 .join(entry["rootUri"].as_str().ok_or("missing package root")?)
@@ -83,6 +85,7 @@ impl Packages {
             if libraries.insert(name.to_owned(), library).is_some() {
                 return Err(format!("duplicate package {name}"));
             }
+            folders.insert(name.to_owned(), dir.clone());
             roots.insert(dir, real);
         }
         if !roots.contains_key(app) {
@@ -91,10 +94,27 @@ impl Packages {
         Ok(Self {
             real: roots.values().cloned().collect(),
             roots,
+            folders,
             libraries,
             holder: holder.to_owned(),
             top: top.to_owned(),
         })
+    }
+
+    fn built(&self) -> PathBuf {
+        self.holder.join(".dart_tool/build/generated")
+    }
+
+    /// Dart reads a file in the folder of build_runner as if it lay in its package.
+    pub(super) fn source(&self, file: &Path) -> Option<PathBuf> {
+        let rest = file.strip_prefix(self.built()).ok()?;
+        let name = rest.iter().next()?;
+        let folder = self.folders.get(name.to_str()?)?;
+        Some(folder.join(rest.strip_prefix(name).ok()?))
+    }
+
+    pub(super) fn in_repository(&self, path: &Path) -> bool {
+        path.starts_with(&self.top)
     }
 
     /// The real package folders outside the repository.
@@ -164,15 +184,50 @@ impl Packages {
         Ok(())
     }
 
+    /// Dart looks for the files that a manifest names, so each text that is a path out of the known folders counts.
+    fn manifest(&self, path: &Path) -> Result<(), Unnamed> {
+        let folder = path.parent().unwrap_or(path);
+        let manifest = yaml(path)?;
+        let mut pending = vec![&manifest];
+        while let Some(value) = pending.pop() {
+            match value {
+                Value::Sequence(values) => pending.extend(values),
+                Value::Mapping(values) => pending.extend(values.values()),
+                Value::Tagged(value) => pending.push(&value.value),
+                Value::String(text) if self.leads_out(folder, text) => {
+                    return Err(Repair::ProjectFile.refuse(format!(
+                        "{} names {text} outside analyzer inputs",
+                        git::shown(path)
+                    )));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn leads_out(&self, folder: &Path, text: &str) -> bool {
+        let joined = folder.join(text);
+        let mut plain = PathBuf::new();
+        for part in joined.components() {
+            if part == Component::ParentDir {
+                plain.pop();
+            } else {
+                plain.push(part);
+            }
+        }
+        [joined, plain].iter().any(|path| {
+            let known = path.ancestors().find(|place| place.exists());
+            known.is_none_or(|place| !self.covered(place))
+        })
+    }
+
     fn settings(&self, path: &Path, chain: &mut BTreeSet<PathBuf>) -> Result<Value, Unnamed> {
         let shown = git::shown(path);
         if !chain.insert(path.to_owned()) {
             return Err(Repair::Read.refuse(format!("{shown} includes itself")));
         }
-        let bytes = fs::read(path)
-            .map_err(|e| Repair::Read.refuse(format!("{shown} cannot be read: {e}")))?;
-        let settings: Value = yaml_serde::from_slice(&bytes)
-            .map_err(|_| Repair::Read.refuse(format!("{shown} cannot be read as YAML")))?;
+        let settings = yaml(path)?;
         for layer in layers(&settings) {
             let parts = layer.get("analyzer").map(layers).unwrap_or_default();
             for part in std::iter::once(layer).chain(parts) {
@@ -198,6 +253,14 @@ impl Packages {
         chain.remove(path);
         Ok(settings)
     }
+}
+
+fn yaml(path: &Path) -> Result<Value, Unnamed> {
+    let shown = git::shown(path);
+    let bytes =
+        fs::read(path).map_err(|e| Repair::Read.refuse(format!("{shown} cannot be read: {e}")))?;
+    yaml_serde::from_slice(&bytes)
+        .map_err(|_| Repair::Read.refuse(format!("{shown} cannot be read as YAML")))
 }
 
 fn list(value: Option<&Value>) -> &[Value] {
@@ -233,6 +296,7 @@ fn plugin(value: &Value) -> Option<String> {
 pub(super) struct Scope {
     app: PathBuf,
     excluded: Vec<PathBuf>,
+    built: PathBuf,
 }
 
 impl Scope {
@@ -240,6 +304,7 @@ impl Scope {
         let mut scope = Self {
             app: app.to_owned(),
             excluded: Vec::new(),
+            built: packages.built(),
         };
         let first = |dir: &Path| {
             dir.ancestors()
@@ -277,14 +342,78 @@ impl Scope {
         Ok(scope)
     }
 
-    pub(super) fn reads(&self, path: &Path) -> bool {
+    fn reads(&self, path: &Path) -> bool {
         path.strip_prefix(&self.app).is_ok_and(|rest| !hidden(rest))
             && !self.excluded.iter().any(|dir| path.starts_with(dir))
     }
 
-    /// The file that counts for the app itself was judged before.
-    pub(super) fn judge(&self, path: &Path, packages: &Packages) -> Result<(), Unnamed> {
-        if !path.ends_with(OPTIONS) || !self.reads(path) || path.parent() == Some(&self.app) {
+    /// Judges one entry of the repository and gives each Dart file that Dart reads there by itself.
+    pub(super) fn judge(
+        &self,
+        path: &Path,
+        is_link: bool,
+        packages: &Packages,
+        inspect: &mut dyn FnMut(&Path),
+    ) -> Result<(), Unnamed> {
+        let is_built = path.starts_with(&self.built);
+        if is_link && (is_built || self.built.starts_with(path)) {
+            return Err(Repair::Link.refuse(format!(
+                "{} is a link in the folder of built files",
+                git::shown(path)
+            )));
+        }
+        if !is_built && !self.reads(path) {
+            return Ok(());
+        }
+        if is_link && path.is_dir() {
+            return self.behind(path, packages, inspect);
+        }
+        if !is_built {
+            self.file(path, packages)?;
+        }
+        if path.extension().is_some_and(|ext| ext == "dart") {
+            inspect(path);
+        }
+        Ok(())
+    }
+
+    /// The walk notes a link and stays outside, but Dart goes in and reads each file at the place of the link.
+    fn behind(
+        &self,
+        folder: &Path,
+        packages: &Packages,
+        inspect: &mut dyn FnMut(&Path),
+    ) -> Result<(), Unnamed> {
+        let failed = |e: std::io::Error| {
+            Repair::Read.refuse(format!("{} cannot be read: {e}", git::shown(folder)))
+        };
+        for entry in fs::read_dir(folder).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let path = entry.path();
+            let kind = entry.file_type().map_err(failed)?;
+            if !self.reads(&path) {
+                continue;
+            }
+            if kind.is_dir() {
+                self.behind(&path, packages, inspect)?;
+            } else if kind.is_symlink() && path.is_dir() {
+                return Err(Repair::Link.refuse(format!(
+                    "{} is a folder link behind a link",
+                    git::shown(&path)
+                )));
+            } else {
+                self.judge(&path, false, packages, inspect)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The settings file that counts for the app itself was judged before.
+    fn file(&self, path: &Path, packages: &Packages) -> Result<(), Unnamed> {
+        if path.ends_with("pubspec.yaml") {
+            return packages.manifest(path);
+        }
+        if !path.ends_with(OPTIONS) || path.parent() == Some(&self.app) {
             return Ok(());
         }
         packages

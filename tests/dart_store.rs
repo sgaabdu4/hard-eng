@@ -509,6 +509,7 @@ fn files_behind_a_visible_link_are_judged_at_the_place_of_the_link() -> Fine {
     )?;
     project.refused(&["app/tool/shared/analysis_options.yaml", "outside/o.yaml"])?;
     fs::remove_file(root.join("shared/analysis_options.yaml"))?;
+    write(root, "shared/deep/s.dart", "int s = 2;\n")?;
     project.reused()?;
     symlink("deep", root.join("shared/again"))?;
     project.refused(&["app/tool/shared/again", "behind a link"])?;
