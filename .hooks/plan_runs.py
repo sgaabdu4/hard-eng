@@ -712,7 +712,7 @@ def active_plan_errors(
         newer_fields(sections, status, legacy=legacy, changed=changed, age=soft)
     )
     errors.extend(_answer_errors(content, changed, soft))
-    if changed:
+    if changed and re.search(r"\[[ xX]?\].*[-*+] \[[ xX]?\]", content):
         from plan_tests import joined_row_errors
 
         errors.extend(joined_row_errors(content))
