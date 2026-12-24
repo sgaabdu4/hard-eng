@@ -115,7 +115,7 @@ pub(super) fn lines(root: &Path, job: &Job) -> Result<Vec<String>, CheckError> {
         "generated files that Git ignores are"
     };
     let mut lines = vec![format!(
-        "{}: {} {word} missing, the first is {}. {step} {count} findings wait for that, see {}",
+        "{}: {} {word} missing, the first is {}. {step} {count} findings are not listed until then, see {}",
         job.name,
         ignored.len(),
         shown(first),
