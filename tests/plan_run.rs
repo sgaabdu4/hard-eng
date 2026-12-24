@@ -1346,6 +1346,47 @@ fn a_test_that_cannot_load_gets_the_ignored_source_files_on_both_sides() -> Test
     Ok(())
 }
 
+#[test]
+fn a_package_that_is_used_through_its_build_runs_with_a_build_of_each_side() -> Tested {
+    let project = |name: &str, script: &str| -> Result<(Project, String), Box<dyn Error>> {
+        let project = Project::new(name)?;
+        let manifest = format!(
+            "{{\"name\":\"@t/sum\",\"version\":\"1.0.0\",\"exports\":\"./dist/index.ts\"{script}}}\n"
+        );
+        let base = project.commit(&[
+            (".gitignore", "node_modules\ndist\n"),
+            ("packages/sum/package.json", &manifest),
+        ])?;
+        project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+        project.commit(&[(FIX, FIXED)])?;
+        Ok((project, base))
+    };
+    let dist = "packages/sum/dist/index.ts";
+    let build = ",\"scripts\":{\"build\":\"mkdir -p dist && cp index.ts dist/index.ts\"}";
+    let (built, base) = project("plan-built", build)?;
+    let first = "Each side ran the script build of packages/sum first";
+    let proved = ["row 1 (total-is-kept): proved; the test of", first];
+    built.write(&[(dist, FIXED)])?;
+    built.plan_from(&base, "verify")?.says(0, &proved);
+    built
+        .plan_from(&base, "verify")?
+        .says(0, &["the stored result"]);
+    fs::remove_dir_all(built.root.join("packages/sum/dist"))?;
+    built.plan_from(&base, "verify")?.says(0, &proved);
+
+    let (failing, base) = project("plan-build-fails", ",\"scripts\":{\"build\":\"exit 3\"}")?;
+    let cause = "the script build of packages/sum did not end well at the commit";
+    failing.plan_from(&base, "verify")?.says(1, &[cause]);
+
+    let (copied, base) = project("plan-build-unknown", "")?;
+    copied.write(&[(dist, FIXED)])?;
+    let told = copied.plan_from(&base, "verify")?;
+    let words = "the test passes, but both sides ran with a copy of 1 file that Git ignores (packages/sum/dist/index.ts)";
+    told.says(1, &[words, "a script build"]);
+    told.lacks(&["does not catch the fault"]);
+    Ok(())
+}
+
 /// A fault and its test, whose code imports a file that no commit holds.
 fn needs_a_file(
     name: &str,
