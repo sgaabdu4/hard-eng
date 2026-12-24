@@ -273,7 +273,7 @@ fn secrets_job(
         Ok(scanner) => scanner,
         Err(owed) => return Ok(Err(owed)),
     };
-    let earlier = git::earlier(run.root, run.base, run.passed)?;
+    let earlier = git::earlier(run.root, run.base, run.passed, run.changes)?;
     let scan = |added: &Added| scanner.scan(run.root, run.root, (added, &earlier));
     let (mut outcome, mut files) = scan(run.added)?;
     // A line that only the format changed brings no secret, so those files are read once more.
