@@ -646,3 +646,16 @@ The others have limits:
 - A changed runner image between the request and the push is not seen, because the parts do not run. The next request runs them on the new image.
 - A cache is found by its key. A request that changes only the cached paths in the workflow, and no lock file, finds the old key, so change the key with the paths.
 - A push of several requests at once, or of a commit with no request, runs both parts.
+## Limits of the free mockup
+
+- The rule of the real app is a note for the agent. No code tells a mockup from another page, so a page with no redesign line is published as it is. Only a page that says that the person asked is checked.
+- Code proves that the person typed the words, not that they ask for a redesign. A part of a sentence such as `redesign this page` is found in `do not redesign this page`.
+- Only the tool `Artifact` of Claude Code is judged. Codex and Antigravity have no such tool. A page that is published by another route, such as a tool of an MCP server or a shell command, is not seen.
+- Only the file in `tool_input.file_path` is read. A redesign line in a file of `files` is not seen, so such a page gets the note of the rule.
+- The session record of Claude Code is not a documented format. Its marks are read as the older Hard Eng reads them and as the program of Claude Code 2.1.358 names them; no real record was compared. An unknown mark of a client can let words of a client count, and a new form of a message or an answer can get a true quote refused. The client writes this file while it works, so words that were typed just now can be missing once.
+- A helper or another session whose words arrive as a plain message, with no tag, notice or `origin`, counts as the person. So does a session that an agent starts, such as `claude -p`.
+- A client that wraps each message of the person in a tag of its own, as a thread of a cloud project does, shows no typed words, so a free mockup is refused there.
+- A worker that gets the words of the person through another agent in another session must ask the person.
+- A prompt that another session scheduled is not seen as a prompt.
+- Words are compared with no difference in case, spaces, curly signs or HTML escapes of XML. An accent that is written as two signs in one text and as one in the other is another word, and the page is refused.
+- A wrapper of the person that runs `hard-eng hook` for `Bash` alone leaves no own group of install for `PreToolUse`, so no page call reaches the hook.
