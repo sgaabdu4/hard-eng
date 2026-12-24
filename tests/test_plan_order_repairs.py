@@ -24,6 +24,7 @@ TAX = "def test_tax():\n    assert True\n"
 TWO = "\n\ndef test_two():\n    assert True\n"
 SECOND = REGRESSION.replace("test_tax", "test_two")
 OLD, NEW = "tests/test_a.py", "tests/test_b.py"
+FEE = "src/fee.py"
 CALC, CALC_TEST = "src/calc.py", "tests/test_calc.py"
 
 Step = dict[str, str]
@@ -62,9 +63,9 @@ def verdicts(
     return found[0], found[1], replays
 
 
-def refusal(name: str, added: str, fixed: str) -> str:
+def refusal(name: str, added: str, fixed: str, path: str = TEST) -> str:
     return (
-        f"{PLAN}: regression first — `{TEST}::{name}` was added in commit "
+        f"{PLAN}: regression first — `{path}::{name}` was added in commit "
         f"{added[:12]}, with or after the fix in commit {fixed[:12]}; commit the "
         "failing test first: rebuild the branch so that this commit comes first, "
         "then push it again"
@@ -265,6 +266,72 @@ def test_a_test_that_did_not_only_move_is_a_new_test(
     move = {old: "\n", new: after, PLAN: fix_plan(moved_row(new, name))}
     fixed = steps(repository, move, {FIX: "TOTAL = 1\n"})[1]
     assert verdicts(repository, base, monkeypatch) == ("", "", [(name, fixed)])
+
+
+@pytest.mark.parametrize("fix_first", [True, False])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "the plan did not name it",
+        "the plan named it in no Regression row",
+        "the old file did not hold it",
+        "the body changed",
+        "the old file keeps it",
+        "the plan still names the old path",
+        "the row names another fixed file",
+    ],
+)
+def test_a_test_that_misses_one_fact_of_a_move_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str, fix_first: bool
+) -> None:
+    old, new = moved_row(OLD), moved_row(NEW)
+    logic = old.replace("Regression:", "Logic:")
+    start = {FIX: "TOTAL = 0\n", FEE: "FEE = 0\n", OLD: TAX, PLAN: fix_plan(old)}
+    move = {OLD: "\n", NEW: TAX, PLAN: fix_plan(new)}
+    changed: dict[str, tuple[Step, Step]] = {
+        "the plan did not name it": ({PLAN: fix_plan(moved_row(OLD, "test_z"))}, {}),
+        "the plan named it in no Regression row": ({PLAN: fix_plan(logic)}, {}),
+        "the old file did not hold it": ({OLD: "\n"}, {}),
+        "the body changed": ({}, {NEW: TAX.replace("True", "1 == 1")}),
+        "the old file keeps it": ({}, {OLD: TAX}),
+        "the plan still names the old path": ({}, {PLAN: fix_plan(f"{new}\n{logic}")}),
+        "the row names another fixed file": (
+            {},
+            {PLAN: fix_plan(new.replace(f"`{FIX}`", f"`{FIX}` and `{FEE}`"))},
+        ),
+    }
+    before, after = changed[case]
+    base = steps(repository, start | before)[0]
+    fix = {FIX: "TOTAL = 1\n"}
+    order = [fix, move | after] if fix_first else [move | after, fix]
+    first, second = steps(repository, *order)
+    said = refusal("test_tax", second, first, NEW)
+    assert verdicts(repository, base, monkeypatch) == (
+        (said, said, []) if fix_first else ("", "", [("test_tax", second)])
+    )
+
+
+def test_a_copy_of_a_test_for_another_file_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = "\n\ndef test_tax():\n    assert total(0) == 1\n"
+    old, new = moved_row(OLD), moved_row(NEW).replace(FIX, FEE)
+    base = steps(
+        repository,
+        {
+            FIX: "TOTAL = 0\n",
+            FEE: "FEE = 0\n",
+            OLD: f"from src.app import total{body}",
+            PLAN: fix_plan(old),
+        },
+    )[0]
+    fixed, copied = steps(
+        repository,
+        {FEE: "FEE = 1\n"},
+        {PLAN: fix_plan(f"{old}\n{new}"), NEW: f"from src.fee import total{body}"},
+    )
+    said = refusal("test_tax", copied, fixed, NEW)
+    assert verdicts(repository, base, monkeypatch) == (said, said, [])
 
 
 def calc_start(root: Path) -> str:
