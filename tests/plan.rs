@@ -1074,7 +1074,10 @@ fn a_path_that_is_not_valid_utf8_is_refused_by_its_escaped_bytes_in_every_plan_c
 #[test]
 fn a_widened_pick_with_no_package_to_run_is_refused() -> Result<(), Box<dyn Error>> {
     let mut repo = repo("plan-no-package", false)?;
-    commit_root_manifest(&mut repo, "{\"name\": \"root\", \"private\": true}\n")?;
+    commit_root_manifest(
+        &mut repo,
+        "{\"name\": \"root\", \"private\": true, \"workspaces\": [\"none/*\"]}\n",
+    )?;
     locks::commit_matching_lock(&mut repo)?;
     fs::write(repo.root.join("NOTES.md"), "words\n")?;
     let out = hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;

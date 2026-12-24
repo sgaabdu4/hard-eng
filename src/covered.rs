@@ -79,8 +79,10 @@ pub fn counted(packages: &std::collections::BTreeSet<&str>, path: &str) -> bool 
         && !is_test_file(path)
         && !has_modules_folder(path)
         && packages.iter().any(|package| {
-            path.strip_prefix(package)
-                .is_some_and(|rest| rest.starts_with('/'))
+            package.is_empty()
+                || path
+                    .strip_prefix(package)
+                    .is_some_and(|rest| rest.starts_with('/'))
         })
 }
 

@@ -1,4 +1,4 @@
-use crate::graph::Pick;
+use crate::graph::{self, ONE_PACKAGE, Pick};
 use serde::Deserialize;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -6,6 +6,7 @@ use std::io::ErrorKind;
 use std::path::Path;
 
 const FILE: &str = "hard-eng.json";
+const ROOT: &str = ".";
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -21,6 +22,16 @@ pub struct Project {
 pub struct DeployUnit {
     pub name: String,
     pub path: String,
+}
+
+impl DeployUnit {
+    fn package<'a>(&self, known: &'a BTreeSet<String>) -> Option<&'a String> {
+        if self.path == ROOT {
+            known.get(ONE_PACKAGE)
+        } else {
+            graph::owner(known.iter(), &self.path)
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -99,11 +110,8 @@ impl Project {
         let mut paths = BTreeSet::new();
         for unit in &project.deploy_units {
             let parts: Vec<&str> = unit.path.split('/').collect();
-            if unit.name.is_empty()
-                || parts
-                    .iter()
-                    .any(|part| part.is_empty() || *part == "." || *part == "..")
-            {
+            let is_outside = |part: &&str| part.is_empty() || *part == "." || *part == "..";
+            if unit.name.is_empty() || unit.path != ROOT && parts.iter().any(is_outside) {
                 return Err(ProjectError(format!(
                     "deploy unit {:?} needs a name and a path inside the project",
                     unit.name
@@ -119,13 +127,18 @@ impl Project {
         Ok(project)
     }
 
-    pub fn units_for(&self, pick: &Pick) -> Vec<&DeployUnit> {
+    /// `known` holds the package folders of the base and the head. A unit in a package goes with it, and a unit in none is always reached.
+    pub fn units_for(&self, pick: &Pick, known: &BTreeSet<String>) -> Vec<&DeployUnit> {
         match pick {
             Pick::All { .. } => self.deploy_units.iter().collect(),
             Pick::Some { entries, removed } => self
                 .deploy_units
                 .iter()
-                .filter(|unit| entries.contains_key(&unit.path) || removed.contains(&unit.path))
+                .filter(|unit| {
+                    unit.package(known).is_none_or(|package| {
+                        entries.contains_key(package) || removed.contains(package)
+                    })
+                })
                 .collect(),
         }
     }

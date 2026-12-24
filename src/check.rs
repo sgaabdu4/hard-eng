@@ -1,7 +1,7 @@
 use crate::booking::{self, Booking};
 use crate::covered;
 use crate::git::{self, AddedLine, Change, TreeHasher};
-use crate::graph::Pick;
+use crate::graph::{self, Pick};
 use crate::jobs;
 use crate::key;
 use crate::origin;
@@ -71,6 +71,7 @@ struct Context<'a> {
     lintable: Vec<String>,
     pick: Pick,
     head_packages: BTreeSet<String>,
+    is_emptied: bool,
 }
 
 struct Exec {
@@ -155,6 +156,7 @@ fn run_checks(
     );
     ledger.plan(&loaded.base, expected);
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
+    let is_emptied = loaded.is_emptied();
     let work::Loaded {
         root,
         base,
@@ -183,6 +185,7 @@ fn run_checks(
         lintable,
         pick,
         head_packages,
+        is_emptied,
     };
 
     let mut lines = Vec::new();
@@ -934,7 +937,7 @@ fn package_projects(
     refusals: &mut Vec<Location>,
     outputs: &mut Vec<String>,
 ) -> Result<Projects, CheckError> {
-    let root_file = format!("{package}/tsconfig.json");
+    let root_file = graph::join(package, "tsconfig.json");
     let mut found = Vec::new();
     let before = refusals.len();
     let shown = match settings_of(context, &root_file) {
@@ -971,7 +974,7 @@ fn package_projects(
         }
         let inside = covered::project_path(package, &raw).filter(|joined| {
             joined == package
-                || (joined.starts_with(&format!("{package}/"))
+                || ((package.is_empty() || joined.starts_with(&format!("{package}/")))
                     && owns(&context.head_packages, package, joined))
         });
         let Some(joined) = inside else {
@@ -982,7 +985,7 @@ fn package_projects(
             continue;
         };
         let target = if context.root.join(&joined).is_dir() {
-            format!("{joined}/tsconfig.json")
+            graph::join(&joined, "tsconfig.json")
         } else {
             joined
         };
@@ -1054,12 +1057,16 @@ fn types_job(
         .map(str::to_owned)
         .collect();
     let evidence = context.dir.join(TYPE_REPORT);
-    if packages.is_empty() && !context.pick.removed().is_empty() {
-        let gone: Vec<&str> = context.pick.removed().iter().map(String::as_str).collect();
+    if context.is_emptied || packages.is_empty() && !context.pick.removed().is_empty() {
+        let removed = context.pick.removed().iter().map(String::as_str);
+        let gone: Vec<&str> = match context.is_emptied {
+            true => vec![graph::shown(graph::ONE_PACKAGE)],
+            false => removed.collect(),
+        };
         fs::write(
             &evidence,
             format!(
-                "only removed packages are picked, so nothing is compiled: {}\n",
+                "only removed packages and packages with no source left are picked, so nothing is compiled: {}\n",
                 gone.join(", ")
             ),
         )
@@ -1085,7 +1092,7 @@ fn types_job(
         ));
     }
     for package in &packages {
-        let project = format!("{package}/tsconfig.json");
+        let project = graph::join(package, "tsconfig.json");
         if !git::is_project_file(&context.root, &project) {
             refusals.push(refusal(
                 project,

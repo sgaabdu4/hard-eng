@@ -152,6 +152,22 @@ pub struct Loaded {
     pub bunfigs: Vec<String>,
 }
 
+impl Loaded {
+    pub(crate) fn known_packages(&self) -> BTreeSet<String> {
+        let both = self.head_packages.union(&self.base_packages);
+        both.cloned().collect()
+    }
+
+    /// The project is one package and its last source file is gone, also from the disk, where Git can ignore it.
+    pub(crate) fn is_emptied(&self) -> bool {
+        self.head_packages.contains(graph::ONE_PACKAGE)
+            && !self.listed.iter().any(|file| is_own_source(file))
+            && !self.base_files.iter().any(|file| {
+                is_own_source(file) && fs::symlink_metadata(self.root.join(file)).is_ok()
+            })
+    }
+}
+
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
     let base = git::resolve(&root, base)?;
@@ -166,6 +182,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
+    refuse_no_source(&head_packages, &listed, &base_files)?;
     refuse_orphans(&root, &head_packages, &base_packages)?;
     refuse_other_bunfigs(&listed, &head_packages)?;
     Ok(Loaded {
@@ -267,6 +284,13 @@ fn refuse_nested_settings(
     Ok(())
 }
 
+/// The packages in a folder below the root.
+fn named(packages: &BTreeSet<String>) -> impl Iterator<Item = &String> {
+    packages
+        .iter()
+        .filter(|package| package.as_str() != graph::ONE_PACKAGE)
+}
+
 fn counted_bunfigs(
     root: &Path,
     packages: &BTreeSet<String>,
@@ -274,7 +298,7 @@ fn counted_bunfigs(
 ) -> Result<Vec<String>, CheckError> {
     let mut found = Vec::new();
     let places = std::iter::once(BUNFIG.to_owned())
-        .chain(packages.iter().map(|package| format!("{package}/{BUNFIG}")));
+        .chain(named(packages).map(|package| format!("{package}/{BUNFIG}")));
     for path in places {
         match fs::symlink_metadata(root.join(&path)) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
@@ -296,12 +320,53 @@ fn counted_bunfigs(
     Ok(found)
 }
 
+fn refuse_no_source(
+    packages: &BTreeSet<String>,
+    listed: &BTreeSet<String>,
+    base_files: &[String],
+) -> Result<(), CheckError> {
+    let is_one = packages.iter().map(String::as_str).eq([graph::ONE_PACKAGE]);
+    if is_one
+        && !listed
+            .iter()
+            .chain(base_files)
+            .any(|file| is_own_source(file))
+    {
+        return Err(CheckError(
+            "no package was found, so the program cannot choose what to run: the root package.json names no workspaces, and the project holds no JavaScript or TypeScript file. Next step: list the package folders in the workspaces field of the root package.json.".into(),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn is_own_source(file: &str) -> bool {
+    tsc::is_source(file) && !has_modules_folder(file)
+}
+
+/// A tool reads such a file at the root of a workspace too, for example `eslint.config.js`.
+pub(crate) fn is_root_settings(file: &str) -> bool {
+    !file.contains('/') && file.contains(".config.") && !crate::verify::is_test_file(file)
+}
+
 fn refuse_orphans(
     root: &Path,
     head: &BTreeSet<String>,
     base: &BTreeSet<String>,
 ) -> Result<(), CheckError> {
     for dir in base.difference(head) {
+        if dir == graph::ONE_PACKAGE {
+            let left = git::tree_files(root, dir)?.into_iter().find(|file| {
+                is_own_source(file)
+                    && !is_root_settings(file)
+                    && graph::owner(head.iter(), file).is_none()
+            });
+            if let Some(file) = left {
+                return Err(CheckError(format!(
+                    "the project root was one package and now has workspaces, but no package owns {file}, so its checks and tests would vanish. Next step: move it into a package folder, or delete it."
+                )));
+            }
+            continue;
+        }
         let left = git::tree_files(root, dir)?
             .into_iter()
             .any(|file| !has_modules_folder(&file) && graph::owner(head.iter(), &file).is_none());
