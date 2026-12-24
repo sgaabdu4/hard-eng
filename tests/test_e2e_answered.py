@@ -3,6 +3,7 @@
 import subprocess
 import sys
 
+import e2e_answered
 import pytest
 from conftest import SOURCE
 from e2e_accounts import hosted_spec_hits
@@ -34,8 +35,9 @@ def py(*lines: str, takes: str = "page: Page", kind: str = "def") -> str:
     return f"import playwright\n{kind} test_account({takes}) -> None:\n{body}"
 
 
-def hits(text: str) -> list[str]:
-    name = "e2e/test_account.py" if "def test_" in text else "e2e/account.spec.ts"
+def hits(text: str, spec: str = "") -> list[str]:
+    plain = "e2e/test_account.py" if "def test_" in text else "e2e/account.spec.ts"
+    name = spec or plain
     found = hosted_spec_hits({name: text}, hosted_all=True, hosted_dirs=set())
     for hit in found:
         assert hit.startswith(f"{name}:")
@@ -386,3 +388,315 @@ def test_the_reader_loads_only_for_a_test_with_a_route(case: str, loaded: int) -
         check=True,
     )
     assert done.stdout.strip() == str(loaded)
+
+
+ACT = 'page.getByRole("button", { name: "Change password" }).click()'
+WAIT = 'page.waitForResponse("**/api/password")'
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        (
+            'const password = page.getByLabel("New password");',
+            'await password.fill("tmp");',
+        ),
+        (f"await Promise.all([{WAIT}, {ACT}]);",),
+        (f"await Promise.all([{ACT}, {WAIT}]);",),
+        (f"const [reply] = await Promise.all([{WAIT}, {ACT}]);",),
+        ("await Promise.all([", f"  {WAIT},", f"  {ACT},", "]);"),
+        (
+            "await Promise.all([",
+            f"  {WAIT},",
+            "  page",
+            '    .getByRole("button", { name: "Change password" })',
+            "    .click(),",
+            "]);",
+        ),
+    ],
+)
+def test_a_locator_with_the_word_of_its_label_and_an_act_in_a_list_need_no_restore(
+    lines: tuple[str, ...],
+) -> None:
+    assert hits(js(ROUTE, *lines)) == []
+    assert len(hits(js(*lines))) == 1
+
+
+POPUP = f'page.waitForEvent("popup").then((popup) => popup{ACT[4:]})'
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        (f"await Promise.all([{WAIT}, other.{ACT.removeprefix('page.')}]);",),
+        ("await Promise.all([", f"  {WAIT},", f"  other{ACT[4:]},", "]);"),
+        (
+            'const password = other.getByLabel("New password");',
+            'await password.fill("tmp");',
+        ),
+        (
+            'const password = page.getByLabel("New password");',
+            'await other.password.fill("tmp");',
+        ),
+        (f"await Promise.all([{WAIT}, {POPUP}]);",),
+        (
+            "await Promise.all([",
+            f"  {WAIT},",
+            '  page.waitForEvent("popup").then((popup) =>',
+            f"    popup{ACT[4:]}),",
+            "]);",
+        ),
+        (f"await Promise.all([{WAIT}, page.ready && other{ACT[4:]}]);",),
+        (f"await Promise.all([{WAIT}, page.ready ? other{ACT[4:]} : 1]);",),
+        (f"await Promise.all([{WAIT}, (page.reload(), other{ACT[4:]})]);",),
+        (f"await Promise.all([{WAIT}, page.evaluate(other{ACT[4:]})]);",),
+        (f"await settle([{WAIT}, {ACT}]);",),
+        (f"await {POPUP};",),
+    ],
+)
+def test_an_act_in_a_list_or_on_a_name_that_is_not_of_the_page_keeps_the_finding(
+    lines: tuple[str, ...],
+) -> None:
+    assert len(hits(js(ROUTE, *lines))) == 1
+
+
+CY_NAME = "cypress/e2e/account.cy.ts"
+REPLY = 'cy.intercept("PUT", "/api/password", { statusCode: 200 });'
+SAVE = """cy.get('[aria-label="Update password"]').click();"""
+REVOKE_ALL = 'cy.contains("button", "Revoke all sessions").click();'
+SIGN_OUT_ALL = 'cy.contains("button", "Sign out everywhere").click();'
+
+
+def cy(*lines: str, hook: str = "", test: str = "it") -> str:
+    body = "".join(f"    {line}\n" for line in lines)
+    before = f"  beforeEach(() => {{\n    {hook}\n  }});\n" if hook else ""
+    return (
+        f'describe("account", () => {{\n{before}'
+        f'  {test}("changes", () => {{\n{body}  }});\n}});\n'
+    )
+
+
+def reply(*args: str) -> str:
+    return f"cy.intercept({', '.join(args)});"
+
+
+STATIC = "{ statusCode: 200 }"
+PATH = '"/api/password"'
+CY_ANSWERED = {
+    "method and address": cy('cy.visit("/account");', REPLY, SAVE),
+    "address alone": cy(reply(PATH, STATIC), SAVE),
+    "a body": cy(reply('"**/api/password"', "{ body: { ok: true } }"), SAVE),
+    "a fixture": cy(reply(PATH, '{ fixture: "reply.json" }'), SAVE),
+    "quoted keys": cy(reply(PATH, '{ "statusCode": 200, "delay": 10 }'), SAVE),
+    "an object over lines": cy(
+        'cy.intercept("POST", "/api/password", {\n'
+        "      statusCode: 201,\n"
+        "      headers: { a: `b` },\n"
+        "      body: [1, 2],\n"
+        "    });",
+        SAVE,
+    ),
+    "a lower-case method": cy(reply('"patch"', PATH, STATIC), SAVE),
+    "a name for the reply": cy(REPLY.removesuffix(";") + '.as("save");', SAVE),
+    "no semicolons": cy(
+        'cy.visit("/account")', REPLY.removesuffix(";"), SAVE.removesuffix(";")
+    ),
+    "each request": cy(reply('"**"', STATIC), SAVE),
+    "two replies": cy(reply('"/api/user"', "{ body: {} }"), REPLY, SAVE),
+    "specify": cy(REPLY, SAVE, test="specify"),
+    "only": cy(REPLY, SAVE, test="it.only"),
+    "other steps of Cypress": cy(
+        "cy.viewport(400, 800);",
+        'cy.visit("/account");',
+        REPLY,
+        "cy.findByRole(`form`).within(() => { cy.get(`input`).first().clear(); });",
+        "cy.get(`form`).should(`be.visible`).then(($form) => { "
+        "expect($form.length).to.equal(1); });",
+        SAVE,
+        "cy.contains(`Saved`).should(`exist`);",
+    ),
+    "plain values and functions written in place": cy(
+        REPLY,
+        'cy.contains("li", /saved/i, { timeout: 9000, log: false }).click({ force: true });',
+        'cy.get("li").each(async (row, index) => { expect(row).to.contain(index); });',
+        "cy.wrap([1, -2.5, null]).then({ timeout: 9 }, function (all) {});",
+        SAVE,
+    ),
+    "a typed field": cy(
+        REPLY, """cy.get('[aria-label="New password"]').type("tmp");"""
+    ),
+    "a reply that the test waits for": cy(
+        REPLY.removesuffix(";") + '.as("save");', SAVE, 'cy.wait("@save");'
+    ),
+}
+CY_REAL = {
+    "no reply": cy(SAVE),
+    "a spy": cy(reply(PATH), SAVE),
+    "a spy with a method": cy(reply('"PUT"', PATH), SAVE),
+    "a handler": cy(reply(PATH, "(req) => req.continue()"), SAVE),
+    "a handler that replies": cy(
+        reply(PATH, "(req) => req.reply({ statusCode: 200 })"), SAVE
+    ),
+    "a handler with a name": cy(reply(PATH, "answer"), SAVE),
+    "a later handler": cy(REPLY, reply(PATH, "(req) => req.continue()"), SAVE),
+    "a later spy": cy(REPLY, reply(PATH), SAVE),
+    "a handler after the reply": cy(reply(PATH, STATIC, "answer"), SAVE),
+    "a function in the object": cy(
+        reply(PATH, "{ body: (req) => req.continue() }"), SAVE
+    ),
+    "a spread": cy(reply(PATH, "{ statusCode: 200, ...rest }"), SAVE),
+    "another key": cy(reply(PATH, "{ statusCode: 200, times: 1 }"), SAVE),
+    "no reply key": cy(reply(PATH, "{ headers: { a: `b` } }"), SAVE),
+    "a route matcher": cy(
+        reply('{ method: "PUT", url: "/api/password" }', STATIC), SAVE
+    ),
+    "a GET reply": cy(reply('"GET"', PATH, STATIC), SAVE),
+    "another address": cy(reply('"/api/user"', STATIC), SAVE),
+    "a built address": cy(reply("`${api}/password`", STATIC), SAVE),
+    "a reply after the change": cy(SAVE, REPLY),
+    "a reply in a hook": cy(SAVE, hook=REPLY),
+    "a reply in a block": cy(f"if (ready) {{ {REPLY} }}", SAVE),
+    "a reply in a bare condition": cy(f"if (ready) {REPLY}", SAVE),
+    "a reply in a callback": cy(f"cy.wrap(1).then(() => {{ {REPLY} }});", SAVE),
+    "a reply with a chain": cy(REPLY.removesuffix(";") + ".then(send);", SAVE),
+    "a middleware in a hook": cy(
+        REPLY,
+        SAVE,
+        hook="cy.intercept({ url: `**`, middleware: true }, (req) => req.continue());",
+    ),
+    "a second real request": cy(
+        REPLY, SAVE, 'cy.request("PUT", "/api/user", { a: 1 });'
+    ),
+    "a task": cy(REPLY, SAVE, 'cy.task("seed");'),
+    "a command of the shell": cy(REPLY, SAVE, 'cy.exec("seed");'),
+    "a call of the window": cy(REPLY, "cy.window().invoke(`send`);", SAVE),
+    "a command of the project": cy(REPLY, "cy.apiSave();", SAVE),
+    "a command of the project before the act": cy(
+        REPLY, """cy.apiSave().get('[aria-label="Update password"]').click();"""
+    ),
+    "a command of the project after a query": cy(
+        REPLY, "cy.get(`form`).saveNow();", SAVE
+    ),
+    "a function of the file": cy(REPLY, "savePassword();", SAVE),
+    "a function of a helper": cy(REPLY, "api.savePassword();", SAVE),
+    "a helper with the name of a step": cy(REPLY, "api.submit();", SAVE),
+    "a function with the name of a step": cy(REPLY, "submit();", SAVE),
+    "a function in a callback": cy(
+        REPLY, "cy.get(`form`).then(() => { savePassword(); });", SAVE
+    ),
+    "a function by its name": cy(REPLY, "cy.get(`form`).then(savePassword);", SAVE),
+    "a function by its key": cy(REPLY, 'api["save"]();', SAVE),
+    "a function in a text": cy(REPLY, "cy.visit(`/x/${savePassword()}`);", SAVE),
+    "a function in the text of a step": cy(
+        REPLY, "cy.contains(`Saved ${savePassword()}`);", SAVE
+    ),
+    "a function with a tag": cy(REPLY, "send`/api/password`;", SAVE),
+    "a new object": cy(REPLY, "new Saver;", SAVE),
+    "a reply in a comment": cy(f"// {REPLY}", SAVE),
+    "a locator in a name": cy(
+        REPLY, 'const field = cy.get("[name=new-password]");', 'field.type("tmp");'
+    ),
+}
+
+
+# Each statement can call a function, or send a request, that this file does not show at the call.
+CY_UNREAD = (
+    "cy.wrap(1).then({ timeout: 9 }, savePassword);",
+    'cy.wrap(1).then(api["save"]);',
+    "cy.wrap(1).then(api.save);",
+    "cy.wrap(1).then(ready ? savePassword : other);",
+    "cy.wrap(1).then((savePassword));",
+    "cy.wrap(1).then(savePassword as any);",
+    "cy.wrap(1).then(api.save!);",
+    "cy.wrap(1).then(...steps);",
+    "cy.get(`li`).each(savePassword);",
+    "cy.get(`form`).within({ log: false }, savePassword);",
+    "cy.get(`form`).should(savePassword).and(savePassword);",
+    "cy.get(`form`).click({ save: savePassword });",
+    "cy.get(`form`).click({ savePassword });",
+    'cy.visit("/", { onBeforeLoad: savePassword });',
+    'cy.visit({ url: "/api/password", method: "POST", body: { a: 1 } });',
+    "cy.visit(address);",
+    'window.location.href = "/api/password/reset";',
+    'window["location"] = "/api/password/reset";',
+    'location = "/api/password/reset";',
+    "form.onsubmit = savePassword;",
+    "(api).submit();",
+    "api.cy.submit();",
+    "api.not.submit();",
+    'cy.request<User>("PUT", "/api/password", { a: 1 });',
+    'cy.request<User>({ method: "PUT", url: "/api/password" });',
+    'cy.task<void>("setPassword", "tmp");',
+    'savePassword<User>("tmp");',
+    'cy.apiSave<Reply<User>>("tmp");',
+    'api.save!("tmp");',
+    "cy.wrap(1).then<void>(savePassword);",
+    "cy.wrap(1).then(ändern);",
+)
+
+
+@pytest.mark.parametrize("line", CY_UNREAD)
+def test_a_cypress_step_with_a_value_that_the_test_does_not_show_keeps_the_finding(
+    line: str,
+) -> None:
+    assert hits(cy(REPLY, line, SAVE), CY_NAME) == ["5 mutates password"]
+
+
+def test_a_step_that_the_file_replaces_keeps_the_finding() -> None:
+    own = 'Cypress.Commands.overwrite("click", (click, row) => api.save(row));\n'
+    assert hits(own + cy(REPLY, SAVE), CY_NAME) == ["5 mutates password"]
+
+
+@pytest.mark.parametrize("case", CY_ANSWERED)
+def test_a_cypress_change_that_a_static_reply_answers_needs_no_restore(
+    case: str,
+) -> None:
+    assert hits(CY_ANSWERED[case], CY_NAME) == []
+    assert hits(CY_ANSWERED[case], "cypress/integration/account.spec.js") == []
+
+
+@pytest.mark.parametrize("case", CY_REAL)
+def test_a_cypress_change_that_can_reach_the_service_keeps_the_finding(
+    case: str,
+) -> None:
+    found = hits(CY_REAL[case], CY_NAME)
+    assert found
+    assert all(hit.endswith(" mutates password") for hit in found)
+
+
+@pytest.mark.parametrize(
+    ("change", "address", "found"),
+    [
+        (REVOKE_ALL, "revoke-sessions", []),
+        (REVOKE_ALL, "logout", ["4 mutates session"]),
+        (REVOKE_ALL, "sessions", ["4 mutates session"]),
+        (SIGN_OUT_ALL, "logout", []),
+        (SIGN_OUT_ALL, "revoke-sessions", ["4 mutates session"]),
+        ('cy.contains("Change role").click();', "users/7/role", []),
+        ('cy.contains("Change role").click();', "roles", ["4 mutates role"]),
+        ('cy.contains("Change role").click();', "password", ["4 mutates role"]),
+    ],
+)
+def test_a_cypress_reply_answers_only_the_change_of_its_address(
+    change: str, address: str, found: list[str]
+) -> None:
+    assert hits(cy(reply(f'"**/api/{address}"', STATIC), change), CY_NAME) == found
+
+
+def test_a_reply_with_a_function_keeps_the_finding() -> None:
+    call = 'cy.intercept("PUT", "/api/password", { body: (send) => send });'
+    assert hits(cy(call, SAVE), CY_NAME) == ["4 mutates password"]
+
+
+def test_a_long_file_has_its_texts_read_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    read = e2e_answered._string_literal_spans
+    seen: list[str] = []
+
+    def counted(text: str, suffix: str) -> tuple[tuple[int, int], ...]:
+        seen.append(suffix)
+        return read(text, suffix)
+
+    monkeypatch.setattr(e2e_answered, "_string_literal_spans", counted)
+    tests = cy(REPLY, SAVE) + cy("cy.get(`form`).submit();") * 30
+    assert hits(tests, CY_NAME) == []
+    assert len(seen) == 1
