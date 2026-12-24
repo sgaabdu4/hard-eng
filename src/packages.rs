@@ -4,6 +4,7 @@ use crate::plain;
 use crate::private::PrivateFolder;
 use crate::registry;
 use crate::repair::{self, Events};
+use crate::sealed;
 use crate::tools::sha256_hex;
 use crate::work;
 use serde::{Deserialize, Serialize};
@@ -453,9 +454,6 @@ pub struct Scanner<'a> {
 struct Record {
     sha256: String,
     confirmed: u64,
-    /// The hash of the index of package names, when there is one.
-    #[serde(default)]
-    names: Option<String>,
 }
 
 impl Scanner<'_> {
@@ -516,8 +514,8 @@ impl Scanner<'_> {
         complete(start(command)?, lock)
     }
 
-    /// The same answer from the records that name a package of the lock. `None`: there is no index
-    /// for the stored list, or the scanner reads the lock in another way than the program.
+    /// The same answer from the records that name a package of the lock. `None`: the stored list has
+    /// no index, or the scanner reads the lock in another way than the program.
     fn faults_in_part(
         &self,
         text: &str,
@@ -525,9 +523,7 @@ impl Scanner<'_> {
         start: &mut impl FnMut(Command) -> Result<Output, String>,
     ) -> Result<Option<Vec<Advisory>>, String> {
         let list = self.list_folder();
-        let wanted = record(&list).and_then(|record| record.names);
-        let index = fs::read(list.join(LIST_INDEX)).ok();
-        let Some(index) = index.filter(|index| Some(sha256_hex(index)) == wanted) else {
+        let Some(index) = record(&list).and_then(|record| index_of(&list, &record.sha256)) else {
             return Ok(None);
         };
         let other = lock.other.iter().map(|(name, _)| name.as_str());
@@ -557,6 +553,18 @@ impl Scanner<'_> {
     fn list_folder(&self) -> PathBuf {
         std::path::absolute(self.list).unwrap_or_else(|_| self.list.to_owned())
     }
+}
+
+/// The index of the package names in the stored list. `None`: the list has an unknown form, so only a
+/// scan with the whole list can judge.
+fn index_of(list: &Path, sha256: &str) -> Option<Vec<u8>> {
+    let file = list.join(LIST_INDEX);
+    if let Some(index) = sealed::kept(&file, sha256) {
+        return Some(index);
+    }
+    let index = fault_index::build(&fs::read(list.join(LIST_FILE)).ok()?).ok()?;
+    sealed::keep(&file, sha256, &index);
+    Some(index)
 }
 
 fn probe_lock() -> String {
@@ -730,12 +738,9 @@ fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Resu
             "the downloaded advisory list does not name the known bad package {name}@{version}"
         ));
     }
-    // Only a scan without the index is slower, so a list of an unknown form is no fault here.
-    let index = fault_index::build(&stored).ok();
     let record = serde_json::to_vec(&Record {
         sha256: sha256_hex(&stored),
         confirmed: seconds(now)?,
-        names: index.as_deref().map(sha256_hex),
     })
     .map_err(|error| error.to_string())?;
     let target = list.join(LIST_FILE);
@@ -743,12 +748,11 @@ fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Resu
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::rename(new.join(LIST_FILE), &target))
-        .and_then(|()| match index {
-            Some(index) => fs::write(list.join(LIST_INDEX), index),
-            None => Ok(()),
-        })
         .and_then(|()| fs::write(list.join(LIST_RECORD), record))
-        .map_err(not_stored)
+        .map_err(not_stored)?;
+    // The next check needs it. It makes it itself when it is missing.
+    index_of(list, &sha256_hex(&stored));
+    Ok(())
 }
 
 pub fn advisories(scanner: &Scanner, root: &Path, now: SystemTime) -> Checked<Advisory> {

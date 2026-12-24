@@ -394,18 +394,19 @@ fn a_scan_reads_only_the_part_of_the_list_that_names_the_packages() -> Fine {
     let silent = repo.run_with_env("check", &env)?;
     has(&silent, false, &["does not name the known bad package"]);
 
-    // With no index the whole list is read.
+    // An index that the program did not make for this list is made again.
     let index = list(&repo).join("npm-names.json");
-    assert!(index.exists());
-    fs::write(index, "{}")?;
+    let whole = fs::read(&index)?;
+    fs::write(&index, "{}")?;
     fs::remove_file(home.join("no-fault"))?;
     has(
         &repo.run_with_env("check", &env)?,
         false,
         &["GHSA-lodash", "GHSA-left-pad"],
     );
-    let all = "known.json one.json two.json three.json four.json ";
-    assert_eq!(read()?.lines().last(), Some(all));
+    let part = "known.json one.json two.json three.json ";
+    assert!(read()?.lines().any(|names| names == part));
+    assert_eq!(fs::read(&index)?, whole);
     Ok(())
 }
 
