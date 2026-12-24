@@ -378,11 +378,13 @@ impl Shop {
     }
 }
 
+type Lines = Arc<Mutex<Vec<String>>>;
+
 /// A registry of the project on this machine. It notes the first line of each request.
-fn plain() -> Result<(String, Arc<Mutex<Vec<String>>>), Box<dyn Error>> {
+fn plain() -> Result<(String, Lines), Box<dyn Error>> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let address = format!("http://{}/", listener.local_addr()?);
-    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let asked = Lines::default();
     let notes = Arc::clone(&asked);
     std::thread::spawn(move || {
         for mut stream in listener.incoming().map_while(Result::ok) {
