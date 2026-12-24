@@ -441,6 +441,20 @@ def test_the_note_reads_the_default_branch_before_a_left_over_main(
     assert note.startswith(f"Hard Eng update {NEXT} is already on origin/trunk;")
 
 
+def test_the_note_names_no_rebase_onto_a_branch_that_is_not_the_shipping_base(
+    repository: Path,
+) -> None:
+    """The project ships to develop, which this clone never fetched, and origin's default branch holds the update."""
+    hold_an_update(repository, Held("same", "ready"), "trunk")
+    git(repository, "update-ref", "refs/remotes/origin/trunk", BRANCH)
+    settings = repository / "hard-eng.gates.json"
+    named = json.loads(settings.read_text()) if settings.exists() else {}
+    named["shipping"] = {"base": "develop"}
+    settings.write_text(json.dumps(named))
+    note = update_runner.freshness_note(repository)
+    assert "git rebase" not in note and NEXT in note
+
+
 COUNT = """
 import sys
 sys.path.insert(0, sys.argv[1])
