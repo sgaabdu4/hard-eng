@@ -1790,6 +1790,18 @@ pub(crate) fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<Str
     Ok(paths_of(entries_between(root, from, to)?))
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Edit {
+    /// From the top of the repository, in the plain path form.
+    pub path: String,
+    /// A regular file on each side that has one.
+    pub is_plain: bool,
+    /// Only the content differs.
+    pub is_edit: bool,
+    /// The added and the removed lines, or none for a file that Git takes as binary.
+    pub lines: Option<(usize, usize)>,
+}
+
 /// The branch that HEAD names, or none for a detached HEAD.
 pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
     let args = ["symbolic-ref", "--quiet", "HEAD"];
