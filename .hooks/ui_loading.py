@@ -668,8 +668,22 @@ def held_by_action(bare: str, start: int) -> bool:
     return bool(uses) and all(in_button(bare, use, False, ACTION_TAG) for use in uses)
 
 
+def replaces_button(bare: str, code: str, start: int, dart: bool) -> bool:
+    """The mark is in the arm of a ternary whose other arm is a button (see `action_swap`)."""
+    for hit in QUESTION.finditer(bare, max(start - BUTTON_REACH, 0), start):
+        at = hit.start()
+        if NOT_TERNARY.match(bare, at + 1):
+            continue
+        colon = expression_end(bare, at + 1, ":;,")
+        end = expression_end(bare, colon + 1, ":;,")
+        arms = code[at + 1 : colon], code[colon + 1 : end]
+        if start < end and action_swap(*(arms if start < colon else arms[::-1]), dart):
+            return True
+    return False
+
+
 def shown_spinners(name: str, text: str, loaders: frozenset[str]) -> list[int]:
-    """The lines that show a spinner, or use a part of `loaders`, outside a button or a menu item."""
+    """The lines that show a spinner, or use a part of `loaders`, outside a button or a menu item and not in place of a button."""
     if not any(mark in text for mark in (*SPINNER_MARKS, *loaders)):
         return []
     code = blanked(text)
@@ -681,6 +695,8 @@ def shown_spinners(name: str, text: str, loaders: frozenset[str]) -> list[int]:
         sites += [hit.start() for hit in re.finditer(uses, code)]
     lines: set[int] = set()
     for start in sites:
+        if replaces_button(bare, code, start, dart):
+            continue
         if dart:
             if in_button(bare, start, True):
                 continue
