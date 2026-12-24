@@ -1,3 +1,4 @@
+use super::gather::{self, First};
 use super::linux;
 use super::processes::{self, Watch};
 use crate::limits::{Meter, Reached};
@@ -7,11 +8,12 @@ use process_wrap::std::{ChildWrapper, CommandWrap};
 use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
 use signal_hook::iterator::Signals;
 use std::collections::BTreeMap;
-use std::io::{self, Read};
+use std::fs::File;
+use std::io;
+use std::os::fd::OwnedFd;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -268,14 +270,19 @@ impl Tool {
             .stderr()
             .take()
             .ok_or_else(|| io::Error::other("missing stderr"))?;
-        let (stdout, stderr) = (reader(out)?, reader(err)?);
-        let stdout = self.received(&stdout, &reached)?;
-        let stderr = self.received(&stderr, &reached)?;
+        let pipes = [OwnedFd::from(out), OwnedFd::from(err)].map(|pipe| Some(File::from(pipe)));
+        let next = Instant::now() + self.pause();
+        let mut running = Running {
+            tool: &mut self,
+            reached: &reached,
+            next,
+        };
+        let [stdout, stderr] = gather::output(pipes, &mut running)?;
         let status = self.status(&reached)?;
         Ok(Output {
             status,
-            stdout: stdout?,
-            stderr: stderr?,
+            stdout,
+            stderr,
         })
     }
 
@@ -315,22 +322,6 @@ impl Tool {
         Ok(status)
     }
 
-    fn received(
-        &mut self,
-        pipe: &Receiver<io::Result<Vec<u8>>>,
-        reached: &impl Fn(u32) -> Option<Reached>,
-    ) -> io::Result<io::Result<Vec<u8>>> {
-        loop {
-            match pipe.recv_timeout(self.pause()) {
-                Ok(read) => return Ok(read),
-                Err(RecvTimeoutError::Timeout) => self.look(reached)?,
-                Err(RecvTimeoutError::Disconnected) => {
-                    return Err(io::Error::other("a reader of the tool stopped"));
-                }
-            }
-        }
-    }
-
     /// An error ends the wait, and dropping the tool then stops its whole group.
     fn look(&mut self, reached: &impl Fn(u32) -> Option<Reached>) -> io::Result<()> {
         if grace_end(self.group).is_some_and(|end| Instant::now() >= end) {
@@ -367,17 +358,38 @@ fn interrupted() -> io::Error {
     io::Error::new(io::ErrorKind::Interrupted, "tool interrupted")
 }
 
-/// Reads in a thread of its own, because a process outside the group can hold the pipe open after the end.
-fn reader(pipe: impl Read + Send + 'static) -> io::Result<Receiver<io::Result<Vec<u8>>>> {
-    let (send, receive) = channel();
-    std::thread::Builder::new().spawn(move || send.send(drain(pipe)))?;
-    Ok(receive)
+/// A tool while its output is read.
+struct Running<'a, R> {
+    tool: &'a mut Tool,
+    reached: &'a R,
+    next: Instant,
 }
 
-fn drain(mut pipe: impl Read) -> io::Result<Vec<u8>> {
-    let mut bytes = Vec::new();
-    pipe.read_to_end(&mut bytes)?;
-    Ok(bytes)
+impl<R: Fn(u32) -> Option<Reached>> First for Running<'_, R> {
+    /// After a signal the group has its grace time, so the output is read on as before.
+    fn has_ended(&mut self) -> io::Result<bool> {
+        if grace_end(self.tool.group).is_some() {
+            return Ok(false);
+        }
+        let child = self.tool.child.as_mut();
+        let child = child.ok_or_else(|| io::Error::other("tool already waited"))?;
+        Ok(child.try_wait()?.is_some())
+    }
+
+    fn look(&mut self) -> io::Result<()> {
+        if Instant::now() < self.next {
+            return Ok(());
+        }
+        self.next = Instant::now() + self.tool.pause();
+        self.tool.look(self.reached)
+    }
+
+    fn stop_rest(&mut self) {
+        if grace_end(self.tool.group).is_none() {
+            processes::stop(self.tool.id());
+            let _ = killpg(Pid::from_raw(self.tool.group), Signal::SIGKILL);
+        }
+    }
 }
 
 /// Waits until no process of the group runs or its grace time is over.

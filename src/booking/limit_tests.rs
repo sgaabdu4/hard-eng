@@ -138,10 +138,11 @@ fn an_endless_loop_reaches_the_limit_of_work_that_all_starts_share() -> Test {
 #[test]
 fn a_process_that_left_the_group_and_holds_the_output_does_not_hold_the_job() -> Test {
     let begun = std::time::Instant::now();
-    let told = reached(limited(60, 2, 60).output(shell(
-        "perl -MPOSIX -e 'setsid; exec @ARGV' sleep 60 & exit 0",
-    )))?;
-    assert_eq!(told.limit, limits::Limit::Silence);
+    let out = limited(60, 2, 60).output(shell(
+        "echo report; perl -MPOSIX -e 'setsid; exec @ARGV' sleep 60 & exit 0",
+    ))?;
+    assert!(out.status.success(), "{:?}", out.status);
+    assert_eq!(out.stdout, b"report\n");
     assert!(begun.elapsed() < Duration::from_secs(30));
     Ok(())
 }

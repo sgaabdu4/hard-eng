@@ -1,7 +1,10 @@
 //! A program that ends while a process that it left holds its output.
+use super::gather::{self, First};
 use super::{Hashing, output};
+use std::fs::File;
 use std::io;
-use std::process::{Command, Stdio};
+use std::os::fd::OwnedFd;
+use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// Far below the life of the processes that are left.
@@ -18,14 +21,17 @@ fn runs(pid: &str) -> bool {
 }
 
 fn last_word(bytes: &[u8]) -> String {
-    let text = String::from_utf8_lossy(bytes);
-    text.split_whitespace().last().unwrap_or_default().to_owned()
+    let mut words = bytes.rsplit(u8::is_ascii_whitespace);
+    let last = words.find(|word| !word.is_empty()).unwrap_or_default();
+    last.escape_ascii().to_string()
 }
 
 #[test]
 fn a_left_process_of_the_group_is_stopped_and_the_first_program_counts() -> io::Result<()> {
     let begun = Instant::now();
-    let out = Hashing::output(shell("echo report; echo trouble >&2; sleep 25 & echo $!; exit 3"))?;
+    let out = Hashing::output(shell(
+        "echo report; echo trouble >&2; sleep 25 & echo $!; exit 3",
+    ))?;
     assert!(begun.elapsed() < SOON, "{:?}", begun.elapsed());
     assert_eq!(out.status.code(), Some(3));
     assert!(out.stdout.starts_with(b"report\n"));
@@ -39,12 +45,13 @@ fn a_left_process_of_the_group_is_stopped_and_the_first_program_counts() -> io::
 #[test]
 fn a_left_process_that_writes_on_holds_the_run_only_for_seconds() -> io::Result<()> {
     let begun = Instant::now();
-    let script = "(i=0; while [ $i -lt 100 ]; do echo more; sleep 0.2; i=$((i+1)); done) & echo report";
+    let script =
+        "(i=0; while [ $i -lt 100 ]; do echo more; sleep 0.2; i=$((i+1)); done) & echo report";
     let out = Hashing::output(shell(script))?;
     assert!(begun.elapsed() < SOON, "{:?}", begun.elapsed());
     assert!(out.status.success());
-    let text = String::from_utf8_lossy(&out.stdout).into_owned();
-    assert!(text.lines().any(|line| line == "report"), "{text}");
+    let mut lines = out.stdout.split(|byte| *byte == b'\n');
+    assert!(lines.any(|line| line == b"report"));
     Ok(())
 }
 
@@ -77,5 +84,35 @@ fn a_start_of_git_ends_when_a_hook_left_a_process_with_the_output() -> io::Resul
     assert_eq!(out.status.code(), Some(4));
     assert!(out.stdout.starts_with(b"report\n"));
     Command::new("kill").arg(last_word(&out.stdout)).status()?;
+    Ok(())
+}
+
+/// A program that has ended, and a reader that comes to it only after the whole time.
+struct Slow(Child);
+
+impl First for Slow {
+    fn has_ended(&mut self) -> io::Result<bool> {
+        let has_ended = self.0.try_wait()?.is_some();
+        std::thread::sleep(Duration::from_secs(4));
+        Ok(has_ended)
+    }
+
+    fn look(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn a_slow_reader_loses_nothing_that_was_written_before_the_end() -> io::Result<()> {
+    let mut child = shell("head -c 60000 /dev/zero; sleep 25 & echo $! >&2")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take().map(OwnedFd::from).map(File::from);
+    let stderr = child.stderr.take().map(OwnedFd::from).map(File::from);
+    std::thread::sleep(Duration::from_millis(500));
+    let [out, err] = gather::output([stdout, stderr], &mut Slow(child))?;
+    Command::new("kill").arg(last_word(&err)).status()?;
+    assert_eq!(out.len(), 60_000);
     Ok(())
 }
