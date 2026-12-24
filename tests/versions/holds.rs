@@ -213,3 +213,55 @@ fn an_entry_that_is_not_understood_is_named_and_holds_nothing() -> Fine {
     assert!(all.ends_with(": 1 newest\n"), "{all}");
     Ok(())
 }
+
+#[test]
+fn another_date_or_reason_gives_a_hold_no_new_days() -> Fine {
+    let ground = late("hold-again")?;
+    let again = |until: &str, reason: &str| {
+        let mut entry = hold("late", "2.0.0", until);
+        entry["reason"] = json!(reason);
+        entry
+    };
+    let named = "package late is held until 2027-01-03, and that is more than 14 days after 2026-11-29, when it was added";
+    ground.hold(&[again("2026-12-13", "first")])?;
+    ground.commit_before(25)?;
+    // Between two holds the entry was gone for some days.
+    ground.hold(&[])?;
+    ground.commit_before(12)?;
+    ground.hold(&[again("2027-01-03", "second")])?;
+    ground.commit_before(4)?;
+    let (all, code) = ground.told()?;
+    assert!(all.contains(named), "{all}");
+    assert!(all.starts_with(OVERDUE), "{all}");
+    assert_eq!(code, Some(1));
+
+    // Another release is another hold.
+    let releases = [
+        ("1.0.0", MIDNIGHT - 90 * DAY),
+        ("2.1.0", MIDNIGHT - 9 * DAY),
+    ];
+    ground.answers("late", "2.1.0", &releases)?;
+    ground.refresh()?;
+    ground.hold(&[hold("late", "2.1.0", "2027-01-03")])?;
+    ground.commit_before(3)?;
+    let (all, code) = ground.told()?;
+    assert!(all.starts_with("held package late"), "{all}");
+    assert_eq!(code, Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_hold_that_a_second_branch_adds_again_counts_from_the_first_one() -> Fine {
+    let ground = late("hold-branches")?;
+    ground.git(&["branch", "side"])?;
+    ground.hold(&[hold("late", "2.0.0", "2027-01-03")])?;
+    ground.commit_before(20)?;
+    ground.git(&["switch", "-q", "side"])?;
+    ground.hold(&[hold("late", "2.0.0", "2027-01-03")])?;
+    ground.commit_before(4)?;
+    ground.git(&["merge", "-q", "-m", "both", "main"])?;
+    let (all, code) = ground.told()?;
+    assert!(all.contains("more than 14 days after 2026-12-04"), "{all}");
+    assert_eq!(code, Some(1));
+    Ok(())
+}
