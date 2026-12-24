@@ -1743,6 +1743,7 @@ fn a_new_bun_pin_misses_tests_and_coverage() -> Fine {
 }
 
 const CHECKED: &[&str] = &["js-lint", "js-format", "js-types"];
+const BOOKED: &[&str] = &["js-format", "js-lint", "js-types", "secrets"];
 
 fn check_store(repo: &Repo, hit: bool) -> Fine {
     if repo.records.exists() {
@@ -2871,7 +2872,7 @@ fn only_executed_jobs_book_and_ci_still_books_without_reusing_reports() -> Fine 
     let path = repo.xdg.join("hard-eng/bookings/table.json");
     for (cmd, names) in [
         ("verify", &["js-test", "changed-lines-covered"][..]),
-        ("check", CHECKED),
+        ("check", BOOKED),
     ] {
         let first = repo.told(cmd)?;
         assert!(first.status.success(), "{}", say(&first));
