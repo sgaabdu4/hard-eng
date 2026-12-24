@@ -4,8 +4,10 @@ mod linux;
 mod processes;
 mod share;
 mod signals;
+mod within;
 pub(crate) use processes::started_with;
 pub(crate) use signals::{Bound, Hashing, Tool as Program};
+pub(crate) use within::{fed, hurried, output, stopped_by_limit};
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 

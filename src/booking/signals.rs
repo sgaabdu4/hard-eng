@@ -144,7 +144,8 @@ impl Hashing {
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
-        Tool::spawn(command)?.wait()
+        let meter = super::within::meter(&command);
+        Tool::spawn(command)?.wait_within(&meter)
     }
 }
 
@@ -210,21 +211,6 @@ impl Tool {
             .try_wait()
     }
 
-    pub(super) fn wait(self) -> io::Result<Output> {
-        self.wait_until(|_| None)
-    }
-
-    pub(super) fn wait_within(self, meter: &Meter) -> io::Result<Output> {
-        let watch = Watch::default();
-        self.wait_until(|group| {
-            let seen = watch.look(group);
-            if seen.as_ref().is_some_and(|seen| seen.is_stirring) {
-                meter.stir();
-            }
-            meter.reached(seen.map(|seen| seen.used))
-        })
-    }
-
     pub(super) fn keep_within(&mut self, bound: Bound) {
         self.bound = Some(bound);
     }
@@ -251,7 +237,9 @@ impl Tool {
         Ok(())
     }
 
-    fn wait_until(mut self, reached: impl Fn(u32) -> Option<Reached>) -> io::Result<Output> {
+    pub(super) fn wait_within(mut self, meter: &Meter) -> io::Result<Output> {
+        let watch = Watch::default();
+        let reached = |group| watch.reached(group, meter);
         let child = self
             .child
             .as_mut()
@@ -267,6 +255,22 @@ impl Tool {
         let (stdout, stderr) = (reader(out)?, reader(err)?);
         let stdout = self.received(&stdout, &reached)?;
         let stderr = self.received(&stderr, &reached)?;
+        let status = self.status(&reached)?;
+        Ok(Output {
+            status,
+            stdout: stdout?,
+            stderr: stderr?,
+        })
+    }
+
+    /// The exit of a program with no pipes, under the limits.
+    pub(crate) fn exit_within(mut self, meter: &Meter) -> io::Result<ExitStatus> {
+        let watch = Watch::default();
+        self.status(&|group| watch.reached(group, meter))
+    }
+
+    /// After a signal the tool stays in place, so that dropping it gives the group its grace time.
+    fn status(&mut self, reached: &impl Fn(u32) -> Option<Reached>) -> io::Result<ExitStatus> {
         let mut pause = Duration::from_micros(200);
         let mut next = Instant::now() + self.pause();
         let status = loop {
@@ -278,7 +282,7 @@ impl Tool {
                 break status;
             }
             if Instant::now() >= next {
-                self.look(&reached)?;
+                self.look(reached)?;
                 next = Instant::now() + self.pause();
             }
             std::thread::sleep(pause);
@@ -292,11 +296,7 @@ impl Tool {
         state.groups.remove(&self.group);
         drop(state);
         self.child = None;
-        Ok(Output {
-            status,
-            stdout: stdout?,
-            stderr: stderr?,
-        })
+        Ok(status)
     }
 
     fn received(
@@ -318,7 +318,7 @@ impl Tool {
     /// An error ends the wait, and dropping the tool then stops its whole group.
     fn look(&mut self, reached: &impl Fn(u32) -> Option<Reached>) -> io::Result<()> {
         if grace_end(self.group).is_some_and(|end| Instant::now() >= end) {
-            linux::stop(self.id());
+            processes::stop(self.id());
             return Err(interrupted());
         }
         self.check_bound()?;

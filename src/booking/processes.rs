@@ -1,3 +1,4 @@
+use crate::limits::{Meter, Reached};
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::Pid;
 use std::cell::RefCell;
@@ -197,7 +198,15 @@ fn below(mut open: Vec<Row>, is_first: impl Fn(&Row) -> bool) -> Vec<Row> {
 }
 
 fn members(group: u32) -> Option<Vec<Row>> {
-    Some(below(rows()?, |row| row.group == group))
+    Some(below(rows()?, |row| {
+        row.pid == group || row.group == group
+    }))
+}
+
+/// Each process of the group and each one below them.
+pub(super) fn pids(group: u32) -> Vec<u32> {
+    let members = members(group).unwrap_or_default();
+    members.iter().map(|row| row.pid).collect()
 }
 
 fn end(pids: impl IntoIterator<Item = u32>) {
@@ -210,7 +219,7 @@ fn end(pids: impl IntoIterator<Item = u32>) {
 
 /// Stops the group and each process below it, also one with a group of its own.
 pub(super) fn stop(group: u32) {
-    end(members(group).unwrap_or_default().iter().map(|row| row.pid));
+    end(pids(group));
 }
 
 /// Stops each process below this one.
@@ -235,6 +244,15 @@ pub(super) struct Watch(RefCell<BTreeMap<u32, Duration>>);
 impl Watch {
     pub(super) fn look(&self, group: u32) -> Option<Seen> {
         Some(self.count(members(group)?, PARENT_KEEPS_TIME))
+    }
+
+    /// The limit that the tool has reached at this look.
+    pub(super) fn reached(&self, group: u32, meter: &Meter) -> Option<Reached> {
+        let seen = self.look(group);
+        if seen.as_ref().is_some_and(|seen| seen.is_stirring) {
+            meter.stir();
+        }
+        meter.reached(seen.map(|seen| seen.used))
     }
 
     fn count(&self, rows: Vec<Row>, parent_keeps_time: bool) -> Seen {

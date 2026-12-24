@@ -119,6 +119,8 @@ A job that the program books, such as `js-test` or `js-types`, has one set of li
 
 The program then stops the whole process group of the tool, and each process below it, before it removes a temporary folder, so the limit is the fault that is told. A process that left the group and still holds the output of the tool does not hold the job. After an interrupt, each group has 10 seconds from the signal to clean up. Then the whole group is ended, also a tool that ignores the signal, and the run ends as interrupted. A second interrupt ends it at once.
 
+Each start of Git, and each build of `apps`, has these limits too, each start on its own. The message names the command or the build. A start of Git that a limit stops first gets the signal that lets it remove its lock files.
+
 ## What a killed run leaves behind
 
 A run that is killed with no chance to act can leave processes, temporary folders and checkouts. The next `check`, `verify` or `format`, and each command that reads the working tree, ends and removes them first.
@@ -127,6 +129,7 @@ A run that is killed with no chance to act can leave processes, temporary folder
 - Each such tool gets the name of the record and the session of the run in the variable `HARD_ENG_RUN`, and the processes that the tool starts inherit it. A process is ended only when it names the record of a killed run and is still in that session. An interrupted run removes its record too.
 - A folder is removed only when its name is `hard-eng-<word>-<process ID>-<id>` or `analyzer-cache-<process ID>-<id>` with the exact ID form of the program, no process has that ID, the same account owns it, it is no link, and no run holds its lock. A link inside it is removed and never followed.
 - Git removes a checkout, so its list of checkouts holds no entry of the killed run. Entries of the person stay, also when their folder is away.
+- Each of these starts of Git gets 10 seconds, so a leftover that makes Git wait holds no run for long. The run then removes the folder and goes on.
 
 ## Scheduler
 
