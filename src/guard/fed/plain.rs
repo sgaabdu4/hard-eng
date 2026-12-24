@@ -253,10 +253,9 @@ fn head(ahead: &[Token<'_>], is_after: bool) -> usize {
 }
 
 fn head_rounds(word: &str, head: &[Token<'_>]) -> Rounds {
-    let compares = head.windows(2).any(|two| {
-        matches!(two, [Token::Sign('<' | '>'), after]
-            if !matches!(after, Token::Word("STDIN")) && *after != Token::Sign('>'))
-    });
+    let compares = head
+        .iter()
+        .any(|token| matches!(token, Token::Sign('<' | '>')));
     if ["while", "until"].contains(&word) {
         return if compares {
             Rounds::Unknown

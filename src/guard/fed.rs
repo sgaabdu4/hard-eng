@@ -234,6 +234,7 @@ impl<'t, 'n> Reader<'t, 'n> {
     fn note(&mut self, node: Node<'n>) {
         let (name, value) = match node.kind() {
             "variable_declarator" => (field(node, "name"), field(node, "value")),
+            "function_declaration" => (field(node, "name"), Some(node)),
             "assignment" | "assignment_expression" => (field(node, "left"), field(node, "right")),
             "for_in_statement" | "for_in_clause" => (field(node, "left"), None),
             "for_statement" if self.is_python => (field(node, "left"), None),
@@ -524,9 +525,21 @@ impl<'t, 'n> Reader<'t, 'n> {
                 number(given.get(1).copied())
             }
             "setTimeout" => Some(number(first)?),
+            _ if self.is_wait(called) => number(first),
             _ => return None,
         };
         Some(milliseconds.map_or(UNKNOWN_SECONDS, |number| number / 1000.0))
+    }
+
+    /// True for a function of the program with one parameter that makes a promise with `setTimeout`.
+    fn is_wait(&self, name: &str) -> bool {
+        let Some(function) = self.given.get(name).copied().flatten() else {
+            return false;
+        };
+        let is_function = field(function, "body").is_some();
+        let parameters = field(function, "parameters").map_or(1, |all| named(all).len());
+        let text = self.slice(function);
+        is_function && parameters == 1 && text.contains("Promise(") && text.contains("setTimeout(")
     }
 
     /// True for the function that ends the promise, and for one that starts with a call of it.
