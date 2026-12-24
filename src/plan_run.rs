@@ -19,6 +19,8 @@ use std::process::ExitCode;
 
 pub struct Config {
     pub root: PathBuf,
+    /// The folder of the person, with the files that Git ignores. `root` can be a new checkout.
+    pub disk: PathBuf,
     pub base: String,
     /// From the root, in the plain path form.
     pub file: String,
@@ -70,6 +72,7 @@ pub(crate) fn run_and_name_copies(
     }
     let verifying = Verifying {
         root: &root,
+        disk: &config.disk,
         base: &base,
         file: &config.file,
         text: &text,
@@ -255,6 +258,7 @@ fn criteria_faults(reading: &Reading) -> Vec<String> {
 
 struct Verifying<'a> {
     root: &'a Path,
+    disk: &'a Path,
     base: &'a str,
     file: &'a str,
     text: &'a str,
@@ -436,8 +440,9 @@ impl Verifying<'_> {
             );
         }
         let landed: Vec<String> = self.landings.iter().map(|one| one.commit.clone()).collect();
+        let folders = (self.root, self.disk);
         let (faults, proved) =
-            service::lines(self.root, &landed, self.base, self.file, self.text, reading)?;
+            service::lines(folders, &landed, self.base, self.file, self.text, reading)?;
         judged.faults.extend(faults);
         judged.settled.extend(proved);
         if regressions.is_empty() {
@@ -765,8 +770,10 @@ pub(crate) fn parse(words: &[&str]) -> Result<Config, String> {
             ));
         }
     };
+    let root = PathBuf::from(root.unwrap_or("."));
     Ok(Config {
-        root: PathBuf::from(root.unwrap_or(".")),
+        disk: root.clone(),
+        root,
         base: base.ok_or("--base is required")?.to_owned(),
         file: file.to_owned(),
         moment,

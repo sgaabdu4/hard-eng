@@ -285,7 +285,7 @@ fn proved(found: &Record, row: &ServiceRow<'_>, target: &str) -> String {
 
 /// The lines of the rows that are not proved, and the lines of those that are.
 pub(crate) fn lines(
-    root: &Path,
+    (root, disk): (&Path, &Path),
     landed: &[String],
     base: &str,
     file: &str,
@@ -294,7 +294,7 @@ pub(crate) fn lines(
 ) -> Result<(Vec<String>, Vec<String>), CheckError> {
     let asked = Asked {
         root,
-        disk: root,
+        disk,
         landed,
         base,
         file,
