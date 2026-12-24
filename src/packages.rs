@@ -1,7 +1,8 @@
 use crate::git::{self, Between};
 use crate::plain;
+use crate::private::PrivateFolder;
 use crate::tools::sha256_hex;
-use crate::work::{self, TempFolder};
+use crate::work;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -489,22 +490,22 @@ fn usable(list: &Path, now: SystemTime) -> Result<(), String> {
 /// and no name from a project goes with it.
 pub fn refresh(scanner: &Scanner, now: SystemTime) -> Result<(), String> {
     let list = scanner.list_folder();
-    let new = list.join(format!("new-{}", std::process::id()));
-    let done = download(scanner, &list, &new, now);
-    let _ = fs::remove_dir_all(&new);
-    done
+    let new = PrivateFolder::create(&list, "new").map_err(not_stored)?;
+    download(scanner, &list, new.path(), now)
+}
+
+fn not_stored(error: std::io::Error) -> String {
+    format!("the advisory list cannot be stored: {error}")
 }
 
 fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Result<(), String> {
-    let failed = |error: std::io::Error| format!("the advisory list cannot be stored: {error}");
     let (name, version) = KNOWN_BAD;
     let text = format!(
         r#"{{"lockfileVersion": 2, "workspaces": {{"": {{}}}}, "packages": {{"{name}": ["{name}@{version}", "", {{}}, "sha512-probe"]}}}}"#
     );
     let probe = new.join("probe");
-    let _ = fs::remove_dir_all(new);
-    fs::create_dir_all(&probe).map_err(failed)?;
-    fs::write(probe.join(LOCK), &text).map_err(failed)?;
+    fs::create_dir_all(&probe).map_err(not_stored)?;
+    fs::write(probe.join(LOCK), &text).map_err(not_stored)?;
     let fetch = [
         "--offline-vulnerabilities",
         "--download-offline-databases",
@@ -544,7 +545,7 @@ fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Resu
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::rename(new.join(LIST_FILE), &target))
         .and_then(|()| fs::write(list.join(LIST_RECORD), record))
-        .map_err(failed)
+        .map_err(not_stored)
 }
 
 pub fn advisories(scanner: &Scanner, root: &Path, now: SystemTime) -> Checked<Advisory> {
@@ -816,9 +817,11 @@ fn fixes(
 ) -> Result<BTreeSet<(String, String)>, String> {
     let list = scanner.list_folder();
     usable(&list, now)?;
-    let folder = TempFolder::create("base-lock").map_err(|error| error.0)?;
-    fs::write(folder.path().join(LOCK), base_text)
-        .map_err(|error| format!("the base lock cannot be stored: {error}"))?;
+    let stored = PrivateFolder::create(&git::temp_dir(), "hard-eng-base-lock").and_then(|folder| {
+        fs::write(folder.path().join(LOCK), base_text)?;
+        Ok(folder)
+    });
+    let folder = stored.map_err(|error| format!("the base lock cannot be stored: {error}"))?;
     let before = scanner.complete(folder.path(), &list, base)?;
     let after = scanner.complete(root, &list, head)?;
     let mut fixes = BTreeSet::new();

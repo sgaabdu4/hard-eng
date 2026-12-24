@@ -1,7 +1,8 @@
 use crate::git::{self, Added};
 use crate::plain;
+use crate::private::PrivateFolder;
 use crate::report::{Location, Outcome};
-use crate::work::{self, TempFolder};
+use crate::work;
 use flate2::read::MultiGzDecoder;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -381,7 +382,8 @@ pub fn scan(scanner: &Path, root: &Path, added: &Added) -> Outcome {
 
 // The scanner sees only copies: no setting, ignore file or skipped path of the project reaches it.
 fn scanned(scanner: &Path, root: &Path, added: &Added) -> Result<Places, String> {
-    let temp = TempFolder::create("secrets").map_err(|error| error.0)?;
+    let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
+        .map_err(|error| format!("there is no folder for the copies: {error}"))?;
     let files = copy_changes(root, added, temp.path())?;
     if files.is_empty() {
         return Ok(Places::new());
