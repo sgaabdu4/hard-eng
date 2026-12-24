@@ -1,3 +1,4 @@
+use super::disk::Scope;
 use super::{BTreeSet, Disk, Path, PathBuf, Unnamed, fs, regular_files, settings};
 use crate::work::{TempFolder, tool_command};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -71,7 +72,14 @@ impl Project {
     fn read(&self) -> Result<(), Unnamed> {
         let closure = BTreeSet::from(["start".to_owned()]);
         settings(&self.root, ["start"].into_iter(), &closure)?;
-        let disk = Disk::tree(&self.top, Path::new("app"), None)?;
+        let disk = Disk::tree(
+            &Scope {
+                root: &self.top,
+                prefix: Path::new("app"),
+                checkouts: None,
+            },
+            None,
+        )?;
         disk.fault().cloned().map_or(Ok(()), Err)
     }
 

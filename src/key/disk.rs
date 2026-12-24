@@ -5,7 +5,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 mod settings;
@@ -250,13 +250,19 @@ impl Disk {
         if has_package && !installed(project, &root) {
             return Err(Repair::Install.refuse("nothing is installed"));
         }
-        Self::tree(&root, prefix, store)
+        let common = git::common_dir(project).map_err(|e| unnamed(e.0))?;
+        let place = Scope {
+            root: &root,
+            prefix,
+            checkouts: Some(common.canonicalize().unwrap_or(common).join("worktrees")),
+        };
+        Self::tree(&place, store)
     }
 
-    pub(super) fn tree(root: &Path, prefix: &Path, store: Option<&Store>) -> Result<Self, Unnamed> {
-        let (mut disk, entries) = Self::scan(root, prefix, store, |_| Ok(()))?;
-        disk.prefix = text_of(prefix)?.to_owned();
-        disk.verdicts = settings::verdicts(root, &disk.prefix, &entries)?;
+    pub(super) fn tree(place: &Scope<'_>, store: Option<&Store>) -> Result<Self, Unnamed> {
+        let (mut disk, entries) = Self::scan(place, store, |_| Ok(()))?;
+        disk.prefix = text_of(place.prefix)?.to_owned();
+        disk.verdicts = settings::verdicts(place.root, &disk.prefix, &entries)?;
         Ok(disk)
     }
 
@@ -277,15 +283,15 @@ impl Disk {
         store: Option<&Store>,
         validate: impl FnMut(&Path) -> Result<(), Unnamed>,
     ) -> Result<String, Unnamed> {
-        Self::scan(root, Path::new(""), store, validate).map(|(disk, _)| disk.digest)
+        Self::scan(&Scope::plain(root), store, validate).map(|(disk, _)| disk.digest)
     }
 
     fn scan(
-        root: &Path,
-        prefix: &Path,
+        place: &Scope<'_>,
         store: Option<&Store>,
         mut validate: impl FnMut(&Path) -> Result<(), Unnamed>,
     ) -> Result<(Self, Vec<Entry>), Unnamed> {
+        let Scope { root, prefix, .. } = *place;
         let started = std::time::Instant::now();
         let path = store.map(|s| s.stats(root));
         let mut current = Index::start(text_of(prefix)?.to_owned());
@@ -296,7 +302,7 @@ impl Disk {
             } else {
                 0
             };
-            walk(root, prefix, "", &mut current.entries, workers)?;
+            walk(place, "", &mut current.entries, workers)?;
             for entry in &current.entries {
                 validate(Path::new(&entry.path))?;
             }
@@ -383,6 +389,52 @@ fn in_parallel(
     })
 }
 
+pub(super) struct Scope<'a> {
+    pub(super) root: &'a Path,
+    pub(super) prefix: &'a Path,
+    /// Where Git keeps the linked checkouts of the repository. Without it each nested repository is refused.
+    pub(super) checkouts: Option<PathBuf>,
+}
+
+enum Nested {
+    /// Another working tree of the same repository.
+    Checkout,
+    Repository,
+}
+
+impl<'a> Scope<'a> {
+    fn plain(root: &'a Path) -> Self {
+        Self {
+            root,
+            prefix: Path::new(""),
+            checkouts: None,
+        }
+    }
+
+    fn nested(&self, git: &Path) -> Option<Nested> {
+        let checkouts = self.checkouts.as_deref()?;
+        let kind = fs::symlink_metadata(git).ok()?;
+        if kind.is_dir() {
+            let head = fs::symlink_metadata(git.join("HEAD")).ok()?;
+            return head.is_file().then_some(Nested::Repository);
+        }
+        if !kind.is_file() {
+            return None;
+        }
+        let text = fs::read_to_string(git).ok()?;
+        let place = text
+            .strip_prefix("gitdir: ")?
+            .trim_end_matches(['\n', '\r']);
+        let place = git.parent()?.join(place).canonicalize().ok();
+        let is_linked = place.as_deref().and_then(Path::parent) == Some(checkouts);
+        Some(if is_linked {
+            Nested::Checkout
+        } else {
+            Nested::Repository
+        })
+    }
+}
+
 /// Each Python virtual environment links its interpreter from outside. The size and the times of that file name it.
 fn is_interpreter(folder: &Path, name: &str) -> bool {
     name.starts_with("python")
@@ -393,12 +445,12 @@ fn is_interpreter(folder: &Path, name: &str) -> bool {
 }
 
 fn walk(
-    root: &Path,
-    prefix: &Path,
+    place: &Scope<'_>,
     dir: &str,
     entries: &mut Vec<Entry>,
     workers: usize,
 ) -> Result<(), Unnamed> {
+    let Scope { root, prefix, .. } = *place;
     let mut folders = Vec::new();
     let mut remaining = FILE_BATCH;
     let error = |e| {
@@ -407,8 +459,22 @@ fn walk(
             git::shown(&root.join(dir))
         ))
     };
-    for entry in fs::read_dir(root.join(dir)).map_err(error)? {
-        let entry = entry.map_err(error)?;
+    let listing: Vec<_> = fs::read_dir(root.join(dir))
+        .and_then(Iterator::collect)
+        .map_err(error)?;
+    let nested = listing
+        .iter()
+        .find(|entry| !dir.is_empty() && entry.file_name() == ".git")
+        .and_then(|entry| place.nested(&entry.path()));
+    if let Some(Nested::Checkout) = nested {
+        entries.push(Entry {
+            path: join(dir, ".git"),
+            stat: None,
+            value: "checkout".to_owned(),
+        });
+        return Ok(());
+    }
+    for entry in listing {
         let name = entry
             .file_name()
             .into_string()
@@ -417,6 +483,14 @@ fn walk(
             continue;
         }
         let path = join(dir, &name);
+        if name == ".git" && nested.is_some() {
+            entries.push(Entry {
+                path,
+                stat: None,
+                value: "repository".to_owned(),
+            });
+            continue;
+        }
         if crate::plain::is_git(&name) {
             return Err(
                 Repair::Nested.refuse(format!("{path} makes a submodule or nested repository"))
@@ -427,7 +501,7 @@ fn walk(
             if workers > 1 {
                 folders.push(path.clone());
             } else {
-                walk(root, prefix, &path, entries, workers)?;
+                walk(place, &path, entries, workers)?;
             }
             "folder".to_owned()
         } else if kind.is_symlink() {
@@ -470,7 +544,7 @@ fn walk(
     }
     if folders.is_empty() || folders.len() < workers {
         for folder in folders {
-            walk(root, prefix, &folder, entries, workers)?;
+            walk(place, &folder, entries, workers)?;
         }
         return Ok(());
     }
@@ -480,7 +554,7 @@ fn walk(
             tasks.push(scope.spawn(move || {
                 let mut found = Vec::new();
                 for folder in chunk {
-                    walk(root, prefix, folder, &mut found, 1)?;
+                    walk(place, folder, &mut found, 1)?;
                 }
                 Ok::<_, Unnamed>(found)
             }));
@@ -517,8 +591,8 @@ mod tests {
             fs::write(part(file), "{}")?;
         }
         fs::write(part("tsconfig.json"), r#"{"extends":"./base.json"}"#)?;
-        let (_, entries) =
-            super::Disk::scan(&root, "".as_ref(), None, |_| Ok(())).map_err(|error| error.0)?;
+        let (_, entries) = super::Disk::scan(&super::Scope::plain(&root), None, |_| Ok(()))
+            .map_err(|error| error.0)?;
         let judge = || super::settings::verdicts(&root, "", &entries).err();
         assert_eq!(judge(), None);
         for file in files {
@@ -731,7 +805,7 @@ mod tests {
             fs::write(root.join(i.to_string()), "old")?;
         }
         let mut entries = Vec::new();
-        super::walk(&root, std::path::Path::new(""), "", &mut entries, 1).map_err(|e| e.0)?;
+        super::walk(&super::Scope::plain(&root), "", &mut entries, 1).map_err(|e| e.0)?;
         assert_eq!(entries.len(), 300);
         let late = entries.last().ok_or("empty install")?;
         assert!(late.needs_stat(), "no deferred file after the first batch");
@@ -789,9 +863,16 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(2100));
         let store = super::Store::new(folder.path().join("store"));
         let digest = |prefix: &str, cache| {
-            super::Disk::scan(&root, std::path::Path::new(prefix), cache, |_| Ok(()))
-                .map(|(disk, _)| disk.digest)
-                .map_err(|e| e.0)
+            super::Disk::scan(
+                &super::Scope {
+                    prefix: std::path::Path::new(prefix),
+                    ..super::Scope::plain(&root)
+                },
+                cache,
+                |_| Ok(()),
+            )
+            .map(|(disk, _)| disk.digest)
+            .map_err(|e| e.0)
         };
         let first = digest("one", Some(&store))?;
         let saved = fs::read(store.stats(&root))?;

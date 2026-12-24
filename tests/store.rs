@@ -2189,7 +2189,7 @@ fn type_check_names_empty_folders_and_nested_installs() -> Fine {
 }
 
 #[test]
-fn a_type_check_with_nested_git_metadata_cannot_hit() -> Fine {
+fn a_type_check_reads_the_files_of_a_nested_repository() -> Fine {
     let repo = ready("store-check-sub")?;
     let nested = repo.root.join("nested");
     fs::create_dir(&nested)?;
@@ -2199,14 +2199,12 @@ fn a_type_check_with_nested_git_metadata_cannot_hit() -> Fine {
     git(&nested, &["commit", "-qm", "data"])?;
     git(&repo.root, &["add", "nested"])?;
     change(&repo)?;
-    for body in ["one", "one", "two"] {
+    for (body, runs) in [("one", true), ("one", false), ("two", true)] {
         fs::write(nested.join("data"), body)?;
         let out = repo.run("check")?;
-        assert_eq!(out.status.code(), Some(1), "{}", say(&out));
-        assert!(matches!(
-            record_of(&repo, "js-types")?.evidence,
-            Evidence::ToolReport { .. }
-        ));
+        assert!(out.status.success(), "{}", say(&out));
+        let evidence = record_of(&repo, "js-types")?.evidence;
+        assert_eq!(matches!(evidence, Evidence::ToolReport { .. }), runs);
     }
     Ok(())
 }

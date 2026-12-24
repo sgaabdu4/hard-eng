@@ -89,7 +89,7 @@ fn clean_filters_do_not_hide_real_test_inputs() -> Fine {
 }
 
 #[test]
-fn an_untracked_nested_repository_is_never_stored() -> Fine {
+fn the_files_of_a_nested_repository_are_in_the_key() -> Fine {
     let repo = ready("key-nested")?;
     write(&repo.root, READER, READ_ROOT_FILE)?;
     let repo = commit(repo, &[READER], "reader")?;
@@ -100,8 +100,39 @@ fn an_untracked_nested_repository_is_never_stored() -> Fine {
     git(&nested, &["add", "value.txt"])?;
     git(&nested, &["commit", "-qm", "data"])?;
     let (ok, first) = run(&repo)?;
-    assert!(ok && first.contains("nested repository"), "{first}");
+    assert!(ok && first.contains("miss, stored"), "{first}");
+    fs::remove_dir_all(repo.xdg.join("hard-eng/store"))?;
     three_runs(&repo, |r| write(&r.root, "data/value.txt", "two\n"))
+}
+
+#[test]
+fn another_checkout_of_the_repository_is_no_part_of_the_project() -> Fine {
+    let repo = ready("key-checkout")?;
+    repo.append(".gitignore", "\n.agents\n")?;
+    let repo = commit(repo, &[".gitignore"], "ignore")?;
+    change(&repo)?;
+    let (ok, first) = run(&repo)?;
+    assert!(ok && first.contains("miss, stored"), "{first}");
+    git(
+        &repo.root,
+        &["worktree", "add", "-q", "--detach", ".agents/one"],
+    )?;
+    let (ok, joined) = run(&repo)?;
+    assert!(ok && joined.contains("miss, stored"), "{joined}");
+    write(&repo.root, ".agents/one/more.ts", "export {};\n")?;
+    write(&repo.root, ".agents/one/node_modules/a/b.js", "")?;
+    let (ok, same) = run(&repo)?;
+    assert!(ok && same.contains("result store: hit"), "{same}");
+    write(&repo.root, ".agents/one/.git", "gitdir: /nowhere\n")?;
+    let (ok, other) = run(&repo)?;
+    assert!(ok && other.contains("miss, stored"), "{other}");
+    write(&repo.root, ".agents/one/.git", "no repository\n")?;
+    let (ok, refused) = run(&repo)?;
+    assert!(
+        !ok && refused.contains(".agents/one/.git makes a submodule"),
+        "{refused}"
+    );
+    Ok(())
 }
 
 #[test]
@@ -113,7 +144,7 @@ fn records_inside_a_package_are_never_an_invisible_input() -> Fine {
     for _ in 0..2 {
         let (ok, said) = run(&repo)?;
         assert!(
-            ok && said.contains("records folder is inside the project"),
+            !ok && said.contains("records folder is inside the project"),
             "{said}"
         );
         assert!(!repo.xdg.join("hard-eng/store").exists());
