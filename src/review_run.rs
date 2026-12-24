@@ -782,7 +782,6 @@ fn told_held(held: &Held, change: &Change, left_out: &str) -> String {
     out
 }
 
-/// The answer for a HEAD that has only documents beside what a clean round read.
 /// The open rounds of other branches that read the change.
 fn told_rounds(out: &mut String, rounds: &[Held], change: &Change) {
     for held in rounds.iter().filter(|held| held.branch != change.branch) {
@@ -795,6 +794,7 @@ fn told_rounds(out: &mut String, rounds: &[Held], change: &Change) {
     }
 }
 
+/// The answer for a HEAD that has only documents beside what a clean round read.
 fn told_documents(life: &Life, read: &str, change: &Change, left_out: &str) -> String {
     let mut out = format!(
         "hard-eng review: clean\nHead: {}\nRound: {}\nDiff: {}\nThe clean review of {read} holds: the lines since then are a change of documents only.\n",
