@@ -62,6 +62,23 @@ pub enum Fault {
     Undecided { element: String, check: Check },
     /// The digest of the message. The part is the script that raised it.
     ConsoleError { digest: String },
+    /// The digest of the address and the result. The status is 0 when no answer came.
+    FailedRequest {
+        digest: String,
+        kind: RequestKind,
+        status: u16,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum RequestKind {
+    Script,
+    Stylesheet,
+    Image,
+    Font,
+    Page,
+    Data,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -91,7 +108,9 @@ impl Finding {
             Fault::TouchSize { element, .. } => (element, Kind::TouchSize),
             Fault::TouchSpace { element, .. } => (element, Kind::TouchSpace),
             Fault::Undecided { element, check } => (element, Kind::Undecided(*check)),
-            Fault::ConsoleError { digest } => (digest, Kind::ConsoleError),
+            Fault::ConsoleError { digest } | Fault::FailedRequest { digest, .. } => {
+                (digest, Kind::ConsoleError)
+            }
         };
         (&self.part, name, kind)
     }
@@ -104,7 +123,7 @@ impl Finding {
             Fault::TouchSize { pixels, .. } | Fault::TouchSpace { pixels, .. } => {
                 -i64::from(pixels)
             }
-            Fault::Undecided { .. } | Fault::ConsoleError { .. } => 0,
+            Fault::Undecided { .. } | Fault::ConsoleError { .. } | Fault::FailedRequest { .. } => 0,
         }
     }
 }
@@ -259,7 +278,9 @@ fn judge_findings(side: Side, capture: usize, facts: &CaptureFacts, refused: &mu
             | Fault::TouchSize { element, .. }
             | Fault::TouchSpace { element, .. }
             | Fault::Undecided { element, .. } => (is_name(element), FindingField::Element),
-            Fault::ConsoleError { digest } => (is_digest(digest), FindingField::Digest),
+            Fault::ConsoleError { digest } | Fault::FailedRequest { digest, .. } => {
+                (is_digest(digest), FindingField::Digest)
+            }
         };
         if !is_named {
             refuse(field, Why::Form);
@@ -270,7 +291,8 @@ fn judge_findings(side: Side, capture: usize, facts: &CaptureFacts, refused: &mu
             Fault::TouchSize { .. }
             | Fault::TouchSpace { .. }
             | Fault::Undecided { .. }
-            | Fault::ConsoleError { .. } => true,
+            | Fault::ConsoleError { .. }
+            | Fault::FailedRequest { .. } => true,
         };
         if !is_amount {
             refuse(FindingField::Amount, Why::Amount);

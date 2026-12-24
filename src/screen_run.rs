@@ -1,19 +1,20 @@
 use crate::forms::is_digest;
 use crate::screen::{
-    CaptureFacts, Cause, Check, Facts, Fault, Finding, Judged, New, Refused, Screens, is_route,
-    judge,
+    CaptureFacts, Cause, Check, Facts, Fault, Finding, Judged, New, Refused, RequestKind, Screens,
+    is_route, judge,
 };
 use crate::screen_page::{
-    AUDIT_TAGS, Answers, Asked, Audit, BLOCK_SCRIPT, Capture, SETTLE_SCRIPT, Unread, capture, done,
-    is_still, look, look_script, place_key,
+    AUDIT_TAGS, Answers, Asked, Audit, BLOCK_SCRIPT, Capture, SETTLE_SCRIPT, START_SCRIPT, Unread,
+    capture, done, is_still, look, look_script, place_key,
 };
 use crate::screen_state::{BadState, Reader, States, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
 use crate::store::{self, Store};
 use crate::tools;
-use crate::work::{CheckError, TempFolder, tool_command, unique_parts};
+use crate::work::{CheckError, TempFolder, io, tool_command, unique_parts};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
@@ -33,6 +34,8 @@ const CALL_TIME: Duration = Duration::from_secs(60);
 const END_TIME: Duration = Duration::from_secs(2);
 /// Ends the browser of a run that was stopped before it could close it.
 const IDLE_TIME: &str = "2m";
+const SETTINGS_FILE: &str = "settings.json";
+const START_FILE: &str = "start.js";
 const WIDTHS: std::ops::RangeInclusive<u32> = 200..=4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -359,7 +362,7 @@ impl fmt::Display for NotMeasured {
                 "the last click, or each step, changes nothing more than a pointer on the element does, so this is not a state; for a look under a pointer use --hover",
             ),
             Why::Unstable => out.write_str(
-                "two captures of this page are not the same, so neither is stored or judged",
+                "two captures of this page are not the same, so neither is stored or judged; give the app fixed data and a fixed time",
             ),
             Why::Unread(unread) => unread.fmt(out),
         }
@@ -377,16 +380,37 @@ struct Browser<'a> {
     tool: &'a Path,
     program: Option<&'a Path>,
     session: String,
-    /// The tool keeps its connection here, so that two runs share no browser and leave no file.
+    /// The tool keeps its connection here, so that two runs share no browser and leave no file. It also holds the start script and empty settings, so that no settings of the user count.
     folder: TempFolder,
 }
 
-impl Browser<'_> {
+impl<'a> Browser<'a> {
+    fn new(app: App, tool: &'a Path, program: Option<&'a Path>) -> Result<Self, CheckError> {
+        let folder = connection_folder()?;
+        fs::write(folder.path().join(SETTINGS_FILE), "{}").map_err(io)?;
+        fs::write(folder.path().join(START_FILE), START_SCRIPT).map_err(io)?;
+        Ok(Self {
+            tool,
+            program,
+            session: format!("hard-eng-{}", app.word()),
+            folder,
+        })
+    }
+
     /// The tool reads settings from the folder where it starts, so it starts beside its own file.
     fn call(&self, words: &[&str], input: &str) -> Result<String, Why> {
         let folder = self.tool.parent().ok_or(Why::NoStart)?;
         let mut command = tool_command(self.tool, folder);
-        command.env("AGENT_BROWSER_SOCKET_DIR", self.folder.path());
+        command
+            .env("AGENT_BROWSER_SOCKET_DIR", self.folder.path())
+            .env(
+                "AGENT_BROWSER_CONFIG",
+                self.folder.path().join(SETTINGS_FILE),
+            )
+            .env(
+                "AGENT_BROWSER_INIT_SCRIPTS",
+                self.folder.path().join(START_FILE),
+            );
         if let Some(program) = self.program {
             command.arg("--executable-path").arg(program);
         }
@@ -440,7 +464,7 @@ impl Browser<'_> {
         self.call(&["eval", "--stdin"], script)
     }
 
-    /// Opens the page, takes the steps and waits until it stands still. The page does not hear the click with the number `dead`.
+    /// Opens the page, takes the steps and waits until it stands still. The page does not hear the click with the number `dead` and no key after it.
     fn show(&self, asked: &Asked<'_>, steps: &[Step], dead: Option<usize>) -> Result<(), Why> {
         let width = asked.width.to_string();
         let address = format!("{}{}", asked.origin, asked.path);
@@ -472,12 +496,19 @@ impl Browser<'_> {
         is_still(&self.eval(SETTLE_SCRIPT)?).map_err(Why::Unread)
     }
 
-    /// The look when the last click does nothing. A later step that then fails proves that the click does something.
+    /// The look when the last click and each key after it do nothing, or with no step when none is a click. A later step that then fails proves that the click does something.
     fn dead_look(&self, asked: &Asked<'_>, steps: &[Step]) -> Result<Option<String>, Why> {
-        let Some(last) = steps.iter().rposition(Step::is_click) else {
-            return Ok(None);
+        let is_judged = |at: &usize| match (steps.get(*at), steps.get(at + 1)) {
+            // The tool goes to a field before it fills it, so the click there adds nothing and cannot be dead.
+            (Some(Step::Click(clicked)), Some(Step::Fill(filled, _))) => clicked != filled,
+            (Some(step), _) => step.is_click(),
+            _ => false,
         };
-        match self.show(asked, steps, Some(last)) {
+        let shown = match (0..steps.len()).rev().find(is_judged) {
+            Some(last) => self.show(asked, steps, Some(last)),
+            None => self.show(asked, &[], None),
+        };
+        match shown {
             Err(Why::Step(_)) => return Ok(None),
             shown => shown?,
         }
@@ -486,7 +517,13 @@ impl Browser<'_> {
             .map_err(Why::Unread)
     }
 
-    fn measure(&self, origin: &str, shown: &Shown<'_>) -> Result<Capture, Vec<Why>> {
+    /// A page that is not the same each time it opens also looks different after a dead click. So `is_proved` takes the look with the dead click two times.
+    fn measure(
+        &self,
+        origin: &str,
+        shown: &Shown<'_>,
+        is_proved: bool,
+    ) -> Result<Capture, Vec<Why>> {
         let path = browser_path(origin, shown.route);
         let asked = &Asked {
             origin,
@@ -497,7 +534,15 @@ impl Browser<'_> {
         };
         let one = |why| vec![why];
         let steps = shown.state.map_or(&[][..], |(_, steps)| steps);
-        let dead_look = self.dead_look(asked, steps).map_err(one)?;
+        let dead_look = if is_proved && !steps.is_empty() {
+            let first = self.dead_look(asked, steps).map_err(one)?;
+            if first.is_some() && self.dead_look(asked, steps).map_err(one)? != first {
+                return Err(one(Why::Unstable));
+            }
+            first
+        } else {
+            None
+        };
         self.show(asked, steps, None).map_err(one)?;
         let audit = self
             .call(&["a11y", "--tags", AUDIT_TAGS], "")
@@ -506,10 +551,12 @@ impl Browser<'_> {
         let page = self.eval(&audit.script()).map_err(one)?;
         let console = self.call(&["console"], "").map_err(one)?;
         let errors = self.call(&["errors"], "").map_err(one)?;
+        let requests = self.call(&["network", "requests"], "").map_err(one)?;
         let answers = Answers {
             page: &page,
             console: &console,
             errors: &errors,
+            requests: &requests,
         };
         capture(asked, audit, &answers)
             .map(|capture| Capture {
@@ -596,13 +643,8 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
             app,
             origin,
             plan,
-            browser: Browser {
-                tool,
-                program: plan.browser.as_deref(),
-                session: format!("hard-eng-{}", app.word()),
-                folder: connection_folder()
-                    .map_err(|error| Stopped::NoFolder(error.to_string()))?,
-            },
+            browser: Browser::new(app, tool, plan.browser.as_deref())
+                .map_err(|error| Stopped::NoFolder(error.to_string()))?,
             kept: kept.map(|kept| kept.of(app)),
             taken: Taken::default(),
         };
@@ -629,15 +671,49 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
     })
 }
 
+const FOLDER_START: &str = "hs-";
+/// No run is this long, so an older folder is of a run that was killed.
+const FOLDER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
 /// A socket has room for about 100 characters, so the name is short.
 fn connection_folder() -> Result<TempFolder, CheckError> {
+    let parent = crate::git::temp_dir();
+    remove_old_folders(&parent);
     let (nanos, counter) = unique_parts();
     let name = format!(
-        "hs-{}-{:x}-{counter}",
+        "{FOLDER_START}{}-{:x}-{counter}",
         std::process::id(),
         nanos % (1 << 32)
     );
-    TempFolder::create_at(crate::git::temp_dir().join(name))
+    TempFolder::create_at(parent.join(name))
+}
+
+fn remove_old_folders(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let is_own = entry.file_name().to_str().is_some_and(is_folder_name);
+        let is_old = entry.metadata().is_ok_and(|told| {
+            told.is_dir()
+                && told
+                    .modified()
+                    .is_ok_and(|at| at.elapsed().is_ok_and(|age| age > FOLDER_AGE))
+        });
+        if is_own && is_old && entry.path().join(START_FILE).is_file() {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
+fn is_folder_name(name: &str) -> bool {
+    name.strip_prefix(FOLDER_START).is_some_and(|rest| {
+        let parts: Vec<&str> = rest.split('-').collect();
+        parts.len() == 3
+            && parts
+                .iter()
+                .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_hexdigit()))
+    })
 }
 
 struct Taker<'a> {
@@ -723,8 +799,10 @@ impl Taker<'_> {
         }
         let is_compared =
             kept.is_some() || self.plan.digests.is_some() && (is_plain || self.plan.is_data_kept);
-        let capture = self.browser.measure(self.origin, shown)?;
-        if is_compared && self.browser.measure(self.origin, shown)? != capture {
+        let is_proved = self.app == App::Head;
+        let measure = || self.browser.measure(self.origin, shown, is_proved);
+        let capture = measure()?;
+        if is_compared && measure()? != capture {
             return Err(vec![Why::Unstable]);
         }
         if let Some(kept) = kept {
@@ -769,6 +847,26 @@ fn fault_text(fault: &Fault) -> String {
             format!("the audit cannot decide the {check} of {element}")
         }
         Fault::ConsoleError { digest } => format!("a console error with the digest {digest}"),
+        Fault::FailedRequest {
+            digest,
+            kind,
+            status,
+        } => {
+            let kind = match kind {
+                RequestKind::Script => "a script",
+                RequestKind::Stylesheet => "a stylesheet",
+                RequestKind::Image => "an image",
+                RequestKind::Font => "a font",
+                RequestKind::Page => "a page in a frame",
+                RequestKind::Data => "a request for data",
+            };
+            let result = match status {
+                0 => "is blocked or gets no answer".to_owned(),
+                200..=299 => "gets a page in place of the file".to_owned(),
+                status => format!("gets status {status}"),
+            };
+            format!("{kind} {result}, with the digest {digest}")
+        }
     }
 }
 
@@ -801,7 +899,7 @@ fn element_of(finding: &Finding) -> Option<&str> {
         | Fault::TouchSize { element, .. }
         | Fault::TouchSpace { element, .. }
         | Fault::Undecided { element, .. } => Some(element),
-        Fault::ConsoleError { .. } => None,
+        Fault::ConsoleError { .. } | Fault::FailedRequest { .. } => None,
     }
 }
 
@@ -851,7 +949,8 @@ impl Installed {
     fn sources(&self, plan: &Plan, store: &Store) -> Option<Result<Sources, tools::ToolsError>> {
         let [base, head] = plan.digests.clone()?;
         let program = plan.browser.as_deref()?;
-        let folder = program.parent()?;
+        let real = fs::canonicalize(program).ok()?;
+        let folder = real.parent()?;
         let name = tools::sha256_hex(program.file_name()?.as_encoded_bytes());
         let read = || {
             Ok(Sources {
@@ -867,7 +966,7 @@ impl Installed {
 }
 
 pub fn command(words: &[&str]) -> ExitCode {
-    let plan = match Plan::read(words) {
+    let mut plan = match Plan::read(words) {
         Ok(plan) => plan,
         Err(bad) => {
             for one in bad {
@@ -877,6 +976,10 @@ pub fn command(words: &[&str]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
+    // The browser starts from the folder of the tool, so its path must not depend on the present folder.
+    plan.browser = plan
+        .browser
+        .map(|file| std::path::absolute(&file).unwrap_or(file));
     let found = Installed::find().and_then(|installed| {
         let store = Store::new(store::results(&installed.data));
         Ok((installed.path(&store)?, installed, store))
@@ -937,4 +1040,39 @@ fn report(plan: &Plan, outcome: &Outcome) -> ExitCode {
         new.len()
     );
     ExitCode::FAILURE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FOLDER_AGE, START_FILE, remove_old_folders};
+    use crate::work::{CheckError, TempFolder, io};
+    use std::fs;
+    use std::time::SystemTime;
+
+    #[test]
+    fn only_an_old_folder_of_a_killed_run_is_removed() -> Result<(), CheckError> {
+        let parent = TempFolder::create("screen-old")?;
+        let old = SystemTime::now() - 2 * FOLDER_AGE;
+        for (name, has_script, at) in [
+            ("hs-12-ab-0", true, old),
+            ("hs-13-ab-0", true, SystemTime::now()),
+            ("hs-14-ab-0", false, old),
+            ("hs-of-someone", true, old),
+            ("other", true, old),
+        ] {
+            let folder = parent.path().join(name);
+            fs::create_dir(&folder).map_err(io)?;
+            if has_script {
+                fs::write(folder.join(START_FILE), "").map_err(io)?;
+            }
+            let held = fs::File::open(&folder).map_err(io)?;
+            held.set_modified(at).map_err(io)?;
+        }
+        remove_old_folders(parent.path());
+        let left = fs::read_dir(parent.path()).map_err(io)?;
+        let mut left: Vec<_> = left.flatten().map(|entry| entry.file_name()).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["hs-13-ab-0", "hs-14-ab-0", "hs-of-someone", "other"]);
+        Ok(())
+    }
 }

@@ -1,5 +1,5 @@
 use crate::forms::{is_digest, is_name};
-use crate::screen::{CaptureFacts, Check, Fault, Finding, Part, Print};
+use crate::screen::{CaptureFacts, Check, Fault, Finding, Part, Print, RequestKind};
 use crate::tools::sha256_hex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -11,8 +11,10 @@ pub const AUDIT_TAGS: &str = "wcag2aa,wcag22aa";
 pub(crate) const PAGE_SCRIPT: &str = include_str!("screen_page.js");
 /// Waits for the fonts and stops each animation where its element is visible, so that two captures of one page are the same.
 pub(crate) const SETTLE_SCRIPT: &str = include_str!("screen_settle.js");
-/// Keeps each click from the page, so that only the look of a pointer on the element is left.
+/// Keeps each click and key from the page, so that only the look of a pointer and of the focus on the element is left.
 pub(crate) const BLOCK_SCRIPT: &str = include_str!("screen_block.js");
+/// Runs before the scripts of the page and keeps the content of each object that is thrown or logged as an error, because the browser tool gives only its kind.
+pub(crate) const START_SCRIPT: &str = include_str!("screen_start.js");
 /// The audit runs one rule for each `Check`.
 const AUDIT_RULES: usize = 2;
 const CONTRAST_RULE: &str = "color-contrast";
@@ -261,6 +263,8 @@ struct PageData {
     parts: BTreeMap<String, PartData>,
     places: Vec<Option<PlaceData>>,
     overflow: Vec<OverflowData>,
+    /// The content of each object that was thrown or logged as an error.
+    objects: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -331,11 +335,28 @@ struct ErrorData {
     text: String,
 }
 
+#[derive(Deserialize)]
+struct RequestsData {
+    requests: Vec<RequestData>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RequestData {
+    method: String,
+    url: String,
+    resource_type: String,
+    mime_type: Option<String>,
+    status: Option<u16>,
+    error: Option<String>,
+}
+
 /// The answers of the browser tool for one open page.
 pub struct Answers<'a> {
     pub page: &'a str,
     pub console: &'a str,
     pub errors: &'a str,
+    pub requests: &'a str,
 }
 
 /// The screen that was asked for. `origin` is the address of the app, with no slash at its end.
@@ -353,7 +374,7 @@ pub struct Capture {
     pub facts: CaptureFacts,
     /// The digest of all that the page shows, its own content included.
     pub look: String,
-    /// The look when the last click of the state does nothing.
+    /// The look when the last click of the state and each key after it do nothing.
     pub dead_look: Option<String>,
     /// The way from the page to each element with a finding, by `place_key`.
     pub ways: BTreeMap<String, String>,
@@ -380,14 +401,18 @@ pub fn capture(
     answers: &Answers<'_>,
 ) -> Result<Capture, Vec<Unread>> {
     let page = page(answers.page);
-    let messages = messages(asked.origin, answers);
-    let (page, messages) = match (page, messages) {
-        (Ok(page), Ok(messages)) => (page, messages),
-        (page, messages) => {
-            let all: BTreeSet<Unread> = page.err().into_iter().chain(messages.err()).collect();
+    let told = messages(asked.origin, answers);
+    let requests = requests(asked.origin, answers.requests);
+    let (page, mut errors, requests) = match (page, told, requests) {
+        (Ok(page), Ok(errors), Ok(requests)) => (page, errors, requests),
+        (page, told, requests) => {
+            let all = [page.err(), told.err(), requests.err()];
+            let all: BTreeSet<Unread> = all.into_iter().flatten().collect();
             return Err(all.into_iter().collect());
         }
     };
+    errors.extend(page.objects.iter().map(|text| error(text, asked.origin)));
+    errors.extend(requests);
     let mut unread = BTreeSet::from_iter(visit_faults(asked, &page));
     let look = page.look;
     if !is_digest(&look) {
@@ -429,7 +454,7 @@ pub fn capture(
             },
         });
     }
-    let all: Vec<&str> = messages.iter().map(String::as_str).collect();
+    let all: Vec<String> = errors.iter().map(|fault| format!("{fault:?}")).collect();
     measured.insert(
         CONSOLE.into(),
         Part {
@@ -437,9 +462,9 @@ pub fn capture(
             elements: BTreeSet::new(),
         },
     );
-    findings.extend(messages.into_iter().map(|digest| Finding {
+    findings.extend(errors.into_iter().map(|fault| Finding {
         part: CONSOLE.into(),
-        fault: Fault::ConsoleError { digest },
+        fault,
     }));
     if !measured
         .iter()
@@ -492,8 +517,8 @@ fn without_end_slash(path: &str) -> &str {
     path.strip_suffix('/').unwrap_or(path)
 }
 
-/// The digest of each different error, from the console and from the scripts.
-fn messages(origin: &str, answers: &Answers<'_>) -> Result<BTreeSet<String>, Unread> {
+/// Each different error, from the console and from the scripts.
+fn messages(origin: &str, answers: &Answers<'_>) -> Result<BTreeSet<Fault>, Unread> {
     let console: ConsoleData = data(answers.console)?;
     let errors: ErrorsData = data(answers.errors)?;
     Ok(console
@@ -502,8 +527,50 @@ fn messages(origin: &str, answers: &Answers<'_>) -> Result<BTreeSet<String>, Unr
         .filter(|message| message.kind == "error")
         .map(|message| message.text)
         .chain(errors.errors.into_iter().map(|error| error.text))
-        .map(|text| sha256_hex(steady(&text, origin).as_bytes()))
+        .map(|text| error(&text, origin))
         .collect())
+}
+
+fn error(text: &str, origin: &str) -> Fault {
+    Fault::ConsoleError {
+        digest: sha256_hex(steady(text, origin).as_bytes()),
+    }
+}
+
+/// Each different request of the page that failed. The page itself ends a request without a status, so that is no fault.
+fn requests(origin: &str, answer: &str) -> Result<BTreeSet<Fault>, Unread> {
+    let told: RequestsData = data(answer)?;
+    let failed = told.requests.into_iter().filter_map(|request| {
+        let kind = match request.resource_type.as_str() {
+            "Script" => RequestKind::Script,
+            "Stylesheet" => RequestKind::Stylesheet,
+            "Image" => RequestKind::Image,
+            "Font" => RequestKind::Font,
+            "Document" => RequestKind::Page,
+            _ => RequestKind::Data,
+        };
+        let status = request.status.unwrap_or_default();
+        // An app often answers with its start page when a file is missing.
+        let is_page = matches!(kind, RequestKind::Script | RequestKind::Stylesheet)
+            && request.mime_type.as_deref() == Some("text/html");
+        let is_lost = status == 0
+            && request
+                .error
+                .as_deref()
+                .is_some_and(|why| !why.starts_with("net::ERR_ABORTED"));
+        if status < 400 && !is_page && !is_lost {
+            return None;
+        }
+        let address = request.url.replace(origin, "");
+        let address = address.split(['?', '#']).next().unwrap_or_default();
+        let text = format!("{} {address} {kind:?} {status}", request.method);
+        Some(Fault::FailedRequest {
+            digest: sha256_hex(text.as_bytes()),
+            kind,
+            status,
+        })
+    });
+    Ok(failed.collect())
 }
 
 /// The error without the address of the app, without stack lines and without places in a file, as these differ between two builds.
@@ -511,10 +578,25 @@ fn steady(text: &str, origin: &str) -> String {
     let text = text.replace(origin, "");
     let lines = text.lines().map(str::trim);
     let kept: Vec<String> = lines
-        .filter(|line| !line.starts_with("at "))
+        .filter(|line| !is_stack_line(line))
         .map(without_places)
         .collect();
     kept.join("\n")
+}
+
+/// Such as `at run (/app.js:4:115)`, `at /app.js:4:115` or `at new Promise (<anonymous>)`.
+fn is_stack_line(line: &str) -> bool {
+    let Some(place) = line.strip_prefix("at ") else {
+        return false;
+    };
+    let place = place.strip_suffix(')').unwrap_or(place);
+    let mut parts = place.rsplitn(3, ':');
+    let is_number = |part: Option<&str>| {
+        part.is_some_and(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_digit()))
+    };
+    place.ends_with("(<anonymous>")
+        || place.ends_with("(native code")
+        || (is_number(parts.next()) && is_number(parts.next()) && parts.next().is_some())
 }
 
 fn without_places(line: &str) -> String {
@@ -536,13 +618,15 @@ fn without_places(line: &str) -> String {
     kept
 }
 
-/// The last word has a name, a point and letters after its last slash, such as `/app.js`.
+/// The last word is a file of a web page, such as `/app.js`. A host such as `db.local` is none.
 fn ends_with_file(text: &str) -> bool {
+    const ENDINGS: [&str; 14] = [
+        "astro", "cjs", "css", "cts", "htm", "html", "js", "jsx", "mjs", "mts", "svelte", "ts",
+        "tsx", "vue",
+    ];
     let is_edge = |c: char| c.is_whitespace() || "()\"'`/".contains(c);
     let word = text.rsplit(is_edge).next().unwrap_or_default();
-    word.rsplit_once('.').is_some_and(|(name, end)| {
-        !name.is_empty()
-            && end.starts_with(|c: char| c.is_ascii_alphabetic())
-            && end.chars().all(|c| c.is_ascii_alphanumeric())
-    })
+    let word = word.split(['?', '#']).next().unwrap_or_default();
+    word.rsplit_once('.')
+        .is_some_and(|(name, end)| !name.is_empty() && ENDINGS.contains(&end))
 }
