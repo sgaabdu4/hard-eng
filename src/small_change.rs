@@ -1,5 +1,4 @@
 use crate::git::Edit;
-use crate::verify::is_test_file;
 use std::collections::BTreeSet;
 
 const MOST_FILES: usize = 3;
@@ -13,8 +12,9 @@ const PROTECTED_NAMES: &str = "build.rs gruntfile.js gulpfile.js schema.rb setup
 const INSTRUCTIONS: &str =
     "agents.md agents.override.md claude.local.md claude.md design.md gemini.md skill.md";
 const INSTRUCTION_FOLDERS: &str = "agents commands instructions prompts rules skills steering text";
-const TEST_FOLDERS: &str = "__fixtures__ __snapshots__ __tests__ cypress e2e fixtures integration_test spec \
-    test testdata tests";
+/// A path with one of these words between its signs or capitals is a test.
+const TEST_WORDS: &str = "acceptance conftest cy cypress e2e fixtures integration mocks playwright snap \
+    snapshots spec specs test testdata testing tests unit";
 
 fn holds(list: &str, name: &str) -> bool {
     list.split(' ').any(|one| one == name)
@@ -35,23 +35,17 @@ fn is_protected(path: &str) -> bool {
 }
 
 fn is_test(path: &str) -> bool {
-    let own = path.rsplit('/').next().unwrap_or_default();
-    let own = own.rsplit_once('.').map_or(own, |(stem, _)| stem);
-    let lower = path.to_lowercase();
-    let mut parts: Vec<&str> = lower.split('/').collect();
-    let name = parts.pop().unwrap_or_default();
-    let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
-    let ends = ["_test", "_spec", ".cy"];
-    is_test_file(&lower)
-        || ends.iter().any(|end| stem.ends_with(end))
-        || own.ends_with("Test")
-        || own.ends_with("Tests")
-        || stem.starts_with("test_")
-        || stem == "conftest"
-        || stem == "spec_helper"
-        || parts
-            .iter()
-            .any(|folder| holds(TEST_FOLDERS, folder) || folder.ends_with(".tests"))
+    let mut words = String::new();
+    let mut is_after_small = false;
+    for c in path.chars() {
+        if c.is_uppercase() && is_after_small {
+            words.push(' ');
+        }
+        is_after_small = c.is_lowercase() || c.is_ascii_digit();
+        words.push(if c.is_alphanumeric() { c } else { ' ' });
+    }
+    let mut words = words.split(' ');
+    words.any(|word| word == "IT" || holds(TEST_WORDS, &word.to_lowercase()))
 }
 
 /// A site can be built from the Markdown inside a package.

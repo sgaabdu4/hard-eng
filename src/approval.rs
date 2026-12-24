@@ -379,13 +379,34 @@ impl Heard<'_> {
         let named = named.filter(|named| named.len() > 1);
         let named = named.or_else(|| Some(vec![reader::named(words)?]));
         let mut told = Vec::new();
-        for (id, rest) in named.iter().flatten() {
-            let line = self.by_id(&open, id, rest, words);
+        for (at, (id, rest)) in named.iter().flatten().enumerate() {
+            let same = |(own, _): &&(String, &str)| own == id;
+            if named.iter().flatten().take(at).any(|own| same(&own)) {
+                continue;
+            }
+            let line = if named.iter().flatten().filter(same).count() > 1 {
+                Err(format!(
+                    "the message answers question {id} more than once. Next step: ask the person to answer with one `{id} <number>`."
+                ))
+            } else {
+                self.by_id(&open, id, rest, words)
+            };
             told.extend(line.unwrap_or_else(|why| Some(unstored(&why))));
         }
         if !told.is_empty() {
             let is_left = |id: &str| !named.iter().flatten().any(|(own, _)| own == id);
             told.extend(left(&open, is_left));
+            return Ok(Some(told.join("\n")));
+        }
+        for id in self.mentioned(words)? {
+            if !open.iter().any(|(_, asked)| asked.question.id() == id) {
+                told.push(format!(
+                    "Hard Eng: the person's message names question {id} and is no clear answer to it, so its state stays. Follow the message. If the person meant an answer, ask for `{id} <number>`."
+                ));
+            }
+        }
+        if !told.is_empty() {
+            told.extend(left(&open, |_| true));
             return Ok(Some(told.join("\n")));
         }
         if let [(shelf, asked)] = &*open {
@@ -397,6 +418,25 @@ impl Heard<'_> {
                 "{line} The person's message answers none of them by its id. Follow the message."
             )
         }))
+    }
+
+    /// The questions of the project whose id stands somewhere in the words.
+    fn mentioned(&self, words: &str) -> Result<Vec<String>, String> {
+        let words = words.split(|c: char| !c.is_ascii_alphanumeric());
+        let mut ids: Vec<String> = words.filter_map(reader::id).collect();
+        ids.sort();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(ids);
+        }
+        let Ok(shelf) = Shelf::of(self.cwd) else {
+            return Ok(Vec::new());
+        };
+        let mut known = Vec::new();
+        for id in ids {
+            known.extend(shelf.asked(&id)?.map(|_| id));
+        }
+        Ok(known)
     }
 
     /// The line on an answer with the id, or nothing when no question has it.
@@ -494,9 +534,10 @@ impl Heard<'_> {
                 .unwrap_or_else(|why| Some(unstored(&why)))
         });
         let mut lines: Vec<String> = lines.collect();
-        if !lines.is_empty() {
+        if !answers.is_empty() {
             let open = Session::of(self.session).and_then(|session| session.close());
-            let is_left = |asked: &Asked| !answers.contains_key(&asked.question.question);
+            let is_left =
+                |asked: &Asked| !answers.keys().any(|text| asked.question.is_shown_as(text));
             match open {
                 Ok(mut open) => {
                     open.retain(|(_, asked)| is_left(asked));
@@ -538,7 +579,7 @@ impl Heard<'_> {
                         continue;
                     }
                 };
-                if asked.question.question != text.trim() {
+                if !asked.question.is_shown_as(text) {
                     continue;
                 }
                 if matches!(shelf.state(&asked)?, State::Replaced) {
@@ -551,10 +592,27 @@ impl Heard<'_> {
         if same.is_empty() {
             same.extend(replaced.pop());
         }
+        if same.len() > 1 {
+            let mut open = Vec::new();
+            for (shelf, asked) in &same {
+                open.push(matches!(shelf.state(asked)?, State::Open));
+            }
+            if open.contains(&true) {
+                let mut open = open.into_iter();
+                same.retain(|_| open.next() == Some(true));
+            }
+        }
         let (shelf, asked) = match &*same {
             [] => return fault.map_or(Ok(None), Err),
             [(shelf, asked)] => (*shelf, asked),
-            _ => return Err("more than one question has that text. Next step: ask the person to answer with `<id> <number>`.".into()),
+            many => {
+                let ids: Vec<String> = many.iter().map(|(_, asked)| asked.question.id()).collect();
+                return Err(format!(
+                    "questions {} have that text. Next step: ask the person to answer with the id, such as `{} <number>`.",
+                    ids.join(" and "),
+                    ids.first().map_or("", |id| id)
+                ));
+            }
         };
         let id = asked.question.id();
         if !asked

@@ -125,12 +125,15 @@ impl Session {
     /// Takes out each question that is still open, with its shelf.
     pub(super) fn close(&self) -> Result<Vec<(Shelf, Asked)>, String> {
         let mut open = Vec::new();
-        for name in names(&self.0)? {
+        let names = names(&self.0)?;
+        for name in &names {
+            fs::remove_file(self.0.join(name)).ok();
+        }
+        for name in names {
             let Some((project, id)) = name.split_once('.').filter(|(first, _)| !first.is_empty())
             else {
                 continue;
             };
-            fs::remove_file(self.0.join(&name)).ok();
             let shelf = Shelf::named(project)?;
             if let Some(asked) = shelf.asked(id)?
                 && matches!(shelf.state(&asked)?, State::Open)

@@ -111,11 +111,30 @@ fn a_test_may_gain_lines_and_lose_none() {
         "cypress/a.cy.ts",
         "conftest.py",
         "testdata/x.go",
+        "src/tests.py",
+        "test.js",
+        "login-test.js",
+        "login_tests.rs",
+        "src/LoginSpec.kt",
+        "src/TestLogin.java",
+        "src/LoginIT.java",
+        "login.e2e-spec.ts",
+        "a.integration.ts",
+        "integration-tests/a.ts",
+        "__mocks__/a.ts",
+        "app/src/androidTest/a.kt",
     ] {
         assert!(judged(&[edit(path, 2, 0)]).is_some(), "{path}");
         assert_eq!(judged(&[edit(path, 2, 1)]), None, "{path}");
     }
-    assert!(judged(&[edit("src/contest.ts", 2, 1)]).is_some());
+    for path in [
+        "src/contest.ts",
+        "src/latest.rs",
+        "src/specials.ts",
+        "src/title.ts",
+    ] {
+        assert!(judged(&[edit(path, 2, 1)]).is_some(), "{path}");
+    }
 }
 
 #[test]

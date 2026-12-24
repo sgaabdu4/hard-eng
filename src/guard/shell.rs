@@ -316,6 +316,13 @@ impl Reader<'_> {
             }
             "command" => self.command(node),
             "redirected_statement" => self.redirected(node),
+            "function_definition" => {
+                for part in children(node) {
+                    if part.kind() == "file_redirect" {
+                        self.redirect(part, &mut Call::default());
+                    }
+                }
+            }
             "for_statement" => {
                 let mut parts = children(node);
                 let is_list = node.child(0).is_some_and(|word| word.kind() == "for")
