@@ -196,3 +196,34 @@ def test_a_spinner_that_the_source_shows_inside_an_action_is_quiet() -> None:
 """,
     }
     assert spinner_places(spinner_project(files)) == ["src/pages/Loose.tsx:2"]
+
+
+def test_a_spinner_that_takes_the_place_of_a_button_is_quiet() -> None:
+    swaps = """export function Save() {
+  return (
+    <main>
+      {isSaving ? <Spinner /> : <Button onClick={save}>Save</Button>}
+      {!isSaving ? (
+        <button onClick={save}>Save</button>
+      ) : (
+        <Spinner />
+      )}
+      {isSaving ? <Spinner /> : <Rows />}
+      {isSaving ? <p>Saving your work <Spinner /></p> : <Button>Save</Button>}
+    </main>
+  );
+}
+"""
+    files = spinner_project({"src/pages/Save.tsx": swaps})
+    assert spinner_places(files) == ["src/pages/Save.tsx:10", "src/pages/Save.tsx:11"]
+    dart = """class Save extends StatelessWidget {
+  Widget build(BuildContext context) => Column(children: [
+    isSaving ? const CircularProgressIndicator() : FilledButton(onPressed: save, child: label),
+    isSaving ? const CircularProgressIndicator() : const Plots(),
+  ]);
+}
+"""
+    assert spinner_places({**DART_SPINNERS, "lib/screens/save.dart": dart}) == [
+        "lib/screens/plots.dart:4",
+        "lib/screens/save.dart:4",
+    ]
