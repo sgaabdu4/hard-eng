@@ -230,6 +230,8 @@ def judge_plans(
 
     results = parallel_map(judge, jobs)
     validation = results[0]
+    if validation == "Draft":
+        print_draft_notice(root, point)
     if len(jobs) > 1 and isinstance(validation, (str, PlanFaults)):
         from plan_progress import progress_check
 
@@ -244,6 +246,19 @@ def judge_plans(
     if faults:
         raise PlanFaults(faults)
     return cast(str, results[0])
+
+
+def print_draft_notice(root: Path, point: str | None) -> None:
+    """A full check that stops at Draft says what each changed Draft plan still lacks; it passes."""
+    from gate_config import changed_files
+    from plan_runs import plan_rules_run
+    from plans import planning_feedback
+
+    if not plan_rules_run():
+        return
+    changed = changed_files(root, point or "HEAD") or set()
+    if notice := planning_feedback(root, changed)[0]:
+        print(notice)
 
 
 def each_stage(
@@ -407,15 +422,30 @@ def draft_errors(content: str) -> tuple[list[str], bool]:
                 errors.extend(fault_entries(error))
             errors.extend(readiness_errors(sections))
         if not errors and handoff == "Clarification":
-            return [f"waiting for: {blockers}"], False
+            shown = whole_blockers(sections["Decisions + authorization"], blockers)
+            return [f"waiting for: {shown}"], False
         if errors:
             return errors, True
         errors = ["approval handoff prepared; authorization remains outside this plan"]
         if blockers and not no_blockers(blockers):
-            errors.append(f"decisions to resolve: {blockers}")
+            shown = whole_blockers(sections["Decisions + authorization"], blockers)
+            errors.append(f"decisions to resolve: {shown}")
         return errors, False
     except ValueError as error:
         return fault_entries(error), True
+
+
+def whole_blockers(decisions: str, first: str | None) -> str | None:
+    """The `Blockers:` line with the list items and indented lines below it."""
+    if first is None:
+        return None
+    below = f"\n{decisions}".partition("\nBlockers:")[2].split("\n")[1:]
+    held = [first]
+    for line in below:
+        if line.strip() and not re.match(r"[ \t]|[-*+] |\d+[.)] ", line):
+            break
+        held += [line.strip()] if line.strip() else []
+    return " ".join(held)
 
 
 def design_notice(
