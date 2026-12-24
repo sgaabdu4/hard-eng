@@ -10,8 +10,8 @@ pub(crate) use by_path::{ByPath, by_path};
 pub(crate) use closure::{closure, is_script};
 pub(crate) use directives::{always as dart_imports, head as dart_head, test_on};
 pub(crate) use impact::{
-    Edges, dart_uris, impact, imports_file, literal, local, named_by, passes_names_on, relative,
-    script_edges,
+    Edges, Resolver, dart_uris, impact, imports_file, literal, local, named_by, passes_names_on,
+    relative, script_edges, script_grammar, script_spec, visit, walk,
 };
 use installed::Lock;
 pub(crate) use played::{names_playwright, played};

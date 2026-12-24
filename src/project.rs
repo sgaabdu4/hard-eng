@@ -8,6 +8,9 @@ use std::path::Path;
 
 pub(crate) const FILE: &str = "hard-eng.json";
 const ROOT: &str = ".";
+const SCREENS: &str = "screens";
+const START: &str = "--start";
+const GIVEN: [&str; 3] = ["--from", "--root", "--app"];
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,7 +23,53 @@ pub struct Project {
     pub deploy_units: Vec<DeployUnit>,
 }
 
-/// The folders that hold the pages of the apps and the shared design library.
+/// How `verify` starts `hard-eng screen` for one app.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScreenApp {
+    pub app: String,
+    /// The words of `hard-eng screen` after `--from`, `--root` and `--app`.
+    pub words: Vec<String>,
+}
+
+impl ScreenApp {
+    /// The word after each of these flags.
+    pub(crate) fn after(&self, flag: &str, place: usize) -> impl Iterator<Item = &str> {
+        let places = self.words.iter().enumerate();
+        places
+            .filter(move |(_, word)| *word == flag)
+            .filter_map(move |(at, _)| self.words.get(at + place))
+            .map(String::as_str)
+    }
+
+    /// The command that builds the app, and the one that starts it.
+    pub(crate) fn commands(&self) -> [Option<&str>; 2] {
+        ["--build", START].map(|flag| self.after(flag, 1).next())
+    }
+
+    /// The words that build and start the app.
+    pub(crate) fn starts(&self) -> Vec<&str> {
+        let given = self.commands().into_iter().flatten();
+        given.flat_map(str::split_whitespace).collect()
+    }
+
+    fn fault(&self) -> Option<String> {
+        if is_outside(&self.app) {
+            return Some("needs an app folder inside the project, as apps/web or .".into());
+        }
+        if let Some(word) = self
+            .words
+            .iter()
+            .find(|word| GIVEN.contains(&word.as_str()))
+        {
+            return Some(format!("holds {word}, which verify gives by itself"));
+        }
+        let has_start = self.after(START, 1).next().is_some();
+        (!has_start).then(|| format!("needs {START} and the command that starts the app in words"))
+    }
+}
+
+/// The folders that hold the pages of the apps and the shared design library, and the apps that `verify` starts.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Screens {
@@ -28,6 +77,8 @@ pub struct Screens {
     pub pages: Vec<String>,
     #[serde(default)]
     pub library: Vec<String>,
+    #[serde(default)]
+    pub apps: Vec<ScreenApp>,
 }
 
 fn folders(name: &str, listed: Vec<String>) -> Result<Vec<String>, String> {
@@ -50,12 +101,15 @@ fn screens<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Screens>,
     let value = serde_json::Value::deserialize(from)?;
     let fault = |why: String| D::Error::custom(format!("screens: {why}"));
     if !value.is_object() {
-        return Err(fault("it is an object with `pages` and `library`".into()));
+        return Err(fault(
+            "it is an object with `pages`, `library` and `apps`".into(),
+        ));
     }
     let read = Screens::deserialize(value).map_err(|why| fault(why.to_string()))?;
     Ok(Some(Screens {
         pages: folders("pages", read.pages).map_err(D::Error::custom)?,
         library: folders("library", read.library).map_err(D::Error::custom)?,
+        apps: read.apps,
     }))
 }
 
@@ -101,6 +155,13 @@ pub(crate) fn named_base(text: &str) -> Option<String> {
     Project::partial(text).ok()?.base_branch
 }
 
+fn is_outside(path: &str) -> bool {
+    path != ROOT
+        && path
+            .split('/')
+            .any(|part| part.is_empty() || part == "." || part == "..")
+}
+
 /// The rules of `git check-ref-format` for a branch.
 fn is_branch(name: &str) -> bool {
     let part = |part: &str| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock");
@@ -128,6 +189,25 @@ impl Project {
     /// The `screens` field, read as `base_branch` is.
     pub fn screens(root: &Path) -> Result<Option<Screens>, ProjectError> {
         Ok(Project::optional(root)?.and_then(|project| project.screens))
+    }
+
+    /// The list `apps` of `screens`. A file that does not name `screens` is not judged here, because no other part of it matters for a check.
+    pub(crate) fn screen_apps(root: &Path) -> Result<Vec<ScreenApp>, ProjectError> {
+        let names_it = crate::git::read_project_file(root, FILE)
+            .is_some_and(|bytes| crate::check::escaped_output(&bytes).contains(SCREENS));
+        if !names_it {
+            return Ok(Vec::new());
+        }
+        Ok(Project::screens(root)?.unwrap_or_default().apps)
+    }
+
+    /// The list `apps` of `screens` at a commit. A file that cannot be read there names none.
+    pub(crate) fn screen_apps_at(root: &Path, rev: &str) -> Result<Vec<ScreenApp>, ProjectError> {
+        let bytes = crate::git::file_at(root, rev, FILE).map_err(|error| ProjectError(error.0))?;
+        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        let project = text.and_then(|text| Project::partial(&text).ok());
+        let screens = project.and_then(|project| project.screens);
+        Ok(screens.unwrap_or_default().apps)
     }
 
     fn optional(root: &Path) -> Result<Option<Project>, ProjectError> {
@@ -178,9 +258,7 @@ impl Project {
         let mut names = BTreeSet::new();
         let mut paths = BTreeSet::new();
         for unit in &project.deploy_units {
-            let parts: Vec<&str> = unit.path.split('/').collect();
-            let is_outside = |part: &&str| part.is_empty() || *part == "." || *part == "..";
-            if unit.name.is_empty() || unit.path != ROOT && parts.iter().any(is_outside) {
+            if unit.name.is_empty() || is_outside(&unit.path) {
                 return Err(ProjectError(format!(
                     "deploy unit {:?} needs a name and a path inside the project",
                     unit.name
@@ -190,6 +268,18 @@ impl Project {
                 return Err(ProjectError(format!(
                     "deploy unit {:?} repeats a name or a path",
                     unit.name
+                )));
+            }
+        }
+        let mut apps = BTreeSet::new();
+        for entry in project.screens.iter().flat_map(|all| &all.apps) {
+            let fault = entry.fault().or_else(|| {
+                (!apps.insert(entry.app.as_str())).then(|| "is there twice".to_owned())
+            });
+            if let Some(fault) = fault {
+                return Err(ProjectError(format!(
+                    "the entry {:?} of {SCREENS}.apps {fault}",
+                    entry.app
                 )));
             }
         }

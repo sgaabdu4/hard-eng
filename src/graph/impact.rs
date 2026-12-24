@@ -69,7 +69,7 @@ pub(crate) fn relative(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
     Some(matches)
 }
 
-pub(super) fn script_grammar(file: &str) -> tree_sitter::Language {
+pub(crate) fn script_grammar(file: &str) -> tree_sitter::Language {
     if file.ends_with("sx") {
         tree_sitter_typescript::LANGUAGE_TSX.into()
     } else {
@@ -77,14 +77,14 @@ pub(super) fn script_grammar(file: &str) -> tree_sitter::Language {
     }
 }
 
-struct Resolver<'a> {
+pub(crate) struct Resolver<'a> {
     files: &'a Paths,
     external: BTreeMap<String, Paths>,
     workspace: BTreeMap<String, String>,
 }
 
 impl<'a> Resolver<'a> {
-    fn new(root: &Path, files: &'a Paths) -> Self {
+    pub(crate) fn new(root: &Path, files: &'a Paths) -> Self {
         let dirs = packages(root);
         let workspace: BTreeMap<_, _> = dirs
             .iter()
@@ -119,7 +119,15 @@ impl<'a> Resolver<'a> {
         }
     }
 
-    fn script(&self, file: &str, spec: &str, found: &mut Paths) -> Option<()> {
+    /// Adds packages that the folder may import.
+    pub(crate) fn declare(&mut self, dir: &str, names: Vec<String>) {
+        self.external
+            .entry(dir.to_owned())
+            .or_default()
+            .extend(names);
+    }
+
+    pub(crate) fn script(&self, file: &str, spec: &str, found: &mut Paths) -> Option<()> {
         if spec.starts_with("node:") || spec.starts_with("bun:") || spec == "bun" {
             return Some(());
         }
@@ -246,7 +254,7 @@ impl<'a> Resolver<'a> {
 
 /// The name that a JavaScript or TypeScript node imports. The outer `None`: an import of which the
 /// text does not show the name.
-pub(super) fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<&'a str>> {
+pub(crate) fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<&'a str>> {
     let text = |node: Node<'_>| source.get(node.byte_range());
     let named = match node.kind() {
         "import_statement" => node.child_by_field_name("source")?,
@@ -264,7 +272,7 @@ pub(super) fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<
         _ if hands_on_a_loader(source, node) => return None,
         _ => return Some(None),
     };
-    literal(text(named)?).map(Some)
+    quoted(text(named)?).map(Some)
 }
 
 fn is_directive(source: &str, node: Node<'_>) -> bool {
@@ -347,7 +355,7 @@ pub(crate) fn dart_uris(source: &str) -> Option<Vec<String>> {
     Some(uris)
 }
 
-pub(super) fn visit(
+pub(crate) fn visit(
     source: &str,
     grammar: tree_sitter::Language,
     mut read: impl FnMut(Node<'_>) -> Option<()>,
@@ -358,7 +366,11 @@ pub(super) fn visit(
     if tree.root_node().has_error() {
         return None;
     }
-    let mut cursor = tree.walk();
+    walk(tree.root_node(), &mut read)
+}
+
+pub(crate) fn walk<'a>(top: Node<'a>, read: &mut impl FnMut(Node<'a>) -> Option<()>) -> Option<()> {
+    let mut cursor = top.walk();
     loop {
         read(cursor.node())?;
         if !cursor.goto_first_child() {
@@ -372,9 +384,14 @@ pub(super) fn visit(
 }
 
 pub(crate) fn literal(text: &str) -> Option<&str> {
+    quoted(text).filter(|value| !value.contains('$'))
+}
+
+/// The text between the quotes, where a `$` is a plain letter, as in JavaScript and not in Dart.
+fn quoted(text: &str) -> Option<&str> {
     let quote = text.chars().next()?;
     let value = text.strip_prefix(quote)?.strip_suffix(quote)?;
-    (matches!(quote, '\'' | '"') && !value.contains([quote, '\\', '$'])).then_some(value)
+    (matches!(quote, '\'' | '"') && !value.contains([quote, '\\'])).then_some(value)
 }
 
 #[derive(Default)]

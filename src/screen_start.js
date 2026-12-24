@@ -4,8 +4,35 @@
   const LONG = 10000;
   const KINDS = { SCRIPT: "script", STYLE: "stylesheet", LINK: "stylesheet", IMG: "image", IMAGE: "image", INPUT: "image" };
   const POLICIES = { script: "script", style: "stylesheet", img: "image", font: "font" };
-  const kept = { objects: [], refused: [] };
+  const kept = { objects: [], refused: [], open: 0, writes: 0 };
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
+  // A sign-in can be written to the database of the page long after its last request.
+  const count = (target, ends) => {
+    let isOpen = true;
+    kept.open += 1;
+    const end = () => {
+      if (isOpen) kept.open -= 1;
+      isOpen = false;
+    };
+    for (const name of ends) target.addEventListener(name, end);
+    return target;
+  };
+  const wrap = (owner, name, after) => {
+    if (!owner) return;
+    owner[name] = new Proxy(owner[name], {
+      apply: (target, own, values) => after(Reflect.apply(target, own, values)),
+    });
+  };
+  wrap(window.IDBFactory?.prototype, "open", (request) => count(request, ["success", "error"]));
+  wrap(window.IDBDatabase?.prototype, "transaction", (work) => count(work, ["complete", "abort"]));
+  for (const name of ["add", "put"]) {
+    wrap(window.IDBObjectStore?.prototype, name, (request) => {
+      request.addEventListener("success", () => {
+        kept.writes += 1;
+      });
+      return request;
+    });
+  }
   let seed = 1;
   // Each opening of a page then gets the same values, in the same order.
   Math.random = () => {

@@ -1,5 +1,7 @@
 use hard_eng::screen::{CaptureFacts, Check, Fault, Finding, Print, RequestKind};
-use hard_eng::screen_page::{Answers, Asked, Audit, Unread, capture, done, is_still, look};
+use hard_eng::screen_page::{
+    Answers, Asked, Audit, AuditParts, Unread, capture, done, is_still, look,
+};
 use serde_json::{Value, json};
 
 const ORIGIN: &str = "http://127.0.0.1:4100";
@@ -195,6 +197,57 @@ fn an_audit_that_leaves_an_element_out_is_refused() {
         Audit::read(&report(&[short], &[])),
         Err(Unread::AuditIsShort)
     );
+}
+
+fn part(violations: &[Value]) -> String {
+    let answer: Value = serde_json::from_str(&report(violations, &[])).unwrap_or_default();
+    json!([{"error": null, "index": 0, "success": true, "result": answer["data"]}]).to_string()
+}
+
+fn small(targets: &[&str], count: usize) -> Value {
+    let words = "Target has insufficient size (4px by 4px";
+    let nodes: Vec<(&str, &str)> = targets.iter().map(|target| (*target, words)).collect();
+    let mut rule = rule("target-size", &nodes);
+    rule["nodeCount"] = json!(count);
+    rule
+}
+
+#[test]
+fn a_long_list_of_the_audit_is_read_in_parts_and_only_as_a_whole() -> Result<(), Unread> {
+    let mut parts = AuditParts::read(&report(&[small(&["a", "b"], 5)], &[]))?;
+    let after_b = ":has(:is(b)) ~ *, :is(b) ~ *, :is(b) > *";
+    assert_eq!(parts.next_part()?.as_deref(), Some(after_b));
+    // An element inside of a listed one can come again.
+    parts.add(&part(&[small(&["b", "c"], 4)]))?;
+    let after_c = after_b.replace("(b)", "(c)");
+    assert_eq!(parts.next_part()?, Some(after_c));
+    parts.add(&part(&[small(&["d", "e"], 2)]))?;
+    assert_eq!(parts.next_part()?, None);
+    let whole = small(&["a", "b", "c", "d", "e"], 5);
+    assert_eq!(parts.whole(), Audit::read(&report(&[whole], &[])));
+
+    let begun = || AuditParts::read(&report(&[small(&["a", "b"], 3)], &[]));
+    let nothing =
+        r#"[{"error":"No element matches selector: x","index":0,"result":null,"success":false}]"#;
+    for (answer, why) in [
+        (part(&[small(&["b"], 1)]), Unread::AuditIsShort),
+        (part(&[]), Unread::AuditIsShort),
+        (nothing.to_owned(), Unread::AuditIsShort),
+        ("[]".to_owned(), Unread::AnswerForm),
+    ] {
+        let mut parts = begun()?;
+        parts.next_part()?;
+        assert_eq!(parts.add(&answer), Err(why), "{answer}");
+    }
+    let mut more = begun()?;
+    more.next_part()?;
+    more.add(&part(&[small(&["c", "d"], 2)]))?;
+    assert_eq!(more.next_part(), Err(Unread::AuditIsShort));
+    let mut inner = small(&["a"], 2);
+    inner["nodes"][0]["target"] = json!([["host", "a"]]);
+    let mut inner = AuditParts::read(&report(&[inner], &[]))?;
+    assert_eq!(inner.next_part(), Err(Unread::AuditIsShort));
+    Ok(())
 }
 
 #[test]

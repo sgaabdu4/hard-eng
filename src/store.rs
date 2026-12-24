@@ -2,6 +2,7 @@ use crate::tools::sha256_hex;
 use crate::work::{CheckError, io, unique};
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 const FORMAT: u32 = 1;
@@ -174,7 +175,10 @@ impl Store {
         if !is_key(key) {
             return Err(CheckError("the store key is not a digest".into()));
         }
-        fs::create_dir_all(&self.dir).map_err(io)?;
+        // A key can come from a secret, so no other account may list the keys.
+        let mut made = fs::DirBuilder::new();
+        made.recursive(true).mode(0o700);
+        made.create(&self.dir).map_err(io)?;
         let temp = self
             .dir
             .join(format!("incoming-{}-{}", std::process::id(), unique()));

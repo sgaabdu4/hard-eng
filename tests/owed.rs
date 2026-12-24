@@ -440,6 +440,7 @@ fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
         (jobs::DART_TEST, None),
         (jobs::DART_COVERED, Some(jobs::DART_TEST)),
         (jobs::DESIGN, None),
+        (jobs::SCREENS, None),
     ];
     assert_eq!(
         names,
@@ -474,7 +475,10 @@ fn commands_match_binary_usage_and_include_the_given_base() -> Result<(), Box<dy
             ][..],
             "check",
         ),
-        (&[jobs::TEST, jobs::COVERED, jobs::TEST_RULES][..], "verify"),
+        (
+            &[jobs::TEST, jobs::COVERED, jobs::TEST_RULES, jobs::SCREENS][..],
+            "verify",
+        ),
     ] {
         let form = forms
             .split(" | ")

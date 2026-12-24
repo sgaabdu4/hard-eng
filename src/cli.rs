@@ -91,6 +91,9 @@ fn command(args: &[String]) -> ExitCode {
         ["versions", rest @ ..] => crate::versions::command(rest),
         ["learn", rest @ ..] => crate::learn_command::command(rest),
         ["apps", rest @ ..] => crate::apps::command(rest, pinned_bun),
+        ["screen", rest @ ..] if crate::screen_apps::is_asked(rest) => {
+            crate::screen_apps::command(rest, pinned_bun)
+        }
         ["eval", rest @ ..] => crate::evals_run::command(rest),
         ["stack", rest @ ..] => crate::stack::command(rest),
         ["screen", rest @ ..] => crate::screen_run::command(rest),

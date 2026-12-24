@@ -3558,6 +3558,28 @@ impl DetachedCheckout {
         })
     }
 
+    /// A checkout to read text from: the filters of the repository do not run, so none can fail or fetch.
+    pub(crate) fn unfiltered(root: &Path, path: &Path, rev: &str) -> Result<Self, GitError> {
+        let list = ["config", "--name-only", "-z", "--get-regexp", "^filter\\."];
+        let told = git_output(root, &list, None)?;
+        let mut off = Vec::new();
+        for key in split_nul(&told.stdout)? {
+            if let Some((filter, _)) = key.rsplit_once('.') {
+                for (part, value) in [("smudge", ""), ("process", ""), ("required", "false")] {
+                    off.extend(["-c".to_owned(), format!("{filter}.{part}={value}")]);
+                }
+            }
+        }
+        let target = path_text(path)?;
+        let mut args: Vec<&str> = off.iter().map(String::as_str).collect();
+        args.extend(["worktree", "add", "--detach", target, rev]);
+        git(root, &args, None)?;
+        Ok(Self {
+            root: root.to_owned(),
+            path: path.to_owned(),
+        })
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
