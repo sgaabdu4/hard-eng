@@ -605,7 +605,7 @@ def overlay_paths(
 
 
 def _overlay_tests(root: Path, tree: Path, pre_fix: str, items: list[Target]) -> None:
-    """Copy committed branch test inputs, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
+    """Copy the test inputs of the branch, committed or not, symlinks, and setup files onto the pre-fix tree while keeping fixed files at `pre_fix`."""
     all_fixed = {f for item in items for f in item.files}
     root_resolved, tree_resolved = root.resolve(), tree.resolve()
     overlaid: set[str] = set()

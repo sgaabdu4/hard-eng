@@ -26,8 +26,8 @@ const wait = (el) => {
   el.style.setProperty("aspect-ratio", "100000 / 1", "important");
   if (free(el)) return;
   const before = el.getBoundingClientRect().height;
-  el.style.setProperty("aspect-ratio", "1 / 100000", "important");
-  if (el.getBoundingClientRect().height > before + 1) el.style.setProperty("aspect-ratio", "100000 / 1", "important");
+  el.style.setProperty("aspect-ratio", "1 / 1000", "important");
+  if (Math.abs(el.getBoundingClientRect().height - before) > 1) el.style.setProperty("aspect-ratio", "100000 / 1", "important");
 };
 const nameOf = (node) => {
   const el = node && node.nodeType === 3 ? node.parentElement : node;
