@@ -243,7 +243,7 @@ pub(crate) fn layers(root: &Path, file: &str) -> Result<Vec<Layer>, String> {
         root,
         prefix: &prefix,
     };
-    layers_in(&place, file)
+    layers_in(&place, file, &mut |file| std::fs::read(root.join(file)))
 }
 
 /// The folder of the project in its repository.
@@ -254,10 +254,13 @@ pub(crate) fn prefix(root: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn layers_in(place: &Place<'_>, file: &str) -> Result<Vec<Layer>, String> {
-    let root = place.root;
+pub(crate) fn layers_in(
+    place: &Place<'_>,
+    file: &str,
+    bytes_of: &mut dyn FnMut(&str) -> std::io::Result<Vec<u8>>,
+) -> Result<Vec<Layer>, String> {
     let mut read = |file: &str| {
-        let bytes = std::fs::read(root.join(file))
+        let bytes = bytes_of(file)
             .map_err(|why| Repair::Read.refuse(format!("{file} cannot be read: {why}")))?;
         layer(file, bytes)
     };

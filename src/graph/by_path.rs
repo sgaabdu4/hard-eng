@@ -3,6 +3,7 @@ use crate::covered::project_path;
 use crate::{git, tsc};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -119,11 +120,22 @@ impl Aliases {
 struct Settings<'a> {
     place: tsc::Place<'a>,
     by_layer: HashMap<(String, String), Rc<Aliases>>,
+    /// Several settings files take their layers from the same file, which is read one time.
+    texts: HashMap<String, Vec<u8>>,
 }
 
 impl Settings<'_> {
     fn aliases(&mut self, file: &str) -> Option<Rc<Aliases>> {
-        let layers = tsc::layers_in(&self.place, file).ok()?;
+        let (root, texts) = (self.place.root, &mut self.texts);
+        let mut bytes_of = |file: &str| {
+            if let Some(text) = texts.get(file) {
+                return Ok(text.clone());
+            }
+            let text = fs::read(root.join(file))?;
+            texts.insert(file.to_owned(), text.clone());
+            Ok(text)
+        };
+        let layers = tsc::layers_in(&self.place, file, &mut bytes_of).ok()?;
         let option = |name: &str| {
             let mut layers = layers.iter();
             layers.find_map(|(file, layer)| Some((file, layer.get("compilerOptions")?.get(name)?)))
@@ -167,6 +179,7 @@ pub(crate) fn by_path(
             prefix: &prefix,
         },
         by_layer: HashMap::new(),
+        texts: HashMap::new(),
     };
     let place = |file: &'_ str| holder(&dirs, file).map(str::to_owned);
     let mut held: BTreeMap<String, Vec<Rc<Aliases>>> = BTreeMap::new();
@@ -194,8 +207,11 @@ pub(crate) fn by_path(
     // A file that no package owns stands for itself, so a path through it still leads on.
     let mut edges: BTreeMap<Node, BTreeSet<Node>> = BTreeMap::new();
     for file in files.iter().filter(is_read) {
-        let text = git::read_project_file(root, file).and_then(|text| String::from_utf8(text).ok());
-        let Some(text) = text else { continue };
+        let text = settings.texts.remove(file);
+        let text = text.or_else(|| git::read_project_file(root, file));
+        let Some(text) = text.and_then(|text| String::from_utf8(text).ok()) else {
+            continue;
+        };
         let package = place(file);
         let dir = package.as_deref().unwrap_or(folder_of(file));
         let aliases = own.entry(dir.to_owned()).or_insert_with(|| aliases_of(dir));

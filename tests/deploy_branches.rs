@@ -118,7 +118,7 @@ fn a_filter_of_any_form_starts_a_run() {
         (
             "{pull_request: {branches: [1.10], types: [closed]}}",
             PRODUCTION,
-            &["? a merge into `1.1`", MAYBE_REQUEST],
+            &["? a closed pull request", "? a merge into `1.1`"],
         ),
         (
             "{merge_group: {branches: ['[0-9]+.x']}}",

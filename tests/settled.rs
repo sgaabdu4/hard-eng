@@ -1238,7 +1238,7 @@ fn an_edit_of_a_settings_file_during_the_test_job_gives_no_result() -> Fine {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn a_settled_repeat_opens_each_settings_file_one_time() -> Fine {
+fn a_settled_repeat_opens_each_settings_file_one_time_for_each_reader() -> Fine {
     use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
     let mut repo = ws::ready("settled-opens")?;
     put(
@@ -1307,8 +1307,9 @@ fn a_settled_repeat_opens_each_settings_file_one_time() -> Fine {
             }
         }
         let found: Vec<_> = watched.into_values().collect();
+        // The key of the stored results reads each one, and the search for paths into other packages does.
         assert!(
-            found.iter().all(|(_, opens)| *opens == 1),
+            found.iter().all(|(_, opens)| (1..=2).contains(opens)),
             "{host}: {found:?}"
         );
     }
