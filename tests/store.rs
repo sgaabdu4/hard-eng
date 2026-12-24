@@ -394,6 +394,51 @@ fn the_store_explains_the_first_changed_install_file_and_clears_old_reasons() ->
 }
 
 #[test]
+fn a_miss_names_the_first_input_that_is_not_the_one_of_the_last_run() -> Fine {
+    for (command, job) in [("verify", "js-test"), ("check", "js-format")] {
+        let mut repo = ready(&format!("store-why-input-{command}"))?;
+        change(&repo)?;
+        let folder = repo.xdg.with_file_name("other-temp");
+        fs::create_dir_all(&folder)?;
+        let folder = hard_eng::git::path_text(&folder)?;
+        let told = |repo: &Repo, env: &[(&str, &str)]| -> Result<String, Box<dyn Error>> {
+            let _ = fs::remove_dir_all(&repo.records);
+            let ran = repo.run_with_env(command, env)?;
+            assert!(ran.status.success(), "{}", say(&ran));
+            let path = records_dir(repo)?.join("result-store.txt");
+            Ok(fs::read_to_string(path).unwrap_or_default())
+        };
+        let first = told(&repo, &[])?;
+        assert_eq!(
+            first,
+            format!("result store: miss (no earlier run of {job})")
+        );
+        assert_eq!(told(&repo, &[])?, "", "a hit");
+        let other = told(&repo, &[("TMPDIR", folder)])?;
+        assert!(
+            other.starts_with("result store: miss (now \"kept\" \"TMPDIR\"")
+                && other.contains(folder),
+            "{other}"
+        );
+        assert_eq!(told(&repo, &[])?, "", "a hit");
+        repo.append(MONEY, "\nexport const more = 1;\n")?;
+        let file = told(&repo, &[])?;
+        let names_files =
+            file.contains("a file of the repository") || file.contains("now \"tree\"");
+        assert!(names_files, "{file}");
+        let old = repo.base.clone();
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-q", "-m", "next"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?.trim().to_owned();
+        repo.append(MONEY, "\nexport const last = 1;\n")?;
+        let base = told(&repo, &[])?;
+        let wanted = format!("now \"base\" \"{}\", before \"base\" \"{old}\"", repo.base);
+        assert!(base.contains(&wanted), "{base}");
+    }
+    Ok(())
+}
+
+#[test]
 fn sibling_environment_and_hoisted_executable_links_are_named() -> Fine {
     let repo = nested_project("store-sibling-link")?;
     let top = repo.root.parent().ok_or("repository")?;
