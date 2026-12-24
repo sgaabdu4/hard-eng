@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import Mock
@@ -80,6 +81,16 @@ def fake_biome(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder / "calls.log"
 
 
+def commit_base(root: Path, files: Mapping[str, str]) -> None:
+    """Write these files and make their commit the main branch, here and on the remote."""
+    for name, text in files.items():
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(text)
+    commit(root, "base")
+    git(root, "branch", "-f", "main", "HEAD")
+    git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
+
+
 def reformat_repo(
     tmp_path: Path, base: dict[str, str], head: dict[str, str], config: str = "{}\n"
 ) -> Path:
@@ -91,12 +102,7 @@ def reformat_repo(
     ]
     (root / "hard-eng.gates.json").write_text(json.dumps(gates))
     (root / "biome.json").write_text(config)
-    for name, text in base.items():
-        (root / name).parent.mkdir(parents=True, exist_ok=True)
-        (root / name).write_text(text)
-    commit(root, "base")
-    git(root, "branch", "-f", "main", "HEAD")
-    git(root, "update-ref", "refs/remotes/origin/main", git(root, "rev-parse", "main"))
+    commit_base(root, base)
     (root / "biome.json").write_text("{}\n")
     for name, text in head.items():
         (root / name).write_text(text)
