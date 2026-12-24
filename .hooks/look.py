@@ -198,6 +198,10 @@ FINDINGS_NOTE = (
     "as such a Decision line. "
     "No declined, answered or skip line clears a Fail; only the dispute command does."
 )
+EDIT_COST = (
+    "Hard Eng: look: a further optional edit of a screen makes these pictures, this record "
+    "and a finished review out of date. Record such a point as a follow-up after the merge."
+)
 BLOCK_HEAD = "Look review:"
 BLOCK_KEYS = (
     "reviewer",
@@ -740,15 +744,19 @@ def print_result(
     root: Path, head: str, point: str, record: dict[str, object], path: Path, note: str
 ) -> None:
     """What a look run tells the agent: the outcome and record path, then the PR block of a clean run or the Fail items and the advice `note` of a findings run."""
+    from challenge_label import stop_line
     from look_dispute import findings_lines
-    from look_passes import read_notice
+    from look_passes import findings_rounds, read_notice
 
     print(f"Look review by {record['reviewer']} at {head}: {record['outcome']}")
     print(f"Record: {path}")
     if record["outcome"] == "clean":
         print(f"Paste this into the PR body:\n{block_text(record)}")
         read_notice(root, head, point, record)
+        print(EDIT_COST)
     elif record["outcome"] == "findings":
+        if stop := stop_line(findings_rounds(root, head, point), "look"):
+            print(stop)
         print("\n".join([*findings_lines(record), note, *block_lines(record)]))
 
 
