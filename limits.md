@@ -904,3 +904,19 @@ The others have limits:
 - The size of the store is the length of its files, not the space that they take on the disk.
 - A system without `/proc`, such as macOS, has no memory bookings, so another run is not seen there. The times of use still keep what it uses.
 - The command ends when the cleaning is done. The first cleaning of a large data folder can take a while.
+
+## Limits of finished worktrees
+
+- Between the last look and the removal another program can write. Git itself refuses a worktree with a new or changed file then. An ignored file that is written in that time is lost, and so is each file that is written into a submodule.
+- A process is seen on Linux only, so elsewhere every finished worktree stays. A process of another account, or one that hides its working folder, is not seen. Only the working folder counts, not an open file or a path in the command of a process.
+- A booking names its project folder from the time the memory is granted. A run that still waits for memory has none yet.
+- All that lies in a folder with a name of a tool goes with the worktree, also a file that a person put there and a clone of another repository with work that is nowhere else.
+- A change that Git does not report is lost, as with `git worktree remove`: for example a clean filter that leaves lines out, or a mode change with `core.fileMode=false`.
+- Only the base branch counts. A worktree that is merged into another long branch stays.
+- After a squash or rebase merge, a later commit on the base that changes the same lines can make the join differ or conflict. The worktree then stays.
+- A merge commit or a fast-forward keeps the commits in the history of the base, so such a worktree goes also after a revert. Commits that change nothing together, such as a change and its revert, or an empty commit, count as work that the base holds.
+- A commit that a detached worktree made and then left is on no branch. After the removal no log of the worktree names it.
+- Refs and settings of one worktree, such as `refs/worktree/` and `config.worktree`, go with it.
+- A commit of a submodule counts as on `origin` by the branches of its last fetch. A tag does not count, so a submodule at a commit that only a tag holds keeps the worktree.
+- Only containers with the labels of compose are seen. A local stack of another tool and a container of `docker run` stay. A compose project with no container left keeps its volumes. A Docker host that serves several machines can hold a container of another one with the same folder.
+- With a `docker` on PATH that is not running, every finished worktree stays.

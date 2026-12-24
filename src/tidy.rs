@@ -174,7 +174,7 @@ fn held(base: &Base, head: &str) -> Result<Held, Why> {
         [one] => {
             let joined = base
                 .objects
-                .join_by(git::EMPTY_TREE, [one, &base.tip, head])
+                .join_read(git::EMPTY_TREE, [one, &base.tip, head])
                 .map_err(|error| unread(error.0))?;
             let tip = base
                 .objects
