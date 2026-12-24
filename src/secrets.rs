@@ -44,6 +44,8 @@ const RULES: &str = include_str!("secret-rules.yml");
 const RULES_FILE: &str = "rules.yml";
 /// The rule of the scanner for a password in an address.
 const ADDRESS: &str = "betterleaks.generic-credential-uri";
+const STRIPE: &str = "betterleaks.stripe-access-token";
+const OWN_STRIPE: &str = "hard-eng.stripe-key";
 const KEY_STORE: &str = "hard-eng.pkcs12-file";
 const PASSWORD: &str = "hard-eng.password";
 /// The endings of program text. Settings in a folder of tests can hold a password that works.
@@ -465,6 +467,15 @@ fn places(
             _ => None,
         };
         places.insert((file.path.clone(), line, rule.to_owned()));
+    }
+    // The own rule is for the made-up keys that the filters of the scanner drop.
+    let named: Vec<_> = places
+        .iter()
+        .filter(|(_, _, rule)| rule == STRIPE)
+        .map(|(file, line, _)| (file.clone(), *line, OWN_STRIPE.to_owned()))
+        .collect();
+    for place in &named {
+        places.remove(place);
     }
     Ok(places)
 }
