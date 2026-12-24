@@ -8,6 +8,8 @@ const MARKER: &str = "# hard-eng pre-push";
 const OURS: &str = "command -v hard-eng >/dev/null || ";
 const FILE: &str = "pre-push";
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
+/// The first words of a line that may run before the line of Hard Eng: none of them reads the refs.
+const BEFORE: [&str; 2] = ["set", "export"];
 
 pub(super) struct PushHook {
     pub file: Target,
@@ -210,8 +212,17 @@ impl Held<'_> {
     fn with(&self, line: &str, mark: &str) -> Result<Option<String>, InstallError> {
         let mut lines: Vec<&str> = self.text.split_inclusive('\n').collect();
         let plain = |held: &str| held.trim_end_matches(['\n', '\r']).to_owned();
-        if lines.iter().any(|held| plain(held) == line) {
-            return Ok(None);
+        if let Some(at) = lines.iter().position(|held| plain(held) == line) {
+            if lines.iter().take(at).all(|held| reads_no_refs(held)) {
+                return Ok(None);
+            }
+            return Err(InstallError::new(
+                format!(
+                    "{} calls hard-eng below other commands, which can end the hook or read the pushed refs first.",
+                    self.name
+                ),
+                format!("move that line of {} up to the second line", self.name),
+            ));
         }
         let new = format!("{line}\n");
         let outdated = lines.iter().position(|held| {
@@ -262,6 +273,16 @@ impl Held<'_> {
         };
         Ok(Some(format!("{head}{gap}{new}{rest}")))
     }
+}
+
+fn reads_no_refs(line: &str) -> bool {
+    let line = line.trim();
+    let first = line.split_whitespace().next().unwrap_or_default();
+    line.is_empty()
+        || line.starts_with('#')
+        || BEFORE.contains(&first)
+        || first.starts_with("PATH=")
+        || (line.starts_with(OURS) && line.contains(MARKER))
 }
 
 fn is_shell(first: &str) -> bool {
