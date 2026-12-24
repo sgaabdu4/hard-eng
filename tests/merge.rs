@@ -9,10 +9,12 @@ use hard_eng::host_write::{Put, WriteHost};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
 use reviewed::reviewed;
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const WORKFLOW: &str = ".github/workflows/ci.yml";
@@ -164,6 +166,10 @@ struct World {
     silent: bool,
     after: (u16, Value),
     commit: (u16, Value),
+    extra: Value,
+    rules: Value,
+    writers: Value,
+    flaky: bool,
 }
 
 fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
@@ -181,6 +187,10 @@ fn standard(case: &Case) -> Result<World, Box<dyn Error>> {
         silent: false,
         after: (200, json!({"merged": true, "merge_commit_sha": landed})),
         commit: (200, json!({"sha": landed, "tree": {"sha": case.tree}})),
+        extra: json!({}),
+        rules: json!([]),
+        writers: json!([]),
+        flaky: false,
     })
 }
 
@@ -210,15 +220,19 @@ fn pull(world: &World) -> Value {
         "merge_commit_sha": commit_id('b'),
         "head": {"ref": "work", "sha": world.head, "repo": {"full_name": REPO}},
         "base": {"ref": BRANCH, "sha": world.base, "repo": {"full_name": REPO}},
+        "user": {"login": "author"},
     })
 }
 
-fn after(world: &World) -> Reply {
-    let mut value = pull(world);
-    if let (Some(all), Some(new)) = (value.as_object_mut(), world.after.1.as_object()) {
+fn with(mut value: Value, more: &Value) -> Value {
+    if let (Some(all), Some(new)) = (value.as_object_mut(), more.as_object()) {
         all.extend(new.clone());
     }
-    reply(&(world.after.0, value))
+    value
+}
+
+fn after(world: &World) -> Reply {
+    reply(&(world.after.0, with(pull(world), &world.after.1)))
 }
 
 fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
@@ -260,7 +274,9 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
     };
     match rest {
         "/pulls/7" if asked.load(Ordering::SeqCst) => after(world),
-        "/pulls/7" => Reply::json(&pull(world)),
+        "/pulls/7" => Reply::json(&with(pull(world), &world.extra)),
+        "/rules/branches/release/next" => Reply::json(&world.rules),
+        "/collaborators" => Reply::json(&world.writers),
         "/git/ref/heads/release/next" if world.tip_elsewhere => Reply::redirect(format!(
             "http://127.0.0.1:{port}/repos/owner/name/elsewhere"
         )),
@@ -301,7 +317,18 @@ impl Answer {
 
 fn start(world: World) -> Result<Fake, Box<dyn Error>> {
     let asked = AtomicBool::new(false);
-    Ok(serve(move |call, port| route(&world, &asked, call, port))?)
+    let times = Mutex::new(BTreeMap::<String, usize>::new());
+    Ok(serve(move |call, port| {
+        let time = times.lock().map_or(1, |mut times| {
+            let time = times.entry(call.target.clone()).or_default();
+            *time += 1;
+            *time
+        });
+        if world.flaky && !is_put(call) && time % 2 == 1 {
+            return reply(&(504, json!({})));
+        }
+        route(&world, &asked, call, port)
+    })?)
 }
 
 fn ask_as(case: &Case, world: World, method: &str) -> Result<Answer, Box<dyn Error>> {
@@ -336,7 +363,7 @@ fn a_judged_pull_request_is_merged_one_time_with_its_head_and_method() -> Tested
         assert_eq!(
             answer.out,
             format!(
-                "hard-eng merge: pull request 7 of owner/name is merged as {}; its tree {} is the tree that the checks judged\n",
+                "hard-eng merge: pull request 7 of owner/name is merged as {}; its tree {} is the tree that the checks judged. The run of the base branch release/next on it is still to come: `hard-eng delivered --repo owner/name --pr 7`\n",
                 commit_id('a'),
                 case.tree
             )
@@ -648,5 +675,124 @@ fn a_head_with_no_review_is_not_merged_and_a_small_one_says_that_none_was_needed
     assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
     let words = "Review: not needed for a small change (1 files, 2 lines).\n";
     assert!(answer.out.ends_with(words), "{}", answer.out);
+    Ok(())
+}
+
+#[test]
+fn a_stack_with_another_base_is_named_with_the_step_that_leaves_it() -> Tested {
+    let case = case("merge-stack")?;
+    let stacked = |base: &str| -> Result<World, Box<dyn Error>> {
+        Ok(World {
+            extra: json!({"stack": {"number": 3, "base": {"ref": base}}}),
+            ..standard(&case)?
+        })
+    };
+    let answer = ask(&case, stacked("main")?)?;
+    answer.stopped("stack: ", 0);
+    for part in [
+        "\"main\"",
+        "repos/owner/name/stacks/3/unstack",
+        "Nothing was merged.",
+    ] {
+        assert!(answer.err.contains(part), "{part} not in {}", answer.err);
+    }
+    let answer = ask(&case, stacked(BRANCH)?)?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    Ok(())
+}
+
+fn review_rule(count: u64) -> Value {
+    json!([{"type": "pull_request", "parameters": {
+        "required_approving_review_count": count, "require_code_owner_review": true,
+    }}])
+}
+
+#[test]
+fn a_review_that_only_the_author_could_give_stops_with_the_step_for_a_person() -> Tested {
+    let case = case("merge-only-owner")?;
+    let asked =
+        |state: Value, put: u16, count: u64, writers: Value| -> Result<World, Box<dyn Error>> {
+            Ok(World {
+                extra: json!({"mergeable_state": state}),
+                put: (put, json!({"message": "Repository rule violations found"})),
+                after: (200, json!({})),
+                rules: review_rule(count),
+                writers,
+                ..standard(&case)?
+            })
+        };
+    let alone = json!([{"login": "author"}]);
+    for (state, puts) in [(json!("blocked"), 0), (json!("clean"), 1)] {
+        let answer = ask(&case, asked(state, 405, 1, alone.clone())?)?;
+        answer.stopped("review-only-owner: ", puts);
+        assert!(
+            answer.err.contains("Next step for a person"),
+            "{}",
+            answer.err
+        );
+        assert!(!answer.err.contains("not proved"), "{}", answer.err);
+    }
+    for (count, writers) in [
+        (0, alone.clone()),
+        (1, json!([{"login": "author"}, {"login": "second"}])),
+        (1, json!([])),
+    ] {
+        let answer = ask(&case, asked(json!("blocked"), 405, count, writers.clone())?)?;
+        answer.stopped("blocked: ", 0);
+        assert!(answer.err.contains("not proved"), "{}", answer.err);
+        let answer = ask(&case, asked(json!("clean"), 405, count, writers)?)?;
+        answer.stopped("Repository rule violations found", 1);
+        assert!(answer.err.contains("not proved"), "{}", answer.err);
+    }
+    ask(&case, asked(json!("unknown"), 405, 1, alone)?)?.stopped("not-computed: ", 0);
+    Ok(())
+}
+
+#[test]
+fn a_read_that_fails_once_with_a_server_error_is_asked_again_and_the_merge_is_sent_once() -> Tested
+{
+    let case = case("merge-flaky")?;
+    let world = World {
+        flaky: true,
+        ..standard(&case)?
+    };
+    let answer = ask(&case, world)?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    assert_eq!(answer.puts().len(), 1, "{:?}", answer.calls);
+    let down = World {
+        after: (504, json!({})),
+        put: (504, json!({})),
+        ..standard(&case)?
+    };
+    let answer = ask(&case, down)?;
+    answer.stopped("is not known", 1);
+    let after_put = answer.calls.iter().skip_while(|call| !is_put(call)).skip(1);
+    assert_eq!(after_put.count(), 2, "{:?}", answer.calls);
+    Ok(())
+}
+
+#[test]
+fn a_prototype_branch_is_not_merged_and_a_name_that_only_holds_the_word_is() -> Tested {
+    let case = case("merge-proto")?;
+    let named = |branch: &str| -> Result<World, Box<dyn Error>> {
+        let head = json!({"ref": branch, "sha": case.head, "repo": {"full_name": REPO}});
+        Ok(World {
+            extra: json!({"head": head}),
+            ..standard(&case)?
+        })
+    };
+    let answer = ask(&case, named("proto/x")?)?;
+    answer.stopped("prototype: ", 0);
+    assert!(answer.err.contains("task branch"), "{}", answer.err);
+    for branch in ["fix/proto-x", "prototype/x", "proto"] {
+        let answer = ask(&case, named(branch)?)?;
+        assert_eq!(
+            answer.code,
+            Some(0),
+            "{branch}: {}{}",
+            answer.out,
+            answer.err
+        );
+    }
     Ok(())
 }
