@@ -482,7 +482,11 @@ The others have limits:
 
 ## Dead code, copies and complexity
 
-- No check calls the search of Fallow for dead code and copies yet, and nothing works out its list of generated files. Until then a generated file is judged there as any other one.
+- A script in a hidden folder is never named as unused, also when nothing starts it.
+- The base is judged with the packages that are installed now. When the change adds or removes a package, a finding of the base that comes from its old packages can be missing, and then an old finding is named as new.
+- A complex function that gets a new name is new, also when its code is the same.
+- A copy that the change makes longer is a new finding at each of its places.
+- When Fallow cannot read the base, an unused export that this change caused in a file that it does not touch counts as old.
 - The risk score takes the cover of whole test runs. A file that is not in the cover counts as loaded by no test. `test-rules` gives it the cover after a passed `js-test`, and leaves generated files out.
 - The risk score is no longer the one of Fallow in one case: a function value that is made and never called has no tested line. Fallow counts its first line.
 - A one-line function of complexity 5 or more is a finding also when a test calls it, because the report of Bun gives lines and no calls.
@@ -495,7 +499,7 @@ The others have limits:
 - A file that only an `.ignore` file above the project hides is `fallow/not-read`, and the answer does not name that file. A Vue or Svelte file that is hidden so is not named at all.
 - A test file is `fallow/unused-file` when its package has no `test` script that starts `bun test` and no `@types/bun`.
 - A link to a file of the project is judged only for its use. Its text is judged at its target.
-- A finding has no place that stays the same when the file changes: `fallow/unused-file` has no line, and `fallow/high-complexity` and the risk score have only the line of the start of the function. A comparison with an older state of the project must take this into account.
+- A finding has no place that stays the same when the file changes: `fallow/unused-file` has no line, and `fallow/high-complexity` and the risk score have only the line of the start of the function. So the comparison with the base goes by the file, the name and the text, not by the line.
 
 ## Limits of the test rules
 
