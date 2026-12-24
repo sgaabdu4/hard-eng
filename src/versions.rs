@@ -4,34 +4,78 @@ mod packages;
 mod refresh;
 pub mod rule;
 pub mod store;
+mod tell;
 mod tree;
 mod unread;
 
-use std::path::PathBuf;
+use crate::git::shell_word;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
 
-const USAGE: &str = "usage: hard-eng versions refresh [--root <dir>]";
+const USAGE: &str =
+    "usage: hard-eng versions [--base <commit>] [--root <dir>] | versions refresh [--root <dir>]";
 const NOT_KNOWN: u8 = 2;
+
+struct Asked {
+    root: PathBuf,
+    base: Option<String>,
+}
+
+impl Asked {
+    fn parse(words: &[&str], may_name_base: bool) -> Option<Asked> {
+        let (mut root, mut base) = (None, None);
+        let (pairs, []) = words.as_chunks::<2>() else {
+            return None;
+        };
+        for [flag, value] in pairs {
+            let slot = match *flag {
+                "--root" => &mut root,
+                "--base" if may_name_base => &mut base,
+                _ => return None,
+            };
+            if slot.replace(*value).is_some() {
+                return None;
+            }
+        }
+        Some(Asked {
+            root: PathBuf::from(root.unwrap_or(".")),
+            base: base.map(str::to_owned),
+        })
+    }
+
+    fn repair(&self) -> String {
+        let step = "Next step: hard-eng versions refresh";
+        if self.root == Path::new(".") {
+            step.to_owned()
+        } else {
+            format!("{step} --root {}", shell_word(&self.root))
+        }
+    }
+}
 
 pub(crate) fn command(words: &[&str]) -> ExitCode {
     let done = match words {
-        ["refresh"] => refresh::run(&PathBuf::from(".")),
-        ["refresh", "--root", root] => refresh::run(&PathBuf::from(root)),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(NOT_KNOWN);
-        }
+        ["refresh", rest @ ..] => Asked::parse(rest, false).map(|asked| refresh::run(&asked.root)),
+        rest => Asked::parse(rest, true).map(|asked| tell::run(&asked)),
     };
     match done {
-        Ok(lines) => {
-            for line in lines {
-                println!("hard-eng versions refresh: {}", told(&line));
-            }
-            ExitCode::SUCCESS
+        None => {
+            eprintln!("{USAGE}");
+            ExitCode::from(NOT_KNOWN)
         }
-        Err(why) => {
-            eprintln!("hard-eng versions refresh: {}", told(&why));
+        Some(Ok(said)) => {
+            for line in said.lines {
+                println!("{}", told(&line));
+            }
+            if said.is_late {
+                ExitCode::FAILURE
+            } else {
+                ExitCode::SUCCESS
+            }
+        }
+        Some(Err(why)) => {
+            eprintln!("hard-eng versions: {}", told(&why));
             ExitCode::from(NOT_KNOWN)
         }
     }
