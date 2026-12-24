@@ -161,9 +161,9 @@ impl Lab {
     fn digest(&self) -> Result<String, Box<dyn Error>> {
         let said = self.eval(&["--feature", "reply"])?;
         said.passes("Next step: ");
-        let words = said.out.split_whitespace();
-        let mut words = words.map(|word| word.trim_matches(|c: char| !c.is_ascii_alphanumeric()));
-        let digest = words.rfind(|word| word.len() == 64).ok_or("no digest")?;
+        let start = said.out.split("has the digest ").nth(1);
+        let digest = start.and_then(|rest| rest.split_whitespace().next());
+        let digest = digest.ok_or("no digest")?;
         Ok(digest.to_owned())
     }
 
