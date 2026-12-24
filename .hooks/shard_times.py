@@ -11,6 +11,7 @@ from shards import SHARD_TIMES_FILE, scaled_weights
 EXTRA_SHARE = 0.15
 EXTRA_SECONDS = 30
 ENOUGH = 3
+RUNNER_SPREAD = 1.6
 
 
 def measured_seconds(run: Path, names: set[str], report: str) -> dict[str, float]:
@@ -30,7 +31,7 @@ def measured_seconds(run: Path, names: set[str], report: str) -> dict[str, float
 def name_slow_files(
     stored: dict[str, int], lists: list[list[str]], report: Path
 ) -> None:
-    """Print the files whose extra time is above 15% of the mean shard. A file is compared at the pace of the other files of its shard, so a slow runner alone names no file."""
+    """Print the files whose extra time is above 15% of the mean shard. A file is compared at the pace of the other files of its shard, so a slow runner alone names no file. With fewer than three others, the pace comes from all shards, and only a file slower than the known spread of runner speed is named."""
     everything = {name for names in lists for name in names}
     measured = measured_seconds(report, everything, report.name)
     paces = {
@@ -46,10 +47,14 @@ def name_slow_files(
             if measured.get(name, 0) <= limit:
                 continue
             others = [paces[n] for n in names if n in paces and n != name]
-            if len(others) < ENOUGH:
+            alone = len(others) < ENOUGH
+            if alone:
                 others = [pace for n, pace in paces.items() if n != name]
             pace = median(others or [1.0])
-            if measured[name] - weights[name] * pace / 1000 > limit:
+            expected = weights[name] * pace / 1000
+            if alone and measured[name] <= expected * RUNNER_SPREAD:
+                continue
+            if measured[name] - expected > limit:
                 slow[name] = round(1000 * measured[name] / pace)
     if not slow:
         return

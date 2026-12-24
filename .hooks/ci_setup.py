@@ -185,7 +185,8 @@ def workflow_budget(root: Path, content: str, *, update: bool = False) -> str:
         return content
     jobs = "hard-eng"
     for name, pair in (("apple", "linux|apple"), ("checks", "checks|tests")):
-        jobs = pair if f"\n  {name}:\n" in content else jobs
+        header = f"\n  {name}:\n    name: hard-eng-{name}\n"
+        jobs = pair if header in content else jobs
     number = old_job_minutes(policy["ci_seconds"]) if update else r"\d+"
     return re.sub(
         rf"(?ms)(^  (?:{jobs}):\n(?:(?!^  \S).)*?^    timeout-minutes: ){number}$",
