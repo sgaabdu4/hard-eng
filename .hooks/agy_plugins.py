@@ -2,8 +2,10 @@
 
 import json
 import math
+import os
 import subprocess
 import tomllib
+from contextlib import suppress
 from pathlib import Path
 
 from gate_config import JsonObject, JsonValue, json_file
@@ -40,6 +42,7 @@ SECRET_HEADERS = frozenset(
 SECRET_ENV_FINDING = "embeds secret env `"
 SECRET_HEADER_FINDING = "embeds sensitive header `"
 PLUGIN_SECRET_FINDINGS = (SECRET_ENV_FINDING, SECRET_HEADER_FINDING)
+JOIN_FINDING = "Codex joins the two in a project that it trusts"
 CLAUDE_OAUTH_KEYS = frozenset({"clientId", "callbackPort"})
 UNEXPANDED_COMMAND_VARS = ("${PLUGIN_ROOT}", "${PLUGIN_DATA}")
 
@@ -434,6 +437,70 @@ def copy_stdio_fields(source: JsonObject, target: JsonObject) -> None:
         target["env"] = env
     if (cwd := nonempty_str(source.get("cwd"))) is not None:
         target["cwd"] = cwd
+
+
+def join_hits(
+    root: Path | None, sources: list[tuple[str, str, str, JsonObject]]
+) -> list[str]:
+    """Each project Codex entry whose user entry holds the other transport: Codex joins the two in a trusted project and then loads no config. Only names are printed, because a value can hold a key."""
+    single = [
+        (name, content, server, "command" if "command" in entry else "url")
+        for name, provider, content, servers in sources
+        if provider == "codex"
+        for server, entry in servers.items()
+        if isinstance(entry, dict) and ("command" in entry) != ("url" in entry)
+    ]
+    if root is None or not single:
+        return []
+    home = os.environ.get("CODEX_HOME")
+    try:
+        user = Path(home) if home else Path.home() / ".codex"
+        config = tomllib.loads((user / "config.toml").read_text())
+    except (OSError, ValueError, RuntimeError):
+        # No home folder, no such file, or a file that Codex cannot read either.
+        return []
+    servers = config.get("mcp_servers")
+    if not isinstance(servers, dict):
+        return []
+    clashes = [
+        (name, content, server, own, other)
+        for name, content, server, own in single
+        for other in ["url" if own == "command" else "command"]
+        if isinstance(entry := servers.get(server), dict)
+        and other in entry
+        and own not in entry
+    ]
+    if not clashes or not _codex_trusts(config, root.resolve()):
+        return []
+    from mcp_sync import _transport_line
+
+    label = "$CODEX_HOME/config.toml" if home else "~/.codex/config.toml"
+    return [
+        f"{name}:{_transport_line(content, server)} server `{server}` has `{own}` and "
+        f"{label} gives the same server `{other}`; {JOIN_FINDING}, and then cannot load "
+        "its config: use one transport in both files, or another name in one"
+        for name, content, server, own, other in clashes
+    ]
+
+
+def _codex_trusts(config: JsonObject, root: Path) -> bool:
+    """Whether Codex reads the project's config: the folder's own trust level decides, else that of the main checkout of its worktree."""
+    projects = config.get("projects")
+    if not isinstance(projects, dict):
+        return False
+    folders = [root]
+    link = root / ".git"
+    # A `.git` file that cannot be read names no main checkout.
+    with suppress(OSError, ValueError):
+        if link.is_file():
+            gitdir = (root / link.read_text().removeprefix("gitdir:").strip()).resolve()
+            if gitdir.parent.name == "worktrees" and len(gitdir.parents) > 2:
+                folders.append(gitdir.parents[2])
+    for folder in folders:
+        entry = projects.get(str(folder))
+        if isinstance(entry, dict) and "trust_level" in entry:
+            return entry["trust_level"] == "trusted"
+    return False
 
 
 def peer_transport_target(settings: JsonObject) -> tuple[str, str] | None:

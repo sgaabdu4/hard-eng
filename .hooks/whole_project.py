@@ -932,7 +932,7 @@ def whole_kinds(
     if _mcp_drift_needed(texts, changed, scan_all, has_plugins):
         from mcp_sync import MCP_DRIFT_HEADER, mcp_drift_hits
 
-        if drift_hits := mcp_drift_hits(texts):
+        if drift_hits := mcp_drift_hits(texts, root):
             kinds.append((MCP_DRIFT_HEADER, drift_hits))
     lap("Plugin and MCP rules", [])
     if ui := ui_hits(root, texts):

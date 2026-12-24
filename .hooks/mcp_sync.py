@@ -975,10 +975,10 @@ def _transport_line(content: str, server: str) -> int:
     return next(iter(_field_span(block, True, "url", server)), header)
 
 
-def mcp_drift_hits(texts: dict[str, str]) -> list[str]:
+def mcp_drift_hits(texts: dict[str, str], root: Path | None = None) -> list[str]:
     """Detect a Codex entry with two transports, then target/version mismatches and missing compatible MCP entries across present providers."""
     sources, present_providers = _parsed_mcp_sources(texts)
-    hits = _double_transport_hits(sources)
+    hits = _double_transport_hits(sources) + agy_plugins.join_hits(root, sources)
     if len(sources) < 2:
         return hits
     occurrences = _collect_mcp_occurrences(sources)
