@@ -92,7 +92,11 @@ pub(super) fn judge(
     let all = git::tree_files(run.root, "")?;
     let own = all.into_iter().filter(|path| !has_modules_folder(path));
     let workflows: Vec<String> = own.filter(|path| is_workflow(path)).collect();
-    let actions = files.judged.iter().filter(|path| is_action(path)).cloned();
+    let actions = files
+        .judged
+        .iter()
+        .filter(|path| is_action(path) && git::is_project_file(run.root, path))
+        .cloned();
     let audited: Vec<String> = workflows.iter().cloned().chain(actions).collect();
     let mut told = Told::default();
     if !workflows.is_empty() {

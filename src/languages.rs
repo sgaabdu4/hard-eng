@@ -1,6 +1,7 @@
 //! The jobs of `check` for Python, shell scripts and workflow files. Each one starts a pinned program and reads its own report.
 
 mod python;
+mod python_types;
 mod shell;
 mod switch_offs;
 mod workflows;
@@ -30,34 +31,55 @@ pub(crate) struct Run<'a> {
     pub(crate) added: &'a Added,
 }
 
+/// What a changed file means for a job.
+#[derive(PartialEq)]
+enum Reach {
+    /// The job judges this file only.
+    File,
+    /// The job judges all files that belong together, so a deleted or a generated file counts too.
+    Whole,
+}
+
 struct Kind {
     job: &'static str,
+    reach: Reach,
     tools: &'static [&'static str],
     is_wanted: fn(&Path, &str) -> bool,
     start: fn(&Run<'_>, &Files, &mut Tools<'_, '_>) -> Result<Told, CheckError>,
 }
 
-const KINDS: [Kind; 4] = [
+const KINDS: [Kind; 5] = [
     Kind {
         job: jobs::PY_FORMAT,
+        reach: Reach::File,
         tools: &[python::TOOL],
         is_wanted: |_, path| python::is_source(path),
         start: python::format,
     },
     Kind {
         job: jobs::PY_LINT,
+        reach: Reach::File,
         tools: &[python::TOOL],
         is_wanted: |_, path| python::is_source(path),
         start: python::lint,
     },
     Kind {
+        job: jobs::PY_TYPES,
+        reach: Reach::Whole,
+        tools: &[python_types::TOOL],
+        is_wanted: |_, path| python_types::is_input(path),
+        start: python_types::judge,
+    },
+    Kind {
         job: jobs::WORKFLOWS,
+        reach: Reach::Whole,
         tools: &workflows::TOOLS,
         is_wanted: |_, path| workflows::is_file(path),
         start: workflows::judge,
     },
     Kind {
         job: jobs::SHELL,
+        reach: Reach::File,
         tools: &[shell::TOOL],
         is_wanted: shell::is_script,
         start: shell::judge,
@@ -78,7 +100,7 @@ impl Files {
             .partition(|path| is_in_pack(path));
         let (generated, judged) = own
             .into_iter()
-            .partition(|path| kind.job != jobs::WORKFLOWS && is_generated(root, path));
+            .partition(|path| kind.reach == Reach::File && is_generated(root, path));
         Files {
             judged,
             generated,
@@ -129,18 +151,25 @@ fn changed<'a>(
     root: &'a Path,
     changes: &'a [Change],
 ) -> impl Iterator<Item = &'a str> {
-    let left = changes.iter().filter(|change| !change.deleted);
-    left.map(|change| change.path.as_str()).filter(move |path| {
+    let is_whole = kind.reach == Reach::Whole;
+    let reached = changes.iter().filter(move |change| {
+        let path = &change.path;
         !has_modules_folder(path)
             && (kind.is_wanted)(root, path)
-            && git::is_project_file(root, path)
-    })
+            && (is_whole && change.deleted || git::is_project_file(root, path))
+    });
+    reached.map(|change| change.path.as_str())
 }
 
 /// The jobs that this change needs.
 pub(crate) fn wanted(root: &Path, changes: &[Change]) -> Vec<&'static str> {
     let needs = |kind: &&Kind| changed(kind, root, changes).any(|path| !is_in_pack(path));
     KINDS.iter().filter(needs).map(|kind| kind.job).collect()
+}
+
+/// The types job reads this file.
+pub(crate) fn is_typed(path: &str) -> bool {
+    python::is_source(path) && !is_in_pack(path) && !has_modules_folder(path)
 }
 
 /// A job of `ran` read the file.
