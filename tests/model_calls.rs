@@ -332,6 +332,23 @@ fn only_an_added_line_of_the_call_or_of_a_long_text_beside_it_counts() -> Tested
 }
 
 #[test]
+fn a_long_text_that_is_no_prose_is_no_prompt_and_joined_texts_are_one() -> Tested {
+    let start = "from openai import OpenAI\n\nreply = OpenAI().responses.create(model=\"m\")\n";
+    let lab = Lab::new("model-prose", &[("app/a.py", start)])?;
+    let pattern =
+        "january|february|march|april|may|june|july|august|september|october|november|december";
+    lab.commit(&[("app/a.py", &format!("{start}MONTH = \"{pattern}\"\n"))])?;
+    assert_eq!(lab.places()?, Vec::<String>::new());
+    let joined = "RULES = (\n    \"Answer the question of the customer \"\n    \"in one short line and never name \"\n    \"a price that is not in the list.\"\n)\n";
+    lab.commit(&[("app/a.py", &format!("{start}{joined}"))])?;
+    assert_eq!(lab.places()?, [format!("app/a.py:5 (text), {NO_EVAL}")]);
+    let other = "RULES = \"お客様の質問に一行で短く答えてください。リストにない価格は決して書かないでください。\"\n";
+    lab.commit(&[("app/a.py", &format!("{start}{other}"))])?;
+    assert_eq!(lab.places()?, [format!("app/a.py:4 (text), {NO_EVAL}")]);
+    Ok(())
+}
+
+#[test]
 fn a_file_that_an_eval_lists_is_told_apart_and_the_eval_is_asked_about() -> Tested {
     let eval = r#"{"schema_version":1,"feature":"reply","model":"m","files":["src/a.ts"],"score":"bun score.ts","floors":{"test_per_1000":{"least":900}}}"#;
     let lab = Lab::new("model-listed", &[("evals/hard-eng-eval.json", eval)])?;
