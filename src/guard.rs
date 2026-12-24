@@ -1,3 +1,4 @@
+mod deploy;
 mod git;
 mod host;
 mod kill;
@@ -174,6 +175,7 @@ fn judge(
         }
         _ => None,
     };
+    let found = found.or_else(|| deploy::judge(name, words));
     found.or_else(|| overridden.then(|| git::override_refusal("")))
 }
 
