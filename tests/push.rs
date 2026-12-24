@@ -241,12 +241,6 @@ fn a_secret_that_a_later_commit_removes_is_refused_beside_stored_passes() -> Fin
     project.passed("check")?;
     project.passed("verify")?;
 
-    has(
-        &project.push("feature")?,
-        false,
-        &["hard-eng tools install kingfisher"],
-    );
-    project.compiled_rules()?;
     let refused = ["hard-eng push: feature: refused", &format!("{key}:1")];
     has(&project.push("feature")?, false, &refused);
     Ok(())

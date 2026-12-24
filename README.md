@@ -576,7 +576,7 @@ The same command works on a push to a release branch, with that branch as `--bas
 - A change of documents only passes after the secret scan of its added lines. A document is a `.md` file that is no instruction file and lies in no package.
 - Each other change needs a stored pass of each job that `check` and `verify` owe for it. The pushed commit has to be `HEAD`, and the files have to be those of `HEAD`. A refusal names the reason and the next command.
 - A branch `proto/<name>` needs no stored result: only the secret scan of its added lines runs. Only the first part `proto` does this, so `fix/proto-x` gets every rule.
-- That scan reads each pushed commit against its parent, so it also finds a secret that a later commit removes. Where the scanner or its rules are missing, the push is refused with the command that gets them.
+- Each branch with more than one commit gets the secret scan of its history too: the lines that a commit adds and that `HEAD` no longer adds, because the stored pass covers only those of `HEAD`. So a secret that a later commit removes is found on every branch. Each commit is read against its parent, and a merge against all its parents. Where the scanner or its rules are missing, the push is refused with the command that gets them.
 
 `hard-eng install` writes the hook:
 
