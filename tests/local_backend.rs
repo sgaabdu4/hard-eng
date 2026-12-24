@@ -179,6 +179,64 @@ fn a_step_that_starts_the_stack_counts_only_as_a_whole_command() -> Tested {
 }
 
 #[test]
+fn a_start_behind_a_tool_that_runs_other_commands_counts() -> Tested {
+    let project = Project::new("backend-wrappers", &SUPABASE)?;
+    project.write(
+        "scripts/stack.ts",
+        "export const stack = \"supabase start\";\n",
+    )?;
+    for run in [
+        "bunx turbo run test:e2e",
+        "cross-env CI=1 supabase start",
+        "dotenv -e .env.test -- supabase start",
+        "dotenvx run -- bun run db",
+        "start-server-and-test 'bun run db' http://localhost:3000 'playwright test'",
+        "concurrently --kill-others 'bun run db' 'bun run web'",
+        "xvfb-run --auto-servernum supabase start",
+    ] {
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        assert_eq!(ran.found(), [""; 0], "{run:?}:\n{}", ran.said);
+        assert!(!ran.named("supabase/config.toml"), "{run:?}:\n{}", ran.said);
+    }
+    project.write(
+        "playwright.config.ts",
+        "export default { webServer: { command: \"supabase start\" } };\n",
+    )?;
+    for (run, unread) in [
+        ("bunx playwright test", "playwright.config.ts"),
+        ("bun scripts/stack.ts", "scripts/stack.ts"),
+        ("bunx nx e2e web", ".github/workflows/e2e.yml"),
+        (
+            "yarn workspaces foreach run e2e",
+            ".github/workflows/e2e.yml",
+        ),
+    ] {
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        assert_eq!(ran.found(), [""; 0], "{run:?}:\n{}", ran.said);
+        assert!(
+            ran.named("not judged") && ran.named(unread),
+            "{run:?}:\n{}",
+            ran.said
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_of_an_included_pipeline_file_is_a_change_of_the_ci() -> Tested {
+    let mut project = Project::new("backend-include", &SUPABASE)?;
+    project.write(".gitlab-ci.yml", "include:\n  - local: /ci/e2e.yml\n")?;
+    project.write("ci/e2e.yml", "e2e:\n  script: supabase start\n")?;
+    project.commit()?;
+    project.write("ci/e2e.yml", "e2e:\n  script: playwright test\n")?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [MISSING], "{}", ran.said);
+    Ok(())
+}
+
+#[test]
 fn a_working_directory_and_an_action_of_the_repository_are_followed() -> Tested {
     let project = Project::new("backend-actions", &SUPABASE)?;
     project.write(
