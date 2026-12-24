@@ -1,5 +1,5 @@
 //! The release age that the project asks for in its Bun settings.
-use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, project, said, text};
+use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, project, said};
 use super::moves::one;
 use super::registry::shop;
 
@@ -78,29 +78,32 @@ fn a_longer_age_of_the_project_is_waited_for_and_a_shorter_one_is_not_used() -> 
 
 #[test]
 fn a_move_waits_for_the_age_of_the_project_also_below_the_moved_package() -> Fine {
-    let root = one(r#""a": "^1.0.0", "deep": "^1.0.0""#);
+    // `a` has a known fault, so it waits for no more than three days.
+    let root = one(r#""a": "^1.0.0", "deep": "^1.0.0", "open": "^1.0.0""#);
     let shop = shop("age-move", &[("package.json", &root)])?;
-    let days = |days: u64| (days * DAY).to_string();
-    shop.ground.write("bunfig.toml", &settings(&days(20), ""))?;
+    let days = (20 * DAY).to_string();
+    shop.ground.write("bunfig.toml", &settings(&days, ""))?;
     shop.ground.commit("age")?;
     shop.refreshed()?;
     let out = shop.run(&["move"])?;
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
-    let moved = root.replace(r#""deep": "^1.0.0""#, r#""deep": "^2.0.0""#);
+    let moved = root
+        .replace(r#""deep": "^1.0.0""#, r#""deep": "^2.0.0""#)
+        .replace(r#""a": "^1.0.0""#, r#""a": "^2.0.0""#);
     assert_eq!(shop.read("package.json")?, moved);
     let lock = shop.read("bun.lock")?;
     assert!(lock.contains("low@1.1.0"), "{lock}");
     assert!(!lock.contains("low@1.2.0"), "{lock}");
     shop.ground.git(&["reset", "-q", "--hard"])?;
 
-    // The project lets `a` go before its own age, and three days stay.
+    // The project lets `open` go before its own age, and three days stay.
     shop.ground
-        .write("bunfig.toml", &settings(&days(20), "\"a\""))?;
+        .write("bunfig.toml", &settings(&days, "\"open\""))?;
     shop.ground.commit("exclude")?;
-    let out = shop.run(&["move", "a"])?;
-    let all = text(&out.stdout);
+    let out = shop.run(&["move", "open"])?;
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
-    assert!(all.contains("moved package a 1.0.0 -> 2.0.0"), "{all}");
-    assert!(shop.read("bun.lock")?.contains("a@2.0.0"));
+    let moved = root.replace(r#""open": "^1.0.0""#, r#""open": "^1.1.0""#);
+    assert_eq!(shop.read("package.json")?, moved);
+    assert!(shop.read("bun.lock")?.contains("open@1.1.0"));
     Ok(())
 }
