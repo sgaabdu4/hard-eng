@@ -105,7 +105,8 @@ const onRule = (el, b) => { for (let p = el.parentElement; p && info.has(p); p =
 const inItsRow = (el, b) => {
   const up = el.parentElement, others = (kids.get(up) || []).filter((o) => { const ob = info.get(o).b; return o !== el && Math.min(b.bottom, ob.bottom) > Math.max(b.top, ob.top) + 1; });
   if (others.some((o) => o.matches(MEDIA) && info.get(o).b.height >= b.height)) return true;
-  return b.height >= up.getBoundingClientRect().height - 2 * FL.flush_px && others.some((o) => { const ob = info.get(o).b; return ob.right <= b.left + 1 || ob.left >= b.right - 1; });
+  const full = (r) => r.height >= up.getBoundingClientRect().height - 2 * FL.flush_px;
+  return full(b) && others.some((o) => { const ob = info.get(o).b; return (box.has(up) || (full(ob) && !o.matches(PRESSED))) && (ob.right <= b.left + 1 || ob.left >= b.right - 1); });
 };
 const squareAt = (el, side) => {
   const corners = box.get(el)?.c.map((k) => k.px);

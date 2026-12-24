@@ -109,13 +109,13 @@ def _route(root: Path, name: str) -> list[str] | None:
 
 
 def _draws_no_screen(root: Path, name: str, text: str) -> bool:
-    """A story, a route handler, or code that `ui_exempt` reads as e-mail, server, PDF or image code: no picture of a page shows it."""
+    """A story, a route handler, or code that `ui_exempt` reads as e-mail, server, PDF or image code: no picture of a page shows it. A page file is always a screen."""
+    if _route(root, name):
+        return False
     path = PurePosixPath(name)
-    kind = feature(name, root)
     return (
         ".stories." in path.name
         or (path.stem == "route" and "app" in path.parts and not DEFAULT.search(text))
-        or (kind is not None and kind[0] == "message")
         or exemption(name, text) not in (None, "standalone")
     )
 
@@ -242,7 +242,7 @@ def _other_page(project: ProjectScreens, name: str, addresses: Iterable[str]) ->
         if page in project.pages and page != name
     ]
     return name in project.pages and any(
-        parts in own and route[len(route) - len(parts) :] != parts
+        parts in own and (not parts or route[len(route) - len(parts) :] != parts)
         for parts in map(_parts, addresses)
     )
 
@@ -334,10 +334,13 @@ def _sends_on(text: str) -> bool:
     return "edirect(" in code and TAG.search(code) is None
 
 
-def _draws_nothing_itself(name: str, text: str) -> bool:
-    """A stylesheet, or a script file with no markup: with no page that can be read for it, nothing says which picture would show it."""
-    return name.endswith(STYLE_SUFFIXES) or (
-        name.endswith(PLAIN_SCRIPTS) and TAG.search(code_of(text)) is None
+def _draws_nothing_itself(root: Path, name: str, text: str) -> bool:
+    """A stylesheet, a script file with no markup, or a file of a mail folder: with no page that can be read for it, nothing says which picture would show it."""
+    kind = feature(name, root)
+    return (
+        name.endswith(STYLE_SUFFIXES)
+        or (kind is not None and kind[0] == "message")
+        or (name.endswith(PLAIN_SCRIPTS) and TAG.search(code_of(text)) is None)
     )
 
 
@@ -399,7 +402,7 @@ def screens_problem(
         if (
             name in alone
             or above[name] & project.pages.keys()
-            or not _draws_nothing_itself(name, held[name])
+            or not _draws_nothing_itself(root, name, held[name])
         )
         and (lack := _lack(project, name, above.get(name, set()), shown, alone, loose))
     ]

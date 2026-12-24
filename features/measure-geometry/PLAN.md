@@ -71,7 +71,7 @@ A line is a border of 1 px or more, or an element of at most 4 px wide between t
 | a drawn button at the left or right line | fails, except the next rows |
 | text or a button with a gap of 0.5 to 2 px in one of three or more boxes of one size side by side, such as day cells | passes |
 | a button over 80% or more of its pane or scroll area, joined to the next button, as high as its pane, or at a top or bottom line too | passes |
-| a button as high as its row with another part beside it, or beside a picture at least as high as it | passes |
+| a button as high as its row, when the row has a fill or border of its own or holds another part as high as the row that is no button; or a button beside a picture at least as high as it | passes |
 | a button with square corners at the line and round corners on the other side | passes |
 | a control with no text that a picture fills; a control with no text within 16 px of the next control | passes |
 | content of a table (also by role), grid, tree, menu, toolbar, tab list, group, code block, editor or field; a chip or badge | passes |
