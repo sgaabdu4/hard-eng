@@ -1,6 +1,7 @@
 use crate::git::{self, Between};
 use crate::plain;
 use crate::private::PrivateFolder;
+use crate::registry;
 use crate::tools::sha256_hex;
 use crate::work;
 use serde::{Deserialize, Serialize};
@@ -86,6 +87,8 @@ pub struct Lock {
     pub published: BTreeSet<Package>,
     /// Name and source of each package that does not come from a registry and is not own code.
     pub other: BTreeSet<(String, String)>,
+    /// The host of each published package that comes from another registry than the public one.
+    pub elsewhere: BTreeMap<Package, String>,
 }
 
 pub fn lock(root: &Path, text: &str) -> Result<Lock, String> {
@@ -112,14 +115,19 @@ pub fn lock(root: &Path, text: &str) -> Result<Lock, String> {
         if is_own(root, source) {
             continue;
         }
-        match published(source, parts) {
-            Some(integrity) => lock.published.insert(Package {
-                name,
-                version: source.to_owned(),
-                integrity: integrity.to_owned(),
-            }),
-            None => lock.other.insert((name, source.to_owned())),
+        let Some((address, integrity)) = published(source, parts) else {
+            lock.other.insert((name, source.to_owned()));
+            continue;
         };
+        let package = Package {
+            name,
+            version: source.to_owned(),
+            integrity: integrity.to_owned(),
+        };
+        if let Some(host) = registry::elsewhere(address) {
+            lock.elsewhere.insert(package.clone(), host);
+        }
+        lock.published.insert(package);
     }
     Ok(lock)
 }
@@ -146,13 +154,13 @@ fn is_own(root: &Path, source: &str) -> bool {
 }
 
 // A registry entry is the version, the tarball address, the metadata and the integrity.
-fn published<'a>(source: &str, parts: &'a [Value]) -> Option<&'a str> {
+fn published<'a>(source: &str, parts: &'a [Value]) -> Option<(&'a str, &'a str)> {
     let [_, address, _, integrity] = parts else {
         return None;
     };
     let is_version = source.starts_with(|first: char| first.is_ascii_digit());
-    (is_version && address.is_string())
-        .then(|| integrity.as_str())
+    is_version
+        .then(|| address.as_str().zip(integrity.as_str()))
         .flatten()
 }
 
@@ -190,7 +198,7 @@ pub(crate) fn head_lock(root: &Path) -> Result<Option<String>, String> {
     Ok(None)
 }
 
-fn tool(program: &Path, root: &Path, args: &[OsString]) -> Command {
+pub(crate) fn tool(program: &Path, root: &Path, args: &[OsString]) -> Command {
     let mut command = work::tool_command(program, root);
     for name in NETWORK_ENV {
         if let Some(value) = std::env::var_os(name) {
@@ -488,7 +496,7 @@ impl Scanner<'_> {
 fn complete(run: Output, lock: &Lock) -> Result<Vec<Advisory>, String> {
     let published = Lock {
         published: lock.published.clone(),
-        other: BTreeSet::new(),
+        ..Lock::default()
     };
     let report = String::from_utf8(run.stdout).unwrap_or_default();
     let checked = read_advisories(&report, run.status.code(), &published);
@@ -865,17 +873,33 @@ pub(crate) fn required(age: Option<&ReleaseAge>, package: &Package) -> u64 {
 fn release(
     bun: &Path,
     root: &Path,
-    package: &Package,
+    (head, package): (&Lock, &Package),
     required: u64,
     now: SystemTime,
 ) -> Result<Option<Young>, String> {
-    let published = ask(bun, root, package)?;
+    let at = registry::asked(bun, root, registry::scope(&package.name))
+        .map_err(|why| format!("{}@{}: {why}", package.name, package.version))?;
+    let published = ask(bun, root, (head, package), &at)?;
     judge_age(package, &published, required, now)
 }
 
 /// The publish time that the registry gives for the locked bytes of the package.
-pub(crate) fn ask(bun: &Path, root: &Path, package: &Package) -> Result<String, String> {
+/// `registry` is the one that Bun asks. A package of another registry can be private, so the
+/// public one does not get its name.
+pub(crate) fn ask(
+    bun: &Path,
+    root: &Path,
+    (head, package): (&Lock, &Package),
+    registry: &str,
+) -> Result<String, String> {
     let id = format!("{}@{}", package.name, package.version);
+    if let Some(host) = head.elsewhere.get(package)
+        && registry::is_public(registry)
+    {
+        return Err(format!(
+            "{id}: {LOCK} takes it from {host}, and the Bun settings here name no registry for it, so its name would go to registry.npmjs.org. Next step: name its registry in .npmrc or bunfig.toml, then run the command again"
+        ));
+    }
     let run = tool(bun, root, &work::os(&["info", &id, "--json"]))
         .output()
         .map_err(|error| format!("Bun cannot start: {}", error.kind()))?;
@@ -976,7 +1000,13 @@ pub fn young(
     };
     let mut checked = Checked::none();
     for package in added {
-        match release(bun, root, package, required(age.as_ref(), package), now) {
+        match release(
+            bun,
+            root,
+            (&head, package),
+            required(age.as_ref(), package),
+            now,
+        ) {
             Ok(young) => checked.found.extend(young),
             Err(why) => checked.unproved.push(why),
         }
