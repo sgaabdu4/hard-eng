@@ -1,6 +1,6 @@
 # The library reader sees `export { Name }` and `export default Name` (#1718, first comment)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — a local check reads source files. No screen or message flow.
 ## Sources + coverage
 
 Sources: issue #1718 with its three comments, read in full; the coordinator's batch note, read in full; the shared builder rules of the coordinator, read in full; the coordinator's task message of 24 Dec 2026, read in full; the plan and the code of slice 2 on its own branch, read in full
-Reviewer: The builder may start no agent, so no second reader has read this plan. The coordinator owes that read before the merge.
+Reviewer: On 24 Dec 2026 a second agent, which did not build this branch, read the issue, the batch note and this plan, and then ran inputs of its own against the code. It found one fault: a part of the base with Windows line ends and `export default Name` without a semicolon was called new. It is repaired here.
 Deliverables: None
 
 - First comment, "A part exported by `export { Name }` or `export default Name` is not read.": In scope — A part in one of the two export forms is in the list of parts
@@ -52,6 +52,7 @@ The name is declared at the start of a line of the same file with `function`, `c
 - [x] Regression: A part in one of the two export forms is in the list of parts → `tests/test_ui_export_forms.py::test_a_part_in_an_export_form_is_listed`, fixed in `.hooks/ui_library.py`
 - [x] Logic: A form that is no part or a limit is in no list → `tests/test_ui_export_forms.py::test_a_form_that_is_no_part_is_not_listed`
 - [x] Logic: A new part in one of the two export forms fails with no yes → `tests/test_ui_export_forms.py::test_a_new_part_in_an_export_form_needs_a_yes`
+- [x] Regression: A part of the base with Windows line ends is no new part → `tests/test_ui_export_forms.py::test_a_part_of_the_base_with_windows_line_ends_is_no_new_part`, fixed in `.hooks/ui_exports.py`
 - [x] Logic: Each export that was a part is still one, in the same place of the list → `tests/test_ui_export_forms.py::test_the_older_forms_keep_their_place`
 - [x] Logic: Two parts of one file each keep their own renders → `tests/test_ui_export_forms.py::test_a_part_that_builds_on_another_in_its_file_is_no_second_one`
 - [x] Logic: The rules file tells the forms → N/A — rule text in `.agents/skills/he/references/ui-source.md`; read the diff.
@@ -64,6 +65,7 @@ Execution: One builder. The tests first, then the fix, then the rule text.
 
 ## Risks + recovery
 
+- A part of the base needs no yes when its file changes, moves or is split. Three rare changes still ask for one: `export default memo(Name)` that becomes `export { Name }`, an export line that loses its indent, and `export default Name` that joins `export { Name as Other }`.
 - An installed project whose library uses these forms gets a missing row in `UI-LIBRARY.md` for each part. `ui-library --write` adds the rows, and a person or agent writes the use lines. It can also get a finding for two parts of one role or one name. `adopt` of the update records the old ones.
 - Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
 - Recovery: revert the commit of the fix. No data and no setting changes.
@@ -74,8 +76,9 @@ N/A — no visual interface changes.
 
 ## Verification
 
-Result: Pending
-Evidence: On 24 Dec 2026, `tests/test_ui_export_forms.py` gives 72 passed. The final checks are owed.
+Result: Passed
+Evidence: On 24 Dec 2026, `tests/test_ui_export_forms.py` gives 74 passed. `check --static` and `check --quick` passed.
+Parts of the base: 12 changes of a base part ran through the rule. Eight ask for no yes, one was the repaired fault, and three are the rare changes in the risks.
 Red first: 55 of 72 rows failed before the fix. The other 17 hold the forms that are no part.
 Real tool: for the 661 `.tsx`, `.jsx` and `.js` files of ten public projects, the reader and the TypeScript 5 parser give the same exported parts in 660. In the last file, the older inline form matches a line inside a text; this change does not touch that form.
 E2E: N/A — a local command reads source files, no application journey.
@@ -83,4 +86,4 @@ Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
 
 Delivery target: Merge
-Delivery: Pending — the review, the pull request run and the merge.
+Delivery: Pending — the pull request run and the merge.
