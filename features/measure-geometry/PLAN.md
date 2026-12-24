@@ -1,6 +1,6 @@
 # Measure geometry: title-block actions and content at a visible line (#1254 #1309)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -97,7 +97,7 @@ The tab bar and the first box with four lines below it, at 2 to 48 px, are compa
 ## Baseline + execution
 
 Result: Passed
-Evidence: On the base `719023980`, before an edit: `tests/test_look_reach_browser.py` gave 11 passed. The four forms of #1254 gave six wrong results of 13 test pages at 390, 768 and 1280 px. The split of #1309 gave no finding for its text, its button or its tab bar at any of four offsets.
+Evidence: On the base, before an edit: `tests/test_look_reach_browser.py` gave 11 passed. The four forms of #1254 gave six wrong results of 13 test pages at 390, 768 and 1280 px. The split of #1309 gave no finding for its text, its button or its tab bar at any of four offsets.
 Execution: One builder; all failing tests come first, then the move, then the fixes.
 
 ## Risks + recovery
