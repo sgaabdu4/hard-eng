@@ -754,8 +754,7 @@ fn the_block_has_the_blank_lines_of_a_formatter_and_other_line_ends_do_not_stop_
             let root = scratch::scratch("install-blank-lines")?;
             support::write(&root, name, &format!("{other}{own}"))?;
             installed(&root)?;
-            let after = read(&root, name)?;
-            assert!(after.starts_with(&block) && after.ends_with(own), "{after}");
+            assert_eq!(read(&root, name)?, format!("{other}{own}"));
             assert_eq!(installed(&root)?.trim(), "hard-eng install: unchanged");
         }
     }

@@ -127,6 +127,36 @@ fn listed(root: &Path, owner: &str) -> Option<(String, &'static str)> {
     Some((place.to_owned(), step))
 }
 
+const POETRY: &str = "2.5.3";
+
+/// The commands that install the packages of each Python project with uv, on a machine that has nothing else.
+pub(crate) fn hosted_installs(root: &Path) -> Vec<String> {
+    let files = git::tree_files(root, ".").unwrap_or_default();
+    let files: Vec<String> = files.into_iter().filter(|file| is_source(file)).collect();
+    let owners = super::python::projects(root, &files);
+    let places: BTreeSet<_> = owners
+        .keys()
+        .filter_map(|owner| listed(root, owner))
+        .collect();
+    let command = |(place, step): (String, &str)| {
+        let install = match step {
+            INSTALL_OWN => "uv venv && uv pip install -e .".to_owned(),
+            step if step.starts_with("uv ") => format!("{step} --frozen"),
+            step if step.starts_with("POETRY") => {
+                step.replacen("poetry", &format!("uvx poetry@{POETRY}"), 1)
+            }
+            _ => "uv venv && uv pip install -r requirements.txt".to_owned(),
+        };
+        let place = git::shell_word(Path::new(&place));
+        format!("(cd {place} && {install})")
+    };
+    places
+        .into_iter()
+        .filter(|(place, _)| !place.contains("${{") && !place.contains(char::is_control))
+        .map(command)
+        .collect()
+}
+
 pub(super) fn install_step(root: &Path, owner: &str) -> String {
     match listed(root, owner) {
         Some((place, step)) => format!("run {step} in {place}"),

@@ -504,6 +504,10 @@ fn place(name: &str, block: &str, existing: Option<&str>) -> Result<String, Inst
             MARKER_REPAIR,
         );
     }
+    // A formatter wrapped or spaced the same words.
+    if block.contains(marker) {
+        return Ok(text.to_owned());
+    }
     let rest = lines.get(end + 1..).unwrap_or_default().concat();
     if rest.is_empty() || rest.starts_with('\n') || rest.starts_with("\r\n") {
         Ok(format!("{block}{rest}"))

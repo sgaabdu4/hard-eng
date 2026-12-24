@@ -23,5 +23,6 @@ fi
 
 data=${XDG_DATA_HOME:-${HOME:?names no folder for the program}/.local/share}
 program=$data/hard-eng/programs/$sha256/hard-eng
-[ -x "$program" ] || sh "$here/fetch.sh" "$here/hard-eng.lock" "$program"
+# A machine that lost its power can hold an empty file, which `sh` would start as an empty script.
+{ [ -s "$program" ] && [ -x "$program" ]; } || sh "$here/fetch.sh" "$here/hard-eng.lock" "$program"
 exec "$program" "$@"

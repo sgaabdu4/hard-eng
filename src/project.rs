@@ -20,6 +20,9 @@ pub struct Project {
     pub base_branch: Option<String>,
     #[serde(default, deserialize_with = "screens")]
     pub screens: Option<Screens>,
+    /// Commands that the hosted machine runs after it installed the packages, such as a code generator.
+    #[serde(default)]
+    pub prepare: Vec<String>,
     pub deploy_units: Vec<DeployUnit>,
 }
 
@@ -210,6 +213,11 @@ impl Project {
         Ok(screens.unwrap_or_default().apps)
     }
 
+    /// The `prepare` field, read as `base_branch` is.
+    pub(crate) fn prepare(root: &Path) -> Result<Vec<String>, ProjectError> {
+        Ok(Project::optional(root)?.map_or_else(Vec::new, |project| project.prepare))
+    }
+
     fn optional(root: &Path) -> Result<Option<Project>, ProjectError> {
         if std::fs::symlink_metadata(root.join(FILE))
             .is_err_and(|e| e.kind() == ErrorKind::NotFound)
@@ -253,6 +261,14 @@ impl Project {
         {
             return Err(ProjectError(format!(
                 "base_branch {branch:?} is not the short name of a branch, such as main"
+            )));
+        }
+        let is_plain = |line: &str| {
+            !line.trim().is_empty() && !line.contains("${{") && !line.contains(char::is_control)
+        };
+        if let Some(line) = project.prepare.iter().find(|line| !is_plain(line)) {
+            return Err(ProjectError(format!(
+                "prepare holds {line:?}, and each entry is one command on one line with no GitHub expression"
             )));
         }
         let mut names = BTreeSet::new();
