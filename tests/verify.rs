@@ -1691,3 +1691,45 @@ fn lone_cr_but_neither_lf_nor_crlf_widens_coverage_to_old_uncovered_lines()
     }
     Ok(())
 }
+
+#[test]
+fn a_test_that_never_ends_is_stopped_by_a_named_limit_and_leaves_no_record()
+-> Result<(), Box<dyn Error>> {
+    for (name, body, limits, said) in [
+        (
+            "hang",
+            "Bun.sleepSync(60_000)",
+            "60,3,60",
+            "a tool that hangs",
+        ),
+        ("loop", "for (;;) {}", "4,60,60", "4 s of processor time"),
+    ] {
+        let repo = ready(&format!("limit-{name}"))?;
+        repo.append(
+            "packages/shared/src/clock.ts",
+            "\nexport const touched = 1;\n",
+        )?;
+        let file = "packages/shared/src/endless.test.ts";
+        fs::write(
+            repo.root.join(file),
+            format!("import {{ test }} from \"bun:test\";\ntest(\"ends\", () => {{ {body}; }});\n"),
+        )?;
+        let out = repo.run_with_env("verify", &[("HARD_ENG_TEST_LIMITS", limits)])?;
+        let told = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(out.status.code(), Some(1), "{told}");
+        for part in [
+            "js-test was stopped by the limit",
+            said,
+            "Next step: look for",
+            "hard-eng verify --base",
+        ] {
+            assert!(told.contains(part), "no {part:?} in {told}");
+        }
+        assert!(!told.contains("cannot start"), "{told}");
+        let trees = fs::read_dir(&repo.records)?.collect::<Result<Vec<_>, _>>()?;
+        for tree in trees {
+            assert!(!tree.path().join("js-test.json").exists(), "{told}");
+        }
+    }
+    Ok(())
+}

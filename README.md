@@ -74,6 +74,18 @@ On Linux we summed simultaneous resident memory through the process tree every 1
 
 For tests, shared is the largest controller reading with two workers. Worker is the larger of the one-worker peak and the largest worker reading. For threads, the estimated worker cost is the nonnegative difference between the two peaks. Shared is the remainder of the one-thread peak. Zero means no measured increase. In separate per-file trials all eight fixture files and 420 of 438 other files completed. A memory guard stopped 18, so their readings are lower bounds.
 
+## Time limits
+
+A job that the program books, such as `js-test` or `js-types`, has one set of limits for all its starts of a tool together. A limit never makes a pass: the command stops with exit 1, names the job, the limit, the processor time and the time that passed, and gives the command to run again.
+
+| Limit | Value | What it means |
+|---|---|---|
+| Work | 3,600 s of processor time | Only the tools of the job count, with each process below them. Other programs on a busy machine do not |
+| Hang | less than 1 s of processor time in 300 s | The tool waits for something that does not come |
+| Whole job | 7,200 s | A last guard. The wait for memory before the job does not count |
+
+The program then stops the whole process group of the tool, and each process below it, before it removes a temporary folder, so the limit is the fault that is told. A process that left the group and still holds the output of the tool does not hold the job. After an interrupt, the group has 10 seconds to clean up when its leader has ended.
+
 ## Scheduler
 
 Each Linux job reads the same booking table in the data folder beside the result store. The project ID is the digest of the common Git directory, shared by linked worktrees. Different projects compete for the same budget. CI runners book memory too. A result hit skips booking entirely.

@@ -1,8 +1,12 @@
 use super::Facts;
+use nix::sys::signal::{Signal, kill};
+use nix::unistd::Pid;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
+use std::time::Duration;
 
 fn invalid() -> io::Error {
     io::Error::other("cannot read Linux memory or process information")
@@ -107,6 +111,11 @@ fn read_stat(pid: u32, zombies: bool) -> io::Result<Option<(Process, u32)>> {
     Ok(Some((Process { pid, start }, group)))
 }
 
+#[cfg(test)]
+pub(super) fn runs(pid: u32) -> io::Result<bool> {
+    Ok(stat(pid)?.is_some())
+}
+
 impl Process {
     pub fn current() -> io::Result<Self> {
         stat(std::process::id())?
@@ -157,6 +166,67 @@ pub(super) fn group_alive(
     Ok(false)
 }
 
+/// Each process of the group and each one below them, with its processor time in ticks.
+fn members(group: u32) -> Option<Vec<(u32, u64)>> {
+    let mut open: Vec<(u32, u32, u32, u64)> = Vec::new();
+    for entry in fs::read_dir("/proc").ok()?.flatten() {
+        if let Some(pid) = entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.parse().ok())
+            && let Ok(data) = fs::read(format!("/proc/{pid}/stat"))
+            && let Some((parent, own, ticks)) = times(&data)
+        {
+            open.push((pid, parent, own, ticks));
+        }
+    }
+    let mut found = BTreeMap::new();
+    loop {
+        let before = open.len();
+        open.retain(|&(pid, parent, own, ticks)| {
+            let is_ours = own == group || found.contains_key(&parent);
+            if is_ours {
+                found.insert(pid, ticks);
+            }
+            !is_ours
+        });
+        if open.len() == before {
+            return Some(found.into_iter().collect());
+        }
+    }
+}
+
+/// The processor time of a process group and of each process below it, with the children that have ended.
+pub(super) fn work(group: u32) -> Option<Duration> {
+    /// The kernel gives `/proc` times in hundredths of a second on each system that Rust supports.
+    const TICKS: u64 = 100;
+    let ticks: u64 = members(group)?.iter().map(|(_, ticks)| ticks).sum();
+    Some(Duration::from_millis(ticks * 1000 / TICKS))
+}
+
+/// Stops the group and each process below it, also one with a group of its own.
+pub(super) fn stop(group: u32) {
+    for (pid, _) in members(group).unwrap_or_default() {
+        if let Ok(pid) = i32::try_from(pid) {
+            let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
+        }
+    }
+}
+
+/// The parent, the group and the processor time from the text of one `stat` file.
+fn times(data: &[u8]) -> Option<(u32, u32, u64)> {
+    let fields = std::str::from_utf8(data.rsplit(|b| *b == b')').next()?).ok()?;
+    let mut fields = fields.split_whitespace().skip(1);
+    let parent = fields.next()?.parse().ok()?;
+    let group = fields.next()?.parse().ok()?;
+    let mut fields = fields.skip(8);
+    let mut used = 0;
+    for _ in 0..4 {
+        used += fields.next()?.parse::<u64>().ok()?;
+    }
+    Some((parent, group, used))
+}
+
 fn rss(pid: u32) -> u64 {
     fs::read_to_string(format!("/proc/{pid}/status"))
         .ok()
@@ -204,5 +274,12 @@ mod tests {
         assert!(gone(&io::Error::from(ErrorKind::NotFound)));
         assert!(!gone(&io::Error::from(ErrorKind::PermissionDenied)));
         Ok(())
+    }
+
+    #[test]
+    fn the_times_of_a_process_with_an_odd_name_are_read_and_a_cut_line_is_not() {
+        let line = b"7 (a) R 1 (b) S 3 42 42 0 -1 4194560 1 2 3 4 10 20 300 4000 20 0";
+        assert_eq!(times(line), Some((3, 42, 4330)));
+        assert_eq!(times(b"7 (a) S 3 42 42 0"), None);
     }
 }

@@ -1,3 +1,5 @@
+use super::linux;
+use crate::limits::{Meter, Reached};
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
 use process_wrap::std::{ChildWrapper, CommandWrap};
@@ -7,7 +9,9 @@ use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 struct Active {
     groups: BTreeMap<i32, bool>,
@@ -138,6 +142,8 @@ impl Drop for Hashing {
 pub(crate) struct Tool {
     child: Option<Box<dyn ChildWrapper>>,
     group: i32,
+    /// When the leader was seen to have ended after a signal.
+    leaderless: Option<Instant>,
 }
 
 impl Tool {
@@ -158,6 +164,7 @@ impl Tool {
         Ok(Self {
             child: Some(child),
             group,
+            leaderless: None,
         })
     }
 
@@ -168,10 +175,7 @@ impl Tool {
     /// The exit of a program that runs beside the caller, or an error after an interrupt.
     pub(crate) fn poll(&mut self) -> io::Result<Option<ExitStatus>> {
         if active().groups.get(&self.group) == Some(&true) {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "tool interrupted",
-            ));
+            return Err(interrupted());
         }
         self.child
             .as_mut()
@@ -179,7 +183,15 @@ impl Tool {
             .try_wait()
     }
 
-    pub(super) fn wait(mut self) -> io::Result<Output> {
+    pub(super) fn wait(self) -> io::Result<Output> {
+        self.wait_until(|_| None)
+    }
+
+    pub(super) fn wait_within(self, meter: &Meter) -> io::Result<Output> {
+        self.wait_until(|group| meter.reached(linux::work(group)))
+    }
+
+    fn wait_until(mut self, reached: impl Fn(u32) -> Option<Reached>) -> io::Result<Output> {
         let child = self
             .child
             .as_mut()
@@ -192,26 +204,86 @@ impl Tool {
             .stderr()
             .take()
             .ok_or_else(|| io::Error::other("missing stderr"))?;
-        let (stdout, stderr) = std::thread::scope(|scope| {
-            let reader = scope.spawn(|| drain(err));
-            let stdout = drain(out);
-            (stdout, reader.join())
-        });
-        let status = child.wait()?;
+        let (stdout, stderr) = (reader(out)?, reader(err)?);
+        let stdout = self.received(&stdout, &reached)?;
+        let stderr = self.received(&stderr, &reached)?;
+        let mut pause = Duration::from_micros(200);
+        let mut next = Instant::now() + LOOK;
+        let status = loop {
+            let child = self
+                .child
+                .as_mut()
+                .ok_or_else(|| io::Error::other("tool already waited"))?;
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            if Instant::now() >= next {
+                self.look(&reached)?;
+                next = Instant::now() + LOOK;
+            }
+            std::thread::sleep(pause);
+            pause = (pause * 2).min(Duration::from_millis(100));
+        };
         self.child = None;
         let cancelled = active().groups.remove(&self.group);
         if cancelled == Some(true) {
-            return Err(io::Error::new(
-                io::ErrorKind::Interrupted,
-                "tool interrupted",
-            ));
+            return Err(interrupted());
         }
         Ok(Output {
             status,
             stdout: stdout?,
-            stderr: stderr.map_err(|_| io::Error::other("stderr reader stopped"))??,
+            stderr: stderr?,
         })
     }
+
+    fn received(
+        &mut self,
+        pipe: &Receiver<io::Result<Vec<u8>>>,
+        reached: &impl Fn(u32) -> Option<Reached>,
+    ) -> io::Result<io::Result<Vec<u8>>> {
+        loop {
+            match pipe.recv_timeout(LOOK) {
+                Ok(read) => return Ok(read),
+                Err(RecvTimeoutError::Timeout) => self.look(reached)?,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err(io::Error::other("a reader of the tool stopped"));
+                }
+            }
+        }
+    }
+
+    /// An error ends the wait, and dropping the tool then stops its whole group.
+    fn look(&mut self, reached: &impl Fn(u32) -> Option<Reached>) -> io::Result<()> {
+        if active().groups.get(&self.group) == Some(&true)
+            && let Some(child) = self.child.as_mut()
+            && child.try_wait()?.is_some()
+            && self.leaderless.get_or_insert_with(Instant::now).elapsed() >= GRACE
+        {
+            return Err(interrupted());
+        }
+        match reached(self.id()) {
+            Some(reached) => {
+                linux::stop(self.id());
+                Err(io::Error::new(io::ErrorKind::TimedOut, reached))
+            }
+            None => Ok(()),
+        }
+    }
+}
+
+const LOOK: Duration = Duration::from_secs(1);
+/// The time that a group has to clean up after a signal ended its leader.
+const GRACE: Duration = Duration::from_secs(10);
+
+fn interrupted() -> io::Error {
+    io::Error::new(io::ErrorKind::Interrupted, "tool interrupted")
+}
+
+/// Reads in a thread of its own, because a process outside the group can hold the pipe open after the end.
+fn reader(pipe: impl Read + Send + 'static) -> io::Result<Receiver<io::Result<Vec<u8>>>> {
+    let (send, receive) = channel();
+    std::thread::Builder::new().spawn(move || send.send(drain(pipe)))?;
+    Ok(receive)
 }
 
 fn drain(mut pipe: impl Read) -> io::Result<Vec<u8>> {

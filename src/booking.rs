@@ -4,6 +4,7 @@ pub(crate) use signals::{Hashing, Tool as Program};
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
+use crate::limits::{self, Meter};
 use crate::work::{CheckError, io, unique};
 use crate::{jobs, store, tools};
 use linux::Process;
@@ -251,6 +252,7 @@ impl Scheduler {
                     workers,
                     booked,
                     whole: true,
+                    meter: Meter::new(job, limits::limits()),
                 });
             }
             waiting = true;
@@ -266,6 +268,7 @@ pub struct Booking<'a> {
     pub workers: u64,
     booked: u64,
     whole: bool,
+    meter: Meter,
 }
 
 fn inherited(dir: &Path, id: &str) -> sys::Result<bool> {
@@ -298,6 +301,7 @@ impl Booking<'_> {
             },
             booked: 0,
             whole: false,
+            meter: Meter::new(job, limits::limits()),
         }
     }
 
@@ -327,7 +331,12 @@ impl Booking<'_> {
 
     pub fn output(&self, mut cmd: Command) -> sys::Result<Output> {
         let Some(scheduler) = self.scheduler else {
-            return cmd.output();
+            cmd.process_group(0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            self.meter.start();
+            return signals::Tool::spawn(cmd)?.wait_within(&self.meter);
         };
         let child = scheduler.update(|table| {
             let lease = table
@@ -353,7 +362,8 @@ impl Booking<'_> {
                 .insert(child.id(), linux::leader_start(child.id())?);
             Ok(child)
         })?;
-        child.wait()
+        self.meter.start();
+        child.wait_within(&self.meter)
     }
 
     fn finish(&self, peak: Cost) -> sys::Result<()> {

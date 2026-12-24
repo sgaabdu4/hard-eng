@@ -300,3 +300,15 @@
 - A process that a build leaves behind is stopped with the build.
 - The packages come from the package cache of the person as they are there. A package that was changed in the cache by hand is not seen.
 - `PATH` of an app holds the pinned Bun and the folders of the system only. A tool from another folder must be a package of the project.
+
+## Time limit limits
+
+- The processor time is read from `/proc` once a second. A system without it, such as macOS, has only the limit for the whole job.
+- The time is not read at the end of a start. A start shorter than a second does not count at all, so a job of many such starts has no limit.
+- A process that is started in another group in the moment of the stop can live on.
+- A tool that waits on purpose for 300 s with no work, for example for a slow host, counts as a hang.
+- A process that left the group of the tool and has no parent in it any more is not counted and not stopped.
+- The processor time of a process that ended without a parent that waits for it is lost. A job with many such processes can use much more than its limit, and then only the limit for the whole job stops it.
+- The values are fixed. No project can change them, and no run on a very large project has tested them yet.
+- The agent host or CI can stop the program earlier with its own limit. Then no line of the program tells it.
+- The starts of Git, `hard-eng apps` and the read of a report have none of these limits.
