@@ -20,7 +20,7 @@ pub fn one(dependencies: &str) -> String {
 }
 
 /// Commits a hold of five days.
-fn hold(shop: &Shop, kind: &str, name: &str, version: &str) -> Fine {
+pub fn hold(shop: &Shop, kind: &str, name: &str, version: &str) -> Fine {
     let until = super::ground::stamp(shop.now + 5 * DAY);
     let hold = serde_json::json!({ "holds": [{
         "kind": kind, "name": name, "version": version,
