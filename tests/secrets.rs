@@ -19,6 +19,8 @@ use zip::write::SimpleFileOptions;
 const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.sarif");
 const PARTS: &str = include_str!("fixtures/supply-chain/secrets-parts.sarif");
 const PASSWORD: &str = include_str!("fixtures/supply-chain/secrets-password.sarif");
+// Read with a YAML parser from the rule files of that release of the scanner.
+const DISTANCES: &str = include_str!("fixtures/supply-chain/kingfisher-2.23.0-distances.txt");
 const STAND_IN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/supply-chain/stand-in-tool"
@@ -201,6 +203,34 @@ fn a_part_that_the_scanner_counts_and_does_not_report_is_no_fault() -> Result<()
     Ok(())
 }
 
+#[test]
+fn a_second_secret_that_the_change_completes_on_an_old_line_counts() -> Result<(), Box<dyn Error>> {
+    let one = |copies: &'static [(&str, u32)]| {
+        report(|report| {
+            keep(report, |uri| uri == "./n/0");
+            let first = report["runs"][0]["results"][0].clone();
+            let results = copies.iter().map(|(uri, column)| {
+                let mut result = first.clone();
+                let place = &mut result["locations"][0]["physicalLocation"];
+                place["artifactLocation"]["uri"] = json!(uri);
+                place["region"]["startLine"] = json!(4);
+                place["region"]["endLine"] = json!(4);
+                place["region"]["startColumn"] = json!(column);
+                result
+            });
+            report["runs"][0]["results"] = results.collect();
+            count(report);
+        })
+        .map(|text| read(&text, Some(200), &files(&[1], &[])))
+    };
+    assert_eq!(one(&[("./n/0", 9), ("./m/0", 9)])?, Outcome::Pass);
+    assert_eq!(
+        one(&[("./n/0", 9), ("./n/0", 60), ("./m/0", 9)])?,
+        found(vec![at("src/app.ts", Some(3), PAT)])
+    );
+    Ok(())
+}
+
 const AWS: &str = "betterleaks.aws-access-token";
 const PROJECT_KEY: &str = "betterleaks.supabase-project-api-key";
 
@@ -232,20 +262,25 @@ fn an_edit_near_the_first_part_of_a_secret_counts() -> Result<(), Box<dyn Error>
             {
                 result["ruleId"] = json!(rule);
                 let region = &mut result["locations"][0]["physicalLocation"]["region"];
-                region["startLine"] = json!(11);
-                region["endLine"] = json!(11);
+                region["startLine"] = json!(41);
+                region["endLine"] = json!(41);
             }
         })
         .map(|text| read(&text, Some(200), &files(&[line], &[])))
     };
-    for near in [5, 11, 15] {
-        let counts = found(vec![at("src/app.ts", Some(10), AWS)]);
-        assert_eq!(one(AWS, near)?, counts, "line {near}");
+    assert!(DISTANCES.lines().count() > 1);
+    for rule in DISTANCES.lines() {
+        let (rule, distance) = rule.split_once(' ').ok_or("no distance")?;
+        let distance: u32 = distance.parse()?;
+        for near in [40 - distance, 41, 40 + distance] {
+            let counts = found(vec![at("src/app.ts", Some(40), rule)]);
+            assert_eq!(one(rule, near)?, counts, "{rule} line {near}");
+        }
+        for far in [39 - distance, 41 + distance] {
+            assert_eq!(one(rule, far)?, Outcome::Pass, "{rule} line {far}");
+        }
     }
-    for far in [4, 16] {
-        assert_eq!(one(AWS, far)?, Outcome::Pass, "line {far}");
-    }
-    assert_eq!(one(PAT, 11)?, Outcome::Pass, "a rule with no parts");
+    assert_eq!(one(PAT, 41)?, Outcome::Pass, "a rule with no parts");
     Ok(())
 }
 
@@ -744,6 +779,20 @@ fn a_packed_file_in_a_tar_or_behind_other_bytes_is_opened() -> Result<(), Box<dy
     Ok(())
 }
 
+fn packed_times(content: &[u8], times: usize) -> Result<Vec<u8>, Box<dyn Error>> {
+    (0..times).try_fold(content.to_vec(), |inner, _| gzipped(&inner))
+}
+
+#[test]
+fn a_file_that_is_packed_eight_times_is_opened_to_its_text() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-deep")?;
+    project.write("a.gz", &packed_times(b"a = 1\n", 8)?)?;
+    project.answer("report.json", "{}")?;
+    project.scan(&added(&[], &["a.gz"]));
+    assert_eq!(project.given("n/8")?, b"\na = 1\n");
+    Ok(())
+}
+
 #[test]
 fn a_packed_file_counts_whole_also_when_its_changed_lines_are_known() -> Result<(), Box<dyn Error>>
 {
@@ -823,10 +872,6 @@ fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn E
     broken_tar.resize(1536, 0);
     let mut cut_gzip = gzipped(b"a = 1\n")?;
     cut_gzip.truncate(12);
-    let mut deep = b"a".to_vec();
-    for _ in 0..10 {
-        deep = gzipped(&deep)?;
-    }
     for (name, content) in [
         ("a.bz2", b"BZh91AY&SY rest".to_vec()),
         ("a.xz", b"\xfd7zXZ\x00rest".to_vec()),
@@ -844,7 +889,7 @@ fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn E
         ("lost.run", [BEFORE, &no_directory].concat()),
         ("cut.zip", cut),
         ("cut.gz", cut_gzip),
-        ("deep.gz", deep),
+        ("deep.gz", packed_times(b"a", 9)?),
     ] {
         project.write(name, &content)?;
         says(&project.scan(&added(&[], &[name])), name);
@@ -909,7 +954,7 @@ fn text_with_a_zero_beside_each_character_is_also_read_without_the_zeros()
     ] {
         project.write(name, &content)?;
         let sizes = [copy_size(&content), copy_size(text.as_bytes())];
-        project.answer("report.json", &answer(&[("./n/1", 1)], &sizes, 1))?;
+        project.answer("report.json", &answer(&[("./n/1", 2)], &sizes, 1))?;
         project.answer("report.exit", "200")?;
         assert_eq!(
             project.scan(&added(&[(name, 90)], &[])),
