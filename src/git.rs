@@ -2578,6 +2578,7 @@ pub(crate) fn files_holding<'a>(
     root: &Path,
     rev: &str,
     words: impl Iterator<Item = &'a str>,
+    places: &'a str,
 ) -> Result<Vec<String>, GitError> {
     let mut args = vec![
         "grep",
@@ -2591,7 +2592,7 @@ pub(crate) fn files_holding<'a>(
     for word in words {
         args.extend(["-e", word]);
     }
-    args.extend([rev, "--"]);
+    args.extend([rev, "--", places]);
     let output = git_output(root, &args, None)?;
     if output.status.code() == Some(1) && output.stdout.is_empty() {
         return Ok(Vec::new());

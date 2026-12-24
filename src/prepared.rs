@@ -1,6 +1,7 @@
 use crate::git::{self, DetachedCheckout};
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, TempFolder};
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -24,9 +25,7 @@ impl Prepared {
         bun: &Path,
         start: impl FnOnce(Command) -> std::io::Result<Output>,
     ) -> Result<Prepared, CheckError> {
-        let folder = TempFolder::create("hard-eng-commit")?;
-        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))
-            .map_err(work::io)?;
+        let folder = private_folder()?;
         let checkout = DetachedCheckout::new(root, &folder.path().join("tree"), commit)?;
         let inner = checkout.path().join(git::prefix(root)?);
         let prepared = Prepared {
@@ -55,12 +54,7 @@ impl Prepared {
         std::fs::create_dir(&home).map_err(work::io)?;
         if let Some(own) = std::env::var_os("HOME").map(PathBuf::from) {
             install.env("BUN_INSTALL_CACHE_DIR", own.join(".bun/install/cache"));
-            for name in SIGN_IN {
-                let kept = own.join(name);
-                if kept.is_file() {
-                    std::os::unix::fs::symlink(kept, home.join(name)).map_err(work::io)?;
-                }
-            }
+            link_sign_in(&own, &home)?;
         }
         install.env("HOME", home);
         Ok(())
@@ -69,6 +63,23 @@ impl Prepared {
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
+}
+
+fn private_folder() -> Result<TempFolder, CheckError> {
+    let folder = TempFolder::create("hard-eng-commit")?;
+    std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))
+        .map_err(work::io)?;
+    Ok(folder)
+}
+
+fn link_sign_in(own: &Path, home: &Path) -> Result<(), CheckError> {
+    for name in SIGN_IN {
+        let kept = own.join(name);
+        if kept.is_file() {
+            std::os::unix::fs::symlink(kept, home.join(name)).map_err(work::io)?;
+        }
+    }
+    Ok(())
 }
 
 const SOURCES: [&str; 9] = ["cjs", "cts", "js", "json", "jsx", "mjs", "mts", "ts", "tsx"];
@@ -181,9 +192,46 @@ impl Copies {
 
 pub(crate) type Digests = BTreeMap<String, String>;
 
-/// Whether the working tree still has each copied file with the same bytes.
-pub(crate) fn are_unchanged(root: &Path, digests: &Digests) -> bool {
-    digests.iter().all(|(file, digest)| {
-        std::fs::read(root.join(file)).is_ok_and(|now| sha256_hex(&now) == *digest)
-    })
+/// The copies that a proof rests on, and the commits whose checkouts got them.
+#[derive(Default, Serialize, Deserialize)]
+pub(crate) struct Copied {
+    pub(crate) files: Digests,
+    pub(crate) commits: BTreeSet<String>,
+}
+
+impl Copied {
+    /// Whether a run would get the same copies now. A file that is new since then can change the result too.
+    pub(crate) fn is_current(&self, root: &Path) -> bool {
+        let commits = self.commits.iter().map(String::as_str).collect();
+        self.files.is_empty()
+            || Copies::read(root, &commits).is_ok_and(|now| now.digests() == self.files)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{link_sign_in, private_folder};
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn only_the_person_reads_the_folder_and_the_install_sees_what_signs_in()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = private_folder().map_err(|error| error.0)?;
+        let mode = fs::metadata(folder.path())?.permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
+        let (own, home) = (folder.path().join("own"), folder.path().join("home"));
+        fs::create_dir(&own)?;
+        fs::create_dir(&home)?;
+        let names = [".git-credentials", ".gitconfig", ".netrc", ".npmrc"];
+        for name in names.iter().chain(&[".bunfig.toml"]) {
+            fs::write(own.join(name), name)?;
+        }
+        link_sign_in(&own, &home).map_err(|error| error.0)?;
+        assert_eq!(fs::read_dir(&home)?.count(), names.len());
+        for name in names {
+            assert_eq!(fs::read_to_string(home.join(name))?, name);
+        }
+        Ok(())
+    }
 }

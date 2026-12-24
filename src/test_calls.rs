@@ -31,6 +31,10 @@ struct Call<'a> {
     /// In `text`, with its quotes.
     title: Range<usize>,
     is_failing: bool,
+    /// Its start in the file.
+    start: usize,
+    /// With the titles of its groups. `None`: one of them is no literal text.
+    path: Option<String>,
 }
 
 /// The `test` and `it` calls that `name` names: by the literal title, or by the literal titles of every group
@@ -54,6 +58,33 @@ pub(crate) fn untitled(file: &str, source: &str, name: &str) -> Option<String> {
     Some(format!("{}{after}", call.text.get(..call.title.start)?))
 }
 
+/// The one test that a name means in a file, as the titles of its groups and its own.
+pub(crate) fn path_of(file: &str, source: &str, name: &str) -> Option<String> {
+    let mut calls = found(file, source, name).ok()?;
+    let call = calls.pop()?;
+    calls.is_empty().then_some(call.path).flatten()
+}
+
+/// Whether the file still has the test `old`, whose groups and title were `path`, beside the test that `own` names.
+/// Without a test of this path each test that `old` names counts.
+pub(crate) fn still_has(
+    file: &str,
+    source: &str,
+    (old, path): (&str, Option<&str>),
+    own: Option<&str>,
+) -> bool {
+    let calls = |name| found(file, source, name).unwrap_or_default();
+    let own = match own.map(calls).as_deref() {
+        Some([call]) => Some(call.start),
+        _ => None,
+    };
+    let mut olds = calls(old);
+    if olds.iter().any(|call| call.path.as_deref() == path) && path.is_some() {
+        olds.retain(|call| call.path.as_deref() == path);
+    }
+    olds.iter().any(|call| Some(call.start) != own)
+}
+
 /// The part of a name that a file must hold when it holds the test.
 pub(crate) fn own_title(name: &str) -> &str {
     name.rsplit(GROUP).next().unwrap_or(name)
@@ -72,11 +103,11 @@ fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, N
     let (mut titled, mut grouped) = (Vec::new(), Vec::new());
     let mut waiting = vec![(tree.root_node(), Some(String::new()))];
     while let Some((node, groups)) = waiting.pop() {
-        if let Some((title, call)) = call_of(node, source, &["test", "it"]) {
-            let full = groups.as_ref().map(|groups| format!("{groups}{title}"));
+        if let Some((title, mut call)) = call_of(node, source, &["test", "it"]) {
+            call.path = groups.as_ref().map(|groups| format!("{groups}{title}"));
             if title == name {
                 titled.push(call);
-            } else if full.as_deref() == Some(name) {
+            } else if call.path.as_deref() == Some(name) {
                 grouped.push(call);
             }
         }
@@ -132,6 +163,8 @@ fn call_of<'a>(node: Node<'_>, source: &'a str, callees: &[&str]) -> Option<(&'a
         text: source.get(node.byte_range())?,
         title: title.start_byte().checked_sub(start)?..title.end_byte().checked_sub(start)?,
         is_failing: words.contains(&"failing"),
+        start,
+        path: None,
     };
     Some((literal(title, source)?, call))
 }

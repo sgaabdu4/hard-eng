@@ -3,7 +3,7 @@ use crate::criteria::{self, Moment, NamedTest, Proof, Reading, Row, RowResult, V
 use crate::forms;
 use crate::git::{self, TreeHasher};
 use crate::plan_text;
-use crate::prepared::Digests;
+use crate::prepared::Copied;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Ask, History, plain};
 use crate::rules::Engine;
@@ -29,11 +29,11 @@ pub fn run(
     Ok(run_and_name_copies(config, bun)?.0)
 }
 
-/// Also gives the ignored files that the runs of a proved row had as a copy.
+/// Also gives the ignored files that the runs of the proved rows had as a copy.
 pub(crate) fn run_and_name_copies(
     config: &Config,
     bun: impl FnOnce() -> Result<Tool, String>,
-) -> Result<(Summary, Digests), CheckError> {
+) -> Result<(Summary, Copied), CheckError> {
     let root = config.root.canonicalize().map_err(crate::work::io)?;
     let base = git::compared(&root, &config.base)?.from;
     git::refuse_hidden(&root)?;
@@ -70,7 +70,7 @@ pub(crate) fn run_and_name_copies(
         landings: &landings,
     };
     match config.moment {
-        Moment::Plan => Ok((verifying.plan()?, Digests::new())),
+        Moment::Plan => Ok((verifying.plan()?, Copied::default())),
         Moment::Verify => verifying.run(bun),
     }
 }
@@ -320,7 +320,7 @@ impl Verifying<'_> {
     fn run(
         &self,
         bun: impl FnOnce() -> Result<Tool, String>,
-    ) -> Result<(Summary, Digests), CheckError> {
+    ) -> Result<(Summary, Copied), CheckError> {
         let head = git::resolve(self.root, "HEAD")?;
         let tree = git::tree_of(self.root, &head)?;
         if TreeHasher::new(self.root).hash()? != tree {
@@ -347,10 +347,10 @@ impl Verifying<'_> {
                 passed: false,
                 lines,
             };
-            return Ok((told, Digests::new()));
+            return Ok((told, Copied::default()));
         }
-        let mut copies = Digests::new();
-        let proved = self.prove(&head, bun, &asks, (&mut lines, &mut copies))?;
+        let mut copied = Copied::default();
+        let proved = self.prove(&head, bun, &asks, (&mut lines, &mut copied))?;
         lines.extend(settled);
         let passed = proved == asks.len();
         lines.push(if passed {
@@ -362,7 +362,7 @@ impl Verifying<'_> {
         } else {
             "hard-eng plan: not verified. Fix the lines above, commit, then run the same command again.".into()
         });
-        Ok((Summary { passed, lines }, copies))
+        Ok((Summary { passed, lines }, copied))
     }
 
     fn judge(&self, reading: &Reading, head: &str) -> Result<Judged, CheckError> {
@@ -455,7 +455,7 @@ impl Verifying<'_> {
                     judged.settled.push(format!("{name}: {line}"));
                 }
                 Choice::Faulty(faults) => {
-                    if let Some(fault) = self.other_test(facts) {
+                    if let Some(fault) = self.other_test(facts)? {
                         judged.faults.push(format!("{name}: {fault}"));
                         continue;
                     }
@@ -480,15 +480,21 @@ impl Verifying<'_> {
     }
 
     /// The fault of a landed row with the same fixes and another test.
-    fn other_test(&self, row: &Facts) -> Option<&'static str> {
-        let landed = self.landings.iter().filter_map(|one| one.rows.get(&row.id));
-        let mut others = landed.filter(|old| old.fixes == row.fixes && old.test != row.test);
-        let is_copy = |old: &BaseRowFacts| self.stands(&old.test);
-        match others.next() {
-            Some(old) if is_copy(old) || others.any(is_copy) => Some(plan_text::OLD_TEST_STANDS),
-            Some(old) if old.test.name != row.test.name => Some(plan_text::OTHER_TEST),
-            _ => None,
+    fn other_test(&self, row: &Facts) -> Result<Option<&'static str>, CheckError> {
+        let landed = self.landings.iter().filter_map(|one| {
+            let old = one.rows.get(&row.id)?;
+            (old.fixes == row.fixes && old.test != row.test).then_some((&one.commit, &old.test))
+        });
+        let mut first = None;
+        for (commit, old) in landed {
+            if self.stands(commit, old, &row.test)? {
+                return Ok(Some(plan_text::OLD_TEST_STANDS));
+            }
+            first.get_or_insert(old);
         }
+        Ok(first
+            .filter(|old| old.name != row.test.name)
+            .map(|_| plan_text::OTHER_TEST))
     }
 
     /// `None`: no landing holds this row with this test. A test is the same one when only its title or its file is new.
@@ -509,7 +515,7 @@ impl Verifying<'_> {
             };
             let then = self.untitled_at(commit, &old.test)?;
             let is_same = now.is_some() && then == now;
-            if old.test != head && self.stands(&old.test) {
+            if old.test != head && self.stands(commit, &old.test, &head)? {
                 continue;
             }
             if old.test == head {
@@ -542,12 +548,18 @@ impl Verifying<'_> {
         Ok(None)
     }
 
-    /// Whether the working tree, which is the head here, still has this test at its place.
-    fn stands(&self, test: &TestFacts) -> bool {
-        text_of(self.root, &test.file).is_ok_and(|source| {
-            test_calls::named(&test.file, &source, &test.name)
-                .is_ok_and(|calls| calls != Calls::None)
-        })
+    /// Whether the working tree, which is the head here, still has the test `old` of `commit` at its place, beside
+    /// the test that the row names `now`.
+    fn stands(&self, commit: &str, old: &TestFacts, now: &TestFacts) -> Result<bool, CheckError> {
+        let Ok(source) = text_of(self.root, &old.file) else {
+            return Ok(false);
+        };
+        let path = self
+            .source_at(commit, &old.file)?
+            .and_then(|source| test_calls::path_of(&old.file, &source, &old.name));
+        let own = (now.file == old.file).then_some(now.name.as_str());
+        let old_name = (old.name.as_str(), path.as_deref());
+        Ok(test_calls::still_has(&old.file, &source, old_name, own))
     }
 
     fn source_at(&self, commit: &str, file: &str) -> Result<Option<String>, CheckError> {
@@ -626,7 +638,7 @@ impl Verifying<'_> {
         head: &str,
         bun: impl FnOnce() -> Result<Tool, String>,
         asks: &[(String, Ask)],
-        (lines, copies): (&mut Vec<String>, &mut Digests),
+        (lines, copied): (&mut Vec<String>, &mut Copied),
     ) -> Result<usize, CheckError> {
         if asks.is_empty() {
             return Ok(0);
@@ -643,11 +655,14 @@ impl Verifying<'_> {
                     ask.commit,
                     plan_text::copies(&answer.copies)
                 ));
-                copies.extend(answer.copies);
+                if !answer.copies.is_empty() {
+                    copied.files.extend(answer.copies);
+                    copied.commits.extend([ask.commit.clone(), head.to_owned()]);
+                }
                 continue;
             }
             lines.extend(
-                plan_text::run_lines(&answer.state, &ask.commit)
+                plan_text::run_lines(&answer.state, &ask.commit, &answer.copies)
                     .into_iter()
                     .chain(answer.causes)
                     .map(|line| format!("{name}: {line}")),
