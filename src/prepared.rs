@@ -278,7 +278,7 @@ mod tests {
 
     #[test]
     fn an_npmrc_keeps_where_packages_come_from_and_loses_which_ones() {
-        let kept = "; a = b\n\nregistry = https://a.test/\n@t:registry=https://b.test/\n//b.test/:_authToken=${KEY}\n_auth=x\ncafile=/a.pem\n";
+        let kept = "; a = b\n\nregistry = https://a.test/\n@t:registry=https://b.test/\n//b.test/:_authToken=${KEY}\n_auth=x\ncafile=/a.pem\nca[]=\"one\"\nhttp-proxy=http://c.test\n\"registry\" = https://a.test/\n";
         assert_eq!(without_choices(kept), None);
         let more = format!(
             "omit=dev\n{kept}omit[]=optional\nproduction=true\n include = peer\nonly=prod\n"
