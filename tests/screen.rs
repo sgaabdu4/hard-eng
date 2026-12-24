@@ -3,6 +3,7 @@ use hard_eng::screen::{
     Print, Refused, Screens, Side, Why, judge,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::slice::from_ref;
 use std::time::{Duration, Instant};
 
 const FOOTER: &str = "footer";
@@ -155,11 +156,7 @@ fn a_finding_that_the_base_capture_records_is_old() -> Result<(), Vec<Refused>> 
             FOOTER
         };
         let same = capture("/", &[(part, fault)]);
-        let judged = judged(&with_common(
-            std::slice::from_ref(&same),
-            std::slice::from_ref(&same),
-            &[part],
-        ))?;
+        let judged = judged(&with_common(from_ref(&same), from_ref(&same), &[part]))?;
         assert!(!judged.blocks());
         assert_eq!(judged.old_findings().len(), 1);
     }
@@ -331,6 +328,41 @@ fn other_pages_that_do_not_agree_do_not_make_a_finding_old() {
 }
 
 #[test]
+fn each_other_capture_of_the_base_counts() {
+    let head = [capture("/new", &[(FOOTER, touch("one", 20))])];
+    let fault = capture("/a", &[(FOOTER, touch("one", 20))]);
+    for other in [
+        capture("/b", &[(FOOTER, touch("one", 22))]),
+        in_state("open", capture("/a", &[])),
+    ] {
+        for base in [
+            [fault.clone(), other.clone()],
+            [other.clone(), fault.clone()],
+        ] {
+            assert_eq!(causes(&head, &base, &[]), Ok(vec![Cause::PagesDisagree]));
+        }
+    }
+    let less =
+        [22, 23].map(|pixels| capture(&format!("/{pixels}"), &[(FOOTER, touch("one", pixels))]));
+    assert_eq!(causes(&head, &less, &[]), Ok(vec![Cause::WorseThanBase]));
+    let more =
+        [19, 20].map(|pixels| capture(&format!("/{pixels}"), &[(FOOTER, touch("one", pixels))]));
+    assert_eq!(causes(&head, &more, &[]), Ok(vec![]));
+}
+
+#[test]
+fn a_state_that_does_not_show_the_part_at_the_base_is_no_proof_for_it() {
+    let fault = [(FOOTER, touch("one", 20))];
+    let plain = capture("/a", &fault);
+    let open = in_state("open", plain.clone());
+    let bare = in_state("open", without(FOOTER, capture("/a", &[])));
+    let base = [plain, bare];
+    let head = [open];
+    assert_eq!(causes(&head, &base, &[FOOTER]), Ok(vec![Cause::EditedPart]));
+    assert_eq!(causes(&head, &base, &[]), Ok(vec![]));
+}
+
+#[test]
 fn the_same_page_at_the_base_decides_before_other_pages() {
     let fault = [(FOOTER, touch("one", 20))];
     let head = [capture("/a", &fault)];
@@ -357,10 +389,7 @@ fn a_state_that_only_the_head_has_is_compared_with_the_plain_page() {
     let fault = [("form", touch("one", 20))];
     let head = [in_state("step-2", capture("/a", &fault))];
     let plain = capture("/a", &fault);
-    assert_eq!(
-        causes(&head, std::slice::from_ref(&plain), &["form"]),
-        Ok(vec![])
-    );
+    assert_eq!(causes(&head, from_ref(&plain), &["form"]), Ok(vec![]));
     let with_state = [plain, in_state("step-2", capture("/a", &[]))];
     assert_eq!(
         causes(&head, &with_state, &[]),
@@ -422,9 +451,10 @@ fn at(side: Side, capture: usize, field: Field, why: Why) -> Refused {
     Refused { place, why }
 }
 
-fn in_finding(capture: usize, finding: usize, field: FindingField, why: Why) -> Refused {
+fn in_finding(side: Side, at: [usize; 2], field: FindingField, why: Why) -> Refused {
+    let [capture, finding] = at;
     let place = Place::Finding {
-        side: Side::Head,
+        side,
         capture,
         finding,
         field,
@@ -553,8 +583,16 @@ fn each_bad_finding_is_named_at_its_place() {
         for place in 0..3 {
             let mut all = vec![(FOOTER, touch("two", 9)), ("form", touch("two", 9))];
             all.insert(place, (part, fault.clone()));
-            let told = facts(&[capture("/", &all)], &[]);
-            assert_eq!(refusals(&told), vec![in_finding(0, place, field, why)]);
+            let good = capture("/", &[]);
+            let bad = capture("/", &all);
+            for side in [Side::Head, Side::Base] {
+                let told = match side {
+                    Side::Head => facts(from_ref(&bad), from_ref(&good)),
+                    Side::Base => facts(from_ref(&good), from_ref(&bad)),
+                };
+                let expected = in_finding(side, [0, place], field, why);
+                assert_eq!(refusals(&told), vec![expected]);
+            }
         }
     }
     let edges = [
@@ -576,19 +614,54 @@ fn a_second_capture_of_a_screen_and_a_second_finding_of_a_kind_are_refused() {
         capture("/b", &[]),
         capture("/a", &[]),
     ];
-    assert_eq!(
-        refusals(&facts(&head, &[])),
-        vec![
-            at(Side::Head, 2, Field::Whole, Why::Repeated),
-            in_finding(0, 2, FindingField::Whole, Why::Repeated),
-        ]
-    );
+    for side in [Side::Head, Side::Base] {
+        let told = match side {
+            Side::Head => facts(&head, &[]),
+            Side::Base => facts(&[capture("/a", &[])], &head),
+        };
+        assert_eq!(
+            refusals(&told),
+            vec![
+                at(side, 2, Field::Whole, Why::Repeated),
+                in_finding(side, [0, 2], FindingField::Whole, Why::Repeated),
+            ]
+        );
+    }
     let apart = [
         capture("/a", &[]),
         in_state("open", capture("/a", &[])),
         at_width(390, capture("/a", &[])),
     ];
     assert_eq!(refusals(&facts(&apart, &apart)), vec![]);
+}
+
+#[test]
+fn a_bad_measured_name_hides_no_other_fault() {
+    let mut one = capture(
+        "/",
+        &[("header", touch("one", 1)), ("a b", touch("one", 1))],
+    );
+    one.measured.insert("a b".into(), part(&["one"]));
+    let head = Side::Head;
+    let mut expected = vec![
+        at(head, 0, Field::MeasuredPart(0), Why::Form),
+        in_finding(head, [0, 0], FindingField::Whole, Why::NotMeasured),
+        in_finding(head, [0, 1], FindingField::Part, Why::Form),
+    ];
+    expected.sort_unstable();
+    assert_eq!(refusals(&facts(&[one], &[])), expected);
+}
+
+#[test]
+fn a_route_can_end_with_a_slash() {
+    let of = |route: &str| refusals(&facts(&[capture(route, &[])], &[]));
+    for good in ["/", "/about", "/about/", "/a/b/", "/a%3Fnext=/"] {
+        assert_eq!(of(good), vec![], "{good}");
+    }
+    for bad in ["", "//", "/a//", "about/", "/a?b/", "/../", "/a%2F"] {
+        let expected = at(Side::Head, 0, Field::Route, Why::Form);
+        assert_eq!(of(bad), vec![expected], "{bad}");
+    }
 }
 
 #[test]
@@ -608,9 +681,9 @@ fn every_refused_fact_is_in_one_answer() {
         at(Side::Head, 0, Field::Route, Why::Form),
         at(Side::Head, 0, Field::Width, Why::Amount),
         at(Side::Base, 0, Field::Route, Why::Form),
-        in_finding(0, 0, FindingField::Part, Why::Form),
-        in_finding(0, 0, FindingField::Element, Why::Form),
-        in_finding(0, 0, FindingField::Amount, Why::Amount),
+        in_finding(Side::Head, [0, 0], FindingField::Part, Why::Form),
+        in_finding(Side::Head, [0, 0], FindingField::Element, Why::Form),
+        in_finding(Side::Head, [0, 0], FindingField::Amount, Why::Amount),
         at(Side::Base, 0, Field::MeasuredPrint(0), Why::Form),
     ];
     expected.sort_unstable();
