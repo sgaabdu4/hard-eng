@@ -704,6 +704,8 @@ Two jobs of `hard-eng check` keep leaked secrets and unsafe packages out of a ch
 
 **Secrets in changed lines** (`secrets::scan`, `secrets::read`). The fault: a change adds a key, token, password or key store. The scanner is [Kingfisher](https://github.com/mongodb/kingfisher) 2.23.0. A finding is a file, a line and a rule name, and nothing else is copied out of the report. The program always starts it with `--no-validate` and `--no-update-check`, because its live test sends a found secret to the provider. A trace of a run with these flags shows no network socket. It also switches off allow comments, its safe list, its size limits and its archive reading, and it asks for low confidence rules too, which hold the rule for a generic API key. The time limits of the job stop a scanner that hangs, and they are long enough for the first run on a machine.
 
+The full scan needs about three seconds, because Kingfisher prepares the filters of its rules at each start. So a first scan (`src/first_scan.rs`) comes before it, with the pattern of each rule and no filter, in about half a second. A filter only drops a match, so a change with no match in the first scan has no finding. Any match starts the full scan of all copies, and only that one decides. One rule is an exception, because one file in ten can have a match of it: a match of `betterleaks.generic-api-key` on an old line, more than 30 lines from each changed line and also in the copy without the changed lines, does not start the full scan. Its pattern spans at most 29 line ends, and its filter reads no line outside of the match. The first scan keeps the first test of that filter, an entropy above 3.5. The program makes the rule file from `kingfisher rules list`, keeps it with its hash beside the compiled rules, and both scans use the same compiled rules. Both reports must count every copy and every byte.
+
 The program looks for one kind of secret itself: a password in the address of a Postgres, MySQL, MariaDB or MongoDB database on another host (`hard-eng.database-address`). Kingfisher drops such an address when its database code does not know a parameter in it.
 
 The scanner reads copies in a folder of the program, never the project, so no setting or ignore file of the project reaches it. Only the account of the user can open that folder. It is removed after the run, and the next start by the same account removes the folder of a run that was killed. It takes only a folder that has the exact name form of the program, belongs to this account and is not in use. Each changed file has these copies:
@@ -736,16 +738,15 @@ Why these tools, looked up on 23 December 2026:
 - [`bun audit --json`](https://bun.com/docs/pm/cli/audit) lists only the packages that have an advisory, with no installed version, so a report cannot show what it covered. [osv-scanner](https://github.com/google/osv-scanner) with `--all-packages` lists each package of the lock, and its [offline mode](https://google.github.io/osv-scanner/usage/offline-mode/) reads the advisory list from a local folder. 2.8.0 is the newest version that is at least three days old.
 - `bun info` answers from the registry that Bun installs from, so the program has no HTTP or registry settings code of its own.
 
-Measured with the release build of the program, the real tools and the workspace of the tests, on a 4 core Linux machine that also ran other work (load 3.5 to 7). Whole `check` in milliseconds, median and worst of seven runs with an empty store, and of 21 runs with no change since the last one:
+Measured on 24 December 2026 with the release build of the program, the real tools and the workspace of the tests, on a 4 core Linux machine (load 2 to 3). Whole `check` of a new state of one changed file in milliseconds, median and worst:
 
-| Change | Without the two jobs | With them |
-| --- | --- | --- |
-| 1 file | 430, 744 | 2,920, 3,334 |
-| 20 files | 407, 428 | 2,860, 2,919 |
-| 1 file, unchanged since the last check | 43, 123 | 45, 59 |
-| 20 files, unchanged since the last check | 40, 62 | 42, 163 |
+| Change | Runs | Only the full scan | With the first scan |
+| --- | --- | --- | --- |
+| No candidate | 7 | 3,629, 3,977 | 1,011, 1,242 |
+| A candidate that the filters drop | 3 | 3,418, 3,576 | 3,953, 4,219 |
+| A secret | 3 | 3,506, 3,715 | 3,832, 5,634 |
 
-So the secrets scan adds about 2.5 seconds to each check of a new state, almost all of it the start of Kingfisher. A change of a package file with a new list took 9.8 seconds in all, median of three. The first run with no compiled rules took 48 seconds. `packages refresh` took 15 seconds. A trace of a check with both jobs showed no network socket, and the check passed in a network namespace with no interface.
+A check with no change since the last one took 54 to 64 milliseconds. A change of a package file with a new list took 9.8 seconds in all, median of three. The first run with no compiled rules took 48 seconds. `packages refresh` took 15 seconds. A trace of a check with both jobs, before the first scan was added, showed no network socket, and the check passed in a network namespace with no interface.
 
 Measured before the jobs were joined: the secrets check took 2.3 seconds for one changed file, 3.1 seconds for 325 files and 19 seconds for a packed file at the limit of 64 MiB, against 0.1 and 0.4 seconds for betterleaks alone on three and 325 files, and the first run on a machine took about 40 to 70 seconds more, because Kingfisher compiles its rules once; the advisory check 6 seconds with the local list, which it reads whole, and the list download with its proof 14 seconds; the release age check 15.6 seconds for 217 new packages, so about 72 milliseconds for each package that a change adds, and about 11 seconds more when a young version takes the place of another, for the two scans of the exemption.
 
