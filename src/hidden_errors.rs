@@ -48,6 +48,7 @@ pub(crate) fn question(root: &Path, from: &str, to: &str) -> Result<String, GitE
             Some(format!("  {}:{line}\n", file.path))
         }));
     }
+    places.dedup();
     if places.is_empty() {
         return Ok(String::new());
     }
