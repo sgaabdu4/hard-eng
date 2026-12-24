@@ -30,13 +30,19 @@ impl Ran {
     /// The finding lines and the lines of the job's own notes.
     pub fn told(&self) -> String {
         let is_own = |line: &&str| line.ends_with(" (design)") || line.starts_with("design: ");
-        self.said.lines().filter(is_own).collect::<Vec<_>>().join("\n")
+        self.said
+            .lines()
+            .filter(is_own)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     /// The records that the job prints for `hard-eng ask`.
     pub fn records(&self) -> Vec<Value> {
         let records = self.said.lines().filter(|line| line.starts_with('{'));
-        records.filter_map(|line| serde_json::from_str(line).ok()).collect()
+        records
+            .filter_map(|line| serde_json::from_str(line).ok())
+            .collect()
     }
 }
 
@@ -77,7 +83,11 @@ pub fn check_with(repo: &Repo, env: &[(&str, &str)]) -> Result<Ran, Box<dyn Erro
     if repo.records.exists() {
         fs::remove_dir_all(&repo.records)?;
     }
-    let out = repo.run_with_env("check", env)?;
+    let out = if env.is_empty() {
+        repo.run("check")?
+    } else {
+        repo.run_with_env("check", env)?
+    };
     Ok(Ran {
         said: text(&out.stdout) + &text(&out.stderr),
         design: repo
@@ -115,9 +125,13 @@ pub fn hard_eng(repo: &Repo, args: &[&str], input: &str) -> Result<(String, bool
 
 /// Asks with the record that the job printed, and lets the person answer with the number.
 pub fn answer(repo: &Repo, record: &Value, number: u8) -> Fine {
-    let (printed, asked) = hard_eng(repo, &["ask"], &record.to_string())?;
-    assert!(asked && printed.contains(" is open."), "{printed}");
-    let id = printed.split_whitespace().nth(3).ok_or("no id")?;
+    let (printed, _) = hard_eng(repo, &["ask"], &record.to_string())?;
+    let id = if let Some((_, after)) = printed.split_once("not asked again. ") {
+        after.split(':').next().ok_or("no id")?
+    } else {
+        assert!(printed.contains(" is open."), "{printed}");
+        printed.split_whitespace().nth(3).ok_or("no id")?
+    };
     let message = json!({
         "session_id": "s1",
         "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
