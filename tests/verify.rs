@@ -2777,3 +2777,59 @@ fn a_pin_of_this_bun_a_range_and_another_manager_let_the_tests_run() -> Result<(
     }
     Ok(())
 }
+
+fn answer(repo: &Repo, code: i32, wanted: &str) -> Result<(), Box<dyn Error>> {
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(code), "{said}");
+    assert!(said.contains(wanted), "{wanted}: {said}");
+    Ok(())
+}
+
+#[test]
+fn a_worktree_inside_the_repository_is_judged_when_it_has_its_own_packages()
+-> Result<(), Box<dyn Error>> {
+    let main = ready("verify-inner-worktree")?;
+    let inner = main.root.join(".claude/worktrees/one");
+    let place = hard_eng::git::path_text(&inner)?;
+    git(&main.root, &["worktree", "add", "-q", place, "-b", "one"])?;
+    let repo = Repo {
+        root: inner.clone(),
+        records: main.records.clone(),
+        xdg: main.xdg.clone(),
+        base: main.base.clone(),
+    };
+    repo.append("packages/shared/src/clock.ts", "// a note\n")?;
+    answer(&repo, 1, "no packages are installed in")?;
+    let install = |folder: &str| {
+        let modules = |root: &Path| root.join(folder).join("node_modules");
+        ws::command::link_tree(&modules(&main.root), &modules(&inner))
+    };
+    for folder in ["", "packages/app-one", "packages/consumer"] {
+        install(folder)?;
+    }
+    put(&main.root, "node_modules/ghost/package.json", "{}\n")?;
+    answer(&repo, 0, "0 failed")?;
+    let lacked = "ghost is named in this worktree and not installed in it";
+    let helper = "node_modules/helper/package.json";
+    put(&main.root, helper, "{}\n")?;
+    put(
+        &inner,
+        helper,
+        "{ \"peerDependencies\": { \"ghost\": \"*\" } }\n",
+    )?;
+    answer(&repo, 1, lacked)?;
+    put(
+        &inner,
+        helper,
+        "{ \"devDependencies\": { \"ghost\": \"*\" } }\n",
+    )?;
+    answer(&repo, 0, "0 failed")?;
+    let clock = "packages/shared/src/clock.ts";
+    let held = fs::read_to_string(inner.join(clock))?;
+    repo.append(clock, "// import(\"ghost/part\")\n")?;
+    answer(&repo, 1, lacked)?;
+    put(&inner, clock, &held)?;
+    fs::write(main.root.join("jsconfig.json"), "{}\n")?;
+    answer(&repo, 1, "jsconfig.json lies above the project root")
+}

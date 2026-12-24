@@ -10,7 +10,7 @@ use crate::tools::sha256_hex;
 use crate::work::{self, KEPT_ENV, TEST_ENV, TOOL_ENV};
 pub(crate) use disk::{Disk, Packages};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -457,11 +457,26 @@ fn header(inputs: &Inputs<'_>, text: &mut Text) {
 }
 
 fn above_root(root: &Path) -> Result<(), Unnamed> {
+    let mut main = None;
     for dir in root.ancestors().skip(1) {
         for name in ABOVE_ROOT {
             let found = dir.join(name);
             if !matches!(fs::symlink_metadata(&found),Err(e) if e.kind()==std::io::ErrorKind::NotFound)
+                && !is_empty_folder(&found)
             {
+                let main = main.get_or_insert_with(|| main_checkout(root));
+                let own = root.join(name);
+                if main.as_deref() == Some(dir) && fs::symlink_metadata(&own).is_ok() {
+                    let lacked = match name {
+                        MODULES => lacked(root, dir)?,
+                        _ => None,
+                    };
+                    let Some(package) = lacked else { continue };
+                    return Err(Repair::Install.refuse(format!(
+                        "{package} is named in this worktree and not installed in it, so Bun would take the one of {}",
+                        git::shown(dir)
+                    )));
+                }
                 return Err(Repair::Ancestor.refuse(format!(
                     "{} lies above the project root and Bun reads it",
                     git::shown(&found)
@@ -470,6 +485,91 @@ fn above_root(root: &Path) -> Result<(), Unnamed> {
         }
     }
     Ok(())
+}
+
+fn is_empty_folder(path: &Path) -> bool {
+    let is_folder = fs::symlink_metadata(path).is_ok_and(|found| found.is_dir());
+    is_folder && fs::read_dir(path).is_ok_and(|mut held| held.next().is_none())
+}
+
+/// The checkout that a worktree of the same repository belongs to.
+fn main_checkout(root: &Path) -> Option<PathBuf> {
+    let common = git::common_dir(root).ok()?.canonicalize().ok()?;
+    let is_git = common.file_name().is_some_and(|name| name == ".git");
+    is_git.then(|| common.parent().map(Path::to_owned))?
+}
+
+const MODULES: &str = "node_modules";
+
+/// The packages of a `node_modules` folder, each with its name.
+fn modules(folder: &Path) -> BTreeMap<String, PathBuf> {
+    let entries = |folder: &Path| {
+        let held = fs::read_dir(folder).into_iter().flatten().flatten();
+        held.filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+            .filter(|(name, _)| !name.starts_with('.'))
+            .collect::<Vec<_>>()
+    };
+    let mut found = BTreeMap::new();
+    for (name, path) in entries(folder) {
+        if name.starts_with('@') {
+            let inner = entries(&path).into_iter();
+            found.extend(inner.map(|(one, path)| (format!("{name}/{one}"), path)));
+        } else {
+            found.insert(name, path);
+        }
+    }
+    found
+}
+
+/// A package that only the main checkout holds, when a source or an installed package of the worktree names it.
+fn lacked(root: &Path, main: &Path) -> Result<Option<String>, Unnamed> {
+    let own = modules(&root.join(MODULES));
+    let mut extra: BTreeSet<String> = modules(&main.join(MODULES)).into_keys().collect();
+    extra.retain(|name| !own.contains_key(name));
+    if extra.is_empty() {
+        return Ok(None);
+    }
+    let kept = fs::read_dir(root.join(MODULES).join(".bun"));
+    let kept = kept.into_iter().flatten().flatten();
+    let kept = kept.flat_map(|entry| modules(&entry.path().join(MODULES)).into_values());
+    let manifest = |folder: PathBuf| -> Option<serde_json::Value> {
+        serde_json::from_slice(&fs::read(folder.join("package.json")).ok()?).ok()
+    };
+    for manifest in own.into_values().chain(kept).filter_map(manifest) {
+        let stated = ["dependencies", "optionalDependencies", "peerDependencies"]
+            .into_iter()
+            .filter_map(|section| manifest.get(section)?.as_object());
+        if let Some(name) = stated
+            .flat_map(|section| section.keys())
+            .find(|name| extra.contains(*name))
+        {
+            return Ok(Some(name.clone()));
+        }
+    }
+    let files = git::tree_files(root, ".").map_err(|error| unnamed(error.to_string()))?;
+    for file in files {
+        if !crate::tsc::is_source(&file) && !file.ends_with(".json") {
+            continue;
+        }
+        let Some(bytes) = git::read_project_file(root, &file) else {
+            continue;
+        };
+        let text = String::from_utf8(bytes).unwrap_or_default();
+        let is_named = |name: &&String| {
+            text.match_indices(name.as_str()).any(|(at, _)| {
+                let before = text.get(..at).and_then(|text| text.chars().next_back());
+                let after = text
+                    .get(at + name.len()..)
+                    .and_then(|text| text.chars().next());
+                matches!(before, Some('"' | '\'' | '`'))
+                    && matches!(after, Some('"' | '\'' | '`' | '/'))
+            })
+        };
+        if let Some(name) = extra.iter().find(is_named) {
+            return Ok(Some(name.clone()));
+        }
+    }
+    Ok(None)
 }
 
 fn digest_of(path: &Path) -> Result<(String, u32), Unnamed> {
