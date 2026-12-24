@@ -10,7 +10,7 @@ Journeys: N/A — a command-line check; no user-facing screen or channel changes
 ## Sources + coverage
 
 Sources: the eight issues with their comments and batch notes, read in full; the builder brief and the shared builder rules, read in full.
-Reviewer: Owed, not run here — the builder rules say "Start no subagent", so no second reader read this plan; the coordinator runs one in its review of the branch.
+Reviewer: An independent reader ran probes on the built branch and found nine faults; they are repaired in the commits after the first Complete plan, and nobody read those repairs again.
 Deliverables: None
 
 - #1758 one reader of plan text turns a bad byte into one finding with the plan path: In scope — A plan with a byte that is not UTF-8 gives one finding that names the plan, at Ready and at Complete
@@ -63,10 +63,10 @@ Rule table of the screen-job rule (#1382), for a plan that the branch adds or ch
 | Ready | screen change | no table | refused: needs the table |
 | Ready | screen change | header with no row | refused: needs a row |
 | Ready | screen change | row with an empty role or job | refused |
-| Ready | screen change | row whose proof words are in no acceptance line | refused |
+| Ready | screen change | row whose proof is not two or more whole words of one acceptance line, in any role table | refused |
 | Ready | screen change | every row filled and proved | no finding |
 
-Rule table of the row mark rule (#1754), for a checkbox line of a plan that the branch adds or changes: a `- [ ]` or `- [x]` mark outside a code span after the line's own mark is refused; inside a code span, or on its own line, it is not.
+Rule table of the row mark rule (#1754), for a checkbox line of a plan that the branch adds or changes: a list mark with an empty, `x`, `X` or `~` box, outside a code span, after the line's own mark or on a line that wraps from the row, is refused, in a code block too; inside a code span, or on its own line, it is not.
 
 Rule table of the mockup look rule (#1486 fault 1): newest verdict `clean` counts; newest verdict `findings` counts when the image owns no Fail item; newest verdict `findings` with a Fail item of the image, or with a Fail that names no image, does not count; no verdict record keeps the result of today.
 
@@ -83,10 +83,15 @@ Rule table of the code block rule (#1757); it reads fewer lines than before, so 
 
 Near-miss inputs for the two other rules that refuse less, each a row of its test and each run: the query or fragment rule (#1829, 14 inputs) and the `Regression: Logic:` rule (#1486, 13 inputs).
 
-Counts on the 66 tracked plans of this repository: row mark inside a row 0; screen-job rule 0 (no tracked plan has a screen change); sections read differently 0; brace words on scope lines 0; mockups named 0. The two skill submodules track no plan. A count on installed private projects is owed.
+Rule table of the open block rule (#1757), for a plan that the branch adds or changes: a code block with no end is refused with its opening line; a block that ends, or a list item that ends it before the end of the text, gives no finding.
+
+Counts on the 66 tracked plans of this repository: row mark inside a row 0; code block with no end 0; screen-job rule 0 (no tracked plan has a screen change); sections read differently 0; brace words on scope lines 0; mockups named 0. The two skill submodules track no plan. A count on installed private projects is owed.
 
 Pinned results that changed, old then new:
 
+- `tests/test_plan_readers.py`: a second row mark inside a closed code block, old: passed; new: refused.
+- `tests/test_plan_readers.py`: the second-row message now also says that a mark that is only text goes in backticks.
+- `tests/test_plan_readers.py`: the job row message, old `exact words of an Acceptance + steps line`, new `two or more exact words of one Acceptance + steps line`.
 - `tests/test_design_plan_reads.py`: bad byte, old `'utf-8' codec can't decode byte 0xff`, new `<plan>: is not valid UTF-8 (byte N); save the plan as UTF-8`.
 - `tests/test_design_plan_reads.py`: 8 block forms with a yes line after them, old: the yes counted for neither check; new: it counts. A block with no end still hides it.
 - `tests/test_design_yes.py`: a `Controls:` entry in a code block, old: counted; new: counts in neither check.
@@ -114,6 +119,13 @@ Limits: checkbox rows and field lines such as `Blockers:` are still read inside 
 - [x] Regression: A row that starts Regression: Logic: is a logic row and a regression row → `tests/test_plan_readers.py::test_regression_logic_is_a_logic_row`; fixes `.hooks/plan_e2e.py`
 - [x] A changed Ready plan with a screen change needs the role and job table → `tests/test_plan_readers.py::test_a_screen_plan_needs_each_role_job_and_proof_row`
 - [x] The plan template holds the role and job table → `tests/test_plan_readers.py::test_the_template_holds_the_role_job_table`
+- [x] Each form of a row inside a row is refused → `tests/test_plan_reader_probes.py::test_each_form_of_a_row_inside_a_row_is_refused`
+- [x] A proof cell needs two whole words → `tests/test_plan_reader_probes.py::test_a_proof_cell_needs_two_whole_words`
+- [x] Each role table is read → `tests/test_plan_reader_probes.py::test_each_role_table_is_read`
+- [x] A correct role table in another form passes → `tests/test_plan_reader_probes.py::test_a_correct_role_table_in_another_form_passes`
+- [x] The tick of a parent is enough when a step is deleted → `tests/test_plan_reader_probes.py::test_the_tick_of_a_parent_is_enough_when_a_step_is_deleted`
+- [x] A brace form with punctuation names the missed file → `tests/test_plan_reader_probes.py::test_a_brace_form_with_punctuation_names_the_missed_file`
+- [x] An open code block in a changed plan is named → `tests/test_plan_reader_probes.py::test_an_open_code_block_in_a_changed_plan_is_named`
 - [x] An old Complete plan that only repoints a test name is not judged again → `tests/test_old_plan_test_ref_repair.py::test_repairing_only_acceptance_test_refs_in_an_old_complete_plan_counts_as_unchanged`
 
 ## Baseline + execution
