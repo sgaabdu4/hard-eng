@@ -28,6 +28,11 @@ impl Slot {
         Slot::of("turn-ends", session.as_bytes())
     }
 
+    /// The owed tests that one session was told of.
+    pub(super) fn owed(session: &str) -> Slot {
+        Slot::of("turn-owed", session.as_bytes())
+    }
+
     /// The tree at the start of one session.
     pub(super) fn start(session: &str) -> Slot {
         Slot::of("turn-starts", session.as_bytes())

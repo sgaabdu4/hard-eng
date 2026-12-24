@@ -487,7 +487,13 @@ impl Reader<'_> {
             ..Call::default()
         };
         let mut torn = false;
-        for part in children(node) {
+        let parts = children(node);
+        if let [name, left, sign, right] = parts[..]
+            && self.slice(name.start_byte(), name.end_byte()) == "test"
+        {
+            self.compare(left, sign, right);
+        }
+        for part in parts {
             self.dropped(at, part.start_byte(), &mut call);
             let is_torn_off = at == part.start_byte();
             at = part.end_byte();
@@ -653,7 +659,7 @@ impl Reader<'_> {
 
     fn compare(&mut self, left: Node<'_>, sign: Node<'_>, right: Node<'_>) {
         let signs = [
-            "-lt", "-le", "-gt", "-ge", "-eq", "-ne", "<", "<=", ">", ">=", "==", "!=",
+            "-lt", "-le", "-gt", "-ge", "-eq", "-ne", "<", "<=", ">", ">=", "=", "==", "!=",
         ];
         let sign = self.slice(sign.start_byte(), sign.end_byte());
         let left = self.slice(left.start_byte(), left.end_byte());

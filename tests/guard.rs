@@ -2013,6 +2013,8 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
     let refused = [
         "for i in $(seq 61); do sleep 1; done",
         "for i in {1..13}; do sleep 5; done",
+        "i=0; while test $i -lt 100; do sleep 1; i=$((i+1)); done",
+        "i=0; until ok; do i=$((i+1)); [ \"$i\" = 100 ] && exit 1; sleep 2; done",
         "for ((i=0; i<31; i++)); do sleep 2; done",
         "for ((i=1; i<=31; i++)); do sleep 2; done",
         "for f in *.txt; do sleep 3; done",
@@ -2138,6 +2140,9 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         "for i in 1 2 3 4 5; do cmd && break; sleep 5; done",
         "for i in {1..10}; do cmd && break; sleep 1; done",
         "for i in $(seq 1 20); do cmd && break; sleep 1; done",
+        "i=0; while test $i -lt 10; do sleep 1; i=$((i+1)); done",
+        "i=0; while true; do i=$((i+1)); if test $i -ge 10; then break; fi; sleep 1; done",
+        "i=0; until ok; do i=$((i+1)); [ \"$i\" = 10 ] && exit 1; sleep 2; done",
         "for i in $(seq 5 -1 1); do cmd; done",
         "for ((i=0; i<10; i++)); do sleep 1; done",
         "for ((i=1; i<=5; i++)); do sleep 2; done",
@@ -2358,5 +2363,12 @@ fn a_merge_in_a_repository_without_hard_eng_is_not_refused() -> Tested {
     support::write(&cwd, "AGENTS.md", &hard_eng::install::marked_block())?;
     let reason = answer(&claude(merge, &cwd), Some(&cwd))?.unwrap_or_default();
     assert!(reason.contains(MERGE), "{reason}");
+    let other = scratch::scratch("guard-no-project-named")?;
+    git(&other, &["init", "-q"])?;
+    let reason = answer(&claude(merge, &cwd), Some(&other))?.unwrap_or_default();
+    assert!(
+        reason.contains(MERGE),
+        "in the folder of the session: {reason}"
+    );
     Ok(())
 }

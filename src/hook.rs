@@ -62,7 +62,15 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
         } => {
             let place = guard::Place {
                 base: &|| base_branch(&project(&event).ok()?).ok().flatten(),
-                is_project: &|| !matches!(project(&event), Err(NoProject::Outside(_))),
+                is_project: &|| {
+                    let is_in = |found| !matches!(found, Err(NoProject::Outside(_)));
+                    is_in(project(&event))
+                        || is_in(
+                            real(&event.cwd)
+                                .map_err(Into::into)
+                                .and_then(|cwd| nearest(&[cwd])),
+                        )
+                },
                 in_background: *in_background,
             };
             guard::refusal(command, &place).map(Reply::Deny)
@@ -179,8 +187,11 @@ fn starts(event: &Event) -> Result<Vec<PathBuf>, NoProject> {
 }
 
 fn project(event: &Event) -> Result<PathBuf, NoProject> {
-    let starts = starts(event)?;
-    for start in &starts {
+    nearest(&starts(event)?)
+}
+
+fn nearest(starts: &[PathBuf]) -> Result<PathBuf, NoProject> {
+    for start in starts {
         let top = top(start)?;
         let found = start
             .ancestors()
@@ -442,9 +453,18 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     let judged = subject.judged(|| check(root.clone(), base.clone()));
     let (lines, kind) = match judged {
         Ok(summary) if summary.passed => {
-            let (jobs, line) = subject.owed(&summary.lines)?;
+            let told = Slot::owed(&event.session);
+            let Some((jobs, line)) = subject.owed(&summary.lines) else {
+                told.forget();
+                return None;
+            };
+            let state = format!("owed {base} {jobs}");
+            if told.read().as_ref() == Some(&state) {
+                return None;
+            }
+            told.keep(&state);
             return Some(Failure {
-                state: format!("owed {base} {jobs}"),
+                state,
                 lines: vec![line],
                 same_files: false,
                 blocks: false,
