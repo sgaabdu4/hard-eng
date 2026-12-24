@@ -212,6 +212,37 @@ fn a_job_command_with_wrong_words_prints_its_own_form_only() -> Result<(), Box<d
 }
 
 #[test]
+fn a_flag_without_its_value_ends_with_the_usage_and_makes_no_folder() -> Result<(), Box<dyn Error>>
+{
+    let folder = scratch::scratch("flag-value")?;
+    let ways: [&[&str]; 5] = [
+        &["check", "--base", "HEAD", "--records", "--help"],
+        &["verify", "--base", "HEAD", "--records", "--root"],
+        &["whole", "--records", "--help"],
+        &["review", "--base", "HEAD", "--root", "--reply"],
+        &[
+            "stage",
+            "--base",
+            "HEAD",
+            "--base-branch",
+            "main",
+            "--root",
+            "--keep",
+        ],
+    ];
+    for words in ways {
+        let out = command::program()?
+            .args(words)
+            .current_dir(&folder)
+            .output()?;
+        assert_eq!(out.status.code(), Some(2), "{words:?}");
+        assert!(String::from_utf8(out.stderr)?.contains("usage: hard-eng "));
+        assert_eq!(std::fs::read_dir(&folder)?.count(), 0, "{words:?}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_missing_tool_is_named_and_the_command_still_asks_for_each_other_one()
 -> Result<(), Box<dyn Error>> {
     let mut command = command::program()?;

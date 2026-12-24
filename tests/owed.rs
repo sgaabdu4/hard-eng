@@ -1055,6 +1055,29 @@ fn a_tool_start_fault_leaves_even_format_owed() -> Fine {
 }
 
 #[test]
+fn a_folder_that_refuses_a_write_is_named_with_the_setting() -> Fine {
+    let repo = ws::ready("owed-read-only")?;
+    repo.append(MONEY, EDIT)?;
+    fs::create_dir_all(&repo.records)?;
+    let objects = repo.root.join(".git/objects");
+    for folder in [&objects, &repo.records] {
+        for host in ["check", "verify"] {
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o555))?;
+            let out = repo.run(host);
+            fs::set_permissions(folder, fs::Permissions::from_mode(0o755))?;
+            let out = out?;
+            let told = ws::text(&out.stderr);
+            let named = format!("{} cannot be written", hard_eng::git::shown(folder));
+            assert!(told.contains(&named), "{told}");
+            assert!(told.contains("writable_roots"), "{told}");
+            assert!(told.contains("outside its sandbox"), "{told}");
+            stopped(&repo, &out, &RUN);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_records_folder_fault_owes_the_planned_jobs() -> Fine {
     let repo = ws::ready("owed-folder")?;
     repo.append(MONEY, EDIT)?;

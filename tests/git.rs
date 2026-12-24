@@ -583,6 +583,50 @@ fn a_revision_that_does_not_exist_is_refused() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn a_commit_that_this_clone_lacks_is_named_with_the_step() -> Result<(), Box<dyn Error>> {
+    let root = repo("git-lacks")?;
+    let lost = "1234567890123456789012345678901234567890";
+    for (rev, words) in [
+        (lost, "Next step: git fetch origin 1234567890"),
+        (&"0".repeat(40), "stands for no commit"),
+        ("no-such-branch", "Next step: "),
+    ] {
+        let told = match resolve(&root, rev) {
+            Ok(found) => return Err(format!("{rev} gave {found}").into()),
+            Err(why) => why.to_string(),
+        };
+        assert!(told.contains(rev) && told.contains(words), "{told}");
+        assert!(!told.contains("Needed a single revision"), "{told}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_long_list_of_changed_files_is_read_while_it_is_sent() -> Result<(), Box<dyn Error>> {
+    let root = repo("git-long-list")?;
+    let folder = root.join("a-folder-with-a-long-name-so-that-the-list-is-larger-than-a-pipe");
+    fs::create_dir(&folder)?;
+    for number in 0..6_000 {
+        fs::write(
+            folder.join(format!("file-{number}.txt")),
+            format!("{number}\n"),
+        )?;
+    }
+    git(&root, &["add", "."])?;
+    git(&root, &["commit", "-qm", "many"])?;
+    let base = git(&root, &["rev-parse", "HEAD"])?;
+    for number in 0..6_000 {
+        fs::write(
+            folder.join(format!("file-{number}.txt")),
+            format!("{number}\ntwo\n"),
+        )?;
+    }
+    let changed = select(&root, Mode::ChangedLines(&base))?;
+    assert_eq!(changed.files.len(), 6_000);
+    Ok(())
+}
+
+#[test]
 fn a_tracked_file_that_an_ignore_rule_matches_stays_in_the_tree() -> Result<(), Box<dyn Error>> {
     let root = repo("git-tracked-ignored")?;
     write(&root, ".gitignore", "node_modules\na.ts\n")?;
