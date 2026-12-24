@@ -671,6 +671,22 @@ fn a_lost_earlier_head_gives_round_one() -> Tested {
 }
 
 #[test]
+fn a_read_head_that_shares_no_commit_with_the_base_gives_round_one() -> Tested {
+    let lab = Lab::new("review-unrelated")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "--orphan", "alone"])?;
+    lab.commit("c.txt", "c\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    let join = ["merge", "-q", "--allow-unrelated-histories", "-m", "join"];
+    lab.git(&[&join[..], &["alone"]].concat())?;
+    let brief = lab.review_on("alone", &[])?;
+    brief.is_brief(1);
+    let lost = "Git cannot compare each of their read heads";
+    assert!(brief.out.contains(lost), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn the_rounds_belong_to_one_branch_of_one_repository() -> Tested {
     let lab = Lab::new("review-owner")?;
     lab.reply(NONE)?.is(0, "clean");
@@ -825,6 +841,87 @@ fn a_clean_result_tells_of_an_open_point_that_its_base_left_out() -> Tested {
 }
 
 #[test]
+fn an_old_clean_start_of_the_branch_does_not_hide_a_newer_open_point() -> Tested {
+    let lab = Lab::new("review-newer-open")?;
+    lab.reply(NONE)?.is(0, "clean");
+    let old = lab.head()?;
+    lab.git(&["reset", "-q", "--hard", "main"])?;
+    lab.commit("b.txt", "b\n")?;
+    let said = lab.reply(&must_fix("b.txt"))?;
+    said.is(1, "repair");
+    assert!(said.out.contains("Round: 1\n"));
+    lab.git(&["merge", "-q", "-m", "join", &old])?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    let point = "\nPoint 1 (must fix) b.txt:1\n";
+    assert!(brief.out.contains(point), "{brief:?}");
+    lab.reply(NONE)?.is(0, "clean");
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn the_newest_of_two_open_starts_is_shown_first() -> Tested {
+    let lab = Lab::new("review-two-open")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    let old = lab.head()?;
+    lab.git(&["reset", "-q", "--hard", "main"])?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(&must_fix("b.txt"))?.is(1, "repair");
+    lab.git(&["merge", "-q", "-m", "join", &old])?;
+    let brief = lab.review(&[])?;
+    assert!(
+        brief.out.contains("\nPoint 1 (must fix) b.txt:1\n"),
+        "{brief:?}"
+    );
+    let said = lab.reply(NONE)?;
+    said.is(0, "clean");
+    let left = format!("{old} of other rounds that have an open must-fix point");
+    assert!(said.out.contains(&left), "{said:?}");
+    let brief = lab.review(&[])?;
+    assert!(
+        brief.out.contains("\nPoint 1 (must fix) a.txt:1\n"),
+        "{brief:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_old_head_with_more_than_one_merge_base_keeps_its_open_points() -> Tested {
+    let words = "Git finds more than one merge base for an earlier read head";
+    for (name, result) in [("kept", "change approach"), ("left", "repair")] {
+        let lab = Lab::new(&format!("review-crossed-{name}"))?;
+        let landed = lab.head()?;
+        lab.git(&["switch", "-q", "main"])?;
+        lab.commit("base.txt", "one\n")?;
+        lab.git(&["switch", "-q", "work"])?;
+        lab.git(&["merge", "-q", "-m", "join", "main"])?;
+        lab.commit("b.txt", "b\n")?;
+        lab.reply(&must_fix("b.txt"))?.is(1, "repair");
+        lab.git(&["switch", "-q", "main"])?;
+        lab.git(&["merge", "-q", "--no-ff", "-m", "land", &landed])?;
+        lab.git(&["switch", "-q", "work"])?;
+        let said = lab.review(&[])?;
+        said.refuses("have more than one merge base");
+        assert!(said.err.contains("`git merge main`"), "{said:?}");
+        lab.git(&["merge", "-q", "-m", "join", "main"])?;
+        let brief = lab.follow(&said)?;
+        brief.is_brief(2);
+        let point = "\nPoint 1 (must fix) b.txt:1\n";
+        assert!(brief.out.contains(point), "{brief:?}");
+        if name == "left" {
+            lab.git(&["rm", "-q", "b.txt"])?;
+            lab.commit("c.txt", "c\n")?;
+        }
+        let said = lab.reply(&must_fix("b.txt"))?;
+        said.is(1, result);
+        assert!(said.out.contains(words), "{said:?}");
+        assert!(!said.out.contains("points of this round by line"));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_rebased_branch_goes_on_with_its_oldest_rounds() -> Tested {
     let lab = Lab::new("review-oldest")?;
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
@@ -853,6 +950,15 @@ fn a_round_with_an_old_base_does_not_hide_the_rounds_after_a_landing() -> Tested
     let brief = lab.review(&[])?;
     brief.is_brief(2);
     assert!(brief.out.contains("\nPoint 1 (must fix) b.txt:1\n"));
+    lab.review(&["--decline", "1", "--reason", "Old."])?
+        .is(1, "new round needed");
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(
+        brief
+            .out
+            .contains("\nDeclined point 1 (must fix) b.txt:1\n")
+    );
     Ok(())
 }
 
