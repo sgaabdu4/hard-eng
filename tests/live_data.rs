@@ -1,0 +1,204 @@
+mod command;
+mod scratch;
+mod support;
+
+use serde_json::{Value, json};
+use std::error::Error;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const LIVE: &str = "uses the production values";
+
+fn git(dir: &Path, args: &[&str]) -> Tested {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()?;
+    assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    Ok(())
+}
+
+/// A project whose branch `develop` holds one merged script.
+fn project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    git(&root, &["init", "-q", "-b", "develop"])?;
+    for (file, text) in [
+        ("AGENTS.md", &*hard_eng::install::marked_block()),
+        (
+            "hard-eng.json",
+            "{\"schema_version\": 1, \"base_branch\": \"develop\"}",
+        ),
+        (".gitignore", ".env*\nlocal/\n"),
+        ("scripts/fix.ts", "export {};\n"),
+        ("scripts/fix.sql", "delete from a where id = 1;\n"),
+        (
+            "package.json",
+            "{\"scripts\": {\"build\": \"vite build\", \"fix\": \"tsx scripts/fix.ts\", \"again\": \"bun run fix\"}}",
+        ),
+        ("environments/production.json", "{}"),
+    ] {
+        support::write(&root, file, text)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base"])?;
+    let base = "refs/remotes/origin/develop";
+    git(&root, &["update-ref", base, "HEAD"])?;
+    support::write(&root, ".env.production", "URL=x\n")?;
+    support::write(&root, "local/own.ts", "export {};\n")?;
+    Ok(root)
+}
+
+fn reason(command: &str, cwd: &Path) -> Result<Option<String>, Box<dyn Error>> {
+    let input = json!({
+        "session_id": "abc123",
+        "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
+        "transcript_path": "/transcripts/abc123.jsonl",
+        "cwd": cwd,
+        "permission_mode": "default",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": command },
+        "tool_use_id": "toolu_01"
+    });
+    let mut child = command::program()?
+        .arg("hook")
+        .env("CLAUDE_PROJECT_DIR", cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    stdin.write_all(input.to_string().as_bytes())?;
+    drop(stdin);
+    let out = child.wait_with_output()?;
+    assert!(out.status.success(), "{command}");
+    if out.stdout.is_empty() {
+        return Ok(None);
+    }
+    let reply: Value = serde_json::from_slice(&out.stdout)?;
+    let reason = reply.pointer("/hookSpecificOutput/permissionDecisionReason");
+    let reason = reason.and_then(Value::as_str).ok_or("no reason")?;
+    Ok(Some(reason.to_owned()))
+}
+
+fn judge(root: &Path, commands: &[&str], expected: Option<&str>) -> Tested {
+    let mut wrong = Vec::new();
+    for command in commands {
+        let found = reason(command, root)?;
+        let is_right = match (&found, expected) {
+            (None, None) => true,
+            (Some(reason), Some(part)) => reason.contains(LIVE) && reason.contains(part),
+            _ => false,
+        };
+        if !is_right {
+            wrong.push(format!("{command}\n  found {found:?}"));
+        }
+    }
+    let count = wrong.len();
+    assert!(
+        wrong.is_empty(),
+        "{count} not {expected:?}:\n{}",
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+/// Each way in which a merged script gets the production values.
+const RUNS: [&str; 24] = [
+    "node --env-file=.env.production scripts/fix.ts",
+    "node --env-file .env.production.local scripts/fix.ts",
+    "bun --env-file=.env.production scripts/fix.ts",
+    "bun run --env-file=.env.prod scripts/fix.ts",
+    "npx tsx --env-file=.env.production scripts/fix.ts",
+    "pnpm exec tsx --env-file=.env.live scripts/fix.ts",
+    "npx dotenv -e .env.production -- tsx scripts/fix.ts",
+    "dotenvx run -f .env.production -- node scripts/fix.ts",
+    "env-cmd -f .env.production node scripts/fix.ts",
+    "source .env.production && node scripts/fix.ts",
+    "set -a; . ./.env.production; set +a; node scripts/fix.ts",
+    "export $(grep -v '^#' .env.production | xargs) && node scripts/fix.ts",
+    "env $(cat .env.production | xargs) node scripts/fix.ts",
+    "URL=$(grep URL .env.production | cut -d= -f2-) python3 scripts/fix.ts",
+    "DOTENV_CONFIG_PATH=.env.production node -r dotenv/config scripts/fix.ts",
+    "bash -c 'source .env.production && node scripts/fix.ts'",
+    "cd scripts && node --env-file=../.env.production fix.ts",
+    "deno run --allow-net --env-file=.env.production scripts/fix.ts",
+    "uv run --env-file .env.production python scripts/fix.ts",
+    "dart run scripts/fix.ts --env-file=environments/production.json",
+    "bun --env-file=.env.production run fix",
+    "source .env.production && npm run again",
+    "source .env.production && ./scripts/fix.ts",
+    "source .env.production && psql \"$URL\" -f scripts/fix.sql",
+];
+
+#[test]
+fn a_script_gets_production_values_only_when_it_is_merged() -> Tested {
+    let root = project("live-merged")?;
+    judge(&root, &RUNS, None)?;
+    support::write(&root, "scripts/fix.ts", "export const a = 1;\n")?;
+    judge(&root, &RUNS, Some("not committed"))?;
+    git(&root, &["checkout", "-q", "-b", "task"])?;
+    git(&root, &["commit", "-qam", "fix"])?;
+    judge(&root, &RUNS, Some("not on `origin/develop`"))
+}
+
+#[test]
+fn a_script_that_no_commit_holds_never_gets_production_values() -> Tested {
+    let root = project("live-inline")?;
+    let inline = [
+        "node --env-file=.env.production -e 'run()'",
+        "node --env-file=.env.production --eval='run()'",
+        "source .env.production && python3 -c 'run()'",
+        "source .env.production && python3 - <<'EOF'\nrun()\nEOF",
+        "echo 'run()' | bun --env-file=.env.production -",
+        "deno eval --env-file=.env.production 'run()'",
+        "source .env.production && psql \"$URL\" -c 'delete from a'",
+        "source .env.production && psql \"$URL\" <<'EOF'\nupdate a set b = 1;\nEOF",
+    ];
+    judge(&root, &inline, Some("stands in the command"))?;
+    let ignored = ["node --env-file=.env.production local/own.ts"];
+    judge(&root, &ignored, Some("Git ignores"))?;
+    let missing = ["node --env-file=.env.production scripts/none.ts"];
+    judge(&root, &missing, Some("cannot be read"))?;
+    let outside = [
+        "node --env-file=.env.production /etc/hostname",
+        "node --env-file=.env.production ../../../../../../../../etc/hostname",
+    ];
+    judge(&root, &outside, Some("outside the repository"))?;
+    let hidden = [
+        "node --env-file=.env.production \"$script\"",
+        "cd \"$folder\" && node --env-file=.env.production scripts/fix.ts",
+    ];
+    judge(&root, &hidden, Some("built at run time"))
+}
+
+#[test]
+fn a_run_with_other_values_and_a_command_that_runs_no_script_pass() -> Tested {
+    let root = project("live-other")?;
+    git(&root, &["checkout", "-q", "-b", "task"])?;
+    support::write(&root, "scripts/fix.ts", "export const a = 1;\n")?;
+    let commands = [
+        "node scripts/fix.ts",
+        "node --env-file=.env.local scripts/fix.ts",
+        "node --env-file=.env.test scripts/fix.ts",
+        "node --env-file=.env.preproduction scripts/fix.ts",
+        "node --env-file=.env.non-production scripts/fix.ts",
+        "node --env-file=.env.production.example scripts/fix.ts",
+        "source .env && node scripts/fix.ts",
+        "source .venv/bin/activate && python scripts/fix.ts",
+        "bun --env-file=.env.production run build",
+        "npx dotenv -e .env.production -- vite build",
+        "npx dotenv -e .env.production -- npm run build",
+        "ls -la .env.production",
+        "grep -c . .env.production; node scripts/fix.ts",
+        "node scripts/fix.ts products/production.ts",
+        "source .env.production && node --version",
+        "source .env.production && psql \"$URL\" -c 'select id from a'",
+        "git commit -m 'node --env-file=.env.production scripts/fix.ts'",
+        "flutter build apk --dart-define-from-file=environments/production.json",
+    ];
+    judge(&root, &commands, None)
+}
