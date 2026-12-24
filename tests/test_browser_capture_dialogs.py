@@ -25,6 +25,41 @@ SHEET = (
     "<div id=box role=dialog hidden><p>Order details</p>"
     "<button>Close</button><a href='#help'>Help</a></div>"
 )
+ONE_LINK = (
+    "<div id=box role=dialog hidden><button>Delete</button>"
+    "<a href='#c'>Cancel</a></div><p>Cancelled orders</p>"
+)
+BANNER = (
+    "<style>@media (width > 1000px) { #app { display: none } }</style>"
+    "<div id=app role=dialog><p>Get our app</p><button>Open</button></div>"
+)
+TWO_TEXTS = (
+    "<style>@media (width > 1000px) { #small { display: none } }"
+    "@media (width < 1000px) { #large { display: none } }</style>"
+)
+ONE_BANNER = (
+    f"{TWO_TEXTS}<div role=dialog><p id=small>Get our app</p>"
+    "<p id=large>We use cookies</p></div>"
+)
+TWO_BANNERS = (
+    f"{TWO_TEXTS}<div id=small role=dialog>Get our app</div>"
+    "<div id=large role=dialog>We use cookies</div>"
+)
+ORDER = (
+    "<ul><li>Order 12</li></ul><div id=box role=dialog hidden>"
+    "<h2>Delete order 12?</h2><p>Order 12</p><button>Delete</button></div>"
+)
+ADDRESS = (
+    "<p>Username</p><div id=box role=dialog hidden aria-labelledby=title>"
+    "<p id=title>Edit address</p><p>Name</p><button>Save</button></div>"
+)
+MAIL = "Write to help@example.com"
+CALL = "Call +44 20 7946 0958"
+WIDE_BANNER = (
+    "<style>@media (width < 1000px) {{ #app {{ display: none }} }}</style>"
+    "<div id=app role=dialog><p>{}</p></div>"
+)
+LINKS = "<a href='#home'>Home</a><br><a href='#help'>Help</a>"
 LOST_PAGES = {
     **{name: (box, f"{OPEN} {WIDE} {{ {SHUT} }}") for name, box in FORMS.items()},
     "moved-off-screen": (BOX, f"{OPEN} {WIDE} {{ {AWAY} }}"),
@@ -35,6 +70,44 @@ LOST_PAGES = {
     "fades-out-at-the-later-width": (BOX, f"{OPEN} {WIDE} {{ {FADE} }}"),
     "opened-below-the-first-screen": (
         f"<div style='height:2000px'></div>{BOX}",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "links-of-a-drawer-that-are-nowhere": (
+        "<div id=box role=dialog hidden><a href='#help'>Help</a></div><p>Close</p>",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "one-link-beside-a-button": (
+        ONE_LINK,
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "beside-a-phone-banner": (f"{BANNER}{BOX}", f"{OPEN} {WIDE} {{ {SHUT} }}"),
+    "beside-a-banner-with-another-text-when-wide": (
+        f"{ONE_BANNER}{BOX}",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "beside-another-banner-when-wide": (
+        f"{TWO_BANNERS}{BOX}",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "beside-a-wide-banner-with-an-email": (
+        f"{WIDE_BANNER.format(MAIL)}{BOX}",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "beside-a-wide-banner-with-a-phone-number": (
+        f"{WIDE_BANNER.format(CALL)}{BOX}",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "links-of-a-titled-drawer-that-are-nowhere": (
+        f"<div id=box role=dialog hidden><h2>Menu</h2>{LINKS}</div>",
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "a-title-over-a-text-of-the-page": (ORDER, f"{OPEN} {WIDE} {{ {SHUT} }}"),
+    "a-title-over-a-part-of-a-word-of-the-page": (
+        ADDRESS,
+        f"{OPEN} {WIDE} {{ {SHUT} }}",
+    ),
+    "a-title-and-a-button": (
+        "<div id=box role=dialog hidden><h2>Delete it?</h2><button>Yes</button></div>",
         f"{OPEN} {WIDE} {{ {SHUT} }}",
     ),
     "no-line-of-its-own": (
@@ -100,7 +173,56 @@ def test_a_refused_page_keeps_no_image_of_an_earlier_capture(
     assert kept(tmp_path) == [] and not earlier.with_suffix(".json").exists()
 
 
+LINKS_SHEET = (
+    f"<div id=box role=dialog hidden><button>Close</button>{LINKS}</div>"
+    f"<nav id=place hidden>{LINKS}</nav>"
+)
+TITLED = (
+    "<div id=box role=dialog hidden aria-labelledby=title><h2>Filters</h2>"
+    "<p id=title>Choose</p><p>Price range</p></div>"
+    "<section id=place hidden>Price range</section>"
+)
+NAMES_ITSELF = TITLED.replace("=title", "=box").replace("<p id=box>Choose</p>", "")
+NAMES_A_PARENT = f"<div id=wrap>{NAMES_ITSELF.replace('=box><h2', '=wrap><h2')}</div>"
+TITLED_LINKS = LINKS_SHEET.replace("<button>Close</button>", "<h2>Menu</h2>")
+HEADING_LINKS = (
+    "<div id=box role=dialog hidden><h2><a href='#home'>Home</a></h2>"
+    f"<h2><a href='#help'>Help</a></h2></div><nav id=place hidden>{LINKS}</nav>"
+)
+CHANGES_BESIDE_A_BANNER = (
+    "<div role=dialog><h2>Our app</h2><p>Get it</p></div><p id=extra hidden>Get it</p>"
+    f"{BOX}"
+)
 FINE = {
+    "a-phone-banner-open-before-the-steps": (f"{BANNER}{BOX}", OPEN),
+    "a-phone-banner-and-no-dialog-of-the-steps": (BANNER, ""),
+    "a-phone-banner-with-an-email": (BANNER.replace("Get our app", MAIL), ""),
+    "a-phone-banner-with-a-phone-number": (BANNER.replace("Get our app", CALL), ""),
+    "a-phone-banner-whose-text-the-step-changes": (
+        BANNER,
+        "app.firstElementChild.textContent = 'Opened once'",
+    ),
+    "a-phone-banner-on-the-page-that-the-step-loads": (
+        BANNER,
+        "location.search = 'next'",
+    ),
+    "a-title-that-is-not-in-place": (
+        TITLED,
+        f"{WIDE} {{ place.hidden = false }} else {{ {OPEN} }}",
+    ),
+    "a-dialog-that-names-itself-as-its-title": (
+        NAMES_ITSELF,
+        f"{WIDE} {{ place.hidden = false }} else {{ {OPEN} }}",
+    ),
+    "a-dialog-that-names-a-parent-as-its-title": (
+        NAMES_A_PARENT,
+        f"{WIDE} {{ place.hidden = false }} else {{ {OPEN} }}",
+    ),
+    "a-banner-whose-text-the-step-adds-to-the-page": (
+        CHANGES_BESIDE_A_BANNER,
+        f"extra.hidden = false; {OPEN}",
+    ),
+    "another-banner-when-wide-and-an-open-dialog": (f"{TWO_BANNERS}{BOX}", OPEN),
     "open-at-each-width": (BOX, OPEN),
     "closed-again-at-each-width": (BOX, OPEN + SHUT),
     "only-hidden-at-the-first-width": (
@@ -111,6 +233,22 @@ FINE = {
     "no-dialog": ("<p id=box>Details</p>", ""),
     "in-place": (
         SHEET + IN_PLACE,
+        f"{WIDE} {{ place.hidden = false }} else {{ {OPEN} }}",
+    ),
+    "links-of-a-drawer-in-place": (
+        LINKS_SHEET,
+        f"{WIDE} {{ place.hidden = false }} else {{ {OPEN} }}",
+    ),
+    "links-of-a-titled-drawer-in-place": (
+        TITLED_LINKS,
+        f"{WIDE} {{ place.hidden = false }} else {{ {OPEN} }}",
+    ),
+    "links-of-a-titled-drawer-that-the-phone-page-shows-too": (
+        f"{TITLED_LINKS}<footer>{LINKS}</footer>",
+        f"{WIDE} {{ place.hidden = false }} else {{ {OPEN} }}",
+    ),
+    "links-in-the-headings-of-a-drawer-in-place": (
+        HEADING_LINKS,
         f"{WIDE} {{ place.hidden = false }} else {{ {OPEN} }}",
     ),
     "in-place-further-down-a-part-that-scrolls": (
@@ -159,8 +297,8 @@ def test_a_page_with_no_lost_dialog_passes(
     [
         ([], OPEN, 0),
         ([["wait", "30"]], OPEN, 0),
-        ([["click", "#show"]], "", 1),
-        ([["click", "#show"]], OPEN, 3),
+        ([["click", "#show"]], "", 2),
+        ([["click", "#show"]], OPEN, 6),
     ],
     ids=["no-steps", "wait-only", "click-with-no-dialog", "click-with-a-dialog"],
 )

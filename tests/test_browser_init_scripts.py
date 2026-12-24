@@ -142,9 +142,10 @@ def capture_calls(
     monkeypatch: pytest.MonkeyPatch,
     source: str,
     held: bool,
+    own: str = "",
 ) -> tuple[int, list[tuple[str, ...]]]:
-    """The exit code and the tool steps of a capture of session `s1`, which holds a route start script or not."""
-    monkeypatch.delenv("AGENT_BROWSER_INIT_SCRIPTS", raising=False)
+    """The exit code and the tool steps of a capture of session `s1`, which holds a route start script or not, with the start scripts of the environment."""
+    monkeypatch.setenv("AGENT_BROWSER_INIT_SCRIPTS", own)
     stub_capture(browser, monkeypatch, one_image)
     calls: list[tuple[str, ...]] = []
 
@@ -187,6 +188,19 @@ def test_a_capture_that_closes_its_session_refuses_route_start_scripts(
         "every width and page."
     ) in capsys.readouterr().err
     assert route_scripts(browser.output_folder(tmp_path), "s1") == held
+
+
+def test_the_ready_start_script_value_keeps_the_scripts_of_the_environment(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: ModuleType,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    held = [str((tmp_path / name).resolve()) for name in HELD]
+    own = f"/own/first.js,{held[0]}"
+    capture_calls(browser, tmp_path, monkeypatch, "again-with-steps", True, own)
+    ready = ",".join(["/own/first.js", *held])
+    assert f"Set AGENT_BROWSER_INIT_SCRIPTS='{ready}' and" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(
