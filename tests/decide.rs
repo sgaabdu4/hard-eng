@@ -179,6 +179,15 @@ fn run_json(head: &str, attempt: u32, status: &str) -> Value {
         "status": status,
         "conclusion": "success",
         "head_repository": {"full_name": REPO},
+        "pull_requests": [run_pull(7, "develop", head)],
+    })
+}
+
+fn run_pull(number: u64, base: &str, head: &str) -> Value {
+    json!({
+        "number": number,
+        "head": {"ref": "work", "sha": head},
+        "base": {"ref": base, "sha": head},
     })
 }
 
@@ -2780,6 +2789,54 @@ fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
         answer.out,
         answer.err
     );
+    Ok(())
+}
+
+#[test]
+fn the_run_of_another_pull_request_on_the_same_head_is_not_judged() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-shared-head")?;
+    let mut other = run_json(&case.head, 1, "completed");
+    other["id"] = json!(RUN + 1);
+    other["conclusion"] = json!("failure");
+    other["pull_requests"] = json!([run_pull(8, "main", &case.head)]);
+
+    let mut both = standard(&case)?;
+    both.runs.push(other.clone());
+    ask(&case, &start(both)?, &[])?.allows("js-test");
+
+    let mut only = standard(&case)?;
+    only.runs = vec![other];
+    refused(&ask(&case, &start(only)?, &[])?, "no-run", None);
+    Ok(())
+}
+
+#[test]
+fn a_newest_run_that_names_no_pull_request_is_no_pass() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-unnamed-run")?;
+    for named in [json!([]), Value::Null] {
+        let mut newer = run_json(&case.head, 1, "completed");
+        newer["id"] = json!(RUN + 1);
+        newer["pull_requests"] = named.clone();
+        let mut world = standard(&case)?;
+        world.runs.push(newer);
+        let fake = start(world)?;
+        let answer = ask(&case, &fake, &[])?;
+        refused(&answer, "run-names-no-request", None);
+        assert!(
+            !fake
+                .targets()
+                .iter()
+                .any(|seen| seen.target.contains("/jobs"))
+        );
+
+        let mut alone = standard(&case)?;
+        alone.runs[0]["pull_requests"] = named;
+        refused(
+            &ask(&case, &start(alone)?, &[])?,
+            "run-names-no-request",
+            None,
+        );
+    }
     Ok(())
 }
 

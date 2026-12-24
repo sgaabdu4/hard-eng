@@ -336,10 +336,21 @@ fn route(tip: &str, pulls: &[Pull], call: &Seen, port: u16) -> Option<Reply> {
     }
     if rest == "/actions/runs" {
         let pull = pulls.iter().find(|pull| query.contains(&pull.head))?;
+        let named: Vec<Value> = pulls
+            .iter()
+            .filter(|other| other.head == pull.head)
+            .map(|other| {
+                json!({
+                    "number": other.number,
+                    "head": {"ref": "work", "sha": other.head},
+                    "base": {"ref": other.branch, "sha": other.base},
+                })
+            })
+            .collect();
         return Some(Reply::json(&json!({"total_count": 1, "workflow_runs": [{
             "id": pull.number, "path": WORKFLOW, "head_sha": pull.head, "event": "pull_request",
             "run_attempt": 1, "status": "completed", "conclusion": "success",
-            "head_repository": {"full_name": REPO},
+            "head_repository": {"full_name": REPO}, "pull_requests": named,
         }]})));
     }
     if let Some((id, "zip")) = rest

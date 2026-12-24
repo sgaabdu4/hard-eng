@@ -80,7 +80,7 @@ pub fn program() -> io::Result<Command> {
     command.env_remove("CI").env(SCANNERS.0, SCANNERS.1);
     for (name, _) in std::env::vars_os() {
         let bytes = name.as_encoded_bytes();
-        if bytes.starts_with(b"GITHUB_") || bytes.starts_with(b"RUNNER_") {
+        if bytes.starts_with(b"GITHUB_") || bytes.starts_with(b"RUNNER_") || bytes == b"GITLAB_CI" {
             command.env_remove(&name);
         }
     }

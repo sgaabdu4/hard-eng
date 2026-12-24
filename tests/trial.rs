@@ -750,6 +750,7 @@ impl Host {
             "state": if is_merged { "closed" } else { "open" },
             "draft": false,
             "merged": is_merged,
+            "mergeable_state": "clean",
             "merged_at": is_merged.then_some("2026-01-01T00:00:00Z"),
             "merge_commit_sha": tip,
             "head": {"ref": "task", "sha": self.head, "repo": repo},
@@ -796,7 +797,11 @@ impl Host {
                     "status": "completed", "conclusion": "success",
                     "repository": repo, "head_repository": repo,
                     "head_commit": {"id": self.head, "tree_id": self.tree(&self.head)?},
-                    "pull_requests": [],
+                    "pull_requests": if is_merged { Vec::new() } else { vec![json!({
+                        "number": PULL.parse::<u64>()?,
+                        "head": {"ref": "task", "sha": self.head},
+                        "base": {"ref": "main", "sha": self.base},
+                    })] },
                 })],
             ),
             "/actions/runs/100/attempts/1/jobs" => list(
