@@ -3,6 +3,8 @@
 # Walks one change of a copy of the project through the program: a planted fault is refused, the repaired change passes.
 set -eu
 umask 022
+# The walk is the one of a person's machine. In a job, the program takes records of the workflow ci.yml only.
+unset GITHUB_ACTIONS
 
 if [ "$#" -ne 2 ]; then
     echo "usage: try.sh <program> <folder of a TypeScript project>" >&2
