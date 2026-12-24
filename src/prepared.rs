@@ -1,5 +1,8 @@
 use crate::git::{self, DetachedCheckout};
+use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, TempFolder};
+use std::collections::{BTreeMap, BTreeSet};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -22,6 +25,8 @@ impl Prepared {
         start: impl FnOnce(Command) -> std::io::Result<Output>,
     ) -> Result<Prepared, CheckError> {
         let folder = TempFolder::create("hard-eng-commit")?;
+        std::fs::set_permissions(folder.path(), std::fs::Permissions::from_mode(0o700))
+            .map_err(work::io)?;
         let checkout = DetachedCheckout::new(root, &folder.path().join("tree"), commit)?;
         let inner = checkout.path().join(git::prefix(root)?);
         let prepared = Prepared {
@@ -66,15 +71,13 @@ impl Prepared {
     }
 }
 
-const SOURCES: [&str; 10] = [
-    "cjs", "cts", "dart", "js", "json", "jsx", "mjs", "mts", "ts", "tsx",
-];
-
-/// More files than this are a build or a cache, and not the input of a test.
+const SOURCES: [&str; 9] = ["cjs", "cts", "js", "json", "jsx", "mjs", "mts", "ts", "tsx"];
+/// More than this is a build or a cache, and not the input of a test.
 const MOST_COPIES: usize = 2_000;
+const MOST_BYTES: u64 = 64 * 1024 * 1024;
 
-/// The source files of the project that Git ignores, as a generator wrote them. A new checkout has none of them.
-pub(crate) fn ignored_sources(root: &Path) -> Result<Vec<String>, CheckError> {
+/// The source files of the project that Git ignores, in the order of their names. A new checkout has none of them.
+pub(crate) fn ignored_sources(root: &Path) -> Result<BTreeSet<String>, CheckError> {
     let mut found = git::ignored_files(root)?;
     found.retain(|file| {
         let is_source = file
@@ -86,24 +89,101 @@ pub(crate) fn ignored_sources(root: &Path) -> Result<Vec<String>, CheckError> {
             && !work::has_modules_folder(file)
             && git::is_project_file(root, file)
     });
-    found.sort();
-    if found.len() > MOST_COPIES {
-        found.clear();
-    }
-    Ok(found)
+    Ok(found.into_iter().collect())
 }
 
-/// A file of the commit stays as it is.
-pub(crate) fn copy_into(root: &Path, checkout: &Path, files: &[String]) -> Result<(), CheckError> {
-    for file in files {
-        let place = checkout.join(file);
-        if std::fs::symlink_metadata(&place).is_ok() {
-            continue;
+/// Whether a commit has something of its own at the place of the file, above it or below it, or holds the source
+/// that a compiler made it from.
+fn is_held(held: &BTreeSet<String>, file: &str) -> bool {
+    let is_above = file
+        .match_indices('/')
+        .any(|(end, _)| file.get(..end).is_some_and(|folder| held.contains(folder)));
+    let below = format!("{file}/");
+    let is_below = held
+        .range(below.clone()..)
+        .next()
+        .is_some_and(|next| next.starts_with(&below));
+    let has_source = file.rsplit_once('.').is_some_and(|(stem, end)| {
+        let from: &[&str] = match end {
+            "js" | "jsx" => &["ts", "tsx"],
+            "mjs" => &["mts"],
+            "cjs" => &["cts"],
+            _ => &[],
+        };
+        from.iter()
+            .any(|end| held.contains(&format!("{stem}.{end}")))
+    });
+    held.contains(file) || is_above || is_below || has_source
+}
+
+/// The bytes of the ignored source files, read one time, so that each checkout gets the same.
+#[derive(Default)]
+pub(crate) struct Copies {
+    files: BTreeMap<String, Vec<u8>>,
+    /// Why no file is copied although there are some.
+    pub(crate) none_because: Option<String>,
+}
+
+impl Copies {
+    /// A file that one of the commits holds in any form is no copy. A file that cannot be read is passed over.
+    pub(crate) fn read(root: &Path, commits: &BTreeSet<&str>) -> Result<Copies, CheckError> {
+        let mut found = ignored_sources(root)?;
+        for commit in commits {
+            if found.is_empty() {
+                return Ok(Copies::default());
+            }
+            let held = git::files_at(root, commit, ".")?.into_iter().collect();
+            found.retain(|file| !is_held(&held, file));
         }
-        if let Some(folder) = place.parent() {
-            std::fs::create_dir_all(folder).map_err(work::io)?;
+        let size =
+            |file: &String| std::fs::metadata(root.join(file)).map_or(0, |facts| facts.len());
+        if found.len() > MOST_COPIES || found.iter().map(size).sum::<u64>() > MOST_BYTES {
+            return Ok(Copies {
+                files: BTreeMap::new(),
+                none_because: Some(format!(
+                    "{} source files that Git ignores are in the project, and at most {MOST_COPIES} of them, with {} MiB together, are copied, so both runs had none. Next step: when the test needs one of them, remove the others from the project folder, then run the same command again.",
+                    found.len(),
+                    MOST_BYTES / 1024 / 1024
+                )),
+            });
         }
-        std::fs::copy(root.join(file), place).map_err(work::io)?;
+        let bytes = found.into_iter().filter_map(|file| {
+            let bytes = std::fs::read(root.join(&file)).ok()?;
+            Some((file, bytes))
+        });
+        Ok(Copies {
+            files: bytes.collect(),
+            none_because: None,
+        })
     }
-    Ok(())
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
+    /// Each file with the digest of its bytes.
+    pub(crate) fn digests(&self) -> Digests {
+        let digest = |(file, bytes): (&String, &Vec<u8>)| (file.clone(), sha256_hex(bytes));
+        self.files.iter().map(digest).collect()
+    }
+
+    pub(crate) fn write(&self, checkout: &Path) -> Result<(), CheckError> {
+        for (file, bytes) in &self.files {
+            let place = checkout.join(file);
+            if let Some(folder) = place.parent() {
+                std::fs::create_dir_all(folder).map_err(work::io)?;
+            }
+            std::fs::write(place, bytes).map_err(work::io)?;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) type Digests = BTreeMap<String, String>;
+
+/// Whether the working tree still has each copied file with the same bytes.
+pub(crate) fn are_unchanged(root: &Path, digests: &Digests) -> bool {
+    digests.iter().all(|(file, digest)| {
+        std::fs::read(root.join(file)).is_ok_and(|now| sha256_hex(&now) == *digest)
+    })
 }

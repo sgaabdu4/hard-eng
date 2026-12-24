@@ -2,7 +2,7 @@ use crate::booking::{self, Booking};
 use crate::git;
 use crate::graph;
 use crate::jobs;
-use crate::prepared::{self, Prepared};
+use crate::prepared::{Copies, Digests, Prepared};
 use crate::regression::{BaseFacts, CommitFacts, Run, Runs, State, prove};
 use crate::report::{self, CaseEnd, GroupedCase};
 use crate::test_calls::{self, Calls};
@@ -215,7 +215,7 @@ pub(crate) struct Answer {
     pub(crate) state: State,
     pub(crate) causes: Vec<String>,
     /// The ignored files that both runs got as a copy.
-    pub(crate) copies: Vec<String>,
+    pub(crate) copies: Digests,
 }
 
 type Seen = Result<Vec<GroupedCase>, Stop>;
@@ -235,21 +235,29 @@ pub(crate) fn run(
     bun: &Tool,
     asks: &[Ask],
 ) -> Result<Vec<Answer>, CheckError> {
-    let mut answers = attempt(root, head, bun, asks, &[])?;
+    let mut answers = attempt(root, head, bun, asks, &Copies::default())?;
     let stopped: Vec<usize> = (0..answers.len())
         .filter(|at| answers.get(*at).is_some_and(did_not_start))
         .collect();
     if stopped.is_empty() {
         return Ok(answers);
     }
-    let copies = prepared::ignored_sources(root)?;
-    if copies.is_empty() {
-        return Ok(answers);
-    }
     let again: Vec<Ask> = stopped
         .iter()
         .filter_map(|at| asks.get(*at).cloned())
         .collect();
+    let commits = again.iter().map(|ask| ask.commit.as_str()).chain([head]);
+    let copies = Copies::read(root, &commits.collect())?;
+    if let Some(why) = &copies.none_because {
+        for at in &stopped {
+            if let Some(answer) = answers.get_mut(*at) {
+                answer.causes.push(why.clone());
+            }
+        }
+    }
+    if copies.is_empty() {
+        return Ok(answers);
+    }
     for (at, answer) in stopped
         .into_iter()
         .zip(attempt(root, head, bun, &again, &copies)?)
@@ -270,7 +278,7 @@ fn attempt(
     head: &str,
     bun: &Tool,
     asks: &[Ask],
-    copies: &[String],
+    copies: &Copies,
 ) -> Result<Vec<Answer>, CheckError> {
     let units: BTreeSet<&str> = asks.iter().map(|ask| ask.head_file.as_str()).collect();
     booking::run(root, jobs::TEST, units.iter(), |lease| {
@@ -290,7 +298,7 @@ fn attempt(
             let start = |command| lease.output(command);
             let seen = match Prepared::new(root, commit, &program, start) {
                 Ok(prepared) => {
-                    prepared::copy_into(root, prepared.root(), copies)?;
+                    copies.write(prepared.root())?;
                     run_files(prepared.root(), commit, bun, lease, &files)?
                 }
                 Err(error) => files
@@ -309,7 +317,7 @@ fn attempt(
                     seen(&ask.commit, &ask.replay_file),
                     seen(head, &ask.head_file),
                 );
-                answer.copies = copies.to_vec();
+                answer.copies = copies.digests();
                 answer
             })
             .collect())
@@ -337,7 +345,7 @@ fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
     Answer {
         state,
         causes,
-        copies: Vec::new(),
+        copies: Digests::new(),
     }
 }
 

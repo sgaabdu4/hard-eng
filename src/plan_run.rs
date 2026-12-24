@@ -3,11 +3,11 @@ use crate::criteria::{self, Moment, NamedTest, Proof, Reading, Row, RowResult, V
 use crate::forms;
 use crate::git::{self, TreeHasher};
 use crate::plan_text;
+use crate::prepared::Digests;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Ask, History, plain};
 use crate::rules::Engine;
 use crate::test_calls::{self, Calls};
-use crate::tsc;
 use crate::verify::is_test_file;
 use crate::work::{CheckError, Summary, Tool, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,6 +26,14 @@ pub fn run(
     config: &Config,
     bun: impl FnOnce() -> Result<Tool, String>,
 ) -> Result<Summary, CheckError> {
+    Ok(run_and_name_copies(config, bun)?.0)
+}
+
+/// Also gives the ignored files that the runs of a proved row had as a copy.
+pub(crate) fn run_and_name_copies(
+    config: &Config,
+    bun: impl FnOnce() -> Result<Tool, String>,
+) -> Result<(Summary, Digests), CheckError> {
     let root = config.root.canonicalize().map_err(crate::work::io)?;
     let base = git::compared(&root, &config.base)?.from;
     git::refuse_hidden(&root)?;
@@ -62,7 +70,7 @@ pub fn run(
         landings: &landings,
     };
     match config.moment {
-        Moment::Plan => verifying.plan(),
+        Moment::Plan => Ok((verifying.plan()?, Digests::new())),
         Moment::Verify => verifying.run(bun),
     }
 }
@@ -216,18 +224,6 @@ fn fixes_named(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn names_a_source(text: &str) -> bool {
-    let files = rows_of(text)
-        .into_iter()
-        .filter_map(|row| match &row["proof"]["file"] {
-            serde_json::Value::String(file) => Some(file.clone()),
-            _ => None,
-        });
-    files
-        .chain(fixes_named(text))
-        .any(|file| tsc::is_source(&file))
-}
-
 fn row_name(row: usize, result: &RowResult) -> String {
     match result {
         RowResult::Ready(ready) => format!("row {} ({})", row + 1, ready.id()),
@@ -315,16 +311,16 @@ impl Verifying<'_> {
                 "hard-eng plan: the criteria file is in form ({rows} rows, {waiting} wait for files or tests that the work adds). No test ran."
             )
         });
-        if !is_blocked && names_a_source(self.text) {
-            lines.push(plan_text::limits());
-        }
         Ok(Summary {
             passed: !is_blocked,
             lines,
         })
     }
 
-    fn run(&self, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Summary, CheckError> {
+    fn run(
+        &self,
+        bun: impl FnOnce() -> Result<Tool, String>,
+    ) -> Result<(Summary, Digests), CheckError> {
         let head = git::resolve(self.root, "HEAD")?;
         let tree = git::tree_of(self.root, &head)?;
         if TreeHasher::new(self.root).hash()? != tree {
@@ -347,12 +343,14 @@ impl Verifying<'_> {
                 lines.push(format!("owed: the {runs} of {}", names.join(", ")));
             }
             lines.push("hard-eng plan: not verified. Fix the lines above, commit, then run the same command again.".into());
-            return Ok(Summary {
+            let told = Summary {
                 passed: false,
                 lines,
-            });
+            };
+            return Ok((told, Digests::new()));
         }
-        let proved = self.prove(&head, bun, &asks, &mut lines)?;
+        let mut copies = Digests::new();
+        let proved = self.prove(&head, bun, &asks, (&mut lines, &mut copies))?;
         lines.extend(settled);
         let passed = proved == asks.len();
         lines.push(if passed {
@@ -364,7 +362,7 @@ impl Verifying<'_> {
         } else {
             "hard-eng plan: not verified. Fix the lines above, commit, then run the same command again.".into()
         });
-        Ok(Summary { passed, lines })
+        Ok((Summary { passed, lines }, copies))
     }
 
     fn judge(&self, reading: &Reading, head: &str) -> Result<Judged, CheckError> {
@@ -628,7 +626,7 @@ impl Verifying<'_> {
         head: &str,
         bun: impl FnOnce() -> Result<Tool, String>,
         asks: &[(String, Ask)],
-        lines: &mut Vec<String>,
+        (lines, copies): (&mut Vec<String>, &mut Digests),
     ) -> Result<usize, CheckError> {
         if asks.is_empty() {
             return Ok(0);
@@ -645,6 +643,7 @@ impl Verifying<'_> {
                     ask.commit,
                     plan_text::copies(&answer.copies)
                 ));
+                copies.extend(answer.copies);
                 continue;
             }
             lines.extend(
