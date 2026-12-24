@@ -1,14 +1,13 @@
+mod command;
 mod scratch;
-mod ws;
 
 use hard_eng::tools::{platform, sha256_hex};
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use ws::{git, text};
 
 type Fine = Result<(), Box<dyn Error>>;
 
@@ -47,6 +46,18 @@ struct World {
     root: PathBuf,
     xdg: PathBuf,
     env: Vec<(String, String)>,
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("git {args:?}: {}", String::from_utf8(out.stderr)?).into());
+    }
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
 
 /// The digest of the program that the tests start.
@@ -139,9 +150,9 @@ impl World {
     fn run(&self, words: &[&str]) -> Result<Said, Box<dyn Error>> {
         let tools = self.xdg.join("hard-eng/tools");
         if !tools.exists() {
-            ws::command::link_tools(&tools)?;
+            command::link_tools(&tools)?;
         }
-        let out = ws::program()?
+        let out = command::program()?
             .args(words)
             .env("XDG_DATA_HOME", &self.xdg)
             .envs(self.env.iter().map(|(name, value)| (name, value)))
@@ -149,7 +160,7 @@ impl World {
             .output()?;
         Ok(Said {
             code: out.status.code(),
-            text: text(&out.stdout) + &text(&out.stderr),
+            text: String::from_utf8([out.stdout, out.stderr].concat())?,
         })
     }
 
@@ -282,7 +293,9 @@ fn a_finding_that_the_request_adds_is_not_counted_and_still_told() -> Fine {
     let world = World::new("pin-own", &[(PAGES, &waits(4))])?;
     world.put(LOCK, &newer()?)?;
     world.put(PAGES, &waits(5))?;
-    world.pin(&["--write"])?;
+    world.pin(&["--write"])?.shows(&[
+        "this request changes 1 other file too. Keep it to the repairs of this version, because it owes no old finding",
+    ]);
     let held = entries(&[(WAITS, 4, 0)]);
     assert_eq!(world.held()?, held);
     world.whole()?;
@@ -306,7 +319,11 @@ fn a_finding_that_the_request_repairs_needs_no_first_count() -> Fine {
     world.whole()?;
     let said = world.pin(&["--write"])?;
     said.ends(0);
-    assert!(said.text.contains("repaired in this request"), "{}", said.text);
+    assert!(
+        said.text.contains("repaired in this request"),
+        "{}",
+        said.text
+    );
     assert!(!world.root.join(FILE).exists());
     Ok(())
 }
@@ -351,13 +368,20 @@ fn a_job_that_stops_is_named_and_nothing_is_written() -> Fine {
     world.env = vec![("PATH".into(), format!("{path}:/usr/bin:/bin"))];
     let analyzer = |script: &str| -> Fine {
         fs::write(&dart, format!("#!/bin/sh\n{script}\n"))?;
-        Ok(fs::set_permissions(&dart, fs::Permissions::from_mode(0o755))?)
+        Ok(fs::set_permissions(
+            &dart,
+            fs::Permissions::from_mode(0o755),
+        )?)
     };
     world.put(LOCK, &newer()?)?;
     analyzer("echo 'timed out'\nexit 1")?;
     let said = world.pin(&["--write"])?;
     said.ends(2);
-    assert!(said.text.contains("stopped: dart-analyze: "), "{}", said.text);
+    assert!(
+        said.text.contains("stopped: dart-analyze: "),
+        "{}",
+        said.text
+    );
     assert!(said.text.contains("nothing is written"), "{}", said.text);
     assert!(!world.root.join(FILE).exists());
     let old = world.old()?;
@@ -432,7 +456,11 @@ fn no_first_count_rises_with_no_moved_lock_or_above_the_run_of_the_base() -> Fin
     kept(true)?;
     for more in [(WAITS, 5, 0), (README, 1, 0)] {
         let rows = entries(&[(WAITS, 4, 0), more]);
-        let rows = if more.0 == WAITS { entries(&[more]) } else { rows };
+        let rows = if more.0 == WAITS {
+            entries(&[more])
+        } else {
+            rows
+        };
         world.put(FILE, &rows)?;
         kept(false)?;
         let said = world.pin(&[])?;
@@ -450,6 +478,55 @@ fn no_first_count_rises_with_no_moved_lock_or_above_the_run_of_the_base() -> Fin
     unknown.shows(&["Next step: hard-eng pin --base HEAD"]);
     world.pin(&[])?.ends(0);
     kept(true)
+}
+
+#[test]
+fn a_request_that_owes_by_its_own_word_counts_on_from_the_new_first_counts() -> Fine {
+    let rows = entries(&[(README, 1, 1)]);
+    let world = World::new("pin-owes", &[(PAGES, &waits(10)), (FILE, &rows)])?;
+    world.put(LOCK, &newer()?)?;
+    world.pin(&["--write"])?.ends(0);
+    let owes = ["old", "--base", "HEAD", "--kind", "ordinary"];
+    world.whole()?;
+    let said = world.run(&owes)?;
+    said.ends(1);
+    said.shows(&["This request must clear 1 finding"]);
+    world.put(PAGES, &waits(9))?;
+    world.whole()?;
+    world.run(&["old", "count", "--base", "HEAD"])?.ends(0);
+    assert_eq!(world.held()?, entries(&[(README, 1, 2), (WAITS, 10, 1)]));
+    world.run(&owes)?.ends(0);
+    world.pin(&[])?.ends(0);
+    Ok(())
+}
+
+#[test]
+fn a_project_in_a_folder_is_judged_there_and_a_secret_is_never_counted() -> Fine {
+    let mut world = World::new("pin-folder", &[])?;
+    let old = older()?;
+    for (file, content) in [
+        (LOCK, old.as_str()),
+        (PAGES, &waits(1)),
+        ("notes.txt", "key = PLANTED-1\n"),
+    ] {
+        world.put(&format!("apps/shop/{file}"), content)?;
+    }
+    world.put("tests/other.py", &waits(5))?;
+    world.commit()?;
+    world.root.push("apps/shop");
+    world.put(LOCK, &newer()?)?;
+    let said = world.pin(&["--write"])?;
+    said.ends(1);
+    said.shows(&[
+        "secrets test.planted: now 1, no first count, so none is allowed: new with this version",
+        "a finding of the jobs secrets and switch-offs-added is never old. Clear it in this request, then run hard-eng whole",
+    ]);
+    assert_eq!(world.held()?, entries(&[(WAITS, 1, 0)]));
+    world.put("notes.txt", "no key\n")?;
+    world.whole()?;
+    world.pin(&["--write"])?.ends(0);
+    assert_eq!(world.held()?, entries(&[(WAITS, 1, 0)]));
+    Ok(())
 }
 
 #[test]
