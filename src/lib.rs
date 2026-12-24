@@ -105,6 +105,7 @@ mod sealed;
 pub mod secrets;
 mod self_start;
 mod service;
+mod service_call;
 mod service_record;
 mod service_run;
 mod settled_review;
