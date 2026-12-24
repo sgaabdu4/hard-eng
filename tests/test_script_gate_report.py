@@ -206,6 +206,10 @@ def test_each_gate_command_and_script_has_one_result(
         (["yarn", "run", "scan"], {"scan": SCRIPT}),
         (["yarn", "scan"], {"scan": SCRIPT}),
         (["bun", "run", "--silent", "scan"], {"scan": SCRIPT}),
+        # Bun runs its own command here, not the script of that name.
+        (["bun", "test"], {"test": SCRIPT}),
+        (["bun", "audit"], {"audit": SCRIPT}),
+        (["bun", "build"], {"build": SCRIPT}),
         (RUN, {"scan": "bun run real", "real": SCRIPT}),
         (RUN, {"scan": f"bun x fallow@3.59.1 {SCRIPT[7:]}"}),
         (RUN, {"scan": f"{SCRIPT} && echo done"}),
