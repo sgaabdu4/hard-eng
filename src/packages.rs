@@ -1,3 +1,4 @@
+use crate::fault_index;
 use crate::git::{self, Between};
 use crate::plain;
 use crate::private::PrivateFolder;
@@ -12,7 +13,7 @@ use std::ffi::OsString;
 use std::fmt;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, ExitStatus, Output};
 use std::time::{SystemTime, UNIX_EPOCH};
 use toml::value::{Datetime, Offset};
 
@@ -21,6 +22,8 @@ const EMPTY_TREE_SHA256: &str = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b
 const LIST_VARIABLE: &str = "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY";
 const LIST_FILE: &str = "osv-scalibr/npm/all.zip";
 const LIST_RECORD: &str = "npm.json";
+const LIST_INDEX: &str = "npm-names.json";
+const PROBE: &str = "probe";
 /// In seconds. A version that passes the release age is looked up in a list from after its release.
 pub const LIST_AGE_LIMIT: u64 = 86_400;
 /// In seconds. A project can ask for more than these three days, not for less.
@@ -447,6 +450,9 @@ pub struct Scanner<'a> {
 struct Record {
     sha256: String,
     confirmed: u64,
+    /// The hash of the index of package names, when there is one.
+    #[serde(default)]
+    names: Option<String>,
 }
 
 impl Scanner<'_> {
@@ -460,6 +466,9 @@ impl Scanner<'_> {
             "--format=json",
             "--all-packages",
         ]);
+        if folder.join(PROBE).is_dir() {
+            args.push("--lockfile=probe/bun.lock");
+        }
         let args = work::os(&args);
         let mut command = if mode == ["--offline"] {
             let mut command = work::tool_command(self.program, folder);
@@ -494,16 +503,109 @@ impl Scanner<'_> {
         &self,
         text: &str,
         lock: &Lock,
-        start: impl FnOnce(Command) -> Result<Output, String>,
+        mut start: impl FnMut(Command) -> Result<Output, String>,
     ) -> Result<Vec<Advisory>, String> {
+        if let Some(found) = self.faults_in_part(text, lock, &mut start)? {
+            return Ok(found);
+        }
         let folder = lock_folder(text)?;
         let command = self.command(folder.path(), &self.list_folder(), &["--offline"]);
         complete(start(command)?, lock)
     }
 
+    /// The same answer from the records that name a package of the lock. `None`: there is no index
+    /// for the stored list, or the scanner reads the lock in another way than the program.
+    fn faults_in_part(
+        &self,
+        text: &str,
+        lock: &Lock,
+        start: &mut impl FnMut(Command) -> Result<Output, String>,
+    ) -> Result<Option<Vec<Advisory>>, String> {
+        let list = self.list_folder();
+        let wanted = record(&list).and_then(|record| record.names);
+        let index = fs::read(list.join(LIST_INDEX)).ok();
+        let Some(index) = index.filter(|index| Some(sha256_hex(index)) == wanted) else {
+            return Ok(None);
+        };
+        let other = lock.other.iter().map(|(name, _)| name.as_str());
+        let published = lock.published.iter().map(|package| package.name.as_str());
+        let names: BTreeSet<&str> = published.chain(other).chain([KNOWN_BAD.0]).collect();
+        let folder = lock_folder(text)?;
+        let own = folder.path().join("list");
+        let target = own.join(LIST_FILE);
+        target
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| probe_in(&folder.path().join(PROBE)))
+            .map_err(|error| format!("the lock cannot be stored: {error}"))?;
+        fault_index::part(&list.join(LIST_FILE), &index, &names, &target)?;
+        let run = start(self.command(folder.path(), &own, &["--offline"]))?;
+        let Some((run, listed)) = without_probe(run)? else {
+            return Err("the vulnerability scan does not name the known bad package".into());
+        };
+        if !listed.iter().all(|name| names.contains(name.as_str())) {
+            return Ok(None);
+        }
+        complete(run, lock).map(Some)
+    }
+
     fn list_folder(&self) -> PathBuf {
         std::path::absolute(self.list).unwrap_or_else(|_| self.list.to_owned())
     }
+}
+
+fn probe_lock() -> String {
+    let (name, version) = KNOWN_BAD;
+    format!(
+        r#"{{"lockfileVersion": 2, "workspaces": {{"": {{}}}}, "packages": {{"{name}": ["{name}@{version}", "", {{}}, "sha512-probe"]}}}}"#
+    )
+}
+
+fn probe_in(folder: &Path) -> std::io::Result<()> {
+    fs::create_dir_all(folder)?;
+    fs::write(folder.join(LOCK), probe_lock())
+}
+
+/// The run with only the report about the lock itself, and the npm packages that it lists. `None`:
+/// the scan found nothing for the known bad package, so it says nothing about the others.
+fn without_probe(mut run: Output) -> Result<Option<(Output, BTreeSet<String>)>, String> {
+    let failed = |_| "the vulnerability scan wrote no report in the expected JSON form".to_owned();
+    if run.status.code() != Some(1) {
+        return Ok(None);
+    }
+    let mut report: Value = serde_json::from_slice(&run.stdout).map_err(failed)?;
+    let sources = report.get_mut("results").and_then(Value::as_array_mut);
+    let sources = sources.ok_or("the vulnerability scan wrote no list of results")?;
+    let probe = format!("/{PROBE}/{LOCK}");
+    let mut is_named = false;
+    sources.retain(|source| {
+        let path = source.pointer("/source/path").and_then(Value::as_str);
+        let is_probe = path.is_some_and(|path| path.ends_with(&probe));
+        let faults = source.pointer("/packages/0/vulnerabilities");
+        let has_faults =
+            faults.is_some_and(|all| all.as_array().is_some_and(|all| !all.is_empty()));
+        is_named |= is_probe && has_faults;
+        !is_probe
+    });
+    if !is_named {
+        return Ok(None);
+    }
+    let text = report.to_string();
+    let left: VulnerabilityReport = serde_json::from_str(&text).map_err(failed)?;
+    let mut listed = BTreeSet::new();
+    let mut has_faults = false;
+    for scanned in left.results.into_iter().flat_map(|source| source.packages) {
+        has_faults |= !scanned.vulnerabilities.is_empty();
+        if scanned.package.ecosystem == "npm" {
+            listed.insert(scanned.package.name);
+        }
+    }
+    run.stdout = text.into_bytes();
+    // The code stands for both locks. The probe alone gives 1.
+    if !has_faults {
+        run.status = ExitStatus::default();
+    }
+    Ok(Some((run, listed)))
 }
 
 // A package from outside a registry is in no list, so it does not make the scan short.
@@ -593,12 +695,8 @@ fn not_stored(error: std::io::Error) -> String {
 
 fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Result<(), String> {
     let (name, version) = KNOWN_BAD;
-    let text = format!(
-        r#"{{"lockfileVersion": 2, "workspaces": {{"": {{}}}}, "packages": {{"{name}": ["{name}@{version}", "", {{}}, "sha512-probe"]}}}}"#
-    );
-    let probe = new.join("probe");
-    fs::create_dir_all(&probe).map_err(not_stored)?;
-    fs::write(probe.join(LOCK), &text).map_err(not_stored)?;
+    let probe = new.join(PROBE);
+    probe_in(&probe).map_err(not_stored)?;
     let fetch = [
         "--offline-vulnerabilities",
         "--download-offline-databases",
@@ -617,7 +715,7 @@ fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Resu
     let stored = fs::read(new.join(LIST_FILE))
         .map_err(|_| "the vulnerability scanner stored no list".to_owned())?;
     // The first run can report from memory, so the stored file is proved by a run of its own.
-    let checked = scanner.read(&probe, new, &lock(&probe, &text)?)?;
+    let checked = scanner.read(&probe, new, &lock(&probe, &probe_lock())?)?;
     let named = checked
         .found
         .iter()
@@ -627,9 +725,12 @@ fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Resu
             "the downloaded advisory list does not name the known bad package {name}@{version}"
         ));
     }
+    // Only a scan without the index is slower, so a list of an unknown form is no fault here.
+    let index = fault_index::build(&stored).ok();
     let record = serde_json::to_vec(&Record {
         sha256: sha256_hex(&stored),
         confirmed: seconds(now)?,
+        names: index.as_deref().map(sha256_hex),
     })
     .map_err(|error| error.to_string())?;
     let target = list.join(LIST_FILE);
@@ -637,6 +738,10 @@ fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Resu
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
         .and_then(|()| fs::rename(new.join(LIST_FILE), &target))
+        .and_then(|()| match index {
+            Some(index) => fs::write(list.join(LIST_INDEX), index),
+            None => Ok(()),
+        })
         .and_then(|()| fs::write(list.join(LIST_RECORD), record))
         .map_err(not_stored)
 }
