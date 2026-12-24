@@ -16,12 +16,14 @@ mod tell;
 mod tools;
 mod tree;
 mod unread;
+mod words;
 
 use crate::git::shell_word;
 use crate::plain::one_line;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::SystemTime;
+use words::safe;
 
 const USAGE: &str = "usage: hard-eng versions [--base <commit>] [--root <dir>] | versions refresh [--root <dir>] | versions move [<name> ...] [--actions] [--root <dir>]";
 const NOT_KNOWN: u8 = 2;
@@ -76,7 +78,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         }
         Some(Ok(said)) => {
             for line in said.lines {
-                println!("{}", one_line(&line));
+                println!("{}", safe(&one_line(&line)));
             }
             if said.is_late {
                 ExitCode::FAILURE
@@ -85,7 +87,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
             }
         }
         Some(Err(why)) => {
-            eprintln!("hard-eng versions: {}", one_line(&why));
+            eprintln!("hard-eng versions: {}", safe(&one_line(&why)));
             ExitCode::from(NOT_KNOWN)
         }
     }
