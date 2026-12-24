@@ -8,6 +8,7 @@ use std::process::ExitCode;
 
 const EVAL: &str = "hard-eng-eval.json";
 const RECORD: &str = "hard-eng-eval-record.json";
+const SHORT: usize = 32;
 const AGAIN: &str = "Next step: repair it and run the same command again.";
 
 fn record_of(place: &str) -> String {
@@ -190,6 +191,10 @@ pub(crate) fn judge(root: &Path, start: &str, head: &str) -> Result<Judged, Chec
                 None => was.insert(git::blobs_at(root, start)?),
             };
             let Some(blob) = was.get(file) else { continue };
+            // Many files hold nothing or only `[]`, so that text shows no move.
+            if git::blob(root, blob)?.len() < SHORT {
+                continue;
+            }
             let mut moved = blobs.iter().filter(|(path, own)| {
                 *own == blob && changed.contains(*path) && was.get(*path) != Some(blob)
             });
@@ -306,13 +311,12 @@ fn here(root: &Path, feature: &str) -> Result<(Found, Measured), CheckError> {
     };
     let is_there =
         |file: &&String| git::name_of(file).is_some_and(|name| git::is_project_file(root, &name));
-    let files: Vec<&String> = own.eval.files.iter().filter(is_there).collect();
-    let names: Vec<String> = files.iter().filter_map(|file| git::name_of(file)).collect();
-    let blobs: BTreeMap<&String, String> = files
-        .into_iter()
-        .zip(git::blobs_here(root, &names)?)
-        .collect();
-    let on = own.eval.on(|file| blobs.get(&file.to_owned()));
+    let files = own.eval.files.iter().filter(is_there);
+    let names: Vec<String> = files.filter_map(|file| git::name_of(file)).collect();
+    let blobs = git::blobs_here(root, &names)?;
+    let on = own
+        .eval
+        .on(|file| git::name_of(file).and_then(|name| blobs.get(&name)));
     let on = on.map_err(|why| {
         CheckError(format!(
             "hard-eng eval: {} cannot be used: {why}. {AGAIN}",
