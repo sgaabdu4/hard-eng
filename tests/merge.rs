@@ -22,7 +22,7 @@ const REPO: &str = "owner/name";
 const BRANCH: &str = "release/next";
 const RUN: u64 = 100;
 const SOURCE: &str = "packages/money/src/money.ts";
-const CODE_JOBS: [&str; 2] = ["js-test", "changed-lines-covered"];
+const CODE_JOBS: [&str; 3] = ["js-test", "changed-lines-covered", "test-rules"];
 
 type Tested = Result<(), Box<dyn Error>>;
 

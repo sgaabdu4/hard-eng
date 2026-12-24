@@ -89,6 +89,13 @@ fn refused(repo: &Repo) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(found(&out))
 }
 
+/// A data folder of its own with Bun and Fallow, so that a test can take Fallow away.
+fn with_both(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let xdg = data::data_with(name, &[])?;
+    ws::link_verify_tools(&xdg)?;
+    Ok(xdg)
+}
+
 #[test]
 fn seventy_percent_of_the_lines_pass_and_one_line_more_is_named_with_the_figures() -> Fine {
     let at = |name, rest| {
@@ -328,7 +335,7 @@ fn a_change_of_each_form_of_function_needs_fallow() -> Fine {
 
 #[test]
 fn a_second_run_answers_from_the_store_and_starts_no_tool() -> Fine {
-    let xdg = data::data_with("rules-store-data", &["bun", "fallow"])?;
+    let xdg = with_both("rules-store-data")?;
     let env = [
         ("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?),
         ("HARD_ENG_STATS", "1"),
@@ -358,7 +365,7 @@ fn a_second_run_answers_from_the_store_and_starts_no_tool() -> Fine {
 
 #[test]
 fn nothing_is_stored_in_ci() -> Fine {
-    let xdg = data::data_with("rules-ci-data", &["bun", "fallow"])?;
+    let xdg = with_both("rules-ci-data")?;
     let repo = named_function("rules-ci")?;
     repo.edit(NAME, |text| {
         text.replace("return word;", "return `${word}`;")

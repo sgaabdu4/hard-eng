@@ -739,7 +739,7 @@ fn a_passing_second_worktree_gets_the_same_pass_from_a_hit() -> Fine {
     let second = second_worktree(&first, "store-pass-two")?;
     let said = passed(&second)?;
     assert!(note(&said).starts_with("hit, key "), "{said}");
-    assert_eq!(entries(&first).len(), 2);
+    assert_eq!(entries(&first).len(), 3);
     assert_eq!(covered_hit(&second)?, record_of(&first, COVER)?.inputs);
     assert_eq!(lcov_of(&first)?, lcov_of(&second)?);
     let saved = fs::read(records_dir(&second)?.join(hard_eng::store::COVERAGE))?;
@@ -1361,7 +1361,7 @@ fn a_moved_base_with_the_old_entry_still_there_is_no_hit() -> Fine {
     miss(&said);
     assert_eq!(
         entries(&moved).len(),
-        before.len() + 2,
+        before.len() + 3,
         "the old entry stays"
     );
     Ok(())
@@ -2599,8 +2599,8 @@ fn a_probe_editing_an_ignored_input_voids_both_records_even_when_tests_hit() -> 
         !edited.passed && edited.lines.join("\n").contains("changed during the run"),
         "{edited:?}"
     );
-    assert!(repo.records(&["js-test", COVER])?.is_empty());
-    assert_eq!(entries(&repo).len(), 1);
+    assert!(repo.records(&["js-test", COVER, "test-rules"])?.is_empty());
+    assert_eq!(entries(&repo).len(), 2);
     Ok(())
 }
 
