@@ -886,6 +886,32 @@ pub(crate) fn file_at(root: &Path, rev: &str, path: &str) -> Result<Option<Vec<u
     git(root, &["show", &format!("{rev}:./{path}")], None).map(Some)
 }
 
+/// The path and the bytes of each file under the folders at a commit, from two starts of Git. A link is left out.
+pub(crate) fn texts_at(
+    root: &Path,
+    rev: &str,
+    folders: &[String],
+) -> Result<Vec<(String, Vec<u8>)>, GitError> {
+    if folders.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut args = vec!["ls-tree", "-r", "-z", rev, "--"];
+    args.extend(folders.iter().map(String::as_str));
+    let listing = git(root, &args, None)?;
+    let mut files = Vec::new();
+    for record in split_nul(&listing)? {
+        if let Some((meta, path)) = record.split_once('\t')
+            && meta.starts_with("100")
+            && let Some(id) = meta.rsplit(' ').next()
+        {
+            files.push((id.to_owned(), path.to_owned()));
+        }
+    }
+    let ids: Vec<&str> = files.iter().map(|(id, _)| id.as_str()).collect();
+    let texts = blobs(root, &ids)?;
+    Ok(files.into_iter().map(|(_, path)| path).zip(texts).collect())
+}
+
 pub fn write_base_manifests(root: &Path, base: &str, into: &Path) -> Result<Vec<String>, GitError> {
     let listing = git(root, &["ls-tree", "-r", "-z", base, "--"], None)?;
     let mut paths = Vec::new();

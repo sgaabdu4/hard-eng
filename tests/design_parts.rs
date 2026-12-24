@@ -27,12 +27,22 @@ fn base_files() -> Vec<(&'static str, &'static str)> {
 fn a_new_part_needs_the_yes_of_the_person_and_the_printed_record_gives_it() -> Fine {
     let repo = based("design-new-part", &library(), &base_files())?;
     let file = "packages/shared/src/ui/promo.tsx";
-    put(&repo, file, "export function PromoSpinner() {\n  return null;\n}\n")?;
+    put(
+        &repo,
+        file,
+        "export function PromoSpinner() {\n  return null;\n}\n",
+    )?;
     let ran = check(&repo)?;
-    assert_eq!(ran.found(), [format!("{file}:1 design-part")], "{}", ran.said);
+    assert_eq!(
+        ran.found(),
+        [format!("{file}:1 design-part")],
+        "{}",
+        ran.said
+    );
     assert!(matches!(ran.design, Some(Outcome::Failure)), "{}", ran.said);
     assert!(
-        ran.told().contains("Spinner (packages/shared/src/ui/spinner.tsx)"),
+        ran.told()
+            .contains("Spinner (packages/shared/src/ui/spinner.tsx)"),
         "{}",
         ran.said
     );
@@ -61,20 +71,48 @@ fn a_new_part_needs_the_yes_of_the_person_and_the_printed_record_gives_it() -> F
 fn each_form_of_an_export_counts_and_a_value_that_is_no_part_does_not() -> Fine {
     let repo = based("design-export-forms", &library(), &base_files())?;
     let forms = [
-        ("list", "function Listed() {\n  return null;\n}\nexport { Listed };\n", "Listed"),
-        ("named", "const local = () => null;\nexport { local as Renamed };\n", "Renamed"),
-        ("later", "const Later = () => null;\nexport default Later;\n", "Later"),
-        ("memo", "import { memo } from \"react\";\nfunction Kept() {\n  return null;\n}\nexport default memo(Kept);\n", "Kept"),
+        (
+            "list",
+            "function Listed() {\n  return null;\n}\nexport { Listed };\n",
+            "Listed",
+        ),
+        (
+            "named",
+            "const local = () => null;\nexport { local as Renamed };\n",
+            "Renamed",
+        ),
+        (
+            "later",
+            "const Later = () => null;\nexport default Later;\n",
+            "Later",
+        ),
+        (
+            "memo",
+            "import { memo } from \"react\";\nfunction Kept() {\n  return null;\n}\nexport default memo(Kept);\n",
+            "Kept",
+        ),
         ("lone-card", "export default () => null;\n", "LoneCard"),
-        ("barrel", "export { Outside } from \"../outside\";\n", "Outside"),
+        (
+            "barrel",
+            "export { Outside } from \"../outside\";\n",
+            "Outside",
+        ),
     ];
     for (file, body, _) in forms {
         put(&repo, &format!("{UI}/{file}.tsx"), body)?;
     }
     let quiet = "export const SIZES = [1, 2];\nexport const Theme = { dark: true };\nexport type Shape = string;\nexport interface Row { id: string }\nexport function useRow() {\n  return 1;\n}\nexport { Button } from \"./button\";\n";
     put(&repo, &format!("{UI}/quiet.tsx"), quiet)?;
-    put(&repo, &format!("{UI}/button.test.tsx"), "export function Fake() {\n  return null;\n}\n")?;
-    put(&repo, &format!("{UI}/button.stories.tsx"), "export const Primary = () => null;\n")?;
+    put(
+        &repo,
+        &format!("{UI}/button.test.tsx"),
+        "export function Fake() {\n  return null;\n}\n",
+    )?;
+    put(
+        &repo,
+        &format!("{UI}/button.stories.tsx"),
+        "export const Primary = () => null;\n",
+    )?;
     let ran = check(&repo)?;
     let mut asked: Vec<String> = ran
         .records()
@@ -100,13 +138,15 @@ fn a_moved_part_owes_nothing_and_a_removed_renamed_or_second_one_does() -> Fine 
     let ran = check(&repo)?;
     assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
 
-    put(&repo, &format!("{UI}/copy.tsx"), BUTTON)?;
+    put(&repo, &format!("{UI}/copy.tsx"), "")?;
+    repo.append(&format!("{UI}/copy.tsx"), BUTTON)?;
     let ran = check(&repo)?;
     assert_eq!(ran.records().len(), 1, "{}", ran.said);
     assert_eq!(ran.records()[0]["act"], "design-part:Button");
     fs::remove_file(repo.root.join(UI).join("copy.tsx"))?;
 
-    put(&repo, &format!("{UI}/spinner.tsx"), "export function Loader() {\n  return null;\n}\n")?;
+    let spinner = format!("{UI}/spinner.tsx");
+    repo.edit(&spinner, |text| text.replace("Spinner", "Loader"))?;
     let ran = check(&repo)?;
     let acts: Vec<String> = ran
         .records()
@@ -127,8 +167,16 @@ fn a_moved_part_owes_nothing_and_a_removed_renamed_or_second_one_does() -> Fine 
 fn a_new_library_folder_needs_a_yes_and_so_does_a_project_that_drops_one() -> Fine {
     let repo = based("design-new-folder", &library(), &base_files())?;
     let other = "packages/shared/src/kit";
-    put(&repo, "hard-eng.json", &project(&json!({"library": [UI, other]})))?;
-    put(&repo, &format!("{other}/chip.tsx"), "export function Chip() {\n  return null;\n}\n")?;
+    put(
+        &repo,
+        "hard-eng.json",
+        &project(&json!({"library": [UI, other]})),
+    )?;
+    put(
+        &repo,
+        &format!("{other}/chip.tsx"),
+        "export function Chip() {\n  return null;\n}\n",
+    )?;
     let ran = check(&repo)?;
     let acts: Vec<String> = ran
         .records()
@@ -137,7 +185,10 @@ fn a_new_library_folder_needs_a_yes_and_so_does_a_project_that_drops_one() -> Fi
         .collect();
     assert_eq!(
         acts,
-        [format!("design-part:{other}"), "design-part:Chip".to_owned()],
+        [
+            format!("design-part:{other}"),
+            "design-part:Chip".to_owned()
+        ],
         "{}",
         ran.said
     );
@@ -155,9 +206,16 @@ fn a_project_with_no_screen_folders_gets_no_job() -> Fine {
     commit_noop(&mut repo)?;
     put(&repo, &format!("{UI}/promo.tsx"), SPINNER)?;
     let ran = check(&repo)?;
-    assert!(ran.design.is_none() && ran.told().is_empty(), "{}", ran.said);
+    assert!(
+        ran.design.is_none() && ran.told().is_empty(),
+        "{}",
+        ran.said
+    );
     let listed = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
-    assert!(!ws::text(&listed.stdout).contains("\"job\":\"design\""), "{listed:?}");
+    assert!(
+        !ws::text(&listed.stdout).contains("\"job\":\"design\""),
+        "{listed:?}"
+    );
     Ok(())
 }
 
@@ -169,7 +227,11 @@ fn commit_noop(repo: &mut ws::Repo) -> Fine {
 #[test]
 fn a_ci_run_holds_no_answer_so_it_names_the_parts_and_leaves_them_to_the_merge() -> Fine {
     let repo = based("design-ci", &library(), &base_files())?;
-    put(&repo, &format!("{UI}/promo.tsx"), "export function Promo() {\n  return null;\n}\n")?;
+    put(
+        &repo,
+        &format!("{UI}/promo.tsx"),
+        "export function Promo() {\n  return null;\n}\n",
+    )?;
     let ran = check_with(&repo, &[("CI", "true")])?;
     assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
     assert!(
@@ -178,7 +240,10 @@ fn a_ci_run_holds_no_answer_so_it_names_the_parts_and_leaves_them_to_the_merge()
         ran.said
     );
     let listed = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
-    assert!(ws::text(&listed.stdout).contains("\"job\":\"design\""), "{listed:?}");
+    assert!(
+        ws::text(&listed.stdout).contains("\"job\":\"design\""),
+        "{listed:?}"
+    );
     Ok(())
 }
 
@@ -189,7 +254,11 @@ fn a_dart_widget_and_a_swift_view_are_parts_and_an_unread_language_is_named() ->
     let repo = based("design-dart", &library(), &base)?;
     let dart = "/// A chip.\nclass AppChip extends StatefulWidget {}\n\nclass _State extends State<AppChip> {}\n\nclass Helper {}\n";
     put(&repo, &format!("{UI}/app_chip.dart"), dart)?;
-    put(&repo, &format!("{UI}/Badge.swift"), "struct Badge: View {\n  var body: some View { Text(\"a\") }\n}\nstruct Plain {}\n")?;
+    put(
+        &repo,
+        &format!("{UI}/Badge.swift"),
+        "struct Badge: View {\n  var body: some View { Text(\"a\") }\n}\nstruct Plain {}\n",
+    )?;
     put(&repo, &format!("{UI}/Tag.kt"), "fun Tag() {}\n")?;
     let ran = check(&repo)?;
     let mut acts: Vec<String> = ran
@@ -198,7 +267,12 @@ fn a_dart_widget_and_a_swift_view_are_parts_and_an_unread_language_is_named() ->
         .filter_map(|record| record["act"].as_str().map(str::to_owned))
         .collect();
     acts.sort();
-    assert_eq!(acts, ["design-part:AppChip", "design-part:Badge"], "{}", ran.said);
+    assert_eq!(
+        acts,
+        ["design-part:AppChip", "design-part:Badge"],
+        "{}",
+        ran.said
+    );
     assert!(ran.told().contains("Tag.kt"), "{}", ran.said);
     Ok(())
 }

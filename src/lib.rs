@@ -23,6 +23,8 @@ pub mod decide;
 pub mod decision;
 pub mod delicate;
 mod delivered;
+mod design;
+mod design_parts;
 pub mod fallow;
 mod fault_index;
 mod first_scan;

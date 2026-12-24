@@ -21,11 +21,12 @@ const WALK: usize = 1000;
 const UNPROVED: &str = "though the merged request was up to date, changed the project and passed";
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
-const KNOWN: [&str; 18] = [
+const KNOWN: [&str; 19] = [
     jobs::FORMAT,
     jobs::LINT,
     jobs::SWITCH_OFFS,
     jobs::OWN_RULES,
+    jobs::DESIGN,
     jobs::TYPES,
     jobs::SECRETS,
     jobs::PACKAGES,
@@ -387,6 +388,7 @@ pub fn class_of(job: &str) -> Option<Class> {
         jobs::FORMAT | jobs::LINT | jobs::TYPES | jobs::ANALYZE => Some(Class::Tree),
         jobs::SWITCH_OFFS
         | jobs::OWN_RULES
+        | jobs::DESIGN
         | jobs::SECRETS
         | jobs::PACKAGES
         | jobs::PY_FORMAT
