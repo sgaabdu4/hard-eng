@@ -540,6 +540,17 @@ fn the_copies_with_their_own_names_must_be_read_too() -> Result<(), Box<dyn Erro
 }
 
 #[test]
+fn the_copies_are_closed_to_other_accounts() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-private")?;
+    project.write("src/app.ts", b"one\n")?;
+    project.answer("report.json", &answer(&[], &[copy_size(b"one\n")], 1))?;
+    let change = added(&[("src/app.ts", 1)], &[]);
+    assert_eq!(project.scan(&change), Outcome::Pass);
+    assert_eq!(project.given("mode")?, b"drwx------\n");
+    Ok(())
+}
+
+#[test]
 fn a_finding_that_names_no_place_is_no_pass() -> Result<(), Box<dyn Error>> {
     let lost = report(|report| {
         keep(report, |uri| uri == "./n/0");
