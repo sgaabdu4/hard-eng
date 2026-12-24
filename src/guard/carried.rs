@@ -1,5 +1,5 @@
-use super::shell::{Call, RUN_TIME, Reading};
-use super::{SHELLS, program, unwrap};
+use super::shell::{Call, RUN_TIME, Reading, Word};
+use super::{Refusal, SHELLS, program, unwrap};
 
 /// Programs that only read or print the words after them.
 const READERS: [&str; 25] = [
@@ -8,36 +8,65 @@ const READERS: [&str; 25] = [
     "whereis", "which",
 ];
 /// Programs that start the command in another place.
-const ELSEWHERE: [&str; 6] = ["docker", "kubectl", "nerdctl", "podman", "ssh", "vagrant"];
-const GUARDED: [&str; 6] = ["git", "gh", "glab", "kill", "pkill", "killall"];
+const ELSEWHERE: [&str; 16] = [
+    "adb",
+    "devcontainer",
+    "docker",
+    "docker-compose",
+    "heroku",
+    "kubectl",
+    "limactl",
+    "lxc",
+    "mosh",
+    "multipass",
+    "nerdctl",
+    "oc",
+    "podman",
+    "simctl",
+    "ssh",
+    "vagrant",
+];
+/// `env` can carry settings of Git for the program after it.
+const GUARDED: [&str; 7] = ["env", "git", "gh", "glab", "kill", "pkill", "killall"];
+/// Each place where a command can start gives a call with the rest of the words, so their number has an end.
+const MOST: usize = 50;
 
 /// The commands that a program which the guard does not know gets as its last words.
 /// A word such as `git` can also be a user or a file name there, so each one is judged.
-pub(super) fn tails(reading: &Reading, call: &Call) -> Vec<Call> {
+pub(super) fn tails(reading: &Reading, call: &Call) -> Result<Vec<Call>, Refusal> {
     let mut call = call.clone();
     unwrap(&mut call, &mut Vec::new());
     let Some((first, words)) = call.words.split_first() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     let name = program(&first.text);
     let is_guarded = |name: &str| GUARDED.contains(&name) || SHELLS.contains(&name);
     let is_reader = READERS.contains(&name) || ELSEWHERE.contains(&name);
     if is_reader || is_guarded(name) || name.contains(RUN_TIME) || reading.is_function(name) {
-        return Vec::new();
+        return Ok(Vec::new());
     }
     // `find -exec <command> ;` ends its command with a word.
     let parts = words.split(|word| word.text == ";");
     let tails = parts.flat_map(|part| {
+        let is_place = |word: &Word| ELSEWHERE.contains(&program(&word.text));
+        let here = part.iter().position(is_place).unwrap_or(part.len());
         let starts = |at: &usize| {
             let is_marked = at.checked_sub(1).is_some_and(|at| part[at].text == "--");
             is_marked || is_guarded(program(&part[*at].text))
         };
-        (0..part.len()).filter(starts).map(|at| &part[at..])
+        (0..part.len().min(here + 1))
+            .filter(starts)
+            .map(|at| &part[at..])
     });
-    tails
-        .map(|words| Call {
-            words: words.to_vec(),
-            ..call.clone()
-        })
-        .collect()
+    let tails: Vec<_> = tails.take(MOST + 1).collect();
+    if tails.len() > MOST {
+        return Err(Refusal::Named(format!(
+            "The guard cannot read this command: more than {MOST} commands can start in the words of `{name}`. Give it fewer words."
+        )));
+    }
+    let given = |words: &[Word]| Call {
+        words: words.to_vec(),
+        ..call.clone()
+    };
+    Ok(tails.into_iter().map(given).collect())
 }
