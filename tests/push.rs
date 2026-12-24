@@ -247,7 +247,11 @@ fn a_secret_that_a_later_commit_removes_is_refused_beside_stored_passes() -> Fin
     fs::remove_file(project.root.join(key))?;
     project.commit_all("remove the key")?;
     has(&project.run("check")?, false, &[&format!("{key}:1")]);
-    project.passed("verify")?;
+    has(
+        &project.run("verify")?,
+        false,
+        &["1 failed: secrets, 0 owed"],
+    );
 
     let refused = ["hard-eng push: feature: refused", "1 failed: secrets"];
     has(&project.push("feature")?, false, &refused);

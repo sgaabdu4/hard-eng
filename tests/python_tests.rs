@@ -255,7 +255,7 @@ fn a_python_project_beside_javascript_packages_is_tested_with_them() -> Tested {
         &heard,
         &[
             "tools/money.py:6 not-covered",
-            "3 passed here, 1 failed: py-covered",
+            "4 passed here, 1 failed: py-covered",
         ],
     );
     write(
@@ -263,7 +263,7 @@ fn a_python_project_beside_javascript_packages_is_tested_with_them() -> Tested {
         "tools/money.py",
         &format!("{MONEY}\n\nLIMIT = 3\n"),
     )?;
-    has(&verify(&repo, 0)?, &["(4 jobs, "]);
+    has(&verify(&repo, 0)?, &["(5 jobs, "]);
     repo.append(
         "tools/test_money.py",
         "\n\ndef test_more() -> None:\n    assert False\n",

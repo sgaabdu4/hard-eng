@@ -47,9 +47,7 @@ pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | DEAD_CODE
         | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | RISKY_CODE
-        | DART_FORMAT => {
-            Some(CHECK_HOST)
-        }
+        | DART_FORMAT => Some(CHECK_HOST),
         TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED => {
             Some(VERIFY_HOST)
         }

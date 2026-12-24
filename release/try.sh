@@ -47,7 +47,7 @@ source=packages/shared/src/count.ts
 printf 'export function count(items: readonly string[]): number {\n  return items.join("");\n}\n' >"$source"
 step "check of a type error" 1 "$source:2 TS2322" "$program" check --base HEAD
 printf 'export function count(items: readonly string[]): number {\n  return items.length;\n}\n' >"$source"
-step "check of the repaired file" 0 "0 failed" "$program" check --base HEAD
+step "check of a file that nothing uses" 1 "$source:1 fallow/unused-file" "$program" check --base HEAD
 step "verify of a file with no test" 1 "$source:1 no test loads this file" "$program" verify --base HEAD
 test_of() {
     printf 'import { expect, test } from "bun:test";\nimport { count } from "./count";\n\ntest("each item counts one time", () => {\n  expect(count(["a", "b"])).toBe(%s);\n});\n' "$1" >packages/shared/src/count.test.ts

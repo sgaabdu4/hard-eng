@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 type Fine = Result<(), Box<dyn Error>>;
-const ALL: &str = "10 passed here, 0 failed, 0 owed";
+const ALL: &str = "11 passed here, 0 failed, 0 owed";
 const APP: &str = "packages/app-one";
 const USER: &str = "packages/app-two";
 const NAME: &str = "@fixture/shared";
@@ -921,7 +921,7 @@ fn an_install_elsewhere_during_the_first_reading_stops_no_check() -> Fine {
         out.map(|out| said(&out)).map_err(|error| error.to_string())
     })?;
     assert!(!first.contains("changed while reading"), "{first}");
-    assert!(first.contains("7 passed here, 0 failed"), "{first}");
+    assert!(first.contains("8 passed here, 0 failed"), "{first}");
     let runs = first.matches("memory booking: starts, js-types").count();
     assert_eq!(runs, 2, "{first}");
     let again = said(&repo.run_with_env("check", &[("HARD_ENG_STATS", "1")])?);

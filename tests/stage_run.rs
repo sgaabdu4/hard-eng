@@ -1673,7 +1673,7 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
 }
 
 const BOTH: [&str; 2] = ["js-lint", "js-test"];
-const PROJECT_JOBS: [&str; 10] = [
+const PROJECT_JOBS: [&str; 11] = [
     "js-format",
     "js-lint",
     "switch-offs-added",
@@ -5301,7 +5301,7 @@ const PROOF: &str = "though the merged request was up to date, changed the proje
 fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothing()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-parts")?;
-    let (check, verify) = PROJECT_JOBS.split_at(7);
+    let (check, verify) = PROJECT_JOBS.split_at(8);
     let whole = || all_jobs_world(&repo, &[]);
     let mut rows: Vec<PartRow> = vec![
         (
