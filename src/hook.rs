@@ -134,8 +134,8 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             answer,
         } => {
             let root = project(&event).ok()?;
-            let base = base_commit(&root).ok();
-            let line = service_call::heard(&root, base.as_deref(), tool, input, answer)?;
+            let base = || base_commit(&root).ok();
+            let line = service_call::heard(&root, &base, tool, input, answer)?;
             Some(Reply::Context("PostToolUse", line))
         }
         Kind::TurnEnd { has_helper } => {

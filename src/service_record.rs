@@ -17,7 +17,7 @@ const LOCKS: [&str; 2] = ["bun.lock", "bun.lockb"];
 #[serde(deny_unknown_fields)]
 pub(crate) struct Key {
     format: u32,
-    project: String,
+    /// From the top of the repository, so it names the project too.
     file: String,
     row: String,
 }
@@ -71,8 +71,7 @@ impl Place {
     pub(crate) fn of(root: &Path, file: &str, row: &Value) -> Result<Place, CheckError> {
         let key = Key {
             format: FORMAT,
-            project: git::prefix(root)?,
-            file: file.to_owned(),
+            file: format!("{}{file}", git::prefix(root)?),
             row: sha256_hex(row.to_string().as_bytes()),
         };
         let data = data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;

@@ -243,7 +243,7 @@ fn changed(then: &Inputs, now: &Inputs) -> Option<String> {
             format!("{} changed since", name.map_or("a file", String::as_str))
         }
         (_, Inputs::Tree { unread, .. }) => format!(
-            "the imports of {unread} cannot be followed, so a record holds only for the files of its run, and they changed since (write node: before a module of Node.js, and name each package in a package.json)"
+            "the imports of {unread} cannot be followed, so a record holds only for the files of its run, and they changed since (import a file of the project by a relative path, write node: before a module of Node.js, and name each package in a package.json)"
         ),
         _ => "what the script imports changed since".into(),
     })
@@ -311,6 +311,9 @@ pub(crate) fn owed(root: &Path, base: &str, file: &str) -> Result<Option<Owed>, 
     else {
         return Ok(None);
     };
+    if !has_rows(&text) {
+        return Ok(None);
+    }
     let landed = landed(&root, base)?;
     let start = landed.first().cloned().unwrap_or_default();
     let asked = Asked {
