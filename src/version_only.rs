@@ -7,6 +7,7 @@ mod deno;
 mod graph_lock;
 mod hash;
 pub mod number;
+mod overrides;
 mod package_json;
 mod python;
 mod requirements;

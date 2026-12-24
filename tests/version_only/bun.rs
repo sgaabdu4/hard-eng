@@ -511,13 +511,13 @@ fn a_lock_with_another_change_is_a_no() {
             "bun.lock has beta@3.0.0, which is not in the range ^2.0.0 of the workspace .",
         ),
         no(
-            "a lower transitive version",
+            "a lower version than its override",
             &with((
                 LOCKED,
                 r#"["epsilon@3.0.0", "", {}, "sha512-epsilon300"]"#,
                 r#"["epsilon@2.0.0", "", {}, "sha512-epsilon200"]"#,
             )),
-            "bun.lock moves epsilon to a lower version",
+            "bun.lock has epsilon@2.0.0, which is not in the range 3.0.0 of beta",
         ),
         no(
             "a range in the lock alone",
@@ -590,6 +590,31 @@ fn a_lock_with_another_change_is_a_no() {
         ),
     ];
     judge_rows(&PROJECT, &[LOCKED], rows);
+}
+
+#[test]
+fn a_transitive_package_that_gets_a_lower_version_is_a_no() {
+    let forced = r#""beta": { "epsilon": "3.0.0" }"#;
+    let other = r#""beta": { "theta": "3.0.0" }"#;
+    let (root, lock) = (ROOT.replace(forced, other), LOCK.replace(forced, other));
+    let project = [(TOP, root.as_str()), (LOCKED, lock.as_str())];
+    let epsilon = |to| {
+        let from = r#"["epsilon@3.0.0", "", {}, "sha512-epsilon300"]"#;
+        [(LOCKED, from, to)]
+    };
+    let rows = vec![
+        yes(
+            "a higher one",
+            &epsilon(r#"["epsilon@4.0.0", "", {}, "sha512-epsilon400"]"#),
+            &["bun.lock: epsilon 3.0.0 -> 4.0.0"],
+        ),
+        no(
+            "a lower one",
+            &epsilon(r#"["epsilon@2.0.0", "", {}, "sha512-epsilon200"]"#),
+            "bun.lock moves epsilon to a lower version",
+        ),
+    ];
+    judge_rows(&project, &[LOCKED], rows);
 }
 
 #[test]

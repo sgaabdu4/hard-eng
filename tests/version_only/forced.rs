@@ -3,6 +3,7 @@
 use super::{file, judge, said};
 
 /// A lock where `beta` needs `mid`, and `mid`, `gam` and the workspace `top` need `delta`.
+/// `gam` also needs it under the name `foo`, and Bun gives no override to such a need.
 fn lock(tables: &str, deltas: &[(&str, &str)]) -> String {
     let deltas: String = deltas
         .iter()
@@ -21,7 +22,8 @@ fn lock(tables: &str, deltas: &[(&str, &str)]) -> String {
   {tables},
   "packages": {{
     "beta": ["beta@1.0.0", "", {{ "dependencies": {{ "mid": "^1.0.0" }} }}, "sha512-beta"],
-    "gam": ["gam@1.0.0", "", {{ "dependencies": {{ "delta": "^1.0.0" }} }}, "sha512-gam"],
+    "foo": ["delta@1.4.0", "", {{}}, "sha512-delta140"],
+    "gam": ["gam@1.0.0", "", {{ "dependencies": {{ "delta": "^1.0.0", "foo": "npm:delta@^1.0.0" }} }}, "sha512-gam"],
     "mid": ["mid@1.0.0", "", {{ "dependencies": {{ "delta": "^1.0.0" }} }}, "sha512-mid"],
     {deltas}
   }}

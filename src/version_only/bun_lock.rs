@@ -1,5 +1,6 @@
 use super::hash::has_npm_word;
 use super::number::{Version, fits};
+use super::overrides::{self, Rule, Wants, wants};
 use super::package_json::{self, SECTIONS};
 use super::sets;
 use super::tables::{Moved, fields, versions};
@@ -7,7 +8,7 @@ use crate::plain::Object;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 
-const FACTS: [&str; 9] = [
+const FACTS: [&str; 10] = [
     "dependencies",
     "optionalDependencies",
     "peerDependencies",
@@ -16,6 +17,7 @@ const FACTS: [&str; 9] = [
     "cpu",
     "libc",
     "bin",
+    "binDir",
     "bundled",
 ];
 
@@ -64,6 +66,7 @@ pub(super) struct Lock<'a> {
     file: &'a Object,
     spaces: &'a Object,
     entries: BTreeMap<&'a str, Entry<'a>>,
+    rules: Vec<Rule<'a>>,
 }
 
 fn path_of(key: &str) -> Vec<String> {
@@ -117,6 +120,7 @@ impl<'a> Lock<'a> {
             file,
             spaces: table("workspaces")?,
             entries: entries.collect::<Result<_, String>>()?,
+            rules: overrides::rules(file)?,
         })
     }
 
@@ -142,44 +146,13 @@ impl<'a> Lock<'a> {
             Some(*key)
         })
     }
-
-    /// The range that a value of the form `catalog:` or `catalog:<name>` stands for.
-    fn range<'b>(&'b self, name: &str, range: &'b str) -> Option<&'b str> {
-        let table = match range.strip_prefix("catalog:") {
-            None => return Some(range),
-            Some("") => self.file.get("catalog"),
-            Some(which) => self.file.get("catalogs").and_then(|all| all.get(which)),
-        };
-        table?.get(name)?.as_str()
-    }
-
-    /// Each value that an override gives to the package.
-    fn forced(&self, name: &str) -> Vec<&str> {
-        fn collect<'b>(table: &'b Object, wanted: &str, found: &mut Vec<&'b str>) {
-            for (name, value) in table {
-                match value {
-                    Value::String(range) if name == wanted => found.push(range),
-                    Value::Object(inner) => {
-                        let own = inner.get(".").and_then(Value::as_str);
-                        found.extend(own.filter(|_| name == wanted));
-                        collect(inner, wanted, found);
-                    }
-                    _ => {}
-                }
-            }
-        }
-        let mut found = Vec::new();
-        if let Some(table) = self.file.get("overrides").and_then(Value::as_object) {
-            collect(table, name, &mut found);
-        }
-        found
-    }
 }
 
 /// One dependency of a workspace or of an entry.
 #[derive(PartialEq)]
 struct Link<'a> {
     range: &'a str,
+    wants: Wants<'a>,
     key: Option<&'a str>,
     id: Option<(&'a str, &'a str)>,
     is_needed: bool,
@@ -191,7 +164,7 @@ type Links<'a> = BTreeMap<(String, &'static str, &'a str), Link<'a>>;
 fn links<'a>(
     lock: &'a Lock<'a>,
     place: &str,
-    path: &[String],
+    (path, owner): (&[String], [&str; 2]),
     facts: &'a Object,
     found: &mut Links<'a>,
 ) -> Result<(), String> {
@@ -202,8 +175,10 @@ fn links<'a>(
         let unread = || format!("has an unknown form of {section} of {place}");
         for (name, range) in table.as_object().ok_or_else(unread)? {
             let key = lock.found(path, name);
+            let range = range.as_str().ok_or_else(unread)?;
             let link = Link {
-                range: range.as_str().ok_or_else(unread)?,
+                range,
+                wants: wants(lock.file, &lock.rules, owner, (name, range)),
                 key,
                 id: key.and_then(|key| lock.entries.get(key)).map(Entry::id),
                 is_needed: matches!(section, "dependencies" | "devDependencies"),
@@ -235,7 +210,8 @@ fn reached<'a>(lock: &'a Lock<'a>) -> Result<(Links<'a>, BTreeSet<&'a str>), Str
             .map(str::to_owned)
             .into_iter()
             .collect();
-        links(lock, &space_place(folder), &path, facts, &mut all)?;
+        let owner = [name.unwrap_or_default(); 2];
+        links(lock, &space_place(folder), (&path, owner), facts, &mut all)?;
     }
     for (key, entry) in &lock.entries {
         let folder = entry.source.strip_prefix("workspace:");
@@ -253,14 +229,29 @@ fn reached<'a>(lock: &'a Lock<'a>) -> Result<(Links<'a>, BTreeSet<&'a str>), Str
         };
         let Some(facts) = entry.facts else { continue };
         let mut own = Links::new();
-        links(lock, key, &entry.path, facts, &mut own)?;
+        let owner = [entry.path.last().map_or("", String::as_str), entry.name];
+        links(lock, key, (&entry.path, owner), facts, &mut own)?;
         waiting.extend(own.values().filter_map(|link| link.key));
         all.extend(own);
     }
     Ok((all, seen))
 }
 
-fn judge_link(lock: &Lock<'_>, place: &str, name: &str, link: &Link<'_>) -> Result<(), String> {
+/// If the entry is what the range asks for, or none for a range that is not understood.
+fn is_in(range: &str, name: &str, (found, source): (&str, &str)) -> Option<bool> {
+    if source.starts_with("workspace:") {
+        return range.starts_with("workspace:").then_some(true);
+    }
+    let (of, range) = match range.strip_prefix("npm:") {
+        Some(renamed) => renamed.rsplit_once('@')?,
+        None => (name, range),
+    };
+    let version = Version::read(source)?;
+    (of == found).then(|| fits(range, &version)).flatten()
+}
+
+/// One of the ranges that count holds the version, and so does each override that moved.
+fn judge_link(old: &Lock<'_>, place: &str, name: &str, link: &Link<'_>) -> Result<(), String> {
     let Some((found, source)) = link.id else {
         return if link.is_needed {
             Err(format!("has no entry of {name}, which {place} needs"))
@@ -268,40 +259,25 @@ fn judge_link(lock: &Lock<'_>, place: &str, name: &str, link: &Link<'_>) -> Resu
             Ok(())
         };
     };
-    let range = lock.range(name, link.range);
-    if source.starts_with("workspace:")
-        && range.is_some_and(|range| range.starts_with("workspace:"))
-    {
-        return Ok(());
-    }
-    let unknown = || {
-        format!(
+    let judged = |range: &str| match is_in(range, name, (found, source)) {
+        Some(true) => Ok(()),
+        Some(false) => Err(format!(
+            "has {found}@{source}, which is not in the range {range} of {place}"
+        )),
+        None => Err(format!(
             "has {found}@{source} for {} of {name} in {place}, and the program does not understand that",
             link.range
-        )
+        )),
     };
-    let version = Version::read(source).ok_or_else(unknown)?;
-    let renamed = range.and_then(|range| range.strip_prefix("npm:")?.rsplit_once('@'));
-    let ranges = match renamed {
-        Some((of, range)) if of == found => vec![Some(range)],
-        None if found == name => {
-            let forced = lock.forced(name).into_iter().map(Some);
-            forced.chain([range]).collect()
-        }
-        _ => return Err(unknown()),
-    };
-    let ranges = ranges.into_iter();
-    let answers: Vec<Option<bool>> = ranges.map(|range| fits(range?, &version)).collect();
-    if answers.contains(&Some(true)) {
+    let maybe = &link.wants.maybe;
+    for rule in maybe.iter().filter(|rule| !old.rules.contains(rule)) {
+        judged(rule.value)?;
+    }
+    let by_range = judged(link.wants.range);
+    if maybe.iter().any(|rule| judged(rule.value).is_ok()) {
         return Ok(());
     }
-    if answers.contains(&None) {
-        return Err(unknown());
-    }
-    Err(format!(
-        "has {found}@{source}, which is not in the range {} of {place}",
-        link.range
-    ))
+    by_range
 }
 
 fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
@@ -392,7 +368,7 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
     for ((place, section, name), link) in &after {
         let held = before.get(&(place.clone(), *section, *name));
         if held != Some(link) {
-            judge_link(&is, place, name, link)?;
+            judge_link(&was, place, name, link)?;
         }
         let version = |link: &Link<'_>| Version::read(link.id?.1);
         if place.starts_with("the workspace ") && held.and_then(version) > version(link) {
