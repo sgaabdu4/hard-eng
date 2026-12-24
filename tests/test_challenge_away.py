@@ -41,6 +41,8 @@ class Two:
             git(self.asking, "clone", "-q", str(self.asking), str(self.reviewing))
             exclude = self.reviewing / ".git/info/exclude"
             exclude.write_text(".hard-eng/\n")
+            git(self.reviewing, "config", "user.name", "Reviewer")
+            git(self.reviewing, "config", "user.email", "reviewer@example.test")
         git(self.reviewing, "fetch", "-q", "origin")
         git(self.reviewing, "remote", "set-head", "origin", "main")
         git(self.reviewing, "checkout", "-q", "-B", "main", "origin/main")
