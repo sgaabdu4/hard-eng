@@ -230,3 +230,61 @@ fn an_interrupt_leaves_the_project_as_it_was() -> Fine {
     assert_eq!(listed.lines().count(), 1, "{listed}");
     Ok(())
 }
+
+#[test]
+fn a_test_of_another_package_judges_a_fault_from_the_folder_of_its_own_settings() -> Fine {
+    let project = Project::new(
+        "planted-workspace",
+        &[
+            (
+                "package.json",
+                r#"{"name":"w","private":true,"workspaces":["packages/*"]}"#,
+            ),
+            (
+                "packages/lib/package.json",
+                r#"{"name":"lib","version":"1.0.0","exports":"./on.ts"}"#,
+            ),
+            (
+                "packages/use/package.json",
+                r#"{"name":"use","version":"1.0.0","dependencies":{"lib":"workspace:*"}}"#,
+            ),
+            (
+                "packages/use/bunfig.toml",
+                "[test]\npreload = \"./set.ts\"\n",
+            ),
+            (
+                "packages/use/set.ts",
+                "(globalThis as { set?: boolean }).set = true;\n",
+            ),
+            (
+                "packages/use/on.test.ts",
+                "import { expect, test } from \"bun:test\";\nimport { on } from \"lib\";\ntest(\"on\", () => {\n  expect((globalThis as { set?: boolean }).set).toBe(true);\n  expect(on).toBe(true);\n});\n",
+            ),
+        ],
+    )?;
+    project.write("packages/lib/on.ts", "export const on = true;\n")?;
+    assert_eq!(
+        report(&project)?,
+        "hard-eng faults: 1 planted in the changed lines: 1 killed, 0 survived, 0 not judged\n\
+         This report blocks nothing.\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn nothing_is_judged_when_a_test_leaves_something_behind_that_fails_the_next_run() -> Fine {
+    let test = "import { expect, test } from \"bun:test\";\nimport { existsSync, writeFileSync } from \"node:fs\";\nimport { one } from \"./check\";\ntest(\"once\", () => {\n  const made = existsSync(\"made\");\n  if (!one) writeFileSync(\"made\", \"\");\n  expect(made).toBe(false);\n});\n";
+    let project = added(
+        "planted-leftover",
+        "src/check.ts",
+        "export const one = true;\n",
+        test,
+    )?;
+    assert_eq!(
+        report(&project)?,
+        "hard-eng faults: 1 planted in the changed lines: 0 killed, 0 survived, 1 not judged\n\
+         not judged: src/check.ts:1:20 `true` becomes `false`: the tests fail in the copy after the faults also without one, so a test leaves something behind\n\
+         This report blocks nothing.\n"
+    );
+    Ok(())
+}
