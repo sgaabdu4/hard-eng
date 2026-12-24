@@ -150,7 +150,12 @@ fn parse(words: &[&str]) -> Result<Config, String> {
             "--root" => &mut root,
             "--app" => &mut app,
             "--wait" => &mut wait,
-            _ => return Err("a word before -- is not a flag of stack".into()),
+            _ => {
+                let word = plain::one_line(flag);
+                return Err(format!(
+                    "{word} is not a flag of stack; a program to run goes after --"
+                ));
+            }
         };
         let value = rest.next().ok_or_else(|| format!("{flag} has no value"))?;
         if slot.replace(*value).is_some() {
