@@ -613,35 +613,27 @@
  ],
  "folders-phone": [
   {
-   "fails": [],
-   "not_counted": [
-    [
-     "Alignment",
-     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
-     "new in a closing read"
-    ]
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
    ],
+   "not_counted": [],
    "notes": [
     "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
    ],
-   "outcome": "clean",
+   "outcome": "findings",
    "rechecks": []
   }
  ],
  "folders-tablet": [
   {
-   "fails": [],
-   "not_counted": [
-    [
-     "Alignment",
-     "image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\"",
-     "new in a closing read"
-    ]
+   "fails": [
+    "Alignment: Fail \u2014 image-1.png: status chip [judgement] breaks \"Every card shows its status chip at the top right.\" Fix: change it."
    ],
+   "not_counted": [],
    "notes": [
     "These images already had their open read on this branch: image-1.png. This is a closing read of them. Report each item of a measured kind that these pictures show. For a [judgement] item, report only an earlier point that is still shown. Use the same rule and exact element name for that point. These images have no measured values, so an item under one of these rules also counts in every read. Report each one that the images show, also a new one: Accessibility, Widths."
    ],
-   "outcome": "clean",
+   "outcome": "findings",
    "rechecks": []
   }
  ],
