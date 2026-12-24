@@ -591,35 +591,18 @@ fn reads_with_references(
     Ok(Some(read))
 }
 
-struct Above {
-    file: String,
-    /// What the file and those that it extends set, the nearest first.
-    layers: Vec<tsc::Layer>,
-}
+type Options = serde_json::Map<String, Value>;
 
-impl Above {
-    fn has(&self, key: &str) -> bool {
-        self.layers.iter().any(|(_, layer)| layer.contains_key(key))
-    }
-
-    fn has_option(&self, key: &str) -> bool {
-        let options = self.layers.iter();
-        let mut options = options.filter_map(|(_, layer)| layer.get("compilerOptions"));
-        options.any(|options| options.get(key).is_some())
-    }
-}
-
-/// The settings above that Bun reads at run time. It takes the nearest file, so a new one hides them.
-fn settings_above(root: &Path, package: &str) -> Result<Option<Above>, String> {
-    const AT_RUN_TIME: [&str; 10] = [
-        "baseUrl",
+/// What the settings above say to Bun at run time. It takes the nearest file, so a new one hides them.
+/// The rest of that file is left out: it can loosen a check or be about another folder.
+fn at_run_time(root: &Path, package: &str) -> Result<Options, String> {
+    const PLAIN: [&str; 8] = [
         "emitDecoratorMetadata",
         "experimentalDecorators",
         "jsx",
         "jsxFactory",
         "jsxFragmentFactory",
         "jsxImportSource",
-        "paths",
         "useDefineForClassFields",
         "verbatimModuleSyntax",
     ];
@@ -629,41 +612,85 @@ fn settings_above(root: &Path, package: &str) -> Result<Option<Above>, String> {
         let mut files = [SETTINGS, SIBLING]
             .into_iter()
             .map(|name| graph::join(above, name));
-        if let Some(file) = files.find(|file| git::is_project_file(root, file)) {
-            let layers = tsc::layers(root, &file)?;
-            let found = Above { file, layers };
-            let is_read = AT_RUN_TIME.into_iter().any(|key| found.has_option(key));
-            return Ok(is_read.then_some(found));
+        let Some(file) = files.find(|file| git::is_project_file(root, file)) else {
+            continue;
+        };
+        let layers = tsc::layers(root, &file)?;
+        let set = |key: &str| {
+            layers.iter().find_map(|(file, layer)| {
+                Some((folder_of(file), layer.get("compilerOptions")?.get(key)?))
+            })
+        };
+        let moved = |folder: &str, path: &str| {
+            let (folder, path) = match path.strip_prefix("${configDir}/") {
+                Some(rest) => (above, rest),
+                None => (folder, path),
+            };
+            let place = covered::project_path(folder, path)?;
+            let path = from_folder(package, &place);
+            Some(if path.starts_with("../") {
+                path
+            } else {
+                format!("./{path}")
+            })
+        };
+        let mut found = Options::new();
+        for key in PLAIN {
+            found.extend(set(key).map(|(_, value)| (key.to_owned(), value.clone())));
         }
+        if !found.contains_key("jsxFactory") {
+            found.remove("jsxFragmentFactory");
+        } else if !found.contains_key("jsx") {
+            found.insert("jsx".into(), json!("react"));
+        }
+        let base = set("baseUrl").and_then(|(folder, value)| Some((folder, value.as_str()?)));
+        if let Some((folder, path)) = base {
+            let outside = || format!("baseUrl of {file} above names a folder outside the project.");
+            let path = moved(folder, path).ok_or_else(outside)?;
+            found.insert("baseUrl".into(), json!(path));
+        }
+        if let Some((folder, Value::Object(paths))) = set("paths") {
+            let mut paths = paths.clone();
+            let places = paths.values_mut().filter_map(Value::as_array_mut).flatten();
+            for place in places.filter(|_| base.is_none()) {
+                let outside =
+                    || format!("paths of {file} above names a place outside the project.");
+                let path = place.as_str().and_then(|path| moved(folder, path));
+                *place = json!(path.ok_or_else(outside)?);
+            }
+            found.insert("paths".into(), Value::Object(paths));
+        }
+        return Ok(found);
     }
-    Ok(None)
+    Ok(Options::new())
 }
 
-/// Takes the settings above, without what they say about their own files.
-fn extend(object: &CstObject, above: &Above, package: &str) -> Result<(), String> {
-    let path = CstInputValue::String(from_folder(package, &above.file));
-    object.insert(0, "extends", path);
-    let options = object.object_value("compilerOptions");
-    let options = options.ok_or("it has no compilerOptions")?;
-    let jsx = options.get("jsx").ok_or("it has no jsx")?;
-    if above.has_option("jsx") {
-        jsx.remove();
-    } else if above.has_option("jsxFactory") || above.has_option("jsxFragmentFactory") {
-        jsx.set_value(CstInputValue::String("react".into()));
+fn as_input(value: &Value) -> CstInputValue {
+    match value {
+        Value::Null => CstInputValue::Null,
+        Value::Bool(is_on) => CstInputValue::Bool(*is_on),
+        Value::Number(number) => CstInputValue::Number(number.to_string()),
+        Value::String(text) => CstInputValue::String(text.clone()),
+        Value::Array(all) => CstInputValue::Array(all.iter().map(as_input).collect()),
+        Value::Object(all) => {
+            let all = all
+                .iter()
+                .map(|(key, value)| (key.clone(), as_input(value)));
+            CstInputValue::Object(all.collect())
+        }
     }
-    if above.has_option("composite") {
-        options.append("composite", CstInputValue::Bool(false));
-    }
-    if above.has_option("rootDir") {
-        let top = vec![".."; package.split('/').count()].join("/");
-        options.append("rootDir", CstInputValue::String(top));
-    }
-    if above.has("files") && object.get("files").is_none() {
-        object.append("files", CstInputValue::Array(Vec::new()));
-    }
-    if above.has("exclude") {
-        let own = CstInputValue::String("node_modules".into());
-        object.append("exclude", CstInputValue::Array(vec![own]));
+}
+
+fn put_options(object: &CstObject, options: &Options) -> Result<(), String> {
+    let held = object.object_value("compilerOptions");
+    let held = held.ok_or("it has no compilerOptions")?;
+    for (key, value) in options {
+        match held.get(key) {
+            Some(old) => old.set_value(as_input(value)),
+            None => {
+                held.append(key, as_input(value));
+            }
+        }
     }
     Ok(())
 }
@@ -679,7 +706,7 @@ fn new_settings(
         lines.push(format!("setup writes no {own}, because {why}."));
         return Ok(());
     }
-    let above = match settings_above(compiler.root(), &package.name) {
+    let above = match at_run_time(compiler.root(), &package.name) {
         Ok(above) => above,
         Err(why) => {
             lines.push(format!("setup writes no {own}, because {why}"));
@@ -722,10 +749,8 @@ fn new_settings(
         text = in_object(&text, |object| append(object, "files", &listed))
             .map_err(|why| CheckError(format!("{own} cannot be written: {why}")))?;
     }
-    if let Some(above) = &above {
-        text = in_object(&text, |object| extend(object, above, &package.name))
-            .map_err(|why| CheckError(format!("{own} cannot be written: {why}")))?;
-    }
+    text = in_object(&text, |object| put_options(object, &above))
+        .map_err(|why| CheckError(format!("{own} cannot be written: {why}")))?;
     lines.push(format!(
         "{own}: new, for the source files that no settings file read"
     ));
