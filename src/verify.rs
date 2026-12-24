@@ -22,6 +22,7 @@ pub struct Tools {
 }
 
 pub type Options = work::Options<Tools>;
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -363,7 +364,7 @@ fn verify_changed(
         .as_ref()
         .filter(|_| reuse.store.is_some())
         .map(key::Unnamed::store_note);
-    let unused = reuse.refused
+    let unused = reuse.refused.get()
         || match &reuse.named {
             Some(Ok(named)) => reuse.store.is_some() && named.fault().is_some(),
             Some(Err(_)) => true,
@@ -570,7 +571,7 @@ struct Reuse {
     named: Option<Result<Named, Unnamed>>,
     hit: bool,
     damaged: Option<String>,
-    refused: bool,
+    refused: Cell<bool>,
     written: Option<String>,
 }
 
@@ -627,7 +628,7 @@ impl Reuse {
                 named,
                 hit: false,
                 damaged: None,
-                refused: false,
+                refused: Cell::new(false),
                 written: None,
             },
         ))
@@ -759,6 +760,7 @@ impl Reuse {
                     .map_err(io)
                     .and_then(|bytes| store.save_coverage(&job.inputs, &bytes))
             {
+                self.refused.set(true);
                 return Some(format!("{message}; coverage not stored ({error})"));
             }
             Some(message)
@@ -780,10 +782,13 @@ impl Reuse {
         match save(store, &named.key, ran, loaded, required) {
             Ok(Saved::Stored) => finish(format!("result store: {miss}, stored, key {}", named.key)),
             Ok(Saved::Refused(why)) => {
-                self.refused = true;
+                self.refused.set(true);
                 refused(&why)
             }
-            Err(error) => refused(&error.0),
+            Err(error) => {
+                self.refused.set(true);
+                refused(&error.0)
+            }
         }
     }
 }
