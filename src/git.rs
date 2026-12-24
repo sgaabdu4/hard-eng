@@ -2478,12 +2478,20 @@ impl ObjectGit {
 
     /// The attribute files are those of the tree that `head` joins, as in a checkout of it.
     pub(crate) fn join(&self, from: &str, onto: &str, head: &str) -> Result<TreeJoin, GitError> {
-        self.join_by(onto, [from, onto, head])
+        self.merged(self.command(), onto, [from, onto, head])
     }
 
-    /// `attributes` is the tree whose attributes count. With the empty tree, a setting such as `merge=union` hides no conflict.
-    pub(crate) fn join_by(
+    /// The join of a change that a reviewer read. With `empty`, the empty tree, no attribute such as `merge=union`
+    /// hides a conflict. A line that the base adds to a renamed file is a conflict, because no brief showed it.
+    pub(crate) fn join_read(&self, empty: &str, change: [&str; 3]) -> Result<TreeJoin, GitError> {
+        let mut command = self.command();
+        command.args(["-c", "merge.renames=false"]);
+        self.merged(command, empty, change)
+    }
+
+    fn merged(
         &self,
+        mut command: Command,
         attributes: &str,
         [from, onto, head]: [&str; 3],
     ) -> Result<TreeJoin, GitError> {
@@ -2498,8 +2506,7 @@ impl ObjectGit {
             onto,
             head,
         ];
-        let output = self
-            .command()
+        let output = command
             .arg(format!("--attr-source={attributes}"))
             .args(args)
             .output()
