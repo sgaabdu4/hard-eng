@@ -82,6 +82,10 @@ const RULES: &[(&str, &str)] = &[
         "this attribute switches a check off. Remove it and repair what the check reports",
     ),
     (
+        "self-starting-function",
+        "the function writes to a source of its own events, so each write starts it again. Write to a source that they do not watch",
+    ),
+    (
         "shellcheckrc-guard",
         "this setting switches a shell check off. Remove it and repair what the check reports",
     ),

@@ -87,6 +87,7 @@ pub mod screen_state;
 pub mod screen_store;
 mod sealed;
 pub mod secrets;
+mod self_start;
 mod settled_review;
 mod setup;
 pub mod small_change;
