@@ -317,6 +317,28 @@ def drawn_by_style(colour: str, content: str) -> str:
     )
 
 
+def joined(colour: str, style: str, text: str) -> str:
+    """The name shows only when the drawn parts and the text are read as one."""
+    return (
+        f"<style>{style}</style><button id=held style='height:60px;"
+        f"background:{colour}'>{text}</button>"
+    )
+
+
+def marked(colour: str, style: str) -> str:
+    return (
+        f"<style>#held{style}</style><ul style='background:{colour}'>"
+        "<li id=held>note</li></ul>"
+    )
+
+
+def taken(colour: str, parts: str, name: str = "#part") -> str:
+    return (
+        f"<svg width=0 height=0><defs>{parts}</defs></svg>"
+        f"<svg width=200 height=60 style='background:{colour}'><use href='{name}'/></svg>"
+    )
+
+
 def reused(colour: str) -> str:
     return (
         "<svg width=0 height=0><defs><text id=part y=20>Delta note</text></defs></svg>"
@@ -339,6 +361,41 @@ UNSEEN = {
         drawn_by_style("HUE", "attr(data-say)")
     ),
     "a reused SVG part": modal_of(reused("HUE")),
+    "a drawn part before the text": modal_of(
+        joined("HUE", "#held::before{content:'Delta '}", "note")
+    ),
+    "a drawn part after the text": modal_of(
+        joined("HUE", "#held::after{content:' note'}", "Delta")
+    ),
+    "two drawn parts": modal_of(
+        joined("HUE", "#held::before{content:'Delta '}#held::after{content:'note'}", "")
+    ),
+    "a drawn part of an inner element": modal_of(
+        joined("HUE", "#held i::before{content:'Delta '}", "<i></i>note")
+    ),
+    "a hidden hyphen": modal_of(joined("HUE", "", "Del&shy;ta note")),
+    "a counter": modal_of(joined("HUE", "#held::before{content:counter(a)}", "x")),
+    "a drawn text with a spoken form": modal_of(
+        joined("HUE", "#held::before{content:'\\2605' / 'Delta note'}", "")
+    ),
+    "a list mark": modal_of(marked("HUE", "::marker{content:'Delta '}")),
+    "a list style": modal_of(marked("HUE", "{list-style-type:'Delta '}")),
+    "an option label": modal_of(
+        "<select style='height:60px;background:HUE'><option label='Delta note'>"
+        "</select>"
+    ),
+    "a part that reuses a part": modal_of(
+        taken("HUE", "<text id=low y=20>Delta note</text><use id=part href='#low'/>")
+    ),
+    "a reused part of two texts": modal_of(
+        taken("HUE", "<g id=part><text y=20>Delta</text><text x=50>note</text></g>")
+    ),
+    "a reused part with a title": modal_of(
+        taken("HUE", "<g id=part><title>x</title><text y=20>Delta note</text></g>")
+    ),
+    "a reused part with a coded name": modal_of(
+        taken("HUE", "<text id='t é' y=20>Delta note</text>", "#t%20%C3%A9")
+    ),
     "a frame": modal_of(framed("HUE")),
     "an object": modal_of(beside("object", "HUE")),
     "an embed": modal_of(beside("embed", "HUE")),
@@ -384,6 +441,10 @@ READ = (
     "a first modal of two",
 )
 READ += ("a filled text field", "a filled textarea")
+READ += ("a drawn part before the text", "a drawn part after the text")
+READ += ("two drawn parts", "a drawn part of an inner element", "a hidden hyphen")
+READ += ("an option label", "a part that reuses a part", "a reused part of two texts")
+READ += ("a reused part with a title",)
 
 
 @pytest.mark.parametrize("case", UNSEEN)
