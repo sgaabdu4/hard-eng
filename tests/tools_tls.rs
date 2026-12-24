@@ -177,7 +177,7 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
     ]
     .map(|host| format!("CONNECT {host}:443 HTTP/1.1"));
     assert_eq!(proxy.seen()?, asked);
-    assert!(text.ends_with("Missing: actionlint, agent-browser, bun, fallow, kingfisher, osv-scanner, ruff, shellcheck, zizmor. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
+    assert!(text.ends_with("Missing: actionlint, agent-browser, bun, fallow, kingfisher, osv-scanner, pyrefly, ruff, shellcheck, zizmor. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
     assert!(!data.join("hard-eng/tools").exists());
     Ok(())
 }
