@@ -1946,3 +1946,53 @@ fn a_stored_round_whose_earlier_round_is_gone_counts_as_damaged() -> Tested {
     lab.review(&[])?.is(0, "clean");
     Ok(())
 }
+
+/// Round 1 reads a branch that renames `base.txt`; then `main` adds a line to the old name.
+fn renamed(name: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", &"a line of the base\n".repeat(30))?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.git(&["mv", "base.txt", "moved.txt"])?;
+    lab.git(&["commit", "-q", "-m", "moved"])?;
+    lab.reply(NONE)?.is(0, "clean");
+    let more = format!("{}carried\n", "a line of the base\n".repeat(30));
+    lab.rebase_on("base.txt", &more)?;
+    assert!(lab.git(&["show", "HEAD:moved.txt"])?.ends_with("carried"));
+    Ok(lab)
+}
+
+#[test]
+fn a_line_that_git_carries_into_a_renamed_file_is_in_the_next_brief() -> Tested {
+    let lab = renamed("review-renamed")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("\n+carried\n"), "{brief:?}");
+    lab.commit("d.ts", "plain\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("\n+carried\n"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
+fn an_attribute_of_the_project_hides_no_conflict_from_the_next_brief() -> Tested {
+    let lab = Lab::new("review-small-union")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(".gitattributes", "*.txt merge=union\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("long.txt", &"a long line of the first round\n".repeat(40))?;
+    lab.commit("base.txt", "mine\ntwo\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("base.txt", "theirs\ntwo\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("d.ts", "plain\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    is_whole(&brief);
+    Ok(())
+}
