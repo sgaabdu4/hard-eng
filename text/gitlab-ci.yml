@@ -1,0 +1,65 @@
+# Written by `hard-eng pipeline --write`. `hard-eng decide --gitlab` reads the records of `check` and `verify`.
+.hard-eng: &hard-eng
+  image: buildpack-deps:trixie-scm
+  needs: []
+  interruptible: true
+  timeout: 1 hour
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  variables:
+    GIT_DEPTH: "0"
+  cache:
+    key:
+      prefix: hard-eng
+      files:
+        - .he/hard-eng.lock
+    paths:
+      - .hard-eng-cache/
+    when: always
+  before_script:
+    # Each branch can write a cache, so it holds only tools that are checked before they start.
+    - |
+      if [ -e .hard-eng-cache ] || [ -L .hard-eng-cache ]; then
+        find .hard-eng-cache -type l -delete
+        if [ -d .hard-eng-cache/tools ]; then
+          mkdir -p "$HOME/.local/share/hard-eng"
+          cp -R .hard-eng-cache/tools "$HOME/.local/share/hard-eng/"
+        fi
+        rm -rf .hard-eng-cache
+      fi
+      rm -rf "$HOME/hard-eng-records/$CI_JOB_ID"
+    - sh .he/fetch.sh .he/hard-eng.lock "$HOME/.hard-eng/hard-eng"
+    - '"$HOME/.hard-eng/hard-eng" tools install'
+    - |
+      if [ -f package.json ]; then
+        bun=$("$HOME/.hard-eng/hard-eng" tools path bun)
+        "$bun" install --frozen-lockfile --ignore-scripts
+      fi
+  after_script:
+    - |
+      if [ -d "$HOME/.local/share/hard-eng/tools" ]; then
+        mkdir -p .hard-eng-cache
+        cp -R "$HOME/.local/share/hard-eng/tools" .hard-eng-cache/
+      fi
+      if [ -d "$HOME/hard-eng-records/$CI_JOB_ID" ]; then
+        mkdir -p hard-eng-records
+        cp -R "$HOME/hard-eng-records/$CI_JOB_ID/." hard-eng-records/
+      fi
+  artifacts:
+    when: always
+    paths:
+      - hard-eng-records/
+
+check:
+  <<: *hard-eng
+  script:
+    - |
+      if [ -f bun.lock ]; then
+        "$HOME/.hard-eng/hard-eng" packages refresh --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA"
+      fi
+    - '"$HOME/.hard-eng/hard-eng" check --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --records "$HOME/hard-eng-records/$CI_JOB_ID"'
+
+verify:
+  <<: *hard-eng
+  script:
+    - '"$HOME/.hard-eng/hard-eng" verify --base "$CI_MERGE_REQUEST_DIFF_BASE_SHA" --records "$HOME/hard-eng-records/$CI_JOB_ID"'

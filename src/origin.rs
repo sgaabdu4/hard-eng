@@ -1,11 +1,12 @@
 use crate::forms::is_object_id;
+use crate::gitlab::is_project_path;
 use crate::host::is_repo_name;
 use crate::jobs::WORKFLOW;
 use crate::record::{Writer, decimal};
 use crate::work::CheckError;
 
 pub fn in_ci(writer: &Writer, ci: Option<std::ffi::OsString>) -> bool {
-    matches!(writer, Writer::CiRun { .. })
+    matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
         || ci.is_some_and(|value| !value.is_empty() && value != "false" && value != "0")
 }
 
@@ -36,7 +37,22 @@ pub(crate) fn pushed_branch() -> Option<String> {
 pub fn from_lookup(
     get: impl Fn(&str) -> Result<Option<String>, CheckError>,
 ) -> Result<Writer, CheckError> {
+    let gitlab = match get("GITLAB_CI")?.as_deref() {
+        None | Some("false") => false,
+        Some("true") => true,
+        Some(other) => {
+            return Err(refuse_gitlab(
+                "GITLAB_CI",
+                &format!("it is {other:?}, and only \"true\" or \"false\" is understood"),
+            ));
+        }
+    };
     match get("GITHUB_ACTIONS")?.as_deref() {
+        None | Some("false") if gitlab => in_gitlab(&get),
+        Some("true") if gitlab => Err(refuse_gitlab(
+            "GITHUB_ACTIONS",
+            "it is \"true\" too, and one run has one CI system",
+        )),
         None | Some("false") => Ok(Writer::DeveloperMachine {}),
         Some("true") => in_actions(&get),
         Some(other) => Err(refuse(
@@ -44,6 +60,39 @@ pub fn from_lookup(
             &format!("it is {other:?}, and only \"true\" or \"false\" is understood"),
         )),
     }
+}
+
+fn in_gitlab(
+    get: &impl Fn(&str) -> Result<Option<String>, CheckError>,
+) -> Result<Writer, CheckError> {
+    let required = |name: &str, holds: fn(&str) -> bool| {
+        let value = get(name)?.ok_or_else(|| refuse_gitlab(name, "it is not set"))?;
+        if holds(&value) {
+            Ok(value)
+        } else {
+            Err(refuse_gitlab(
+                name,
+                &format!("{value:?} is not a value GitLab gives"),
+            ))
+        }
+    };
+    let project = required("CI_PROJECT_PATH", is_project_path)?;
+    let number = |text: &str| decimal(text).is_some();
+    let pipeline = required("CI_PIPELINE_ID", number)?;
+    let job = required("CI_JOB_ID", number)?;
+    required("CI_JOB_NAME", |name| !name.is_empty())?;
+    required("CI_COMMIT_SHA", is_object_id)?;
+    Ok(Writer::GitlabJob {
+        project,
+        pipeline,
+        job,
+    })
+}
+
+fn refuse_gitlab(name: &str, why: &str) -> CheckError {
+    CheckError(format!(
+        "the run says it is a GitLab job (GITLAB_CI), but {name} is wrong: {why}. Next step: run the command from a GitLab CI job, with the runner's own variables."
+    ))
 }
 
 fn in_actions(

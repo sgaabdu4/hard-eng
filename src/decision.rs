@@ -1,7 +1,7 @@
 use crate::evals::Fault;
 use crate::host::{Job, Pull};
 use crate::jobs;
-use crate::record::{Kind, Outcome, Record, Writer};
+use crate::record::{Kind, Outcome, Record, Writer, decimal};
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -22,6 +22,10 @@ pub struct RunFact {
     pub attempt: u32,
     pub status: String,
     pub head_repo: Option<String>,
+    /// Whether the host names the asked pull request for this run.
+    pub is_named: bool,
+    /// For a GitLab pipeline, the number of the newest job of each name. `None` for GitHub.
+    pub job_ids: Option<BTreeMap<String, u64>>,
 }
 
 pub struct Facts<'a> {
@@ -49,6 +53,7 @@ pub enum Reason {
     HeadMoved { was: String, now: String },
     BaseMoved { was: String, now: String },
     NoRun,
+    RunNamesNoRequest(u64),
     RunNotFinished(String),
     NoHostJob,
     JobMissing,
@@ -77,6 +82,15 @@ pub enum Reason {
     DesignUnapproved { what: String, next: String },
     ProofMissing { file: String, next: String },
     ProofFailed { file: String, why: String },
+    ConfigElsewhere(String),
+    ConfigInvalid { commit: String, why: String },
+    NotReady,
+    IncludeElsewhere(String),
+    PipelineFault(Vec<String>),
+    MergedResults(String),
+    ForbiddenVariable(Vec<String>),
+    VariablesUnread(u16),
+    OlderJob { record: String, run: u64 },
     Eval(Fault),
 }
 
@@ -91,6 +105,7 @@ impl Reason {
             Reason::HeadMoved { .. } => "head-moved",
             Reason::BaseMoved { .. } => "base-moved",
             Reason::NoRun => "no-run",
+            Reason::RunNamesNoRequest(_) => "run-names-no-request",
             Reason::RunNotFinished(_) => "run-not-finished",
             Reason::NoHostJob => "no-host-job",
             Reason::JobMissing => "job-missing",
@@ -119,6 +134,15 @@ impl Reason {
             Reason::DesignUnapproved { .. } => "design-yes-missing",
             Reason::ProofMissing { .. } => "proof-missing",
             Reason::ProofFailed { .. } => "proof-failed",
+            Reason::ConfigElsewhere(_) => "config-elsewhere",
+            Reason::ConfigInvalid { .. } => "config-invalid",
+            Reason::NotReady => "not-ready",
+            Reason::IncludeElsewhere(_) => "include-elsewhere",
+            Reason::PipelineFault(_) => "pipeline-fault",
+            Reason::MergedResults(_) => "merged-results",
+            Reason::ForbiddenVariable(_) => "forbidden-variable",
+            Reason::VariablesUnread(_) => "variables-unread",
+            Reason::OlderJob { .. } => "older-attempt",
             Reason::Eval(fault) => fault.word.text(),
         }
     }
@@ -137,6 +161,7 @@ impl Reason {
             Reason::HeadMoved { was, now } => format!("the head commit moved from {was} to {now} while the program read the host"),
             Reason::BaseMoved { was, now } => format!("the base commit moved from {was} to {now} while the program read the host"),
             Reason::NoRun => "the host has no finished pull request run of the trusted workflow for this head commit".into(),
+            Reason::RunNamesNoRequest(run) => format!("the newest run {run} for the head commit names no pull request, so it can be the run of a request with another base. Next step: push a new commit to the head branch, so that the host runs the workflow for this request, then run the command again"),
             Reason::RunNotFinished(status) => format!("the run is {status}, not completed"),
             Reason::NoHostJob => "the program's rules name no host job that makes this record".into(),
             Reason::JobMissing => "the newest attempt of the run has no host job of the name that makes this record".into(),
@@ -165,6 +190,15 @@ impl Reason {
             Reason::DesignUnapproved { what, next } => format!("{what} of the design library needs a yes of the person, and this machine holds none. Next step: {next}"),
             Reason::ProofMissing { file, next } => format!("no stored run proves the regression rows of {file} for the tree and the base of this pull request. Next step: {next}"),
             Reason::ProofFailed { file, why } => format!("the criteria file {file} does not hold at the head commit: {why}"),
+            Reason::ConfigElsewhere(file) => format!("the project takes its pipeline from {file:?}, and only .gitlab-ci.yml of this repository is read"),
+            Reason::ConfigInvalid { commit, why } => format!("GitLab does not accept the pipeline configuration of commit {commit}: {why:?}"),
+            Reason::NotReady => "the host has not yet computed the commits of the merge request, or they disagree. Next step: wait a short time, then run the command again".into(),
+            Reason::PipelineFault(faults) => format!("the pipeline configuration can weaken the jobs that judge. {}", faults.join(" ")),
+            Reason::IncludeElsewhere(what) => format!("the pipeline configuration takes a part that the program cannot follow: {what:?}. Only local files of this repository and templates of GitLab are read"),
+            Reason::MergedResults(reference) => format!("the newest merge request pipeline runs on {reference:?}, a merged result or a merge train, and only a pipeline on the source head counts. Next step: turn merged results pipelines off for the project, then start a new pipeline"),
+            Reason::ForbiddenVariable(names) => format!("the pipeline was started with the variable {}, which can change what a job does. Next step: start a new pipeline without it", names.join(", ")),
+            Reason::VariablesUnread(status) => format!("the variables of the pipeline were not read (the host answered {status}), so a started variable cannot be ruled out. Next step: use a token of a Maintainer of the project"),
+            Reason::OlderJob { record, run } => format!("the record was written by job {record}, and the newest job of that name is {run}"),
             Reason::Eval(fault) => fault.why.clone(),
         }
     }
@@ -223,6 +257,9 @@ fn host_refusals(facts: &Facts<'_>) -> Vec<Refusal> {
     let Some(run) = facts.run else {
         return vec![about_all(Reason::NoRun)];
     };
+    if !run.is_named {
+        return vec![about_all(Reason::RunNamesNoRequest(run.id))];
+    }
     if run.status != "completed" {
         return vec![about_all(Reason::RunNotFinished(run.status.clone()))];
     }
@@ -354,11 +391,37 @@ fn record_problem(facts: &Facts<'_>, run: &RunFact, name: &str, record: &Record)
         return Some(Reason::NoRecord);
     }
     match &record.writer {
+        Writer::GitlabJob {
+            project,
+            pipeline,
+            job,
+        } if project.eq_ignore_ascii_case(facts.repo) => {
+            let ids = run.job_ids.as_ref();
+            let Some(newest) = jobs::host_job(name).and_then(|host| ids?.get(host)) else {
+                return Some(Reason::ForgedWriter);
+            };
+            if *pipeline != run.id.to_string() {
+                return Some(Reason::OtherRun {
+                    record: pipeline.clone(),
+                    run: run.id,
+                });
+            }
+            match decimal(job) {
+                Some(written) if written == *newest => {}
+                Some(written) if written < *newest => {
+                    return Some(Reason::OlderJob {
+                        record: job.clone(),
+                        run: *newest,
+                    });
+                }
+                _ => return Some(Reason::ForgedWriter),
+            }
+        }
         Writer::CiRun {
             workflow,
             run_id,
             attempt,
-        } if *workflow == facts.workflow => {
+        } if run.job_ids.is_none() && *workflow == facts.workflow => {
             if *run_id != run.id.to_string() {
                 return Some(Reason::OtherRun {
                     record: run_id.clone(),

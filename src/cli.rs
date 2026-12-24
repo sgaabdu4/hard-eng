@@ -2,6 +2,7 @@ use crate::check;
 use crate::decide;
 use crate::decision::Decision;
 use crate::git::shell_word;
+use crate::gitlab;
 use crate::host::{self, Host, is_repo_name};
 use crate::install;
 use crate::jobs;
@@ -16,14 +17,15 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>] | parts <job>";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>] | parts <job>";
 
 /// Commands that the block for agents leaves out: `whole` and `setup` are for a whole project, `push` is for the Git
 /// hook, `merge` names `delivered` itself, `rows` is for live data, a refusal names `eval`,
 /// `tidy` runs after a merge, the plan check prints the line of `service`,
 /// and the finding of a project with no local backend names `stack`.
+/// `branch-rules` and `pipeline` are for a host, a refused push names `fold`, and the guard names `request write`.
 /// The turn end names `learn` itself.
-pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
+pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | pipeline [--write] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::clean_run::recorded(|| command(args))
@@ -70,6 +72,14 @@ fn command(args: &[String]) -> ExitCode {
             })
         }
         ["push", rest @ ..] => crate::push::command(rest),
+        ["pipeline"] => crate::pipeline::command(Path::new(".")),
+        ["pipeline", "--root", dir] => crate::pipeline::command(Path::new(dir)),
+        ["pipeline", "--write"] => crate::pipeline_write::command(Path::new(".")),
+        ["pipeline", "--write", "--root", dir] => crate::pipeline_write::command(Path::new(dir)),
+        ["pipeline", ..] => {
+            eprintln!("usage: hard-eng {}", usage_of("pipeline"));
+            ExitCode::from(2)
+        }
         ["tidy", rest @ ..] => crate::tidy::command(rest),
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
         ["plan", rest @ ..] => crate::stored_proof::command(rest, pinned_bun),
@@ -463,6 +473,20 @@ fn prepare_job<T>(
 }
 
 pub(crate) fn parse_decide(words: &[&str], command: &str) -> Result<decide::Config, String> {
+    parse_named(
+        words,
+        command,
+        is_repo_name,
+        "--repo must be <owner>/<name>",
+    )
+}
+
+fn parse_named(
+    words: &[&str],
+    command: &str,
+    is_name: fn(&str) -> bool,
+    name_form: &str,
+) -> Result<decide::Config, String> {
     let mut repo = None;
     let mut pull = None;
     let mut root = None;
@@ -486,9 +510,7 @@ pub(crate) fn parse_decide(words: &[&str], command: &str) -> Result<decide::Conf
             format!("{flag} is {text:?}, and only a whole number in plain decimal spelling is understood (no sign, no leading zero)")
         })
     };
-    let repo = repo
-        .filter(|name| is_repo_name(name))
-        .ok_or("--repo must be <owner>/<name>")?;
+    let repo = repo.filter(|name| is_name(name)).ok_or(name_form)?;
     let pull = number("--pr", pull.ok_or("--pr is required")?)?;
     if pull == 0 {
         return Err("--pr must be 1 or more".into());
@@ -533,21 +555,71 @@ fn connect() -> Result<Host, String> {
     Ok(Host::new(api, loopback, token))
 }
 
+/// `--gitlab` is the only way to name GitLab: a token would follow a host taken from a remote.
+pub(crate) fn parse_witnessed(
+    words: &[&str],
+    command: &str,
+) -> Result<(decide::Config, Option<gitlab::Address>), String> {
+    let mut address = None;
+    let mut rest = Vec::new();
+    for pair in words.chunks(2) {
+        match *pair {
+            ["--gitlab", url] => {
+                if address.replace(gitlab::address(url)?).is_some() {
+                    return Err("--gitlab is given twice".into());
+                }
+            }
+            ["--gitlab"] => return Err("--gitlab has no value".into()),
+            _ => rest.extend_from_slice(pair),
+        }
+    }
+    let config = match address {
+        None => parse_decide(&rest, command),
+        Some(_) => parse_named(
+            &rest,
+            command,
+            gitlab::is_project_path,
+            "--repo must be <group>/<project>, with any subgroups between them",
+        ),
+    }?;
+    Ok((config, address))
+}
+
+fn witness(address: Option<gitlab::Address>) -> Result<Box<dyn decide::Witness>, String> {
+    let Some(address) = address else {
+        return Ok(Box::new(connect()?));
+    };
+    Ok(Box::new(gitlab_host(address, "read_api")?))
+}
+
+pub(crate) fn gitlab_host(address: gitlab::Address, scope: &str) -> Result<gitlab::Gitlab, String> {
+    let token = std::env::var("GITLAB_TOKEN")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .ok_or_else(|| format!("GITLAB_TOKEN is not set. Next step: set it to a token with the scope {scope} that may see the project; CI_JOB_TOKEN is not enough."))?;
+    gitlab::Gitlab::new(address, token).map_err(|error| error.to_string())
+}
+
 fn run_decide(words: &[&str]) -> ExitCode {
-    let config = match parse_decide(words, "decide") {
-        Ok(config) => config,
+    let (config, address) = match parse_witnessed(words, "decide") {
+        Ok(parsed) => parsed,
         Err(problem) => {
             eprintln!("hard-eng: {problem}\n{USAGE}");
             return ExitCode::from(2);
         }
     };
-    let outcome =
-        connect().and_then(|host| decide::run(&config, &host).map_err(|error| error.to_string()));
+    let request = if address.is_some() {
+        "merge request"
+    } else {
+        "pull request"
+    };
+    let outcome = witness(address)
+        .and_then(|host| decide::run(&config, host.as_ref()).map_err(|error| error.to_string()));
     match outcome {
         Ok(outcome) => match outcome.decision {
             Decision::Allow => {
                 println!(
-                    "hard-eng decide: allow pull request {} of {} at {} ({} jobs: {}). {} {}{}",
+                    "hard-eng decide: allow {request} {} of {} at {} ({} jobs: {}). {} {}{}",
                     config.pull,
                     config.repo,
                     outcome.head,
@@ -561,7 +633,7 @@ fn run_decide(words: &[&str]) -> ExitCode {
             }
             Decision::NothingExpected => {
                 println!(
-                    "hard-eng decide: no check job is expected for these paths (pull request {} of {} at {}); this is not a pass of any check",
+                    "hard-eng decide: no check job is expected for these paths ({request} {} of {} at {}); this is not a pass of any check",
                     config.pull, config.repo, outcome.head
                 );
                 ExitCode::SUCCESS
@@ -571,7 +643,7 @@ fn run_decide(words: &[&str]) -> ExitCode {
                     eprintln!("{refusal}");
                 }
                 eprintln!(
-                    "hard-eng decide: refuse pull request {} of {}",
+                    "hard-eng decide: refuse {request} {} of {}",
                     config.pull, config.repo
                 );
                 ExitCode::FAILURE
