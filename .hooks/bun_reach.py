@@ -255,7 +255,7 @@ def restart_if_it_starts(command: list[str], restarted: str) -> None:
         if number not in typed or not os.isatty(0):
             child.send_signal(number)
 
-    names = ("SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM", "SIGUSR1")
+    names = ("SIGHUP", "SIGINT", "SIGQUIT", "SIGTERM", "SIGUSR1", "SIGUSR2")
     signals = [getattr(signal, name) for name in names if hasattr(signal, name)]
     typed = {signal.SIGINT, getattr(signal, "SIGQUIT", signal.SIGINT)}
     before = {number: signal.signal(number, forward) for number in signals}
@@ -349,40 +349,45 @@ def uv_cache_setting() -> str:
     )
 
 
+def cached_indexes(kind: str) -> list[Path]:
+    """The folders of uv's cache that hold what the index in use gave: `wheels-v` or `simple-v` answers, one for each cache layout."""
+    mirror = os.environ.get("UV_DEFAULT_INDEX") or os.environ.get("UV_INDEX_URL")
+    return [
+        index
+        for bucket in listed(uv_cache_setting())
+        if bucket.name.startswith(kind)
+        for index in (listed(bucket, "index") if mirror else [bucket / "pypi"])
+    ]
+
+
+def index_answers() -> list[str]:
+    """The answers of the index about PyYAML that uv's cache holds."""
+    answers = [index / "pyyaml.rkyv" for index in cached_indexes("simple-v")]
+    return sorted(str(answer) for answer in answers if answer.is_file())
+
+
 def cached_yaml() -> str:
     """The newest PyYAML release that uv's cache holds for this Python, with the index answer that an offline start needs; else empty. It runs on hook starts, so it compiles no pattern."""
     if os.environ.get("UV_NO_CACHE"):
         return ""
-    cache = uv_cache_setting()
-    mirror = os.environ.get("UV_DEFAULT_INDEX") or os.environ.get("UV_INDEX_URL")
     # Windows has no `sys.abiflags` before Python 3.14.
     build = f"_yaml.{sys.implementation.cache_tag}{getattr(sys, 'abiflags', '')}-"
-
-    def indexes(kind: str) -> list[Path]:
-        buckets = [path for path in listed(cache) if path.name.startswith(kind)]
-        return [
-            index
-            for bucket in buckets
-            for index in (listed(bucket, "index") if mirror else [bucket / "pypi"])
-        ]
-
     stored = {
         release: release.lstat().st_ctime
-        for index in indexes("wheels-v")
+        for index in cached_indexes("wheels-v")
         for release in listed(index, "pyyaml")
         for module in listed(release, "yaml")
         if module.name.startswith(build) and module.name.endswith(".so")
     }
     newest = max(stored, key=stored.__getitem__, default=None)
     # Offline, uv also needs the index's answer; a lockfile install caches a wheel without one.
-    answered = any((index / "pyyaml.rkyv").is_file() for index in indexes("simple-v"))
-    if newest is None or not answered:
+    if newest is None or not index_answers():
         return ""
     return f"pyyaml=={newest.name.partition('-')[0]}"
 
 
 def offline_guess(requirement: str, options: tuple[str, ...]) -> str:
-    """One word for this offline start: the uv file, the cache, the release, and the settings that can change uv's answer. It is a hash, because a setting can hold a password."""
+    """One word for this offline start: the uv file, the cache, its answers of the index, the release, and the settings that can change uv's answer. It is a hash, because a setting can hold a password."""
     import hashlib
 
     uv = shutil.which("uv") or "uv"
@@ -398,8 +403,12 @@ def offline_guess(requirement: str, options: tuple[str, ...]) -> str:
         files.append(Path(named))
     parts = (
         (uv, os.stat(uv).st_ctime_ns),
-        (uv_cache_setting(), requirement, sys.executable, options),
-        [(str(path), path.stat().st_mtime_ns) for path in files if path.is_file()],
+        (uv_cache_setting(), index_answers(), requirement, sys.executable, options),
+        [
+            (str(path), path.stat().st_mtime_ns)
+            for path in files
+            if os.path.isfile(path)
+        ],
         sorted(
             item
             for item in os.environ.items()
