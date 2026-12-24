@@ -1384,7 +1384,7 @@ A test that measures time fails on a busy machine. So the test files in a folder
 - A change picks its package and each package that names it as a dependency. `pubspec.yaml`, `pubspec.lock`, `analysis_options.yaml`, `dart_test.yaml`, `build.yaml` and `tools.lock.json` count for each package below them.
 - `verify` runs all tests of each picked package that has a `test` folder with `_test.dart` files. A package that lost all its tests fails.
 - A pass of one package is stored. The key holds the files of the repository, the SDK, the packages outside and the tools of the Flutter engine. A failure is never stored, so it runs again.
-- A test that needs a browser (`@TestOn('browser')`) and a test in `integration_test` is not started. A changed one gets a line that says so.
+- A test that needs a browser (`@TestOn('browser')`) and a test in `integration_test` is not started. A changed one gets a line that says so. A test file for another operating system, by `@TestOn('windows')` or by `testOn:` on each of its tests, is named the same way.
 - A generated Dart file is not formatted and its lines need no test.
 - With no SDK the four jobs are owed as `no-tool`, and the other jobs still run. With packages that are not resolved, the job fails and names `pub get`.
 
