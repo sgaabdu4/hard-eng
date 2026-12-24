@@ -1,6 +1,6 @@
 # The settings table and the test helpers after the fallow 4.0.0 release
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -34,11 +34,11 @@ Authority: Autonomous — the scheduled task says "New findings from a new tool 
 
 ## Acceptance + steps
 
-- [ ] Regression: every setting that fallow 4.0.0 prints has a class → `tests/test_settings_tables.py::test_every_setting_that_fallow_4_prints_has_a_class` fails before the table change with the 16 `duplication.*` keys and passes after it; fixed file `.hooks/fallow_table.py`
-- [ ] Logic: the test of the newest fallow runs the command that fallow 4 accepts → `tests/test_settings_tables.py::test_every_setting_that_fallow_prints_has_a_class`
-- [ ] Logic: every setting that fallow 3.59.1 prints keeps its class → `tests/test_settings_tables.py::test_every_setting_that_fallow_prints_has_a_class`
-- [ ] Logic: the reader tests run the pinned fallow → `tests/test_fallow_resolved.py::test_a_fallow_config_that_keeps_every_check_passes`
-- [ ] Logic: the deno tests run the pinned deno → `tests/test_deno_guards.py::test_real_deno_parity_for_gitignore_checkjs_and_v8_flags`
+- [x] Regression: every setting that fallow 4.0.0 prints has a class → `tests/test_settings_tables.py::test_every_setting_that_fallow_4_prints_has_a_class` fails before the table change with the 16 `duplication.*` keys and passes after it; fixed file `.hooks/fallow_table.py`
+- [x] Logic: the test of the newest fallow runs the command that fallow 4 accepts → `tests/test_settings_tables.py::test_every_setting_that_fallow_prints_has_a_class`
+- [x] Logic: every setting that fallow 3.59.1 prints keeps its class → `tests/test_settings_tables.py::test_every_setting_that_fallow_prints_has_a_class`
+- [x] Logic: the reader tests run the pinned fallow → `tests/test_fallow_resolved.py::test_a_fallow_config_that_keeps_every_check_passes`
+- [x] Logic: the deno tests run the pinned deno → `tests/test_deno_guards.py::test_real_deno_parity_for_gitignore_checkjs_and_v8_flags`
 
 ## Baseline + execution
 
@@ -56,12 +56,12 @@ N/A — no screen changes; the change is a settings table and test helpers.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: The new test failed before the table change (`1 failed`, the 16 `duplication.*` keys) and passed after it. The fallow 4.0.0 `config show` output and the 3.59.1 `config` output have no setting without a class (65 and 67 settings; 2 of 2 inputs agree with the table). `fallow config show` exits 0 on both 3.59.1 and 4.0.0, with and without `-c`. `tests/test_settings_tables.py` gave `17 passed`. The 11 fallow test files, with `need_fallow` installing `npm:fallow@3.59.1`, gave `1 failed, 661 passed`; the failure, `tests/test_hook_work_names.py::test_pre_push_groups_project_imports_but_keeps_literal_reads`, also fails on `develop` on this Mac and passes in CI. The deno test files gave `38 passed`. `check --base origin/develop`: no gate failed; performance, tests and security run in CI. Not checked here: the deno install path of `_ensure_deno`, because deno 2.9.9 is on PATH on this Mac; CI runs it.
 E2E: N/A — no user journey; a settings table and test helpers change.
 Real service: N/A — no outside service call changes.
 AI calls: N/A — no AI or paid-media calls.
-Retro: Pending
+Retro: Escaped bug — fallow 4.0.0 came out after the last PR passed, and the test of the newest fallow failed on `develop` as designed; prevention `tests/test_settings_tables.py::test_every_setting_that_fallow_4_prints_has_a_class`, and the helpers install the pinned version. The issue first said the helper waits for the release age — wrong; Hard Eng sets none, corrected in the issue comment.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
