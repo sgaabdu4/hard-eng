@@ -602,11 +602,112 @@ fn a_zip_and_a_gzip_file_are_opened_at_each_depth() -> Result<(), Box<dyn Error>
     Ok(())
 }
 
+fn tarred(members: &[(&str, &[u8])]) -> Result<Vec<u8>, Box<dyn Error>> {
+    let mut tar = tar::Builder::new(Vec::new());
+    for (name, content) in members {
+        let mut header = tar::Header::new_old();
+        header.set_size(content.len() as u64);
+        tar.append_data(&mut header, name, *content)?;
+    }
+    Ok(tar.into_inner()?)
+}
+
+const BEFORE: &[u8] = b"#!/bin/sh\nexit 0\n";
+
+#[test]
+fn a_packed_file_in_a_tar_or_behind_other_bytes_is_opened() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-hidden")?;
+    let text = b"a = 1\n".as_slice();
+    let gz = gzipped(text)?;
+    let zip = zipped(&[("x.ts", text)])?;
+    let tar = tarred(&[("x.gz", &gz)])?;
+    let gap = [tar.as_slice(), &[0; 4096], &tarred(&[("y.gz", &gz)])?].concat();
+    for (name, content, copies) in [
+        ("a.tar", tar.clone(), vec![&tar, &gz]),
+        ("a.tgz", gzipped(&tar)?, vec![&gzipped(&tar)?, &tar, &gz]),
+        ("two.tar", gap.clone(), vec![&gap, &gz]),
+        (
+            "a.run",
+            [BEFORE, &zip].concat(),
+            vec![&[BEFORE, &zip].concat()],
+        ),
+        (
+            "a.sh",
+            [BEFORE, &gz].concat(),
+            vec![&[BEFORE, &gz].concat()],
+        ),
+        (
+            "a.bin",
+            [zip.clone(), zipped(&[("y.ts", b"b\n")])?].concat(),
+            vec![&[zip.clone(), zipped(&[("y.ts", b"b\n")])?].concat()],
+        ),
+    ] {
+        project.write(name, &content)?;
+        project.answer("report.json", "{}")?;
+        project.scan(&added(&[], &[name]));
+        for (number, copy) in copies.iter().enumerate() {
+            let given = project.given(&format!("n/{number}"))?;
+            assert_eq!(given.get(1..=copy.len()), Some(copy.as_slice()), "{name}");
+        }
+        let last = (0..9).filter_map(|number| project.given(&format!("n/{number}")).ok());
+        assert!(
+            last.into_iter().any(|copy| copy == b"\na = 1\n"),
+            "{name}: the text is in no copy"
+        );
+        fs::remove_dir_all(project.root.join(".fake/n"))?;
+        assert!(project.given("p").is_err(), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_packed_file_counts_whole_also_when_its_changed_lines_are_known() -> Result<(), Box<dyn Error>>
+{
+    let project = Project::new("secrets-packed-lines")?;
+    let zip = zipped(&[("a", b"a = 1\n")])?;
+    project.write("a.bin", &zip)?;
+    let sizes = [copy_size(&zip), copy_size(b"a = 1\n")];
+    project.answer("report.json", &answer(&[("./n/1", 2)], &sizes, 0))?;
+    project.answer("report.exit", "200")?;
+    assert_eq!(
+        project.scan(&added(&[("a.bin", 9)], &[])),
+        found(vec![at("a.bin", None, PAT)])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_that_unpacks_to_more_than_the_budget_is_named() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-budget")?;
+    let half = vec![b'a'; 1 << 25];
+    let over = [half.as_slice(), b"a"].concat();
+    project.write("full.zip", &zipped(&[("a", &half), ("b", &half)])?)?;
+    project.write("over.zip", &zipped(&[("a", &half), ("b", &over)])?)?;
+    says(&project.scan(&added(&[], &["full.zip"])), "expected SARIF");
+    let over = project.scan(&added(&[], &["over.zip"]));
+    says(&over, "over.zip unpacks to more than");
+    Ok(())
+}
+
 #[test]
 fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-closed")?;
     let mut cut = zipped(&[("a", b"a = 1\n")])?;
     cut.truncate(cut.len() - 8);
+    let mut broken = zipped(&[("a", b"a = 1\n")])?;
+    broken
+        .iter_mut()
+        .skip(12)
+        .take(40)
+        .for_each(|byte| *byte = b'!');
+    let mut no_directory = zipped(&[("a", b"a = 1\n")])?;
+    let directory = no_directory.windows(4).position(|four| four == b"PK\x01\x02");
+    no_directory
+        .get_mut(directory.ok_or("no directory")?)
+        .into_iter()
+        .for_each(|byte| *byte = b'!');
+    let mut cut_tar = tarred(&[("a", b"a = 1\n")])?;
+    cut_tar.truncate(514);
     let mut cut_gzip = gzipped(b"a = 1\n")?;
     cut_gzip.truncate(12);
     let mut deep = b"a".to_vec();
@@ -617,6 +718,16 @@ fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn E
         ("a.bz2", b"BZh91AY&SY rest".to_vec()),
         ("a.xz", b"\xfd7zXZ\x00rest".to_vec()),
         ("a.zst", b"\x28\xb5\x2f\xfdrest".to_vec()),
+        ("a.7z", b"7z\xbc\xaf\x27\x1crest".to_vec()),
+        ("a.rar", b"Rar!\x1a\x07\x01\x00rest".to_vec()),
+        ("a.tar", tarred(&[("a.bz2", b"BZh91AY&SY rest")])?),
+        ("cut.tar", cut_tar),
+        (
+            "junk.tar",
+            [tarred(&[("a", b"a")])?, vec![b'x'; 600]].concat(),
+        ),
+        ("cut.run", [BEFORE, &broken].concat()),
+        ("lost.run", [BEFORE, &no_directory].concat()),
         ("cut.zip", cut),
         ("cut.gz", cut_gzip),
         ("deep.gz", deep),
