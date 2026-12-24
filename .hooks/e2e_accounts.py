@@ -786,7 +786,7 @@ def _uncovered_kind_hits(
             for pair in pairs
         ):
             uncovered.add(pos)
-    if uncovered and ".route" in code:
+    if uncovered and (".route" in code or "cy.intercept" in code):
         from e2e_answered import answered
 
         uncovered -= answered(name, code, kind, uncovered)
