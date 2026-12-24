@@ -99,6 +99,118 @@ def test_a_symbol_that_the_project_removes_is_found_beside_a_dropped_skill_file(
     ]
 
 
+TOOL = ".hooks/tool.py"
+KEPT = "def kept() -> int:\n    return 2\n"
+OWN_CODE = "def own_name() -> int:\n    return 1\n"
+
+
+def record(revision: str, *files: str) -> str:
+    return (
+        json.dumps({"revision": revision * 40, "skills": ["demo"], "files": files})
+        + "\n"
+    )
+
+
+def branch_findings(
+    tmp_path: Path, start: dict[str, str], *commits: dict[str, str | None]
+) -> list[str]:
+    """The removed symbols of a branch that writes these files, or deletes those with no text, one commit for each group."""
+    readme = "# App\nUse `rows` and call `own_name`.\n"
+    root = project(tmp_path, {"README.md": readme, **start})
+    base = git(root, "rev-parse", "HEAD")
+    git(root, "checkout", "-qb", "work")
+    for files in commits:
+        for name, text in files.items():
+            path = root / name
+            path.parent.mkdir(exist_ok=True)
+            if text is None:
+                path.unlink()
+            else:
+                path.write_text(text)
+        commit(root, "change")
+    return removed_findings(root, base)
+
+
+@pytest.mark.parametrize(
+    ("start", "commits", "found"),
+    [
+        pytest.param(
+            {RECORD: record("a", EXAMPLE), EXAMPLE: '{"rows": 1}\n'},
+            [{EXAMPLE: "{}\n"}],
+            ["rows"],
+            id="no-update",
+        ),
+        pytest.param(
+            {
+                RECORD: record("a", EXAMPLE, TOOL),
+                EXAMPLE: '{"rows": 1}\n',
+                TOOL: OWN_CODE,
+            },
+            [{RECORD: record("b", TOOL), EXAMPLE: None}, {TOOL: KEPT}],
+            ["own_name"],
+            id="after-the-update",
+        ),
+        pytest.param(
+            {
+                RECORD: record("a", EXAMPLE, TOOL),
+                EXAMPLE: '{"rows": 1}\n',
+                TOOL: KEPT + OWN_CODE,
+            },
+            [{TOOL: KEPT}, {RECORD: record("b", TOOL), EXAMPLE: None}],
+            ["own_name"],
+            id="before-the-update",
+        ),
+        pytest.param(
+            {RECORD: record("a", EXAMPLE), TOOL: OWN_CODE},
+            [{RECORD: record("b", EXAMPLE, TOOL), TOOL: KEPT}],
+            ["own_name"],
+            id="own-file-newly-listed",
+        ),
+        pytest.param(
+            {EXAMPLE: '{"rows": 1}\n'},
+            [{RECORD: record("a", EXAMPLE), EXAMPLE: "{}\n"}],
+            ["rows"],
+            id="first-install",
+        ),
+        pytest.param(
+            {RECORD: record("a", EXAMPLE), TOOL: OWN_CODE},
+            [{RECORD: "{\n", TOOL: KEPT}],
+            ["own_name"],
+            id="record-made-unreadable",
+        ),
+    ],
+)
+def test_a_removal_by_hand_is_found_in_an_installed_file(
+    tmp_path: Path,
+    start: dict[str, str],
+    commits: list[dict[str, str | None]],
+    found: list[str],
+) -> None:
+    """HE-LIVING-DOCS: only the commit that changes the install record is the update; a symbol that the project removes by hand counts, also in a file that the record lists."""
+    assert branch_findings(tmp_path, start, *commits) == [
+        finding(name, 2) for name in found
+    ]
+
+
+def test_two_updates_and_a_later_edit_give_no_removed_symbol(tmp_path: Path) -> None:
+    """HE-LIVING-DOCS: each update of a branch is left out, and a hand edit that removes no symbol brings none back."""
+    start = {
+        RECORD: record("a", EXAMPLE, TOOL),
+        EXAMPLE: '{"rows": 1}\n',
+        TOOL: OWN_CODE + KEPT,
+    }
+    assert (
+        branch_findings(
+            tmp_path,
+            start,
+            {RECORD: record("b", TOOL), EXAMPLE: None},
+            {RECORD: record("c", TOOL), TOOL: KEPT},
+            {TOOL: KEPT + "# A note.\n"},
+        )
+        == []
+    )
+
+
 def test_without_an_install_record_the_hook_folders_hold_the_project_source(
     tmp_path: Path,
 ) -> None:
@@ -136,20 +248,29 @@ def test_a_record_at_the_base_that_is_no_json_leaves_the_finding(
 
 
 def update_that_changes_a_workflow(
-    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+    release: tuple[Path, Path, str],
+    monkeypatch: pytest.MonkeyPatch,
+    own_line: str = "",
 ) -> Path:
-    """An installed project, on its update branch, whose release removed the `sparse-checkout` key from a generated workflow."""
+    """An installed project, on its update branch, whose release removed the `sparse-checkout` key from a generated workflow; the project takes its own line out of that workflow before the update."""
     source, target, _ = release
     with (target / "README.md").open("a") as readme:
         readme.write(
             "\nThe job sets `sparse-checkout`; call `legacy_export` with `own_skill_key`.\n"
+            "Pass `--own-note`.\n"
         )
     (target / OWN).parent.mkdir(parents=True)
     (target / OWN).write_text('{"own_skill_key": 1}\n')
     (target / "tool.py").write_text("def legacy_export() -> int:\n    return 1\n")
+    generated = target / ".github/workflows/pr-text.yml"
+    installed = generated.read_text()
+    generated.write_text(installed + own_line)
     commit(target, "project doc and tool")
     git(target, "update-ref", "refs/heads/main", "HEAD")
     git(target, "checkout", "-qb", update_runner.UPDATE_BRANCH)
+    if own_line:
+        generated.write_text(installed)
+        commit(target, "project removes its own line")
     workflow = source / ".github/workflows/pr-text.yml"
     workflow.write_text(
         "".join(
@@ -198,6 +319,20 @@ def test_a_key_that_a_verified_update_removes_from_a_workflow_is_no_removed_symb
     commit(target, "project edits the generated workflow")
 
     assert finding("sparse-checkout", line) in removed_findings(target, "main")
+
+
+def test_a_line_that_the_project_took_out_of_a_workflow_before_the_update_is_found(
+    release: tuple[Path, Path, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HE-LIVING-DOCS: the proof of the update covers what its commit removed, not what the project removed from the same workflow before it."""
+    target = update_that_changes_a_workflow(
+        release, monkeypatch, "# Pass `--own-note`.\n"
+    )
+    monkeypatch.setattr(update, "verified_revision", Mock(return_value=True))
+
+    assert removed_findings(target, "main") == [
+        finding("--own-note", doc_line(target) + 1)
+    ]
 
 
 def test_a_key_that_an_unproven_update_removes_from_a_workflow_is_still_found(
