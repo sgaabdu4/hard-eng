@@ -35,6 +35,7 @@ PROXIES = (
     "all_proxy",
 )
 DEAD_PORT = "http://127.0.0.1:9"
+FIXED_REVISION = "0" * 40
 IDENTITY = ("-c", "user.name=hook-work", "-c", "user.email=hook-work@example.invalid")
 CASE_BASE = "develop"
 SHIPPING: dict[str, object] = {
@@ -415,13 +416,46 @@ def tool_versions() -> list[str]:
     return found + (sorted(os.listdir(store)) if store.is_dir() else [])
 
 
-def record_path(source: Path, case_ids: list[str], clone: Path, run: list[str]) -> Path:
+def case_history(clone: Path) -> dict[str, object]:
+    return {
+        "refs": git(clone, "for-each-ref", "--format=%(refname) %(tree) %(*tree)"),
+        "history": git(clone, "log", "--format=%T%n%B", "HEAD"),
+    }
+
+
+def standard_history(clone: Path) -> dict[str, object]:
+    """The trees of the install and the change, and every commit of the clone without the install folders, which the standard case takes from the checkout of the tool."""
+    commits = git(
+        clone,
+        "log",
+        "--all",
+        "--full-history",
+        "--sparse",
+        "--raw",
+        "--no-abbrev",
+        "--format=%x00%D%n%B",
+        "--",
+        ".",
+        *(f":(exclude){name}" for name in OWNED),
+    )
+    return {
+        "newest": git(clone, "log", "-2", "--format=%T", "HEAD"),
+        "history": sorted(commits.split("\0")),
+    }
+
+
+def record_path(
+    source: Path,
+    case_ids: list[str],
+    settings: dict[str, str],
+    clone: Path,
+    run: list[str],
+) -> Path:
     """Where the base counts of one entry are kept, under the common git folder of `source`; the name holds all that can change them."""
     parts = {
         "run": run,
         "case": case_ids,
-        "refs": git(clone, "for-each-ref", "--format=%(refname) %(tree) %(*tree)"),
-        "history": git(clone, "log", "--format=%T%n%B", "HEAD"),
+        **(case_history(clone) if case_ids else standard_history(clone)),
         "python": [sys.version, sys.executable, platform.platform(), os.cpu_count()],
         "tool": [
             (SOURCE / name).read_text()
@@ -430,8 +464,8 @@ def record_path(source: Path, case_ids: list[str], clone: Path, run: list[str]) 
         "tools": tool_versions(),
         "environment": {
             name: "" if "SESSION" in name else value
-            for name, value in os.environ.items()
-            if name not in PASSING_NAMES
+            for name, value in settings.items()
+            if name not in (*PASSING_NAMES, "CLAUDE_PROJECT_DIR")
         },
     }
     digest = hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()
@@ -835,6 +869,11 @@ def standard_case(scratch: Path, sealed: dict[str, str]) -> Path:
         raise ValueError(
             f"the standard case setup failed: {(done.stderr or done.stdout).strip()[-400:]}"
         )
+    marker = case / SOURCE_MARKER
+    installed = json.loads(marker.read_text())
+    marker.write_text(json.dumps({**installed, "revision": FIXED_REVISION}) + "\n")
+    git(case, "add", "-f", SOURCE_MARKER)
+    git(case, *IDENTITY, "commit", "-q", "--amend", "--no-edit")
     offline_gates(case)
     git(case, "add", "-A")
     git(case, *IDENTITY, "commit", "-q", "-m", "the standard case")
