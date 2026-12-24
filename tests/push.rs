@@ -773,3 +773,40 @@ fn a_project_below_the_top_is_named_in_its_line_and_judged_from_a_worktree() -> 
     );
     Ok(())
 }
+
+#[test]
+fn a_line_that_other_commands_run_before_is_not_taken_for_a_hook() -> Fine {
+    let project = plain("push-install-below-commands")?;
+    has(&project.install()?, true, &[]);
+    let written = project.read(".git/hooks/pre-push")?;
+    let line = marked_line(&written)?;
+
+    let early = format!("#!/bin/sh\nset -eu\nexport LC_ALL=C\n{line}\ncat\n");
+    project.hook(".git/hooks/pre-push", &early)?;
+    assert_eq!(
+        said(&project.install()?).trim(),
+        "hard-eng install: unchanged"
+    );
+
+    let late = format!("#!/bin/sh\ncat > refs\n{line}\n");
+    project.hook(".git/hooks/pre-push", &late)?;
+    has(
+        &project.install()?,
+        false,
+        &["below other commands", "second line"],
+    );
+    assert_eq!(project.read(".git/hooks/pre-push")?, late);
+    Ok(())
+}
+
+#[test]
+fn an_older_line_of_hard_eng_is_replaced_and_the_rest_stays() -> Fine {
+    let project = plain("push-install-older")?;
+    let older = format!("#!/bin/sh\ncommand -v hard-eng >/dev/null || exit 1 {MARK}\necho mine\n");
+    project.hook(".git/hooks/pre-push", &older)?;
+    has(&project.install()?, true, &[".git/hooks/pre-push"]);
+    let written = project.read(".git/hooks/pre-push")?;
+    let line = marked_line(&written)?;
+    assert_eq!(written, format!("#!/bin/sh\n{line}\necho mine\n"));
+    Ok(())
+}
