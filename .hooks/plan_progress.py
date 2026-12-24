@@ -87,9 +87,9 @@ def _former_parents(
     for name in changed:
         if not is_plan_path(Path(name)):
             continue
-        if (before := held_text(root, point, name)) is None:
-            continue
         try:
+            if (before := held_text(root, point, name)) is None:
+                continue
             above = parent_name(root / name, before)
         except ValueError:
             continue
