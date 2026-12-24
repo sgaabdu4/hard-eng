@@ -80,6 +80,13 @@ def owned(root: Path, files: dict[str, str]) -> list[str]:
     ]
 
 
+def why(root: Path, files: dict[str, str]) -> str:
+    """The reasons under the header, which no record holds."""
+    return "\n".join(
+        header for header, _ in kinds(root, files) if header.startswith(HEADER)
+    )
+
+
 def found(root: Path, name: str, text: str) -> list[str]:
     return owned(root, {name: text})
 
@@ -284,11 +291,9 @@ def test_two_workflows_with_different_groups_name_each_file(released: Path) -> N
         WORKFLOW: workflow(top="concurrency: a\n"),
         OTHER: workflow(top="concurrency: b\n"),
     }
-    lines = owned(released, files)
-    assert len(lines) == 2
-    for line in lines:
-        assert f"`{WORKFLOW}` job `deploy` holds `a`" in line
-        assert f"`{OTHER}` job `deploy` holds `b`" in line
+    assert len(owned(released, files)) == 2
+    assert f"`{WORKFLOW}` job `deploy` holds `a`" in why(released, files)
+    assert f"`{OTHER}` job `deploy` holds `b`" in why(released, files)
     same = {WORKFLOW: workflow(top=OWNED), OTHER: workflow(top=OWNED)}
     assert owned(released, same) == []
     named = "concurrency: staging-${{ github.workflow }}\n"
@@ -300,8 +305,9 @@ def test_a_group_of_the_ref_does_not_own_staging_for_two_branches(
     released: Path,
 ) -> None:
     top = mapping("staging-${{ github.ref }}")
-    [line] = found(released, WORKFLOW, workflow(top=top, on=TWO))
-    assert "one group with no branch name" in line
+    two = {WORKFLOW: workflow(top=top, on=TWO)}
+    assert len(owned(released, two)) == 1
+    assert "one group with no branch name" in why(released, two)
     one = workflow(top=top, job=ONLY_DEVELOP, on=TWO)
     assert found(released, WORKFLOW, one) == []
     assert found(released, WORKFLOW, workflow(top=OWNED, on=TWO)) == []
@@ -322,8 +328,8 @@ def staged_pipeline(test: str = "", more: str = "") -> str:
 def test_a_later_stage_job_with_no_needs_runs_after_the_deploy(
     released: Path,
 ) -> None:
-    [line] = found(released, PIPELINE, staged_pipeline())
-    assert "`journeys` ends" in line
+    assert len(found(released, PIPELINE, staged_pipeline())) == 1
+    assert "`journeys` ends" in why(released, {PIPELINE: staged_pipeline()})
     assert found(released, PIPELINE, staged_pipeline(HELD)) == []
     assert found(released, PIPELINE, staged_pipeline("  needs: []\n")) == []
 
@@ -407,5 +413,5 @@ def test_an_environment_expression_names_the_branch_that_deploys_staging(
         smoke = workflow(
             job=ON_DEPLOY, on=both, environment=f'"{chosen}"', extra=journeys()
         )
-        [line] = found(released, WORKFLOW, smoke)
-        assert "`journeys` ends" in line
+        assert len(found(released, WORKFLOW, smoke)) == 1
+        assert "`journeys` ends" in why(released, {WORKFLOW: smoke})
