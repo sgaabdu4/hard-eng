@@ -337,26 +337,52 @@ fn an_address_with_an_unknown_archive_kind_is_refused_before_any_download()
 }
 
 #[test]
-fn the_only_program_tools_are_the_pinned_bun_and_browser_releases() -> Result<(), Box<dyn Error>> {
+fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>> {
     let lock = embedded_lock()?;
     assert_eq!(
         lock.tools.keys().collect::<Vec<_>>(),
-        ["agent-browser", "bun", "kingfisher", "osv-scanner"]
+        ["agent-browser", "bun", "fallow", "kingfisher", "osv-scanner"]
     );
-    let browser = &lock.tools["agent-browser"];
-    for (platform, package) in [
-        ("linux-x64", "cli-linux-x64-gnu"),
-        ("darwin-arm64", "cli-darwin-arm64"),
+    for (name, scope, platform, package, binary) in [
+        (
+            "agent-browser",
+            "agent-browser",
+            "linux-x64",
+            "cli-linux-x64-gnu",
+            "bin/agent-browser",
+        ),
+        (
+            "agent-browser",
+            "agent-browser",
+            "darwin-arm64",
+            "cli-darwin-arm64",
+            "bin/agent-browser",
+        ),
+        (
+            "fallow",
+            "fallow-cli",
+            "linux-x64",
+            "linux-x64-gnu",
+            "fallow",
+        ),
+        (
+            "fallow",
+            "fallow-cli",
+            "darwin-arm64",
+            "darwin-arm64",
+            "fallow",
+        ),
     ] {
-        let entry = browser.platforms.get(platform).ok_or("platform missing")?;
+        let tool = &lock.tools[name];
+        let entry = tool.platforms.get(platform).ok_or("platform missing")?;
         assert_eq!(
             entry.url,
             format!(
-                "https://registry.npmjs.org/@agent-browser/{package}/-/{package}-{}.tgz",
-                browser.version
+                "https://registry.npmjs.org/@{scope}/{package}/-/{package}-{}.tgz",
+                tool.version
             )
         );
-        assert_eq!(entry.binary, "bin/agent-browser");
+        assert_eq!(entry.binary, binary);
     }
     let tool = &lock.tools["bun"];
     for (platform, archive) in [
