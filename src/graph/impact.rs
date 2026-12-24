@@ -319,7 +319,7 @@ fn visit(
     }
 }
 
-fn literal(text: &str) -> Option<&str> {
+pub(crate) fn literal(text: &str) -> Option<&str> {
     let quote = text.chars().next()?;
     let value = text.strip_prefix(quote)?.strip_suffix(quote)?;
     (matches!(quote, '\'' | '"') && !value.contains([quote, '\\', '$'])).then_some(value)
