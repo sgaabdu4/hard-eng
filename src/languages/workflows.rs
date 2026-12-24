@@ -1,4 +1,6 @@
-use super::{Files, Run, Told, Tools, actions, agrees, report, switch_offs, text_of};
+use super::{
+    Files, Run, Told, Tools, actions, agrees, report, started_files, switch_offs, text_of,
+};
 use crate::git;
 use crate::report::Location;
 use crate::work::{CheckError, has_modules_folder, io, path_args};
@@ -111,7 +113,7 @@ pub(super) fn judge(
     let own = files
         .judged
         .iter()
-        .filter(|path| !SETTINGS.contains(&path.as_str()));
+        .filter(|path| is_workflow(path) || is_action(path));
     let own = own.filter(|path| git::is_project_file(run.root, path));
     let audited: Vec<String> = own.cloned().collect();
     let mut told = Told::default();
@@ -136,6 +138,9 @@ pub(super) fn judge(
     }
     told.findings
         .extend(switch_offs::added_in_steps(run, files)?);
+    let lost = files.judged.iter();
+    told.findings
+        .extend(lost.flat_map(|path| started_files::of(run.root, path)));
     if audited.is_empty() {
         return Ok(told);
     }

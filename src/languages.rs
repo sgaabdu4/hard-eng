@@ -10,6 +10,7 @@ pub(crate) use python_types::hosted_installs;
 mod python_version;
 mod risky_code;
 mod shell;
+mod started_files;
 mod switch_offs;
 mod workflows;
 
@@ -158,7 +159,9 @@ const KINDS: [Kind; 6] = [
         job: jobs::WORKFLOWS,
         reach: Reach::Whole,
         tools: &workflows::TOOLS,
-        is_wanted: |_, path| workflows::is_file(path),
+        is_wanted: |root, path| {
+            workflows::is_file(path) || !started_files::of(root, path).is_empty()
+        },
         known: |_, _| None,
         start: workflows::judge,
     },
