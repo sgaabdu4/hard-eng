@@ -567,6 +567,15 @@ fn record_of(repo: &Repo, job: &str) -> Result<Record, Box<dyn Error>> {
         .ok_or_else(|| format!("no {job} record").into())
 }
 
+fn assert_kept_failure(repo: &Repo, job: &str, is_kept: bool) -> Fine {
+    let record = record_of(repo, job)?;
+    assert_eq!(record.result, Outcome::Failure);
+    let is_hit = matches!(record.evidence, Evidence::StoreHit { .. });
+    assert_eq!(is_hit, is_kept, "{job}");
+    assert!(repo.store().join(record.inputs).exists());
+    Ok(())
+}
+
 fn records_dir(repo: &Repo) -> Result<PathBuf, Box<dyn Error>> {
     ws::single_entry(&repo.records)?.ok_or_else(|| "no records folder".into())
 }
@@ -1057,11 +1066,17 @@ fn a_different_tool_binary_is_a_miss() -> Fine {
         })
     };
     let first = hard_eng::verify::run_as(&options("one")?, Writer::DeveloperMachine {}, None)?;
-    assert!(first.lines.join("\n").contains("miss, stored"), "{first:?}");
+    let is_hit = || -> Result<bool, Box<dyn Error>> {
+        Ok(matches!(
+            record_of(&repo, "js-test")?.evidence,
+            Evidence::StoreHit { .. }
+        ))
+    };
+    assert!(first.passed && !is_hit()?, "{first:?}");
     let same = hard_eng::verify::run_as(&options("one")?, Writer::DeveloperMachine {}, None)?;
-    assert!(same.lines.join("\n").contains("hit, key"), "{same:?}");
+    assert!(same.passed && is_hit()?, "{same:?}");
     let other = hard_eng::verify::run_as(&options("two")?, Writer::DeveloperMachine {}, None)?;
-    assert!(other.lines.join("\n").contains("miss, stored"), "{other:?}");
+    assert!(other.passed && !is_hit()?, "{other:?}");
     Ok(())
 }
 
@@ -1861,16 +1876,14 @@ fn check_jobs_have_no_store_in_ci_or_without_an_install() -> Fine {
 }
 
 #[test]
-fn a_failing_lint_job_always_runs_again() -> Fine {
+fn a_failing_lint_job_is_answered_again_from_the_store() -> Fine {
     let repo = ready("store-lint-failure")?;
     repo.append(LIST, "\nexport var counter = 1;\n")?;
-    for _ in 0..2 {
+    for is_kept in [false, true] {
         let out = repo.told("check")?;
         assert!(!out.status.success());
         assert!(say(&out).contains("eslint(no-var)"));
-        let record = record_of(&repo, "js-lint")?;
-        assert_eq!(record.result, Outcome::Failure);
-        assert!(!repo.store().join(record.inputs).exists());
+        assert_kept_failure(&repo, "js-lint", is_kept)?;
     }
     Ok(())
 }
@@ -1953,16 +1966,14 @@ fn a_new_bun_pin_misses_stored_checks() -> Fine {
 }
 
 #[test]
-fn a_failing_format_job_always_runs_again_and_write_mode_still_fixes_it() -> Fine {
+fn a_failing_format_job_is_answered_again_from_the_store_and_write_mode_still_fixes_it() -> Fine {
     let repo = ready("store-format-failure")?;
     repo.append(LIST, "\nexport const  counter=1\n")?;
-    for _ in 0..2 {
+    for is_kept in [false, true] {
         let out = repo.told("check")?;
         assert!(!out.status.success());
         assert!(say(&out).contains("list.ts format"));
-        let record = record_of(&repo, "js-format")?;
-        assert_eq!(record.result, Outcome::Failure);
-        assert!(!repo.store().join(record.inputs).exists());
+        assert_kept_failure(&repo, "js-format", is_kept)?;
     }
     let out = ws::hard_eng(&repo.root, &["format", "--base", &repo.base])?;
     assert!(out.status.success(), "{}", say(&out));
@@ -2023,7 +2034,7 @@ fn an_ignored_base_can_move_an_equal_paths_mapping_to_a_different_folder() -> Fi
         "settings/base.json",
         r#"{"extends":"./two/config.json"}"#,
     )?;
-    for _ in 0..2 {
+    for is_kept in [false, true] {
         let out = repo.told("check")?;
         assert!(
             !out.status.success() && say(&out).contains("TS2322"),
@@ -2031,9 +2042,8 @@ fn an_ignored_base_can_move_an_equal_paths_mapping_to_a_different_folder() -> Fi
             say(&out)
         );
         let record = record_of(&repo, "js-types")?;
-        assert_eq!(record.result, Outcome::Failure);
         assert_ne!(record.inputs, prior);
-        assert!(!repo.store().join(record.inputs).exists());
+        assert_kept_failure(&repo, "js-types", is_kept)?;
     }
     Ok(())
 }
@@ -3015,6 +3025,7 @@ fn a_warm_flutter_pin_skips_content_reads_but_rechecks_the_whole_installation() 
             .arg(&repo.records)
             .current_dir(&app)
             .env("XDG_DATA_HOME", &repo.xdg)
+            .env("HARD_ENG_STATS", "1")
             .output()
     };
     let watch = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;

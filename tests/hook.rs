@@ -1199,6 +1199,7 @@ fn a_failed_turn_end_is_answered_in_each_session_without_a_start_of_a_tool() -> 
     let mut stored: Value = serde_json::from_slice(&fs::read(&file)?)?;
     stored["key"] = "of another program".into();
     fs::write(&file, stored.to_string())?;
+    fs::remove_dir_all(repo.xdg.join("hard-eng/store"))?;
     next.id = "another program".into();
     needs_a_tool(&next, "another program")?;
     fs::write(&file, "{")?;

@@ -952,7 +952,7 @@ fn a_preload_may_leave_its_package_but_not_the_project() -> Result<(), Box<dyn E
         "[test]\npreload = [\"../../tools/setup.ts\"]\n",
     )?;
     let verify = |repo: &Repo, code: i32| -> Result<String, Box<dyn Error>> {
-        let out = repo.run("verify")?;
+        let out = repo.run_with_env("verify", &[("HARD_ENG_STATS", "1")])?;
         let said = text(&out.stdout) + &text(&out.stderr);
         assert_eq!(out.status.code(), Some(code), "{said}");
         Ok(said)
