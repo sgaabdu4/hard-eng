@@ -405,7 +405,7 @@ fn condition(node: Node<'_>) -> Option<Node<'_>> {
     (!same).then_some(found)
 }
 
-pub fn capped(all: Vec<(String, Fault)>) -> (Vec<(String, Fault)>, usize) {
+fn turns(all: &[(String, Fault)]) -> Vec<usize> {
     let mut groups: BTreeMap<(&str, usize), Vec<usize>> = BTreeMap::new();
     for (index, (file, fault)) in all.iter().enumerate() {
         groups
@@ -414,11 +414,22 @@ pub fn capped(all: Vec<(String, Fault)>) -> (Vec<(String, Fault)>, usize) {
             .push(index);
     }
     let deepest = groups.values().map(Vec::len).max().unwrap_or(0);
-    let taken: BTreeSet<usize> = (0..deepest)
+    (0..deepest)
         .flat_map(|turn| groups.values().filter_map(move |group| group.get(turn)))
-        .take(CAP)
         .copied()
-        .collect();
+        .collect()
+}
+
+/// The faults in turns from each function, so that the first ones are spread over the code.
+pub(crate) fn in_turns(all: Vec<(String, Fault)>) -> Vec<(String, Fault)> {
+    let order = turns(&all);
+    let mut all: Vec<_> = all.into_iter().map(Some).collect();
+    let taken = order.into_iter().filter_map(|at| all.get_mut(at)?.take());
+    taken.collect()
+}
+
+pub fn capped(all: Vec<(String, Fault)>) -> (Vec<(String, Fault)>, usize) {
+    let taken: BTreeSet<usize> = turns(&all).into_iter().take(CAP).collect();
     let left = all.len() - taken.len();
     let kept = all
         .into_iter()

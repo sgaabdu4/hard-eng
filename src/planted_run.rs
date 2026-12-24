@@ -37,6 +37,8 @@ pub(crate) struct Tested {
     pub(crate) stopped: bool,
     peak: u64,
     pub(crate) unread: Option<String>,
+    /// Bun ended before it wrote a report of its cases.
+    is_cut: bool,
     failed_start: bool,
 }
 
@@ -143,7 +145,9 @@ impl Bench<'_> {
     ) -> Result<T, CheckError> {
         let mut before = Vec::new();
         for (file, bytes) in files {
-            let path = self.inside(file)?;
+            let Some(path) = self.place(file) else {
+                continue;
+            };
             let held = match fs::read(&path) {
                 Ok(held) => Some(held),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
@@ -165,21 +169,28 @@ impl Bench<'_> {
         done
     }
 
-    /// A link on the way could lead out of the copy.
-    fn inside(&self, file: &str) -> Result<PathBuf, CheckError> {
+    /// Where a file of the base goes in the copy. `None`: the new code has a folder there, or a file or a link on the way.
+    fn place(&self, file: &str) -> Option<PathBuf> {
         let mut path = self.root.clone();
-        for part in std::path::Path::new(file).components() {
+        let mut parts = std::path::Path::new(file).components().peekable();
+        while let Some(part) = parts.next() {
             let std::path::Component::Normal(name) = part else {
-                return Err(CheckError(format!("{file} is no path in the project")));
+                return None;
             };
             path.push(name);
-            if fs::symlink_metadata(&path).is_ok_and(|found| found.is_symlink()) {
-                return Err(CheckError(format!(
-                    "{file} lies behind a link, so the copy is not written there"
-                )));
+            let Ok(found) = fs::symlink_metadata(&path) else {
+                continue;
+            };
+            let is_right = if parts.peek().is_some() {
+                found.is_dir()
+            } else {
+                found.is_file()
+            };
+            if !is_right {
+                return None;
             }
         }
-        Ok(path)
+        Some(path)
     }
 
     pub(crate) fn text(&self, file: &str) -> Option<String> {
@@ -298,10 +309,14 @@ impl Bench<'_> {
                             ..case
                         }
                     })),
-                    Err(why) => tested.unread = Some(why),
+                    Err(why) => {
+                        tested.unread = Some(why);
+                        tested.is_cut = true;
+                    }
                 },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                     tested.unread = Some("Bun wrote no report".to_owned());
+                    tested.is_cut = true;
                 }
                 Err(error) => return Err(io(error)),
             }
@@ -377,7 +392,9 @@ impl Bench<'_> {
         let tested = self.run(tests, clean.limit, true);
         fs::write(&path, source).map_err(io)?;
         let tested = tested?;
-        let verdict = if tested.stopped || tested.failed().next().is_some() {
+        // The run without the fault wrote a report, so a fault that ends Bun before that is noticed.
+        let is_noticed = tested.stopped || tested.is_cut || tested.failed().next().is_some();
+        let verdict = if is_noticed {
             Verdict::Killed
         } else if let Some(why) = &tested.unread {
             Verdict::NotJudged(why.clone())

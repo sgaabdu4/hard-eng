@@ -10,6 +10,7 @@ use crate::verify::is_test_file;
 use crate::work::{self, CheckError, TempFolder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use cases::{Case, only, removed};
 use gone::{is_code, shim, support, without_gone_imports};
@@ -24,22 +25,29 @@ const SETTINGS: [&str; 5] = [
     "bun.lockb",
 ];
 
+/// A removed test of a whole journey can run much code, so each of the two rounds plants no new fault after this time.
+const ROUND: Duration = Duration::from_secs(30);
+
 type Paths = BTreeSet<String>;
 type Lines = BTreeMap<String, BTreeSet<u32>>;
 type Caught = Vec<(String, Fault, Case)>;
 type Over = BTreeMap<String, Vec<u8>>;
 
 pub fn judge(root: &Path, base: &str, bun: &work::Tool) -> Result<Outcome, CheckError> {
-    judge_loaded(&work::load(root, base)?, bun)
+    Ok(judge_loaded(&work::load(root, base)?, bun)?.0)
 }
 
-pub(crate) fn judge_loaded(loaded: &work::Loaded, bun: &work::Tool) -> Result<Outcome, CheckError> {
+/// Also gives how many faults were not asked about.
+pub(crate) fn judge_loaded(
+    loaded: &work::Loaded,
+    bun: &work::Tool,
+) -> Result<(Outcome, usize), CheckError> {
     if !loaded.has_package {
-        return Ok(Outcome::Pass);
+        return Ok((Outcome::Pass, 0));
     }
     let removed = removed(loaded)?;
     if removed.is_empty() {
-        return Ok(Outcome::Pass);
+        return Ok((Outcome::Pass, 0));
     }
     let units = removed.iter().map(|case| case.file.as_str()).collect();
     planted_run::with_copy(loaded, bun, &units, |bench| {
@@ -49,7 +57,8 @@ pub(crate) fn judge_loaded(loaded: &work::Loaded, bun: &work::Tool) -> Result<Ou
         let old = checkout.path().join(git::prefix(&loaded.root)?);
         let base_files: Paths = loaded.base_files.iter().cloned().collect();
         let base = graph::script_edges(&old, &base_files);
-        Judge::new(loaded, bench, base)?.judge(&removed)
+        let dropped = gone::dropped(&old, &loaded.base_packages, loaded);
+        Judge::new(loaded, bench, base, dropped)?.judge(&removed)
     })
 }
 
@@ -78,6 +87,9 @@ struct Judge<'a> {
     beside: Over,
     findings: BTreeMap<(String, u32), String>,
     clean: BTreeMap<Paths, Clean>,
+    /// The packages that the change takes out of the manifests.
+    dropped: BTreeSet<String>,
+    left: usize,
 }
 
 struct Unjudged(String);
@@ -87,12 +99,13 @@ impl<'a> Judge<'a> {
         loaded: &'a work::Loaded,
         bench: &'a Bench<'a>,
         base: Edges,
+        dropped: BTreeSet<String>,
     ) -> Result<Self, CheckError> {
         let moved: BTreeMap<String, String> = git::renames(&bench.root, &loaded.base, "HEAD")?
             .into_iter()
             .filter(|(old, _)| !bench.files().contains(old) && is_code(old))
             .collect();
-        let support = support(loaded, bench.files(), &moved, &base);
+        let support = support(loaded, bench.files(), &base);
         let mut beside = Over::new();
         for file in &loaded.base_files {
             let name = file.rsplit('/').next().unwrap_or(file);
@@ -120,16 +133,18 @@ impl<'a> Judge<'a> {
             beside,
             findings: BTreeMap::new(),
             clean: BTreeMap::new(),
+            dropped,
+            left: 0,
         })
     }
 
-    fn judge(mut self, removed: &[Case]) -> Result<Outcome, CheckError> {
+    fn judge(mut self, removed: &[Case]) -> Result<(Outcome, usize), CheckError> {
         let outcome = self.verdict(removed)?;
         if let Some(Unjudged(why)) = outcome {
-            return Ok(Outcome::Invalid(format!("{RULE}: {why}")));
+            return Ok((Outcome::Invalid(format!("{RULE}: {why}")), 0));
         }
         if self.findings.is_empty() {
-            return Ok(Outcome::Pass);
+            return Ok((Outcome::Pass, self.left));
         }
         let locations: Vec<Location> = self
             .findings
@@ -141,10 +156,11 @@ impl<'a> Judge<'a> {
                 message: Some(message),
             })
             .collect();
-        Ok(Outcome::Findings {
+        let found = Outcome::Findings {
             count: locations.len(),
             locations,
-        })
+        };
+        Ok((found, self.left))
     }
 
     fn find(&mut self, case: &Case, message: &str) {
@@ -170,7 +186,7 @@ impl<'a> Judge<'a> {
                 .iter()
                 .any(|case| case.name != "(unhandled error)");
             if !loaded || tested.unread.is_some() {
-                if !self.imports_are_gone(file) {
+                if !self.imports_are_gone(file)? {
                     for case in &wanted.cases {
                         self.find(case, "its test file of the base gives no result against the new code, although no code that it imports changed");
                     }
@@ -256,8 +272,16 @@ impl<'a> Judge<'a> {
             .over(&over, || self.bench.run(&tests, Limit::NONE, false))
     }
 
-    fn imports_are_gone(&self, file: &str) -> bool {
+    fn imports_are_gone(&self, file: &str) -> Result<bool, CheckError> {
         let used = self.base.sources(Paths::from([file.to_owned()]));
+        if !self.dropped.is_empty() {
+            let used: Vec<&str> = used.iter().map(String::as_str).collect();
+            for bytes in git::bytes_at(&self.loaded.root, &self.loaded.base, &used)? {
+                if String::from_utf8(bytes).is_ok_and(|text| gone::names(&text, &self.dropped)) {
+                    return Ok(true);
+                }
+            }
+        }
         let changed: BTreeSet<&str> = self
             .loaded
             .changes
@@ -269,12 +293,8 @@ impl<'a> Judge<'a> {
             .iter()
             .any(|path| is_code(path) && changed.contains(path.as_str()));
         let unread = !used.is_disjoint(&self.base.unknown);
-        gone || unread
-            && self
-                .loaded
-                .changes
-                .iter()
-                .any(|change| change.deleted && is_code(&change.path))
+        let is_deleted = |change: &git::Change| change.deleted && is_code(&change.path);
+        Ok(gone || unread && self.loaded.changes.iter().any(is_deleted))
     }
 
     fn production(&self, lines: &Lines) -> Lines {
@@ -361,10 +381,18 @@ impl<'a> Judge<'a> {
         let bench = self.bench;
         let caught = bench.over(&over, || self.caught(passing, &tests))?;
         let caught = match caught {
-            Ok(caught) => caught,
+            Ok((caught, left)) => {
+                self.left += left;
+                caught
+            }
             Err(why) => return Ok(Some(why)),
         };
-        for (file, fault, case) in caught {
+        let started = Instant::now();
+        for (number, (file, fault, case)) in caught.into_iter().enumerate() {
+            if number > 0 && started.elapsed() > ROUND {
+                self.left += 1;
+                continue;
+            }
             if self.findings.contains_key(&(case.file.clone(), case.line)) {
                 continue;
             }
@@ -404,7 +432,7 @@ impl<'a> Judge<'a> {
         &self,
         passing: &[Wanted],
         tests: &Paths,
-    ) -> Result<Result<Caught, Unjudged>, CheckError> {
+    ) -> Result<Result<(Caught, usize), Unjudged>, CheckError> {
         let unjudged = |why: &str| {
             Ok(Err(Unjudged(format!(
                 "the removed tests prove nothing when they run without the others: {why}"
@@ -414,29 +442,37 @@ impl<'a> Judge<'a> {
             Ok(clean) => clean,
             Err(why) => return unjudged(&why),
         };
-        let mut found = Vec::new();
+        let mut all = Vec::new();
         for (file, lines) in self.production(&clean.tested.lines) {
             let source = self.bench.text(&file);
             let Some(Ok(faults)) = source.map(|source| planted::faults(&file, &source, &lines))
             else {
                 return unjudged(&format!("{file} does not parse"));
             };
-            for fault in faults {
-                let (verdict, tested) = self.bench.planted(&file, &fault, tests, &clean)?;
-                match verdict {
-                    Verdict::Survived => {}
-                    Verdict::NotJudged(why) => return unjudged(&why),
-                    Verdict::Killed => {
-                        let named = tested.failed().find_map(|failed| {
-                            passing
-                                .iter()
-                                .filter(|wanted| Some(&wanted.file) == failed.file.as_ref())
-                                .find_map(|wanted| wanted.case_on(failed.line))
-                        });
-                        let first = passing.iter().find_map(|wanted| wanted.cases.first());
-                        if let Some(case) = named.or(first) {
-                            found.push((file.clone(), fault, case.clone()));
-                        }
+            all.extend(faults.into_iter().map(|fault| (file.clone(), fault)));
+        }
+        let mut found = Vec::new();
+        let mut left = all.len();
+        let started = Instant::now();
+        for (file, fault) in planted::in_turns(all).into_iter().take(planted::CAP) {
+            if started.elapsed() > ROUND {
+                break;
+            }
+            left -= 1;
+            let (verdict, tested) = self.bench.planted(&file, &fault, tests, &clean)?;
+            match verdict {
+                Verdict::Survived => {}
+                Verdict::NotJudged(why) => return unjudged(&why),
+                Verdict::Killed => {
+                    let named = tested.failed().find_map(|failed| {
+                        passing
+                            .iter()
+                            .filter(|wanted| Some(&wanted.file) == failed.file.as_ref())
+                            .find_map(|wanted| wanted.case_on(failed.line))
+                    });
+                    let first = passing.iter().find_map(|wanted| wanted.cases.first());
+                    if let Some(case) = named.or(first) {
+                        found.push((file, fault, case.clone()));
                     }
                 }
             }
@@ -444,6 +480,6 @@ impl<'a> Judge<'a> {
         if self.bench.clean(tests)?.is_err() {
             return unjudged("they fail after the faults also without one");
         }
-        Ok(Ok(found))
+        Ok(Ok((found, left)))
     }
 }
