@@ -62,8 +62,13 @@ impl Lab {
     }
 
     fn brief(&self) -> Result<String, Box<dyn Error>> {
+        self.review(&[])
+    }
+
+    fn review(&self, more: &[&str]) -> Result<String, Box<dyn Error>> {
         let out = command::program()?
             .args(["review", "--base", "main"])
+            .args(more)
             .env("XDG_DATA_HOME", self.top.join("data"))
             .env("HOME", "/absent/home")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -303,6 +308,22 @@ fn code_that_only_looks_like_a_model_call_is_not_asked_about() -> Tested {
                 "import OpenAI from \"openai\";\n// client.responses.create({ model })\nexport const text = \"client.responses.create({ model })\";\n",
             ),
             (
+                "src/fake.ts",
+                "import OpenAI from \"openai-fake\";\nc.responses.create(request);\n",
+            ),
+            (
+                "src/paid.ts",
+                "export const isPaid = (url: URL) =>\n  url.hostname === \"api.anthropic.com\" && url.pathname === \"/v1/messages\";\n",
+            ),
+            (
+                "app/paid.py",
+                "def is_paid(host, path):\n    return host == \"api.openai.com\" and path == \"/v1/responses\"\n",
+            ),
+            (
+                "lib/paid.dart",
+                "bool isPaid(Uri url) =>\n    url.host == 'api.openai.com' && url.path == '/v1/responses';\n",
+            ),
+            (
                 "src/usage.ts",
                 "export const usage = () => fetch(\"https://api.anthropic.com/api/oauth/usage\");\n",
             ),
@@ -345,6 +366,171 @@ fn only_an_added_line_of_the_call_or_of_a_long_text_beside_it_counts() -> Tested
         places,
         [format!("src/a.ts:6 (chat.completions.create), {NO_EVAL}")]
     );
+    Ok(())
+}
+
+fn changes(name: &str, cases: &[(&str, &str, &str, &str, u32, &str)]) -> Tested {
+    let lab = Lab::new(name, &[])?;
+    for (number, (path, text, old, new, line, what)) in cases.iter().enumerate() {
+        lab.git(&["switch", "-q", "-C", "main", "main"])?;
+        lab.commit(&[(path, text)])?;
+        lab.git(&["switch", "-q", "-C", &format!("case-{number}")])?;
+        let changed = text.replacen(old, new, 1);
+        assert_ne!(&changed, text);
+        lab.commit(&[(path, &changed)])?;
+        let wanted = match line {
+            0 => Vec::new(),
+            _ => vec![format!("{path}:{line} ({what}), {NO_EVAL}")],
+        };
+        assert_eq!(lab.places()?, wanted, "{changed}");
+    }
+    Ok(())
+}
+
+const VALUE: &str = "value for responses.create";
+
+#[test]
+fn a_model_a_setting_or_a_message_outside_of_the_call_counts() -> Tested {
+    let kit = "import OpenAI from \"openai\";\n";
+    let constant = format!(
+        "{kit}const MODEL = \"gpt-a\";\nconst TEMP = 0;\nexport const a = (input: string) =>\n  c.responses.create({{ model: MODEL, temperature: TEMP, input }});\n"
+    );
+    let object = format!(
+        "{kit}export async function a(input: string) {{\n  const params = {{\n    model: \"gpt-a\",\n    input,\n  }} as const;\n  return c.responses.create(params);\n}}\n"
+    );
+    let messages = format!(
+        "{kit}export async function a(content: string) {{\n  const system = \"Answer in one line.\";\n  const input = [{{ role: \"system\", content: system }}, {{ role: \"user\", content }}];\n  return c.responses.create({{ model, input }});\n}}\n"
+    );
+    let body = "const body = JSON.stringify({ model: \"gpt-a\" });\nexport const a = () => fetch(\"https://api.openai.com/v1/responses\", { body });\n";
+    let python = "from openai import OpenAI\n\nMODEL = \"gpt-a\"\n\n\ndef a(text):\n    params = {\"model\": MODEL}\n    return OpenAI().responses.create(**params, input=text)\n";
+    changes(
+        "model-values",
+        &[
+            ("src/a.ts", &constant, "gpt-a", "gpt-b", 2, VALUE),
+            ("src/b.ts", &constant, "TEMP = 0", "TEMP = 1", 3, VALUE),
+            ("src/c.ts", &object, "gpt-a", "gpt-b", 4, VALUE),
+            ("src/d.ts", &messages, "one line", "two lines", 3, VALUE),
+            (
+                "src/e.ts",
+                body,
+                "gpt-a",
+                "gpt-b",
+                1,
+                "value for model address",
+            ),
+            ("app/a.py", python, "gpt-a", "gpt-b", 3, VALUE),
+        ],
+    )
+}
+
+#[test]
+fn a_model_that_is_named_where_the_kit_makes_its_client_counts() -> Tested {
+    let web = "import { GoogleGenerativeAI } from \"@google/generative-ai\";\nconst model = new GoogleGenerativeAI(key).getGenerativeModel({ model: \"gemini-a\" });\nexport const a = (text: string) => model.generateContent(text);\n";
+    let dart = "import 'package:firebase_ai/firebase_ai.dart';\n\nclass Reply {\n  static const _name = 'gemini-a';\n  final _config = GenerationConfig(temperature: 0);\n  late final model = FirebaseAI.googleAI().generativeModel(\n    model: _name,\n    generationConfig: _config,\n  );\n}\n";
+    let value = "value for generativeModel";
+    changes(
+        "model-clients",
+        &[
+            (
+                "src/a.ts",
+                web,
+                "gemini-a",
+                "gemini-b",
+                2,
+                "getGenerativeModel",
+            ),
+            ("lib/a.dart", dart, "gemini-a", "gemini-b", 4, value),
+            (
+                "lib/b.dart",
+                dart,
+                "temperature: 0",
+                "temperature: 1",
+                5,
+                value,
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_value_that_the_call_does_not_use_or_that_is_read_at_run_time_is_silent() -> Tested {
+    let file = "import OpenAI from \"openai\";\nconst LIMIT = 4;\nexport async function a(request: Request) {\n  const input = await request.text();\n  const model = \"near\";\n  return c.responses.create({ model, input, tools: [() => LIMIT] });\n}\nexport function b() {\n  const model = \"other\";\n  return model;\n}\n";
+    let cast = "import OpenAI from \"openai\";\nconst model = env.A as string;\nc.responses.create({ model });\n";
+    let around = "run(\"first\", () => {\n  fetch(\"https://api.openai.com/v1/responses\", { body });\n});\n";
+    let key =
+        "from openai import OpenAI\n\ninput = \"near\"\nOpenAI().responses.create(input=text)\n";
+    let outer = file.replace("const LIMIT = 4;", "const model = \"far\";");
+    changes(
+        "model-other-values",
+        &[
+            ("src/a.ts", file, "LIMIT = 4", "LIMIT = 5", 0, ""),
+            ("src/b.ts", file, "request.text()", "request.json()", 0, ""),
+            ("src/c.ts", file, "\"other\"", "\"another\"", 0, ""),
+            ("src/d.ts", &outer, "\"far\"", "\"further\"", 0, ""),
+            ("src/e.ts", &outer, "\"near\"", "\"nearer\"", 5, VALUE),
+            ("src/f.ts", cast, "env.A", "env.B", 0, ""),
+            ("src/g.ts", around, "\"first\"", "\"second\"", 0, ""),
+            ("app/a.py", key, "\"near\"", "\"far\"", 0, ""),
+        ],
+    )
+}
+
+#[test]
+fn an_address_in_two_parts_and_an_import_with_a_longer_path_count() -> Tested {
+    asks_about(
+        "model-parts",
+        &[
+            (
+                "lib/a.dart",
+                "final chat = http.post(\n  Uri.https('api.openai.com', '/v1/responses'),\n);\n",
+                1,
+                "model address",
+            ),
+            (
+                "src/a.ts",
+                "import OpenAI from \"openai/index.mjs\";\nexport const a = () => c.responses.create(request);\n",
+                2,
+                "responses.create",
+            ),
+            (
+                "src/b.ts",
+                "const ai = await import(\"openai\");\nexport const a = () => c.responses.create(request);\n",
+                2,
+                "responses.create",
+            ),
+        ],
+    )?;
+    let split = "const BASE = \"https://api.anthropic.com\";\n\nexport const a = (body: string) =>\n  fetch(`${BASE}/v1/messages`, { headers: { \"x-version\": \"1\" }, body });\n";
+    changes(
+        "model-parts-changed",
+        &[
+            ("src/c.ts", split, "\"1\"", "\"2\"", 4, "model address"),
+            (
+                "src/d.ts",
+                "const BASE = \"https://api.example.com\";\nfetch(`${BASE}/v1/messages`);\n",
+                "example",
+                "other",
+                0,
+                "",
+            ),
+        ],
+    )
+}
+
+/// Each address climbed to the top before, so this took minutes.
+#[test]
+fn many_addresses_inside_each_other_are_read_at_once() -> Tested {
+    let deep = 2000;
+    let text = format!(
+        "export const a = {}1{};\n",
+        "f(\"x/chat/completions\", ".repeat(deep),
+        ")".repeat(deep)
+    );
+    let lab = Lab::new("model-deep", &[])?;
+    lab.commit(&[("src/a.ts", &text)])?;
+    let start = std::time::Instant::now();
+    assert_eq!(lab.places()?.len(), 1);
+    assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
     Ok(())
 }
 
@@ -399,5 +585,30 @@ fn a_change_with_no_model_call_has_no_word_of_it_in_the_brief() -> Tested {
     lab.commit(&[("src/other.ts", "export const other = 1;\n")])?;
     let brief = lab.brief()?;
     assert!(!brief.contains(START), "{brief}");
+    Ok(())
+}
+
+#[test]
+fn a_later_round_asks_only_about_its_own_lines() -> Tested {
+    let lab = Lab::new("model-later", &[])?;
+    lab.commit(&[("src/a.ts", CHAT)])?;
+    let brief = lab.brief()?;
+    let (_, rest) = brief
+        .split_once("With no defect, reply ")
+        .ok_or("no form")?;
+    let (reply, _) = rest.split_once(". `diff` is").ok_or("no end of the form")?;
+    let (_, end) = brief.rsplit_once("\nEnd mark: ").ok_or("no end mark")?;
+    let end = end.lines().next().ok_or("no word of the end mark")?;
+    let file = lab.top.join("reply.json");
+    fs::write(&file, reply.replace("<end mark>", end))?;
+    let file = hard_eng::git::path_text(&file)?.to_owned();
+    let said = lab.review(&["--reply", &file])?;
+    assert!(said.starts_with("hard-eng review: clean\n"), "{said}");
+    lab.commit(&[("src/b.ts", CHAT)])?;
+    let places = lab.places()?;
+    assert_eq!(
+        places,
+        [format!("src/b.ts:5 (chat.completions.create), {NO_EVAL}")]
+    );
     Ok(())
 }
