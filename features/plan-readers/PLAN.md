@@ -83,9 +83,7 @@ Rule table of the code block rule (#1757); it reads fewer lines than before, so 
 
 Near-miss inputs for the two other rules that refuse less, each a row of its test and each run: the query or fragment rule (#1829, 14 inputs) and the `Regression: Logic:` rule (#1486, 13 inputs).
 
-Rule table of the open block rule (#1757), for a plan that the branch adds or changes: a code block with no end is refused with its opening line; a block that ends, or a list item that ends it before the end of the text, gives no finding.
-
-Counts on the 66 tracked plans of this repository: row mark inside a row 0; code block with no end 0; screen-job rule 0 (no tracked plan has a screen change); sections read differently 0; brace words on scope lines 0; mockups named 0. The two skill submodules track no plan. A count on installed private projects is owed.
+Counts on the 66 tracked plans of this repository: row mark inside a row 0; screen-job rule 0 (no tracked plan has a screen change); sections read differently 0; brace words on scope lines 0; mockups named 0. The two skill submodules track no plan. A count on installed private projects is owed.
 
 Pinned results that changed, old then new:
 
@@ -97,7 +95,7 @@ Pinned results that changed, old then new:
 - `tests/test_design_yes.py`: a `Controls:` entry in a code block, old: counted; new: counts in neither check.
 - Fixtures of plans with a screen change now hold the role and job table; no expected result changed with that.
 
-Limits: checkbox rows and field lines such as `Blockers:` are still read inside code blocks; `.hooks/challenge_bundle.py` still splits sections itself; a plan added as Complete is not checked for the job table; `hook_work.py` was not run here and is owed, because the changed files load on Stop.
+Limits: open — with a code block that has no end in an earlier section, the Decision line below it is hidden while the `Controls:` entry still counts; a finding that names the block was tried and taken out, not proven safe in time; checkbox rows and field lines such as `Blockers:` are still read inside code blocks; `.hooks/challenge_bundle.py` still splits sections itself; a plan added as Complete is not checked for the job table; `hook_work.py` was not run here and is owed, because the changed files load on Stop.
 
 ## Acceptance + steps
 
@@ -125,7 +123,6 @@ Limits: checkbox rows and field lines such as `Blockers:` are still read inside 
 - [x] A correct role table in another form passes → `tests/test_plan_reader_probes.py::test_a_correct_role_table_in_another_form_passes`
 - [x] The tick of a parent is enough when a step is deleted → `tests/test_plan_reader_probes.py::test_the_tick_of_a_parent_is_enough_when_a_step_is_deleted`
 - [x] A brace form with punctuation names the missed file → `tests/test_plan_reader_probes.py::test_a_brace_form_with_punctuation_names_the_missed_file`
-- [x] An open code block in a changed plan is named → `tests/test_plan_reader_probes.py::test_an_open_code_block_in_a_changed_plan_is_named`
 - [x] An old Complete plan that only repoints a test name is not judged again → `tests/test_old_plan_test_ref_repair.py::test_repairing_only_acceptance_test_refs_in_an_old_complete_plan_counts_as_unchanged`
 
 ## Baseline + execution

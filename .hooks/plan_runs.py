@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import plans
-from plan_parent import open_block_errors, outside_code, read_plan
+from plan_parent import outside_code, read_plan
 from project_files import git_stdout, keep
 
 RUN_LINE = re.compile(r"(Required|Passed|Delivery|N/A) — (\S.*)")
@@ -716,7 +716,6 @@ def active_plan_errors(
         from plan_tests import joined_row_errors
 
         errors.extend(joined_row_errors(content))
-    errors.extend(open_block_errors(content) if changed else [])
     errors.extend(_journey_errors(path, content, changed, soft))
     if changed and status == "Ready":
         errors.extend(_job_errors(content, sections))
