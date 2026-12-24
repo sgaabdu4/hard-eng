@@ -4,7 +4,8 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Path, PathBuf};
 
 /// A folder that no other account can open. It is removed on drop, and the next one with the same
-/// prefix removes those that a killed run left: a run holds a lock on its folder while it lives.
+/// prefix removes those that a killed run of the same account left: a run holds a lock on its
+/// folder while it lives.
 pub(crate) struct PrivateFolder {
     path: PathBuf,
     _lock: File,
@@ -13,16 +14,15 @@ pub(crate) struct PrivateFolder {
 impl PrivateFolder {
     pub(crate) fn create(parent: &Path, prefix: &str) -> io::Result<PrivateFolder> {
         fs::create_dir_all(parent)?;
-        remove_abandoned(parent, prefix);
         for _ in 0..100 {
-            let id = (std::process::id(), crate::work::unique());
-            let path = parent.join(format!("{prefix}-{}-{}", id.0, id.1));
+            let path = parent.join(name(prefix, std::process::id(), crate::work::unique()));
             DirBuilder::new().mode(0o700).create(&path)?;
             // Another start can take the folder for an abandoned one before the lock holds.
             if let Ok(lock) = File::open(&path)
                 && lock.try_lock().is_ok()
                 && is_at(&lock, &path)
             {
+                remove_abandoned(parent, prefix, lock.metadata()?.uid());
                 return Ok(PrivateFolder { path, _lock: lock });
             }
         }
@@ -46,13 +46,27 @@ fn is_at(open: &File, path: &Path) -> bool {
     there.is_ok_and(|there| open.metadata().map(id).is_ok_and(|open| open == there))
 }
 
-fn remove_abandoned(parent: &Path, prefix: &str) {
+fn name(prefix: &str, run: u32, id: u128) -> String {
+    format!("{prefix}-{run}-{id}")
+}
+
+fn is_name(found: &str, prefix: &str) -> bool {
+    let rest = found.strip_prefix(prefix).unwrap_or_default();
+    let mut parts = rest.split('-').skip(1);
+    let run = parts.next().and_then(|run| run.parse().ok());
+    let id = parts.next().and_then(|id| id.parse().ok());
+    // The time stands above the lower 64 bits of an ID, so a short number such as a year is none.
+    run.zip(id)
+        .is_some_and(|(run, id): (u32, u128)| id >> 64 > 0 && found == name(prefix, run, id))
+}
+
+fn remove_abandoned(parent: &Path, prefix: &str, account: u32) {
     for entry in fs::read_dir(parent).into_iter().flatten().flatten() {
-        let name = entry.file_name();
-        let rest = name.to_str().and_then(|name| name.strip_prefix(prefix));
-        if rest.is_some_and(|rest| rest.starts_with('-'))
+        let found = entry.file_name();
+        if found.to_str().is_some_and(|found| is_name(found, prefix))
             && entry.file_type().is_ok_and(|kind| kind.is_dir())
             && let Ok(folder) = File::open(entry.path())
+            && folder.metadata().is_ok_and(|one| one.uid() == account)
             && folder.try_lock().is_ok()
         {
             let _ = fs::remove_dir_all(entry.path());
@@ -65,7 +79,7 @@ fn a_folder_that_a_killed_run_left_is_removed_and_one_in_use_stays() -> io::Resu
     let parent = crate::git::temp_dir().join(format!("private-{}", crate::work::unique()));
     let live = PrivateFolder::create(&parent, "copies")?;
     fs::write(live.path().join("file"), "live")?;
-    let killed = parent.join(format!("copies-1-{}", crate::work::unique()));
+    let killed = parent.join(name("copies", 1, crate::work::unique()));
     fs::create_dir_all(killed.join("n"))?;
     let next = PrivateFolder::create(&parent, "copies")?;
     let there = [live.path().join("file"), next.path().into(), killed].map(|one| one.exists());
@@ -105,5 +119,20 @@ fn a_folder_with_a_similar_name_stays() -> io::Result<()> {
         .collect();
     fs::remove_dir_all(&parent)?;
     assert!(lost.is_empty(), "{lost:?} are removed");
+    Ok(())
+}
+
+#[test]
+fn a_folder_of_another_account_stays() -> io::Result<()> {
+    let parent = crate::git::temp_dir().join(format!("private-{}", crate::work::unique()));
+    let killed = parent.join(name("copies", 1, crate::work::unique()));
+    fs::create_dir_all(&killed)?;
+    let own = fs::metadata(&killed)?.uid();
+    remove_abandoned(&parent, "copies", own + 1);
+    let stays = killed.exists();
+    remove_abandoned(&parent, "copies", own);
+    let gone = !killed.exists();
+    fs::remove_dir_all(&parent)?;
+    assert_eq!((stays, gone), (true, true));
     Ok(())
 }
