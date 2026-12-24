@@ -33,7 +33,7 @@ impl Said {
     }
 }
 
-/// A project with no package, so that a run starts no tool but the stand-in of the secret scanner.
+/// A project with no package, so that a run starts only the tools of Python and the stand-in of the secret scanner.
 fn plain(name: &str) -> Result<Repo, Box<dyn Error>> {
     let repo = repo(name, false)?;
     for entry in fs::read_dir(&repo.root)? {
@@ -65,7 +65,7 @@ fn commit(repo: &Repo) -> Result<String, Box<dyn Error>> {
 
 /// Each wait is one finding on a line of its own.
 fn waits(numbers: impl IntoIterator<Item = usize>) -> String {
-    let mut text = "from playwright.sync_api import Page\n".to_owned();
+    let mut text = "page = __import__(\"playwright\")\n".to_owned();
     for number in numbers {
         let _ = writeln!(text, "page.wait_for_timeout({number})");
     }
@@ -73,6 +73,10 @@ fn waits(numbers: impl IntoIterator<Item = usize>) -> String {
 }
 
 fn start(repo: &Repo, words: &[&str], env: &[(&str, &str)]) -> Result<Said, Box<dyn Error>> {
+    let tools = repo.xdg.join("hard-eng/tools");
+    if !tools.exists() {
+        ws::command::link_tools(&tools)?;
+    }
     let out = ws::program()?
         .args(words)
         .env("XDG_DATA_HOME", &repo.xdg)
@@ -203,11 +207,23 @@ fn a_second_equal_line_is_a_second_finding_and_no_first_count_rises() -> Fine {
     Ok(())
 }
 
+/// `dart format` of a stand-in that finds each file well formed.
+const FORMATTED: &str = r#"if [ "$2" = format ]; then
+  for file in "$@"; do
+    [ ! -f "$file" ] || printf '{"path":"%s","source":"%s"}\n' "$file" "$(awk '{ printf "%s\\n", $0 }' "$file")"
+  done
+  exit 0
+fi
+"#;
+
 /// A Dart app whose analyzer is this script.
 fn dart_app(name: &str, script: &str) -> Result<(Repo, String), Box<dyn Error>> {
     let repo = plain(name)?;
     put(&repo, "pubspec.yaml", "name: app\n")?;
     put(&repo, "lib/a.dart", "void main() {\n  call();\n}\n")?;
+    let list = "{\"configVersion\":2,\"packages\":[{\"name\":\"app\",\"rootUri\":\"../\",\"packageUri\":\"lib/\",\"languageVersion\":\"3.0\"}]}";
+    put(&repo, ".dart_tool/package_config.json", list)?;
+    put(&repo, ".gitignore", ".dart_tool/\n")?;
     commit(&repo)?;
     let sdk = repo.root.with_file_name("sdk");
     fs::create_dir_all(sdk.join("bin"))?;
@@ -222,7 +238,7 @@ fn dart_app(name: &str, script: &str) -> Result<(Repo, String), Box<dyn Error>> 
 
 fn analyzer(sdk: &Path, script: &str) -> Fine {
     let dart = sdk.join("bin/dart");
-    fs::write(&dart, format!("#!/bin/sh\n{script}"))?;
+    fs::write(&dart, format!("#!/bin/sh\n{FORMATTED}{script}"))?;
     Ok(fs::set_permissions(
         dart,
         fs::Permissions::from_mode(0o755),
@@ -283,13 +299,9 @@ fn a_run_with_a_failing_tool_stores_nothing_and_names_the_job() -> Fine {
 fn a_run_that_an_input_changed_is_stopped_also_when_it_found_something() -> Fine {
     let script = format!("{FOUND}echo x >> \"$(dirname \"$0\")/../notes\"\nexit 3\n");
     let (repo, path) = dart_app("old-changed", &script)?;
-    let list = "{\"configVersion\":2,\"packages\":[{\"name\":\"app\",\"rootUri\":\"../\",\"packageUri\":\"lib/\",\"languageVersion\":\"3.0\"}]}";
-    put(&repo, ".dart_tool/package_config.json", list)?;
-    put(&repo, ".gitignore", ".dart_tool/\n")?;
-    commit(&repo)?;
     let said = whole_with(&repo, &[("PATH", &path)])?;
     assert!(
-        said.has("stopped: hard-eng: an analyzer input changed during the run"),
+        said.has("stopped: dart-analyze: a file changed during the run, so no record was written"),
         "{}",
         said.text
     );
@@ -430,7 +442,11 @@ fn findings(repo: &Repo, [readme, shell, waited]: [u64; 3]) -> Fine {
     for number in 0..10 {
         let file = repo.root.join(format!("tests/test_{number}.sh"));
         if number < shell {
-            put(repo, &format!("tests/test_{number}.sh"), "exit 0\n")?;
+            put(
+                repo,
+                &format!("tests/test_{number}.sh"),
+                "#!/bin/sh\nexit 0\n",
+            )?;
         } else if file.exists() {
             fs::remove_file(file)?;
         }
@@ -1146,11 +1162,11 @@ fn present_files_with_no_stored_run_are_not_known_also_when_the_base_owes_nothin
 #[test]
 fn a_file_name_cannot_send_a_control_character() -> Fine {
     let repo = plain("old-names")?;
-    put(&repo, "tests/a\u{1b}[31m.py", &waits(1..=2))?;
+    put(&repo, "tests/test_a\u{1b}[31m.sh", "#!/bin/sh\nexit 0\n")?;
     let base = started(&repo)?;
     let said = old(&repo, &["--base", &base])?;
     assert!(
-        said.has(&format!("tests/a [31m.py:2 {WAITS}")),
+        said.has(&format!("tests/test_a [31m.sh {SHELL}")),
         "{:?}",
         said.text
     );
@@ -1176,7 +1192,7 @@ fn the_space_around_a_line_is_no_part_of_a_finding() -> Fine {
     let repo = plain("old-space")?;
     put(&repo, "tests/pages.py", &waits([1, 2]))?;
     let base = started(&repo)?;
-    let inside = "from playwright.sync_api import Page\nif True:\n    page.wait_for_timeout(1)\n    page.wait_for_timeout(2)\n";
+    let inside = "page = __import__(\"playwright\")\nif True:\n    page.wait_for_timeout(1)\n    page.wait_for_timeout(2)\n";
     put(&repo, "tests/pages.py", inside)?;
     whole(&repo)?;
     let said = old(&repo, &["--base", &base])?;

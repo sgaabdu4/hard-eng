@@ -94,11 +94,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
 
 /// Why the jobs ended before their end, or why their results do not count. A run with findings tells it in one of its lines.
 fn cut(line: &str) -> Option<String> {
-    const CHANGED: [&str; 2] = [
-        "a file changed during the run, so no record was written",
-        "an analyzer input changed during the run",
-    ];
-    if CHANGED.iter().any(|end| line.ends_with(end)) {
+    if line.ends_with("a file changed during the run, so no record was written") {
         return Some(line.to_owned());
     }
     ["Digest refused (", "Settings refused ("]

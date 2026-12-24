@@ -474,7 +474,8 @@ impl Run<'_> {
             base: self.base,
             store,
         };
-        let mut key = store.map(|store| (store, inputs.key(|_, _| {})));
+        // With no store it still tells if an input changed while the analyzer ran.
+        let mut key = inputs.key(|_, _| {});
         let read = |code| {
             placed(
                 report::read(&Format::DartAnalyzer, code, &evidence),
@@ -493,7 +494,7 @@ impl Run<'_> {
             is_moved,
             unused,
         };
-        if let Some((store, Ok(key))) = &key
+        if let (Some(store), Ok(key)) = (store, &key)
             && let Some(outcome) = answered(store, key, root, &evidence, &read)?
         {
             work::stat("result store: hit");
@@ -519,27 +520,25 @@ impl Run<'_> {
         let mut refusal = None;
         let mut seen = BTreeSet::new();
         let after = |file: &Path, packages: &Packages| {
-            if refusal.is_none() {
+            if store.is_some() && refusal.is_none() {
                 refusal = directives(file, root, packages, &mut seen).err();
             }
         };
-        if let Some((_, before @ Ok(_))) = &key
-            && inputs.key(after) != *before
-        {
+        if key.is_ok() && inputs.key(after) != key {
             return Ok(part(outcome, false, true, None));
         }
-        if let (Some(reason), Some((_, key))) = (refusal, &mut key) {
-            *key = Err(reason);
+        if let Some(reason) = refusal {
+            key = Err(reason);
         }
         let place = |key: &String| match outcome {
             Outcome::Pass => Some(key.clone()),
             Outcome::Findings { .. } => Some(failed(key, root)),
             Outcome::Invalid(_) => None,
         };
-        let (note, unused) = match key {
-            None => ("off", None),
-            Some((_, Err(why))) => ("miss", Some(why)),
-            Some((store, Ok(key))) => match place(&key) {
+        let (note, unused) = match (store, key) {
+            (None, _) => ("off", None),
+            (Some(_), Err(why)) => ("miss", Some(why)),
+            (Some(store), Ok(key)) => match place(&key) {
                 Some(place) => {
                     store.save_report(&place, &output.stdout)?;
                     ("miss, stored", None)
