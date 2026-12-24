@@ -1,6 +1,6 @@
 # The shard join reads the stored test times of its own package (#1853)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no person uses a screen; a person or an agent runs a command a
 ## Sources + coverage
 
 Sources: issue #1853 (`1853.md`), read in full
-Reviewer: N/A — one short source.
+Reviewer: N/A — one short source, read by the builder; no second reader checked the coverage.
 Deliverables: None
 
 - #1853, "give the join the same base folder as the split, and add a test with a nested sharded package beside a root package that has stored times": In scope — the join of a nested package does not read the stored times of the root package
@@ -29,9 +29,9 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 
 ## Acceptance + steps
 
-- [ ] Regression: the join of a nested package read the stored times of the root package → `tests/test_shard_times_base.py::test_the_join_reads_the_stored_times_of_the_folder_that_pytest_reports_from`. The fix changes `.hooks/shards.py`, `.hooks/shard_discovery.py`.
-- [ ] Logic: the join of a nested package does not read the stored times of the root package → `tests/test_shard_times_base.py::test_the_join_reads_the_stored_times_of_the_folder_that_pytest_reports_from`
-- [ ] Logic: a package that pytest reports from the root keeps the stored times of the root → `tests/test_shard_times_base.py::test_the_join_reads_the_stored_times_of_the_folder_that_pytest_reports_from`
+- [x] Regression: the join of a nested package read the stored times of the root package → `tests/test_shard_times_base.py::test_the_join_reads_the_stored_times_of_the_folder_that_pytest_reports_from`. The fix changes `.hooks/shards.py`, `.hooks/shard_discovery.py`.
+- [x] Logic: the join of a nested package does not read the stored times of the root package → `tests/test_shard_times_base.py::test_the_join_reads_the_stored_times_of_the_folder_that_pytest_reports_from`
+- [x] Logic: a package that pytest reports from the root keeps the stored times of the root → `tests/test_shard_times_base.py::test_the_join_reads_the_stored_times_of_the_folder_that_pytest_reports_from`
 
 ## Baseline + execution
 
@@ -51,12 +51,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: On this branch, `pytest` on the 10 test files of the changed functions: 546 passed, exit 0.
 E2E: N/A — no user journey; the named tests run the command path.
 Real service: N/A — no outside service is called in the tests.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Escaped bug on the base branch: the join read the times of another package → `tests/test_shard_times_base.py::test_the_join_reads_the_stored_times_of_the_folder_that_pytest_reports_from`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.

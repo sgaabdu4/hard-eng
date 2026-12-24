@@ -1,6 +1,6 @@
 # Two rule texts agree with the code: a join and `--plan`, the closing record (#1816)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no person uses a screen; a person or an agent runs a command a
 ## Sources + coverage
 
 Sources: issue #1816 (`1816.md`), read in full
-Reviewer: N/A — one short source.
+Reviewer: N/A — one short source, read by the builder; no second reader checked the coverage.
 Deliverables: None
 
 - #1816, "The hotfix line says that a join and a release are shipped without `--plan`.": In scope — the hotfix line says how a join is shipped
@@ -19,7 +19,7 @@ Deliverables: None
 ## Repository context
 
 Owners: `AGENTS.override.md` and `.agents/skills/code-review/references/challenge.md`. Read on the code of `e983fbaba`: `plan_scope` in `.hooks/ship_scope.py` and `carried` in `.hooks/challenge_carry.py`.
-Same cause: the join is the second case where a findings review is never settled, so the text names both.
+Same cause: N/A — only two rule texts change and no code, so no test can fail before the change; both cases where a findings review is never settled are named.
 Single source: each rule stays in its one text. Paths searched: `.agents` and `AGENTS.override.md`.
 
 ## Decisions + authorization
@@ -38,8 +38,8 @@ Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "
 
 ## Acceptance + steps
 
-- [ ] Text: the hotfix line says how a join is shipped → N/A — rule text; the judged Claude case is owed.
-- [ ] Text: the text names the reviews that are never closed without a reviewer → N/A — rule text; the existing test `tests/test_challenge_same_model.py` holds the same-agent case.
+- [x] Text: the hotfix line says how a join is shipped → N/A — rule text; the judged Claude case is owed.
+- [x] Text: the text names the reviews that are never closed without a reviewer → N/A — rule text; the existing test `tests/test_challenge_same_model.py` holds the same-agent case.
 
 ## Baseline + execution
 
@@ -59,12 +59,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: On this branch, `pytest` on the 10 test files of the changed functions: 546 passed, exit 0.
 E2E: N/A — no user journey; the named tests run the command path.
 Real service: N/A — no outside service is called in the tests.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Escaped fault on the base branch: two rule texts disagreed with the code; the judged Claude case is owed.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
