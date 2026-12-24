@@ -28,6 +28,12 @@ const NOT_READ: [(&str, &[&str]); 6] = [
 ];
 const NOT_READ_WHY: &str = "the project names no screen folders";
 
+/// Why no check reads this rule.
+pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
+    let is_named = |(name, _): &(&str, _)| *name == rule;
+    NOT_READ.iter().any(is_named).then_some(NOT_READ_WHY)
+}
+
 /// Rules whose findings on real code were mostly wrong in one language. The engine still reads them.
 const OFF: [(&str, &str, &str); 2] = [
     (

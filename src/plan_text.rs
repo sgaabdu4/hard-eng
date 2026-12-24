@@ -1,4 +1,5 @@
 use crate::criteria::{self, Field, Missing, NotIn, Place, Reason};
+use crate::own_rules;
 use crate::plan_run::Kept;
 use crate::prepared::Digests;
 use crate::regression::{self, Run, Side, State};
@@ -55,9 +56,14 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
         Reason::NotRuleId => {
             "is not in the form of a rule ID. Next step: write the ID of a rule that the program holds.".into()
         }
-        Reason::UnknownRule(rule) => format!(
-            "names the rule {rule}, which the program does not hold. Next step: name a rule that it holds, or prove the row with a test."
-        ),
+        Reason::UnknownRule(rule) => match own_rules::why_not_read(rule) {
+            Some(why) => format!(
+                "names the rule {rule}, which no check reads, because {why}. Next step: prove the row with a test."
+            ),
+            None => format!(
+                "names the rule {rule}, which the program does not hold. Next step: name a rule that it holds, or prove the row with a test."
+            ),
+        },
         Reason::NotPlainPath => {
             "is not a plain path. Next step: write the path from the project root, with / between its parts, no . or .. part, and each special byte as %XX.".into()
         }
@@ -166,6 +172,12 @@ pub(crate) fn settled(kept: &Kept) -> &'static str {
             "settled; the base holds the same row and a test of this name. The text of the test changed since the base, and no run shows that it still catches the fault"
         }
     }
+}
+
+pub(crate) fn not_run(file: &str) -> String {
+    format!(
+        "not run: Playwright runs {file}, and no command of hard-eng starts it. Next step: run it yourself, and tell the reviewer the result."
+    )
 }
 
 pub(crate) fn language_fault(file: &str) -> String {

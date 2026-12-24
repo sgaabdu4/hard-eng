@@ -2,6 +2,8 @@ use crate::cli;
 use crate::criteria::{self, Moment, NamedTest, Proof, Reading, Row, RowResult, Verdict};
 use crate::forms;
 use crate::git::{self, TreeHasher};
+use crate::graph;
+use crate::own_rules;
 use crate::plan_text;
 use crate::prepared::Copied;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
@@ -49,7 +51,11 @@ pub(crate) fn run_and_name_copies(
         base: plain(git::files_at(&root, &base, ".")?),
         head,
         rules: if names_a_rule(&text) {
-            Engine::embedded().map_err(CheckError)?.ids()
+            {
+                let mut read = Engine::embedded().map_err(CheckError)?.ids();
+                read.retain(|rule| own_rules::why_not_read(rule).is_none());
+                read
+            }
         } else {
             BTreeSet::new()
         },
@@ -353,9 +359,16 @@ impl Verifying<'_> {
         let proved = self.prove(&head, bun, &asks, (&mut lines, &mut copied))?;
         lines.extend(settled);
         let passed = proved == asks.len();
+        let not_run = self.not_run(&reading);
+        let but = if not_run.is_empty() {
+            ""
+        } else {
+            ", but not the rows that are told as not run"
+        };
+        lines.extend(not_run);
         lines.push(if passed {
             format!(
-                "hard-eng plan: verified {} rows of {} at the commit {head}. A row of another kind than regression names a test or a rule that is there; hard-eng verify and hard-eng check run them.",
+                "hard-eng plan: verified {} rows of {} at the commit {head}. A row of another kind than regression names a test or a rule that is there; hard-eng verify and hard-eng check run them{but}.",
                 reading.rows().len(),
                 self.file
             )
@@ -363,6 +376,29 @@ impl Verifying<'_> {
             "hard-eng plan: not verified. Fix the lines above, commit, then run the same command again.".into()
         });
         Ok((Summary { passed, lines }, copied))
+    }
+
+    /// The rows whose test Playwright runs. No command here starts it.
+    fn not_run(&self, reading: &Reading) -> Vec<String> {
+        let rows: Vec<(usize, &RowResult, &String)> = reading
+            .rows()
+            .iter()
+            .enumerate()
+            .filter_map(|(at, result)| match result {
+                RowResult::Ready(row) => Some((at, result, &test_of(row.proof())?.file)),
+                _ => None,
+            })
+            .collect();
+        let files = &self.trees.head;
+        let read = |file: &str| text_of(self.root, file).ok();
+        if rows.is_empty() || !graph::names_playwright(files, read) {
+            return Vec::new();
+        }
+        let played = graph::played(files, rows.iter().map(|(_, _, file)| *file), read);
+        rows.iter()
+            .filter(|(_, _, file)| played.contains(*file))
+            .map(|(at, row, file)| format!("{}: {}", row_name(*at, row), plan_text::not_run(file)))
+            .collect()
     }
 
     fn judge(&self, reading: &Reading, head: &str) -> Result<Judged, CheckError> {

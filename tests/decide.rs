@@ -2271,7 +2271,8 @@ fn a_stored_pass_that_cannot_be_removed_counts_no_more() -> Result<(), Box<dyn E
             .args(["--moment", "verify"])
             .current_dir(root)
             .output()?;
-        Ok((out.status.success(), text(&out.stderr)))
+        let told = format!("{}{}", text(&out.stdout), text(&out.stderr));
+        Ok((out.status.success(), told))
     };
     let code = root.join("packages/sum/index.ts");
     let kept = fs::read(&code)?;
@@ -2292,23 +2293,25 @@ fn a_stored_pass_that_cannot_be_removed_counts_no_more() -> Result<(), Box<dyn E
             fs::set_permissions(folder, fs::Permissions::from_mode(of_folder))
         };
         modes(file_mode, 0o555)?;
+        let can_write = fs::write(folder.join("new"), "").is_ok();
+        fs::write(&code, "changed")?;
+        let failed = verify();
+        fs::write(&code, &kept)?;
+        let answer = ask_env(&case, &fake, &[], &env);
+        let again = verify();
+        // A folder that stays read-only would stop the next run of this test.
+        modes(0o644, 0o755)?;
         assert!(
-            fs::write(folder.join("new"), "").is_err(),
+            !can_write,
             "this user can still write into a read-only folder"
         );
-        fs::write(&code, "changed")?;
-        let (passed, told) = verify()?;
-        fs::write(&code, &kept)?;
+        let (passed, told) = failed?;
         assert!(!passed);
         let is_locked = file_mode == 0o444;
         let says = "the earlier pass of these files cannot be removed";
         assert_eq!(told.contains(says), is_locked, "{told}");
-        ask_env(&case, &fake, &[], &env)?.line("proof-missing: ")?;
-        if is_locked {
-            let again = verify()?.1;
-            assert!(!again.contains("stored result; no test ran"), "{again}");
-        }
-        modes(0o644, 0o755)?;
+        answer?.line("proof-missing: ")?;
+        assert!(!again?.1.contains("the stored result; no test ran"));
         if !is_locked {
             ask_env(&case, &fake, &[], &env)?.line("proof-missing: ")?;
         }
