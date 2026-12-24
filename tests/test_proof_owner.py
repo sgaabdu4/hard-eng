@@ -111,6 +111,38 @@ def _pending_setup(repository: Path, selected: list[Group], relation: str) -> No
     )
 
 
+def _expect_prerequisites(
+    case: tuple[str, str, str],
+    pkg: str,
+    asked: list[tuple[str, str, str]],
+    out: list[str],
+) -> None:
+    mode, relation, state = case
+    path = f"{pkg}/{TEST}"
+    if mode == "local" and relation == "independent" and state == "passed":
+        assert asked == [("before", "b", f"{TEST}::test_tax")]
+        assert PROVED in out
+    elif mode == "ci" and (
+        relation.startswith("pending-")
+        or (relation == "independent" and state == "passed")
+    ):
+        # #1675: the other group's own install passed in this run, so its proof runs.
+        name = f"{TEST}::test_tax"
+        folder = Path(pkg).name
+        assert asked == [("head", folder, name), ("before", folder, name)]
+        assert PROVED in out
+    else:
+        assert asked == []
+        reason = (
+            "the install or code generation of b failed in this check; a check after it passes proves it"
+            if mode == "local" and relation == "independent"
+            else "a lockfile gate failed in this check; a check in which it passes proves it"
+        )
+        assert _expect(reason, f"{path}::test_tax") == [
+            line for line in out if line.startswith("Hard Eng: regression proof")
+        ]
+
+
 @pytest.mark.parametrize(
     "mode,failure,relation,state",
     [
@@ -197,28 +229,7 @@ def test_proof_prerequisites(
             gate_schedule.CI_LEAVES.clear()
     out = capsys.readouterr().out.splitlines()
     assert out.count(f"  gate failed: a/{failure}") == 1
-    if mode == "local" and relation == "independent" and state == "passed":
-        assert asked == [("before", "b", f"{TEST}::test_tax")]
-        assert PROVED in out
-    elif mode == "ci" and (
-        relation.startswith("pending-")
-        or (relation == "independent" and state == "passed")
-    ):
-        # #1675: the other group's own install passed in this run, so its proof runs.
-        name = f"{TEST}::test_tax"
-        folder = Path(pkg).name
-        assert asked == [("head", folder, name), ("before", folder, name)]
-        assert PROVED in out
-    else:
-        assert asked == []
-        reason = (
-            "the install or code generation of b failed in this check; a check after it passes proves it"
-            if mode == "local" and relation == "independent"
-            else "a lockfile gate failed in this check; a check in which it passes proves it"
-        )
-        assert _expect(reason, f"{path}::test_tax") == [
-            line for line in out if line.startswith("Hard Eng: regression proof")
-        ]
+    _expect_prerequisites((mode, relation, state), pkg, asked, out)
     assert not problems
 
 
