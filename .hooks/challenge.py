@@ -489,7 +489,7 @@ def prompt_for(
         closing_prompt,
         closing_scope,
         history_block,
-        not_extra,
+        more,
         open_bundle,
         open_head,
         open_join_patches,
@@ -528,7 +528,7 @@ def prompt_for(
         if tree
         else f"the change on this branch: `git diff {point} {revision}`"
     )
-    prompt = PROMPT.format(target=target) + not_extra(root, texts)
+    prompt = PROMPT.format(target=target) + more(root, texts, branch or point, revision)
     if branch and branch.startswith(JOIN_CONFLICT):
         prompt += (
             " Inspect the join's merge commits and their parents for hand resolutions."
