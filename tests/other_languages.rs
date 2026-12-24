@@ -84,6 +84,8 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     write(&repo.root, "Sources/App.swift", "let size = 1\n")?;
     write(&repo.root, "main.go", "package main\n")?;
     write(&repo.root, "node_modules/a/a.rb", "")?;
+    write(&repo.root, ".hooks/hard-eng.py", GOOD)?;
+    write(&repo.root, ".hooks/own.py", GOOD)?;
     let owed = said(&repo, "verify", 0)?;
     assert!(owed.contains("no test ran, because the project has no JavaScript package"));
     assert!(
@@ -103,6 +105,10 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
         );
     }
     assert!(!heard.contains("Ruby") && !heard.contains("JavaScript"));
+    fs::remove_file(repo.root.join(".hooks/hard-eng.py"))?;
+    let heard = said(&repo, "check", 0)?;
+    let line = "types or tests: Python, 3 changed files, first .hooks/own.py";
+    assert!(heard.contains(line), "{heard}");
     let owed = said(&repo, "verify", 0)?;
     assert!(
         owed.contains("\n2 passed here, 0 failed, 0 owed\n"),

@@ -9,6 +9,7 @@ use crate::own_format::Split;
 use crate::own_rules;
 use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::rules;
 use crate::store::{Lookup, Store};
 use crate::tools;
 use crate::tsc;
@@ -1044,15 +1045,27 @@ fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key::Disk) -> 
 
 fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckError> {
     const NAME: &str = jobs::SWITCH_OFFS;
+    let is_judged = |path: &str| tsc::is_source(path) && !has_modules_folder(path);
+    let paths: BTreeSet<&str> = all.lines.iter().map(|line| line.path.as_str()).collect();
+    let is_written_by_a_tool = |path: &&str| {
+        let bytes = git::read_project_file(&context.root, path);
+        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        text.is_some_and(|text| rules::is_generated(path, &text))
+    };
+    let generated: BTreeSet<&str> = paths
+        .into_iter()
+        .filter(|path| is_judged(path) && !crate::verify::is_test_file(path))
+        .filter(is_written_by_a_tool)
+        .collect();
     let added: Vec<&AddedLine> = all
         .lines
         .iter()
-        .filter(|line| tsc::is_source(&line.path) && !has_modules_folder(&line.path))
+        .filter(|line| is_judged(&line.path) && !generated.contains(line.path.as_str()))
         .collect();
     let unknown = all
         .unknown
         .iter()
-        .filter(|path| tsc::is_source(path) && !has_modules_folder(path))
+        .filter(|path| is_judged(path))
         .map(|path| {
             serde_json::json!({
                 "file": path,
@@ -1075,7 +1088,8 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .chain(unknown)
         .collect();
     let evidence = context.dir.join("switch-offs-added.evidence.json");
-    let body = serde_json::json!({ "scanned": added.len(), "findings": findings });
+    let body =
+        serde_json::json!({ "scanned": added.len(), "generated": generated, "findings": findings });
     fs::write(&evidence, body.to_string()).map_err(io)?;
     let spec = Format::Json(JsonSpec {
         required: vec![("scanned".into(), JsonType::Number)],
