@@ -1,0 +1,24 @@
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+extend-select = [
+    "ANN",
+    "C901",
+    "PLR0912",
+    "PLR0915",
+    "RUF017",
+    "S102", "S103", "S110", "S112", "S113",
+    "S201", "S202",
+    "S301", "S302", "S306", "S307", "S314", "S315", "S316", "S317", "S318", "S319", "S321", "S323", "S324",
+    "S501", "S502", "S503", "S504", "S505", "S506", "S507", "S508", "S509",
+    "S602", "S604", "S605", "S608", "S609", "S610", "S611", "S612",
+    "S701", "S702", "S704",
+]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
+
+[tool.ruff.lint.pylint]
+max-branches = 12
+max-statements = 50

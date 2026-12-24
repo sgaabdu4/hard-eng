@@ -36,6 +36,7 @@ pub mod host_write;
 pub mod install;
 pub mod jobs;
 pub mod key;
+mod languages;
 pub mod limits;
 pub mod merge;
 mod missing;

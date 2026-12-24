@@ -3,7 +3,7 @@ use crate::own_format::Split;
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{self, CheckError};
-use crate::{covered, foreign, git, graph, jobs, own_rules};
+use crate::{covered, foreign, git, graph, jobs, languages, own_rules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -65,7 +65,12 @@ impl Unread {
             let has_script_job = [jobs::FORMAT, jobs::LINT, jobs::TYPES]
                 .iter()
                 .any(|job| told(job).is_some());
-            if !is_ruled && !(is_dart && has_analyzer) && !(is_script && has_script_job) {
+            let is_other = languages::is_read(root, path, |job| told(job).is_some());
+            if !is_other
+                && !is_ruled
+                && !(is_dart && has_analyzer)
+                && !(is_script && has_script_job)
+            {
                 if path == "bun.lock" && answered(jobs::PACKAGES) {
                 } else if answered(jobs::SECRETS) && git::is_project_file(root, path) {
                     found.by_secrets_only.push(path.clone());
