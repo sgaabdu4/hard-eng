@@ -96,6 +96,19 @@ fn an_unformatted_python_file_is_a_finding_and_the_format_command_repairs_it() -
     );
     assert_eq!(fs::read_to_string(repo.root.join("app.py"))?, NEAT);
     said(&repo, "check", 0)?;
+    let user = "\nprint(ast, sys)\n";
+    write(
+        &repo.root,
+        "app.py",
+        &format!("import sys\nimport ast\n{user}"),
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["app.py:1 I001", "hard-eng format"]);
+    said(&repo, "format", 0)?;
+    let sorted = format!("import ast\nimport sys\n{user}");
+    assert_eq!(fs::read_to_string(repo.root.join("app.py"))?, sorted);
+    write(&repo.root, "app.py", "def broken(:\n")?;
+    has(&said(&repo, "format", 1)?, &["app.py"]);
     Ok(())
 }
 

@@ -310,6 +310,15 @@ fn answer(run: &Run<'_>, kind: &Kind) -> Result<Answer, CheckError> {
     })
 }
 
+/// `hard-eng format` repairs a finding of this job.
+pub(crate) fn is_format(job: &Job) -> bool {
+    let Outcome::Findings { locations, .. } = &job.outcome else {
+        return false;
+    };
+    let is_order = |place: &Location| place.rule.as_deref() == Some(python::IMPORT_ORDER);
+    job.name == jobs::PY_FORMAT || job.name == jobs::PY_LINT && locations.iter().any(is_order)
+}
+
 /// Writes the format of the changed Python files. The answer is one line, or the text of the failure.
 pub(crate) fn format(
     root: &Path,

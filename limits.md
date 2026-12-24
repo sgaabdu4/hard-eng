@@ -548,6 +548,19 @@ The others have limits:
 - `verify` counts a test file whose name or ending has upper case letters, such as `a.test.TS`, because Bun runs it. No job of `check` judges such a file yet: a type fault or a skipped test in it is not found there. `verify` does refuse the skipped test.
 - When an installed package is a link to an ignored folder and a file in that folder is a link again, a change of the last target during the tests is not noticed by `verify`, unless its name makes it an input.
 
+## Limits for Python, shell scripts and workflow files
+
+- Python has no type job and no test job yet, and no job looks for known faults in Python packages.
+- `py-lint` starts no import of the project, so a wrong name in an imported module is not found.
+- `hard-eng setup` does not write the format of Python files.
+- A Python file with no ending is not read. A notebook is not read.
+- A `zsh` script and a script with an ending such as `.zsh` or `.bats` are not judged, because ShellCheck does not read them.
+- An old comment that switches ShellCheck off keeps its effect until its line changes, because ShellCheck cannot be told to pass over it.
+- zizmor starts with no network, so its audits that ask GitHub do not run, for example for an action with a known fault.
+- Two answers of zizmor are left out: a runner of the project, because its label must be in the settings of actionlint, and the `$/` path of an own action, because actionlint 1.7.12 refuses that path.
+- A step of a workflow in Python is not judged. Steps of an `action.yml` get no ShellCheck, because actionlint reads workflows only.
+- Of a change with thousands of files the list can be too long for one start of a program. The job then says so and gives no pass.
+
 ## Limits of the check of a whole project
 
 - `whole` runs no test and measures no coverage. `verify` does that for a change.
