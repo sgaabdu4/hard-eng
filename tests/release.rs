@@ -321,3 +321,77 @@ fn a_lock_that_fetch_would_refuse_is_never_written() -> Tested {
     assert!(!world.dir.join("bad-out/hard-eng-linux-x64.lock").exists());
     Ok(())
 }
+
+fn both(name: &str) -> Result<World, Box<dyn Error>> {
+    let world = World::new(name)?;
+    let address = format!("{ADDRESS}/hard-eng-1.2.3");
+    for platform in ["linux-x64", "darwin-arm64"] {
+        let ran = world.run("pack.sh", &["built", platform, &address, "both"], &[])?;
+        assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    }
+    Ok(world)
+}
+
+#[test]
+fn one_lock_for_both_platforms_is_joined_and_fetched_from() -> Tested {
+    let world = both("release-join")?;
+    let ran = world.run("join.sh", &["hard-eng-1.2.3", "both"], &[])?;
+    assert_eq!((ran.code, ran.err.as_str()), (Some(0), ""));
+    let lock = fs::read_to_string(world.dir.join("both/hard-eng.lock"))?;
+    let starts: Vec<_> = lock.lines().filter_map(|l| l.split(' ').next()).collect();
+    assert_eq!(starts, ["hard-eng-lock", "darwin-arm64", "linux-x64"]);
+    let words = ["both/hard-eng.lock", "tools/hard-eng"];
+    assert_eq!(world.run("fetch.sh", &words, &[])?.code, Some(0));
+    assert_eq!(fs::read_to_string(world.installed())?, PROGRAM);
+    assert!(world.calls().trim_end().ends_with(&format!(
+        "{ADDRESS}/hard-eng-1.2.3/hard-eng-1.2.3-linux-x64.gz"
+    )));
+    Ok(())
+}
+
+#[test]
+fn a_release_that_is_not_whole_is_never_joined() -> Tested {
+    let world = both("release-not-whole")?;
+    let folder = world.dir.join("both");
+    let refused = |tag: &str, reason: &str| -> Tested {
+        let ran = world.run("join.sh", &[tag, "both"], &[])?;
+        assert_eq!(ran.code, Some(1), "{tag}: {}", ran.err);
+        assert!(ran.err.contains(reason), "{}", ran.err);
+        assert!(!folder.join("hard-eng.lock").exists());
+        Ok(())
+    };
+    refused("hard-eng-1.2.4", "does not name")?;
+    refused("hard-eng-0.0.0", "is no version to release")?;
+    refused("v1.2.3", "is no version to release")?;
+    refused("hard-eng-1.2.3/../x", "is no version to release")?;
+
+    let mac = folder.join("hard-eng-darwin-arm64.lock");
+    let line = fs::read_to_string(&mac)?;
+    fs::write(&mac, line.replace("darwin-arm64 ", "linux-x64 "))?;
+    refused("hard-eng-1.2.3", "does not name")?;
+    fs::write(
+        &mac,
+        format!("{line}{}", line.replace("hard-eng-lock 1\n", "")),
+    )?;
+    refused("hard-eng-1.2.3", "does not name")?;
+    fs::remove_file(&mac)?;
+    refused("hard-eng-1.2.3", "there is no")?;
+    fs::write(&mac, &line)?;
+
+    let archive = folder.join("hard-eng-1.2.3-darwin-arm64.gz");
+    let whole = fs::read(&archive)?;
+    let mut changed = whole.clone();
+    changed[whole.len() / 2] ^= 1;
+    fs::write(&archive, changed)?;
+    refused("hard-eng-1.2.3", "has SHA-256")?;
+    fs::write(&archive, &whole)?;
+    let other = line.split(' ').nth(3).ok_or("no program hash")?;
+    fs::write(&mac, line.replace(other, &"0".repeat(64)))?;
+    refused("hard-eng-1.2.3", "has SHA-256")?;
+    fs::write(&mac, &line)?;
+    assert_eq!(
+        world.run("join.sh", &["hard-eng-1.2.3", "both"], &[])?.code,
+        Some(0)
+    );
+    Ok(())
+}
