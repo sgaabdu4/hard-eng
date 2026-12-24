@@ -444,10 +444,10 @@ def planning_feedback(
         if plan_status(content) != "Draft":
             continue
         errors, stuck = _draft_errors(content)
-        if stuck and not selected:
+        if stuck and name not in changed:
             from change_size import held_by_base
 
-            if held_by_base(root, path):
+            if selected or held_by_base(root, path):
                 continue
         noted, holds = design_notice(root, path, errors, stuck)
         if holds or own:
