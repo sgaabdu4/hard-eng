@@ -51,6 +51,7 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 | Line | Mark outside code spans and quotes | Mark only inside them |
 | --- | --- | --- |
 | starts with `Sources:`, `E2E:` or `Real service:` after list, tick and emphasis marks | words are checked | words are checked, because the plan check reads the mark there too |
+| a checkbox row with no test, no requirement ID and no other `N/A — ` | words are checked | words are checked, because the plan check takes the mark as the proof |
 | any other line | words are checked | passes |
 
 A quote opens after a character that is no letter or digit and closes before one, so an inch mark opens no quote. Code spans and quotes are read from left to right.
@@ -65,7 +66,8 @@ What each host gives the Stop hook: Claude Code 2.1.357 gives `background_tasks`
 | a background task or a scheduled wake-up is listed | not held |
 | the log cannot be read, or it holds a call of an MCP tool that watches, subscribes, schedules, triggers, wakes or reminds | not held |
 | the message asks a question | not held |
-| the paragraph waits for the person, such as `once you approve` or `tell me` | not held |
+| the paragraph waits for the person, such as `once you approve` or `tell me`, or lists a plan or steps | not held |
+| the sentence reports a text (`shows`, `reads`, `note`, `label`, `said`) or a habit (`each`, `every`, `always`) | not held |
 | a second Stop of the same turn | not held |
 | a phrase of the closed list, and none of the rows above | held once |
 
@@ -86,18 +88,18 @@ The CI form of a row does not change: existing tests and installed plans hold ro
 
 ## Acceptance + steps
 
-- [ ] #1472: a plan line that holds the skip mark only in a code span or in quotes passes Stop; quoted labels of 1, 2 and 3 characters pair with their own closing quote → `tests/test_plan_skip_marks.py::test_a_line_that_only_names_the_mark_passes`
-- [ ] #1472: a real skip line is held in each form that the plan check reads → `tests/test_plan_skip_marks.py::test_a_real_skip_is_still_held`
-- [ ] #1472: a turn with no skip mark in a plan loads no new module → `tests/test_plan_skip_marks.py::test_the_readers_load_only_for_their_case`
-- [ ] #1472: a message that names a mark in a code span or in quotes is not held → `tests/test_plan_skip_marks.py::test_a_message_that_only_names_the_mark_passes`
-- [ ] #1392: a promise of a later check with nothing registered is held once → `tests/test_turn_promises.py::test_a_promise_with_nothing_registered_is_held`
-- [ ] #1392: Codex and Antigravity are never held by the promise rule, and a registered task, wake-up or watch passes → `tests/test_turn_promises.py::test_what_the_host_shows_decides`
-- [ ] #1392: a near miss of a promise is not held → `tests/test_turn_promises.py::test_a_near_miss_is_not_held`
-- [ ] #1728: a new `Proposal` row with a yes of the user is held when its quoted words are missing or were not given → `tests/test_proposal_owner_words.py::test_a_new_yes_of_the_user_is_compared`
-- [ ] #1798: each text on the real run names the project's own test project before a request to the person; each text says that a name from the agent's own change is no approval → `tests/test_own_test_project.py::test_each_text_names_the_projects_own_test_project_first`
-- [ ] #1798: the rule names the way for a new optional field → `tests/test_own_test_project.py::test_the_rule_names_the_way_for_a_new_field`
+- [x] #1472: a plan line that holds the skip mark only in a code span or in quotes passes Stop; quoted labels of 1, 2 and 3 characters pair with their own closing quote → `tests/test_plan_skip_marks.py::test_a_line_that_only_names_the_mark_passes`
+- [x] #1472: a real skip line is held in each form that the plan check reads → `tests/test_plan_skip_marks.py::test_a_real_skip_is_still_held`
+- [x] #1472: a turn with no skip mark in a plan loads no new module → `tests/test_plan_skip_marks.py::test_the_readers_load_only_for_their_case`
+- [x] #1472: a message that names a mark in a code span or in quotes is not held → `tests/test_plan_skip_marks.py::test_a_message_that_only_names_the_mark_passes`
+- [x] #1392: a promise of a later check with nothing registered is held once → `tests/test_turn_promises.py::test_a_promise_with_nothing_registered_is_held`
+- [x] #1392: Codex and Antigravity are never held by the promise rule, and a registered task, wake-up or watch passes → `tests/test_turn_promises.py::test_what_the_host_shows_decides`
+- [x] #1392: a near miss of a promise is not held → `tests/test_turn_promises.py::test_a_near_miss_is_not_held`
+- [x] #1728: a new `Proposal` row with a yes of the user is held when its quoted words are missing or were not given → `tests/test_proposal_owner_words.py::test_a_new_yes_of_the_user_is_compared`
+- [x] #1798: each text on the real run names the project's own test project before a request to the person; each text says that a name from the agent's own change is no approval → `tests/test_own_test_project.py::test_each_text_names_the_projects_own_test_project_first`
+- [x] #1798: the rule names the way for a new optional field → `tests/test_own_test_project.py::test_the_rule_names_the_way_for_a_new_field`
 - [ ] #1394: HE Build holds one direct line for a blocked item → N/A — rule text; the judged case is owed
-- [ ] #1518: the shared rules hold one line on the source of a fact, within the byte limit → `tests/test_agent_hooks.py::test_shared_agent_rules_stay_within_the_released_size`
+- [x] #1518: the shared rules hold one line on the source of a fact, within the byte limit → `tests/test_agent_hooks.py::test_shared_agent_rules_stay_within_the_released_size`
 - [ ] #1728: the review text tells the reviewer to check quoted words → N/A — rule text; the judged case is owed
 
 ## Baseline + execution
@@ -117,7 +119,13 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: The promise rule read each paragraph of the Markdown files of this repository and its two skill submodules as a last message: 39,207 paragraphs, none held. Claude Code 2.1.357 ran on this machine against a local stand-in for the model and gave 5 Stop inputs; the rule held the 2 with both lists empty and passed the one with a background command and the 2 with a wake-up. A count on installed private projects is owed.
+Attack on #1472: 20 made-up plan lines ran through the reader. One real skip passed: a checkbox row whose only proof was a quoted mark. It is held now. A mark in a code span inside a table row still passes, because the plan check reads no table row.
+Attack on #1392: 57 made-up last messages ran through the rule. Four near misses, a habit and a reported text, were held; they pass now.
+Attack on #1728: a row that only mentioned `AGENTS.md` after another place passed. It is compared now.
+Rule text removed from `AGENTS.md`: `Explain additions in updates` (the line "Before done" asks to report expansion) and `apply publication privacy` in the issue line (the privacy line covers each publication). HE Build lost `continue independent authorized work`, which its new line says directly.
+Two tests of `tests/test_push_text_checks.py` and one smudge test of `tests/test_pr_text_local.py` fail on this machine, on the base commit too.
+The Writing Great Skills Reader did not read the changed texts: the builder may start no agent. That read is owed.
 Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only".
 The judged Claude case is owed; the coordinator thread runs it.
 E2E: N/A — no user journey; the tests run the real Stop entry on a real Git repository.
