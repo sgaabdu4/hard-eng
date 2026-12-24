@@ -156,6 +156,21 @@ fn a_script_gets_production_values_only_when_it_is_merged() -> Tested {
 }
 
 #[test]
+fn a_change_that_names_its_own_branch_as_the_base_merges_no_script() -> Tested {
+    let root = project("live-own-base")?;
+    let default = "refs/remotes/origin/HEAD";
+    let develop = "refs/remotes/origin/develop";
+    git(&root, &["symbolic-ref", default, develop])?;
+    judge(&root, &RUNS[..1], None)?;
+    git(&root, &["checkout", "-q", "-b", "task"])?;
+    let named = "{\"schema_version\": 1, \"base_branch\": \"task\"}";
+    support::write(&root, "hard-eng.json", named)?;
+    git(&root, &["commit", "-qam", "fix"])?;
+    git(&root, &["update-ref", "refs/remotes/origin/task", "HEAD"])?;
+    judge(&root, &RUNS[..1], Some("not on `origin/develop`"))
+}
+
+#[test]
 fn a_script_that_no_commit_holds_never_gets_production_values() -> Tested {
     let root = project("live-inline")?;
     let inline = [
