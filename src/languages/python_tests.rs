@@ -1,6 +1,9 @@
 mod removed;
 
-use super::python::{MANIFEST, is_source, lowest, projects, takes_from_root, test_paths};
+use super::python::{
+    MANIFEST, imported_from_root, is_source, lowest, module_of, projects, takes_from_root,
+    test_paths,
+};
 use super::python_code::{self, Arm, code_of, is_code, is_script, is_settings, is_test_file};
 use super::python_types::{install_step, installed, is_input, lists, needs_packages, workspace};
 use super::{Told, answer_of, is_in_pack, text_of};
@@ -57,6 +60,8 @@ struct Project {
     /// A test file of the base, when the project has no test any more.
     lost: Option<String>,
     is_from_root: bool,
+    /// The modules at the root that its code imports.
+    shared: BTreeSet<String>,
 }
 
 fn all_projects(loaded: &Loaded) -> Vec<Project> {
@@ -65,8 +70,8 @@ fn all_projects(loaded: &Loaded) -> Vec<Project> {
         .listed
         .iter()
         .filter(|path| is_source(path) && is_own(path) && git::is_project_file(root, path));
-    let files: Vec<String> = sources.cloned().collect();
-    let found = projects(root, &files);
+    let sources: Vec<String> = sources.cloned().collect();
+    let found = projects(root, &sources);
     let folders: Vec<&str> = found.keys().map(String::as_str).collect();
     let lost = |folder: &str| {
         let mut before = loaded.base_files.iter();
@@ -86,11 +91,14 @@ fn all_projects(loaded: &Loaded) -> Vec<Project> {
         let lost = if tests.is_empty() { lost(folder) } else { None };
         let is_named = || git::is_project_file(root, &join(folder, MANIFEST));
         if !tests.is_empty() || lost.is_some() || is_named() {
+            let is_from_root = takes_from_root(root, folder, files);
+            let shared = is_from_root.then(|| imported_from_root(root, files, &sources));
             all.push(Project {
                 folder: folder.clone(),
                 tests,
                 lost,
-                is_from_root: takes_from_root(root, folder, files),
+                is_from_root,
+                shared: shared.unwrap_or_default(),
             });
         }
     }
@@ -148,10 +156,10 @@ fn nearest<'a>(folders: &[&'a str], path: &str) -> Option<&'a str> {
 fn owner_of<'a>(projects: &'a [Project], path: &str) -> Option<&'a Project> {
     let folders: Vec<&str> = projects.iter().map(|one| one.folder.as_str()).collect();
     // Code at the root with no test of its own runs in the tests of the folders that import it.
-    let shared = || is_source(path).then(|| projects.iter().find(|one| one.is_from_root));
+    let takes = |one: &&Project| is_source(path) && one.shared.contains(module_of(path));
     match nearest(&folders, path) {
         Some(folder) => projects.iter().find(|one| one.folder == folder),
-        None => shared().flatten(),
+        None => projects.iter().find(takes),
     }
 }
 
@@ -187,9 +195,10 @@ pub(super) fn untested(loaded: &Loaded) -> BTreeSet<String> {
     if !found.is_empty() {
         let projects = all_projects(loaded);
         let is_tested = |path: &String| {
-            let is_free =
-                is_settings(path) && path != "conftest.py" && !path.ends_with("/conftest.py")
-                    || code_of(&loaded.root, path).is_some_and(|code| code.is_migration);
+            let is_free = is_settings(&loaded.root, path)
+                && path != "conftest.py"
+                && !path.ends_with("/conftest.py")
+                || code_of(&loaded.root, path).is_some_and(|code| code.is_migration);
             let owner = owner_of(&projects, path).filter(|_| is_own(path));
             let is_left = |one: &Project| {
                 is_test_file(path)
@@ -209,6 +218,8 @@ struct Report {
     failed: Vec<Place>,
     left_out: Vec<Place>,
     skipped: Vec<Place>,
+    #[serde(default)]
+    used: BTreeSet<String>,
     exit: i32,
 }
 
@@ -217,6 +228,8 @@ struct Place {
     file: String,
     line: Option<u32>,
     said: String,
+    /// A class with tests that no name of pytest fits.
+    class: Option<String>,
 }
 
 /// The Python of a project, with its version and the plugins of pytest that change how the tests run.
@@ -623,18 +636,30 @@ fn each_test_once(places: Vec<Place>) -> Vec<Place> {
     found
 }
 
+/// The test classes that a test of any run is made of. Each run knows its own files only.
+fn used_classes(starts: &[(&Vec<String>, PathBuf)]) -> BTreeSet<String> {
+    let texts = starts
+        .iter()
+        .filter_map(|(_, report)| fs::read(report).ok());
+    let reports = texts.filter_map(|text| serde_json::from_slice::<Report>(&text).ok());
+    reports.flat_map(|report| report.used).collect()
+}
+
 fn read(
     root: &Path,
     folder: &str,
     files: &[String],
     output: &Output,
     report: &Path,
+    used: &BTreeSet<String>,
 ) -> Result<(Vec<Location>, Value), String> {
     let place = shown(folder);
     let text = fs::read(report)
         .map_err(|_| format!("pytest wrote no report for {place}: {}", said(output)))?;
     let raw: Value = serde_json::from_slice(&text).map_err(|error| error.to_string())?;
-    let found = Report::deserialize(&raw).map_err(|error| error.to_string())?;
+    let mut found = Report::deserialize(&raw).map_err(|error| error.to_string())?;
+    let is_used = |one: &Place| one.class.as_ref().is_some_and(|class| used.contains(class));
+    found.left_out.retain(|one| !is_used(one));
     let ended = output.status.code();
     if ended != Some(found.exit) || !matches!(found.exit, 0..=2 | 5) {
         return Err(format!(
@@ -747,13 +772,14 @@ fn run_project(
         }
         ended
     });
+    let used = used_classes(&starts);
     let mut told = Told::default();
     let mut log = Vec::new();
     for ((files, report), output) in starts.iter().zip(ended) {
         let output = output.map_err(|error| CheckError(format!("the tests of Python: {error}")))?;
         log.extend_from_slice(&output.stdout);
         log.extend_from_slice(&output.stderr);
-        match read(run.root, &project.folder, files, &output, report) {
+        match read(run.root, &project.folder, files, &output, report, &used) {
             Ok((findings, raw)) => {
                 told.findings.extend(findings);
                 told.reports.push(raw);
