@@ -20,8 +20,9 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 
 /// Commands that the block for agents leaves out: `whole` and `setup` are for a whole project, `push` is for the Git
 /// hook, `merge` names `delivered` itself, `rows` is for live data, a refusal names `eval`,
-/// `tidy` runs after a merge, and the plan check prints the line of `service`.
-const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>]";
+/// `tidy` runs after a merge, the plan check prints the line of `service`,
+/// and the finding of a project with no local backend names `stack`.
+const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::clean_run::recorded(|| command(args))
@@ -78,6 +79,7 @@ fn command(args: &[String]) -> ExitCode {
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
         ["apps", rest @ ..] => crate::apps::command(rest, pinned_bun),
         ["eval", rest @ ..] => crate::evals_run::command(rest),
+        ["stack", rest @ ..] => crate::stack::command(rest),
         ["screen", rest @ ..] => crate::screen_run::command(rest),
         ["stage", rest @ ..] => crate::stage_run::command(
             rest,

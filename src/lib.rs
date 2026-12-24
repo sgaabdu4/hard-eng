@@ -111,6 +111,7 @@ mod service_run;
 mod settled_review;
 mod setup;
 pub mod small_change;
+mod stack;
 pub mod stage;
 pub mod stage_host;
 pub mod stage_run;

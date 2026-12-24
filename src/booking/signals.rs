@@ -156,6 +156,11 @@ impl Hashing {
         Ok(Self(()))
     }
 
+    /// True after a signal that ends this program when the last guard is dropped.
+    pub(crate) fn is_interrupted(&self) -> bool {
+        active().pending.is_some()
+    }
+
     pub(crate) fn output(mut command: Command) -> io::Result<Output> {
         command
             .process_group(0)
