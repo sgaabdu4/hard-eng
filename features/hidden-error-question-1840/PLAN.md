@@ -1,6 +1,6 @@
 # The review asks about an added line that hides the error of an outside call (#1840)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -52,13 +52,13 @@ The question names at most 20 places and the count of the others.
 
 ## Acceptance + steps
 
-- [ ] Logic: the review asks about an added hidden error of an outside call (#1840, Decision 2, Problem and the database read of Acceptance) → `tests/test_hidden_errors.py::test_the_review_asks_about_an_added_hidden_error`
-- [ ] Logic: the review asks nothing about other code: a JSON or URL parse, a rollback, browser storage, a body, media, a test file; its text is then the same as before (#1840, Decisions 3 and 4, Acceptance) → `tests/test_hidden_errors.py::test_the_review_asks_nothing_about_other_code`
-- [ ] Logic: an old hidden error is asked only when its handler changes (#1840, Decision 3) → `tests/test_hidden_errors.py::test_an_old_hidden_error_is_asked_only_when_its_handler_changes`
-- [ ] Logic: a later round asks only about the new hidden error (#1840, Decision 3) → `tests/test_hidden_errors.py::test_a_later_round_asks_only_about_the_new_hidden_error`
-- [ ] Logic: a repair that hides the error is asked on its first changed line, so a finding there counts (#1840, Decision 3) → `tests/test_hidden_errors.py::test_a_repair_that_hides_the_error_is_asked_on_its_first_changed_line`
-- [ ] Logic: many hidden errors are cut to twenty places (#1840, "one short question") → `tests/test_hidden_errors.py::test_many_hidden_errors_are_cut_to_twenty_places`
-- [ ] Logic: a judged case compares the review with and without the question; with it, an outage shown as "invalid link" is reported and a failed parse of optional text is not (#1840, Acceptance) → N/A — a model gives the answer; Verification gives the runs and the result
+- [x] Logic: the review asks about an added hidden error of an outside call (#1840, Decision 2, Problem and the database read of Acceptance) → `tests/test_hidden_errors.py::test_the_review_asks_about_an_added_hidden_error`
+- [x] Logic: the review asks nothing about other code: a JSON or URL parse, a rollback, browser storage, a body, media, a test file; its text is then the same as before (#1840, Decisions 3 and 4, Acceptance) → `tests/test_hidden_errors.py::test_the_review_asks_nothing_about_other_code`
+- [x] Logic: an old hidden error is asked only when its handler changes (#1840, Decision 3) → `tests/test_hidden_errors.py::test_an_old_hidden_error_is_asked_only_when_its_handler_changes`
+- [x] Logic: a later round asks only about the new hidden error (#1840, Decision 3) → `tests/test_hidden_errors.py::test_a_later_round_asks_only_about_the_new_hidden_error`
+- [x] Logic: a repair that hides the error is asked on its first changed line, so a finding there counts (#1840, Decision 3) → `tests/test_hidden_errors.py::test_a_repair_that_hides_the_error_is_asked_on_its_first_changed_line`
+- [x] Logic: many hidden errors are cut to twenty places (#1840, "one short question") → `tests/test_hidden_errors.py::test_many_hidden_errors_are_cut_to_twenty_places`
+- [x] Logic: a judged case compares the review with and without the question; with it, an outage shown as "invalid link" is reported and a failed parse of optional text is not (#1840, Acceptance) → N/A — a model gives the answer; Verification gives the runs and the result
 
 ## Baseline + execution
 
@@ -77,14 +77,19 @@ N/A — no screen changes; only the text that a reviewing agent reads.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: `tests/test_hidden_errors.py`: 35 passed. On the commit that holds only the plan and the tests, all 35 failed. The 32 test files that name a changed module: 1,471 passed and 2 failed, before one test of the new file was put back; that file passes whole on the last commit; the same 2 fail on the unchanged develop 6f4e47b32 on this machine, because it runs as root and has no `ssh-keygen`.
+Commit order: the red proof script printed `order: None` and `bad: 0`; no row is a Regression row, so it had no candidate, and the run on the test commit above is the proof.
+Hook work: `hook_work.py --base origin/develop` for stop, pre-push, session, guard and guard-sibling: the counts are not above the base and the CPU difference is inside the control band.
+Git calls: a first review starts as many as the limit in `tests/test_reviewer_delay.py` allows; a file is read only when an added line holds a word or sign of a handler.
+Review: two fresh readers who did not build it. The first found 11 points, the second 7. Repaired with a test or a probe: a repair on the line of a finding was not asked, a place named a line that a later round does not count, one expected type in a list of types silenced the block, nested types and return types in TypeScript and Dart, a handler passed by name, a deep Python expression that stopped the command, and slow long lines. Left as stated in Decisions: a moved file, and a handler passed by name that does nothing.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service is called.
-Claude case: Pending
-Codex case: Pending — it waits for the owner, as the coordinator said.
+Claude case: Passed — `invite-outage`, a made-up change with an invite page, a database read whose `catch` returns `null`, and an optional greeting whose parse returns `null`; six new Claude reviewers with the real review text, three with the question and three without. All six reported the outage shown as "invalid link" and none reported the parse, so this small case does not separate the two texts. On larger real changes, which stay private, reviewers with the question reported hidden outages that reviewers without it missed, and passed over harmless fallbacks that the question listed; the tokens used were equal.
+Codex case: not run, so this change is not tested with Codex. The owner decided on 24 Dec 2026: 'No, test with Claude only'.
 AI calls: N/A — no product code calls a model.
-Retro: Pending
+Not checked: the `challenge` command with a signed-in reviewer, because this machine has none.
+Retro: The security scan found two patterns that were compiled at each call → the existing rule found them; they are compiled once now. The Git call limit of a first review failed → the existing test found it; the file read is skipped for a plain change. No escaped bug.
 
 Delivery target: Merge
 Delivery: Pending — the branch is saved as a bundle in the project's `ready-branches` folder; the landing thread runs the review, opens the PR and merges it.
