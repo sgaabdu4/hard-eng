@@ -4,7 +4,7 @@ use tree_sitter::{Node, Parser, Tree};
 /// Stands between the titles of the groups and the title of the test, as in a report of the runner.
 const GROUP: &str = " > ";
 
-const MODIFIERS: [&str; 9] = [
+pub(crate) const MODIFIERS: [&str; 9] = [
     "only",
     "skip",
     "todo",
@@ -181,7 +181,7 @@ fn group_title<'a>(node: Node<'_>, source: &'a str) -> Option<Option<&'a str>> {
     Some(call_of(node, source, &["describe"]).map(|(title, _)| title))
 }
 
-fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+pub(crate) fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
     let is_plain = matches!(node.kind(), "string" | "template_string")
         && node
             .named_children(&mut node.walk())

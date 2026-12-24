@@ -868,6 +868,8 @@ pub(crate) struct Ended {
     pub(crate) file: Option<String>,
     pub(crate) groups: Vec<String>,
     pub(crate) name: String,
+    /// The line of the title of the test call.
+    pub(crate) line: Option<u32>,
     pub(crate) end: CaseEnd,
 }
 
@@ -889,6 +891,7 @@ pub(crate) fn junit_ended(text: &str) -> Result<Vec<Ended>, String> {
         file: case.file,
         groups: case.groups,
         name: case.name,
+        line: case.line,
     };
     Ok(read_junit(text)?.into_iter().map(ended).collect())
 }
