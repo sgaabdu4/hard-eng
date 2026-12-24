@@ -90,7 +90,10 @@ fn hanging(name: &str) -> Result<Killed, Box<dyn Error>> {
     let mut pids = started.split(' ').map(str::parse);
     killed.beside = pids.next().ok_or("no process")??;
     killed.apart = pids.next().ok_or("no process")??;
-    assert!(runs(killed.beside) && runs(killed.apart));
+    let sleeps = |pid| command_line(pid).starts_with("sleep");
+    wait_for("the start of both processes", || {
+        (sleeps(killed.beside) && sleeps(killed.apart)).then_some(())
+    })?;
     let id = hard_eng::work::unique();
     let folder = format!("hard-eng-reports-{}-{id}", killed.run.id());
     fs::create_dir_all(killed.temp.join(folder).join("work"))?;
@@ -154,13 +157,8 @@ fn a_run_that_still_works_keeps_its_processes_and_folders() -> Tested {
     Ok(())
 }
 
-/// The process ID of a program that has ended.
-fn ended() -> Result<u32, Box<dyn Error>> {
-    let mut child = Command::new("true").spawn()?;
-    let pid = child.id();
-    child.wait()?;
-    Ok(pid)
-}
+/// A process ID that no system gives. The ID of an ended program can soon belong to a new one.
+const ENDED: i32 = i32::MAX;
 
 #[test]
 fn a_checkout_of_a_killed_run_leaves_the_folder_and_the_list_of_git() -> Tested {
@@ -168,7 +166,7 @@ fn a_checkout_of_a_killed_run_leaves_the_folder_and_the_list_of_git() -> Tested 
     repo.append("packages/shared/src/money.ts", "\nexport const more = 1;\n")?;
     let temp = repo.xdg.with_file_name("tmp");
     let id = hard_eng::work::unique();
-    let folder = temp.join(format!("hard-eng-commit-{}-{id}", ended()?));
+    let folder = temp.join(format!("hard-eng-commit-{}-{id}", ENDED));
     let tree = folder.join("tree");
     let persons = repo.xdg.with_file_name("persons");
     fs::create_dir_all(&folder)?;
@@ -192,7 +190,7 @@ fn a_checkout_of_a_killed_run_leaves_the_folder_and_the_list_of_git() -> Tested 
 fn a_folder_that_is_not_surely_of_a_killed_run_stays() -> Tested {
     let repo = ready("clean-stays")?;
     let temp = repo.xdg.with_file_name("tmp");
-    let (dead, id) = (ended()?, hard_eng::work::unique());
+    let (dead, id) = (ENDED, hard_eng::work::unique());
     let names = [
         format!("hard-eng-reports-{}-{id}", std::process::id()),
         format!("hard-eng-reports-{dead}"),
@@ -231,13 +229,13 @@ fn only_a_process_that_names_a_killed_run_and_its_session_is_ended() -> Tested {
     let repo = ready("clean-marks")?;
     let temp = repo.xdg.with_file_name("tmp");
     let session = nix::unistd::getsid(None)?;
-    let record = |run: u32| format!("hard-eng-run-{run}-{}", hard_eng::work::unique());
+    let record = |run: i32| format!("hard-eng-run-{run}-{}", hard_eng::work::unique());
     let (killed, live, ended_by_itself) = (
-        record(ended()?),
-        record(std::process::id()),
-        record(ended()?),
+        record(ENDED),
+        record(std::process::id().try_into()?),
+        record(ENDED),
     );
-    let locked = record(ended()?);
+    let locked = record(ENDED);
     for folder in [&killed, &live, &locked] {
         fs::create_dir_all(temp.join(folder))?;
     }
@@ -310,7 +308,7 @@ fn a_link_in_a_folder_of_a_killed_run_is_not_followed() -> Tested {
     let repo = ready("clean-link")?;
     let temp = repo.xdg.with_file_name("tmp");
     let id = hard_eng::work::unique();
-    let folder = temp.join(format!("hard-eng-reports-{}-{id}", ended()?));
+    let folder = temp.join(format!("hard-eng-reports-{}-{id}", ENDED));
     fs::create_dir_all(&folder)?;
     let persons = repo.xdg.with_file_name("persons");
     let path = hard_eng::git::path_text(&persons)?;
