@@ -2256,7 +2256,7 @@ fn a_damaged_proof_counts_as_none() -> Result<(), Box<dyn Error>> {
 fn a_stored_pass_that_cannot_be_removed_counts_no_more() -> Result<(), Box<dyn Error>> {
     let case = regression("decide-proof-kept", "-")?;
     let data = scratch::scratch("decide-proof-kept-data")?;
-    ws::link_tree(&ws::command::bun_dir()?, &data.join("hard-eng/tools/bun"))?;
+    ws::command::link_tree(&ws::command::bun_dir()?, &data.join("hard-eng/tools/bun"))?;
     let env = [("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)];
     let (root, base) = (&case.repo.root, &case.repo.base);
     let mut command = program()?;
