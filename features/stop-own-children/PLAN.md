@@ -1,6 +1,6 @@
 # The command hook lets an agent stop the children of its own process (#1794)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no person uses a screen or a message here; agents run a comman
 ## Sources + coverage
 
 Sources: issue #1794, read in full; the owner's handover prompt of 23 Dec 2026 (its rules for this branch), read in full; the coordinator's task of 24 Dec 2026, read in full
-Reviewer: Two readers read the sources and this plan before the first build. Five rounds of fresh readers then attacked the change by running the guard on command strings. Every form that they proved is refused now and has a test.
+Reviewer: Two readers read the sources and this plan before the first build. Six fresh readers then attacked the change by running the guard on command strings. Every form that they proved is refused now and has a test. The sixth reader tried about 65 forms and found none.
 Deliverables: None
 
 - #1794, the six fault rows of its table: In scope — each of the six fault rows of #1794 passes
@@ -62,19 +62,19 @@ The closed list of other steps: a comment; `if`, `for`, `while` and `until` with
 
 ## Acceptance + steps
 
-- [ ] Regression: each of the six fault rows of #1794 passes → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes`; fixed file `.hooks/command_guard.py`
-- [ ] Logic: the field command passes as one whole command (handover) → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes`
-- [ ] Logic: the kill table gives each form its stated result (handover) → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes` and `tests/test_child_kills.py::test_a_kill_that_can_reach_other_processes_gets_a_true_refusal`
-- [ ] Logic: every `killall`, each pattern form and each other option stays refused (handover) → `tests/test_child_kills.py::test_a_kill_by_name_keeps_its_refusal` and `tests/test_child_kills.py::test_a_kill_that_can_reach_other_processes_gets_a_true_refusal`
-- [ ] Logic: a plain `pgrep` and a `kill` by PID pass as on the base (#1794) → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes`
-- [ ] Logic: a refused command that names no process gets a text that does not say "by name" (handover) → `tests/test_child_kills.py::test_a_kill_that_can_reach_other_processes_gets_a_true_refusal`
-- [ ] Logic: a command passes only when each step has a form of the closed list (task) → `tests/test_child_kills.py::test_a_kill_of_children_does_not_hide_a_second_kill`
-- [ ] Logic: a fault in the reading keeps the refusal (task) → `tests/test_child_kills.py::test_a_fault_in_the_reading_keeps_the_refusal` and `tests/test_child_kills.py::test_a_long_command_is_read_in_time`
+- [x] Regression: each of the six fault rows of #1794 passes → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes`; fixed file `.hooks/command_guard.py`
+- [x] Logic: the field command passes as one whole command (handover) → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes`
+- [x] Logic: the kill table gives each form its stated result (handover) → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes` and `tests/test_child_kills.py::test_a_kill_that_can_reach_other_processes_gets_a_true_refusal`
+- [x] Logic: every `killall`, each pattern form and each other option stays refused (handover) → `tests/test_child_kills.py::test_a_kill_by_name_keeps_its_refusal` and `tests/test_child_kills.py::test_a_kill_that_can_reach_other_processes_gets_a_true_refusal`
+- [x] Logic: a plain `pgrep` and a `kill` by PID pass as on the base (#1794) → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes`
+- [x] Logic: a refused command that names no process gets a text that does not say "by name" (handover) → `tests/test_child_kills.py::test_a_kill_that_can_reach_other_processes_gets_a_true_refusal`
+- [x] Logic: a command passes only when each step has a form of the closed list (task) → `tests/test_child_kills.py::test_a_kill_of_children_does_not_hide_a_second_kill`
+- [x] Logic: a fault in the reading keeps the refusal (task) → `tests/test_child_kills.py::test_a_fault_in_the_reading_keeps_the_refusal` and `tests/test_child_kills.py::test_a_long_command_is_read_in_time`
 
 ## Baseline + execution
 
 Result: Passed
-Evidence: On `origin/develop` (`e983fbaba`), the hook refuses each fault row of the issue, and `tests/test_polling.py` passes.
+Evidence: On `origin/develop` (`1c160c923`), the hook refuses each fault row of the issue, and `tests/test_polling.py` passes.
 Execution: One builder. Order: this plan, the red tests, the fix, the record of the results. The review runs through `challenge`.
 
 ## Risks + recovery
@@ -96,12 +96,12 @@ N/A — no screen changes; the hook prints text to an agent.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: The hook gives each row of the kill table its stated result. Before the fix, the acceptance tests fail on the red commit (`36 failed, 3 passed`), and with the fix they pass; the proof names the tests commit and the fix commit. The files `tests/test_child_kills.py` and `tests/test_polling.py` pass, and so do the eleven other test files that call the hook (`1861 passed`, `1 failed`: a Git test of `tests/test_candidate.py` that expects a folder it may not write, and the test ran as root). Hook work: `counts head <= base: yes` and `CPU difference inside the control band: yes` for guard and guard-sibling. Agent case for the refusal text: a fresh Claude agent read only the text and answered five refused commands. Each answer was a safe command or no kill, and its three points on the wording (the way out when no PID is known, the order, the PID as a number) are in the text now. Not checked here: a real `pkill`; the tests ask only the decision function.
 E2E: N/A — no user journey; the tests run the real decision function with its real input.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — none.
-Retro: pending
+Retro: Escaped fault from develop: the rule judged the first word and not what the command selects; the tests gate should have caught it → `tests/test_child_kills.py::test_stopping_only_the_children_of_one_process_passes`. Corrections on this branch: (1) a list of refused forms let a new form pass in each reading → the closed list of plain steps, `tests/test_child_kills.py::test_a_kill_of_children_does_not_hide_a_second_kill`. (2) A pattern for variables took very long on a long text → `tests/test_child_kills.py::test_a_long_command_is_read_in_time`. (3) The refusal text gave no way out when no PID was known → None as a test, because it is wording; the text names it now.
 
 Delivery target: Merge
 Delivery: Pending — the CI run of the pull request.
