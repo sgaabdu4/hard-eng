@@ -124,7 +124,7 @@ Refusal of a capture, all else exactly as on the base:
 ## Baseline + execution
 
 Result: Passed
-Evidence: On `795021cf1`: `tests/test_temp_budget.py`, `tests/test_types_gate.py` and `tests/test_check_controls.py`: 76 passed, 1 failed; `tests/test_browser_init_scripts.py`: 19 passed. The failure is `test_cleanup_removes_a_read_only_test_folder_and_reports_only_what_went`, which needs a user who is not root; this machine runs as root.
+Evidence: On the starting commit: `tests/test_temp_budget.py`, `tests/test_types_gate.py` and `tests/test_check_controls.py`: 76 passed, 1 failed; `tests/test_browser_init_scripts.py`: 19 passed. The failure is `test_cleanup_removes_a_read_only_test_folder_and_reports_only_what_went`, which needs a user who is not root; this machine runs as root.
 Execution: One builder. Order: this plan, then for each fault a failing test and its fix: #1435, #1804, the names, the peak, the folder. The code review runs through `challenge` on the joined head.
 
 ## Risks + recovery
