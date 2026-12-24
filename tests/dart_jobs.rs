@@ -940,7 +940,29 @@ fn only_the_tests_that_a_dart_change_can_reach_are_started() -> Fine {
 
 #[test]
 fn each_test_starts_when_a_change_can_reach_it_with_no_import() -> Fine {
-    let cases: [(&str, Named, &[&str]); 5] = [
+    let cases: [(&str, Named, &[&str]); 8] = [
+        (
+            "hidden",
+            &[("lib/a.dart", CODE), (".shared/s/lib/s.dart", CODE)],
+            &[],
+        ),
+        (
+            "folder",
+            &[
+                ("lib/a.dart", CODE),
+                ("fixtures/x/pubspec.yaml", "name: x\n"),
+                ("fixtures/x/a.txt", "a\n"),
+            ],
+            &[],
+        ),
+        (
+            "hook",
+            &[
+                ("lib/a.dart", CODE),
+                ("hook/build.dart", "void main() {}\n"),
+            ],
+            &[],
+        ),
         ("asset", &[("assets/a.json", "[]\n")], &[]),
         ("settings", &[("dart_test.yaml", "retry: 0\n")], &[]),
         (
@@ -1102,5 +1124,38 @@ fn data_of_a_test_and_a_package_of_scripts_ask_for_no_dart_test() -> Fine {
         ["test project"],
         "its lines need no test"
     );
+    Ok(())
+}
+
+#[test]
+fn a_test_with_a_package_that_can_start_a_program_or_read_a_file_always_starts() -> Fine {
+    let runner = "import 'package:test_process/test_process.dart';\nvoid main() {}\n";
+    let kit = "import 'dart:io';\nimport 'package:test/test.dart';\n";
+    let edits = [
+        ("lib/a.dart", CODE),
+        ("lib/kit.dart", kit),
+        ("test/b_test.dart", runner),
+        (
+            "test/deep/c_test.dart",
+            "import 'package:own/kit.dart';\nvoid main() {}\n",
+        ),
+        (
+            "test/deep/d_test.dart",
+            "import 'package:mocktail/mocktail.dart';\nvoid main() {}\n",
+        ),
+    ];
+    let project = Project::new("dart-reach-packages", LINKED, &edits)?;
+    git(&project.root, &["add", "-A"])?;
+    git(&project.root, &["commit", "-q", "-m", "more"])?;
+    let project = Project {
+        base: git(&project.root, &["rev-parse", "HEAD"])?,
+        ..project
+    };
+    write(&project.root, "lib/a.dart", "int a() => 5;\n")?;
+    let four = "test/a_test.dart test/b_test.dart test/deep/c_test.dart test/io_test.dart";
+    project.tests("project", four, true, REACHED)?;
+    project.run("verify", 0)?;
+    let words = fs::read_to_string(project.home().join("words.project"))?;
+    assert!(words.trim_end().ends_with(four), "{words}");
     Ok(())
 }

@@ -10,6 +10,52 @@ use std::path::Path;
 const CONFIG: &str = "flutter_test_config.dart";
 /// A test that uses one of these can read a source file with no import.
 const READERS: [&str; 3] = ["dart:io", "dart:isolate", "dart:mirrors"];
+/// Packages that start no program and read no file of the project. A test that names another one can do both.
+const QUIET: [&str; 38] = [
+    "async",
+    "bloc",
+    "bloc_test",
+    "checks",
+    "clock",
+    "collection",
+    "crypto",
+    "dio",
+    "equatable",
+    "fake_async",
+    "flutter",
+    "flutter_bloc",
+    "flutter_hooks",
+    "flutter_localizations",
+    "flutter_riverpod",
+    "flutter_test",
+    "fpdart",
+    "freezed_annotation",
+    "get_it",
+    "go_router",
+    "hooks_riverpod",
+    "http",
+    "intl",
+    "json_annotation",
+    "matcher",
+    "meta",
+    "mockito",
+    "mocktail",
+    "path",
+    "plugin_platform_interface",
+    "provider",
+    "riverpod",
+    "riverpod_annotation",
+    "rxdart",
+    "shared_preferences",
+    "test",
+    "test_api",
+    "uuid",
+];
+/// A file of `lib/` that names one of these helps tests.
+const TESTERS: [&str; 3] = ["package:flutter_test/", "package:matcher/", "package:test"];
+
+/// They make a part of the built app that each test loads.
+const HOOKS: [&str; 2] = ["hook/build.dart", "hook/link.dart"];
 
 /// The imports of all files that the tests load.
 #[derive(Default)]
@@ -66,9 +112,11 @@ impl Reader<'_> {
         let bytes = git::read_project_file(self.root, file)?;
         let source = String::from_utf8(bytes).ok()?;
         let uris = graph::dart_head(&source).or_else(|| graph::dart_uris(&source))?;
+        let is_tester = |uri: &String| TESTERS.iter().any(|name| uri.starts_with(name));
+        let is_of_a_test = !self.is_in_lib(file) || uris.iter().any(is_tester);
         let mut found = Vec::new();
         for uri in uris {
-            if READERS.contains(&uri.as_str()) && !self.is_in_lib(file) {
+            if READERS.contains(&uri.as_str()) && is_of_a_test {
                 return None;
             }
             if let Some(rest) = uri.strip_prefix("package:") {
@@ -76,6 +124,8 @@ impl Reader<'_> {
                 if let Some(dir) = self.names.get(name) {
                     let base = graph::join(dir, "lib");
                     found.push(graph::local(Path::new(&base), rest)?);
+                } else if is_of_a_test && !QUIET.contains(&name) {
+                    return None;
                 }
             } else if uri.contains([':', '%']) {
                 if !uri.starts_with("dart:") {
@@ -91,6 +141,21 @@ impl Reader<'_> {
 
 /// The changed files, or none when one of them can change a test with no import.
 fn changed<'a>(files: &Files<'a>, packages: &BTreeSet<String>) -> Option<Vec<&'a str>> {
+    let is_hook = |file: &String| {
+        owner(packages, file).is_some_and(|dir| {
+            HOOKS
+                .iter()
+                .any(|hook| graph::join(dir, hook) == file.as_str())
+        })
+    };
+    if files.listed.iter().any(is_hook) {
+        return None;
+    }
+    let specs = files
+        .listed
+        .iter()
+        .filter(|file| super::name(file) == super::PUBSPEC);
+    let dirs: BTreeSet<&str> = specs.map(|file| super::folder(file)).collect();
     let mut found = Vec::new();
     for change in files.changes {
         let file = change.path.as_str();
@@ -98,6 +163,9 @@ fn changed<'a>(files: &Files<'a>, packages: &BTreeSet<String>) -> Option<Vec<&'a
             return None;
         }
         if owner(packages, file).is_none() {
+            if is_dart(file) || dirs.iter().any(|dir| super::is_below(dir, file)) {
+                return None;
+            }
             continue;
         }
         if change.deleted || !is_dart(file) || !git::is_project_file(files.root, file) {
