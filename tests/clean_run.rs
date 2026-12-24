@@ -451,3 +451,52 @@ fn a_tool_that_cleans_up_within_the_grace_time_finishes() -> Tested {
     assert!(took < Duration::from_secs(9), "{took:?}");
     Ok(())
 }
+
+#[test]
+fn the_next_start_removes_the_data_folder_of_a_killed_test_run_and_of_no_live_one() -> Tested {
+    const THIS: &str =
+        "the_next_start_removes_the_data_folder_of_a_killed_test_run_and_of_no_live_one";
+    const MADE: &str = "HARD_ENG_TEST_MADE";
+    // The second process of the case: a test run that has made its data folder, and hangs.
+    if let Some(made) = std::env::var_os(MADE) {
+        let _command = ws::command::program()?;
+        fs::write(made, "made")?;
+        std::thread::sleep(Duration::from_secs(120));
+        return Ok(());
+    }
+    let repo = ready("clean-test-data")?;
+    let temp = repo.xdg.with_file_name("tmp");
+    fs::create_dir(&temp)?;
+    let made = repo.xdg.with_file_name("made");
+    let mut run = Command::new(std::env::current_exe()?)
+        .args(["--exact", THIS])
+        .env(MADE, &made)
+        .env("TMPDIR", &temp)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let data = || -> Result<Vec<String>, Box<dyn Error>> {
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&temp)? {
+            let name = hard_eng::git::shown(Path::new(&entry?.file_name()));
+            if name.contains("test-data") {
+                names.push(name);
+            }
+        }
+        Ok(names)
+    };
+    let live = wait_for("the data folder", || made.exists().then_some(()))
+        .and_then(|()| data())
+        .and_then(|before| {
+            check(&repo, &temp)?;
+            Ok((before, data()?))
+        });
+    run.kill()?;
+    run.wait()?;
+    let (before, after) = live?;
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(after, before, "the folder of a live test run is removed");
+    check(&repo, &temp)?;
+    assert_eq!(data()?, Vec::<String>::new());
+    Ok(())
+}
