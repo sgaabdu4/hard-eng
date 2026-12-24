@@ -524,7 +524,9 @@ fn json_findings_that_miss_a_place_are_invalid() -> Result<(), Box<dyn Error>> {
 fn lint_needs_every_file_and_rule_and_a_location_for_every_diagnostic() -> Result<(), Box<dyn Error>>
 {
     let one = serde_json::json!({"filename":"a.ts","code":"eslint(no-var)","labels":[{"span":{"line":4}}]});
-    let good = serde_json::json!({"number_of_files":1,"number_of_rules":137,"diagnostics":[one]});
+    let pinned: serde_json::Value = serde_json::from_str(hard_eng::check::LINT_SETTINGS)?;
+    let rules = pinned["rules"].as_object().ok_or("no rules")?.len();
+    let good = serde_json::json!({"number_of_files":1,"number_of_rules":rules,"diagnostics":[one]});
     let format = Format::BunLint(1);
     assert_eq!(
         outcome("lint-hit", &format, Some(1), Some(&good.to_string()))?,

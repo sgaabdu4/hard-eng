@@ -1,0 +1,162 @@
+{
+  "jsx_a11y/control-has-associated-label": {
+    "bad": "export function View() {\n  return <button type=\"button\" />;\n}\n",
+    "clean": "export function View() {\n  return <button type=\"button\">Save</button>;\n}\n"
+  },
+  "jsx_a11y/no-noninteractive-element-interactions": {
+    "bad": "export function View() {\n  return <li onClick={() => undefined}>x</li>;\n}\n",
+    "clean": "export function View() {\n  return <button type=\"button\" onClick={() => undefined}>x</button>;\n}\n"
+  },
+  "jsx_a11y/prefer-tag-over-role": {
+    "bad": "export function View() {\n  return <div role=\"button\">x</div>;\n}\n",
+    "clean": "export function View() {\n  return <button type=\"button\">x</button>;\n}\n"
+  },
+  "react/checked-requires-onchange-or-readonly": {
+    "bad": "export function View() {\n  return <input type=\"checkbox\" checked />;\n}\n",
+    "clean": "export function View() {\n  return <input type=\"checkbox\" checked readOnly />;\n}\n"
+  },
+  "react/error-boundaries": {
+    "bad": "declare function Risky(): null;\nexport function View() {\n  try { return <Risky />; } catch { return null; }\n}\n",
+    "clean": "export function View() {\n  return <p>x</p>;\n}\n"
+  },
+  "react/exhaustive-deps": {
+    "bad": "import { useEffect } from \"react\";\nexport function View({ id }: { id: string }) {\n  useEffect(() => { console.log(id); }, []);\n  return null;\n}\n",
+    "clean": "import { useEffect } from \"react\";\nexport function View({ id }: { id: string }) {\n  useEffect(() => { console.log(id); }, [id]);\n  return null;\n}\n"
+  },
+  "react/forward-ref-uses-ref": {
+    "bad": "import { forwardRef } from \"react\";\nexport const View = forwardRef((props: { a: string }) => <p>{props.a}</p>);\n",
+    "clean": "import { forwardRef } from \"react\";\nexport const View = forwardRef<HTMLParagraphElement, { a: string }>((props, ref) => <p ref={ref}>{props.a}</p>);\n"
+  },
+  "react/globals": {
+    "bad": "let seen = 0;\nexport function View() {\n  seen = 1;\n  return <p>x</p>;\n}\nexport const told = () => seen;\n",
+    "clean": "let seen = 0;\nexport function View() {\n  return <button type=\"button\" onClick={() => { seen = 1; }}>x</button>;\n}\nexport const told = () => seen;\n"
+  },
+  "react/hooks": {
+    "bad": "import { useState } from \"react\";\nexport function View({ on }: { on: boolean }) {\n  if (on) { useState(1); }\n  return null;\n}\n",
+    "clean": "import { useState } from \"react\";\nexport function View({ on }: { on: boolean }) {\n  const [n] = useState(on ? 1 : 2);\n  return n;\n}\n"
+  },
+  "react/iframe-missing-sandbox": {
+    "bad": "export function View() {\n  return <iframe src=\"https://example.com\" title=\"x\" />;\n}\n",
+    "clean": "export function View() {\n  return <iframe src=\"https://example.com\" title=\"x\" sandbox=\"allow-scripts\" />;\n}\n"
+  },
+  "react/immutability": {
+    "bad": "export function View({ one }: { one: { name: string } }) {\n  one.name = \"x\";\n  return <p>{one.name}</p>;\n}\n",
+    "clean": "export function View({ all }: { all: string[] }) {\n  const more = [...all, \"x\"];\n  return <p>{more.length}</p>;\n}\n"
+  },
+  "react/jsx-key": {
+    "bad": "export function View({ all }: { all: string[] }) {\n  return <ul>{all.map((one) => <li>{one}</li>)}</ul>;\n}\n",
+    "clean": "export function View({ all }: { all: string[] }) {\n  return <ul>{all.map((one) => <li key={one}>{one}</li>)}</ul>;\n}\n"
+  },
+  "react/jsx-no-constructed-context-values": {
+    "bad": "import { createContext } from \"react\";\nconst Place = createContext({ a: \"\" });\nexport function View({ a }: { a: string }) {\n  return <Place.Provider value={{ a }}>x</Place.Provider>;\n}\n",
+    "clean": "import { createContext, useMemo } from \"react\";\nconst Place = createContext({ a: \"\" });\nexport function View({ a }: { a: string }) {\n  const value = useMemo(() => ({ a }), [a]);\n  return <Place.Provider value={value}>x</Place.Provider>;\n}\n"
+  },
+  "react/jsx-props-no-spread-multi": {
+    "bad": "export function View(all: object) {\n  return <p {...all} {...all} />;\n}\n",
+    "clean": "export function View(all: object) {\n  return <p {...all} />;\n}\n"
+  },
+  "react/no-array-index-key": {
+    "bad": "export function View({ all }: { all: string[] }) {\n  return <ul>{all.map((one, i) => <li key={i}>{one}</li>)}</ul>;\n}\n",
+    "clean": "export function View({ all }: { all: string[] }) {\n  return <ul>{all.map((one, i) => <li key={one}>{i}</li>)}</ul>;\n}\n"
+  },
+  "react/no-children-prop": {
+    "bad": "export function View() {\n  return <p children=\"x\" />;\n}\n",
+    "clean": "export function View() {\n  return <p>x</p>;\n}\n"
+  },
+  "react/no-danger-with-children": {
+    "bad": "export function View() {\n  return <p dangerouslySetInnerHTML={{ __html: \"x\" }}>y</p>;\n}\n",
+    "clean": "export function View() {\n  return <p>y</p>;\n}\n"
+  },
+  "react/no-deriving-state-in-effects": {
+    "bad": "import { useEffect, useState } from \"react\";\nexport function View({ a, b }: { a: string; b: string }) {\n  const [full, setFull] = useState(\"\");\n  useEffect(() => { setFull(a + b); }, [a, b]);\n  return <p>{full}</p>;\n}\n",
+    "clean": "export function View({ a, b }: { a: string; b: string }) {\n  const full = a + b;\n  return <p>{full}</p>;\n}\n"
+  },
+  "react/no-did-mount-set-state": {
+    "bad": "import React from \"react\";\nexport class View extends React.Component {\n  componentDidMount() { this.setState({ n: 1 }); }\n  render() { return null; }\n}\n",
+    "clean": "import React from \"react\";\nexport class View extends React.Component {\n  componentDidMount() { document.title = \"x\"; }\n  render() { return null; }\n}\n"
+  },
+  "react/no-did-update-set-state": {
+    "bad": "import React from \"react\";\nexport class View extends React.Component {\n  componentDidUpdate() { this.setState({ n: 1 }); }\n  render() { return null; }\n}\n",
+    "clean": "import React from \"react\";\nexport class View extends React.Component {\n  componentDidUpdate() { document.title = \"x\"; }\n  render() { return null; }\n}\n"
+  },
+  "react/no-direct-mutation-state": {
+    "bad": "import React from \"react\";\nexport class View extends React.Component<object, { n: number }> {\n  press() { this.state.n = 1; }\n  render() { return null; }\n}\n",
+    "clean": "import React from \"react\";\nexport class View extends React.Component<object, { n: number }> {\n  press() { this.setState({ n: 1 }); }\n  render() { return null; }\n}\n"
+  },
+  "react/no-find-dom-node": {
+    "bad": "import React from \"react\";\nimport { findDOMNode } from \"react-dom\";\nexport class View extends React.Component {\n  componentDidMount() { findDOMNode(this); }\n  render() { return null; }\n}\n",
+    "clean": "export function View() {\n  return null;\n}\n"
+  },
+  "react/no-is-mounted": {
+    "bad": "import React from \"react\";\nexport class View extends React.Component {\n  press() { if (this.isMounted()) { this.setState({}); } }\n  render() { return null; }\n}\n",
+    "clean": "export function View() {\n  return null;\n}\n"
+  },
+  "react/no-redundant-should-component-update": {
+    "bad": "import React from \"react\";\nexport class View extends React.PureComponent {\n  shouldComponentUpdate() { return true; }\n  render() { return null; }\n}\n",
+    "clean": "import React from \"react\";\nexport class View extends React.PureComponent {\n  render() { return null; }\n}\n"
+  },
+  "react/no-render-return-value": {
+    "bad": "import ReactDOM from \"react-dom\";\nexport const view = ReactDOM.render(<p>x</p>, document.body);\n",
+    "clean": "import ReactDOM from \"react-dom\";\nReactDOM.render(<p>x</p>, document.body);\n"
+  },
+  "react/no-string-refs": {
+    "bad": "import React from \"react\";\nexport class View extends React.Component {\n  render() { return <p ref=\"box\">x</p>; }\n}\n",
+    "clean": "import { useRef } from \"react\";\nexport function View() {\n  const box = useRef<HTMLParagraphElement>(null);\n  return <p ref={box}>x</p>;\n}\n"
+  },
+  "react/no-this-in-sfc": {
+    "bad": "export function View() {\n  return <p>{this.props.name}</p>;\n}\n",
+    "clean": "export function View({ name }: { name: string }) {\n  return <p>{name}</p>;\n}\n"
+  },
+  "react/no-unknown-property": {
+    "bad": "export function View() {\n  return <p class=\"x\">y</p>;\n}\n",
+    "clean": "export function View() {\n  return <p className=\"x\" data-id=\"1\" aria-label=\"z\">y</p>;\n}\n"
+  },
+  "react/no-unsafe": {
+    "bad": "import React from \"react\";\nexport class View extends React.Component {\n  UNSAFE_componentWillMount() { this.setState({}); }\n  render() { return null; }\n}\n",
+    "clean": "import React from \"react\";\nexport class View extends React.Component {\n  componentDidMount() { document.title = \"x\"; }\n  render() { return null; }\n}\n"
+  },
+  "react/no-unstable-nested-components": {
+    "bad": "export function View() {\n  const Inner = () => <p>x</p>;\n  return <Inner />;\n}\n",
+    "clean": "const Inner = () => <p>x</p>;\nexport function View() {\n  return <Inner />;\n}\n"
+  },
+  "react/no-will-update-set-state": {
+    "bad": "import React from \"react\";\nexport class View extends React.Component {\n  componentWillUpdate() { this.setState({ n: 1 }); }\n  render() { return null; }\n}\n",
+    "clean": "import React from \"react\";\nexport class View extends React.Component {\n  componentWillUpdate() { document.title = \"x\"; }\n  render() { return null; }\n}\n"
+  },
+  "react/purity": {
+    "bad": "export function View() {\n  const at = Date.now();\n  return <p>{at}</p>;\n}\n",
+    "clean": "import { useState } from \"react\";\nexport function View() {\n  const [at] = useState(() => Date.now());\n  return <p>{at}</p>;\n}\n"
+  },
+  "react/refs": {
+    "bad": "import { useRef } from \"react\";\nexport function View() {\n  const box = useRef(0);\n  return <p>{box.current}</p>;\n}\n",
+    "clean": "import { useRef } from \"react\";\nexport function View() {\n  const box = useRef(0);\n  return <button type=\"button\" onClick={() => { box.current += 1; }}>x</button>;\n}\n"
+  },
+  "react/require-render-return": {
+    "bad": "import React from \"react\";\nexport class View extends React.Component {\n  render() { <p>x</p>; }\n}\n",
+    "clean": "import React from \"react\";\nexport class View extends React.Component {\n  render() { return <p>x</p>; }\n}\n"
+  },
+  "react/rules-of-hooks": {
+    "bad": "import { useState } from \"react\";\nexport function View({ on }: { on: boolean }) {\n  if (on) { useState(1); }\n  return null;\n}\n",
+    "clean": "import { useState } from \"react\";\nexport function View({ on }: { on: boolean }) {\n  const [n] = useState(on ? 1 : 2);\n  return n;\n}\n"
+  },
+  "react/set-state-in-effect": {
+    "bad": "import { useEffect, useState } from \"react\";\nexport function View() {\n  const [n, setN] = useState(0);\n  useEffect(() => { setN(1); }, []);\n  return <p>{n}</p>;\n}\n",
+    "clean": "import { useEffect, useState } from \"react\";\nexport function View() {\n  const [n, setN] = useState(0);\n  useEffect(() => {\n    const later = setTimeout(() => setN(1), 9);\n    return () => clearTimeout(later);\n  }, []);\n  return <p>{n}</p>;\n}\n"
+  },
+  "react/set-state-in-render": {
+    "bad": "import { useState } from \"react\";\nexport function View() {\n  const [n, setN] = useState(0);\n  setN(1);\n  return <p>{n}</p>;\n}\n",
+    "clean": "import { useState } from \"react\";\nexport function View() {\n  const [n, setN] = useState(0);\n  return <button type=\"button\" onClick={() => setN(1)}>{n}</button>;\n}\n"
+  },
+  "react/static-components": {
+    "bad": "export function View() {\n  const Inner = () => <p>x</p>;\n  return <Inner />;\n}\n",
+    "clean": "const Inner = () => <p>x</p>;\nexport function View() {\n  return <Inner />;\n}\n"
+  },
+  "react/use-memo": {
+    "bad": "import { useMemo } from \"react\";\nexport function View() {\n  const n = useMemo(async () => 1, []);\n  return <p>{String(n)}</p>;\n}\n",
+    "clean": "import { useMemo } from \"react\";\nexport function View() {\n  const n = useMemo(() => 1, []);\n  return <p>{n}</p>;\n}\n"
+  },
+  "react/void-use-memo": {
+    "bad": "import { useMemo } from \"react\";\nexport function View() {\n  const n = useMemo(() => { console.log(1); }, []);\n  return <p>{String(n)}</p>;\n}\n",
+    "clean": "import { useMemo } from \"react\";\nexport function View() {\n  const n = useMemo(() => 1, []);\n  return <p>{n}</p>;\n}\n"
+  }
+}

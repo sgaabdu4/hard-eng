@@ -278,3 +278,35 @@ fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
     }
     Ok(())
 }
+
+/// Each of these rules is on because its bad example is a fault, and no rule of the list calls its
+/// clean example one.
+#[test]
+fn each_react_rule_flags_its_bad_example_and_the_whole_list_passes_its_clean_one()
+-> Result<(), Box<dyn Error>> {
+    let cases: Value = serde_json::from_str(include_str!("data/react_lint_cases.json"))?;
+    let cases = cases.as_object().ok_or("no cases")?;
+    let dir = scratch("lint-rules-react")?;
+    fs::write(dir.join("list.json"), LINT_SETTINGS)?;
+    for (number, (rule, case)) in cases.iter().enumerate() {
+        let [bad, clean] = ["bad", "clean"].map(|name| case[name].as_str().unwrap_or_default());
+        assert!(
+            flagged(&dir, rule, "bad.tsx", bad)?,
+            "{rule} flags no fault in\n{bad}"
+        );
+        fs::write(dir.join(format!("clean{number}.tsx")), clean)?;
+    }
+    let out = Command::new(bun()?)
+        .current_dir(&dir)
+        .args(hard_eng::check::LINT_ARGS)
+        .args(["list.json", "--format", "json"])
+        .args((0..cases.len()).map(|number| format!("clean{number}.tsx")))
+        .output()?;
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(
+        report["number_of_files"].as_u64(),
+        Some(u64::try_from(cases.len())?)
+    );
+    assert_eq!(report["diagnostics"], Value::Array(Vec::new()));
+    Ok(())
+}
