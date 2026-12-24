@@ -4,6 +4,7 @@ mod fed;
 mod git;
 mod host;
 mod kill;
+mod live;
 mod options;
 mod record;
 mod shell;
@@ -11,6 +12,8 @@ mod staging;
 mod values;
 mod wait;
 
+pub use live::Script;
+use live::{Ask, Live};
 use options::{Argument, Form};
 pub(crate) use shell::is_pair;
 use shell::{Call, RUN_TIME, Word};
@@ -45,6 +48,10 @@ pub struct Place<'p> {
     pub is_project: &'p dyn Fn() -> bool,
     /// The client does not wait for the command, or does not say.
     pub in_background: bool,
+    /// The text of a script of the package in a folder.
+    pub packaged: &'p dyn Fn(&str, &str) -> Option<String>,
+    /// Why a script is not the one of the base branch.
+    pub unmerged: &'p dyn Fn(Option<&str>, &Script) -> Option<String>,
 }
 
 /// The first refusal of a shell command.
@@ -53,6 +60,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
     let base = &|| asked.get_or_init(place.base).clone();
     let mut left = values::MOST;
     let mut staging = Staging::default();
+    let mut live = Live::default();
     let mut texts = vec![(command.to_owned(), false, Starter::Shell)];
     let mut seen = HashSet::new();
     while let Some((text, is_temporary, starter)) = texts.pop() {
@@ -73,6 +81,7 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 .iter()
                 .map(|text| (text.clone(), false, starter)),
         );
+        live.keep(&reading);
         for call in &reading.calls {
             let carried = match carried::tails(&reading, call) {
                 Ok(carried) => carried,
@@ -96,7 +105,9 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 };
                 for carried in &carried {
                     staging.see(&reading, call, carried, Starter::Carried);
+                    live.see(carried);
                 }
+                live.see(&made);
                 let mut found = judge(made, base, &mut inner);
                 let is_read = |refusal: &Refusal| !matches!(refusal, Refusal::Hidden(_));
                 for carried in carried {
@@ -130,6 +141,15 @@ pub fn refusal(command: &str, place: &Place) -> Option<String> {
                 "The guard cannot read the part of this command that holds `{name}`. Give that command on its own, in plain form."
             ));
         }
+    }
+    let ask = Ask {
+        packaged: place.packaged,
+        unmerged: &|script| (place.unmerged)(base().as_deref(), script),
+    };
+    if let Some(refusal) = live.refusal(&ask)
+        && (place.is_project)()
+    {
+        return Some(refusal.text());
     }
     let waits = || wait::refusal(command).filter(|_| !place.in_background);
     staging.refusal().or_else(waits).map(Refusal::text)

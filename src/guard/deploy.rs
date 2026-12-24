@@ -221,7 +221,7 @@ fn names_production(value: &str) -> bool {
 }
 
 /// The tool that a package runner starts, or the program itself.
-fn started<'w>(first: &str, words: &'w [Word]) -> Option<(String, &'w [Word])> {
+pub(super) fn started<'w>(first: &str, words: &'w [Word]) -> Option<(String, &'w [Word])> {
     let form = Form {
         values: if first.starts_with("np") {
             "pcwC"

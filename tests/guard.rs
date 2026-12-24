@@ -1582,6 +1582,8 @@ fn each_step_that_a_refusal_gives_passes_when_it_is_followed() {
         base: &|| Some("develop".to_owned()),
         is_project: &|| true,
         in_background: false,
+        packaged: &|_, _| None,
+        unmerged: &|_, _| None,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place);
     for (command, steps) in [
@@ -2304,6 +2306,9 @@ fn a_long_wait_inside_a_program_is_refused_and_a_short_one_or_a_text_passes() {
         base: &|| None,
         is_project: &|| true,
         in_background: false,
+        packaged: &|_, _| None,
+        has: &|_, _| false,
+        unmerged: &|_, _| None,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place).unwrap_or_default();
     let is_wrong = |command: &&str| !judged(command).contains(WAIT);
@@ -2490,6 +2495,8 @@ fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
         base: &|| None,
         is_project: &|| true,
         in_background,
+        packaged: &|_, _| None,
+        unmerged: &|_, _| None,
     };
     let judged = |command: &str| hard_eng::guard::refusal(command, &place(false));
     let mut wrong = Vec::new();
@@ -2516,6 +2523,8 @@ fn outside_a_project_only_a_merge_is_not_refused() {
             base: &|| None,
             is_project: &|| is_project,
             in_background: false,
+            packaged: &|_, _| None,
+            unmerged: &|_, _| None,
         };
         hard_eng::guard::refusal(command, &place).unwrap_or_default()
     };

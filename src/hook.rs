@@ -7,6 +7,7 @@ use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::START;
+use crate::live_data;
 use crate::project::Project;
 use crate::question_card;
 use crate::tools::sha256_hex;
@@ -73,6 +74,8 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                         )
                 },
                 in_background: *in_background,
+                packaged: &|folder, name| live_data::packaged(&event.cwd, folder, name),
+                unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
             };
             guard::refusal(command, &place).map(Reply::Deny)
         }
