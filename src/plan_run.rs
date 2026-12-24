@@ -406,7 +406,7 @@ impl Verifying<'_> {
         let but = if not_run.is_empty() {
             ""
         } else {
-            ", but not the rows that are told as not run"
+            ", but not the rows that are told as not run or not seen"
         };
         lines.extend(not_run);
         lines.extend(self.own_commits());
@@ -422,26 +422,40 @@ impl Verifying<'_> {
         Ok((Summary { passed, lines }, copied))
     }
 
-    /// The rows whose test Playwright runs. No command here starts it.
+    /// The rows whose test Playwright runs, which no command here starts, and the ones whose test a run can leave out.
+    /// A run reported the test of each regression row.
     fn not_run(&self, reading: &Reading) -> Vec<String> {
-        let rows: Vec<(usize, &RowResult, &String)> = reading
+        let rows: Vec<(usize, &RowResult, &NamedTest)> = reading
             .rows()
             .iter()
             .enumerate()
             .filter_map(|(at, result)| match result {
-                RowResult::Ready(row) => Some((at, result, &test_of(row.proof())?.file)),
+                RowResult::Ready(row) if !matches!(row.proof(), Proof::Regression { .. }) => {
+                    Some((at, result, test_of(row.proof())?))
+                }
                 _ => None,
             })
             .collect();
         let files = &self.trees.head;
         let read = |file: &str| text_of(self.root, file).ok();
-        if rows.is_empty() || !graph::names_playwright(files, read) {
-            return Vec::new();
-        }
-        let played = graph::played(files, rows.iter().map(|(_, _, file)| *file), read);
+        let played = if !rows.is_empty() && graph::names_playwright(files, read) {
+            graph::played(files, rows.iter().map(|(_, _, test)| &test.file), read)
+        } else {
+            BTreeSet::new()
+        };
         rows.iter()
-            .filter(|(_, _, file)| played.contains(*file))
-            .map(|(at, row, file)| format!("{}: {}", row_name(*at, row), plan_text::not_run(file)))
+            .filter_map(|(at, row, test)| {
+                let line = if played.contains(&test.file) {
+                    plan_text::not_run(&test.file)
+                } else if text_of(self.root, &test.file).is_ok_and(|source| {
+                    test_calls::can_be_left_out(&test.file, &source, &test.name)
+                }) {
+                    plan_text::can_be_left_out(&test.file)
+                } else {
+                    return None;
+                };
+                Some(format!("{}: {line}", row_name(*at, row)))
+            })
             .collect()
     }
 
