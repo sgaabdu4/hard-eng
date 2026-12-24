@@ -91,6 +91,8 @@ pub struct Lock {
     pub published: BTreeSet<Package>,
     /// Name and source of each package that does not come from a registry and is not own code.
     pub other: BTreeSet<(String, String)>,
+    /// Name of each package of the project itself.
+    pub own: BTreeSet<String>,
     /// The host of each published package that comes from another registry than the public one.
     pub elsewhere: BTreeMap<Package, String>,
 }
@@ -117,6 +119,7 @@ pub fn lock(root: &Path, text: &str) -> Result<Lock, String> {
         let id = parts.first().and_then(Value::as_str).ok_or_else(unread)?;
         let (name, source) = split_id(id).ok_or_else(unread)?;
         if is_own(root, source) {
+            lock.own.insert(name);
             continue;
         }
         let Some((address, integrity)) = published(source, parts) else {
@@ -529,7 +532,9 @@ impl Scanner<'_> {
         };
         let other = lock.other.iter().map(|(name, _)| name.as_str());
         let published = lock.published.iter().map(|package| package.name.as_str());
-        let names: BTreeSet<&str> = published.chain(other).chain([KNOWN_BAD.0]).collect();
+        let own = lock.own.iter().map(String::as_str);
+        let names = published.chain(other).chain(own).chain([KNOWN_BAD.0]);
+        let names: BTreeSet<&str> = names.collect();
         let folder = lock_folder(text)?;
         let own = folder.path().join("list");
         let target = own.join(LIST_FILE);

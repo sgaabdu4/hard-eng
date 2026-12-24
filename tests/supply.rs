@@ -328,8 +328,11 @@ unzip -p "$list" | sed -n 's/.*"line":"\([^"]*\)".*/\1/p' > "$PWD/plain/osv-scal
 [ -f "$HOME/no-fault" ] && echo 'a@1.0.0 X CWE-1' > "$PWD/plain/osv-scalibr/npm/all.zip"
 of() {
     report=$(cd "$1" && "$HOME/plain-scanner")
-    report=${report#'{"results":[{'}
-    printf '{"source":{"path":"%s/bun.lock"},%s' "$1" "${report%']}'}"
+    report=${report#'{"results":[{"packages":['}
+    # The real one lists the packages of the project too.
+    own='{"package":{"name":"@fixture/shared","version":"workspace:packages/shared","ecosystem":"npm"}},'
+    [ "$1" = "$PWD" ] || own=
+    printf '{"source":{"path":"%s/bun.lock"},"packages":[%s%s' "$1" "$own" "${report%']}'}"
 }
 printf '{"results":['
 of "$PWD"
