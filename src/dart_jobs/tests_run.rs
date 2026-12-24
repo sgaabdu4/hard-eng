@@ -199,7 +199,9 @@ impl Ran<'_> {
         if let Outcome::Invalid(why) = &mut outcome {
             *why = format!("{why} ({})", graph::shown(folder));
             let said = said(&out.join(LOG));
-            if ran.report.is_empty() && !said.is_empty() {
+            let has_start = String::from_utf8(ran.report.clone())
+                .is_ok_and(|text| text.contains(r#""type":"start""#));
+            if !has_start && !said.is_empty() {
                 why.push_str(&format!(": {said}"));
             }
         }

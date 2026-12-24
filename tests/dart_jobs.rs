@@ -842,3 +842,18 @@ fn a_package_with_only_tests_that_measure_time_starts_one_time() -> Fine {
     assert!(words.contains("--concurrency=1"), "{words}");
     Ok(())
 }
+
+#[test]
+fn a_run_that_starts_no_test_says_what_the_tool_wrote() -> Fine {
+    let project = Project::new("dart-jobs-said", APP, &[("lib/a.dart", CODE)])?;
+    let dart = project.root.with_file_name("sdk/bin/dart");
+    let words = "echo 'Building native assets failed. See the logs for more details.'";
+    dart_sdk::dart(&dart, &format!("{words}\nexit 1\n"))?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("Building native assets failed."), "{said}");
+    write(&project.home(), "report.project", "no report\n")?;
+    dart_sdk::dart(&dart, &format!("{words}\n{SDK}"))?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("Building native assets failed."), "{said}");
+    Ok(())
+}
