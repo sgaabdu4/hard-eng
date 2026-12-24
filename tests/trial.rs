@@ -957,7 +957,7 @@ fn a_regression_test_that_passes_before_the_fix_is_refused_by_plan() -> Tested {
 }
 
 #[test]
-fn code_that_changes_after_the_review_is_refused_as_a_stale_review() -> Tested {
+fn code_that_changes_after_the_review_is_refused_by_review_and_by_decide() -> Tested {
     let trial = Trial::new("trial-review")?;
     trial.change(HALF_CENT)?;
     let reply = trial.reviewed()?;
@@ -970,6 +970,9 @@ fn code_that_changes_after_the_review_is_refused_as_a_stale_review() -> Tested {
     let again = trial.hard_eng("review, once more", &["review", "--base", BASE])?;
     assert_eq!(again.code, Some(1));
     assert!(again.out.starts_with("Review brief: round 2 "), "{again:?}");
+    let said = trial.decide(&trial.host()?)?;
+    assert_eq!(said.code, Some(1), "{said:?}");
+    assert!(said.all().contains("review-outdated: "), "{said:?}");
     Ok(())
 }
 
