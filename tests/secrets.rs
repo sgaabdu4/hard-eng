@@ -17,6 +17,7 @@ use zip::write::SimpleFileOptions;
 
 const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.sarif");
 const PARTS: &str = include_str!("fixtures/supply-chain/secrets-parts.sarif");
+const PASSWORD: &str = include_str!("fixtures/supply-chain/secrets-password.sarif");
 const STAND_IN: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/supply-chain/stand-in-tool"
@@ -511,6 +512,7 @@ fn the_scanner_gets_copies_that_it_reads_as_they_are_and_only_the_programs_flags
             "--redact",
             "--format=sarif",
             "--output=report.sarif",
+            "--rules-path=rules.yml",
             "./n",
             "./p",
             "./m",
@@ -584,6 +586,54 @@ fn a_scanner_that_does_not_end_is_stopped() -> Result<(), Box<dyn Error>> {
     let scanner: i32 = String::from_utf8(project.given("pid")?)?.trim().parse()?;
     let there = nix::sys::signal::kill(nix::unistd::Pid::from_raw(scanner), None);
     assert!(there.is_err(), "the scanner still runs");
+    Ok(())
+}
+
+#[test]
+fn a_plain_password_on_a_changed_line_is_found_by_the_programs_own_rule()
+-> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-password")?;
+    let source = b"old\nnew\nenv\n";
+    project.write("db.ts", source)?;
+    let size = copy_size(source);
+    let recorded = [changed("src/db.ts", 133, &[2, 3])];
+    assert_eq!(
+        read(PASSWORD, Some(200), &recorded),
+        found(vec![at("src/db.ts", Some(2), "hard-eng.password")])
+    );
+    project.answer("report.json", &answer(&[], &[size], 1))?;
+    assert_eq!(project.scan(&added(&[("db.ts", 2)], &[])), Outcome::Pass);
+    let rules = String::from_utf8(project.given("rules.yml")?)?;
+    assert!(rules.contains("id: hard-eng.password\n"), "{rules}");
+    Ok(())
+}
+
+#[test]
+fn a_key_store_file_is_found_by_its_name_also_in_a_packed_file() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-key-store")?;
+    let store = b"0\x82\x01\x01".as_slice();
+    let zip = zipped(&[("certs/a.pfx", store)])?;
+    let tar = tarred(&[("a.p12", store)])?;
+    let named = "hard-eng.pkcs12-file";
+    for (name, content, sizes, copies) in [
+        ("a.P12", store, vec![copy_size(store)], 1),
+        ("a.pfx", store, vec![copy_size(store)], 1),
+        ("a.zip", &zip, vec![copy_size(&zip), copy_size(store)], 0),
+        ("a.tar", &tar, vec![copy_size(&tar), copy_size(store)], 0),
+    ] {
+        project.write(name, content)?;
+        project.answer("report.json", &answer(&[], &sizes, copies))?;
+        assert_eq!(
+            project.scan(&added(&[], &[name])),
+            found(vec![at(name, None, named)])
+        );
+    }
+    project.write("p12", store)?;
+    project.answer("report.json", &answer(&[], &[copy_size(store)], 1))?;
+    assert_eq!(
+        project.scan(&added(&[], &["p12", "gone.p12"])),
+        Outcome::Pass
+    );
     Ok(())
 }
 
