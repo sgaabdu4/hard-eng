@@ -751,10 +751,13 @@ def install_revision(
         install_planned_hook(root, hook)
         return UP_TO_DATE
     from bun_reach import bun_move_note
+    from update_drops import naming_note
 
     note = bun_move_note(root, changes)
     local_settings(root)
     commit_update(root, changes, links, revision)
+    if None in (*changes.values(), *links.values()):
+        note += naming_note(root, "HEAD~1", "HEAD")
     retire_local_generation(root)
     if hook[0] not in changes:
         install_planned_hook(root, hook)
@@ -764,6 +767,10 @@ def install_revision(
     )
 
 
+OWN_FOLDERS = (".hooks/", ".agents/skills/", ".claude/skills/") + (
+    ".claude/rules/",
+    ".claude/output-styles/",
+)
 RULE_FILES = {"AGENTS.md", "CLAUDE.md", "AGENTS.override.md"}
 REPAIR_FILES = RULE_FILES | {
     "hard-eng.gates.json",
@@ -792,15 +799,7 @@ def maybe_installed(name: str) -> bool:
     return name in INSTALLED_FILES | {
         ".agents/biome.json",
         ".agents/models.json",
-    } or name.startswith(
-        (
-            ".hooks/",
-            ".agents/skills/",
-            ".claude/skills/",
-            ".claude/rules/",
-            ".claude/output-styles/",
-        )
-    )
+    } or name.startswith(OWN_FOLDERS)
 
 
 def commit_subjects(root: Path, base: str) -> list[str]:
