@@ -48,7 +48,7 @@ pub(crate) fn local(dir: &Path, spec: &str) -> Option<String> {
 }
 
 /// The files that a relative import can mean.
-pub(super) fn relative(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
+pub(crate) fn relative(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
     if !spec.starts_with('.') {
         return None;
     }
@@ -371,6 +371,11 @@ pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
 }
 
 impl Edges {
+    /// The files that `starts` import, directly or through other files, and the starts.
+    pub(crate) fn sources(&self, starts: Paths) -> Paths {
+        closure(starts, self.imports.iter().map(|(from, to)| (from, to)))
+    }
+
     /// The files that import one of `targets`, directly or through other files, and the targets.
     pub(crate) fn consumers(&self, targets: Paths) -> Paths {
         closure(targets, self.imports.iter().map(|(from, to)| (to, from)))

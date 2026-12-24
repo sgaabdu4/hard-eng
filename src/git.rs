@@ -2804,6 +2804,30 @@ pub(crate) fn earlier(
         }
     }
     Ok(found)
+/// The files under `root` that Git reads as moved from `from` to `to`, as old and new path.
+pub(crate) fn renames(
+    root: &Path,
+    from: &str,
+    to: &str,
+) -> Result<Vec<(String, String)>, GitError> {
+    let args = [
+        "diff-tree",
+        "-r",
+        "-z",
+        "--find-renames",
+        "--diff-filter=R",
+        "--name-status",
+        "--relative",
+        from,
+        to,
+    ];
+    let words = split_nul(&git(root, &args, None)?)?;
+    Ok(words
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|[_, old, new]| (old.clone(), new.clone()))
+        .collect())
 }
 
 /// `path` starts at `root`.
