@@ -20,8 +20,7 @@ pub(super) fn judge(made: &Call) -> Option<Refusal> {
         "codex" => answers(&call, &["resume"]),
         "sed" => {
             let mut options = words.iter().map(|word| &*word.text);
-            options.any(|word| word.starts_with("-i") || word.starts_with("--in-place"))
-                && sed_files(words).any(names_folder)
+            options.any(is_in_place) && sed_files(words).any(names_folder)
         }
         _ if WRITERS.contains(&first) => words.iter().any(names_folder),
         _ if COPIERS.contains(&first) => words.last().is_some_and(names_folder),
@@ -50,6 +49,13 @@ fn answers(call: &Call, resumes: &[&str]) -> bool {
         .any(|word| approval::reads_as_answer(&word.text, goes_on))
 }
 
+/// Whether an option of `sed` changes the file, also in a group such as `-Ei`.
+fn is_in_place(option: &str) -> bool {
+    let group = option.strip_prefix('-').and_then(|own| own.split_once('i'));
+    option.starts_with("--in-place")
+        || group.is_some_and(|(before, _)| before.chars().all(|c| "nErsuz".contains(c)))
+}
+
 /// The words of `sed` without its script, which can hold any text.
 fn sed_files(words: &[Word]) -> impl Iterator<Item = &Word> {
     let is_script = |word: &Word| ["-e", "-f", "--expression", "--file"].contains(&&*word.text);
@@ -59,7 +65,7 @@ fn sed_files(words: &[Word]) -> impl Iterator<Item = &Word> {
     let mut before = None;
     let files = words.iter().filter(move |word| {
         let is_value = before.replace(*word).is_some_and(is_script);
-        !is_value && !word.text.starts_with('-')
+        !is_value && !word.text.is_empty() && !word.text.starts_with('-')
     });
     files.skip(usize::from(!is_named))
 }

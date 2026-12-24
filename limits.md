@@ -230,6 +230,7 @@
 - `merge` reads no approval and no open review thread of the host. A branch rule of the host must ask for them.
 - The review rounds, the stored proofs and the answers of the person are files in the data folder of one machine. Another program of the same user can write each of them, so they stop a mistake and not a forger. Their digests show damage only.
 - No CI job carries a review. The records of the host jobs come from a run on the host, and a review runs on a developer machine, so an artifact of it would hold only what that machine says. A workflow that runs `decide` therefore sees `review-missing` for each change that is not small, and `proof-missing` for each regression row that was not run on that machine. Run `decide`, `merge` and `batch` on the machine that holds the review.
+- An open must-fix point is known by the branch that was reviewed and by its commits. When a head is rewritten and also gets another branch name, the point is not seen, and the head then counts as not reviewed. A small change can land that way.
 - `decide` does not know who wrote a review reply or who declined a point.
 - A change with no criteria file is not refused, also when it repairs a fault. The review has to ask for the test.
 - A criteria file outside the folder of `--root` is not judged.

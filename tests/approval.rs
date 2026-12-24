@@ -806,7 +806,8 @@ fn the_question_tool_of_claude_code_answers_the_question_with_the_same_text() ->
     let id = desk.ask(&choice())?;
     let other = with(choice(), "question", &json!("Which colour?"));
     let foreign = chosen(&desk, &other, &json!({ "Which colour?": "Grid" }), None);
-    assert_eq!(desk.event(&foreign)?, "");
+    let line = desk.event(&foreign)?;
+    assert!(line.contains(&format!("still open ({id})")), "{line}");
     let mut other_tool = chosen(&desk, &choice(), &json!({ question: "Grid" }), None);
     other_tool["tool_name"] = json!("mcp__forms__ask");
     assert_eq!(desk.event(&other_tool)?, "");
@@ -1148,4 +1149,75 @@ fn a_scope_that_fits_each_later_task_is_refused() -> Tested {
         assert!(passed, "{scope}: {line}");
     }
     Ok(())
+}
+
+#[test]
+fn the_question_tool_reads_the_printed_heading_and_the_open_one_of_two_scopes() -> Tested {
+    let desk = Desk::new("heading")?;
+    let first = desk.ask(&act())?;
+    let text = format!("Skip the run against the real service? (question {first})");
+    let shown = with(act(), "question", &json!(text));
+    let line = desk.event(&chosen(&desk, &shown, &json!({ text: "No" }), None))?;
+    assert!(line.contains("stored the answer"), "{line}");
+    desk.holds(&first, "no")?;
+    let second = desk.ask(&with(act(), "scope", &json!("branch b")))?;
+    let answers = json!({ "Skip the run against the real service?": "Yes" });
+    desk.event(&chosen(&desk, &act(), &answers, None))?;
+    desk.holds(&first, "no")?;
+    desk.holds(&second, "yes")
+}
+
+#[test]
+fn an_unrelated_answer_in_the_question_tool_ends_the_time_and_says_so() -> Tested {
+    let desk = Desk::new("unrelated-tool")?;
+    let id = desk.ask(&act())?;
+    let other = with(choice(), "question", &json!("Which colour?"));
+    let line = desk.event(&chosen(
+        &desk,
+        &other,
+        &json!({ "Which colour?": "Grid" }),
+        None,
+    ))?;
+    assert!(line.contains(&format!("still open ({id})")), "{line}");
+    desk.say("go ahead")?;
+    desk.holds(&id, "open")
+}
+
+#[test]
+fn an_id_in_another_form_is_an_answer_or_is_told() -> Tested {
+    let desk = Desk::new("id-forms")?;
+    let id = desk.ask(&act())?;
+    for form in ["- {} no", "\"{} no\"", "**{}** 2", "({}) 2"] {
+        desk.say(&format!("{id} 1"))?;
+        desk.holds(&id, "yes")?;
+        desk.say(&form.replace("{}", &id))?;
+        desk.holds(&id, "no")?;
+    }
+    for form in ["question {} yes", "{}-1", "Answers:\n{} yes"] {
+        let line = desk.say(&form.replace("{}", &id))?;
+        assert!(
+            line.contains(&format!("names question {id}")),
+            "{form}: {line}"
+        );
+        desk.holds(&id, "no")?;
+    }
+    let line = desk.say(&format!("{id} 1\n{id} no"))?;
+    assert!(line.contains("more than once"), "{line}");
+    desk.holds(&id, "no")
+}
+
+#[test]
+fn a_damaged_question_ends_the_time_of_each_other_one_too() -> Tested {
+    let desk = Desk::new("damaged-session")?;
+    let first = desk.ask(&act())?;
+    let second = desk.ask(&choice())?;
+    let is_first = |path: &PathBuf| path.ends_with(format!("{first}.question"));
+    let file = desk.files()?.into_iter().find(is_first).ok_or("no file")?;
+    let kept = fs::read_to_string(&file)?;
+    fs::write(&file, "{")?;
+    desk.say("wait")?;
+    fs::write(&file, kept)?;
+    desk.say("yes")?;
+    desk.holds(&first, "open")?;
+    desk.holds(&second, "open")
 }

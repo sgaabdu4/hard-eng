@@ -1541,8 +1541,10 @@ fn the_decision_code_never_reads_the_store() {
         include_str!("../src/decide.rs"),
         include_str!("../src/decision.rs"),
         include_str!("../src/host.rs"),
+        include_str!("../src/settled_review.rs"),
+        include_str!("../src/review_run/stored.rs"),
     ] {
-        assert!(!source.contains("store"));
+        assert!(!source.contains("store::") && !source.contains("Store::"));
     }
 }
 

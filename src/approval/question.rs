@@ -151,10 +151,20 @@ impl Question {
         self.digest().chars().take(8).collect()
     }
 
+    /// Whether a text is the question, as it was asked or as it is printed.
+    pub(super) fn is_shown_as(&self, text: &str) -> bool {
+        let text = text.trim();
+        text == self.question || text == self.heading()
+    }
+
+    fn heading(&self) -> String {
+        format!("{} (question {})", self.question, self.id())
+    }
+
     /// The text for the person.
     pub(super) fn text(&self) -> String {
         let id = self.id();
-        let mut lines = vec![format!("{} (question {id})", self.question)];
+        let mut lines = vec![self.heading()];
         for (option, number) in self.options.iter().zip(1..) {
             let mark = if number == self.recommended {
                 " (recommended)"
@@ -183,8 +193,8 @@ fn is_vague(scope: &str) -> bool {
     words.next_if(|word| ["this", "the", "my", "our"].contains(word));
     words.next_if(|word| ["current", "same"].contains(word));
     let kinds = [
-        "task", "branch", "session", "change", "pr", "worktree", "commit", "here", "now", "it",
-        "this", "that",
+        "task", "ticket", "feature", "work", "branch", "session", "change", "pr", "worktree",
+        "commit", "here", "now", "it", "this", "that",
     ];
     let is_pull = words.next_if(|word| *word == "pull").is_some();
     let last = words.next().unwrap_or_default();

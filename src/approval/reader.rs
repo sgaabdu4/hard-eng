@@ -122,11 +122,17 @@ pub(super) fn read(question: &Question, words: &str) -> Option<Verdict> {
 
 /// The id of a question at the start of the words, with the words after it.
 pub(super) fn named(words: &str) -> Option<(String, &str)> {
-    let words = words.trim();
+    const AROUND: [char; 8] = ['`', ':', ',', '"', '\'', '*', '(', ')'];
+    let words = words.trim().trim_start_matches(['-', '*', ' ']);
     let (first, rest) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
-    let id = first.trim_matches(['`', ':', ',']).to_lowercase();
-    let is_id = id.len() == 8 && id.chars().all(|c| c.is_ascii_hexdigit());
-    is_id.then_some((id, rest.trim().trim_end_matches('`')))
+    let id = id(first.trim_matches(AROUND))?;
+    Some((id, rest.trim().trim_end_matches(['`', '"', '\'', '*'])))
+}
+
+/// The word, when it has the form of an id.
+pub(super) fn id(word: &str) -> Option<String> {
+    let is_id = word.len() == 8 && word.chars().all(|c| c.is_ascii_hexdigit());
+    is_id.then(|| word.to_lowercase())
 }
 
 const NOTICES: [&str; 7] = [
