@@ -190,7 +190,17 @@ fn run_checks(
     let mut ran = 0;
     let mut format_findings = false;
     let mut finished = Vec::new();
+    // A stored result and the search for switch-offs start no program, so one tree after the last of them covers all.
+    let mut is_tree_checked = true;
     let mut compiled = BTreeSet::new();
+    let changed = |name: &str, ledger: &work::RunLedger| Summary {
+        passed: false,
+        lines: vec![
+            format!("{name}: a file changed during the run, so no record was written"),
+            "Next step: finish the edit, then run hard-eng check again.".to_owned(),
+            ledger.stopped_line(options),
+        ],
+    };
 
     if let Ok(disk) = context.disk()
         && let Some(cause) = context.judged(disk).fault()
@@ -232,17 +242,11 @@ fn run_checks(
             )?,
         };
         ledger.note_failure(&job);
-        if hasher.hash()? != context.tree {
-            lines.push(format!(
-                "{}: a file changed during the run, so no record was written",
-                job.name
-            ));
-            lines.push("Next step: finish the edit, then run hard-eng check again.".to_owned());
-            lines.push(ledger.stopped_line(options));
-            return Ok(Summary {
-                passed: false,
-                lines,
-            });
+        is_tree_checked = !hit && name != jobs::SWITCH_OFFS;
+        if is_tree_checked && hasher.hash()? != context.tree {
+            let mut stopped = changed(job.name, ledger);
+            stopped.lines.splice(0..0, lines);
+            return Ok(stopped);
         }
         if let Some(entry) = &saved {
             job.inputs.clone_from(&entry.named.key);
@@ -256,6 +260,14 @@ fn run_checks(
         }
         finished.push((job, hit, saved));
     }
+    if let Some((job, ..)) = finished.last()
+        && !is_tree_checked
+        && hasher.hash()? != context.tree
+    {
+        let mut stopped = changed(job.name, ledger);
+        stopped.lines.splice(0..0, lines);
+        return Ok(stopped);
+    }
     if finished
         .iter()
         .any(|(_, hit, entry)| !hit && entry.is_some())
@@ -268,17 +280,7 @@ fn run_checks(
                 .reusable(job.name)
                 .is_none_or(|new| !new.is_ok_and(|new| new.named.key == job.inputs))
         {
-            return Ok(Summary {
-                passed: false,
-                lines: vec![
-                    format!(
-                        "{}: a file changed during the run, so no record was written",
-                        job.name
-                    ),
-                    "Next step: finish the edit, then run hard-eng check again.".to_owned(),
-                    ledger.stopped_line(options),
-                ],
-            });
+            return Ok(changed(job.name, ledger));
         }
     }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
