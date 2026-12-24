@@ -131,6 +131,8 @@ struct Change {
     top: PathBuf,
     branch: String,
     head: String,
+    /// The base as the person typed it.
+    asked: String,
     base: String,
     start: String,
     /// The command that shows the state of the review, also after the next commit of the branch.
@@ -184,6 +186,7 @@ impl Change {
                     top,
                     branch,
                     head,
+                    asked: args.base.clone(),
                     base,
                     start,
                 });
@@ -1155,7 +1158,8 @@ Write a file name from the top folder as in the list of changed files. In a name
     let patch = without(patch, own);
     let last = format!(
         "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`. When the reviewer stops with no reply, record why with `hard-eng blocked --base {} --job review --cause <cause> --provider <name>{}`.\n",
-        change.base, change.root_flag
+        shell_word(Path::new(&change.asked)),
+        change.root_flag
     );
     let here = format!(
         "\n{what}, {} bytes. A control character, a hidden character and a byte that is not UTF-8 show as an escape such as \\u{{1b}} or \\xff.\n\n{}",

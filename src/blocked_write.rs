@@ -1,3 +1,4 @@
+mod earlier;
 mod shelf;
 
 use crate::approval::{date, now as time_now};
@@ -14,6 +15,7 @@ use crate::review_run::{Stored, stored};
 use crate::stage_run::Owners;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::verify::{Reports, report_of};
+use earlier::Earlier;
 use shelf::{Asked, Shelf};
 use std::collections::BTreeMap;
 use std::fs;
@@ -211,7 +213,11 @@ struct Present {
     root: PathBuf,
     /// The folder as the person named it, for the commands that are printed.
     named: Option<PathBuf>,
+    /// The base as it was named.
+    word: String,
     tree: String,
+    /// The tree of `from`, when Git can tell it.
+    before: Option<String>,
     base: String,
     /// The commit that the branch started from.
     from: String,
@@ -233,8 +239,15 @@ impl Present {
             .or_else(|error| refuse(error, "name the project folder with --root."))?;
         let tree = || TreeHasher::new(&root).hash().or_else(|e| refuse(e, REPAIR));
         let first = tree()?;
-        let git::Compared { asked, from } = git::compared(&root, base)
-            .or_else(|error| refuse(error, "give a commit of the base branch as --base."))?;
+        let git::Compared { asked, from } = git::compared(&root, base).or_else(|error| {
+            let next = "give a commit of the base branch as --base.";
+            let word = shell_word(Path::new(base));
+            if base != git::EMPTY_TREE && git::resolve(&root, base).is_err() {
+                refuse(format!("--base {word} names no commit here"), next)
+            } else {
+                refuse(error, next)
+            }
+        })?;
         let expected = jobs::at(&root, base).or_else(|error| refuse(error.0, REPAIR))?;
         let settings = git::file_at(&root, &asked, SETTINGS)
             .or_else(|error| refuse(error, REPAIR))?
@@ -250,6 +263,8 @@ impl Present {
         Ok(Present {
             jobs: jobs.chain([REVIEW.to_owned()]).collect(),
             named,
+            word: base.to_owned(),
+            before: git::tree_of(&root, &from).ok(),
             tree: first,
             base: asked,
             from,
@@ -261,7 +276,14 @@ impl Present {
     }
 
     fn has_change(&self) -> bool {
-        git::tree_of(&self.root, &self.from).is_ok_and(|before| before != self.tree)
+        self.before
+            .as_ref()
+            .is_some_and(|before| *before != self.tree)
+    }
+
+    /// Files that change nothing have no job.
+    fn has_job(&self, job: &str) -> bool {
+        self.before.as_ref() != Some(&self.tree) && self.jobs.iter().any(|known| known == job)
     }
 
     /// The coverage reports of the first tree that has some. The key names their content.
@@ -354,11 +376,9 @@ impl Present {
         clean().into_iter()
     }
 
-    /// The facts of now, with the causes of an earlier stop that still stand and with one more.
-    fn facts(&self, before: Option<&Facts>, more: Option<Cause>, passed: &Inputs) -> Facts {
-        let earlier = before.map_or(&[][..], |facts| &facts.causes).iter();
-        let open = earlier.filter(|cause| !passed.contains_key(cause_job(cause)));
-        let causes = open.cloned().chain(more).map(|cause| {
+    /// The facts of now, with these open causes. A later cause takes the place of an equal one.
+    fn facts(&self, open: Vec<Cause>, passed: &Inputs) -> Facts {
+        let causes = open.into_iter().map(|cause| {
             let place = match &cause {
                 Cause::RunnerStopped { job } => (None, Some(job.clone())),
                 Cause::Model { provider, .. } => (Some(provider.clone()), None),
@@ -460,7 +480,7 @@ impl Present {
     }
 
     /// The lines of a stop that was recorded for other files or another base.
-    fn told_old(&self, facts: &Facts, causes: &[&Cause], held: &Inputs) -> String {
+    fn told_old(&self, facts: &Facts, causes: &[Cause], held: &Inputs) -> String {
         let mut lines: Vec<String> = causes
             .iter()
             .map(|cause| format!("old: {}", cause_words(cause)))
@@ -481,10 +501,13 @@ impl Present {
         }
         let root = self.root_words();
         let causes = causes.iter();
-        let open = causes.filter(|cause| !held.contains_key(cause_job(cause)));
+        let open = causes.filter(|cause| {
+            let job = cause_job(cause);
+            self.has_job(job) && !held.contains_key(job)
+        });
         lines.extend(open.map(|cause| {
             let flags = cause_flags(cause);
-            let base = &self.base;
+            let base = shell_word(Path::new(&self.word));
             format!("next: when the stop is still there, run `hard-eng blocked --base {base} {flags}{root}`")
         }));
         lines.into_iter().map(|line| line + "\n").collect()
@@ -513,7 +536,8 @@ fn write(args: &Args<'_>, stop: &Stop<'_>, owners: Owners<'_>) -> Result<(String
     let cause = cause_of(stop)?;
     let asked = Path::new(args.root.unwrap_or("."));
     let branch = branch(asked)?;
-    let now = Present::read(args, args.base.unwrap_or_default())?;
+    let word = args.base.unwrap_or_default();
+    let now = Present::read(args, word)?;
     if !now.has_change() {
         return refuse(
             format!(
@@ -546,16 +570,19 @@ fn write(args: &Args<'_>, stop: &Stop<'_>, owners: Owners<'_>) -> Result<(String
     let shelf = Shelf::of(&now.root, &branch)?;
     let mut held = shelf.hold()?;
     let place = prefix(&now.root)?;
-    let before = held
-        .kept
-        .stops
-        .get(&place)
-        .and_then(|stop| shelf::facts(stop));
-    let before = before.filter(|facts| facts.tree == now.tree && facts.base == now.base);
-    let facts = now.facts(before.as_ref(), Some(cause), &passed);
+    let earlier = Earlier::of(&held.kept, &place).filter(|earlier| earlier.joins(&now));
+    let mut open = earlier.as_ref().map_or_else(Vec::new, |earlier| {
+        let bases = earlier.bases(&now.root);
+        earlier.open(&bases, args, owners, &now, &passed)
+    });
+    open.retain(|cause| now.has_job(cause_job(cause)));
+    open.push(cause);
+    let word = earlier.map_or_else(|| word.to_owned(), |earlier| earlier.word_with(&now));
+    let facts = now.facts(open, &passed);
     let causes = facts.causes.clone();
     let text = now.json(facts)?;
     let told = now.told(&causes, &now.resumed(&text, &passed)?);
+    held.kept.words.insert(place.clone(), word);
     held.kept.stops.insert(place, text);
     if job == REVIEW {
         held.kept.asked = None;
@@ -588,7 +615,10 @@ fn tell(args: &Args<'_>, owners: Owners<'_>) -> Result<(String, u8), String> {
     let mut code = 0;
     let mut out = String::new();
     if let Some(stop) = stop {
-        match told_stop(args, owners, stop)? {
+        let Some(earlier) = Earlier::of(&kept, &place) else {
+            return refuse("the stored stop cannot be read", "record the stop again.");
+        };
+        match told_stop(args, owners, stop, &earlier)? {
             Some((text, found)) => {
                 out.push_str(&text);
                 code = found;
@@ -628,28 +658,30 @@ fn tell(args: &Args<'_>, owners: Owners<'_>) -> Result<(String, u8), String> {
     Ok((out, code))
 }
 
-/// The lines and the exit code of a stored stop, or none when each stopped job has passed since
-/// over the base of that stop. A pass over another base does not end it.
+/// The lines and the exit code of a stored stop, or none when each cause of it is over.
 fn told_stop(
     args: &Args<'_>,
     owners: Owners<'_>,
     stop: &str,
+    earlier: &Earlier,
 ) -> Result<Option<(String, u8)>, String> {
-    let Some(before) = shelf::facts(stop) else {
-        return refuse("the stored stop cannot be read", "record the stop again.");
+    let before = &earlier.facts;
+    let bases = earlier.bases(Path::new(args.root.unwrap_or(".")));
+    let own = bases.first().map(|base| base.word.as_str());
+    let now = match args.base.or(own) {
+        Some(word) => Present::read(args, word)?,
+        None => return earlier.is_gone(args),
     };
-    let now = Present::read(args, args.base.unwrap_or(&before.base))?;
     let keys = now.keys(owners, &[&now.tree, &before.tree]);
     let passed = now.passed(&keys, &now.tree, &now.base);
-    let open = before.causes.iter();
-    let open: Vec<&Cause> = open
-        .filter(|cause| before.base != now.base || !passed.contains_key(cause_job(cause)))
-        .collect();
+    let open = earlier.open(&bases, args, owners, &now, &passed);
     if open.is_empty() {
         return Ok(None);
     }
-    if before.tree == now.tree && before.base == now.base {
-        let facts = now.facts(Some(&before), None, &passed);
+    let is_own = bases.iter().any(|base| base.commit == now.base);
+    let is_of_now = before.tree == now.tree && is_own;
+    if is_of_now && open.iter().all(|cause| now.has_job(cause_job(cause))) {
+        let facts = now.facts(open, &passed);
         let causes = facts.causes.clone();
         let work = now.resumed(&now.json(facts)?, &passed)?;
         return Ok(Some((now.told(&causes, &work), 1)));
@@ -659,7 +691,7 @@ fn told_stop(
     let kept = now.resumed(stop, &inputs)?.kept;
     let mut held = passed;
     held.extend(kept.into_iter().map(|done| (done.job, done.inputs)));
-    Ok(Some((now.told_old(&before, &open, &held), 2)))
+    Ok(Some((now.told_old(before, &open, &held), 2)))
 }
 
 /// Whether the branch still holds the commit.

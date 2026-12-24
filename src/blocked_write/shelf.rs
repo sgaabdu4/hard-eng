@@ -28,6 +28,9 @@ pub(super) struct Kept {
     branch: String,
     /// The blocked record of each project folder, by its path from the top of the repository.
     pub stops: BTreeMap<String, String>,
+    /// The word that named the base of each stop, by the same path. A record of an earlier build has none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub words: BTreeMap<String, String>,
     pub asked: Option<Asked>,
 }
 
@@ -44,6 +47,7 @@ impl Kept {
             format: FORMAT,
             branch: branch.to_owned(),
             stops: BTreeMap::new(),
+            words: BTreeMap::new(),
             asked: None,
         }
     }
@@ -143,7 +147,9 @@ impl Shelf {
 }
 
 impl Held<'_> {
-    pub(super) fn save(self) -> Result<(), String> {
+    pub(super) fn save(mut self) -> Result<(), String> {
+        let Kept { stops, words, .. } = &mut self.kept;
+        words.retain(|place, _| stops.contains_key(place));
         let file = &self.shelf.file;
         let written = if self.kept.stops.is_empty() && self.kept.asked.is_none() {
             match fs::remove_file(file) {
