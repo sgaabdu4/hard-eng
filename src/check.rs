@@ -509,6 +509,7 @@ pub(crate) fn run_checks(
     let others = languages::Started::new(languages::Own {
         root: context.root.clone(),
         dir: context.dir.clone(),
+        base: context.base.clone(),
         changes: context.changes.clone(),
         added: added.clone(),
         listed: context.listed.clone(),

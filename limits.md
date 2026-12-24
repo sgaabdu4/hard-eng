@@ -619,6 +619,7 @@ The others have limits:
 - Of the rules for a Dockerfile, the one for a secret in a build argument is left out: it also reports an address. Of those for Kubernetes, the one for a container that can write its own files is left out.
 - The rules for Terraform also ask for good habits, such as a log of a database. An old one in a changed file is reported too.
 - `risky-code` does not know a cleaner of the project. HTML that an own function made safe is still a finding at `dangerouslySetInnerHTML`; it needs the cleaner of a library, such as `DOMPurify.sanitize`, at that place.
+- `risky-code` reports SHA-1 and MD5 in Python also at `usedforsecurity=False`.
 - `risky-code` names an old finding of a changed file too, as the lint jobs do.
 - Opengrep cannot read some files that hold mostly complex types of TypeScript. The whole file is then named as not read, with line 1.
 - No job looks for known faults in Python packages.
@@ -631,6 +632,8 @@ The others have limits:
 - The test files of one project run side by side in a few processes. Two files that use the same port or write the same file can fail for this reason only.
 - A file `tests.py`, usual in Django, is not run and not named.
 - `py-covered` counts lines, not branches. A line of `if TYPE_CHECKING:`, `@overload`, `@abstractmethod` and a line of `...` need no test.
+- `py-types` starts for a changed `requirements.txt`, but not for a change that only touches a list with another name, such as `requirements/prod.txt`.
+- `py-types` counts each old fault too when the change touches a file that can list packages (a manifest, a lock file, and each `.txt`, `.in`, `.cfg` and `.toml` file), or when the project has a link that can lead to a module. The installed packages are those of now, so it cannot tell an old fault from one that a new package brings.
 - `py-types` finds the installed packages only in a folder `.venv` or `venv`. A Conda environment, or one of Poetry in its own folder, is not found. An own package that is installed for editing is found by a folder in a `.pth` file, not by a file of Python that holds the folder.
 - In a folder of a package with no `__init__.py`, `py-types` also accepts a short import of a neighbour file, such as `import help` for `pkg/help.py`. Python finds it only when the folder itself is where the program starts, so such an import can pass here and fail at run time.
 - A script inside a package that is started itself, and imports the file beside it by its short name, gets `missing-import`. The decorator `@no_type_check` leaves its function without a type check and is no finding.

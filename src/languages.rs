@@ -34,6 +34,7 @@ const NAMED: usize = 3;
 pub(crate) struct Run<'a> {
     pub(crate) root: &'a Path,
     pub(crate) dir: &'a Path,
+    pub(crate) base: &'a str,
     pub(crate) changes: &'a [Change],
     pub(crate) added: &'a Added,
     /// Each file that Git lists.
@@ -52,6 +53,7 @@ type Kept = (String, Vec<u8>);
 pub(crate) struct Own {
     pub(crate) root: PathBuf,
     pub(crate) dir: PathBuf,
+    pub(crate) base: String,
     pub(crate) changes: Vec<Change>,
     pub(crate) added: Arc<Added>,
     pub(crate) listed: BTreeSet<String>,
@@ -64,6 +66,7 @@ impl Started {
             run(&Run {
                 root: &own.root,
                 dir: &own.dir,
+                base: &own.base,
                 changes: &own.changes,
                 added: &own.added,
                 listed: &own.listed,

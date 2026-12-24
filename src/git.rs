@@ -898,6 +898,17 @@ pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitE
     split_nul(&out)
 }
 
+/// The links under the project folder at a commit.
+pub(crate) fn links_at(root: &Path, rev: &str) -> Result<Vec<String>, GitError> {
+    let listing = git(root, &["ls-tree", "-r", "-z", rev], None)?;
+    let records = split_nul(&listing)?.into_iter();
+    let found = records.filter_map(|record| {
+        let (meta, path) = record.split_once('\t')?;
+        meta.starts_with("120000").then(|| path.to_owned())
+    });
+    Ok(found.collect())
+}
+
 pub(crate) fn file_at(root: &Path, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
     if !files_at(root, rev, path)?.iter().any(|found| found == path) {
         return Ok(None);
