@@ -1,0 +1,742 @@
+mod faults;
+mod scratch;
+mod ws;
+
+use std::error::Error;
+use std::fmt::Write as _;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+
+use ws::{Repo, git, repo, text};
+
+type Fine = Result<(), Box<dyn Error>>;
+
+const FILE: &str = "hard-eng.old.json";
+const WAITS: &str = "own-rules fixed-waits-tests";
+const SHELL: &str = "missing test-not-run";
+const README: &str = "missing starter-readme";
+
+struct Said {
+    code: Option<i32>,
+    text: String,
+}
+
+impl Said {
+    fn has(&self, line: &str) -> bool {
+        self.text.lines().any(|said| said.trim_start() == line)
+    }
+
+    fn holds(&self, part: &str) -> bool {
+        self.text.contains(part)
+    }
+}
+
+/// A project with no package, so that a run starts no tool but the stand-in of the secret scanner.
+fn plain(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let repo = repo(name, false)?;
+    for entry in fs::read_dir(&repo.root)? {
+        let path = entry?.path();
+        if path.ends_with(".git") {
+            continue;
+        }
+        if path.is_dir() {
+            fs::remove_dir_all(path)?;
+        } else {
+            fs::remove_file(path)?;
+        }
+    }
+    commit(&repo)?;
+    Ok(repo)
+}
+
+fn put(repo: &Repo, file: &str, content: &str) -> Fine {
+    let path = repo.root.join(file);
+    fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+    Ok(fs::write(path, content)?)
+}
+
+fn commit(repo: &Repo) -> Result<String, Box<dyn Error>> {
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "--allow-empty", "-m", "all"])?;
+    git(&repo.root, &["rev-parse", "HEAD"])
+}
+
+/// Each wait is one finding on a line of its own.
+fn waits(numbers: impl IntoIterator<Item = usize>) -> String {
+    let mut text = "from playwright.sync_api import Page\n".to_owned();
+    for number in numbers {
+        let _ = writeln!(text, "page.wait_for_timeout({number})");
+    }
+    text
+}
+
+fn start(repo: &Repo, words: &[&str], env: &[(&str, &str)]) -> Result<Said, Box<dyn Error>> {
+    let out = ws::program()?
+        .args(words)
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .envs(env.iter().copied())
+        .current_dir(&repo.root)
+        .output()?;
+    Ok(Said {
+        code: out.status.code(),
+        text: text(&out.stdout) + &text(&out.stderr),
+    })
+}
+
+fn whole_with(repo: &Repo, env: &[(&str, &str)]) -> Result<Said, Box<dyn Error>> {
+    let records = hard_eng::git::path_text(&repo.records)?.to_owned();
+    let said = start(repo, &["whole", "--records", &records], env)?;
+    assert!(said.holds("hard-eng whole: "), "{}", said.text);
+    Ok(said)
+}
+
+fn whole(repo: &Repo) -> Result<Said, Box<dyn Error>> {
+    let said = whole_with(repo, &[])?;
+    assert!(!said.holds("stopped: "), "{}", said.text);
+    Ok(said)
+}
+
+fn old(repo: &Repo, words: &[&str]) -> Result<Said, Box<dyn Error>> {
+    start(repo, &[&["old"], words].concat(), &[])
+}
+
+/// Runs, writes the first counts and commits them. Gives the commit.
+fn started(repo: &Repo) -> Result<String, Box<dyn Error>> {
+    whole(repo)?;
+    let said = old(repo, &["start"])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    commit(repo)
+}
+
+fn row(rule: &str, [first, counted, now, allowed, must_go]: [u64; 5]) -> String {
+    format!(
+        "{rule}: first {first}, counted {counted}, now {now}, allowed {allowed}, must go {must_go}"
+    )
+}
+
+fn entries(rows: &[(&str, u64, u64)]) -> String {
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|(rule, first, counted)| {
+            format!("  {{\"rule\":\"{rule}\",\"first\":{first},\"counted\":{counted}}}")
+        })
+        .collect();
+    format!("[\n{}\n]\n", rows.join(",\n"))
+}
+
+#[test]
+fn a_moved_file_changes_no_finding_and_a_new_line_changes_one() -> Fine {
+    let repo = plain("old-move")?;
+    put(&repo, "tests/pages.py", &waits([10, 20, 20]))?;
+    let base = started(&repo)?;
+    fs::create_dir(repo.root.join("e2e"))?;
+    git(&repo.root, &["mv", "tests/pages.py", "e2e/screens.py"])?;
+    commit(&repo)?;
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert!(
+        said.has("against the base: 0 findings gone, 0 new"),
+        "{}",
+        said.text
+    );
+    assert!(said.has(&row(WAITS, [3, 0, 3, 3, 0])), "{}", said.text);
+    assert!(
+        said.has(&format!("e2e/screens.py:2 {WAITS}")),
+        "{}",
+        said.text
+    );
+    assert_eq!(said.code, Some(0), "{}", said.text);
+
+    let short = base.get(..12).ok_or("a short id")?;
+    let line = format!("hard-eng old: the base commit {short} holds 3 findings");
+    assert!(said.has(&line), "{}", said.text);
+
+    put(&repo, "e2e/screens.py", &waits([10, 20, 30]))?;
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert!(
+        said.has("against the base: 1 finding gone, 1 new"),
+        "{}",
+        said.text
+    );
+    Ok(())
+}
+
+#[test]
+fn a_second_equal_line_is_a_second_finding_and_no_first_count_rises() -> Fine {
+    let repo = plain("old-equal")?;
+    put(&repo, "tests/pages.py", &waits([10, 20]))?;
+    let base = started(&repo)?;
+    let held = entries(&[(WAITS, 2, 0)]);
+    assert_eq!(fs::read_to_string(repo.root.join(FILE))?, held);
+    put(&repo, "tests/pages.py", &waits([10, 20, 20]))?;
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(
+        said.has("against the base: 0 findings gone, 1 new"),
+        "{}",
+        said.text
+    );
+    let above =
+        format!("{WAITS}: now 3 is above the first count 2, so at least 1 finding is not old");
+    assert!(said.has(&above), "{}", said.text);
+    let again = old(&repo, &["start"])?;
+    assert_eq!(again.code, Some(1), "{}", again.text);
+    assert!(
+        again.holds("hard-eng.old.json is there already"),
+        "{}",
+        again.text
+    );
+    fs::remove_file(repo.root.join(FILE))?;
+    whole(&repo)?;
+    let again = old(&repo, &["start"])?;
+    assert_eq!(again.code, Some(1), "{}", again.text);
+    assert!(
+        again.holds("the last commit holds hard-eng.old.json"),
+        "{}",
+        again.text
+    );
+    assert!(!repo.root.join(FILE).exists());
+    Ok(())
+}
+
+/// A Dart app whose analyzer is this script.
+fn dart_app(name: &str, script: &str) -> Result<(Repo, String), Box<dyn Error>> {
+    let repo = plain(name)?;
+    put(&repo, "pubspec.yaml", "name: app\n")?;
+    put(&repo, "lib/a.dart", "void main() {\n  call();\n}\n")?;
+    commit(&repo)?;
+    let sdk = repo.root.with_file_name("sdk");
+    fs::create_dir_all(sdk.join("bin"))?;
+    fs::write(sdk.join("version"), "3.14.2")?;
+    analyzer(&sdk, script)?;
+    let path = format!(
+        "{}:/usr/bin:/bin",
+        hard_eng::git::path_text(&sdk.join("bin"))?
+    );
+    Ok((repo, path))
+}
+
+fn analyzer(sdk: &Path, script: &str) -> Fine {
+    let dart = sdk.join("bin/dart");
+    fs::write(&dart, format!("#!/bin/sh\n{script}"))?;
+    Ok(fs::set_permissions(
+        dart,
+        fs::Permissions::from_mode(0o755),
+    )?)
+}
+
+const FOUND: &str = "echo '{\"version\":1,\"diagnostics\":[{\"code\":\"undefined_function\",\"location\":{\"file\":\"lib/a.dart\",\"range\":{\"start\":{\"line\":2}}}}]}'\n";
+
+#[test]
+fn a_run_with_a_failing_tool_stores_nothing_and_names_the_job() -> Fine {
+    let (repo, path) = dart_app(
+        "old-failing",
+        "echo 'Scanning 40 files'\necho 'timed out'\nexit 1\n",
+    )?;
+    let env = [("PATH", path.as_str())];
+    let said = whole_with(&repo, &env)?;
+    assert!(
+        said.holds("stopped: dart-analyze: the result cannot be trusted: "),
+        "{}",
+        said.text
+    );
+    assert!(!said.holds("old findings"), "{}", said.text);
+    let refused = start(&repo, &["old", "start"], &env)?;
+    assert_eq!(refused.code, Some(1), "{}", refused.text);
+    assert!(
+        refused.holds("no finished run of hard-eng whole is stored for the present files"),
+        "{}",
+        refused.text
+    );
+    assert!(!repo.root.join(FILE).exists());
+
+    analyzer(
+        &repo.root.with_file_name("sdk"),
+        &format!("{FOUND}exit 3\n"),
+    )?;
+    let said = whole_with(&repo, &env)?;
+    assert!(!said.holds("stopped: "), "{}", said.text);
+    let written = start(&repo, &["old", "start"], &env)?;
+    assert_eq!(written.code, Some(0), "{}", written.text);
+    let held = entries(&[("dart-analyze undefined_function", 1, 0)]);
+    assert_eq!(fs::read_to_string(repo.root.join(FILE))?, held);
+    let store = repo.xdg.join("hard-eng/store");
+    for entry in fs::read_dir(store)? {
+        let report = fs::read_to_string(entry?.path().join("report"))?;
+        assert!(!report.contains("Scanning"), "{report}");
+    }
+    commit(&repo)?;
+
+    analyzer(&repo.root.with_file_name("sdk"), "exit 9\n")?;
+    put(&repo, "lib/b.dart", "void other() {}\n")?;
+    let said = whole_with(&repo, &env)?;
+    let line = "old findings: what is owed is not known, because the run is not complete, and its findings are not stored";
+    assert!(said.has(line), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_run_that_an_input_changed_is_stopped_also_when_it_found_something() -> Fine {
+    let script = format!("{FOUND}echo x >> \"$(dirname \"$0\")/../notes\"\nexit 3\n");
+    let (repo, path) = dart_app("old-changed", &script)?;
+    let list = "{\"configVersion\":2,\"packages\":[{\"name\":\"app\",\"rootUri\":\"../\",\"packageUri\":\"lib/\",\"languageVersion\":\"3.0\"}]}";
+    put(&repo, ".dart_tool/package_config.json", list)?;
+    put(&repo, ".gitignore", ".dart_tool/\n")?;
+    commit(&repo)?;
+    let said = whole_with(&repo, &[("PATH", &path)])?;
+    assert!(
+        said.has("stopped: hard-eng: an analyzer input changed during the run"),
+        "{}",
+        said.text
+    );
+    let refused = old(&repo, &["start"])?;
+    assert_eq!(refused.code, Some(1), "{}", refused.text);
+    Ok(())
+}
+
+#[test]
+fn a_run_of_the_same_files_replaces_the_stored_findings() -> Fine {
+    let (repo, path) = dart_app("old-newest", &format!("{FOUND}exit 3\n"))?;
+    let env = [("PATH", path.as_str())];
+    whole_with(&repo, &env)?;
+    analyzer(
+        &repo.root.with_file_name("sdk"),
+        "echo '{\"version\":1,\"diagnostics\":[]}'\n",
+    )?;
+    let said = whole_with(&repo, &env)?;
+    assert!(said.holds("hard-eng whole: 0 findings"), "{}", said.text);
+    let none = old(&repo, &["start"])?;
+    assert_eq!(none.code, Some(0), "{}", none.text);
+    assert!(none.holds("no finding is old"), "{}", none.text);
+    assert!(!repo.root.join(FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn a_secret_and_a_switch_off_are_never_old() -> Fine {
+    let repo = plain("old-never")?;
+    put(&repo, "tests/pages.py", &waits([10]))?;
+    put(&repo, "notes.txt", "key = PLANTED-1\n")?;
+    put(
+        &repo,
+        "a.js",
+        "// prettier-ignore\nexport const size = 8;\n",
+    )?;
+    commit(&repo)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    whole(&repo)?;
+    let said = old(&repo, &["start"])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let written = fs::read_to_string(repo.root.join(FILE))?;
+    assert!(written.contains(WAITS), "{written}");
+    assert!(!written.contains("secrets"), "{written}");
+    assert!(!written.contains("switch-offs-added"), "{written}");
+    assert!(
+        said.has("notes.txt:1 secrets test.planted"),
+        "{}",
+        said.text
+    );
+    assert!(
+        said.has("a.js:1 switch-offs-added switch-off"),
+        "{}",
+        said.text
+    );
+    let base = commit(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let line = "secrets test.planted: now 1, and a finding of the job secrets is never old, so all of them must go";
+    assert!(said.has(line), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_file_of_first_counts_that_is_not_understood_is_refused_by_name() -> Fine {
+    let repo = plain("old-refused")?;
+    let good = entries(&[(WAITS, 2, 1)]);
+    for (content, why) in [
+        (
+            good.replace("\"counted\":1", "\"counted\":1,\"note\":\"x\""),
+            "unknown field `note`",
+        ),
+        (
+            entries(&[(WAITS, 2, 1), (WAITS, 2, 1)]),
+            "two entries of the rule own-rules fixed-waits-tests",
+        ),
+        (
+            entries(&[(WAITS, 0, 1)]),
+            "the first count of the rule own-rules fixed-waits-tests is 0",
+        ),
+        (entries(&[("", 2, 1)]), "an entry has no rule"),
+        (
+            entries(&[("secrets test.planted", 2, 1)]),
+            "a finding of the job secrets is never old",
+        ),
+        (good.replace(":2", ":-2"), "invalid value"),
+        ("{}\n".to_owned(), "expected a sequence"),
+        (String::new(), "EOF"),
+    ] {
+        put(&repo, FILE, &content)?;
+        let base = commit(&repo)?;
+        let said = old(&repo, &["--base", &base])?;
+        assert_eq!(said.code, Some(1), "{content}: {}", said.text);
+        assert!(
+            said.holds(&format!("{FILE} of the base commit cannot be read: ")),
+            "{content}: {}",
+            said.text
+        );
+        assert!(said.holds(why), "{content}: {}", said.text);
+        assert!(!said.holds("must go"), "{content}: {}", said.text);
+    }
+    let said = whole(&repo)?;
+    assert!(
+        said.holds("old findings: hard-eng.old.json cannot be read: "),
+        "{}",
+        said.text
+    );
+    put(&repo, FILE, &good)?;
+    let base = commit(&repo)?;
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert!(said.has(&row(WAITS, [2, 1, 0, 2, 0])), "{}", said.text);
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    Ok(())
+}
+
+/// The allowed count after each of the ten requests, worked out by hand.
+const STEPS: [[u64; 3]; 10] = [
+    [1, 9, 23],
+    [1, 8, 20],
+    [1, 7, 18],
+    [1, 6, 15],
+    [1, 5, 13],
+    [1, 4, 10],
+    [1, 3, 8],
+    [1, 2, 5],
+    [1, 1, 3],
+    [0, 0, 0],
+];
+
+fn findings(repo: &Repo, [readme, shell, waited]: [u64; 3]) -> Fine {
+    let start = if readme == 1 {
+        "A new Flutter project.\n"
+    } else {
+        "Sells bread.\n"
+    };
+    put(repo, "README.md", &format!("# app\n\n{start}"))?;
+    for number in 0..10 {
+        let file = repo.root.join(format!("tests/test_{number}.sh"));
+        if number < shell {
+            put(repo, &format!("tests/test_{number}.sh"), "exit 0\n")?;
+        } else if file.exists() {
+            fs::remove_file(file)?;
+        }
+    }
+    put(
+        repo,
+        "tests/pages.py",
+        &waits((0..usize::try_from(waited)?).map(|one| one + 1)),
+    )
+}
+
+#[test]
+fn one_ten_and_twenty_five_findings_are_gone_after_ten_requests() -> Fine {
+    let repo = plain("old-steps")?;
+    let firsts = [1, 10, 25];
+    let rules = [README, SHELL, WAITS];
+    let mut now = firsts;
+    findings(&repo, now)?;
+    let mut base = started(&repo)?;
+    for (counted, allowed) in (0..).zip(STEPS) {
+        let said = old(&repo, &["--base", &base])?;
+        let must: [u64; 3] = std::array::from_fn(|at| now[at].saturating_sub(allowed[at]));
+        for at in 0..3 {
+            let line = row(
+                rules[at],
+                [firsts[at], counted, now[at], allowed[at], must[at]],
+            );
+            assert!(said.has(&line), "{line}: {}", said.text);
+        }
+        let sum: u64 = must.iter().sum();
+        let word = if sum == 1 { "finding" } else { "findings" };
+        assert!(
+            said.has(&format!("This request must clear {sum} {word}")),
+            "{}",
+            said.text
+        );
+        assert_eq!(said.code, Some(1), "{}", said.text);
+        now = allowed;
+        findings(&repo, now)?;
+        whole(&repo)?;
+        let said = old(&repo, &["count", "--base", &base])?;
+        assert_eq!(said.code, Some(0), "{}", said.text);
+        let said = old(&repo, &["--base", &base])?;
+        assert_eq!(said.code, Some(0), "{}", said.text);
+        assert!(said.has("Next step: none"), "{}", said.text);
+        base = commit(&repo)?;
+    }
+    let held = entries(&[(README, 1, 10), (SHELL, 10, 10), (WAITS, 25, 10)]);
+    assert_eq!(fs::read_to_string(repo.root.join(FILE))?, held);
+    let said = old(&repo, &["--base", &base])?;
+    assert!(said.has(&row(WAITS, [25, 10, 0, 0, 0])), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn counting_a_request_twice_counts_it_once_and_keeps_the_stored_findings_true() -> Fine {
+    let repo = plain("old-count")?;
+    put(&repo, "tests/pages.py", &waits([10, 20]))?;
+    let early = commit(&repo)?;
+    let said = old(&repo, &["count", "--base", &early])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(
+        said.holds("the base commit holds no hard-eng.old.json"),
+        "{}",
+        said.text
+    );
+    let base = started(&repo)?;
+    let carried = old(&repo, &["--base", &base])?;
+    whole(&repo)?;
+    let judged = old(&repo, &["--base", &base])?;
+    assert_eq!(carried.text, judged.text);
+    for _ in 0..2 {
+        let said = old(&repo, &["count", "--base", &base])?;
+        assert_eq!(said.code, Some(0), "{}", said.text);
+        let held = entries(&[(WAITS, 2, 1)]);
+        assert_eq!(fs::read_to_string(repo.root.join(FILE))?, held);
+    }
+    let said = old(&repo, &["--base", &base])?;
+    assert!(
+        said.has("now: counted in the present files"),
+        "{}",
+        said.text
+    );
+    Ok(())
+}
+
+#[test]
+fn a_hotfix_owes_nothing_and_the_next_request_owes_the_same() -> Fine {
+    let repo = plain("old-hotfix")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = started(&repo)?;
+    for kind in ["hotfix", "small", "version-only"] {
+        let said = old(&repo, &["--base", &base, "--kind", kind])?;
+        assert_eq!(said.code, Some(0), "{}", said.text);
+        let line = format!(
+            "A request of the kind {kind} owes nothing. The next request that owes must clear 2 findings"
+        );
+        assert!(said.has(&line), "{}", said.text);
+    }
+    let same = old(&repo, &["--base", &base])?;
+    let named = old(&repo, &["--base", &base, "--kind", "ordinary"])?;
+    assert_eq!(same.code, Some(1), "{}", same.text);
+    assert_eq!(same.text, named.text);
+    assert!(
+        same.has("This request must clear 2 findings"),
+        "{}",
+        same.text
+    );
+    assert_eq!(
+        same.text
+            .lines()
+            .filter(|line| line.ends_with(WAITS))
+            .count(),
+        20
+    );
+    Ok(())
+}
+
+#[test]
+fn a_base_with_no_stored_run_gets_no_number_and_a_command_that_makes_one() -> Fine {
+    let repo = plain("old-unknown")?;
+    let temp = repo.root.with_file_name("temp");
+    fs::create_dir(&temp)?;
+    let env = [("TMPDIR", hard_eng::git::path_text(&temp)?)];
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, FILE, &entries(&[(WAITS, 20, 0)]))?;
+    let base = commit(&repo)?;
+    put(&repo, "tests/more.py", "size = 1\n")?;
+    let words = ["old", "--base", base.as_str()];
+    let said = start(&repo, &words, &env)?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let short = base.get(..12).ok_or("a short id")?;
+    let line = format!(
+        "hard-eng old: the findings of the base commit {short} are not known, because no finished run of hard-eng whole is stored for it"
+    );
+    assert!(said.has(&line), "{}", said.text);
+    assert!(!said.holds("must go"), "{}", said.text);
+    assert!(
+        said.holds("It is not known what this request must clear"),
+        "{}",
+        said.text
+    );
+
+    let folder = temp.join(format!("hard-eng-{short}"));
+    let shown = hard_eng::git::path_text(&folder)?;
+    let make = format!("git worktree add --detach {shown} {short}");
+    let judge = format!("hard-eng whole --root {shown}");
+    for command in [&make, &judge] {
+        assert!(said.has(command), "{command}: {}", said.text);
+    }
+    git(&repo.root, &make.split(' ').skip(1).collect::<Vec<_>>())?;
+    let ran = start(&repo, &judge.split(' ').skip(1).collect::<Vec<_>>(), &env)?;
+    assert!(ran.holds("20 findings"), "{}", ran.text);
+    let said = start(&repo, &words, &env)?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.has(&row(WAITS, [20, 0, 20, 18, 2])), "{}", said.text);
+    let source = "now: counted in the base commit, because no finished run of hard-eng whole is stored for the present files";
+    assert!(said.has(source), "{}", said.text);
+    whole(&repo)?;
+    let said = start(&repo, &words, &env)?;
+    assert!(
+        said.has("now: counted in the present files"),
+        "{}",
+        said.text
+    );
+    Ok(())
+}
+
+fn stored(repo: &Repo) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(repo.xdg.join("hard-eng/store"))? {
+        let report = entry?.path().join("report");
+        if report.is_file() && fs::read_to_string(&report)?.contains(WAITS) {
+            found.push(report);
+        }
+    }
+    Ok(found)
+}
+
+#[test]
+fn a_damaged_stored_run_is_named_and_counts_as_none() -> Fine {
+    let repo = plain("old-damaged")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = started(&repo)?;
+    let reports = stored(&repo)?;
+    assert_eq!(reports.len(), 2, "{reports:?}");
+    for report in reports {
+        fs::write(report, "{}")?;
+    }
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(
+        said.holds("the stored run is damaged (report does not match its digest)"),
+        "{}",
+        said.text
+    );
+    assert!(!said.holds("must go"), "{}", said.text);
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert!(said.has(&row(WAITS, [20, 0, 20, 18, 2])), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_is_behind_is_compared_with_the_commit_it_started_from() -> Fine {
+    let repo = plain("old-behind")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let from = started(&repo)?;
+    git(&repo.root, &["branch", "work"])?;
+    put(&repo, "notes.txt", "one\n")?;
+    let tip = commit(&repo)?;
+    let at = |id: &str| id.get(..12).map(str::to_owned).ok_or("a short id");
+    let line = format!(
+        "the branch started from {}, and {} is a later commit of the base. The numbers hold for the start. Bring the branch up to date to see those of the later commit",
+        at(&from)?,
+        at(&tip)?
+    );
+    let said = old(&repo, &["--base", &tip])?;
+    assert!(!said.has(&line), "{}", said.text);
+    git(&repo.root, &["checkout", "-q", "work"])?;
+    let said = old(&repo, &["--base", &tip])?;
+    assert!(said.has(&line), "{}", said.text);
+    let first = format!(
+        "hard-eng old: the base commit {} holds 20 findings",
+        at(&from)?
+    );
+    assert!(said.has(&first), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_whole_run_tells_what_the_next_request_owes_only_with_first_counts() -> Fine {
+    let repo = plain("old-whole")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let said = whole(&repo)?;
+    assert!(!said.holds("old findings"), "{}", said.text);
+    started(&repo)?;
+    let said = whole(&repo)?;
+    let line = "old findings: the next request that owes must clear 2 of 20: 2 own-rules fixed-waits-tests";
+    assert!(said.has(line), "{}", said.text);
+    let last = said.text.lines().last().unwrap_or_default();
+    assert!(last.starts_with("hard-eng whole: "), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_request_that_brings_the_first_counts_owes_nothing() -> Fine {
+    let repo = plain("old-first")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = commit(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.holds("hard-eng old start"), "{}", said.text);
+    started(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(
+        said.holds("This request brings the first counts, so it owes nothing"),
+        "{}",
+        said.text
+    );
+    Ok(())
+}
+
+#[test]
+fn wrong_words_give_the_form_and_the_code_two() -> Fine {
+    let repo = plain("old-words")?;
+    for words in [
+        &[][..],
+        &["--base"],
+        &["--root", "."],
+        &["--base", "HEAD", "--base", "HEAD"],
+        &["--base", "HEAD", "--kind", "class-a"],
+        &["start", "--base", "HEAD"],
+        &["count"],
+        &["count", "--base", "HEAD", "--kind", "hotfix"],
+        &["stop"],
+    ] {
+        let said = old(&repo, words)?;
+        assert_eq!(said.code, Some(2), "{words:?}: {}", said.text);
+        assert!(
+            said.text
+                .starts_with("usage: hard-eng old --base <commit> [--root <dir>] [--kind "),
+            "{words:?}: {}",
+            said.text
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn five_thousand_findings_are_counted_and_twenty_are_told() -> Fine {
+    let repo = plain("old-many")?;
+    put(&repo, "tests/pages.py", &waits(1..=5000))?;
+    let base = started(&repo)?;
+    let began = std::time::Instant::now();
+    let said = old(&repo, &["--base", &base])?;
+    println!("old with 5000 findings: {:?}", began.elapsed());
+    assert!(
+        said.has(&row(WAITS, [5000, 0, 5000, 4500, 500])),
+        "{}",
+        said.text
+    );
+    assert!(said.has("and 4980 more"), "{}", said.text);
+    let told = said.text.lines().filter(|line| line.ends_with(WAITS));
+    assert_eq!(told.count(), 20, "{}", said.text);
+    let again = old(&repo, &["--base", &base])?;
+    assert_eq!(said.text, again.text);
+    Ok(())
+}
