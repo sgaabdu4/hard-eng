@@ -42,16 +42,16 @@ def hits(root: Path, triggers: str, environment: str, condition: str = "") -> li
 TABLE = [
     (PUSH, ALONE, (True, False), (False, True)),
     (PUSH, AND_MAIN, (False, False), (True, True)),
-    (PUSH, OR_MAIN, (False, False), (False, True)),
+    (PUSH, OR_MAIN, (True, False), (False, True)),
     (NOT_PR, ALONE, (True, False), (False, True)),
     (NOT_PR, AND_MAIN, (False, False), (True, True)),
-    (NOT_PR, OR_MAIN, (False, False), (False, True)),
+    (NOT_PR, OR_MAIN, (True, False), (False, True)),
     (PR, ALONE, (False, True), (True, False)),
     (PR, AND_MAIN, (False, False), (True, True)),
-    (PR, OR_MAIN, (False, False), (True, False)),
+    (PR, OR_MAIN, (False, True), (True, False)),
     (NOT_PUSH, ALONE, (False, True), (True, False)),
     (NOT_PUSH, AND_MAIN, (False, False), (True, True)),
-    (NOT_PUSH, OR_MAIN, (False, False), (True, False)),
+    (NOT_PUSH, OR_MAIN, (False, True), (True, False)),
     ("vars.DEPLOY", ALONE, (False, False), (True, True)),
     ("vars.DEPLOY", AND_MAIN, (False, False), (True, True)),
     ("vars.DEPLOY", OR_MAIN, (False, False), (True, True)),
@@ -278,3 +278,19 @@ def test_a_negated_event_group_and_an_event_list_let_a_develop_push_start(
     released: Path, condition: str
 ) -> None:
     assert hits(released, PUSH_MORE, "production", condition) == found(DEV_PUSH)
+
+
+@pytest.mark.parametrize(
+    ("other", "ways"),
+    [
+        ("github.event_name == 'workflow_dispatch'", ()),
+        (PUSH, (DEV_PUSH,)),
+        ("github.ref == 'refs/heads/develop'", (DEV_PUSH,)),
+    ],
+)
+def test_each_alternative_of_a_production_test_is_judged_for_a_push(
+    released: Path, other: str, ways: tuple[str, ...]
+) -> None:
+    for test in (f"({MAIN} || {other})", f"({other} || {MAIN})"):
+        expression = f"${{{{ {test} && 'production' || 'staging' }}}}"
+        assert hits(released, PUSH_MORE + DISPATCH, expression) == found(*ways), test
