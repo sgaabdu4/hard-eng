@@ -21,6 +21,7 @@ from test_hook_work import (
 )
 
 import hook_work
+import hook_work_case
 
 STORED = "stored by an earlier run"
 DROPPED = "stored counts not used: "
@@ -222,6 +223,8 @@ def test_a_head_with_the_installed_tree_of_base_is_not_measured(
     assert hook_work.main([*words, "--entry", "session", "--entry", "guard"]) == 0
     lines = capsys.readouterr().out.splitlines()
     assert [m[1] for line in lines if (m := EQUAL.match(line))] == ["session", "guard"]
+    timed = [line for line in lines if re.search(r"elapsed \d+\.\d s", line)]
+    assert len(timed) == 2
     assert not log.exists()
 
 
@@ -287,3 +290,14 @@ def test_each_entry_prints_its_time_and_the_time_of_the_stored_record(
     record.write_text(json.dumps(old))
     assert times() == [None]
     assert "seconds" in json.loads(record.read_text())
+
+
+@pytest.mark.parametrize(
+    "seconds", ["9" * 401, "NaN", "Infinity", "-5", "true", '"soon"', "null"]
+)
+def test_a_damaged_stored_time_gives_no_expected_time(
+    tmp_path: Path, seconds: str
+) -> None:
+    record = tmp_path / "record.json"
+    record.write_text(f'{{"seconds": {seconds}}}')
+    assert hook_work_case.stored_seconds(record) is None
