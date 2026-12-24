@@ -1,0 +1,722 @@
+#![cfg(target_os = "linux")]
+mod command;
+mod scratch;
+mod tidy_world;
+
+use std::fs::{self, File};
+use std::os::unix::fs::symlink;
+use std::process::{Command, Stdio};
+use tidy_world::{Tested, World, set_age};
+
+#[test]
+fn work_that_the_base_holds_in_any_merge_shape_goes_and_other_work_stays() -> Tested {
+    let world = World::new("tidy-shapes")?;
+    let squashed = world.work("squashed", "a.txt")?;
+    let merged = world.work("merged", "b.txt")?;
+    let rebased = world.work("rebased", "c.txt")?;
+    let unmerged = world.work("unmerged", "d.txt")?;
+    let further = world.work("further", "e.txt")?;
+    let reverted = world.work("reverted", "f.txt")?;
+    let reverted_merge = world.work("reverted-merge", "g.txt")?;
+    world.squash("squashed")?;
+    world.merge("merged")?;
+    world.commit(&world.host, "other.txt", "other\n")?;
+    world.push_host()?;
+    world.rebase("rebased")?;
+    world.squash("further")?;
+    world.commit(&further, "e.txt", "e\nmore\n")?;
+    let squash = world.squash("reverted")?;
+    world.revert(&squash)?;
+    let merge = world.merge("reverted-merge")?;
+    world.revert_merge(&merge)?;
+    world.fetch()?;
+
+    let out = world.tidy()?;
+    out.gone(&squashed)?;
+    out.gone(&merged)?;
+    out.gone(&rebased)?;
+    out.kept(&unmerged, "is not in origin/main")?;
+    out.kept(&further, "is not in origin/main")?;
+    out.kept(&reverted, "is not in origin/main")?;
+    // The commits of a merge commit stay in the history of the base, so nothing is lost.
+    out.gone(&reverted_merge)?;
+    for branch in ["squashed", "merged", "rebased", "reverted-merge"] {
+        assert!(!world.has_branch(branch)?, "{branch}\n{}", out.all);
+    }
+    for branch in ["unmerged", "further", "reverted"] {
+        assert!(world.has_branch(branch)?, "{branch}");
+    }
+    assert!(world.main.join(".git").is_dir(), "the main checkout stays");
+    assert!(!out.all.contains(&World::shown(&world.main)), "{}", out.all);
+    assert_eq!(out.code, Some(0), "{}", out.all);
+    Ok(())
+}
+
+#[test]
+fn of_two_related_branches_only_the_merged_one_goes() -> Tested {
+    let world = World::new("tidy-related")?;
+    let first = world.work("first", "a.txt")?;
+    let second = world.path("second");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "second",
+            World::text(&second)?,
+            "first",
+        ],
+    )?;
+    world.commit(&second, "b.txt", "b\n")?;
+    world.squash("first")?;
+    world.fetch()?;
+    let out = world.tidy()?;
+    out.gone(&first)?;
+    out.kept(&second, "is not in origin/main")?;
+    Ok(())
+}
+
+#[test]
+fn a_worktree_with_no_commit_of_its_own_goes_only_after_a_day_of_rest() -> Tested {
+    let world = World::new("tidy-fresh")?;
+    let fresh = world.add("fresh")?;
+    let old = world.add("old")?;
+    let detached = world.path("detached");
+    let detached_old = world.path("detached-old");
+    for path in [&detached, &detached_old] {
+        world.git(
+            &world.main,
+            &[
+                "worktree",
+                "add",
+                "-q",
+                "--detach",
+                World::text(path)?,
+                "origin/main",
+            ],
+        )?;
+    }
+    world.commit(&world.host, "other.txt", "other\n")?;
+    world.push_host()?;
+    world.fetch()?;
+    set_age(&world, &old, 2)?;
+    set_age(&world, &detached_old, 2)?;
+    let out = world.tidy()?;
+    out.kept(&fresh, "24 hours")?;
+    out.kept(&detached, "24 hours")?;
+    out.gone(&old)?;
+    out.gone(&detached_old)?;
+    assert!(!world.has_branch("old")?);
+    Ok(())
+}
+
+#[test]
+fn a_detached_head_with_its_own_commit_in_the_base_goes() -> Tested {
+    let world = World::new("tidy-detached-work")?;
+    let merged = world.work("merged", "a.txt")?;
+    let open = world.work("open", "b.txt")?;
+    world.squash("merged")?;
+    world.fetch()?;
+    for tree in [&merged, &open] {
+        world.git(tree, &["checkout", "-q", "--detach"])?;
+    }
+    let out = world.tidy()?;
+    out.gone(&merged)?;
+    out.kept(&open, "is not in origin/main")?;
+    Ok(())
+}
+
+#[test]
+fn a_change_a_new_file_a_hidden_change_and_a_lock_each_keep_a_worktree() -> Tested {
+    let world = World::new("tidy-unsaved")?;
+    let changed = world.merged("changed")?;
+    let staged = world.merged("staged")?;
+    let new = world.merged("new-file")?;
+    let hidden = world.merged("hidden")?;
+    let locked = world.merged("locked")?;
+    let bisect = world.merged("bisect")?;
+    let merging = world.merged("merging")?;
+    let clean = world.merged("clean")?;
+    world.fetch()?;
+    fs::write(changed.join("README.md"), "changed\n")?;
+    fs::write(staged.join("README.md"), "staged\n")?;
+    world.git(&staged, &["add", "README.md"])?;
+    fs::write(new.join("note.txt"), "new\n")?;
+    world.git(
+        &hidden,
+        &["update-index", "--assume-unchanged", "README.md"],
+    )?;
+    fs::write(hidden.join("README.md"), "hidden\n")?;
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "lock",
+            "--reason",
+            "mine",
+            World::text(&locked)?,
+        ],
+    )?;
+    world.git(&bisect, &["bisect", "start"])?;
+    world.git(
+        &merging,
+        &["merge", "-q", "--no-ff", "--no-commit", "origin/main"],
+    )?;
+    let out = world.tidy()?;
+    out.kept(&changed, "README.md")?;
+    out.kept(&staged, "not committed")?;
+    out.kept(&new, "note.txt")?;
+    out.kept(&hidden, "hidden")?;
+    out.kept(&locked, "locked: mine")?;
+    out.kept(&bisect, "a bisect")?;
+    out.kept(&merging, "a merge")?;
+    out.gone(&clean)?;
+    Ok(())
+}
+
+#[test]
+fn a_stash_keeps_the_worktree_of_its_branch_and_no_other() -> Tested {
+    let world = World::new("tidy-stash")?;
+    let stashed = world.merged("stashed")?;
+    let other = world.merged("other")?;
+    let detached = world.merged("detached")?;
+    world.fetch()?;
+    world.git(&detached, &["checkout", "-q", "--detach"])?;
+    for tree in [&stashed, &detached] {
+        fs::write(tree.join("README.md"), "stashed\n")?;
+        world.git(tree, &["stash", "push", "-q", "-m", "later"])?;
+    }
+    let out = world.tidy()?;
+    out.kept(&stashed, "stash")?;
+    out.kept(&detached, "stash")?;
+    out.gone(&other)?;
+    Ok(())
+}
+
+#[test]
+fn an_ignored_file_goes_only_when_a_tool_makes_it_again_or_the_main_checkout_has_it() -> Tested {
+    let world = World::new("tidy-ignored")?;
+    for (name, text) in [
+        (".env.local", "KEY=main\n"),
+        ("local/seed.sql", "seed\n"),
+        (".env.test", "A=1\n"),
+    ] {
+        world.write(&world.main, name, text)?;
+    }
+    let own_env = world.merged("own-env")?;
+    let same_env = world.merged("same-env")?;
+    let link_in = world.merged("link-in")?;
+    let link_out = world.merged("link-out")?;
+    let tools = world.merged("tools")?;
+    let log = world.merged("log")?;
+    let folder = world.merged("folder")?;
+    let same_folder = world.merged("same-folder")?;
+    world.fetch()?;
+    world.write(&own_env, ".env.local", "KEY=mine\n")?;
+    world.write(&same_env, ".env.local", "KEY=main\n")?;
+    symlink(world.main.join(".env.test"), link_in.join(".env.test"))?;
+    let outside = world.top.join("outside.env");
+    fs::write(&outside, "outside\n")?;
+    symlink(&outside, link_out.join(".env.test"))?;
+    for name in [
+        "node_modules/a/index.js",
+        "node_modules/a/.env",
+        "packages/x/build/out.o",
+        "target/debug/app",
+        ".dart_tool/package_config.json",
+        "__pycache__/a.pyc",
+        "app.tsbuildinfo",
+        "coverage/lcov.info",
+    ] {
+        world.write(&tools, name, "made\n")?;
+    }
+    world.write(&log, "run.log", "proof\n")?;
+    world.write(&folder, "local/seed.sql", "seed\n")?;
+    world.write(&folder, "local/answers.txt", "only here\n")?;
+    world.write(&same_folder, "local/seed.sql", "seed\n")?;
+    let out = world.tidy()?;
+    out.kept(&own_env, ".env.local")?;
+    out.gone(&same_env)?;
+    out.gone(&link_in)?;
+    out.kept(&link_out, ".env.test")?;
+    out.gone(&tools)?;
+    out.kept(&log, "run.log")?;
+    out.kept(&folder, "local/answers.txt")?;
+    out.gone(&same_folder)?;
+    assert_eq!(fs::read_to_string(&outside)?, "outside\n");
+    assert_eq!(fs::read_to_string(world.main.join(".env.test"))?, "A=1\n");
+    Ok(())
+}
+
+#[test]
+fn what_a_link_in_a_worktree_points_to_stays() -> Tested {
+    let world = World::new("tidy-links")?;
+    let kept = world.top.join("elsewhere");
+    fs::create_dir_all(&kept)?;
+    fs::write(kept.join("data"), "data\n")?;
+    let tree = world.add("linked")?;
+    symlink(&kept, tree.join("shared"))?;
+    world.git(&tree, &["add", "shared"])?;
+    world.git(&tree, &["commit", "-q", "-m", "link"])?;
+    world.squash("linked")?;
+    world.fetch()?;
+    fs::create_dir_all(tree.join("node_modules"))?;
+    symlink(&kept, tree.join("node_modules/dependency"))?;
+    let out = world.tidy()?;
+    out.gone(&tree)?;
+    assert_eq!(fs::read_to_string(kept.join("data"))?, "data\n");
+    Ok(())
+}
+
+#[test]
+fn a_path_with_spaces_and_a_line_end_is_named_on_one_line_and_removed() -> Tested {
+    let world = World::new("tidy-names")?;
+    let tree = world.path("wt with a space\nand a line end");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "odd",
+            World::text(&tree)?,
+            "origin/main",
+        ],
+    )?;
+    world.commit(&tree, "a.txt", "a\n")?;
+    let open = world.path("open one\ntoo");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "open",
+            World::text(&open)?,
+            "origin/main",
+        ],
+    )?;
+    world.commit(&open, "b.txt", "b\n")?;
+    world.squash("odd")?;
+    world.fetch()?;
+    let out = world.tidy()?;
+    out.gone(&tree)?;
+    out.kept(&open, "is not in origin/main")?;
+    assert_eq!(out.out.lines().count(), 2, "{}", out.all);
+    Ok(())
+}
+
+#[test]
+fn a_worktree_that_a_process_works_in_or_the_command_started_in_stays() -> Tested {
+    let world = World::new("tidy-live")?;
+    let busy = world.merged("busy")?;
+    let started = world.merged("started")?;
+    let inside = started.join("sub");
+    fs::create_dir(&inside)?;
+    world.fetch()?;
+    let mut sleeper = Command::new("sleep")
+        .arg("120")
+        .current_dir(&busy)
+        .stdout(Stdio::null())
+        .spawn()?;
+    let out = world.tidy_from(&inside, &[]);
+    let ended = sleeper.kill().and_then(|()| sleeper.wait());
+    let out = out?;
+    ended?;
+    out.kept(&busy, &format!("process {}", sleeper.id()))?;
+    out.kept(&started, "started in it")?;
+    let out = world.tidy()?;
+    out.gone(&busy)?;
+    out.gone(&started)?;
+    assert!(!busy.exists() && !started.exists());
+    Ok(())
+}
+
+#[test]
+fn a_booking_and_a_lock_of_the_program_each_keep_a_worktree() -> Tested {
+    let world = World::new("tidy-held")?;
+    let booked = world.merged("booked")?;
+    let reviewed = world.merged("reviewed")?;
+    let free = world.merged("free")?;
+    let temp = world.top.join("tmp");
+    let run = temp.join(format!(
+        "hard-eng-regression-1-{}",
+        hard_eng::work::unique()
+    ));
+    fs::create_dir_all(&run)?;
+    let scratch = run.join("old");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            World::text(&scratch)?,
+            "origin/main",
+        ],
+    )?;
+    world.fetch()?;
+    set_age(&world, &scratch, 2)?;
+    let data = world.data()?;
+    world.plant_booking(&data, &booked, std::process::id())?;
+    world.plant_booking(&data, &free, u32::MAX - 7)?;
+    let shelf = world.review_lock(&data, "reviewed")?;
+    let held = File::create(shelf)?;
+    held.lock()?;
+    let run_lock = File::open(&run)?;
+    run_lock.lock()?;
+    let out = world.tidy()?;
+    out.kept(&booked, "booking")?;
+    out.kept(&reviewed, "review")?;
+    out.kept(&scratch, "a run of hard-eng")?;
+    out.gone(&free)?;
+    drop((held, run_lock));
+    fs::remove_dir_all(data.join("bookings"))?;
+    let out = world.tidy()?;
+    out.gone(&booked)?;
+    out.gone(&reviewed)?;
+    out.gone(&scratch)?;
+    Ok(())
+}
+
+#[test]
+fn a_dry_run_says_the_same_and_changes_nothing() -> Tested {
+    let world = World::new("tidy-dry")?;
+    let done = world.merged("done")?;
+    let open = world.work("open", "b.txt")?;
+    world.fetch()?;
+    let dry = world.tidy_from(&world.main, &["--dry-run"])?;
+    assert!(done.exists() && open.exists() && world.has_branch("done")?);
+    let real = world.tidy()?;
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.contains("dry run"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(lines(&dry.out), lines(&real.out));
+    assert!(dry.out.contains("dry run"), "{}", dry.all);
+    assert!(!done.exists() && open.exists());
+    Ok(())
+}
+
+#[test]
+fn with_no_sure_base_every_worktree_stays() -> Tested {
+    let world = World::new("tidy-no-base")?;
+    let done = world.merged("done")?;
+    world.fetch()?;
+    world.git(&world.main, &["remote", "set-head", "origin", "--delete"])?;
+    let out = world.tidy()?;
+    out.kept(&done, "the base branch is not known")?;
+    fs::write(
+        world.main.join("hard-eng.json"),
+        "{\"schema_version\": 1, \"base_branch\": \"gone\"}",
+    )?;
+    let out = world.tidy()?;
+    out.kept(&done, "origin/gone")?;
+    fs::write(
+        world.main.join("hard-eng.json"),
+        "{\"schema_version\": 1, \"base_branch\": \"main\"}",
+    )?;
+    fs::write(world.main.join(".git/info/exclude"), "hard-eng.json\n")?;
+    let shallow = world.main.join(".git/shallow");
+    fs::write(
+        &shallow,
+        format!(
+            "{}\n",
+            world.git(&world.main, &["rev-list", "--max-parents=0", "origin/main"])?
+        ),
+    )?;
+    let out = world.tidy()?;
+    out.kept(&done, "shallow")?;
+    fs::remove_file(&shallow)?;
+    let out = world.tidy()?;
+    out.gone(&done)?;
+    Ok(())
+}
+
+#[test]
+fn the_named_base_branch_counts_and_a_worktree_that_holds_it_stays() -> Tested {
+    let world = World::new("tidy-named-base")?;
+    let done = world.work("done", "a.txt")?;
+    world.git(&done, &["push", "-q", "origin", "HEAD:develop"])?;
+    world.fetch()?;
+    let out = world.tidy()?;
+    out.kept(&done, "is not in origin/main")?;
+    world.write(
+        &world.main,
+        "hard-eng.json",
+        "{\"schema_version\": 1, \"base_branch\": \"develop\"}",
+    )?;
+    let base = world.path("base");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "develop",
+            World::text(&base)?,
+            "origin/develop",
+        ],
+    )?;
+    set_age(&world, &base, 2)?;
+    let out = world.tidy()?;
+    out.gone(&done)?;
+    out.kept(&base, "base branch")?;
+    Ok(())
+}
+
+#[test]
+fn an_old_state_of_origin_is_told_with_its_age() -> Tested {
+    let world = World::new("tidy-age")?;
+    world.merged("done")?;
+    world.fetch()?;
+    let out = world.tidy_from(&world.main, &["--dry-run"])?;
+    assert!(!out.all.contains("days ago"), "{}", out.all);
+    world.age_origin(3)?;
+    let out = world.tidy_from(&world.main, &["--dry-run"])?;
+    assert!(
+        out.out.contains("origin/main was last updated 3 days ago")
+            && out.out.contains("git fetch origin"),
+        "{}",
+        out.all
+    );
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_another_worktree_has_or_that_moved_stays() -> Tested {
+    let world = World::new("tidy-shared-branch")?;
+    let done = world.merged("done")?;
+    let second = world.path("second");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--force",
+            World::text(&second)?,
+            "done",
+        ],
+    )?;
+    world.git(&world.main, &["worktree", "lock", World::text(&second)?])?;
+    world.fetch()?;
+    let out = world.tidy()?;
+    out.gone(&done)?;
+    out.kept(&second, "locked")?;
+    assert!(world.has_branch("done")?, "{}", out.all);
+    Ok(())
+}
+
+#[test]
+fn a_worktree_with_submodules_goes_only_when_nothing_in_them_would_be_lost() -> Tested {
+    let world = World::new("tidy-submodules")?;
+    world.add_submodule()?;
+    let names = [
+        "clean", "plain", "dirty", "commit", "deinit", "stash", "ignored", "made",
+    ];
+    let mut trees = Vec::new();
+    for name in names {
+        trees.push(world.merged(name)?);
+    }
+    let [clean, plain, dirty, commit, deinit, stash, ignored, made] = &trees[..] else {
+        return Err("not eight worktrees".into());
+    };
+    world.fetch()?;
+    for tree in [clean, dirty, commit, deinit, stash, ignored, made] {
+        world.git(tree, &["submodule", "update", "-q", "--init"])?;
+    }
+    fs::write(dirty.join("vendor/lib/lib.txt"), "changed\n")?;
+    for tree in [commit, deinit] {
+        let lib = tree.join("vendor/lib");
+        let pinned = world.git(&lib, &["rev-parse", "HEAD"])?;
+        world.commit(&lib, "new.txt", "only here\n")?;
+        world.git(&lib, &["checkout", "-q", &pinned])?;
+    }
+    world.git(
+        deinit,
+        &["submodule", "deinit", "-q", "--force", "vendor/lib"],
+    )?;
+    let lib = stash.join("vendor/lib");
+    fs::write(lib.join("lib.txt"), "stashed\n")?;
+    world.git(&lib, &["stash", "push", "-q"])?;
+    world.write(&ignored.join("vendor/lib"), "secret", "only here\n")?;
+    world.write(&made.join("vendor/lib"), "node_modules/a.js", "made\n")?;
+    let out = world.tidy()?;
+    out.gone(clean)?;
+    out.gone(plain)?;
+    out.gone(made)?;
+    out.kept(dirty, "vendor/lib")?;
+    out.kept(commit, "origin does not have")?;
+    out.kept(deinit, "origin does not have")?;
+    out.kept(stash, "vendor/lib")?;
+    out.kept(ignored, "vendor/lib/secret")?;
+    assert!(
+        world.main.join("vendor/lib/lib.txt").exists(),
+        "the main checkout keeps its library"
+    );
+    assert!(
+        !world
+            .git(&world.main, &["submodule", "status"])?
+            .starts_with('-')
+    );
+    assert_eq!(out.code, Some(0), "{}", out.all);
+    Ok(())
+}
+
+const NEW: &str = "2099-01-01T00:00:00.5Z";
+const OLD: &str = "2001-01-01T00:00:00+02:00";
+
+#[test]
+fn the_containers_of_a_removed_worktree_go_with_their_volumes_and_networks() -> Tested {
+    let world = World::new("tidy-docker")?;
+    let done = world.merged("done")?;
+    world.fetch()?;
+    let anonymous = "a".repeat(64);
+    world.containers(&[
+        (
+            "c1",
+            "sha256:one",
+            "own",
+            &done.join("backend"),
+            &["own_data", &anonymous],
+        ),
+        ("c2", "sha256:two", "own", &done, &["outside"]),
+        ("c3", "sha256:two", "rest", &world.main, &[]),
+    ])?;
+    world.project("own", &["own_data", "own_old"], &["own_default"])?;
+    world.volumes(&[("own_data", NEW), ("own_old", OLD), (&anonymous, NEW)])?;
+    let dry = world.tidy_from(&world.main, &["--dry-run"])?;
+    assert!(
+        world.calls().iter().all(|call| {
+            [
+                "ps ",
+                "inspect ",
+                "volume ls ",
+                "volume inspect ",
+                "network ls ",
+            ]
+            .iter()
+            .any(|question| call.starts_with(question))
+        }),
+        "{:?}",
+        world.calls()
+    );
+    let out = world.tidy()?;
+    out.gone(&done)?;
+    let calls = world.calls();
+    for wanted in [
+        "stop c1 c2".to_owned(),
+        "rm c1 c2".to_owned(),
+        format!("volume rm {anonymous} own_data"),
+        "network rm own_default".to_owned(),
+    ] {
+        assert!(calls.contains(&wanted), "{wanted:?} not in {calls:?}");
+    }
+    assert!(
+        !calls.iter().any(|call| call.starts_with("volume rm")
+            && (call.contains("own_old") || call.contains("outside"))),
+        "{calls:?}"
+    );
+    assert!(out.out.contains("own_old"), "{}", out.all);
+    assert!(
+        out.out.contains("1 image") && out.out.contains("docker image prune"),
+        "{}",
+        out.all
+    );
+    assert!(
+        !calls
+            .iter()
+            .any(|call| call.starts_with("image") || call.starts_with("rmi"))
+    );
+    let named = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.contains("dry run"))
+            .map(str::to_owned)
+            .collect()
+    };
+    assert_eq!(named(&dry.out), named(&out.out));
+    Ok(())
+}
+
+#[test]
+fn a_compose_project_that_also_runs_elsewhere_stays_whole() -> Tested {
+    let world = World::new("tidy-docker-shared")?;
+    let done = world.merged("done")?;
+    world.fetch()?;
+    world.containers(&[
+        ("c1", "sha256:one", "shared", &done, &["shared_data"]),
+        ("c2", "sha256:one", "shared", &world.main, &[]),
+    ])?;
+    world.project("shared", &["shared_data"], &["shared_default"])?;
+    world.volumes(&[("shared_data", NEW)])?;
+    let out = world.tidy()?;
+    out.gone(&done)?;
+    assert!(
+        !world
+            .calls()
+            .iter()
+            .any(|call| call.starts_with("stop") || call.contains("rm ")),
+        "{:?}",
+        world.calls()
+    );
+    assert!(out.out.contains("shared"), "{}", out.all);
+    Ok(())
+}
+
+#[test]
+fn a_docker_that_does_not_answer_or_refuses_keeps_the_worktree() -> Tested {
+    let world = World::new("tidy-docker-silent")?;
+    let done = world.merged("done")?;
+    world.fetch()?;
+    fs::write(world.docker.join("fail"), "")?;
+    let out = world.tidy()?;
+    out.kept(&done, "Cannot connect to the Docker daemon")?;
+    fs::remove_file(world.docker.join("fail"))?;
+    fs::write(world.docker.join("hang"), "")?;
+    let begin = std::time::Instant::now();
+    let out = world.tidy()?;
+    out.kept(&done, "10 seconds")?;
+    assert!(begin.elapsed().as_secs() < 25, "{:?}", begin.elapsed());
+    fs::remove_file(world.docker.join("hang"))?;
+    world.containers(&[("c1", "sha256:one", "own", &done, &[])])?;
+    world.project("own", &["own_data"], &[])?;
+    world.volumes(&[("own_data", NEW)])?;
+    fs::write(world.docker.join("busy-volume"), "")?;
+    let out = world.tidy()?;
+    out.kept(&done, "volume is in use")?;
+    assert!(world.has_branch("done")?);
+    assert_eq!(out.code, Some(1), "{}", out.all);
+    world.no_docker()?;
+    let before = world.calls();
+    let out = world.tidy()?;
+    out.gone(&done)?;
+    assert_eq!(world.calls(), before);
+    Ok(())
+}
+
+#[test]
+fn a_file_that_comes_after_the_checks_keeps_the_worktree() -> Tested {
+    let world = World::new("tidy-late")?;
+    let done = world.merged("done")?;
+    world.fetch()?;
+    world.containers(&[("c1", "sha256:one", "own", &done, &[])])?;
+    world.project("own", &[], &[])?;
+    let late = done.join("late.txt");
+    fs::write(
+        world.docker.join("on-stop"),
+        format!("echo written > '{}'\n", World::text(&late)?),
+    )?;
+    let out = world.tidy()?;
+    out.kept(&done, "late.txt")?;
+    assert!(late.exists() && world.has_branch("done")?);
+    Ok(())
+}

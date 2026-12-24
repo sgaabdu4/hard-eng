@@ -796,3 +796,51 @@ fn a_prototype_branch_is_not_merged_and_a_name_that_only_holds_the_word_is() -> 
     }
     Ok(())
 }
+
+#[test]
+fn a_merge_from_a_linked_worktree_says_that_it_is_done_and_what_keeps_it() -> Tested {
+    let case = case("merge-worktree")?;
+    let root = &case.root;
+    fs::write(
+        root.join(".git/info/exclude"),
+        ".env.local\nnode_modules/\n",
+    )?;
+    let tree = root.with_file_name("merge-worktree-linked");
+    if tree.exists() {
+        fs::remove_dir_all(&tree)?;
+    }
+    let path = tree.to_str().ok_or("no path")?;
+    git(
+        root,
+        &["worktree", "add", "-q", "--detach", path, &case.head],
+    )?;
+    fs::create_dir_all(tree.join("node_modules"))?;
+    fs::write(tree.join("node_modules/made.js"), "")?;
+    let linked = Case {
+        root: tree.clone(),
+        base: case.base.clone(),
+        head: case.head.clone(),
+        tree: case.tree.clone(),
+        jobs: case.jobs.clone(),
+    };
+    let main = hard_eng::git::shell_word(&root.canonicalize()?);
+    let answer = ask(&linked, standard(&linked)?)?;
+    assert_eq!(answer.code, Some(0), "{}{}", answer.out, answer.err);
+    let [merged, done] = answer.out.lines().collect::<Vec<_>>()[..] else {
+        return Err(format!("not two lines: {}", answer.out).into());
+    };
+    assert!(merged.contains("is merged as"), "{merged}");
+    for words in ["this worktree is done", &main, "hard-eng tidy"] {
+        assert!(done.contains(words), "{words:?} not in {done}");
+    }
+    assert!(!done.contains("node_modules"), "{done}");
+    fs::write(tree.join(".env.local"), "KEY=1\n")?;
+    let answer = ask(&linked, standard(&linked)?)?;
+    assert!(answer.out.contains(".env.local"), "{}", answer.out);
+    git(&tree, &["commit", "-q", "--allow-empty", "-m", "more"])?;
+    let answer = ask(&linked, standard(&linked)?)?;
+    assert_eq!(answer.out.lines().count(), 1, "{}", answer.out);
+    let answer = ask(&case, standard(&case)?)?;
+    assert_eq!(answer.out.lines().count(), 1, "{}", answer.out);
+    Ok(())
+}
