@@ -758,3 +758,18 @@ The others have limits:
 - An environment with a word such as `preview`, `staging` or `pr` beside a part that is not known counts as no production.
 - YAML reads a branch `1.10` as the number 1.1, so such a branch gives the line `not known`.
 - An expression that is not read in full, and a condition with words outside of its `${{ }}`, gives the line `not known`.
+
+## Limits of the rule for functions that start themselves
+
+- Only Appwrite functions of `appwrite.json` and `appwrite.config.json` are judged. Firebase functions are not read.
+- Supabase triggers in `.sql` files are not read, because the program has no parser for SQL.
+- Edge Workers and their media routes are not checked.
+- No check asks for an alert on the run count of a function or on the use of a plan limit.
+- Only a call of an SDK method by its name in the folder of the function is seen. Code outside of the folder, a request without the SDK, GraphQL, the operations of a transaction, a method that is passed as a value, a cascade of Dart and a helper with another name are not seen.
+- A call counts by the name of its method and the shape of its arguments. So a helper of the project with such a name and two arguments can be taken for the SDK, and with an event for each id it blocks.
+- A value from an environment variable, a request or a setting of the function is not known, so the write is only named. A name with two literal values, or that a parameter or a loop also binds, is not known either.
+- No condition is read. A write that a condition always skips is a finding all the same.
+- A circle through two functions, each of which writes the source of the other, is not seen.
+- Events of users and teams are not compared with writes.
+- Code of a function whose `path` leads out of the folder of its config is judged only when the change touches the config.
+- A write that looped before the change stays old when an event is added that watches the same table with the same method.
