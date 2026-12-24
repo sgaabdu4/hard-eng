@@ -2,10 +2,15 @@
 
 import json
 import os
+from collections.abc import Callable
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from gate_config import JsonObject
+
+if TYPE_CHECKING:
+    from taken_plans import Again
 
 REVIEWER = "HARD_ENG_REVIEWER"
 HANDS = ("click", "tap", "merge", "reply", "respond")
@@ -139,6 +144,38 @@ def held_elsewhere(building: bool) -> JsonObject:
         "decision": "block",
         "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, so this turn's changes are not checked; that check may predate your last edits. You started it after your last edit → read its exit notice + fix its findings. Else → start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
     }
+
+
+type Seen = list[tuple[str, list[str], str]]
+type Turn = tuple[dict[str, str], JsonObject, Seen, Callable[["Again"], JsonObject]]
+
+
+def gates_said(again: "Again | None") -> str:
+    """What is true of the gates in a look that starts none; after `passed` the first look ran them."""
+    ran = again is not None and again.word == "passed"
+    return "the code checks passed" if ran else "no code checks run"
+
+
+def run_looks(
+    root: Path,
+    run: Callable[..., tuple[int, str]],
+    turn: Turn,
+    again: "Again | None",
+) -> tuple[int, str] | JsonObject:
+    """The exit code and the words of the check, or the whole answer when a second look decides. The first look starts the second one only after a refusal with no failed gate."""
+    if again:
+        code, output = again.check(run)
+        return again.refused(output) if code else (code, output)
+    code, output = run()
+    if code < 3:
+        return code, output
+    from taken_plans import REFUSED, second_look
+
+    current, saved, seen, look = turn
+    answer = second_look(root, (code, output, current), saved, seen, look)
+    if answer is None:
+        return code, output
+    return (code, str(answer[REFUSED])) if REFUSED in answer else answer
 
 
 def completion_notice(agent: str | None, output: str) -> JsonObject:

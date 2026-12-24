@@ -632,7 +632,7 @@ def check_words(base: str, building: bool) -> list[str]:
 
 
 def run_check(
-    root: Path, base: str, building: bool, look: str = "first"
+    root: Path, base: str, building: bool, look: str = "first", since: int = 0
 ) -> tuple[int, str]:
     import tempfile
 
@@ -660,6 +660,7 @@ def run_check(
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                env={**os.environ, "HARD_ENG_STOP_FROM": str(since)} if since else None,
             )
             returncode = check.wait(timeout=3500)
         except subprocess.TimeoutExpired:
@@ -784,8 +785,13 @@ def with_freshness(root: Path, output: JsonObject) -> JsonObject:
     return {**output, "systemMessage": f"{shown}\n{note}" if shown else note}
 
 
-def unchanged_notice(root: Path, notice: str) -> JsonObject:
-    message = f"No changes since session base in {root}, so no code checks run. Edits in another folder or clone are not checked here."
+def unchanged_notice(root: Path, notice: str, again: "Again | None") -> JsonObject:
+    from turn_text import gates_said
+
+    message = f"No changes since session base in {root}, so {gates_said(again)}."
+    if again:
+        message = f"No changes of this branch since session base in {root}, only plans that it took unchanged; {gates_said(again)}."
+    message += " Edits in another folder or clone are not checked here."
     return with_freshness(
         root, {"systemMessage": f"{notice}. {message}" if notice else message}
     )
@@ -822,7 +828,7 @@ def checked_session(
     from plans import planning_feedback, planning_only
     from project_files import background
     from settings_merge import compared_with, planning_clear, planning_hold
-    from turn_text import pushed_files
+    from turn_text import gates_said, pushed_files
 
     state = session_state(root, payload)
     recorded = state is not None and state.exists()
@@ -853,13 +859,14 @@ def checked_session(
         if unfinished:
             only = planning_only(root, set(names))
             held = planning_hold(state, notice, (base, current), only)
-            return held if "decision" in held else with_freshness(root, held)
+            shown = again.refused(str(held.get("reason"))) if again else held
+            return shown if "decision" in held else with_freshness(root, held)
         planning_clear(state)
         if not names and (recorded or notice):
-            return unchanged_notice(root, notice)
+            return unchanged_notice(root, notice, again)
         if notice and planning_only(root, set(names)):
-            said = f"{notice}. Planning-only; no code checks run."
-            return with_freshness(root, {"systemMessage": said})
+            words = f"{notice}. Planning-only; {gates_said(again)}."
+            return with_freshness(root, {"systemMessage": words})
         tip = None if any(others()) else head
         base = compared_with(root, base, point, others())
         scope = (base, current, names, notice, tip)
@@ -889,6 +896,7 @@ def checked_changes(
         held_elsewhere,
         last_message,
         passed_notice,
+        run_looks,
         show_decisions,
         small_pass,
     )
@@ -898,12 +906,13 @@ def checked_changes(
     building = not SHIP_CLAIM.search(last_message(payload)) and build_in_progress(
         root, set(changed)
     )
-    verified: JsonObject = (
-        again.verified
-        if again
-        else {"base": base, "files": dict(current), "building": building}
-    )
-    if (saved := last_check(state)) and (kept := kept_reply(root, saved, verified)):
+    verified: JsonObject = {
+        "base": base,
+        "files": dict(current),
+        "building": building,
+    }
+    saved = last_check(state)
+    if saved and not again and (kept := kept_reply(root, saved, verified)):
         return kept
     held, passed, lock = lock_and_pass(root)
     if held:
@@ -911,15 +920,12 @@ def checked_changes(
     covered = None if building else covering_minutes(root, passed, tip, base)
     if covered is None:
         run = partial(run_check, root, base, building)
-        returncode, output = again.check(run) if again else run()
         look = partial(checked_session, root, payload, agent, seen)
-        if returncode > 2 and not again:
-            from taken_plans import second_look
-
-            found = (returncode, verified, current)
-            answer = second_look(root, found, seen, look)
-            if answer is not None:
-                return answer
+        turn = (current, saved, seen, look)
+        result = run_looks(root, run, turn, again)
+        if isinstance(result, dict):
+            return result
+        returncode, output = result
     else:
         returncode, output, notice = 0, "", notice or passed_note(*covered)
     if SMALL_SIZE in output:
@@ -930,7 +936,9 @@ def checked_changes(
             # A session that began outside this project passes once, then compares later turns.
             state.parent.mkdir(parents=True, exist_ok=True)
             state.write_text(json.dumps({"base": base, "dirty": {}}))
-        remember(state, "verified", verified)
+        if not again:
+            # The answer without the taken plans holds for this branch alone, and a branch can change with no file.
+            remember(state, "verified", verified)
         if decisions:
             return {"decision": "block", "reason": decisions.strip()}
         return with_freshness(root, passed_notice(building, notice, agent, output))

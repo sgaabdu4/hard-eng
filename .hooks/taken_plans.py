@@ -21,17 +21,73 @@ from project_files import KEPT, LEFT_OUT, git_folder, kept_text
 MADE_FROM = "branch: Created from "
 REFUSED_AFTER_GATES, REFUSED_BEFORE_GATES = 3, 4
 SECOND_LOOKS = {REFUSED_AFTER_GATES: "passed", REFUSED_BEFORE_GATES: "owed"}
+REFUSED = "refused"
+FAULTS = (
+    ArithmeticError,
+    AssertionError,
+    AttributeError,
+    ImportError,
+    LookupError,
+    OSError,
+    RuntimeError,
+    SyntaxError,
+    TypeError,
+    ValueError,
+    subprocess.SubprocessError,
+)
 NO_POLICY = ("origin/main", "main", "origin/HEAD", "master")
 
 
-def moves(log: Path) -> list[tuple[str, int, str]]:
-    """The commit, the time and the reason of each move that a reference log holds, the oldest first."""
+class Move(NamedTuple):
+    old: str
+    new: str
+    at: int
+    reason: str
+
+
+def moves(log: Path) -> list[Move]:
+    """Each move that a reference log holds, the oldest first; a line that is not whole raises an error, because the log then does not tell what happened."""
     if not log.is_file():
         return []
-    rows = [line.partition("\t") for line in log.read_text().splitlines()]
-    return [
-        (row.split()[1], int(row.split()[-2]), reason) for row, _, reason in rows if row
+    found = []
+    for line in log.read_text().splitlines():
+        if line:
+            row, _, reason = line.partition("\t")
+            words = row.split()
+            found.append(Move(words[0], words[1], int(words[-2]), reason))
+    return found
+
+
+def moves_before(root: Path, saved: JsonObject) -> int:
+    """How many moves of this checkout came before the session of this state; 0 when the state does not tell its start, so that each commit of this checkout counts as the session's own. The log has whole seconds, so in the second of the start the place of the start commit decides."""
+    started, base = saved.get("started"), saved.get("base")
+    if not isinstance(started, int | float):
+        return 0
+    made = moves(git_folder(root) / "logs/HEAD")
+    later = [move.at >= int(started) for move in made[1:]] + [True]
+    places = [
+        number
+        for number, (move, ends) in enumerate(zip(made, later, strict=True), 1)
+        if ends and move.new == base and move.at <= started
     ]
+    return places[-1] if places else sum(move.at < int(started) for move in made)
+
+
+def own_commits(made: list[Move], start: str) -> list[tuple[str, str]]:
+    """The commit before and the last commit of each row of commits that this checkout made one after the other; a row also ends at the start commit of the branch. A switch, a merge, a rebase and a pick only take over what another commit made."""
+    rows: list[tuple[str, str]] = []
+    before = ""
+    for move in made:
+        if not move.reason.startswith(("commit", "revert", "am")):
+            before = ""
+        elif before:
+            rows[-1] = (before, move.new)
+        else:
+            before = move.old
+            rows.append((before, move.new))
+        if move.new == start:
+            before = ""
+    return rows
 
 
 def branch_start(root: Path) -> tuple[str, str] | None:
@@ -41,11 +97,13 @@ def branch_start(root: Path) -> tuple[str, str] | None:
     logs = (own / shared.read_text().strip() if shared.is_file() else own) / "logs/refs"
     kind, _, branch = (own / "HEAD").read_text().strip().partition("ref: refs/heads/")
     made = [
-        move for move in moves(logs / "heads" / branch) if move[2].startswith(MADE_FROM)
+        move
+        for move in moves(logs / "heads" / branch)
+        if move.reason.startswith(MADE_FROM)
     ]
     if kind or not branch or not made:
         return None
-    start, created, reason = made[-1]
+    _, start, created, reason = made[-1]
     source = reason.removeprefix(MADE_FROM).partition("~")[0].partition("^")[0]
     source = source.partition("@{")[0]
     for prefix in ("refs/heads/", "refs/remotes/", "remotes/"):
@@ -53,7 +111,7 @@ def branch_start(root: Path) -> tuple[str, str] | None:
     remotes = logs / "remotes"
     names = [each.name for each in remotes.iterdir()] if remotes.is_dir() else []
     pushed = [moves(remotes / name / branch)[:1] for name in names]
-    again = any(first and first[0][1] <= created for first in pushed)
+    again = any(first and first[0].at <= created for first in pushed)
     if again or source in {branch, *(f"{name}/{branch}" for name in names)}:
         return None
     return branch, start
@@ -114,7 +172,9 @@ def holders(
     heads = {name for name in listed if name.startswith("refs/heads/")}
     copies = {name for name in listed if name not in heads}
     others = heads - {f"refs/heads/{branch}"}
-    others |= {name for name in copies if name.split("/", 3)[3] != branch}
+    # A name with one part, such as `refs/remotes/pr-12`, does not tell its branch.
+    named = {name: name.split("/", 3)[3:] for name in copies}
+    others |= {name for name, rest in named.items() if rest and rest != [branch]}
     known = {f"refs/{kind}/{base}" for kind in ("heads", "remotes") for base in bases}
     return bool(others), bool(known.intersection(listed))
 
@@ -126,7 +186,7 @@ class Unchanged(NamedTuple):
     """Every Ready or Complete plan with the words of the commit where this branch started."""
 
 
-def unchanged_plans(root: Path, texts: dict[str, str]) -> Unchanged:
+def unchanged_plans(root: Path, texts: dict[str, str], since: int) -> Unchanged:
     from plans import plan_status
 
     status = {name: plan_status(text) for name, text in texts.items()}
@@ -137,10 +197,22 @@ def unchanged_plans(root: Path, texts: dict[str, str]) -> Unchanged:
         return nothing
     branch, start = made
     bases = base_names(root)
-    then, *found = held_texts(root, [start, *bases], names)
-    tips = [tip for tip in found if tip is not None]
+    log = moves(git_folder(root) / "logs/HEAD")
+    if not log:
+        return nothing
+    rows = own_commits(log[since:], start)
+    asked = [start, *bases, *(commit for row in rows for commit in row)]
+    then, *found = held_texts(root, asked, names)
+    tips = [tip for tip in found[: len(bases)] if tip is not None]
     if then is None or not tips:
         return nothing
+    ends = [held or [None] * len(names) for held in found[len(bases) :]]
+    own = {
+        name
+        for before, after in zip(ends[::2], ends[1::2], strict=True)
+        for name, old, new in zip(names, before, after, strict=True)
+        if old != new == texts[name]
+    }
     same = {name for name, text in zip(names, then, strict=True) if text == texts[name]}
     at_tip = {
         name
@@ -148,8 +220,8 @@ def unchanged_plans(root: Path, texts: dict[str, str]) -> Unchanged:
         for name, text in zip(names, tip, strict=True)
         if text == texts[name]
     }
-    ready = {name for name in same if status[name] == "Ready"}
-    done = same - ready - at_tip
+    ready = {name for name in same - own if status[name] == "Ready"}
+    done = same - own - ready - at_tip
     if not ready | done:
         return nothing
     others, from_base = holders(root, start, branch, bases)
@@ -158,8 +230,8 @@ def unchanged_plans(root: Path, texts: dict[str, str]) -> Unchanged:
     return Unchanged(ready if from_base else ready | done, same)
 
 
-def taken_plans(root: Path) -> set[str]:
-    """The names of the plans that this branch took unchanged from another branch, without each one that an own step or a Draft step names as its parent; none when Git, a log or a plan cannot be read."""
+def taken_plans(root: Path, since: int = 0) -> set[str]:
+    """The names of the plans that this branch took unchanged from another branch, without each one that this checkout committed after its first `since` moves, and without each one that an own step or a Draft step names as its parent; none when Git, a log or a plan cannot be read."""
     from plan_parent import parent_name
     from plans import plan_files
 
@@ -168,29 +240,29 @@ def taken_plans(root: Path) -> set[str]:
             path.relative_to(root).as_posix(): path.read_text()
             for path in plan_files(root)
         }
-        taken, same = unchanged_plans(root, texts)
+        taken, same = unchanged_plans(root, texts, since)
         own = [
             parent_name(root / name, text)
             for name, text in texts.items()
             if taken and name not in same
         ]
-    except (OSError, ValueError, subprocess.SubprocessError):
+    except (OSError, ValueError, LookupError, subprocess.SubprocessError):
         return set()
     parents = {Path(name).as_posix().lower() for name in own if name}
     return {name for name in taken if name.lower() not in parents}
 
 
-def hide(root: Path) -> bool:
+def hide(root: Path, since: int) -> bool:
     """Hide the taken plans from each later listing of this process; whether there is one."""
-    LEFT_OUT.update(taken_plans(root))
+    LEFT_OUT.update(taken_plans(root, since))
     return bool(LEFT_OUT)
 
 
 class Again(NamedTuple):
-    """The second look of a Stop, with the taken plans hidden: the word for its check, and what the first look saw."""
+    """The second look of a Stop, with the taken plans hidden: the word for its check, the moves of this checkout before the session, and the files that the first look saw."""
 
     word: str
-    verified: JsonObject
+    since: int
     files: dict[str, str]
 
     def require_same(self, files: dict[str, str]) -> None:
@@ -201,11 +273,14 @@ class Again(NamedTuple):
     def stop(self) -> NoReturn:
         raise BlockingIOError("another check holds the lock of this checkout")
 
-    def check(self, run: Callable[[str], tuple[int, str]]) -> tuple[int, str]:
+    def refused(self, output: str) -> JsonObject:
+        return {REFUSED: output}
+
+    def check(self, run: Callable[[str, int], tuple[int, str]]) -> tuple[int, str]:
         """The second check. After `passed` the first look ran the gates, so the closing words of the plan stage are true for the turn; the check itself cannot print them, and it names the stage."""
         from plans import PLANNING_PASS, QUICK_PASS
 
-        returncode, output = run(self.word)
+        returncode, output = run(self.word, self.since)
         if returncode == 0 and self.word == "passed":
             for stage, words in ("Ready", PLANNING_PASS), ("Complete", QUICK_PASS):
                 if f"; plan stage: {stage}." in output:
@@ -254,20 +329,30 @@ def owed_gates(root: Path, base: str | None, groups: list[Group]) -> list[Group]
 
 def second_look(
     root: Path,
-    found: tuple[int, JsonObject, dict[str, str]],
+    found: tuple[int, str, dict[str, str]],
+    saved: JsonObject,
     seen: list[tuple[str, list[str], str]],
     look: Callable[[Again], JsonObject],
 ) -> JsonObject | None:
-    """The answer of the same Stop with the taken plans hidden. None, so that the first answer stays, when no plan is taken, and when the second look meets a changed file, an error of Git or a time limit."""
-    returncode, verified, files = found
-    if returncode not in SECOND_LOOKS or not hide(root):
+    """The answer of the same Stop with the taken plans hidden. None, so that the first answer stays, when no plan is taken, and when the second look meets a changed file or any error. When it refuses too, the first refusal, with what the second look found below it when that is something else, under `REFUSED`."""
+    returncode, output, files = found
+    if returncode not in SECOND_LOOKS:
         return None
     kept = KEPT.get("listings", {})
-    kept.clear()
+    answer: JsonObject | None = None
     try:
-        return look(Again(SECOND_LOOKS[returncode], verified, files))
-    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        since = moves_before(root, saved)
+        if hide(root, since):
+            kept.clear()
+            answer = look(Again(SECOND_LOOKS[returncode], since, files))
+            if REFUSED in answer:
+                names, below = ", ".join(sorted(LEFT_OUT)), str(answer[REFUSED])
+                both = f"{output.rstrip()}\n\nHard Eng: the turn is also refused without the plans that this branch took unchanged ({names}):\n{below}"
+                answer = {REFUSED: output if below in output else both}
+    except FAULTS:
+        answer = None
+    if answer is None or REFUSED in answer:
         del seen[1:]
         kept.clear()
         LEFT_OUT.clear()
-        return None
+    return answer
