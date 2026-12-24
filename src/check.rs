@@ -966,7 +966,7 @@ fn attempt(
                 path: git::shown(&job.evidence),
                 key: job.inputs.clone(),
             };
-            work::write_record_with(&context.stamp(), &job, evidence)?
+            work::write_record_with(&context.stamp(refusal.is_none()), &job, evidence)?
         } else {
             if let (Some(entry), None, None) = (&entry, refusal, &unkept) {
                 context.save(&job, &entry.format, &compiled);
@@ -986,7 +986,7 @@ fn attempt(
             {
                 let _ = store.save_report(key, &report);
             }
-            write_record(&context.stamp(), &job)?
+            write_record(&context.stamp(refusal.is_none()), &job)?
         };
         ledger.ran(&job, record);
         if let (Some(store), Some(entry)) = (store, entry)
@@ -1276,8 +1276,9 @@ impl Context<'_> {
         )
     }
 
-    fn stamp(&self) -> Stamp<'_> {
+    fn stamp(&self, counts: bool) -> Stamp<'_> {
         Stamp {
+            counts,
             writer: &self.writer,
             dir: &self.dir,
             tree: &self.tree,

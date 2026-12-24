@@ -8,9 +8,10 @@ use crate::blocked_write;
 use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
-use crate::install::START;
+use crate::install::{self, START};
 use crate::live_data;
 use crate::project::Project;
+use crate::push::{self, RemoteHead};
 use crate::question_card;
 use crate::service_call;
 use crate::tools::sha256_hex;
@@ -158,13 +159,15 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
     let root = project(event).ok()?;
     let start = Slot::start(&event.session);
     let is_unknown = !is_new && start.read().is_none();
-    let (tree, commit, branch) = std::thread::scope(|scope| {
+    let (tree, commit, branch, gap) = std::thread::scope(|scope| {
+        let gap = scope.spawn(|| install::push_hook_gap(&root));
         let branch = scope.spawn(|| base_branch(&root).ok().flatten());
         let commit =
             (is_new || is_unknown).then(|| scope.spawn(|| git::resolve(&root, "HEAD").ok()));
         let tree = git::TreeHasher::new(&root).hash().ok();
         let commit = commit.and_then(|commit| commit.join().ok().flatten());
-        (tree, commit, branch.join().ok().flatten())
+        let branch = branch.join().ok().flatten();
+        (tree, commit, branch, gap.join().ok().flatten())
     });
     if is_new && let Some(tree) = &tree {
         let commit = commit.map(|commit| format!(" {commit}"));
@@ -185,9 +188,18 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
                 last.findings, last.base
             )
         });
+    let gap = gap.map(|why| {
+        let is_here = real(&event.cwd).is_ok_and(|cwd| cwd == root);
+        let named = (!is_here).then(|| format!(" --root {}", git::shell_word(&root)));
+        format!(
+            " {why} Next step: run `hard-eng install{}`.",
+            named.unwrap_or_default()
+        )
+    });
     Some(format!(
-        "Hard Eng: the base branch {base}.{}{}",
+        "Hard Eng: the base branch {base}.{}{}{}",
         open.unwrap_or_default(),
+        gap.unwrap_or_default(),
         blocked_write::start_line(&root).unwrap_or_default()
     ))
 }
@@ -332,7 +344,7 @@ impl From<String> for NoBase {
 const NO_ORIGIN: &str = "This project has no remote with the name `origin`, so its base commit is not known. Next step: run `git remote add origin <url>` and `git fetch origin`. When you do not know the address, ask the person for it.";
 const NO_BRANCH: &str = "The base branch of this project is not known. Next step: run `git ls-remote --symref origin HEAD`, which names it, then `git fetch origin +refs/heads/<branch>:refs/remotes/origin/<branch>` and `git remote set-head origin <branch>`. Or name the branch in hard-eng.json: {\"schema_version\": 1, \"base_branch\": \"<branch>\"}.";
 
-fn fetch_step(branch: &str) -> String {
+pub(crate) fn fetch_step(branch: &str) -> String {
     let refspec = format!("+refs/heads/{branch}:refs/remotes/origin/{branch}");
     if git::shell_word(Path::new(branch)) == branch {
         format!("git fetch origin {refspec}")
@@ -342,9 +354,16 @@ fn fetch_step(branch: &str) -> String {
 }
 
 struct Base {
-    branch: String,
+    /// None before the first push.
+    branch: Option<String>,
+    /// The empty tree before the first push.
     merge_base: String,
     head: String,
+}
+
+fn head_of(root: &Path) -> Result<String, String> {
+    git::resolve(root, "HEAD")
+        .map_err(|error| format!("HEAD names no commit: {error}. Next step: make a commit."))
 }
 
 fn base_commit(root: &Path) -> Result<Base, NoBase> {
@@ -356,6 +375,14 @@ fn base_commit(root: &Path) -> Result<Base, NoBase> {
     let (Some(branch), Some(remote)) = (branch.clone(), remote) else {
         if !git::has_origin(root).map_err(fault)? {
             return Err(NoBase::NoOrigin);
+        }
+        if push::remote_head(root, "origin").map_err(fault)? == RemoteHead::NoBranch {
+            let empty = git::compared(root, git::EMPTY_TREE).map_err(fault)?;
+            return Ok(Base {
+                branch: None,
+                merge_base: empty.from,
+                head: head_of(root)?,
+            });
         }
         let Some(branch) = branch else {
             return Err(NO_BRANCH.to_owned().into());
@@ -372,8 +399,7 @@ fn base_commit(root: &Path) -> Result<Base, NoBase> {
         )
         .into());
     };
-    let head = git::resolve(root, "HEAD")
-        .map_err(|error| format!("HEAD names no commit: {error}. Next step: make a commit."))?;
+    let head = head_of(root)?;
     let base = git::shell_word(Path::new(&format!("origin/{branch}")));
     let merge_base = git::merge_base(root, &head, &remote).map_err(|error| match error {
         git::MergeBaseError::Several => format!("HEAD and `origin/{branch}` have more than one merge base. Next step: commit your changes, then run `git rebase {base}`."),
@@ -382,16 +408,22 @@ fn base_commit(root: &Path) -> Result<Base, NoBase> {
         _ => format!("HEAD and `origin/{branch}` share no commit. Next step: start your branch from the base with `git switch -c <your branch> {base}`, and bring your changes to it."),
     })?;
     Ok(Base {
-        branch,
+        branch: Some(branch),
         merge_base,
         head,
     })
 }
 
 /// The commit at which the session started, when the branch held commits of its own then and HEAD still has it.
-fn started_at(root: &Path, start: &str, base: &str, head: &str) -> Option<String> {
+fn started_at(root: &Path, start: &str, found: &Base) -> Option<String> {
+    let Base {
+        branch,
+        merge_base,
+        head,
+    } = found;
     let follows = |a: &str, b: &str| git::merge_base(root, a, b).is_ok_and(|found| found == a);
-    let is_held = start != base && (start == head || follows(start, head) && follows(base, start));
+    let is_after = || branch.is_none() || follows(merge_base, start);
+    let is_held = start != merge_base && (start == head || follows(start, head) && is_after());
     is_held.then(|| start.to_owned())
 }
 
@@ -401,7 +433,7 @@ fn before_push(root: &Path, start: &str, since: Option<u64>, base: &Base) -> Opt
     if start == base.merge_base {
         return None;
     }
-    git::before_push(root, &base.branch, since?, start)
+    git::before_push(root, base.branch.as_deref()?, since?, start)
 }
 
 /// A digest of what failed, without the parts that vary from run to run.
@@ -538,10 +570,9 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         }
     };
     let held = |found: &Base| {
-        let (base, head) = (&found.merge_base, &found.head);
         // The commits from before a session that went on can be its own.
         let start = began_commit.filter(|_| began_tree != RESUMED)?;
-        started_at(&root, start, base, head)
+        started_at(&root, start, found)
     };
     let mut began = held(&found);
     if began.is_none()
@@ -586,7 +617,8 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
             repeat::passed(&root);
             let mut lines = state::unheard(&event.session, &summary.lines);
             lines.extend(whole.and_then(|whole| narrowed(&event.session, &whole)));
-            lines.extend(based(&event.session, &root, &found.branch));
+            let branch = found.branch.as_deref();
+            lines.extend(branch.and_then(|branch| based(&event.session, &root, branch)));
             let told = Slot::owed(&event.session);
             match subject.owed(&summary.lines) {
                 None => told.forget(),

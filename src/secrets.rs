@@ -241,11 +241,17 @@ struct Stats {
     bytes_scanned: u64,
 }
 
-type Places = BTreeSet<(String, Option<u32>, String)>;
+type Place3 = (String, Option<u32>, String);
+type Places = BTreeSet<Place3>;
+
+/// The text that each finding of a scanner points at, or `None` where it cannot be read. It can be
+/// a secret, so it is compared and never printed.
+pub(crate) type Texts = BTreeMap<Place3, Vec<Option<Vec<u8>>>>;
 
 /// `copies` is the folder that the scanner read.
 pub fn read(report: &str, exit: Option<i32>, files: &[File], copies: &Path) -> Outcome {
-    judged(report, exit, files, copies).map_or_else(Outcome::Invalid, outcome)
+    let judged = judged(report, exit, files, copies);
+    judged.map_or_else(Outcome::Invalid, |(places, _)| outcome(places))
 }
 
 const FOUND: &str = "looks like a secret. Remove it, read it from the environment, and replace the key if it left this machine";
@@ -268,7 +274,12 @@ fn outcome(places: Places) -> Outcome {
     }
 }
 
-fn judged(text: &str, exit: Option<i32>, files: &[File], copies: &Path) -> Result<Places, String> {
+fn judged(
+    text: &str,
+    exit: Option<i32>,
+    files: &[File],
+    copies: &Path,
+) -> Result<(Places, Texts), String> {
     let results = results(text, exit, files)?;
     places(&results, files, copies, window)
 }
@@ -288,7 +299,7 @@ fn has_candidate(
         return Ok(true);
     }
     let near = places(&results, files, copies, |_| first_scan::GENERIC_LINES)?;
-    Ok(!near.is_empty())
+    Ok(!near.0.is_empty())
 }
 
 /// What the scanner found, when its report proves that it read each copy.
@@ -321,6 +332,33 @@ fn results(text: &str, exit: Option<i32>, files: &[File]) -> Result<Vec<Finding>
 fn window(rule: &str) -> u32 {
     let window = WINDOWS.iter().find(|(name, _)| *name == rule);
     window.map_or(0, |(_, lines)| *lines)
+}
+
+/// Whether the finding of a rule names the whole secret. Another rule can leave a part unnamed.
+pub(crate) fn is_whole(rule: &str) -> bool {
+    // Words behind the name say where the finding stands.
+    window(rule.split(' ').next().unwrap_or(rule)) == 0
+}
+
+/// The text of the copy that the scanner read, from its columns, which count characters from 1.
+fn span(place: &Place, copies: &Path) -> Option<Vec<u8>> {
+    let region = &place.physical_location.region;
+    let first = usize::try_from(region.start_line).ok()?.checked_sub(1)?;
+    let more = usize::try_from(region.end_line.checked_sub(region.start_line)?).ok()?;
+    let from = usize::try_from(region.start_column).ok()?.checked_sub(1)?;
+    let to = usize::try_from(region.end_column).ok()?.checked_sub(1)?;
+    let copy = fs::read(copies.join(place.uri())).ok()?;
+    let lines: Vec<&[u8]> = copy.split(|byte| *byte == b'\n').collect();
+    let lines = lines.get(first..=first.checked_add(more)?)?;
+    let text = String::from_utf8(lines.join(&b'\n')).ok()?;
+    let last = text.rfind('\n').map_or(0, |end| end + 1);
+    let at = |line: usize, column: usize| {
+        let rest = text.get(line..)?;
+        let mut ends = rest.char_indices().map(|(at, _)| at).chain([rest.len()]);
+        Some(line + ends.nth(column)?)
+    };
+    let found = text.get(at(0, from)?..at(last, to)?)?;
+    Some(found.as_bytes().to_vec())
 }
 
 fn proved(audit: &Audit, results: &[Finding], files: &[File]) -> Result<(), String> {
@@ -438,7 +476,7 @@ fn places(
     files: &[File],
     copies: &Path,
     window: impl Fn(&str) -> u32,
-) -> Result<Places, String> {
+) -> Result<(Places, Texts), String> {
     let lines = read_lines(results, copies);
     let is_local = |place: &Place| {
         let region = &place.physical_location.region;
@@ -480,12 +518,13 @@ fn places(
                 _ => false,
             };
             if !is_made_up {
-                now.push((file, finding.rule_id.as_str(), at));
+                now.push((file, finding.rule_id.as_str(), at, place));
             }
         }
     }
     let mut places = Places::new();
-    for (file, rule, at) in now {
+    let mut texts = Texts::new();
+    for (file, rule, at, place) in now {
         let (_, (start, end), _) = at;
         let line = match &file.added {
             // The scanner gives line 0 where it counts no lines.
@@ -507,11 +546,16 @@ fn places(
         } else {
             rule.to_owned()
         };
-        places.insert((
+        let key = (
             file.path.clone(),
             line,
             named_in(&rule, file.commit.as_deref()),
-        ));
+        );
+        texts
+            .entry(key.clone())
+            .or_default()
+            .push(span(place, copies));
+        places.insert(key);
     }
     // The own rule is for the made-up keys that the filters of the scanner drop.
     let named: Vec<_> = places
@@ -522,7 +566,7 @@ fn places(
     for place in &named {
         places.remove(place);
     }
-    Ok(places)
+    Ok((places, texts))
 }
 
 /// The line belongs to the file in that commit, which a push sends also when a later one takes the
@@ -672,10 +716,10 @@ pub(crate) fn scan_by(
     changes: (&Added, &[Earlier]),
     first: impl FnOnce() -> Result<Vec<u8>, String>,
     start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
-) -> (Outcome, usize) {
+) -> (Outcome, usize, Texts) {
     match scanned(root, changes, first, start) {
-        Ok((places, count)) => (outcome(places), count),
-        Err(why) => (Outcome::Invalid(why), 0),
+        Ok((places, count, texts)) => (outcome(places), count, texts),
+        Err(why) => (Outcome::Invalid(why), 0, Texts::new()),
     }
 }
 
@@ -685,12 +729,12 @@ fn scanned(
     changes: (&Added, &[Earlier]),
     first: impl FnOnce() -> Result<Vec<u8>, String>,
     mut start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
-) -> Result<(Places, usize), String> {
+) -> Result<(Places, usize, Texts), String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
     let (files, own) = copy_changes(root, changes, temp.path())?;
     if files.is_empty() {
-        return Ok((Places::new(), 0));
+        return Ok((Places::new(), 0, Texts::new()));
     }
     write(temp.path(), RULES_FILE, RULES.as_bytes())?;
     write(temp.path(), first_scan::RULES_FILE, &first()?)?;
@@ -709,11 +753,11 @@ fn scanned(
         Ok::<_, String>((report, code))
     };
     let (report, code) = scan(&first_scan::FLAGS, first_scan::REPORT)?;
-    let mut places = if has_candidate(&report, code, &files, temp.path())? {
+    let (mut places, texts) = if has_candidate(&report, code, &files, temp.path())? {
         let (report, code) = scan(&ALL_RULES, REPORT)?;
         judged(&report, code, &files, temp.path())?
     } else {
-        Places::new()
+        (Places::new(), Texts::new())
     };
     for (file, line, rule) in own {
         // The scanner names most of these addresses too, by a rule of its own.
@@ -722,7 +766,7 @@ fn scanned(
             places.insert((file, line, rule));
         }
     }
-    Ok((places, files.len()))
+    Ok((places, files.len(), texts))
 }
 
 // What the scanner prints can hold the secret, so it is never read.

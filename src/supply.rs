@@ -275,7 +275,7 @@ fn secrets_job(
     };
     let earlier = git::earlier(run.root, run.base, run.passed, run.changes)?;
     let scan = |added: &Added| scanner.scan(run.root, run.root, (added, &earlier));
-    let (mut outcome, mut files) = scan(run.added)?;
+    let (mut outcome, mut files, _) = scan(run.added)?;
     // A line that only the format changed brings no secret, so those files are read once more.
     if let Outcome::Findings { locations, .. } = &outcome {
         let placed = locations.iter().filter(|place| place.line.is_some());
@@ -283,7 +283,7 @@ fn secrets_job(
         if let Some(narrowed) = reformatted.narrowed(run.added, &named)?
             && narrowed.added != *run.added
         {
-            (outcome, files) = scan(&narrowed.added)?;
+            (outcome, files, _) = scan(&narrowed.added)?;
         }
     }
     let (note, hit) = (None, false);
@@ -348,7 +348,7 @@ impl SecretScanner {
         booked: &Path,
         files: &Path,
         changes: (&Added, &[git::Earlier]),
-    ) -> Result<(Outcome, usize), CheckError> {
+    ) -> Result<(Outcome, usize, secrets::Texts), CheckError> {
         let stopped = RefCell::new(None);
         let found = booking::run(booked, jobs::SECRETS, BTreeSet::<&str>::new(), |lease| {
             let output = |command| {

@@ -10,7 +10,7 @@ const OURS: [&str; 2] = ["hard_eng=", "command -v hard-eng >/dev/null || "];
 const FILE: &str = "pre-push";
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
 /// The options of `set` that may stand above the line of Hard Eng. `noexec` would skip that line.
-const LETTERS: &str = "aefhuvxC";
+const LETTERS: &str = "aefhuvxCE";
 const OPTIONS: [&str; 6] = [
     "allexport",
     "errexit",
@@ -22,8 +22,13 @@ const OPTIONS: [&str; 6] = [
 
 pub(super) struct PushHook {
     pub file: Target,
-    pub note: String,
+    top: PathBuf,
+    common: PathBuf,
+    husky: bool,
 }
+
+/// How `core.hooksPath` of the repository at a folder is read.
+pub(super) type HooksPath<'a> = &'a dyn Fn(&Path) -> Result<Option<String>, GitError>;
 
 struct Folder {
     path: PathBuf,
@@ -52,7 +57,10 @@ fn line_of(prefix: &str) -> (String, String) {
 }
 
 /// The pre-push hook that this project needs, or `None` where no push of it can run one.
-pub(super) fn plan(root: &Path) -> Result<Option<PushHook>, InstallError> {
+pub(super) fn plan(
+    root: &Path,
+    hooks_path: HooksPath<'_>,
+) -> Result<Option<PushHook>, InstallError> {
     let Ok(root) = root.canonicalize() else {
         return Ok(None);
     };
@@ -79,7 +87,8 @@ pub(super) fn plan(root: &Path) -> Result<Option<PushHook>, InstallError> {
     }
     let (line, mark) = line_of(prefix);
     let common = git::common_dir(&root).map_err(failed)?;
-    let Some(folder) = folder(&top, &common, &line, &mark)? else {
+    let set = hooks_path(&top).map_err(failed)?;
+    let Some(folder) = folder(&top, set, &common, &line, &mark)? else {
         return Ok(None);
     };
     let path = folder.path.join(FILE);
@@ -98,18 +107,12 @@ pub(super) fn plan(root: &Path) -> Result<Option<PushHook>, InstallError> {
                 name: &name,
                 text: &found.text,
                 husky: folder.husky,
-                tracked: !path.starts_with(&common)
-                    && path.starts_with(&top)
-                    && git::is_tracked(&top, &path).map_err(failed)?,
+                in_tree: (!path.starts_with(&common) && path.starts_with(&top))
+                    .then_some((top.as_path(), path.as_path())),
             };
             held.with(&line, &mark)?
                 .map(|text| (text, found.permissions.clone()))
         }
-    };
-    let note = if new.is_none() {
-        String::new()
-    } else {
-        note(&top, &common, &path, &name, folder.husky)?
     };
     let new = new.map(|(text, mode)| (text, Some(mode)));
     Ok(Some(PushHook {
@@ -119,7 +122,9 @@ pub(super) fn plan(root: &Path) -> Result<Option<PushHook>, InstallError> {
             old,
             new,
         },
-        note,
+        top,
+        common,
+        husky: folder.husky,
     }))
 }
 
@@ -137,11 +142,12 @@ fn is_run(name: &str, permissions: &fs::Permissions) -> Result<(), InstallError>
 /// `None`: the folder is outside the repository and already calls the program.
 fn folder(
     top: &Path,
+    set: Option<String>,
     common: &Path,
     line: &str,
     mark: &str,
 ) -> Result<Option<Folder>, InstallError> {
-    let Some(set) = git::hooks_path(top).map_err(failed)? else {
+    let Some(set) = set else {
         refuse_links(common, Path::new("hooks"))?;
         return Ok(Some(Folder {
             path: common.join("hooks"),
@@ -183,18 +189,19 @@ fn folder(
                 name: &name,
                 text: &text,
                 husky,
-                tracked: false,
+                in_tree: None,
             };
             held.with(line, mark)?;
             return Ok(None);
         }
         return Err(InstallError::new(
             format!(
-                "core.hooksPath is {}, which is outside the repository, and install writes nothing there.",
-                shown(&path)
+                "core.hooksPath is {}, set in {}, which is outside the repository, and install writes nothing there.",
+                shown(&path),
+                shown(Path::new(&git::hooks_path_origin(top).map_err(failed)?))
             ),
             format!(
-                "give this repository its own hooks folder with `git config core.hooksPath .githooks`, or add this line to {}:\n{line}\nsave that",
+                "give this repository its own hooks folder with `git config core.hooksPath .githooks`, or, when each repository that uses that folder has Hard Eng, add this line to {}:\n{line}\nsave that",
                 shown(&path.join(FILE))
             ),
         ));
@@ -237,7 +244,8 @@ struct Held<'a> {
     name: &'a str,
     text: &'a str,
     husky: bool,
-    tracked: bool,
+    /// The top and the path of a hook that Git may track.
+    in_tree: Option<(&'a Path, &'a Path)>,
 }
 
 impl Held<'_> {
@@ -286,7 +294,11 @@ impl Held<'_> {
                 || (at == 0 && held.starts_with("#!"))
                 || (is_ours(held) && held.contains(MARKER))
         });
-        if !ours && !self.tracked {
+        let is_tracked = match self.in_tree {
+            Some((top, path)) if !ours => git::is_tracked(top, path).map_err(failed)?,
+            _ => false,
+        };
+        if !ours && !is_tracked {
             return Err(InstallError::new(
                 format!(
                     "{} is a pre-push hook of your own, which Git does not track, and install never overwrites one.",
@@ -343,9 +355,9 @@ fn sets_harmless_options<'a>(mut words: impl Iterator<Item = &'a str>) -> bool {
         let Some(letters) = word.strip_prefix(['-', '+']) else {
             return false;
         };
-        let (letters, is_named) = match letters.strip_suffix('o') {
-            Some(letters) => (letters, true),
-            None => (letters, false),
+        let (letters, is_named) = match letters.split_once('o') {
+            Some((before, after)) => (format!("{before}{after}"), true),
+            None => (letters.to_owned(), false),
         };
         if !letters.chars().all(|letter| LETTERS.contains(letter))
             || (letters.is_empty() && !is_named)
@@ -368,7 +380,19 @@ fn is_shell(first: &str) -> bool {
     program.is_some_and(|program| SHELLS.contains(&program.as_str()))
 }
 
-/// What the person must know about the file that install writes.
+impl PushHook {
+    /// What the person must know about the file that install writes.
+    pub(super) fn note(&self) -> Result<String, InstallError> {
+        note(
+            &self.top,
+            &self.common,
+            &self.file.path,
+            &self.file.name,
+            self.husky,
+        )
+    }
+}
+
 fn note(
     top: &Path,
     common: &Path,

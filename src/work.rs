@@ -929,6 +929,8 @@ pub struct Stamp<'a> {
     pub tree: &'a str,
     pub base: &'a str,
     pub changes: &'a [Change],
+    /// False when the run says that its results count for nothing.
+    pub counts: bool,
 }
 
 pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<Record, CheckError> {
@@ -971,8 +973,32 @@ pub fn write_record_with(
     let text = record
         .to_json()
         .map_err(|error| CheckError(format!("a record cannot be written: {error}")))?;
-    fs::write(stamp.dir.join(format!("{}.json", job.name)), text).map_err(io)?;
+    let mark = stamp.dir.join(build_file(job.name));
+    fs::write(stamp.dir.join(format!("{}.json", job.name)), &text).map_err(io)?;
+    if stamp.counts {
+        fs::write(mark, build_mark(&text)).map_err(io)?;
+    } else if let Err(error) = fs::remove_file(mark)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        return Err(io(error));
+    }
     Ok(record)
+}
+
+// Beside the record and not in it, so the form of a record does not change. A host leaves hidden files out.
+fn build_file(job: &str) -> String {
+    format!(".{job}.build")
+}
+
+fn build_mark(record: &str) -> String {
+    sha256_hex(format!("{}\n{record}", env!("PROGRAM_BUILD")).as_bytes())
+}
+
+/// Whether this build wrote the record that is there now, in a run whose results count.
+pub(crate) fn is_of_this_build(dir: &Path, job: &str) -> bool {
+    let read = |name: String| fs::read_to_string(dir.join(name)).ok();
+    read(format!("{job}.json"))
+        .is_some_and(|record| read(build_file(job)) == Some(build_mark(&record)))
 }
 
 /// Memory and time differ from run to run, so they are printed only on request.

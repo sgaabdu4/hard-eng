@@ -63,11 +63,11 @@ pub(crate) fn output(command: &mut Command, stdin: Stdio) -> io::Result<Output> 
 }
 
 /// The same for a start that reads `asked`.
-pub(crate) fn fed(command: &mut Command, asked: String) -> io::Result<Output> {
+pub(crate) fn fed(command: &mut Command, asked: Vec<u8>) -> io::Result<Output> {
     start(command.stdin(Stdio::piped()), Some(asked))
 }
 
-fn start(command: &mut Command, asked: Option<String>) -> io::Result<Output> {
+fn start(command: &mut Command, asked: Option<Vec<u8>>) -> io::Result<Output> {
     let meter = meter(command);
     let mut child = command
         .stdout(Stdio::piped())
@@ -76,7 +76,7 @@ fn start(command: &mut Command, asked: Option<String>) -> io::Result<Output> {
     let stdin = child.stdin.take();
     std::thread::scope(|scope| {
         if let (Some(mut stdin), Some(asked)) = (stdin, asked) {
-            scope.spawn(move || stdin.write_all(asked.as_bytes()));
+            scope.spawn(move || stdin.write_all(&asked));
         }
         finish(&mut child, &meter).inspect_err(|_| end(&mut child))
     })

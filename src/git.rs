@@ -318,8 +318,12 @@ fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output
 }
 
 /// One start of Git that reads `asked`.
-fn fed(root: &Path, args: &[&str], asked: String) -> Result<Output, GitError> {
-    booking::fed(git_command(root)?.args(args), asked).map_err(cannot_start)
+pub(crate) fn fed(
+    root: &Path,
+    args: &[&str],
+    asked: impl Into<Vec<u8>>,
+) -> Result<Output, GitError> {
+    booking::fed(git_command(root)?.args(args), asked.into()).map_err(cannot_start)
 }
 
 /// How often a refused question is cut in two. A path that Git still refuses counts as not ignored.
@@ -352,7 +356,7 @@ fn asked_ignored(root: &Path, paths: &[(String, bool)]) -> Result<Option<Vec<Str
     let args = ["check-ignore", "-z", "--stdin"];
     let one =
         |(path, folder): &(String, bool)| format!("./{path}{}\0", if *folder { "/" } else { "" });
-    let output = fed(root, &args, paths.iter().map(one).collect())?;
+    let output = fed(root, &args, paths.iter().map(one).collect::<String>())?;
     if output.status.code() == Some(1) {
         return Ok(Some(Vec::new()));
     }
@@ -1082,6 +1086,114 @@ pub struct Selection {
     pub unknown: Vec<String>,
 }
 
+/// Whether a remote has an address here, and `core.hooksPath`, from one start of Git.
+pub(crate) fn remote_and_hooks_path(root: &Path) -> Result<(bool, Option<String>), GitError> {
+    let program = trusted_git(root)?;
+    accepted(&program, root)?;
+    let keys = r"^(core\.hookspath|remote\..*\.url)$";
+    let args = ["config", "--null", "--type=path", "--get-regexp", keys];
+    let output = as_the_person(&program, root)
+        .args(args)
+        .output()
+        .map_err(cannot_start)?;
+    if output.status.code() == Some(1) {
+        return Ok((false, None));
+    }
+    let (mut has_remote, mut hooks) = (false, None);
+    for entry in utf8(&succeeded(&args, output)?)?.split_terminator('\0') {
+        match entry.split_once('\n') {
+            Some(("core.hookspath", value)) => hooks = Some(value.to_owned()),
+            _ => has_remote |= entry.starts_with("remote."),
+        }
+    }
+    Ok((has_remote, hooks))
+}
+
+/// Whether a file of the commit holds this text. The text can be a secret, so Git reads it from its
+/// input and no list of processes shows it.
+pub(crate) fn holds(root: &Path, commit: &str, text: &[u8]) -> Result<bool, GitError> {
+    let line = text.split(|byte| *byte == b'\n').next().unwrap_or_default();
+    if line.is_empty() {
+        return Ok(false);
+    }
+    let args = [
+        "grep",
+        "-l",
+        "-z",
+        "-a",
+        "--full-name",
+        "--fixed-strings",
+        "--no-color",
+        "-f",
+        "-",
+        commit,
+    ];
+    let output = fed(root, &args, [line, b"\n"].concat())?;
+    if output.status.code() == Some(1) {
+        return Ok(false);
+    }
+    for found in succeeded(&args, output)?.split(|byte| *byte == 0) {
+        if found.is_empty() {
+            continue;
+        }
+        let blob = git(root, &["cat-file", "blob", utf8(found)?], None)?;
+        let is_apart = |at: Option<usize>| {
+            let byte = at.and_then(|at| blob.get(at));
+            byte.is_none_or(|byte| !byte.is_ascii_alphanumeric())
+        };
+        let mut parts = blob.windows(text.len()).enumerate();
+        // A piece of a longer text is another key.
+        if parts.any(|(at, part)| {
+            part == text && is_apart(at.checked_sub(1)) && is_apart(at.checked_add(text.len()))
+        }) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether these paths are files of the tree `held` that differ only by the person's own settings,
+/// such as a filter of Git LFS. A file that only the person's own ignore list hides is no such one.
+pub(crate) fn is_clean_for_the_person(
+    root: &Path,
+    held: &str,
+    differ: &[String],
+) -> Result<bool, GitError> {
+    // The systems write these for their folder views.
+    const OF_THE_SYSTEM: [&str; 3] = [".DS_Store", "Thumbs.db", "desktop.ini"];
+    let listing = git(root, &["ls-tree", "-r", "-z", "--full-tree", held], None)?;
+    let records = split_nul(&listing)?;
+    let entries: BTreeMap<&str, &str> = records
+        .iter()
+        .filter_map(|record| record.split_once('\t'))
+        .map(|(entry, path)| (path, entry))
+        .collect();
+    let is_file = |path: &String| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let entry = entries.get(path.as_str());
+        entry.map_or(OF_THE_SYSTEM.contains(&name), |entry| {
+            entry.starts_with("100")
+        })
+    };
+    if !differ.iter().all(is_file) {
+        return Ok(false);
+    }
+    let program = trusted_git(root)?;
+    accepted(&program, root)?;
+    let args = [
+        "--no-optional-locks",
+        "status",
+        "--porcelain",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ];
+    let output = person_git(&program, root)
+        .args(args)
+        .output()
+        .map_err(cannot_start)?;
+    Ok(succeeded(&args, output)?.is_empty())
+}
+
 /// The value of `core.hooksPath` that Git follows in the repository of `root`, when it is set.
 pub(crate) fn hooks_path(root: &Path) -> Result<Option<String>, GitError> {
     let program = trusted_git(root)?;
@@ -1097,6 +1209,26 @@ pub(crate) fn hooks_path(root: &Path) -> Result<Option<String>, GitError> {
     let told = succeeded(&args, output)?;
     let value = told.strip_suffix(&[0]).unwrap_or(&told);
     Ok(Some(utf8(value)?.to_owned()))
+}
+
+/// The file or other place that sets the `core.hooksPath` that Git follows.
+pub(crate) fn hooks_path_origin(root: &Path) -> Result<String, GitError> {
+    let program = trusted_git(root)?;
+    let args = [
+        "config",
+        "--null",
+        "--show-origin",
+        "--get",
+        "core.hooksPath",
+    ];
+    let output = as_the_person(&program, root)
+        .args(args)
+        .output()
+        .map_err(cannot_start)?;
+    let told = succeeded(&args, output)?;
+    let origin = told.split(|byte| *byte == 0).next().unwrap_or_default();
+    let origin = utf8(origin)?;
+    Ok(origin.strip_prefix("file:").unwrap_or(origin).to_owned())
 }
 
 pub(crate) fn is_tracked(root: &Path, path: &Path) -> Result<bool, GitError> {
@@ -2135,6 +2267,33 @@ pub(crate) fn remote_default(root: &Path, remote: &str) -> Result<Option<String>
     Ok(branch.map(str::to_owned))
 }
 
+/// The messages of the commits after `from`; without `merges`, of those that are no merge commit.
+pub(crate) fn messages(root: &Path, from: &str, merges: bool) -> Result<String, GitError> {
+    let range = format!("{from}..HEAD");
+    let mut args = vec!["log", "--format=%B"];
+    args.extend((!merges).then_some("--no-merges"));
+    args.extend(["--end-of-options", &range, "--"]);
+    Ok(utf8(&git(root, &args, None)?)?.to_owned())
+}
+
+/// The value of one setting; none when it is not set.
+pub(crate) fn setting(root: &Path, key: &str) -> Result<Option<String>, GitError> {
+    let args = ["config", "--get", key];
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) {
+        return Ok(None);
+    }
+    Ok(Some(utf8(&succeeded(&args, output)?)?.trim().to_owned()))
+}
+
+/// The address of each remote.
+pub(crate) fn remote_addresses(root: &Path) -> Result<Vec<String>, GitError> {
+    let listed = git(root, &["remote", "-v"], None)?;
+    let lines = utf8(&listed)?.lines();
+    let addresses = lines.filter_map(|line| line.split_whitespace().nth(1));
+    Ok(addresses.map(str::to_owned).collect())
+}
+
 pub(crate) fn has_remote(root: &Path, remote: &str) -> Result<bool, GitError> {
     let names = git(root, &["remote"], None)?;
     Ok(utf8(&names)?.lines().any(|name| name == remote))
@@ -3139,7 +3298,7 @@ pub(crate) fn bytes_at(root: &Path, rev: &str, paths: &[&str]) -> Result<Vec<Vec
     }
     let names = paths.iter().map(|path| format!("{rev}:./{path}\n"));
     let args = ["cat-file", "--batch"];
-    let told = succeeded(&args, fed(root, &args, names.collect())?)?;
+    let told = succeeded(&args, fed(root, &args, names.collect::<String>())?)?;
     let mut rest = told.as_slice();
     paths
         .iter()
@@ -3579,7 +3738,8 @@ impl ObjectGit {
             .collect();
         let words: String = ids.iter().map(|id| format!("{id}\n")).collect();
         let args = ["cat-file", "--batch-check"];
-        let asked = booking::fed(self.command().args(args), words).map_err(cannot_start)?;
+        let asked =
+            booking::fed(self.command().args(args), words.into_bytes()).map_err(cannot_start)?;
         let out = succeeded(&args, asked)?;
         let rows = out.split(|byte| *byte == b'\n');
         let count = rows.filter(|row| row.ends_with(b" missing")).count();
