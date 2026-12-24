@@ -1115,12 +1115,20 @@ fn the_note_about_missing_types_of_bun_stands_beside_type_errors_only() -> Resul
 {
     const NOTE: &str = "note: Bun's type definitions (console, fetch, Bun, bun:test) are not installed. Run: bun add -d @types/bun\n";
     let error = "src/a.test.mjs(1,22): error TS2307: Cannot find module 'bun:test' or its corresponding type declarations.\n";
-    let failed = format!("{error}{NOTE}Found 1 error, checked 304 files [817.21ms]\n");
-    let judged = outcome("tsc-note", &Format::BunCheck, Some(1), Some(&failed))?;
-    let Outcome::Findings { count, .. } = &judged else {
-        return Err(format!("the errors are no answer: {judged:?}").into());
-    };
-    assert_eq!(*count, 1);
+    const LEFT_OUT: &str = "note: Bun's type definitions (console, fetch, Bun, bun:test) are installed, but tsconfig.json does not include them. Add to compilerOptions: \"types\": [\"bun\"]\n";
+    for (note, step) in [
+        (NOTE, "bun add -d @types/bun"),
+        (LEFT_OUT, "Add bun to the types"),
+    ] {
+        let failed = format!("{error}{note}Found 1 error, checked 304 files [817.21ms]\n");
+        let judged = outcome("tsc-note", &Format::BunCheck, Some(1), Some(&failed))?;
+        let Outcome::Findings { count, locations } = &judged else {
+            return Err(format!("the errors are no answer: {judged:?}").into());
+        };
+        assert_eq!(*count, 1);
+        let said = locations.first().and_then(|place| place.message.as_deref());
+        assert!(said.is_some_and(|said| said.contains(step)), "{said:?}");
+    }
     for (case, text) in [
         ("alone", format!("{NOTE}{TSC_STATS}")),
         (

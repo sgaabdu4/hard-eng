@@ -874,3 +874,67 @@ fn a_file_outside_the_root_dir_of_the_settings_is_named_and_not_added() -> Fine 
     );
     Ok(())
 }
+
+#[test]
+fn an_added_test_of_bun_brings_the_types_of_bun_to_a_list_without_them() -> Fine {
+    const TESTED: &str = "import { expect, test } from \"bun:test\";\ntest(\"one is one\", () => {\n  expect(1).toBe(1);\n});\n";
+    for (name, options, content, file, wanted) in [
+        (
+            "own",
+            "\"types\": [\"node\"]",
+            TESTED,
+            "tests/a.test.ts",
+            Some(vec!["node", "bun"]),
+        ),
+        (
+            "empty",
+            "\"types\": []",
+            TESTED,
+            "tests/a.test.ts",
+            Some(vec!["bun"]),
+        ),
+        ("other", "\"types\": []", ONE, "tests/a.ts", Some(vec![])),
+        (
+            "held",
+            "\"types\": [\"bun\"]",
+            TESTED,
+            "tests/a.test.ts",
+            Some(vec!["bun"]),
+        ),
+    ] {
+        let held = settings(&format!(
+            "\"extends\": \"../../tsconfig.base.json\",\n  \"compilerOptions\": {{ {options} }},\n  \"include\": [\"src\"]"
+        ));
+        let repo = widening(
+            &format!("setup-widen-types-{name}"),
+            &[("tsconfig.json", &held), (file, content)],
+        )?;
+        let (_, said) = setup(&repo)?;
+        assert!(!said.contains("cannot be trusted"), "{name}: {said}");
+        let now = parsed(&repo, "tsconfig.json")?;
+        assert_eq!(now["files"], serde_json::json!([file]), "{name}: {said}");
+        assert_eq!(
+            now["compilerOptions"]["types"],
+            serde_json::json!(wanted),
+            "{name}: {said}"
+        );
+    }
+    let above = "{ \"compilerOptions\": { \"types\": [\"node\"] }, \"extends\": \"../../tsconfig.base.json\" }\n";
+    let held = settings("\"extends\": \"./above.json\",\n  \"include\": [\"src\"]");
+    let repo = widening(
+        "setup-widen-types-above",
+        &[
+            ("above.json", above),
+            ("tsconfig.json", &held),
+            ("tests/a.test.ts", TESTED),
+        ],
+    )?;
+    let (_, said) = setup(&repo)?;
+    let now = parsed(&repo, "tsconfig.json")?;
+    assert_eq!(
+        now["compilerOptions"]["types"],
+        serde_json::json!(["node", "bun"]),
+        "{said}"
+    );
+    Ok(())
+}
