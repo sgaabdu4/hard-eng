@@ -568,3 +568,23 @@ fn a_test_setting_that_can_change_a_result_is_refused_by_name() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_tool_setting_at_the_root_owes_no_test_and_no_place_in_the_compile() -> Tested {
+    let repo = one("one-package-tool-setting")?;
+    let body = "export default function rules(): string[] {\n  return [\"redirects\"];\n}\n";
+    let only = |text: String| text.replacen('{', "{\n  \"include\": [\"src\"],", 1);
+    repo.edit("tsconfig.json", only)?;
+    write(&repo.root, "next.config.ts", body)?;
+    for command in ["check", "verify"] {
+        said(&repo, command, 0)?;
+    }
+    write(&repo.root, "price.config.ts", body)?;
+    let heard = said(&repo, "check", 1)?;
+    let left_out = "price.config.ts this source file is not in the compiled set";
+    assert!(heard.contains(left_out), "{heard}");
+    let heard = said(&repo, "verify", 1)?;
+    assert!(heard.contains("price.config.ts:1 no test loads"), "{heard}");
+    assert!(!heard.contains("next.config.ts"), "{heard}");
+    Ok(())
+}

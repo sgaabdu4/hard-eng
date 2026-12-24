@@ -279,6 +279,21 @@ fn each_app_serves_its_own_commit_and_sees_only_what_was_named() -> Tested {
 }
 
 #[test]
+fn the_base_app_of_a_branch_that_is_behind_does_not_show_what_only_the_base_changed() -> Tested {
+    let mut project = Project::new("apps-behind")?;
+    git(
+        &project.root,
+        &["switch", "-q", "-c", "other", &project.base],
+    )?;
+    project.base = project.commit(&[("server.ts", &SERVER.replace("BASE", "LATER"))])?;
+    git(&project.root, &["switch", "-q", "main"])?;
+    let told = project.run(&[], "zero", "red")?;
+    assert_eq!(told.page(0)?["text"], "BASE");
+    assert_eq!(told.page(1)?["text"], "HEAD");
+    Ok(())
+}
+
+#[test]
 fn a_digest_follows_the_commit_the_words_the_settings_and_the_data() -> Tested {
     let project = Project::new("apps-digest")?;
     let file = project.root.join("local/data.txt");
