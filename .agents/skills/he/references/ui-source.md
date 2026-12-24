@@ -45,4 +45,13 @@ The full check also asks for a person's yes to each new library part and library
 - The task's own authorization does not count as a yes. With no person to answer, add no new part or folder: use the parts that `UI-LIBRARY.md` lists, and write in the plan which part you want.
 - A branch that writes the first `ui_library` needs no yes for its folders and parts. The other rules for the plan in ux.md still hold.
 
+Each page of a web app uses a template of the library. The full check names each page of Next, SvelteKit or Astro that uses none: `<file>: the page uses no template. Use <part>.`
+
+- Fix = put the content of the page inside the named part, in the page file or in a layout above it. A part that itself renders a template also counts. If no template fits, use the nearest one, and write in the plan which template you want. A new template is a new part and needs its yes.
+- Named part = a template that the page can import. It is in a `templates` folder, or `UI-LIBRARY.md` puts it below `### template` by hand, or its name is `Page` or ends in `PageFrame`, `PageShell` or `PageLayout`. A library with none gives no finding.
+- No finding = a page that draws nothing, such as a redirect; a slot, a pop-up route, an API route or an error, loading or not-found file; and a page with an import that the check cannot follow.
+- Not checked: a page with two templates, and a page of React Router, TanStack Router, Nuxt, Flutter or SwiftUI. Each still uses one template.
+
+In a `.tsx`, `.jsx` or `.js` library file, a part is an exported name with a capital first letter that the file declares. `export { Name }`, `export { inner as Name }` and `export default Name` count too. `export default memo(Name)` and other calls are not read: export the name itself.
+
 The quick check also fails a changed Flutter platform file (`AndroidManifest.xml`, `Info.plist`, `runner/my_application.cc` or `runner/main.cpp`) that turns the Impeller renderer off: `io.flutter.embedding.android.EnableImpeller` set to `false`, `FLTEnableImpeller` set to `<false/>`, `fl_dart_project_set_enable_impeller` called with `FALSE`, `false` or `0`, or `set_impeller_switch` called with `ImpellerSwitch::Disabled`. It reads the whole file outside comments, old lines included, and none of the exemptions above apply. Remove the setting; there is no waiver.
