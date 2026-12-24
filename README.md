@@ -376,6 +376,8 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 
 **No second run.** The result of the last turn end of a project is one file in the `turn-results` folder of the data folder, for all sessions. A turn end with the same inputs starts no tool and answers from it: a pass gives no answer, and the lines of a failure follow the rule above for each session. A result counts as another one when one of these changed: the base commit, the Git tree of the working files, the content of an ignored file in the repository (installed packages), the build of `hard-eng` with the tools lock in it, or `PATH`, `HOME` or `TMPDIR`. For a Dart app, the Dart SDK and the packages outside the repository count too. Only a pass or a list of findings is stored, and only when each of these inputs can be read and is the same after the check. A check that did not run or gave a report that cannot be trusted is tried again. In CI nothing is stored or read.
 
+**Not judged.** When a rebase is not finished, or the index holds conflicts that are not resolved, nothing is checked and the person is told so once.
+
 **Guard.** The guard reads a command with the Bash grammar and looks at the program that each simple command starts, never at words in an argument, a search pattern or the text of a here-document. It looks in lists, pipes, subshells, substitutions, loops and functions, through `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `sudo` and `xargs`, and in literal text that a shell or `eval` runs. It refuses:
 
 - a hook skip: `--no-verify` in each spelling that Git accepts, `-n` of `git commit` and `git am`, and `core.hooksPath` set for one command or saved. Saving a folder inside the repository, such as `.githooks`, passes;

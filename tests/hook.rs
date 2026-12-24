@@ -1257,6 +1257,48 @@ fn a_failed_analyzer_is_not_started_again_for_the_same_files() -> Tested {
 }
 
 #[test]
+fn a_half_done_rebase_or_merge_is_told_once_and_not_judged() -> Tested {
+    let (root, data) = plain("hook-half-done")?;
+    write(&root, "a.txt", "base\n")?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "file"])?;
+    name_the_base(&root)?;
+    git(&root, &["switch", "-q", "-c", "other"])?;
+    write(&root, "a.txt", "other\n")?;
+    git(&root, &["commit", "-q", "-a", "-m", "other"])?;
+    git(&root, &["switch", "-q", "work"])?;
+    write(&root, "a.txt", "work\n")?;
+    git(&root, &["commit", "-q", "-a", "-m", "work"])?;
+    let mut session = Session::new(Client::Claude, &root, &data);
+    for (start, word) in [
+        (["rebase", "other"], "a rebase"),
+        (["merge", "other"], "a merge with conflicts"),
+    ] {
+        session.id = word.into();
+        assert!(git(&root, &start).is_err(), "{word}");
+        let told = session.told()?;
+        assert_eq!(
+            told,
+            format!(
+                "Hard Eng checked nothing at this turn end: the project is in the middle of {word}. The first turn end after it is checked."
+            ),
+        );
+        assert_eq!(session.turn_end()?, Value::Null, "{word} is told once");
+        write(&root, "note.txt", word)?;
+        assert_eq!(session.turn_end()?, Value::Null, "{word} is told once");
+        fs::remove_file(root.join("note.txt"))?;
+        if start == ["merge", "other"] {
+            write(&root, "a.txt", "both\n")?;
+            git(&root, &["add", "a.txt"])?;
+        } else {
+            git(&root, &["rebase", "--abort"])?;
+        }
+        session.blocked()?;
+    }
+    Ok(())
+}
+
+#[test]
 fn two_refusals_that_differ_in_a_number_are_no_repeat() -> Tested {
     let (root, data) = plain("hook-two-refusals")?;
     let session = Session::new(Client::Codex, &root, &data);

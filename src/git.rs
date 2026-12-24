@@ -1750,6 +1750,16 @@ pub(crate) fn is_rebasing(root: &Path) -> Result<bool, GitError> {
         .any(|state| folder.join(state).exists()))
 }
 
+/// The work that has stopped halfway in this working tree, in words.
+pub(crate) fn half_done(root: &Path) -> Option<&'static str> {
+    if is_rebasing(root).ok()? {
+        return Some("a rebase");
+    }
+    let top = repository(root).ok()?;
+    let unmerged = git(&top, &["ls-files", "--unmerged"], None).ok()?;
+    (!unmerged.is_empty()).then_some("a merge with conflicts")
+}
+
 /// Each commit that the branch has pointed at since it was made, the newest first.
 pub(crate) fn branch_tips(root: &Path, branch: &str) -> Result<Vec<String>, GitError> {
     let name = format!("refs/heads/{branch}");

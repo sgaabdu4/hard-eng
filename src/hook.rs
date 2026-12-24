@@ -292,6 +292,16 @@ fn failure(event: &Event, check: Check) -> Option<Failure> {
         }
     };
     let tree = git::TreeHasher::new(&root).hash().ok();
+    if let Some(work) = git::half_done(&root) {
+        return Some(Failure {
+            state: format!("half done {work}"),
+            lines: vec![format!(
+                "Hard Eng checked nothing at this turn end: the project is in the middle of {work}. The first turn end after it is checked."
+            )],
+            same_files: false,
+            blocks: false,
+        });
+    }
     let tree = tree.unwrap_or_else(|| "no tree".into());
     let base = base_commit(&root);
     let before = base.as_ref().map(|base| had_check(&root, base));
