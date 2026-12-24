@@ -981,7 +981,7 @@ for (const el of document.body.querySelectorAll("*")) {
   if (bottomCover && cover) item.push(true);
   viewItems.push(item);
 }
-const view = { window: [innerWidth, innerHeight], items: viewItems, coverRule: 1 };
+const view = { window: [innerWidth, innerHeight], items: viewItems, coverRule: 1, ...behindModal() };
 const pinned = (el) => { for (let n = el; n && !pageBox(n); n = n.parentElement) if (getComputedStyle(n).position === "fixed") return true; return false; };
 for (const menu of document.querySelectorAll("[role=menu],[role=listbox],[popover]")) {
   if (!shownOf(menu) || (menu.matches("[popover]") && !menu.matches(":popover-open"))) continue;
@@ -995,6 +995,6 @@ for (const menu of document.querySelectorAll("[role=menu],[role=listbox],[popove
 
 
 def view_script() -> str:
-    from ui_view_svg import SVG_PAINT_JS
+    from ui_view_behind import joined
 
-    return _VIEW_JS.replace("SVG_PAINT_JS", SVG_PAINT_JS)
+    return joined(_VIEW_JS)

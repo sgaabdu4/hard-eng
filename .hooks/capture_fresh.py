@@ -42,6 +42,7 @@ TAKING_FILES = frozenset(
         ".hooks/secret_text.py",
         ".hooks/route_privacy.py",
         ".hooks/ui_view.py",
+        ".hooks/ui_view_behind.py",
         ".hooks/ui_view_svg.py",
         ".hooks/ui_faults.py",
         ".hooks/ui_late.py",
