@@ -1,6 +1,6 @@
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
-use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location};
+use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
@@ -510,6 +510,24 @@ fn written(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
     let text = body.to_string();
     let inputs = identity(run.root, jobs::OWN_RULES, std::slice::from_ref(&text), &[]);
     placed(run.dir, text.as_bytes(), inputs)
+}
+
+/// The job that wrote `report` for the same key, and its notes.
+pub(crate) fn restored(
+    dir: &Path,
+    report: &[u8],
+    key: &str,
+) -> Result<Option<(Job, Vec<String>)>, CheckError> {
+    #[derive(serde::Deserialize)]
+    struct Noted {
+        notes: Vec<String>,
+    }
+    let Ok(noted) = serde_json::from_slice::<Noted>(report) else {
+        return Ok(None);
+    };
+    let job = placed(dir, report, key.to_owned())?;
+    let is_whole = !matches!(job.outcome, Outcome::Invalid(_));
+    Ok(is_whole.then_some((job, noted.notes)))
 }
 
 fn placed(dir: &Path, report: &[u8], inputs: String) -> Result<Job, CheckError> {
