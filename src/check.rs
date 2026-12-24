@@ -406,6 +406,10 @@ fn run_checks(
         )];
         lines.extend(notes);
         lines.extend(unjudged);
+        if let Some(cause) = refusal {
+            lines.insert(0, cause.unsettled("check"));
+            passed = false;
+        }
     } else {
         lines.extend(notes);
         lines.extend(unjudged);
