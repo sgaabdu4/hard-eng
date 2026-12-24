@@ -23,7 +23,7 @@ pub fn data_with(name: &str, keep: &[&str]) -> Result<PathBuf, Box<dyn Error>> {
     let xdg = scratch(name)?.join("xdg");
     let data = xdg.join("hard-eng");
     for tool in keep {
-        super::ws::link_tree(
+        super::ws::command::link_tree(
             &real.join("tools").join(tool),
             &data.join("tools").join(tool),
         )?;

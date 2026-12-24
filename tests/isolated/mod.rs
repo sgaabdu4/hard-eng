@@ -12,7 +12,7 @@ pub fn ran_in_child() -> Result<bool, Box<dyn Error>> {
         return Ok(false);
     }
     let data = super::scratch::scratch(&folder)?;
-    super::ws::link_tree(
+    super::ws::command::link_tree(
         &super::ws::command::bun_dir()?,
         &data.join("hard-eng/tools/bun"),
     )?;

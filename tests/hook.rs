@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::{Duration, SystemTime};
 use support::write;
-use ws::{Repo, git, link_tree, program, ready, text};
+use ws::command::link_tree;
+use ws::{Repo, git, program, ready, text};
 
 type Tested = Result<(), Box<dyn Error>>;
 
