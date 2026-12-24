@@ -551,14 +551,15 @@ The others have limits:
 ## Limits for Python, shell scripts and workflow files
 
 - Python has no test job yet, and no job looks for known faults in Python packages.
-- `py-types` finds the installed packages only in a folder `.venv` or `venv`. A Conda environment, or one of Poetry in its own folder, is not found.
+- `py-types` finds the installed packages only in a folder `.venv` or `venv`. A Conda environment, or one of Poetry in its own folder, is not found. An own package that is installed for editing is found by a folder in a `.pth` file, not by a file of Python that holds the folder.
+- A script inside a package that is started itself, and imports the file beside it by its short name, gets `missing-import`. The decorator `@no_type_check` leaves its function without a type check and is no finding.
 - A project of a repository with more than one is judged alone, except in a workspace of uv. A fault in another project that reads it through a path is not found until that project changes.
 - A script with its own list of packages in its first lines is judged with the packages of the project.
 - Pyrefly also has warnings, for example for a package with no types. They stand in the evidence file and are no finding.
 - When only an installed package changes and no file of the repository does, the record of `py-types` stays.
 - `hard-eng setup` does not write the format of Python files.
 - A Python file with no ending is not read. A notebook is not read.
-- A `zsh` script and a script with an ending such as `.zsh` or `.bats` are not judged, because ShellCheck does not read them.
+- A `zsh` script and a script with an ending such as `.zsh` or `.bats` are not judged, because ShellCheck does not read them. A script in `.hooks/` is named only when another file of its kind is judged.
 - An old comment that switches ShellCheck off keeps its effect until its line changes, because ShellCheck cannot be told to pass over it.
 - zizmor starts with no network, so its audits that ask GitHub do not run, for example for an action with a known fault.
 - Two answers of zizmor are left out: a runner of the project, because its label must be in the settings of actionlint, and the `$/` path of an own action, because actionlint 1.7.12 refuses that path.
