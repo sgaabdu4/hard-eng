@@ -242,6 +242,8 @@ fn run_checks(
                 let (job, said) = own_rules::job(&own_rules::Run {
                     root: &context.root,
                     dir: &context.dir,
+                    base: &context.base,
+                    tree: &context.tree,
                     changes: &context.changes,
                     added: &added,
                 })?;

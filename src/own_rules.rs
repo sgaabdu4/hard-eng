@@ -1,7 +1,7 @@
-use crate::git::{Added, Change};
+use crate::git::{self, Added, Change};
 use crate::jobs;
-use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType};
-use crate::rules::{self, Engine};
+use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location};
+use crate::rules::{self, Engine, PartialFile};
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +22,8 @@ const NOT_READ_WHY: &str = "the project names no screen folders";
 pub(crate) struct Run<'a> {
     pub(crate) root: &'a Path,
     pub(crate) dir: &'a Path,
+    pub(crate) base: &'a str,
+    pub(crate) tree: &'a str,
     pub(crate) changes: &'a [Change],
     pub(crate) added: &'a Added,
 }
@@ -38,60 +40,198 @@ pub(crate) fn reads(changes: &[Change]) -> bool {
     ruled(changes).next().is_some()
 }
 
-pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
-    let engine = Engine::embedded().map_err(CheckError)?;
-    let mut sources = BTreeMap::new();
-    for path in ruled(run.changes) {
-        if let Some(text) = source(run.root, path)? {
-            sources.insert(path, text);
-        }
-    }
-    let (found, _) = engine
-        .scan(sources.iter().map(|(path, text)| (*path, text.as_str())))
+type Texts = BTreeMap<String, String>;
+/// The file, the rule and the trimmed text of the line.
+type Group = (String, String, String);
+
+fn scan(engine: &Engine, texts: &Texts) -> Result<(Vec<Location>, Vec<PartialFile>), CheckError> {
+    let (found, partial) = engine
+        .scan(
+            texts
+                .iter()
+                .map(|(path, text)| (path.as_str(), text.as_str())),
+        )
         .map_err(CheckError)?
         .into_parts();
-    let added: BTreeSet<(&str, u32)> = run
-        .added
-        .lines
+    Ok((found, partial))
+}
+
+fn grouped(found: Vec<Location>, texts: &Texts) -> BTreeMap<Group, BTreeSet<u32>> {
+    let lines: BTreeMap<&str, Vec<&str>> = texts
         .iter()
-        .map(|line| (line.path.as_str(), line.line))
+        .map(|(path, text)| (path.as_str(), text.split('\n').collect()))
         .collect();
-    let unknown: BTreeSet<&str> = run.added.unknown.iter().map(String::as_str).collect();
-    let mut findings = Vec::new();
-    let mut old = 0;
+    let mut groups: BTreeMap<Group, BTreeSet<u32>> = BTreeMap::new();
     for place in found {
         let line = place.line.unwrap_or(1);
-        if unknown.contains(place.file.as_str()) || added.contains(&(place.file.as_str(), line)) {
-            findings.push(json!({ "file": place.file, "line": line, "rule": place.rule }));
-        } else {
-            old += 1;
+        let text = lines
+            .get(place.file.as_str())
+            .and_then(|lines| lines.get(usize::try_from(line).ok()?.checked_sub(1)?))
+            .map_or("", |text| text.trim());
+        let group = (place.file, place.rule.unwrap_or_default(), text.to_owned());
+        groups.entry(group).or_default().insert(line);
+    }
+    groups
+}
+
+/// The added lines of each file. `None` stands for a file whose lines Git cannot compare.
+struct Fresh(BTreeMap<String, Option<BTreeSet<u32>>>);
+
+impl Fresh {
+    fn of(added: &Added) -> Fresh {
+        let mut files: BTreeMap<String, Option<BTreeSet<u32>>> = BTreeMap::new();
+        for line in &added.lines {
+            if let Some(lines) = files
+                .entry(line.path.clone())
+                .or_insert_with(|| Some(BTreeSet::new()))
+            {
+                lines.insert(line.line);
+            }
+        }
+        files.extend(added.unknown.iter().map(|path| (path.clone(), None)));
+        Fresh(files)
+    }
+
+    fn first(&self, file: &str, from: u32, to: u32) -> Option<u32> {
+        match self.0.get(file)? {
+            None => Some(from),
+            Some(lines) => lines.range(from..=to.max(from)).next().copied(),
         }
     }
-    let notes = match old {
-        0 => Vec::new(),
-        1 => vec!["own-rules: 1 old finding on lines that this change does not touch".to_owned()],
-        _ => vec![format!(
-            "own-rules: {old} old findings on lines that this change does not touch"
-        )],
-    };
+
+    fn has(&self, file: &str, line: u32) -> bool {
+        self.first(file, line, line).is_some()
+    }
+}
+
+#[derive(Default)]
+struct Judged {
+    findings: BTreeSet<(String, u32, String)>,
+    old: usize,
+    notes: Vec<String>,
+}
+
+impl Judged {
+    fn block(&mut self, file: &str, line: u32, rule: &str) {
+        self.findings
+            .insert((file.to_owned(), line, rule.to_owned()));
+    }
+
+    fn weigh(
+        &mut self,
+        groups: BTreeMap<Group, BTreeSet<u32>>,
+        fresh: &Fresh,
+        base: impl Fn(&str, &str, &str) -> usize,
+    ) {
+        for ((file, rule, text), lines) in groups {
+            let (new, rest): (Vec<u32>, Vec<u32>) =
+                lines.iter().partition(|line| fresh.has(&file, **line));
+            let is_covered =
+                rest.is_empty() || lines.len() <= base(&file, &rule, &text) + new.len();
+            for line in &new {
+                self.block(&file, *line, &rule);
+            }
+            if is_covered {
+                self.old += rest.len();
+            } else {
+                for line in rest {
+                    self.block(&file, line, &rule);
+                }
+            }
+        }
+    }
+}
+
+/// The base file of each file that has a finding on a line that Git calls new.
+fn moved(run: &Run<'_>, files: &BTreeSet<&str>) -> Result<BTreeMap<String, String>, CheckError> {
+    if files.is_empty() || !run.changes.iter().any(|change| change.deleted) {
+        return Ok(BTreeMap::new());
+    }
+    let mut found = git::renames(run.root, run.base, run.tree)?;
+    found.retain(|path, _| files.contains(path.as_str()));
+    Ok(found)
+}
+
+pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
+    let engine = Engine::embedded().map_err(CheckError)?;
+    let mut judged = Judged::default();
+    let mut texts = Texts::new();
+    for path in ruled(run.changes) {
+        if let Some(text) = source(run.root, path)? {
+            texts.insert(path.to_owned(), text);
+        }
+    }
+    let (found, _) = scan(&engine, &texts)?;
+    let mut fresh = Fresh::of(run.added);
+    let on_new: BTreeSet<&str> = found
+        .iter()
+        .filter(|place| fresh.has(&place.file, place.line.unwrap_or(1)))
+        .map(|place| place.file.as_str())
+        .collect();
+    let mut sources = Texts::new();
+    let moved = moved(run, &on_new)?;
+    for (path, from) in &moved {
+        if let (Some(before), Some(now)) = (base_text(run, from)?, texts.get(path)) {
+            let lines = git::inserted_lines(&before, now);
+            fresh.0.insert(path.clone(), Some(lines));
+            sources.insert(from.clone(), before);
+        }
+    }
+    let from = |path: &str| moved.get(path).map_or(path, String::as_str).to_owned();
+    let groups = grouped(found, &texts);
+    for ((file, ..), lines) in &groups {
+        let base_path = from(file);
+        if !sources.contains_key(&base_path)
+            && lines.iter().any(|line| !fresh.has(file, *line))
+            && let Some(before) = base_text(run, &base_path)?
+        {
+            sources.insert(base_path, before);
+        }
+    }
+    let held = grouped(scan(&engine, &sources)?.0, &sources);
+    judged.weigh(groups, &fresh, |file, rule, text| {
+        let group = (from(file), rule.to_owned(), text.to_owned());
+        held.get(&group).map_or(0, BTreeSet::len)
+    });
+    if judged.old > 0 {
+        let word = if judged.old == 1 {
+            "finding"
+        } else {
+            "findings"
+        };
+        judged.notes.push(format!(
+            "own-rules: {} old {word} on lines that this change does not touch",
+            judged.old
+        ));
+    }
+    let findings: Vec<Value> = judged
+        .findings
+        .iter()
+        .map(|(file, line, rule)| json!({ "file": file, "line": line, "rule": rule }))
+        .collect();
     let body = json!({
-        "scanned": sources.len(),
-        "old": old,
+        "scanned": texts.len(),
+        "old": judged.old,
         "findings": findings,
         "rules_not_read": NOT_READ.map(|rule| json!({ "rule": rule, "why": NOT_READ_WHY })),
     });
-    Ok((judged(run, &body)?, notes))
+    Ok((written(run, &body)?, judged.notes))
 }
 
 fn source(root: &Path, path: &str) -> Result<Option<String>, CheckError> {
-    if !crate::git::is_project_file(root, path) {
+    if !git::is_project_file(root, path) {
         return Ok(None);
     }
     let bytes = fs::read(root.join(path)).map_err(io)?;
     Ok(String::from_utf8(bytes).ok())
 }
 
-fn judged(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
+fn base_text(run: &Run<'_>, path: &str) -> Result<Option<String>, CheckError> {
+    let bytes = git::blob_at(run.root, run.base, path)?;
+    Ok(String::from_utf8(bytes).ok())
+}
+
+fn written(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
     let evidence = run.dir.join(EVIDENCE);
     let text = body.to_string();
     fs::write(&evidence, &text).map_err(io)?;
@@ -99,6 +239,7 @@ fn judged(run: &Run<'_>, body: &Value) -> Result<Job, CheckError> {
         required: vec![
             ("scanned".into(), JsonType::Number),
             ("old".into(), JsonType::Number),
+            ("rules_not_read".into(), JsonType::Array),
         ],
         findings: "findings".into(),
         places: Some(JsonPlaces {
