@@ -85,8 +85,8 @@ impl Scope {
         !self.tests.is_empty() || !self.vanished.is_empty()
     }
 
-    pub(crate) fn unjudged(&self) -> Option<String> {
-        crate::unjudged::played(&self.played)
+    pub(crate) fn unjudged(&self, changes: &[git::Change]) -> Option<String> {
+        crate::unjudged::played(&self.played, changes)
     }
 }
 
@@ -480,12 +480,12 @@ fn verify_changed(
                     scope.tests.len(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(loaded.unread_bunfigs()).chain(scope.unjudged()).chain([end]).collect(),
+                )]).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain([end]).collect(),
         });
     }
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
-    lines.extend(scope.unjudged());
+    lines.extend(scope.unjudged(&loaded.changes));
     let retry = if refusal.is_none() {
         ", then run hard-eng verify again"
     } else {

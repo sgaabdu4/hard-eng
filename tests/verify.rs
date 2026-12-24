@@ -1205,7 +1205,7 @@ fn a_playwright_test_is_named_and_not_run_by_bun_and_every_other_test_still_runs
     put(&repo.root, settings, &named)?;
     locks::write_matching_lock(&repo)?;
     let line = format!(
-        "not judged by tests: Playwright runs these files and no job starts it, 2 test files, first {own}"
+        "not judged by tests: Playwright runs these files and no job starts it, 2 test files, first {own}, changed: {own}, {shared}"
     );
     run(0, &line)?;
     let failing = "import { test } from \"bun:test\";\n\ntest(\"fails\", () => {\n  throw new Error(\"no\");\n});\n";
