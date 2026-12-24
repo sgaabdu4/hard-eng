@@ -1735,14 +1735,14 @@ const NEW_QUESTIONS: &str = r#",
 }
 "#;
 
-/// The text with the group that Claude Code gets, which also reads the cards of its question tool.
+/// The text with the group that Claude Code gets, which also reads the cards of its question tool and the pages that it publishes.
 fn for_client(name: &str, text: &str) -> String {
     if name != ".claude/settings.json" {
         return text.to_owned();
     }
     text.replace(
         "\"matcher\": \"Bash\",\n",
-        "\"matcher\": \"Bash|AskUserQuestion\",\n",
+        "\"matcher\": \"Bash|AskUserQuestion|Artifact\",\n",
     )
 }
 
@@ -1795,6 +1795,23 @@ fn a_hook_file_of_the_earlier_form_gets_the_new_events_and_keeps_the_rest() -> T
         assert_eq!(now, wanted, "{name}");
     }
     assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    Ok(())
+}
+
+#[test]
+fn an_installed_matcher_with_no_page_tool_is_updated() -> Tested {
+    let root = scratch::scratch("install-hooks-pages")?;
+    installed(&root)?;
+    let name = ".claude/settings.json";
+    let now = read(&root, name)?;
+    let earlier = now.replace("|AskUserQuestion|Artifact\"", "|AskUserQuestion\"");
+    assert_ne!(earlier, now);
+    support::write(&root, name, &earlier)?;
+    assert_eq!(
+        installed(&root)?,
+        "hard-eng install: wrote .claude/settings.json\n"
+    );
+    assert_eq!(read(&root, name)?, now);
     Ok(())
 }
 
