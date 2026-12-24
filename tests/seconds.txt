@@ -8,6 +8,7 @@
 22 delivered
 21 batch_run
 20 design_pages
+20 test_rules
 18 hook
 17 settled
 17 verify
@@ -25,6 +26,7 @@
 9 python_tests
 8 batch
 8 pin
+6 dead_code
 6 one_package
 6 plan
 6 rule_variants
@@ -42,6 +44,9 @@
 3 batch_git
 3 install
 3 lint_rules
+3 planted
+3 planted_run
+3 removed_tests
 2 apps_deploy
 2 clean_run
 2 criteria
@@ -101,10 +106,3 @@
 1 tools
 1 tools_tls
 1 tsc
-1 push
-1 design_project
-20 test_rules
-6 dead_code
-3 planted
-3 planted_run
-3 removed_tests
