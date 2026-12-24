@@ -1,6 +1,8 @@
 use crate::criteria::{self, Field, Missing, NotIn, Place, Reason};
+use crate::fallow;
 use crate::plan_run::Kept;
 use crate::regression::{self, Run, Side, State};
+use crate::risk;
 use crate::test_calls::Calls;
 
 fn field(field: &Field) -> String {
@@ -125,6 +127,15 @@ pub(crate) fn not_regular(file: &str) -> String {
 pub(crate) fn not_pinned(file: &str) -> String {
     format!(
         "the base holds no test of this name in {file}, so it cannot pin what the base does. Next step: name a test of the base, or use the kind test."
+    )
+}
+
+pub(crate) fn limits() -> String {
+    format!(
+        "hard-eng check refuses a TypeScript or JavaScript function with over {} branches (cyclomatic) or over {} cognitive points, and one with a risk score of {} or more (branches² × untested share³ + branches).",
+        fallow::MOST_BRANCHES,
+        fallow::MOST_COGNITIVE,
+        risk::LIMIT
     )
 }
 
