@@ -837,7 +837,7 @@ The others have limits:
 - The test files of one project run side by side in a few processes. Two files that use the same port or write the same file can fail for this reason only.
 - A folder with its own `requirements.txt` counts as one that uses the root only by the first word of an `import` line in its files. A module that is imported by a name in a text is not seen.
 - A Django project that names pytest but not `pytest-django` runs with its own pytest and no settings of Django.
-- `py-covered` counts a statement over several lines by its first line. A lambda or one side of an `if ... else` inside it can have never run and still count as reached.
+- `py-covered` counts a statement over several lines by its first line. Inside it, a new `lambda` and a new side of an `if ... else` must run too when they start on a line of their own. The right side of an `or` or an `and`, two lambdas on one line, and a lambda on the first line of its statement can have never run and still count as reached.
 - A class that holds tests is named as not collected only when its name starts or ends with `Test`, ends with `Tests` or `TestCase`, and has no word such as `Base` or `Mixin`.
 - `py-covered` counts lines, not branches. A line of `if TYPE_CHECKING:`, `@overload`, `@abstractmethod` and a line of `...` need no test.
 - When a `.venv` has no coverage of its own, a `sitecustomize.py` of the project is not read during `py-test`, because the one that counts the lines of started programs comes first.

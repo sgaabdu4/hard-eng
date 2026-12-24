@@ -138,9 +138,18 @@ fn is_definition(node: &Node<'_>) -> bool {
     ["class_definition", "function_definition"].contains(&node.kind().as_ref())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Arm {
+    Lambda,
+    /// One side of an `if ... else` in an expression, with no other part of it on its line.
+    Side,
+}
+
 pub(super) struct Code {
     /// Each line with code, and the line on which its statement starts. A comment and a text of its own are no code.
     pub(super) lines: BTreeMap<u32, u32>,
+    /// The parts of longer statements that can be left out when the statement runs, by the line of each.
+    pub(super) arms: BTreeMap<u32, Arm>,
     /// The file only names types, so nothing in it can run wrong.
     pub(super) has_only_types: bool,
     /// No test is asked for its steps.
@@ -171,6 +180,30 @@ fn add(node: &Node<'_>, start: u32, lines: &mut BTreeMap<u32, u32>) {
     }
 }
 
+fn arms(top: &Node<'_>, lines: &BTreeMap<u32, u32>) -> BTreeMap<u32, Arm> {
+    let first = |one: &Node<'_>| u32::try_from(one.start_pos().line() + 1).unwrap_or(u32::MAX);
+    let last = |one: &Node<'_>| u32::try_from(one.end_pos().line() + 1).unwrap_or(u32::MAX);
+    let mut found = BTreeMap::new();
+    for one in top.dfs() {
+        if one.kind() == "lambda" {
+            found.insert(first(&one), Arm::Lambda);
+        } else if one.kind() == "conditional_expression" {
+            let parts: Vec<Node<'_>> = one.children().filter(|part| part.is_named()).collect();
+            let [yes, asked, no] = parts.as_slice() else {
+                continue;
+            };
+            if last(yes) < first(asked) {
+                found.entry(first(yes)).or_insert(Arm::Side);
+            }
+            if last(asked) < first(no) {
+                found.entry(first(no)).or_insert(Arm::Side);
+            }
+        }
+    }
+    found.retain(|line, _| lines.get(line).is_some_and(|start| start != line));
+    found
+}
+
 pub(super) fn code_of(root: &Path, path: &str) -> Option<Code> {
     let tree = AstGrep::new(text_of(root, path)?, SupportLang::Python);
     let top = tree.root();
@@ -181,6 +214,7 @@ pub(super) fn code_of(root: &Path, path: &str) -> Option<Code> {
         add(&child, 1, &mut lines);
     }
     Some(Code {
+        arms: arms(&top, &lines),
         lines,
         has_only_types: top.children().all(|one| is_type(&one)),
         is_migration: migration.is_some(),

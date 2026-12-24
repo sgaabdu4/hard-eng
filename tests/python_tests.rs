@@ -1290,3 +1290,20 @@ fn a_django_project_that_names_no_pytest_is_tested_like_its_own_command_does_it(
     has(&verify(&repo, 1)?, &["shop/tests.py:9 test-failed"]);
     Ok(())
 }
+
+#[test]
+fn a_part_of_a_long_statement_that_never_ran_is_a_finding() -> Tested {
+    let repo = project("py-arms", &[])?;
+    let ops = "OPS = {\n    \"double\": lambda one: one * 2,\n    \"half\": lambda one: one // 0,\n}\n\n\ndef price(one: int, vip: bool) -> int:\n    return (\n        one // 0\n        if vip\n        else one\n    )\n\n\ndef name(one: int) -> str:\n    return \"a\" if one else \"b\"\n";
+    let test = "from ops import OPS, name, price\n\n\ndef test_ops() -> None:\n    assert OPS[\"double\"](2) == 4\n    assert price(2, False) == 2\n    assert name(1) == \"a\"\n";
+    write(&repo.root, "ops.py", ops)?;
+    write(&repo.root, "test_ops.py", test)?;
+    let said = verify(&repo, 1)?;
+    has(&said, &["ops.py:3 not-covered", "ops.py:9 not-covered"]);
+    assert_eq!(said.matches("not-covered").count(), 2, "{said}");
+    write(&repo.root, "ops.py", &ops.replace("// 0", "// 1"))?;
+    let more = "    assert OPS[\"half\"](2) == 2\n    assert price(2, True) == 2\n";
+    write(&repo.root, "test_ops.py", &format!("{test}{more}"))?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    Ok(())
+}
