@@ -25,19 +25,19 @@ pub fn link_tree(from: &Path, to: &Path) -> io::Result<()> {
 }
 
 pub fn bun_dir() -> io::Result<PathBuf> {
-    if let Some(home) = std::env::var_os("HARD_ENG_TEST_DATA_HOME") {
-        return Ok(PathBuf::from(home).join("hard-eng/tools/bun"));
-    }
-    Ok(hard_eng::tools::data_dir_from_env()
-        .map_err(io::Error::other)?
-        .join("tools/bun"))
+    let data = match std::env::var_os("HARD_ENG_TEST_DATA_HOME") {
+        Some(home) => PathBuf::from(home).join("hard-eng"),
+        None => hard_eng::tools::data_dir_from_env().map_err(io::Error::other)?,
+    };
+    Ok(data.join("tools/bun"))
 }
 
-/// The programs that a `check` of a test starts for real.
+/// The programs that a `check` or a `verify` of a test starts for real.
 pub fn link_tools(tools: &Path) -> io::Result<()> {
     let bun = bun_dir()?;
     for name in [
         "bun",
+        "fallow",
         "ruff",
         "pyrefly",
         "actionlint",
