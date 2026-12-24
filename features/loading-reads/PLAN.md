@@ -100,7 +100,7 @@ Execution: one builder. Order: this plan, the failing tests, the change, the gui
 - An app that sends one request and tries again only after more than 5 s still gets `failure-not-shown`. The window is one constant.
 - A failed page that sends one request twice, as a development build in strict mode does, and keeps its loading view is named as not reached, not as a fault.
 - A retry that puts into the address a new number of 10 digits or longer, more than a minute from the send, is no retry, so after 5 s of quiet it gets `failure-not-shown`.
-- A service worker that serves a script is refused; a new session name gets past it only when the sign-in comes from `--state` or the page needs none.
+- A service worker that serves a script is refused; a new session name gets past it only when the sign-in comes from `--state` or the page needs none. A worker that an inline script of the page registers is there again at the second width, in a new session too, so the test setup must turn it off. The base has the same limit.
 - A browser setup that refuses a `data:` page keeps the kept script, so a used session is refused there.
 - A sign-in page at the same address with status 200 cannot be told from the page, so it can still remove a finding.
 - A page that moves to a new path on each visit keeps a `blank-before-code` or `frame-after-code` finding of one take.
@@ -124,7 +124,7 @@ Not checked: a real screen of an installed project; a model run on the guide tex
 E2E: N/A — no user journey changes; the tests drive a real browser on local pages.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Agent case: Pending
+Agent case: a new Claude agent answered 4 questions on the changed loading rules from the guide alone; 4 of 4 right against a rubric written first.
 Codex is not tested: the owner chose the Claude test only for changed rule text.
 Retro: the old stubs of `TEXT_AND_REQUESTS` failed only in the full run, which the file list of the changed modules covers; no new check is needed.
 
