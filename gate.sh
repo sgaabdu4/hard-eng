@@ -15,13 +15,30 @@ fi
 waits=screen_browser
 keep=
 
+# Reads each file as one line, because an attribute can stand on several.
+switch_offs='
+    function judge() {
+        if (match(text, /#!?\[ *(allow|expect|ignore|rustfmt::skip)|cfg_attr\([^]]*[ (,](allow|expect|ignore)[] (,=)]/))
+            print name ": " substr(text, RSTART, RLENGTH)
+        text = ""
+    }
+    FNR == 1 { judge(); name = FILENAME }
+    { text = text " " $0 }
+    END { judge() }'
+
 lint() {
     cargo fmt --all --check
     cargo clippy --locked --all-targets -- -D warnings
 
-    if git ls-files -co --exclude-standard -z -- '*.rs' |
-        xargs -0 -r grep -nE '#!?\[(allow|expect|ignore|rustfmt::skip)|cfg_attr\([^)]*(allow|expect|ignore)'; then
-        echo "gate: a switch-off attribute is refused. Fix the code." >&2
+    # A file that is gone, or a link to nowhere, must not stop the reading of the others.
+    found=$(git ls-files -co --exclude-standard -z -- '*.rs' | LC_ALL=C JUDGE="$switch_offs" xargs -0 sh -c '
+        for file; do
+            shift
+            [ ! -f "$file" ] || set -- "$@" "./$file"
+        done
+        [ "$#" = 0 ] || exec awk "$JUDGE" "$@"' sh)
+    if [ -n "$found" ]; then
+        printf '%s\ngate: a switch-off attribute is refused. Fix the code.\n' "$found" >&2
         exit 1
     fi
     listed_files
@@ -80,7 +97,7 @@ guarded() {
     export HARD_ENG_TEST_SCRATCH="$scratch"
     guard=$(mktemp -d)
     other=
-    trap '[ -z "$other" ] || kill "$other" 2>/dev/null || :; rm -rf -- "$guard" "$guard.beside" 2>/dev/null || :' EXIT
+    trap '[ -z "$other" ] || { kill "$other"; wait "$other"; } 2>/dev/null || :; rm -rf -- "$guard" "$guard.beside" 2>/dev/null || :' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
     export HARD_ENG_TEST_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
