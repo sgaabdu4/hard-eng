@@ -107,7 +107,7 @@ fn judge(root: &Path, commands: &[&str], expected: Option<&str>) -> Tested {
 }
 
 /// Each way in which a merged script gets the production values.
-const RUNS: [&str; 24] = [
+const RUNS: [&str; 34] = [
     "node --env-file=.env.production scripts/fix.ts",
     "node --env-file .env.production.local scripts/fix.ts",
     "bun --env-file=.env.production scripts/fix.ts",
@@ -132,6 +132,16 @@ const RUNS: [&str; 24] = [
     "source .env.production && npm run again",
     "source .env.production && ./scripts/fix.ts",
     "source .env.production && psql \"$URL\" -f scripts/fix.sql",
+    "source .env.production && psql \"$URL\" < scripts/fix.sql",
+    "source .env.production && cat scripts/fix.sql | psql \"$URL\"",
+    "source .env.production && node < scripts/fix.ts",
+    "source .env.production && bash < scripts/fix.ts",
+    "source .env.production && bun test",
+    "source .env.production && bun fix",
+    "eval \"$(cat .env.production)\"; node scripts/fix.ts",
+    "op run --env-file=.env.production -- node scripts/fix.ts",
+    "dotenv -c production -- node scripts/fix.ts",
+    "NODE_ENV=production bun scripts/fix.ts",
 ];
 
 #[test]
@@ -156,11 +166,15 @@ fn a_script_that_no_commit_holds_never_gets_production_values() -> Tested {
         "echo 'run()' | bun --env-file=.env.production -",
         "deno eval --env-file=.env.production 'run()'",
         "source .env.production && psql \"$URL\" -c 'delete from a'",
+        "source .env.production && psql \"$URL\" -c 'select delete_old_rows()'",
+        "source .env.production && mongosh \"$URL\" --eval 'db.a.deleteMany({})'",
         "source .env.production && psql \"$URL\" <<'EOF'\nupdate a set b = 1;\nEOF",
     ];
     judge(&root, &inline, Some("stands in the command"))?;
     let ignored = ["node --env-file=.env.production local/own.ts"];
     judge(&root, &ignored, Some("Git ignores"))?;
+    let own_folder = ["node --env-file=.env.production ./bin/none.js"];
+    judge(&root, &own_folder, Some("cannot be read"))?;
     let missing = ["node --env-file=.env.production scripts/none.ts"];
     judge(&root, &missing, Some("cannot be read"))?;
     let outside = [
@@ -173,6 +187,14 @@ fn a_script_that_no_commit_holds_never_gets_production_values() -> Tested {
         "cd \"$folder\" && node --env-file=.env.production scripts/fix.ts",
     ];
     judge(&root, &hidden, Some("built at run time"))
+}
+
+#[test]
+fn a_script_in_a_folder_below_is_found_in_the_package_above() -> Tested {
+    let root = project("live-below")?;
+    support::write(&root, "a/b/c.txt", "")?;
+    let commands = ["cd a/b && source ../../.env.production && npm run fix"];
+    judge(&root, &commands, Some("not committed"))
 }
 
 #[test]
@@ -197,6 +219,17 @@ fn a_run_with_other_values_and_a_command_that_runs_no_script_pass() -> Tested {
         "node scripts/fix.ts products/production.ts",
         "source .env.production && node --version",
         "source .env.production && psql \"$URL\" -c 'select id from a'",
+        "source .env.production && psql \"$URL\" -c 'select updated_at, deleted from a'",
+        "source .env.production && psql \"$URL\" -c \"select replace(b, 'x', 'y') from a\"",
+        "source .env.production && bun install",
+        "bun --env-file=.env.production build src/a.ts",
+        "source .env.production && dart analyze",
+        "source .env.production && dart format .",
+        "source .env.production && dart pub get",
+        "source .env.production && dart compile exe scripts/a.dart",
+        "source .env.production && node node_modules/vite/bin/vite.js build",
+        "source .env.production && bash -n scripts/fix.sh",
+        "source .env.production && node --check scripts/fix.ts",
         "git commit -m 'node --env-file=.env.production scripts/fix.ts'",
         "flutter build apk --dart-define-from-file=environments/production.json",
     ];
