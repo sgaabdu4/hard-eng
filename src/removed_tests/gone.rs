@@ -3,12 +3,13 @@ use crate::graph::{self, Edges};
 use crate::test_calls::{literal, parsed};
 use crate::verify::is_test_file;
 use crate::work;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use tree_sitter::Node;
 
 type Paths = BTreeSet<String>;
 type Names = BTreeSet<String>;
+pub(super) type Dropped = BTreeMap<String, Names>;
 
 pub(super) fn is_code(file: &str) -> bool {
     crate::tsc::is_source(file) && !is_test_file(file)
@@ -37,16 +38,24 @@ fn is_named_as_helper(file: &str) -> bool {
             .any(|word| WORDS.contains(&word))
 }
 
-/// The packages that a manifest named at the base and none names now. `old` is a checkout of the base.
-pub(super) fn dropped(old: &Path, packages: &Names, loaded: &work::Loaded) -> Names {
-    let named = |root: &Path, packages: &Names| -> Names {
-        let all = packages.iter().map(String::as_str).chain([""]);
-        all.flat_map(|package| graph::dependencies(root, package))
+/// For each package of the base, what its manifest or that of the root named and neither names now. `old` is a checkout of the base.
+pub(super) fn dropped(old: &Path, packages: &Names, loaded: &work::Loaded) -> Dropped {
+    let named = |root: &Path, package: &str| -> Names {
+        let both = [package, ""].into_iter();
+        both.flat_map(|one| graph::dependencies(root, one))
             .collect()
     };
-    let now = named(&loaded.root, &loaded.head_packages);
-    let before = named(old, packages);
-    before.difference(&now).cloned().collect()
+    let all = packages.iter().map(String::as_str).chain([""]);
+    let gone = all.map(|package| {
+        let now = named(&loaded.root, package);
+        let before = named(old, package);
+        (
+            package.to_owned(),
+            before.difference(&now).cloned().collect(),
+        )
+    });
+    gone.filter(|(_, names): &(String, Names)| !names.is_empty())
+        .collect()
 }
 
 /// The source holds one of the packages in quotes, alone or with a path in it.

@@ -242,6 +242,44 @@ fn a_test_of_a_package_that_the_change_drops_can_be_removed() -> Fine {
     Ok(())
 }
 
+/// Only the list of the package that owns the test, and that of the root, say what it can import.
+#[test]
+fn a_package_that_another_part_of_the_workspace_still_names_is_dropped_too() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let part =
+        |name: &str, kit: &str| format!("{{\"name\":\"@ws/{name}\",\"version\":\"1.0.0\"{kit}}}");
+    let kit = ",\"optionalDependencies\":{\"old-kit\":\"1.0.0\"}";
+    let project = Project::new(
+        "removed-package-of-one",
+        &[
+            (
+                "package.json",
+                r#"{"name":"one","private":true,"workspaces":["packages/*"]}"#,
+            ),
+            ("packages/price/package.json", &part("price", kit)),
+            ("packages/price/src/price.ts", PRICE),
+            ("packages/price/src/price.test.ts", &file(&[BULK, EDGE])),
+            (
+                "packages/price/src/kit.test.ts",
+                &format!(
+                    "{HEAD}import {{ kit }} from \"old-kit\";\n{USE}test(\"kit\", () => expect(kit(price(1))).toBe(2));\n"
+                ),
+            ),
+            ("packages/tax/package.json", &part("tax", kit)),
+        ],
+    )?;
+    project.remove("packages/price/src/kit.test.ts")?;
+    project.write("packages/tax/package.json", &part("tax", ""))?;
+    let kept = judged(&project)?;
+    assert_eq!(kept.len(), 1, "its own package still names it: {kept:?}");
+    project.write("packages/tax/package.json", &part("tax", kit))?;
+    project.write("packages/price/package.json", &part("price", ""))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
 #[test]
 fn a_moved_case_is_not_removed_and_no_test_runs() -> Fine {
     let project = start("removed-moved", &[BULK, EDGE])?;

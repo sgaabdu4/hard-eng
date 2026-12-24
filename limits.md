@@ -553,7 +553,7 @@ The others have limits:
 - A case that changed and kept its title in the same file is not removed, also when it now checks less.
 - Cases that Playwright ran at the base are not judged.
 - A removed case that runs much code is judged by a part of its faults only: at most 20, and no new one after 30 seconds in each of the two rounds. A fault that only this case catches can be among the others. `verify` prints how many were left out. The runs without a fault come on top of this time.
-- A test file that imports a package which left the manifests can go when it does not load, also when its other imports are still there.
+- A test file that imports a package which left the manifest of its package and that of the root can go when it does not load, also when its other imports are still there.
 - A data file of the base is not put back when the new code has a folder, or a file or link on the way, at its place. A removed case that needs it then fails, and can go when the tests that stay run the same lines.
 - Two equal cases in one file in groups with the same titles are not told apart, so the wrong one of the two can be judged.
 - The last tests of a package can go with their code. Code that they reached in a way that no import and no file name in a text shows, such as a name that is put together at run time, is not seen.

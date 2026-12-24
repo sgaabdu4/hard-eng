@@ -14,7 +14,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use cases::{Case, Written, only, removed};
-use gone::{is_code, shim, support, without_gone_imports};
+use gone::{Dropped, is_code, shim, support, without_gone_imports};
 
 const ENDLESS: &str = "it, or another removed case of its file, does not end against the new code: it was stopped after 60 seconds or at 3 GiB of memory";
 const RULE: &str = "removed-test";
@@ -158,8 +158,7 @@ struct Judge<'a> {
     beside: Over,
     findings: BTreeMap<(String, u32), String>,
     clean: BTreeMap<Paths, Clean>,
-    /// The packages that the change takes out of the manifests.
-    dropped: BTreeSet<String>,
+    dropped: Dropped,
     /// The cases that the change writes or changes.
     written: Written,
     broken: Vec<String>,
@@ -173,7 +172,7 @@ impl<'a> Judge<'a> {
         loaded: &'a work::Loaded,
         bench: &'a Bench<'a>,
         base: Edges,
-        dropped: BTreeSet<String>,
+        dropped: Dropped,
     ) -> Result<Self, CheckError> {
         let moved: BTreeMap<String, String> = git::renames(&bench.root, &loaded.base, "HEAD")?
             .into_iter()
@@ -369,8 +368,13 @@ impl<'a> Judge<'a> {
         let used = self.base.sources(Paths::from([file.to_owned()]));
         if !self.dropped.is_empty() {
             let used: Vec<&str> = used.iter().map(String::as_str).collect();
-            for bytes in git::bytes_at(&self.loaded.root, &self.loaded.base, &used)? {
-                if String::from_utf8(bytes).is_ok_and(|text| gone::names(&text, &self.dropped)) {
+            let texts = git::bytes_at(&self.loaded.root, &self.loaded.base, &used)?;
+            for (path, bytes) in used.into_iter().zip(texts) {
+                let package = graph::owner(self.loaded.base_packages.iter(), path);
+                let names = self.dropped.get(package.map_or("", String::as_str));
+                if let (Some(names), Ok(text)) = (names, String::from_utf8(bytes))
+                    && gone::names(&text, names)
+                {
                     return Ok(true);
                 }
             }
