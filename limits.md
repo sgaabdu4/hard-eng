@@ -175,6 +175,18 @@
 - The stage print gives one key line for each check job of the list, after the verdict lines. It only prints and changes no verdict. The owner key comes from the work tree of the stage job. When that tree is not the pushed tree, when the owner makes no key for the job, or when the project has no installed packages, the line says `not computed` and the cause. The stage job installs no packages until a later slice, so a real push with a record prints `not computed` today.
 - The Git of the tests (`tests/sealed/mod.rs`) runs with a fixed time zone (`TZ=UTC0`), a fixed protocol agent and its own identity as config entries. A trace of the five test targets that use it (Linux, glibc, Git 2.53.0) shows no read of `/etc/localtime`, `/etc/mailname` or `/etc/passwd` and no `uname` call by that Git. The C library still looks up `/usr/share/zoneinfo/UTC0` when a Git process needs the local time; the file is absent, and the C library reads `UTC0` as UTC. macOS is not traced. The Git that the program itself starts is not sealed this way.
 
+## Own rule limits
+
+- An old finding in a file that the change does not touch is neither read nor counted.
+- A standalone Dart app gets only the analyzer. The job `own-rules` runs in a workspace project.
+- The project cannot name its screen folders yet. So `ui-atomic-layers`, `ui-base-elements-in-library`, `ui-disclosure-part`, `ui-screen-styling` and `ui-typed-values` read nothing, and `ui-loading-states` reads only `.arb` files. The evidence file names all six.
+- A finding whose first line is untouched stays old when another of its lines is edited, as long as the base file has the same finding at the same first line text. An old finding that moves to an added line blocks.
+- A renamed file is compared under its base path. A file that moves to a folder where a rule starts to read it gets that rule's findings as new. With more than 1,000 new or removed files, Git pairs only those with equal content, and the findings of the others are new.
+- Some rules end a line at a form feed, U+2028 and other characters that Git keeps inside a line. In a file with one of these, every finding is new.
+- An edit can make an untouched line unreadable, for example when it removes a closing bracket. Outside JavaScript and TypeScript this is printed and does not block.
+- When `verify` stops early or cannot read its inputs, and the change has no JavaScript or TypeScript file, its end line does not name `own-rules`. `check`, `jobs` and `decide` still expect it.
+- A change of only `.md` or `.txt` files gets no `own-rules` job. It still gets the type and test jobs, and every deploy unit when no package owns the file. A test can read any file by its path or list a folder, which leaves no import, and a deploy unit in `hard-eng.json` states a folder and not the files that it ships. So the program cannot tell that nothing reads the file.
+
 ## Merge limits
 
 - The host has no merge call that names an expected base commit. The base branch can move between the last read and the merge. The program finds this only after the merge, from the tree of the merged commit.

@@ -16,9 +16,10 @@ The class "finding needs an import inside an unread range" covers
 95 missing findings in 85 cases with 31 distinct texts. Another three
 cases belong to "finding needs a name inside an unread range". The
 options object is intact but the declaration linking it to a call
-is unread. The reader cannot recover that name. At integration the
-caller must block rejected files and print each partial path and range
-on compiler success, including the warning about missing findings below.
+is unread. The reader cannot recover that name. The job `own-rules`
+of `check` prints each partial path and range with the warning about
+missing findings below, and blocks an added line in an unread range
+outside JavaScript and TypeScript.
 
 A whole subtree can still match under
 an error node. For example, an unfinished declaration can leave
@@ -57,8 +58,6 @@ not validate whether a declaration such as a late local await is legal.
 
 | Work owed at integration | Test |
 | --- | --- |
-| Caller and compiler job | Block a rejected file even when there are no findings. On compiler success print each partial path and range. The printed line must warn that findings outside the range can be missing when they need a fact inside it. |
-| Printing unread ranges | A command prints the record: not proven, no command is wired in this slice. |
 | Growable Boolean list | Needs a message with a repair that fits before it can stop. No real sites changed. |
 | Grammar pin freshness | At each language update, check the partial cases against its compiler and update the pinned reader for accepted syntax. |
 
