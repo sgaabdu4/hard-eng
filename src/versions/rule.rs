@@ -26,6 +26,9 @@ pub struct Known {
     /// The versions with a fault that can be malware.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub malware: BTreeSet<String>,
+    /// The commit that a tag names, for the tags in use and the offered ones.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub commits: BTreeMap<String, String>,
 }
 
 /// A release that is still too young, and the day from which it is offered.

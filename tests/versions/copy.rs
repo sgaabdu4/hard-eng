@@ -11,6 +11,7 @@ fn copy() -> Copy {
         judged: ["1.0.0".into(), "1.1.0".into()].into(),
         faults: [("1.0.0".into(), ["GHSA-1".into()].into())].into(),
         malware: ["1.0.0".into()].into(),
+        commits: [("v1.0.0".into(), "1".repeat(40))].into(),
     };
     Copy {
         read: 1_798_126_200,
