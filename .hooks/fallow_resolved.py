@@ -55,6 +55,7 @@ def pattern_hits(
     return drop
 
 
+type Proof = tuple[list[str], str | None, *tuple[list[str], ...]]
 FALLOW_SUFFIXES = (
     ".ts",
     ".tsx",
@@ -180,22 +181,31 @@ def covers_every_file(directory: Path, patterns: list[str]) -> bool:
     )
 
 
-def proved_hits(
-    printed: dict[str, object], directory: Path, proof: tuple[list[str], str | None]
-) -> list[str]:
+def unread_coverage(
+    directory: Path, path: Path, written: set[Path], reports: list[str]
+) -> str:
+    """Why Fallow may not read this coverage file, or nothing; `written` is what the configured tests gates write, `reports` those of this run."""
+    only = "Fallow may read only the coverage-final.json that a tests gate writes in this group, and never a committed file"
+    if path not in written:
+        return f"; {only}"
+    if committed(directory, path):
+        return f", which is tracked by Git; {only}"
+    if path not in written_coverage(directory, reports):
+        return ", which a tests gate of this group writes, but not in this run; run `check --full`"
+    return ""
+
+
+def proved_hits(printed: dict[str, object], directory: Path, proof: Proof) -> list[str]:
     """Settings judged by what proves them: coverage that the group's own tests write, and boundaries that cover every file."""
-    reports, flag = proof
+    reports, flag, *configured = proof
+    written = written_coverage(directory, configured[0] if configured else reports)
     hits = []
     health = printed.get("health")
     coverage = health.get("coverage") if isinstance(health, dict) else None
     for value in [*([str(coverage)] if coverage else []), *([flag] if flag else [])]:
         path = (directory / value).resolve()
-        if path not in written_coverage(directory, reports) or committed(
-            directory, path
-        ):
-            hits.append(
-                f"health.coverage is {value}; Fallow may read only the coverage-final.json that a tests gate writes in this group, and never a committed file"
-            )
+        if why := unread_coverage(directory, path, written, reports):
+            hits.append(f"health.coverage is {value}{why}")
     boundaries = printed.get("boundaries")
     if isinstance(boundaries, dict) and boundaries.get("zones"):
         coverage = boundaries.get("coverage")
@@ -306,7 +316,7 @@ def fallow_hits(
     children: frozenset[str],
     defaults: dict[str, object],
     timeout: float,
-    proof: tuple[list[str], str | None] = ([], None),
+    proof: Proof = ([], None),
 ) -> list[str]:
     printed = printed_config(directory, config, timeout)
     checked = listed_files(directory, config, timeout)
