@@ -239,6 +239,23 @@ fn stored_passes_let_the_push_go_and_no_test_starts() -> Fine {
 }
 
 #[test]
+fn a_service_row_with_no_run_on_record_is_named_with_the_command_that_proves_it() -> Fine {
+    let (project, base) = workspace("push-service")?;
+    write(
+        &project.root,
+        "live/sum.ts",
+        "export const service = \"sums\";\n",
+    )?;
+    let file = "features/sum/criteria.json";
+    let plan = r#"{"schema_version":1,"outcome":"The sum is right","scope":"live","undo":"revert","criteria":[{"id":"sum","text":"The service adds","proof":{"kind":"service","service":"sums","environment":"staging","script":"live/sum.ts"}}]}"#;
+    project.commit(file, plan)?;
+    let named = format!("not proved yet: {file} does not hold: ");
+    let next = format!("Next step: run `hard-eng service --base {base} --file {file} --row sum`.");
+    has(&project.push("feature")?, false, &[&named, &next]);
+    Ok(())
+}
+
+#[test]
 fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -> Fine {
     let (mut project, _) = workspace("push-proof")?;
     let money = "packages/shared/src/money.ts";
