@@ -72,9 +72,9 @@ def test_a_real_skip_is_still_held(repository: Path, line: str) -> None:
 def test_a_line_with_many_open_quotes_is_read_in_linear_time(
     repository: Path,
 ) -> None:
-    line = "“" * 20_000 + " excluded by the user"
+    line = "- " + "“" * 20_000 + " `excluded by the user`"
     start = time.process_time()
-    assert HELD in new_plan_line_reason(repository, line)
+    assert HELD not in new_plan_line_reason(repository, line)
     assert time.process_time() - start < 1
 
 
