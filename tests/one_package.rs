@@ -102,6 +102,54 @@ fn every_job_runs_on_a_project_whose_root_is_the_one_package() -> Tested {
     Ok(())
 }
 
+/// `bun install` makes no folder for such a project, so there is nothing to wait for.
+#[test]
+fn a_package_with_no_dependency_needs_no_install_and_one_with_a_dependency_does() -> Tested {
+    let mut repo = ws::repo("one-package-nothing-to-install", false)?;
+    for old in ["packages", "tsconfig.base.json", "bun.lock"] {
+        let old = repo.root.join(old);
+        if old.is_dir() {
+            fs::remove_dir_all(old)?;
+        } else {
+            fs::remove_file(old)?;
+        }
+    }
+    let empty = "{\"private\": true, \"type\": \"module\", \"dependencies\": {}}\n";
+    write(&repo.root, "package.json", empty)?;
+    write(
+        &repo.root,
+        "src/one.js",
+        "export const one = (n) => n + 1;\n",
+    )?;
+    write(
+        &repo.root,
+        "src/one.test.js",
+        "import { expect, test } from \"bun:test\";\nimport { one } from \"./one.js\";\n\ntest(\"one more\", () => {\n  expect(one(1)).toBe(2);\n});\n",
+    )?;
+    commit(&mut repo)?;
+    write(
+        &repo.root,
+        "src/one.js",
+        "export const one = (n) => 1 + n;\n",
+    )?;
+    said(&repo, "check", 0)?;
+    said(&repo, "verify", 0)?;
+    for section in [
+        "\"devDependencies\": {\"left\": \"1.0.0\"}",
+        "\"peerDependencies\": {\"left\": \"1.0.0\"}",
+        "\"dependencies\": [\"left\"]",
+    ] {
+        let manifest = format!("{{\"private\": true, \"type\": \"module\", {section}}}\n");
+        write(&repo.root, "package.json", &manifest)?;
+        let heard = said(&repo, "verify", 1)?;
+        assert!(
+            heard.contains("no packages are installed"),
+            "{section}: {heard}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn each_job_refuses_its_planted_fault_in_the_one_package() -> Tested {
     let repo = one("one-package-faults")?;
