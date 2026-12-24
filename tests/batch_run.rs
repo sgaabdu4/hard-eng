@@ -705,6 +705,98 @@ fn a_member_that_fails_alone_over_every_package_is_not_blamed_on_another() -> Te
 }
 
 #[test]
+fn a_member_that_fails_alone_is_told_in_every_place_of_the_list() -> Tested {
+    let reads = "import { expect, test } from \"bun:test\";\nimport { readFileSync } from \"node:fs\";\ntest(\"reads\", () => {\n  expect(readFileSync(`${import.meta.dir}/../sum/index.ts`, \"utf8\").includes(\"a + b\")).toBe(true);\n});\n";
+    let project = Project::with("batch-alone-last", &[(LONE_TEST, reads)])?;
+    let good = project.pull(7, &[(NEW_TEST, &five())])?;
+    let other = "export const sum = (a: number, b: number): number => b + a;\n";
+    let bad = project.pull(8, &[(SUM, other)])?;
+    git(
+        &project.root,
+        &["checkout", "-q", "--detach", &project.base],
+    )?;
+    let moved = project.commit(&[("packages/lone/note.txt", "note\n")])?;
+    for tip in [&project.base, &moved] {
+        let told = project.batch_on(tip, &[good.clone(), bad.clone()])?;
+        told.stops(&["pull request 8: fails-alone: js-test over every package"]);
+        told.lacks(&["set-aside", "stays"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_member_that_breaks_two_jobs_with_one_of_several_is_told_with_both_and_as_possible() -> Tested {
+    let project = Project::new("batch-possible")?;
+    let first = project.pull(7, &[("packages/lone/note.txt", "note\n")])?;
+    let caller = format!(
+        "{}export const text: number = sum(1, 1);\n",
+        test_text("is five", "expect(sum(2, 3)).toBe(5);")
+    );
+    let second = project.pull(8, &[(NEW_TEST, &caller)])?;
+    let text = "export const sum = (a: number, b: number): string => a + b + \"\";\n";
+    let old = test_text("is old", "expect(typeof sum(0, 0)).toBe(\"string\");");
+    let third = project.pull(9, &[(SUM, text), (OLD_TEST, &old)])?;
+    project.batch(&[first, second, third])?.stays(&[
+        "stays: pull requests 7, 8. ",
+        "set-aside: pull request 9 makes js-test and js-types fail when it is joined with one or more of these, which is possible and not proved: pull request 7, pull request 8.",
+    ]);
+    Ok(())
+}
+
+#[test]
+fn a_kept_head_that_is_the_base_itself_is_one_parent() -> Tested {
+    let project = Project::new("batch-landed")?;
+    let landed = project.pull(7, &[("packages/lone/note.txt", "note\n")])?;
+    let next = project.pull(8, &[(NEW_TEST, &five())])?;
+    let tip = landed.head.clone();
+    let told = project.batch_on(&tip, &[landed, next.clone()])?;
+    told.stays(&[&format!(" -p {tip} -p {} -m ", next.head)]);
+    Ok(())
+}
+
+#[test]
+fn a_missing_tool_or_tip_and_a_refusal_from_another_folder_have_a_step_that_helps() -> Tested {
+    let project = Project::new("batch-steps")?;
+    let first = project.pull(7, &[(NEW_TEST, &five())])?;
+    let mut second = project.pull(8, &[("packages/lone/note.txt", "note\n")])?;
+    let empty = scratch::scratch("batch-steps-no-tools")?;
+    let asked = |fake: &Fake, dir: &Path, more: &[&str]| -> Result<_, Box<dyn Error>> {
+        let mut command = program()?;
+        command
+            .args(["batch", "--repo", REPO, "--pr", "7", "--pr", "8"])
+            .args(more)
+            .current_dir(dir)
+            .env("GITHUB_ACTIONS", "true")
+            .env("GITHUB_API_URL", fake.address())
+            .env("GITHUB_TOKEN", "test-token");
+        if more.is_empty() {
+            command.env("XDG_DATA_HOME", &empty);
+        }
+        let out = command.output()?;
+        assert_eq!(out.status.code(), Some(1));
+        Ok(text(&out.stderr))
+    };
+    let pulls = [first.clone(), second.clone()];
+    let fake = start(&project.base, &pulls)?;
+    has(
+        &asked(&fake, &project.root, &[])?,
+        &["no-bun: ", "hard-eng tools install"],
+    );
+    let elsewhere = pulls.clone().map(|pull| Pull {
+        branch: "gone".into(),
+        ..pull
+    });
+    let fake = start(&project.base, &elsewhere)?;
+    has(&asked(&fake, &project.root, &[])?, &["no-tip: "]);
+    second.conclusion = "failure";
+    let fake = start(&project.base, &[first, second])?;
+    let root = hard_eng::git::path_text(&project.root)?;
+    let step = format!("hard-eng decide --repo {REPO} --pr 8 --root {root} tells");
+    has(&asked(&fake, &empty, &["--root", root])?, &[&step]);
+    Ok(())
+}
+
+#[test]
 fn a_joined_tree_with_no_test_file_stays_by_its_types_and_says_so() -> Tested {
     let project = Project::with("batch-no-test", &[(OLD_TEST, ""), (LONE_TEST, "")])?;
     let sum = project.pull(7, &[(SUM, &format!("{PLAIN_SUM}export const none = 0;\n"))])?;
