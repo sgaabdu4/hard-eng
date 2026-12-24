@@ -14,6 +14,7 @@
   ],
   "jobs": [
     "changed-lines-covered",
+    "dead-code",
     "js-format",
     "js-lint",
     "js-test",
