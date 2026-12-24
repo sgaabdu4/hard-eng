@@ -293,6 +293,85 @@ fn a_secret_of_the_base_or_of_another_branch_is_no_finding_of_this_one() -> Fine
     Ok(())
 }
 
+/// The value of the base as one commit writes it in another line and a later one takes it out.
+#[test]
+fn a_secret_that_the_same_file_of_the_base_holds_is_no_finding_of_a_commit() -> Fine {
+    let mut repo = project("supply-secret-base-line")?;
+    let database = ["postgres://shop:hx7Kq2mVb9", "@db.example-shop.com/shop"].concat();
+    let old = format!("{PLANTED}\nurl = '{database}'\n");
+    commit(&repo, "notes.txt", Some(&old))?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let edited = format!("const {PLANTED};\nconst url = \"{database}\";\n");
+    commit(&repo, "notes.txt", Some(&edited))?;
+    commit(&repo, "notes.txt", Some("c\n"))?;
+    has(&check(&repo)?, true, &[]);
+
+    let base = repo.base.clone();
+    let judged = |path: &str, text: &str, line: &str| -> Fine {
+        git(&repo.root, &["reset", "-q", "--hard", &base])?;
+        commit(&repo, path, Some(text))?;
+        commit(&repo, path, Some("c\n"))?;
+        has(&check(&repo)?, false, &[line]);
+        Ok(())
+    };
+    let longer = format!("const {PLANTED}-2;\n");
+    let other = format!("url = '{}'\n", database.replace("hx7", "hx8"));
+    let planted = "notes.txt:1 test.planted in commit";
+    judged("notes.txt", &longer, planted)?;
+    judged(
+        "notes.txt",
+        &other,
+        "notes.txt:1 hard-eng.database-address in commit",
+    )?;
+    judged("new.txt", &edited, "new.txt:1 test.planted in commit")
+}
+
+#[test]
+fn a_packed_file_of_a_commit_is_named_with_it_and_each_state_has_its_own_limit() -> Fine {
+    let repo = project("supply-packed-commit")?;
+    let bytes = [b"7z\xbc\xaf\x27\x1c".as_slice(), b"\0\x04abc"].concat();
+    fs::write(repo.root.join("data.7z"), bytes)?;
+    let closed = commit(&repo, "other.txt", Some("a\n"))?;
+    commit(&repo, "data.7z", None)?;
+    let line = format!(
+        "data.7z is packed in a form that the program cannot open, so the secret check cannot read it in commit {}, which a push still sends: rewrite that commit",
+        closed.get(..12).ok_or("short")?
+    );
+    has(&check(&repo)?, false, &[&line]);
+
+    git(&repo.root, &["reset", "-q", "--hard", &repo.base])?;
+    let zeros = vec![b'a'; 12_000_000];
+    for count in 0..6 {
+        let file = fs::File::create(repo.root.join("big.gz"))?;
+        let mut packed = flate2::write::GzEncoder::new(file, flate2::Compression::fast());
+        packed.write_all(&zeros)?;
+        packed.write_all(format!("{count}\n").as_bytes())?;
+        packed.finish()?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "big"])?;
+    }
+    has(&check(&repo)?, true, &[]);
+    Ok(())
+}
+
+#[test]
+fn a_setting_of_the_clone_for_paths_hides_no_commit_of_a_project_in_a_folder() -> Fine {
+    let mut repo = project("supply-secret-relative")?;
+    let top = repo.root.parent().ok_or("no folder above")?.to_owned();
+    fs::remove_dir_all(repo.root.join(".git"))?;
+    git(&top, &["init", "-q"])?;
+    fs::write(top.join(".gitignore"), "/*\n!/ws\n!/.gitignore\n")?;
+    git(&top, &["add", "-A"])?;
+    git(&top, &["commit", "-qm", "base"])?;
+    repo.base = git(&top, &["rev-parse", "HEAD"])?;
+    git(&top, &["config", "diff.relative", "true"])?;
+    commit(&repo, "notes.txt", Some(&format!("{PLANTED}\n")))?;
+    commit(&repo, "notes.txt", Some("a\n"))?;
+    let line = "notes.txt:1 test.planted in commit";
+    has(&check(&repo)?, false, &[line]);
+    Ok(())
+}
+
 #[test]
 fn a_commit_of_a_shared_branch_is_not_asked_to_be_written_again() -> Fine {
     let mut repo = project("supply-secret-shared")?;
