@@ -101,6 +101,7 @@ Authority: Autonomous — "Smallest correct fix." (the coordinator's brief).
 - [x] Logic: two named staging environments are judged apart, and `deployment: false` is no deploy → `tests/test_release_staging_repairs.py::test_two_named_staging_environments_are_two_environments`
 - [x] Logic: a release branch test that `&&` joins to another test is a guard → `tests/test_store_release.py::test_a_guard_that_is_one_part_of_the_condition_stops_the_other_ways`
 - [x] The new findings are counted on the public workflow files, the test fixtures and the waiting PR bodies → N/A — a count
+- [x] Logic: a workflow group of one push cannot cancel the deploy job, so its job group counts → `tests/test_release_staging_owner.py::test_a_workflow_group_of_one_push_cannot_cancel_the_deploy_job`
 
 ## Baseline + execution
 
@@ -134,12 +135,12 @@ Evidence: On the first tests commit, 25 of 67 tests of the three new test files 
 Test files that name a changed module: 5,035 of 5,038 tests passed. Three fail, also without the change: `test_a_reftable_clone_still_names_its_default_branch` needs a newer Git, `test_a_guarded_retry_starts_no_smudge_filter_program` and `test_a_git_error_in_the_ignore_lookup_fails_check_with_a_plain_message`. After the last lint and type repairs, the release, PR text and screen text test files ran again: 577 of 578 passed, with only the Git failure.
 Changed old tests: one old test gives its workflow a group. The long filler text of the PR body tests is now list items. The wrapped sentence test wraps at a longer first line. Four staging owner tests read the reason under the header, not in the line.
 Gates: `check --quick` and `check --static` pass. `check --shard rest` fails only `source-freshness`, with HTTP 403.
-Hook work: against `0bf0b17eb`, each entry has no more counts than the base, and CPU stays inside the control band.
+Hook work: against the head of the release rules below this branch, each entry has no more counts than the base, and CPU stays inside the control band.
 Project count: on 4 local clones, one project gets 2 new staging owner lines, as its group cancels a running staging deploy. No project gets a new release or store line.
 The record was proved with `adopt` on a test project: a later job and a third workflow leave the recorded lines as they were.
 Codex is not tested: the owner chose the Claude test only for changed rule text.
-Agent case: Pending
-Not checked: GitHub, GitLab and Codemagic were not run with these files; the agent case on the rule text; the review through `challenge`.
+Agent case: a new Claude agent answered 5 questions on the changed release and pull request text rules from the guide alone; 5 of 5 right against a rubric written first.
+Not checked: GitHub, GitLab and Codemagic were not run with these files; the review through `challenge`.
 E2E: N/A — no user journey changes; the findings come from local files and local text.
 Real service: N/A — no outside service is called.
 Retro: N/A — the readers' findings are repaired here with a failing test each; no new rule or ADR follows.
