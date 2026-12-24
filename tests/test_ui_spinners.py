@@ -227,3 +227,45 @@ def test_a_spinner_that_takes_the_place_of_a_button_is_quiet() -> None:
         "lib/screens/plots.dart:4",
         "lib/screens/save.dart:4",
     ]
+
+
+def test_a_spinner_beside_other_parts_in_the_arm_of_a_button_is_named() -> None:
+    page = """export function Orders() {
+  return (
+    <main>
+      {user ? (
+        <Panel>
+          {!rows && <Spinner />}
+          <Rows rows={rows} />
+        </Panel>
+      ) : (
+        <Button onClick={signIn}>Sign in</Button>
+      )}
+      {user ? <Rows head={<Spinner />} /> : <Button>Sign in</Button>}
+      {user ? <Spinner><Rows rows={rows} /></Spinner> : <Button>Sign in</Button>}
+      {isSaving ? <Loader2 className="animate-spin" /> : <Button>Save</Button>}
+      {isSaving ? <Spinner></Spinner> : <Button>Save</Button>}
+    </main>
+  );
+}
+"""
+    files = spinner_project({"src/pages/Orders.tsx": page})
+    assert spinner_places(files) == [
+        f"src/pages/Orders.tsx:{line}" for line in (6, 12, 13)
+    ]
+    dart = """class Orders extends StatelessWidget {
+  Widget build(BuildContext context) => session == null
+      ? FilledButton(onPressed: signIn, child: label)
+      : Column(children: [
+          if (rows == null) const CircularProgressIndicator(),
+          RowList(rows),
+        ]);
+  Widget save(BuildContext context) => isSaving
+      ? const CircularProgressIndicator()
+      : FilledButton(onPressed: save, child: label);
+}
+"""
+    assert spinner_places({**DART_SPINNERS, "lib/screens/orders.dart": dart}) == [
+        "lib/screens/orders.dart:5",
+        "lib/screens/plots.dart:4",
+    ]
