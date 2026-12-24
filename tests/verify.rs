@@ -2833,3 +2833,60 @@ fn a_worktree_inside_the_repository_is_judged_when_it_has_its_own_packages()
     fs::write(main.root.join("jsconfig.json"), "{}\n")?;
     answer(&repo, 1, "jsconfig.json lies above the project root")
 }
+
+#[test]
+fn a_renamed_file_owes_a_test_only_for_its_changed_lines() -> Result<(), Box<dyn Error>> {
+    const OLD: &str = "export function never(): number {\n  return 1;\n}\n";
+    let mut repo = ready("verify-renamed")?;
+    let folder = "packages/shared/src";
+    put(&repo.root, &format!("{folder}/raw.ts"), OLD)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "old"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let plain = format!("{folder}/plain.ts");
+    git(&repo.root, &["mv", &format!("{folder}/raw.ts"), &plain])?;
+    answer(&repo, 0, "0 failed")?;
+    put(&repo.root, &plain, &OLD.replace("return 1", "return 2"))?;
+    answer(&repo, 1, &format!("{plain}:2 no test loads this file"))?;
+    put(&repo.root, &plain, "export const other = 3;\n")?;
+    answer(&repo, 1, &format!("{plain}:1 no test loads this file"))?;
+    fs::remove_file(repo.root.join(&plain))?;
+    put(&repo.root, &format!("{folder}/raw.mts"), OLD)?;
+    answer(&repo, 0, "0 failed")?;
+    put(&repo.root, &plain, OLD)?;
+    answer(&repo, 1, "no test loads this file")
+}
+
+#[test]
+fn a_file_that_only_passes_names_on_owes_no_test() -> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-index-file")?;
+    let index = "packages/app-two/src/index.ts";
+    let before = fs::read_to_string(repo.root.join(index))?;
+    for (added, passes) in [
+        ("export { wordCount } from \"./words\";\n", true),
+        (
+            "// all words\nexport * from \"./words\";\nexport type { Words } from './words';\n",
+            true,
+        ),
+        (
+            "import { wordCount } from \"./words\";\nexport { wordCount };\n",
+            true,
+        ),
+        ("\"use client\";\n\nexport * from \"./words\";\n", true),
+        ("\"use other\";\nexport * from \"./words\";\n", false),
+        ("import \"./words\";\n", false),
+        ("export default 1;\n", false),
+        (
+            "import { wordCount } from \"./words\";\nwordCount(\"\");\n",
+            false,
+        ),
+    ] {
+        put(&repo.root, index, added)?;
+        if passes {
+            answer(&repo, 0, "0 failed")?;
+        } else {
+            answer(&repo, 1, &format!("{index}:"))?;
+        }
+    }
+    put(&repo.root, index, &before)
+}

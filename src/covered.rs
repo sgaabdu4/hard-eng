@@ -309,6 +309,33 @@ pub(crate) fn has_added_source(loaded: &Loaded, added: &git::Added) -> Result<bo
     Ok(!from_added(loaded, added)?.is_empty())
 }
 
+/// The added lines without those that a file brought from its old place, or `None` when no blamed file moved.
+fn without_moved(
+    loaded: &Loaded,
+    added: &git::Added,
+    blamed: &BTreeSet<&str>,
+) -> Result<Option<git::Added>, CheckError> {
+    let olds = git::moved_texts(&loaded.root, &loaded.base, &loaded.changes, blamed)?;
+    if olds.is_empty() {
+        return Ok(None);
+    }
+    let new: BTreeMap<&str, BTreeSet<u32>> = olds
+        .iter()
+        .filter_map(|(file, old)| {
+            let now = loaded.text(file)?;
+            Some((file.as_str(), git::inserted_lines(old, &now)))
+        })
+        .collect();
+    let is_new = |line: &&git::AddedLine| {
+        new.get(line.path.as_str())
+            .is_none_or(|lines| lines.contains(&line.line))
+    };
+    Ok(Some(git::Added {
+        lines: added.lines.iter().filter(is_new).cloned().collect(),
+        unknown: added.unknown.clone(),
+    }))
+}
+
 pub(crate) fn listed_lines(
     root: &Path,
     parts: &[(String, PathBuf)],
@@ -354,8 +381,11 @@ fn has_no_code(
     root: &Path,
     file: &str,
 ) -> Result<bool, CheckError> {
-    if !git::is_project_file(root, file) {
+    let Some(text) = git::read_project_file(root, file) else {
         return Ok(false);
+    };
+    if String::from_utf8(text).is_ok_and(|text| graph::passes_names_on(file, &text)) {
+        return Ok(true);
     }
     let mut cmd = work::tool_command(&bun.fresh_path()?, root);
     cmd.args(PROBE).args(work::path_args(&[file.to_owned()]));
@@ -477,13 +507,22 @@ fn judge(
         Ok(listed) => {
             let mut probe = |file: &str| has_no_code(lease, bun, &loaded.root, file);
             let mut findings = uncovered(&changed, &listed, &mut required, &mut probe)?;
-            let blamed = findings.iter().map(|(file, ..)| file.as_str()).collect();
             let reformatted = Reformatted::new(&loaded.root, &loaded.base, bun);
-            if let Some(narrowed) = reformatted.narrowed(&added, &blamed)? {
-                changed = from_added(loaded, &narrowed.added)?;
+            let mut added = added;
+            for by_move in [false, true] {
+                let blamed = findings.iter().map(|(file, ..)| file.as_str()).collect();
+                let less = if by_move {
+                    without_moved(loaded, &added, &blamed)?
+                } else {
+                    let narrowed = reformatted.narrowed(&added, &blamed)?;
+                    narrowed.map(|narrowed| narrowed.added)
+                };
+                let Some(less) = less else { continue };
+                changed = from_added(loaded, &less)?;
                 let is_left = |file: &String| changed.iter().any(|item| item.file == *file);
                 required.retain(|file| listed.contains_key(file) || is_left(file));
                 findings = uncovered(&changed, &listed, &mut required, &mut probe)?;
+                added = less;
             }
             let findings: Vec<_> = findings
                 .iter()
