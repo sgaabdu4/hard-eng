@@ -238,7 +238,8 @@ def frames_before_code(
                 f"a script file of the page ran at width {width} although the capture blocked "
                 "script requests, because the browser served it itself, as a service worker does, "
                 "so no image was kept; capture with a new --session name, and give --state FILE "
-                "when the page needs a sign-in"
+                "when the page needs a sign-in; when a new session is refused too, turn the "
+                "service worker off in the test setup"
             )
     step("network", "unroute", "**")
     return frames
