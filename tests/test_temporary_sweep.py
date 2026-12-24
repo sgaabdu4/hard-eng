@@ -108,6 +108,8 @@ def test_the_sweep_takes_only_old_folders_of_this_account_that_no_run_holds(
             "hard-eng-red-abcd",
             "hard-eng-red-abcd_1234",
             "hard-eng-red-ABCD_123",
+            "hard-eng-join-handover",
+            "hard-eng-look-fix-pictures",
             "my-hard-eng-red-abcd_123",
             "hard-eng-tools",
             "hard-eng-pushes-12345678",
@@ -136,6 +138,27 @@ def test_the_sweep_takes_only_old_folders_of_this_account_that_no_run_holds(
     assert [path.name for path in old if path.exists()] == []
     kept = [*named, young, nested, target / "inner", link, file, held]
     assert [path.name for path in kept if not path.exists()] == []
+
+
+def test_the_sweep_keeps_a_checkout_that_a_person_made_and_takes_the_debt_copy(
+    tmp_path: Path, own_temporary: Path
+) -> None:
+    root = tmp_path / "root"
+    init(root)
+    (root / "file").write_text("one\n")
+    commit(root, "one")
+    work = own_temporary / "hard-eng-merge-worktree"
+    git(root, "worktree", "add", "-q", "--detach", str(work))
+    clone = own_temporary / "hard-eng-update-examples"
+    git(root, "clone", "-q", str(root), str(clone))
+    copy = own_temporary / "hard-eng-debt-base-abcd_123"
+    git(root, "clone", "-q", str(root), str(copy))
+    for path in (work, clone, copy):
+        (path / "unsaved").write_text("text\n")
+        os.utime(path, (OLD, OLD))
+    stale_updates.sweep_temporary()
+    assert (work / "unsaved").is_file() and (clone / "unsaved").is_file()
+    assert not copy.exists()
 
 
 def test_a_swept_red_proof_tree_leaves_no_worktree_entry(
