@@ -290,7 +290,7 @@ fn install_project() -> Result<PathBuf, Box<dyn Error>> {
         "",
     )?
     .passed()?;
-    let wrote = "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json";
+    let wrote = "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json";
     assert_eq!(said.out.lines().next(), Some(wrote));
     let agents = fs::read_to_string(project.join("AGENTS.md"))?;
     assert!(agents.contains(include_str!("../text/block.md").trim()));
@@ -474,6 +474,14 @@ impl Trial {
     /// The words that block the turn end.
     fn turn_end(&self) -> Result<Option<String>, Box<dyn Error>> {
         let answer = self.hook("Stop", json!({}))?;
+        if let Some(told) = answer["systemMessage"].as_str() {
+            assert!(
+                told.contains(" Still owed: js-test, ")
+                    && told.contains("`hard-eng verify --base "),
+                "{told}"
+            );
+            return Ok(None);
+        }
         if answer.is_null() {
             return Ok(None);
         }
