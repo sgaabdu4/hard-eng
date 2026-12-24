@@ -68,10 +68,19 @@ fn head(stream: &mut impl Read) -> io::Result<String> {
     String::from_utf8(found).map_err(io::Error::other)
 }
 
+#[derive(Clone, Copy)]
+enum Answer {
+    Refused(&'static str),
+    /// The connection ends in the middle of the file.
+    Cut,
+    Whole,
+}
+
 fn serve(
     mut stream: TcpStream,
     config: Arc<ServerConfig>,
     body: &[u8],
+    answer: Answer,
     seen: &Mutex<Vec<String>>,
 ) -> io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -84,9 +93,14 @@ fn serve(
     let mut tls = StreamOwned::new(connection, stream);
     head(&mut tls)?;
     let length = body.len();
+    let (status, body) = match answer {
+        Answer::Refused(status) => (status, body),
+        Answer::Cut => ("200 OK", body.get(..length / 2).unwrap_or_default()),
+        Answer::Whole => ("200 OK", body),
+    };
     write!(
         tls,
-        "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
+        "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
     )?;
     tls.write_all(body)?;
     tls.conn.send_close_notify();
@@ -100,6 +114,16 @@ struct Proxy {
 
 impl Proxy {
     fn start(authority: &Authority, body: &[u8]) -> Result<Proxy, Box<dyn Error>> {
+        Self::answering(authority, body, &[])
+    }
+
+    /// It gives these answers first, then the whole file each time.
+    fn answering(
+        authority: &Authority,
+        body: &[u8],
+        first: &[Answer],
+    ) -> Result<Proxy, Box<dyn Error>> {
+        let first = first.to_vec();
         let config = server(authority)?;
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let address = format!("http://{}", listener.local_addr()?);
@@ -107,8 +131,9 @@ impl Proxy {
         let record = Arc::clone(&seen);
         let body = body.to_vec();
         std::thread::spawn(move || {
-            for stream in listener.incoming().map_while(Result::ok) {
-                if let Err(error) = serve(stream, Arc::clone(&config), &body, &record) {
+            let answers = first.into_iter().chain(std::iter::repeat(Answer::Whole));
+            for (stream, answer) in listener.incoming().map_while(Result::ok).zip(answers) {
+                if let Err(error) = serve(stream, Arc::clone(&config), &body, answer, &record) {
                     eprintln!("the test proxy closed a connection: {error}");
                 }
             }
@@ -335,23 +360,48 @@ fn a_named_certificate_installs_the_file_that_has_the_pinned_sha_256() -> Result
     if let Some(root) = std::env::var_os(CHILD) {
         return install_over_https(Path::new(&root));
     }
-    let root = scratch("tls-install")?;
+    let test = "a_named_certificate_installs_the_file_that_has_the_pinned_sha_256";
+    let seen = installed_through("tls-install", test, &[])?;
+    assert_eq!(seen, ["CONNECT downloads.example:443 HTTP/1.1"]);
+    Ok(())
+}
+
+/// Several jobs of one run ask a server in the same second, and it refuses some of them.
+#[test]
+fn a_busy_server_and_a_cut_connection_are_tried_again() -> Result<(), Box<dyn Error>> {
+    if let Some(root) = std::env::var_os(CHILD) {
+        return install_over_https(Path::new(&root));
+    }
+    let first = [
+        Answer::Refused("429 Too Many Requests"),
+        Answer::Refused("503 Service Unavailable"),
+        Answer::Cut,
+    ];
+    let test = "a_busy_server_and_a_cut_connection_are_tried_again";
+    assert_eq!(
+        installed_through("tls-install-busy", test, &first)?.len(),
+        4
+    );
+    Ok(())
+}
+
+/// The requests of an install that `test` makes when it runs again as a child.
+fn installed_through(
+    name: &str,
+    test: &str,
+    first: &[Answer],
+) -> Result<Vec<String>, Box<dyn Error>> {
+    let root = scratch(name)?;
     let (archive, content) = pinned_zip(&root)?;
     fs::write(root.join("sha256"), sha256_hex(&archive))?;
     fs::write(root.join("content_sha256"), content)?;
     let signer = authority("test proxy")?;
     let bundle = root.join("bundle.pem");
     fs::write(&bundle, &signer.pem)?;
-    let proxy = Proxy::start(&signer, &archive)?;
+    let proxy = Proxy::answering(&signer, &archive, first)?;
     let mut child = Command::new(std::env::current_exe()?);
     child
-        .args([
-            "--exact",
-            &own::name(
-                module_path!(),
-                "a_named_certificate_installs_the_file_that_has_the_pinned_sha_256",
-            ),
-        ])
+        .args(["--exact", &own::name(module_path!(), test)])
         .env(CHILD, &root);
     proxy.route(&mut child, Some(&bundle));
     let output = child.output()?;
@@ -360,10 +410,9 @@ fn a_named_certificate_installs_the_file_that_has_the_pinned_sha_256() -> Result
         "{}",
         String::from_utf8(output.stdout)?
     );
-    assert_eq!(proxy.seen()?, ["CONNECT downloads.example:443 HTTP/1.1"]);
     assert_eq!(
         fs::read(root.join("data/tools/tool/1.0.0/tool-bin"))?,
         b"#!/bin/sh\necho tool\n"
     );
-    Ok(())
+    proxy.seen()
 }
