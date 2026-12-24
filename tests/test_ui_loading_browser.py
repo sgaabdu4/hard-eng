@@ -577,7 +577,7 @@ def test_a_state_page_that_moves_while_it_is_measured_is_not_reached(
         if arguments[:2] == ("eval", MODE):
             return json.dumps("empty")
         if arguments[:2] == ("eval", TEXT_AND_REQUESTS):
-            return json.dumps(["Plots failed to load", 1])
+            return json.dumps(["Plots failed to load", 1, False])
         if arguments[:2] == ("eval", PAGE_TEXT):
             return json.dumps("Plots failed to load")
         if arguments[0] == "eval" and "location" in arguments[-1]:
@@ -617,7 +617,8 @@ def test_the_retry_wait_keeps_a_late_state_and_skips_a_page_with_no_request(
         if arguments[:2] == ("eval", TEXT_AND_REQUESTS):
             calls["text"] += 1
             late = last_wait and calls["text"] > RETRY_WAITS
-            return json.dumps(["Plots failed to load" if late else held.text, requests])
+            text_now = "Plots failed to load" if late else held.text
+            return json.dumps([text_now, requests, False])
         if arguments[:2] == ("eval", VIEW):
             return json.dumps([0, []])
         if arguments[:2] == ("wait", "1000"):
