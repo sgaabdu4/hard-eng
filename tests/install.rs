@@ -106,11 +106,13 @@ fn the_block_names_each_command_of_the_usage_and_no_other() -> Tested {
     let mut usage = usage_forms(&usage_line()?);
     // No change needs the commands for a whole project or for live data, `merge` names `delivered` itself, Git runs
     // `push`, a refusal names `eval`, `tidy` runs after a merge, the plan check prints the line of `service`,
-    // and the finding of a project with no local backend names `stack`.
+    // and the finding of a project with no local backend names `stack`. The turn end names `learn`.
     let delivered = "delivered --repo <owner>/<name> --pr <number>";
     let rows = "rows --ids <file> --before <file>";
     let eval = "eval --base <commit>|--feature <name>";
     let stack = "stack";
+    let answer = "learn --cause <id> --assumed <text> --seen <text> --result <text>";
+    let escaped = "learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule>";
     let service = "service --base <commit> --file <criteria> --row <id>";
     for name in [
         "whole",
@@ -122,6 +124,9 @@ fn the_block_names_each_command_of_the_usage_and_no_other() -> Tested {
         "tidy",
         service,
         stack,
+        "learn",
+        answer,
+        escaped,
     ] {
         assert!(usage.remove(name), "usage forms: {usage:?}");
     }
