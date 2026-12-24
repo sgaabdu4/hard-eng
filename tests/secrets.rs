@@ -765,7 +765,12 @@ fn a_password_in_an_address_counts_unless_the_host_is_this_machine_or_has_no_dot
 }
 
 // Kingfisher drops the first ones, because its database code cannot read their parameters.
-const DATABASE: [&str; 9] = [
+const DATABASE: [&str; 14] = [
+    "postgresql://app:correcthorsebattery@db.example.test/app?schema=public",
+    "postgresql://app:Password1@db.example.test/app",
+    "postgresql://app:secretgarden@db.example.test/app",
+    "postgresql://app:App@db.example.test/app",
+    "postgresql://app:%41bcdefg@db.example.test/app",
     "DATABASE_URL=postgresql://app:{p}@db.example.test/app?schema=public",
     "postgres://app:{p}@db.example.test:6543/app?pgbouncer=true",
     "url: 'mysql://app:{p}@db.example.test/app?charset=utf8mb4'",
@@ -776,7 +781,15 @@ const DATABASE: [&str; 9] = [
     "postgres://app:%40{p}@db.example.test",
     "postgres://app:{p}@localhost/app?host=db.example.test",
 ];
-const NO_DATABASE_PASSWORD: [&str; 12] = [
+const NO_DATABASE_PASSWORD: [&str; 20] = [
+    "postgresql://postgres:postgres@db1.example.test/app",
+    "postgresql://app1:app1@db1.example.test/app",
+    "postgresql://USER:PASSWORD@db1.example.test/app",
+    "postgresql://postgres:[YOUR-PASSWORD]@db1.example.test/app",
+    "mysql://app:change_me@db1.example.test/app",
+    "mysql://app:****@db1.example.test/app",
+    "mongodb://app:xxxx@db1.example.test/app",
+    "postgresql://app:%s@db1.example.test/app",
     "postgresql://app:{p}@localhost:5432/app?schema=public",
     "postgresql://app:{p}@db/app?schema=public",
     "postgresql://app@db1.example.test/app?schema=public",
