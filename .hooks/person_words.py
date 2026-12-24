@@ -186,8 +186,8 @@ def _moved_to_background(block: JsonObject) -> bool:
     )
 
 
-def last_call(data: bytes, tool: str) -> tuple[str, str] | None:
-    """The start time of the tool's last call in a Claude Code log that has a result, and why that result is no reply of the tool, empty when it is one; None when no call has a result. Only the harness's call and result blocks count, never text."""
+def last_call(data: bytes, tool: str) -> tuple[str, str, str] | None:
+    """The tool's last call in a Claude Code log that has a result: when it started, when the result was written, and why that result is no reply of the tool, empty when it is one. None when no call has a result. Only the harness's call and result blocks count, never text."""
     started: dict[object, str] = {}
     found = None
     for entry, block in tool_blocks(data, tool.encode()):
@@ -202,9 +202,28 @@ def last_call(data: bytes, tool: str) -> tuple[str, str] | None:
             if block.get("is_error") not in (None, False):
                 fault = "returned an error"
             elif _moved_to_background(block):
-                fault = "moved to the background and the log does not hold its reply"
-            found = at, fault
+                fault = "moved to the background and the log does not hold its reply (call it from a subagent, where it runs to its end)"
+            found = at, str(entry.get("timestamp", "")), fault
     return found
+
+
+def seconds(stamp: str) -> float:
+    """The time of a log stamp in seconds, or 0 when it is none."""
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(stamp).timestamp()
+    except ValueError:
+        return 0
+
+
+def newest_call(logs: list[bytes], tool: str) -> tuple[str, str] | None:
+    """The start time and the fault of the tool's call whose result was written last over the logs of one session, at an equal time a faulted one; None when no log holds a call with a result."""
+    calls = [call for data in logs if (call := last_call(data, tool))]
+    if not calls:
+        return None
+    at, _, fault = max(calls, key=lambda call: (seconds(call[1]), bool(call[2])))
+    return at, fault
 
 
 def person_in(log: Callable[[], bytes | None]) -> str | None:
@@ -213,10 +232,10 @@ def person_in(log: Callable[[], bytes | None]) -> str | None:
     return None if data is None else person_words(data)
 
 
-def cited_log(payload: JsonObject, session: str) -> bytes | None:
-    """The bytes of the cited session's transcript on this machine, or None when none is found: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
+def _session_files(payload: JsonObject, session: str) -> Iterator[Path]:
+    """The transcript files of the session on this machine: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
     if len(session) != 36 or not session.replace("-", "").isalnum():
-        return None
+        return
     own = payload.get("transcript_path")
     here = Path(own).parent.parent if isinstance(own, str) and own else None
     home = Path.home()
@@ -226,12 +245,29 @@ def cited_log(payload: JsonObject, session: str) -> bytes | None:
         home.glob(f".claude*/projects/*/{session}.jsonl"),
         codex.rglob(f"*{session}.jsonl"),
     ):
-        for found in place:
-            try:
-                return found.read_bytes()
-            except OSError:
-                continue
+        yield from place
+
+
+def cited_log(payload: JsonObject, session: str) -> bytes | None:
+    """The bytes of the cited session's transcript on this machine, or None when none is found."""
+    for found in _session_files(payload, session):
+        try:
+            return found.read_bytes()
+        except OSError:
+            continue
     return None
+
+
+def session_logs(session: str) -> list[bytes]:
+    """The log of the session, then the log of each of its subagents, which Claude Code keeps in the folder of the session; empty when the session has no log here. OSError when the log of a subagent cannot be read, since it can hold the last call."""
+    for found in _session_files({}, session):
+        try:
+            data = found.read_bytes()
+        except OSError:
+            continue
+        parts = (found.with_suffix("") / "subagents").rglob("agent-*.jsonl")
+        return [data, *(part.read_bytes() for part in sorted(parts))]
+    return []
 
 
 def read_once(payload: JsonObject) -> Callable[[], bytes | None]:
