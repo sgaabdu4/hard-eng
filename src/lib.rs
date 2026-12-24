@@ -57,6 +57,7 @@ pub mod install;
 pub mod jobs;
 pub mod key;
 mod languages;
+mod layers;
 mod learn;
 mod learn_command;
 mod learn_store;

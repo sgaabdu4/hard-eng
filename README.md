@@ -1247,10 +1247,13 @@ Only a finding that the base does not have stops a change:
 - An unused file, export or package is old when the base has the same finding in the same file. The line may differ. A file that was moved keeps its old findings.
 - A copy is new when its file holds the copied text more often than the base does. Each new place is named, with one of the places that it repeats. A copy that the change cut in pieces, made shorter or put in another place is old.
 - A complex function is old when its numbers did not rise.
+- An import against the layers of the project is old when the base has it too. The base is judged by the present layers, so a new layer stops no old import.
 - One line gives the number of old findings. They are in `dead-code.evidence.json` under `old_findings`.
 - When Fallow cannot read the base, each finding in a changed file counts as new, and the others as old. So a repair of such a base can pass.
 
-It judges the whole project and needs no test result. The program gives it settings of its own, so no Fallow settings of the project count. It makes Fallow read hidden folders that hold source files, such as `.github`. The skill folders of agents and the folder of an older Hard Eng stay out, as in the other jobs. A script there is not named as unused, because a text that Fallow does not read starts it. The program also switches off the reports that Fallow sends and its search for updates. The report counts only when all of this is true:
+A project can say which part of its code may import which: `boundaries` with `zones` and `rules` in a `.fallowrc.json`, at the root or in the folder of a package. The job reads them and names each new import against them as `fallow/boundary-violation`. With `coverage.requireAllFiles` it also names a new source file that no layer holds. The patterns count from the folder of the file, and an import from one such folder to another is not judged. A change of the layers, also a new settings file with layers, passes, and one line names the file, so that a person reads it. Layers that Fallow refuses, such as a rule with an unknown name, refuse the job.
+
+It judges the whole project and needs no test result. The program gives it settings of its own, so no Fallow settings of the project count, except its layers (below). It makes Fallow read hidden folders that hold source files, such as `.github`. The skill folders of agents and the folder of an older Hard Eng stay out, as in the other jobs. A script there is not named as unused, because a text that Fallow does not read starts it. The program also switches off the reports that Fallow sends and its search for updates. The report counts only when all of this is true:
 
 - Each JavaScript and TypeScript file was read. A file that Fallow leaves out is the finding `fallow/not-read`.
 - The two reports of the same run hold the same findings.
