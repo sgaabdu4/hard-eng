@@ -9,6 +9,8 @@ mod fake_host;
 mod ground;
 #[path = "versions/holds.rs"]
 mod holds;
+#[path = "versions/limits.rs"]
+mod limits;
 #[path = "versions/move_actions.rs"]
 mod move_actions;
 #[path = "versions/moves.rs"]
