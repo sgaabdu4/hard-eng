@@ -437,10 +437,18 @@ fn a_change_that_is_not_committed_is_refused() -> Tested {
     let project = Project::new("plan-dirty")?;
     project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
     project.write(&[(FIX, FIXED)])?;
-    project
-        .plan("verify")?
-        .says(1, &["the working tree is not the tree of HEAD"]);
-    Ok(())
+    let refused = || {
+        let answer = project.plan("verify")?;
+        answer.says(1, &["the working tree is not the tree of HEAD"]);
+        Ok::<_, Box<dyn Error>>(())
+    };
+    refused()?;
+    git(&project.top, &["checkout", "-q", "--", FIX])?;
+    std::fs::remove_file(project.top.join(TEST))?;
+    refused()?;
+    git(&project.top, &["checkout", "-q", "--", TEST])?;
+    project.write(&[("other.ts", "export const other = 1;\n")])?;
+    refused()
 }
 
 #[test]
