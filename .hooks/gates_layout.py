@@ -146,3 +146,25 @@ def plan_gates(root: Path, config: object, changes: dict[str, str]) -> None:
     text = (root / GATES_FILE).read_text()
     if config != json.loads(text):
         changes[GATES_FILE] = gates_text(root, text, config)
+
+
+def without_workflow_gates(root: Path, changes: dict[str, str | None]) -> str | None:
+    """The planned gates file without the workflow gates the project lacks, while no workflow file exists."""
+    planned = changes.get(GATES_FILE)
+    workflows = root / ".github/workflows"
+    if (
+        planned is None
+        or not any(name.startswith(".github/workflows/") for name in changes)
+        or any(path.is_file() for path in workflows.rglob("*"))
+    ):
+        return None
+    config = json.loads(planned)
+    held = {
+        gate["name"] for gate in json.loads((root / GATES_FILE).read_text())["shared"]
+    }
+    config["shared"] = [
+        gate
+        for gate in config["shared"]
+        if gate.get("role") not in {"workflows", "ci-security"} or gate["name"] in held
+    ]
+    return gates_text(root, planned, config)

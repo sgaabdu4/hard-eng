@@ -6,7 +6,6 @@ from pathlib import Path
 from types import ModuleType
 
 import pytest
-from ci_setup import without_workflow_gates
 from conftest import commit, default_policy, git
 from gate_config import JsonObject, json_file
 from local_stack_setup import write_command
@@ -222,6 +221,8 @@ def test_a_file_in_the_written_layout_stays_in_it(tmp_path: Path, biome: bool) -
 def test_the_update_without_workflow_gates_keeps_the_hand_layout(
     tmp_path: Path,
 ) -> None:
+    from gates_layout import without_workflow_gates
+
     (tmp_path / GATES).write_text(HAND)
     planned = HAND.replace(
         '"-m", "skills"]}\n',

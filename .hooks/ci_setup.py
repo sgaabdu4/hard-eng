@@ -20,7 +20,6 @@ from ci_jobs import (
     project_workflows,
 )
 from gate_config import GateConfig, Group
-from gates_layout import gates_text
 from project_files import read_project_file
 from project_setup import dependency_command
 from tool_setup import RELEASE_AGE_SECONDS, TOOL_VERSIONS
@@ -877,28 +876,6 @@ def require_shipping_checks(config: GateConfig) -> None:
         raise ValueError("Generated CI requires shipping checks in gate configuration")
     if "hard-eng" not in checks:
         checks.append("hard-eng")
-
-
-def without_workflow_gates(root: Path, changes: dict[str, str | None]) -> str | None:
-    """The planned gates file without the workflow gates the project lacks, while no workflow file exists."""
-    planned = changes.get(GATES_FILE)
-    workflows = root / ".github/workflows"
-    if (
-        planned is None
-        or not any(name.startswith(".github/workflows/") for name in changes)
-        or any(path.is_file() for path in workflows.rglob("*"))
-    ):
-        return None
-    config = json.loads(planned)
-    held = {
-        gate["name"] for gate in json.loads((root / GATES_FILE).read_text())["shared"]
-    }
-    config["shared"] = [
-        gate
-        for gate in config["shared"]
-        if gate.get("role") not in {"workflows", "ci-security"} or gate["name"] in held
-    ]
-    return gates_text(root, planned, config)
 
 
 def add_workflow_checks(config: GateConfig) -> None:
