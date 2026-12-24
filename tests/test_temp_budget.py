@@ -527,7 +527,7 @@ def test_a_killed_tests_gate_names_its_cap_in_the_signal_note(
         outcome = (-signal.SIGKILL, False)
         return gate_status_line((group, gate), outcome, (1.0, 30.0), (True, AUTO, None))
 
-    head = "FAIL tests (exit -9; elapsed 1.000s; limit 30s per command) @ .\n"
+    head = "FAIL tests (exit -9; elapsed 1.000s; limit 30s per gate) @ .\n"
     ended = "This gate was ended by SIGKILL (signal 9) (exit -9)."
     assert status(6 * GIB) == (
         f"{head}{ended} The gate ran with at most 3 pytest workers, as the "
