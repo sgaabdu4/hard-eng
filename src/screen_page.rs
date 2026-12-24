@@ -26,6 +26,7 @@ const CONSOLE: &str = "console";
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Unread {
     ToolFailed,
+    AnswerLost,
     AnswerForm,
     AuditIsShort,
     AuditIsEmpty,
@@ -36,6 +37,8 @@ pub enum Unread {
     PageStatus(u16),
     PageMoved,
     PageIsMoving,
+    PageIsLoading,
+    PageChanges,
     PageBlank,
     PageWidth(u32),
 }
@@ -44,6 +47,9 @@ impl fmt::Display for Unread {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Unread::ToolFailed => out.write_str("the browser tool reports a failure"),
+            Unread::AnswerLost => {
+                out.write_str("the answer of the browser tool was lost, so it is not known if the step ran; run the same command again")
+            }
             Unread::AnswerForm => out.write_str("an answer of the browser tool has another form"),
             Unread::AuditIsShort => out.write_str("the audit does not list every element"),
             Unread::AuditIsEmpty => out.write_str("the audit did not run both of its rules"),
@@ -56,6 +62,12 @@ impl fmt::Display for Unread {
             Unread::PageStatus(status) => write!(out, "the app answers with status {status}"),
             Unread::PageMoved => out.write_str("the app opens another address"),
             Unread::PageIsMoving => out.write_str("the page starts new animations without end"),
+            Unread::PageIsLoading => {
+                out.write_str("a font or an image of the page is not there after 10 seconds")
+            }
+            Unread::PageChanges => out.write_str(
+                "the page changes while it is measured, three times one after the other; give the app fixed data and a fixed time",
+            ),
             Unread::PageBlank => out.write_str("the page shows nothing"),
             Unread::PageWidth(width) => write!(out, "the page is {width} px wide"),
         }
@@ -66,12 +78,20 @@ impl fmt::Display for Unread {
 struct Answer<T> {
     success: bool,
     data: Option<T>,
+    error: Option<Value>,
 }
+
+/// The words of the browser tool when a command can have run and only its answer is gone.
+const LOST: &str = "no response came back";
 
 fn data<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {
     let answer: Answer<Value> = serde_json::from_str(text).map_err(|_| Unread::AnswerForm)?;
     if !answer.success {
-        return Err(Unread::ToolFailed);
+        let told = answer.error.as_ref().and_then(Value::as_str);
+        return Err(match told {
+            Some(told) if told.contains(LOST) => Unread::AnswerLost,
+            _ => Unread::ToolFailed,
+        });
     }
     let data = answer.data.ok_or(Unread::AnswerForm)?;
     serde_json::from_value(data).map_err(|_| Unread::AnswerForm)
@@ -87,6 +107,7 @@ pub fn is_still(text: &str) -> Result<(), Unread> {
     match data::<EvalData>(text)?.result.as_str() {
         "still" => Ok(()),
         "moving" => Err(Unread::PageIsMoving),
+        "loading" => Err(Unread::PageIsLoading),
         _ => Err(Unread::AnswerForm),
     }
 }
@@ -186,8 +207,30 @@ pub(crate) fn look_script() -> String {
     script_for(&[])
 }
 
+/// The page script that also names each element with its own digest.
+pub(crate) fn elements_script() -> String {
+    filled_script(&[], true)
+}
+
+/// The digest of each element that is shown, by its way.
+pub(crate) fn elements(text: &str) -> Result<BTreeMap<String, String>, Unread> {
+    let elements = page(text)?.elements;
+    if elements.keys().all(|way| is_way(way)) {
+        Ok(elements)
+    } else {
+        Err(Unread::ElementName)
+    }
+}
+
 fn script_for(targets: &[&Vec<Value>]) -> String {
-    PAGE_SCRIPT.replace("TARGETS", &serde_json::json!(targets).to_string())
+    filled_script(targets, false)
+}
+
+fn filled_script(targets: &[&Vec<Value>], is_listed: bool) -> String {
+    // The targets hold text of the page, so they come last.
+    PAGE_SCRIPT
+        .replace("IS_LISTED", if is_listed { "true" } else { "false" })
+        .replace("TARGETS", &serde_json::json!(targets).to_string())
 }
 
 fn check_of(rule: &str) -> Option<Check> {
@@ -267,6 +310,8 @@ struct PageData {
     objects: Vec<String>,
     /// Each script, style and image that the page did not use, although it got it.
     refused: Vec<RefusedData>,
+    #[serde(default, deserialize_with = "by_way")]
+    elements: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -359,6 +404,11 @@ struct RequestData {
     mime_type: Option<String>,
     status: Option<u16>,
     error: Option<String>,
+}
+
+fn by_way<'de, D: serde::Deserializer<'de>>(from: D) -> Result<BTreeMap<String, String>, D::Error> {
+    let pairs: Vec<(String, String)> = Vec::deserialize(from)?;
+    Ok(pairs.into_iter().collect())
 }
 
 /// The answers of the browser tool for one open page.
