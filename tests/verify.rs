@@ -2289,15 +2289,68 @@ fn a_file_with_another_place_or_name_still_owes_both() -> Fine {
 }
 
 #[test]
-fn a_tool_setting_that_the_code_of_the_package_uses_owes_a_test() -> Fine {
-    let repo = ready("config-used")?;
-    let name = format!("{PACKAGE}/price.config.ts");
-    fs::write(repo.root.join(&name), SETTINGS)?;
-    repo.append(
-        &format!("{PACKAGE}/src/index.ts"),
-        "\nexport { default as rules } from \"../price.config\";\n",
-    )?;
-    let (is_good, all) = told(&repo, "verify")?;
-    assert!(!is_good && all.contains(&name), "{all}");
+fn a_tool_setting_that_the_code_of_the_project_uses_owes_a_test() -> Fine {
+    let user = "packages/consumer/src/summary.ts";
+    let index = format!("{PACKAGE}/src/index.ts");
+    let manifest = format!("{PACKAGE}/package.json");
+    let near = "\nexport { default as rules } from \"../NAME\";\n";
+    let far = "\nexport { default as rules } from \"../../app-two/NAME\";\n";
+    let loaded = "\nexport const rules = import(\"../NAME.ts\");\n";
+    let packed = "\nexport { default as rules } from \"@fixture/app-two/NAME\";\n";
+    let nobody = "\n// The words NAME stand here only.\nexport const words = \"../NAME\";\n";
+    for (at, (name, file, line, is_owed)) in [
+        ("vite.config", index.as_str(), near, true),
+        ("vite.config", user, far, true),
+        ("vite.config", index.as_str(), loaded, true),
+        ("vite.config", user, packed, true),
+        ("vite.config", index.as_str(), nobody, false),
+        ("price.config", index.as_str(), near, true),
+        ("price.config", user, far, true),
+        ("price.config", index.as_str(), nobody, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let repo = ready(&format!("config-used-{at}"))?;
+        let setting = format!("{PACKAGE}/{name}.ts");
+        fs::write(repo.root.join(&setting), SETTINGS)?;
+        repo.append(file, &line.replace("NAME", name))?;
+        let (_, all) = told(&repo, "verify")?;
+        let is_told = all.contains(&format!("{setting}:1 no test"));
+        assert_eq!(is_told, is_owed, "{name} {file} {line}: {all}");
+    }
+    for (at, (key, value)) in [
+        (
+            "exports",
+            "{\".\": \"./src/index.ts\", \"./price\": \"./price.config.ts\"}",
+        ),
+        (
+            "scripts",
+            "{\"test\": \"bun test\", \"start\": \"bun price.config.ts\"}",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let repo = ready(&format!("config-named-{at}"))?;
+        fs::write(repo.root.join(PACKAGE).join("price.config.ts"), SETTINGS)?;
+        repo.edit(&manifest, |text| {
+            let mut all: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            all[key] = serde_json::from_str(value).unwrap_or_default();
+            all.to_string()
+        })?;
+        let (_, all) = told(&repo, "verify")?;
+        assert!(
+            all.contains("price.config.ts:1 no test loads"),
+            "{key}: {all}"
+        );
+    }
+    let repo = ready("config-second")?;
+    fs::write(repo.root.join(PACKAGE).join("price.config.ts"), SETTINGS)?;
+    let barrel = "export { default as rules } from \"./price.config\";\n";
+    fs::write(repo.root.join(PACKAGE).join("barrel.config.ts"), barrel)?;
+    repo.append(&index, "\nexport { rules } from \"../barrel.config\";\n")?;
+    let (_, all) = told(&repo, "verify")?;
+    assert!(all.contains("price.config.ts:1 no test loads"), "{all}");
     Ok(())
 }
