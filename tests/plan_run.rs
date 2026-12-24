@@ -1575,6 +1575,23 @@ fn a_commit_that_a_base_or_a_landed_copy_names_is_no_lost_one() -> Tested {
         .plan_from(&start, "verify")?
         .says(0, &["verified 1 rows"]);
 
+    // A number is a count or a date, also when a lost commit starts with it.
+    let tree = git(&["rev-parse", "HEAD^{tree}"])?;
+    let number = (0..2000)
+        .map(|count| git(&["commit-tree", &tree, "-p", &start, "-m", &count.to_string()]))
+        .find(|made| {
+            made.as_ref().map_or(true, |id| {
+                id.bytes().take(7).all(|sign| sign.is_ascii_digit())
+            })
+        })
+        .ok_or("no commit starts with seven digits")??;
+    git(&["checkout", "-q", "--detach", &start])?;
+    let number: String = number.chars().take(7).collect();
+    project.commit(&[(CRITERIA, &with(&format!("{number} rows")))])?;
+    project
+        .plan_from(&start, "verify")?
+        .says(0, &["verified 1 rows"]);
+
     // A commit of the branch itself lands by a squash, and a release and a later edit follow.
     git(&["checkout", "-q", "--detach", &start])?;
     let own = project.commit(&[("own.txt", "")])?;

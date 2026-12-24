@@ -310,35 +310,59 @@ fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -
         "{}",
         said(&proved)
     );
-    // The files of a big project are not checked out again for the lines.
-    let traces = project.root.with_file_name("traces");
-    let trace = format!(
-        "[trace2]\n\teventTarget = {}\n",
-        hard_eng::git::path_text(&traces)?
+    // The proof for the newest commit of the base branch is enough too, also when none is there for the shared commit.
+    let proofs = project.xdg.join("hard-eng/proofs");
+    fs::remove_dir_all(&proofs)?;
+    let words = [
+        "plan", "--base", &next, "--file", good, "--moment", "verify",
+    ];
+    has(&project.push_with(&words, "")?, true, &["proved;"]);
+    let proved = project.push("feature")?;
+    has(&proved, true, &[]);
+    assert!(
+        !said(&proved).contains("not proved yet"),
+        "{}",
+        said(&proved)
     );
-    let settings = project.root.with_file_name("gitconfig");
-    fs::create_dir(&traces)?;
-    fs::write(&settings, trace)?;
-    fs::remove_dir_all(project.xdg.join("hard-eng/proofs"))?;
-    let mut child = project
-        .command(env!("CARGO_BIN_EXE_hard-eng"))?
-        .args(["push", "origin", "../origin.git"])
-        .env("GIT_CONFIG_GLOBAL", &settings)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let line = format!("HEAD {} refs/heads/feature {NONE}\n", project.head()?);
-    let mut stdin = child.stdin.take().ok_or("no stdin")?;
-    stdin.write_all(line.as_bytes())?;
-    drop(stdin);
-    has(&child.wait_with_output()?, true, &["not proved yet"]);
-    let mut started = 0;
-    for entry in fs::read_dir(&traces)? {
-        let text = fs::read_to_string(entry?.path())?;
-        started += 1;
-        assert!(!text.contains("\"name\":\"worktree\""), "{text}");
-    }
-    assert!(started > 0, "Git wrote no trace");
+    // A second checkout cannot be made here, so the lines need none: it takes long in a big project.
+    fs::remove_dir_all(&proofs)?;
+    let common = project.root.join(".git/worktrees");
+    assert!(!common.exists());
+    fs::write(&common, "")?;
+    let told = project.push("feature")?;
+    has(&told, true, &["feature: pass", &missing]);
+    fs::remove_file(&common)?;
+    // Files that are not the ones of the commit say nothing about it.
+    project.append(good, "\n")?;
+    let changed = project.push("feature")?;
+    assert!(
+        !said(&changed).contains("not proved yet"),
+        "{}",
+        said(&changed)
+    );
+    git(&project.root, &["checkout", "-q", "--", good])?;
+    // A pull request can go to the base branch that the project names. The proof for its newest commit is enough.
+    project.edit("hard-eng.json", |text| {
+        text.replacen('{', r#"{"base_branch":"develop","#, 1)
+    })?;
+    project.commit_all("base branch")?;
+    let develop = git(
+        &project.root,
+        &["commit-tree", &tree, "-p", &next, "-m", "develop"],
+    )?;
+    let remote = "refs/remotes/origin/develop";
+    git(&project.root, &["update-ref", remote, &develop])?;
+    let words = [
+        "plan", "--base", &develop, "--file", good, "--moment", "verify",
+    ];
+    has(&project.push_with(&words, "")?, true, &["proved;"]);
+    let proved = project.push("feature")?;
+    has(&proved, false, &["(no-record)"]);
+    assert!(
+        !said(&proved).contains("not proved yet"),
+        "{}",
+        said(&proved)
+    );
     let proto = project.push("proto/x")?;
     assert!(!said(&proto).contains("not proved yet"), "{}", said(&proto));
     Ok(())
