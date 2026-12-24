@@ -178,9 +178,10 @@ def own_classes(head: str) -> frozenset[str]:
             if hit is None and (brace := OPEN_BRACE.match(head, token.end())):
                 hit = CLASS_STRING.match(head, brace.end())
             found = words(hit[2]) if hit else set()
-            value = CLASS_PLACE.match(head, token.start("class"))
-            for item in STRING_TOKEN.finditer(value[0]) if value else ():
-                if not COMPARED.search(value[0][: item.start()]):
+            place = CLASS_PLACE.match(head, token.start("class"))
+            value = place[0] if place else ""
+            for item in STRING_TOKEN.finditer(value):
+                if not COMPARED.search(value[: item.start()]):
                     found |= words(item[2])
             return frozenset(found)
     return frozenset()
