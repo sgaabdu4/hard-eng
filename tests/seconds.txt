@@ -105,3 +105,4 @@
 1 design_project
 20 test_rules
 6 dead_code
+3 planted

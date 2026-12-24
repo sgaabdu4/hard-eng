@@ -62,6 +62,7 @@ pub mod packages;
 mod plain;
 pub mod plan_run;
 mod plan_text;
+pub mod planted;
 mod prepared;
 mod private;
 mod private_text;
