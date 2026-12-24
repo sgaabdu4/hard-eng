@@ -251,6 +251,13 @@ READS = {
         REVOKE.replace("Revoke all sessions", "Sign out everywhere"),
     ),
     "a faked session list": ("session", "sessions", REVOKE),
+    "a faked logout before a revoke": ("session", "auth/logout", REVOKE),
+    "a faked signout before a revoke": ("session", "signout", REVOKE),
+    "a faked revoke before a sign-out": (
+        "session",
+        "revoke-sessions",
+        REVOKE.replace("Revoke all sessions", "Sign out everywhere"),
+    ),
     "a faked role list": ("role", "roles", ROLE),
     "a faked role read": ("role", "role", ROLE),
     "a faked role list of a user": ("role", "users/7/roles", ROLE),
@@ -281,6 +288,25 @@ def test_a_faked_read_never_hides_a_change(case: str) -> None:
     named = named.replace("{ name: ", "name=").replace(" }", "").removesuffix(";")
     assert hits(js(route, change)) == [f"4 mutates {kind}"]
     assert hits(py(python, named)) == [f"4 mutates {kind}"]
+
+
+@pytest.mark.parametrize(
+    ("label", "address", "found"),
+    [
+        ("Revoke all sessions", "revoke-sessions", []),
+        ("Revoke all sessions", "logout", ["5 mutates session"]),
+        ("btn_revoke_all_sessions", "revoke-sessions", []),
+        ("btn_revoke_all_sessions", "logout", ["5 mutates session"]),
+        ("Log out all devices", "logout", []),
+        ("Log out all devices", "revoke-sessions", ["5 mutates session"]),
+    ],
+)
+def test_a_button_in_a_name_is_answered_only_by_the_address_of_its_label(
+    label: str, address: str, found: list[str]
+) -> None:
+    route = f'await page.route("**/api/{address}", {FULFILL});'
+    button = f'const control = page.getByRole("button", {{ name: "{label}" }});'
+    assert hits(js(route, button, "await control.click();")) == found
 
 
 def test_a_restore_beside_an_answered_change_still_passes() -> None:
