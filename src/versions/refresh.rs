@@ -2,6 +2,7 @@
 use super::packages;
 use super::rule::{Known, order};
 use super::store::{self, Copy};
+use super::tell::Said;
 use super::tree::{From, Held, Tree};
 use crate::git;
 use crate::packages::{Advisory, Scanner, lock, usable};
@@ -33,7 +34,7 @@ fn held(root: &Path) -> Result<BTreeSet<Held>, String> {
 /// One name, with all places that hold it.
 type Asked<'a> = BTreeMap<String, Vec<&'a Held>>;
 
-pub(super) fn run(root: &Path) -> Result<Vec<String>, String> {
+pub(super) fn run(root: &Path) -> Result<Said, String> {
     let read = super::now()?;
     let root = root
         .canonicalize()
@@ -66,14 +67,20 @@ pub(super) fn run(root: &Path) -> Result<Vec<String>, String> {
             .iter()
             .map(|why| format!("the known faults are not read: {why}")),
     );
-    lines.push(format!("{known} of {} names are known", names.len()));
+    lines.push(format!(
+        "hard-eng versions refresh: {known} of {} names are known",
+        names.len()
+    ));
     let copy = Copy {
         read,
         no_faults,
         names,
     };
     store::save(&file, &copy)?;
-    Ok(lines)
+    Ok(Said {
+        lines,
+        is_late: false,
+    })
 }
 
 fn ask_all(root: &Path, asked: &Asked<'_>) -> Result<Names, String> {
