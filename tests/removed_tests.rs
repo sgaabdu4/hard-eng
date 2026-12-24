@@ -122,6 +122,126 @@ fn a_test_whose_faults_another_test_catches_can_be_removed() -> Fine {
     Ok(())
 }
 
+/// Many small functions, each with one fault, and two equal tests of all of them that take a second.
+#[test]
+fn a_removed_test_that_runs_much_code_is_judged_in_bounded_time() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let code: String = (0..60)
+        .map(|n| format!("export function f{n}(a: number) {{\n  return a > {n};\n}}\n"))
+        .collect();
+    let twin = |name: &str| {
+        format!(
+            "test(\"{name}\", async () => {{\n  await Bun.sleep(1000);\n  for (const f of Object.values(all) as ((a: number) => boolean)[]) expect(f(99)).toBe(true);\n}});\n"
+        )
+    };
+    let head = format!("{HEAD}import * as all from \"./all\";\n");
+    let project = Project::new(
+        "removed-slow",
+        &[
+            ("src/all.ts", &code),
+            (
+                "src/all.test.ts",
+                &format!("{head}{}{}", twin("one"), twin("two")),
+            ),
+        ],
+    )?;
+    project.write("src/all.test.ts", &format!("{head}{}", twin("one")))?;
+    let started = std::time::Instant::now();
+    assert_eq!(judged(&project)?, []);
+    let seconds = started.elapsed().as_secs();
+    assert!(seconds < 90, "{seconds} s");
+    Ok(())
+}
+
+#[test]
+fn a_fault_that_ends_the_test_run_counts_as_noticed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let guard =
+        "export function guard(bad: boolean) {\n  if (bad) process.exit(3);\n  return 1;\n}\n";
+    let head = format!("{HEAD}import {{ guard }} from \"./guard\";\n");
+    let twin = |name: &str| format!("test(\"{name}\", () => expect(guard(false)).toBe(1));\n");
+    let project = Project::new(
+        "removed-exit",
+        &[
+            ("src/guard.ts", guard),
+            (
+                "src/guard.test.ts",
+                &format!("{head}{}{}", twin("one"), twin("two")),
+            ),
+        ],
+    )?;
+    project.write("src/guard.test.ts", &format!("{head}{}", twin("one")))?;
+    assert_eq!(judged(&project)?, []);
+    project.write(
+        "src/guard.test.ts",
+        &format!("{HEAD}test(\"other\", () => expect(1).toBe(1));\n"),
+    )?;
+    let left = judged(&project)?;
+    assert_eq!(left.len(), 1, "{left:?}");
+    Ok(())
+}
+
+#[test]
+fn a_data_file_whose_place_is_taken_by_another_kind_of_path_stops_nothing() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let project = Project::new(
+        "removed-places",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK, EDGE, LOOSE])),
+            ("src/data", "a\n"),
+            ("docs/one.txt", "a\n"),
+            ("notes/one.txt", "a\n"),
+        ],
+    )?;
+    for file in ["src/data", "docs/one.txt", "notes/one.txt"] {
+        project.remove(file)?;
+    }
+    std::fs::remove_dir(project.root.join("docs"))?;
+    std::fs::remove_dir(project.root.join("notes"))?;
+    project.write("src/data/one.txt", "b\n")?;
+    project.write("docs", "b\n")?;
+    std::os::unix::fs::symlink("src", project.root.join("notes"))?;
+    project.write("src/price.test.ts", &file(&[BULK, EDGE]))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
+#[test]
+fn a_test_of_a_package_that_the_change_drops_can_be_removed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let named = |kit: &str| format!("{{\"name\":\"one\",\"private\":true{kit}}}");
+    let with = named(",\"optionalDependencies\":{\"old-kit\":\"1.0.0\"}");
+    let project = Project::new(
+        "removed-package",
+        &[
+            ("package.json", &with),
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+            (
+                "src/kit.test.ts",
+                &format!(
+                    "{HEAD}import {{ kit }} from \"old-kit\";\n{USE}test(\"kit\", () => expect(kit(price(1))).toBe(2));\n"
+                ),
+            ),
+        ],
+    )?;
+    project.remove("src/kit.test.ts")?;
+    let kept = judged(&project)?;
+    assert_eq!(kept.len(), 1, "the package is still named: {kept:?}");
+    project.write("package.json", &named(""))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
 #[test]
 fn a_moved_case_is_not_removed_and_no_test_runs() -> Fine {
     let project = start("removed-moved", &[BULK, EDGE])?;
@@ -484,6 +604,175 @@ fn a_whole_deleted_package_takes_its_tests_and_no_test_of_another_package() -> F
     assert_eq!(
         judged(&project)?,
         [finding("packages/price/src/price.test.ts", 4, message)]
+    );
+    Ok(())
+}
+
+/// Two groups hold an equal case, and only the lines around it differ.
+#[test]
+fn one_of_two_equal_cases_that_leaves_is_removed_and_it_is_the_one_of_its_group() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let head = "import { beforeEach, describe, expect, test } from \"bun:test\";\n";
+    let group = |count: u32| {
+        format!(
+            "describe(\"{count}\", () => {{\n  beforeEach(() => {{ count = {count}; }});\n  test(\"price\", () => expect(price(count)).toBe(count > 10 ? 1 : 2));\n}});\n"
+        )
+    };
+    let source = |groups: &[u32]| {
+        let groups: String = groups.iter().map(|count| group(*count)).collect();
+        [head, USE, "let count = 0;\n", &groups].concat()
+    };
+    for (order, line) in [([10, 11], 6), ([11, 10], 10)] {
+        let project = Project::new(
+            &format!("removed-equal-{line}"),
+            &[
+                ("src/price.ts", PRICE),
+                ("src/price.test.ts", &source(&order)),
+            ],
+        )?;
+        project.write("src/price.test.ts", &source(&[11]))?;
+        let message = "price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+        assert_eq!(
+            judged(&project)?,
+            [finding("src/price.test.ts", line, message)]
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_case_that_a_browser_runner_plays_is_no_case_of_bun() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let played = |cases: &str| {
+        [
+            "import { expect, test } from \"@playwright/test\";\n",
+            USE,
+            cases,
+        ]
+        .concat()
+    };
+    let project = Project::new(
+        "removed-played",
+        &[
+            (
+                "package.json",
+                r#"{"name":"one","private":true,"description":"@playwright/test"}"#,
+            ),
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+            ("src/shop.test.ts", &played(LOOSE)),
+        ],
+    )?;
+    project.remove("src/shop.test.ts")?;
+    assert_eq!(judged(&project)?, []);
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    project.write("src/shop.test.ts", &played(EDGE))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_removed_case_runs_with_its_data_file_of_the_base_but_not_with_old_settings() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let read = "import { readFileSync } from \"node:fs\";\n";
+    let edge = "test(\"edge price\", () => expect(price(Number(readFileSync(`${import.meta.dir}/ten.txt`, \"utf8\")))).toBe(2));\n";
+    let project = Project::new(
+        "removed-data",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/ten.txt", "10"),
+            ("bunfig.toml", "[test]\npreload = \"./set.ts\"\n"),
+            ("set.ts", "export {};\n"),
+            ("src/price.test.ts", &[HEAD, read, USE, BULK, edge].concat()),
+        ],
+    )?;
+    for file in ["src/ten.txt", "bunfig.toml", "set.ts"] {
+        project.remove(file)?;
+    }
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 5, message)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_removed_case_of_generated_code_or_of_a_tool_setting_is_not_judged() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let generated = format!("// @generated by a tool, do not edit\n{PRICE}");
+    let project = Project::new(
+        "removed-generated",
+        &[
+            ("src/price.ts", &generated),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+        ],
+    )?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    assert_eq!(judged(&project)?, []);
+    project.write("src/price.ts", &generated.replace("10", "20"))?;
+    let other = "test(\"other\", () => expect(1).toBe(1));\n";
+    project.write("src/price.test.ts", &[HEAD, other].concat())?;
+    assert_eq!(judged(&project)?, []);
+    let setting = |cases: &[&str]| {
+        [
+            HEAD,
+            "import { price } from \"../vite.config\";\n",
+            &cases.concat(),
+        ]
+        .concat()
+    };
+    let project = Project::new(
+        "removed-setting",
+        &[
+            ("vite.config.ts", PRICE),
+            ("src/price.test.ts", &setting(&[BULK, EDGE])),
+        ],
+    )?;
+    project.write("src/price.test.ts", &setting(&[BULK]))?;
+    project.write("vite.config.ts", &format!("{PRICE}export default {{}};\n"))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
+#[test]
+fn a_name_of_a_module_with_old_exports_is_not_gone() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let price =
+        "function price(count) {\n  return count > 10 ? 1 : 2;\n}\nmodule.exports = { price };\n";
+    let project = Project::new(
+        "removed-old-exports",
+        &[
+            ("src/price.cjs", price),
+            (
+                "src/price.test.ts",
+                &file(&[BULK, EDGE]).replace("./price", "./price.cjs"),
+            ),
+        ],
+    )?;
+    project.write(
+        "src/price.test.ts",
+        &file(&[BULK]).replace("./price", "./price.cjs"),
+    )?;
+    let message = "edge price: no test that stays catches src/price.cjs:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
     );
     Ok(())
 }

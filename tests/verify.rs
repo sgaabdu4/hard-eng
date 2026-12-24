@@ -636,6 +636,34 @@ fn a_package_can_lose_its_last_tests_only_with_the_code_that_they_test()
     Ok(())
 }
 
+/// `start.ts` starts `main.ts` as a program or imports it; only `start.ts` leaves with the test.
+#[test]
+fn a_package_cannot_lose_its_last_tests_when_code_that_they_ran_through_other_code_stays()
+-> Result<(), Box<dyn Error>> {
+    let starts = [
+        "import { spawnSync } from \"node:child_process\";\n\nexport const start = (): number | null =>\n  spawnSync(\"bun\", [`${import.meta.dir}/main.ts`]).status;\n",
+        "import { main } from \"./main\";\n\nexport const start = (): number => main() - 1;\n",
+    ];
+    for (number, start) in starts.into_iter().enumerate() {
+        let mut repo = ready(&format!("verify-started-{number}"))?;
+        let folder = repo.root.join("packages/app-two/src");
+        fs::remove_dir_all(&folder)?;
+        let tested = "import { expect, test } from \"bun:test\";\nimport { start } from \"./start\";\n\ntest(\"start\", () => {\n  expect(start()).toBe(0);\n});\n";
+        put(&folder, "main.ts", "export const main = (): number => 1;\n")?;
+        put(&folder, "start.ts", start)?;
+        put(&folder, "start.test.ts", tested)?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-q", "-m", "one feature"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        fs::remove_file(folder.join("start.test.ts"))?;
+        fs::remove_file(folder.join("start.ts"))?;
+        let out = repo.run("verify")?;
+        assert_eq!(out.status.code(), Some(1), "{number}");
+        assert!(text(&out.stderr).contains("packages/app-two"));
+    }
+    Ok(())
+}
+
 #[test]
 fn a_test_sees_the_same_clock_zone_whatever_the_machine_has() -> Result<(), Box<dyn Error>> {
     let repo = ready("verify-zone")?;

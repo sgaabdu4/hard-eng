@@ -305,3 +305,46 @@ fn a_fault_that_eats_memory_is_stopped_long_before_the_time_limit() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn a_test_that_reaches_the_code_in_a_way_that_no_import_shows_is_asked_too() -> Fine {
+    let source = "export const one = true;\nconsole.log(one);\n";
+    let program = "import { expect, test } from \"bun:test\";\nimport { spawnSync } from \"node:child_process\";\ntest(\"says\", () => {\n  const out = spawnSync(process.execPath, [`${import.meta.dir}/check.ts`]);\n  expect(String(out.stdout)).toBe(\"true\\n\");\n});\n";
+    let project = added("planted-program", "src/check.ts", source, program)?;
+    let killed = "hard-eng faults: 2 planted in the changed lines: 2 killed, 0 survived, 0 not judged\n\
+         This report blocks nothing.\n";
+    assert_eq!(report(&project)?, killed);
+    let loose = "import { expect, test } from \"bun:test\";\nimport { one } from \"./check\";\ntest(\"loose\", () => expect(one).toBeDefined());\n";
+    let computed = "import { expect, test } from \"bun:test\";\nconst file = [\"./ch\", \"eck\"].join(\"\");\ntest(\"one\", async () => expect((await import(file)).one).toBe(true));\n";
+    let project = added(
+        "planted-computed",
+        "src/check.ts",
+        "export const one = true;\n",
+        loose,
+    )?;
+    project.write("src/computed.test.ts", computed)?;
+    assert_eq!(
+        report(&project)?,
+        "hard-eng faults: 1 planted in the changed lines: 1 killed, 0 survived, 0 not judged\n\
+         This report blocks nothing.\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_fault_that_makes_a_test_disappear_is_not_judged() -> Fine {
+    let test = "import { expect, test } from \"bun:test\";\nimport { one } from \"./check\";\ntest(\"a\", () => expect(1).toBe(1));\nif (one) test(\"b\", () => expect(1).toBe(1));\n";
+    let project = added(
+        "planted-fewer",
+        "src/check.ts",
+        "export const one = true;\n",
+        test,
+    )?;
+    assert_eq!(
+        report(&project)?,
+        "hard-eng faults: 1 planted in the changed lines: 0 killed, 0 survived, 1 not judged\n\
+         not judged: src/check.ts:1:20 `true` becomes `false`: other tests ran than without a fault\n\
+         This report blocks nothing.\n"
+    );
+    Ok(())
+}

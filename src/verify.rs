@@ -160,49 +160,88 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
     Ok(found)
 }
 
-/// All code that the lost tests of a package import is deleted, and no new code took its place. Then nothing is left that they could test.
+/// All code of the project that the lost tests of a package run is deleted, and no new code took its place. Then nothing is left that they could test.
 fn went_with_its_code(
     loaded: &work::Loaded,
     package: &str,
     was_played: &dyn Fn(&String) -> bool,
 ) -> Result<bool, CheckError> {
     let files: BTreeSet<String> = loaded.base_files.iter().cloned().collect();
-    let lost: Vec<&str> = files
+    let mut next: BTreeSet<String> = files
         .iter()
         .filter(|file| {
             is_counted_test(package, file)
                 && owns(&loaded.base_packages, package, file)
                 && !was_played(file)
         })
-        .map(String::as_str)
+        .cloned()
         .collect();
-    if !lost.iter().all(|file| crate::tsc::is_source(file)) {
+    if !next.iter().all(|file| crate::tsc::is_source(file)) {
         return Ok(false);
     }
-    let texts = git::bytes_at(&loaded.root, &loaded.base, &lost)?;
-    let Ok(texts) = texts
-        .into_iter()
-        .map(String::from_utf8)
-        .collect::<Result<Vec<_>, _>>()
-    else {
-        return Ok(false);
+    let mut used = next.clone();
+    let tests = used.len();
+    let stays: BTreeSet<String> = files
+        .iter()
+        .filter(|file| {
+            loaded.listed.contains(*file) && work::is_own_source(file) && !is_test_file(file)
+        })
+        .cloned()
+        .collect();
+    let has_code = |file: &String| {
+        let text = loaded.text(file);
+        text.is_none_or(|text| crate::test_rules::statement_lines(file, text.as_bytes()) > 0)
     };
-    let scripts: BTreeMap<String, String> =
-        lost.into_iter().map(str::to_owned).zip(texts).collect();
     let manifests = work::TempFolder::create("hard-eng-base-manifests")?;
     git::write_base_manifests(&loaded.root, &loaded.base, manifests.path())?;
-    let Some(used) = graph::named_by(manifests.path(), &files, &scripts) else {
-        return Ok(false);
-    };
-    let name = |file: &str| file.rsplit('/').next().unwrap_or(file).to_owned();
-    let names: BTreeSet<String> = used.iter().map(|file| name(file)).collect();
+    while !next.is_empty() {
+        let names: Vec<&str> = next.iter().map(String::as_str).collect();
+        let texts = git::bytes_at(&loaded.root, &loaded.base, &names)?;
+        let Ok(texts) = texts
+            .into_iter()
+            .map(String::from_utf8)
+            .collect::<Result<Vec<_>, _>>()
+        else {
+            return Ok(false);
+        };
+        // A test can start a file as a program, with its name in a text.
+        let started = stays
+            .iter()
+            .filter(|file| texts.iter().any(|text| tells(text, file)));
+        if started.into_iter().any(has_code) {
+            return Ok(false);
+        }
+        let scripts: BTreeMap<String, String> = next.into_iter().zip(texts).collect();
+        let Some(named) = graph::named_by(manifests.path(), &files, &scripts) else {
+            return Ok(false);
+        };
+        if named.intersection(&stays).any(has_code) {
+            return Ok(false);
+        }
+        next = named.difference(&used).cloned().collect();
+        used.extend(next.iter().cloned());
+        next.retain(|file| crate::tsc::is_source(file));
+    }
+    let names: BTreeSet<&str> = used.iter().map(|file| work::base_name(file)).collect();
     let is_replaced = loaded.listed.iter().any(|file| {
         !files.contains(file)
             && work::is_own_source(file)
-            && (owns(&loaded.head_packages, package, file) || names.contains(&name(file)))
+            && (owns(&loaded.head_packages, package, file) || names.contains(work::base_name(file)))
     });
-    let is_deleted = |file: &String| !loaded.listed.contains(file);
-    Ok(!used.is_empty() && used.iter().all(is_deleted) && !is_replaced)
+    Ok(used.len() > tests && !is_replaced)
+}
+
+/// The name of `file` stands in `text` as a whole word.
+fn tells(text: &str, file: &str) -> bool {
+    let name = work::base_name(file);
+    let is_part = |letter: char| letter.is_alphanumeric() || matches!(letter, '-' | '_' | '.');
+    text.match_indices(name).any(|(at, _)| {
+        let before = text.get(..at).and_then(|part| part.chars().next_back());
+        let after = text
+            .get(at + name.len()..)
+            .and_then(|part| part.chars().next());
+        !before.is_some_and(is_part) && !after.is_some_and(is_part)
+    })
 }
 
 pub(crate) fn played_at_base(loaded: &work::Loaded) -> BTreeSet<String> {
@@ -695,9 +734,9 @@ fn verify_changed(
         Err(cause) => Some(cause.clone()),
     };
     let save_rules = match &rules {
-        Some(test_rules::Answer::Done { job, hit: false }) if job.outcome == Outcome::Pass => {
-            Some(job)
-        }
+        Some(test_rules::Answer::Done {
+            job, hit: false, ..
+        }) if job.outcome == Outcome::Pass => Some(job),
         _ => None,
     };
     let note = reuse.finish(
@@ -737,7 +776,8 @@ fn verify_changed(
     let mut finished = vec![(tested, reuse.hit), (covered, coverage_hit)];
     let mut not_run = None;
     match rules {
-        Some(test_rules::Answer::Done { job, hit }) => {
+        Some(test_rules::Answer::Done { job, hit, note }) => {
+            not_run = note;
             ledger.note_failure(&job);
             finished.push((job, hit));
         }
