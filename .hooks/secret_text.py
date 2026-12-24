@@ -382,13 +382,20 @@ def one_piece_keys(
 
 
 HOME_PATH_RE: re.Pattern[str] | None = None
+LINK_OR_VARIABLE_RE: re.Pattern[str] | None = None
 PLACEHOLDER_ACCOUNTS = frozenset({"user", "username", "you", "yourname", "name"})
 SHARED_ACCOUNTS = frozenset({"linuxbrew", "node", "runner", "Shared", "Public"})
-LINK_OR_VARIABLE = (
-    r"(?:\]\(<?|^\s{0,3}\[[^\]]+\]:\s*<?|\b(?:href|src)=[\"']"
-    r"|\{[^{}]*\}\}?|\$\([^()]*\)|%\w+%)$"
-)
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".mdx")
+
+
+def after_link_or_variable(before: str) -> bool:
+    global LINK_OR_VARIABLE_RE
+    if LINK_OR_VARIABLE_RE is None:
+        LINK_OR_VARIABLE_RE = re.compile(
+            r"(?:\]\(<?|^\s{0,3}\[[^\]]+\]:\s*<?|\b(?:href|src)=[\"']"
+            r"|\{[^{}]*\}\}?|\$\([^()]*\)|%\w+%)$"
+        )
+    return bool(LINK_OR_VARIABLE_RE.search(before))
 
 
 def passing_home(line: str, found: re.Match[str], document: bool) -> bool:
@@ -399,7 +406,8 @@ def passing_home(line: str, found: re.Match[str], document: bool) -> bool:
     return (
         account in PLACEHOLDER_ACCOUNTS
         or account in SHARED_ACCOUNTS
-        or bool(found[1] and re.search(LINK_OR_VARIABLE, line[: found.start()]))
+        or bool(found[1])
+        and after_link_or_variable(line[: found.start()])
     )
 
 

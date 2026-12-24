@@ -29,6 +29,28 @@ def reached(rows: dict[str, list[str]], tips: list[str]) -> set[str]:
     return found
 
 
+def read_log(
+    log: str, published: set[str]
+) -> tuple[list[tuple[list[str], str]], set[str], set[str]]:
+    """The commits of the one log read: each with its text, then those that HEAD reaches and those that a `published` branch reaches."""
+    entries: list[tuple[list[str], str]] = []
+    rows: dict[str, list[str]] = {}
+    heads: list[str] = []
+    public: list[str] = []
+    for entry in filter(None, log.split("\x1e")):
+        header, _, text = entry.partition("\n")
+        *fields, parents, names = header.split("\x1f")
+        commit = fields[-1]
+        entries.append((fields, text))
+        rows[commit] = parents.split()
+        decorations = names.split(", ")
+        if "HEAD" in decorations:
+            heads.append(commit)
+        if not published.isdisjoint(decorations):
+            public.append(commit)
+    return entries, reached(rows, heads), reached(rows, public)
+
+
 def validate_attribution(root: Path, base: str | None = None) -> None:
     import plans
     from agent_hooks import attribution_off, reject_attribution
@@ -68,23 +90,9 @@ def validate_attribution(root: Path, base: str | None = None) -> None:
         raise ValueError(
             "Cannot verify commit attribution; fetch or supply a valid Git --base"
         ) from error
-    entries: list[tuple[list[str], str]] = []
-    rows: dict[str, list[str]] = {}
-    heads: list[str] = []
-    public: list[str] = []
-    for entry in filter(None, log.split("\x1e")):
-        header, _, text = entry.partition("\n")
-        fields = header.split("\x1f")
-        _, _, _, commit, parents, names = fields
-        entries.append((fields, text))
-        rows[commit] = parents.split()
-        if "HEAD" in names.split(", "):
-            heads.append(commit)
-        if set(published) & set(names.split(", ")):
-            public.append(commit)
-    branch, old = reached(rows, heads), reached(rows, public)
+    entries, branch, old = read_log(log, set(published))
     paths: list[str] = []
-    for (revision, author, committer, commit, _, _), text in entries:
+    for (revision, author, committer, commit), text in entries:
         if commit not in branch:
             continue
         if any(CLAUDE_EMAIL.fullmatch(email) for email in (author, committer)):
