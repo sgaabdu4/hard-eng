@@ -537,8 +537,8 @@ def shows(step: Callable[..., str], selector: str, limit: int) -> bool:
 def past_loading_view(
     step: Callable[..., str], held: Held, landed: str, width: int
 ) -> str:
-    """Where the loaded page landed once it is past the held loading view. Only a data request that is open now and stays open through the wait, with the held text and a loading mark or skeleton bone of the held page, keeps no image; a request that ends and is sent again proves nothing."""
-    from ui_held_view import LOADED, PAGE_TEXT
+    """Where the loaded page landed once it is past the held loading view. Only a data request that is open now and stays open through the wait, with the held text and a mark of the held page that waits (busy, an endless animation, or a progress bar with no value), keeps no image; a request that ends and is sent again proves nothing. A finished page can hold a painted box or a goal bar beside a live channel, so those keep the image and print a note."""
+    from ui_held_view import LOADED, PAGE_TEXT, WAITS
 
     def open_in_view() -> set[tuple[str, float]]:
         marks, bones, requests = json.loads(step("eval", LOADED))
@@ -556,6 +556,12 @@ def past_loading_view(
         waiting &= open_in_view()
         if now != landed or not waiting:
             return check_settled(step, width)[0]
+    if not set(held.marks) & set(json.loads(step("eval", WAITS))):
+        print(
+            f"browser: at width {width} the page shows the text and empty boxes of its held view while a data request is open; "
+            "if a box is a skeleton, give the capture the data that the page waits for"
+        )
+        return landed
     raise ValueError(
         f"the loaded page still shows the loading view of the page with its data requests held at width {width} "
         "while a data request is still open, so no image was kept; give the capture the data that the page waits for"
