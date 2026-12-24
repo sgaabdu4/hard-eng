@@ -46,6 +46,33 @@ pub fn find(root: &Path, act: &str, scope: &str) -> Result<Answer, String> {
     })
 }
 
+/// A yes that stands, with the act and the scope of its question.
+pub(crate) struct Approved {
+    pub act: String,
+    pub scope: String,
+    pub given: Given,
+}
+
+/// Each yes of the project on an act that is wanted, in each scope.
+pub(crate) fn approved(
+    root: &Path,
+    wanted: &dyn Fn(&str) -> bool,
+) -> Result<Vec<Approved>, String> {
+    let shelf = Shelf::of(root)?;
+    let mut found = Vec::new();
+    for asked in shelf.all() {
+        let asked = asked?;
+        if wanted(&asked.question.act)
+            && let State::Answered(reply) = shelf.state(&asked)?
+            && let Answer::Yes(given) = answer(&asked.question, reply)
+        {
+            let Question { act, scope, .. } = asked.question;
+            found.push(Approved { act, scope, given });
+        }
+    }
+    Ok(found)
+}
+
 fn answer(question: &Question, reply: Reply) -> Answer {
     let option = match reply.verdict {
         Verdict::Option(number) => question.option(number),
