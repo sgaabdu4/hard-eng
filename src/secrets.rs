@@ -44,6 +44,7 @@ const RULES_FILE: &str = "rules.yml";
 /// The rule of the scanner for a password in an address.
 const ADDRESS: &str = "betterleaks.generic-credential-uri";
 const KEY_STORE: &str = "hard-eng.pkcs12-file";
+const DATABASE: &str = "hard-eng.database-address";
 const FLAGS: [&str; 14] = [
     "scan",
     "--no-validate",
@@ -434,7 +435,7 @@ pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outc
 fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Result<Places, String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
-    let (files, key_stores) = copy_changes(root, added, temp.path())?;
+    let (files, own) = copy_changes(root, added, temp.path())?;
     if files.is_empty() {
         return Ok(Places::new());
     }
@@ -450,7 +451,13 @@ fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Resul
     let status = within(command.args(args), limit)?;
     let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
     let mut places = judged(&report, status.code(), &files, temp.path())?;
-    places.extend(key_stores);
+    for (file, line, rule) in own {
+        // The scanner names most of these addresses too, by a rule of its own.
+        let is_named = places.iter().any(|one| one.0 == file && one.1 == line);
+        if rule != DATABASE || !is_named {
+            places.insert((file, line, rule));
+        }
+    }
     Ok(places)
 }
 
@@ -500,7 +507,7 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>,
         }
     }
     let mut files = Vec::new();
-    let mut key_stores = Places::new();
+    let mut own = Places::new();
     let mut budget = UNPACKED_BYTES;
     for (path, mut lines) in changed {
         let content = fs::read(root.join(path))
@@ -513,12 +520,13 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>,
         }
         let members = members.unwrap_or_default();
         if is_key_store(Path::new(path)) || members.iter().any(|member| member.is_key_store) {
-            key_stores.insert((path.to_owned(), None, KEY_STORE.to_owned()));
+            own.insert((path.to_owned(), None, KEY_STORE.to_owned()));
         }
         let members = members.into_iter().map(|member| member.content);
         let named = !packed && !has_packed_name(path);
         for bytes in std::iter::once(content).chain(members) {
             let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
+            own.extend(database_addresses(path, &text, lines.as_ref()));
             if named {
                 write(folder, &format!("p/{path}"), &text)?;
             }
@@ -538,6 +546,7 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>,
                 added: lines.clone(),
             });
             if let Some(text) = without_zeros(&text) {
+                own.extend(database_addresses(path, &text, None));
                 let copy = read_as_is(&text);
                 write(folder, &format!("n/{}", files.len()), &copy)?;
                 files.push(File {
@@ -549,7 +558,28 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>,
             }
         }
     }
-    Ok((files, key_stores))
+    Ok((files, own))
+}
+
+/// Kingfisher drops such an address when its own database code cannot read a parameter of it.
+fn database_addresses(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) -> Places {
+    (1..)
+        .zip(text.split(|byte| *byte == b'\n'))
+        .filter(|(number, line)| {
+            changed.is_none_or(|changed| changed.contains(number))
+                && address::opens_database(
+                    &str::from_utf8(line)
+                        .map_or_else(|_| line.escape_ascii().to_string(), str::to_owned),
+                )
+        })
+        .map(|(number, _)| {
+            (
+                path.to_owned(),
+                changed.map(|_| number),
+                DATABASE.to_owned(),
+            )
+        })
+        .collect()
 }
 
 fn is_key_store(path: &Path) -> bool {
