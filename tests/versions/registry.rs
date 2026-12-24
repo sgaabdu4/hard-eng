@@ -1,5 +1,6 @@
 use super::ground::{DAY, Fine, Ground, ground, stamp, text};
 use super::ws::command::bun_dir;
+use hard_eng::versions::store::{Stored, read, save};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
 use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::{ServerConfig, ServerConnection, StreamOwned};
@@ -32,7 +33,7 @@ const PROXIES: [&str; 6] = [
     "no_proxy",
 ];
 
-const RELEASES: [Release; 26] = [
+const RELEASES: [Release; 31] = [
     ("a", "1.0.0", 90, &[("t", "^1.0.0")], &[]),
     ("a", "2.0.0", 10, &[("t", "^2.0.0")], &[]),
     ("a", "2.1.0", 1, &[("t", "^2.0.0")], &[]),
@@ -59,7 +60,15 @@ const RELEASES: [Release; 26] = [
     ("young", "1.1.0", 1, &[], &[]),
     ("wide", "1.0.0", 90, &[], &[]),
     ("wide", "1.1.0", 9, &[], &[]),
+    ("deep", "1.0.0", 90, &[("low", "^1.0.0")], &[]),
+    ("deep", "2.0.0", 40, &[("low", "^1.1.0")], &[]),
+    ("low", "1.0.0", 90, &[], &[]),
+    ("low", "1.1.0", 40, &[], &[]),
+    ("low", "1.2.0", 10, &[], &[]),
 ];
+
+/// The name whose answer never ends.
+pub const ENDLESS: &str = "endless";
 
 fn table(pairs: &[(&str, &str)]) -> Value {
     let pairs = pairs.iter();
@@ -136,6 +145,13 @@ fn answer(
     let request = head(&mut tls)?;
     let name = request.split(' ').nth(1).unwrap_or_default();
     let name = name.trim_start_matches('/').to_owned();
+    if name == ENDLESS {
+        tls.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n")?;
+        let part = vec![b' '; 1 << 20];
+        loop {
+            tls.write_all(&part)?;
+        }
+    }
     let (status, body) = match package(&name, now) {
         Some(package) => ("200 OK", package.to_string()),
         None => ("404 Not Found", "{}".to_owned()),
@@ -239,28 +255,64 @@ pub fn shop(name: &str, files: &[(&str, &str)]) -> Result<Shop, Box<dyn Error>> 
         fs::copy(pinned()?, &bun)?;
     }
     fs::write(shop.ground.tools.join("trusted.pem"), trusted)?;
-    for (file, text) in files {
-        let old = ["^", "~", ">="]
-            .iter()
-            .fold(text.replace("1.x", "1.0.0"), |text, sign| {
-                text.replace(sign, "")
-            });
-        shop.ground.write(file, &old)?;
-    }
-    shop.install()?;
-    for (file, text) in files {
-        shop.ground.write(file, text)?;
-    }
-    shop.install()?;
+    shop.settle(&shop.ground.root, files)?;
     shop.ground.commit("base")?;
     shop.ground.git(&["switch", "-q", "-c", "move"])?;
     Ok(shop)
 }
 
 impl Shop {
-    fn install(&self) -> Fine {
+    /// Writes the files with each package in version 1.0.0 in the lock.
+    fn settle(&self, folder: &Path, files: &[(&str, &str)]) -> Fine {
+        let write = |file: &str, text: &str| -> Fine {
+            let file = folder.join(file);
+            fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+            Ok(fs::write(file, text)?)
+        };
+        for (file, text) in files {
+            let old = ["^", "~", ">="]
+                .iter()
+                .fold(text.replace("1.x", "1.0.0"), |text, sign| {
+                    text.replace(sign, "")
+                });
+            write(file, &old)?;
+        }
+        self.install(folder)?;
+        for (file, text) in files {
+            write(file, text)?;
+        }
+        self.install(folder)
+    }
+
+    /// Puts this script before Bun. It finds Bun in `$here/real/bun`.
+    pub fn before_bun(&self, script: &str) -> Fine {
         let tools = &self.ground.tools;
-        let mut command = hard_eng::work::tool_command(&tools.join("bun"), &self.ground.root);
+        fs::create_dir(tools.join("real"))?;
+        fs::rename(tools.join("bun"), tools.join("real/bun"))?;
+        let script = format!(
+            "#!/bin/bash\nhere=$(dirname \"$0\")\n{script}\nexec \"$here/real/bun\" \"$@\"\n"
+        );
+        self.ground.executable(&tools.join("bun"), &script)
+    }
+
+    /// Stores the fault `GHSA-1` for the version 1.0.0 of a package and none for this release.
+    pub fn faulty(&self, name: &str, repair: &str) -> Fine {
+        let folder = self.ground.xdg.join("hard-eng/versions");
+        let file = fs::read_dir(folder)?.next().ok_or("no copy")??.path();
+        let Stored::Copy(mut copy) = read(&file) else {
+            return Err("no copy".into());
+        };
+        let known = copy.names.get_mut(&format!("package {name}"));
+        let known = known.ok_or("not asked")?.as_mut();
+        let known = known.map_err(|why| why.clone())?;
+        known.judged = ["1.0.0".to_owned(), repair.to_owned()].into();
+        known.faults = [("1.0.0".to_owned(), ["GHSA-1".to_owned()].into())].into();
+        Ok(save(&file, &copy)?)
+    }
+
+    fn install(&self, folder: &Path) -> Fine {
+        let tools = &self.ground.tools;
+        let mut command = hard_eng::work::tool_command(&tools.join("bun"), folder);
         self.registry.route(&mut command, tools);
         let out = command
             .args(["install", "--lockfile-only", "--ignore-scripts"])
@@ -312,4 +364,57 @@ impl Shop {
             .filter_map(|line| line.split_whitespace().nth(1));
         Ok(files.map(str::to_owned).collect())
     }
+}
+
+/// A registry of the project on this machine. It notes the first line of each request.
+fn plain() -> Result<(String, Arc<Mutex<Vec<String>>>), Box<dyn Error>> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let address = format!("http://{}/", listener.local_addr()?);
+    let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+    let notes = Arc::clone(&asked);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().map_while(Result::ok) {
+            let Ok(request) = head(&mut stream) else {
+                continue;
+            };
+            let first = request.lines().next().unwrap_or_default().to_owned();
+            notes
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(first);
+            if let Err(error) = stream.write_all(
+                b"HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+            ) {
+                eprintln!("the plain registry closed a connection: {error}");
+            }
+        }
+    });
+    Ok((address, asked))
+}
+
+#[test]
+fn the_made_up_name_stays_on_the_machine_also_with_an_exception_from_the_proxy() -> Fine {
+    let shop = shop(
+        "no-proxy",
+        &[("package.json", "{\"dependencies\": {\"a\": \"1.0.0\"}}")],
+    )?;
+    let (address, asked) = plain()?;
+    shop.ground
+        .write(".npmrc", &format!("registry={address}\n"))?;
+    let out = shop
+        .command(&["refresh"])?
+        .env("NO_PROXY", "127.0.0.1")
+        .env("no_proxy", "127.0.0.1")
+        .output()?;
+    let asked = asked.lock().unwrap_or_else(PoisonError::into_inner);
+    let all = super::ground::said(&out);
+    assert!(
+        asked.iter().any(|line| line.starts_with("GET /a ")),
+        "{asked:?}: {all}"
+    );
+    assert!(
+        !asked.iter().any(|line| line.contains("registry")),
+        "{asked:?}: {all}"
+    );
+    Ok(())
 }

@@ -274,3 +274,18 @@ fn a_list_of_known_faults_that_is_too_old_is_told_and_stops_no_name() -> Fine {
     assert!(ground.stored()?.no_faults.is_some());
     Ok(())
 }
+
+#[test]
+fn a_name_that_starts_like_a_flag_is_not_given_to_bun() -> Fine {
+    let ground = project("flag", &[("-g", "1.0.0"), ("good", "1.0.0")])?;
+    for name in ["-g", "good"] {
+        ground.answers(name, "1.0.0", &[("1.0.0", MIDNIGHT - 90 * DAY)])?;
+    }
+    let all = said(&ground.refresh()?);
+    assert!(
+        all.contains("not known: package -g: its name starts like a flag"),
+        "{all}"
+    );
+    assert_eq!(ground.asked()?, ["good"]);
+    Ok(())
+}

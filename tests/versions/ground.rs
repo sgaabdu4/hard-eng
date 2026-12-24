@@ -33,6 +33,7 @@ ls "$here/running" | wc -l >> "$here/at-once"
 sleep 0.02
 rmdir "$here/running/$$"
 answer="$here/answers/${2//\//+}"
+[ -f "$answer.runs" ] && . "$answer.runs"
 [ -f "$answer.fails" ] && { cat "$answer.fails" >&2; exit 1; }
 cat "$answer"
 "#;

@@ -1,6 +1,5 @@
 use super::ground::{DAY, Fine, said, text};
 use super::registry::{Shop, shop};
-use hard_eng::versions::store::{Stored, read, save};
 use std::fs;
 
 const ROOT: &str = r#"{
@@ -18,6 +17,19 @@ const APP: &str = r#"{"name": "app", "dependencies": {"a": "~1.0.0", "by-catalog
 
 fn one(dependencies: &str) -> String {
     format!("{{ \"name\": \"root\", \"dependencies\": {{ {dependencies} }} }}\n")
+}
+
+/// Commits a hold of five days.
+fn hold(shop: &Shop, kind: &str, name: &str, version: &str) -> Fine {
+    let until = super::ground::stamp(shop.now + 5 * DAY);
+    let hold = serde_json::json!({ "holds": [{
+        "kind": kind, "name": name, "version": version,
+        "until": until.get(..10), "reason": "a fault of ours",
+    }] });
+    shop.ground
+        .write("hard-eng.holds.json", &hold.to_string())?;
+    shop.ground.commit("hold")?;
+    Ok(())
 }
 
 /// Runs `version-only` against the last commit.
@@ -207,14 +219,7 @@ fn a_dirty_tree_the_default_branch_and_no_branch_are_refused() -> Fine {
 fn a_held_release_is_not_taken_by_the_range_that_allows_it() -> Fine {
     let root = one(r#""steps": "^1.0.0""#);
     let shop = shop("move-held", &[("package.json", &root)])?;
-    let until = super::ground::stamp(shop.now + 5 * DAY);
-    let hold = serde_json::json!({ "holds": [{
-        "kind": "package", "name": "steps", "version": "1.2.0",
-        "until": until.get(..10), "reason": "a fault of ours",
-    }] });
-    shop.ground
-        .write("hard-eng.holds.json", &hold.to_string())?;
-    shop.ground.commit("hold")?;
+    hold(&shop, "package", "steps", "1.2.0")?;
     shop.refreshed()?;
     let out = shop.run(&["move"])?;
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
@@ -228,16 +233,7 @@ fn a_repair_of_a_known_fault_moves_before_it_is_three_days_old() -> Fine {
     let root = one(r#""young": "^1.0.0""#);
     let shop = shop("move-fault", &[("package.json", &root)])?;
     shop.refreshed()?;
-    let folder = shop.ground.xdg.join("hard-eng/versions");
-    let file = fs::read_dir(folder)?.next().ok_or("no copy")??.path();
-    let Stored::Copy(mut copy) = read(&file) else {
-        return Err("no copy".into());
-    };
-    let known = copy.names.get_mut("package young").ok_or("not asked")?;
-    let known = known.as_mut().map_err(|why| why.clone())?;
-    known.judged = ["1.0.0".to_owned(), "1.1.0".to_owned()].into();
-    known.faults = [("1.0.0".to_owned(), ["GHSA-1".to_owned()].into())].into();
-    save(&file, &copy)?;
+    shop.faulty("young", "1.1.0")?;
     let out = shop.run(&["move"])?;
     assert_eq!(out.status.code(), Some(0), "{}", said(&out));
     assert!(shop.read("bun.lock")?.contains("young@1.1.0"));
@@ -286,5 +282,45 @@ fn the_words_of_bun_are_cut_and_show_no_password() -> Fine {
             shown.concat()
         )
     );
+    Ok(())
+}
+
+#[test]
+fn a_place_that_has_a_higher_version_keeps_it() -> Fine {
+    let root =
+        one(r#""a": "^1.0.0""#).replace("{ \"name\"", "{ \"workspaces\": [\"apps/*\"], \"name\"");
+    let app = r#"{"name": "app", "dependencies": {"a": "2.1.0"}}"#;
+    let shop = shop(
+        "move-higher",
+        &[("package.json", &root), ("apps/app/package.json", app)],
+    )?;
+    shop.refreshed()?;
+    let out = shop.run(&["move"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out));
+    assert_eq!(shop.read("package.json")?, root.replace("^1.0.0", "^2.0.0"));
+    assert_eq!(shop.read("apps/app/package.json")?, app);
+    assert!(shop.read("bun.lock")?.contains("a@2.1.0"));
+    Ok(())
+}
+
+#[test]
+fn an_install_that_leaves_the_old_version_in_the_lock_is_no_move() -> Fine {
+    let root = one(r#""a": "^1.0.0""#);
+    let shop = shop("move-idle", &[("package.json", &root)])?;
+    shop.refreshed()?;
+    // This Bun writes the new range into the lock and keeps the old version.
+    shop.before_bun(
+        r#"new=$(grep -o '"a": "[^"]*"' package.json)
+sed -i "s/^\( *\)\"a\": \"[^\"]*\"/\1$new/" bun.lock
+[ "$1" = install ] && exit 0"#,
+    )?;
+    let out = shop.run(&["move"])?;
+    let all = said(&out);
+    assert_eq!(out.status.code(), Some(1), "{all}");
+    assert!(
+        all.contains("  bun.lock still holds a 1.0.0 after the install"),
+        "{all}"
+    );
+    assert!(shop.changed()?.is_empty());
     Ok(())
 }
