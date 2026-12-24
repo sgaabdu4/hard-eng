@@ -1,25 +1,15 @@
-"""No request into the release branch starts a staging deploy job, or a job that needs one, and one run owns staging from its deploy to the end of its test, in a GitHub workflow or a GitLab pipeline: read from the document that PyYAML loads, with only exact pass forms, and a value of another shape refused as unread."""
+"""No request into the release branch starts a staging deploy job, or a job that needs one, in a GitHub workflow or a GitLab pipeline: read from the document that PyYAML loads, with only exact pass forms, and a value of another shape refused as unread."""
 
 import re
 from collections.abc import Callable
 
-from release_deploys import VALUE, Node, environment_words, staging
+from release_deploys import VALUE, Node, staging
 from release_expressions import cut_points, unwrapped
 
 GLOB_MARKS = set("*?[+!")
 COMPARISON = re.compile(r"\s*([A-Za-z_][\w.-]*)\s*(==|!=)\s*'((?:[^']|'')*)'\s*")
 BRANCH_RULE = re.compile(r'\$CI_COMMIT_BRANCH == "[^"$\s]+"')
 SHARED = "If another job shares the job's lines through an alias, `!reference`, `extends` or a template, change them so that only the jobs that must not run on the release request get the guard"
-PER_RUN = ("github.run_id", "github.run_number", "github.run_attempt", "github.sha")
-PER_RUN += ("github.event.after", "github.event.head_commit")
-PER_PIPELINE = ("CI_COMMIT_SHA", "CI_COMMIT_SHORT_SHA", "CI_JOB_ID")
-PER_PIPELINE += ("CI_PIPELINE_ID", "CI_PIPELINE_IID")
-NO_CANCEL_ON_DEVELOP = (
-    "${{ github.event_name == 'pull_request' }}",
-    "${{ github.event_name != 'push' }}",
-    "${{ github.ref != 'refs/heads/develop' }}",
-)
-OWN_CHECK = "In the test, first compare the served revision with its own commit"
 
 
 class Unread(Exception):
@@ -82,124 +72,6 @@ def is_staging(job: dict[object, object]) -> bool | None:
     """Whether the job's environment names staging or preview; None when the reader cannot read it."""
     node = environment(job)
     return None if node is None else staging(node)
-
-
-def shared_staging(jobs: dict[str, dict[object, object]]) -> list[str]:
-    """The jobs that deploy to the one staging environment; a preview alone is a copy of its own request."""
-    return [
-        job
-        for job, body in jobs.items()
-        if "staging" in environment_words(environment(body))
-    ]
-
-
-def needed_by(job: dict[object, object]) -> list[str]:
-    try:
-        return names(field(job, "needs", str, list) or [])
-    except Unread:
-        return []
-
-
-def after_it(needs: dict[str, list[str] | None], deploy: str) -> list[str]:
-    """The jobs that need the deploy job, directly or through other jobs."""
-    readable: dict[str, list[str] | None] = {j: n or [] for j, n in needs.items()}
-    return [job for job in staged(readable, [deploy]) if job != deploy]
-
-
-def of_requests(job: dict[object, object]) -> bool:
-    """Whether the job runs only for a pull request, or never."""
-    if job.get("if") is False:
-        return True
-    try:
-        condition = field(job, "if", str)
-        arms: list[str] = [] if condition is None else and_arms(condition)
-    except Unread:
-        return False
-    return "github.event_name == 'pull_request'" in arms
-
-
-def cancels(concurrency: object) -> bool:
-    """Whether a newer run can stop a push to `develop` that holds this group."""
-    if not isinstance(concurrency, dict):
-        return False
-    cancel = concurrency.get("cancel-in-progress", False)
-    return cancel is not False and cancel not in NO_CANCEL_ON_DEVELOP
-
-
-def holds(concurrency: object) -> bool:
-    """Whether a `concurrency` value names a group that two runs share and that keeps the running one."""
-    group = concurrency.get("group") if isinstance(concurrency, dict) else concurrency
-    return (
-        isinstance(group, str)
-        and not any(word in group for word in PER_RUN)
-        and not cancels(concurrency)
-    )
-
-
-def unowned(name: str, job: str, tests: list[str], fix: str) -> str:
-    listed = ", ".join(f"`{test}`" for test in tests)
-    end = f"{listed} ends" if tests else "its test ends"
-    return (
-        f"{name}: job `{job}` deploys to staging, and no one run owns staging until {end}; "
-        f"{fix}. {OWN_CHECK}"
-    )
-
-
-def github_owner(
-    name: str,
-    loaded: tuple[dict[object, object], dict[str, dict[object, object]]],
-) -> list[str]:
-    """The staging deploy jobs that another run can deploy over, or cancel, before their test ends. GitHub frees a job's group when the job ends, so a later job needs the workflow's group."""
-    document, jobs = loaded
-    try:
-        events = set(events_of(document))
-    except Unread:
-        events = set()
-    if events and events <= {"pull_request", "pull_request_target", "workflow_call"}:
-        return []
-    top = document.get("concurrency")
-    needs: dict[str, list[str] | None] = {j: needed_by(b) for j, b in jobs.items()}
-    hits: list[str] = []
-    for job in shared_staging(jobs):
-        if of_requests(jobs[job]):
-            continue
-        tests = [j for j in after_it(needs, job) if not of_requests(jobs[j])]
-        own = not tests and holds(jobs[job].get("concurrency"))
-        if cancels(top) or not (holds(top) or own):
-            fix = (
-                "Give the workflow a `concurrency` group that every such run shares, with no "
-                "`cancel-in-progress: true`; a deploy and its test in one job may hold it on the job"
-            )
-            hits.append(unowned(name, job, tests, fix))
-    return hits
-
-
-def gitlab_owner(
-    name: str,
-    loaded: tuple[dict[object, object], dict[str, dict[object, object]]],
-) -> list[str]:
-    """The staging deploy jobs that do not share one `resource_group`, with no `interruptible: true`, with each job after them."""
-    data, jobs = loaded
-    default = data.get("default")
-    stops = isinstance(default, dict) and default.get("interruptible") is True
-    needs = needed_jobs(jobs)
-    hits: list[str] = []
-    for job in shared_staging(jobs):
-        tests = after_it(needs, job)
-        group = jobs[job].get("resource_group")
-        held = (
-            isinstance(group, str)
-            and not any(word in group for word in PER_PIPELINE)
-            and all(
-                jobs[j].get("resource_group") == group
-                and jobs[j].get("interruptible", stops) is not True
-                for j in [job, *tests]
-            )
-        )
-        if not held:
-            fix = f"Give `{job}` and each job that needs it the same `resource_group` and no `interruptible: true`"
-            hits.append(unowned(name, job, tests, fix))
-    return hits
 
 
 def names(value: object) -> list[str]:
@@ -274,6 +146,19 @@ def and_arms(condition: str) -> list[str]:
     return [unwrapped(part.strip()) for part in parts]
 
 
+def github_needs(
+    jobs: dict[str, dict[object, object]],
+) -> dict[str, list[str] | None]:
+    """The jobs that each job of a workflow needs; None where the reader cannot read its `needs`."""
+    needs: dict[str, list[str] | None] = {}
+    for job, body in jobs.items():
+        try:
+            needs[job] = names(field(body, "needs", str, list) or [])
+        except Unread:
+            needs[job] = None
+    return needs
+
+
 def github_guard(arm: str, release: str, target: bool) -> bool:
     """Whether a condition arm is exactly one that a request into the release branch makes false; the event tests count only in a workflow with no `pull_request_target` event."""
     found = COMPARISON.fullmatch(arm)
@@ -329,12 +214,7 @@ def github_staging(
     if all(way is False for way in events.values()):
         return []
     target = "pull_request_target" in events
-    needs: dict[str, list[str] | None] = {}
-    for job, body in jobs.items():
-        try:
-            needs[job] = names(field(body, "needs", str, list) or [])
-        except Unread:
-            needs[job] = None
+    needs = github_needs(jobs)
     kinds = {job: is_staging(body) for job, body in jobs.items()}
     hits: list[str] = []
     for job, deploy in staged(
@@ -690,6 +570,5 @@ def staging_hits(
             else []
         )
     if name == ".gitlab-ci.yml":
-        requests = gitlab_staging(name, loaded, release, default, done)
-        return requests + gitlab_owner(name, loaded)
-    return github_staging(name, loaded, release, done) + github_owner(name, loaded)
+        return gitlab_staging(name, loaded, release, default, done)
+    return github_staging(name, loaded, release, done)

@@ -21,6 +21,19 @@ LIST_ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)])(?:\s|$)")
 TABLE_RULE = re.compile(r"\|?[ \t]*:?-+:?[ \t]*\|[ \t|:-]*")
 FORM_LINE = re.compile(r"(?:Undo|Not checked|Before|After|UI appearance):")
 NOT_PROSE = ("#", "|", ">", "<")
+IMAGE = re.compile(
+    r"!\[[^\]\n]*\](?:\([^)\n]*\)|\[[^\]\n]*\])|<img\b[^>\n]*>", re.IGNORECASE
+)
+CLOSING = r"(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?|refs?)"
+# A line that GitHub shows apart from the line before it, by the way it starts.
+OWN_LINE = re.compile(
+    rf"\*\*|__|•|[A-Za-z][A-Za-z0-9-]*:(?:\s|$)|(?i:{CLOSING}):?\s+(?:[\w./-]*#\d|https?://)"
+)
+ISSUE_LIST = re.compile(
+    rf"(?:(?:{CLOSING}|and)?:?[\s,;&]*(?:[\w.-]+/[\w.-]+)?#\d+[\s,;.]*)+", re.IGNORECASE
+)
+# A shorter line was not wrapped, so the next line starts a sentence.
+SHORT_LINE = 60
 
 
 def blank(match: re.Match[str]) -> str:
@@ -56,21 +69,24 @@ def _visible(body: str) -> str:
     return LINK_TARGET.sub("]()", _hide_details(text))
 
 
-def _paragraphs(visible: str) -> Iterator[tuple[int, str]]:
-    """The first line number and the joined text of each prose paragraph: no heading, quote, table, list item with its following lines, indented code or form line."""
+def _paragraphs(visible: str) -> Iterator[tuple[int, list[str]]]:
+    """The first line number and the parts of each prose paragraph: no heading, quote, table, list item with its following lines, issue list, indented code or form line. A new part starts after a short line, and a new paragraph at a line that starts as its own."""
     start = 0
     lines: list[str] = []
-    held = blank_before = False
+    held = blank_before = short = False
     for number, line in enumerate([*visible.split("\n"), ""], 1):
         text = line.strip()
         if TABLE_RULE.fullmatch(text):
-            lines.clear()
+            lines = []
             held = True
             continue
         unmarked = BOLD.sub("", text)
         item = LIST_ITEM.match(text)
         prose = bool(text) and not (
-            item or text.startswith(NOT_PROSE) or FORM_LINE.match(unmarked)
+            item
+            or text.startswith(NOT_PROSE)
+            or FORM_LINE.match(unmarked)
+            or ISSUE_LIST.fullmatch(unmarked)
         )
         if held and prose and (line[:1] in " \t" or not blank_before):
             continue
@@ -78,12 +94,20 @@ def _paragraphs(visible: str) -> Iterator[tuple[int, str]]:
             continue
         blank_before = not text
         if prose:
-            start = start if lines else number
-            lines.append(unmarked)
+            if lines and OWN_LINE.match(text):
+                yield start, lines
+                lines = []
+            if not lines:
+                start, lines = number, [unmarked]
+            elif short:
+                lines.append(unmarked)
+            else:
+                lines[-1] += f" {unmarked}"
+            short = len(text) < SHORT_LINE
             held = False
             continue
         if lines:
-            yield start, " ".join(lines)
+            yield start, lines
             lines = []
         held = bool(item) or (held and not text)
 
@@ -91,8 +115,12 @@ def _paragraphs(visible: str) -> Iterator[tuple[int, str]]:
 def _sentence_problems(visible: str) -> list[str]:
     """Name each sentence and each paragraph over its limit, by the sentence measure of the screen text rule; inline code counts as one word."""
     problems: list[str] = []
-    for number, paragraph in _paragraphs(visible):
-        sentences = sentences_of(INLINE_CODE.sub(SLOT, paragraph))
+    for number, parts in _paragraphs(IMAGE.sub("", visible)):
+        sentences = [
+            sentence
+            for part in parts
+            for sentence in sentences_of(INLINE_CODE.sub(SLOT, part))
+        ]
         for words, sentence in sentences:
             if words > MAX_SENTENCE_WORDS:
                 problems.append(
@@ -102,7 +130,7 @@ def _sentence_problems(visible: str) -> list[str]:
         if len(sentences) > MAX_PARAGRAPH_SENTENCES:
             problems.append(
                 f"PR body line {number} has a paragraph of {len(sentences)} sentences, at most "
-                f'{MAX_PARAGRAPH_SENTENCES} (it starts "{paragraph[:40]}"). Split it into short paragraphs or a list'
+                f'{MAX_PARAGRAPH_SENTENCES} (it starts "{parts[0][:40]}"). Split it into short paragraphs or a list'
             )
     return problems
 
