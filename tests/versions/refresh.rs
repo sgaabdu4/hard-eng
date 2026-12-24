@@ -1,4 +1,4 @@
-use super::ground::{DAY, Fine, MIDNIGHT, READ, ground, lock_of, project, said};
+use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, ground, lock_of, project, said};
 use serde_json::json;
 use std::fs;
 
@@ -272,6 +272,79 @@ fn a_list_of_known_faults_that_is_too_old_is_told_and_stops_no_name() -> Fine {
         assert!(said(&out).contains(word), "no {word}: {}", said(&out));
     }
     assert!(ground.stored()?.no_faults.is_some());
+    Ok(())
+}
+
+/// All that is in the folder of the stored copies.
+fn on_disk(ground: &Ground) -> Result<String, Box<dyn std::error::Error>> {
+    let mut all = String::new();
+    for file in fs::read_dir(ground.xdg.join("hard-eng/versions"))? {
+        all += &fs::read_to_string(file?.path())?;
+    }
+    Ok(all)
+}
+
+#[test]
+fn a_login_in_an_address_of_the_lock_is_not_printed_and_not_stored() -> Fine {
+    let ground = ground("login")?;
+    let far = "https://me:planted-password@files.test/far.tgz?key=planted-key";
+    let names = ["@acme/tool", "own", "plain", "slash", "twice"];
+    let mut manifest = json!({ "dependencies": { "far": far } });
+    let mut packages = json!({ "far": [format!("far@{far}"), {}, "sha512-far"] });
+    for (name, address) in [
+        (
+            "@acme/tool",
+            "https://bob:planted-password@npm.acme.test/@acme/tool/-/tool-1.0.0.tgz",
+        ),
+        (
+            "own",
+            "https://bob:planted-password@registry.npmjs.org/own/-/own-1.0.0.tgz",
+        ),
+        ("plain", ""),
+        (
+            "slash",
+            "https://bob:planted/password@npm.acme.test/slash/-/slash-1.0.0.tgz",
+        ),
+        (
+            "twice",
+            "https://bob:planted@password@npm.acme.test/twice/-/twice-1.0.0.tgz",
+        ),
+    ] {
+        manifest["dependencies"][name] = json!("^1.0.0");
+        packages[name] = json!([format!("{name}@1.0.0"), address, {}, "sha512-x"]);
+        ground.answers(name, "1.0.0", &[("1.0.0", MIDNIGHT - 90 * DAY)])?;
+    }
+    let lock = json!({
+        "lockfileVersion": 1,
+        "workspaces": { "": { "dependencies": manifest["dependencies"] } },
+        "packages": packages,
+    });
+    ground.write("package.json", &manifest.to_string())?;
+    ground.write("bun.lock", &lock.to_string())?;
+    ground.commit("base")?;
+    let refreshed = ground.refresh()?;
+    let told = ground.run(&[], READ)?;
+    let all = said(&refreshed) + &said(&told);
+    let stored = on_disk(&ground)?;
+    for text in [&all, &stored] {
+        assert!(!text.contains("planted"), "{text}");
+        assert!(!text.contains("bob"), "{text}");
+        for name in names {
+            assert!(
+                text.contains(name) || name == "own" || name == "plain",
+                "no {name}: {text}"
+            );
+        }
+        assert!(
+            text.contains("bun.lock takes it from npm.acme.test, and"),
+            "{text}"
+        );
+    }
+    assert!(
+        all.contains("far comes from https://files.test/far.tgz, and no registry"),
+        "{all}"
+    );
+    assert_eq!(ground.asked()?, ["own", "plain"]);
     Ok(())
 }
 
