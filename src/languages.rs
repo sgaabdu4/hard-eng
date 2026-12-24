@@ -220,7 +220,9 @@ fn is_in_pack(path: &str) -> bool {
 }
 
 fn is_generated(root: &Path, path: &str) -> bool {
-    text_of(root, path).is_some_and(|text| crate::rules::is_generated(path, &text))
+    text_of(root, path).is_some_and(|text| {
+        crate::rules::is_generated(path, &text) || shell::is_written(path, &text)
+    })
 }
 
 fn text_of(root: &Path, path: &str) -> Option<String> {
