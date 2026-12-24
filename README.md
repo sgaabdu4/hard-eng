@@ -571,7 +571,7 @@ The exit is 0 only when the decision is complete and at least one pull request s
 
 The program prints row IDs, paths and rule names that have the right form, and its own words. It prints no `text`, `outcome` or test title of the file. The exit is 0 only when every row holds, and 2 for a wrong command line.
 
-When every row holds, `--moment verify` stores that in `proofs/` of the data folder, for the files of HEAD, the base commit, the criteria file and the build of the program. The next run on the same four prints the stored lines and starts no test. `hard-eng decide` reads the result too. A later run on them that does not pass, also because of a change that is not committed, removes it. A result in a data folder that is read-only, so that no run can remove it, does not count.
+When every row holds, `--moment verify` stores that in `proofs/` of the data folder, for the files of HEAD, the base commit, the criteria file, the commits that it names and the build of the program. The next run on the same five prints the stored lines and starts no test. `hard-eng decide` reads the result too. A later run on them that does not pass, also because of a change that is not committed, removes it. A result in a data folder that is read-only, so that no run can remove it, does not count.
 
 ## A run against a real service
 
