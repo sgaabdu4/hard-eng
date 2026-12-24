@@ -12,6 +12,8 @@ type Fine = Result<(), Box<dyn Error>>;
 const FILE: &str = "hard-eng.old.json";
 const WAITS: &str = "own-rules fixed-waits-tests";
 const SHELL: &str = "missing test-not-run";
+const NO_PRESENT: &str =
+    "because no finished run of hard-eng whole is stored for the present files";
 const README: &str = "missing starter-readme";
 
 struct Said {
@@ -719,11 +721,296 @@ fn a_request_cannot_make_its_own_new_findings_old() -> Fine {
     assert!(said.has(&line), "{}", said.text);
     assert!(!said.holds("owes nothing"), "{}", said.text);
 
-    for (first, counted, code) in [(10, 0, 0), (9, 0, 0), (11, 0, 1), (10, 1, 1)] {
+    let above =
+        format!("{WAITS}: now 40 is above the first count 10, so at least 30 findings are not old");
+    put(&repo, FILE, &entries(&[(WAITS, 10, 0)]))?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.holds(NO_PRESENT), "{}", said.text);
+    assert!(said.has("Next step: hard-eng whole"), "{}", said.text);
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.has(&above), "{}", said.text);
+    assert!(!said.holds("owes nothing"), "{}", said.text);
+
+    for (now, first, counted, code) in [
+        (10, 10, 0, 0),
+        (8, 10, 0, 0),
+        (9, 9, 0, 0),
+        (10, 9, 0, 1),
+        (10, 11, 0, 1),
+        (10, 10, 1, 1),
+    ] {
+        put(&repo, "tests/pages.py", &waits(1..=now))?;
         put(&repo, FILE, &entries(&[(WAITS, first, counted)]))?;
+        whole(&repo)?;
         let said = old(&repo, &["--base", &base])?;
-        assert_eq!(said.code, Some(code), "{first} {counted}: {}", said.text);
+        let case = format!("{now} {first} {counted}: {}", said.text);
+        assert_eq!(said.code, Some(code), "{case}");
+        assert_eq!(said.holds("owes nothing"), code == 0, "{case}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_rule_with_no_first_count_stops_a_request_that_brings_the_file() -> Fine {
+    let repo = plain("old-brought-rules")?;
+    put(&repo, "tests/pages.py", &waits(1..=10))?;
+    put(&repo, "README.md", "# app\n\nSells bread.\n")?;
+    let base = commit(&repo)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    whole(&repo)?;
+    put(&repo, FILE, &entries(&[(WAITS, 10, 0)]))?;
+    for (file, content, line) in [
+        (
+            "notes.txt",
+            "key = PLANTED-1\n",
+            "secrets test.planted: now 1, and a finding of the job secrets is never old, so all of them must go".to_owned(),
+        ),
+        (
+            "tests/test_one.sh",
+            "exit 0\n",
+            format!("{SHELL}: now 1, and it has no first count, so none of them is old"),
+        ),
+    ] {
+        put(&repo, file, content)?;
+        whole(&repo)?;
+        let said = old(&repo, &["--base", &base])?;
+        assert_eq!(said.code, Some(1), "{}", said.text);
+        assert!(said.has(&line), "{line}: {}", said.text);
+        fs::remove_file(repo.root.join(file))?;
+    }
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    Ok(())
+}
+
+/// A project in a folder of the repository, with files that Git can follow and its first counts.
+fn shop(top: &Repo, place: &str, count: usize) -> Fine {
+    for part in ["cart", "till"] {
+        let text: String = (0..9)
+            .map(|line| format!("{part}_{line} = \"{place} {line}\"\n"))
+            .collect();
+        put(top, &format!("{place}/src/{part}.py"), &text)?;
+    }
+    put(top, &format!("{place}/tests/pages.py"), &waits(1..=count))
+}
+
+fn first_of(top: &Repo, place: &str, count: u64) -> Fine {
+    put(
+        top,
+        &format!("{place}/{FILE}"),
+        &entries(&[(WAITS, count, 0)]),
+    )
+}
+
+/// The same repository, seen from the folder of one project.
+fn inside(top: &Repo, place: &str) -> Repo {
+    Repo {
+        root: top.root.join(place),
+        records: top.records.clone(),
+        xdg: top.xdg.clone(),
+        base: top.base.clone(),
+    }
+}
+
+fn gone(top: &Repo, place: &str) -> Fine {
+    Ok(fs::remove_dir_all(top.root.join(place))?)
+}
+
+#[test]
+fn a_removed_project_gives_no_first_counts_to_one_that_moved_from_elsewhere() -> Fine {
+    let top = plain("old-moved-two")?;
+    shop(&top, "apps/shop", 10)?;
+    first_of(&top, "apps/shop", 10)?;
+    shop(&top, "apps/big", 50)?;
+    first_of(&top, "apps/big", 50)?;
+    let base = commit(&top)?;
+    gone(&top, "apps/big")?;
+    git(&top.root, &["mv", "apps/shop", "apps/store"])?;
+    first_of(&top, "apps/store", 50)?;
+    put(&top, "apps/store/tests/pages.py", &waits(1..=45))?;
+    let store = inside(&top, "apps/store");
+    whole(&store)?;
+    let said = old(&store, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(!said.holds("apps/big"), "{}", said.text);
+    let moved = "apps/shop/hard-eng.old.json moved here, so its first counts hold";
+    assert!(said.has(moved), "{}", said.text);
+    let above =
+        format!("{WAITS}: now 45 is above the first count 10, so at least 35 findings are not old");
+    assert!(said.has(&above), "{}", said.text);
+    assert_eq!(old(&store, &["count", "--base", &base])?.code, Some(0));
+    assert_eq!(
+        fs::read_to_string(store.root.join(FILE))?,
+        entries(&[(WAITS, 10, 1)])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_project_that_did_not_move_takes_no_first_counts_of_a_removed_one() -> Fine {
+    let top = plain("old-not-moved")?;
+    shop(&top, "apps/shop", 10)?;
+    shop(&top, "apps/big", 50)?;
+    first_of(&top, "apps/big", 50)?;
+    let base = commit(&top)?;
+    let shop = inside(&top, "apps/shop");
+    whole(&shop)?;
+
+    let honest = old(&shop, &["start"])?;
+    assert_eq!(honest.code, Some(0), "{}", honest.text);
+    gone(&top, "apps/big")?;
+    whole(&shop)?;
+    let said = old(&shop, &["--base", &base])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(!said.holds("apps/big"), "{}", said.text);
+    let said = old(&shop, &["count", "--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert_eq!(
+        fs::read_to_string(shop.root.join(FILE))?,
+        entries(&[(WAITS, 10, 0)])
+    );
+
+    first_of(&top, "apps/shop", 50)?;
+    put(&shop, "tests/pages.py", &waits(1..=45))?;
+    whole(&shop)?;
+    let said = old(&shop, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let line = format!("{WAITS}: the first count is 50, and the base commit holds 10");
+    assert!(said.has(&line), "{}", said.text);
+    assert!(!said.holds("moved here"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_new_project_takes_no_first_counts_of_a_removed_or_a_copied_one() -> Fine {
+    let top = plain("old-new-folder")?;
+    shop(&top, "apps/big", 50)?;
+    first_of(&top, "apps/big", 50)?;
+    let base = commit(&top)?;
+
+    shop(&top, "apps/copy", 50)?;
+    for part in ["src/cart.py", "src/till.py", FILE] {
+        fs::copy(
+            top.root.join("apps/big").join(part),
+            top.root.join("apps/copy").join(part),
+        )?;
+    }
+    let copy = inside(&top, "apps/copy");
+    whole(&copy)?;
+    let line = format!("{WAITS}: the first count is 50, and the base commit holds 0");
+    let said = old(&copy, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.has(&line), "{}", said.text);
+    assert!(!said.holds("moved here"), "{}", said.text);
+    gone(&top, "apps/copy")?;
+
+    gone(&top, "apps/big")?;
+    put(&top, "apps/new/lib/start.py", "size = 1\n")?;
+    put(&top, "apps/new/lib/end.py", "from os import path\n")?;
+    let new = inside(&top, "apps/new");
+    whole(&new)?;
+    let said = old(&new, &["--base", &base])?;
+    assert!(said.holds("There is no hard-eng.old.json"), "{}", said.text);
+    assert!(!said.holds("apps/big"), "{}", said.text);
+    put(&new, "tests/pages.py", &waits(101..=145))?;
+    first_of(&top, "apps/new", 50)?;
+    whole(&new)?;
+    let said = old(&new, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.has(&line), "{}", said.text);
+    assert!(!said.holds("moved here"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_project_that_two_folders_gave_the_same_share_is_refused_with_their_names() -> Fine {
+    let top = plain("old-two-places")?;
+    for place in ["apps/one", "apps/two"] {
+        shop(&top, place, 10)?;
+        first_of(&top, place, 10)?;
+    }
+    let base = commit(&top)?;
+    fs::create_dir_all(top.root.join("apps/both/src"))?;
+    fs::create_dir_all(top.root.join("apps/both/tests"))?;
+    for (from, file) in [("one", "src/cart.py"), ("two", "src/till.py")] {
+        let from = format!("apps/{from}/{file}");
+        git(&top.root, &["mv", &from, &format!("apps/both/{file}")])?;
+    }
+    gone(&top, "apps/one")?;
+    gone(&top, "apps/two")?;
+    let both = inside(&top, "apps/both");
+    for words in [&["--base", &base][..], &["count", "--base", &base]] {
+        let said = old(&both, words)?;
+        assert_eq!(said.code, Some(1), "{}", said.text);
+        for part in ["apps/one/", "apps/two/", "Next step: "] {
+            assert!(said.holds(part), "{part}: {}", said.text);
+        }
+    }
+    assert!(!both.root.join(FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn a_damaged_file_of_another_removed_project_stops_nothing() -> Fine {
+    let top = plain("old-damaged-other")?;
+    shop(&top, "apps/shop", 10)?;
+    first_of(&top, "apps/shop", 10)?;
+    shop(&top, "apps/big", 50)?;
+    put(&top, &format!("apps/big/{FILE}"), "damaged\n")?;
+    let base = commit(&top)?;
+    gone(&top, "apps/big")?;
+    git(&top.root, &["mv", "apps/shop", "apps/store"])?;
+    let store = inside(&top, "apps/store");
+    whole(&store)?;
+    let said = old(&store, &["--base", &base])?;
+    assert!(said.has(&row(WAITS, [10, 0, 10, 9, 1])), "{}", said.text);
+    assert!(!said.holds("cannot be read"), "{}", said.text);
+
+    git(&top.root, &["reset", "-q", "--hard"])?;
+    git(&top.root, &["mv", "apps/big", "apps/large"])?;
+    let said = old(&inside(&top, "apps/large"), &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let why = "apps/big/hard-eng.old.json of the base commit cannot be read: ";
+    assert!(said.holds(why), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_project_that_leaves_the_top_folder_brings_no_first_counts() -> Fine {
+    let top = plain("old-from-top")?;
+    put(&top, "tests/pages.py", &waits(1..=10))?;
+    let base = started(&top)?;
+    fs::create_dir_all(top.root.join("apps/shop"))?;
+    for part in ["tests", FILE] {
+        git(&top.root, &["mv", part, &format!("apps/shop/{part}")])?;
+    }
+    let shop = inside(&top, "apps/shop");
+    whole(&shop)?;
+    let said = old(&shop, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let line = format!("{WAITS}: the first count is 10, and the base commit holds 0");
+    assert!(said.has(&line), "{}", said.text);
+
+    let top = plain("old-to-top")?;
+    put(&top, "apps/shop/tests/pages.py", &waits(1..=10))?;
+    first_of(&top, "apps/shop", 10)?;
+    let base = commit(&top)?;
+    whole(&top)?;
+    for part in ["tests", FILE] {
+        git(&top.root, &["mv", &format!("apps/shop/{part}"), part])?;
+    }
+    whole(&top)?;
+    let said = old(&top, &["--base", &base])?;
+    assert!(!said.holds("moved here"), "{}", said.text);
+    assert!(
+        said.holds("This request brings the first counts, so it owes nothing"),
+        "{}",
+        said.text
+    );
     Ok(())
 }
 
@@ -825,15 +1112,22 @@ fn a_file_name_cannot_send_a_control_character() -> Fine {
 }
 
 #[test]
-fn the_space_around_a_line_is_no_part_of_a_finding_and_an_ignored_file_is_not_written() -> Fine {
-    let repo = plain("old-space")?;
+fn a_file_that_git_ignores_is_not_written() -> Fine {
+    let repo = plain("old-ignored")?;
     put(&repo, ".gitignore", "hard-eng.old.json\n")?;
     put(&repo, "tests/pages.py", &waits([1, 2]))?;
     whole(&repo)?;
     let said = old(&repo, &["start"])?;
     assert_eq!(said.code, Some(1), "{}", said.text);
     assert!(said.holds("Git ignores"), "{}", said.text);
-    fs::remove_file(repo.root.join(".gitignore"))?;
+    assert!(!repo.root.join(FILE).exists());
+    Ok(())
+}
+
+#[test]
+fn the_space_around_a_line_is_no_part_of_a_finding() -> Fine {
+    let repo = plain("old-space")?;
+    put(&repo, "tests/pages.py", &waits([1, 2]))?;
     let base = started(&repo)?;
     let inside = "from playwright.sync_api import Page\nif True:\n    page.wait_for_timeout(1)\n    page.wait_for_timeout(2)\n";
     put(&repo, "tests/pages.py", inside)?;
