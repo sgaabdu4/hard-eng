@@ -25,3 +25,66 @@ def test_a_plan_with_a_bad_byte_gives_one_finding_that_names_it(
     at = path.read_bytes().index(0xFF)
     assert late == [f"{PLAN}: is not valid UTF-8 (byte {at}); save the plan as UTF-8"]
     assert change_size.plan_tests(repository, base, late=True) == set()
+
+
+F3, F4, T3 = "`" * 3, "`" * 4, "~" * 3
+FENCE_FORMS = [
+    (f"a\n{F3}\nb\n{F3}\nc", "a c"),
+    (f"a\n{T3}python\nb\n{T3}\nc", "a c"),
+    (f"a\n{F4}\nb\n{F3}\nd\n{F4}\nc", "a c"),
+    (f"a\n{F3}\nb\n{F4}\nc", "a c"),
+    (f"a\n{F3}\nb\n{T3}\nd\n{F3}\nc", "a c"),
+    (f"a\n{F3}\nb\n{F3} d\ne\n{F3}\nc", "a c"),
+    (f"a\n   {F3}\nb\n   {F3}\nc", "a c"),
+    (f"a\n    {F3}\nb\nc", f"a {F3} b c"),
+    (f"a\n\t{F3}\nb\nc", f"a {F3} b c"),
+    (f"a\n{F3} x `y`\nb", f"a {F3} x `y` b"),
+    (f"a\n{F3}\nb\nc", "a"),
+    (f"a\n- step\n\n    {F3}\n    b\n    {F3}\nc", "a - step  c"),
+    (f"a\n- {F3}\n  b\n  {F3}\nc", "a c"),
+    (f"a\n- step\n\n    {F3}\n    b\nc", "a - step  c"),
+    (f"a\r\n{F3}\r\nb\r\n{F3}\r\nc", "a c"),
+    (f"a\n{F3}`\nb", f"a {F3}` b"),
+]
+
+
+@pytest.mark.parametrize(("text", "outside"), FENCE_FORMS)
+def test_each_fence_form_gives_the_lines_outside_code(text: str, outside: str) -> None:
+    from plan_parent import outside_code
+
+    assert " ".join(line.strip() for _, line in outside_code(text)) == outside
+
+
+def test_every_plan_line_reader_skips_code_blocks() -> None:
+    from decision_lines import scan_decisions
+    from plan_controls import control_entries
+    from plan_texts import answer_line_errors, declined_in
+    from plan_tests import acceptance_rows
+    from plans import plan_sections
+
+    block = f"{F4}\n{F3}\n{F4}"
+    decision = "Decision: keep the grey button — the owner said so 2026-12-01"
+    plan = plan_document().replace(
+        "N/A — fixture commands have no visual interface.",
+        f"{block}\n{decision}\n{F3}\nControls: an example\n{F3}\nControls: None — x",
+    )
+    assert [line for _, line, _ in scan_decisions(plan)] == [decision]
+    assert control_entries(plan_sections(plan)["ux_reference"]) == []
+    example = f"{F3}\n## Verification\n## Acceptance + steps\n- [x] a\n{F3}"
+    shown = plan.replace("## Risks + recovery\n", f"## Risks + recovery\n{example}\n")
+    assert plan_sections(shown)["Risks + recovery"].startswith(example)
+    assert len(acceptance_rows(shown)) == 1
+    declined = f"{block}\nReview declined: a :: b\n"
+    assert declined_in([("PLAN.md", declined)]) == ["a :: b"]
+    assert answer_line_errors(f"{F3}\nReview declined: a\n{F3}\n") == []
+
+
+def test_no_other_plan_reader_holds_a_fence_mark() -> None:
+    hooks = Path(__file__).resolve().parents[1] / ".hooks"
+    readers = [*hooks.glob("plan*.py"), hooks / "decision_lines.py"]
+    holders = [
+        path.name
+        for path in readers
+        if any(mark in path.read_text() for mark in (F3, T3))
+    ]
+    assert holders == ["plan_parent.py"]
