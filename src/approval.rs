@@ -2,7 +2,7 @@ mod question;
 mod reader;
 mod shelf;
 
-use question::{Kind, Question, shown};
+use question::{Kind, Question};
 use reader::Verdict;
 use serde_json::Value;
 use shelf::{Asked, By, Reply, Session, Shelf, State, now};
@@ -94,7 +94,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         ["ask", "--id", id] => stored(id).and_then(|(_, asked)| ask(&asked.question)),
         ["ask", file] if !file.starts_with('-') => std::fs::File::open(file)
             .map_err(|why| {
-                format!("{} cannot be read: {why}. Next step: name a file with the record, or give the record on standard input.", shown(file))
+                format!("{file:?} cannot be read: {why}. Next step: name a file with the record, or give the record on standard input.")
             })
             .and_then(read)
             .and_then(|text| ask(&Question::read(&text)?)),
@@ -156,7 +156,7 @@ fn stored(id: &str) -> Result<(Shelf, Asked), String> {
     let named = reader::named(id).filter(|(_, rest)| rest.is_empty());
     let asked = named.map(|(id, _)| shelf.asked(&id)).transpose()?;
     let asked = asked.flatten().ok_or_else(|| {
-        format!("this project has no question {:?}. Next step: run `hard-eng answers`, which names each question.", shown(id))
+        format!("this project has no question {id:?}. Next step: run `hard-eng answers`, which names each question.")
     })?;
     Ok((shelf, asked))
 }
@@ -167,7 +167,7 @@ fn parts(answer: &Answer) -> (String, String) {
         let words = if given.by_rule {
             "by the rule of the standing answer, not in words of the person".into()
         } else {
-            format!("in the words {:?}", shown(&given.words))
+            format!("in the words {:?}", given.words)
         };
         let option = given.option.as_ref().map(|label| format!("{label:?}, "));
         format!("{}{words}, {}", option.unwrap_or_default(), date(given.at))
@@ -419,7 +419,7 @@ impl Heard<'_> {
             .any(|(_, asked)| reader::read(&asked.question, words) != Verdict::Unclear);
         let ids: Vec<String> = open.iter().map(|(_, asked)| asked.question.id()).collect();
         Ok(is_answer.then(|| {
-            format!("Hard Eng: {} questions are open ({}), so the person's {:?} answers none of them. Next step: ask the person to answer with the id, such as `{} 1`.", ids.len(), ids.join(", "), shown(words.trim()), ids.first().map_or("", String::as_str))
+            format!("Hard Eng: {} questions are open ({}), so the person's {:?} answers none of them. Next step: ask the person to answer with the id, such as `{} 1`.", ids.len(), ids.join(", "), words.trim(), ids.first().map_or("", String::as_str))
         }))
     }
 

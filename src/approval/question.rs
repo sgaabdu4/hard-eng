@@ -36,10 +36,6 @@ fn is_hidden(c: char) -> bool {
         || matches!(c, '\u{ad}' | '\u{61c}' | '\u{feff}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
 }
 
-pub(super) fn shown(text: &str) -> String {
-    text.replace(is_hidden, " ")
-}
-
 impl Question {
     /// The built-in question whose yes lets the recommended option of a choice be taken.
     pub(super) fn standing() -> Question {
