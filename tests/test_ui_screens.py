@@ -6,6 +6,7 @@ from pathlib import Path
 
 import local_ui_proof
 import pytest
+import ui_unchanged
 from conftest import commit, git
 from test_format_only_ui import commit_base
 from test_local_ui_proof import clear_ci
@@ -146,6 +147,29 @@ def test_each_pair_of_the_unchanged_line_is_compared(
     problem = refusal(root)
     assert problem is not None
     assert "is of the page /orders/7, but the plan names /invoices" in problem
+
+
+def test_a_pair_that_an_editor_wrapped_is_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = unchanged_branch(tmp_path, monkeypatch, ("app/orders/page.tsx",), (ORDERS,))
+    plan = root / "PLAN.md"
+    text = plan.read_text()
+    wrapped = text.replace("![After]", "![After at\n390 px]")
+    assert wrapped != text
+    plan.write_text(wrapped)
+    commit(root, "wrap the line")
+    take_pair(root, "orders", "/orders")
+    assert refusal(root) is None
+    take_pair(root, "orders", "/orders", after=b"another picture")
+    problem = refusal(root)
+    assert problem is not None and "the unchanged pair differs at 390 px" in problem
+
+
+def test_an_unchanged_line_with_no_readable_pair_is_refused(tmp_path: Path) -> None:
+    line = "N/A — unchanged: ![Before](a.png) ![After\n\nat 390 px](b.png) — /orders"
+    problem = ui_unchanged.unchanged_problem(tmp_path, line, "HEAD", "HEAD")
+    assert problem is not None and "no pair can be read" in problem
 
 
 def test_a_screen_with_no_readable_route_is_named_and_can_be_named_on_the_pair(
