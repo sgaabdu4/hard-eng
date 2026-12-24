@@ -226,7 +226,7 @@ def test_look_prepare_stops_on_a_surface_line_that_names_no_route(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     clear_ci(monkeypatch)
-    prose = "every `/console` route"
+    prose = "every console route"
     if case == "library":
         root = library_repo(tmp_path / "work", monkeypatch, surface_ux(prose))
         commit(root, "library change with prose surface")
@@ -454,7 +454,7 @@ def test_local_complete_check_refuses_a_route_free_web_plan_directly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clear_ci(monkeypatch)
-    prose = "every `/console` route"
+    prose = "every console route"
     root = web_change_repo(tmp_path / "work", ux=surface_ux(prose))
     problem = local_ui_proof.local_ui_proof_problem(root, "origin/main") or ""
     assert f"PLAN.md: `Surface: Existing — {prose}," in problem

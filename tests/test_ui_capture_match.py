@@ -531,6 +531,10 @@ def test_a_hash_that_starts_with_a_slash_is_part_of_the_route(
         ("/a, redirects to /login or /b, rendered by X", "/b"),
         ("/a, the home page /, rendered by X", "/"),
         ("every `/console` route", "/console"),
+        ("/a, the change to the page /b, rendered by X", "/b"),
+        ("/a, the tabs of /b/, rendered by X", "/b/"),
+        ("/a, redirects the page /b, rendered by X", "/b"),
+        ("/a, links to the new form on /b, rendered by X", "/b"),
     ],
 )
 def test_no_route_before_rendered_by_is_dropped_in_silence(
@@ -542,6 +546,8 @@ def test_no_route_before_rendered_by_is_dropped_in_silence(
     assert f"names {unread} where it is not read" in problem
     assert "Surface: Existing — /a, /b and /c, rendered by" in problem
     assert "`redirects to /login`" in problem
+    for verb in ("redirects", "links", "leads", "navigates", "goes"):
+        assert verb in problem.partition("follows one of ")[2]
 
 
 @pytest.mark.parametrize(
@@ -557,6 +563,18 @@ def test_no_route_before_rendered_by_is_dropped_in_silence(
         ("/wiki/Paris_(Texas), a tab of /wiki/Paris_(Texas)", ["/wiki/Paris_(Texas)"]),
         ("`/search?q=label:` results, rendered by X", ["/search?q=label:"]),
         ("the settings page and/or panel, rendered by X", []),
+        ("/a, which leads to /login, rendered by X", ["/a"]),
+        ("/a, redirects to the /login page, rendered by X", ["/a"]),
+        ("/a, redirects to the page /login, rendered by X", ["/a"]),
+        ("/a, redirects to a /login page, rendered by X", ["/a"]),
+        ("/a, redirects to login page (/login), rendered by X", ["/a"]),
+        ("/a, redirects to: /login, rendered by X", ["/a"]),
+        ("/a, `redirects to` /login, rendered by X", ["/a"]),
+        ("/a, redirects back to /login, rendered by X", ["/a"]),
+        ("/a, redirects signed-out users to /login, rendered by X", ["/a"]),
+        ("/a (rendered by X for /b)", ["/a"]),
+        ("/a, the tabs of /a/, rendered by X", ["/a"]),
+        ("/a/, the tabs of /a, rendered by X", ["/a/"]),
     ],
 )
 def test_prose_before_rendered_by_stays_accepted(
