@@ -328,6 +328,7 @@ The others have limits:
 - The rule that a package may not lose all its test files compares with the base. The batch does not judge it, so two pull requests that each remove a part of the tests can stay together. The checks of the joined pull request find it.
 - Every package of the project is judged, also one that no pull request reaches. A package with no `tsconfig.json` is a failure of `js-types`, so the base fails.
 - When the machine kills Bun or the compiler during a run, for example for lack of memory, `verify` or `check` still writes a record, and it counts as a failure of `js-test` or `js-types`. The record does not tell a crash of the tool from a crash that the code made, so a pull request can be set aside with no fault.
+- The copied files that Git ignores are the ones of the present working tree. When a member changes what a generator writes, run the generator on the joined tree, or trust the checks of the joined pull request.
 - A joined tree with no `bun.lock` is installed with the newest packages that its manifests allow.
 - Each head is joined from its merge base with the base branch. So a pull request that is built on another one of the batch can be told as in conflict with it, though Git would only move forward. Give the last one of such a stack alone.
 - When a job of the joined tree fails, a pull request that fails alone over every package stops the batch, also when a later one, or the present base branch, repairs it. The program cannot place the fault without that check.
