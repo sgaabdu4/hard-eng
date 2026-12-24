@@ -4,13 +4,14 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use hard_eng::git::{Added, AddedLine};
 use hard_eng::report::{Location, Outcome};
-use hard_eng::secrets::{File, read, scan};
+use hard_eng::secrets::{File, TIME_LIMIT, read, scan};
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
 use std::io::{Cursor, Write};
 use std::path::PathBuf;
+use std::time::{Duration, Instant};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
@@ -448,7 +449,11 @@ impl Project {
     }
 
     fn scan(&self, added: &Added) -> Outcome {
-        scan(&self.root.join(".fake/scanner"), &self.root, added)
+        self.scan_within(added, TIME_LIMIT)
+    }
+
+    fn scan_within(&self, added: &Added, limit: Duration) -> Outcome {
+        scan(&self.root.join(".fake/scanner"), &self.root, added, limit)
     }
 }
 
@@ -563,6 +568,22 @@ fn a_finding_that_names_no_place_is_no_pass() -> Result<(), Box<dyn Error>> {
         }
     })?;
     not_proved(&lost, Some(200), &files(&[3], &[]), "no place");
+    Ok(())
+}
+
+#[test]
+fn a_scanner_that_does_not_end_is_stopped() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-time")?;
+    project.write("src/app.ts", b"one\n")?;
+    project.answer("sleep", "30")?;
+    let start = Instant::now();
+    let limit = Duration::from_secs(1);
+    let outcome = project.scan_within(&added(&[("src/app.ts", 1)], &[]), limit);
+    says(&outcome, "did not end within 1 seconds");
+    assert!(start.elapsed() < Duration::from_secs(20));
+    let scanner: i32 = String::from_utf8(project.given("pid")?)?.trim().parse()?;
+    let there = nix::sys::signal::kill(nix::unistd::Pid::from_raw(scanner), None);
+    assert!(there.is_err(), "the scanner still runs");
     Ok(())
 }
 
@@ -788,7 +809,8 @@ fn a_change_with_no_file_content_starts_no_scanner() -> Result<(), Box<dyn Error
         scan(
             &root.join("no-scanner"),
             &root,
-            &added(&[], &["link", "gone"])
+            &added(&[], &["link", "gone"]),
+            TIME_LIMIT
         ),
         Outcome::Pass
     );
@@ -807,7 +829,12 @@ fn a_scanner_that_fails_or_is_absent_is_no_pass_and_its_text_is_not_repeated()
     let failed = project.scan(&change);
     says(&failed, "exit code 1");
     assert!(!format!("{failed:?}").contains(&planted()));
-    let absent = scan(&project.root.join("no-scanner"), &project.root, &change);
+    let absent = scan(
+        &project.root.join("no-scanner"),
+        &project.root,
+        &change,
+        TIME_LIMIT,
+    );
     says(&absent, "cannot start");
     says(
         &project.scan(&added(&[("src/gone.ts", 1)], &[])),
