@@ -1,3 +1,4 @@
+use crate::bump::bump;
 use crate::faults::{NONE_KNOWN, store_list};
 use crate::ws::{Repo, git, program, ready, repo, text};
 use hard_eng::record::Outcome;
@@ -30,20 +31,6 @@ fn put(repo: &Repo, file: &str, content: &str) -> Fine {
     Ok(fs::write(path, content)?)
 }
 
-/// The package that the fixture has already, and the one that it needs, both one step higher.
-fn bump(repo: &Repo, version: &str) -> Fine {
-    repo.edit("package.json", |text| text.replace("1.4.5", version))?;
-    repo.edit("bun.lock", |text| {
-        let old = [
-            "sha512-DpgwNI9z0L1S0gtb45QLCWgwCUcMLnsHYMJHQvpNj7erGiCGBvpggltAIeARrtobNMKMuy0UP7i56tKKgwFs/Q==",
-            "sha512-ECHn+9dhL3wv0G6u0+7dQvrnaimXiRDxxerYBmhTaLyJEEuvTPWk2Fye3XIf5Y++JIIiHKfQw4Z7V5D8KuiXbg==",
-        ];
-        let text = text.replace("1.4.5", version);
-        let text = text.replacen(old[0], "sha512-types", 1);
-        text.replacen(old[1], "sha512-bun", 1)
-    })
-}
-
 const YES: &str = "hard-eng version-only: yes, this change only moves versions
   bun.lock: @types/bun 1.4.5 -> 1.4.6
   bun.lock: bun-types 1.4.5 -> 1.4.6
@@ -57,7 +44,7 @@ fn the_command_judges_the_files_of_now_and_the_commits() -> Fine {
     let none = version_only(&repo, &base)?;
     assert_eq!(none.code, Some(1), "{}", none.text);
     assert_eq!(none.text, "hard-eng version-only: no. . no file changes\n");
-    bump(&repo, "1.4.6")?;
+    bump(&repo, "", "1.4.6")?;
     let open = version_only(&repo, &base)?;
     assert_eq!((open.code, open.text.as_str()), (Some(0), YES));
     git(&repo.root, &["commit", "-qam", "bump"])?;
@@ -128,7 +115,7 @@ fn a_change_beside_the_versions_makes_a_no_that_names_the_file() -> Fine {
     ];
     for (name, change, why) in rows {
         let repo = repo(&format!("version-only-{name}"), false)?;
-        bump(&repo, "1.4.6")?;
+        bump(&repo, "", "1.4.6")?;
         change(&repo)?;
         let said = version_only(&repo, &["--base", &repo.base])?;
         assert_eq!(said.code, Some(1), "{name}: {}", said.text);

@@ -1,3 +1,4 @@
+mod bump;
 #[path = "version_only/bun.rs"]
 mod bun;
 mod faults;
