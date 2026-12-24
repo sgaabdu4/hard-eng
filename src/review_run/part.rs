@@ -1,10 +1,12 @@
-use super::{Change, Life, Refusal};
+use super::{Change, Life, Refusal, escaped};
 use crate::delicate::is_delicate;
 use crate::git::{self, ObjectGit, TreeJoin};
 use crate::tools::sha256_hex;
 
-/// The bytes of a diff that stand in one brief. A client was seen to cut a prompt at 191,586 bytes with no word.
+/// The most bytes of a brief that holds its diff. A client was seen to cut a prompt at 191,586 bytes with no word.
 pub(super) const MOST_SHOWN: usize = 150_000;
+/// More new files than this are not named a second time beside the list of changed files.
+const MOST_NAMED: usize = 500;
 
 /// What the next reviewer has to read of a change.
 pub(super) enum Part {
@@ -114,8 +116,12 @@ pub(super) fn part(
         why.push_str("  no file\n\n");
         return whole(why);
     }
-    for path in &paths {
-        why.push_str(&format!("  {path}\n"));
+    if paths.len() > MOST_NAMED {
+        why.push_str(&format!("  {} files, too many to name here\n", paths.len()));
+    } else {
+        for path in &paths {
+            why.push_str(&format!("  {path}\n"));
+        }
     }
     why.push('\n');
     let delicate: Vec<&str> = paths
@@ -138,7 +144,10 @@ pub(super) fn part(
     let binaries = objects.binaries(start, head)?;
     let hidden = objects.binaries(&from, head)?;
     let is_shown = hidden.iter().all(|path| binaries.contains(path));
-    if !is_shown || patch.len() > MOST_SHOWN || patch.len() >= objects.patch(start, head)?.len() {
+    if !is_shown
+        || escaped(&patch).len() > MOST_SHOWN
+        || patch.len() >= objects.patch(start, head)?.len()
+    {
         return whole(why);
     }
     Ok(Part::New {
