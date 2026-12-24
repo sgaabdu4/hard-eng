@@ -522,6 +522,7 @@ The others have limits:
 - `+` with a name of unknown type, such as a property other than `length`, gets no fault. A TypeScript type that is not true at run time can make a `-` out of a text join, and a value named `length` is taken to be a number.
 - A fault that changes nothing that the code can show, such as a removed log line, survives. A person must read each survived fault.
 - A run that a fault made fail is not told apart from a flaky test. A flaky test can kill a fault that no test catches.
+- The memory of a run is read from `/proc`, so it has a limit on Linux only. It is looked at 20 times a second, and a run can pass its limit by what it takes in that time.
 - The copy has no file that Git ignores. A test that needs one does not pass there, so nothing is judged.
 - A removed case that uses a name that the new code does not export counts as gone, also when the name was only renamed. The other cases of that file are still judged.
 - A base test file that does not load for another reason than such a name, such as a path alias to a deleted file, is allowed to go when code that it imports changed.
