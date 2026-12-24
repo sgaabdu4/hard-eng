@@ -541,7 +541,12 @@ fn a_capture_is_taken_again_when_anything_that_it_comes_from_is_different() -> F
     };
     let one = plan(&["/a"])?;
     let same = ["1", "2", "3", "4", "7"];
-    assert_eq!(taken(&one, same)?, 4);
+    let counts = |kept: &Kept<'_>| {
+        run(&one, &tool.path(), Some(kept)).map(|outcome| (outcome.measured, outcome.stored))
+    };
+    let kept = Kept::new(&store, sources(same)).ok_or("a bad source")?;
+    assert_eq!(counts(&kept), Ok((2, 0)));
+    assert_eq!(counts(&kept), Ok((0, 2)));
     assert_eq!(taken(&one, same)?, 0);
     assert_eq!(taken(&one, ["5", "2", "3", "4", "7"])?, 2);
     assert_eq!(taken(&one, ["1", "6", "3", "4", "7"])?, 2);
@@ -615,10 +620,18 @@ fn a_click_that_changes_only_the_look_of_the_pointed_element_is_not_a_state() ->
         width: 390,
         why: Why::SameAsPlain,
     };
+    let line = missed.to_string();
+    assert!(
+        line.starts_with("head /a in state open at 390 px: "),
+        "{line}"
+    );
     let dead = Err(Stopped::NotMeasured(vec![missed]));
     assert_eq!(run(&plan, &tool.path(), None), dead);
     tool.state("4200-a+", "c", &[])?;
     assert!(run(&plan, &tool.path(), None).is_ok());
+    tool.state("4200-a~menu", "a", &[])?;
+    assert_eq!(run(&plan, &tool.path(), None), dead);
+    tool.state("4200-a~menu", "b", &[])?;
     let store = Store::new(tool.folder.path().join("store"));
     let kept = Kept::new(&store, sources(["1", "2", "3", "4", "7"])).ok_or("a bad source")?;
     tool.state("4200-a+", "b", &[])?;
