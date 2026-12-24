@@ -1,6 +1,6 @@
 use crate::booking;
 use crate::first_scan;
-use crate::git::{Added, Change};
+use crate::git::{self, Added, Change, Passed};
 use crate::jobs;
 use crate::owed::Why;
 use crate::packages::{self, Advisory, Lock, Package, Scanner, Stored};
@@ -38,6 +38,7 @@ pub(crate) struct Run<'a> {
     /// The project still has the state that the key names, so an answer can be stored.
     pub(crate) is_same: &'a (dyn Fn() -> bool + Sync),
     pub(crate) changes: &'a [Change],
+    pub(crate) passed: &'a [Passed],
     pub(crate) expected: &'a [jobs::Expected],
     /// The project folder as it was named, for the commands that are shown.
     pub(crate) named_root: &'a Path,
@@ -65,8 +66,9 @@ pub(crate) struct Owed {
     pub(crate) command: String,
 }
 
-pub(crate) fn has_new_text(changes: &[Change]) -> bool {
-    changes.iter().any(|change| !change.deleted)
+/// `passed`: what the commits of the branch wrote and changed again.
+pub(crate) fn has_new_text(changes: &[Change], passed: &[Passed]) -> bool {
+    !passed.is_empty() || changes.iter().any(|change| !change.deleted)
 }
 
 pub(crate) fn has_package_file(changes: &[Change]) -> bool {
@@ -220,7 +222,8 @@ fn secrets_job(
         Ok(scanner) => scanner,
         Err(owed) => return Ok(Err(owed)),
     };
-    let scan = |added: &Added| scanner.scan(run.root, run.root, added);
+    let earlier = git::earlier(run.root, run.base, run.passed)?;
+    let scan = |added: &Added| scanner.scan(run.root, run.root, (added, &earlier));
     let (mut outcome, mut files) = scan(run.added)?;
     // A line that only the format changed brings no secret, so those files are read once more.
     if let Outcome::Findings { locations, .. } = &outcome {
@@ -290,13 +293,13 @@ impl SecretScanner {
         Ok(Ok(Self { program, rules }))
     }
 
-    /// Scans the added lines of files under `files`, in a booking of the project `booked`. The second
+    /// Scans the added lines of files under `files` and those of earlier commits, in a booking of the project `booked`. The second
     /// value is the number of copies that the scanner read.
     pub(crate) fn scan(
         &self,
         booked: &Path,
         files: &Path,
-        added: &Added,
+        changes: (&Added, &[git::Earlier]),
     ) -> Result<(Outcome, usize), CheckError> {
         let stopped = RefCell::new(None);
         let found = booking::run(booked, jobs::SECRETS, BTreeSet::<&str>::new(), |lease| {
@@ -306,7 +309,7 @@ impl SecretScanner {
             };
             Ok(secrets::scan_by(
                 files,
-                added,
+                changes,
                 || first_scan::rules(&self.program, Some(&self.rules), output),
                 |folder, args| {
                     let mut command = work::tool_command(&self.program, folder);
@@ -458,11 +461,11 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
 
 /// A run over a whole project compares with the empty tree, so no package of it is new.
 fn is_whole(run: &Run<'_>) -> bool {
-    run.base == crate::git::EMPTY_TREE
+    run.base == git::EMPTY_TREE
 }
 
 fn refresh_owed(run: &Run<'_>, why: Why, said: String) -> Owed {
-    let word = |path: &Path| crate::git::shell_word(path);
+    let word = |path: &Path| git::shell_word(path);
     let mut command = "hard-eng packages refresh".to_owned();
     if is_whole(run) {
         return Owed { why, said, command };

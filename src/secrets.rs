@@ -1,6 +1,6 @@
 use crate::address;
 use crate::first_scan;
-use crate::git::{self, Added};
+use crate::git::{self, Added, Earlier};
 use crate::plain;
 use crate::private::PrivateFolder;
 use crate::report::{Location, Outcome};
@@ -116,10 +116,22 @@ const WINDOWS: [(&str, u32); 35] = [
 pub struct File {
     pub path: String,
     pub size: u64,
-    /// There is a copy `p/<path>` too.
+    /// There is a copy under its own name in `p` too.
     pub named: bool,
     /// `None`: the changed lines are not known, so every finding in the file counts.
     pub added: Option<BTreeSet<u32>>,
+    /// The commit of the branch that holds this state of the file, when the working tree does not.
+    pub commit: Option<String>,
+}
+
+impl File {
+    /// The copy in `p` and `q`. Several commits can hold one file, so the commit is the first folder.
+    fn copy_name(&self) -> String {
+        match &self.commit {
+            Some(commit) => format!("{commit}/{}", self.path),
+            None => self.path.clone(),
+        }
+    }
 }
 
 // The fields that hold the secret are not declared, so they are never copied out of the report.
@@ -375,7 +387,12 @@ impl Place {
         // A numbered copy starts with one line end that the file does not have.
         let (file, ahead) = match folder {
             "n" | "m" => (name.parse().ok().and_then(|at: usize| files.get(at)), 1),
-            "p" | "q" => (files.iter().find(|file| file.path == name), 0),
+            "p" | "q" => (
+                files
+                    .iter()
+                    .find(|file| file.named && file.copy_name() == name),
+                0,
+            ),
             _ => return None,
         };
         let region = &self.physical_location.region;
@@ -430,7 +447,7 @@ fn places(
                 .read(files)
                 .ok_or("the secret scanner names a file that it was not given")?;
             let at = (
-                &file.path,
+                (&file.path, &file.commit),
                 lines,
                 place.physical_location.region.start_column,
             );
@@ -466,7 +483,11 @@ fn places(
             }
             _ => None,
         };
-        places.insert((file.path.clone(), line, rule.to_owned()));
+        places.insert((
+            file.path.clone(),
+            line,
+            named_in(rule, file.commit.as_deref()),
+        ));
     }
     // The own rule is for the made-up keys that the filters of the scanner drop.
     let named: Vec<_> = places
@@ -478,6 +499,17 @@ fn places(
         places.remove(place);
     }
     Ok(places)
+}
+
+/// The line belongs to the file in that commit, which a push sends also when a later one takes the
+/// secret out.
+fn named_in(rule: &str, commit: Option<&str>) -> String {
+    match commit.map(|commit| commit.get(..12).unwrap_or(commit)) {
+        Some(commit) => {
+            format!("{rule} in commit {commit}, which a push still sends: rewrite that commit")
+        }
+        None => rule.to_owned(),
+    }
 }
 
 /// A test signs in with a password that it made up, and a skill text shows one. The rule for a
@@ -512,7 +544,7 @@ pub const TIME_LIMIT: Duration = Duration::from_secs(300);
 pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outcome {
     scan_by(
         root,
-        added,
+        (added, &[]),
         || first_scan::rules(scanner, None, output),
         |folder, args| {
             let mut command = work::tool_command(scanner, folder);
@@ -586,11 +618,11 @@ pub(crate) fn compile_rules(scanner: &Path) -> Result<(), String> {
 /// arguments and gives its exit code. The second value is the number of copies that it read.
 pub(crate) fn scan_by(
     root: &Path,
-    added: &Added,
+    changes: (&Added, &[Earlier]),
     first: impl FnOnce() -> Result<Vec<u8>, String>,
     start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> (Outcome, usize) {
-    match scanned(root, added, first, start) {
+    match scanned(root, changes, first, start) {
         Ok((places, count)) => (outcome(places), count),
         Err(why) => (Outcome::Invalid(why), 0),
     }
@@ -599,13 +631,13 @@ pub(crate) fn scan_by(
 // The scanner sees only copies: no setting, ignore file or skipped path of the project reaches it.
 fn scanned(
     root: &Path,
-    added: &Added,
+    changes: (&Added, &[Earlier]),
     first: impl FnOnce() -> Result<Vec<u8>, String>,
     mut start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> Result<(Places, usize), String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
-    let (files, own) = copy_changes(root, added, temp.path())?;
+    let (files, own) = copy_changes(root, changes, temp.path())?;
     if files.is_empty() {
         return Ok((Places::new(), 0));
     }
@@ -672,7 +704,11 @@ fn within(command: &mut Command, limit: Duration) -> Result<ExitStatus, String> 
 /// `m/<i>` and `q/<path>` are the same without the text of the changed lines: a finding that they
 /// do not have is new, also on a line that did not change. The second value names each file that is
 /// or holds a key store: it is encrypted, so its name is all that there is to find.
-fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>, Places), String> {
+fn copy_changes(
+    root: &Path,
+    (added, earlier): (&Added, &[Earlier]),
+    folder: &Path,
+) -> Result<(Vec<File>, Places), String> {
     let mut lines: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for line in &added.lines {
         lines.entry(&line.path).or_default().insert(line.line);
@@ -690,9 +726,23 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>,
     let mut files = Vec::new();
     let mut own = Places::new();
     let mut budget = UNPACKED_BYTES;
-    for (path, mut lines) in changed {
+    let now = changed.into_iter().map(|(path, lines)| {
         let content = fs::read(root.join(path))
             .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
+        Ok::<_, String>((path, None, content, lines))
+    });
+    let earlier = earlier.iter().map(|one| {
+        let commit = Some(one.commit.as_str());
+        Ok((
+            one.path.as_str(),
+            commit,
+            one.content.clone(),
+            one.lines.clone(),
+        ))
+    });
+    for one in now.chain(earlier) {
+        let (path, commit, content, mut lines): (_, Option<&str>, _, _) = one?;
+        let mut here = Places::new();
         let members = members(&content, PACKED_DEPTH, &mut budget)
             .map_err(|why| format!("{path} {why}, so the secret check cannot read it"))?;
         let packed = members.is_some();
@@ -701,33 +751,36 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>,
         }
         let members = members.unwrap_or_default();
         if is_key_store(Path::new(path)) || members.iter().any(|member| member.is_key_store) {
-            own.insert((path.to_owned(), None, KEY_STORE.to_owned()));
+            here.insert((path.to_owned(), None, KEY_STORE.to_owned()));
         }
         let members = members.into_iter().map(|member| member.content);
         let named = !packed && !has_packed_name(path);
         for bytes in std::iter::once(content).chain(members) {
             let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
-            own.extend(database_addresses(path, &text, lines.as_ref()));
-            if named {
-                write(folder, &format!("p/{path}"), &text)?;
-            }
+            here.extend(database_addresses(path, &text, lines.as_ref()));
             let copy = read_as_is(&text);
+            let file = File {
+                path: path.to_owned(),
+                size: copy.len() as u64,
+                named,
+                added: lines.clone(),
+                commit: commit.map(str::to_owned),
+            };
+            let name = file.copy_name();
+            if named {
+                write(folder, &format!("p/{name}"), &text)?;
+            }
             let number = files.len();
             write(folder, &format!("n/{number}"), &copy)?;
             if let Some(old) = lines.as_ref().and_then(|lines| without(&text, lines)) {
                 write(folder, &format!("m/{number}"), &read_as_is(&old))?;
                 if named {
-                    write(folder, &format!("q/{path}"), &old)?;
+                    write(folder, &format!("q/{name}"), &old)?;
                 }
             }
-            files.push(File {
-                path: path.to_owned(),
-                size: copy.len() as u64,
-                named,
-                added: lines.clone(),
-            });
+            files.push(file);
             if let Some(text) = without_zeros(&text) {
-                own.extend(database_addresses(path, &text, None));
+                here.extend(database_addresses(path, &text, None));
                 let copy = read_as_is(&text);
                 write(folder, &format!("n/{}", files.len()), &copy)?;
                 files.push(File {
@@ -735,9 +788,12 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>,
                     size: copy.len() as u64,
                     named: false,
                     added: None,
+                    commit: commit.map(str::to_owned),
                 });
             }
         }
+        let place = |(path, line, rule): (_, _, String)| (path, line, named_in(&rule, commit));
+        own.extend(here.into_iter().map(place));
     }
     Ok((files, own))
 }
