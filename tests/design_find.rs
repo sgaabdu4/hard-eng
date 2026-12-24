@@ -4,7 +4,6 @@ mod scratch;
 use std::error::Error;
 use std::fs;
 use std::path::Path;
-use std::process::Command;
 
 type Fine = Result<(), Box<dyn Error>>;
 
@@ -20,9 +19,8 @@ fn put(root: &Path, path: &str, body: &str) -> Fine {
 fn project(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
     let root = scratch::scratch(name)?.join("project");
     fs::create_dir_all(&root)?;
-    let started = Command::new("git")
+    let started = hard_eng::work::tool_command(Path::new("git"), &root)
         .args(["init", "-q"])
-        .current_dir(&root)
         .status()?;
     assert!(started.success());
     Ok(root)
