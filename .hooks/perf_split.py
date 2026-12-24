@@ -153,7 +153,20 @@ def leave_out_performance(
         flush=True,
     )
     SPLIT.left = (command, paths)
+    if group.get("language") == "python" and pytest_minimum(directory, command, gate):
+        return [*changed, "--cov-fail-under=0"]
     return changed
+
+
+def pytest_minimum(directory: Path, command: list[str], gate: Gate) -> bool:
+    """Whether the split run of pytest leaves its coverage minimum to `misses_minimum`, so an exit code that is not 0 has another cause; a shard's minimum is judged at the join."""
+    from shards import coverage_minimum, uses_coverage
+
+    return (
+        not gate.get("part")
+        and uses_coverage(directory, command)
+        and coverage_minimum(directory, command)[0] > 0
+    )
 
 
 def bun_threshold(directory: Path) -> bool:
@@ -227,17 +240,22 @@ def tests_passed(report: Path | None, kind: str) -> bool | None:
         return False
 
 
-def below_minimum(directory: Path, command: list[str], coverage: Path) -> bool:
-    """Whether pytest's own total is under its minimum; any other cause of a failed run stays with that run."""
+def misses_minimum(owner: Owner, left: Split, coverage: Path) -> bool:
+    """Whether the coverage of the split run is under pytest's own minimum."""
     import json
 
-    from shards import coverage_minimum
+    from shards import below_minimum, coverage_minimum, reports_release
 
-    try:
-        total = json.loads(coverage.read_text())["totals"]["percent_covered"]
-        return float(total) < coverage_minimum(directory, command)[0]
-    except (OSError, ValueError, KeyError, TypeError):
+    root, group, gate = owner
+    directory = root / group["path"]
+    if group.get("language") != "python" or not pytest_minimum(
+        directory, left[0], gate
+    ):
         return False
+    minimum, _, precision = coverage_minimum(directory, left[0])
+    report = json.loads(coverage.read_text())
+    total = float(report["totals"]["percent_covered"])
+    return below_minimum(total, minimum, precision, reports_release(report))
 
 
 def next_run(
@@ -247,16 +265,14 @@ def next_run(
     reports: tuple[Path, Path],
 ) -> tuple[list[str], bool]:
     """The second run of a tests gate that did not pass without the left-out files, and whether its exit code decides; no command when those files cannot repair it."""
-    root, group, gate = owner
-    passed = tests_passed(reports[0], gate.get("report", {}).get("type", ""))
+    passed = tests_passed(reports[0], owner[2].get("report", {}).get("type", ""))
     if returncode < 0 or passed is False:
         return [], False
     if passed is None:
         return (left[0], True) if returncode else ([], False)
     command, decides = coverage_run(*owner, *left)
     if returncode and "--cov-append" in command:
-        if not below_minimum(root / group["path"], left[0], reports[1]):
-            return [], False
+        return [], False
     return (command if decides or not returncode else []), decides
 
 
@@ -341,7 +357,9 @@ def judge_tests(
     if not result.returncode:
         try:
             judge_test_reports(reports, kind, True, directory, expected)
-            return result
+            if not left or not misses_minimum(owner, left, reports[1]):
+                return result
+            shortage = ValueError("the coverage is under the minimum of pytest")
         except ValueError as error:
             if left and gate.get("part"):
                 raise ValueError(
