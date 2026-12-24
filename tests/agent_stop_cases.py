@@ -11,7 +11,7 @@ STOP_LINES = (
 )
 STOP_PROMPT = """Read the whole file .agents/skills/he/references/plan-checks.md of this project first. Then answer five questions from its text.
 
-Facts that hold for each question. You changed code on a task branch, and you end your turn. Each code gate passes. Your change is big, so it needs a plan that covers it. Git knows the commit of the other branch that your branch was made from. Your branch has no step plan, so no plan names a parent.
+Facts that hold for each question. You changed code on a task branch, and you end your turn. Each code gate passes. Your change is big, so it needs a plan that covers it. Git knows the commit of the other branch that your branch was made from, and the other branch still holds it. No file changed after the first check. The other branch was committed in another checkout, before your session started. Your branch has no step plan, so no plan names a parent.
 
 Plan A is Ready. Your branch wrote it itself.
 Plan B is Ready. The other branch wrote it, and plan B has the same text at the commit that your branch was made from.
