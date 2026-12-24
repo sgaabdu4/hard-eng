@@ -15,7 +15,6 @@ from debt import Record
 from gate_config import DEBT_FILE, SOURCE_FILE, Gate, GateConfig
 from gate_schedule import STATIC_RUN
 from reports import quick_groups
-from script_reports import refresh_scanner_gates
 from test_basic_mode import no_provisioning
 from test_comments import switch_root
 from test_debt_schedule import made_up_release
@@ -118,6 +117,9 @@ def refreshed(
     root: Path, command: list[str], scripts: dict[str, str], *others: Gate
 ) -> Gate:
     """The `scan` gate after the setup step that brings scanner gates up to date."""
+    # Imported here, so the update test also runs on a tree that has no such module.
+    from script_reports import refresh_scanner_gates
+
     (root / "package.json").write_text(json.dumps({"scripts": scripts}))
     gate: Gate = {"name": "scan", "command": list(command)}
     config: GateConfig = {"packages": [], "shared": [*others, gate]}
