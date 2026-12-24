@@ -112,6 +112,7 @@ pub mod screen;
 mod screen_apps;
 pub mod screen_browser;
 mod screen_job;
+mod screen_moved;
 pub mod screen_owed;
 pub mod screen_page;
 pub mod screen_run;

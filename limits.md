@@ -283,7 +283,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - A click that does nothing passes when a later step changes the page by itself, for example a key that the whole page hears, or a field that shows a list on focus.
 - `crypto.randomUUID`, `crypto.getRandomValues` and the clock keep their real values, because an app can need them for a sign-in. `Math.random` gives the same values at each opening, so an app that makes the id of a new entry with it sends the same id each time. A page that shows one of them is refused as not the same each time, and only when two captures of it are compared.
 - The browser tool names ten elements for each fault rule, and `hard-eng screen` asks for the next ones after the last. No question reaches into a frame or a shadow tree, so a page that has more than ten elements with one fault inside of one frame or shadow tree is refused and not judged.
-- A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start.
+- A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start, for which the check waits up to two seconds. A picture from a `blob:` address counts by its size only.
 - An error text or object that holds a time, an id or a port is new in each run.
 - The browser tool keeps only the last messages. An error with more than about 1,000 messages after it is lost.
 - Of an object in an error, the first 2,000 parts and 10,000 characters count.
@@ -292,6 +292,8 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - With `--from`, each page that the change owes is measured, and no flag leaves one out. So a page that cannot be opened stops the run: one that answers with an error status at HEAD, or one that sends the visitor to another address, also after a `--sign-in`. The form with two addresses measures the routes that the caller picks.
 - With `--from`, the address that a refusal prints for a page such as `/posts/[id]` is made up, and the app can have no page there. One address covers such a page, whatever the other addresses show.
 - With `--from`, both apps are installed, built and started, one after the other, also when each capture is in the store.
+- `--views` has no view of an empty answer, because each app has another form for one. A view that reads its data on the server, in a worker or over a socket is not made.
+- The captures of an app are kept for its whole commit and not for one page, because a server file, a setting or a tool can change what each page shows in a way that no import tells. So a commit that changes one file, also a text file, takes the captures of the head anew. A rebase that changes the base commit does the same for the base.
 - A kept capture of the base saves load and little time while the head is measured anew, because the two apps are measured side by side and a capture that is kept is taken two times.
 - With `--from`, after an app has failed or a signal has come, the command waits at most 10 seconds for the browsers to close.
 - The job `screens` is due only for an app in the list `apps` of `screens` in `hard-eng.json`. A change that takes an entry away frees that app, and `verify` then prints the `not judged by screens` line and passes.

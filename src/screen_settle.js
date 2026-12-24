@@ -68,6 +68,7 @@
   };
 
   const LOAD_TIME = 10000;
+  const SEEK_TIME = 2000;
   const isAwaited = (image) => {
     if (image.loading !== "lazy" || image.complete) return true;
     const box = image.getBoundingClientRect();
@@ -78,10 +79,16 @@
   const loaded = Promise.all([document.fonts.ready, ...images.map((image) => image.decode().catch(() => {}))]);
   const late = new Promise((done) => setTimeout(done, LOAD_TIME, "late"));
   if ((await Promise.race([loaded, late])) === "late") return "loading";
-  for (const media of roots().flatMap((root) => [...root.querySelectorAll("video, audio")])) {
+  // A page can show the place of a video, so its start counts only when it is reached.
+  const started = roots().flatMap((root) => [...root.querySelectorAll("video, audio")]).map((media) => {
     media.pause();
-    media.currentTime = 0;
-  }
+    if (media.readyState === 0 || media.currentTime === 0) return undefined;
+    return new Promise((done) => {
+      media.addEventListener("seeked", done, { once: true });
+      media.currentTime = 0;
+    });
+  });
+  await Promise.race([Promise.all(started), new Promise((done) => setTimeout(done, SEEK_TIME))]);
   await twoFrames();
   for (let round = 0; round < ROUNDS; round += 1) {
     const all = roots()

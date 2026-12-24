@@ -1,5 +1,6 @@
 use crate::forms::{is_digest, is_name};
 use crate::screen::{CaptureFacts, Check, Fault, Finding, Part, Print, RequestKind};
+use crate::screen_moved::Shapes;
 use crate::tools::sha256_hex;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -15,6 +16,15 @@ pub(crate) const SETTLE_SCRIPT: &str = include_str!("screen_settle.js");
 pub(crate) const BLOCK_SCRIPT: &str = include_str!("screen_block.js");
 /// Runs before the scripts of the page and keeps the content of each object that is thrown or logged as an error, because the browser tool gives only its kind.
 pub(crate) const START_SCRIPT: &str = include_str!("screen_start.js");
+/// The views that `--views` adds to each route.
+pub(crate) const VIEWS: [&str; 2] = ["data-waits", "data-fails"];
+
+/// The start script for a page, whose data waits or fails when the state is one of `VIEWS`.
+pub(crate) fn start_script(state: Option<&str>, path: &str) -> String {
+    let view = state.filter(|state| VIEWS.contains(state)).unwrap_or("");
+    START_SCRIPT.replace("VIEW", &serde_json::json!([view, path]).to_string())
+}
+
 pub(crate) const SAVED_SCRIPT: &str = include_str!("screen_saved.js");
 /// The audit runs one rule for each `Check`.
 const AUDIT_RULES: usize = 2;
@@ -367,12 +377,12 @@ impl Audit {
     /// The page script, with the addresses of the elements that it must name.
     pub fn script(&self) -> String {
         let targets: Vec<&Vec<Value>> = self.0.iter().map(|(target, _)| target).collect();
-        script_for(&targets)
+        filled_script(&targets, true)
     }
 }
 
 pub(crate) fn look_script() -> String {
-    script_for(&[])
+    filled_script(&[], false)
 }
 
 /// The page script that also names each element with its own digest.
@@ -380,7 +390,7 @@ pub(crate) fn elements_script() -> String {
     filled_script(&[], true)
 }
 
-/// The digest of each element that is shown, by its way.
+/// The box and the digest of each element that is shown, by its way.
 pub(crate) fn elements(text: &str) -> Result<BTreeMap<String, String>, Unread> {
     let elements = page(text)?.elements;
     if elements.keys().all(|way| is_way(way)) {
@@ -388,10 +398,6 @@ pub(crate) fn elements(text: &str) -> Result<BTreeMap<String, String>, Unread> {
     } else {
         Err(Unread::ElementName)
     }
-}
-
-fn script_for(targets: &[&Vec<Value>]) -> String {
-    filled_script(targets, false)
 }
 
 fn filled_script(targets: &[&Vec<Value>], is_listed: bool) -> String {
@@ -606,6 +612,8 @@ pub struct Capture {
     pub dead_look: Option<String>,
     /// The way from the page to each element with a finding, by `place_key`.
     pub ways: BTreeMap<String, String>,
+    /// The box and the look of each element, by its way.
+    pub shapes: Shapes,
 }
 
 pub(crate) fn place_key(part: &str, element: &str) -> String {
@@ -700,7 +708,10 @@ pub fn capture(
         .iter()
         .flat_map(|(name, part)| std::iter::once(name).chain(&part.elements))
         .all(|name| is_name(name))
-        || !ways.values().all(|way| is_way(way))
+        || !ways
+            .values()
+            .chain(page.elements.keys())
+            .all(|way| is_way(way))
     {
         unread.insert(Unread::ElementName);
     }
@@ -719,6 +730,7 @@ pub fn capture(
         look,
         dead_look: None,
         ways,
+        shapes: page.elements,
     })
 }
 

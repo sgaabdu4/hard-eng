@@ -11,7 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use url::form_urlencoded;
 
-const USAGE: &str = "usage: hard-eng screen --from <commit> --start <words> [--build <words>] [--base-start <words> [--base-build <words>]] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] [--route <path>]... [--width <pixels>]... [--browser <file>] [--steps-keep-data]
+const USAGE: &str = "usage: hard-eng screen --from <commit> --start <words> [--build <words>] [--base-start <words> [--base-build <words>]] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] [--route <path>]... [--width <pixels>]... [--browser <file>] [--steps-keep-data] [--views] [--old]
   after a --route: --state <name> with its steps, as in the form with --base and --head";
 /// The flags of the form that starts both apps itself.
 const OWN: [&str; 11] = [
@@ -51,7 +51,7 @@ fn flags<'a>(words: &'a [&'a str]) -> impl Iterator<Item = &'a [&'a str]> {
     std::iter::from_fn(move || {
         let flag = *rest.first()?;
         let values = match flag {
-            "--closed" | "--steps-keep-data" => 0,
+            "--closed" | "--steps-keep-data" | "--old" | "--views" => 0,
             "--fill" | "--fill-secret" | "--sign-in" => 2,
             _ if [&OWN[..], &GIVEN, &SHARED]
                 .iter()

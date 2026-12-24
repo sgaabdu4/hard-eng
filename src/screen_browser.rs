@@ -80,7 +80,7 @@ impl fmt::Display for NoBrowser {
                 )
             }
             Self::Sandbox => out.write_str(
-                "the browser did not start, because this machine gives it no sandbox; run as a user that is not root, and where AppArmor limits user namespaces load a profile that allows userns for the program of the browser",
+                "the browser did not start, because this machine gives it no sandbox; run as a user that is not root, and where AppArmor limits user namespaces load a profile that allows userns for the program of the browser: write it below /etc/apparmor.d/ and load it with apparmor_parser -r, which the package apparmor holds",
             ),
             Self::Program => out.write_str(
                 "the browser did not start, because there is none; give its program file with --browser <file>",

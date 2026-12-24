@@ -11,13 +11,14 @@ use crate::work::{KEPT_ENV, TOOL_ENV};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const FORMAT: &str = "hard-eng-screen 6";
+const FORMAT: &str = "hard-eng-screen 7";
 
 /// Files of a screen check that only choose what is measured.
 #[cfg(test)]
-const OTHERS: [&str; 4] = [
+const OTHERS: [&str; 5] = [
     "screen_apps.rs",
     "screen_job.rs",
+    "screen_moved.rs",
     "screen_owed",
     "screen_owed.rs",
 ];
@@ -103,6 +104,7 @@ struct Record {
     look: String,
     dead_look: Option<String>,
     ways: BTreeMap<String, String>,
+    shapes: BTreeMap<String, String>,
     facts: CaptureFacts,
 }
 
@@ -179,6 +181,7 @@ impl KeptApp<'_> {
             && is_digest(&record.look)
             && record.dead_look.as_deref().is_none_or(is_digest)
             && record.ways.values().all(|way| is_way(way))
+            && record.shapes.keys().all(|way| is_way(way))
             && facts.route == shown.route
             && facts.state.as_deref() == shown.state.map(|(name, _)| name)
             && facts.width == shown.width;
@@ -187,6 +190,7 @@ impl KeptApp<'_> {
             look: record.look,
             dead_look: record.dead_look,
             ways: record.ways,
+            shapes: record.shapes,
         })
     }
 
@@ -197,6 +201,7 @@ impl KeptApp<'_> {
             look: capture.look.clone(),
             dead_look: capture.dead_look.clone(),
             ways: capture.ways.clone(),
+            shapes: capture.shapes.clone(),
             facts: capture.facts.clone(),
         };
         if let Ok(bytes) = serde_json::to_vec(&record) {

@@ -1,5 +1,6 @@
 use crate::forms::is_name;
 use crate::screen::is_route;
+use crate::screen_page::VIEWS;
 use crate::tools::sha256_hex;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -259,7 +260,7 @@ impl<'a> Reader<'a> {
             }
         }
         for (at, state) in self.told.into_iter().enumerate() {
-            if !is_name(state.name) {
+            if !is_name(state.name) || VIEWS.contains(&state.name) {
                 bad.push(BadState::Name(at));
             }
             if state.steps.is_empty() {

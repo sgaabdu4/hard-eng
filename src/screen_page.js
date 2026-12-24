@@ -1,5 +1,6 @@
 (async (targets) => {
   const isListed = IS_LISTED;
+  const LISTED = 5000;
   const FRAME_PARTS = {
     header: "header, [role=banner]",
     nav: "nav, [role=navigation]",
@@ -16,6 +17,8 @@
     }
     return hash.toString(16).padStart(16, "0");
   };
+  /** The browser makes the name of a blob anew at each opening. */
+  const steady = (text) => text.replaceAll(location.origin, "").replace(/blob:\/[0-9a-f-]{36}/g, "blob:");
   const words = (text) => (text ?? "").replace(/\s+/g, " ").trim();
   const ownText = (element) =>
     words([...element.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join(" "));
@@ -29,7 +32,7 @@
     [...element.querySelectorAll("*")].map((inside) => `${inside.localName} ${inside.getAttribute("d") ?? ""}`).join();
   const traits = (element) => {
     const named = ["id", "role", "name", "aria-label", "alt", "title", "placeholder", "href", "src"]
-      .map((name) => (element.getAttribute(name) ?? "").replaceAll(location.origin, ""));
+      .map((name) => steady(element.getAttribute(name) ?? ""));
     const all = [...named, ownText(element)];
     if (all.some(Boolean)) return all;
     return [firstText(element) || shape(element) || (element.getAttribute("class") ?? "")];
@@ -124,9 +127,15 @@
   };
   const digestOf = async (elements) => {
     const order = new Map(elements.map((element, at) => [element, at]));
-    const text = JSON.stringify(elements.map(look(order))).replaceAll(location.origin, "");
+    const text = steady(JSON.stringify(elements.map(look(order))));
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
     return [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  };
+  // Whole pixels, because a part of one is not seen.
+  const shapeOf = async (element) => {
+    const box = element.getBoundingClientRect();
+    const numbers = [box.left + scrollX, box.top + scrollY, box.width, box.height].map(Math.round);
+    return [way(element), `${numbers.join(",")} ${(await digestOf([element])).slice(0, 16)}`];
   };
   const printOf = async (name, elements) => {
     if (/^(page|main)(-|$)/.test(name)) return "ownContent";
@@ -233,6 +242,6 @@
     overflow,
     objects: window[Symbol.for("hard-eng")]?.objects ?? [],
     refused: window[Symbol.for("hard-eng")]?.refused ?? [],
-    elements: isListed ? await Promise.all(everyElement.filter(isShown).map(async (one) => [way(one), await digestOf([one])])) : [],
+    elements: isListed ? await Promise.all(everyElement.filter(isShown).slice(0, LISTED).map(shapeOf)) : [],
   });
 })(TARGETS)
