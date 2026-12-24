@@ -181,11 +181,33 @@
 - A standalone Dart app gets only the analyzer. The job `own-rules` runs in a workspace project.
 - The project cannot name its screen folders yet. So `ui-atomic-layers`, `ui-base-elements-in-library`, `ui-disclosure-part`, `ui-screen-styling` and `ui-typed-values` read nothing, and `ui-loading-states` reads only `.arb` files. The evidence file names all six.
 - A finding whose first line is untouched stays old when another of its lines is edited, as long as the base file has the same finding at the same first line text. An old finding that moves to an added line blocks.
-- A renamed file is compared under its base path. A file that moves to a folder where a rule starts to read it gets that rule's findings as new. With more than 1,000 new or removed files, Git pairs only those with equal content, and the findings of the others are new.
+- A renamed file is compared under its base path. A file that moves to a folder where a rule starts to read it gets that rule's findings as new. Git compares contents only up to a limit on the product of new and removed files (`-l1000`, one million pairs). Above it only files with equal content are pairs, and the findings of the others are new.
+- The base is the named commit and not the point where the branch left it. A branch behind its base blocks on a finding that the base has already fixed, until the branch takes the newer base.
 - Some rules end a line at a form feed, U+2028 and other characters that Git keeps inside a line. In a file with one of these, every finding is new.
-- With a comma after its last item, a JSON file can be one unread part. Then an added line anywhere in it blocks until the comma is gone, also in a `tsconfig.json`, where the compiler accepts the comma.
-- An edit can make an untouched line unreadable, for example when it removes a closing bracket. Outside JavaScript and TypeScript this is printed and does not block.
-- When `verify` stops early or cannot read its inputs, and the change has no JavaScript or TypeScript file, its end line does not name `own-rules`. `check`, `jobs` and `decide` still expect it.
+- An added line in an unread part blocks only in a language where every valid file of a measured set was read in full. The set is each different text file of up to 3 MB on one build machine: packages, SDKs and tools, not projects.
+
+  | Language | Files | Not read in full | Of these, valid | An unread added line |
+  | --- | --- | --- | --- | --- |
+  | Dart | 4,814 | 1 | 0 | blocks |
+  | YAML | 5,655 | 3 | 0 | blocks |
+  | Python | 31,947 | 1 | 1 | is named |
+  | JSON | 2,867 | 19, and 21 with an error | 14 with a comma after the last item | is named |
+  | Rust | 5,914 | 41 | 40 | is named |
+  | Shell | 1,390 | 20 | 15 | is named |
+  | CSS | 124 | 25 | most | is named |
+  | HTML | 650 | 57 | most | is named |
+  | Swift | 6 | 0 | 0, too few files | is named |
+  | SCSS, Less | 6 samples | 6 | 6 | is counted as not judged in full |
+  | JavaScript, TypeScript | not measured | | | is named, because the format, lint and type jobs judge the file |
+
+- In a language of the table that does not block, a broken file passes this job with a printed line, and a finding in it can be missing. No other job of `check` judges Python, Rust, shell, CSS, HTML or Swift, or a JSON file that is no compiler setting.
+- Valid YAML that the grammar still cannot read blocks. One form is known: a flow map with a key marked by `?` and no value, such as `{? b, c: d}`.
+- A change that only removes lines and makes a file unreadable has no added line. It is named and does not block.
+- The grammars read some broken text without an error, for example a lone `:` in YAML. Then findings can be lost and no line says so.
+- A YAML file over 32,767 lines, with 250 open brackets or with a line that starts 250 columns deep is not read, because the grammar counts lines in 16 bits and stops the program at 254 open blocks. It is counted by name as not judged.
+- A YAML file outside `.github/` with `{{` or `{%`, apart from `${{`, counts as a template when it is not read in full, and does not block.
+- Some rules give an error on a line of a few hundred thousand characters, mostly in minified JSON. The file counts as not judged, and no finding of it is reported.
+- A file that a tool wrote is not judged. A person can write the words of a tool into the first comment, and the file is then skipped too. The job prints the count and the first name, and the evidence file has every name.
 - A change of only `.md` or `.txt` files gets no `own-rules` job. It still gets the type and test jobs, and every deploy unit when no package owns the file. A test can read any file by its path or list a folder, which leaves no import, and a deploy unit in `hard-eng.json` states a folder and not the files that it ships. So the program cannot tell that nothing reads the file.
 
 ## Merge limits
