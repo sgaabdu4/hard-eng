@@ -5,6 +5,7 @@ mod cargo;
 mod dart;
 mod deno;
 mod graph_lock;
+mod hash;
 pub mod number;
 mod package_json;
 mod python;

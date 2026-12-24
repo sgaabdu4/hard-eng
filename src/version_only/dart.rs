@@ -1,3 +1,4 @@
+use super::hash::is_sha256;
 use super::number::{SIGNS, climbs};
 use super::tables::{Moved, fields, specs};
 use crate::plain::Object;
@@ -31,8 +32,7 @@ fn hosted(entry: &Value) -> Option<Hosted<'_>> {
         && has_only(described, &["name", "sha256", "url"])
         && entry.get("source")? == "hosted";
     let hash = described.get("sha256")?.as_str()?;
-    let is_hash = hash.len() == 64 && hash.bytes().all(|byte| byte.is_ascii_hexdigit());
-    (is_known && is_hash).then_some(Hosted {
+    (is_known && is_sha256(hash)).then_some(Hosted {
         version: entry.get("version")?.as_str()?,
         hash,
         rest: (
@@ -47,6 +47,10 @@ fn entries(_: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Result<
     let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
         return Err("has an unknown form of packages".into());
     };
+    let hashes: BTreeSet<&str> = old
+        .values()
+        .filter_map(|entry| Some(hosted(entry)?.hash))
+        .collect();
     let names: BTreeSet<&String> = old.keys().chain(new.keys()).collect();
     for name in names {
         let (was, is) = match (old.get(name), new.get(name)) {
@@ -81,6 +85,9 @@ fn entries(_: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Result<
         climbs(was.version, is.version).map_err(|why| format!("{name} {why}"))?;
         if was.hash == is.hash {
             return Err(format!("moves the version of {name}, and its hash stays"));
+        }
+        if hashes.contains(is.hash) {
+            return Err(format!("gives {name} the hash of another package"));
         }
         moved.push((name.clone(), was.version.into(), is.version.into()));
     }

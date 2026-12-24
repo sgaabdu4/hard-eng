@@ -1,3 +1,4 @@
+use super::hash::has_npm_word;
 use super::number::{Version, fits};
 use super::package_json::{self, SECTIONS};
 use super::sets;
@@ -41,7 +42,7 @@ impl<'a> Entry<'a> {
         self.version().is_some()
             && address.as_str() == Some("")
             && facts.as_object().is_some_and(has_known)
-            && digest.as_str().is_some_and(|text| text.starts_with("sha"))
+            && digest.as_str().is_some_and(has_npm_word)
     }
 
     fn id(&self) -> (&str, &str) {

@@ -1,4 +1,5 @@
 use super::graph_lock::{self, Edge, Node};
+use super::hash::is_sha256;
 use super::tables::{Moved, fields, objects, specs};
 use crate::plain::Object;
 use serde_json::Value;
@@ -55,7 +56,7 @@ fn node(value: &Value) -> Option<Node> {
         version,
         source,
         is_published,
-        is_known: checksum.is_some() && rest.len() == 1,
+        is_known: checksum.is_some_and(is_sha256) && rest.len() == 1,
         hashes: checksum.map(str::to_owned).into_iter().collect(),
         hosts: BTreeSet::new(),
         rest,
