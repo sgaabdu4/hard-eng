@@ -10,7 +10,7 @@ use crate::rules;
 use crate::verify;
 use crate::work::{CheckError, has_modules_folder};
 use events::{Ids, Parsed};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -110,17 +110,25 @@ fn functions(config: &str, text: &str, unread: &mut BTreeSet<(String, String)>) 
         plain::Object::new()
     });
     let listed = read.get("functions").and_then(Value::as_array);
+    if listed.is_none() && read.contains_key("functions") {
+        let why = "`functions` is no list";
+        unread.insert((config.to_owned(), why.to_owned()));
+    }
     let mut all = Vec::new();
     for entry in listed.into_iter().flatten() {
-        let events = entry["events"].as_array().into_iter().flatten();
-        let events: Vec<String> = events
-            .filter_map(Value::as_str)
-            .map(str::to_owned)
-            .collect();
+        let id = entry["$id"].as_str().unwrap_or_default().to_owned();
+        let events = match entry.get("events") {
+            None => Some(Vec::new()),
+            Some(listed) => Vec::<String>::deserialize(listed).ok(),
+        };
+        let Some(events) = events else {
+            let why = format!("function `{id}` has events that are no list of texts");
+            unread.insert((config.to_owned(), why));
+            continue;
+        };
         if events.is_empty() {
             continue;
         }
-        let id = entry["$id"].as_str().unwrap_or_default().to_owned();
         match entry["path"].as_str().and_then(|path| joined(config, path)) {
             Some(folder) => all.push(Function {
                 config: config.to_owned(),
