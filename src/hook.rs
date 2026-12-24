@@ -54,7 +54,10 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             guard::refusal(command, &base).map(Reply::Deny)
         }
         Kind::Start { is_new } => session_start(&event, *is_new).map(Reply::Context),
-        Kind::TurnEnd => turn_end(event, check),
+        Kind::TurnEnd { has_helper } => {
+            let has_helper = *has_helper;
+            turn_end(event, has_helper, check)
+        }
     }
 }
 
@@ -422,7 +425,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     })
 }
 
-fn turn_end(event: Event, check: Check) -> Option<Reply> {
+fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
     let blocks = Slot::block(&event.session);
     let is_continued = event.is_continued;
     let progress = Progress::default();
@@ -450,6 +453,11 @@ fn turn_end(event: Event, check: Check) -> Option<Reply> {
         }
     };
     let first = failure.lines.first().map_or("", String::as_str);
+    if has_helper && failure.blocks {
+        return Some(Reply::Tell(format!(
+            "hard-eng check fails while a helper of this session still works, so the turn end is not blocked: {first}"
+        )));
+    }
     let repeated = blocks.read().as_ref() == Some(&failure.state);
     let kept = repeated || blocks.keep(&failure.state);
     if !failure.blocks {

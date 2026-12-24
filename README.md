@@ -365,7 +365,7 @@ Both clients use the same fields and accept the same answers:
 | | Fields that the command reads | Answer |
 | --- | --- | --- |
 | Guard | `hook_event_name`, `cwd`, `tool_name` (`Bash` in both), `tool_input.command` | `hookSpecificOutput` with `permissionDecision: "deny"` and `permissionDecisionReason` |
-| Turn end | `hook_event_name`, `cwd`, `session_id`, `stop_hook_active` | `decision: "block"` with `reason`, or `systemMessage` |
+| Turn end | `hook_event_name`, `cwd`, `session_id`, `stop_hook_active`, and `background_tasks` of Claude Code | `decision: "block"` with `reason`, or `systemMessage` |
 | Session start | `hook_event_name`, `cwd`, `session_id`, `source` | `hookSpecificOutput` with `additionalContext` |
 
 Codex skips a new or changed project hook until the person trusts it in `/hooks`. Install says so when it writes the Codex file.
@@ -380,7 +380,7 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 
 **Time limit.** A turn end waits 10 seconds for its check. After that it stops the programs that it started and tells the person that the check did not finish and was not a pass, with the command to run it. It does not block then, and the state of the session stays as it was.
 
-**Not judged.** A turn end gives no answer when the tree is the one that was stored at the start of the session. `SessionStart` stores it in the `turn-starts` folder when `source` is `startup` or `clear`. With no stored start, each turn end is judged. When a rebase is not finished, or the index holds conflicts that are not resolved, nothing is checked and the person is told so once.
+**Not judged.** A turn end gives no answer when the tree is the one that was stored at the start of the session. `SessionStart` stores it in the `turn-starts` folder when `source` is `startup` or `clear`. With no stored start, each turn end is judged. When a rebase is not finished, or the index holds conflicts that are not resolved, nothing is checked and the person is told so once. When `background_tasks` names a `subagent`, `workflow` or `teammate`, a failure is told to the person and does not block, because the helper can be in the middle of an edit. After it, a failure blocks by the rule above.
 
 **Session start.** The agent gets one line with the base branch. When the last turn end failed on the same tree, the line also has the count of its findings and the command that shows them. It runs no check and no update.
 
