@@ -161,7 +161,10 @@ fn is_wrong(place: &Location, line: &str) -> bool {
     };
     OFF.iter()
         .any(|(off, language, _)| *off == rule && *language == end)
-        || rule == REGEX && crate::tsc::is_source(&place.file) && !line.contains("RegExp")
+        || rule == REGEX
+            && crate::tsc::is_source(&place.file)
+            && !line.contains("RegExp")
+            && !line.ends_with("new")
 }
 
 type Sources = BTreeMap<String, String>;
