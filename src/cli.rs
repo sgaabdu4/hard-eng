@@ -7,6 +7,7 @@ use crate::install;
 use crate::jobs;
 use crate::project::Project;
 use crate::record::decimal;
+use crate::stage_run::Owners;
 use crate::tools::{self, Https};
 use crate::verify;
 use crate::work;
@@ -38,7 +39,14 @@ pub fn run(args: &[String]) -> ExitCode {
         ["merge", rest @ ..] => crate::merge::command(rest),
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
         ["apps", rest @ ..] => crate::apps::command(rest, pinned_bun),
-        ["stage", rest @ ..] => crate::stage_run::command(rest, connect, &owner_keys),
+        ["stage", rest @ ..] => crate::stage_run::command(
+            rest,
+            connect,
+            Owners {
+                check: &check_keys,
+                verify: &verify_keys,
+            },
+        ),
         ["review", rest @ ..] => crate::review_run::command(rest, USAGE),
         ["hook"] => crate::hook::command(|root, base| {
             let args = JobArgs {
@@ -273,8 +281,21 @@ fn installed() -> Result<Rc<Installed>, String> {
     }))
 }
 
-fn owner_keys(project: &Path, base: &str) -> Result<check::Keys, String> {
+fn check_keys(project: &Path, base: &str) -> Result<check::Keys, String> {
     check::keys(project, base, &bun_tools(&installed()?).bun).map_err(|error| error.to_string())
+}
+
+fn verify_keys(
+    project: &Path,
+    base: &str,
+    reports: &verify::Reports,
+) -> Result<check::Keys, String> {
+    let args = JobArgs {
+        root: project.to_owned(),
+        base: base.to_owned(),
+        records: None,
+    };
+    verify::keys(&prepare_job(args, bun_tools)?, reports).map_err(|error| error.to_string())
 }
 
 fn pinned_bun() -> Result<work::Tool, String> {

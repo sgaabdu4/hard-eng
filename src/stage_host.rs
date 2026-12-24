@@ -3,9 +3,10 @@ use crate::forms::is_object_id;
 use crate::git::{self, GitError};
 use crate::host::{Artifact, ArtifactRun, CommitPull, Host, Job, Run, Step};
 use crate::jobs;
-use crate::record::{Kind, Outcome, Record, read_archive};
+use crate::record::{self, Kind, Outcome, Record, Unread, read_archive};
 use crate::stage::{Class, JobSpec, Prior, Stage, Witness, identity};
 use crate::tools::sha256_hex;
+use crate::verify::Reports;
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -34,6 +35,8 @@ pub struct Gap {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Gathered {
     pub priors: BTreeMap<String, Vec<Prior>>,
+    /// By request head: the coverage reports that the verify archive of its run holds for the tree of that run.
+    pub reports: BTreeMap<String, Reports>,
     pub gaps: Vec<Gap>,
 }
 
@@ -99,7 +102,7 @@ enum Seen {
 }
 
 struct Archive {
-    bytes: Result<Vec<u8>, Found>,
+    read: Result<Result<record::Archive, Unread>, Found>,
     gap: Option<&'static str>,
     fault: bool,
 }
@@ -252,9 +255,7 @@ fn gather_one(
                     archives.insert(
                         host_job,
                         Archive {
-                            bytes: Err(Found::Unreadable(
-                                "the artifact list cannot be read".into(),
-                            )),
+                            read: Err(Found::Unreadable("the artifact list cannot be read".into())),
                             gap: None,
                             fault: false,
                         },
@@ -321,8 +322,8 @@ fn gather_one(
         } else {
             None
         };
-        let found = match &archive.bytes {
-            Ok(bytes) => open(bytes, &spec.name),
+        let found = match &archive.read {
+            Ok(read) => open(read, &spec.name),
             Err(found) => found.clone(),
         };
         let record_scope = match &found {
@@ -341,6 +342,16 @@ fn gather_one(
             found,
             scope: record_scope,
         });
+    }
+    if let Some(Ok(Ok(read))) = archives.remove(jobs::VERIFY_HOST).map(|kept| kept.read) {
+        let own = read
+            .reports
+            .into_iter()
+            .filter(|report| report.tree == request.tree);
+        gathered.reports.insert(
+            head.to_owned(),
+            own.map(|report| (report.start, report.bytes)).collect(),
+        );
     }
     for prior in priors {
         gathered
@@ -590,7 +601,7 @@ fn archive(
     host_job: &str,
 ) -> Archive {
     let refused = |found: Found, fact| Archive {
-        bytes: Err(found),
+        read: Err(found),
         gap: Some(fact),
         fault: false,
     };
@@ -617,23 +628,23 @@ fn archive(
     let fault = owner_fault(owner, run, request).err();
     match host.download(ask.repo, artifact.id) {
         Ok(bytes) => Archive {
-            bytes: Ok(bytes),
+            read: Ok(read_archive(&bytes)),
             gap: fault,
             fault: fault.is_some(),
         },
         Err(_) => Archive {
-            bytes: Err(Found::Unreadable(DOWNLOAD.into())),
+            read: Err(Found::Unreadable(DOWNLOAD.into())),
             gap: fault.or(Some(DOWNLOAD)),
             fault: fault.is_some(),
         },
     }
 }
 
-fn open(bytes: &[u8], job: &str) -> Found {
+fn open(read: &Result<record::Archive, Unread>, job: &str) -> Found {
     if job == jobs::ANALYZE {
         return Found::Unreadable("the analyzer report is not read by the stage adapter".into());
     }
-    let archive = match read_archive(bytes) {
+    let archive = match read {
         Ok(archive) => archive,
         Err(unread) => {
             return Found::Unreadable(format!("the archive is not read: {}", unread.word()));
