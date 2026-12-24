@@ -59,7 +59,7 @@ pub(crate) fn is_dart(job: &str) -> bool {
 }
 
 pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
-    if loaded.changes.is_empty() {
+    if loaded.is_unchanged() {
         return Ok(Vec::new());
     }
     let has_lintable = !work::lintable(&loaded.root, &loaded.changes).is_empty();
@@ -96,7 +96,7 @@ pub(crate) fn planned(
         (SWITCH_OFFS, true),
         (OWN_RULES, own_rules::reads(&loaded.root, changes)),
         (TYPES, loaded.has_types()),
-        (SECRETS, supply::has_new_text(changes)),
+        (SECRETS, supply::has_new_text(changes, &loaded.passed)),
         (PACKAGES, supply::has_package_file(changes)),
         (PY_FORMAT, others.contains(&PY_FORMAT)),
         (PY_LINT, others.contains(&PY_LINT)),

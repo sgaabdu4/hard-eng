@@ -463,7 +463,7 @@ fn attempt(
 ) -> Result<Summary, CheckError> {
     let (writer, in_ci) = by;
     let loaded = work::load(&options.root, &options.base)?;
-    if loaded.changes.is_empty() {
+    if loaded.is_unchanged() {
         return Ok(Summary {
             passed: true,
             lines: vec![
@@ -512,6 +512,7 @@ fn attempt(
     unjudged.extend(scope.unjudged(&loaded.changes));
     let has_types = loaded.has_types();
     let diff_identity = loaded.diff_identity.clone();
+    let commits = loaded.passed.clone();
     let dart = loaded.dart.clone();
     let asked = Asked {
         options,
@@ -553,7 +554,7 @@ fn attempt(
     let own_key = |context: &Context<'_>, name: &str| {
         let disk = store.and(context.disk().as_ref().ok())?;
         let (tree, base) = (&context.tree, &context.base);
-        Some(diff_key(name, tree, base, &diff_identity, disk))
+        Some(diff_key(name, tree, base, (&diff_identity, &commits), disk))
     };
     // On a machine with no stored result no lookup is worth the wait for all installed files.
     let is_first = may_start_early && context.start();
@@ -728,7 +729,8 @@ fn attempt(
                 key::Disk::read(&context.root, context.has_package, context.store, own).is_ok_and(
                     |disk| {
                         let (tree, base) = (&context.tree, &context.base);
-                        key == diff_key(jobs::SECRETS, tree, base, &diff_identity, &disk)
+                        let diff = (diff_identity.as_str(), commits.as_slice());
+                        key == diff_key(jobs::SECRETS, tree, base, diff, &disk)
                     },
                 )
             }
@@ -747,6 +749,7 @@ fn attempt(
         store,
         key: secrets_key.clone(),
         changes: &context.changes,
+        passed: &commits,
         expected: &expected,
         named_root: &options.root,
         is_turn_end: options.tools.is_turn_end,
@@ -844,7 +847,13 @@ fn attempt(
         if !KEYED.contains(&job.name)
             && let Ok(disk) = context.disk()
         {
-            job.inputs = diff_key(job.name, &context.tree, &context.base, &diff_identity, disk);
+            job.inputs = diff_key(
+                job.name,
+                &context.tree,
+                &context.base,
+                (&diff_identity, &commits),
+                disk,
+            );
             if jobs::is_dart(job.name) {
                 job.inputs = dart_key(&job.inputs, &context.root, context.store)?;
             }
@@ -1641,7 +1650,10 @@ struct Owner<'a> {
 
 impl Owner<'_> {
     fn diff_job(&self, name: &str) -> String {
-        let diff = &self.loaded.diff_identity;
+        let diff = (
+            self.loaded.diff_identity.as_str(),
+            self.loaded.passed.as_slice(),
+        );
         let key = diff_key(name, self.tree, self.base, diff, self.disk);
         if name == jobs::PACKAGES {
             return crate::supply::packages_key(&key);
@@ -1658,7 +1670,8 @@ impl Owner<'_> {
 
     fn supply_jobs(&self) -> impl Iterator<Item = &'static str> {
         let changes = &self.loaded.changes;
-        let secrets = crate::supply::has_new_text(changes).then_some(jobs::SECRETS);
+        let secrets =
+            crate::supply::has_new_text(changes, &self.loaded.passed).then_some(jobs::SECRETS);
         let packages = crate::supply::has_package_file(changes).then_some(jobs::PACKAGES);
         let others = languages::wanted(&self.loaded.root, changes);
         secrets.into_iter().chain(packages).chain(others)
@@ -1759,7 +1772,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     };
     let loaded = work::load(root, base)?;
     let tree = TreeHasher::new(&loaded.root).hash()?;
-    if loaded.changes.is_empty() {
+    if loaded.is_unchanged() {
         return Ok(refused(
             tree,
             "no file changed, so check writes no record".to_owned(),
@@ -1808,10 +1821,22 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     })
 }
 
-pub(crate) fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key::Disk) -> String {
+pub(crate) fn diff_key(
+    job: &str,
+    tree: &str,
+    base: &str,
+    (diff, passed): (&str, &[git::Passed]),
+    disk: &key::Disk,
+) -> String {
+    // Two branches can end in one tree, and only this job reads how they came there.
+    let commits = if job == jobs::SECRETS && !passed.is_empty() {
+        format!(" {passed:?}")
+    } else {
+        String::new()
+    };
     tools::sha256_hex(
         format!(
-            "{job} {} {tree} {base} {diff} {}",
+            "{job} {} {tree} {base} {diff} {}{commits}",
             env!("PROGRAM_BUILD"),
             disk.digest()
         )
