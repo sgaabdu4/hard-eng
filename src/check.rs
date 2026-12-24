@@ -374,8 +374,8 @@ fn run_checks(
             };
             work::write_record_with(&context.stamp(), &job, evidence)?
         } else {
-            if entry.is_some() && refusal.is_none() {
-                context.save(&job, &compiled);
+            if let (Some(entry), None) = (&entry, refusal) {
+                context.save(&job, &entry.format, &compiled);
             }
             if let (Some(store), Some(key), None) = (&store, &rules_key, refusal)
                 && job.name == jobs::OWN_RULES
@@ -482,7 +482,7 @@ impl Reusable {
         }
         fs::write(&self.evidence, bytes).map_err(io)?;
         let outcome = report::read(&self.format, Some(0), &self.evidence);
-        Ok((outcome == Outcome::Pass).then(|| Job {
+        Ok((!matches!(outcome, Outcome::Invalid(_))).then(|| Job {
             name,
             outcome,
             skipped: false,
@@ -500,11 +500,14 @@ struct Recipe {
 }
 
 impl Context<'_> {
-    fn save(&self, job: &Job, compiled: &BTreeSet<String>) {
+    /// Findings of these jobs depend on the keyed inputs alone, as a pass does. A report that does not
+    /// say again what the job found, such as the text of a refusal, is not kept.
+    fn save(&self, job: &Job, format: &Format, compiled: &BTreeSet<String>) {
         let root = self.root.as_os_str().as_encoded_bytes();
         if let Some(store) = self.store
             && !job.skipped
-            && job.outcome == Outcome::Pass
+            && !matches!(job.outcome, Outcome::Invalid(_))
+            && report::read(format, Some(0), &job.evidence) == job.outcome
             && let Some(bytes) = self.saved_report(job, compiled)
             && !bytes.windows(root.len()).any(|part| part == root)
         {
@@ -519,9 +522,10 @@ impl Context<'_> {
         for (job, hit, entry) in finished {
             if !hit
                 && entry.is_some()
-                && matches!(self.reusable(job.name), Some(Ok(new)) if new.named.key == job.inputs)
+                && let Some(Ok(new)) = self.reusable(job.name)
+                && new.named.key == job.inputs
             {
-                self.save(job, &BTreeSet::new());
+                self.save(job, &new.format, &BTreeSet::new());
             }
         }
     }
