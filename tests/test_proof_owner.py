@@ -103,8 +103,12 @@ def _pending_setup(repository: Path, selected: list[Group], relation: str) -> No
     assert (
         gate_schedule.run_checks(checks, run, selected, report_root=repository) is None
     )
-    expected = ["b/install"] if relation == "pending-generate" else []
-    assert ran == [*expected, "a/lockfile"]
+    # #1675: the installs that the failed lockfile gate does not grant still run.
+    assert ran == (
+        ["b/install", "a/lockfile", "b/generate"]
+        if relation == "pending-generate"
+        else ["a/lockfile", "b/install"]
+    )
 
 
 @pytest.mark.parametrize(
@@ -195,6 +199,15 @@ def test_proof_prerequisites(
     assert out.count(f"  gate failed: a/{failure}") == 1
     if mode == "local" and relation == "independent" and state == "passed":
         assert asked == [("before", "b", f"{TEST}::test_tax")]
+        assert PROVED in out
+    elif mode == "ci" and (
+        relation.startswith("pending-")
+        or (relation == "independent" and state == "passed")
+    ):
+        # #1675: the other group's own install passed in this run, so its proof runs.
+        name = f"{TEST}::test_tax"
+        folder = Path(pkg).name
+        assert asked == [("head", folder, name), ("before", folder, name)]
         assert PROVED in out
     else:
         assert asked == []

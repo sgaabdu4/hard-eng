@@ -164,7 +164,12 @@ def independent_tests(
                 for gate in service_grants(root, ordered[i][0]).get("lockfiles", ())
             )
         ]
-        if any(ordered[i][1].get("role") == "tests" for i in kept):
+        from gate_schedule import CI_LEAVES
+
+        # With suites left to CI no tests gate waits here, and a proof still needs the other installs.
+        if kept and (
+            CI_LEAVES.is_set() or any(ordered[i][1].get("role") == "tests" for i in kept)
+        ):
             finished.update(set(waiting).difference(kept))
             return kept
     print("Dependency setup failed; remaining checks were not run.")
