@@ -336,9 +336,27 @@ fn an_address_with_an_unknown_archive_kind_is_refused_before_any_download()
 }
 
 #[test]
-fn the_only_program_tool_is_the_pinned_bun_release() -> Result<(), Box<dyn Error>> {
+fn the_only_program_tools_are_the_pinned_bun_and_browser_releases() -> Result<(), Box<dyn Error>> {
     let lock = embedded_lock()?;
-    assert_eq!(lock.tools.keys().collect::<Vec<_>>(), ["bun"]);
+    assert_eq!(
+        lock.tools.keys().collect::<Vec<_>>(),
+        ["agent-browser", "bun"]
+    );
+    let browser = &lock.tools["agent-browser"];
+    for (platform, package) in [
+        ("linux-x64", "cli-linux-x64-gnu"),
+        ("darwin-arm64", "cli-darwin-arm64"),
+    ] {
+        let entry = browser.platforms.get(platform).ok_or("platform missing")?;
+        assert_eq!(
+            entry.url,
+            format!(
+                "https://registry.npmjs.org/@agent-browser/{package}/-/{package}-{}.tgz",
+                browser.version
+            )
+        );
+        assert_eq!(entry.binary, "bin/agent-browser");
+    }
     let tool = &lock.tools["bun"];
     for (platform, archive) in [
         ("linux-x64", "bun-linux-x64"),
