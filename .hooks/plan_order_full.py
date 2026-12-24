@@ -660,7 +660,7 @@ def _full_order_problems(
         branch, found.fixes, found.causes, found.ticked, left=left
     )
     pin_issues: list[str] = pin_first(branch, found.pins) if found.pins else []
-    mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, set())
+    mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens)
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
         return [], candidates
     from plan_hotfix import landed_work
@@ -698,7 +698,7 @@ def _full_order_problems(
         plan_issues = full_plan_first(branch, found.plans, branch.only(own))
     if mock_issues:
         mock_issues = plan_order._mock_issues(
-            branch, mocks, patterns, screens, landed, own
+            branch, mocks, patterns, screens, own
         )
     return plan_issues + fix_issues + pin_issues + mock_issues, candidates
 

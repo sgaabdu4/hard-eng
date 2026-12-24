@@ -520,12 +520,12 @@ def _look_fails(root: Path, digest: str) -> list[str] | None:
     return fails
 
 
-def _redrawn(branch: Branch, plan: str) -> bool:
-    """A branch that puts a new image or approval in a plan whose mock the branch point approved."""
+def _redrawn(branch: Branch, plan: str, unlanded: set[str] | None) -> bool:
+    """A branch that puts a new image or approval in a plan whose mock the branch point approved; with `unlanded`, only those commits count."""
     return any(
         PROPOSED.match(line) or MOCK_APPROVAL.match(line)
         for commit in branch.commits
-        if plan in commit.files
+        if plan in commit.files and (unlanded is None or commit.sha in unlanded)
         for line in commit.files[plan].added
     )
 
@@ -546,10 +546,9 @@ def mock_first(
     plans: list[str],
     patterns: list[str],
     screens: set[str],
-    landed: set[str],
     unlanded: set[str] | None = None,
 ) -> str | None:
-    """The first commit that touches a screen file bounds the search: a plan whose mock comes before it settles the branch without the visible-change test. With `unlanded`, only the screen changes of those commits are judged."""
+    """The first commit that touches a screen file bounds the search: a plan whose mock comes before it settles the branch without the visible-change test. With `unlanded`, only the screen changes and new mocks of those commits are judged."""
     touched = next(
         (
             n
@@ -597,7 +596,7 @@ def mock_first(
     if screen is None:
         if not plan:
             return None
-        judged = [n for n in plans if n not in landed and _redrawn(branch, n)]
+        judged = [n for n in plans if _redrawn(branch, n, unlanded)]
         return next(
             (
                 problem
@@ -850,12 +849,11 @@ def _mock_issues(
     mocks: list[str],
     patterns: list[str],
     screens: set[str],
-    landed: set[str],
     unlanded: set[str] | None = None,
 ) -> list[str]:
     if not screens:
         return []
-    problem = mock_first(branch, mocks, patterns, screens, landed, unlanded)
+    problem = mock_first(branch, mocks, patterns, screens, unlanded)
     return [problem] if problem else []
 
 
@@ -881,7 +879,7 @@ def _order_problems(
     plan_issues = plan_first(branch, plans)
     left: list[LateRow] = []
     fix_issues = regression_first(branch, fixes, left)
-    mock_issues = _mock_issues(branch, mocks, patterns, screens, set())
+    mock_issues = _mock_issues(branch, mocks, patterns, screens)
     if not (plan_issues or fix_issues or mock_issues):
         return []
     from plan_hotfix import landed_work
@@ -902,7 +900,7 @@ def _order_problems(
     if plan_issues:
         plan_issues = plan_first(branch, plans, branch.only(own))
     if mock_issues:
-        mock_issues = _mock_issues(branch, mocks, patterns, screens, landed, own)
+        mock_issues = _mock_issues(branch, mocks, patterns, screens, own)
     return plan_issues + fix_issues + mock_issues
 
 
