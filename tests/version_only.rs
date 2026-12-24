@@ -1,6 +1,8 @@
 mod bump;
 #[path = "version_only/bun.rs"]
 mod bun;
+#[path = "version_only/dart.rs"]
+mod dart;
 mod faults;
 #[path = "version_only/run.rs"]
 mod run;
