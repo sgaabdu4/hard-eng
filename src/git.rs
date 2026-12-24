@@ -3203,6 +3203,53 @@ pub(crate) fn commits_with(
     Ok(ids.map(str::to_owned).collect())
 }
 
+/// The lines with this word in the Markdown at `rev`, a commit ID, each with the plain path of its file from the top.
+pub(crate) fn markdown_lines_with(
+    top: &Path,
+    rev: &str,
+    word: &str,
+) -> Result<Vec<(String, String)>, GitError> {
+    let args = [
+        "grep",
+        "-z",
+        "-a",
+        "-F",
+        "--full-name",
+        "--no-color",
+        "--no-line-number",
+        "--no-column",
+        "-e",
+        word,
+        rev,
+        "--",
+        ":(icase)*.md",
+    ];
+    let output = git_output(top, &args, None)?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Vec::new());
+    }
+    let from = format!("{rev}:");
+    let out = succeeded(&args, output)?;
+    let lines = out
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty());
+    lines
+        .map(|line| {
+            let mut parts = line.splitn(2, |byte| *byte == 0);
+            let name = parts
+                .next()
+                .and_then(|name| name.strip_prefix(from.as_bytes()));
+            let (Some(name), Some(text)) = (name, parts.next()) else {
+                return Err(GitError("git grep printed a line of another form".into()));
+            };
+            // A name in ASCII stays as it is in a line of another encoding.
+            let text = std::str::from_utf8(text)
+                .map_or_else(|_| text.escape_ascii().to_string(), str::to_owned);
+            Ok((plain_path(name), text))
+        })
+        .collect()
+}
+
 /// Each commit after `from` up to `to` with each file under `root` that fits `pattern` and that it changes. A merge
 /// commit and a name that Git has to quote are left out.
 pub(crate) fn touched(

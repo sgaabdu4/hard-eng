@@ -655,6 +655,10 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                     let left_out = change.left_out(&record.lives, record.lives.len());
                     return Ok((told_held(&held, &change, &left_out), true));
                 }
+                Elsewhere::Documents(life, read) if !is_open => {
+                    let left_out = change.left_out(&record.lives, record.lives.len());
+                    return Ok((told_documents(&life, &read, &change, &left_out), true));
+                }
                 Elsewhere::Open(rounds) => told_rounds(&mut left_out, &rounds, &change),
                 _ => {}
             }

@@ -1,6 +1,6 @@
 use super::{Change, Life, Loop, Point, Record, Refusal, Round, Step, decide, shelf_folder};
 use crate::git::{self, GitError, ObjectGit, TreeJoin};
-use crate::small_change::{is_documents, package_folders};
+use crate::small_change::{is_documents, parts};
 use crate::tools::sha256_hex;
 use std::collections::BTreeMap;
 use std::fs;
@@ -86,6 +86,8 @@ fn held(root: &Path, records: &[Record], start: &str, tree: &str) -> Result<Vec<
 /// What the rounds of all branches say about the change of a HEAD that this branch has not read.
 pub(super) enum Elsewhere {
     Clean(Held),
+    /// A clean round read all but documents, which came later.
+    Documents(Life, String),
     Open(Vec<Held>),
     Nothing,
 }
@@ -103,9 +105,26 @@ pub(super) fn elsewhere(change: &Change) -> Result<Elsewhere, Refusal> {
         return Ok(Elsewhere::Open(found));
     }
     // The merge decision has to say the same.
-    let is_settled = stored(top, start, head).map_err(Refusal)? == Stored::Clean;
-    let clean = found.pop().filter(|_| is_settled);
-    Ok(clean.map_or(Elsewhere::Nothing, Elsewhere::Clean))
+    Ok(match stored(top, start, head).map_err(Refusal)? {
+        Stored::Clean => found.pop().map_or(Elsewhere::Nothing, Elsewhere::Clean),
+        Stored::Outdated {
+            branch,
+            read,
+            start: from,
+            points: 0,
+        } if from == *start && is_documents_since(top, &read, head)? => {
+            let of_branch = records.iter().filter(|record| record.branch == branch);
+            let mut lives = of_branch.flat_map(|record| &record.lives);
+            let life = lives.find(|life| {
+                let last = life.rounds.last();
+                last.is_some_and(|round| round.head == read && round.start == from)
+            });
+            life.map_or(Elsewhere::Nothing, |life| {
+                Elsewhere::Documents(life.clone(), read)
+            })
+        }
+        _ => Elsewhere::Nothing,
+    })
 }
 
 /// A round counts for the diff that starts at `start` and ends in the tree of `head`. A clean one also counts when it holds there.
@@ -121,7 +140,7 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
         git::resolve(root, &format!("refs/heads/{branch}")).is_ok_and(|tip| tip == head)
     };
     let (mut clean, mut open, mut outdated) = (false, None, None::<(&String, &Round, usize)>);
-    let (mut documents, mut is_own_open) = (None, false);
+    let (mut read_before, mut is_own_open) = (Vec::new(), false);
     for Record { branch, lives, .. } in &records {
         for life in lives {
             let Some(round) = life.rounds.last() else {
@@ -145,24 +164,34 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
                     }
                     points => open = Some((branch, points)),
                 }
-            } else if own.contains(read) || stands_here(branch) {
+            } else {
+                let is_own = own.contains(read) || stands_here(branch);
+                if !is_own && from != start {
+                    continue;
+                }
                 let points = open_points(life)?;
+                if points == 0 && from == start {
+                    read_before.push((branch, round, points));
+                }
+                if !is_own {
+                    continue;
+                }
                 is_own_open |= points > 0 && stands_here(branch);
-                // Git can have lost a read head that HEAD no longer holds.
-                if points == 0
-                    && from == start
-                    && own.contains(read)
-                    && is_documents_since(root, read, head).map_err(fault)?
-                {
-                    documents = Some((branch, round, points));
-                } else if outdated.is_none_or(|(.., most)| points >= most) {
+                if outdated.is_none_or(|(.., most)| points >= most) {
                     outdated = Some((branch, round, points));
                 }
             }
         }
     }
     // Such a round holds for the head, so no open point of another branch on an older commit hides it.
-    let outdated = documents.filter(|_| !is_own_open).or(outdated);
+    if !clean && open.is_none() && !is_own_open {
+        for found in read_before {
+            if is_documents_since(root, &found.1.head, head).map_err(fault)? {
+                outdated = Some(found);
+                break;
+            }
+        }
+    }
     if !clean
         && open.is_none()
         && outdated.is_none_or(|(.., points)| points == 0)
@@ -192,13 +221,14 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
     })
 }
 
-/// Whether HEAD holds the read head and has only texts for people beside it.
+/// Whether HEAD has the files of the read head and only texts for people beside them. HEAD need not
+/// hold that commit, and Git can have lost it then.
 pub(crate) fn is_documents_since(root: &Path, read: &str, head: &str) -> Result<bool, GitError> {
-    if git::commits_outside(root, head, &[read])?.contains(read) {
+    if git::tree_of(root, read).is_err() {
         return Ok(false);
     }
     let edits = git::edits_between(root, read, head)?;
-    Ok(is_documents(&edits, &package_folders(root, head)?))
+    Ok(is_documents(&edits, &parts(root, head, &edits)?))
 }
 
 fn open_points(life: &Life) -> Result<usize, String> {
