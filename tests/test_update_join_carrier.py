@@ -99,6 +99,10 @@ def joined_project(
         (other / "own.py").write_text("OWN = 1\n")
         commit(other, "own work")
     git(other, "push", "-q", "origin", JOIN)
+    if case.edit == "back-merge":
+        git(other, "switch", "-q", "main")
+        git(other, "merge", "-q", "--no-edit", "develop")
+        git(other, "push", "-q", "origin", "main")
     head = git(other, "rev-parse", "main" if case.branch == "main" else JOIN)
     if case.later:
         push_change(other, case.later, "later.py", "LATER = 1\n", "later work")
@@ -216,6 +220,9 @@ REFUSALS = {
     "the shipping base moved on": Case(later="develop"),
     "the default branch moved on": Case(later="main"),
     "the join is the default branch itself": Case(branch="main"),
+    "the join is the default branch, which holds the shipping base": Case(
+        branch="main", edit="back-merge"
+    ),
     "the join comes from a fork": Case(fork=True),
     "the task goes into another branch": Case(task_into="main"),
     "the join brings another release": Case(newest="d" * 40, before="c" * 40),
