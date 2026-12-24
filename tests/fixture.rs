@@ -114,6 +114,7 @@ fn every_expected_job_is_a_job_name_that_the_program_defines() -> Result<(), Box
         jobs::SECRETS,
         jobs::PACKAGES,
         jobs::RISKY_CODE,
+        jobs::DEAD_CODE,
         jobs::TEST,
         jobs::COVERED,
         jobs::TEST_RULES,

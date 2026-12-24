@@ -497,6 +497,8 @@ The others have limits:
 
 ## Dead code, copies and complexity
 
+- A class member counts as used when any file reads its name from any value, because Fallow does not follow a value with no known type. So an unused member with a common name can be missed.
+- Each export of a file counts as used when another file, also a test, imports the whole file with `import * as` and hands it on.
 - A script in a hidden folder is never named as unused, also when nothing starts it.
 - The base is judged with the packages that are installed now. When the change adds or removes a package, a finding of the base that comes from its old packages can be missing, and then an old finding is named as new.
 - A complex function that gets a new name is new, also when its code is the same.
