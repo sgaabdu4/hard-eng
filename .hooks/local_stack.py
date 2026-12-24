@@ -50,6 +50,7 @@ PINNED_IMAGE = re.compile(r"@sha256:[0-9a-f]{64}$|:[^/:@]*\d[^/:@]*$")
 FIXED_NAME = re.compile(
     r"(?m)^(?:  [^\s#][^\n]*:\n(?:    [^\n]*\n)*?    name:[ \t]*\S|\s+container_name:[ \t]*\S)"
 )
+TRAEFIK_NETWORK = "traefik.docker.network"
 STOP_MODE = "= stop"
 CI_FILE = re.compile(r"^(?:\.github/workflows/[^/]+|\.gitlab/.+)\.ya?ml$")
 E2E_SCRIPTS = ("test:e2e", "e2e")
@@ -143,6 +144,53 @@ def _pinned(backend: str, script: str, texts: dict[str, str]) -> bool:
     )
 
 
+def _external_networks(code: str) -> set[str]:
+    """The Docker names of the networks that the top-level `networks:` declares `external: true`."""
+    networks: list[dict[str, str]] = []
+    inside, depth = False, 0
+    for line in code.splitlines():
+        text = line.strip()
+        indent = len(line) - len(line.lstrip())
+        if not text:
+            continue
+        if not indent:
+            inside, depth = text.split()[0] == "networks:", 0
+            continue
+        if not inside:
+            continue
+        depth = depth or indent
+        pairs = [text]
+        if indent == depth:
+            key, _, flow = text.partition(":")
+            networks.append({"key": key.strip("\"'")})
+            pairs = flow.strip(" {}").split(",")
+        for pair in pairs:
+            key, _, value = pair.partition(":")
+            networks[-1][key.strip()] = value.split(" #")[0].strip(" }\"'")
+    return {
+        network.get("name", network["key"])
+        for network in networks
+        if network.get("external") == "true"
+    }
+
+
+def _fixed_label_networks(code: str) -> list[str]:
+    """The fixed values of the `traefik.docker.network` labels, in list or map form, but not of an external network."""
+    if TRAEFIK_NETWORK not in code:
+        return []
+    values: list[str] = []
+    for line in code.splitlines():
+        label = line.strip().removeprefix("- ").lstrip(" \"'")
+        if not label.startswith(TRAEFIK_NETWORK):
+            continue
+        rest = label.removeprefix(TRAEFIK_NETWORK).lstrip("\"' ")
+        words = rest[1:].split()
+        if rest[:1] in {"=", ":"} and words and "$" not in words[0]:
+            values.append(words[0].strip("\"'"))
+    external = _external_networks(code)
+    return [value for value in dict.fromkeys(values) if value not in external]
+
+
 def _compose_findings(script: str, texts: dict[str, str]) -> list[str]:
     files = list(dict.fromkeys(COMPOSE_FILE.findall(script)))
     if not files:
@@ -157,15 +205,20 @@ def _compose_findings(script: str, texts: dict[str, str]) -> list[str]:
                 f"{SCRIPT}:1 starts {name}, which the project does not track"
             )
             continue
+        code = code_lines(compose)
         findings.extend(
             f"{SCRIPT}:1 starts {name}, whose image {image} has no pinned version"
-            for image in IMAGE.findall(code_lines(compose))
+            for image in IMAGE.findall(code)
             if not PINNED_IMAGE.search(image) or image.endswith(":latest")
         )
-        if FIXED_NAME.search(code_lines(compose)):
+        if FIXED_NAME.search(code):
             findings.append(
                 f"{name}:1 fixes a container, network or volume name; remove `container_name:` and fixed `name:` lines so each checkout's stack gets its own names"
             )
+        findings.extend(
+            f"{name}:1 sets the label `{TRAEFIK_NETWORK}` to the fixed name `{value}`, but each checkout's stack names its own networks; write `${{COMPOSE_PROJECT_NAME}}_<network>`, where `<network>` is the network's key under `networks:`"
+            for value in _fixed_label_networks(code)
+        )
     return findings
 
 
