@@ -2253,7 +2253,7 @@ fn a_setting_that_makes_the_compiler_write_a_file_is_refused_before_any_start_an
     ] {
         let kept = repo.root.join("packages/app-two/trace/trace.json");
         fs::create_dir_all(kept.parent().ok_or("no parent")?)?;
-        fs::write(&kept, "kept\n")?;
+        fs::write(&kept, "{}\n")?;
         let before = snapshot(&repo.root)?;
         let errors = types_text(&repo)?;
         assert!(

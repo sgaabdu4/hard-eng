@@ -214,7 +214,7 @@ The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the change
 - Every other finding is old. The job prints one line with their count and does not block.
 - The base file of a renamed file is the one that Git names for the base and the tree of the run, from 50% equal content.
 - An added line in a part that the engine cannot read blocks as `unread-syntax`. In a JavaScript or TypeScript file the format, lint and type jobs judge the syntax, so the part is only printed. A part with no added line is only printed too, with its range.
-- A changed file that is no UTF-8 text or no regular file blocks as `unread-file`.
+- A changed file that is no UTF-8 text blocks as `unread-file`. A link is named and not read.
 - The evidence file `own-rules.evidence.json` holds the count of the files and of the old findings, the findings, the unread parts and the rules that were not read.
 
 ## The merge decision
