@@ -45,6 +45,25 @@ def acceptance_rows(content: str) -> list[tuple[int, list[tuple[str, str]]]]:
     ]
 
 
+ROW_MARKS = tuple(
+    f"{bullet} [{tick}]" for bullet in "-*+" for tick in ("", " ", "x", "X")
+)
+
+
+def _outside_spans(text: str) -> str:
+    """`text` without its code spans: each run of backticks up to the next run of that length."""
+    kept: list[str] = []
+    done = 0
+    while (start := text.find("`", done)) >= 0:
+        run = len(text) - start - len(text[start:].lstrip("`"))
+        end = text.find("`" * run, start + run)
+        if end < 0:
+            break
+        kept.append(text[done:start])
+        done = end + run
+    return "".join([*kept, text[done:]])
+
+
 def joined_row_errors(content: str) -> list[str]:
     """A checkbox row whose own text holds a second row mark: the readers see one row there, so the second is never judged."""
     return [
@@ -52,7 +71,7 @@ def joined_row_errors(content: str) -> list[str]:
         f"judged; put each row on its own line: {line.strip()[:80]}"
         for number, line in outside_code(content)
         if (row := CHECKBOX_REST.match(line))
-        and re.search(r"[-*+] \[[ xX]?\]", re.sub(r"(`+).*?\1", "", row[1]))
+        and any(mark in _outside_spans(row[1]) for mark in ROW_MARKS)
     ]
 
 

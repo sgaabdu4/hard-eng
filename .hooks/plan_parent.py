@@ -12,6 +12,26 @@ GATES_FILE = "hard-eng.gates.json"
 PARENT_LINE = re.compile(r"(?m)^Parent:[ \t]*(.*?)[ \t]*$")
 
 
+def _list_marker(line: str) -> int:
+    """How long the list marker at the start of `line` is with the spaces round it; 0 with none."""
+    head, space, rest = line.lstrip(" ").partition(" ")
+    numbered = head[-1:] in {".", ")"} and head[:-1].isdigit() and len(head) <= 10
+    if space and (head in {"-", "*", "+"} or numbered):
+        return len(line) - len(rest.lstrip(" "))
+    return 0
+
+
+def _fence_mark(body: str) -> str:
+    """The mark that opens a code block at the start of `body`; empty when none does."""
+    if body[:1] not in {"`", "~"}:
+        return ""
+    tail = body.lstrip(body[0])
+    mark = body[: len(body) - len(tail)]
+    if len(mark) < 3 or (mark[0] == "`" and "`" in tail):
+        return ""
+    return mark
+
+
 def outside_code(text: str) -> Iterator[tuple[int, str]]:
     """Each line of `text` that is not part of a fenced code block, with its number. As Markdown viewers read it: a mark of three or more backticks or tildes, at most three spaces after the margin or the list item that holds it, closed by the same mark at least as long with nothing after it; a block with no end runs to the end of the text or of its list item."""
     lines = enumerate(text.split("\n"), 1)
@@ -30,15 +50,13 @@ def outside_code(text: str) -> Iterator[tuple[int, str]]:
             if end.startswith(fence) and not end.strip(fence[0]):
                 fence = "" if indent <= column + 3 else fence
             continue
-        marker = re.match(r" *(?:[-*+]|\d{1,9}[.)]) +", wide)
-        if marker:
-            item = len(marker[0])
+        if marker := _list_marker(wide):
+            item = marker
         elif wide.strip() and indent < item:
             item = 0
-        body = wide[len(marker[0]) if marker else indent :]
-        opened = re.match(r"(`{3,}(?=[^`]*$)|~{3,})", body)
-        if opened and (marker or indent - item <= 3):
-            fence, column = opened[1], item
+        mark = _fence_mark(wide[marker or indent :])
+        if mark and (marker or indent - item <= 3):
+            fence, column = mark, item
             continue
         yield number, line
 
@@ -444,7 +462,7 @@ def whole_blockers(decisions: str, first: str | None) -> str | None:
     below = f"\n{decisions}".partition("\nBlockers:")[2].split("\n")[1:]
     held = [first]
     for line in below:
-        if line.strip() and not re.match(r"[ \t]|[-*+] |\d+[.)] ", line):
+        if line.strip() and not (line[0].isspace() or _list_marker(line)):
             break
         held += [line.strip()] if line.strip() else []
     return " ".join(held)
