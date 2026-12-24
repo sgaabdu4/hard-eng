@@ -324,7 +324,7 @@ fn reads_no_refs(line: &str) -> bool {
     }
     // A quoted part counts as one letter, so the words are those of the shell.
     let outside = line.split('"').step_by(2).collect::<Vec<_>>().join("q");
-    if line.matches('"').count() % 2 != 0 {
+    if !line.matches('"').count().is_multiple_of(2) {
         return false;
     }
     let mut words = outside.split_whitespace();
