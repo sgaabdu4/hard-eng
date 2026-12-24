@@ -9,9 +9,11 @@ use crate::jobs;
 use crate::key::{self, Named, Unnamed};
 use crate::languages;
 use crate::origin;
+use crate::owed::Why;
 use crate::record::{Evidence, Writer, decimal};
 use crate::report::{self, Location, Outcome};
 use crate::store::{Lookup, Output, Store};
+use crate::test_rules;
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
     write_record_with,
@@ -585,8 +587,15 @@ fn verify_changed(
     );
     ledger.plan(&loaded.asked_base, expected);
     ledger.note_failure(&covered);
+    let rules = match &ran {
+        Some(ran) if tested.outcome == Outcome::Pass => {
+            Some(reuse.rules(loaded, &dir, &scope, ran)?)
+        }
+        _ => None,
+    };
+    let rules_ran = matches!(&rules, Some(test_rules::Answer::Done { hit: false, .. }));
     let mut moved = Moved::Nothing;
-    if !coverage_hit {
+    if !coverage_hit || rules_ran {
         let is_same_tree = hasher.hash()? == tree;
         moved = reuse.moved(&naming, &tree)?;
         if moved.refusal().is_none() {
@@ -631,11 +640,17 @@ fn verify_changed(
         }
         Err(cause) => Some(cause.clone()),
     };
+    let save_rules = match &rules {
+        Some(test_rules::Answer::Done { job, hit: false }) if job.outcome == Outcome::Pass => {
+            Some(job)
+        }
+        _ => None,
+    };
     let note = reuse.finish(
         loaded,
         ran.as_ref(),
         &tested.outcome,
-        save_coverage.then_some(&covered),
+        (save_coverage.then_some(&covered), save_rules),
         &required,
         refusal.as_ref(),
     );
@@ -665,9 +680,21 @@ fn verify_changed(
         }
         is_told
     });
-    let mut finished = vec![tested, covered];
-    for (job, hit) in finished.iter().zip([reuse.hit, coverage_hit]) {
-        let record = if hit {
+    let mut finished = vec![(tested, reuse.hit), (covered, coverage_hit)];
+    let mut not_run = None;
+    match rules {
+        Some(test_rules::Answer::Done { job, hit }) => {
+            ledger.note_failure(&job);
+            finished.push((job, hit));
+        }
+        Some(test_rules::Answer::Owed { said, command }) => {
+            not_run = Some(test_rules::not_run(&said, &command));
+            ledger.owes(jobs::TEST_RULES, Why::NoTool, command);
+        }
+        None => {}
+    }
+    for (job, hit) in &finished {
+        let record = if *hit {
             let evidence = Evidence::StoreHit {
                 path: crate::git::shown(&job.evidence),
                 key: job.inputs.clone(),
@@ -690,7 +717,7 @@ fn verify_changed(
     };
     let left = match dart.run(&hasher, ledger)? {
         Ok((jobs, lines)) => {
-            finished.extend(jobs);
+            finished.extend(jobs.into_iter().map(|job| (job, false)));
             lines
         }
         Err(lines) => {
@@ -707,6 +734,7 @@ fn verify_changed(
     };
     let mut lines: Vec<String> = finished
         .iter()
+        .map(|(job, _)| job)
         .filter(|job| !job.skipped)
         .chain(&others)
         .flat_map(describe)
@@ -716,16 +744,17 @@ fn verify_changed(
         let store = note.map_or_else(String::new, |note| format!("; {note}"));
         let unsettled = refusal.as_ref().map(|cause| cause.unsettled("verify"));
         return Ok(Summary {
-            passed: refusal.is_none() && label != work::FAILED,
+            passed: refusal.is_none() && not_run.is_none() && label != work::FAILED,
             lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
                     finished.len() + others.len(),
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain([end]).collect(),
+                )]).chain(not_run).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain([end]).collect(),
         });
     }
+    lines.extend(not_run);
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(scope.unjudged(&loaded.changes));
@@ -829,10 +858,11 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
         left_out: left_out(options, &work::absolute(&options.records)?),
     };
     let (tree, reuse) = Reuse::open(options, true, &naming, &hasher)?;
-    let (test, coverage) = match &reuse.named {
+    let (test, [coverage, rules]) = match &reuse.named {
         None => (
             Ok(test_identity(&loaded, &scope.tests)),
-            Err("no test starts, so verify makes no coverage key".to_owned()),
+            ["coverage", jobs::TEST_RULES]
+                .map(|kind| Err(format!("no test starts, so verify makes no {kind} key"))),
         ),
         Some(named) => {
             let named = named
@@ -841,9 +871,12 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
             match named {
                 Ok(named) => (
                     Ok(named.key.clone()),
-                    coverage_of(&loaded, named, &plans, reports)?.map_err(|cause| cause.0),
+                    keys_of_reports(&loaded, named, &plans, reports)?,
                 ),
-                Err(cause) => (Err(cause.0.clone()), Err(cause.0.clone())),
+                Err(cause) => (
+                    Err(cause.0.clone()),
+                    [(), ()].map(|()| Err(cause.0.clone())),
+                ),
             }
         }
     };
@@ -852,6 +885,7 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
         jobs: BTreeMap::from([
             (jobs::TEST.to_owned(), test),
             (jobs::COVERED.to_owned(), coverage),
+            (jobs::TEST_RULES.to_owned(), rules),
         ])
         .into_iter()
         .chain(others)
@@ -914,12 +948,13 @@ fn dart_key(
     crate::check::dart_key(&key, &loaded.root, None)
 }
 
-fn coverage_of(
+/// The keys that hold the digests of the coverage reports: of the changed lines and of the test rules.
+fn keys_of_reports(
     loaded: &work::Loaded,
     test: &Named,
     plans: &[Plan],
     reports: &Reports,
-) -> Result<Result<String, Unnamed>, CheckError> {
+) -> Result<[Result<String, String>; 2], CheckError> {
     let folder = work::TempFolder::create("hard-eng-reports")?;
     let mut parts = Vec::new();
     for (number, plan) in plans.iter().enumerate() {
@@ -929,7 +964,10 @@ fn coverage_of(
         }
         parts.push((plan.folder.clone(), path));
     }
-    Ok(key::coverage(loaded, test, &parts))
+    Ok([
+        key::coverage(loaded, test, &parts).map_err(|cause| cause.0),
+        Ok(test_rules::key(loaded, &test.key, &parts)?),
+    ])
 }
 
 struct Reuse {
@@ -1045,6 +1083,33 @@ impl Reuse {
         Ok((job, false, required))
     }
 
+    fn rules(
+        &self,
+        loaded: &work::Loaded,
+        dir: &Path,
+        scope: &Scope,
+        ran: &Ran,
+    ) -> Result<test_rules::Answer, CheckError> {
+        let starts: Vec<test_rules::Start> = ran
+            .starts
+            .iter()
+            .map(|start| test_rules::Start {
+                folder: start.folder.clone(),
+                junit: start.junit.clone(),
+                lcov: start.lcov.clone(),
+            })
+            .collect();
+        test_rules::run(&test_rules::Inputs {
+            loaded,
+            dir,
+            tests: &scope.tests,
+            starts: &starts,
+            test_key: self.key(),
+            store: self.store.as_ref(),
+            is_stored: self.hit,
+        })
+    }
+
     fn obtain(
         &mut self,
         naming: &Naming<'_>,
@@ -1101,7 +1166,7 @@ impl Reuse {
         loaded: &work::Loaded,
         ran: Option<&Ran>,
         outcome: &Outcome,
-        coverage: Option<&Job>,
+        (coverage, rules): (Option<&Job>, Option<&Job>),
         required: &BTreeSet<String>,
         refusal: Option<&Unnamed>,
     ) -> Option<String> {
@@ -1122,7 +1187,15 @@ impl Reuse {
         if let Some(fault) = named.fault() {
             return Some(fault.store_note());
         }
-        let finish = |message: String| {
+        let finish = |mut message: String| {
+            if let Some(job) = rules
+                && let Err(error) = fs::read(&job.evidence)
+                    .map_err(io)
+                    .and_then(|bytes| store.save_report(&job.inputs, &bytes))
+            {
+                self.refused.set(true);
+                message = format!("{message}; test rules not stored ({error})");
+            }
             if let Some(job) = coverage
                 && let Err(error) = fs::read(&job.evidence)
                     .map_err(io)
