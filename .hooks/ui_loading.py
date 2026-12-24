@@ -31,6 +31,9 @@ DETERMINATE = re.compile(r"\bvalue\s*:")
 ACTION_TAG = re.compile(
     r"<(button|motion\.button|(?:[A-Z][\w$.]*)?(?:Button|MenuItem|Menu\.Item))\b"
 )
+ARM_START = re.compile(r"[\s(]*(?:const\s+)?")
+ARM_END = re.compile(r"[\s)]*")
+WEB_TAG = re.compile(r"<([A-Za-z][\w$.-]*)")
 ICON_VALUE = re.compile(r"\b(?:const|let)\s+([a-z_$][\w$]*)\s*=")
 RETURNED = re.compile(r"\breturn\b")
 ACTION_FILES = ("button", "sonner", "toaster", "toast")
@@ -668,16 +671,41 @@ def held_by_action(bare: str, start: int) -> bool:
     return bool(uses) and all(in_button(bare, use, False, ACTION_TAG) for use in uses)
 
 
+def whole_arm(bare: str, start: int, arm: tuple[int, int], dart: bool) -> bool:
+    """The mark alone is the arm: one widget or one empty element, in no wrapper and beside no other part."""
+    first = ARM_START.match(bare, *arm)
+    at = first.end() if first else arm[0]
+    if dart:
+        if at != start:
+            return False
+        close = expression_end(bare, bare.find("(", at) + 1, "")
+        return ARM_END.fullmatch(bare, close + 1, arm[1]) is not None
+    tag = WEB_TAG.match(bare, at, arm[1])
+    if tag is None or start < at or "<" in bare[at + 1 : start + 1]:
+        return False
+    close = expression_end(bare, tag.end(), ">")
+    if close < start:
+        return False
+    after = close + 1
+    if not bare.startswith("/", close - 1):
+        shut = re.compile(rf"\s*</{re.escape(tag[1])}\s*>").match(bare, after)
+        if shut is None:
+            return False
+        after = shut.end()
+    return ARM_END.fullmatch(bare, after, arm[1]) is not None
+
+
 def replaces_button(bare: str, code: str, start: int, dart: bool) -> bool:
-    """The mark is in the arm of a ternary whose other arm is a button (see `action_swap`)."""
+    """The mark is one whole arm of a ternary whose other arm is a button, so it takes the button's place."""
     for hit in QUESTION.finditer(bare, max(start - BUTTON_REACH, 0), start):
         at = hit.start()
         if NOT_TERNARY.match(bare, at + 1):
             continue
         colon = expression_end(bare, at + 1, ":;,")
         end = expression_end(bare, colon + 1, ":;,")
-        arms = code[at + 1 : colon], code[colon + 1 : end]
-        if start < end and action_swap(*(arms if start < colon else arms[::-1]), dart):
+        arms = (at + 1, colon), (colon + 1, end)
+        own, other = arms if start < colon else arms[::-1]
+        if whole_arm(bare, start, own, dart) and button_at(code[slice(*other)], dart):
             return True
     return False
 
