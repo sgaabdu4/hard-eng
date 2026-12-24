@@ -574,7 +574,7 @@ The others have limits:
 
 ## Limits of what a killed run leaves behind
 
-- Processes are ended on Linux only. The folders are removed on macOS too.
+- macOS does not show the environment of its own programs, such as `sh`, so one of them that is left stays there. The programs that it started are ended.
 - A run that a test of a killed run had started is ended with it. What that inner run left goes one start later.
 - A process that ends up beside a run that ended by itself stays. The record of a run is in the temporary folder, so a start with another `TMPDIR` finds neither the folders nor the processes.
 - A run of an older version that works in another container with the same temporary folder holds no lock, so its folder can be removed.
