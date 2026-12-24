@@ -473,7 +473,7 @@ What `pin move` does:
 
 - It fetches the base branch of `origin` and builds on that commit, never on the branch or the open work of a checkout. The base is `--base`, or `base_branch` of `hard-eng.json`, or the default branch of `origin`. When none is known it stops.
 - The new folder is a worktree with the branch `hard-eng-<version>-into-<base>`. Your checkouts and the other worktrees stay as they are, and nothing is pushed or merged. It prints the next commands.
-- When the base names this program already, it says so and makes nothing. A version older than that of the base is refused.
+- When the base names this program already, it says so and makes nothing. A version older than that of the base and a release of another repository are refused before anything starts.
 - A branch with that name stays as it is, and the refusal names the folder that holds it.
 - When `install` fails, its last lines are told, and the folder is taken away again.
 - The hooks of the project judge the commit. When one refuses it, its last lines are told and the folder stays. A hook that needs more than a fresh checkout is a fault of the project.

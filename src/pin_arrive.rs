@@ -4,10 +4,9 @@
 use crate::git::{self, own_git, shell_word, shown};
 use crate::hook;
 use crate::install::pin::{LOCK, PROGRAM};
-use crate::pin::{Builds, TAG, builds, release};
+use crate::pin::{Builds, TAG, builds, refuse_older, release};
 use crate::plain::one_line;
 use crate::tools::platform;
-use crate::version_only::number::Version;
 use crate::work::{CheckError, io};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -80,13 +79,6 @@ fn branch_name(builds: &Builds, base: &str) -> String {
             .to_owned()
     });
     format!("{TAG}{named}-into-{}", base.replace('/', "-"))
-}
-
-fn older(new: &Builds, there: &Builds) -> Option<(String, String)> {
-    let (repo, version) = release(new).ok()?;
-    let (repo_there, version_there) = release(there).ok()?;
-    let is_older = Version::read(&version)? < Version::read(&version_there)?;
-    (repo == repo_there && is_older).then_some((version, version_there))
 }
 
 fn base_of(root: &Path, asked: &Asked) -> Result<String, CheckError> {
@@ -188,6 +180,27 @@ fn git_done(folder: &Path, words: &[&str]) -> Result<Result<Output, String>, Che
     done(command)
 }
 
+/// The new folder as the base commit has it. Git ends with the code of a post-checkout hook, after
+/// the folder is made.
+fn fresh(root: &Path, into: &Path, add: &[&str]) -> Result<(), CheckError> {
+    const FAULT: &str = "so nothing is kept. Next step: a hook that needs more than a fresh checkout, or that writes a file which Git does not ignore, is a fault of the project. Repair it on the base branch";
+    git_done(root, add)?.map_err(|why| {
+        CheckError(format!(
+            "git worktree add failed, {FAULT}.{}\n{why}",
+            whose_hooks(root)
+        ))
+    })?;
+    let status = git_done(into, &["status", "--porcelain"])?;
+    let status = status.map_err(|why| CheckError(format!("git status failed.\n{why}")))?;
+    if status.stdout.is_empty() {
+        return Ok(());
+    }
+    Err(CheckError(format!(
+        "the new folder is not as the base commit, {FAULT}.\n{}",
+        last_lines(&status)
+    )))
+}
+
 /// Puts the lock file in its place and lets the program that it names write its files.
 fn written(project: &Path, lock: &str) -> Result<String, CheckError> {
     fs::write(project.join(LOCK), lock).map_err(io)?;
@@ -250,10 +263,9 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
             "hard-eng pin move: origin/{base} names this program already, so there is nothing to do"
         )]);
     }
-    if let Some((version, newer)) = there.and_then(|there| older(&new, &there)) {
-        return Err(CheckError(format!(
-            "{file} names hard-eng {version}, and origin/{base} names {newer}, which is newer. Nothing is written"
-        )));
+    if let Some(there) = there {
+        refuse_older(&there, &new)
+            .map_err(|why| CheckError(format!("{why}. Nothing is written")))?;
     }
     let branch = branch_name(&new, &base);
     refuse_branch(&root, &branch)?;
@@ -261,19 +273,20 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
     let folder = git::path_text(&into)?;
     let prefix = git::prefix(&root)?;
     let add = ["worktree", "add", "--quiet", "--detach", folder, &tip];
-    git_done(&root, &add)?.map_err(|why| CheckError(format!("{folder} cannot be made.\n{why}")))?;
-    let made = written(&into.join(prefix), &lock).and_then(|said| {
+    let made = fresh(&root, &into, &add).and_then(|()| {
+        let said = written(&into.join(prefix), &lock)?;
         for words in [
-            &["switch", "--quiet", "--create", &branch][..],
-            &["add", "--all"],
+            &["add", "--all"][..],
+            &["switch", "--quiet", "--create", &branch],
         ] {
             git_done(&into, words)?
-                .map_err(|why| CheckError(format!("git {words:?} failed.\n{why}")))?;
+                .map_err(|why| CheckError(format!("git {} failed.\n{why}", words.join(" "))))?;
         }
         Ok(said)
     });
     let installed = match made {
         Ok(said) => said,
+        Err(why) if fs::symlink_metadata(&into).is_err() => return Err(why),
         Err(why) => {
             let remove = ["worktree", "remove", "--force", folder];
             git_done(&root, &remove)?.map_err(|left| {
@@ -290,7 +303,7 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
     let place = shell_word(&into);
     git_done(&into, &["commit", "--quiet", "--message", &message])?.map_err(|why| {
         CheckError(format!(
-            "the commit was refused. The files of the new version are ready in {place}, on the branch {branch}.{} Next step: a hook that needs more than a fresh checkout is a fault of the project, so repair it on the base branch, then commit in that folder. Never go around the hook.\n{why}",
+            "the commit was refused. The files of the new version are ready in {place}, on the branch {branch}.{} Next step: repair what it says here, then commit in that folder. A hook that needs more than a fresh checkout is a fault of the project, so repair it on the base branch. Never go around the hook.\n{why}",
             whose_hooks(&into)
         ))
     })?;
