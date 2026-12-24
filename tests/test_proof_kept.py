@@ -592,8 +592,11 @@ def test_a_check_starts_no_process_for_its_key(
     test = repository / "tests/calc.test.ts"
     test.write_text(test.read_text() + "// changed\n")
     check()
-    # Without a store, one check starts the same six, and one more test at the head under CI ownership.
-    asks, head = ["diff", "ls-files", "rev-parse"], ["test"] if path == "ci" else []
+    # Without a store, one check starts the same seven, and one more test at the head under CI ownership.
+    asks, head = (
+        ["diff", "ls-files", "ls-files", "rev-parse"],
+        ["test"] if path == "ci" else [],
+    )
     run = sorted([*asks, *head, "add", "test", "remove"])
     assert [sorted(started) for started in counts] == [run, asks, run]
 

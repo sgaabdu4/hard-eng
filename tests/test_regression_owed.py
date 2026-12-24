@@ -289,7 +289,7 @@ def test_local_proof_keeps_its_output_and_starts(
     _write_py_report(repository, TEST, ["test_tax"])
     starts: list[list[str]] = []
     assert owe([_python_group()], [_cand(fix)], watch=starts) == [PROVED]
-    assert [cmd[0] for cmd in starts] == ["git"] * 4 + [sys.executable, "git"]
+    assert [cmd[0] for cmd in starts] == ["git"] * 5 + [sys.executable, "git"]
     code, out = _ci_check(repository, base, [_python_group()], monkeypatch, capsys)
     assert (code, out[0]) == (0, PROVED)
 

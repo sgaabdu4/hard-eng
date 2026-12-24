@@ -977,7 +977,9 @@ def test_round5_junit_verdict_pbxproj_sync_untracked_and_isolation(
     )
     _write_py_report(repository, "tests/test_a.py", ["test_weak"])
     probs = _ordered_red(repository, base, [qq_group])
-    assert probs == [
+    assert "RuntimeError: local untracked" in " ".join(probs)
+    (repository / "tests/conftest.py").unlink()
+    assert _ordered_red(repository, base, [qq_group]) == [
         f"`tests/test_a.py::test_weak` passes on the code before the fix at `{pre_sha[:12]}`; it does not reproduce the bug."
     ]
 
