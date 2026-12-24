@@ -335,7 +335,7 @@ When the same text gives the values of a variable, or of `"$@"` and `$1` to `$9`
 
 The guard stops a mistake, not a person who wants to get past it: see [limits.md](limits.md). The branch rules of the host are the boundary.
 
-Time for one command, from the start of the process to its end, with a release build on Linux x86-64 with 4 processors, 20 runs each: a command that is no push has a median of 2.6 ms and a worst run of 3.3 ms. A force push to a named branch, where the guard asks Git for the base branch, has a median of 4.6 ms and a worst run of 6.0 ms. On this shared machine an earlier set of 20 had one run of 11.2 ms.
+Time for one command, from the start of the process to its end, with a release build on Linux x86-64 with 4 processors, three sets of 20 runs each: a command that is no push has a median of at most 2.4 ms and a worst run of 3.6 ms. A force push to a named branch, where the guard asks Git for the base branch, has a median of at most 4.0 ms and a worst run of 4.9 ms.
 
 ## Workflows
 
