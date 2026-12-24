@@ -1,6 +1,6 @@
 # Backlog batch 57: Stop does not ask a branch to complete a plan that it took unchanged, with one owner of the plan list (#999, problem 1)
 
-Status: Complete
+Status: Ready
 
 ## Outcome + scope
 
@@ -58,6 +58,12 @@ Deliverables: None
 - Q8, a file that changed between the two looks: Proposal — the first answer stays, because the gates did not see the new file; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
 - Q9, a taken Draft plan: Proposal — a Draft plan that the branch took unchanged is judged as on the base; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
 - Q10, a refusal by another rule, such as the comment rule: Proposal — any refusal with no failed gate starts the search for taken plans; yes — user, "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it." (docs/adr/0003-the-codebase-is-the-agents-own.md), applied in the coordinator ruling of 22 Dec 2026
+- Reader of 24 Dec 2026, fault 1, a name or a log line that the search cannot read ends the hook with no refusal: In scope — no error of the search or of the second look loses the first refusal
+- Reader of 24 Dec 2026, fault 2, a plan that the session itself committed passes after `git switch -c`: In scope — a plan that this checkout committed after the session started is its own
+- Reader of 24 Dec 2026, fault 3, the second refusal replaces the first and no longer names the plan at fault: In scope — a turn that both looks refuse shows the first refusal first, and below it what the second look found
+- Reader of 24 Dec 2026, a pass of the second look counts after a switch of the branch: In scope — a pass of the second look is not remembered
+- Reader of 24 Dec 2026, the second look says that no code checks run although the gates ran: In scope — the words of a second look say whether the gates ran in this turn
+- Reader of 24 Dec 2026, the rule text leaves out two conditions: In scope — `plan-checks.md` names the branch that must still hold the start commit and each case where the first answer stays
 
 ## Repository context
 
@@ -71,7 +77,7 @@ Owners, with the lines on the base and the lines expected after the change. No f
 | `.hooks/taken_plans.py` | new | 273 | `taken_plans` (the search, with the parents that stay), `second_look` and `Again` for the hook, `hide` and `owed_gates` for the check, and the two exit codes of a refusal |
 | `.hooks/gate_times.py` | 329 | 420 | It owns the record of the gates and each check loads it already. New: `add_stop_look` and `begin_look` for the option, the state of the gate run (`note_run`), `exit_code`, `owed`, which gives every gate unless the word is `passed`, and `groups_in_look` with `name_scope`, which keep the lines that name the scope until a later look starts a gate |
 | `.hooks/gate_runner.py` | 992 | 994 | One call each: `add_stop_look`, `begin_look`, `groups_in_look`, `owed`, `name_scope`, `note_run` and `exit_code`. The wrapper `judged_by_rest` goes, by the coordinator's ruling; its one caller asks `debt.rules_judged` |
-| `.hooks/agent_hooks.py` | 999 | 982 | `checked_changes` asks for the second look; `run_check` adds the option; `completion` empties `LEFT_OUT`; `dirty_files` and `untracked` use `left_out` |
+| `.hooks/agent_hooks.py` | 999 | 992 | `checked_changes` asks for the second look; `run_check` adds the option; `completion` empties `LEFT_OUT`; `dirty_files` and `untracked` use `left_out` |
 | `.hooks/turn_text.py` | 116 | 168 | Takes `passed_notice`, `completion_notice` and `show_decisions` from `agent_hooks.py`, and the words for a held lock, which `checked_changes` made itself. This module owns the words at the end of a turn, they make such words, and each Stop loads it already |
 | `.hooks/pbt_guards.py` | 993 | 971 | `_js_candidate_paths` goes: it is a copy of `whole_project.listed_names`. Its caller asks that owner. The walk for a folder without Git goes too: a check always runs in Git, and its 84 tests pass with the walk refused. The load costs nothing: on the base, the check of the pre-push hook had loaded that owner through `rule_files.py` in 12 of 12 runs for each of three changes (a weak test helper with a user, one with no user, a plain edit). That load takes 3 to 7 ms on both sides. Both lists have the same files |
 | `.hooks/requirement_registry.py`, `.hooks/gate_config.py`, `.hooks/comments.py` | 519, 985, 983 | 521, 985, 980 | The two scans, `_changed` and `diff_lines` use `left_out`, each in place. `affected_groups` takes the changed names from a caller that has them |
@@ -133,8 +139,9 @@ Decision: what a Stop does. All else is exactly as on the base.
 | the check ended with any other code: it crashed, reached its time limit, was killed, or could not finish a dependency install | not asked | not asked | the first |
 | the check refused and no gate failed | none | not asked | the first |
 | the check refused and no gate failed | one or more | yes | the first; the next Stop checks again |
-| the check refused and no gate failed | one or more | no | the second look's, also when it refuses |
-| the same, and the second look ends with an exception in the hook, or its check reaches its time limit | one or more | no | the first |
+| the check refused and no gate failed | one or more | no, and the second look passes | the second look's |
+| the same | one or more | no, and the second look refuses too | the first, and below it what the second look found, when that is something else |
+| the same, and the search or the second look ends with an exception in the hook, or its check reaches its time limit | one or more | no | the first |
 
 How Stop knows that no gate failed (Q1): by the exit code of its own check. I took the exit code and no note, so nothing is written.
 
@@ -148,6 +155,12 @@ How Stop knows that no gate failed (Q1): by the exit code of its own check. I to
 Only a check with `--stop-look` can end with 3 or 4, and only Stop gives that option. So no caller that compares the code with 1 gets another code. One test on the base needs this: `tests/test_problems.py` runs `check --quick`, gets a refusal before the gates and expects code 1. All other readers in `.hooks/` and the workflows ask only for zero or not zero. A refusal is an error in a plan, a rule or a setting. A file that cannot be read, a failed command and any other error keep code 1. The check takes the option out of its own words after it reads it, so a printed rerun command never holds it. Codes 1 and 2 stay out of use for this, because Python and the argument reader give them on their own. The code passes through the restart with `uv`, which replaces the process.
 
 An incomplete Draft plan is not a refusal of the check (R4). A taken plan cannot cause that stop: without the taken plans the same Draft plans are read, or more of them. The table has rows with an own Draft plan that hold this.
+
+Decision, 24 Dec 2026, whose plan it is: a plan that this checkout committed after the session started is not taken. `logs/HEAD` of the checkout tells it: each row of commits that the checkout made one after the other has a text of the plan before it and after it, and the plan is own when only the later one is the present text. The one `git cat-file` of the search reads those texts too, so no Git start is added. A switch, a merge, a rebase and a pick take over what another commit made, so they make no plan own. The session state holds the start time. The log has whole seconds, so in the second of the start the place of the start commit decides. A state with no start time, which a session gets when it began outside the project, makes each commit in the log of this checkout an own one; in a new worktree that log is empty, so such a session still takes the plans of its parent. A checkout with no such log takes no plan. The second check gets the count of older moves in the variable `HARD_ENG_STOP_FROM`; without it each commit is own, so a wrong value can only judge as before.
+
+Decision, 24 Dec 2026, two refusals: the reader asked for the first answer alone. That answer names one fault, and it can be the taken plan while the branch has a fault of its own, such as a failed gate that only the second look ran, so the branch would never see its own fault and would be told to complete a plan of another task, which is the fault of #999. So Stop shows the first refusal and below it, with the names of the taken plans, what the second look found. When both say the same, it is shown once.
+
+Decision, 24 Dec 2026, memory: a pass of the second look is not remembered, because the branch can change while the base and each file stay the same. The next Stop with no file change then checks again.
 
 Decision: which gates the second check runs.
 
@@ -195,7 +208,16 @@ Decision: the second look is one more call of the same functions with `LEFT_OUT`
 - [x] Logic: no gate runs two times in one Stop. Rows: each line of the second decision table, with the count of gate runs; a changed picture in the folder of a taken plan, which a package reads and which no package reads → `tests/test_taken_plans.py::test_no_gate_runs_two_times_in_one_stop`
 - [x] Logic: a second look that cannot start, stops at its time limit or cannot read Git in the hook gives the first answer, and it leaves no path hidden → `tests/test_taken_plans.py::test_a_second_look_that_fails_gives_the_first_answer`
 - [x] Logic: a second look that passes gives the answer of the tree without the taken plan, with the closing words of the plan stage. Rows: an own Complete plan alone, an own Ready plan alone, a note alone, and an own Complete plan with a small change, each for two agent types, one of which gets no words → `tests/test_taken_plans.py::test_a_second_look_that_passes_gives_the_words_of_the_plan_stage`
-- [x] Logic: a Stop that passed by its second look runs no check while no file changes, and a file that changed after the first look is not recorded as verified → `tests/test_taken_plans.py::test_a_passed_second_look_is_remembered_until_a_file_changes`
+- [ ] Logic: a pass of the second look is not remembered: the next Stop checks again, and on the parent branch, with the same base and the same files, it refuses → `tests/test_taken_plans.py::test_a_passed_second_look_is_not_remembered`
+- [ ] Logic: a name or a log that does not tell enough keeps the first refusal. Rows: a remote name with one part, with and without another branch that holds the start commit; a torn line in the log of the branch and of the checkout; no log of the checkout → `tests/test_taken_own.py::test_a_name_or_log_that_does_not_tell_enough_keeps_the_first_answer`
+- [ ] Logic: no error of the search or of the second look loses the first refusal → `tests/test_taken_own.py::test_no_error_of_the_search_loses_the_first_answer`
+- [ ] Logic: a plan that this checkout committed after the session started is its own. Rows: committed, committed in two steps, amended, committed before a later change; and committed in another checkout, then taken, merged or rebased, which stays taken → `tests/test_taken_own.py::test_a_plan_that_this_checkout_committed_in_the_session_is_its_own`
+- [ ] Logic: the time of the commit decides when the session starts on a commit where the checkout was before and after it → `tests/test_taken_own.py::test_the_time_of_a_commit_tells_whether_the_session_made_it`
+- [ ] Logic: a session with no known start owns each commit of its checkout, and a new worktree has none → `tests/test_taken_own.py::test_a_session_with_no_known_start_owns_each_commit_of_its_checkout`
+- [ ] Logic: a turn that both looks refuse shows the first refusal first, and below it what the second look found → `tests/test_taken_own.py::test_a_turn_that_both_looks_refuse_shows_the_first_refusal_first`
+- [ ] Logic: a refusal that both looks give is shown once → `tests/test_taken_own.py::test_a_refusal_that_both_looks_give_is_shown_once`
+- [ ] `plan-checks.md` names the branch that must still hold the start commit and each case where the first answer stays → N/A — rule text; a new agent that has only this text answers the case, and a second new agent judges the replies, see Verification
+- [ ] Logic: the words of a second look say whether the gates ran in this turn → `tests/test_taken_own.py::test_a_second_look_says_that_the_gates_ran`
 - [x] Logic: the line that names what is checked prints only in a look that starts at least one gate, and it does not change in a look that runs gates. Rows: one package, every package, no package, and a refusal before the gates, each for `passed` and `owed` → `tests/test_taken_plans.py::test_a_later_look_names_what_it_checks_only_when_it_starts_a_gate`
 - [x] Logic: a printed rerun command never holds the option of the Stop hook → `tests/test_taken_plans.py::test_a_printed_rerun_command_does_not_hold_the_stop_option`
 - [x] Logic: the word from the first look to the hook is an exit code, and no caller that compares the code with 1 gets another code. Rows: 3, 4 and 1 with the option, for a plan refusal, a refusal by a rule, a failed gate, an install that does not finish and a crash; 1 without the option for each of them → `tests/test_taken_plans.py::test_only_the_check_of_a_stop_has_its_own_exit_codes`
@@ -308,7 +330,7 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Passed
+Result: Pending
 Evidence: Runs on the joined develop `4707ee6db`, in one group with #1789, #1750, #1788, #1391, #1684 and #1790: static 6 PASS and quick 7 PASS, both exit 0. The rest shard gives 21 PASS; `source-freshness` could not read two other repositories from this machine (HTTP 403) and runs in CI. The order check finds nothing, and all 14 red rows of the group fail on the code before their fix. The 23 changed test files gave 1,290 passed and 1 failed; that one, `test_a_session_that_cannot_write_the_record_is_told_so`, fails on develop too when the tests run as root. The results below are from the branch before that join.
 Not run: the blind judge of the agent's reply, and the whole test suite, which CI runs. The hook cost of the whole group is in the pull request of the group.
 Red first: the plan rows, the table, the readers and the cost on the base; the option and the exit codes (18 failed, 2 passed); the closing words of the second look (5 of 8 rows failed). All are green now.
