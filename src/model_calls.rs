@@ -1,10 +1,10 @@
 use crate::evals_run;
 use crate::git::{self, GitError};
-use crate::hidden_errors::{children, has, is_read, language, lines};
+use crate::hidden_errors::{children, is_read, language, lines};
 use crate::rules;
 use ast_grep_language::{LanguageExt, SupportLang as Language};
-use std::collections::BTreeMap;
-use std::ops::RangeInclusive;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::{Range, RangeInclusive};
 use std::path::Path;
 use tree_sitter::{Node, Parser};
 
@@ -49,7 +49,7 @@ const WEB: [Kit; 5] = [
     },
     Kit {
         imports: "firebase/ai @firebase/ai @google/generative-ai",
-        calls: "generateContent generateContentStream sendMessage sendMessageStream",
+        calls: "getGenerativeModel generateContent generateContentStream sendMessage sendMessageStream",
     },
 ];
 const PYTHON: [Kit; 5] = [
@@ -67,7 +67,7 @@ const PYTHON: [Kit; 5] = [
     },
     Kit {
         imports: "google.generativeai",
-        calls: "generate_content send_message",
+        calls: "GenerativeModel generate_content send_message",
     },
     Kit {
         imports: "litellm",
@@ -77,7 +77,7 @@ const PYTHON: [Kit; 5] = [
 const DART: [Kit; 4] = [
     Kit {
         imports: "firebase_ai google_generative_ai",
-        calls: "generateContent generateContentStream sendMessage sendMessageStream",
+        calls: "generativeModel GenerativeModel generateContent generateContentStream sendMessage sendMessageStream",
     },
     Kit {
         imports: "googleai_dart openai_dart",
@@ -107,6 +107,14 @@ const ADDRESSES: [&str; 11] = [
     "router.huggingface.co",
     "api-inference.huggingface.co",
     "bedrock-runtime.",
+];
+
+/// The two parts of an address that a file can hold apart.
+const PARTS: [(&str, &str); 4] = [
+    ("api.openai.com", "/v1/responses"),
+    ("api.openai.com", "/v1/images/"),
+    ("api.openai.com", "/v1/audio/"),
+    ("api.anthropic.com", "/v1/messages"),
 ];
 
 struct Place {
@@ -174,7 +182,15 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
         _ => &WEB,
     };
     let mut parser = Parser::new();
-    let has_address = |text: &str| ADDRESSES.iter().any(|address| text.contains(address));
+    let parts: Vec<&str> = PARTS
+        .iter()
+        .filter(|(host, path)| text.contains(host) && text.contains(path))
+        .flat_map(|(host, path)| [*host, *path])
+        .collect();
+    let has_address = |text: &str| {
+        let mut all = ADDRESSES.iter().chain(&parts);
+        all.any(|address| text.contains(address))
+    };
     let is_possible = has_address(text)
         || kits.iter().any(|kit| {
             kit.calls.split(' ').any(|call| {
@@ -189,51 +205,84 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
         return Vec::new();
     };
     let source = Source { text };
-    let (mut calls, mut texts) = (Vec::new(), Vec::new());
+    let (mut calls, mut texts, mut values) = (Vec::new(), Vec::new(), Vec::new());
     let (mut known, mut aliases) = (Vec::new(), BTreeMap::new());
-    let mut waiting = vec![tree.root_node()];
-    while let Some(node) = waiting.pop() {
-        match node.kind() {
+    let mut waiting = vec![At {
+        node: tree.root_node(),
+        outer: None,
+        scope: tree.root_node(),
+    }];
+    while let Some(At {
+        node,
+        mut outer,
+        mut scope,
+    }) = waiting.pop()
+    {
+        let kind = node.kind();
+        if ENDS.iter().any(|end| kind.ends_with(end)) {
+            outer = None;
+        }
+        if kind.ends_with("block") || kind.ends_with("body") {
+            scope = node;
+        }
+        match kind {
             "import_statement" | "import_from_statement" | "import_or_export" => {
                 source.import(node, &mut known, &mut aliases);
                 continue;
             }
-            "call_expression" | "call" | "new_expression" => calls.push(node),
+            "call_expression" | "call" | "new_expression" => {
+                outer = outer.or(Some(node));
+                calls.push(node);
+            }
             "concatenated_string" => {
-                texts.push(node);
+                texts.push((node, outer));
                 continue;
             }
-            "string" | "template_string" | "string_literal" => texts.push(node),
+            "string" | "template_string" | "string_literal" => texts.push((node, outer)),
+            "variable_declarator"
+            | "assignment"
+            | "static_final_declaration"
+            | "initialized_identifier"
+            | "initialized_variable_declaration" => values.extend(source.value(node, scope)),
             _ => {}
         }
-        waiting.extend(children(node));
+        let is_compared = source.compares(node);
+        let inner = children(node).into_iter();
+        let inner = inner.filter(|one| !(is_compared && one.kind().starts_with("string")));
+        waiting.extend(inner.map(|node| At { node, outer, scope }));
     }
     known.extend(calls.iter().filter_map(|call| source.required(*call)));
     let own: Vec<&str> = kits
         .iter()
-        .filter(|kit| known.iter().any(|name| has(kit.imports, name)))
+        .filter(|kit| known.iter().any(|name| is_of(kit, name)))
         .flat_map(|kit| kit.calls.split(' '))
         .collect();
-    let mut found: Vec<_> = calls
-        .iter()
-        .filter_map(|call| {
-            let name = source.model_call(*call, &own, &aliases)?;
-            Some((source.lines_of(*call), name.to_owned()))
-        })
-        .collect();
-    let addresses = texts.iter().filter(|node| {
-        let text = source.of(**node);
-        has_address(text) && !text.contains(char::is_whitespace)
+    let named = calls.iter().filter_map(|call| {
+        let name = source.model_call(*call, &own, &aliases)?;
+        Some((*call, source.lines_of(*call), name))
     });
-    found.extend(addresses.map(|node| {
-        let request = request(*node);
-        (lines(request, request), "model address".to_owned())
-    }));
+    let mut found: Vec<_> = named.collect();
+    let mut asked = BTreeSet::new();
+    for (node, outer) in &texts {
+        let text = source.of(*node);
+        // The outermost call around an address holds the body of the request too.
+        let request = outer.unwrap_or(*node);
+        if has_address(text) && !text.contains(char::is_whitespace) && asked.insert(request.id()) {
+            found.push((request, lines(request, request), "model address"));
+        }
+    }
+    let given = source.given(&found, &values);
+    let found = found.into_iter();
+    let mut found: Vec<_> = found
+        .map(|(_, lines, name)| (lines, name.to_owned()))
+        .chain(given)
+        .collect();
     if found.is_empty() {
         return found;
     }
     let long = texts
         .iter()
+        .map(|(node, _)| node)
         .filter(|node| node.byte_range().len() >= PROMPT && is_prose(source.of(**node)));
     found.extend(long.map(|node| (lines(*node, *node), "text".to_owned())));
     // Of two that start at one line, the longer one comes first.
@@ -256,19 +305,28 @@ fn is_prose(text: &str) -> bool {
         || letters.count() >= PROMPT / 4
 }
 
-/// The outermost call around an address in one statement, which holds the body of the request too.
-fn request(address: Node<'_>) -> Node<'_> {
-    let parents = std::iter::successors(address.parent(), Node::parent);
-    parents
-        .take_while(|node| {
-            let kind = node.kind();
-            !["block", "body", "statement", "declaration", "definition"]
-                .iter()
-                .any(|end| kind.ends_with(end))
-        })
-        .filter(|node| matches!(node.kind(), "call_expression" | "call" | "new_expression"))
-        .last()
-        .unwrap_or(address)
+/// A node with the outermost call around it in its statement, and with the block that it stands in.
+struct At<'t> {
+    node: Node<'t>,
+    outer: Option<Node<'t>>,
+    scope: Node<'t>,
+}
+
+const ENDS: [&str; 5] = ["block", "body", "statement", "declaration", "definition"];
+
+/// A name that the file gives a written value, such as `const MODEL = "x"`.
+struct Written<'t, 's> {
+    name: &'s str,
+    node: Node<'t>,
+    value: Node<'t>,
+    scope: Range<usize>,
+}
+
+fn is_of(kit: &Kit, name: &str) -> bool {
+    kit.imports.split(' ').any(|own| {
+        name.strip_prefix(own)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', '.']))
+    })
 }
 
 struct Source<'a> {
@@ -334,6 +392,112 @@ impl<'a> Source<'a> {
         let given = *children(call.child_by_field_name("arguments")?).first()?;
         (matches!(self.of(function), "require" | "import") && given.kind() == "string")
             .then(|| package(self.of(given)).to_owned())
+    }
+
+    fn value<'t>(&self, node: Node<'t>, scope: Node<'t>) -> Option<Written<'t, 'a>> {
+        let parts = children(node);
+        let (name, value) = (*parts.first()?, *parts.last()?);
+        let mut inner = value;
+        while matches!(
+            inner.kind(),
+            "as_expression" | "satisfies_expression" | "parenthesized_expression"
+        ) {
+            inner = inner.named_child(0)?;
+        }
+        let is_written = match inner.kind() {
+            // Such as `GenerationConfig(temperature: 0)` and `JSON.stringify({ model })`.
+            "call_expression" | "call" | "new_expression" => {
+                let called = inner.child_by_field_name("function").unwrap_or(inner);
+                self.of(called)
+                    .trim_start_matches("new ")
+                    .split('.')
+                    .any(|name| name.starts_with(char::is_uppercase))
+            }
+            kind => ![
+                "identifier",
+                "await",
+                "member",
+                "attribute",
+                "subscript",
+                "function",
+                "lambda",
+            ]
+            .iter()
+            .any(|word| kind.contains(word)),
+        };
+        (parts.len() > 1 && name.kind() == "identifier" && is_written).then(|| Written {
+            name: self.of(name),
+            node,
+            value,
+            scope: scope.byte_range(),
+        })
+    }
+
+    /// `host == "api.openai.com"` asks about an address and sends nothing.
+    fn compares(&self, node: Node<'_>) -> bool {
+        let kind = node.kind();
+        matches!(kind, "comparison_operator" | "equality_expression")
+            || kind == "binary_expression"
+                && node
+                    .child_by_field_name("operator")
+                    .is_some_and(|sign| self.of(sign).contains("=="))
+    }
+
+    /// The names in what a call or a value is given. Functions in it are not read.
+    fn names(&self, from: Node<'_>) -> Vec<&'a str> {
+        let mut names = Vec::new();
+        let mut waiting = vec![from];
+        while let Some(node) = waiting.pop() {
+            let kind = node.kind();
+            if matches!(kind, "identifier" | "shorthand_property_identifier") {
+                names.push(self.of(node));
+            }
+            if ["function", "lambda", "label"]
+                .iter()
+                .any(|word| kind.contains(word))
+            {
+                continue;
+            }
+            let key = match kind {
+                "keyword_argument" => node.child_by_field_name("name"),
+                _ => None,
+            };
+            waiting.extend(children(node).into_iter().filter(|one| Some(*one) != key));
+        }
+        names
+    }
+
+    /// The lines of each written value that a found call uses, also through another such value.
+    fn given(
+        &self,
+        found: &[(Node<'_>, RangeInclusive<u32>, &str)],
+        values: &[Written<'_, 'a>],
+    ) -> Vec<(RangeInclusive<u32>, String)> {
+        let mut by_name: BTreeMap<&str, Vec<&Written<'_, 'a>>> = BTreeMap::new();
+        for value in values {
+            by_name.entry(value.name).or_default().push(value);
+        }
+        let mut seen = BTreeSet::new();
+        let mut given = Vec::new();
+        for (call, _, what) in found {
+            let mut waiting: Vec<Node<'_>> =
+                call.child_by_field_name("arguments").into_iter().collect();
+            while let Some(node) = waiting.pop() {
+                for name in self.names(node) {
+                    let around = by_name.get(name).into_iter().flatten();
+                    let around = around.filter(|one| one.scope.contains(&node.start_byte()));
+                    // The nearest block that gives the name wins.
+                    let nearest = around.clone().map(|one| one.scope.len()).min();
+                    for one in around.filter(|one| Some(one.scope.len()) == nearest) {
+                        if seen.insert(one.node.id()) {
+                            given.push((lines(one.node, one.node), format!("value for {what}")));
+                            waiting.push(one.value);
+                        }
+                    }
+                }
+            }
+        }
+        given
     }
 
     /// The names of the called function from its end, such as `chat.completions.create`.
