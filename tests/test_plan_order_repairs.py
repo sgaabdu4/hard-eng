@@ -493,6 +493,70 @@ def test_a_python_test_that_a_file_defines_twice_is_a_new_test(
     assert verdicts(repository, base, monkeypatch) == (said, push, [])
 
 
+UNREAD = {
+    "an indented template": ("typescript", "log(`a\n    b`);", "log(`a\nb`);"),
+    "a blank line in a template": ("typescript", "log(`a\n\nb`);", "log(`a\nb`);"),
+    "an indented Dart string": ("dart", "log('''a\n    b''');", "log('''a\nb''');"),
+}
+ARROW = 'test("adds", () => expect(render(<b>x</b>, wrap(<i>y</i>))).toBe(1))\n'
+
+
+@pytest.mark.parametrize("case", [*UNREAD, "a call that is read too short"])
+def test_a_changed_string_or_an_unread_call_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    if case in UNREAD:
+        language, before, after = UNREAD[case]
+        old, new, text = TITLED[language]
+        body = text.replace("NAME", "adds")
+        was, now = (
+            body.replace("expect(1", f"{words}\n expect(1") for words in (before, after)
+        )
+    else:
+        old, new, _ = TITLED["typescript"]
+        was, now = ARROW, ARROW.replace("toBe(1)", "toBe(2)")
+    base, said = move_after_fix(repository, old, new, "adds", was, "\n", now)
+    assert verdicts(repository, base, monkeypatch) == (said, said, [])
+
+
+@pytest.mark.parametrize("in_class", [False, True])
+@pytest.mark.parametrize("kept", ["below an if", "in a file that cannot be parsed"])
+def test_a_python_test_that_the_old_file_still_binds_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kept: str, in_class: bool
+) -> None:
+    name = "TestTax::test_tax" if in_class else "test_tax"
+    text = "class TestTax:\n" + indent(TAX, "    ") if in_class else TAX
+    left = "if True:\n" + indent(text, "    ")
+    if kept != "below an if":
+        left = f"{text}\n\ndef broken(:\n"
+    base, said = move_after_fix(repository, OLD, NEW, name, text, left, text)
+    push = said.replace(name, "test_tax")
+    assert verdicts(repository, base, monkeypatch) == (said, push, [])
+
+
+@pytest.mark.parametrize("beside", ["TestB::test_two", "test_two[z]"])
+def test_the_push_path_refuses_a_row_that_the_full_check_cannot_read(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, beside: str
+) -> None:
+    more = TAX + TWO
+    if "[" in beside:
+        mark = "@pytest.mark.parametrize('a', make())\ndef test_two(a):"
+        more = "import pytest\n\n\n" + more.replace("def test_two():", mark)
+    base = steps(repository, {FIX: "0\n"})[0]
+    rows = [REGRESSION, SECOND, SECOND.replace("test_two", beside)]
+    steps(
+        repository,
+        {PLAN: fix_plan()},
+        {TEST: TAX},
+        {FIX: "1\n"},
+        {PLAN: fix_plan("\n".join(rows)), TEST: more},
+        {FIX: "2\n"},
+    )
+    full, push, _ = verdicts(repository, base, monkeypatch)
+    assert full
+    assert push
+
+
 @pytest.mark.parametrize("case", ["a row in order", "a row of an old test"])
 def test_the_push_path_judges_only_the_late_rows_of_a_repaired_test(
     repository: Path, monkeypatch: pytest.MonkeyPatch, case: str
