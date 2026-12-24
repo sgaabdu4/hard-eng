@@ -43,7 +43,10 @@ fn authority(name: &str) -> Result<Authority, Box<dyn Error>> {
 
 fn server(authority: &Authority) -> Result<Arc<ServerConfig>, Box<dyn Error>> {
     let key = KeyPair::generate()?;
-    let names = vec!["github.com".to_owned(), "downloads.example".to_owned()];
+    let names = vec![
+        "registry.npmjs.org".to_owned(),
+        "downloads.example".to_owned(),
+    ];
     let leaf = CertificateParams::new(names)?.signed_by(&key, &authority.issuer)?;
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let config = ServerConfig::builder_with_provider(provider)
@@ -166,7 +169,7 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
     let sent = format!("has SHA-256 {}", sha256_hex(body));
     assert!(text.contains(&sent), "{text}");
     assert!(text.contains("Nothing was installed"), "{text}");
-    assert_eq!(proxy.seen()?, ["CONNECT github.com:443 HTTP/1.1"]);
+    assert_eq!(proxy.seen()?, ["CONNECT registry.npmjs.org:443 HTTP/1.1"]);
     assert!(!data.join("hard-eng/tools").exists());
     Ok(())
 }
