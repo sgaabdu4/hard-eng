@@ -99,22 +99,22 @@ fn with_both(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
 
 #[test]
 fn seventy_percent_of_the_lines_pass_and_one_line_more_is_named_with_the_figures() -> Fine {
-    let at = |name, rest| {
+    let at = |name, run, rest| {
         app_two(
             name,
             &[
-                ("run.ts", lines(14)),
+                ("run.ts", lines(run)),
                 ("run.test.ts", test_of("run")),
                 ("rest.ts", lines(rest)),
             ],
         )
     };
-    let enough = at("rules-floor-enough", 6)?;
+    let enough = at("rules-floor-enough", 14, 6)?;
     touch(&enough, "packages/app-two/src/run.test.ts")?;
     passes(&enough)?;
-    let short = at("rules-floor-short", 7)?;
+    let short = at("rules-floor-short", 69, 31)?;
     touch(&short, "packages/app-two/src/run.test.ts")?;
-    let wanted = "packages/app-two/package.json:1 cover-floor: the tests run 14 of 21 production lines (66%), and at least 70% is needed: 1 more line. No test loads: src/rest.ts (test-rules)";
+    let wanted = "packages/app-two/package.json:1 cover-floor: the tests run 69 of 100 production lines (69%), and at least 70% is needed: 1 more line. No test loads: src/rest.ts (test-rules)";
     assert_eq!(refused(&short)?, [wanted]);
     Ok(())
 }
