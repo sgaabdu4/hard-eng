@@ -162,12 +162,10 @@ pub(crate) struct Tool {
     bound: Option<Bound>,
 }
 
-/// Where the caller of one start wants it stopped.
 pub(crate) struct Bound {
     pub(crate) deadline: Option<Instant>,
-    /// The most memory of the whole group, in KiB.
+    /// In KiB.
     pub(crate) memory: u64,
-    /// The most memory that was seen.
     pub(crate) peak: Arc<AtomicU64>,
 }
 
@@ -224,7 +222,6 @@ impl Tool {
         })
     }
 
-    /// The wait also ends with `OutOfBounds` where the bound is passed.
     pub(super) fn keep_within(&mut self, bound: Bound) {
         self.bound = Some(bound);
     }
@@ -332,7 +329,6 @@ impl Tool {
     }
 }
 
-/// A tool was stopped at the bound that its caller gave.
 #[derive(Debug)]
 pub(super) struct OutOfBounds;
 

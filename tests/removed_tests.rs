@@ -1,4 +1,3 @@
-//! Judges removed test cases with the pinned Bun on a small project made by the test.
 mod fallow_tool;
 mod planted_project;
 
@@ -24,8 +23,7 @@ const LOOSE: &str = "test(\"some price\", () => expect(price(3)).toBeDefined());
 
 const BUN: &str = "REMOVED_TESTS_BUN";
 
-/// Runs the test again in a process with a data folder of its own, where the memory of a test is
-/// booked. `true`: that process did the test.
+/// Booking refuses the shared data folder, so the test runs again with its own. `true`: done there.
 fn ran_apart() -> Result<bool, Box<dyn Error>> {
     if std::env::var_os(BUN).is_some() {
         return Ok(false);
@@ -67,7 +65,6 @@ fn start(name: &str, cases: &[&str]) -> Result<Project, Box<dyn Error>> {
     )
 }
 
-/// The findings as file, line and message. The project must be as it was before.
 fn judged(project: &Project) -> Result<Found, Box<dyn Error>> {
     let before = project.state()?;
     let outcome = judge(&project.root, &project.base, &bun()?)?;
