@@ -62,14 +62,14 @@ The templates are always printed, because each page needs one. The one that fits
 
 ## Acceptance + steps
 
-- [ ] Logic: The words confirm a delete give the dialog part before any other part → `tests/test_ui_parts.py::test_confirm_a_delete_gives_the_dialog_first`
-- [ ] Logic: Each kind of job gives its fixed part first → `tests/test_ui_parts.py::test_each_job_gives_its_part_first`
-- [ ] Logic: The output holds the parts best first and the templates, with the use line, the variants and the file → `tests/test_ui_parts.py::test_the_output_holds_each_fact`
-- [ ] Logic: Each other case of the output table prints its own line → `tests/test_ui_parts.py::test_each_other_case_has_its_line`
-- [ ] Logic: A part that the list does not hold yet is found → `tests/test_ui_parts.py::test_a_part_that_the_list_does_not_hold_yet_is_found`
-- [ ] Logic: Small words and endings change nothing → `tests/test_ui_parts.py::test_small_words_and_endings_change_nothing`
-- [ ] Logic: The command runs with no network and no model → `tests/test_ui_parts.py::test_the_command_runs_from_the_command_line`
-- [ ] Logic: The planning skill names the command → N/A — rule text in `.agents/skills/he-plan/SKILL.md`; read the diff.
+- [x] Logic: The words confirm a delete give the dialog part before any other part → `tests/test_ui_parts.py::test_confirm_a_delete_gives_the_dialog_first`
+- [x] Logic: Each kind of job gives its fixed part first → `tests/test_ui_parts.py::test_each_job_gives_its_part_first`
+- [x] Logic: The output holds the parts best first and the templates, with the use line, the variants and the file → `tests/test_ui_parts.py::test_the_output_holds_each_fact`
+- [x] Logic: Each other case of the output table prints its own line → `tests/test_ui_parts.py::test_each_other_case_has_its_line`
+- [x] Logic: A part that the list does not hold yet is found → `tests/test_ui_parts.py::test_a_part_that_the_list_does_not_hold_yet_is_found`
+- [x] Logic: Small words and endings change nothing → `tests/test_ui_parts.py::test_small_words_and_endings_change_nothing`
+- [x] Logic: The command runs with no network and no model → `tests/test_ui_parts.py::test_the_command_runs_from_the_command_line`
+- [x] Logic: The planning skill names the command → N/A — rule text in `.agents/skills/he-plan/references/ux.md`, the row of any control; read the diff. `SKILL.md` has a size limit and 2 characters left.
 
 ## Baseline + execution
 
@@ -91,7 +91,8 @@ N/A — no visual interface changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the tests and the checks at the end of the build.
+Evidence: On 24 Dec 2026, `tests/test_ui_parts.py` gives 28 passed. The final checks are owed.
+Red first: the test file cannot load before the module exists, so every row failed. On this repository, which has no shared library, the command prints that `ui_library` is missing and ends with 1.
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.

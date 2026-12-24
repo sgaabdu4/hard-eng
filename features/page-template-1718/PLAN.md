@@ -58,7 +58,7 @@ A Next app is the nearest folder above the file whose `package.json` names `next
 | Next: `page` with `.tsx`, `.jsx`, `.js` or `.ts` in `app/**`, also in `src/app`, that has a default export | yes | each `layout` and `template` file in a folder above it |
 | Next: a script in `pages/**`, also in `src/pages`, that has a default export | yes | `_app` |
 | `src/app` or `src/pages` when `app` or `pages` stands beside `src` | no | Next ignores it |
-| Next: a folder whose name starts with `_` | no | it is no route |
+| Next: a folder or a file of `pages` whose name starts with `_` | no | a folder of `app` with this name is no route; a file of `pages` with it is rare, and it is missed |
 | Next: a page in a `@slot` or a `(.)` folder | no | it is a piece of another page, often a pop-up |
 | Next: `_app`, `_document`, `_error`, `404`, `500`, `pages/api`, `route`, `not-found`, `error`, `loading` | no | no page of the app |
 | Next: a page in `pages` when the settings name `pageExtensions` | no | the settings decide which file is a page |
@@ -87,22 +87,24 @@ A page can use a template in its own package, in a package above it, or in a pac
 
 ## Acceptance + steps
 
-- [ ] Logic: A page that uses no template gives one finding that names the page and the template → `tests/test_ui_page_template.py::test_a_page_with_no_template_is_named`
-- [ ] Logic: Each kind of page in Table 1 is judged → `tests/test_ui_page_template.py::test_each_kind_of_page_is_judged`
-- [ ] Logic: A page that uses a template, directly or through its layout, gives no finding → `tests/test_ui_page_template.py::test_a_page_that_uses_a_template_passes`
-- [ ] Logic: A file that is no judged page gives no finding → `tests/test_ui_page_template.py::test_a_file_that_is_no_judged_page_passes`
-- [ ] Logic: A page that the reader cannot follow gives no finding → `tests/test_ui_page_template.py::test_a_page_that_the_reader_cannot_follow_passes`
-- [ ] Logic: A page that draws nothing gives no finding → `tests/test_ui_page_template.py::test_a_page_that_draws_nothing_passes`
-- [ ] Logic: A library with no template that the page can use gives no finding → `tests/test_ui_page_template.py::test_a_library_with_no_template_for_the_page_gives_no_finding`
-- [ ] Regression: A use of a template that is hard to see gives no finding → `tests/test_ui_page_template.py::test_a_use_that_is_hard_to_see_gives_no_finding`, fixed in `.hooks/ui_page_template.py`
-- [ ] Regression: A part that is no frame for each page is not named → `tests/test_ui_page_template.py::test_a_part_that_is_no_frame_for_each_page_is_not_named`, fixed in `.hooks/ui_page_template.py`
-- [ ] Regression: A template of another framework is not named → `tests/test_ui_page_template.py::test_a_template_of_another_framework_is_not_named`, fixed in `.hooks/ui_page_template.py`
-- [ ] Logic: A plain import hides no missing template → `tests/test_ui_page_template.py::test_a_plain_import_hides_no_missing_template`
-- [ ] Logic: The finding names the page frame first → `tests/test_ui_page_template.py::test_the_page_frame_is_named_first`
-- [ ] Logic: A recorded page passes and a new page fails → `tests/test_ui_page_template.py::test_a_recorded_page_passes_and_a_new_page_fails`
-- [ ] Logic: The rule reads files only, and no agent name → N/A — no agent name is an input of `.hooks/ui_page_template.py`; read the module.
-- [ ] Logic: The count on this repository and its two submodules is in Verification → N/A — one run of the rule on the three trees.
-- [ ] Logic: The rules file tells the new finding → N/A — rule text in `.agents/skills/he/references/ui-source.md`; read the diff.
+- [x] Logic: A page that uses no template gives one finding that names the page and the template → `tests/test_ui_page_template.py::test_a_page_with_no_template_is_named`
+- [x] Logic: Each kind of page in Table 1 is judged → `tests/test_ui_page_template.py::test_each_kind_of_page_is_judged`
+- [x] Logic: A page that uses a template, directly or through its layout, gives no finding → `tests/test_ui_page_template.py::test_a_page_that_uses_a_template_passes`
+- [x] Logic: A file that is no judged page gives no finding → `tests/test_ui_page_template.py::test_a_file_that_is_no_judged_page_passes`
+- [x] Logic: A page that the reader cannot follow gives no finding → `tests/test_ui_page_template.py::test_a_page_that_the_reader_cannot_follow_passes`
+- [x] Logic: A page that draws nothing gives no finding → `tests/test_ui_page_template.py::test_a_page_that_draws_nothing_passes`
+- [x] Logic: A library with no template that the page can use gives no finding → `tests/test_ui_page_template.py::test_a_library_with_no_template_for_the_page_gives_no_finding`
+- [x] Regression: A use of a template that is hard to see gives no finding → `tests/test_ui_page_template.py::test_a_use_that_is_hard_to_see_gives_no_finding`, fixed in `.hooks/ui_page_template.py`
+- [x] Regression: A part that is no frame for each page is not named → `tests/test_ui_page_template.py::test_a_part_that_is_no_frame_for_each_page_is_not_named`, fixed in `.hooks/ui_page_template.py`
+- [x] Regression: A template of another framework is not named → `tests/test_ui_page_template.py::test_a_template_of_another_framework_is_not_named`, fixed in `.hooks/ui_page_template.py`
+- [x] Logic: A long chain of files is read to its end → `tests/test_ui_page_template.py::test_a_long_chain_of_files_is_read_to_its_end`
+- [x] Logic: A call that never closes is read fast → `tests/test_ui_page_template.py::test_a_call_that_never_closes_is_read_fast`
+- [x] Logic: A plain import hides no missing template → `tests/test_ui_page_template.py::test_a_plain_import_hides_no_missing_template`
+- [x] Logic: The finding names the page frame first → `tests/test_ui_page_template.py::test_the_page_frame_is_named_first`
+- [x] Logic: A recorded page passes and a new page fails → `tests/test_ui_page_template.py::test_a_recorded_page_passes_and_a_new_page_fails`
+- [x] Logic: The rule reads files only, and no agent name → N/A — no agent name is an input of `.hooks/ui_page_template.py`; read the module.
+- [x] Logic: The count on this repository and its two submodules is in Verification → N/A — one run of the rule on the three trees.
+- [x] Logic: The rules file tells the new finding → N/A — rule text in `.agents/skills/he/references/ui-source.md`; read the diff.
 
 ## Baseline + execution
 
@@ -115,6 +117,7 @@ Execution: One builder. The tests first, then the rule, then the rule text.
 - An installed project can get one finding for each page with no template. `adopt` of the update records them. A page that a later change adds is refused.
 - A renamed or removed template changes the words of each recorded page finding. The change that renames it must then move those pages to a template.
 - Missed on purpose: a page that imports a file which names a template for another reason, and each step in Table 2 that cannot be read.
+- Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
 - Recovery: revert the commit of the rule. No data and no setting changes.
 
 ## ux_reference
@@ -124,7 +127,13 @@ N/A — no visual interface changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the tests and the checks at the end of the build.
+Evidence: On 24 Dec 2026, `tests/test_ui_page_template.py` gives 106 passed. The final checks and the count on installed private projects are owed.
+Red first: 28 of 81 rows failed before the rule. The attack on it gave 19 more failing rows of 104: each is a page that uses its template in a form that is hard to see, or a part that is no page frame. Two more rows failed before the reader worked from a list: a chain of 1,500 files ended the check with an error, and a call that never closes took 80 s.
+Near misses: 68 inputs that ran against the rule, 11 with a finding that is right and 57 with none. All 68 give the wanted answer. The forms that failed first are rows of `test_a_use_that_is_hard_to_see_gives_no_finding`.
+Count on this repository and its two submodules: 0 findings, because none of the three holds a page (4,154, 78 and 111 files read), with `ui`, `components` and `templates` folders taken as the library.
+Real tool: Next 16.5.3 built four small apps from 67 files. The reader and Next agree on 57: which file is a page, and which layouts stand above it. In the other 10 the reader judges no page: `not-found`, a slot, a `(..)` folder, a page below `app/api` and a `pages` file whose name starts with `_`. No file was judged that Next does not serve. No real SvelteKit or Astro build ran.
+Public projects: seven were read with one part of each taken as the template, 96 pages in all; none stopped the reader. One by one, each library part of nine public projects was taken as the template. Where a text search says that a page can reach the part and the rule gave a finding, a sample was read by hand: the page takes another part from the same list of exports.
+Time: 1,000 pages over a library of 300 parts that import each other take 1.6 s.
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
