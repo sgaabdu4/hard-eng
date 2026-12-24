@@ -323,6 +323,28 @@ impl Disk {
             .collect()
     }
 
+    /// Whether `path` is a link to such a file, or to a folder that holds one.
+    pub(crate) fn is_link_to(&self, path: &str, is_one: fn(&str) -> bool) -> bool {
+        let at = self
+            .entries
+            .binary_search_by(|entry| entry.path.as_str().cmp(path));
+        let entry = at.ok().and_then(|at| self.entries.get(at));
+        let Some((_, target)) = entry
+            .filter(|entry| entry.value.starts_with("link "))
+            .and_then(|entry| entry.value.rsplit_once(" \""))
+        else {
+            return false;
+        };
+        let target = target.trim_end_matches('"');
+        let below = format!("{target}/");
+        let is_below = |path: &str| target.is_empty() || path == target || path.starts_with(&below);
+        target.contains('\\')
+            || self
+                .entries
+                .iter()
+                .any(|entry| is_below(&entry.path) && is_one(&entry.path))
+    }
+
     /// Each file that a settings file reads, and each link.
     pub(crate) fn named(&self) -> (&BTreeSet<String>, impl Iterator<Item = &str>) {
         let links = self
