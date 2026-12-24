@@ -102,6 +102,11 @@ PROVEN = {
         REQUEST,
         f"${{{{ ({PR} || {MAIN}) && 'staging' || 'production' }}}}",
     ),
+    "arm in brackets": (REQUEST, f"${{{{ ({PUSH} && 'production') || 'staging' }}}}"),
+    "earlier arm in brackets": (
+        REQUEST,
+        f"${{{{ (({PR} || {MAIN}) && 'staging') || 'production' }}}}",
+    ),
     "both request events": (REQUEST + TARGET, f"${{{{ {PUSH} && {PICK}"),
 }
 
@@ -138,6 +143,9 @@ REFUSED = {
     "quote in text": (
         '${{ matrix.text == \'"event_name != "pull_request"\' && ' + PICK
     ),
+    "request arm in brackets": f"${{{{ ({PR} && 'production') || 'staging' }}}}",
+    "empty arm in brackets": f"${{{{ ({PR} && '') || 'production' }}}}",
+    "two groups": f"${{{{ ({PUSH}) && ({MAIN} && 'staging') || 'production' }}}}",
     "mixed earlier arm": (
         f"${{{{ {PR} && {MAIN} || {PUSH} && 'staging' || 'production' }}}}"
     ),
