@@ -37,15 +37,22 @@ NOT_ONLY_TESTS = {
     "__mocks__",
     "__snapshots__",
     "api",
+    "alembic",
+    "cogs",
     "commands",
+    "composables",
     "cron",
+    "dags",
     "edge-functions",
+    "entrypoints",
     "extensions",
     "fixtures",
     "functions",
     "helpers",
+    "initializers",
     "jobs",
     "lambda",
+    "layouts",
     "management",
     "middleware",
     "middlewares",
@@ -57,6 +64,7 @@ NOT_ONLY_TESTS = {
     "routes",
     "seeds",
     "static",
+    "subscribers",
     "supabase",
     "templatetags",
     "testdata",
@@ -71,7 +79,7 @@ LOOSENS = re.compile(
     r"|rerun|flaky|tolerance|threshold|deselect|pytestmark|filterwarnings|__test__"
     r"|\.(?:only|todo|fail|fails|failing|if|runif|slow)\b|\bonly\s*:|\bsolo\b|@tags\b|@teston\b"
     r"|\bfunc\s+init\s*\("
-    r"|\b(?:xit|xtest|xdescribe|fit|fdescribe)\(|testmain|testing\.short|//\s*(?:go:build|\+build)"
+    r"|\b[xf](?:it|test|describe|context|specify)\s*[(.\[`]|\[\s*[\"'`](?:only|todo|fails?|failing)\b|testmain|testing\.short|//\s*(?:go:build|\+build)"
     r"|\bexit\b|\b_exit\b|\bquit\(|systemexit|\b(?:os|process)\.abort\("
     r"|\btodo\s*:|\bpending\(|\bteston\s*:|\bflag\.set\("
     r"|\bpytest_\w+|\bload_tests\b|__unittest_skip__|\bexitcode\b|\bos\.kill\(|\.each\(\[\]\)",
@@ -763,7 +771,7 @@ def unfollowed_test(
 def _runs_by_name(name: str) -> bool:
     """Whether a runner collects the file by its own name, in a folder where no tool reads each file."""
     path = PurePosixPath(name)
-    folders = set(path.parts[:-1])
+    folders = {part.lower() for part in path.parts[:-1]}
     return bool(
         RUN_BY_NAME.search(path.name)
         and (is_test_name(path) or path.suffix == ".go")
