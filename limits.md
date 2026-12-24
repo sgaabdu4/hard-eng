@@ -403,6 +403,7 @@ The others have limits:
 - A record stays good when something changes that the script does not import: a file that it reads by its path, `.env`, `bunfig.toml`, an installed package, the lock file, or the service itself. A file that Git ignores counts only when a relative import names it, so one that a package of the project brings by its name does not.
 - An imported file that Git ignores is compared only where it lies. A new checkout holds none, so its removal makes no record stale. It is read after the run, so a change during the run is not seen.
 - A row that the base holds unchanged needs no run, also when its script or the code that it calls changed since.
+- A row counts as unchanged only in the same criteria file, so a landed file that moves to another path asks for its runs again.
 - A record of an MCP call holds while the row is the same, so a later change of the code does not ask for a new call.
 - An MCP tool that tells an error as a normal answer counts as a success. Claude Code starts `PostToolUse` only after a tool that succeeded, except for a hook in managed settings, which also gets some failed calls with the error as text. So do not install this hook as a managed setting.
 - A failed call takes a pass away only when the client tells the hook of it. Claude Code tells none for a call that the person refuses or cancels, or that fails the check of its input. Codex documents no event for a call that gives no result.
