@@ -121,5 +121,6 @@ Evidence: 24 Dec 2026, against `e983fbaba`: static and quick pass. The test file
 E2E: N/A — no user journey changes.
 Real service: N/A — no outside service call changes.
 AI calls: N/A — no model call is added.
+Retro: Escaped bug on the base branch: a renamed picture kept its old name in the record → `tests/test_look_renamed_stored.py::test_ready_stops_on_a_stored_name_that_no_capture_has`.
 
 Delivery target: Merge
