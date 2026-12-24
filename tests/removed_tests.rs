@@ -318,3 +318,89 @@ fn no_removed_case_is_judged_when_the_tests_that_stay_do_not_pass() -> Fine {
     assert_eq!(outcome, Outcome::Invalid(why.to_owned()));
     Ok(())
 }
+
+#[test]
+fn a_deleted_function_takes_only_its_own_tests_with_it() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let money = [PRICE, TAX].concat();
+    let both = "import { expect, test } from \"bun:test\";\nimport { price, tax } from \"./money\";\ntest(\"tax\", () => expect(tax(1)).toBe(true));\ntest(\"edge price\", () => expect(price(10)).toBe(2));\ntest(\"bulk price\", () => expect(price(11)).toBe(1));\n";
+    let project = Project::new(
+        "removed-function",
+        &[("src/money.ts", &money), ("src/money.test.ts", both)],
+    )?;
+    project.write("src/money.ts", PRICE)?;
+    project.write(
+        "src/money.test.ts",
+        &[HEAD, "import { price } from \"./money\";\n", BULK].concat(),
+    )?;
+    let message = "edge price: no test that stays catches src/money.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/money.test.ts", 4, message)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_name_that_left_a_helper_of_the_tests_does_not_make_the_code_gone() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let test = "import { expect, test } from \"bun:test\";\nimport { ten } from \"./helpers/ten\";\nimport { price } from \"./price\";\ntest(\"edge price\", () => expect(price(ten)).toBe(2));\n";
+    let project = Project::new(
+        "removed-export",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/helpers/ten.ts", "export const ten = 10;\n"),
+            ("src/price.test.ts", test),
+        ],
+    )?;
+    project.write("src/helpers/ten.ts", "export const one = 1;\n")?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    let found = judged(&project)?;
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].2.starts_with("edge price: "), "{found:?}");
+    Ok(())
+}
+
+#[test]
+fn a_removed_snapshot_case_runs_against_the_snapshot_of_the_base() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let snap = "// Bun Snapshot v1, https://bun.sh/docs/test/snapshots\n\nexports[`edge price 1`] = `2`;\n";
+    let edge = "test(\"edge price\", () => expect(price(10)).toMatchSnapshot());\n";
+    let project = Project::new(
+        "removed-snapshot",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK, edge])),
+            ("src/__snapshots__/price.test.ts.snap", snap),
+        ],
+    )?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    project.remove("src/__snapshots__/price.test.ts.snap")?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
+    Ok(())
+}
+
+#[test]
+fn a_skipped_or_renamed_case_that_protects_nothing_more_can_be_removed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let skipped = "test.skip(\"later\", () => expect(price(10)).toBe(2));\n";
+    let project = start("removed-skipped", &[BULK, EDGE, skipped])?;
+    project.write(
+        "src/price.test.ts",
+        &file(&[BULK, &EDGE.replace("edge price", "the limit")]),
+    )?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
