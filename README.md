@@ -531,6 +531,7 @@ A root `package.json` without a `workspaces` field makes the project root the on
 - Each file of the project belongs to it, so any change picks it, and all its tests run. A `package.json` in a folder below is a file of the package and makes no second one.
 - The rules are the ones for a package in a workspace. It needs a `tsconfig.json` at the root, and a source file that no compile reaches is a finding.
 - The `package.json` needs no `name`.
+- Without a dependency and a workspace in the `package.json` nothing is installed, so `check` and `verify` need no `node_modules` folder there.
 - Its deploy unit has the path `.` in `hard-eng.json`. A unit in a folder below goes with the package too. In a workspace, a unit that lies in no package is always reached, because the pick cannot tell.
 - A dependency such as `file:./libs/a` that ends inside the project is part of the package.
 - A project with no JavaScript or TypeScript file, at the base and now, is not such a package, because a `package.json` that only installs tools says nothing about the code. The next section holds for it.
