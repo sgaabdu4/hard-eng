@@ -28,7 +28,7 @@ const WALK: usize = 1000;
 const UNPROVED: &str = "though the merged request was up to date, changed the project and passed";
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
-const KNOWN: [&str; 24] = [
+const KNOWN: [&str; 25] = [
     jobs::FORMAT,
     jobs::LINT,
     jobs::SWITCH_OFFS,
@@ -53,6 +53,7 @@ const KNOWN: [&str; 24] = [
     jobs::DART_FORMAT,
     jobs::DART_TEST,
     jobs::DART_COVERED,
+    jobs::SCREENS,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -417,7 +418,8 @@ pub fn class_of(job: &str) -> Option<Class> {
         | jobs::TEST_RULES
         | jobs::DART_FORMAT
         | jobs::DART_TEST
-        | jobs::DART_COVERED => Some(Class::Diff),
+        | jobs::DART_COVERED
+        | jobs::SCREENS => Some(Class::Diff),
         _ => None,
     }
 }

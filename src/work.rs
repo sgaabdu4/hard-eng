@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{OnceLock, PoisonError};
@@ -665,7 +666,9 @@ impl TempFolder {
     }
 
     pub(crate) fn create_at(path: PathBuf) -> Result<Self, CheckError> {
-        fs::create_dir(&path).map_err(io)?;
+        // Only this account may look into it.
+        let made = fs::DirBuilder::new().mode(0o700).create(&path);
+        made.map_err(io)?;
         Ok(TempFolder { path, _lock: None })
     }
 

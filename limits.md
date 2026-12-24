@@ -274,15 +274,46 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 ## Screen limits
 
 - An animation that never comes to rest is held at one moment. A page that a script keeps changing is refused only when two captures of it are compared: both apps have a digest, or the page is a state of the head.
-- After Ctrl-C or a kill, the browser can stay for about 2 minutes. The folder `hs-*` in the folder for temporary files stays, and a run that starts more than 24 hours later removes it.
+- The last `--see` of a sign-in proves the sign-in and not that each page of the role may be seen. A page that the role may not open is found only by the `--see` of its route.
+- While a page is open, another account of the same machine can read it through the debugging port of the browser, with the value of `--fill-secret` and the cookie of the sign-in. The port listens only on this machine, and the browser tool opens it at each start.
+- A sign-in runs again for each screen, so an app that limits the number of sign-ins can refuse some. A sign-in at an address of another service is not tried by any test.
+- A sign-in that a worker of the page saves is seen only as a cookie or in the storage of the page.
+- Both apps are measured at the same time. When both use one database, or both start a second server on one fixed port, a step or an answer of one can change what the other shows.
+- After a kill, the browser can stay for about 2 minutes. The folder `hs-*` in the folder for temporary files stays, and a run that starts more than 24 hours later removes it.
 - A click that does nothing passes when a later step changes the page by itself, for example a key that the whole page hears, or a field that shows a list on focus.
-- `crypto.randomUUID`, `crypto.getRandomValues` and the clock keep their real values, because an app can need them for a sign-in. A page that shows one of them is refused as not the same each time, and only when two captures of it are compared.
+- `crypto.randomUUID`, `crypto.getRandomValues` and the clock keep their real values, because an app can need them for a sign-in. `Math.random` gives the same values at each opening, so an app that makes the id of a new entry with it sends the same id each time. A page that shows one of them is refused as not the same each time, and only when two captures of it are compared.
+- The browser tool names ten elements for each fault rule, and `hard-eng screen` asks for the next ones after the last. No question reaches into a frame or a shadow tree, so a page that has more than ten elements with one fault inside of one frame or shadow tree is refused and not judged.
 - A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start.
 - An error text or object that holds a time, an id or a port is new in each run.
 - The browser tool keeps only the last messages. An error with more than about 1,000 messages after it is lost.
 - Of an object in an error, the first 2,000 parts and 10,000 characters count.
 - A WebSocket that fails and a worker script that is missing are not told.
 - Code that the page makes from a text, and that its policy refuses, is told only by the error that the page itself shows.
+- With `--from`, each page that the change owes is measured, and no flag leaves one out. So a page that cannot be opened stops the run: one that answers with an error status at HEAD, or one that sends the visitor to another address, also after a `--sign-in`. The form with two addresses measures the routes that the caller picks.
+- With `--from`, the address that a refusal prints for a page such as `/posts/[id]` is made up, and the app can have no page there. One address covers such a page, whatever the other addresses show.
+- With `--from`, both apps are installed, built and started, one after the other, also when each capture is in the store.
+- A kept capture of the base saves load and little time while the head is measured anew, because the two apps are measured side by side and a capture that is kept is taken two times.
+- With `--from`, after an app has failed or a signal has come, the command waits at most 10 seconds for the browsers to close.
+- The job `screens` is due only for an app in the list `apps` of `screens` in `hard-eng.json`. A change that takes an entry away frees that app, and `verify` then prints the `not judged by screens` line and passes.
+- An entry that a change adds for an app that the base already has is not tried before a page of that app changes. The base app gets the same words then. So a command that starts the app lands first, and the entry that names it after it.
+- The turn end does not ask for the job `screens`, because both apps start from commits and a turn can end with edits.
+- `verify` compares the pages with the browser that it finds. A stored pass does not void when only that browser changes.
+- Projects keep their own Playwright tests. `screen` uses only agent-browser, and no command turns a Playwright test into one of agent-browser.
+
+## Pages that a change owes
+
+- A server file, such as a route handler, an API or a server action, counts only when a page or the file of `--start` reaches it by import, or has an import that can mean it. A route handler of Next or SvelteKit is told as not judged.
+- A file that a script reads with the file system or `fetch` is seen only when its path is written in full in one quote: from the folder of the file that holds it, with a `.` in front, or, in a plain `.html` app, also from the folder of a page or of the app. A path that code puts together is not seen. So is a public file whose address one page writes in full and another builds.
+- A computed name of an `import` or a `require`, such as `../messages/${locale}.json`, counts each file that fits its written start and end. With no ending written, only a kind that a page loads counts.
+- Only Next, Astro, SvelteKit and plain `.html` pages are read. For Nuxt, Remix, React Router and each other router that the program knows, no page is named, and so for a setting that moves the pages, such as `basePath`. A router that an app writes itself is not seen: a single-page app then has `/` only.
+- The words of `--start` and `--build` are read as text. A server that a followed file starts by a name that it puts together is not seen.
+- A class that only a file no page uses holds can change the styles that Tailwind makes. It owes no page.
+- A package counts as one of the repository when `workspaces` of the root `package.json` holds it, or a dependency names it with `workspace:`, `file:` or `link:`. Else its name is taken as a package from outside.
+- The file of such a package is found by `exports`, with each condition, then by `source`, `svelte`, `style`, `module`, `main` and `browser`, then by the path as it is written. Where one condition names a file that is there and another one that is not, only the file that is there counts.
+- When an import of a page cannot be read, the page counts for each changed script, style, markup, data, image, font, sound or video file of the app folder and of the packages of the repository that it depends on, and beside a file that the page uses outside them. A test, a README, a `.md` or `.txt` file, a settings or lock file, a dot folder and a known file of CI do not count so. Such an import is: a package of the repository whose file is not found, such as a `dist` that git ignores; a `#` name of `imports`; an alias that only the build settings hold; `import.meta.glob`; a quoted name after a comment in `import()`; and a computed name with no written folder.
+- A stylesheet in Sass or Less, one that the CSS parser cannot read in full, and markup of Svelte, Vue or Astro that the HTML parser cannot read in full count each file whose name they hold. A name written with escapes is not seen.
+- A content folder of Astro is known from `src/content/`, `src/data/` and a `base` written in quotes in the content settings.
+- A Kotlin screen is found by the text `@Composable`, because no grammar of Kotlin is built in.
 
 ## React rules of the lint
 

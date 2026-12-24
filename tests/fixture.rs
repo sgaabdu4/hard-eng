@@ -169,6 +169,10 @@ fn a_project_file_with_a_fault_is_refused() {
         r#"{"schema_version":1,"deploy_units":[{"name":"a","path":"p"},{"name":"b","path":"p"}]}"#,
         r#"{"schema_version":1,"deploy_units":[{"name":"","path":"p"}]}"#,
         r#"{"schema_version":1}"#,
+        r#"{"schema_version":1,"deploy_units":[],"screens":{"apps":[{"app":"/a","words":["--start","b"]}]}}"#,
+        r#"{"schema_version":1,"deploy_units":[],"screens":{"apps":[{"app":"a","words":["--start"]}]}}"#,
+        r#"{"schema_version":1,"deploy_units":[],"screens":{"apps":[{"app":"a","words":["--start","b","--app","c"]}]}}"#,
+        r#"{"schema_version":1,"deploy_units":[],"screens":{"apps":[{"app":"a","words":["--start","b"]},{"app":"a","words":["--start","c"]}]}}"#,
     ];
     for text in cases {
         assert!(Project::from_json(text).is_err(), "{text}");

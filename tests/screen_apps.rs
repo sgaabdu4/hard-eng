@@ -1,0 +1,1142 @@
+mod command;
+mod copied;
+mod scratch;
+
+use command::program;
+use copied::copy_tree;
+use hard_eng::record::Record;
+use hard_eng::tools;
+use hard_eng::verify;
+use hard_eng::work::TempFolder;
+use scratch::scratch;
+use std::error::Error;
+use std::fs;
+use std::os::unix::process::ExitStatusExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const SERVER: &str = r#"
+const mark = process.env.MARK;
+if (mark) await Bun.write(mark, "started");
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: Number(process.env.PORT),
+  async fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/end") process.exit(4);
+    if (mark && path === "/a.html") await Bun.write(mark, "asked");
+    if (path === "/slow") {
+      if (mark) await Bun.write(mark, "slow");
+      await Bun.sleep(600_000);
+    }
+    const file = Bun.file("." + (path === "/" ? "/index.html" : path));
+    return (await file.exists()) ? new Response(file) : new Response("none", { status: 404 });
+  },
+});
+"#;
+
+const POSTS: &str = r#"
+import post from "./app/posts/[id]/page.tsx";
+if (process.env.MARK) await Bun.write(process.env.MARK, "started");
+const html = (body) => new Response(
+  `<!doctype html><html lang=en><meta charset=utf-8><title>t</title><link rel=icon href=data:,>${body}`,
+  { headers: { "content-type": "text/html" } },
+);
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: Number(process.env.PORT),
+  fetch(request) {
+    const path = new URL(request.url).pathname;
+    if (path === "/") return html("<main>home</main>");
+    return path.startsWith("/posts/") ? html(post) : new Response("none", { status: 404 });
+  },
+});
+"#;
+
+fn page(sheet: &str, body: &str) -> String {
+    format!(
+        "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'><title>t</title><link rel=icon href=data:,>{sheet}<main>{body}</main>"
+    )
+}
+
+fn styled(body: &str) -> String {
+    page("<link rel=stylesheet href=/style.css>", body)
+}
+
+struct Told {
+    code: Option<i32>,
+    out: String,
+    err: String,
+}
+
+impl Told {
+    fn says(&self, code: i32, out: &[&str], err: &[&str]) {
+        assert_eq!(self.code, Some(code), "{}\n{}", self.out, self.err);
+        for text in out {
+            assert!(self.out.contains(text), "no {text:?} in:\n{}", self.out);
+        }
+        for text in err {
+            assert!(self.err.contains(text), "no {text:?} in:\n{}", self.err);
+        }
+    }
+
+    /// The words that the last step says to add.
+    fn added(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let words = self
+            .err
+            .lines()
+            .last()
+            .and_then(|line| line.split_once("with these words added: "))
+            .ok_or_else(|| format!("no words to add in:\n{}", self.err))?
+            .1;
+        Ok(words.split(' ').map(str::to_owned).collect())
+    }
+}
+
+fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()?;
+    if !out.status.success() {
+        return Err(format!("git {args:?}: {}", out.stderr.escape_ascii()).into());
+    }
+    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+}
+
+fn data_home() -> Result<PathBuf, Box<dyn Error>> {
+    Ok(match std::env::var_os("HARD_ENG_TEST_DATA_HOME") {
+        Some(home) => PathBuf::from(home).join("hard-eng"),
+        None => tools::data_dir_from_env()?,
+    })
+}
+
+/// One data folder for all tests, copied once.
+fn data() -> Result<PathBuf, Box<dyn Error>> {
+    static DATA: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    let linked = DATA.get_or_init(|| {
+        let link = || -> Result<PathBuf, Box<dyn Error>> {
+            let data = scratch("screen-apps-data")?;
+            for tool in ["tools/bun", "tools/agent-browser"] {
+                copy_tree(&data_home()?.join(tool), &data.join("hard-eng").join(tool))?;
+            }
+            Ok(data)
+        };
+        link().map_err(|error| error.to_string())
+    });
+    Ok(linked.clone()?)
+}
+
+struct Project {
+    top: TempFolder,
+    root: PathBuf,
+}
+
+impl Project {
+    fn new(name: &str, files: &[(&str, &str)]) -> Result<Self, Box<dyn Error>> {
+        // A short name, because the browser has a socket below the folder for temporary files.
+        let top = TempFolder::create(name)?;
+        fs::create_dir(top.path().join("tmp"))?;
+        let root = top.path().join("repo");
+        fs::create_dir(&root)?;
+        let project = Self { top, root };
+        git(&project.root, &["init", "-q", "-b", "main"])?;
+        project.commit(files)?;
+        Ok(project)
+    }
+
+    /// An app with no framework: a change of the sheet can alter the three pages that load it.
+    fn plain(name: &str) -> Result<Self, Box<dyn Error>> {
+        Self::new(
+            name,
+            &[
+                ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+                ("server.ts", SERVER),
+                ("README.md", "one\n"),
+                ("style.css", ".box { width: 100px }\n"),
+                ("index.html", &page("", "home")),
+                ("a.html", &styled("a")),
+                ("b.html", &styled("b")),
+                ("c.html", &styled("<div class=box>c</div>")),
+                (
+                    "ios/Row.swift",
+                    "import SwiftUI\nstruct Row: View { var body: some View { Text(\"a\") } }\n",
+                ),
+            ],
+        )
+    }
+
+    fn write(&self, path: &str, text: &str) -> Tested {
+        let file = self.root.join(path);
+        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
+        Ok(fs::write(file, text)?)
+    }
+
+    fn commit(&self, files: &[(&str, &str)]) -> Result<String, Box<dyn Error>> {
+        for (path, text) in files {
+            self.write(path, text)?;
+        }
+        git(&self.root, &["add", "-A"])?;
+        git(
+            &self.root,
+            &["commit", "-q", "--allow-empty", "-m", "change"],
+        )?;
+        self.head()
+    }
+
+    fn head(&self) -> Result<String, Box<dyn Error>> {
+        git(&self.root, &["rev-parse", "HEAD"])
+    }
+
+    fn mark(&self) -> PathBuf {
+        self.top.path().join("mark")
+    }
+
+    fn program_in(&self, root: &Path, words: &[&str]) -> Result<Command, Box<dyn Error>> {
+        let mut command = program()?;
+        command
+            .current_dir(root)
+            .env("XDG_DATA_HOME", data()?)
+            .env("TMPDIR", self.top.path().join("tmp"))
+            .env("MARK", self.mark())
+            .args(words);
+        Ok(command)
+    }
+
+    fn screen_in(&self, root: &Path, words: &[&str]) -> Result<Command, Box<dyn Error>> {
+        self.program_in(root, &[&["screen"], words].concat())
+    }
+
+    fn run_in(&self, root: &Path, words: &[&str]) -> Result<Told, Box<dyn Error>> {
+        let out = self.screen_in(root, words)?.output()?;
+        self.nothing_is_left()?;
+        Ok(Told {
+            code: out.status.code(),
+            out: String::from_utf8(out.stdout)?,
+            err: String::from_utf8(out.stderr)?,
+        })
+    }
+
+    fn run(&self, words: &[&str]) -> Result<Told, Box<dyn Error>> {
+        self.run_in(&self.root, words)
+    }
+
+    fn nothing_is_left(&self) -> Tested {
+        for entry in fs::read_dir(self.top.path().join("tmp"))? {
+            let name = entry?.file_name();
+            assert!(
+                !name.as_encoded_bytes().starts_with(b"hard-eng-"),
+                "{name:?} is left"
+            );
+        }
+        let trees = git(&self.root, &["worktree", "list", "--porcelain"])?;
+        assert!(!trees.contains("hard-eng-"), "{trees}");
+        Ok(())
+    }
+
+    /// A browser in a folder of its own with no link in it, so that its folder has a digest.
+    fn browser(&self) -> Result<String, Box<dyn Error>> {
+        let found = match std::env::var("HARD_ENG_TEST_BROWSER") {
+            Ok(file) => PathBuf::from(file),
+            Err(_) => [
+                "/usr/bin/google-chrome",
+                "/usr/bin/chromium",
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            ]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|file| file.is_file())
+            .ok_or("no browser is known; give one in HARD_ENG_TEST_BROWSER")?,
+        };
+        let folder = self.top.path().join("browser");
+        fs::create_dir(&folder)?;
+        let start = folder.join("browser");
+        let script = format!(
+            "#!/bin/sh\nexec '{}' \"$@\"\n",
+            hard_eng::git::path_text(&found)?
+        );
+        // A shell writes the file, so that no other thread of this test holds it open when it starts.
+        let made = Command::new("sh")
+            .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+            .arg(&start)
+            .arg(script)
+            .status()?;
+        assert!(made.success(), "{made}");
+        Ok(hard_eng::git::path_text(&start)?.to_owned())
+    }
+}
+
+fn form<'a>(base: &'a str, more: &[&'a str]) -> Vec<&'a str> {
+    [&["--from", base, "--start", "server.ts"], more].concat()
+}
+
+#[test]
+fn the_two_forms_are_not_mixed_and_the_step_names_the_word_to_leave_out() -> Tested {
+    let project = Project::plain("sa-mix")?;
+    let base = project.head()?;
+    project.commit(&[("README.md", "two\n")])?;
+    let address = "http://127.0.0.1:3000";
+    let mixed = project.run(&form(&base, &["--base", address]))?;
+    mixed.says(
+        2,
+        &[],
+        &["Next step: run the same command again without --base"],
+    );
+    let old = [
+        "--base", address, "--head", address, "--route", "/", "--width", "390",
+    ];
+    let new = project.run(&[&old[..], &["--start", "server.ts"]].concat())?;
+    new.says(2, &[], &["--start", "--from"]);
+    project
+        .run(&["--start", "server.ts"])?
+        .says(2, &[], &["--from is missing"]);
+    project
+        .run(&["--start", "server.ts", "--from"])?
+        .says(2, &[], &["--from has no value"]);
+    let wait = project.run(&form(&base, &["--wait", "0"]))?;
+    wait.says(2, &[], &["--wait must be", "Next step:"]);
+    project
+        .run(&form(&base, &["--steps-keep-data"]))?
+        .says(2, &[], &["--closed", "--browser"]);
+    project
+        .run(&form(&base, &["--width", "1"]))?
+        .says(2, &[], &["--width number 1"]);
+    project.run(&form(&base, &[]))?.says(0, &[], &[]);
+    Ok(())
+}
+
+#[test]
+fn a_change_that_no_page_uses_starts_no_app() -> Tested {
+    let project = Project::plain("sa-doc")?;
+    let base = project.head()?;
+    let head = project.commit(&[("README.md", "two\n")])?;
+    let words = ["--from", &base, "--start", "gone.ts"];
+    project
+        .run(&words)?
+        .says(0, &["no page uses a changed file", &base, &head], &[]);
+    project
+        .run(&["--from", "nothing", "--start", "gone.ts"])?
+        .says(
+            1,
+            &[],
+            &["--from nothing", "Next step: give --from a commit"],
+        );
+    project
+        .run(&[&words[..], &["--app", "web"]].concat())?
+        .says(1, &[], &["Next step: give --app the folder of the app"]);
+    project.commit(&[("a.html", &styled("new"))])?;
+    project
+        .run(&words)?
+        .says(1, &[], &["app ended by itself", "Next step:"]);
+    Ok(())
+}
+
+/// #1468
+#[test]
+fn a_change_of_a_native_screen_alone_asks_for_no_browser_picture() -> Tested {
+    let project = Project::plain("sa-nat")?;
+    let base = project.head()?;
+    project.commit(&[(
+        "ios/Row.swift",
+        "import SwiftUI\nstruct Row: View { var body: some View { Text(\"b\") } }\n",
+    )])?;
+    let words = ["--from", &base, "--start", "gone.ts"];
+    project.run(&words)?.says(
+        0,
+        &[
+            "ios/Row.swift: a native screen",
+            "no page uses a changed file",
+        ],
+        &[],
+    );
+    project.commit(&[("a.html", &styled("new"))])?;
+    let both = project.run(&words)?;
+    both.says(
+        1,
+        &["ios/Row.swift: a native screen"],
+        &["app ended by itself"],
+    );
+    Ok(())
+}
+
+/// #1517 and #1712
+#[test]
+fn a_change_of_three_pages_with_one_route_measures_all_three_from_the_commit() -> Tested {
+    let project = Project::plain("sa-three")?;
+    let base = project.head()?;
+    project.commit(&[("style.css", ".box { width: 100px }\nbody { color: #111 }\n")])?;
+    let words = form(
+        &base,
+        &["--setting", "MARK", "--route", "/a.html", "--width", "390"],
+    );
+    project.write("b.html", &styled("edited and not committed"))?;
+    project.run(&words)?.says(
+        1,
+        &[],
+        &[
+            "the working tree is not the tree of HEAD",
+            "Next step: commit or remove every change",
+        ],
+    );
+    assert!(!project.mark().exists(), "an app was started");
+    git(&project.root, &["checkout", "-q", "b.html"])?;
+    project.run(&words)?.says(
+        0,
+        &[
+            "added --route /b.html",
+            "added --route /c.html",
+            "6 screens measured now, 0 taken from the store",
+            &base,
+            &project.head()?,
+        ],
+        &[],
+    );
+    let head = project.commit(&[("style.css", ".box { width: 900px }\n")])?;
+    let wide = project.run(&words)?;
+    wide.says(1, &[], &["new: /c.html at 390 px", "too wide"]);
+    assert!(wide.out.contains(&head), "{}", wide.out);
+    Ok(())
+}
+
+/// #1046 and #1516
+#[test]
+fn a_commit_of_the_same_bytes_takes_no_base_capture_and_another_base_commit_does() -> Tested {
+    let project = Project::plain("sa-store")?;
+    let first = project.head()?;
+    let second = project.commit(&[("a.html", &styled("one")), ("b.html", &styled("new"))])?;
+    project.commit(&[("a.html", &styled("two"))])?;
+    let browser = project.browser()?;
+    let kept = ["--closed", "--browser", &browser, "--route", "/b.html"];
+    let started = Instant::now();
+    project.run(&form(&first, &kept))?.says(
+        0,
+        &[
+            "/a.html at 390 px",
+            "/a.html at 768 px",
+            "/a.html at 1280 px",
+            "12 screens measured now, 0 taken from the store",
+        ],
+        &[],
+    );
+    eprintln!("cold run: {:?}", started.elapsed());
+    let other = project.top.path().join("other");
+    let other_text = hard_eng::git::path_text(&other)?.to_owned();
+    git(
+        &project.root,
+        &["worktree", "add", "-q", "-b", "other", &other_text],
+    )?;
+    git(
+        &other,
+        &["commit", "-q", "--allow-empty", "-m", "same bytes"],
+    )?;
+    let started = Instant::now();
+    project.run_in(&other, &form(&first, &kept))?.says(
+        0,
+        &["0 screens measured now, 12 taken from the store"],
+        &[],
+    );
+    eprintln!("second run, from another worktree: {:?}", started.elapsed());
+    let told = project.run(&form(&second, &kept))?;
+    told.says(0, &["6 screens measured now, 6 taken from the store"], &[]);
+    // A capture of the base in the place of one of the head would show the old page here.
+    let same = "looks different from the base: /b.html";
+    assert!(!told.out.contains(same), "{}", told.out);
+    Ok(())
+}
+
+/// #1756 and #1763
+#[test]
+fn a_pattern_page_with_no_address_is_refused_and_the_printed_step_followed_passes() -> Tested {
+    let project = Project::new(
+        "sa-pat",
+        &[
+            ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+            (
+                "web/package.json",
+                "{\"name\":\"web\",\"dependencies\":{\"next\":\"16.0.0\"}}\n",
+            ),
+            ("web/server.ts", POSTS),
+            (
+                "web/app/posts/[id]/page.tsx",
+                "export default \"<main>one</main>\";\n",
+            ),
+            ("notes.txt", "one\n"),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[(
+        "web/app/posts/[id]/page.tsx",
+        "export default \"<main>two</main>\";\n",
+    )])?;
+    let words = form(
+        &base,
+        &["--app", "web", "--setting", "MARK", "--width", "390"],
+    );
+    project.write("notes.txt", "two\n")?;
+    project.run(&words)?.says(
+        1,
+        &[],
+        &[
+            "the working tree is not the tree of HEAD",
+            "/posts/[id]",
+            "web/app/posts/[id]/page.tsx",
+            "commit or remove every change, then run the same command again with these words added: --route /posts/1",
+        ],
+    );
+    git(&project.root, &["checkout", "-q", "notes.txt"])?;
+    let beside = [&words[..], &["--route", "/posts"]].concat();
+    project.run(&beside)?.says(1, &[], &["/posts/[id]"]);
+    let refused = project.run(&words)?;
+    refused.says(1, &[], &["/posts/[id]", "web/app/posts/[id]/page.tsx"]);
+    assert!(!project.mark().exists(), "an app was started");
+    let added = refused.added()?;
+    let followed: Vec<&str> = words
+        .iter()
+        .copied()
+        .chain(added.iter().map(String::as_str))
+        .collect();
+    project
+        .run(&followed)?
+        .says(0, &["2 screens measured now"], &[]);
+    Ok(())
+}
+
+#[test]
+fn pages_that_cannot_be_named_need_a_route_and_the_answer_says_what_is_not_proved() -> Tested {
+    let project = Project::new(
+        "sa-all",
+        &[
+            ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+            (
+                "web/package.json",
+                "{\"name\":\"web\",\"dependencies\":{\"vue-router\":\"4.0.0\"}}\n",
+            ),
+            ("web/server.ts", SERVER),
+            ("web/index.html", &page("", "home")),
+            ("web/src/view.ts", "export const view = 1;\n"),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[("web/src/view.ts", "export const view = 2;\n")])?;
+    let words = form(&base, &["--app", "web", "--width", "390"]);
+    let refused = project.run(&words)?;
+    refused.says(1, &[], &["does not read the pages of vue-router"]);
+    let added = refused.added()?;
+    let followed: Vec<&str> = words
+        .iter()
+        .copied()
+        .chain(added.iter().map(String::as_str))
+        .collect();
+    project.run(&followed)?.says(
+        0,
+        &["not proved", "vue-router", "2 screens measured now"],
+        &[],
+    );
+    Ok(())
+}
+
+#[test]
+fn an_app_that_ends_and_a_signal_stop_the_run_and_leave_nothing() -> Tested {
+    let project = Project::plain("sa-stop")?;
+    let base = project.head()?;
+    project.commit(&[("a.html", &styled("new"))])?;
+    let ends = form(&base, &["--route", "/end", "--width", "390"]);
+    project
+        .run(&ends)?
+        .says(1, &[], &["app ended by itself", "nothing is judged"]);
+    let hangs = form(
+        &base,
+        &["--setting", "MARK", "--route", "/slow", "--width", "390"],
+    );
+    let mut child = project
+        .screen_in(&project.root, &hangs)?
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let end = Instant::now() + Duration::from_secs(60);
+    while fs::read_to_string(project.mark()).ok().as_deref() != Some("slow") {
+        assert!(Instant::now() < end, "the page was never opened");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let sent = Command::new("kill")
+        .args(["-TERM", &child.id().to_string()])
+        .status()?;
+    assert!(sent.success(), "{sent}");
+    let ended = child.wait()?;
+    assert_eq!(ended.signal(), Some(15), "{ended}");
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        running_with(project.top.path().to_str().ok_or("no text")?)?,
+        Vec::<PathBuf>::new()
+    );
+    project.nothing_is_left()?;
+    Ok(())
+}
+
+/// The programs that still run with a text in their settings.
+#[cfg(target_os = "linux")]
+fn running_with(mark: &str) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir("/proc")? {
+        let folder = entry?.path();
+        // A program can end while the list is read, and one of another user cannot be read.
+        let held = fs::read(folder.join("environ")).unwrap_or_default();
+        if held.windows(mark.len()).any(|part| part == mark.as_bytes()) {
+            found.push(folder);
+        }
+    }
+    Ok(found)
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn an_interrupt_between_two_of_many_pages_ends_soon_and_leaves_no_browser() -> Tested {
+    let project = Project::plain("sa-many")?;
+    let base = project.head()?;
+    project.commit(&[("a.html", &styled("new"))])?;
+    let widths: Vec<String> = (390..420).map(|width| width.to_string()).collect();
+    let mut words = vec!["--setting", "MARK"];
+    words.extend(widths.iter().flat_map(|width| ["--width", width.as_str()]));
+    let mut child = project
+        .screen_in(&project.root, &form(&base, &words))?
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let end = Instant::now() + Duration::from_secs(60);
+    while fs::read_to_string(project.mark()).ok().as_deref() != Some("asked") {
+        assert!(Instant::now() < end, "no page was opened");
+        assert!(child.try_wait()?.is_none(), "the run ended");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let start = Instant::now();
+    let sent = Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()?;
+    assert!(sent.success(), "{sent}");
+    let ended = child.wait()?;
+    let taken = start.elapsed();
+    assert_eq!(ended.signal(), Some(2), "{ended}");
+    assert_eq!(
+        running_with(project.top.path().to_str().ok_or("no text")?)?,
+        Vec::<PathBuf>::new(),
+        "after {taken:?}"
+    );
+    assert!(taken < Duration::from_secs(9), "{taken:?}");
+    project.nothing_is_left()
+}
+
+impl Project {
+    fn verify(&self, base: &str, secret: &str) -> Result<Told, Box<dyn Error>> {
+        self.verify_in(&self.root, base, secret)
+    }
+
+    fn verify_in(&self, root: &Path, base: &str, secret: &str) -> Result<Told, Box<dyn Error>> {
+        let out = self
+            .program_in(root, &["verify", "--base", base])?
+            .env("SHOWN", secret)
+            .output()?;
+        self.nothing_is_left()?;
+        Ok(Told {
+            code: out.status.code(),
+            out: String::from_utf8(out.stdout)?,
+            err: String::from_utf8(out.stderr)?,
+        })
+    }
+
+    fn started(&self) -> Result<bool, Box<dyn Error>> {
+        let mark = self.mark();
+        let is_there = mark.exists();
+        if is_there {
+            fs::remove_file(mark)?;
+        }
+        Ok(is_there)
+    }
+}
+
+const ENTRY: &str = r#"{"schema_version": 1, "screens": {"apps": [{"app": ".", "words": ["--start", "server.ts", "--setting", "MARK", "--setting", "SHOWN", "--width", "390", "--closed"]}]}}"#;
+
+/// #1712: a change of many pages cannot pass the checks with no picture of them.
+#[test]
+fn verify_compares_each_page_that_a_change_can_alter_and_keeps_only_a_pass() -> Tested {
+    let project = Project::plain("sa-job")?;
+    git(&project.root, &["rm", "-q", "package.json"])?;
+    let silent = project.commit(&[])?;
+    project.commit(&[("style.css", ".box { width: 101px }\n")])?;
+    let line = "not judged by screens: hard-eng.json has no entry in screens.apps for the app ., 3 pages can show this change, first /a.html because of style.css";
+    let unnamed = project.verify(&silent, "a")?;
+    unnamed.says(0, &[line], &[]);
+    assert!(!project.started()?, "an app was started");
+
+    let base = project.commit(&[("hard-eng.json", ENTRY)])?;
+    project.commit(&[("README.md", "two\n")])?;
+    let apart = project.verify(&base, "a")?;
+    apart.says(0, &[], &[]);
+    assert!(!apart.out.contains("screens"), "{}", apart.out);
+
+    project.write("style.css", ".box { width: 900px }\n")?;
+    let edited = project.verify(&base, "a")?;
+    let step = "screens (not-committed) run hard-eng verify --base";
+    edited.says(0, &[step, "after a commit of every change"], &[]);
+    assert!(!project.started()?, "an app was started");
+
+    project.commit(&[])?;
+    for _ in 0..2 {
+        let wide = project.verify(&base, "a")?;
+        wide.says(
+            1,
+            &[],
+            &[
+                "/c.html at 390 px",
+                "too wide",
+                "(screens)",
+                "1 failed: screens",
+            ],
+        );
+        assert!(project.started()?, "a failure came from the store");
+    }
+
+    project.commit(&[("style.css", ".box { width: 102px }\n")])?;
+    for (secret, starts) in [("a", true), ("a", false), ("b", true)] {
+        let passed = project.verify(&base, secret)?;
+        passed.says(0, &["1 passed here, 0 failed"], &[]);
+        assert_eq!(project.started()?, starts, "{secret}");
+    }
+    // What an app that is not closed shows can change with no file.
+    project.commit(&[("hard-eng.json", &ENTRY.replace(r#", "--closed""#, ""))])?;
+    for _ in 0..2 {
+        project
+            .verify(&base, "a")?
+            .says(0, &["1 passed here, 0 failed"], &[]);
+        assert!(project.started()?, "a pass of an open app was kept");
+    }
+    Ok(())
+}
+
+fn one_app(app: &str, start: &str) -> String {
+    format!(
+        r#"{{"schema_version": 1, "screens": {{"apps": [{{"app": "{app}", "words": ["--start", "{start}", "--setting", "MARK", "--width", "390", "--closed"]}}]}}}}"#
+    )
+}
+
+const BOX: &str = "<div class=box>c</div>";
+
+#[test]
+fn a_pass_of_one_project_is_none_for_another_in_the_same_repository() -> Tested {
+    let entry = one_app(".", "server.ts");
+    let page = styled(BOX);
+    let sheet = |width: u32| format!(".box {{ width: {width}px }}\n");
+    let mut files = Vec::new();
+    for file in [
+        ("hard-eng.json", entry.as_str()),
+        ("server.ts", SERVER),
+        ("index.html", &page),
+        ("style.css", &sheet(100)),
+    ] {
+        for folder in ["x", "y"] {
+            files.push((format!("{folder}/{}", file.0), file.1.to_owned()));
+        }
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(a, b)| (a.as_str(), b.as_str()))
+        .collect();
+    let project = Project::new("sa-two", &files)?;
+    let base = project.head()?;
+    let [x, y] = ["x", "y"].map(|name| project.root.join(name));
+    let wide = |told: &Told| told.says(1, &[], &["too wide", "1 failed: screens"]);
+
+    project.commit(&[("x/note.md", "a\n"), ("y/style.css", &sheet(900))])?;
+    project.verify_in(&x, &base, "a")?.says(0, &[], &[]);
+    wide(&project.verify_in(&y, &base, "a")?);
+    project.commit(&[("x/style.css", &sheet(101))])?;
+    let passed = project.verify_in(&x, &base, "a")?;
+    passed.says(0, &["1 passed here, 0 failed"], &[]);
+    wide(&project.verify_in(&y, &base, "a")?);
+    Ok(())
+}
+
+/// Each part of the key that a stored pass has.
+#[test]
+fn a_pass_counts_for_its_files_its_base_and_its_entry_only() -> Tested {
+    let project = Project::plain("sa-key")?;
+    fs::create_dir(project.root.join("node_modules"))?;
+    let entry = one_app(".", "server.ts");
+    let first = project.commit(&[(".gitignore", "node_modules\n"), ("hard-eng.json", &entry)])?;
+    let second = project.commit(&[("README.md", "two\n")])?;
+    let key = |base: &str| -> Result<String, Box<dyn Error>> {
+        let options = verify::Options {
+            root: project.root.clone(),
+            base: base.to_owned(),
+            records: project.top.path().join("records"),
+            tools: verify::Tools {
+                bun: PathBuf::from("bun").into(),
+                store: None,
+                is_turn_end: false,
+            },
+        };
+        let mut keys = verify::keys(&options, &verify::Reports::new())?;
+        Ok(keys.jobs.remove("screens").ok_or("no such job")??)
+    };
+    project.commit(&[("style.css", ".box { width: 101px }\n")])?;
+    let mut all = vec![key(&second)?, key(&first)?];
+    assert_eq!(key(&second)?, all[0]);
+    project.commit(&[("style.css", ".box { width: 102px }\n")])?;
+    all.push(key(&second)?);
+    project.commit(&[("hard-eng.json", &entry.replace("390", "391"))])?;
+    all.push(key(&second)?);
+    let count = all.len();
+    all.sort();
+    all.dedup();
+    assert_eq!(all.len(), count);
+    Ok(())
+}
+
+#[test]
+fn a_commit_in_the_middle_of_the_job_gives_no_pass() -> Tested {
+    let slow = SERVER.replace("if (mark) await", "await Bun.sleep(1500);\nif (mark) await");
+    let entry = one_app("a", "server.ts").replace(
+        "}]}}",
+        r#"}, {"app": "b", "words": ["--start", "server.ts", "--width", "390"]}]}}"#,
+    );
+    let page = styled(BOX);
+    let sheet = ".box { width: 100px }\n";
+    let project = Project::new(
+        "sa-move",
+        &[
+            ("hard-eng.json", &entry),
+            ("a/server.ts", &slow),
+            ("a/index.html", &page),
+            ("a/style.css", sheet),
+            ("b/server.ts", SERVER),
+            ("b/index.html", &page),
+            ("b/style.css", sheet),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[
+        ("a/style.css", ".box { width: 101px }\n"),
+        ("b/style.css", ".box { width: 900px }\n"),
+    ])?;
+    let child = project
+        .program_in(&project.root, &["verify", "--base", &base])?
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let end = Instant::now() + Duration::from_secs(60);
+    while !project.mark().exists() {
+        assert!(Instant::now() < end, "no app was started");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    project.commit(&[("b/style.css", ".box { width: 102px }\n")])?;
+    let out = child.wait_with_output()?;
+    let text = String::from_utf8([out.stdout, out.stderr].concat())?;
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(text.contains("HEAD moved while the job ran"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_new_app_and_a_renamed_start_file_can_pass_with_their_entry() -> Tested {
+    let project = Project::new("sa-new", &[("README.md", "one\n")])?;
+    let base = project.head()?;
+    let page = styled(BOX);
+    let web = |start: &'static str, width: u32| {
+        [
+            ("hard-eng.json".to_owned(), one_app("web", start)),
+            (format!("web/{start}"), SERVER.to_owned()),
+            ("web/index.html".to_owned(), page.clone()),
+            (
+                "web/style.css".to_owned(),
+                format!(".box {{ width: {width}px }}\n"),
+            ),
+        ]
+    };
+    let commit = |start, width| {
+        let files = web(start, width);
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(a, b)| (a.as_str(), b.as_str()))
+            .collect();
+        project.commit(&files)
+    };
+    commit("server.ts", 900)?;
+    project
+        .verify(&base, "a")?
+        .says(1, &[], &["too wide", "1 failed: screens"]);
+    let landed = commit("server.ts", 100)?;
+    let passed = project.verify(&base, "a")?;
+    passed.says(0, &["1 passed here, 0 failed"], &[]);
+
+    git(&project.root, &["rm", "-q", "web/server.ts"])?;
+    commit("main.ts", 100)?;
+    let passed = project.verify(&landed, "a")?;
+    passed.says(0, &["1 passed here, 0 failed"], &[]);
+    commit("gone.ts", 100)?;
+    git(&project.root, &["rm", "-q", "web/gone.ts"])?;
+    project.commit(&[])?;
+    project
+        .verify(&landed, "a")?
+        .says(1, &[], &["the head app ended by itself"]);
+    Ok(())
+}
+
+/// #1712: no web app passes in silence, wherever it lies and also when its pages cannot be named.
+#[test]
+fn a_changed_app_with_no_entry_gets_a_line_and_never_a_failure() -> Tested {
+    let project = Project::new(
+        "sa-line",
+        &[
+            (
+                "nuxt/package.json",
+                r#"{"dependencies": {"nuxt": "4.0.0"}}"#,
+            ),
+            ("nuxt/app.css", "a {}\n"),
+            (
+                "next/package.json",
+                r#"{"dependencies": {"next": "16.0.0"}}"#,
+            ),
+            (
+                "next/next.config.js",
+                "module.exports = { basePath: '/x' };\n",
+            ),
+            ("next/app/page.tsx", "export default 1;\n"),
+            ("docs/index.html", &styled("a")),
+            ("docs/old.html", "a\n"),
+            ("docs/style.css", "a {}\n"),
+            ("tool/package.json", "{}"),
+            ("tool/a.ts", "export {};\n"),
+            (".gitattributes", "*.big filter=big\n"),
+            ("a.big", "a\n"),
+        ],
+    )?;
+    let base = project.head()?;
+    git(&project.root, &["config", "filter.big.clean", "cat"])?;
+    git(&project.root, &["config", "filter.big.smudge", "false"])?;
+    git(&project.root, &["config", "filter.big.required", "true"])?;
+    git(&project.root, &["rm", "-q", "docs/old.html"])?;
+    project.commit(&[
+        ("nuxt/app.css", "b {}\n"),
+        ("next/app/page.tsx", "export default 2;\n"),
+        ("docs/style.css", "b {}\n"),
+        ("tool/a.ts", "export { };\n"),
+    ])?;
+    let told = project.verify(&base, "a")?;
+    let none = "not judged by screens: hard-eng.json has no entry in screens.apps for the app";
+    told.says(
+        0,
+        &[
+            &format!("{none} nuxt, and its pages cannot be named: the program does not read the pages of nuxt"),
+            &format!("{none} next, and its pages cannot be named: next/next.config.js sets basePath"),
+            &format!("{none} docs, 1 page can show this change, first / because of docs/style.css"),
+        ],
+        &[],
+    );
+    assert!(!told.out.contains("app tool"), "{}", told.out);
+    Ok(())
+}
+
+#[test]
+fn an_app_that_does_not_start_or_a_wrong_entry_is_no_pass() -> Tested {
+    let project = Project::plain("sa-bad")?;
+    git(&project.root, &["rm", "-q", "package.json"])?;
+    let entry = |app: &str, words: &str| {
+        format!(
+            r#"{{"schema_version": 1, "screens": {{"apps": [{{"app": "{app}", "words": [{words}]}}]}}}}"#
+        )
+    };
+    let base = project.commit(&[("hard-eng.json", &entry(".", r#""--start", "gone.ts""#))])?;
+    project.commit(&[("a.html", &styled("new"))])?;
+    project.verify(&base, "a")?.says(
+        1,
+        &[],
+        &[
+            "screens: the result cannot be trusted",
+            "app ended by itself",
+            "Next step:",
+            "1 failed: screens",
+        ],
+    );
+    let start = r#""--start", "server.ts""#;
+    for (app, words, told) in [
+        (".", r#""--route", "/""#, "needs --start"),
+        (
+            ".",
+            r#""--start", "server.ts", "--from", "x""#,
+            "holds --from",
+        ),
+        ("../x", start, "needs an app folder inside"),
+        ("web", start, "correct the entry web of screens.apps"),
+    ] {
+        project.write("hard-eng.json", &entry(app, words))?;
+        project.verify(&base, "a")?.says(1, &[], &[told]);
+    }
+    Ok(())
+}
+
+/// The way through `verify` of a project with packages is another one, and `stage` compares its key with the record.
+#[test]
+fn verify_of_a_package_compares_its_pages_too() -> Tested {
+    let project = Project::plain("sa-pack")?;
+    fs::create_dir(project.root.join("node_modules"))?;
+    let base = project.commit(&[(".gitignore", "node_modules\n"), ("hard-eng.json", ENTRY)])?;
+    project.commit(&[("style.css", ".box { width: 900px }\n")])?;
+    project.verify(&base, "a")?.says(
+        1,
+        &[],
+        &["/c.html at 390 px", "too wide", "1 failed: screens"],
+    );
+    project.commit(&[("style.css", ".box { width: 102px }\n")])?;
+    let passed = project.verify(&base, "a")?;
+    passed.says(0, &["1 passed here, 0 failed"], &[]);
+    let tree = git(&project.root, &["rev-parse", "HEAD^{tree}"])?;
+    let record = data()?
+        .join("hard-eng/records")
+        .join(tree)
+        .join("screens.json");
+    let record = Record::from_json(&fs::read_to_string(record)?)?;
+    let options = verify::Options {
+        root: project.root.clone(),
+        base,
+        records: project.top.path().join("records"),
+        tools: verify::Tools {
+            bun: PathBuf::from("bun").into(),
+            store: None,
+            is_turn_end: false,
+        },
+    };
+    let keys = verify::keys(&options, &verify::Reports::new())?;
+    assert_eq!(keys.jobs.get("screens"), Some(&Ok(record.inputs)));
+    Ok(())
+}
+
+/// The start file makes each page, and the project can lie below the top of the repository.
+#[test]
+fn a_changed_start_file_and_a_change_outside_the_project_folder_are_measured() -> Tested {
+    let project = Project::new(
+        "sa-below",
+        &[
+            ("shared/width.ts", "export default 100;\n"),
+            ("web/package.json", "{\"name\":\"t\",\"private\":true}\n"),
+            ("web/index.html", "<p>a</p>\n"),
+            (
+                "web/server.ts",
+                r#"import width from "../shared/width.ts";
+Bun.serve({
+  hostname: "127.0.0.1",
+  port: Number(process.env.PORT),
+  fetch: () => new Response(`<!doctype html><html lang=en><meta name=viewport content="width=device-width"><title>t</title><link rel=icon href=data:,><div style="width:${width}px">a</div>`, { headers: { "content-type": "text/html" } }),
+});
+"#,
+            ),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[("shared/width.ts", "export default 3000;\n")])?;
+    let below = project.root.join("web");
+    for (folder, more) in [(&project.root, &["--app", "web"][..]), (&below, &[])] {
+        let words = [&["--width", "390"], more].concat();
+        let told = project.run_in(folder, &form(&base, &words))?;
+        told.says(
+            1,
+            &["added --route /, because of the change of"],
+            &["px too wide"],
+        );
+    }
+    let same = project.head()?;
+    project
+        .run_in(&below, &form(&same, &["--width", "390"]))?
+        .says(0, &["there is no change to compare"], &[]);
+    Ok(())
+}
+
+/// A change of a file beside the folder of the project is no change of the project, but its pages show it.
+#[test]
+fn verify_below_the_top_compares_a_page_that_uses_a_file_beside_the_project() -> Tested {
+    let entry = one_app(".", "server.ts").replace(r#", "--closed""#, "");
+    let server = "import { wide } from '../packages/ui/w';\nBun.serve({ hostname: '127.0.0.1', port: Number(process.env.PORT), fetch: () => new Response(`<!doctype html><html lang=en><meta name=viewport content='width=device-width'><title>t</title><link rel=icon href=data:,><main><p style='width:${wide}px'>a</p></main>`, { headers: { 'content-type': 'text/html' } }) });\n";
+    let project = Project::new(
+        "sa-by",
+        &[
+            ("web/hard-eng.json", &entry),
+            ("web/server.ts", server),
+            ("web/index.html", "<p>a</p>"),
+            ("packages/ui/w.ts", "export const wide = 100;\n"),
+            ("packages/ui/other.ts", "1;\n"),
+        ],
+    )?;
+    let base = project.head()?;
+    let web = project.root.join("web");
+    project.commit(&[("packages/ui/other.ts", "2;\n")])?;
+    let jobs = || -> Result<String, Box<dyn Error>> {
+        let out = project
+            .program_in(&web, &["jobs", "--base", &base])?
+            .output()?;
+        assert!(out.status.success(), "{}", out.stderr.escape_ascii());
+        Ok(String::from_utf8(out.stdout)?.trim().to_owned())
+    };
+    let apart = project.verify_in(&web, &base, "a")?;
+    apart.says(0, &["pass, no file changed"], &[]);
+    assert_eq!(jobs()?, "{\"jobs\":[]}");
+    project.commit(&[("packages/ui/w.ts", "export const wide = 3000;\n")])?;
+    assert_eq!(
+        jobs()?,
+        r#"{"jobs":[{"job":"screens","workflow":".github/workflows/ci.yml"}]}"#
+    );
+    let wide = project.verify_in(&web, &base, "a")?;
+    wide.says(1, &[], &["/ at 390 px", "too wide", "1 failed: screens"]);
+    project.commit(&[("packages/ui/w.ts", "export const wide = 101;\n")])?;
+    project.verify_in(&web, &base, "a")?.says(
+        0,
+        &["1 passed here, 0 failed", "one that its pages use"],
+        &[],
+    );
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_long_run_keeps_no_ended_process_of_its_closed_browsers() -> Tested {
+    let project = Project::plain("sa-end")?;
+    let base = project.head()?;
+    project.commit(&[("style.css", ".box { width: 101px }\n")])?;
+    let mut child = project
+        .screen_in(
+            &project.root,
+            &form(
+                &base,
+                &["--width", "390", "--width", "600", "--width", "900"],
+            ),
+        )?
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let own = child.id().to_string();
+    let ended = || -> Result<usize, Box<dyn Error>> {
+        let all = fs::read_dir("/proc")?.flatten();
+        let stats = all.filter_map(|entry| fs::read_to_string(entry.path().join("stat")).ok());
+        let is_ended = |stat: &String| {
+            let rest = stat.rsplit_once(')').map_or("", |(_, rest)| rest);
+            rest.split_whitespace().take(2).eq(["Z", own.as_str()])
+        };
+        Ok(stats.filter(is_ended).count())
+    };
+    let mut last = 0;
+    while child.try_wait()?.is_none() {
+        // What is ended for a whole second is not in the middle of a close.
+        let mut least = usize::MAX;
+        for _ in 0..10 {
+            least = least.min(ended()?);
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        last = last.max(least);
+    }
+    assert!(child.wait()?.success());
+    // All of its browsers leave 144. Those of the ones that close at this moment can be there.
+    assert!(last <= 12, "{last} ended processes stay");
+    Ok(())
+}

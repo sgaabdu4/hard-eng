@@ -1,6 +1,6 @@
 use hard_eng::screen_browser::NoBrowser;
 use hard_eng::screen_page::Unread;
-use hard_eng::screen_run::{App, BadWord, NotMeasured, Outcome, Plan, Stopped, Why, run};
+use hard_eng::screen_run::{App, BadWord, NoSignIn, NotMeasured, Outcome, Plan, Stopped, Why, run};
 use hard_eng::screen_state::BadState;
 use hard_eng::screen_store::{Kept, Sources};
 use hard_eng::store::Store;
@@ -39,9 +39,10 @@ program=
 session=$2; shift 5
 script=
 if [ "$1" = eval ]; then
-  case "$(cat)" in *'"still"'*) script=settle ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
+  case "$(cat)" in *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
 fi
 echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
+ls -ld "$AGENT_BROWSER_SOCKET_DIR" | cut -c1-10 >> "$here/modes"
 [ -d "$AGENT_BROWSER_SOCKET_DIR" ] || exit 3
 grep -q hard-eng "$AGENT_BROWSER_INIT_SCRIPTS" || exit 3
 echo "$session $program$* $script" | sed 's/ $//' >> "$here/calls"
@@ -69,7 +70,17 @@ case "$1 $2" in
   "open about:blank") rm -f "$here/$session.dead"; echo "$ok" ;;
   open\ *) go "$(echo "$2" | sed 's|.*:\([0-9]*\)/\(.*\)|\1-\2|')"; echo "$ok" ;;
   set\ *) echo "$3" > "$here/$session.width"; echo "$ok" ;;
-  wait\ * | close*) echo "$ok" ;;
+  wait\ --load* | stream\ *) echo "$ok" ;;
+  reload*)
+    [ -e "$here/lost" ] && touch "$here/$(cat "$here/$session.at").hidden"
+    echo "$ok" ;;
+  is\ visible)
+    if [ -e "$here/shown" ]; then echo '{"success":true,"data":{"visible":true}}'
+    else echo '{"success":false,"data":null}'; fi ;;
+  wait\ *) if [ -e "$here/$(cat "$here/$session.at").hidden" ]; then echo '{"success":false,"data":null}'; else echo "$ok"; fi ;;
+  close*) rm -f "$here/$session.saves"; echo "$ok" ;;
+  cookies*) echo '{"success":true,"data":{"cookies":[]}}'; exit ;;
+  *\ --clear | *\ requests\ --clear) echo "$ok" ;;
   click\ * | fill\ *)
     at=$(cat "$here/$session.at")
     if [ -e "$here/$session.dead" ]; then
@@ -84,6 +95,15 @@ case "$1 $2" in
     file="$here/$(cat "$here/$session.at").$1"
     case "$script" in
       settle) echo '{"success":true,"data":{"result":"still"}}'; exit ;;
+      saved)
+        echo x >> "$here/$session.saves"
+        [ -e "$here/unsaved" ] && echo > "$here/$session.saves"
+        n=$(wc -l < "$here/$session.saves"); [ "$n" -gt 2 ] && n=2
+        origin=http://127.0.0.1:4100
+        grep -q ^4200 "$here/$session.at" && origin=http://localhost:4200
+        [ -e "$here/origin" ] && origin=$(cat "$here/origin")
+        [ -e "$here/open" ] && open=1 || open=0
+        echo '{"success":true,"data":{"result":"{\"status\":'"$(cat "$here/status" 2>/dev/null || echo 200)"',\"origin\":\"'"$origin"'\",\"open\":'"$open"',\"kept\":\"'"$n"'\"}"}}'; exit ;;
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
     esac
     sed "s/:390}/:$(cat "$here/$session.width")}/" "$file"
@@ -390,7 +410,7 @@ fn each_app_has_its_own_session_and_each_session_is_closed() -> Fine {
     assert!(run(&plan(&["/a", "/b"])?, &tool.path(), None).is_err());
     let calls = tool.calls()?;
     for (app, port) in [("base", "127.0.0.1:4100"), ("head", "localhost:4200")] {
-        let session = format!("hard-eng-{app} ");
+        let session = format!("he-{app}-0 ");
         let own: Vec<&str> = calls
             .lines()
             .filter_map(|line| line.strip_prefix(&session))
@@ -584,8 +604,8 @@ fn a_capture_is_taken_again_when_anything_that_it_comes_from_is_different() -> F
         let mut opened = calls.lines().filter(|call| call.contains(" open http"));
         Ok(opened.all(|call| call.contains(app)))
     };
-    assert!(new_app(["9", "2", "3", "4", "7"], "-base ")?);
-    assert!(new_app(["1", "a", "3", "4", "7"], "-head ")?);
+    assert!(new_app(["9", "2", "3", "4", "7"], "-base-0 ")?);
+    assert!(new_app(["1", "a", "3", "4", "7"], "-head-0 ")?);
     let both = plan(&["/a", "/b"])?;
     assert_eq!(taken(&both, same)?, 4);
     assert_eq!(taken(&both, same)?, 0);
@@ -618,7 +638,7 @@ fn each_plain_page_is_measured_before_the_first_step() -> Fine {
     words.extend(OPEN.into_iter().chain(["--route", "/b"]).chain(OPEN));
     run(&plan_of(&words)?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
     let calls = tool.calls()?;
-    for app in ["-base ", "-head "] {
+    for app in ["-base-0 ", "-head-0 "] {
         let own: Vec<&str> = calls.lines().filter(|call| call.contains(app)).collect();
         let audits = |calls: &[&str]| calls.iter().filter(|call| call.contains(" a11y")).count();
         let first = own.iter().position(|call| call.contains(" click "));
@@ -739,7 +759,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
     words.extend(OPEN);
     let plan = plan_of(&words)?;
     assert!(run(&plan, &tool.path(), None).is_ok());
-    let start = "hard-eng-head [/opt/chrome] ";
+    let start = "he-head-0 [/opt/chrome] ";
     let calls = tool.calls()?;
     let own: Vec<&str> = calls
         .lines()
@@ -748,6 +768,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
     let show = [
         "close",
         "open about:blank",
+        "stream disable",
         "set viewport 1280 900",
         "open http://localhost:4200/a",
         "wait --load networkidle",
@@ -913,10 +934,7 @@ fn a_lost_answer_is_asked_again_one_time_and_only_when_no_step_can_have_changed_
         tool.state(&format!("{name}~menu"), "b", &[])?;
     }
     let lose = |app: &str, lines: &str| {
-        fs::write(
-            tool.folder.path().join(format!("hard-eng-{app}.lose")),
-            lines,
-        )
+        fs::write(tool.folder.path().join(format!("he-{app}-0.lose")), lines)
     };
     let lost = vec![Why::Unread(Unread::AnswerLost)];
     let one = plan(&["/a"])?;
@@ -954,7 +972,7 @@ fn a_page_that_changes_between_the_audit_and_the_measure_is_measured_again() -> 
     let told = run(&plan(&["/a"])?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
     assert_eq!(new_lines(&told), Vec::<String>::new());
     assert_eq!(told.changed, vec![]);
-    let audits = tool.calls()?.matches("head a11y").count();
+    let audits = tool.calls()?.matches("head-0 a11y").count();
     assert_eq!(audits, 2);
     Ok(())
 }
@@ -1039,4 +1057,208 @@ fn each_screen_that_looks_different_from_the_base_is_named() -> Fine {
     assert_eq!(told.changed, [("/b".to_owned(), None, 390)]);
     assert!(!told.judged.blocks());
     Ok(())
+}
+
+const SIGN_IN: [&str; 6] = ["--sign-in", "member", "/in", "--fill", "who", "ann"];
+
+fn signed(role: &str, more: &[&str]) -> Result<Plan, String> {
+    let kept = kept_words(false);
+    let kept: Vec<&str> = kept.iter().map(String::as_str).collect();
+    let member = [&SIGN_IN[..], &["--see", "mine", "--as", role]].concat();
+    let is_out = role == "none";
+    plan_of(
+        &[
+            if is_out {
+                &["--as", "none"]
+            } else {
+                &member[..]
+            },
+            &words(&["/a"], &["390"]),
+            more,
+            &kept,
+        ]
+        .concat(),
+    )
+}
+
+/// #1525: a stored capture of one role is never the capture of another one.
+#[test]
+fn a_signed_out_capture_is_never_used_for_a_signed_in_one() -> Fine {
+    let tool = Tool::new()?;
+    for name in [
+        "4100-a",
+        "4200-a",
+        "4100-in",
+        "4200-in",
+        "4100-in~who",
+        "4200-in~who",
+    ] {
+        tool.page(name, 200, &[])?;
+    }
+    let store = Store::new(tool.folder.path().join("store"));
+    let kept = Kept::new(&store, sources(["1", "2", "3", "4", "7"])).ok_or("a bad source")?;
+    let taken = |plan: Result<Plan, String>| -> Result<_, Box<dyn std::error::Error>> {
+        let told = run(&plan?, &tool.path(), Some(&kept)).map_err(|why| format!("{why:?}"))?;
+        Ok((told.measured, told.stored))
+    };
+    assert_eq!(taken(signed("none", &[]))?, (2, 0));
+    assert_eq!(taken(signed("member", &[]))?, (2, 0));
+    assert_eq!(taken(signed("member", &["--see", "b"]))?, (2, 0));
+    assert_eq!(taken(signed("member", &[]))?, (0, 2));
+    assert_eq!(taken(signed("none", &[]))?, (0, 2));
+    let calls = tool.calls()?;
+    let order = [
+        "stream disable",
+        "open http://localhost:4200/in",
+        "is visible mine",
+        "fill who ann",
+        "wait mine",
+        "network requests --clear",
+        "open http://localhost:4200/a",
+    ];
+    let own: Vec<&str> = calls
+        .lines()
+        .filter(|line| line.starts_with("he-head-0 "))
+        .filter_map(|line| Some(line.split_once("] ")?.1))
+        .filter(|call| order.contains(call))
+        .collect();
+    let first = own
+        .iter()
+        .position(|call| *call == order[1])
+        .ok_or("no sign-in")?;
+    assert_eq!(own[first - 1..first + 6], order);
+    let modes = fs::read_to_string(tool.folder.path().join("modes"))?;
+    assert!(modes.lines().all(|mode| mode == "drwx------"), "{modes}");
+    Ok(())
+}
+
+#[test]
+fn a_sign_in_that_fails_or_a_page_without_its_element_is_never_a_pass() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a", "4100-in", "4200-in"] {
+        tool.page(name, 200, &[])?;
+    }
+    let member = signed("member", &["--see", "b"])?;
+    let step = Why::SignIn(NoSignIn::Step(1));
+    assert_eq!(causes(run(&member, &tool.path(), None))?, vec![step; 2]);
+    for name in ["4100-in~who", "4200-in~who"] {
+        tool.page(name, 200, &[])?;
+    }
+    fs::write(tool.folder.path().join("4200-a.hidden"), "")?;
+    let hidden = Why::NotShown("b".into());
+    assert_eq!(causes(run(&member, &tool.path(), None))?, [hidden]);
+    fs::write(tool.folder.path().join("unsaved"), "")?;
+    // The proof comes, and does not come again after a new opening.
+    fs::write(tool.folder.path().join("fail"), "^reload")?;
+    let all = causes(run(&member, &tool.path(), None))?;
+    assert_eq!(all, vec![Why::Unread(Unread::ToolFailed); 2]);
+    fs::remove_file(tool.folder.path().join("fail"))?;
+    fs::write(tool.folder.path().join("lost"), "")?;
+    let nothing = Why::SignIn(NoSignIn::SavedNothing);
+    assert_eq!(causes(run(&member, &tool.path(), None))?, vec![nothing; 2]);
+    Ok(())
+}
+
+/// What a route must show counts for its states too, such as after a click that signs out.
+#[test]
+fn a_state_that_loses_what_the_route_must_show_is_no_pass() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a"] {
+        tool.page(name, 200, &[])?;
+        tool.state(&format!("{name}~menu"), "b", &[])?;
+        fs::write(tool.folder.path().join(format!("{name}~menu.hidden")), "")?;
+    }
+    let words = [&words(&["/a"], &["390"])[..], &["--see", "mine"], &OPEN].concat();
+    let told = causes(run(&plan_of(&words)?, &tool.path(), None))?;
+    assert_eq!(told, vec![Why::NotShown("mine".into()); 2]);
+    Ok(())
+}
+
+#[test]
+fn a_sign_in_that_nothing_proves_is_told_with_its_reason() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a", "4100-in", "4200-in"] {
+        tool.page(name, 200, &[])?;
+        tool.page(&format!("{name}~who"), 200, &[])?;
+    }
+    let member = signed("member", &[])?;
+    for (file, text, why) in [
+        ("shown", "", NoSignIn::AlreadyShown),
+        ("origin", "http://localhost:9", NoSignIn::OtherAddress),
+        ("status", "500", NoSignIn::Page(500)),
+        ("open", "", NoSignIn::StillSaving),
+    ] {
+        let file = tool.folder.path().join(file);
+        fs::write(&file, text)?;
+        let told = causes(run(&member, &tool.path(), None))?;
+        assert_eq!(told, vec![Why::SignIn(why); 2]);
+        fs::remove_file(file)?;
+    }
+    for name in ["4100-in~who.hidden", "4200-in~who.hidden"] {
+        fs::write(tool.folder.path().join(name), "")?;
+    }
+    let told = causes(run(&member, &tool.path(), None))?;
+    assert_eq!(told, vec![Why::SignIn(NoSignIn::NoProof); 2]);
+    Ok(())
+}
+
+#[test]
+fn each_bad_word_of_a_sign_in_is_named() {
+    let bad = |more: &[&'static str], wanted: BadState| {
+        let all = refused(&[&words(&["/a"], &["390"])[..], more].concat());
+        assert!(all.contains(&BadWord::State(wanted)), "{more:?}: {all:?}");
+    };
+    bad(&["--as", "member"], BadState::NoSignIn(0));
+    let named = |name, last: &[&'static str]| {
+        [
+            &["--as", name, "--sign-in", name, "/in", "--click", "b"][..],
+            last,
+        ]
+        .concat()
+    };
+    let good = named("member", &["--see", "c"]);
+    let good = [&good[..], &words(&["/a"], &["390"])].concat();
+    assert_eq!(refused(&good), vec![]);
+    bad(&named("member", &[]), BadState::NoProof(0));
+    bad(&named("two words", &["--see", "c"]), BadState::SignIn(0));
+    for element in ["", "-c", "5", " 5 "] {
+        bad(&named("member", &["--see", element]), BadState::SignIn(0));
+        bad(&["--see", element], BadState::StepWithNoState);
+    }
+    bad(
+        &["--sign-in", "member", "/in", "--see", "c"],
+        BadState::Unused(0),
+    );
+    bad(
+        &["--sign-in", "none", "/in", "--click", "b"],
+        BadState::SignIn(0),
+    );
+    bad(&["--sign-in", "member", "/in"], BadState::SignIn(0));
+    bad(
+        &["--sign-in", "member", "in", "--click", "b"],
+        BadState::SignInRoute(0),
+    );
+    let twice = ["--sign-in", "member", "/in", "--click", "b"].repeat(2);
+    bad(&twice, BadState::SignInTwice(1));
+    let member = [
+        "--sign-in",
+        "member",
+        "/in",
+        "--click",
+        "b",
+        "--as",
+        "member",
+        "--as",
+        "none",
+    ];
+    bad(&member, BadState::AsTwice(1));
+    let none = [
+        "--state",
+        "open",
+        "--fill-secret",
+        "b",
+        "HARD_ENG_NO_SUCH_NAME",
+    ];
+    let all = refused(&[&words(&["/a"], &["390"])[..], &none].concat());
+    assert!(all.contains(&BadWord::Secret), "{all:?}");
 }

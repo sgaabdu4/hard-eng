@@ -12,6 +12,7 @@ use crate::origin;
 use crate::owed::Why;
 use crate::record::{Evidence, Writer, decimal};
 use crate::report::{self, Location, Outcome};
+use crate::screen_job::{self, Look};
 use crate::store::{Lookup, Output, Store};
 use crate::test_rules;
 use crate::work::{
@@ -341,6 +342,9 @@ pub fn run_as(
 ) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {
+        if screen_job::is_due_alone(&loaded)? {
+            return only_screens(options, &writer, ci, &loaded);
+        }
         return Ok(Summary {
             passed: true,
             lines: vec![
@@ -361,6 +365,58 @@ pub fn run_as(
     })
 }
 
+/// Only files beside the folder of the project changed, and a page of it can show them.
+fn only_screens(
+    options: &Options,
+    writer: &Writer,
+    ci: Option<std::ffi::OsString>,
+    loaded: &work::Loaded,
+) -> Result<Summary, CheckError> {
+    let mut ledger = work::RunLedger::default();
+    ledger.plan(
+        &loaded.asked_base,
+        jobs::screens_job(true).into_iter().collect(),
+    );
+    let store = match &options.tools.store {
+        Some(dir) if !origin::in_ci(writer, ci) => Some(Store::new(work::absolute(dir)?)),
+        _ => None,
+    };
+    let tree = TreeHasher::new(&loaded.root).hash()?;
+    let dir = work::absolute(&options.records)?.join(&tree);
+    fs::create_dir_all(&dir).map_err(io)?;
+    let dir = fs::canonicalize(dir).map_err(io)?;
+    let stamp = Stamp {
+        writer,
+        dir: &dir,
+        tree: &tree,
+        base: &loaded.asked_base,
+        changes: &loaded.changes,
+    };
+    let look = Look::new(loaded, &tree, store);
+    let ran = look
+        .due()
+        .and_then(|due| look.settle(due, &stamp, &mut ledger, false));
+    let screens = match ran {
+        Ok(screens) => screens,
+        Err(error) => return ledger.stopped(options, error),
+    };
+    let (label, end) = ledger.finish(options, &tree);
+    let is_clean = screens.findings.is_empty();
+    let mut lines = screens.findings;
+    lines.extend(screens.notes);
+    lines.push(if is_clean {
+        let records = crate::git::shown(&dir);
+        format!("hard-eng verify: {label} (no file of this project changed, but one that its pages use). Records: {records}")
+    } else {
+        next_step(true, &dir)
+    });
+    lines.push(end);
+    Ok(Summary {
+        passed: is_clean && label != work::FAILED,
+        lines,
+    })
+}
+
 /// No job of `verify` applies. The end line still names what `check` owes.
 fn no_package(
     options: &Options,
@@ -374,7 +430,7 @@ fn no_package(
         Some(dir) if !origin::in_ci(writer, ci) => Some(Store::new(work::absolute(dir)?)),
         _ => None,
     };
-    let store = store.as_ref().filter(|_| loaded.dart.has_tests());
+    let dart_store = store.as_ref().filter(|_| loaded.dart.has_tests());
     let hasher = TreeHasher::new(&loaded.root);
     let tree = hasher.hash()?;
     let records = work::absolute(&options.records)?;
@@ -393,11 +449,16 @@ fn no_package(
         return Ok(moved_by_tests(options, ledger));
     }
     let lintable = work::lintable(&loaded.root, &loaded.changes);
-    let read =
-        key::Disk::read(&loaded.root, false, store, &left_out(options, &records)).map(|disk| {
-            let judged = key::judge(&loaded.root, &loaded.pick, &disk);
-            (disk, judged)
-        });
+    let read = key::Disk::read(
+        &loaded.root,
+        false,
+        dart_store,
+        &left_out(options, &records),
+    )
+    .map(|disk| {
+        let judged = key::judge(&loaded.root, &loaded.pick, &disk);
+        (disk, judged)
+    });
     let refusal = read
         .and_then(|read| {
             crate::check::prior(ledger, loaded, &stamp, &read, &options.tools.bun, &lintable)
@@ -410,7 +471,7 @@ fn no_package(
         options,
         loaded,
         stamp: &stamp,
-        store,
+        store: dart_store,
         left_out: &left_out(options, &records),
     };
     let (finished, left) = match dart.run(&hasher, ledger)? {
@@ -422,6 +483,8 @@ fn no_package(
             });
         }
     };
+    let look = Look::new(loaded, &tree, store.clone());
+    let screens = look.settle(look.due()?, &stamp, ledger, refusal.is_some())?;
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
@@ -431,11 +494,12 @@ fn no_package(
         .chain(&others)
         .flat_map(describe)
         .chain(left)
+        .chain(screens.findings)
         .collect();
     let passed = lines.is_empty() && refusal.is_none();
     if lines.is_empty() {
         let tests: usize = loaded.dart.tests.values().map(BTreeSet::len).sum();
-        let jobs = finished.len() + others.len();
+        let jobs = finished.len() + others.len() + screens.jobs;
         let what = if finished.is_empty() {
             format!("{jobs} jobs")
         } else {
@@ -461,7 +525,7 @@ fn no_package(
     } else {
         lines.len() - 1
     };
-    lines.splice(at..at, loaded.unjudged());
+    lines.splice(at..at, loaded.unjudged().into_iter().chain(screens.notes));
     lines.push(end);
     if let Some(cause) = &refusal {
         lines.insert(0, cause.unsettled("verify"));
@@ -670,13 +734,16 @@ fn verify_changed(
     let dart = &loaded.dart;
     let has_dart_source =
         dart.has_source(&dart.source(&loaded.root, &loaded.base, &loaded.changes)?);
-    let expected = jobs::planned(
+    let look = Look::new(loaded, &tree, reuse.store.clone());
+    let screens = look.due()?;
+    let mut expected = jobs::planned(
         !lintable.is_empty(),
         !tested.skipped,
         !covered.skipped,
         has_dart_source,
         loaded,
     );
+    expected.extend(jobs::screens_job(screens.is_some()));
     ledger.plan(&loaded.asked_base, expected);
     ledger.note_failure(&covered);
     let rules = match &ran {
@@ -829,6 +896,7 @@ fn verify_changed(
             });
         }
     };
+    let screens = look.settle(screens, &stamp, ledger, refusal.is_some())?;
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
@@ -840,6 +908,7 @@ fn verify_changed(
         .chain(&others)
         .flat_map(describe)
         .chain(left)
+        .chain(screens.findings)
         .collect();
     if lines.is_empty() {
         let store = note.map_or_else(String::new, |note| format!("; {note}"));
@@ -848,11 +917,11 @@ fn verify_changed(
             passed: refusal.is_none() && has_rules && label != work::FAILED,
             lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
-                    finished.len() + others.len(),
+                    finished.len() + others.len() + screens.jobs,
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain([end]).collect(),
+                )]).chain(rules_note).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain(screens.notes).chain([end]).collect(),
         });
     }
     lines.extend(rules_note);
@@ -861,6 +930,7 @@ fn verify_changed(
     lines.extend(scope.unjudged(&loaded.changes));
     lines.extend(foreign::lines(&loaded.root, &loaded.changes));
     lines.extend(loaded.dart.unjudged(&loaded.changes));
+    lines.extend(screens.notes);
     lines.push(next_step(refusal.is_none(), &dir));
     lines.push(end);
     Ok(Summary {
@@ -928,10 +998,16 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     let hasher = TreeHasher::new(&loaded.root);
     let others = other_keys(options, &loaded, &hasher)?;
-    if !loaded.has_package && !others.is_empty() {
+    if screen_job::is_due_alone(&loaded)? || !loaded.has_package && !others.is_empty() {
+        let tree = hasher.hash()?;
         return Ok(Keys {
-            tree: hasher.hash()?,
-            jobs: others,
+            jobs: Look::new(&loaded, &tree, None)
+                .due()?
+                .map(|due| (jobs::SCREENS.to_owned(), Ok(due.key().to_owned())))
+                .into_iter()
+                .chain(others)
+                .collect(),
+            tree,
             refused: None,
         });
     }
@@ -981,16 +1057,19 @@ pub fn keys(options: &Options, reports: &Reports) -> Result<Keys, CheckError> {
             }
         }
     };
+    let screens = Look::new(&loaded, &tree, None).due()?;
     Ok(Keys {
-        tree,
-        jobs: BTreeMap::from([
-            (jobs::TEST.to_owned(), test),
-            (jobs::COVERED.to_owned(), coverage),
-            (jobs::TEST_RULES.to_owned(), rules),
-        ])
+        jobs: [
+            (jobs::TEST, test),
+            (jobs::COVERED, coverage),
+            (jobs::TEST_RULES, rules),
+        ]
         .into_iter()
+        .chain(screens.map(|due| (jobs::SCREENS, Ok(due.key().to_owned()))))
+        .map(|(job, key)| (job.to_owned(), key))
         .chain(others)
         .collect(),
+        tree,
         refused: None,
     })
 }

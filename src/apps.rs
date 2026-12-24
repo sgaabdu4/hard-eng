@@ -17,9 +17,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: hard-eng apps --base <commit> --start <words> [--build <words>] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] -- <program> [<word>]...";
+const USAGE: &str = "usage: hard-eng apps --base <commit> --start <words> [--build <words>] [--base-start <words> [--base-build <words>]] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] -- <program> [<word>]...";
 const NOT_RUN: &str = "hard-eng apps: stopped, so nothing is judged.";
 const PORT: &str = "{port}";
+const BASE: &str = "base";
+const HEAD: &str = "head";
+const NO_PAGE_FILE: &str = "no-page.js";
+const NO_PAGE: &str = "Bun.serve({ hostname: process.env.HOST, port: Number(process.env.PORT), fetch: () => new Response(\"none\", { status: 404 }) });\n";
 const DIGESTS: [&str; 2] = ["{base-digest}", "{head-digest}"];
 const DEPLOY: [&str; 2] = ["{live-url}", "{deploy-url}"];
 const PROGRAMS: [&str; 4] = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
@@ -50,22 +54,33 @@ const PACKAGE_LISTS: [&str; 5] = [
 const SHOWN_LINES: usize = 20;
 const SHOWN_CHARS: usize = 300;
 
-struct Config {
-    root: PathBuf,
-    base: String,
-    app: String,
+pub(crate) struct Config {
+    pub(crate) root: PathBuf,
+    pub(crate) base: String,
+    pub(crate) app: String,
     build: Option<Vec<String>>,
     start: Vec<String>,
+    /// The words of the base app, when the change alters them: the build and the start.
+    base_words: Option<(Option<Vec<String>>, Vec<String>)>,
+    /// An app that the base commit does not have is then compared with one that has no page.
+    pub(crate) may_be_new: bool,
     settings: BTreeMap<String, String>,
     data: Vec<String>,
-    closed: bool,
+    pub(crate) closed: bool,
     wait: Duration,
-    program: Vec<String>,
+}
+
+/// The two apps, while both answer.
+pub(crate) struct Ready {
+    pub(crate) addresses: [String; 2],
+    pub(crate) commits: [String; 2],
+    ports: [u16; 2],
+    pub(crate) digests: Option<[String; 2]>,
 }
 
 pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
-    let config = match parse(words, |name| std::env::var(name).ok()) {
-        Ok(config) => config,
+    let (config, program) = match parse(words, |name| std::env::var(name).ok()) {
+        Ok(parsed) => parsed,
         Err(problem) => {
             eprintln!("hard-eng: {problem}\n{USAGE}");
             return ExitCode::from(2);
@@ -80,7 +95,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     };
     let ended = bun()
         .map_err(CheckError)
-        .and_then(|bun| config.run(&bun))
+        .and_then(|bun| config.run(&bun, |ready| judge(&program, ready)))
         .and_then(|status| {
             status
                 .code()
@@ -101,7 +116,11 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     }
 }
 
-fn parse(words: &[&str], setting: impl Fn(&str) -> Option<String>) -> Result<Config, String> {
+/// The second value is the words after `--`.
+pub(crate) fn parse(
+    words: &[&str],
+    setting: impl Fn(&str) -> Option<String>,
+) -> Result<(Config, Vec<String>), String> {
     let mut one: BTreeMap<&str, &str> = BTreeMap::new();
     let (mut settings, mut data) = (BTreeMap::new(), Vec::new());
     let mut rest = words.iter();
@@ -130,9 +149,8 @@ fn parse(words: &[&str], setting: impl Fn(&str) -> Option<String>) -> Result<Con
                 data.push(inside(flag, value)?);
                 twice
             }
-            "--base" | "--start" | "--build" | "--app" | "--closed" | "--wait" | "--root" => {
-                one.insert(flag, value).is_some()
-            }
+            "--base" | "--start" | "--build" | "--base-start" | "--base-build" | "--app"
+            | "--closed" | "--wait" | "--root" => one.insert(flag, value).is_some(),
             other => return Err(format!("{} is not a flag of apps", shown_flag(other))),
         };
         if twice {
@@ -154,15 +172,31 @@ fn parse(words: &[&str], setting: impl Fn(&str) -> Option<String>) -> Result<Con
         .get("--build")
         .map(|text| script("--build", text))
         .transpose()?;
-    if build.iter().flatten().any(|word| word.contains(PORT)) {
+    let base_build = one
+        .get("--base-build")
+        .map(|text| script("--base-build", text))
+        .transpose()?;
+    if [&build, &base_build]
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|word| word.contains(PORT))
+    {
         return Err(format!("--build may not hold {PORT}"));
+    }
+    let base_start = one
+        .get("--base-start")
+        .map(|text| script("--base-start", text))
+        .transpose()?;
+    if base_build.is_some() && base_start.is_none() {
+        return Err("--base-build needs --base-start".into());
     }
     let wait = one.get("--wait").map_or(Ok(120), |text| {
         decimal(text)
             .filter(|seconds| (1..=3600).contains(seconds))
             .ok_or("--wait must be a whole number of seconds from 1 to 3600")
     })?;
-    Ok(Config {
+    let config = Config {
         root: PathBuf::from(one.get("--root").unwrap_or(&".")),
         base: (*one.get("--base").ok_or("--base is required")?).to_owned(),
         app: one
@@ -170,12 +204,14 @@ fn parse(words: &[&str], setting: impl Fn(&str) -> Option<String>) -> Result<Con
             .map_or(Ok(String::new()), |path| inside("--app", path))?,
         build,
         start,
+        base_words: base_start.map(|start| (base_build, start)),
+        may_be_new: false,
         settings,
         data,
         closed,
         wait: Duration::from_secs(wait),
-        program,
-    })
+    };
+    Ok((config, program))
 }
 
 /// A word that is no plain flag can hold a secret, so it is not shown.
@@ -245,23 +281,46 @@ struct Ground {
     folder: TempFolder,
     served: String,
     fixed: bool,
+    /// The base commit does not have the app.
+    is_new: bool,
 }
 
 impl Config {
-    fn run(&self, bun: &Tool) -> Result<ExitStatus, CheckError> {
+    /// The words that build and start an app.
+    fn words(&self, side: &str) -> (Option<&Vec<String>>, &Vec<String>) {
+        match &self.base_words {
+            Some((build, start)) if side == BASE => (build.as_ref(), start),
+            _ => (self.build.as_ref(), &self.start),
+        }
+    }
+
+    /// All words that build and start the app of the base, and that of HEAD.
+    pub(crate) fn starts(&self) -> [Vec<&str>; 2] {
+        [BASE, HEAD].map(|side| {
+            let (build, start) = self.words(side);
+            let words = build.into_iter().flatten().chain(start);
+            words.map(String::as_str).collect()
+        })
+    }
+
+    /// Starts both apps, then asks `begin` for the work to do against them, and calls that work until it gives a result. Both apps must live all that time and answer after it.
+    pub(crate) fn run<T, W>(
+        &self,
+        bun: &Tool,
+        begin: impl FnOnce(Ready) -> Result<W, CheckError>,
+    ) -> Result<T, CheckError>
+    where
+        W: FnMut() -> Result<Option<T>, CheckError>,
+    {
         let root = self.root.canonicalize().map_err(io)?;
         let base = git::compared(&root, &self.base)?.from;
         git::refuse_hidden(&root)?;
         refuse_files_above(&git::temp_dir())?;
         let head = git::resolve(&root, "HEAD")?;
-        if TreeHasher::new(&root).hash()? != git::tree_of(&root, &head)? {
-            return Err(CheckError(
-                "the working tree is not the tree of HEAD, and both apps start from commits. Next step: commit or remove every change, then run the same command again. A file that Git ignores and the app needs goes in with --data.".into(),
-            ));
-        }
+        refuse_dirty(&root, &head)?;
         let mut grounds = [
-            self.ground(&root, "base", base, bun)?,
-            self.ground(&root, "head", head, bun)?,
+            self.ground(&root, BASE, base, bun)?,
+            self.ground(&root, HEAD, head, bun)?,
         ];
         let data = self.place_data(&root, &grounds)?;
         for ground in &mut grounds {
@@ -281,11 +340,13 @@ impl Config {
         self.until_ready(&mut base)?;
         let mut head = self.start(head, ports[1].number, bun)?;
         self.until_ready(&mut head)?;
-        let asks = |mark: &&str| self.program.iter().any(|word| word.contains(*mark));
-        let deploy = DEPLOY.iter().any(asks);
-        let deploy = deploy.then(|| Deploy::between(ports[0].number, ports[1].number));
-        let deploy = deploy.transpose().map_err(io)?;
-        self.judge([&mut base, &mut head], digests.as_ref(), deploy.as_ref())
+        let work = begin(Ready {
+            addresses: [base.address.clone(), head.address.clone()],
+            commits: [grounds[0].commit.clone(), grounds[1].commit.clone()],
+            ports: [ports[0].number, ports[1].number],
+            digests,
+        })?;
+        self.during([&mut base, &mut head], work)
     }
 
     fn ground(
@@ -320,6 +381,31 @@ impl Config {
             })
         })?;
         let served = served(&prepared, side, &commit)?;
+        let is_new = side == BASE
+            && self.may_be_new
+            && git::files_at(
+                root,
+                &commit,
+                if self.app.is_empty() { "." } else { &self.app },
+            )?
+            .is_empty();
+        if is_new {
+            println!(
+                "screen: the base commit {commit} does not have this app, so each fault of it counts as new"
+            );
+            let file = folder.path().join(NO_PAGE_FILE);
+            fs::write(file, NO_PAGE).map_err(io)?;
+            return Ok(Ground {
+                side,
+                commit,
+                dir: prepared.root().to_owned(),
+                prepared,
+                folder,
+                served,
+                fixed: true,
+                is_new,
+            });
+        }
         let fixed = has_fixed_packages(prepared.root());
         let dir = plain_folder(prepared.root(), &self.app, false).map_err(|_| {
             CheckError(format!(
@@ -335,6 +421,7 @@ impl Config {
             folder,
             served,
             fixed,
+            is_new,
         })
     }
 
@@ -389,7 +476,7 @@ impl Config {
     }
 
     fn build(&self, root: &Path, ground: &Ground, bun: &Tool) -> Result<(), CheckError> {
-        let Some(words) = &self.build else {
+        let Some(words) = self.words(ground.side).0.filter(|_| !ground.is_new) else {
             return Ok(());
         };
         let command = self.bun_run(ground, &bun.fresh_path()?, words)?;
@@ -433,8 +520,9 @@ impl Config {
             format!("prefix {}", git::prefix(root)?),
             format!("app {}", self.app),
             format!("bun {}", bun.content_hash()?),
-            format!("build {:?}", self.build),
-            format!("start {:?}", self.start),
+            format!("new {}", ground.is_new),
+            format!("build {:?}", self.words(ground.side).0),
+            format!("start {:?}", self.words(ground.side).1),
         ];
         parts.extend(
             self.settings
@@ -455,11 +543,15 @@ impl Config {
         port: u16,
         bun: &Tool,
     ) -> Result<Running<'a>, CheckError> {
-        let words: Vec<String> = self
-            .start
-            .iter()
-            .map(|word| word.replace(PORT, &port.to_string()))
-            .collect();
+        let words: Vec<String> = if ground.is_new {
+            let file = ground.folder.path().join(NO_PAGE_FILE);
+            vec![git::path_text(&file)?.to_owned()]
+        } else {
+            let words = self.words(ground.side).1.iter();
+            words
+                .map(|word| word.replace(PORT, &port.to_string()))
+                .collect()
+        };
         let mut command = self.bun_run(ground, &bun.fresh_path()?, &words)?;
         command
             .env("PORT", port.to_string())
@@ -514,38 +606,17 @@ impl Config {
         )))
     }
 
-    fn judge(
+    fn during<T>(
         &self,
         mut apps: [&mut Running<'_>; 2],
-        digests: Option<&[String; 2]>,
-        deploy: Option<&Deploy>,
-    ) -> Result<ExitStatus, CheckError> {
-        let mut marks = vec![
-            ("{base-url}", apps[0].address.as_str()),
-            ("{head-url}", apps[1].address.as_str()),
-        ];
-        if let Some(deploy) = deploy {
-            marks.extend(DEPLOY.into_iter().zip([&*deploy.live, &*deploy.switch]));
-        }
-        if let Some(digests) = digests {
-            marks.extend(DIGESTS.into_iter().zip(digests.iter().map(String::as_str)));
-        }
-        let mut words = self.program.iter().map(|word| {
-            marks.iter().fold(word.clone(), |word, (mark, value)| {
-                word.replace(mark, value)
-            })
-        });
-        let name = words.next().unwrap_or_default();
-        let mut command = Command::new(&name);
-        command.args(words).stdin(Stdio::null()).process_group(0);
-        let mut judge = Program::spawn(command)
-            .map_err(|error| CheckError(format!("{name} cannot start: {error}")))?;
+        mut work: impl FnMut() -> Result<Option<T>, CheckError>,
+    ) -> Result<T, CheckError> {
         loop {
-            let ended = judge.poll().map_err(stopped)?;
+            let ended = work()?;
             for app in &mut apps {
                 self.lives(app)?;
             }
-            if let Some(status) = ended {
+            if let Some(ended) = ended {
                 for app in &mut apps {
                     if let Err(error) = answer(&app.address, self.wait) {
                         self.lives(app)?;
@@ -557,7 +628,7 @@ impl Config {
                         )));
                     }
                 }
-                return Ok(status);
+                return Ok(ended);
             }
             std::thread::sleep(STEP);
         }
@@ -599,6 +670,47 @@ impl Config {
             format!(" Its last lines:{shown}")
         })
     }
+}
+
+/// Starts the program of `apps` with the addresses and digests in its words, and tells how it ended.
+fn judge(
+    program: &[String],
+    ready: Ready,
+) -> Result<impl FnMut() -> Result<Option<ExitStatus>, CheckError>, CheckError> {
+    let mut marks = vec![
+        ("{base-url}", ready.addresses[0].as_str()),
+        ("{head-url}", ready.addresses[1].as_str()),
+    ];
+    let asks = |mark: &&str| program.iter().any(|word| word.contains(*mark));
+    let deploy = DEPLOY.iter().any(asks);
+    let deploy = deploy.then(|| Deploy::between(ready.ports[0], ready.ports[1]));
+    let deploy = deploy.transpose().map_err(io)?;
+    if let Some(deploy) = &deploy {
+        marks.extend(DEPLOY.into_iter().zip([&*deploy.live, &*deploy.switch]));
+    }
+    if let Some(digests) = &ready.digests {
+        marks.extend(DIGESTS.into_iter().zip(digests.iter().map(String::as_str)));
+    }
+    let mut words = program.iter().map(|word| {
+        marks.iter().fold(word.clone(), |word, (mark, value)| {
+            word.replace(mark, value)
+        })
+    });
+    let name = words.next().unwrap_or_default();
+    let mut command = Command::new(&name);
+    command.args(words).stdin(Stdio::null()).process_group(0);
+    let mut judge = Program::spawn(command)
+        .map_err(|error| CheckError(format!("{name} cannot start: {error}")))?;
+    Ok(move || judge.poll().map_err(stopped))
+}
+
+pub(crate) fn refuse_dirty(root: &Path, head: &str) -> Result<(), CheckError> {
+    if TreeHasher::new(root).hash()? == git::tree_of(root, head)? {
+        return Ok(());
+    }
+    Err(CheckError(
+        "the working tree is not the tree of HEAD, and both apps start from commits. Next step: commit or remove every change, then run the same command again. A file that Git ignores and the app needs goes in with --data.".into(),
+    ))
 }
 
 struct Running<'a> {

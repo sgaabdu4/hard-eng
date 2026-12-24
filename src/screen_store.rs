@@ -1,24 +1,37 @@
 use crate::forms::is_digest;
 use crate::screen::CaptureFacts;
 use crate::screen_page::{
-    AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SETTLE_SCRIPT, START_SCRIPT, is_way,
+    AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SAVED_SCRIPT, SETTLE_SCRIPT, START_SCRIPT,
+    is_way,
 };
-use crate::screen_state::Step;
+use crate::screen_state::{SignIn, Step};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
+use crate::work::{KEPT_ENV, TOOL_ENV};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const FORMAT: &str = "hard-eng-screen 5";
+const FORMAT: &str = "hard-eng-screen 6";
+
+/// Files of a screen check that only choose what is measured.
+#[cfg(test)]
+const OTHERS: [&str; 4] = [
+    "screen_apps.rs",
+    "screen_job.rs",
+    "screen_owed",
+    "screen_owed.rs",
+];
 
 /// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.
-const SOURCES: [(&str, &str); 11] = [
+const SOURCES: [(&str, &str); 13] = [
     ("screen.rs", include_str!("screen.rs")),
     ("screen_block.js", BLOCK_SCRIPT),
     ("screen_browser.rs", include_str!("screen_browser.rs")),
+    ("screen_fill.js", include_str!("screen_fill.js")),
     ("screen_page.js", PAGE_SCRIPT),
     ("screen_page.rs", include_str!("screen_page.rs")),
     ("screen_run.rs", include_str!("screen_run.rs")),
+    ("screen_saved.js", SAVED_SCRIPT),
     ("screen_settle.js", SETTLE_SCRIPT),
     ("screen_start.js", START_SCRIPT),
     ("screen_state.rs", include_str!("screen_state.rs")),
@@ -79,6 +92,8 @@ pub struct Shown<'a> {
     pub route: &'a str,
     pub state: Option<(&'a str, &'a [Step])>,
     pub width: u32,
+    pub sign_in: Option<&'a SignIn>,
+    pub see: &'a [String],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -89,6 +104,12 @@ struct Record {
     dead_look: Option<String>,
     ways: BTreeMap<String, String>,
     facts: CaptureFacts,
+}
+
+fn told(line: &mut impl FnMut(&[&str]), step: &Step) {
+    let words = step.key_words();
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    line(&words);
 }
 
 impl KeptApp<'_> {
@@ -110,6 +131,10 @@ impl KeptApp<'_> {
         for (name, source) in SOURCES {
             line(&["source", name, &sha256_hex(source.as_bytes())]);
         }
+        line(&[&["settings"], &KEPT_ENV[..]].concat());
+        for (name, value) in TOOL_ENV {
+            line(&["setting", name, value]);
+        }
         line(&["height", crate::screen_run::PAGE_HEIGHT]);
         line(&["width", &shown.width.to_string()]);
         line(&["route", shown.route]);
@@ -120,7 +145,16 @@ impl KeptApp<'_> {
                 if is_proved { "proved" } else { "not proved" },
             ]);
             for step in steps {
-                line(&step.words());
+                told(&mut line, step);
+            }
+        }
+        for element in shown.see {
+            line(&["see", element]);
+        }
+        if let Some(sign_in) = shown.sign_in {
+            line(&["sign-in", &sign_in.name, &sign_in.route]);
+            for step in &sign_in.steps {
+                told(&mut line, step);
             }
         }
         sha256_hex(text.as_bytes())
@@ -173,7 +207,7 @@ impl KeptApp<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::SOURCES;
+    use super::{OTHERS, SOURCES};
     use std::collections::BTreeSet;
 
     #[test]
@@ -182,7 +216,8 @@ mod tests {
         let mut files = BTreeSet::from(["forms.rs".to_owned()]);
         for entry in std::fs::read_dir(folder)? {
             let name = entry?.file_name().into_string().unwrap_or_default();
-            if name == "screen.rs" || name.starts_with("screen_") {
+            let is_screen = name == "screen.rs" || name.starts_with("screen_");
+            if is_screen && !OTHERS.contains(&name.as_str()) {
                 files.insert(name);
             }
         }

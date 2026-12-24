@@ -3,6 +3,7 @@ use crate::dead_code;
 use crate::design;
 use crate::languages;
 use crate::own_rules;
+use crate::screen_job;
 use crate::supply;
 use crate::verify;
 use crate::work::{self, CheckError, Loaded};
@@ -38,6 +39,7 @@ pub const TEST_RULES: &str = "test-rules";
 pub const DART_FORMAT: &str = "dart-format";
 pub const DART_TEST: &str = "dart-test";
 pub const DART_COVERED: &str = "dart-lines-covered";
+pub const SCREENS: &str = "screens";
 
 pub const CHECK_HOST: &str = "check";
 pub const VERIFY_HOST: &str = "verify";
@@ -48,7 +50,7 @@ pub fn host_job(job: &str) -> Option<&'static str> {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | DEAD_CODE
         | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | RISKY_CODE
         | DART_FORMAT => Some(CHECK_HOST),
-        TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED => {
+        TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED | SCREENS => {
             Some(VERIFY_HOST)
         }
         _ => None,
@@ -64,7 +66,9 @@ pub(crate) fn is_dart(job: &str) -> bool {
 
 pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     if loaded.is_unchanged() {
-        return Ok(Vec::new());
+        return Ok(screens_job(screen_job::is_due_alone(loaded)?)
+            .into_iter()
+            .collect());
     }
     let has_lintable = !work::lintable(&loaded.root, &loaded.changes).is_empty();
     let has_tests = verify::scope(loaded)?.runs();
@@ -81,7 +85,16 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     );
     let screens = design::config(&loaded.root, &loaded.base, &loaded.changes)?;
     expected.extend(design::expected(screens.as_ref()));
+    expected.extend(screens_job(screen_job::is_due(loaded)?));
     Ok(expected)
+}
+
+/// `check` leaves this job to `verify`, because its look at the pages would slow each check.
+pub(crate) fn screens_job(is_due: bool) -> Option<Expected> {
+    is_due.then(|| Expected {
+        workflow: WORKFLOW.to_owned(),
+        job: SCREENS.to_owned(),
+    })
 }
 
 pub(crate) fn planned(

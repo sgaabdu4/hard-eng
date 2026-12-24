@@ -190,8 +190,12 @@ mod rule_variants;
 mod rules;
 #[path = "../screen.rs"]
 mod screen;
+#[path = "../screen_apps.rs"]
+mod screen_apps;
 #[path = "../screen_browser.rs"]
 mod screen_browser;
+#[path = "../screen_owed.rs"]
+mod screen_owed;
 #[path = "../screen_page.rs"]
 mod screen_page;
 #[path = "../screen_run.rs"]

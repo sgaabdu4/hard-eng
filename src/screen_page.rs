@@ -15,6 +15,7 @@ pub(crate) const SETTLE_SCRIPT: &str = include_str!("screen_settle.js");
 pub(crate) const BLOCK_SCRIPT: &str = include_str!("screen_block.js");
 /// Runs before the scripts of the page and keeps the content of each object that is thrown or logged as an error, because the browser tool gives only its kind.
 pub(crate) const START_SCRIPT: &str = include_str!("screen_start.js");
+pub(crate) const SAVED_SCRIPT: &str = include_str!("screen_saved.js");
 /// The audit runs one rule for each `Check`.
 const AUDIT_RULES: usize = 2;
 const CONTRAST_RULE: &str = "color-contrast";
@@ -51,7 +52,7 @@ impl fmt::Display for Unread {
                 out.write_str("the answer of the browser tool was lost, so it is not known if the step ran; run the same command again")
             }
             Unread::AnswerForm => out.write_str("an answer of the browser tool has another form"),
-            Unread::AuditIsShort => out.write_str("the audit does not list every element"),
+            Unread::AuditIsShort => out.write_str("the audit does not list every element; more than ten elements with one fault can only be read when they are not in a frame or a shadow tree"),
             Unread::AuditIsEmpty => out.write_str("the audit did not run both of its rules"),
             Unread::AuditNumber => out.write_str("the audit names a fault with no number"),
             Unread::ElementIsGone => {
@@ -60,7 +61,7 @@ impl fmt::Display for Unread {
             Unread::ElementName => out.write_str("the page script gave a bad name"),
             Unread::PageMissing => out.write_str("the app has no such page"),
             Unread::PageStatus(status) => write!(out, "the app answers with status {status}"),
-            Unread::PageMoved => out.write_str("the app opens another address"),
+            Unread::PageMoved => out.write_str("the app opens another address; a page that needs a sign-in gets it with --sign-in and --as"),
             Unread::PageIsMoving => out.write_str("the page starts new animations without end"),
             Unread::PageIsLoading => {
                 out.write_str("a font or an image of the page is not there after 10 seconds")
@@ -77,15 +78,22 @@ impl fmt::Display for Unread {
 #[derive(Deserialize)]
 struct Answer<T> {
     success: bool,
+    /// The answers of a batch have another word for it.
+    #[serde(alias = "result")]
     data: Option<T>,
     error: Option<Value>,
 }
 
 /// The words of the browser tool when a command can have run and only its answer is gone.
 const LOST: &str = "no response came back";
+/// The words of the browser tool when a selector finds nothing.
+const NO_ELEMENT: &str = "No element matches selector";
 
 fn data<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {
-    let answer: Answer<Value> = serde_json::from_str(text).map_err(|_| Unread::AnswerForm)?;
+    data_of(serde_json::from_str(text).map_err(|_| Unread::AnswerForm)?)
+}
+
+fn data_of<T: DeserializeOwned>(answer: Answer<Value>) -> Result<T, Unread> {
     if !answer.success {
         let told = answer.error.as_ref().and_then(Value::as_str);
         return Err(match told {
@@ -100,6 +108,80 @@ fn data<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {
 /// An answer that only has to be a success.
 pub fn done(text: &str) -> Result<(), Unread> {
     data::<Value>(text).map(|_| ())
+}
+
+/// The field of a secret was found and filled.
+pub(crate) fn is_filled(text: &str) -> Result<(), Unread> {
+    match data::<EvalData>(text)?.result.as_str() {
+        "filled" => Ok(()),
+        _ => Err(Unread::ToolFailed),
+    }
+}
+
+#[derive(Deserialize)]
+struct SavedData {
+    status: u16,
+    origin: String,
+    open: u32,
+    kept: String,
+}
+
+#[derive(Deserialize)]
+struct CookiesData {
+    cookies: Vec<CookieData>,
+}
+
+#[derive(Deserialize)]
+struct CookieData {
+    name: String,
+    value: String,
+    domain: String,
+    path: String,
+}
+
+#[derive(Deserialize)]
+struct ShownData {
+    visible: bool,
+}
+
+/// Whether the page shows an element. The tool fails for one that is not there.
+pub(crate) fn is_shown(text: &str) -> Result<bool, Unread> {
+    match data::<ShownData>(text) {
+        Ok(told) => Ok(told.visible),
+        Err(Unread::ToolFailed) => Ok(false),
+        Err(why) => Err(why),
+    }
+}
+
+/// What a page has saved, as a digest, because it can hold the key of a sign-in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Saved {
+    pub status: u16,
+    pub origin: String,
+    /// No work of the page's own database is open.
+    pub is_quiet: bool,
+    pub digest: String,
+}
+
+impl Saved {
+    pub(crate) fn read(page: &str, cookies: &str) -> Result<Self, Unread> {
+        let page: SavedData = serde_json::from_str(&data::<EvalData>(page)?.result)
+            .map_err(|_| Unread::AnswerForm)?;
+        let cookies: CookiesData = data(cookies)?;
+        let mut all: Vec<String> = cookies
+            .cookies
+            .iter()
+            .map(|one| format!("{:?}", (&one.domain, &one.path, &one.name, &one.value)))
+            .collect();
+        all.sort_unstable();
+        all.push(page.kept);
+        Ok(Self {
+            status: page.status,
+            origin: page.origin,
+            is_quiet: page.open == 0,
+            digest: sha256_hex(all.join("\n").as_bytes()),
+        })
+    }
 }
 
 /// The page stands still.
@@ -165,35 +247,121 @@ impl Measure {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Audit(Vec<(Vec<Value>, Vec<Measure>)>);
 
-impl Audit {
+type Listed = (Vec<Value>, Vec<Measure>);
+
+/// One list of the report: the violations or the undecided elements of one rule.
+#[derive(Debug, Default)]
+struct RuleList {
+    count: usize,
+    found: Vec<Listed>,
+    last: Option<String>,
+}
+
+/// The browser tool names the first ten elements of each list in the order of the page, and gives the count of all. So a longer list is read in parts, each with the elements after the last one that is named.
+#[derive(Debug)]
+pub struct AuditParts {
+    lists: BTreeMap<(bool, Check), RuleList>,
+    asked: Option<(bool, Check)>,
+}
+
+impl AuditParts {
     pub fn read(text: &str) -> Result<Self, Unread> {
-        let audit: AuditData = data(text)?;
-        if audit.counts.values().sum::<usize>() < AUDIT_RULES {
-            return Err(Unread::AuditIsEmpty);
+        let lists = lists(data(text)?)?;
+        Ok(Self { lists, asked: None })
+    }
+
+    /// The elements of the next part as a CSS selector, or none when each list is whole.
+    pub fn next_part(&mut self) -> Result<Option<String>, Unread> {
+        let short = self
+            .lists
+            .iter()
+            .find(|(_, list)| list.found.len() != list.count);
+        let Some((&key, list)) = short else {
+            return Ok(None);
+        };
+        if list.found.len() > list.count {
+            return Err(Unread::AuditIsShort);
         }
-        let mut found = Vec::new();
-        for (rules, is_decided) in [(audit.violations, true), (audit.incomplete, false)] {
-            for rule in rules {
-                let Some(check) = check_of(&rule.id) else {
-                    continue;
-                };
-                if rule.nodes.len() != rule.node_count {
-                    return Err(Unread::AuditIsShort);
-                }
-                for node in rule.nodes {
-                    if node.target.is_empty() {
-                        return Err(Unread::AnswerForm);
-                    }
-                    let measures = if is_decided {
-                        measures(check, node.failure_summary.as_deref().unwrap_or_default())?
-                    } else {
-                        vec![Measure::Undecided(check)]
-                    };
-                    found.push((node.target, measures));
+        self.asked = Some(key);
+        // No selector goes into a frame or a shadow tree, so the next part begins after an element of the page itself.
+        let last = list.last.as_deref().ok_or(Unread::AuditIsShort)?;
+        Ok(Some(format!(
+            ":has(:is({last})) ~ *, :is({last}) ~ *, :is({last}) > *"
+        )))
+    }
+
+    /// The answer to a batch that audits only the elements of `next_part`.
+    pub fn add(&mut self, text: &str) -> Result<(), Unread> {
+        let answers: Vec<Answer<Value>> =
+            serde_json::from_str(text).map_err(|_| Unread::AnswerForm)?;
+        let [answer]: [Answer<Value>; 1] = answers.try_into().map_err(|_| Unread::AnswerForm)?;
+        let told = answer.error.as_ref().and_then(Value::as_str);
+        if told.is_some_and(|told| told.starts_with(NO_ELEMENT)) {
+            return Err(Unread::AuditIsShort);
+        }
+        let asked = self.asked.take().ok_or(Unread::AuditIsShort)?;
+        let mut grows = false;
+        for (key, part) in lists(data_of(answer)?)? {
+            let list = self.lists.get_mut(&key).ok_or(Unread::AuditIsShort)?;
+            for one in part.found {
+                if list.found.iter().all(|(target, _)| *target != one.0) {
+                    list.found.push(one);
+                    grows |= key == asked;
                 }
             }
+            if key == asked {
+                list.last = part.last;
+            }
         }
-        Ok(Self(found))
+        grows.then_some(()).ok_or(Unread::AuditIsShort)
+    }
+
+    pub fn whole(self) -> Result<Audit, Unread> {
+        let mut found = Vec::new();
+        for list in self.lists.into_values() {
+            if list.found.len() != list.count {
+                return Err(Unread::AuditIsShort);
+            }
+            found.extend(list.found);
+        }
+        Ok(Audit(found))
+    }
+}
+
+fn lists(audit: AuditData) -> Result<BTreeMap<(bool, Check), RuleList>, Unread> {
+    if audit.counts.values().sum::<usize>() < AUDIT_RULES {
+        return Err(Unread::AuditIsEmpty);
+    }
+    let mut lists = BTreeMap::new();
+    for (rules, is_undecided) in [(audit.violations, false), (audit.incomplete, true)] {
+        for rule in rules {
+            let Some(check) = check_of(&rule.id) else {
+                continue;
+            };
+            let list: &mut RuleList = lists.entry((is_undecided, check)).or_default();
+            list.count += rule.node_count;
+            for node in rule.nodes {
+                if node.target.is_empty() {
+                    return Err(Unread::AnswerForm);
+                }
+                let measures = if is_undecided {
+                    vec![Measure::Undecided(check)]
+                } else {
+                    measures(check, node.failure_summary.as_deref().unwrap_or_default())?
+                };
+                if let [Value::String(target)] = node.target.as_slice() {
+                    list.last = Some(target.clone());
+                }
+                list.found.push((node.target, measures));
+            }
+        }
+    }
+    Ok(lists)
+}
+
+impl Audit {
+    pub fn read(text: &str) -> Result<Self, Unread> {
+        AuditParts::read(text)?.whole()
     }
 
     /// The page script, with the addresses of the elements that it must name.
@@ -462,7 +630,7 @@ pub fn capture(
 ) -> Result<Capture, Vec<Unread>> {
     let page = page(answers.page);
     let told = messages(asked.origin, answers);
-    let requests = requests(asked.origin, answers.requests);
+    let requests = requests(asked, answers.requests);
     let (page, mut errors, requests) = match (page, told, requests) {
         (Ok(page), Ok(errors), Ok(requests)) => (page, errors, requests),
         (page, told, requests) => {
@@ -558,6 +726,7 @@ pub fn capture(
 fn visit_faults(asked: &Asked<'_>, page: &PageData) -> Vec<Unread> {
     match page.status {
         200..=299 => {}
+        status if is_error_page(asked.path, status) => {}
         404 | 410 => return vec![Unread::PageMissing],
         status => return vec![Unread::PageStatus(status)],
     }
@@ -573,6 +742,11 @@ fn visit_faults(asked: &Asked<'_>, page: &PageData) -> Vec<Unread> {
         faults.push(Unread::PageWidth(page.width));
     }
     faults
+}
+
+/// The page that an app shows for a missing page or a fault has the status in its own name, such as `/404`.
+fn is_error_page(path: &str, status: u16) -> bool {
+    matches!(status, 404 | 500) && without_end_slash(path) == format!("/{status}")
 }
 
 fn without_end_slash(path: &str) -> &str {
@@ -600,7 +774,11 @@ fn error(text: &str, origin: &str) -> Fault {
 }
 
 /// Each different request of the page that failed. The page itself ends a request without a status, so that is no fault.
-fn requests(origin: &str, answer: &str) -> Result<(BTreeSet<Fault>, BTreeSet<String>), Unread> {
+fn requests(
+    asked: &Asked<'_>,
+    answer: &str,
+) -> Result<(BTreeSet<Fault>, BTreeSet<String>), Unread> {
+    let origin = asked.origin;
     let told: RequestsData = data(answer)?;
     let mut addresses = BTreeSet::new();
     let failed = told.requests.into_iter().filter_map(|request| {
@@ -621,7 +799,11 @@ fn requests(origin: &str, answer: &str) -> Result<(BTreeSet<Fault>, BTreeSet<Str
                 .error
                 .as_deref()
                 .is_some_and(|why| !why.starts_with("net::ERR_ABORTED"));
-        if status < 400 && !is_page && !is_lost {
+        let is_own = matches!(kind, RequestKind::Page)
+            && is_error_page(asked.path, status)
+            && without_end_slash(&short_address(&request.url, origin))
+                == without_end_slash(asked.path);
+        if is_own || status < 400 && !is_page && !is_lost {
             return None;
         }
         let address = short_address(&request.url, origin);

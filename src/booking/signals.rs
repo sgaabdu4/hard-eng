@@ -147,6 +147,11 @@ fn grace_end(group: i32) -> Option<Instant> {
     active().groups.get(&group).copied().flatten()
 }
 
+/// Whether a stop signal arrived that waits until the clean-up has ended.
+pub(crate) fn is_stopping() -> bool {
+    active().pending.is_some()
+}
+
 pub(crate) struct Hashing(());
 
 impl Hashing {
