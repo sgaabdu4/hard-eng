@@ -195,3 +195,28 @@ fn a_job_command_with_wrong_words_prints_its_own_form_only() -> Result<(), Box<d
     }
     Ok(())
 }
+
+#[test]
+fn a_missing_tool_is_named_and_the_command_still_asks_for_each_other_one()
+-> Result<(), Box<dyn Error>> {
+    let mut command = command::program()?;
+    for name in ["ALL_PROXY", "all_proxy", "HTTPS_PROXY", "https_proxy"] {
+        command.env(name, "http://127.0.0.1:1");
+    }
+    command.env("NO_PROXY", "").env("no_proxy", "");
+    let out = command.args(["tools", "install"]).output()?;
+    assert_eq!(out.status.code(), Some(1));
+    let done = String::from_utf8(out.stdout)?;
+    assert!(
+        done.starts_with("bun ") && done.contains("already installed"),
+        "{done}"
+    );
+    let text = String::from_utf8(out.stderr)?;
+    assert!(
+        text.contains("agent-browser is not installed: the download of "),
+        "{text}"
+    );
+    let end = "Missing: agent-browser. Fix each line above, then run hard-eng tools install again.";
+    assert_eq!(text.lines().last(), Some(end));
+    Ok(())
+}

@@ -429,9 +429,9 @@ fn an_archive_without_the_named_binary_is_refused_and_nothing_is_left_behind()
     Ok(())
 }
 
-#[test]
-fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
-    let mut case = good_case("tools-all")?;
+/// The tool "other" comes before the tool "tool".
+fn two_tools(name: &str) -> Result<Case, Box<dyn Error>> {
+    let mut case = good_case(name)?;
     let second_archive = zip_with(MEMBER, b"#!/bin/sh\necho second tool\n")?;
     let second_source = case.source.with_file_name("other.zip");
     fs::write(&second_source, &second_archive)?;
@@ -453,7 +453,14 @@ fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
         },
     );
     case.fetch.files.insert(second_url, second_source);
-    let done = install_all(&case.lock, PLATFORM, &case.data, &case.fetch)?;
+    Ok(case)
+}
+
+#[test]
+fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
+    let case = two_tools("tools-all")?;
+    let done = install_all(&case.lock, PLATFORM, &case.data, &case.fetch);
+    assert!(done.iter().all(|(_, found)| found.is_ok()), "{done:?}");
     let names: Vec<&str> = done.iter().map(|(name, _)| name.as_str()).collect();
     assert_eq!(names, vec!["other", "tool"]);
     assert_eq!(case.fetch.calls.get(), 2);
@@ -465,6 +472,30 @@ fn install_all_installs_every_tool_of_the_lock() -> Result<(), Box<dyn Error>> {
         fs::read(case.data.join("tools/tool/1.0.0/tool-bin"))?,
         b"#!/bin/sh\necho tool\n"
     );
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_cannot_be_fetched_stops_no_other_tool() -> Result<(), Box<dyn Error>> {
+    for (lost, kept) in [("other", "tool/1.0.0"), ("tool", "other/2.0.0")] {
+        let mut case = two_tools(&format!("tools-lost-{lost}"))?;
+        let url = case.lock.tools[lost].platforms[PLATFORM].url.clone();
+        case.fetch.files.remove(&url);
+        let found = install_all(&case.lock, PLATFORM, &case.data, &case.fetch);
+        let missing: Vec<&str> = found
+            .iter()
+            .filter(|(_, done)| done.is_err())
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(missing, [lost]);
+        assert!(
+            case.data
+                .join("tools")
+                .join(kept)
+                .join("tool-bin")
+                .is_file()
+        );
+    }
     Ok(())
 }
 

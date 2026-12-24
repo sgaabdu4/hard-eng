@@ -85,11 +85,23 @@ pub enum ToolsError {
         tool: String,
         version: String,
     },
+    Missing(Vec<(String, ToolsError)>),
 }
 
 impl fmt::Display for ToolsError {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            ToolsError::Missing(all) => {
+                for (name, error) in all {
+                    writeln!(out, "{name} is not installed: {error}")?;
+                }
+                let names: Vec<&str> = all.iter().map(|(name, _)| name.as_str()).collect();
+                write!(
+                    out,
+                    "Missing: {}. Fix each line above, then run hard-eng tools install again.",
+                    names.join(", ")
+                )
+            }
             ToolsError::BadLock(reason) => write!(
                 out,
                 "tools.lock.json is not valid: {reason}. Restore the file from the repository."
@@ -888,14 +900,15 @@ fn publish(staging: &Path, dir: &Path) -> Result<(), ToolsError> {
     fs::rename(staging, dir).map_err(io_error)
 }
 
+/// A tool that cannot be installed stops no other tool.
 pub fn install_all(
     lock: &Lock,
     platform: &str,
     data: &Path,
     fetch: &dyn Fetch,
-) -> Result<Vec<(String, Installed)>, ToolsError> {
+) -> Vec<(String, Result<Installed, ToolsError>)> {
     lock.tools
         .keys()
-        .map(|name| install(lock, name, platform, data, fetch).map(|done| (name.clone(), done)))
+        .map(|name| (name.clone(), install(lock, name, platform, data, fetch)))
         .collect()
 }
