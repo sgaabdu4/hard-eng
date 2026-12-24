@@ -172,7 +172,9 @@ pub(crate) fn run_checks(
         loaded.has_types(),
         &loaded.changes,
     );
-    if !expected.iter().any(|item| item.job == jobs::PACKAGES)
+    // A newer list only counts old faults, so a turn end does not wait for it.
+    if !options.tools.is_turn_end
+        && !expected.iter().any(|item| item.job == jobs::PACKAGES)
         && crate::supply::is_due(&loaded.root, store.as_ref())
     {
         expected.push(jobs::Expected {
@@ -369,7 +371,8 @@ pub(crate) fn run_checks(
         },
         changes: &context.changes,
         expected: &expected,
-        options,
+        named_root: &options.root,
+        is_turn_end: options.tools.is_turn_end,
     });
     if answers.is_err() && refusal.is_none() {
         context.save_finished(&finished);

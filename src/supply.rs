@@ -35,10 +35,12 @@ pub(crate) struct Run<'a> {
     /// The key of the record of the secrets job, when it can be named.
     pub(crate) key: Option<String>,
     /// The project still has the state that the key names, so an answer can be stored.
-    pub(crate) is_same: &'a dyn Fn() -> bool,
+    pub(crate) is_same: &'a (dyn Fn() -> bool + Sync),
     pub(crate) changes: &'a [Change],
     pub(crate) expected: &'a [jobs::Expected],
-    pub(crate) options: &'a crate::check::Options,
+    /// The project folder as it was named, for the commands that are shown.
+    pub(crate) named_root: &'a Path,
+    pub(crate) is_turn_end: bool,
 }
 
 pub(crate) enum Answer {
@@ -169,24 +171,27 @@ pub(crate) fn is_due(root: &Path, store: Option<&Store>) -> bool {
 }
 
 pub(crate) fn run(run: &Run<'_>) -> Result<Vec<Answer>, CheckError> {
-    let mut answers = Vec::new();
-    let is_expected = |name: &str| run.expected.iter().any(|item| item.job == name);
-    for (name, start) in [
-        (jobs::SECRETS, secrets_job as fn(&Run<'_>) -> _),
-        (jobs::PACKAGES, packages_job),
-    ] {
-        if !is_expected(name) {
-            continue;
-        }
-        let answer: Result<Result<Answer, Owed>, CheckError> = start(run);
-        answers.push(answer?.unwrap_or_else(|owed| Answer::Owed {
-            name,
-            why: owed.why,
-            said: owed.said,
-            command: owed.command,
-        }));
-    }
-    Ok(answers)
+    let answer = |name: &'static str, start: fn(&Run<'_>) -> Result<Result<Answer, Owed>, _>| {
+        let is_expected = run.expected.iter().any(|item| item.job == name);
+        is_expected.then(|| {
+            let answer: Result<_, CheckError> = start(run);
+            answer.map(|answer| {
+                answer.unwrap_or_else(|owed| Answer::Owed {
+                    name,
+                    why: owed.why,
+                    said: owed.said,
+                    command: owed.command,
+                })
+            })
+        })
+    };
+    let (secrets, packages) = std::thread::scope(|scope| {
+        let packages = scope.spawn(|| answer(jobs::PACKAGES, packages_job));
+        let secrets = answer(jobs::SECRETS, secrets_job);
+        let stopped = |_| Some(Err(CheckError("the check of the packages stopped".into())));
+        (secrets, packages.join().unwrap_or_else(stopped))
+    });
+    secrets.into_iter().chain(packages).collect()
 }
 
 fn secrets_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
@@ -206,7 +211,7 @@ fn secrets_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
     };
     let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
     let rules = secrets::rules_folder(&data, &program);
-    if run.options.tools.is_turn_end && !secrets::has_rules(&rules) {
+    if run.is_turn_end && !secrets::has_rules(&rules) {
         return Ok(Err(Owed {
             why: Why::NoRules,
             said: "the secret scanner has no compiled rules on this machine, and they take about a minute".into(),
@@ -412,8 +417,8 @@ fn refresh_owed(run: &Run<'_>, why: Why, said: String) -> Owed {
         return Owed { why, said, command };
     }
     command.push_str(&format!(" --base {}", word(Path::new(&run.base))));
-    if run.options.root != Path::new(".") {
-        command.push_str(&format!(" --root {}", word(&run.options.root)));
+    if run.named_root != Path::new(".") {
+        command.push_str(&format!(" --root {}", word(run.named_root)));
     }
     Owed { why, said, command }
 }
