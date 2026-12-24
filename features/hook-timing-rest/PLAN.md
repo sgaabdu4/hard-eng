@@ -69,7 +69,7 @@ Decisions:
 ## Baseline + execution
 
 Result: Passed
-Evidence: The branch stands on batch 89, whose plan records its checks. Each red test of this plan was run on the unchanged source and failed for its fault; the stopped run waited in `select` under `Clone.once`, and the test failed with `timed out after 60 seconds`.
+Evidence: On 24 Dec 2026, together with the other open rests on the head that lands before them: static and quick pass every gate and the plan check; the commit order check printed `None`; the red proof gave `bad: 0` for 9 regression tests; the changed test files passed, 246 tests. The rest shard failed only `source-freshness` (HTTP 403 on this machine). `hook_work.py` gave counts at or under the base and CPU inside the band for guard, session and stop. With no Git identity and no proxy the stop tests pass too, also when a shell starts them with the interrupt ignored.
 Execution: one builder. Commits: this plan; for each fault its test and then its fix; the closing record.
 
 ## Risks + recovery
