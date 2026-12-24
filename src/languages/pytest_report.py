@@ -6,6 +6,7 @@ import resource
 import signal
 from pathlib import Path
 
+import hard_eng_cover  # noqa: F401
 import pytest
 
 SEEN = {"failed": [], "skipped": [], "passed": 0}

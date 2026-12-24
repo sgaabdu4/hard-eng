@@ -118,7 +118,15 @@ rules:
           - pattern: $TEXT
           - metavariable-regex:
               metavariable: $TEXT
-              regex: ^(f?["'](/[^/{%"']|https?://[^/{%"']+/)|(f["']\{)?(settings\.|config\.|self\.|[A-Z][A-Z0-9_]*\b|\w*(base|origin)\w*))
+              regex: ^f?["'](/[^/{%"']|https?://[^/{%"']+/)
+      - patterns:
+          - pattern-either:
+              - pattern: f"{$START}...{$REST}..."
+              - pattern: $START + $REST
+          - metavariable-regex:
+              metavariable: $START
+              regex: ^(settings\.|config\.|self\.|[A-Z][A-Z0-9_]*\b|\w*(base|origin)\w*)
+          - focus-metavariable: $REST
     pattern-sinks:
       - patterns:
           - pattern-either:

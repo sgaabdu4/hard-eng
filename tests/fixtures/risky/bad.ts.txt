@@ -62,3 +62,19 @@ export async function parts(req, res) {
 function list(name) {
   exec(`ls ${name}`); // request-in-shell
 }
+export async function named(req, res) {
+  const apiUrl = req.query.api;
+  await fetch(`${apiUrl}/x`); // request-in-address
+  const { baseUrl } = req.body;
+  await fetch(baseUrl + "/x"); // request-in-address
+  await fetch(`${baseUrl}/x/${req.query.id}`); // request-in-address
+  const url = req.query.url;
+  if (issue(url)) {
+    await fetch(url); // request-in-address
+  }
+  const name = req.query.name;
+  res.write(name); // request-in-page
+  res.write("Hello " + name); // request-in-page
+  res.send("Hello " + name.trim().slice(0, 9)); // request-in-page
+  res.end(`Hello ${req.query.name.toLowerCase()}`); // request-in-page
+}
