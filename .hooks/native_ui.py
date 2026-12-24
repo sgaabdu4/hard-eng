@@ -748,22 +748,6 @@ def _repo_is_native_only(
     return has_native
 
 
-def android_only(visible: Sequence[str], root: Path, commit: str) -> bool:
-    """True when each changed screen file is Kotlin, Java, XML or an image under `src/` of an Android module, and the commit holds no web code; each HTML file counts as web code."""
-    modules = tuple(
-        "/".join((*path.parts[:-3], "src", ""))
-        for path in _repo_paths(root, commit)
-        if path.name == "AndroidManifest.xml" and path.parts[-3:-2] == ("src",)
-    )
-    sources = (".kt", ".java", ".xml", *ASSETS)
-    if not all(n.startswith(modules) and n.lower().endswith(sources) for n in visible):
-        return False
-    packages, ui_paths = _gate_ui_context(root, commit)
-    return _repo_is_native_only(
-        root, packages, ui_paths, commit, exempt_swift_resources=False, native=True
-    )
-
-
 def _resolve_heads(
     root: Path,
     head: str | Sequence[str] | None,
