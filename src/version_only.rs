@@ -1,9 +1,11 @@
 //! If a change only moves versions, from the content of its files.
 
 mod bun_lock;
+mod dart;
 pub mod number;
 mod package_json;
 mod tables;
+mod yaml;
 
 use crate::git::{self, Edit, TreeHasher};
 use crate::plain::{self, Object};
@@ -57,6 +59,8 @@ pub enum Answer {
 enum Format {
     Manifest,
     BunLock,
+    Pubspec,
+    PubLock,
 }
 
 fn split(path: &str) -> (&str, &str) {
@@ -70,6 +74,8 @@ fn format_of(path: &str) -> Option<Format> {
     match split(path).1 {
         MANIFEST => Some(Format::Manifest),
         LOCK => Some(Format::BunLock),
+        "pubspec.yaml" => Some(Format::Pubspec),
+        "pubspec.lock" => Some(Format::PubLock),
         _ => None,
     }
 }
@@ -138,16 +144,38 @@ fn moves(files: &[File]) -> Named<Vec<Move>> {
     Ok(all)
 }
 
+type Texts<'a> = (&'a str, &'a str);
+type Read = Result<(Object, Vec<String>), String>;
+type Moves = Result<Vec<tables::Moved>, String>;
+
+/// Reads both sides with the same reader and compares their comments.
+fn both<T>(
+    (before, after): Texts<'_>,
+    read: impl Fn(&str) -> Result<(T, Vec<String>), String>,
+) -> Result<(T, T), String> {
+    let ((old, old_notes), (new, new_notes)) = (read(before)?, read(after)?);
+    if old_notes != new_notes {
+        return Err("changes a comment".into());
+    }
+    Ok((old, new))
+}
+
+fn json(text: &str) -> Read {
+    let object = plain::object(text).map_err(|why| format!("cannot be read: {why}"))?;
+    Ok((object, comments(text)?))
+}
+
 impl Format {
-    fn moves(self, before: &str, after: &str) -> Result<Vec<tables::Moved>, String> {
-        let read = |text: &str| plain::object(text).map_err(|why| format!("cannot be read: {why}"));
-        let (old, new) = (read(before)?, read(after)?);
-        if comments(before)? != comments(after)? {
-            return Err("changes a comment".into());
-        }
+    fn moves(self, before: &str, after: &str) -> Moves {
+        let judge = |read: fn(&str) -> Read, judge: fn(&Object, &Object) -> Moves| {
+            let (old, new) = both((before, after), read)?;
+            judge(&old, &new)
+        };
         match self {
-            Format::Manifest => package_json::moves(&old, &new),
-            Format::BunLock => bun_lock::moves(&old, &new),
+            Format::Manifest => judge(json, package_json::moves),
+            Format::BunLock => judge(json, bun_lock::moves),
+            Format::Pubspec => judge(yaml::read, dart::spec),
+            Format::PubLock => judge(yaml::read, dart::lock),
         }
     }
 }
@@ -204,7 +232,8 @@ fn joined(folder: &str, name: &str) -> String {
 /// Each lock says what its package files say, and no workspace moves only in the lock.
 fn follow(files: &[File]) -> Named<()> {
     let mut objects: BTreeMap<&str, (Object, Object)> = BTreeMap::new();
-    for file in files {
+    let of_bun = |file: &&File| matches!(split(&file.edit.path).1, MANIFEST | LOCK);
+    for file in files.iter().filter(of_bun) {
         let path = file.edit.path.as_str();
         let read = |text: &str| {
             plain::object(text).map_err(|why| (path.to_owned(), format!("cannot be read: {why}")))

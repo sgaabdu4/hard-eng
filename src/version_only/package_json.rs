@@ -1,4 +1,4 @@
-use super::tables::{Moved, fields};
+use super::tables::{Moved, fields, versions};
 use crate::plain::Object;
 use serde_json::{Map, Value};
 
@@ -23,7 +23,7 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
     let mut moved = Vec::new();
     let is_split = |file: &Object| file.get("workspaces").is_some_and(Value::is_object);
     if !(is_split(old) && is_split(new)) {
-        fields("", old, new, &TABLES, &mut moved)?;
+        fields("", old, new, (&TABLES, versions), &mut moved)?;
         return Ok(moved);
     }
     let split = |file: &Object| {
@@ -33,9 +33,15 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
         (rest, spaces.unwrap_or_default())
     };
     let ((old, old_spaces), (new, new_spaces)) = (split(old), split(new));
-    fields("", &old, &new, &TABLES, &mut moved)?;
-    let tables = ["catalog", "catalogs"];
-    fields("workspaces ", &old_spaces, &new_spaces, &tables, &mut moved)?;
+    fields("", &old, &new, (&TABLES, versions), &mut moved)?;
+    let tables: &[&str] = &["catalog", "catalogs"];
+    fields(
+        "workspaces ",
+        &old_spaces,
+        &new_spaces,
+        (tables, versions),
+        &mut moved,
+    )?;
     Ok(moved)
 }
 
