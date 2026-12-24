@@ -782,8 +782,10 @@ def broken_tools(
         try:
             _, error = probe.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
+            from gate_times import drained
+
             probe.kill()
-            error = probe.communicate()[1] + "\nno answer to --version"
+            error = drained(probe)[1] + "\nno answer to --version"
         if probe.returncode == 0:
             continue
         reason = (
