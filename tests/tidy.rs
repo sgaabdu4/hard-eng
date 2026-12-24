@@ -609,15 +609,23 @@ fn the_containers_of_a_removed_worktree_go_with_their_volumes_and_networks() -> 
         (
             "c1",
             "sha256:one",
-            "own",
-            &done.join("backend"),
-            &["own_data", &anonymous],
+            "wt-done",
+            &done,
+            &["wt-done_data", &anonymous],
         ),
-        ("c2", "sha256:two", "own", &done, &["outside"]),
+        ("c2", "sha256:two", "wt-done", &done, &["outside"]),
         ("c3", "sha256:two", "rest", &world.main, &[]),
     ])?;
-    world.project("own", &["own_data", "own_old"], &["own_default"])?;
-    world.volumes(&[("own_data", NEW), ("own_old", OLD), (&anonymous, NEW)])?;
+    world.project(
+        "wt-done",
+        &["wt-done_data", "wt-done_old"],
+        &["wt-done_default"],
+    )?;
+    world.volumes(&[
+        ("wt-done_data", NEW),
+        ("wt-done_old", OLD),
+        (&anonymous, NEW),
+    ])?;
     let dry = world.tidy_from(&world.main, &["--dry-run"])?;
     assert!(
         world.calls().iter().all(|call| {
@@ -640,17 +648,17 @@ fn the_containers_of_a_removed_worktree_go_with_their_volumes_and_networks() -> 
     for wanted in [
         "stop c1 c2".to_owned(),
         "rm c1 c2".to_owned(),
-        format!("volume rm {anonymous} own_data"),
-        "network rm own_default".to_owned(),
+        format!("volume rm {anonymous} wt-done_data"),
+        "network rm wt-done_default".to_owned(),
     ] {
         assert!(calls.contains(&wanted), "{wanted:?} not in {calls:?}");
     }
     assert!(
         !calls.iter().any(|call| call.starts_with("volume rm")
-            && (call.contains("own_old") || call.contains("outside"))),
+            && (call.contains("wt-done_old") || call.contains("outside"))),
         "{calls:?}"
     );
-    assert!(out.out.contains("own_old"), "{}", out.all);
+    assert!(out.out.contains("wt-done_old"), "{}", out.all);
     assert!(
         out.out.contains("1 image") && out.out.contains("docker image prune"),
         "{}",
@@ -711,9 +719,9 @@ fn a_docker_that_does_not_answer_or_refuses_keeps_the_worktree() -> Tested {
     out.kept(&done, "10 seconds")?;
     assert!(begin.elapsed().as_secs() < 25, "{:?}", begin.elapsed());
     fs::remove_file(world.docker.join("hang"))?;
-    world.containers(&[("c1", "sha256:one", "own", &done, &[])])?;
-    world.project("own", &["own_data"], &[])?;
-    world.volumes(&[("own_data", NEW)])?;
+    world.containers(&[("c1", "sha256:one", "wt-done", &done, &[])])?;
+    world.project("wt-done", &["wt-done_data"], &[])?;
+    world.volumes(&[("wt-done_data", NEW)])?;
     fs::write(world.docker.join("busy-volume"), "")?;
     let out = world.tidy()?;
     out.kept(&done, "volume is in use")?;
@@ -870,5 +878,192 @@ fn a_docker_that_does_not_answer_is_asked_one_time_in_a_run() -> Tested {
     out.kept(&first, "Cannot connect")?;
     out.kept(&second, "Cannot connect")?;
     assert_eq!(world.calls().len(), 1, "{:?}", world.calls());
+    Ok(())
+}
+
+/// No call may remove a volume or a network with one of these names.
+fn stays(world: &World, names: &[&str]) {
+    let calls = world.calls();
+    for name in names {
+        assert!(
+            !calls.iter().any(|call| {
+                (call.starts_with("volume rm ") || call.starts_with("network rm "))
+                    && call.split(' ').any(|word| word == *name)
+            }),
+            "{name} in {calls:?}"
+        );
+    }
+}
+
+#[test]
+fn a_volume_of_the_main_checkout_with_the_same_project_name_stays() -> Tested {
+    let world = World::new("tidy-docker-infra")?;
+    world.write(&world.main, "infra/compose.yaml", "services: {}\n")?;
+    let done = world.merged("done")?;
+    world.fetch()?;
+    // The main checkout ran `up` then `down` after the worktree was made: only its volume is left.
+    let anonymous = "b".repeat(64);
+    let inside = done.join("infra");
+    world.containers(&[(
+        "c1",
+        "sha256:one",
+        "infra",
+        &inside,
+        &["infra_db", &anonymous],
+    )])?;
+    world.project("infra", &["infra_db"], &["infra_default"])?;
+    world.volumes(&[("infra_db", NEW), (&anonymous, NEW)])?;
+    let out = world.tidy()?;
+    out.gone(&done)?;
+    stays(&world, &["infra_db", "infra_default"]);
+    let calls = world.calls();
+    for wanted in ["rm c1".to_owned(), format!("volume rm {anonymous}")] {
+        assert!(calls.contains(&wanted), "{wanted:?} not in {calls:?}");
+    }
+    for words in [
+        "compose project infra",
+        "`docker volume rm infra_db`",
+        "`docker network rm infra_default`",
+    ] {
+        assert!(out.out.contains(words), "{words:?} not in {}", out.all);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_name_that_another_checkout_can_use_keeps_its_volumes() -> Tested {
+    let world = World::new("tidy-docker-names")?;
+    world.commit(&world.host, "infra/compose.yaml", "services: {}\n")?;
+    world.push_host()?;
+    world.fetch()?;
+    // A name from `name:`, `-p` or `COMPOSE_PROJECT_NAME`.
+    let named = world.merged("named")?;
+    // The folder name of another worktree, and of the main checkout.
+    let twin = world.path("a/app");
+    let other = world.path("b/app");
+    let like_main = world.path("c/main");
+    // Started below the top, with the folder name of the worktree from `-p`.
+    let below = world.merged("below")?;
+    for (branch, to) in [
+        ("twin", &twin),
+        ("other", &other),
+        ("like-main", &like_main),
+    ] {
+        let tree = world.merged(branch)?;
+        fs::create_dir_all(to.parent().ok_or("no folder")?)?;
+        world.git(
+            &world.main,
+            &["worktree", "move", World::text(&tree)?, World::text(to)?],
+        )?;
+    }
+    world.fetch()?;
+    let inside = below.join("sub");
+    world.containers(&[
+        ("c1", "sha256:one", "shared", &named, &[]),
+        ("c2", "sha256:one", "app", &twin, &[]),
+        ("c3", "sha256:one", "main", &like_main, &[]),
+        ("c4", "sha256:one", "wt-below", &inside, &[]),
+    ])?;
+    let projects = ["shared", "app", "main", "wt-below"];
+    let mut volumes = Vec::new();
+    for project in projects {
+        let data = format!("{project}_data");
+        let network = format!("{project}_default");
+        world.project(project, &[&data], &[&network])?;
+        volumes.push((data, network));
+    }
+    let made: Vec<(&str, &str)> = volumes.iter().map(|one| (one.0.as_str(), NEW)).collect();
+    world.volumes(&made)?;
+    let out = world.tidy()?;
+    for tree in [&named, &twin, &other, &like_main, &below] {
+        out.gone(tree)?;
+    }
+    for (data, network) in &volumes {
+        stays(&world, &[data, network]);
+        let command = format!("`docker volume rm {data}`");
+        assert!(out.out.contains(&command), "{command} not in {}", out.all);
+    }
+    // The last case: a worktree with the name of a folder that the repository has.
+    let deep = world.path("d/infra");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "deep",
+            World::text(&deep)?,
+            "origin/main",
+        ],
+    )?;
+    set_age(&world, &deep, 2)?;
+    world.containers(&[("c5", "sha256:one", "infra", &deep, &[])])?;
+    world.project("infra", &["infra_data"], &["infra_default"])?;
+    world.volumes(&[("infra_data", NEW)])?;
+    let out = world.tidy()?;
+    out.gone(&deep)?;
+    stays(&world, &["infra_data", "infra_default"]);
+    Ok(())
+}
+
+#[test]
+fn the_folder_name_counts_in_the_form_that_compose_makes_of_it() -> Tested {
+    let world = World::new("tidy-docker-form")?;
+    let tree = world.merged("form")?;
+    let odd = world.path("_Wt.Two X-1");
+    world.git(
+        &world.main,
+        &["worktree", "move", World::text(&tree)?, World::text(&odd)?],
+    )?;
+    world.fetch()?;
+    world.containers(&[("c1", "sha256:one", "wttwox-1", &odd, &[])])?;
+    world.project("wttwox-1", &["wttwox-1_data"], &["wttwox-1_default"])?;
+    world.volumes(&[("wttwox-1_data", NEW)])?;
+    let out = world.tidy()?;
+    out.gone(&odd)?;
+    let calls = world.calls();
+    for wanted in ["volume rm wttwox-1_data", "network rm wttwox-1_default"] {
+        assert!(calls.iter().any(|call| call == wanted), "{calls:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_bare_repository_is_refused_with_the_way_to_remove_a_worktree() -> Tested {
+    let world = World::new("tidy-bare")?;
+    let bare = world.path("bare.git");
+    let origin = world.path("origin.git");
+    let clone = [
+        "clone",
+        "-q",
+        "--bare",
+        World::text(&origin)?,
+        World::text(&bare)?,
+    ];
+    world.git(&world.top, &clone)?;
+    let tree = world.path("wt-b");
+    let add = [
+        "worktree",
+        "add",
+        "-q",
+        "-b",
+        "b",
+        World::text(&tree)?,
+        "main",
+    ];
+    world.git(&bare, &add)?;
+    for folder in [&bare, &tree] {
+        let out = world.tidy_from(folder, &[])?;
+        assert_eq!(out.code, Some(1), "{}", out.all);
+        for words in [
+            "bare",
+            "Nothing was removed",
+            "`git worktree remove <folder>`",
+        ] {
+            assert!(out.all.contains(words), "{words:?} not in {}", out.all);
+        }
+    }
+    assert!(tree.join(".git").exists());
     Ok(())
 }
