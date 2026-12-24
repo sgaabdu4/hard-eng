@@ -383,7 +383,10 @@ pub fn command(words: &[&str]) -> ExitCode {
     let config = match cli::parse_decide(words, "delivered") {
         Ok(config) => config,
         Err(problem) => {
-            eprintln!("hard-eng: {problem}\n{}", cli::USAGE);
+            eprintln!(
+                "hard-eng: {problem}\nusage: hard-eng {}",
+                cli::usage_of("delivered")
+            );
             return ExitCode::from(2);
         }
     };

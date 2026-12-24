@@ -272,6 +272,17 @@ The others have limits:
 - One damaged file in the review folder of the clone hides the reviews of all its branches, because the program cannot tell what the file said.
 - One call to the host can take up to 120 seconds, and no test covers such a wait.
 
+## After-merge limits
+
+- The API of the host gives no job outputs. So a skipped `check` or `verify` is read from the skip itself and the success of the job `stage`. It rests on the `if` line of the workflow, which a pull request cannot change without a person.
+- The job names `check`, `verify` and `stage` and the path `.github/workflows/ci.yml` are the only ones understood.
+- One page of 100 push runs of the base branch is read. It must reach the run of the merged commit, else the command refuses by name. The changed files of a pull request are read up to 30 pages, and their count must be the one that the host names, so a pull request over 3000 files cannot be judged after a failed run.
+- A later commit is checked for a revert against each first parent of the merged commit within the number of commits of the pull request. A path that a later change set back to an older content in that range also counts as back.
+- A revert of a part of a file is not seen.
+- A commit that was pushed together with others has no push run of its own. Its command says `waiting`.
+- `merge` proves `review-only-owner` only for a ruleset. A rule of the classic branch protection, and a repository where another person can write and still cannot approve, give `blocked`.
+- The host can answer the merge of a token with a bypass right before it has worked out a block. `merge` refuses `blocked` and `unknown`, and it cannot see a rule that the host does not report there.
+
 ## Batch command limits
 
 - Only `js-test` and `js-types` are judged. A Dart app gets no answer. Format, lint, added switch-offs and changed-line coverage of the joined tree are left to the checks of the joined pull request.
