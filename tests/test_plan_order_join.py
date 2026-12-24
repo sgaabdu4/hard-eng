@@ -750,27 +750,20 @@ def join_from_the_default_branch(root: Path, default: str) -> None:
 
 @pytest.mark.parametrize("push", ["refs/heads/join", ""])
 @pytest.mark.parametrize("kind", ["regression first", "plan first"])
-@pytest.mark.parametrize("landed", [True, False])
 def test_a_join_that_starts_from_the_default_branch_does_not_judge_its_history(
-    repository: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    landed: bool,
-    kind: str,
-    push: str,
+    repository: Path, monkeypatch: pytest.MonkeyPatch, kind: str, push: str
 ) -> None:
     monkeypatch.setenv("HARD_ENG_PUSH_REF", push)
     start = git(repository, "rev-parse", "HEAD")
     default, develop = develop_beside(repository)
-    tip = landed_changes(repository, kind)
-    default_tip(repository, tip if landed else start)
+    default_tip(repository, landed_changes(repository, kind))
     join_from_the_default_branch(repository, default)
     write(repository, "src/other.py", "OTHER = 1\n")
     commit(repository, "own work that no plan row names")
-    if landed:
+    order_problem(repository, develop)
+    default_tip(repository, start)
+    with pytest.raises(ValueError, match=kind):
         order_problem(repository, develop)
-    else:
-        with pytest.raises(ValueError, match=kind):
-            order_problem(repository, develop)
 
 
 @pytest.mark.parametrize("push", ["refs/heads/join", ""])
