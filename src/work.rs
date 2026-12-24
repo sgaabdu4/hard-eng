@@ -231,6 +231,10 @@ impl Loaded {
         ))
     }
 
+    pub(crate) fn unowned(&self) -> Option<String> {
+        unjudged::unowned(&self.root, &self.changes, &self.known_packages())
+    }
+
     pub(crate) fn unjudged(&self) -> Vec<String> {
         let mut lines = unjudged::lines(
             &self.root,

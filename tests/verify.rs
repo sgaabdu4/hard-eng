@@ -3062,3 +3062,42 @@ fn a_package_that_names_a_file_of_the_changed_one_by_its_path_is_tested()
     }
     Ok(())
 }
+
+#[test]
+fn a_test_in_no_package_is_named_when_its_folder_changes_and_a_script_there_is_told()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-stray-tests")?;
+    put(&repo.root, "scripts/lib/run.mjs", "export const run = 1;\n")?;
+    let test =
+        "import { expect, test } from \"bun:test\";\ntest(\"one\", () => expect(1).toBe(2));\n";
+    put(&repo.root, "scripts/test/run.test.mjs", test)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "scripts"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo.root, "tools/one.mjs", "export const one = 1;\n")?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    let told = "JavaScript and TypeScript in no package, 1 changed file, first tools/one.mjs";
+    assert!(said.contains(told), "{said}");
+    repo.append("packages/shared/src/money.test.ts", "// one\n")?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    assert!(said.contains(told), "{said}");
+    for with_package in [true, false] {
+        if !with_package {
+            git(&repo.root, &["checkout", "-q", "--", "packages"])?;
+        }
+        repo.append("scripts/lib/run.mjs", "export const two = 2;\n")?;
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        let finding = "scripts/test/run.test.mjs this test file lies in no package";
+        assert!(
+            said.contains(finding) && said.contains("workspaces"),
+            "{said}"
+        );
+    }
+    Ok(())
+}
