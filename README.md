@@ -314,14 +314,14 @@ A project names its screen folders in `hard-eng.json`: `"screens": {"pages": ["a
 
 ### Who can start a production deploy
 
-The job `own-rules` also reads the workflows of GitHub and the `.gitlab-ci.yml` with the files of the project that it includes, when a change touches one of them or the base branch in `hard-eng.json`. `src/deploy_start.rs` works out each job for each kind of run: an open, closed or merged pull request, a merge queue, a push to each branch that the files name, and a push to any other branch.
+The job `own-rules` also reads the workflows of GitHub and the `.gitlab-ci.yml` with the files of the project that it includes, when a change touches one of them or the base branch in `hard-eng.json`. `src/deploy_start.rs` works out each job for each kind of run: an open, closed or merged pull request, a merge queue, a push to each branch that the files name, and a push to any other branch. For a filter, a pattern or a condition such as `startsWith`, `src/deploy_start/names.rs` makes branch names that fit it and tries them.
 
-- A job goes to production when the name of its environment holds the word `production`, `prod`, `prd` or `live`.
+- A job goes to production when the name of its environment holds the word `production`, `prod`, `prd` or `live`, and no word such as `preview`, `plan`, `staging`, `review`, `like`, or `non` before it. With `deployment: false` the job has the secrets of the environment, so it counts too.
 - `production-deploy-by-request`: a pull request or a merge queue can start such a job. `production-deploy-by-branch`: a push to a work branch can, or a merge into one. Both block, and a line below the finding names the kind of run.
-- A push to `main`, `master`, `production`, `prod` or `release` may deploy, and so may a push to the `base_branch` of `hard-eng.json` unless its name is one for work in progress, such as `develop`. A tag, a finished release, a schedule and a start by hand may deploy too.
+- A push to `main`, `master`, `production`, `prod` or `release` may deploy, and so may a push to the `base_branch` of `hard-eng.json` unless its name is one for work in progress, such as `develop`. A tag, a finished release, a schedule and a pipeline that a person starts may deploy too. A GitLab job with `when: manual` in the pipeline of a push or a request is judged like the others, because the change is not released yet.
 - The program reads the condition of the job, of each job that it needs, the name of the environment as an expression, a matrix, templates, `!reference`, and a called workflow with the inputs of its caller.
-- When the files do not tell if a deploy can start, because a condition reads a variable or the output of a job, one line says so and nothing blocks.
-- A way that the base has too is old, until the change touches the line with the name of the job.
+- When the files do not tell if a deploy can start, because a condition, a branch filter or a part of the environment name is not known, one line says so and nothing blocks. A changed `.gitlab-ci.yml` also gets one line with the names of what it takes in from a place that is not read.
+- A way that the base has too is old, until the change touches the line with the name of the job. A push to one branch is old too when the base let any branch deploy.
 
 ## A check of a whole project
 

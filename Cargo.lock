@@ -569,6 +569,7 @@ dependencies = [
  "process-wrap",
  "quick-xml",
  "rcgen",
+ "regex-syntax",
  "rustls",
  "serde",
  "serde-saphyr",

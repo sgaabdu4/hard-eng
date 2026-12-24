@@ -19,6 +19,7 @@ pub(crate) struct Weighed {
     pub(crate) old: usize,
     unknown: Vec<Found>,
     pub(crate) unread: BTreeMap<String, String>,
+    apart: BTreeMap<String, BTreeSet<String>>,
 }
 
 pub(crate) struct Before {
@@ -131,7 +132,8 @@ impl Before {
     fn compared(&self, judged: Judged, was: &Judged, fresh: &Fresh) -> Weighed {
         // A file that moved keeps its old places.
         let is_same = |one: &Found, old: &Found| {
-            (&one.job, one.rule, &one.by) == (&old.job, old.rule, &old.by)
+            (&one.job, one.rule) == (&old.job, old.rule)
+                && one.is_within(old)
                 && (one.file == old.file || !self.root.join(&old.file).exists())
         };
         let mut weighed = Weighed::default();
@@ -153,6 +155,11 @@ impl Before {
             .collect();
         weighed.unread = judged
             .unread
+            .into_iter()
+            .filter(|(path, _)| self.changed.contains_key(path))
+            .collect();
+        weighed.apart = judged
+            .apart
             .into_iter()
             .filter(|(path, _)| self.changed.contains_key(path))
             .collect();
@@ -178,7 +185,12 @@ impl Weighed {
             .unread
             .iter()
             .map(|(path, why)| format!("{path}: not judged for deploys, {why}"));
-        let mut all: Vec<String> = refused.chain(unknown).chain(unread).collect();
+        let apart = self.apart.iter().map(|(path, all)| {
+            let all: Vec<String> = all.iter().map(|one| format!("`{one}`")).collect();
+            let all = all.join(", ");
+            format!("{path}: its deploys are judged without {all}, which this check does not read")
+        });
+        let mut all: Vec<String> = refused.chain(unknown).chain(unread).chain(apart).collect();
         let more = all.len().saturating_sub(SHOWN);
         if more > 0 {
             all.drain(SHOWN..);
@@ -198,6 +210,7 @@ impl Weighed {
             "refused": list(&self.new),
             "not_known": list(&self.unknown),
             "unread": self.unread,
+            "without": self.apart,
         })
     }
 }

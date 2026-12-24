@@ -5,9 +5,13 @@ use fancy_regex::Regex;
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Value {
     Null,
+    /// A variable of GitLab that nobody sets. It is not equal to an empty text.
+    Absent,
     Bool(bool),
     Number(f64),
     Text(String),
+    /// A text with `UNKNOWN` in each place that the files do not tell.
+    Shaped(String),
     List(Vec<Value>),
     /// Any value: a person or the content of the change sets it.
     Free,
@@ -20,7 +24,9 @@ pub(super) enum Value {
 /// Every value that one expression can have in one kind of run.
 pub(super) type Values = Vec<Value>;
 
-const MOST_VALUES: usize = 24;
+const MOST_VALUES: usize = 128;
+/// Stands in no text of a YAML file.
+pub(super) const UNKNOWN: char = '\0';
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Can {
@@ -60,7 +66,7 @@ impl Can {
                     can.no = true;
                 }
                 Value::Hidden => can.hidden = true,
-                Value::Null | Value::Bool(false) => can.no = true,
+                Value::Null | Value::Absent | Value::Bool(false) => can.no = true,
                 Value::Number(number) if *number == 0.0 || number.is_nan() => can.no = true,
                 Value::Text(text) if text.is_empty() => can.no = true,
                 _ => can.yes = true,
@@ -143,10 +149,43 @@ pub(super) enum Sign {
     Order,
 }
 
+/// A pattern between slashes. The host refuses one that it cannot read.
+#[derive(Debug, Clone)]
+pub(super) struct Pattern {
+    pub(super) body: String,
+    made: Option<Regex>,
+}
+
+impl PartialEq for Pattern {
+    fn eq(&self, other: &Pattern) -> bool {
+        self.body == other.body
+    }
+}
+
+impl Pattern {
+    pub(super) fn of(body: String) -> Pattern {
+        Pattern {
+            made: Regex::new(&body).ok(),
+            body,
+        }
+    }
+
+    /// The pattern that a text such as `/^main$/i` holds.
+    pub(super) fn read(text: &str) -> Option<Pattern> {
+        let (body, left) = pattern(text.strip_prefix('/')?)?;
+        left.is_empty().then(|| Pattern::of(body))
+    }
+
+    pub(super) fn matches(&self, text: &str) -> Can {
+        let answer = self.made.as_ref().and_then(|it| it.is_match(text).ok());
+        answer.map_or(Can::HIDDEN, is)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Expr {
     Literal(Value),
-    Pattern(String),
+    Pattern(Pattern),
     Name(String),
     Call(String, Vec<Expr>),
     Not(Box<Expr>),
@@ -158,7 +197,7 @@ pub(super) enum Expr {
 #[derive(Debug, Clone, PartialEq)]
 enum Token {
     Literal(Value),
-    Pattern(String),
+    Pattern(Pattern),
     Name(String),
     Mark(&'static str),
 }
@@ -175,7 +214,7 @@ fn tokens(source: &str, dialect: Dialect) -> Option<Vec<Token>> {
         let is_pattern = first == '/' && dialect == Dialect::GitLab;
         if is_pattern {
             let (body, left) = pattern(after)?;
-            found.push(Token::Pattern(body));
+            found.push(Token::Pattern(Pattern::of(body)));
             rest = left;
         } else if first == '\'' || (first == '"' && dialect == Dialect::GitLab) {
             let (body, left) = quoted(after, first, dialect)?;
@@ -251,6 +290,7 @@ fn word(text: &str, dialect: Dialect) -> Option<Token> {
         return (dialect == Dialect::GitLab).then(|| Token::Name(name.to_owned()));
     }
     Some(match text {
+        "null" if dialect == Dialect::GitLab => Token::Literal(Value::Absent),
         "null" => Token::Literal(Value::Null),
         "true" if dialect == Dialect::GitHub => Token::Literal(Value::Bool(true)),
         "false" if dialect == Dialect::GitHub => Token::Literal(Value::Bool(false)),
@@ -270,18 +310,27 @@ fn word(text: &str, dialect: Dialect) -> Option<Token> {
 struct Reader {
     tokens: std::iter::Peekable<std::vec::IntoIter<Token>>,
     depth: usize,
+    links: usize,
 }
 
 const DEEPEST: usize = 60;
+/// A chain of conditions is as deep as it is long.
+const MOST_LINKS: usize = 400;
 
 impl Reader {
     fn takes(&mut self, mark: &'static str) -> bool {
         self.tokens.next_if_eq(&Token::Mark(mark)).is_some()
     }
 
+    fn joins(&mut self, mark: &'static str) -> bool {
+        let is_next = self.links < MOST_LINKS && self.takes(mark);
+        self.links += usize::from(is_next);
+        is_next
+    }
+
     fn either(&mut self) -> Option<Expr> {
         let mut left = self.both()?;
-        while self.takes("||") {
+        while self.joins("||") {
             left = Expr::Or(Box::new(left), Box::new(self.both()?));
         }
         Some(left)
@@ -289,7 +338,7 @@ impl Reader {
 
     fn both(&mut self) -> Option<Expr> {
         let mut left = self.compared()?;
-        while self.takes("&&") {
+        while self.joins("&&") {
             left = Expr::And(Box::new(left), Box::new(self.compared()?));
         }
         Some(left)
@@ -308,7 +357,7 @@ impl Reader {
             (Sign::Order, ">"),
         ]
         .into_iter()
-        .find(|(_, mark)| self.takes(mark))
+        .find(|(_, mark)| self.joins(mark))
         {
             left = Expr::Compare(Box::new(left), sign, Box::new(self.single()?));
         }
@@ -385,49 +434,33 @@ pub(super) fn parse(source: &str, dialect: Dialect) -> Option<Expr> {
     let mut reader = Reader {
         tokens: tokens.into_iter().peekable(),
         depth: 0,
+        links: 0,
     };
     let read = reader.either()?;
     reader.tokens.next().is_none().then_some(read)
 }
 
 impl Expr {
-    /// Each quoted text, so that a branch that only a condition names is tried too.
-    pub(super) fn texts<'a>(&'a self, found: &mut Vec<&'a str>) {
+    /// This expression and each one in it.
+    pub(super) fn visit<'a>(&'a self, see: &mut dyn FnMut(&'a Expr)) {
+        see(self);
         match self {
-            Expr::Literal(Value::Text(text)) => found.push(text),
             Expr::Literal(_) | Expr::Name(_) | Expr::Pattern(_) => {}
-            Expr::Call(_, given) => given.iter().for_each(|one| one.texts(found)),
-            Expr::Not(one) => one.texts(found),
+            Expr::Call(_, given) => given.iter().for_each(|one| one.visit(see)),
+            Expr::Not(one) => one.visit(see),
             Expr::And(one, two) | Expr::Or(one, two) | Expr::Compare(one, _, two) => {
-                one.texts(found);
-                two.texts(found);
-            }
-        }
-    }
-
-    /// The body of each pattern.
-    pub(super) fn patterns(&self) -> Vec<&str> {
-        match self {
-            Expr::Pattern(body) => vec![body],
-            Expr::Literal(_) | Expr::Name(_) | Expr::Call(..) => Vec::new(),
-            Expr::Not(one) => one.patterns(),
-            Expr::And(one, two) | Expr::Or(one, two) | Expr::Compare(one, _, two) => {
-                [one.patterns(), two.patterns()].concat()
+                one.visit(see);
+                two.visit(see);
             }
         }
     }
 
     pub(super) fn has_call(&self, names: &[&str]) -> bool {
-        match self {
-            Expr::Literal(_) | Expr::Name(_) | Expr::Pattern(_) => false,
-            Expr::Call(name, given) => {
-                names.contains(&name.as_str()) || given.iter().any(|one| one.has_call(names))
-            }
-            Expr::Not(one) => one.has_call(names),
-            Expr::And(one, two) | Expr::Or(one, two) | Expr::Compare(one, _, two) => {
-                one.has_call(names) || two.has_call(names)
-            }
-        }
+        let mut is_found = false;
+        self.visit(&mut |one| {
+            is_found |= matches!(one, Expr::Call(name, _) if names.contains(&name.as_str()));
+        });
+        is_found
     }
 }
 
@@ -486,7 +519,7 @@ fn joined(left: Values, right: &Values, is_and: bool) -> Values {
 
 fn number(value: &Value) -> f64 {
     match value {
-        Value::Null => 0.0,
+        Value::Null | Value::Absent => 0.0,
         Value::Bool(is_true) => f64::from(u8::from(*is_true)),
         Value::Number(number) => *number,
         Value::Text(text) if text.trim().is_empty() => 0.0,
@@ -496,10 +529,16 @@ fn number(value: &Value) -> f64 {
 }
 
 fn is_equal(one: &Value, two: &Value) -> Can {
+    let is_hidden = |one: &Value| matches!(one, Value::Hidden | Value::Shaped(_));
+    let is_empty =
+        |one: &Value| !matches!(one, Value::Free) && Can::of(std::slice::from_ref(one)) == Can::NO;
     match (one, two) {
-        (Value::Hidden | Value::Truthy, _) | (_, Value::Hidden | Value::Truthy) => Can::HIDDEN,
+        (Value::Truthy, other) | (other, Value::Truthy) if is_empty(other) => Can::NO,
+        (one, two) if is_hidden(one) || is_hidden(two) => Can::HIDDEN,
+        (Value::Truthy, _) | (_, Value::Truthy) => Can::HIDDEN,
         (Value::Free, _) | (_, Value::Free) => Can::FREE,
         (Value::Text(one), Value::Text(two)) => is(one.to_lowercase() == two.to_lowercase()),
+        (Value::Absent, other) | (other, Value::Absent) => is(*other == Value::Absent),
         (Value::Null, Value::Null) => Can::YES,
         _ => is(number(one) == number(two)),
     }
@@ -531,8 +570,13 @@ fn compared(one: &Expr, sign: Sign, two: &Expr, world: &dyn World) -> Values {
         Sign::Order => Can::HIDDEN,
         Sign::Matches | Sign::Differs => {
             let can = match two {
-                Expr::Pattern(body) => matched(&left, body),
-                _ => Can::HIDDEN,
+                Expr::Pattern(pattern) => matched(&left, pattern),
+                other => across(&left, &worked(other, world), |left, right| match right {
+                    Value::Text(text) => Pattern::read(text).map_or(Can::HIDDEN, |pattern| {
+                        matched(std::slice::from_ref(left), &pattern)
+                    }),
+                    _ => Can::HIDDEN,
+                }),
             };
             if sign == Sign::Matches {
                 can
@@ -544,25 +588,22 @@ fn compared(one: &Expr, sign: Sign, two: &Expr, world: &dyn World) -> Values {
     can.values()
 }
 
-fn matched(values: &[Value], body: &str) -> Can {
-    let Ok(pattern) = Regex::new(body) else {
-        return Can::HIDDEN;
-    };
+fn matched(values: &[Value], pattern: &Pattern) -> Can {
     across(values, &[Value::Null], |value, _| match value {
         Value::Free => Can::FREE,
-        Value::Hidden | Value::Truthy => Can::HIDDEN,
-        Value::Text(text) => pattern.is_match(text).map_or(Can::HIDDEN, is),
+        Value::Hidden | Value::Truthy | Value::Shaped(_) => Can::HIDDEN,
+        Value::Text(text) => pattern.matches(text),
         _ => Can::NO,
     })
 }
 
 pub(super) fn plain(value: &Value) -> Option<String> {
     match value {
-        Value::Null => Some(String::new()),
+        Value::Null | Value::Absent => Some(String::new()),
         Value::Bool(is_true) => Some(is_true.to_string()),
         Value::Number(number) => Some(number.to_string()),
         Value::Text(text) => Some(text.clone()),
-        Value::List(_) | Value::Free | Value::Truthy | Value::Hidden => None,
+        Value::List(_) | Value::Free | Value::Truthy | Value::Hidden | Value::Shaped(_) => None,
     }
 }
 
@@ -619,27 +660,66 @@ fn from_json(value: &Value) -> Value {
 }
 
 fn formatted(given: &[Values]) -> Values {
+    let hidden = || vec![Value::Hidden];
     let Some((shape, parts)) = given.split_first() else {
-        return vec![Value::Hidden];
+        return hidden();
     };
-    if let [Value::Text(shape)] = shape.as_slice()
-        && !shape.contains("{{")
-    {
-        let mut made = vec![shape.clone()];
-        for (at, values) in parts.iter().enumerate() {
-            let place = format!("{{{at}}}");
-            let Some(words) = values.iter().map(plain).collect::<Option<Vec<_>>>() else {
-                return vec![Value::Hidden];
-            };
-            made = made
-                .iter()
-                .flat_map(|text| words.iter().map(|word| text.replace(&place, word)))
-                .collect();
-            if made.len() > MOST_VALUES {
-                return vec![Value::Hidden];
-            }
+    let [Value::Text(shape)] = shape.as_slice() else {
+        return hidden();
+    };
+    let mut pieces = Vec::new();
+    let mut rest = shape.as_str();
+    while let Some(at) = rest.find(['{', '}']) {
+        let Some((before, after)) = rest.split_at_checked(at) else {
+            return hidden();
+        };
+        pieces.push(text(before));
+        if let Some(left) = after.strip_prefix("{{").or(after.strip_prefix("}}")) {
+            pieces.push(text(after.get(..1).unwrap_or_default()));
+            rest = left;
+            continue;
         }
-        return made.into_iter().map(Value::Text).collect();
+        let place = after.strip_prefix('{').and_then(|it| it.split_once('}'));
+        let Some((number, left)) = place else {
+            return hidden();
+        };
+        let Some(values) = number.parse::<usize>().ok().and_then(|at| parts.get(at)) else {
+            return hidden();
+        };
+        pieces.push(values.clone());
+        rest = left;
     }
-    vec![Value::Hidden]
+    pieces.push(text(rest));
+    pieced(&pieces)
+}
+
+/// Each text that the pieces can give, one after the other.
+pub(super) fn pieced(pieces: &[Values]) -> Values {
+    let mut made = vec![String::new()];
+    for values in pieces {
+        let words: Vec<String> = values
+            .iter()
+            .map(|value| match value {
+                Value::Shaped(text) => text.clone(),
+                other => plain(other).unwrap_or_else(|| UNKNOWN.to_string()),
+            })
+            .collect();
+        if made.len() * words.len() > MOST_VALUES {
+            return vec![Value::Hidden];
+        }
+        made = made
+            .iter()
+            .flat_map(|text| words.iter().map(move |word| format!("{text}{word}")))
+            .collect();
+    }
+    let read = |text: String| {
+        if !text.contains(UNKNOWN) {
+            Value::Text(text)
+        } else if text.contains(char::is_alphabetic) {
+            Value::Shaped(text)
+        } else {
+            Value::Hidden
+        }
+    };
+    settled(made.into_iter().map(read).collect())
 }
