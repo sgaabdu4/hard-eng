@@ -74,17 +74,26 @@ fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInpu
     ]
 }
 
-/// The tools whose finished call the hook reads: the question tool of Claude Code, and the MCP tools, which a
-/// service row can name. The matcher of the client starts the hook for no other tool.
-fn place_after_tool(name: &str, groups: &CstArray) {
-    let read: &[&str] = match name {
-        CLAUDE => &["AskUserQuestion", "mcp__.*"],
-        _ => &["mcp__.*"],
-    };
+type AfterTool = (&'static str, &'static [&'static str]);
+
+/// The events after a tool call, each with the tools whose call the hook reads: the question tool of Claude
+/// Code, and the MCP tools, which a service row can name. The matcher starts the hook for no other tool.
+/// Claude Code tells a failed call as an event of its own.
+fn after_tool(name: &str) -> &'static [AfterTool] {
+    match name {
+        CLAUDE => &[
+            ("PostToolUse", &["AskUserQuestion", "mcp__.*"]),
+            ("PostToolUseFailure", &["mcp__.*"]),
+        ],
+        _ => &[("PostToolUse", &["mcp__.*"])],
+    }
+}
+
+fn place_after_tool((event, read): AfterTool, groups: &CstArray) {
     let open: Vec<&str> = read
         .iter()
         .copied()
-        .filter(|tool| !has_wrapper("PostToolUse", tool, groups))
+        .filter(|tool| !has_wrapper(event, tool, groups))
         .collect();
     if open.is_empty() {
         remove_own(groups, None);
@@ -141,10 +150,12 @@ pub(super) fn place(
             .ok_or_else(|| shape(name, &format!("hooks.{event}")))?;
         place_group(event, tool, &groups, group);
     }
-    let groups = hooks
-        .array_value_or_create("PostToolUse")
-        .ok_or_else(|| shape(name, "hooks.PostToolUse"))?;
-    place_after_tool(name, &groups);
+    for &(event, read) in after_tool(name) {
+        let groups = hooks
+            .array_value_or_create(event)
+            .ok_or_else(|| shape(name, &format!("hooks.{event}")))?;
+        place_after_tool((event, read), &groups);
+    }
     Ok(root.to_string())
 }
 

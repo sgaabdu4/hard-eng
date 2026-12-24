@@ -1790,6 +1790,24 @@ const NEW_CALLS: &str = r#",
 }
 "#;
 
+/// Only Claude Code tells a failed call as an event of its own.
+const NEW_FAILED_CALLS: &str = r#",
+    "PostToolUseFailure": [
+      {
+        "matcher": "mcp__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hard-eng hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}
+"#;
+
 /// The text with the groups that the client gets. Only Claude Code has the question tool and the tool that publishes pages.
 fn for_client(name: &str, text: &str) -> String {
     if name != ".claude/settings.json" {
@@ -1803,7 +1821,12 @@ fn for_client(name: &str, text: &str) -> String {
 
 fn new_hooks(name: &str) -> String {
     let start = NEW_HOOKS.strip_suffix("\n  }\n}\n").unwrap_or_default();
-    for_client(name, &format!("{start}{NEW_CALLS}"))
+    let mut text = format!("{start}{NEW_CALLS}");
+    if name == ".claude/settings.json" {
+        let start = text.strip_suffix("\n  }\n}\n").unwrap_or_default();
+        text = format!("{start}{NEW_FAILED_CALLS}");
+    }
+    for_client(name, &text)
 }
 
 #[test]
@@ -1899,6 +1922,14 @@ fn a_wrapper_of_the_person_for_an_answer_event_leaves_no_own_group_beside_it() -
             "{matcher}: {now}"
         );
     }
+    for (matcher, count) in [("mcp__.*", 1), ("", 1), ("Edit", 2)] {
+        let text = serde_json::json!({ "hooks": { "PostToolUseFailure": wrapper(matcher) } });
+        support::write(&root, name, &text.to_string())?;
+        installed(&root)?;
+        let now: Value = serde_json::from_str(&read(&root, name)?)?;
+        let groups = now["hooks"]["PostToolUseFailure"].as_array().map(Vec::len);
+        assert_eq!(groups, Some(count), "{matcher}: {now}");
+    }
     Ok(())
 }
 
@@ -1931,6 +1962,16 @@ const OWN_CALLS: &str = r#"            {
                     }
                 ]
             }"#;
+const OWN_FAILED_CALLS: &str = r#"            {
+                "matcher": "mcp__.*",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "hard-eng hook",
+                        "timeout": 10
+                    }
+                ]
+            }"#;
 const OWN_STOP: &str = r#"            {
                 "hooks": [
                     {
@@ -1943,7 +1984,7 @@ const OWN_STOP: &str = r#"            {
 
 fn settings(guards: &[&str], stops: &[&str]) -> String {
     format!(
-        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"UserPromptSubmit\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [\n            {{\"hooks\": []}},\n{OWN_CALLS}\n        ]\n    }},\n    \"limit\": 1.50\n}}",
+        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"UserPromptSubmit\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [\n            {{\"hooks\": []}},\n{OWN_CALLS}\n        ],\n        \"PostToolUseFailure\": [\n{OWN_FAILED_CALLS}\n        ]\n    }},\n    \"limit\": 1.50\n}}",
         guards.join(",\n"),
         stops.join(",\n"),
     )

@@ -15,7 +15,7 @@ pub(crate) fn heard(
     base: &dyn Fn() -> Option<String>,
     tool: &str,
     input: &Value,
-    answer: &Value,
+    answer: Option<&Value>,
 ) -> Option<String> {
     let call = Call {
         root,
@@ -38,7 +38,8 @@ struct Call<'a> {
     base: &'a dyn Fn() -> Option<String>,
     tool: &'a str,
     input: &'a Value,
-    answer: &'a Value,
+    /// None when the client told that the call failed.
+    answer: Option<&'a Value>,
 }
 
 impl Call<'_> {
@@ -71,37 +72,52 @@ impl Call<'_> {
             return Ok(None);
         }
         let (tool, id) = (self.tool, row.id);
-        let not = if self.answer.is_null() {
+        let is_asked = holds(self.input, &row.raw["proof"]["input"]);
+        let is_failed = self.answer.is_none_or(is_error);
+        let place = Place::of(self.root, file, &row.raw)?;
+        let is_held = matches!(place.read(), Found::Record(record) if record.failure.is_none());
+        if is_held && is_asked && is_failed {
+            let why = format!("the last call of {tool} with the input of the row failed");
+            self.write(place, Some(why))?;
+            return Ok(Some(format!(
+                "Hard Eng: the call of {tool} failed, so row {id} of {file} has no pass any more. Next step: repair what failed, then call the tool again with the input of the row."
+            )));
+        }
+        // The client shows a failed call itself, so it is told only when it takes back a pass.
+        let Some(answer) = self.answer else {
+            return Ok(None);
+        };
+        let not = if answer.is_null() {
             Some(format!(
                 "the event holds no answer of {tool}, so this call is no record of row {id} of {file}."
             ))
-        } else if is_error(self.answer) {
+        } else if is_failed {
             Some(format!(
                 "the call of {tool} failed, so it is no record of row {id} of {file}."
             ))
-        } else if !holds(self.input, &row.raw["proof"]["input"]) {
+        } else if !is_asked {
             Some(format!(
                 "row {id} of {file} asks for {tool} with another input, so this call is no record of it."
             ))
         } else {
             None
         };
-        let place = Place::of(self.root, file, &row.raw)?;
         if let Some(line) = not {
             // A row that has its record is not told of each later call.
-            let is_held = matches!(place.read(), Found::Record(record) if record.failure.is_none());
             return Ok((!is_held).then(|| format!("Hard Eng: {line}")));
         }
-        place.write(
-            self.root,
-            Inputs::Tool(tool.to_owned()),
-            vec![tool.to_owned()],
-            None,
-        )?;
+        self.write(place, None)?;
         Ok(Some(format!(
             "Hard Eng: this call is recorded for row {id} of {file} ({}, {}).",
             row.service, row.environment
         )))
+    }
+
+    fn write(&self, place: Place, failure: Option<String>) -> Result<(), CheckError> {
+        let commit = git::resolve(self.root, "HEAD")?;
+        let tool = self.tool.to_owned();
+        let inputs = Inputs::Tool(tool.clone());
+        place.write(self.root, &commit, inputs, vec![tool], failure)
     }
 }
 
