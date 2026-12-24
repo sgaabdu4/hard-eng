@@ -1,6 +1,6 @@
 # Work and a Hard Eng update do not wait for each other (#1224, #1441)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -53,38 +53,38 @@ Authority: Autonomous — the maintainer ordered the open issues of this reposit
 
 ## Acceptance + steps
 
-- [ ] Regression: `ship` refused a task pull request while a proven update pull request was open and healthy → `tests/test_update_carriers.py::test_a_task_ships_while_a_proven_update_is_open_and_no_check_failed`. The fix changes `.hooks/update.py`, `.hooks/update_carriers.py` and `.hooks/update_notices.py`.
-- [ ] Regression: a repair waited for the join that waited for the repair → `tests/test_update_join_carrier.py::test_a_repair_ships_ahead_of_a_failing_join_that_brings_the_release`. The fix changes `.hooks/gitlab_tools.py`, `.hooks/update_carriers.py` and `.hooks/update_notices.py`.
-- [ ] Regression: a merged update was called unfinished work → `tests/test_update_merged_request.py::test_a_merged_update_lets_the_next_update_build_and_publish`. The fix changes `.hooks/gitlab_tools.py`, `.hooks/update_carriers.py`, `.hooks/update_checkout.py`, `.hooks/update_pr.py` and `.hooks/update_runner.py`.
-- [ ] Logic: a task PR or MR ships with the installed release while a proven update PR or MR with the newer release is open and no check of it failed (#1224, comment of 16 December; the GitLab half is a decision of the builder) → `tests/test_update_carriers.py::test_a_task_ships_while_a_proven_update_is_open_and_no_check_failed`
-- [ ] Logic: the printed step after the merge brings the update onto the new base → `tests/test_update_base.py::test_update_pr_after_a_fix_on_the_base_builds_the_update_on_that_fix`
-- [ ] Logic: a repair PR or MR ships ahead of a failing join that brings the newer release into the shipping base (#1441, first comment; the GitLab half is a decision of the builder) → `tests/test_update_join_carrier.py::test_a_repair_ships_ahead_of_a_failing_join_that_brings_the_release`
-- [ ] Logic: after the repair merges, the printed step leaves the join a join on the new base (decision of the builder: the step after a repair keeps the join) → `tests/test_update_join_carrier.py::test_the_printed_step_keeps_the_join_a_join_that_holds_the_repair`
-- [ ] Logic: an update branch with a commit of a person whose PR or MR is merged counts as landed, also after a later change of a merged file (#1441, Suggestion; the GitLab half is a decision of the builder) → `tests/test_update_merged_request.py::test_a_merged_update_lets_the_next_update_build_and_publish`, `tests/test_update_merged_request.py::test_a_merged_request_of_this_gitlab_project_counts`
-- [ ] Logic: an update branch with a commit of a person whose PR or MR is merged into a third branch counts as landed (#1441, Suggestion; the GitLab half is a decision of the builder) → `tests/test_update_merged_request.py::test_a_merged_update_lets_the_next_update_build_and_publish`, `tests/test_update_merged_request.py::test_a_merged_request_of_this_gitlab_project_counts`
+- [x] Regression: `ship` refused a task pull request while a proven update pull request was open and healthy → `tests/test_update_carriers.py::test_a_task_ships_while_a_proven_update_is_open_and_no_check_failed`. The fix changes `.hooks/update.py`, `.hooks/update_carriers.py` and `.hooks/update_notices.py`.
+- [x] Regression: a repair waited for the join that waited for the repair → `tests/test_update_join_carrier.py::test_a_repair_ships_ahead_of_a_failing_join_that_brings_the_release`. The fix changes `.hooks/gitlab_tools.py`, `.hooks/update_carriers.py` and `.hooks/update_notices.py`.
+- [x] Regression: a merged update was called unfinished work → `tests/test_update_merged_request.py::test_a_merged_update_lets_the_next_update_build_and_publish`. The fix changes `.hooks/gitlab_tools.py`, `.hooks/update_carriers.py`, `.hooks/update_checkout.py`, `.hooks/update_pr.py` and `.hooks/update_runner.py`.
+- [x] Logic: a task PR or MR ships with the installed release while a proven update PR or MR with the newer release is open and no check of it failed (#1224, comment of 16 December; the GitLab half is a decision of the builder) → `tests/test_update_carriers.py::test_a_task_ships_while_a_proven_update_is_open_and_no_check_failed`
+- [x] Logic: the printed step after the merge brings the update onto the new base → `tests/test_update_base.py::test_update_pr_after_a_fix_on_the_base_builds_the_update_on_that_fix`
+- [x] Logic: a repair PR or MR ships ahead of a failing join that brings the newer release into the shipping base (#1441, first comment; the GitLab half is a decision of the builder) → `tests/test_update_join_carrier.py::test_a_repair_ships_ahead_of_a_failing_join_that_brings_the_release`
+- [x] Logic: after the repair merges, the printed step leaves the join a join on the new base (decision of the builder: the step after a repair keeps the join) → `tests/test_update_join_carrier.py::test_the_printed_step_keeps_the_join_a_join_that_holds_the_repair`
+- [x] Logic: an update branch with a commit of a person whose PR or MR is merged counts as landed, also after a later change of a merged file (#1441, Suggestion; the GitLab half is a decision of the builder) → `tests/test_update_merged_request.py::test_a_merged_update_lets_the_next_update_build_and_publish`, `tests/test_update_merged_request.py::test_a_merged_request_of_this_gitlab_project_counts`
+- [x] Logic: an update branch with a commit of a person whose PR or MR is merged into a third branch counts as landed (#1441, Suggestion; the GitLab half is a decision of the builder) → `tests/test_update_merged_request.py::test_a_merged_update_lets_the_next_update_build_and_publish`, `tests/test_update_merged_request.py::test_a_merged_request_of_this_gitlab_project_counts`
 
 Repaired before this branch; this branch must keep them:
 
-- [ ] Logic: a refusal of the update branch names the true state and only a step that works in that state → `tests/test_update_base.py::test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_works`
-- [ ] Logic: a worktree behind its base that still holds a removed skill folder gets the update, built from the state of the base → `tests/test_update_worktree.py::test_a_worktree_behind_its_base_gets_the_update_built_from_the_base`
-- [ ] Logic: an update branch with an older release than the base is not published, and the printed steps keep its commits and let the update build again → `tests/test_update_release_order.py::test_an_older_update_with_a_commit_of_a_person_is_not_published`, `tests/test_update_release_order.py::test_the_printed_steps_for_an_older_release_keep_the_commits_and_build_again`
+- [x] Logic: a refusal of the update branch names the true state and only a step that works in that state → `tests/test_update_base.py::test_a_refusal_for_a_release_that_the_base_holds_names_only_the_step_that_works`
+- [x] Logic: a worktree behind its base that still holds a removed skill folder gets the update, built from the state of the base → `tests/test_update_worktree.py::test_a_worktree_behind_its_base_gets_the_update_built_from_the_base`
+- [x] Logic: an update branch with an older release than the base is not published, and the printed steps keep its commits and let the update build again → `tests/test_update_release_order.py::test_an_older_update_with_a_commit_of_a_person_is_not_published`, `tests/test_update_release_order.py::test_the_printed_steps_for_an_older_release_keep_the_commits_and_build_again`
 
 Stops that must still stop. The issues state two of them: the join must fail, and it must hold no commit of its own (#1441, first comment). Each other row is a decision of the builder: it keeps closed what no issue asks to open.
 
-- [ ] Logic: no open update → `tests/test_ship_freshness.py::test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step`
-- [ ] Logic: an open update that lacks the proof, that holds another release, that is behind the base, or whose required check was cancelled or skipped → `tests/test_update_carriers.py::test_an_open_update_that_is_not_proven_or_not_healthy_still_refuses`
-- [ ] Logic: an update that fails where the base passes → `tests/test_ship_freshness.py::test_shipping_still_refuses_when_the_update_pr_fails_a_check_the_base_passes`
-- [ ] Logic: a task from a fork, from the update branch or into another base → `tests/test_update_carriers.py::test_a_task_that_is_not_own_work_into_the_base_still_refuses`
-- [ ] Logic: an update that runs in the background, and a forge that gives no answer → `tests/test_update_carriers.py::test_a_running_update_or_a_silent_forge_still_refuses`
-- [ ] Logic: a join that is healthy, that has work of its own (a commit, or an edit inside a merge commit of a file that had no conflict), an edited `.hooks` folder or another release, that is behind a branch, that comes from a fork, or that lacks a check result → `tests/test_update_join_carrier.py::test_a_join_that_is_no_failing_carrier_still_refuses`
-- [ ] Logic: a join with a resolved conflict is still a join that the repair can ship ahead of → `tests/test_update_join_carrier.py::test_a_repair_ships_ahead_of_a_failing_join_that_brings_the_release`
-- [ ] Logic: the review and each gate of the task still run after the note → `tests/test_update_carriers.py::test_the_review_still_runs_after_the_note`
-- [ ] Logic: an update branch with a commit after the merge, a closed pull request, a merged one of a fork, and a forge that gives no answer → `tests/test_update_merged_request.py::test_an_update_that_no_merged_request_holds_is_still_unfinished`
-- [ ] Logic: an open update that closed or got another head after it was listed → `tests/test_update_carriers.py::test_an_update_that_closed_or_moved_since_the_list_still_refuses`
-- [ ] Logic: an MR that is closed or comes from another project is no proof of a merge → `tests/test_update_merged_request.py::test_a_merged_request_of_this_gitlab_project_counts`
-- [ ] Logic: a failing pull request from the default branch itself is no join that the repair can ship ahead of, also when that branch holds the tip of the shipping base: the step after the repair would be a merge into the default branch and a push to it. A side branch for the join is the way (decision of the builder) → `tests/test_update_join_carrier.py::test_a_join_that_is_no_failing_carrier_still_refuses`
-- [ ] Logic: an update on its way starts no added process and no request → `tests/test_update_merged_request.py::test_an_update_on_its_way_asks_the_forge_nothing_about_a_merge`, `tests/test_update_run_cost.py::test_a_run_that_refuses_nothing_costs_what_it_cost_before`
-- [ ] Logic: an edit in the worktree of a merged update stays → `tests/test_update_merged_request.py::test_an_edit_in_the_worktree_of_a_merged_update_is_kept`
+- [x] Logic: no open update → `tests/test_ship_freshness.py::test_shipping_with_a_release_before_the_pr_opened_names_the_update_pr_step`
+- [x] Logic: an open update that lacks the proof, that holds another release, that is behind the base, or whose required check was cancelled or skipped → `tests/test_update_carriers.py::test_an_open_update_that_is_not_proven_or_not_healthy_still_refuses`
+- [x] Logic: an update that fails where the base passes → `tests/test_ship_freshness.py::test_shipping_still_refuses_when_the_update_pr_fails_a_check_the_base_passes`
+- [x] Logic: a task from a fork, from the update branch or into another base → `tests/test_update_carriers.py::test_a_task_that_is_not_own_work_into_the_base_still_refuses`
+- [x] Logic: an update that runs in the background, and a forge that gives no answer → `tests/test_update_carriers.py::test_a_running_update_or_a_silent_forge_still_refuses`
+- [x] Logic: a join that is healthy, that has work of its own (a commit, or an edit inside a merge commit of a file that had no conflict), an edited `.hooks` folder or another release, that is behind a branch, that comes from a fork, or that lacks a check result → `tests/test_update_join_carrier.py::test_a_join_that_is_no_failing_carrier_still_refuses`
+- [x] Logic: a join with a resolved conflict is still a join that the repair can ship ahead of → `tests/test_update_join_carrier.py::test_a_repair_ships_ahead_of_a_failing_join_that_brings_the_release`
+- [x] Logic: the review and each gate of the task still run after the note → `tests/test_update_carriers.py::test_the_review_still_runs_after_the_note`
+- [x] Logic: an update branch with a commit after the merge, a closed pull request, a merged one of a fork, and a forge that gives no answer → `tests/test_update_merged_request.py::test_an_update_that_no_merged_request_holds_is_still_unfinished`
+- [x] Logic: an open update that closed or got another head after it was listed → `tests/test_update_carriers.py::test_an_update_that_closed_or_moved_since_the_list_still_refuses`
+- [x] Logic: an MR that is closed or comes from another project is no proof of a merge → `tests/test_update_merged_request.py::test_a_merged_request_of_this_gitlab_project_counts`
+- [x] Logic: a failing pull request from the default branch itself is no join that the repair can ship ahead of, also when that branch holds the tip of the shipping base: the step after the repair would be a merge into the default branch and a push to it. A side branch for the join is the way (decision of the builder) → `tests/test_update_join_carrier.py::test_a_join_that_is_no_failing_carrier_still_refuses`
+- [x] Logic: an update on its way starts no added process and no request → `tests/test_update_merged_request.py::test_an_update_on_its_way_asks_the_forge_nothing_about_a_merge`, `tests/test_update_run_cost.py::test_a_run_that_refuses_nothing_costs_what_it_cost_before`
+- [x] Logic: an edit in the worktree of a merged update stays → `tests/test_update_merged_request.py::test_an_edit_in_the_worktree_of_a_merged_update_is_kept`
 
 ## Baseline + execution
 
@@ -108,12 +108,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: Final place, 24 Dec 2026: this work stands with 13 other issues in one pull request on the newest develop. Static passes. The rest shard passes except `source-freshness`, which this machine refuses with HTTP 403 and CI runs. Each `Regression:` row of the group failed on the code before its fix and the order check found nothing. The changed test files of the group gave 1,348 passed on that place: 1,328 in one run, and the other 20 after the repair of one import that a group before it had moved. The read-only requests to the real GitHub and GitLab ran on 24 Dec 2026; the line `Real service:` says what they gave.
 E2E: N/A — no user journey; the printed lines are proved by runs of `ship` and of the updater in the test files above.
-Real service: Required — GitHub and GitLab: read-only requests that this branch adds: the merged pull requests of the update branch, the open pull requests into the shipping base, and on GitHub the state and checks of the open update. The tests use the doubles of this repository.
+Real service: Passed — GitHub and GitLab: on 24 Dec 2026 the read-only requests that this branch adds ran against the real services. GitHub: an open pull request into develop was named as this task into develop and not into main, its state was pending at its own head and empty at another head, and the merged heads of a branch came back. The list of other open pull requests was empty, and no passed or failed state was seen. GitLab, on a public project: 57 open merge requests into the default branch, one named as the own task and the other 56 as joining, and the merged heads of a merged branch came back.
 AI calls: N/A — none.
-Retro: Pending
+Retro: three faults on the base branch, each with a failing test now: a task that waited for an open update (#1224) → `tests/test_update_carriers.py`; a repair that waited for the join that needs it, and a merged update that was called unfinished (#1441) → `tests/test_update_join_carrier.py`, `tests/test_update_merged_request.py`. No new rule is needed.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.

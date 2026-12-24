@@ -1,6 +1,6 @@
 # A join judges no row, mock or merge that the default branch landed
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 

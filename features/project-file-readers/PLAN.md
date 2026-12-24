@@ -1,6 +1,6 @@
 # Three readers of project files miss a form (#1358, #1744, #1057)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -48,24 +48,25 @@ Authority: Autonomous — the maintainer ordered the open issues of this reposit
 
 ## Acceptance + steps
 
-- [ ] Regression: the guard did not read the variables of a matrix → `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_in_a_job_matrix_is_a_finding`. The fix changes `.hooks/gitlab_ci.py`.
-- [ ] Logic: a refused name in any entry of `parallel:matrix` of the check job is a finding, also when the matrix comes from `extends`, an anchor or a `!reference` (these three: decision of the builder) → `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_in_a_job_matrix_is_a_finding`
-- [ ] Logic: `BASE_SHA` in a matrix with another value than the allowed ones, or with a list, is a finding; with one allowed value it gives none (decision of the builder) → `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_in_a_job_matrix_is_a_finding`, `tests/test_gitlab_ci_run_facts.py::test_a_job_matrix_with_no_refused_name_gives_no_finding`
-- [ ] Logic: a `!reference` in the matrix that does not resolve is a finding (decision of the builder) → `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_in_a_job_matrix_is_a_finding`
-- [ ] Logic: a matrix that sets no refused name gives no finding, and a job that does not run the check is not read (the second part: decision of the builder) → `tests/test_gitlab_ci_run_facts.py::test_a_job_matrix_with_no_refused_name_gives_no_finding`
-- [ ] Logic: forms 1 and 3 stay refused → `tests/test_gitlab_ci_run_facts.py::test_every_assignment_on_a_job_script_line_is_read`, `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_set_anywhere_in_check_job_text_is_a_finding`
-- [ ] Logic: the matrix rows are compared with the variables that `gitlab-ci-local` gives to each job → N/A — the tool is not a dependency of the tests; Verification gives the count
-- [ ] Regression: the debt rule read no requirements text file and no Deno manifest → `tests/test_dependency_text.py::test_a_version_move_with_its_plan_owes_no_debt_fix`. The fix changes `.hooks/dependency_versions.py` and `.hooks/dependency_text.py`.
-- [ ] Logic: a version move in a requirements or constraints text file, with its plan, owes no debt fix (constraints: decision of the builder) → `tests/test_dependency_text.py::test_a_version_move_with_its_plan_owes_no_debt_fix`, `tests/test_dependency_text.py::test_the_debt_schedule_skips_a_planned_version_move`
-- [ ] Logic: a version move in `deno.json` or `deno.jsonc`, alone or with a change of `deno.lock`, and with its plan, owes no debt fix → `tests/test_dependency_text.py::test_a_version_move_with_its_plan_owes_no_debt_fix`, `tests/test_dependency_text.py::test_the_debt_schedule_skips_a_planned_version_move`
-- [ ] Logic: any other change of such a file still owes the debt fix → `tests/test_dependency_text.py::test_any_other_change_still_owes_the_debt_fix`
-- [ ] Logic: a version move alone still needs a plan in a requirements file and in a Deno manifest, for the plan check, the size and `ship`; a constraints file keeps its size rule (decision of the builder) → `tests/test_dependency_text.py::test_a_version_move_still_needs_a_plan`
-- [ ] Logic: a change of a part that the rule does not read, such as an `https:` import or `deno.lock` alone, owes the debt fix → `tests/test_dependency_text.py::test_any_other_change_still_owes_the_debt_fix`
-- [ ] Regression: an update wrote the whole gates file again → `tests/test_gates_layout.py::test_a_branch_that_adds_a_list_item_rebases_over_an_update`. The fix changes `setup.py`, `.hooks/ci_setup.py`, `.hooks/local_stack_setup.py` and `.hooks/gates_layout.py`.
-- [ ] Logic: a branch that adds a list item rebases cleanly over an update of a file in a hand layout → `tests/test_gates_layout.py::test_a_branch_that_adds_a_list_item_rebases_over_an_update`
-- [ ] Logic: in a hand layout, an update keeps the text of each value that it does not change (#1057 asks it for lists; the other values are a decision of the builder) → `tests/test_gates_layout.py::test_only_the_changed_part_of_a_hand_layout_changes`, `tests/test_gates_layout.py::test_the_update_without_workflow_gates_keeps_the_hand_layout`, `tests/test_gates_layout.py::test_the_local_stack_command_keeps_the_hand_layout`
-- [ ] Logic: the written text always holds exactly the new values (decision of the builder) → `tests/test_gates_layout.py::test_each_edit_of_each_layout_holds_the_new_values`
-- [ ] Logic: a file in the written layout gets the bytes that it got before, and a file on one line gets the written layout (decision of the builder) → `tests/test_gates_layout.py::test_a_file_in_the_written_layout_stays_in_it`
+- [x] Regression: the guard did not read the variables of a matrix → `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_in_a_job_matrix_is_a_finding`. The fix changes `.hooks/gitlab_ci.py`.
+- [x] Logic: a refused name in any entry of `parallel:matrix` of the check job is a finding, also when the matrix comes from `extends`, an anchor or a `!reference` (these three: decision of the builder) → `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_in_a_job_matrix_is_a_finding`
+- [x] Logic: `BASE_SHA` in a matrix with another value than the allowed ones, or with a list, is a finding; with one allowed value it gives none (decision of the builder) → `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_in_a_job_matrix_is_a_finding`, `tests/test_gitlab_ci_run_facts.py::test_a_job_matrix_with_no_refused_name_gives_no_finding`
+- [x] Logic: a `!reference` in the matrix that does not resolve is a finding (decision of the builder) → `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_in_a_job_matrix_is_a_finding`
+- [x] Logic: a matrix that sets no refused name gives no finding, and a job that does not run the check is not read (the second part: decision of the builder) → `tests/test_gitlab_ci_run_facts.py::test_a_job_matrix_with_no_refused_name_gives_no_finding`
+- [x] Logic: forms 1 and 3 stay refused → `tests/test_gitlab_ci_run_facts.py::test_every_assignment_on_a_job_script_line_is_read`, `tests/test_gitlab_ci_run_facts.py::test_a_refused_name_set_anywhere_in_check_job_text_is_a_finding`
+- [x] Logic: the matrix rows are compared with the variables that `gitlab-ci-local` gives to each job → N/A — the tool is not a dependency of the tests; Verification gives the count
+- [x] Regression: the debt rule read no requirements text file and no Deno manifest → `tests/test_dependency_text.py::test_a_version_move_with_its_plan_owes_no_debt_fix`. The fix changes `.hooks/dependency_versions.py` and `.hooks/dependency_text.py`.
+- [x] Logic: a version move in a requirements or constraints text file, with its plan, owes no debt fix (constraints: decision of the builder) → `tests/test_dependency_text.py::test_a_version_move_with_its_plan_owes_no_debt_fix`, `tests/test_dependency_text.py::test_the_debt_schedule_skips_a_planned_version_move`
+- [x] Logic: a version move in `deno.json` or `deno.jsonc`, alone or with a change of `deno.lock`, and with its plan, owes no debt fix → `tests/test_dependency_text.py::test_a_version_move_with_its_plan_owes_no_debt_fix`, `tests/test_dependency_text.py::test_the_debt_schedule_skips_a_planned_version_move`
+- [x] Logic: any other change of such a file still owes the debt fix → `tests/test_dependency_text.py::test_any_other_change_still_owes_the_debt_fix`
+- [x] Logic: a version move alone still needs a plan in a requirements file and in a Deno manifest, for the plan check, the size and `ship`; a constraints file keeps its size rule (decision of the builder) → `tests/test_dependency_text.py::test_a_version_move_still_needs_a_plan`
+- [x] Logic: a change of a part that the rule does not read, such as an `https:` import or `deno.lock` alone, owes the debt fix → `tests/test_dependency_text.py::test_any_other_change_still_owes_the_debt_fix`
+- [x] Regression: an update wrote the whole gates file again → `tests/test_gates_layout.py::test_a_branch_that_adds_a_list_item_rebases_over_an_update`. The fix changes `setup.py`, `.hooks/ci_setup.py`, `.hooks/local_stack_setup.py` and `.hooks/gates_layout.py`.
+- [x] Logic: a branch that adds a list item rebases cleanly over an update of a file in a hand layout → `tests/test_gates_layout.py::test_a_branch_that_adds_a_list_item_rebases_over_an_update`
+- [x] Logic: in a hand layout, an update keeps the text of each value that it does not change (#1057 asks it for lists; the other values are a decision of the builder) → `tests/test_gates_layout.py::test_only_the_changed_part_of_a_hand_layout_changes`, `tests/test_gates_layout.py::test_the_update_without_workflow_gates_keeps_the_hand_layout`, `tests/test_gates_layout.py::test_the_local_stack_command_keeps_the_hand_layout`
+- [x] Logic: a gate on one line that grows past its line, or that gets a new object inside, is written in the layout of the project's formatter, so Biome and Prettier accept the file (found by a reader) → `tests/test_gates_layout.py::test_a_one_line_gate_that_outgrows_its_line_gets_the_written_layout`
+- [x] Logic: the written text always holds exactly the new values (decision of the builder) → `tests/test_gates_layout.py::test_each_edit_of_each_layout_holds_the_new_values`
+- [x] Logic: a file in the written layout gets the bytes that it got before, and a file on one line gets the written layout (decision of the builder) → `tests/test_gates_layout.py::test_a_file_in_the_written_layout_stays_in_it`
 
 ## Baseline + execution
 
@@ -90,12 +91,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: The failing test and the fix of each issue were run, red then green. The boxes above stay open until the checks and the review of the code have passed; then the plan becomes Complete. #1358: 31 pipelines were run with `gitlab-ci-local` 4.76.1; 27 give the names of the guard, and in 4 the tool refuses the file or starts no job. #1744: 55 requirement texts against pip 24.0, 50 agree; 17 `npm:` imports against Deno, 13 give the same name and version, and Deno refuses 4. #1057: every single edit of five layouts gives the new values. The checks and the review are pending.
+Result: Passed
+Evidence: The failing test and the fix of each issue were run, red then green. #1358: 31 pipelines were run with `gitlab-ci-local` 4.76.1; 27 give the names of the guard, and in 4 the tool refuses the file or starts no job. #1744: 55 requirement texts against pip 24.0, 50 agree; 17 `npm:` imports against Deno, 13 give the same name and version, and Deno refuses 4. #1057: every single edit of five layouts gives the new values. Final place, 24 Dec 2026: this work stands with 13 other issues in one pull request on the newest develop. Static passes. The rest shard passes except `source-freshness`, which this machine refuses with HTTP 403 and CI runs. Each `Regression:` row of the group failed on the code before its fix and the order check found nothing. The changed test files of the group gave 1,348 passed on that place: 1,328 in one run, and the other 20 after the repair of one import that a group before it had moved.
 E2E: N/A — no user journey; the results are proved by runs of the guard, the debt rule and setup in the test files above.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending
+Retro: three faults on the base branch, each with a failing test now: a matrix that the guard did not read (#1358) → `tests/test_gitlab_ci_run_facts.py`; dependency files that the debt rule did not read (#1744) → `tests/test_dependency_text.py`; a gates file written new by an update (#1057) → `tests/test_gates_layout.py`. No new rule is needed.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
