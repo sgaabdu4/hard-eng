@@ -1761,6 +1761,28 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
     let other_exec = r#"            {"hooks": [{"type": "command", "command": "echo", "args": ["hard-eng", "hook"]}]}"#;
     let mixed = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}, {"type": "command", "command": "hard-eng hook"}]}"#;
     let left = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "./mine.sh"}]}"#;
+    let wrapped: Vec<[String; 2]> = [
+        "command -v hard-eng >/dev/null || exit 0; hard-eng hook",
+        "env FOO=1 hard-eng hook",
+        "FOO=1 hard-eng hook",
+        "timeout 60 /opt/tools/hard-eng hook",
+        "sh -c 'hard-eng hook'",
+        "hard-eng hook || true",
+    ]
+    .iter()
+    .map(|command| {
+        [
+            format!(r#"            {{"matcher": "Edit|Bash", "hooks": [{{"type": "command", "command": "{command}"}}, {{"type": "command", "command": "./mine.sh"}}]}}"#),
+            format!(r#"            {{"hooks": [{{"type": "command", "command": "{command}"}}]}}"#),
+        ]
+    })
+    .collect();
+    let edits = r#"            {"matcher": "Edit", "hooks": [{"type": "command", "command": "env hard-eng hook"}]}"#;
+    let named =
+        r#"            {"hooks": [{"type": "command", "command": "command -v hard-eng hook"}]}"#;
+    let bare_guard =
+        r#"            {"hooks": [{"type": "command", "command": "exec hard-eng hook"}]}"#;
+    let bare_stop = r#"            {"matcher": "", "hooks": [{"type": "command", "command": "nice hard-eng hook"}]}"#;
     let rows = [
         (
             "no group",
@@ -1804,7 +1826,26 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
             vec![left, OWN_GUARD],
             vec![other, OWN_STOP],
         ),
+        (
+            "a wrapper beside an own group",
+            vec![path, bare_guard],
+            vec![old, bare_stop],
+            vec![bare_guard],
+            vec![bare_stop],
+        ),
+        (
+            "a wrapper that no shell command reaches, and one that runs nothing",
+            vec![edits],
+            vec![named],
+            vec![edits, OWN_GUARD],
+            vec![named, OWN_STOP],
+        ),
     ];
+    let kept = wrapped.iter().map(|[guard, stop]| {
+        let (guard, stop) = (vec![guard.as_str()], vec![stop.as_str()]);
+        ("a wrapper", guard.clone(), stop.clone(), guard, stop)
+    });
+    let rows = rows.into_iter().chain(kept);
     let root = scratch::scratch("install-hooks-kept")?;
     for (case, guards, stops, wanted_guards, wanted_stops) in rows {
         for (name, line) in HOOK_FILES.iter().zip(["\n", "\r\n"]) {
