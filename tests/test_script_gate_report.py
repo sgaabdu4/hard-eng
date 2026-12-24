@@ -236,7 +236,11 @@ def test_static_runs_a_scripted_gate_as_one_fallow_command(tmp_path: Path) -> No
 
 HINT = "To suppress: // fallow-" + "ignore-next-line unused-type"
 # Other lines a tool can print that the switch-off forms also match.
-PRINTED = [HINT, "set " + "FALLOW_" + "CONFIG=ci.toml to change it"]
+PRINTED = [
+    HINT,
+    "set " + "FALLOW_" + "CONFIG=ci.toml to change it",
+    "rerun with HYPOTHESIS_" + "MAX_EXAMPLES=1 to reproduce",
+]
 RECORD = Record({KEY: Counter(dict.fromkeys(PRINTED, 1))}, {}).text()
 
 
