@@ -1,5 +1,6 @@
 use super::Facts;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
@@ -187,10 +188,10 @@ pub(super) fn tree(pid: u32) -> u64 {
     rss(pid) + children(pid).into_iter().map(tree).sum::<u64>()
 }
 
-pub(super) fn sample() -> (u64, u64) {
-    let pid = std::process::id();
-    let parent = rss(pid);
-    (parent, tree(pid).saturating_sub(parent))
+/// The memory of this process, and that of these programs with all that they started.
+pub(super) fn sample(tools: &BTreeSet<u32>) -> (u64, u64) {
+    let own = rss(std::process::id());
+    (own, tools.iter().map(|&pid| tree(pid)).sum())
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -209,6 +210,20 @@ mod tests {
         assert!(gone(&error));
         assert!(gone(&io::Error::from(ErrorKind::NotFound)));
         assert!(!gone(&io::Error::from(ErrorKind::PermissionDenied)));
+        Ok(())
+    }
+
+    #[test]
+    fn a_booking_counts_its_own_programs_and_not_those_of_another() -> io::Result<()> {
+        let mut child = std::process::Command::new("cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()?;
+        let own = sample(&BTreeSet::from([child.id()])).1;
+        let other = sample(&BTreeSet::new()).1;
+        drop(child.stdin.take());
+        assert!(child.wait()?.success());
+        assert!(own > 0);
+        assert_eq!(other, 0);
         Ok(())
     }
 }
