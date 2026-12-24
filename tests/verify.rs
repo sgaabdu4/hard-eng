@@ -987,6 +987,25 @@ fn a_preload_may_leave_its_package_but_not_the_project() -> Result<(), Box<dyn E
 }
 
 #[test]
+fn a_test_file_with_a_module_ending_runs_and_needs_no_covered_line() -> Result<(), Box<dyn Error>> {
+    for ending in ["mjs", "cjs", "mts", "cts"] {
+        let repo = ready(&format!("verify-ending-{ending}"))?;
+        let path = format!("packages/shared/src/ending.test.{ending}");
+        let body = "import { expect, test } from \"bun:test\";\n\ntest(\"runs\", () => {\n  expect(1).toBe(WANTED);\n});\n";
+        put(&repo.root, &path, &body.replace("WANTED", "1"))?;
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{ending}: {said}");
+        put(&repo.root, &path, &body.replace("WANTED", "2"))?;
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{ending}: {said}");
+        assert!(said.contains(&path), "{ending}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_focused_test_in_a_package_with_its_own_bunfig_is_still_refused() -> Result<(), Box<dyn Error>>
 {
     let repo = ready("verify-own-settings-focused")?;

@@ -30,7 +30,7 @@ const COVERAGE: &str = "js-test.coverage";
 const LCOV: &str = "lcov.info";
 const BUNFIG: &str = "bunfig.toml";
 const LOST: &str = "this package had test files at the base and has none now";
-const BUN_TEST_EXTENSIONS: [&str; 4] = ["js", "jsx", "ts", "tsx"];
+const BUN_TEST_EXTENSIONS: [&str; 8] = ["js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts"];
 const BUN_FLAGS: [&str; 6] = [
     "test",
     "--no-install",
