@@ -262,6 +262,7 @@ fn an_analyzer_plugin_does_not_run_is_named_and_leaves_the_store_on() -> Fine {
         "plugins: {lints: {path: ../lints}}",
         "analyzer: {plugins: [lints]}",
         "analyzer: {plugins: lints}",
+        "defaults: &defaults {plugins: [lints]}\nanalyzer:\n  <<: *defaults",
     ] {
         write(app, OPTIONS, body)?;
         named("plugin lints")?;

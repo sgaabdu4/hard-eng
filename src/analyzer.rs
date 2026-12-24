@@ -17,11 +17,13 @@ use packages::{Packages, Scope};
 pub(crate) const REPORT: &str = "dart-analyze.report.json";
 const CONFIG: &str = ".dart_tool/package_config.json";
 const OPTIONS: &str = "analysis_options.yaml";
-const FLAGS: [&str; 4] = [
+/// A plugin starts apart from the analyzer, and the same files gave another count of its findings from run to run.
+const FLAGS: [&str; 5] = [
     "--suppress-analytics",
     "analyze",
     "--format=json",
     "--fatal-infos",
+    "--no-plugins",
 ];
 
 pub(crate) fn app(root: &Path) -> bool {
@@ -88,15 +90,20 @@ fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<PathBuf, CheckError> {
     ))
 }
 
+/// Each file that was followed, with the folder of the list that gave its names their meaning.
+type Seen = BTreeSet<(PathBuf, PathBuf)>;
+
 fn directives(
     entry: &Path,
     app: &Path,
     packages: &Packages,
-    seen: &mut BTreeSet<PathBuf>,
+    seen: &mut Seen,
 ) -> Result<(), String> {
+    let list = packages.of(entry);
+    let mark = |file: &Path| (list.dir().to_owned(), file.to_owned());
     let mut pending = vec![entry.to_owned()];
     while let Some(file) = pending.pop() {
-        if !seen.insert(file.clone()) {
+        if !seen.insert(mark(&file)) {
             continue;
         }
         packages.nested(&file, app, &[CONFIG, "pubspec.yaml"])?;
@@ -119,9 +126,9 @@ fn directives(
             if uri.starts_with("dart:") {
                 continue;
             }
-            let target = packages.resolve(&place, &uri);
+            let target = list.resolve(&place, &uri);
             if let Some(target) = &target
-                && seen.contains(target)
+                && seen.contains(&mark(target))
             {
                 continue;
             }
@@ -237,6 +244,69 @@ pub(crate) fn failure_key(
     key.ok().filter(|_| is_covered)
 }
 
+/// The report of a failure names its files by their full path, so it answers only for the same folder.
+fn failed(key: &str, root: &Path) -> String {
+    sha256_hex(format!("failed {key} {root:?}").as_bytes())
+}
+
+fn answered(
+    store: &Store,
+    key: &str,
+    root: &Path,
+    evidence: &Path,
+    read: &dyn Fn(Option<i32>) -> Outcome,
+) -> Result<Option<Outcome>, CheckError> {
+    for (key, is_pass) in [(key.to_owned(), true), (failed(key, root), false)] {
+        if let Lookup::Report(bytes) = store.lookup(&key) {
+            fs::write(evidence, bytes).map_err(io)?;
+            let outcome = read(Some(0));
+            if !matches!(outcome, Outcome::Invalid(_)) && (outcome == Outcome::Pass) == is_pass {
+                return Ok(Some(outcome));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// Dart names each file by its full path. The other jobs name it from the project.
+fn placed(outcome: Outcome, root: &Path) -> Outcome {
+    let Outcome::Findings {
+        count,
+        mut locations,
+    } = outcome
+    else {
+        return outcome;
+    };
+    for place in &mut locations {
+        if let Some(inside) = Path::new(&place.file)
+            .strip_prefix(root)
+            .ok()
+            .and_then(Path::to_str)
+        {
+            place.file = inside.to_owned();
+        }
+    }
+    Outcome::Findings { count, locations }
+}
+
+fn plugins(root: &Path) -> Result<Option<String>, CheckError> {
+    let names = Packages::plugins(root, &git::repository(root)?);
+    let word = if names.len() == 1 {
+        "plugin"
+    } else {
+        "plugins"
+    };
+    let names: Vec<String> = names.into_iter().collect();
+    Ok((!names.is_empty()).then(|| {
+        format!(
+            "{}{}: the analyzer {word} {}, because the analyzer runs without plugins",
+            unjudged::START,
+            jobs::ANALYZE,
+            names.join(", ")
+        )
+    }))
+}
+
 pub(crate) fn run(
     options: &crate::check::Options,
     writer: &Writer,
@@ -279,16 +349,15 @@ pub(crate) fn run(
         store,
     };
     let mut key = inputs.key(|_, _| {});
-    let hit = if let (Some(store), Ok(key)) = (store, &key)
-        && let Lookup::Report(bytes) = store.lookup(key)
-    {
-        fs::write(&evidence, bytes).map_err(io)?;
-        report::read(&Format::DartAnalyzer, Some(0), &evidence) == Outcome::Pass
-    } else {
-        false
+    let read = |code| placed(report::read(&Format::DartAnalyzer, code, &evidence), &root);
+    let stored = match (store, &key) {
+        (Some(store), Ok(key)) => answered(store, key, &root, &evidence, &read)?,
+        _ => None,
     };
-    let outcome = if hit {
-        Outcome::Pass
+    let hit = stored.is_some();
+    let mut is_saved = false;
+    let outcome = if let Some(outcome) = stored {
+        outcome
     } else {
         let cache = work::TempFolder::create("analyzer-cache")?;
         let output = booking::run(&root, jobs::ANALYZE, ["."], |lease| {
@@ -298,7 +367,7 @@ pub(crate) fn run(
             lease.output(cmd).map_err(io)
         })?;
         fs::write(&evidence, &output.stdout).map_err(io)?;
-        let outcome = report::read(&Format::DartAnalyzer, output.status.code(), &evidence);
+        let outcome = read(output.status.code());
         ledger.note_outcome(jobs::ANALYZE, &outcome);
         let mut refusal = None;
         let mut seen = BTreeSet::new();
@@ -319,10 +388,14 @@ pub(crate) fn run(
         if let Some(reason) = refusal {
             key = Err(reason);
         }
-        if outcome == Outcome::Pass
-            && let (Some(store), Ok(key)) = (store, &key)
-        {
-            store.save_report(key, &output.stdout)?;
+        let place = |key: &String| match outcome {
+            Outcome::Pass => Some(key.clone()),
+            Outcome::Findings { .. } => Some(failed(key, &root)),
+            Outcome::Invalid(_) => None,
+        };
+        if let (Some(store), Some(place)) = (store, key.as_ref().ok().and_then(place)) {
+            store.save_report(&place, &output.stdout)?;
+            is_saved = true;
         }
         outcome
     };
@@ -334,7 +407,7 @@ pub(crate) fn run(
     work::stat(match (store, hit) {
         (None, _) => "result store: off",
         (_, true) => "result store: hit",
-        _ if unused.is_empty() && passed => "result store: miss, stored",
+        _ if is_saved => "result store: miss, stored",
         _ => "result store: miss",
     });
     let job = Job {
@@ -370,6 +443,7 @@ pub(crate) fn run(
         if passed { "pass" } else { "fail" },
         git::shown(&dir)
     ));
+    lines.extend(plugins(&root)?);
     lines.extend(unjudged::lines(&changes, &BTreeSet::new(), &[], true));
     lines.push(ledger.finish(options, &tree).1);
     Ok(Summary { passed, lines })

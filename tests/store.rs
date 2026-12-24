@@ -3438,9 +3438,7 @@ cat "$HOME/answer"
     write(&cache, "lib/value.dart", "int value=2;")?;
     for body in [
         "include: ../../../outside.yaml",
-        "plugins: [custom]",
         "defaults: &defaults {include: missing.yaml}\n<<: *defaults",
-        "defaults: &defaults {plugins: [custom]}\nanalyzer:\n  <<: *defaults",
         "include: package:extra/missing.yaml",
         "include: analysis_options.yaml",
     ] {
@@ -3493,6 +3491,6 @@ cat "$HOME/answer"
             fs::remove_dir_all(records)?;
         }
     }
-    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 30);
+    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 26);
     Ok(())
 }
