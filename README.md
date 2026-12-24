@@ -243,7 +243,7 @@ At 50,000 files the eight-worker median was 10.28% lower than with digest reuse 
 - `changed-lines-covered` is expected when a source line of a picked package is added or edited.
 - A job that its command would record as skipped is not expected, because the merge decision accepts only a success.
 
-`hard-eng units --base <commit>` prints, as JSON, the deploy units of `hard-eng.json` that the change reaches: a unit whose path is a picked package. A widened pick gives every unit. The command chooses only and deploys nothing.
+`hard-eng units --base <commit>` prints, as JSON, the deploy units of `hard-eng.json` that the change reaches: a unit whose path is a picked package. A widened pick gives every unit. The command chooses only and deploys nothing. `check`, `verify`, `units` and `jobs` refuse a `hard-eng.json` that is not valid; the file itself is optional for all but `units`.
 
 Use `hard-eng impact --base <commit>` for inspection only. A package that reads another package's files must declare it. The command needs a workspace and a deploy map. In the JSON, `package_level` gives the owners and their declared dependents before imports add packages. A missing dependency section in any package on either side selects everything. An empty object declares no dependencies. Any of the dependencies, devDependencies, peerDependencies or optionalDependencies sections counts. An unreadable workspace can force all packages or stop the command if the package list is unknown.
 
