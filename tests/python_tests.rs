@@ -562,7 +562,7 @@ fn a_folder_of_scripts_with_its_own_list_gets_its_packages_and_the_pinned_pytest
     ];
     let repo = bare("py-scripts", &files)?;
     write(&repo.root, "scripts/tool.py", &format!("# Adds.\n{TOOL}"))?;
-    let wanted = "the Python packages of scripts are not installed. Next step: run python3 -m venv .venv && .venv/bin/pip install -r requirements.txt in scripts";
+    let wanted = "the Python packages of scripts are not installed. Next step: run python3 -m venv .venv && echo '*' > .venv/.gitignore && .venv/bin/pip install -r requirements.txt in scripts";
     has(&verify(&repo, 1)?, &[wanted]);
     let place = repo.root.join("scripts");
     let made = std::process::Command::new("python3")

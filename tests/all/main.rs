@@ -114,6 +114,8 @@ mod hook;
 mod index;
 #[path = "../install.rs"]
 mod install;
+#[path = "../language_faults.rs"]
+mod language_faults;
 #[path = "../languages.rs"]
 mod languages;
 #[path = "../lint_rules.rs"]
