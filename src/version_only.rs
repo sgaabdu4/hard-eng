@@ -1,6 +1,6 @@
 //! If a change only moves versions, from the content of its files.
 
-mod bun_lock;
+pub(crate) mod bun_lock;
 mod cargo;
 mod dart;
 mod deno;
@@ -80,7 +80,7 @@ enum Format {
     DenoLock,
 }
 
-fn split(path: &str) -> (&str, &str) {
+pub(crate) fn split(path: &str) -> (&str, &str) {
     path.rsplit_once('/').unwrap_or(("", path))
 }
 
@@ -239,7 +239,7 @@ fn comments(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// The folder of the nearest lock at or above the package file, with the folder inside it.
-fn above<'a>(
+pub(crate) fn above<'a>(
     path: &'a str,
     name: &str,
     is_lock: impl Fn(&str) -> bool,
@@ -259,7 +259,7 @@ fn above<'a>(
     }
 }
 
-fn joined(folder: &str, name: &str) -> String {
+pub(crate) fn joined(folder: &str, name: &str) -> String {
     match (folder, name) {
         ("", only) | (only, "") => only.to_owned(),
         _ => format!("{folder}/{name}"),
