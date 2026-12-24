@@ -286,6 +286,8 @@ pub enum Run {
     NotListed,
     Skipped,
     TimedOut,
+    /// Its own check failed, and the same code gave another end when it ran again.
+    NotSteady,
     NotRun,
 }
 

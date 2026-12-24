@@ -12,7 +12,7 @@ const SIGN_IN: [&str; 4] = [".npmrc", ".gitconfig", ".git-credentials", ".netrc"
 
 /// One commit in a folder of its own, with the packages of its own lock file.
 pub(crate) struct Prepared {
-    _checkout: DetachedCheckout,
+    checkout: DetachedCheckout,
     folder: TempFolder,
     root: PathBuf,
 }
@@ -29,7 +29,7 @@ impl Prepared {
         let checkout = DetachedCheckout::new(root, &folder.path().join("tree"), commit)?;
         let inner = checkout.path().join(git::prefix(root)?);
         let prepared = Prepared {
-            _checkout: checkout,
+            checkout,
             folder,
             root: inner,
         };
@@ -58,6 +58,10 @@ impl Prepared {
         }
         install.env("HOME", home);
         Ok(())
+    }
+
+    pub(crate) fn checkout(&self) -> &DetachedCheckout {
+        &self.checkout
     }
 
     pub(crate) fn root(&self) -> &Path {

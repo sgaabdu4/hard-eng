@@ -138,6 +138,16 @@ pub(crate) fn test_as_fix(file: &str) -> String {
     )
 }
 
+pub(crate) const HELD_TEST: &str = "the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code, or use the kind test when this test already failed at the base.";
+
+pub(crate) const NO_PRODUCT_FIX: &str = "proof.fixes names only stored snapshots, mocks and fixtures, and a change of them is no fix. Next step: name the files of the code that the fix changes.";
+
+pub(crate) fn played_regression(file: &str) -> String {
+    format!(
+        "Playwright runs {file}, and a regression row needs a test that bun test runs on the old code. Next step: write such a test for this row, or give it the kind journey."
+    )
+}
+
 pub(crate) const OWN_FAULT: &str = "no file of proof.fixes differs between the base and the head, so the fault came and went in this branch. Next step: use the kind test for this row, or give the right base.";
 
 pub(crate) const OLD_TEST_STANDS: &str = "the base holds this row with another test name or file, and a test of that name still stands there, so no run shows that this one catches the fault. Next step: name the test of the base again, or give this row the kind test.";
@@ -242,7 +252,7 @@ pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> Strin
             "the base holds this row with another test name, file or fixes, and it already holds the test. Next step: write the three in the row as the base has them, also when a file of proof.fixes is gone.".into()
         }
         Fault::TestNotNew => {
-            "the base already holds this test, so it did not catch the fault. Next step: add a new test that fails on the old code, or use the kind test when this test already failed at the base.".into()
+            HELD_TEST.into()
         }
         Fault::NoFixAfterStart => {
             "no commit after the one that adds the test changes a file of proof.fixes, so the test never ran on the old code. Next step: commit the test first and the fix after it. A commit in between without the test, or with a test file that does not parse, starts the count again: join it with the commit that puts the test back.".into()
@@ -307,6 +317,9 @@ fn replayed(run: Run) -> &'static str {
         Run::TimedOut => {
             "the test runs out of time, which does not show the fault. Next step: make the test fail by an expect."
         }
+        Run::NotSteady => {
+            "the test failed by its own check and ended in another way when it ran there again, so its result is chance. Next step: make the test give the same result each time, without a random value, the clock or a file outside the project."
+        }
         Run::FailedByTest | Run::NotRun => "the test has no result.",
     }
 }
@@ -324,7 +337,7 @@ fn now(run: Run, copies: &Digests) -> String {
             "the test report does not name the test. Next step: write its title as one plain text."
         }
         Run::TimedOut => "the test runs out of time. Next step: make it end in its time limit.",
-        Run::Passed | Run::NotRun => "the test has no result.",
+        Run::Passed | Run::NotSteady | Run::NotRun => "the test has no result.",
     }
     .to_owned()
 }

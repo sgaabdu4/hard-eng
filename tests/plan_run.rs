@@ -778,9 +778,7 @@ fn a_regression_row_that_no_work_can_prove_is_told_before_the_work() -> Tested {
         .says(1, &["row 1 (new): the base already holds this test"]);
     told(regression_row("new", TEST, NAME, old))?.says(
         1,
-        &[&format!(
-            "row 1 (new): proof.fixes names the test file {old}"
-        )],
+        &[&format!("row 1: proof.fixes names the test file {old}")],
     );
     let manifest = "{\"name\":\"t\",\"private\":true,\"workspaces\":[\"packages/*\"],\"devDependencies\":{\"@playwright/test\":\"1.0.0\"}}\n";
     let page = "packages/app/pay.spec.ts";
@@ -809,14 +807,14 @@ fn a_test_that_answers_in_another_way_each_time_proves_nothing() -> Tested {
     ])?;
     project.commit(&[(FIX, &format!("{BROKEN}// more\n"))])?;
     let told = project.plan("verify")?;
-    told.says(1, &["passed when it ran there again"]);
+    told.says(1, &["ended in another way when it ran there again"]);
     told.lacks(&["proved;"]);
 
     // Each run has a temporary folder of its own, so none finds what another one left there.
-    project.commit(&[(TEST, &with("`${tmpdir()}/warm`", NAME))])?;
-    project.commit(&[(FIX, &format!("{BROKEN}// again\n"))])?;
+    let project = Project::new("plan-warm-folder")?;
+    let test = with("`${tmpdir()}/warm`", NAME);
     project
-        .plan("verify")?
+        .proved_in(&test, &format!("{BROKEN}// more\n"))?
         .says(1, &["on the head the test fails"]);
     Ok(())
 }
@@ -1168,7 +1166,8 @@ fn an_unchanged_commit_is_answered_from_the_stored_proof_and_starts_no_test() ->
     project
         .proved_in(&test, FIXED)?
         .says(0, &["row 1 (total-is-kept): proved"]);
-    assert_eq!(runs(), 2);
+    // The old code two times, and the head.
+    assert_eq!(runs(), 3);
     project.plan("verify")?.says(
         0,
         &[
@@ -1177,14 +1176,14 @@ fn an_unchanged_commit_is_answered_from_the_stored_proof_and_starts_no_test() ->
             "This is the stored result; no test ran.",
         ],
     );
-    assert_eq!(runs(), 2);
+    assert_eq!(runs(), 3);
 
     git(&project.top, &["reset", "-q", "--soft", &project.base])?;
     project.commit(&[])?;
     project
         .plan("verify")?
         .says(0, &["This is the stored result; no test ran."]);
-    assert_eq!(runs(), 2, "one commit with the same files needs no new run");
+    assert_eq!(runs(), 3, "one commit with the same files needs no new run");
 
     project.write(&[(FIX, BROKEN)])?;
     project

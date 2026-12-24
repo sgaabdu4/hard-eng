@@ -4,7 +4,7 @@ use crate::git;
 use crate::graph;
 use crate::jobs;
 use crate::prepared::{Copies, Digests, Prepared};
-use crate::regression::{BaseFacts, CommitFacts, Run, Runs, State, prove};
+use crate::regression::{BaseFacts, CommitFacts, Run, Runs, Side, State, prove};
 use crate::report::{self, CaseEnd, Ended};
 use crate::test_calls::{self, Calls};
 use crate::verify::is_test_file;
@@ -271,6 +271,11 @@ pub(crate) fn run(
     Ok(answers)
 }
 
+fn has_failed(seen: &Seen) -> bool {
+    let is_failed = |case: &Ended| matches!(case.end, CaseEnd::Failed(_));
+    seen.as_ref().is_ok_and(|cases| cases.iter().any(is_failed))
+}
+
 fn did_not_start(answer: &Answer) -> bool {
     matches!(&answer.state, State::Failed(wrong) if wrong.iter().any(|(_, run)| *run == Run::DidNotStart))
 }
@@ -298,6 +303,10 @@ fn attempt(
         let mut runs = BTreeMap::new();
         let mut unbuilt = BTreeSet::new();
         let mut faults = Vec::new();
+        // The old code runs first, so no order of the commit IDs decides what the head finds.
+        let mut wanted: Vec<_> = wanted.into_iter().collect();
+        wanted.sort_by_key(|(commit, _)| *commit == head);
+        let mut again = BTreeMap::new();
         for (commit, files) in wanted {
             let program = bun.fresh_path()?;
             let start = |command| lease.output(command);
@@ -314,7 +323,19 @@ fn attempt(
                         }
                     }
                     unbuilt.extend(missing);
-                    run_files(prepared.root(), commit, bun, lease, &files)?
+                    let untracked = prepared.checkout().untracked()?;
+                    let seen = run_files(prepared.root(), commit, bun, lease, &files)?;
+                    let failed: BTreeSet<&str> = seen
+                        .iter()
+                        .filter(|(_, seen)| commit != head && has_failed(seen))
+                        .map(|(file, _)| *file)
+                        .collect();
+                    if !failed.is_empty() {
+                        prepared.checkout().restore(&untracked)?;
+                        let seen = run_files(prepared.root(), commit, bun, lease, &failed)?;
+                        again.insert(commit, seen);
+                    }
+                    seen
                 }
                 Err(error) => files
                     .iter()
@@ -332,6 +353,15 @@ fn attempt(
                     seen(&ask.commit, &ask.replay_file),
                     seen(head, &ask.head_file),
                 );
+                let steady = again
+                    .get(ask.commit.as_str())
+                    .and_then(|seen| seen.get(ask.replay_file.as_str()))
+                    .is_some_and(|seen| {
+                        matches!(seen, Ok(cases) if run_of(&ask.name, cases) == Ok(Run::FailedByTest))
+                    });
+                if answer.state == State::Proved && !steady {
+                    answer.state = State::Failed(vec![(Side::Replay, Run::NotSteady)]);
+                }
                 answer.copies = second.map(Copies::digests).unwrap_or_default();
                 if second.is_some() {
                     answer.built.clone_from(&unbuilt);
@@ -447,9 +477,13 @@ fn run_file(
         Some(file) => Some(format!("--config={}", git::path_text(&file)?)),
         None => None,
     };
+    // What a test leaves in the temporary folder does not reach the next run.
+    let own = out.path().join("tmp");
+    fs::create_dir(&own).map_err(work::io)?;
     let mut command = work::tool_command(&bun.fresh_path()?, folder);
     command
         .envs(work::TEST_ENV)
+        .env("TMPDIR", &own)
         .args(["test", "--no-install", "--reporter=junit"])
         .arg(format!("--reporter-outfile={}", git::path_text(&report)?))
         .args(settings)
