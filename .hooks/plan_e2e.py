@@ -76,7 +76,10 @@ def screen_job_errors(content: str, acceptance: str) -> list[str]:
         if not (
             len(cells) == len(JOB_HEAD)
             and all(cells)
-            and any(_holds(proof, words) for proof in proofs)
+            and any(
+                _holds(proof, words) or ("::" in words and f"`{words}`" in proof)
+                for proof in proofs
+            )
         ):
             errors.append(
                 "ux_reference: a role and job row needs a role, a job and two or "
