@@ -83,7 +83,14 @@ def path_words(words: list[str], directory: Path) -> set[int] | None:
     """The indexes of the words that name a test path; None when another word names an argument file, which can hold any option, or a path that the reader does not take. Pytest looks for its settings file only beside paths that exist, so each other word, such as the value of `--log-level`, changes nothing."""
     from zone_rerun import pytest_word_indexes
 
-    found, others = pytest_word_indexes(words, directory)
+    # A word too long for a file name is no path; a lookup of it is an error before Python 3.14.
+    known = [
+        word
+        if max(len(part.encode()) for part in word.split("::")[0].split("/")) < 256
+        else "-"
+        for word in words
+    ]
+    found, others = pytest_word_indexes(known, directory)
     unread = any(
         words[index].startswith("@")
         or (directory / words[index].split("::")[0]).exists()
@@ -160,7 +167,6 @@ def read_in_full(
             and path_words(settings, directory) is not None
         )
     except (OSError, ValueError):
-        # A word that is too long for a file name cannot be looked up as a path.
         return False
 
 
