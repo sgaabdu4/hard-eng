@@ -146,6 +146,9 @@ fn word(value: Option<&Value>, name: &str) -> Result<String, String> {
     text.ok_or_else(|| format!("{name} is not text"))
 }
 
+/// The tools that run a shell command. Claude Code before 2.1.314 does not name a monitor as `Bash`.
+const SHELLS: [&str; 3] = ["Bash", "Monitor", "PowerShell"];
+
 fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
     let heard = |words| Kind::Heard {
         words,
@@ -161,9 +164,14 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         "PostToolUse" if input.tool_name == "AskUserQuestion" => {
             heard(Words::Chosen(input.tool_response))
         }
-        "PreToolUse" if input.tool_name == "Bash" => Kind::Guard {
+        // A monitor of a WebSocket has no command.
+        "PreToolUse" if input.tool_name == "Monitor" && input.tool_input["ws"].is_object() => {
+            return Ok(None);
+        }
+        "PreToolUse" if SHELLS.contains(&input.tool_name.as_str()) => Kind::Guard {
             command: word(input.tool_input.get("command"), "tool_input.command")?,
-            in_background: input.tool_input["run_in_background"] == true,
+            in_background: input.tool_name == "Monitor"
+                || input.tool_input["run_in_background"] == true,
         },
         "PreToolUse" if input.tool_name == "AskUserQuestion" => match input.agent_id {
             None => Kind::Card(input.tool_input),

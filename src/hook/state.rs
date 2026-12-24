@@ -68,6 +68,12 @@ impl Slot {
         fs::read_to_string(self.0.as_ref()?).ok()
     }
 
+    /// When it was written, in seconds since 1970.
+    pub(super) fn written(&self) -> Option<u64> {
+        let at = fs::metadata(self.0.as_ref()?).ok()?.modified().ok()?;
+        Some(at.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs())
+    }
+
     pub(super) fn keep(&self, state: &str) -> bool {
         let Some(path) = &self.0 else {
             return false;

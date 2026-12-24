@@ -2016,6 +2016,30 @@ pub fn merge_base(root: &Path, a: &str, b: &str) -> Result<String, MergeBaseErro
     }
 }
 
+/// Where the base branch stood before the first push of this clone since `since`, or `start` when
+/// that push made the branch. None when no push moved it: the commits of a fetch are of others.
+pub(crate) fn before_push(root: &Path, branch: &str, since: u64, start: &str) -> Option<String> {
+    let name = format!("refs/remotes/origin/{branch}");
+    let form = "--format=%H%x00%gd%x00%gs";
+    let args = ["reflog", "show", "--date=unix", form, &name, "--"];
+    let text = git(root, &args, None).ok()?;
+    let mut before = None;
+    let mut is_after_push = false;
+    for line in utf8(&text).ok()?.lines() {
+        let mut parts = line.splitn(3, '\0');
+        let (commit, at, how) = (parts.next()?, parts.next()?, parts.next()?);
+        if is_after_push {
+            before = Some(commit.to_owned());
+        }
+        let time = at.rsplit_once("@{")?.1.trim_end_matches('}');
+        is_after_push = how == "update by push" && time.parse::<u64>().ok()? >= since;
+    }
+    if is_after_push {
+        before = Some(start.to_owned());
+    }
+    before
+}
+
 /// An empty list: the two commits share no commit.
 fn merge_bases(mut command: Command, a: &str, b: &str) -> Result<Vec<String>, GitError> {
     let args = ["merge-base", "--all", a, b];

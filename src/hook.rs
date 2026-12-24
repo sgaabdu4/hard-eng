@@ -284,14 +284,19 @@ fn fetch_step(branch: &str) -> String {
     }
 }
 
-/// The merge base of the branch, and HEAD.
-fn base_commit(root: &Path) -> Result<(String, String), NoBase> {
+struct Base {
+    branch: String,
+    merge_base: String,
+    head: String,
+}
+
+fn base_commit(root: &Path) -> Result<Base, NoBase> {
     let fault = |error: GitError| stepped(&error.0);
     let branch = base_branch(root)?;
     let remote = branch
         .as_ref()
         .and_then(|branch| git::resolve(root, &format!("refs/remotes/origin/{branch}")).ok());
-    let (Some(branch), Some(remote)) = (&branch, remote) else {
+    let (Some(branch), Some(remote)) = (branch.clone(), remote) else {
         if !git::has_origin(root).map_err(fault)? {
             return Err(NoBase::NoOrigin);
         }
@@ -319,7 +324,11 @@ fn base_commit(root: &Path) -> Result<(String, String), NoBase> {
         _ if git::is_shallow(root) => format!("HEAD and `origin/{branch}` share no commit in this shallow clone. Next step: run `git fetch --unshallow origin`."),
         _ => format!("HEAD and `origin/{branch}` share no commit. Next step: start your branch from the base with `git switch -c <your branch> {base}`, and bring your changes to it."),
     })?;
-    Ok((merge_base, head))
+    Ok(Base {
+        branch,
+        merge_base,
+        head,
+    })
 }
 
 /// The commit at which the session started, when the branch held commits of its own then and HEAD still has it.
@@ -327,6 +336,15 @@ fn started_at(root: &Path, start: &str, base: &str, head: &str) -> Option<String
     let follows = |a: &str, b: &str| git::merge_base(root, a, b).is_ok_and(|found| found == a);
     let is_held = start != base && (start == head || follows(start, head) && follows(base, start));
     is_held.then(|| start.to_owned())
+}
+
+/// The merge base before the session pushed to the base branch, which moved it onto the own commits.
+fn before_push(root: &Path, start: &str, since: Option<u64>, base: &Base) -> Option<String> {
+    if start == base.merge_base {
+        return None;
+    }
+    let before = git::before_push(root, &base.branch, since?, start)?;
+    git::merge_base(root, &before, &base.head).ok()
 }
 
 /// A digest of what failed, without the parts that vary from run to run.
@@ -422,7 +440,8 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     };
     progress.note(&root, None);
     let tree = git::TreeHasher::new(&root).hash().ok();
-    let began = Slot::start(&event.session).read().unwrap_or_default();
+    let start = Slot::start(&event.session);
+    let began = start.read().unwrap_or_default();
     let (began_tree, began_commit) = match began.split_once(' ') {
         Some((tree, commit)) => (tree, Some(commit)),
         None => (began.as_str(), None),
@@ -441,7 +460,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         });
     }
     let tree = tree.unwrap_or_else(|| "no tree".into());
-    let (merge_base, head) = match base_commit(&root) {
+    let mut found = match base_commit(&root) {
         Ok(found) => found,
         Err(NoBase::NoOrigin) => {
             return Some(Failure {
@@ -460,7 +479,19 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
             });
         }
     };
-    let began = began_commit.and_then(|start| started_at(&root, start, &merge_base, &head));
+    let held = |found: &Base| {
+        let (base, head) = (&found.merge_base, &found.head);
+        began_commit.and_then(|start| started_at(&root, start, base, head))
+    };
+    let mut began = held(&found);
+    if began.is_none()
+        && let Some(commit) = began_commit
+        && let Some(before) = before_push(&root, commit, start.written(), &found)
+    {
+        found.merge_base = before;
+        began = held(&found);
+    }
+    let merge_base = found.merge_base;
     let whole = began.is_some().then(|| merge_base.clone());
     let base = began.unwrap_or(merge_base);
     progress.note(&root, Some(&base));
