@@ -1,0 +1,287 @@
+use super::{CONFIG, OPTIONS};
+use crate::git;
+use crate::key::{Repair, Unnamed};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Component, Path, PathBuf};
+use url::Url;
+use yaml_serde::Value;
+
+pub(super) fn there(path: &Path) -> bool {
+    !matches!(fs::symlink_metadata(path), Err(e) if e.kind() == ErrorKind::NotFound)
+}
+
+fn hidden(rest: &Path) -> bool {
+    rest.components().any(
+        |part| matches!(part, Component::Normal(name) if name.as_encoded_bytes().starts_with(b".")),
+    )
+}
+
+/// The packages of the list that Dart finds first, from the app up the folders.
+pub(super) struct Packages {
+    /// Each package folder as the list names it, with its real folder.
+    pub(super) roots: BTreeMap<PathBuf, PathBuf>,
+    real: BTreeSet<PathBuf>,
+    libraries: BTreeMap<String, Url>,
+    top: PathBuf,
+}
+
+impl Packages {
+    pub(super) fn read(app: &Path, top: &Path) -> Result<Self, String> {
+        let holder = app
+            .ancestors()
+            .find(|dir| there(&dir.join(CONFIG)))
+            .ok_or_else(|| format!("no {CONFIG}. Run `dart pub get`"))?;
+        let name = git::shown(&holder.join(CONFIG));
+        if !holder.starts_with(top) {
+            return Err(format!("{name} lies above the repository"));
+        }
+        let bytes = git::read_project_file(holder, CONFIG)
+            .ok_or_else(|| format!("{name} is no regular file of the project"))?;
+        let config: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| format!("{name}: {e}"))?;
+        if config["configVersion"] != 2 {
+            return Err("unsupported package config".into());
+        }
+        let base = Url::from_file_path(holder.join(CONFIG)).map_err(|()| CONFIG)?;
+        let mut roots = BTreeMap::new();
+        let mut libraries = BTreeMap::new();
+        for entry in config["packages"].as_array().ok_or("no package list")? {
+            let uri = base
+                .join(entry["rootUri"].as_str().ok_or("missing package root")?)
+                .map_err(|e| e.to_string())?;
+            let dir = uri.to_file_path().map_err(|()| "non-file package root")?;
+            let real = dir
+                .canonicalize()
+                .ok()
+                .filter(|real| real.is_dir())
+                .ok_or_else(|| format!("missing package root {}", git::shown(&dir)))?;
+            let name = entry["name"].as_str().ok_or("missing package name")?;
+            let base = Url::from_directory_path(&dir).map_err(|()| CONFIG)?;
+            let library = match entry.get("packageUri") {
+                Some(value) => base
+                    .join(value.as_str().ok_or(CONFIG)?)
+                    .map_err(|e| e.to_string())?,
+                None => base,
+            };
+            let library = library.to_file_path().map_err(|()| CONFIG)?;
+            if !library.starts_with(&dir) || library.starts_with(dir.join(".git")) {
+                return Err(format!("package library outside {}", git::shown(&dir)));
+            }
+            let library = Url::from_directory_path(library).map_err(|()| CONFIG)?;
+            if libraries.insert(name.to_owned(), library).is_some() {
+                return Err(format!("duplicate package {name}"));
+            }
+            roots.insert(dir, real);
+        }
+        if !roots.contains_key(app) {
+            return Err("package config omits the app".into());
+        }
+        Ok(Self {
+            real: roots.values().cloned().collect(),
+            roots,
+            libraries,
+            top: top.to_owned(),
+        })
+    }
+
+    /// The real package folders outside the repository.
+    pub(super) fn outside(&self) -> impl Iterator<Item = &PathBuf> {
+        self.real.iter().filter(|dir| !dir.starts_with(&self.top))
+    }
+
+    /// A place counts only when its real path lies in a folder that the key covers.
+    pub(super) fn covered(&self, path: &Path) -> bool {
+        path.canonicalize().is_ok_and(|real| {
+            real.ancestors()
+                .filter(|dir| *dir == self.top || self.real.contains(*dir))
+                .any(|dir| !real.starts_with(dir.join(".git")))
+        })
+    }
+
+    pub(super) fn resolve(&self, file: &Path, uri: &str) -> Option<PathBuf> {
+        let url = if let Some(spec) = uri.strip_prefix("package:") {
+            let (name, path) = spec.split_once('/')?;
+            self.libraries.get(name)?.join(path).ok()?
+        } else {
+            Url::from_file_path(file).ok()?.join(uri).ok()?
+        };
+        let path = url.to_file_path().ok()?;
+        (!path.components().any(|part| part == Component::ParentDir)).then_some(path)
+    }
+
+    /// Dart enters no folder below a package whose name starts with a dot, so a link there is not followed.
+    pub(super) fn unread_link(&self, link: &Path) -> bool {
+        let Some(root) = link
+            .ancestors()
+            .skip(1)
+            .find(|dir| *dir == self.top || self.holds(dir))
+        else {
+            return false;
+        };
+        link.strip_prefix(root).is_ok_and(hidden)
+            && !link.ends_with(".dart_tool")
+            && !link.ends_with(CONFIG)
+    }
+
+    fn holds(&self, dir: &Path) -> bool {
+        self.roots.contains_key(dir) || self.real.contains(dir)
+    }
+
+    /// Dart can give the names in such a package another meaning than the list of the app does.
+    pub(super) fn nested(&self, file: &Path, app: &Path, markers: &[&str]) -> Result<(), String> {
+        for dir in file.ancestors().skip(1) {
+            let inside = dir.starts_with(app) && dir != app;
+            let listed = self.holds(dir);
+            if dir == app || !inside && (listed || dir.starts_with(&self.top)) {
+                break;
+            }
+            for name in markers {
+                let marker = dir.join(name);
+                if there(&marker) && !(listed && *name == "pubspec.yaml") {
+                    return Err(format!(
+                        "{} is under a nested package at {}",
+                        git::shown(file),
+                        git::shown(&marker)
+                    ));
+                }
+            }
+            if listed {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    fn settings(&self, path: &Path, chain: &mut BTreeSet<PathBuf>) -> Result<Value, Unnamed> {
+        let shown = git::shown(path);
+        if !chain.insert(path.to_owned()) {
+            return Err(Repair::Read.refuse(format!("{shown} includes itself")));
+        }
+        let bytes = fs::read(path)
+            .map_err(|e| Repair::Read.refuse(format!("{shown} cannot be read: {e}")))?;
+        let settings: Value = yaml_serde::from_slice(&bytes)
+            .map_err(|_| Repair::Read.refuse(format!("{shown} cannot be read as YAML")))?;
+        for layer in layers(&settings) {
+            let parts = layer.get("analyzer").map(layers).unwrap_or_default();
+            for part in std::iter::once(layer).chain(parts) {
+                if let Some(name) = part.get("plugins").and_then(plugin) {
+                    return Err(
+                        Repair::Read.refuse(format!("the analyzer plugin {name} in {shown}"))
+                    );
+                }
+            }
+            for value in list(layer.get("include")) {
+                let uri = value.as_str().ok_or_else(|| {
+                    Repair::Read.refuse(format!("an include in {shown} is no text"))
+                })?;
+                let target = self
+                    .resolve(path, uri)
+                    .filter(|target| target.is_file() && self.covered(target))
+                    .ok_or_else(|| {
+                        Repair::ProjectFile.refuse(format!("unresolved include {uri} in {shown}"))
+                    })?;
+                self.settings(&target, chain)?;
+            }
+        }
+        chain.remove(path);
+        Ok(settings)
+    }
+}
+
+fn list(value: Option<&Value>) -> &[Value] {
+    match value {
+        None | Some(Value::Null) => &[],
+        Some(Value::Sequence(values)) => values,
+        Some(value) => std::slice::from_ref(value),
+    }
+}
+
+/// Dart reads `<<` as a plain key. What it names is judged too, so no reader of merges can see more.
+fn layers(value: &Value) -> Vec<&Value> {
+    let mut found = vec![value];
+    let mut at = 0;
+    while let Some(layer) = found.get(at) {
+        found.extend(list(layer.get("<<")));
+        at += 1;
+    }
+    found
+}
+
+fn plugin(value: &Value) -> Option<String> {
+    let first = match value {
+        Value::Null => return None,
+        Value::Sequence(names) => names.first()?,
+        Value::Mapping(names) => names.keys().next()?,
+        name => name,
+    };
+    Some(first.as_str().unwrap_or("without a name").to_owned())
+}
+
+/// The part of the app that the analyzer reads by itself.
+pub(super) struct Scope {
+    app: PathBuf,
+    excluded: Vec<PathBuf>,
+}
+
+impl Scope {
+    pub(super) fn read(app: &Path, packages: &Packages) -> Result<Self, Unnamed> {
+        let mut scope = Self {
+            app: app.to_owned(),
+            excluded: Vec::new(),
+        };
+        let Some(path) = app
+            .ancestors()
+            .map(|dir| dir.join(OPTIONS))
+            .find(|path| there(path))
+        else {
+            return Ok(scope);
+        };
+        if !path.starts_with(&packages.top) {
+            return Err(Repair::ProjectFile
+                .refuse(format!("{} lies above the repository", git::shown(&path))));
+        }
+        let settings = packages.settings(&path, &mut BTreeSet::new())?;
+        let exclude = settings
+            .get("analyzer")
+            .and_then(|analyzer| analyzer.get("exclude"));
+        for pattern in list(exclude).iter().filter_map(Value::as_str) {
+            if let Some(folder) = pattern.strip_suffix("/**")
+                && plain(folder)
+            {
+                let folder = path.with_file_name(folder);
+                if folder.starts_with(app) && folder != app {
+                    scope.excluded.push(folder);
+                }
+            }
+        }
+        Ok(scope)
+    }
+
+    pub(super) fn reads(&self, path: &Path) -> bool {
+        path.strip_prefix(&self.app).is_ok_and(|rest| !hidden(rest))
+            && !self.excluded.iter().any(|dir| path.starts_with(dir))
+    }
+
+    /// The file that counts for the app itself was judged before.
+    pub(super) fn judge(&self, path: &Path, packages: &Packages) -> Result<(), Unnamed> {
+        if !path.ends_with(OPTIONS) || !self.reads(path) || path.parent() == Some(&self.app) {
+            return Ok(());
+        }
+        packages
+            .nested(path, &self.app, &[CONFIG])
+            .map_err(|why| Repair::ProjectFile.refuse(why))?;
+        packages.settings(path, &mut BTreeSet::new()).map(drop)
+    }
+}
+
+/// A pattern of names alone means the same folder in each reader of globs.
+fn plain(folder: &str) -> bool {
+    folder.split('/').all(|name| {
+        !matches!(name, "" | "." | "..")
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    })
+}

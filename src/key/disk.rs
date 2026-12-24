@@ -15,6 +15,9 @@ pub(crate) use settings::{Packages, Verdicts, refuses_all};
 const FILE_BATCH: usize = 256;
 const READS: usize = 20;
 
+/// Says of a link that leaves the folder if its text and target path are all that counts.
+type Unread<'a> = &'a (dyn Fn(&Path) -> bool + Sync);
+
 pub(crate) struct Disk {
     pub(super) digest: String,
     pub(super) files: usize,
@@ -288,6 +291,7 @@ impl Disk {
             root: &root,
             prefix,
             checkouts: Some(common.canonicalize().unwrap_or(common).join("worktrees")),
+            unread: &|_| false,
         };
         Self::tree(&place, store)
     }
@@ -369,9 +373,14 @@ impl Disk {
     pub(crate) fn directory(
         root: &Path,
         store: Option<&Store>,
+        unread: Unread<'_>,
         validate: impl FnMut(&Path) -> Result<(), Unnamed>,
     ) -> Result<String, Unnamed> {
-        Self::scan(&Scope::plain(root), store, validate).map(|(disk, _)| disk.digest)
+        let place = Scope {
+            unread,
+            ..Scope::plain(root)
+        };
+        Self::scan(&place, store, validate).map(|(disk, _)| disk.digest)
     }
 
     fn scan(
@@ -484,6 +493,7 @@ pub(super) struct Scope<'a> {
     pub(super) prefix: &'a Path,
     /// Where Git keeps the linked checkouts of the repository. Without it each nested repository is refused.
     pub(super) checkouts: Option<PathBuf>,
+    pub(super) unread: Unread<'a>,
 }
 
 enum Nested {
@@ -503,6 +513,7 @@ impl<'a> Scope<'a> {
             root,
             prefix: Path::new(""),
             checkouts: None,
+            unread: &|_| false,
         }
     }
 
@@ -606,24 +617,33 @@ fn walk(
             } else {
                 "R3"
             };
-            let target = entry.path().canonicalize().map_err(|_| {
-                Repair::Link.refuse(format!("{rule}: the link {path} points at nothing"))
-            })?;
+            let target = entry.path().canonicalize().ok();
             let link = fs::read_link(entry.path()).map_err(error)?;
             let link = text_of(&link)?;
-            if is_interpreter(&root.join(dir), &name) && !target.starts_with(root) {
-                format!("interpreter {link:?} {target:?} {:?}", Stat::read(&target)?)
-            } else {
-                let inside = target
-                    .strip_prefix(root)
-                    .ok()
-                    .filter(|target| crate::plain::is_inside(target))
-                    .ok_or_else(|| {
-                        Repair::Link.refuse(format!(
-                            "{rule}: the link {path} points outside the project"
-                        ))
-                    })?;
-                format!("link {link:?} {inside:?}")
+            let inside = target
+                .as_ref()
+                .and_then(|target| target.strip_prefix(root).ok())
+                .filter(|target| crate::plain::is_inside(target));
+            match (inside, &target) {
+                (Some(inside), _) => format!("link {link:?} {inside:?}"),
+                (None, _) if (place.unread)(&entry.path()) => {
+                    format!("link {link:?} outside {target:?}")
+                }
+                (None, Some(target))
+                    if is_interpreter(&root.join(dir), &name) && !target.starts_with(root) =>
+                {
+                    format!("interpreter {link:?} {target:?} {:?}", Stat::read(target)?)
+                }
+                (None, None) => {
+                    return Err(
+                        Repair::Link.refuse(format!("{rule}: the link {path} points at nothing"))
+                    );
+                }
+                (None, Some(_)) => {
+                    return Err(Repair::Link.refuse(format!(
+                        "{rule}: the link {path} points outside the project"
+                    )));
+                }
             }
         } else if kind.is_file() {
             String::new()
@@ -856,7 +876,8 @@ mod tests {
         }
         symlink("one", root.join("current"))?;
         let store = super::Store::new(folder.path().join("store"));
-        let digest = |cache| super::Disk::directory(&root, cache, |_| Ok(())).map_err(|e| e.0);
+        let digest =
+            |cache| super::Disk::directory(&root, cache, &|_| false, |_| Ok(())).map_err(|e| e.0);
         let first = digest(Some(&store))?;
         store.save_report(&first, b"pass")?;
         let path = store.stats(&root);
@@ -933,7 +954,8 @@ mod tests {
         let file = root.join(&late.path);
         let time = fs::metadata(&file)?.modified()?;
         let store = super::Store::new(folder.path().join("store"));
-        let digest = |cache| super::Disk::directory(&root, cache, |_| Ok(())).map_err(|e| e.0);
+        let digest =
+            |cache| super::Disk::directory(&root, cache, &|_| false, |_| Ok(())).map_err(|e| e.0);
         let first = digest(Some(&store))?;
         let path = store.stats(&root);
         let mut index = Index::load(&path).ok_or("missing index")?;
