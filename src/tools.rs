@@ -8,7 +8,7 @@ use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use ureq::tls::{Certificate, RootCerts, TlsConfig};
 
 const LOCK_TEXT: &str = include_str!("../tools.lock.json");
@@ -368,6 +368,66 @@ pub fn follow(
     Err(ToolsError::TooManyRedirects(url.to_owned()))
 }
 
+/// Why one try to download a file failed.
+#[derive(Debug)]
+pub struct Refused {
+    pub error: ToolsError,
+    /// A later try can work: the server is busy, or the connection was cut.
+    pub is_passing: bool,
+    /// How long the server asks to wait.
+    pub wait: Option<Duration>,
+}
+
+impl From<ToolsError> for Refused {
+    fn from(error: ToolsError) -> Self {
+        Self {
+            error,
+            is_passing: false,
+            wait: None,
+        }
+    }
+}
+
+/// The waits between the tries. Several jobs of one run ask a server in the same second.
+const WAITS: [Duration; 5] = [
+    Duration::from_millis(500),
+    Duration::from_secs(1),
+    Duration::from_secs(2),
+    Duration::from_secs(4),
+    Duration::from_secs(8),
+];
+const LONGEST_WAIT: Duration = Duration::from_secs(60);
+const DOWNLOAD_LIMIT: Duration = Duration::from_secs(600);
+
+/// Tries again after a refusal that can pass. The last refusal is the answer.
+pub fn tried(
+    pause: &mut dyn FnMut(Duration),
+    attempt: &mut dyn FnMut() -> Result<Vec<u8>, Refused>,
+) -> Result<Vec<u8>, ToolsError> {
+    for wait in WAITS {
+        match attempt() {
+            Ok(bytes) => return Ok(bytes),
+            Err(refused) if !refused.is_passing => return Err(refused.error),
+            Err(refused) => pause(refused.wait.unwrap_or(wait).clamp(wait, LONGEST_WAIT)),
+        }
+    }
+    attempt().map_err(|refused| refused.error)
+}
+
+fn is_cut(error: &ureq::Error) -> bool {
+    use io::ErrorKind::{BrokenPipe, ConnectionAborted, ConnectionReset, UnexpectedEof};
+    let ureq::Error::Io(error) = error else {
+        return false;
+    };
+    [
+        BrokenPipe,
+        ConnectionAborted,
+        ConnectionReset,
+        UnexpectedEof,
+    ]
+    .contains(&error.kind())
+}
+
 fn certificates_in(path: &Path) -> Result<Vec<Certificate<'static>>, ToolsError> {
     let refused = |reason: String| ToolsError::BadCertificates {
         path: crate::git::shown(path),
@@ -409,7 +469,6 @@ impl Fetch for Https {
             .https_only(true)
             .max_redirects(0)
             .http_status_as_error(false)
-            .timeout_global(Some(Duration::from_secs(600)))
             .user_agent(concat!("hard-eng/", env!("CARGO_PKG_VERSION")));
         if let Some(path) = &named {
             let roots = RootCerts::new_with_certs(&certificates_in(path)?);
@@ -420,15 +479,24 @@ impl Fetch for Https {
             format!("; only the certificates in {path}, named by {CERTIFICATE_FILE}, are trusted")
         });
         let agent: ureq::Agent = config.build().into();
-        follow(url, &mut |current| {
+        let start = Instant::now();
+        let mut passing = None;
+        let hop = |current: &str, passing: &mut Option<Option<Duration>>| {
             let fail = |reason: String| ToolsError::Fetch {
                 url: current.to_owned(),
                 reason,
             };
+            let left = DOWNLOAD_LIMIT.saturating_sub(start.elapsed());
             let mut response = agent
                 .get(current)
+                .config()
+                .timeout_global(Some(left))
+                .build()
                 .call()
-                .map_err(|error| fail(format!("{error}{trusted}")))?;
+                .map_err(|error| {
+                    *passing = is_cut(&error).then_some(None);
+                    fail(format!("{error}{trusted}"))
+                })?;
             let status = response.status().as_u16();
             match status {
                 301 | 302 | 303 | 307 | 308 => {
@@ -445,9 +513,26 @@ impl Fetch for Https {
                     .limit(MAX_DOWNLOAD)
                     .read_to_vec()
                     .map(Hop::Body)
-                    .map_err(|error| fail(error.to_string())),
-                other => Err(fail(format!("the server answered {other}"))),
+                    .map_err(|error| {
+                        *passing = is_cut(&error).then_some(None);
+                        fail(error.to_string())
+                    }),
+                other => {
+                    let asked = response.headers().get("retry-after");
+                    let asked = asked.and_then(|value| value.to_str().ok()?.trim().parse().ok());
+                    let is_busy = other == 429 || (500..600).contains(&other);
+                    *passing = is_busy.then_some(asked.map(Duration::from_secs));
+                    Err(fail(format!("the server answered {other}")))
+                }
             }
+        };
+        tried(&mut std::thread::sleep, &mut || {
+            passing = None;
+            follow(url, &mut |current| hop(current, &mut passing)).map_err(|error| Refused {
+                error,
+                is_passing: passing.is_some() && start.elapsed() < DOWNLOAD_LIMIT,
+                wait: passing.flatten(),
+            })
         })
     }
 }
