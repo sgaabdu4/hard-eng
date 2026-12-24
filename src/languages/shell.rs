@@ -1,13 +1,17 @@
-use super::{Files, Run, Told, Tools, agrees, report, switch_offs};
+use super::{Files, Run, Told, Tools, agrees, is_in_pack, report, switch_offs, text_of};
 use crate::git;
 use crate::report::Location;
-use crate::work::{CheckError, path_args};
+use crate::work::{CheckError, has_modules_folder, path_args};
 use serde::Deserialize;
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::ffi::OsStr;
+use std::path::{Component, Path, PathBuf};
 
 pub(super) const TOOL: &str = "shellcheck";
 const ENDINGS: [&str; 4] = ["sh", "bash", "dash", "ksh"];
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "ksh", "busybox"];
+const UNREAD_SHELLS: [&str; 6] = ["zsh", "fish", "csh", "tcsh", "nu", "pwsh"];
+const NOT_FOLLOWED: u32 = 1091;
 
 /// The scripts that Gradle and Maven write into a project and write again at each update, with words of their first comment.
 const WRITTEN: [(&str, &str); 3] = [
@@ -29,31 +33,39 @@ pub(super) fn is_written(path: &str, text: &str) -> bool {
     })
 }
 
-/// By its ending, or by its first line when the name has none.
+fn has_ending(path: &str) -> bool {
+    let ending = Path::new(path).extension().and_then(OsStr::to_str);
+    ending.is_some_and(|ending| ENDINGS.iter().any(|one| ending.eq_ignore_ascii_case(one)))
+}
+
+/// By its first line, or by its ending when that line names no program.
 pub(super) fn is_script(root: &Path, path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    match name.rsplit_once('.') {
-        Some((stem, ending)) if !stem.is_empty() => ENDINGS.contains(&ending),
-        _ => git::read_project_file(root, path).is_some_and(|bytes| starts_a_shell(&bytes)),
+    let bytes = git::read_project_file(root, path).unwrap_or_default();
+    match program(&bytes) {
+        Some(name) if SHELLS.contains(&name.as_str()) => true,
+        Some(name) if UNREAD_SHELLS.contains(&name.as_str()) => false,
+        _ => has_ending(path),
     }
 }
 
-fn starts_a_shell(bytes: &[u8]) -> bool {
-    let line = bytes.split(|byte| *byte == b'\n').next();
-    let line = line.and_then(|line| line.strip_prefix(b"#!"));
-    let Some(line) = line.and_then(|line| std::str::from_utf8(line).ok()) else {
-        return false;
-    };
+/// The script names a program that ShellCheck does not read.
+pub(super) fn is_unread(root: &Path, path: &str) -> bool {
+    let bytes = git::read_project_file(root, path).unwrap_or_default();
+    program(&bytes).is_some_and(|name| UNREAD_SHELLS.contains(&name.as_str()))
+}
+
+/// The program in the first line of a script.
+fn program(bytes: &[u8]) -> Option<String> {
+    let line = bytes.split(|byte| *byte == b'\n').next()?;
+    let line = std::str::from_utf8(line.strip_prefix(b"#!")?).ok()?;
     let program = |word: &str| word.rsplit('/').next().unwrap_or(word).to_owned();
     let mut words = line.split_whitespace().map(program);
-    let first = words.next().unwrap_or_default();
+    let first = words.next()?;
     let is_option = |word: &String| word.starts_with('-') || word.contains('=');
-    let started = if first == "env" {
-        words.find(|word| !is_option(word)).unwrap_or_default()
-    } else {
-        first
-    };
-    SHELLS.contains(&started.as_str())
+    if first == "env" {
+        return words.find(|word| !is_option(word));
+    }
+    Some(first)
 }
 
 #[derive(Deserialize)]
@@ -69,11 +81,98 @@ struct Comment {
     message: String,
 }
 
+/// A deleted script can be the source of another one, which then ends at that line.
+pub(super) fn is_wanted(root: &Path, path: &str) -> bool {
+    is_script(root, path) || !root.join(path).exists() && has_ending(path)
+}
+
+/// The file that ShellCheck could not open, as the script names it.
+fn unopened(one: &Comment) -> Option<&str> {
+    let rest = one.message.strip_prefix("Not following: ")?;
+    let is_one = one.code == NOT_FOLLOWED;
+    is_one.then(|| rest.split(": ").next().unwrap_or(rest))
+}
+
+/// A file that Git ignores or that lies outside is on one machine and not on the next one, so its absence says nothing about the script.
+fn is_of_machine(root: &Path, one: &Comment, named: &str) -> Result<bool, CheckError> {
+    let script = &one.file;
+    let text = text_of(root, script).unwrap_or_default();
+    let line = text.lines().nth(one.line.saturating_sub(1) as usize);
+    // ShellCheck tells the rest of the path only.
+    if line.is_some_and(|line| line.contains("$HOME/") || line.contains("${HOME}/")) {
+        return Ok(true);
+    }
+    let folder = Path::new(script).parent().unwrap_or(Path::new(""));
+    let mut inside = false;
+    for start in [Path::new(""), folder] {
+        let Some(path) = inner(&start.join(named)) else {
+            continue;
+        };
+        inside = true;
+        if git::is_ignored(root, &path)? {
+            return Ok(true);
+        }
+    }
+    Ok(!inside)
+}
+
+/// A script names another one from its own folder or from the root, so the last parts have to fit.
+fn ends_with(path: &str, named: &str) -> bool {
+    let named: PathBuf = Path::new(named)
+        .components()
+        .filter(|part| matches!(part, Component::Normal(_)))
+        .collect();
+    named.components().next().is_some() && Path::new(path).ends_with(named)
+}
+
+/// The path with no `..`, or none when it leads out of the project.
+fn inner(path: &Path) -> Option<PathBuf> {
+    let mut found = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::Normal(name) => found.push(name),
+            Component::CurDir => {}
+            Component::ParentDir if found.pop() => {}
+            _ => return None,
+        }
+    }
+    Some(found)
+}
+
+/// The scripts that did not change and that name a deleted one.
+fn callers(run: &Run<'_>, gone: &[&String], judged: &BTreeSet<&String>) -> Vec<String> {
+    let names: BTreeSet<&str> = gone
+        .iter()
+        .map(|path| path.rsplit('/').next().unwrap_or(path))
+        .collect();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    let all = run.files(|path| !has_modules_folder(path) && !is_in_pack(path));
+    let names_one = |path: &String| {
+        text_of(run.root, path).is_some_and(|text| names.iter().any(|name| text.contains(name)))
+    };
+    let others = all.into_iter().filter(|path| !judged.contains(path));
+    others
+        .filter(|path| is_script(run.root, path) && names_one(path))
+        .collect()
+}
+
 pub(super) fn judge(
     run: &Run<'_>,
     files: &Files,
     tools: &mut Tools<'_, '_>,
 ) -> Result<Told, CheckError> {
+    let (own, gone): (Vec<&String>, Vec<&String>) = files
+        .judged
+        .iter()
+        .partition(|path| git::is_project_file(run.root, path));
+    let own: BTreeSet<&String> = own.into_iter().collect();
+    let callers = callers(run, &gone, &own);
+    let all: Vec<String> = own.iter().copied().cloned().chain(callers).collect();
+    if all.is_empty() {
+        return Ok(Told::default());
+    }
     let mut command = tools.command(TOOL, run.root)?;
     command
         .args([
@@ -82,7 +181,7 @@ pub(super) fn judge(
             "--source-path=SCRIPTDIR",
             "--format=json1",
         ])
-        .args(path_args(&files.judged));
+        .args(path_args(&all));
     let output = tools.output(TOOL, command)?;
     let (found, raw) = match report::<Report>(TOOL, &output, &[0, 1]) {
         Ok(read) => read,
@@ -91,17 +190,24 @@ pub(super) fn judge(
     if let Err(why) = agrees(TOOL, &output, found.comments.len()) {
         return Ok(Told::fault(why));
     }
-    let mut findings: Vec<Location> = found
-        .comments
-        .into_iter()
-        .map(|one| Location {
-            file: one.file,
-            line: Some(one.line),
-            rule: Some(format!("SC{}", one.code)),
-            message: Some(one.message),
-        })
-        .collect();
-    findings.extend(switch_offs::added_in_shell(run, files));
+    let is_gone = |named: &str| gone.iter().any(|path| ends_with(path, named));
+    let mut findings = Vec::new();
+    for one in found.comments {
+        let is_own = own.contains(&one.file);
+        let is_kept = match unopened(&one) {
+            Some(named) => is_gone(named) || is_own && !is_of_machine(run.root, &one, named)?,
+            None => is_own,
+        };
+        if is_kept {
+            findings.push(Location {
+                file: one.file,
+                line: Some(one.line),
+                rule: Some(format!("SC{}", one.code)),
+                message: Some(one.message),
+            });
+        }
+    }
+    findings.extend(switch_offs::added_in_shell(run, files)?);
     Ok(Told {
         findings,
         reports: vec![raw],

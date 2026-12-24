@@ -18,6 +18,8 @@ pub(crate) const START: &str = "not judged by ";
 pub(crate) const UNREAD: &str = "not read: ";
 const NO_TYPES_OR_TESTS: &str = "types or tests";
 pub(crate) const NO_JOB: &str = "any job";
+const NO_OWN_JOB: &str = "any job for its language";
+const SHELL: &str = "Shell";
 const TYPED: [&str; 4] = ["ts", "tsx", "mts", "cts"];
 
 const LANGUAGES: [(&str, &[&str]); 16] = [
@@ -30,10 +32,10 @@ const LANGUAGES: [(&str, &[&str]); 16] = [
     ("Java", &["java"]),
     ("Kotlin", &["kt", "kts"]),
     ("PHP", &["php"]),
-    ("Python", &["py", "pyi"]),
+    ("Python", &["py", "pyi", "pyw"]),
     ("Ruby", &["rb"]),
     ("Rust", &["rs"]),
-    ("Shell", &["bash", "sh", "zsh"]),
+    (SHELL, &["bash", "sh", "zsh"]),
     ("Svelte", &["svelte"]),
     ("Swift", &["swift"]),
     ("Vue", &["vue"]),
@@ -304,7 +306,16 @@ pub(crate) fn lines(
     };
     let mut lines = foreign::lines(root, changes);
     for (name, endings) in LANGUAGES {
-        let files = changed(&|path| endings.contains(&ending(path)) && !dart.owns(path));
+        let is_one = |path: &str| {
+            let ending = ending(path).to_ascii_lowercase();
+            endings.contains(&ending.as_str()) && !dart.owns(path)
+                || name == SHELL && languages::is_shell(root, path)
+        };
+        let (own, files): (Vec<_>, Vec<_>) = changed(&is_one)
+            .into_iter()
+            .partition(|path| languages::is_passed_over(root, path));
+        let shown = places("changed", &own);
+        lines.extend(shown.map(|shown| format!("{START}{NO_OWN_JOB}: {name}, {shown}")));
         let (typed, files): (Vec<_>, Vec<_>) = files
             .into_iter()
             .partition(|path| languages::is_typed(path));

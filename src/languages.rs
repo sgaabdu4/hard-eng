@@ -38,6 +38,7 @@ pub(crate) struct Run<'a> {
     pub(crate) root: &'a Path,
     pub(crate) dir: &'a Path,
     pub(crate) base: &'a str,
+    pub(crate) tree: &'a str,
     pub(crate) changes: &'a [Change],
     pub(crate) added: &'a Added,
     /// Each file that Git lists.
@@ -57,6 +58,7 @@ pub(crate) struct Own {
     pub(crate) root: PathBuf,
     pub(crate) dir: PathBuf,
     pub(crate) base: String,
+    pub(crate) tree: String,
     pub(crate) changes: Vec<Change>,
     pub(crate) added: Arc<Added>,
     pub(crate) listed: BTreeSet<String>,
@@ -70,6 +72,7 @@ impl Started {
                 root: &own.root,
                 dir: &own.dir,
                 base: &own.base,
+                tree: &own.tree,
                 changes: &own.changes,
                 added: &own.added,
                 listed: &own.listed,
@@ -109,6 +112,8 @@ impl Run<'_> {
 enum Reach {
     /// The job judges this file only.
     File,
+    /// The same, and a deleted file counts because another one can name it.
+    Named,
     /// The job judges all files that belong together, so a deleted or a generated file counts too.
     Whole,
 }
@@ -158,9 +163,9 @@ const KINDS: [Kind; 6] = [
     },
     Kind {
         job: jobs::SHELL,
-        reach: Reach::File,
+        reach: Reach::Named,
         tools: &[shell::TOOL],
-        is_wanted: shell::is_script,
+        is_wanted: shell::is_wanted,
         known: |_, _| None,
         start: shell::judge,
     },
@@ -188,7 +193,7 @@ impl Files {
             .partition(|path| is_in_pack(path));
         let (generated, judged) = own
             .into_iter()
-            .partition(|path| kind.reach == Reach::File && is_generated(root, path));
+            .partition(|path| kind.reach != Reach::Whole && is_generated(root, path));
         Files {
             judged,
             generated,
@@ -241,12 +246,12 @@ fn changed<'a>(
     root: &'a Path,
     changes: &'a [Change],
 ) -> impl Iterator<Item = &'a str> {
-    let is_whole = kind.reach == Reach::Whole;
+    let takes_deleted = kind.reach != Reach::File;
     let reached = changes.iter().filter(move |change| {
         let path = &change.path;
         !has_modules_folder(path)
             && (kind.is_wanted)(root, path)
-            && (is_whole && change.deleted || git::is_project_file(root, path))
+            && (takes_deleted && change.deleted || git::is_project_file(root, path))
     });
     reached.map(|change| change.path.as_str())
 }
@@ -260,6 +265,16 @@ pub(crate) fn wanted(root: &Path, changes: &[Change]) -> Vec<&'static str> {
 /// The types job reads this file.
 pub(crate) fn is_typed(path: &str) -> bool {
     python::is_source(path) && !is_in_pack(path) && !has_modules_folder(path)
+}
+
+pub(crate) fn is_shell(root: &Path, path: &str) -> bool {
+    shell::is_script(root, path) || shell::is_unread(root, path)
+}
+
+/// A file in a language of this module that no job of its language reads.
+pub(crate) fn is_passed_over(root: &Path, path: &str) -> bool {
+    let is_script = shell::is_script(root, path) || python::is_source(path);
+    is_script && is_in_pack(path) || shell::is_unread(root, path)
 }
 
 /// A job of `ran` read the file.

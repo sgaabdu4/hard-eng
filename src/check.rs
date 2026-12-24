@@ -442,6 +442,7 @@ fn attempt(
         root: context.root.clone(),
         dir: context.dir.clone(),
         base: context.base.clone(),
+        tree: context.tree.clone(),
         changes: context.changes.clone(),
         added: added.clone(),
         listed: context.listed.clone(),

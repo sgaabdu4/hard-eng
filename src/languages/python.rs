@@ -336,7 +336,7 @@ pub(super) fn format(
     let command = ["format", "--check", "--output-format", "json"];
     let mut told = judge(run, files, tools, &command)?;
     told.findings
-        .extend(switch_offs::added(run, files, &switch_offs::PYTHON_FORMAT));
+        .extend(switch_offs::added(run, files, &switch_offs::PYTHON_FORMAT)?);
     Ok(told)
 }
 
@@ -354,7 +354,7 @@ pub(super) fn lint(
     ];
     let mut told = judge(run, files, tools, &command)?;
     told.findings
-        .extend(switch_offs::added(run, files, &switch_offs::PYTHON));
+        .extend(switch_offs::added(run, files, &switch_offs::PYTHON)?);
     Ok(told)
 }
 
