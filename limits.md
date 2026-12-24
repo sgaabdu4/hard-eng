@@ -531,10 +531,10 @@ The others have limits:
 ## Limits of files that a tool installed for agents
 
 - The program knows such a file by its folder and not by who wrote it. Code of the project in one of these folders gets no format, lint, type check, rule, test or covered line. Only the secret scan and the package check read it, and the change names it.
-- A source that moves into such a folder leaves those jobs, also when other code of the project imports it. A test file that moves there is lost to its package as a deleted one is.
+- A source that moves into such a folder leaves those jobs, also when other code of the project imports it. A test file that moves there is lost to its package as a deleted one is. Where the program asks whether code is left, only a new file of such a folder counts, so a move onto a file that the folder already held is a deleted source there.
 - The folders are a closed list. Files of a skill in another place, such as `.cursor/skills/` or `skills/`, are sources of the project.
 - One program of the older Hard Eng in `.hooks/` leaves out the whole folder, also a script that the project wrote there.
-- A type error that the compiler finds in such a file, because a source of the project imports it, is a finding of `js-types`. The next update of the skill writes over a repair made there, so import only a file that compiles.
+- A type error that the compiler finds in such a file, because a source of the project imports it or the type settings name its folder, is a finding of `js-types`. The next update of the skill writes over a repair made there, so import only a file that compiles.
 - The search for dead code does not read these folders, so a dependency that only a skill uses can be named as unused.
 
 ## Limits of what no job judges
