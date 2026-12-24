@@ -1235,6 +1235,10 @@ Time for one command, from the start of the process to its end, with a release b
 
 Time for the other events, on a machine of the same kind that also ran other work, three sets of 20 runs each, with the TypeScript workspace of the tests and 1,574 installed files: a session start has a median of at most 38 ms and a worst run of 48 ms. A turn end with the tree of the session's start has a median of at most 28 ms. A turn end with the inputs of the last one has a median of at most 38 ms and a worst run of 84 ms, after a pass and after a failure.
 
+### The work of a hook
+
+`tests/hook_work` counts what one hook event costs: the Git starts, and the processor time of the program itself without its tools. The table `MOST` in it holds the limit of each event, and a test fails by name when an event does more. Counts decide and not the clock, so a busy machine gives the same answer. A hook that did not reach its work, for example because a tool is missing, gives no count. Raise a number only with the reason in the commit message.
+
 ## Rows before and after a change of live data
 
 `hard-eng rows --ids <file> --before <file> --after <file>` compares two exports of a table. Each export is a JSON array of rows, or one row on each line, and each row has an `id`. The list has one id on each line. The command fails when a row outside the list changed, is new or is gone. It names the row, its fields and the undo, for at most 20 rows. It never prints a value, because a value can be private: the export from before the change holds them. A listed row that did not change is named too. Without `--after` it is the dry run: it counts the listed rows and fails when the export does not hold one of them. The command reads files only and never connects to a database.
