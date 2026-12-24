@@ -5,6 +5,8 @@ mod copy;
 mod fake_host;
 #[path = "versions/ground.rs"]
 mod ground;
+#[path = "versions/holds.rs"]
+mod holds;
 #[path = "versions/refresh.rs"]
 mod refresh;
 #[path = "versions/rule.rs"]
