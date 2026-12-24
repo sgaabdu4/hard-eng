@@ -4,6 +4,7 @@ use crate::approval::{self, Answer};
 use crate::design_imports::Tree;
 use crate::design_pages::{self as pages, Page, Reached, Walker};
 use crate::design_parts::{self as parts, Lang};
+use crate::design_styles as styles;
 use crate::git::{self, Change};
 use crate::jobs;
 use crate::project::{Project, Screens};
@@ -629,7 +630,18 @@ fn new_pages<'p>(
 }
 
 impl Judged {
-    fn pages(&mut self, run: &Run<'_>) -> Result<(), CheckError> {
+    fn styles(&mut self, run: &Run<'_>, tree: &Tree<'_>) -> Result<(), CheckError> {
+        let library = union(&run.config.base.library, &run.config.head.library);
+        let (findings, unjudged) = styles::judge(run.root, run.base, run.changes, &library, tree)?;
+        self.findings.extend(findings);
+        if !unjudged.is_empty() {
+            self.notes
+                .push(format!("styles of parts not judged: {}", named(&unjudged)));
+        }
+        Ok(())
+    }
+
+    fn pages(&mut self, run: &Run<'_>, tree: Tree<'_>) -> Result<(), CheckError> {
         let config = run.config;
         let folders = union(&config.base.pages, &config.head.pages);
         let library = union(&config.base.library, &config.head.library);
@@ -637,7 +649,6 @@ impl Judged {
             return Ok(());
         }
         let read = |path: &str| read_now(run.root, path);
-        let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
         let library_files: Files = tree
             .files
             .iter()
@@ -727,7 +738,10 @@ pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.notes.push(named(&unread));
     }
     judged.parts(run, deltas)?;
-    judged.pages(run)?;
+    let read = |path: &str| read_now(run.root, path);
+    let tree = Tree::new(git::tree_paths(run.root, ".")?.into_iter().collect(), &read);
+    judged.styles(run, &tree)?;
+    judged.pages(run, tree)?;
     written(run, judged)
 }
 
