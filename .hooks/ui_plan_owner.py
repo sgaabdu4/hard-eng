@@ -1,6 +1,7 @@
 """Which changed plan answers for the screen files of a change, and which routes its `Surface:` line names."""
 
 import fnmatch
+import math
 import re
 from collections.abc import Mapping
 
@@ -10,67 +11,71 @@ from ui_proof import reference_problem, reference_section
 PLAN_PATH_TOKEN = re.compile(
     r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.*-]+)+/?|[A-Za-z0-9_.-]+/"
 )
+BRACE_WORD = re.compile(r"(?:\{[^{}`]*\}|[^\s`])+")
+BRACE = re.compile(r"[{}]")
+BRACE_GROUP = re.compile(r"\{([^{}]*)\}")
+FOLDER = re.compile(r"(?<![A-Za-z0-9_./-])(?:[A-Za-z0-9_.-]+/)+")
+MAX_BRACE_PATHS = 100
 SCOPE_FIELDS = ("Owners:", "Surface:", "Controls:")
 SURFACE_LINE = re.compile(r"(?m)^Surface: *\w+ — (.*)")
 SURFACE_FORM = "put each route right after the surface kind, as in `Surface: Existing — /a, /b and /c, rendered by ...`"
-DESTINATION_VERBS = tuple(
-    "redirect redirects redirected redirecting link links linked linking navigate navigates goes".split()
+DESTINATION_VERBS = (
+    "redirect",
+    "redirects",
+    "redirected",
+    "redirecting",
+    "link",
+    "links",
+    "linked",
+    "linking",
+    "lead",
+    "leads",
+    "leading",
+    "navigate",
+    "navigates",
+    "go",
+    "goes",
 )
 
 
-def _names(line: str, name: str) -> bool:
-    if name in line:
-        return True
-    written = _written_out(line) if "{" in line or "}" in line else line
-    return name in written or any(
-        (token.endswith("/") and name.startswith(token))
-        or fnmatch.fnmatchcase(name, token)
-        for token in PLAN_PATH_TOKEN.findall(written)
-    )
+def _written_out(line: str) -> tuple[str, list[tuple[str, list[str]]]]:
+    """`line` with each brace form written out as its paths, and each form with its paths; a form that cannot be read is left out, so its folder is never named."""
+    if "{" not in line and "}" not in line:
+        return line, []
+    forms: list[tuple[str, list[str]]] = []
+    left = MAX_BRACE_PATHS
+
+    def write(found: re.Match[str]) -> str:
+        nonlocal left
+        word = found[0]
+        if "{" not in word and "}" not in word:
+            return word
+        paths = _brace_paths(word, left)
+        left -= len(paths)
+        forms.append((word, paths))
+        return " ".join(paths)
+
+    return BRACE_WORD.sub(write, line), forms
 
 
-def _written_out(line: str) -> str:
-    """`line` with each brace form written out as its paths; a form that cannot be read is left out, so its folder is never named."""
-    done, word, i = "", "", 0
-    while i < len(line):
-        if line[i] == "{" and (end := _brace_end(line, i)):
-            word, i = word + line[i:end], end
-            continue
-        if line[i] == "`" or line[i].isspace():
-            done, word = done + _brace_paths(word) + line[i], ""
-        else:
-            word += line[i]
-        i += 1
-    return done + _brace_paths(word)
+def _brace_paths(word: str, most: int) -> list[str]:
+    """The paths of a word, with each brace group written out; none when a group is nested, open, empty or without a comma, or when they are more than `most`."""
+    texts = BRACE_GROUP.split(word)
+    groups = [[part.strip() for part in body.split(",")] for body in texts[1::2]]
+    if (
+        any("{" in text or "}" in text for text in texts[::2])
+        or any(len(parts) < 2 for parts in groups)
+        or any(len(part.split()) != 1 for parts in groups for part in parts)
+        or math.prod(len(parts) for parts in groups) > most
+    ):
+        return []
+    paths = [texts[0]]
+    for parts, tail in zip(groups, texts[2::2], strict=True):
+        paths = [path + part + tail for path in paths for part in parts]
+    return paths
 
 
-def _brace_end(line: str, start: int) -> int:
-    """The index after the `}` that closes the `{` at `start`, or 0 when none does before a backtick or the end."""
-    depth = 0
-    for i in range(start, len(line)):
-        if line[i] == "`":
-            break
-        depth += (line[i] == "{") - (line[i] == "}")
-        if not depth:
-            return i + 1
-    return 0
-
-
-def _brace_paths(word: str) -> str:
-    if "{" not in word and "}" not in word:
-        return word
-    head, _, rest = word.partition("{")
-    body, closed, tail = rest.partition("}")
-    parts = [part.strip() for part in body.split(",")]
-    if not closed or "}" in head or "{" in body or len(parts) < 2:
-        return ""
-    if any(len(part.split()) != 1 for part in parts):
-        return ""
-    return " ".join(_brace_paths(head + part + tail) for part in parts)
-
-
-def owner_lines(text: str, visible: list[str]) -> dict[str, str]:
-    """Each visible file that the plan names on a scope line (`Owners:`, `Surface:`, `Controls:` or a checkbox row in `## Acceptance + steps`), by path, by folder or by glob, with that line; prose such as a non-goal names no file."""
+def _scope_lines(text: str) -> list[str]:
     from rule_files import prose_lines
 
     lines: list[str] = []
@@ -82,11 +87,40 @@ def owner_lines(text: str, visible: list[str]) -> dict[str, str]:
             in_acceptance and CHECKBOX_LABEL.match(line)
         ):
             lines.append(line)
-    return {
-        name: line
-        for name in visible
-        if (line := next((line for line in lines if _names(line, name)), ""))
-    }
+    return lines
+
+
+def owner_lines(text: str, visible: list[str]) -> dict[str, str]:
+    """Each visible file that the plan names on a scope line (`Owners:`, `Surface:`, `Controls:` or a checkbox row in `## Acceptance + steps`), by path, by folder or by glob, with that line; prose such as a non-goal names no file."""
+    owned: dict[str, str] = {}
+    for line in _scope_lines(text):
+        written, _ = _written_out(line)
+        tokens = PLAN_PATH_TOKEN.findall(written)
+        for name in visible:
+            if name not in owned and (
+                name in line
+                or name in written
+                or any(
+                    (token.endswith("/") and name.startswith(token))
+                    or fnmatch.fnmatchcase(name, token)
+                    for token in tokens
+                )
+            ):
+                owned[name] = line
+    return {name: owned[name] for name in visible if name in owned}
+
+
+def _unread_brace(text: str, unnamed: list[str]) -> tuple[str, list[str]]:
+    """The first brace form of a scope line that has a folder before it and may mean a file of `unnamed`, with those files: a form that cannot be read may mean each file of that folder, and one that can be read a file without its ending or a folder without its `/`."""
+    for line in _scope_lines(text):
+        for word, paths in _written_out(line)[1]:
+            folders = FOLDER.findall(BRACE.split(word, maxsplit=1)[0])
+            if folders and paths:
+                bare = [path.strip("()[]\"'.,:;") for path in paths]
+                folders = [path + end for path in bare for end in "/."]
+            if meant := [name for name in unnamed if name.startswith(tuple(folders))]:
+                return word, meant
+    return "", []
 
 
 ONE_PLAN = "the one plan that this change judges, so it answers for every changed file of the branch"
@@ -102,13 +136,20 @@ def plans_reference_problem(
     body: str = "",
     unchanged_note: bool = False,
 ) -> str | None:
-    """The reference problem of the changed plans (path to text) on a visible change: with several plans, each plan that names a visible file is judged on those files, and otherwise one plan that fits all of them is enough. The problem names the plan that it judged and says why that plan answers for the files."""
+    """The reference problem of the changed plans (path to text) on a visible change: with several plans, each plan that names a visible file is judged on those files, and otherwise one plan that fits all of them is enough. The problem names the plan that it judged and says why that plan answers for the files. A brace form that names no changed file is refused when the plan does not fit a file that it may mean."""
     for plan, text in plans.items():
         if len(plans) == 1:
             owned, why = visible, f" in {plan}, {ONE_PLAN}"
         else:
             lines = owner_lines(text, visible)
             owned = list(lines)
+            unnamed = [name for name in visible if name not in lines]
+            word, meant = _unread_brace(text, unnamed)
+            if word and reference_problem(text, meant, body, unchanged_note):
+                return (
+                    f"the brace form `{word}` on a scope line in {plan} names no changed file; "
+                    "write each path in full, a file with its ending and a folder with `/` at its end"
+                )
             named = " and ".join(f"`{line}`" for line in dict.fromkeys(lines.values()))
             why = f" in {plan}, {OWNER_PLAN.format(lines=named)}"
         if (len(plans) == 1 or owned) and (
@@ -197,7 +238,7 @@ def section_routes(section: str) -> tuple[list[str], str | None]:
                 if seen:
                     described_texts.append((" ".join(lead.split()[1:]), False))
                 else:
-                    first_texts.append(lead)
+                    first_texts.append(lead.partition("rendered by")[0])
             described_texts.append((text, own))
             seen = seen or "rendered by" in item
         read_before = read_before or described
@@ -224,27 +265,44 @@ def _first_problem(items: list[str], routes: list[str], line: str) -> str:
     for item in items:
         words = item.split()
         for index, word in enumerate(words):
-            destination = (
-                index > 1
-                and words[index - 1] == "to"
-                and words[index - 2].lstrip("(`").lower() in DESTINATION_VERBS
-            )
+            destination = _is_destination(words[max(0, index - 6) : index])
             separator = word == "/" and 0 < index < len(words) - 1
-            if destination or separator or _route_token(word) in routes:
+            if destination or separator or _is_read(_route_token(word), routes):
                 continue
             if unread := _unread_route(word, routes, False):
                 return (
                     f"the plan's Surface line names {unread} where it is not read: `{line}`; {SURFACE_FORM}; "
-                    "a page that is only a destination follows a verb and `to`, as in `redirects to /login`"
+                    "a page that is only a destination follows one of "
+                    f"{', '.join(DESTINATION_VERBS)} and then `to`, as in `redirects to /login`"
                 )
     return ""
+
+
+def _is_destination(before: list[str]) -> bool:
+    """Whether the words before a route hold a destination verb and then `to`, with at most two words after each, none of them a route."""
+    plain = [word.strip("`(:").lower() for word in before]
+    if "to" not in plain[-3:]:
+        return False
+    to = len(plain) - 1 - plain[::-1].index("to")
+    return not any(word.startswith("/") for word in plain[to:]) and any(
+        word in DESTINATION_VERBS for word in plain[max(0, to - 3) : to]
+    )
+
+
+def _is_read(word: str, routes: list[str]) -> bool:
+    """Whether `word` is a route of `routes`; a `/` at the end of either makes no difference."""
+    return any((word.rstrip("/") or "/") == (r.rstrip("/") or "/") for r in routes)
 
 
 def _unread_route(text: str, routes: list[str], own: bool) -> str:
     """The first word of a `rendered by` text that starts with `/`, has no dot in its last segment, as a file path has, and is not a route that the line reads; inside prose a parent of a read route is kept, but `/` is no parent, and the first word of an item of its own is a route."""
     for index, word in enumerate(text.split()):
         word = word.strip("`.,:;()")
-        if not word.startswith("/") or "." in word.rpartition("/")[2] or word in routes:
+        if (
+            not word.startswith("/")
+            or "." in word.rpartition("/")[2]
+            or _is_read(word, routes)
+        ):
             continue
         parent = word != "/" and any(
             route.startswith(word.rstrip("/") + "/") for route in routes
