@@ -66,7 +66,9 @@ fn ignored_rules(text: &[u8]) -> Option<BTreeSet<String>> {
     let errors = settings.get("analyzer").and_then(|one| one.get("errors"));
     let entries = errors.and_then(yaml_serde::Value::as_mapping);
     let is_off = |value: &yaml_serde::Value| {
-        value.as_str() == Some("ignore") || value.as_bool() == Some(false)
+        let is_word =
+            |text: &str| text.eq_ignore_ascii_case("ignore") || text.eq_ignore_ascii_case("false");
+        value.as_str().is_some_and(is_word) || value.as_bool() == Some(false)
     };
     Some(
         entries
@@ -1718,7 +1720,17 @@ pub(crate) fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key
 fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckError> {
     const NAME: &str = jobs::SWITCH_OFFS;
     const RULES: &str = "analysis_options.yaml";
-    let is_rules = |path: &str| path.rsplit('/').next() == Some(RULES);
+    let is_shared = |path: &str| {
+        let is_yaml = Path::new(path)
+            .extension()
+            .is_some_and(|end| end == "yaml" || end == "yml");
+        let text = is_yaml.then(|| git::read_project_file(&context.root, path));
+        text.flatten().is_some_and(|text| {
+            text.split(|byte| *byte == b'\n')
+                .any(|line| line.starts_with(b"analyzer:"))
+        })
+    };
+    let is_rules = |path: &str| path.rsplit('/').next() == Some(RULES) || is_shared(path);
     let is_dart = |path: &str| path.ends_with(".dart");
     let is_judged = |path: &str| {
         let is_other = (is_dart(path) || is_rules(path)) && !work::has_modules_folder(path);
