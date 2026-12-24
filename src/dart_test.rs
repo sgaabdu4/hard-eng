@@ -566,6 +566,7 @@ fn judge(
                 file: case.file.clone(),
                 line: case.line,
                 rule: Some(format!("test {word}: {}", case.name)),
+                message: error.map(str::to_owned),
             });
         }
         for group in &entry.test.group_ids {

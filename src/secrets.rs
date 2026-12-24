@@ -221,6 +221,8 @@ pub fn read(report: &str, exit: Option<i32>, files: &[File], copies: &Path) -> O
     judged(report, exit, files, copies).map_or_else(Outcome::Invalid, outcome)
 }
 
+const FOUND: &str = "looks like a secret. Remove it, read it from the environment, and replace the key if it left this machine";
+
 fn outcome(places: Places) -> Outcome {
     if places.is_empty() {
         return Outcome::Pass;
@@ -233,6 +235,7 @@ fn outcome(places: Places) -> Outcome {
                 file,
                 line,
                 rule: Some(rule),
+                message: Some(FOUND.to_owned()),
             })
             .collect(),
     }

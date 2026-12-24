@@ -438,7 +438,11 @@ fn run_checks(
     }
     work::store_reason(&context.dir, reason.as_deref())?;
     if let Some(note) = reason {
-        lines.push(note);
+        if refusal.is_some() {
+            lines.push(note);
+        } else {
+            work::stat(&note);
+        }
     }
     lines.push(end);
     Ok(Summary { passed, lines })
@@ -1167,6 +1171,7 @@ fn refusal(file: String, why: String) -> Location {
         file,
         line: None,
         rule: Some(why),
+        message: None,
     }
 }
 

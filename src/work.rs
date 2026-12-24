@@ -871,6 +871,62 @@ pub fn write_record_with(
     Ok(record)
 }
 
+/// Memory and time differ from run to run, so they are printed only on request.
+pub(crate) fn stat(line: &str) {
+    if std::env::var_os("HARD_ENG_STATS").is_some_and(|value| value == "1") {
+        eprintln!("{line}");
+    }
+}
+
+pub const LINE_BYTES: usize = 300;
+
+/// The place stays whole. The rule and its message are cut, and the record keeps the whole report.
+pub fn finding_line(job: &str, place: &crate::report::Location) -> String {
+    const CUT: &str = "...";
+    let mut line = String::new();
+    for c in place.file.chars() {
+        if c.is_control() {
+            line.extend(c.escape_default());
+        } else {
+            line.push(c);
+        }
+    }
+    if let Some(number) = place.line {
+        line.push_str(&format!(":{number}"));
+    }
+    let message = place
+        .message
+        .as_deref()
+        .or_else(|| place.rule.as_deref().and_then(crate::rule_words::of));
+    let parts = [place.rule.as_deref(), message];
+    let parts: Vec<String> = parts.into_iter().flatten().map(one_line).collect();
+    let said = parts.join(": ");
+    let end = format!(" ({job})");
+    let room = LINE_BYTES.saturating_sub(line.len() + 1 + end.len());
+    if !said.is_empty() {
+        line.push(' ');
+        if said.len() <= room {
+            line.push_str(&said);
+        } else {
+            let mut at = room.saturating_sub(CUT.len());
+            while !said.is_char_boundary(at) {
+                at -= 1;
+            }
+            line.push_str(said[..at].trim_end());
+            line.push_str(CUT);
+        }
+    }
+    line + &end
+}
+
+fn one_line(text: &str) -> String {
+    let words: Vec<&str> = text
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.join(" ")
+}
+
 pub fn describe(job: &Job) -> Vec<String> {
     match &job.outcome {
         Outcome::Pass => Vec::new(),
@@ -881,16 +937,7 @@ pub fn describe(job: &Job) -> Vec<String> {
         Outcome::Findings { count, locations } => {
             let mut lines: Vec<String> = locations
                 .iter()
-                .map(|place| {
-                    let at = match place.line {
-                        Some(line) => format!("{}:{line}", place.file),
-                        None => place.file.clone(),
-                    };
-                    match &place.rule {
-                        Some(rule) => format!("{at} {rule} ({})", job.name),
-                        None => format!("{at} ({})", job.name),
-                    }
-                })
+                .map(|place| finding_line(job.name, place))
                 .collect();
             if *count > locations.len() {
                 lines.push(format!(

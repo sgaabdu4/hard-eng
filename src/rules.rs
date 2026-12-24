@@ -245,6 +245,7 @@ impl Engine {
                         file: file.to_owned(),
                         line: Some(line),
                         rule: Some(rule.config.id.clone()),
+                        message: None,
                     });
                 }
             }
@@ -303,6 +304,7 @@ fn project_matches(
                 file: record.file.clone(),
                 line: Some(record.line),
                 rule: Some(rule.config.id.clone()),
+                message: None,
             });
         }
     }

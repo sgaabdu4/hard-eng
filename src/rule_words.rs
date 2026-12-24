@@ -1,0 +1,144 @@
+//! What a finding means and what to do, for each rule that gives no message of its own.
+
+const RULES: &[(&str, &str)] = &[
+    (
+        "ai-sdk-retries",
+        "a loop around an AI call adds retries to those of its kit. Remove the loop and set the retry count of the kit",
+    ),
+    (
+        "e2e-writes-through-ui",
+        "the journey writes through the backend. Do this step in the page, or move it to the setup",
+    ),
+    (
+        "fixed-waits-tests",
+        "the test waits a fixed time. Wait for the event or the state that it needs",
+    ),
+    (
+        "hot-path-bool-array",
+        "a list of booleans uses a whole slot for each one. Use a bit set",
+    ),
+    (
+        "hot-path-in-process-cache",
+        "a cache in memory hides slow work. Remove it and repair the query, index or algorithm",
+    ),
+    (
+        "hot-path-json-column",
+        "a JSON column cannot be typed or indexed well. Store each key as a typed column and each list as a table",
+    ),
+    (
+        "hot-path-next-frame",
+        "a zero or one frame delay hides an order problem. Wait for the event or call the work directly",
+    ),
+    (
+        "hot-path-regex-in-function",
+        "a constant pattern is built on each call. Build it one time at the top level",
+    ),
+    (
+        "hot-path-sequential-awaits",
+        "these calls wait for each other. Start independent calls together, or name the order with `inOrder` and a reason",
+    ),
+    (
+        "hot-path-serial-helper",
+        "the parallel helper runs one at a time. Raise its bound, or name the order with `inOrder` and a reason",
+    ),
+    (
+        "hot-path-set-in-loop",
+        "the loop builds the same set on each pass. Build it one time before the loop",
+    ),
+    (
+        "hot-path-url-parse-in-loop",
+        "the loop parses an address on each pass. Parse it one time where it enters, and pass the parsed value",
+    ),
+    (
+        "hot-path-whole-rows",
+        "the query reads whole rows. Name only the columns that the caller reads",
+    ),
+    (
+        "pbt-guards",
+        "this setting switches a generated test or a proof off. Remove it and repair what the run finds",
+    ),
+    (
+        "positional-selectors",
+        "the test finds an element by its position. Find it by role, label or test id",
+    ),
+    (
+        "python-dead-code-ast",
+        "this module holds no code that runs. Remove it, or add the code that belongs in it",
+    ),
+    (
+        "real-clock-tests",
+        "the test reads the real clock. Give it a fixed time",
+    ),
+    (
+        "rust-switch-off-guards",
+        "this attribute switches a check off. Remove it and repair what the check reports",
+    ),
+    (
+        "shellcheckrc-guard",
+        "this setting switches a shell check off. Remove it and repair what the check reports",
+    ),
+    (
+        "silent-drops",
+        "a failed reply is dropped with no message. Report the error or return it to the caller",
+    ),
+    (
+        "ui-atomic-layers",
+        "a lower layer imports a higher one. Move the shared part down, or build the screen in the higher layer",
+    ),
+    (
+        "ui-base-elements-in-library",
+        "a base element is made outside the shared library. Use the component of the library",
+    ),
+    (
+        "ui-colour-literal",
+        "a colour is written by hand. Use the colour token of the design",
+    ),
+    (
+        "ui-disclosure-part",
+        "a part that opens and closes is made by hand. Use the shared component for it",
+    ),
+    (
+        "ui-drag-source",
+        "dragging is written by hand. Use a maintained drag library, which also gives touch and keyboard moves",
+    ),
+    (
+        "ui-duplicate-react-key",
+        "two elements of one list have the same key. Give each its own stable key",
+    ),
+    (
+        "ui-loading-states",
+        "a loading text or spinner stands in for the content. Show a skeleton in the shape of the content",
+    ),
+    (
+        "ui-screen-styling",
+        "a screen has its own style. Use a shared component, or move the style into one",
+    ),
+    (
+        "ui-transition-all",
+        "a transition of every property is slow. Name the properties that change",
+    ),
+    (
+        "ui-typed-values",
+        "a size or colour is written by hand. Use the token of the design",
+    ),
+    (
+        "workflow-cache-warnings",
+        "the cached browser folder is missing when the runner sets its own. Set PLAYWRIGHT_BROWSERS_PATH and cache that folder",
+    ),
+    (
+        "workflow-secret-upload",
+        "a failed run uploads files that can hold a secret. Upload only named report files",
+    ),
+    (
+        "switch-off",
+        "this line switches a check off. Remove it and repair what the check reports",
+    ),
+];
+
+/// A rule whose name is a sentence says all of this itself, so it has no words here.
+pub fn of(rule: &str) -> Option<&'static str> {
+    RULES
+        .iter()
+        .find(|(id, _)| *id == rule)
+        .map(|(_, words)| *words)
+}

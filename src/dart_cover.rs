@@ -84,6 +84,7 @@ pub fn judge(
             file: file.to_owned(),
             line: Some(line),
             rule: Some(rule.to_owned()),
+            message: None,
         });
     };
     for path in unknown {
