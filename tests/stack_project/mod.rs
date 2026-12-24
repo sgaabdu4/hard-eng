@@ -18,10 +18,10 @@ const DOCKER: &str = r#"#!/bin/sh
 echo "docker $* [${COMPOSE_PROJECT_NAME-}]" >>"$STATE/log"
 case "$*" in
   "ps "*) cat "$STATE/containers" 2>/dev/null ;;
-  compose*" ps -q") if [ -f "$STATE/up" ]; then echo abc; fi ;;
+  compose*" ps -q") if [ -f "$STATE/ps-fails" ]; then cat "$STATE/ps-fails" >&2; exit 1; fi; if [ -f "$STATE/up" ]; then echo abc; fi ;;
   compose*" up -d") if [ -f "$STATE/up-fails" ]; then cat "$STATE/up-fails" >&2; exit 1; fi; touch "$STATE/up" ;;
-  compose*" config --format json") cat "$STATE/config.json" ;;
-  compose*" down") rm -f "$STATE/up" ;;
+  compose*" config --format json") if [ -f "$STATE/config-fails" ]; then cat "$STATE/config-fails" >&2; exit 1; fi; cat "$STATE/config.json" ;;
+  compose*" down") if [ -f "$STATE/down-fails" ]; then cat "$STATE/down-fails" >&2; exit 1; fi; rm -f "$STATE/up" ;;
   *) echo "unknown: $*" >&2; exit 9 ;;
 esac
 exit 0
@@ -35,12 +35,14 @@ case "$1" in
   start)
     if [ -f "$STATE/start-hangs" ]; then echo starting >>"$STATE/log"; exec sleep 60; fi
     if [ -f "$STATE/start-fails" ]; then cat "$STATE/start-fails" >&2; exit 1; fi
-    pwd >"$STATE/containers"; touch "$STATE/running"; echo "Secret key: sb_secret_PLANTED" ;;
+    pwd >"$STATE/containers"; touch "$STATE/running"; echo "Secret key: sb_secret_PLANTED"
+    if [ -f "$STATE/old-cli" ]; then printf '\tc1\trunning\tsupabase_db_demo\n\tc2\trunning\tsupabase_kong_demo\n' >"$STATE/containers"; fi ;;
   stop) rm -f "$STATE/running" "$STATE/containers" ;;
 esac
 "#;
 const MISE: &str = r#"#!/bin/sh
 echo "mise $*" >>"$STATE/log"
+echo "mise-data ${MISE_DATA_DIR-}" >>"$STATE/log"
 while [ "$1" != "--" ]; do shift; done
 shift
 exec "$@"
@@ -132,6 +134,7 @@ impl Project {
         program(&project.bin.join("docker"), DOCKER)?;
         program(&project.bin.join("mise"), MISE)?;
         program(&project.bin.join("supabase"), SUPABASE)?;
+        program(&project.bin.join("appwrite"), APPWRITE)?;
         project.git(&["init", "-q"])?;
         for (path, text) in files {
             project.write(path, text)?;

@@ -54,7 +54,7 @@ fn a_stack_that_runs_for_this_checkout_is_used_and_left_running() -> Tested {
     project.mark("running", "")?;
     project.mark(
         "containers",
-        &format!("{}\n\n", utf8(&project.root.canonicalize()?)?),
+        &format!("{}\n", utf8(&project.root.canonicalize()?)?),
     )?;
     project.stack(&PROGRAM)?.says(7, &[]);
     let log = project.log();
@@ -79,6 +79,84 @@ fn the_stack_of_another_folder_is_neither_used_nor_stopped() -> Tested {
         let log = project.log();
         assert_eq!(order(&log, &SUPABASE_STEPS), [""; 0], "{log}");
     }
+    Ok(())
+}
+
+/// Every Supabase CLI of the 2.x line before 2.110 sets no workdir label.
+#[test]
+fn a_stack_with_no_folder_label_is_not_stopped_or_used_as_one_of_this_checkout() -> Tested {
+    let project = supabase("stack-unlabelled")?;
+    project.mark("running", "")?;
+    project.mark("containers", "\n\n\n")?;
+    for words in [&["--stop"][..], &PROGRAM] {
+        project
+            .stack(words)?
+            .says(1, &["no folder label", "supabase stop", "2.110"]);
+        let log = project.log();
+        assert_eq!(order(&log, &SUPABASE_STEPS), [""; 0], "{log}");
+    }
+    let own = utf8(&project.root.canonicalize()?)?.to_owned();
+    project.mark(
+        "containers",
+        &format!("{own}\tc1\trunning\tsupabase_db_demo\n\tc2\trunning\tsupabase_kong_demo\n"),
+    )?;
+    project.stack(&["--stop"])?.says(1, &["supabase_kong_demo"]);
+    assert!(!project.log().contains("supabase stop"));
+    Ok(())
+}
+
+#[test]
+fn a_stack_that_this_command_started_is_known_with_no_folder_label() -> Tested {
+    let project = supabase("stack-noted")?;
+    project.mark("old-cli", "")?;
+    project.stack(&[])?.says(0, &[]);
+    project.log();
+    project.stack(&PROGRAM)?.says(7, &[]);
+    let log = project.log();
+    assert_eq!(
+        order(&log, &SUPABASE_STEPS),
+        ["supabase status", "program"],
+        "{log}"
+    );
+    // A reset of the database makes one container anew.
+    project.mark(
+        "containers",
+        "\tc7\trunning\tsupabase_db_demo\n\tc2\trunning\tsupabase_kong_demo\n",
+    )?;
+    project.stack(&["--stop"])?.says(0, &["stopped"]);
+    assert!(project.log().contains("supabase stop\n"));
+
+    // Containers that were started later by hand are not the ones of the note.
+    project.mark("running", "")?;
+    project.mark("containers", "\tc1\trunning\tsupabase_db_demo\n")?;
+    project.stack(&["--stop"])?.says(1, &["no folder label"]);
+    assert!(!project.log().contains("supabase stop"));
+    Ok(())
+}
+
+#[test]
+fn a_stopped_container_of_another_folder_is_seen() -> Tested {
+    let project = supabase("stack-stopped")?;
+    project.mark(
+        "containers",
+        "/elsewhere/other-checkout\tc3\texited\tsupabase_db_demo\n",
+    )?;
+    project
+        .stack(&PROGRAM)?
+        .says(1, &["/elsewhere/other-checkout", "project_id"]);
+    let log = project.log();
+    assert_eq!(order(&log, &SUPABASE_STEPS), [""; 0], "{log}");
+    assert!(log.contains("docker ps -a "), "{log}");
+
+    let own = utf8(&project.root.canonicalize()?)?.to_owned();
+    project.mark(
+        "containers",
+        &format!("{own}\tc3\texited\tsupabase_db_demo\n"),
+    )?;
+    project.stack(&PROGRAM)?.says(7, &[]);
+    let log = project.log();
+    assert!(log.contains("supabase start\n"), "{log}");
+    assert!(log.contains("supabase stop\n"), "{log}");
     Ok(())
 }
 

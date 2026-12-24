@@ -425,3 +425,313 @@ fn a_fixed_name_in_the_compose_file_of_the_change_is_found_at_its_line() -> Test
     assert_eq!(ran.found(), [""; 0], "{}", ran.said);
     Ok(())
 }
+
+#[test]
+fn a_job_that_starts_the_backend_rightly_is_not_refused() -> Tested {
+    let mut bad = Vec::new();
+    let cases: [(&str, &str, &[(&str, &str)]); 16] = [
+        (
+            "global-setup",
+            "bunx playwright test",
+            &[
+                (
+                    "playwright.config.ts",
+                    "export default { globalSetup: \"./e2e/global-setup.ts\" };\n",
+                ),
+                (
+                    "e2e/global-setup.ts",
+                    "import { execSync } from \"node:child_process\";\nexport default () => execSync(\"supabase start\");\n",
+                ),
+            ],
+        ),
+        (
+            "lines",
+            "node scripts/e2e.mjs",
+            &[(
+                "scripts/e2e.mjs",
+                "spawnSync(\n  \"supabase\",\n  [\n    \"start\",\n    \"-x\",\n    \"studio\",\n  ],\n  { stdio: \"inherit\" },\n);\n",
+            )],
+        ),
+        (
+            "import",
+            "node scripts/e2e.mjs",
+            &[
+                (
+                    "scripts/e2e.mjs",
+                    "import { up } from \"./stack.mjs\";\nup();\n",
+                ),
+                (
+                    "scripts/stack.mjs",
+                    "export const up = () => execSync(\"supabase start\");\n",
+                ),
+            ],
+        ),
+        (
+            "dirname",
+            "./scripts/e2e.sh",
+            &[
+                (
+                    "scripts/e2e.sh",
+                    "#!/usr/bin/env bash\ncd \"$(dirname \"$0\")\"\n./db.sh\n",
+                ),
+                ("scripts/db.sh", "#!/bin/sh\nsupabase start\n"),
+            ],
+        ),
+        (
+            "workspace-var",
+            "cd \"$GITHUB_WORKSPACE\" && ./scripts/db.sh",
+            &[("scripts/db.sh", "#!/bin/sh\nsupabase start\n")],
+        ),
+        (
+            "workspace-path",
+            "bash \"$GITHUB_WORKSPACE/scripts/db.sh\"",
+            &[("scripts/db.sh", "#!/bin/sh\nsupabase start\n")],
+        ),
+        ("sudo", "sudo supabase start", &[]),
+        ("env", "env CI=1 supabase start", &[]),
+        (
+            "retry",
+            "for i in 1 2 3; do supabase start && break; done",
+            &[],
+        ),
+        ("if", "if ! supabase status; then supabase start; fi", &[]),
+        ("function", "up() { supabase start; }\nup", &[]),
+        (
+            "cypress",
+            "bunx cypress run",
+            &[(
+                "cypress.config.ts",
+                "import { execSync } from \"node:child_process\";\nexecSync(\"supabase start\");\nexport default {};\n",
+            )],
+        ),
+        ("npm-run-all", "bunx run-s db web", &[]),
+        (
+            "make-include",
+            "make -C tools e2e",
+            &[("tools/Makefile", "e2e:\n\tsupabase start\n")],
+        ),
+        (
+            "bash-e",
+            "bash -e scripts/db.sh",
+            &[("scripts/db.sh", "supabase start\n")],
+        ),
+        (
+            "bun-shell",
+            "bun run e2e/run.ts",
+            &[(
+                "e2e/run.ts",
+                "import { $ } from \"bun\";\nawait $`supabase start`;\n",
+            )],
+        ),
+    ];
+    for (name, run, files) in cases {
+        let project = Project::new(&format!("backend-right-{name}"), &SUPABASE)?;
+        for (path, text) in files {
+            project.write(path, text)?;
+        }
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        if !ran.found().is_empty() {
+            bad.push(name);
+        }
+    }
+    let project = Project::new("backend-right-action", &APPWRITE)?;
+    project.write(WORKFLOW, "on: pull_request\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - uses: hoverkraft-tech/compose-action@v2\n        with:\n          compose-file: appwrite/docker-compose.yml\n")?;
+    if !project.check()?.found().is_empty() {
+        bad.push("compose-action");
+    }
+    assert_eq!(bad, [""; 0]);
+    Ok(())
+}
+
+/// The good twins of the starts above: the same ways with no start in them.
+#[test]
+fn a_job_whose_followed_files_start_no_backend_is_still_found() -> Tested {
+    let cases: [(&str, &str, &[(&str, &str)]); 11] = [
+        (
+            "global-setup",
+            "bunx playwright test",
+            &[
+                (
+                    "playwright.config.ts",
+                    "export default { globalSetup: \"./e2e/global-setup\" };\n",
+                ),
+                (
+                    "e2e/global-setup.ts",
+                    "import { execSync } from \"node:child_process\";\nexport default () => execSync(\"echo ready\");\n",
+                ),
+            ],
+        ),
+        (
+            "config-flag",
+            "bunx playwright test -c e2e/pw.config.ts",
+            &[("e2e/pw.config.ts", "export default { retries: 1 };\n")],
+        ),
+        (
+            "import",
+            "node scripts/e2e.mjs",
+            &[
+                (
+                    "scripts/e2e.mjs",
+                    "import { up } from \"./stack.mjs\";\nimport \"./e2e.mjs\";\nup();\n",
+                ),
+                (
+                    "scripts/stack.mjs",
+                    "export const up = () => spawnSync(\n  \"supabase\",\n  [\n    \"status\",\n  ],\n);\n",
+                ),
+            ],
+        ),
+        (
+            "dirname",
+            "./scripts/e2e.sh",
+            &[
+                (
+                    "scripts/e2e.sh",
+                    "#!/usr/bin/env bash\ncd \"$(dirname \"$0\")\"\n./db.sh\n\"${BASH_SOURCE[0]%/*}/db.sh\"\n",
+                ),
+                ("scripts/db.sh", "#!/bin/sh\nsupabase status\n"),
+            ],
+        ),
+        (
+            "workspace",
+            "cd \"${GITHUB_WORKSPACE}\" && bash \"${{ github.workspace }}/scripts/db.sh\"",
+            &[("scripts/db.sh", "#!/bin/sh\nsupabase status\n")],
+        ),
+        (
+            "options",
+            "bash -euo pipefail scripts/db.sh",
+            &[("scripts/db.sh", "supabase status\n")],
+        ),
+        (
+            "make",
+            "make -C tools e2e",
+            &[
+                ("tools/Makefile", "e2e:\n\t@./check.sh\n"),
+                ("tools/check.sh", "#!/bin/sh\nsupabase status\n"),
+            ],
+        ),
+        ("npm-run-all", "bunx run-s web lint", &[]),
+        (
+            "cypress",
+            "bunx cypress run",
+            &[(
+                "cypress.config.ts",
+                "export default { e2e: { baseUrl: \"http://localhost:3000\" } };\n",
+            )],
+        ),
+        (
+            "variables",
+            "echo \"$CI\"\ncd \"$RUNNER_TEMP\"\nNAME=\"$CI\"\nsource ~/.profile",
+            &[],
+        ),
+        (
+            "python",
+            "python scripts/e2e.py",
+            &[(
+                "scripts/e2e.py",
+                "subprocess.run([\"supabase\", \"status\"])\n",
+            )],
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, run, files) in cases {
+        let project = Project::new(&format!("backend-twin-{name}"), &SUPABASE)?;
+        for (path, text) in files {
+            project.write(path, text)?;
+        }
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        if ran.found() != [MISSING] {
+            bad.push(format!("{name}: {}", ran.said));
+        }
+    }
+    assert_eq!(bad, [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_start_that_cannot_be_read_names_the_job_as_not_judged() -> Tested {
+    let project = Project::new("backend-unread", &SUPABASE)?;
+    project.write(
+        "scripts/multi.py",
+        "subprocess.run([\n    \"supabase\",\n    \"start\",\n])\n",
+    )?;
+    project.write(
+        "scripts/args.mjs",
+        "const args = [\"start\"];\nspawn(\"supabase\", args);\n",
+    )?;
+    project.write("scripts/calls.mjs", "execSync(\"bun run db\");\n")?;
+    project.write("tools/Makefile", "e2e:\n\tbun run db\n")?;
+    project.write("scripts/broken.mjs", "spawn(\"supabase\", [\"start\"\n")?;
+    for run in [
+        "bash \"$SCRIPT\"",
+        "cd \"$APP\" && ./db.sh",
+        "cd \"$APP\" && make e2e",
+        "\"$SCRIPT_DIR/db.sh\"",
+        "$START_BACKEND",
+        "sh -c \"$CMD\"",
+        "supabase \"$VERB\"",
+        "bun run ${{ matrix.script }}",
+        "bash ./made-by-the-build.sh",
+        "bash ../outside.sh",
+        "python scripts/multi.py",
+        "node scripts/args.mjs",
+        "node scripts/calls.mjs",
+        "node scripts/broken.mjs",
+        "make -C tools e2e",
+        "make --directory=missing e2e",
+    ] {
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        assert_eq!(ran.found(), [""; 0], "{run:?}:\n{}", ran.said);
+        assert!(ran.named("not judged"), "{run:?}:\n{}", ran.said);
+    }
+    let job = |step: &str| {
+        format!("on: push\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - {step}\n")
+    };
+    for (step, missing, unread) in [
+        ("uses: example/docker-compose-action@v1", false, true),
+        (
+            "uses: nick-fields/retry@v3\n        with:\n          command: supabase start",
+            false,
+            false,
+        ),
+        (
+            "uses: cypress-io/github-action@v6\n        with:\n          start: bun run db",
+            false,
+            false,
+        ),
+        (
+            "uses: example/step@v1\n        with:\n          entrypoint: supabase start",
+            false,
+            true,
+        ),
+        (
+            "run: subprocess.run([\"supabase\", \"start\"])\n        shell: python",
+            false,
+            true,
+        ),
+        (
+            "uses: actions/setup-node@v4\n        with:\n          node-version: 24",
+            true,
+            false,
+        ),
+    ] {
+        project.write(WORKFLOW, &job(step))?;
+        let ran = project.check()?;
+        assert_eq!(ran.named("not judged"), unread, "{step}:\n{}", ran.said);
+        assert_eq!(ran.found() == [MISSING], missing, "{step}:\n{}", ran.said);
+    }
+    project.write(
+        ".gitlab-ci.yml",
+        "e2e:\n  trigger:\n    include: ci/child.yml\n",
+    )?;
+    project.write(WORKFLOW, &step("playwright test"))?;
+    let ran = project.check()?;
+    assert!(
+        ran.found().is_empty() && ran.named("not judged"),
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
