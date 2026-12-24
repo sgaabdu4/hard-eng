@@ -49,7 +49,43 @@ fn is_input(path: &str) -> bool {
 }
 
 pub(crate) fn judge(top: &Path, before: &Disk, after: &Disk, may_be_output: bool) -> Moved {
-    let changed = before.differences(after);
+    judge_these(top, before, after, before.differences(after), may_be_output)
+}
+
+/// What `check` makes of two readings with the same Git tree, one before its first job and one after the last.
+pub(crate) enum Look {
+    Same,
+    /// Only files moved that no job reads, so the results count and are not stored.
+    Beside(String),
+    /// An input was written and holds its old bytes again, so nobody knows which bytes the jobs saw.
+    Back,
+    Changed,
+}
+
+pub(crate) fn look(top: &Path, before: &Disk, after: &Disk) -> Look {
+    let judged = |changed| judge_these(top, before, after, changed, true);
+    let rewritten = before.rewritten(after);
+    if !rewritten.is_empty() && matches!(judged(rewritten), Moved::Input(_)) {
+        return Look::Back;
+    }
+    if before.digest() == after.digest() {
+        return Look::Same;
+    }
+    match judged(before.differences(after)) {
+        Moved::Output(_) => Look::Beside(
+            "a file that Git ignores and that no job reads changed during the run".to_owned(),
+        ),
+        _ => Look::Changed,
+    }
+}
+
+fn judge_these(
+    top: &Path,
+    before: &Disk,
+    after: &Disk,
+    changed: Vec<(String, bool)>,
+    may_be_output: bool,
+) -> Moved {
     let ignored = git::ignored(top, &changed);
     let mut read: Vec<PathBuf> = Vec::new();
     let mut installed: BTreeSet<(String, bool)> = BTreeSet::new();

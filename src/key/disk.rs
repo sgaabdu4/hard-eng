@@ -41,6 +41,14 @@ struct Stat {
     mode: u32,
 }
 
+/// A file that went away after its folder was listed is a change like new bytes.
+fn lost(error: &std::io::Error, why: String) -> Unnamed {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => Repair::Changed.refuse(why),
+        _ => unnamed(why),
+    }
+}
+
 impl Stat {
     fn read(path: &Path) -> Result<Self, Unnamed> {
         Self::from_metadata(path, fs::symlink_metadata(path))
@@ -50,7 +58,7 @@ impl Stat {
         path: &Path,
         metadata: std::io::Result<fs::Metadata>,
     ) -> Result<Self, Unnamed> {
-        let m = metadata.map_err(|e| unnamed(format!("{}: {e}", git::shown(path))))?;
+        let m = metadata.map_err(|e| lost(&e, format!("{}: {e}", git::shown(path))))?;
         if !m.is_file() {
             return Err(
                 Repair::Special.refuse(format!("{} is not a regular file", git::shown(path)))
@@ -148,7 +156,15 @@ impl Index {
 
     fn hash(&mut self, root: &Path, prior: &Index, when: When) -> Result<(), Unnamed> {
         in_parallel(&mut self.entries, |entry, i| {
-            entry.hash(root, prior, i, when).map(|_| ())
+            let mut read = entry.hash(root, prior, i, when);
+            // A log grows on while it is read. Its bytes at one moment are enough when no job runs yet.
+            for _ in 0..READS {
+                if when == When::BesideJobs || !read.as_ref().is_err_and(Unnamed::is_moved) {
+                    break;
+                }
+                read = entry.hash(root, prior, i, when);
+            }
+            read.map(|_| ())
         })?;
         let mut body = format!("project {:?}\n", self.prefix);
         for entry in &self.entries {
@@ -219,7 +235,7 @@ fn settled(path: &str, file: &Path, mut stat: Stat, when: When) -> Result<(Strin
     let digest = || {
         fs::read(file)
             .map(|bytes| sha256_hex(&bytes))
-            .map_err(|e| unnamed(format!("{path} cannot be read: {e}")))
+            .map_err(|e| lost(&e, format!("{path} cannot be read: {e}")))
     };
     let mut value = digest()?;
     for _ in 0..READS {
@@ -439,7 +455,7 @@ impl Place {
 
 impl Disk {
     pub(super) fn tree(place: &Scope<'_>, store: Option<&Store>) -> Result<Self, Unnamed> {
-        Self::scan(place, store, |_, _| Ok(()))?.with_verdicts(place)
+        again_when_moved(|| Self::scan(place, store, |_, _| Ok(()))?.with_verdicts(place))
     }
 
     fn with_verdicts(mut self, place: &Scope<'_>) -> Result<Self, Unnamed> {
@@ -484,6 +500,25 @@ impl Disk {
                 )
             })
             .collect()
+    }
+
+    /// The files that were written between the two readings and hold the same bytes again.
+    pub(crate) fn rewritten(&self, after: &Self) -> Vec<(String, bool)> {
+        let is_written = |old: &Entry, now: &Entry| match (&old.stat, &now.stat) {
+            (Some(old), Some(now)) => old != now && !now.is_linked_copy_of(old),
+            _ => false,
+        };
+        let same = |now: &&Entry| {
+            let at = self
+                .entries
+                .binary_search_by(|old| old.path.cmp(&now.path))
+                .ok();
+            at.and_then(|at| self.entries.get(at)).is_some_and(|old| {
+                old.value == now.value && old.mode() == now.mode() && is_written(old, now)
+            })
+        };
+        let found = after.entries.iter().filter(same);
+        found.map(|now| (now.path.clone(), false)).collect()
     }
 
     /// Whether `path` is a link to such a file, or to a folder that holds one.
@@ -581,6 +616,19 @@ impl Disk {
         }
         Ok(Self::of(current, changed, started))
     }
+}
+
+/// Other programs make and remove files at any moment, so a reading that met one starts again.
+fn again_when_moved<T>(mut read: impl FnMut() -> Result<T, Unnamed>) -> Result<T, Unnamed> {
+    const AGAIN: usize = 3;
+    let mut found = read();
+    for _ in 0..AGAIN {
+        if !found.as_ref().is_err_and(Unnamed::is_moved) {
+            break;
+        }
+        found = read();
+    }
+    found
 }
 
 fn parallelism() -> usize {
@@ -728,10 +776,8 @@ fn walk(
     let mut folders = Vec::new();
     let mut remaining = FILE_BATCH;
     let error = |e| {
-        unnamed(format!(
-            "{} cannot be read: {e}",
-            git::shown(&root.join(dir))
-        ))
+        let folder = git::shown(&root.join(dir));
+        lost(&e, format!("{folder} cannot be read: {e}"))
     };
     let listing: Vec<_> = fs::read_dir(root.join(dir))
         .and_then(Iterator::collect)
