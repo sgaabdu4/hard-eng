@@ -681,7 +681,7 @@ fn unpacked(packed: impl Read, budget: &mut u64) -> Result<Vec<u8>, &'static str
 fn spend(budget: &mut u64, bytes: &[u8]) -> Result<(), &'static str> {
     *budget = budget
         .checked_sub(bytes.len() as u64)
-        .ok_or("unpacks to more than the 64 MiB that the program reads")?;
+        .ok_or("unpacks to more than the 64 MiB that the program reads (each layer counts)")?;
     Ok(())
 }
 
