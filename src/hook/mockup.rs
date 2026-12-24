@@ -267,8 +267,8 @@ struct Record {
     /// The person said yes to `QUESTION`.
     agreed: bool,
     prompts: Vec<String>,
-    /// The questions of each call of the question tool.
-    asked: HashMap<String, Vec<String>>,
+    /// The questions of each call of the question tool, with their labels.
+    asked: HashMap<String, Vec<(String, Vec<String>)>>,
     /// The id and the text of the last message of the agent, until the person writes.
     last: Option<(String, String)>,
 }
@@ -328,11 +328,9 @@ impl Record {
         let parts = row["message"]["content"].as_array().into_iter().flatten();
         for part in parts {
             if part["type"] == "tool_use" && part["name"] == "AskUserQuestion" {
-                let questions = part["input"]["questions"].as_array().into_iter().flatten();
-                let questions = questions.filter_map(|own| own["question"].as_str());
                 let call = part["id"].as_str().unwrap_or_default();
                 self.asked
-                    .insert(call.into(), questions.map(str::to_owned).collect());
+                    .insert(call.into(), offered(&part["input"]["questions"]));
             }
             let Some(text) = part["text"].as_str().filter(|_| part["type"] == "text") else {
                 continue;
@@ -380,11 +378,40 @@ impl Record {
         };
         let answers = row["toolUseResult"]["answers"].as_object();
         for (question, answer) in answers.into_iter().flatten() {
-            let Some(answer) = answer.as_str().filter(|_| questions.contains(question)) else {
+            let own = questions.iter().find(|(own, _)| own == question);
+            let Some((answer, (_, labels))) = answer.as_str().zip(own) else {
                 continue;
             };
             self.agreed |= asks(question) && is_yes(answer);
-            self.said.push(folded(answer));
+            if !is_labels(answer, labels) {
+                self.said.push(folded(answer));
+            }
         }
     }
+}
+
+/// Each question of a call of the question tool, with the labels of its options.
+fn offered(questions: &Value) -> Vec<(String, Vec<String>)> {
+    let questions = questions.as_array().into_iter().flatten();
+    let labels = |question: &Value| {
+        let options = question["options"].as_array().into_iter().flatten();
+        let labels = options.filter_map(|option| option["label"].as_str());
+        labels.map(str::to_owned).collect()
+    };
+    questions
+        .filter_map(|own| Some((own["question"].as_str()?.to_owned(), labels(own))))
+        .collect()
+}
+
+/// Whether the answer is only labels that the person chose, which are words of the agent.
+fn is_labels(answer: &str, labels: &[String]) -> bool {
+    labels.iter().any(|label| {
+        let rest = answer.strip_prefix(label.as_str());
+        rest.is_some_and(|rest| {
+            rest.is_empty()
+                || rest
+                    .strip_prefix(", ")
+                    .is_some_and(|rest| is_labels(rest, labels))
+        })
+    })
 }
