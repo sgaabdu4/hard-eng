@@ -345,7 +345,14 @@ fn a_server_that_claude_is_told_to_leave_out_passes_and_an_address_is_no_package
         ".claude/settings.json",
         "{ \"disabledMcpjsonServers\": [\"helper\"] }\n",
     )?;
-    assert_said(&repo, &[], Outcome::Success)
+    assert_said(&repo, &[], Outcome::Success)?;
+    commit(&mut repo)?;
+    put(&repo, ".claude/settings.json", "{}\n")?;
+    assert_said(&repo, &[&found, told], Outcome::Failure)?;
+    let caret = format!("{of_codex}{sent}args = [\"x@^2.0.0\"]\n");
+    put(&repo, CODEX_LIST, &caret)?;
+    let told = "own-rules: .codex/config.toml: the server `helper` has x@^2.0.0, and .mcp.json has x@1.0.0";
+    assert_said(&repo, &[&found, told], Outcome::Failure)
 }
 
 #[test]
