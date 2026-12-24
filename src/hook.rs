@@ -1,42 +1,31 @@
+mod event;
+mod state;
+
 use crate::analyzer;
 use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::START;
 use crate::project::Project;
-use crate::store::Store;
-use crate::tools::{data_dir_from_env, sha256_hex};
+use crate::tools::sha256_hex;
 use crate::work::{self, Summary};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use event::{Event, Kind, Reply};
+use serde_json::Value;
+use state::{Slot, Subject};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::Duration;
 
-const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+type Check = fn(PathBuf, String) -> Result<Summary, String>;
 
-#[derive(Deserialize)]
-struct Input {
-    hook_event_name: String,
-    cwd: PathBuf,
-    #[serde(default)]
-    session_id: String,
-    #[serde(default)]
-    stop_hook_active: bool,
-    #[serde(default)]
-    tool_name: String,
-    #[serde(default)]
-    tool_input: Value,
-}
-
-pub fn command(check: impl Fn(PathBuf, String) -> Result<Summary, String>) -> ExitCode {
+pub fn command(check: Check) -> ExitCode {
     let mut text = String::new();
     let read = std::io::stdin()
         .read_to_string(&mut text)
         .map_err(|error| error.to_string());
-    match read.and_then(|_| answer(&text, check)) {
-        Ok(reply) => {
+    match read.and_then(|_| event::read(&text)) {
+        Ok(event) => {
+            let reply = event.and_then(|event| Some(answer(event, check)?.json()));
             if let Some(reply) = reply {
                 println!("{reply}");
             }
@@ -51,32 +40,13 @@ pub fn command(check: impl Fn(PathBuf, String) -> Result<Summary, String>) -> Ex
     }
 }
 
-fn answer(
-    text: &str,
-    check: impl Fn(PathBuf, String) -> Result<Summary, String>,
-) -> Result<Option<Value>, String> {
-    let input: Input = serde_json::from_str(text).map_err(|error| error.to_string())?;
-    match input.hook_event_name.as_str() {
-        "PreToolUse" if input.tool_name == "Bash" => {
-            let command = input
-                .tool_input
-                .get("command")
-                .and_then(Value::as_str)
-                .ok_or("tool_input.command is not text")?;
-            let base = || {
-                let root = project(&input).ok()?;
-                base_branch(&root).ok().flatten()
-            };
-            Ok(guard::refusal(command, &base).map(|reason| {
-                json!({ "hookSpecificOutput": {
-                    "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
-                }})
-            }))
+fn answer(event: Event, check: Check) -> Option<Reply> {
+    match &event.kind {
+        Kind::Guard(command) => {
+            let base = || base_branch(&project(&event).ok()?).ok().flatten();
+            guard::refusal(command, &base).map(Reply::Deny)
         }
-        "Stop" => Ok(turn_end(&input, check)),
-        _ => Ok(None),
+        Kind::TurnEnd => turn_end(event, check),
     }
 }
 
@@ -115,14 +85,14 @@ fn top(folder: &Path) -> Result<PathBuf, String> {
 }
 
 /// The folders to search from. `CLAUDE_PROJECT_DIR` stays at the first checkout when the agent enters a worktree, and `cwd` follows.
-fn starts(input: &Input) -> Result<Vec<PathBuf>, String> {
+fn starts(event: &Event) -> Result<Vec<PathBuf>, String> {
     let Some(named) = std::env::var_os("CLAUDE_PROJECT_DIR").filter(|value| !value.is_empty())
     else {
-        return Ok(vec![real(&input.cwd)?]);
+        return Ok(vec![real(&event.cwd)?]);
     };
     let named = real(Path::new(&named))?;
     let named_top = top(&named)?;
-    let Ok(cwd) = real(&input.cwd) else {
+    let Ok(cwd) = real(&event.cwd) else {
         return Ok(vec![named]);
     };
     let cwd_top = match git::repository(&cwd) {
@@ -139,8 +109,8 @@ fn starts(input: &Input) -> Result<Vec<PathBuf>, String> {
     Ok(same.into_iter().chain([cwd]).collect())
 }
 
-fn project(input: &Input) -> Result<PathBuf, String> {
-    let starts = starts(input)?;
+fn project(event: &Event) -> Result<PathBuf, String> {
+    let starts = starts(event)?;
     for start in &starts {
         let top = top(start)?;
         let found = start
@@ -309,11 +279,8 @@ struct Failure {
     blocks: bool,
 }
 
-fn failure(
-    input: &Input,
-    check: impl Fn(PathBuf, String) -> Result<Summary, String>,
-) -> Option<Failure> {
-    let root = match project(input) {
+fn failure(event: &Event, check: Check) -> Option<Failure> {
+    let root = match project(event) {
         Ok(root) => root,
         Err(why) => {
             return Some(Failure {
@@ -324,9 +291,8 @@ fn failure(
             });
         }
     };
-    let tree = git::TreeHasher::new(&root)
-        .hash()
-        .unwrap_or_else(|_| "no tree".into());
+    let tree = git::TreeHasher::new(&root).hash().ok();
+    let tree = tree.unwrap_or_else(|| "no tree".into());
     let base = base_commit(&root);
     let before = base.as_ref().map(|base| had_check(&root, base));
     if !matches!(before, Ok(Err(_))) && !has_check(&root) {
@@ -365,7 +331,13 @@ fn failure(
             });
         }
     };
-    let (lines, kind) = match check(root, base.clone()) {
+    let subject = Subject {
+        root: &root,
+        base: &base,
+        tree: &tree,
+    };
+    let judged = subject.judged(|| check(root.clone(), base.clone()));
+    let (lines, kind) = match judged {
         Ok(summary) if summary.passed => return None,
         Ok(summary) => {
             let first = summary.lines.first();
@@ -383,75 +355,32 @@ fn failure(
     })
 }
 
-fn turn_end(
-    input: &Input,
-    check: impl Fn(PathBuf, String) -> Result<Summary, String>,
-) -> Option<Value> {
-    let blocks = Blocks::of(&input.session_id);
-    let Some(failure) = failure(input, check) else {
+fn turn_end(event: Event, check: Check) -> Option<Reply> {
+    let blocks = Slot::block(&event.session);
+    let Some(failure) = failure(&event, check) else {
         blocks.forget();
         return None;
     };
-    let repeated = blocks.last().as_ref() == Some(&failure.state);
+    let first = failure.lines.first().map_or("", String::as_str);
+    let repeated = blocks.read().as_ref() == Some(&failure.state);
     let kept = repeated || blocks.keep(&failure.state);
     if !failure.blocks {
-        return (!repeated).then(|| json!({ "systemMessage": failure.lines.join("\n") }));
+        return (!repeated).then(|| Reply::Tell(failure.lines.join("\n")));
     }
-    if repeated || !kept && input.stop_hook_active {
-        let first = failure.lines.first().map_or("", String::as_str);
+    if repeated || !kept && event.is_continued {
         if first == GONE {
-            return Some(json!({ "systemMessage": GONE }));
+            return Some(Reply::Tell(GONE.into()));
         }
         let same = if repeated && failure.same_files {
             ", and no file changed since the last report"
         } else {
             ""
         };
-        return Some(json!({ "systemMessage": format!(
+        return Some(Reply::Tell(format!(
             "hard-eng check still fails{same}: {first}"
-        )}));
+        )));
     }
-    Some(json!({ "decision": "block", "reason": failure.lines.join("\n") }))
-}
-
-/// The state of the last block of one session.
-struct Blocks(Option<PathBuf>);
-
-impl Blocks {
-    fn of(session: &str) -> Blocks {
-        let folder = data_dir_from_env().ok().filter(|_| !session.is_empty());
-        Blocks(folder.map(|data| data.join("turn-ends").join(sha256_hex(session.as_bytes()))))
-    }
-
-    fn last(&self) -> Option<String> {
-        fs::read_to_string(self.0.as_ref()?).ok()
-    }
-
-    fn keep(&self, state: &str) -> bool {
-        let Some(path) = &self.0 else {
-            return false;
-        };
-        if let Some(folder) = path.parent() {
-            remove_old(folder);
-        }
-        Store::save_stats(path, state.as_bytes()).is_ok()
-    }
-
-    fn forget(&self) {
-        if let Some(path) = &self.0 {
-            fs::remove_file(path).ok();
-        }
-    }
-}
-
-fn remove_old(folder: &Path) {
-    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
-    for entry in entries {
-        let changed = entry.metadata().and_then(|found| found.modified());
-        if changed.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)) {
-            fs::remove_file(entry.path()).ok();
-        }
-    }
+    Some(Reply::Block(failure.lines.join("\n")))
 }
 
 #[cfg(test)]
