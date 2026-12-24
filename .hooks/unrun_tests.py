@@ -20,7 +20,20 @@ from e2e_workflow_scope import (
 from local_stack import ci_file
 from project_files import UNOWNED
 from suite_reach import PROGRAM_RUNS, Walk
-from suite_select import DART, JS, KINDS, PY, ROOT, Project, placed, spread, unclear
+from suite_select import (
+    DART,
+    JS,
+    KINDS,
+    PLAYWRIGHT_VALUES,
+    PY,
+    ROOT,
+    Project,
+    Run,
+    any_of,
+    placed,
+    spread,
+    unclear,
+)
 from suite_settings import Settings, folder_of, join
 from suite_shell import (
     ROOT_VARIABLES,
@@ -635,9 +648,11 @@ def recorded_specs(root: Path) -> set[str]:
             continue
         commit = str(entry.get("commit", ""))
         if commit and commit not in current:
-            later = _git(root, "diff", "--name-only", "--no-renames", commit, "--")
+            later = _git(
+                root, "diff", "--name-only", "-z", "--no-renames", commit, "--"
+            )
             current[commit] = later is not None and all(
-                is_plan_path(Path(one)) for one in later.splitlines()
+                is_plan_path(Path(one)) for one in later.split("\0") if one
             )
         if current.get(commit):
             found.add(str(entry.get("target", "")))
@@ -681,7 +696,10 @@ def spec_run_problems(root: Path, changed: set[str]) -> list[str]:
         f"{listed}. Each needs a passing run at this head. Commit your changes, then run "
         f"`{command}`."
     )
-    if left := [one for one in sorted(missing) if not spec_runner(root, texts, one)[2]]:
+    runs = follow(root, texts).playwright_runs
+    if left := [
+        one for one in sorted(missing) if not spec_runner(root, texts, runs, one)[2]
+    ]:
         problem += (
             f" No test config selects {', '.join(left)}: add each to one, or delete it, "
             "before you run the command."
@@ -689,8 +707,22 @@ def spec_run_problems(root: Path, changed: set[str]) -> list[str]:
     return [problem]
 
 
+def todays_config(runs: Mapping[str, Run], name: str, folder: str) -> list[str]:
+    """The `--config` flag, from `folder`, of the Playwright command that runs the spec today, when that command names its config or takes it from another folder."""
+    if (run := runs.get(name)) is None:
+        return []
+    options = run.parsed(PLAYWRIGHT_VALUES, frozenset({"--project"}))[1]
+    if given := any_of(options, "-c", "--config"):
+        found = placed(run.cwd, given[-1])
+    else:
+        found = run.project.settings.first(run.cwd, ("playwright.config",))
+    if found is None or not (given or folder_of(found) != folder):
+        return []
+    return [f"--config={posixpath.relpath(found, folder or '.')}"]
+
+
 def spec_runner(
-    root: Path, texts: Mapping[str, str], name: str
+    root: Path, texts: Mapping[str, str], runs: Mapping[str, Run], name: str
 ) -> tuple[str, list[str], bool]:
     """The package folder of a spec, the command of its runner there with the config that selects the spec, and whether one does."""
     python = name.endswith(".py")
@@ -721,7 +753,7 @@ def spec_runner(
     )
     if "cy.visit(" in texts[name]:
         return folder, [*start, "cypress", "run", "--spec", path], True
-    pattern = re.escape(path) if set(path) & set("[](){}+") else path
+    pattern = re.escape(path) if set(path) & set("[](){}+$^|?*\\") else path
     configs = [
         each.rpartition("/")[2]
         for each, text in texts.items()
@@ -732,9 +764,12 @@ def spec_runner(
     project = Project(root, texts, test_files(texts), Settings(texts))
     default = [each for each in configs if each.startswith("playwright.config.")]
     others = [[f"--config={each}"] for each in sorted({*configs} - {*default})]
-    for flags in [[], *others] if default else [*others, []]:
+    tried = [[], *others] if default else [*others, []]
+    if today := todays_config(runs, name, folder):
+        tried = [today, *tried]
+    for flags in tried:
         trial = Walk(project, {})
-        trial.command(["playwright", "test", pattern, *flags], Place(folder, {}, ""))
+        trial.command(["playwright", "test", *flags], Place(folder, {}, ""))
         if name in trial.reached:
             return folder, [*start, "playwright", "test", pattern, *flags], True
     return folder, [*start, "playwright", "test", pattern], False
@@ -755,10 +790,16 @@ def spec_run_command(words: list[str]) -> int:
         ]
         if not names or not all((root / name).is_file() for name in names):
             raise ValueError("name one or more spec files of this repository")
-        later = _git(root, "diff", "--name-only", "HEAD", "--") or ""
-        if dirty := [one for one in later.splitlines() if not is_plan_path(Path(one))]:
+        status = ("status", "--porcelain=v1", "-z", "-uall", "--no-renames")
+        later = [one[3:] for one in (_git(root, *status) or "").split("\0") if one]
+        if dirty := [one for one in later if not is_plan_path(Path(one))]:
             raise ValueError(
                 f"commit these files first, so that the record stands for them: {', '.join(dirty[:3])}"
+            )
+        if unknown := sorted(set(names) - browser_specs(root).keys()):
+            raise ValueError(
+                f"{', '.join(unknown)} is no browser spec of this repository: name a "
+                "test file that drives a browser and that Git does not ignore"
             )
     except ValueError as error:
         print(f"spec-run: {error}", file=sys.stderr)
@@ -771,9 +812,10 @@ def spec_run_command(words: list[str]) -> int:
             ["git", "ls-files", "-z"], cwd=root, text=True
         ).split("\0")
         texts = text_files(root, [one for one in listed if one])
+        today = follow(root, texts).playwright_runs
         runs = []
         for name in names:
-            folder, derived, _ = spec_runner(root, texts, name)
+            folder, derived, _ = spec_runner(root, texts, today, name)
             runs.append((root / folder, derived, [name]))
     failed = 0
     for cwd, run, proved in runs:
