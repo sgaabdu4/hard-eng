@@ -327,7 +327,7 @@ fn another_change_of_a_python_lock_is_a_no() {
 #[test]
 fn a_file_of_a_python_package_has_its_name_and_its_version() {
     let lock = |name: &str, version: &str, file: &str, hash: &str| {
-        crate::full(&format!(
+        super::full(&format!(
             r#"version = 1
 [[package]]
 name = "app"
