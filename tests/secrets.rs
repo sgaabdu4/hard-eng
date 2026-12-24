@@ -4,14 +4,14 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use hard_eng::git::{Added, AddedLine};
 use hard_eng::report::{Location, Outcome};
-use hard_eng::secrets::{File, TIME_LIMIT, read, rules_hash, scan};
+use hard_eng::secrets::{File, TIME_LIMIT, rules_hash, scan};
 use hard_eng::tools::sha256_hex;
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
 use std::io::{Cursor, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -32,6 +32,10 @@ const APP_COPY: u64 = 125;
 const KEY_COPY: u64 = 121;
 const PAT: &str = "betterleaks.github-pat";
 const KEY: &str = "betterleaks.private-key";
+
+fn read(report: &str, exit: Option<i32>, files: &[File]) -> Outcome {
+    hard_eng::secrets::read(report, exit, files, Path::new("no-copies"))
+}
 
 fn planted() -> String {
     ["gh", "p_", "x7Kq2mVb9TzR4wLc8NpJ3fHs6DgY1aQe5XuM"].concat()
@@ -676,7 +680,7 @@ fn common_passwords_on_changed_lines_are_found_by_the_programs_own_rule()
     Ok(())
 }
 
-const LOCAL: [&str; 13] = [
+const LOCAL: [&str; 17] = [
     "DATABASE_URL=postgres://postgres:{p}@localhost:5432/app",
     r#"url: "postgresql://user:{p}@db:5432/app""#,
     "postgresql://postgres:{p}@127.0.0.1:54322/postgres",
@@ -686,13 +690,17 @@ const LOCAL: [&str; 13] = [
     "http://u:{p}@[::1]:3000/",
     "postgresql://USER:{p}@HOST:5432/DATABASE",
     "amqp://u:{p}@my_queue-1;",
-    "é中😀 postgres://u:{p}@db/x",
+    "é中😀😀😀😀😀😀😀😀 postgres://u:{p}@db/x",
     "[local](http://u:{p}@localhost:3000)",
     r#""postgres://u:{p}@db\n""#,
     "<http://u:{p}@localhost:3000>",
+    "use redis://:{p}@localhost here",
+    "{ url: redis://:{p}@cache}",
+    "postgres://u:{p}@localhost:5432/${NAME}?sslmode=disable",
+    r##""postgres://u:{p}@db/#{name}""##,
 ];
 // Another host, a second address on the line, or an address that cannot be read.
-const NOT_LOCAL: [&str; 15] = [
+const NOT_LOCAL: [&str; 20] = [
     "postgresql://USER:{p}@db.HOST.test:5432/DATABASE",
     "http://u:{p}@10.0.0.7:3000/",
     "http://u:{p}@[fd00::1]:3000/",
@@ -708,6 +716,11 @@ const NOT_LOCAL: [&str; 15] = [
     "mysql://u:{p}@localhost/x?socket=/cloudsql/a:b:c",
     r#""postgres://u:{p}@prod-" + region + ".test/x""#,
     "postgres://u:{p}@db{{stage}}.prod.test/x",
+    r##""postgres://u:{p}@db#{stage}.prod.test/x""##,
+    "postgres://u:{p}@localhost/${NAME}?host=db.prod.test",
+    "postgres://u:{p}@localhost/x?hostaddr=10.0.0.7",
+    r#""postgres://u:{p}@prod_" + region + ".test/x""#,
+    "http://u:{p}@0.0.0.0:3000/",
 ];
 
 fn addresses() -> String {
@@ -721,18 +734,24 @@ fn a_password_in_an_address_counts_unless_the_host_is_this_machine_or_has_no_dot
 -> Result<(), Box<dyn Error>> {
     let rule = "betterleaks.generic-credential-uri";
     let project = Project::new("secrets-addresses")?;
-    project.write("compose.yml", addresses().as_bytes())?;
+    let token = format!("redis://:p4sswQz@db https://u:{}@localhost/x\n", planted());
+    project.write("compose.yml", (addresses() + &token).as_bytes())?;
     project.answer("report.json", ADDRESSES)?;
     project.answer("report.exit", "200")?;
     let last_local = u32::try_from(LOCAL.len())?;
     let last = last_local + u32::try_from(NOT_LOCAL.len())?;
-    let from = |first| {
-        let lines = (first..=last).map(|line| at("compose.yml", Some(line), rule));
-        found(lines.collect())
+    let from = |lines: Vec<u32>| {
+        let lines = lines.into_iter();
+        let lines = lines.map(|line| at("compose.yml", Some(line), rule));
+        let token = at("compose.yml", Some(last + 1), PAT);
+        found(lines.chain([token]).collect())
     };
-    let changed: Vec<_> = (1..=last).map(|line| ("compose.yml", line)).collect();
+    let changed: Vec<_> = (1..=last + 1).map(|line| ("compose.yml", line)).collect();
     let change = added(&changed, &[]);
-    assert_eq!(project.scan(&change), from(last_local + 1));
+    assert_eq!(
+        project.scan(&change),
+        from((last_local + 1..=last).collect())
+    );
 
     let mut no_columns: Value = serde_json::from_str(ADDRESSES)?;
     let results = no_columns["runs"][0]["results"].as_array_mut();
@@ -741,7 +760,7 @@ fn a_password_in_an_address_counts_unless_the_host_is_this_machine_or_has_no_dot
         *region = json!({ "startLine": region["startLine"], "endLine": region["endLine"] });
     }
     project.answer("report.json", &no_columns.to_string())?;
-    assert_eq!(project.scan(&change), from(1));
+    assert_eq!(project.scan(&change), from((1..=last + 1).collect()));
     Ok(())
 }
 

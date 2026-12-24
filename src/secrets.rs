@@ -1,3 +1,4 @@
+use crate::address;
 use crate::git::{self, Added};
 use crate::plain;
 use crate::private::PrivateFolder;
@@ -40,6 +41,8 @@ const PACKED_NAMES: [&str; 45] = [
 /// Rules of the program beside those of the scanner.
 const RULES: &str = include_str!("secret-rules.yml");
 const RULES_FILE: &str = "rules.yml";
+/// The rule of the scanner for a password in an address.
+const ADDRESS: &str = "betterleaks.generic-credential-uri";
 const KEY_STORE: &str = "hard-eng.pkcs12-file";
 const FLAGS: [&str; 14] = [
     "scan",
@@ -166,6 +169,8 @@ struct Region {
     #[serde(default)]
     start_column: u32,
     end_line: u32,
+    #[serde(default)]
+    end_column: u32,
 }
 
 #[derive(Deserialize)]
@@ -210,8 +215,9 @@ struct Stats {
 
 type Places = BTreeSet<(String, Option<u32>, String)>;
 
-pub fn read(report: &str, exit: Option<i32>, files: &[File]) -> Outcome {
-    judged(report, exit, files).map_or_else(Outcome::Invalid, outcome)
+/// `copies` is the folder that the scanner read.
+pub fn read(report: &str, exit: Option<i32>, files: &[File], copies: &Path) -> Outcome {
+    judged(report, exit, files, copies).map_or_else(Outcome::Invalid, outcome)
 }
 
 fn outcome(places: Places) -> Outcome {
@@ -231,7 +237,7 @@ fn outcome(places: Places) -> Outcome {
     }
 }
 
-fn judged(text: &str, exit: Option<i32>, files: &[File]) -> Result<Places, String> {
+fn judged(text: &str, exit: Option<i32>, files: &[File], copies: &Path) -> Result<Places, String> {
     let code = exit.ok_or("the secret scanner ended with no exit code")?;
     if code != 0 && code != FOUND_EXIT {
         return Err(format!("the secret scanner failed with exit code {code}"));
@@ -254,7 +260,7 @@ fn judged(text: &str, exit: Option<i32>, files: &[File]) -> Result<Places, Strin
         return Err("the exit code of the secret scanner and its report disagree".into());
     }
     proved(&run.properties.repository_audit, &run.results, files)?;
-    places(&run.results, files)
+    places(&run.results, files, copies)
 }
 
 fn proved(audit: &Audit, results: &[Finding], files: &[File]) -> Result<(), String> {
@@ -337,7 +343,35 @@ impl Place {
     }
 }
 
-fn places(results: &[Finding], files: &[File]) -> Result<Places, String> {
+/// The lines of the copies with a password in an address.
+fn addresses<'a>(results: &'a [Finding], copies: &Path) -> BTreeMap<(&'a str, u32), String> {
+    let mut wanted: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
+    let found = results.iter().filter(|finding| finding.rule_id == ADDRESS);
+    for place in found.flat_map(|finding| &finding.locations) {
+        let line = place.physical_location.region.start_line;
+        wanted.entry(place.uri()).or_default().insert(line);
+    }
+    let mut lines = BTreeMap::new();
+    for (name, wanted) in wanted {
+        let copy = fs::read(copies.join(name)).unwrap_or_default();
+        for (number, line) in (1..).zip(copy.split(|byte| *byte == b'\n')) {
+            if wanted.contains(&number)
+                && let Ok(line) = str::from_utf8(line)
+            {
+                lines.insert((name, number), line.to_owned());
+            }
+        }
+    }
+    lines
+}
+
+fn places(results: &[Finding], files: &[File], copies: &Path) -> Result<Places, String> {
+    let addresses = addresses(results, copies);
+    let is_local = |place: &Place| {
+        let region = &place.physical_location.region;
+        let line = addresses.get(&(place.uri(), region.start_line))?;
+        address::is_local(line, region.start_column, region.end_column)
+    };
     let mut before = BTreeSet::new();
     let mut now = Vec::new();
     for finding in results {
@@ -355,7 +389,7 @@ fn places(results: &[Finding], files: &[File]) -> Result<Places, String> {
             );
             if is_before {
                 before.insert(at);
-            } else {
+            } else if finding.rule_id != ADDRESS || is_local(place) != Some(true) {
                 now.push((file, finding.rule_id.as_str(), at));
             }
         }
@@ -415,7 +449,7 @@ fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Resul
     let mut command = work::tool_command(scanner, temp.path());
     let status = within(command.args(args), limit)?;
     let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
-    let mut places = judged(&report, status.code(), &files)?;
+    let mut places = judged(&report, status.code(), &files, temp.path())?;
     places.extend(key_stores);
     Ok(places)
 }

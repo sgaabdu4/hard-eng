@@ -1,3 +1,4 @@
+mod address;
 mod analyzer;
 mod apps;
 pub mod batch;
