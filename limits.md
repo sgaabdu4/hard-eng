@@ -234,7 +234,8 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 **The yes of the person**
 
 - A yes lies in the data folder of the person's machine. A CI runner holds none, so its job names the changes of the library and passes them. `hard-eng decide` and `hard-eng merge` then judge them and refuse with `design-yes-missing`. A merge by the button of the host, or by another tool, is not stopped by this. `hard-eng batch` does not judge it.
-- The yes is for one part on one branch name. A later branch with the same name keeps it. The one yes to more than 8 parts holds for each part of the branch, also for one that the person never saw by name, and a release takes it for each part that landed.
+- The yes is for one part on one branch name. A later branch with the same name keeps it. The one yes to more than 8 parts holds for each part of the branch, also for one that the person never saw by name, and each later release takes it for each part that landed, from any branch, because it names no parts.
+- A new dialog or page frame outside the library passes when the same change takes an old one out of another file of that language. A dialog that is drawn by a part of another package, such as `<motion.div role="dialog">`, or whose role is a condition, is not known.
 - A part is found by its name and language. A part that changes its shape or its looks and keeps its name owes nothing.
 
 **What counts as a part**
