@@ -1,6 +1,6 @@
 # Open parts of the memory kill, the dot folder and the route start script reports
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -101,25 +101,25 @@ Refusal of a capture, all else exactly as on the base:
 
 ## Acceptance + steps
 
-- [ ] Regression: a capture that closes its session to restore IndexedDB refuses route start scripts, before anything opens or closes (#1435 choice 1) → `tests/test_browser_init_scripts.py::test_a_capture_that_restores_indexed_db_refuses_route_start_scripts`; fixed file `.hooks/browser_states.py`
-- [ ] Logic: a URL capture that keeps its session goes on (brief 3) → `tests/test_browser_init_scripts.py::test_a_route_start_script_runs_at_each_width_of_a_url_capture_with_a_saved_state`
-- [ ] Regression: a full check prints one line with the count, the folders and the two settings (brief 2) → `tests/test_types_gate_dot_line.py::test_a_full_check_names_the_dot_folder_files_that_the_types_gate_skips`; fixed file `.hooks/python_setup.py`
-- [ ] Logic: no line appears when the gate skips no own tracked file (brief 2) → `tests/test_types_gate_dot_line.py::test_no_line_when_the_types_gate_skips_no_own_tracked_file`
-- [ ] Logic: the push hook prints no such line (brief 2) → `tests/test_types_gate_dot_line.py::test_no_line_when_the_types_gate_skips_no_own_tracked_file`
-- [ ] Logic: a new project's types gate finds a fault in its own dot folder (#1804 acceptance) → `tests/test_types_gate.py::test_the_types_gate_of_a_new_project_reads_its_dot_folders`
-- [ ] Logic: an old project keeps its types gate as it is (#1804 acceptance) → `tests/test_types_gate.py::test_an_old_project_keeps_its_types_gate`
-- [ ] Regression: a killed pytest tests gate says that failed names can be missing (#1496 suggestion 2) → `tests/test_killed_tests_gate.py::test_a_killed_tests_gate_says_that_no_failed_name_was_recorded`; fixed file `.hooks/temp_budget.py`
-- [ ] Logic: a killed pytest tests gate says that failed names can be missing (brief 1a) → `tests/test_killed_tests_gate.py::test_only_a_killed_pytest_tests_gate_adds_a_line`
-- [ ] Logic: a tests gate that nobody kills starts pytest with the command and the environment of the base (brief 1a) → `tests/test_killed_tests_gate.py::test_a_tests_gate_starts_pytest_with_the_command_and_environment_of_the_base`
-- [ ] Logic: a folder in the command does not hide the line, and a settings file that cannot be read gives no line (second reader) → `tests/test_types_gate_dot_line.py::test_a_folder_in_the_command_does_not_make_the_gate_read_its_dot_files` and `tests/test_types_gate_dot_line.py::test_a_settings_file_that_cannot_be_read_gives_no_line`
-- [ ] Logic: a long word in the command is no file, and a broken record of the installed files gives no line (last reader) → `tests/test_types_gate_dot_line.py::test_a_long_word_in_the_command_is_no_file` and `tests/test_types_gate_dot_line.py::test_a_broken_record_of_the_installed_files_gives_no_line`
-- [ ] Logic: a check of one gate prints no line (last reader) → `tests/test_types_gate_dot_line.py::test_a_check_of_one_gate_prints_no_line`
-- [ ] Regression: the signal note names the largest memory sampled for the gate (#1496 suggestion 2) → `tests/test_killed_tests_gate.py::test_the_signal_note_names_the_sampled_memory_peak`; fixed file `.hooks/process_group.py`
-- [ ] Logic: a tests gate on a small machine gets the worker cap that its memory books (#1496 suggestion 1) → `tests/test_temp_budget.py::test_a_tests_gate_on_a_small_machine_starts_pytest_with_the_cap_its_memory_books`
-- [ ] Regression: the pytest folder of a tests gate is on disk when `/tmp` is memory-backed (#1496 suggestion 3) → `tests/test_killed_tests_gate.py::test_the_pytest_folder_of_a_tests_gate_leaves_a_memory_backed_temporary_folder`; fixed file `.hooks/temp_budget.py`
-- [ ] Logic: a project's own base folder or temporary folder setting stays (brief 1c) → `tests/test_killed_tests_gate.py::test_a_project_setting_or_a_disk_temporary_folder_keeps_the_pytest_folder`
-- [ ] Logic: the sweep removes an old gate folder from the disk folder (brief 1c) → `tests/test_killed_tests_gate.py::test_the_sweep_removes_an_old_gate_folder_from_the_disk_folder`
-- [ ] Logic: the sweep keeps each other folder in the disk folder (last reader) → `tests/test_killed_tests_gate.py::test_the_sweep_takes_only_folders_of_the_tests_gate_from_the_disk_folder`
+- [x] Regression: a capture that closes its session to restore IndexedDB refuses route start scripts, before anything opens or closes (#1435 choice 1) → `tests/test_browser_init_scripts.py::test_a_capture_that_restores_indexed_db_refuses_route_start_scripts`; fixed file `.hooks/browser_states.py`
+- [x] Logic: a URL capture that keeps its session goes on (brief 3) → `tests/test_browser_init_scripts.py::test_a_route_start_script_runs_at_each_width_of_a_url_capture_with_a_saved_state`
+- [x] Regression: a full check prints one line with the count, the folders and the two settings (brief 2) → `tests/test_types_gate_dot_line.py::test_a_full_check_names_the_dot_folder_files_that_the_types_gate_skips`; fixed file `.hooks/python_setup.py`
+- [x] Logic: no line appears when the gate skips no own tracked file (brief 2) → `tests/test_types_gate_dot_line.py::test_no_line_when_the_types_gate_skips_no_own_tracked_file`
+- [x] Logic: the push hook prints no such line (brief 2) → `tests/test_types_gate_dot_line.py::test_no_line_when_the_types_gate_skips_no_own_tracked_file`
+- [x] Logic: a new project's types gate finds a fault in its own dot folder (#1804 acceptance) → `tests/test_types_gate.py::test_the_types_gate_of_a_new_project_reads_its_dot_folders`
+- [x] Logic: an old project keeps its types gate as it is (#1804 acceptance) → `tests/test_types_gate.py::test_an_old_project_keeps_its_types_gate`
+- [x] Regression: a killed pytest tests gate says that failed names can be missing (#1496 suggestion 2) → `tests/test_killed_tests_gate.py::test_a_killed_tests_gate_says_that_no_failed_name_was_recorded`; fixed file `.hooks/temp_budget.py`
+- [x] Logic: a killed pytest tests gate says that failed names can be missing (brief 1a) → `tests/test_killed_tests_gate.py::test_only_a_killed_pytest_tests_gate_adds_a_line`
+- [x] Logic: a tests gate that nobody kills starts pytest with the command and the environment of the base (brief 1a) → `tests/test_killed_tests_gate.py::test_a_tests_gate_starts_pytest_with_the_command_and_environment_of_the_base`
+- [x] Logic: a folder in the command does not hide the line, and a settings file that cannot be read gives no line (second reader) → `tests/test_types_gate_dot_line.py::test_a_folder_in_the_command_does_not_make_the_gate_read_its_dot_files` and `tests/test_types_gate_dot_line.py::test_a_settings_file_that_cannot_be_read_gives_no_line`
+- [x] Logic: a long word in the command is no file, and a broken record of the installed files gives no line (last reader) → `tests/test_types_gate_dot_line.py::test_a_long_word_in_the_command_is_no_file` and `tests/test_types_gate_dot_line.py::test_a_broken_record_of_the_installed_files_gives_no_line`
+- [x] Logic: a check of one gate prints no line (last reader) → `tests/test_types_gate_dot_line.py::test_a_check_of_one_gate_prints_no_line`
+- [x] Regression: the signal note names the largest memory sampled for the gate (#1496 suggestion 2) → `tests/test_killed_tests_gate.py::test_the_signal_note_names_the_sampled_memory_peak`; fixed file `.hooks/process_group.py`
+- [x] Logic: a tests gate on a small machine gets the worker cap that its memory books (#1496 suggestion 1) → `tests/test_temp_budget.py::test_a_tests_gate_on_a_small_machine_starts_pytest_with_the_cap_its_memory_books`
+- [x] Regression: the pytest folder of a tests gate is on disk when `/tmp` is memory-backed (#1496 suggestion 3) → `tests/test_killed_tests_gate.py::test_the_pytest_folder_of_a_tests_gate_leaves_a_memory_backed_temporary_folder`; fixed file `.hooks/temp_budget.py`
+- [x] Logic: a project's own base folder or temporary folder setting stays (brief 1c) → `tests/test_killed_tests_gate.py::test_a_project_setting_or_a_disk_temporary_folder_keeps_the_pytest_folder`
+- [x] Logic: the sweep removes an old gate folder from the disk folder (brief 1c) → `tests/test_killed_tests_gate.py::test_the_sweep_removes_an_old_gate_folder_from_the_disk_folder`
+- [x] Logic: the sweep keeps each other folder in the disk folder (last reader) → `tests/test_killed_tests_gate.py::test_the_sweep_takes_only_folders_of_the_tests_gate_from_the_disk_folder`
 
 ## Baseline + execution
 
@@ -146,8 +146,8 @@ N/A — nonvisual work: command line output only.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the results come with the last commit of this plan.
+Result: Passed
+Evidence: Each failing test was red before its fix and passes now. On `develop` at `3519891d8`: the 160 test files that name a changed module gave 7,646 passed and 10 failed, and the same 10 fail on plain `develop` on this machine. Red replay: 11 candidates, `order: None`, `bad: 0`. Hook cost for session, Stop and guard: "counts head <= base: yes; CPU difference inside the control band: yes". For pre-push there is no verdict, because the security gate of its sample project fails on this machine on the base too. Static at Complete passes. The `rest` shard passes but for source-freshness, whose registry this machine cannot reach. The types gate also passes for macOS. Real tools: Pyrefly, run on a made-up project, reads no file below a dot folder when the command names `.` or `.github`, and reads each file that `sources` hold; the line and the gate agree on both. `memory_backed` and `stat -f` agree for 10 of 11 paths before `devtmpfs` was added, the one difference being `/dev`. A real pytest run, serial and with a worker, printed the line after a SIGKILL. Not checked: macOS, a machine with a real `tmpfs`, a real kernel kill for lack of memory.
 E2E: N/A — no user journey; the tests run the real commands.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI call.
