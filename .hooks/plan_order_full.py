@@ -612,7 +612,9 @@ def _full_order_problems(
     mock_issues = plan_order._mock_issues(branch, mocks, patterns, screens, set())
     if not (plan_issues or fix_issues or pin_issues or mock_issues):
         return [], candidates
-    landed, unlanded = plan_order._landed(branch, found.texts)
+    from plan_hotfix import landed_work
+
+    landed, unlanded = landed_work(branch, found.texts)
     if unlanded is not None:
         left.clear()
         extra = branch.only(unlanded)

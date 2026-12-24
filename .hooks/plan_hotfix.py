@@ -3,6 +3,7 @@
 import re
 import subprocess
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from plan_parent import judged_changed, judged_plans
 from plans import (
@@ -14,6 +15,9 @@ from plans import (
     plan_status,
 )
 from project_files import keep
+
+if TYPE_CHECKING:
+    from plan_order import Branch
 
 HOTFIX_FILES = 6
 HOTFIX_LINES = 200
@@ -252,6 +256,30 @@ def carried(root: Path, merged: str, plan: str, text: str) -> bool:
     from plans import held_text
 
     return held_text(root, merged, plan) == text
+
+
+def landed_work(
+    branch: "Branch",
+    texts: dict[str, str],
+) -> tuple[set[str], set[str] | None]:
+    """The plans that the branch brings unchanged from the default branch, and the commits that the default branch lacks; None when the whole range is judged, as for a branch with no merge and no Hotfix plan."""
+    if not any(map(is_hotfix_text, texts.values())) and all(
+        c.files for c in branch.commits
+    ):
+        return set(), None
+    found_base = unlanded_commits(branch.root, branch.point, branch.head)
+    if found_base is None:
+        return set(), None
+    merged, unlanded = found_base
+    if all(c.sha in unlanded for c in branch.commits):
+        return set(), None
+    found = {
+        name
+        for name, text in texts.items()
+        if carried(branch.root, merged, name, text)
+        and not any(c.sha in unlanded and name in c.files for c in branch.commits)
+    }
+    return found, unlanded
 
 
 def _is_hotfix(path: Path) -> bool:
