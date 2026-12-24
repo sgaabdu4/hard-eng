@@ -32,7 +32,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const SWITCH_OFFS: [&str; 16] = [
+const SWITCH_OFFS: [&str; 14] = [
     "eslint-disable",
     "oxlint-disable",
     "oxfmt-ignore",
@@ -46,25 +46,55 @@ const SWITCH_OFFS: [&str; 16] = [
     ".skip.each(",
     ".skipIf(",
     ".todoIf(",
-    ".failing(",
-    ".failing.each(",
     ".fixme(",
 ];
 /// The compiler reads this name in each letter case, unlike its other comments.
 const ANY_CASE: &str = "@ts-nocheck";
 
+/// On a test runner object these expect the test to fail.
+const EXPECTED_FAILURES: [&str; 4] = [".fail(", ".fails(", ".fails.each(", ".fails.for("];
+const TEST_OBJECTS: [&str; 2] = ["test", "it"];
+
 const CONDITIONAL_RUNS: [&str; 3] = ["test.if(", "it.if(", "describe.if("];
+
+fn is_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
 
 fn is_switch_off(text: &str) -> bool {
     SWITCH_OFFS.iter().any(|pattern| text.contains(pattern))
         || text.to_ascii_lowercase().contains(ANY_CASE)
         || CONDITIONAL_RUNS.iter().any(|form| {
             text.match_indices(form).any(|(at, _)| {
-                text.get(..at).is_none_or(|before| {
-                    !before.ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$')
-                })
+                text.get(..at)
+                    .is_none_or(|before| !before.ends_with(is_name))
             })
         })
+        || EXPECTED_FAILURES.iter().any(|form| {
+            text.match_indices(form).any(|(at, _)| {
+                let before = text.get(..at).unwrap_or_default();
+                let chain = before.rsplit(|c| !is_name(c) && c != '.').next();
+                let object = chain.and_then(|chain| chain.split('.').next());
+                object.is_some_and(|object| TEST_OBJECTS.contains(&object))
+            })
+        })
+}
+
+/// Read in test files only: product code can have a member with this name.
+fn names_failing(text: &str) -> bool {
+    let is_member = text.match_indices(".failing").any(|(at, found)| {
+        let after = text.get(at + found.len()..).unwrap_or_default();
+        !after.starts_with(is_name)
+    });
+    let is_key = ["[\"failing\"]", "['failing']", "[`failing`]"]
+        .iter()
+        .any(|key| text.contains(key));
+    let is_taken_out = text.split_once("} =").is_some_and(|(names, from)| {
+        let from = from.trim_start().split(|c| !is_name(c)).next();
+        from.is_some_and(|from| TEST_OBJECTS.contains(&from) || from == "describe")
+            && names.split(|c| !is_name(c)).any(|name| name == "failing")
+    });
+    is_member || is_key || is_taken_out
 }
 
 /// The rules that the settings of the Dart analyzer switch off under `errors`. None when the text is no YAML.
@@ -1916,13 +1946,15 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     let is_test = |path: &str| {
         crate::verify::is_test_file(path) || is_dart(path) && path.ends_with("_test.dart")
     };
-    let switched = all
-        .lines
-        .iter()
-        .filter(|line| work::is_own_source(&context.root, &line.path) && is_switch_off(&line.text));
+    let switched = all.lines.iter().filter(|line| {
+        work::is_own_source(&context.root, &line.path)
+            && (is_switch_off(&line.text) || is_test(&line.path) && names_failing(&line.text))
+    });
     let switched: BTreeSet<&str> = switched.map(|line| line.path.as_str()).collect();
     // No reformat makes a marker, so all added lines are read.
-    let markers = conflict_markers::left_over(&context.root, &all.lines);
+    let mut markers = conflict_markers::in_bytes(&context.root, &context.base, &all.unknown)?;
+    let added_markers = conflict_markers::left_over(&context.root, &all.lines);
+    markers.extend(added_markers.into_iter().cloned());
     let narrowed = context.reformatted.narrowed(all, &switched)?;
     let all = narrowed.as_ref().map_or(all, |narrowed| &narrowed.added);
     let paths: BTreeSet<&str> = all.lines.iter().map(|line| line.path.as_str()).collect();
@@ -1975,17 +2007,14 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
             if is_dart(&line.path) {
                 is_dart_switch_off(&line.text)
             } else {
-                !is_rules(&line.path) && is_switch_off(&line.text)
+                !is_rules(&line.path)
+                    && (is_switch_off(&line.text)
+                        || is_test(&line.path) && names_failing(&line.text))
             }
         })
         .chain(ignored)
         .map(found("switch-off"))
-        .chain(
-            markers
-                .iter()
-                .copied()
-                .map(found("left-over-conflict-marker")),
-        )
+        .chain(markers.iter().map(found("left-over-conflict-marker")))
         .chain(unknown)
         .collect();
     let evidence = context.dir.join("switch-offs-added.evidence.json");
@@ -2004,7 +2033,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     let texts: Vec<String> = added
         .iter()
         .copied()
-        .chain(markers.iter().copied())
+        .chain(&markers)
         .map(|line| format!("{}:{}:{}", line.path, line.line, line.text))
         .collect();
     Ok(Job {
