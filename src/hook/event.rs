@@ -21,13 +21,25 @@ pub(super) enum Kind {
     },
     TurnEnd {
         has_helper: bool,
+        said: Said,
     },
+    /// The agent shows the question tool with this input.
+    Card(Value),
     /// A message to the session, or an answer in the question tool.
     Heard {
         words: Words,
         host: &'static str,
         transcript: Option<PathBuf>,
     },
+}
+
+/// The last message of a turn.
+#[derive(Default)]
+pub(super) struct Said {
+    pub message: String,
+    /// Whether something is set to wake the session, when the client says it.
+    pub is_woken: Option<bool>,
+    pub transcript: Option<PathBuf>,
 }
 
 pub(super) enum Words {
@@ -64,7 +76,11 @@ struct Input {
     #[serde(default)]
     source: String,
     #[serde(default, deserialize_with = "soft")]
-    background_tasks: Vec<Task>,
+    background_tasks: Option<Vec<Task>>,
+    #[serde(default, deserialize_with = "soft")]
+    session_crons: Option<Vec<Value>>,
+    #[serde(default, deserialize_with = "soft")]
+    last_assistant_message: String,
     #[serde(default)]
     tool_name: String,
     #[serde(default)]
@@ -156,13 +172,24 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
             command: word(input.tool_input.get("command"), "tool_input.command")?,
             in_background: input.tool_input["run_in_background"] == true,
         },
+        "PreToolUse" if input.tool_name == "AskUserQuestion" => Kind::Card(input.tool_input),
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),
         },
         "Stop" => Kind::TurnEnd {
+            said: Said {
+                message: input.last_assistant_message,
+                is_woken: input
+                    .background_tasks
+                    .as_ref()
+                    .zip(input.session_crons)
+                    .map(|(tasks, crons)| !tasks.is_empty() || !crons.is_empty()),
+                transcript: input.transcript_path,
+            },
             has_helper: input
                 .background_tasks
                 .iter()
+                .flatten()
                 .any(|task| ["subagent", "workflow", "teammate"].contains(&task.kind.as_str())),
         },
         _ => return Ok(None),
@@ -193,7 +220,10 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
             in_background: true,
         },
         "SessionStart" if is_main => Kind::Start { is_new: true },
-        "Stop" if is_main && is_own_end => Kind::TurnEnd { has_helper: false },
+        "Stop" if is_main && is_own_end => Kind::TurnEnd {
+            has_helper: false,
+            said: Said::default(),
+        },
         _ => return Ok(None),
     };
     Ok(Some(Event {

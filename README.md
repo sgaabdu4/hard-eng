@@ -394,9 +394,10 @@ Claude Code and Codex use the same fields and accept the same answers:
 | | Fields that the command reads | Answer |
 | --- | --- | --- |
 | Guard | `hook_event_name`, `cwd`, `tool_name` (`Bash` in both), `tool_input.command`, `tool_input.run_in_background` (Claude Code) | `hookSpecificOutput` with `permissionDecision: "deny"` and `permissionDecisionReason` |
-| Turn end | `hook_event_name`, `cwd`, `session_id`, `stop_hook_active`, and `background_tasks` of Claude Code | `decision: "block"` with `reason`, or `systemMessage` |
+| Turn end | `hook_event_name`, `cwd`, `session_id`, `stop_hook_active`, `last_assistant_message`, and `background_tasks`, `session_crons` and `transcript_path` of Claude Code | `decision: "block"` with `reason`, or `systemMessage` |
 | Session start | `hook_event_name`, `cwd`, `session_id`, `source` | `hookSpecificOutput` with `additionalContext` |
 | Message of the person | `hook_event_name`, `cwd`, `session_id`, `prompt`, `transcript_path`, `agent_id`, `turn_id` (Codex) | `hookSpecificOutput` with `additionalContext` |
+| Question card (Claude Code) | `hook_event_name`, `cwd`, `session_id`, `tool_name` (`AskUserQuestion`), `tool_input` with `questions` | `permissionDecision: "deny"` with `permissionDecisionReason` |
 | Question tool (Claude Code) | `hook_event_name`, `cwd`, `session_id`, `tool_name` (`AskUserQuestion`), `tool_response` with `questions`, `answers` and `annotations`, `transcript_path` | `hookSpecificOutput` with `additionalContext` |
 
 Antigravity has its own form. An event with the field `hookEventName` is read in this form:
@@ -416,6 +417,16 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 **Base branch.** The optional field `base_branch` in `hard-eng.json` names it, for example `{"schema_version": 1, "base_branch": "main"}`. Without the field it is the branch that `refs/remotes/origin/HEAD` names. The base commit is the merge base of `HEAD` and `origin/<base branch>`. When it is not known, the turn end blocks with the steps that make it known. A project without the remote `origin` gets that block once in a session, because only the person can know the address. A file with only `base_branch` is no deploy map: `units` and `impact` still ask for one.
 
 **Turn end.** The hook runs the same code as `hard-eng check --base <commit> --root <project>` in its own process. A pass gives no answer, except one line for the person when `js-test` or `changed-lines-covered` is owed and has no passed record for the same files and base. The line names the jobs and the `hard-eng verify` command, once in a session until the jobs or the base change or the tests have passed. A failure blocks the turn end, and the reason is the lines of the check. The same failure on the same files does not block a second time in one session: the client then shows the person one line that the check still fails. A change of a file, another base or another finding blocks again. In a project of a kind that `check` does not know, the client shows the person that nothing was checked, and nothing blocks. When the project was of a known kind at the base commit, that is said as a block once, and after it to the person at each turn end of the session. The state is one small file for each session in the `turn-ends` folder of the data folder. A pass removes it, and the next block of any session removes files older than 7 days.
+
+**Last message.** Before its check, a turn end reads the last message of the agent in Claude Code and Codex, by fixed phrases in `src/last_message.rs`. It blocks once in a turn, with a next step, when the message:
+
+- offers to skip, waive or turn off a check, a test, a review, a hook or a guard;
+- asks for a new project, account or key and names no file that the agent read for one;
+- promises a later check while nothing is set to wake the session (Claude Code only, which lists its background tasks and wake-ups);
+- asks the person to click, merge or reply, except for a secret, a sign-in, a payment or a step that is hard to undo;
+- asks if a step should be done, or asks more than one question, in a session that changed files.
+
+Code blocks, quotes, tables and headings are not read, and neither is a message that shows a question of `hard-eng ask` with its id. The first two rules also refuse a card of the question tool, unless `hard-eng ask` stored its question.
 
 **No second run.** The result of the last turn end of a project is one file in the `turn-results` folder of the data folder, for all sessions. A turn end with the same inputs starts no tool and answers from it: a pass gives no answer, and the lines of a failure follow the rule above for each session. A result counts as another one when one of these changed: the base commit, the Git tree of the working files, the content of an ignored file in the repository (installed packages), the build of `hard-eng` with the tools lock in it, or `PATH`, `HOME` or `TMPDIR`. For a Dart app, the Dart SDK and the packages outside the repository count too. Only a pass or a list of findings is stored, and only when each of these inputs can be read and is the same after the check. A check that did not run, was stopped or gave a report that cannot be trusted is tried again. In CI nothing is stored or read.
 

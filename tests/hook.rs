@@ -1766,3 +1766,105 @@ fn antigravity_gets_the_line_at_a_session_start_and_is_not_judged_by_older_chang
     assert_eq!(send("Stop")?["decision"], "continue");
     Ok(())
 }
+
+fn said(session: &Session, message: &str) -> Value {
+    let mut input = session.stop(false);
+    input["last_assistant_message"] = json!(message);
+    input
+}
+
+#[test]
+fn a_last_message_that_hands_work_back_blocks_once_in_a_turn() -> Tested {
+    let (root, data) = plain("hook-said")?;
+    for client in CLIENTS {
+        let session = Session::new(client, &root, &data);
+        let mut input = said(&session, "The push is refused. Should I skip the check?");
+        let reply = session.reply(&input)?;
+        let reason = reply["reason"].as_str().unwrap_or_default();
+        assert!(reason.contains("offers the person to skip"), "{reply}");
+        input["stop_hook_active"] = json!(true);
+        let reply = session.reply(&input)?;
+        assert!(!reply.to_string().contains("offers the person"), "{reply}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_promised_check_needs_something_that_wakes_the_session() -> Tested {
+    let (root, data) = plain("hook-promise")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let blocks = |input: &Value| -> Result<bool, Box<dyn Error>> {
+        let reply = session.reply(input)?.to_string();
+        Ok(reply.contains("promises a later check"))
+    };
+    let promise = said(&session, "CI runs. I'll check it when it ends.");
+    assert!(blocks(&promise)?);
+    let mut woken = promise.clone();
+    woken["session_crons"] = json!([{ "id": "c1", "schedule": "* * * * *" }]);
+    assert!(!blocks(&woken)?);
+    let mut old = promise.clone();
+    let fields = old.as_object_mut().ok_or("no object")?;
+    fields.remove("session_crons").ok_or("no field")?;
+    assert!(!blocks(&old)?, "the client does not say it");
+    let transcript = scratch("hook-promise-said")?.join("said.jsonl");
+    fs::write(
+        &transcript,
+        r#"{"name":"mcp__cloud__subscribe_pr_activity"}"#,
+    )?;
+    let mut watched = promise;
+    watched["transcript_path"] = json!(transcript);
+    assert!(!blocks(&watched)?);
+    Ok(())
+}
+
+#[test]
+fn an_offered_step_blocks_only_in_a_session_that_changed_files() -> Tested {
+    let (root, data) = plain("hook-offer")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    session.start("startup")?;
+    let input = said(&session, "The cause is the cache. Want me to repair it?");
+    assert_eq!(session.reply(&input)?, Value::Null);
+    write(&root, "notes.txt", "changed")?;
+    let reply = session.reply(&input)?;
+    let reason = reply["reason"].as_str().unwrap_or_default();
+    assert!(reason.contains("asks if a step"), "{reply}");
+    Ok(())
+}
+
+#[test]
+fn a_question_card_that_offers_a_skip_is_refused_unless_the_question_is_stored() -> Tested {
+    let (root, data) = plain("hook-card")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let question = "Skip the test run against the real service?";
+    let card = json!({
+        "session_id": session.id, "cwd": root, "hook_event_name": "PreToolUse",
+        "tool_name": "AskUserQuestion",
+        "tool_input": { "questions": [{ "question": question, "options": [
+            { "label": "Yes", "description": "a" }, { "label": "No", "description": "b" }
+        ]}]},
+    });
+    let reply = session.reply(&card)?;
+    let decision = &reply["hookSpecificOutput"]["permissionDecision"];
+    assert_eq!(decision, "deny", "{reply}");
+    let record = json!({
+        "act": "skip:real-service", "scope": "branch a", "question": question, "kind": "act",
+        "options": [
+            { "label": "Yes", "consequence": "It ships without that run." },
+            { "label": "No", "consequence": "The task waits." }
+        ],
+        "recommended": 2,
+    });
+    let mut child = program()?
+        .arg("ask")
+        .current_dir(&root)
+        .env("XDG_DATA_HOME", &data)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    stdin.write_all(record.to_string().as_bytes())?;
+    drop(stdin);
+    assert!(child.wait()?.success());
+    assert_eq!(session.reply(&card)?, Value::Null);
+    Ok(())
+}

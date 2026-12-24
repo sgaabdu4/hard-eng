@@ -1731,12 +1731,23 @@ const NEW_QUESTIONS: &str = r#",
 }
 "#;
 
+/// The text with the group that Claude Code gets, which also reads the cards of its question tool.
+fn for_client(name: &str, text: &str) -> String {
+    if name != ".claude/settings.json" {
+        return text.to_owned();
+    }
+    text.replace(
+        "\"matcher\": \"Bash\",\n",
+        "\"matcher\": \"Bash|AskUserQuestion\",\n",
+    )
+}
+
 fn new_hooks(name: &str) -> String {
     if name == ".codex/hooks.json" {
         return NEW_HOOKS.to_owned();
     }
     let start = NEW_HOOKS.strip_suffix("\n  }\n}\n").unwrap_or_default();
-    format!("{start}{NEW_QUESTIONS}")
+    for_client(name, &format!("{start}{NEW_QUESTIONS}"))
 }
 
 #[test]
@@ -1989,14 +2000,15 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
     let root = scratch::scratch("install-hooks-kept")?;
     for (case, guards, stops, wanted_guards, wanted_stops) in rows {
         for (name, line) in HOOK_FILES.iter().zip(["\n", "\r\n"]) {
-            support::write(&root, name, &settings(&guards, &stops).replace('\n', line))?;
+            let text = for_client(name, &settings(&guards, &stops));
+            support::write(&root, name, &text.replace('\n', line))?;
         }
         installed(&root)?;
         let wanted = settings(&wanted_guards, &wanted_stops);
         for (name, line) in HOOK_FILES.iter().zip(["\n", "\r\n"]) {
             assert_eq!(
                 read(&root, name)?,
-                wanted.replace('\n', line),
+                for_client(name, &wanted).replace('\n', line),
                 "{case}: {name}"
             );
         }
