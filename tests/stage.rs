@@ -417,7 +417,10 @@ fn a_record_that_names_the_host_side_identity_and_not_the_owner_key_runs_again()
             spec.class = class;
             rehash(now, spec, prior);
             let host_side = identity(spec, &now.tree, &now.base);
-            change_record(prior, |record| record.inputs = host_side);
+            change_record(prior, |record| {
+                record.inputs = host_side;
+                record.subject.base = now.base.clone();
+            });
         });
         assert_eq!(words, vec![run("lint", Reason::OtherInputs)], "{class:?}");
     }

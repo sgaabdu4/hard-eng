@@ -54,6 +54,7 @@ pub fn job_spec(
         class,
         definition: digest(root, tree, workflow)?,
         tools: digest(root, tree, tool_lock)?,
+        key: None,
         scope,
     })
 }

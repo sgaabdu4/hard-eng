@@ -47,6 +47,8 @@ pub struct JobSpec {
     pub class: Class,
     pub definition: String,
     pub tools: String,
+    /// The key that the owner of the job computes for `Now`. Only a record with this key covers the job.
+    pub key: Option<String>,
     pub scope: Vec<String>,
 }
 
@@ -268,7 +270,8 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
         job.class != Class::Diff || record.subject.base == now.base,
         Reason::OtherBase,
     )?;
-    check(record.inputs == wanted, Reason::OtherInputs)?;
+    let key = job.key.as_ref().ok_or(Reason::InputsUnknown)?;
+    check(record.inputs == *key, Reason::OtherInputs)?;
     check(!job.scope.is_empty(), Reason::EmptyScope)?;
     let Some(host_scope) = &witness.scope else {
         return Err(Reason::ScopeUnknown);
@@ -309,9 +312,11 @@ impl JobSpec {
             class,
             definition,
             tools,
+            key,
             scope,
         } = self;
         let mut facts = vec![name.as_str(), definition, tools];
+        facts.extend(key.as_deref());
         facts.extend(scope.iter().map(String::as_str));
         if *class == Class::Diff {
             facts.push(base);
