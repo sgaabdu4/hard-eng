@@ -1,5 +1,6 @@
 """The plans that a branch took unchanged from another branch. A Stop loads this module only after a check refused the turn and no gate failed."""
 
+import hashlib
 import subprocess
 from collections.abc import Callable
 from contextlib import redirect_stdout
@@ -11,6 +12,7 @@ from dependency_graph import impact_inputs
 from gate_config import (
     Group,
     JsonObject,
+    JsonValue,
     affected_groups,
     changed_files,
     config_groups,
@@ -35,6 +37,22 @@ FAULTS = (
     ValueError,
     subprocess.SubprocessError,
 )
+WRITES = ("commit", "revert", "am")
+TAKES_OVER = (
+    "checkout: moving from ",
+    "reset: moving to ",
+    "clone: from ",
+    "cherry-pick: ",
+    "merge ",
+    "pull",
+    "rebase",
+    "Branch: renamed ",
+    "initial pull",
+    "push",
+)
+REBASE_STOPS = ("continue)", "reword)", "squash)", "fixup)", "edit)")
+# The first parent is the commit before. A merge with more parents than these is compared with these alone.
+MERGED_PARENTS = range(2, 9)
 NO_POLICY = ("origin/main", "main", "origin/HEAD", "master")
 
 
@@ -45,12 +63,17 @@ class Move(NamedTuple):
     reason: str
 
 
-def moves(log: Path) -> list[Move]:
-    """Each move that a reference log holds, the oldest first; a line that is not whole raises an error, because the log then does not tell what happened."""
-    if not log.is_file():
-        return []
+class Written(NamedTuple):
+    """A commit that this checkout wrote itself, and the commits whose text it could have taken over: it wrote a plan only when the text differs from all of them."""
+
+    commit: str
+    others: tuple[str, ...]
+
+
+def read_moves(text: bytes) -> list[Move]:
+    """Each move of the text of a reference log, the oldest first; a line that is not whole raises an error, because the log then does not tell what happened. Only a line feed ends a line: a commit subject can hold each other line separator."""
     found = []
-    for line in log.read_text().splitlines():
+    for line in text.decode(errors="replace").split("\n"):
         if line:
             row, _, reason = line.partition("\t")
             words = row.split()
@@ -58,12 +81,32 @@ def moves(log: Path) -> list[Move]:
     return found
 
 
+def moves(log: Path) -> list[Move]:
+    return read_moves(log.read_bytes()) if log.is_file() else []
+
+
 def moves_before(root: Path, saved: JsonObject) -> int:
-    """How many moves of this checkout came before the session of this state; 0 when the state does not tell its start, so that each commit of this checkout counts as the session's own. The log has whole seconds, so in the second of the start the place of the start commit decides."""
+    """How many moves of this checkout came before the session of this state; 0 when the state does not tell its start, so that each commit of this checkout counts as the session's own. The state holds the size that the log had at the start. A log that no longer holds that place raises an error, because commits of the session can be gone from it."""
     started, base = saved.get("started"), saved.get("base")
     if not isinstance(started, int | float):
         return 0
-    made = moves(git_folder(root) / "logs/HEAD")
+    log = git_folder(root) / "logs/HEAD"
+    size = saved.get("log_size")
+    if not isinstance(size, int):
+        return moves_before_time(moves(log), started, base)
+    text = log.read_bytes() if log.is_file() else b""
+    early = text[:size]
+    made = read_moves(early) if early.endswith(b"\n") else []
+    whole = made and made[-1].new == base and all(move.at <= started for move in made)
+    if len(early) < size or (size and not whole):
+        raise ValueError(
+            "the log of this checkout lost lines after the session started"
+        )
+    return len(made)
+
+
+def moves_before_time(made: list[Move], started: float, base: JsonValue) -> int:
+    """The same count for a state that an older Hard Eng wrote with no size. The log has whole seconds, so in the second of the start the place of the start commit decides."""
     later = [move.at >= int(started) for move in made[1:]] + [True]
     places = [
         number
@@ -73,21 +116,33 @@ def moves_before(root: Path, saved: JsonObject) -> int:
     return places[-1] if places else sum(move.at < int(started) for move in made)
 
 
-def own_commits(made: list[Move], start: str) -> list[tuple[str, str]]:
-    """The commit before and the last commit of each row of commits that this checkout made one after the other; a row also ends at the start commit of the branch. A switch, a merge, a rebase and a pick only take over what another commit made."""
-    rows: list[tuple[str, str]] = []
-    before = ""
-    for move in made:
-        if not move.reason.startswith(("commit", "revert", "am")):
-            before = ""
-        elif before:
-            rows[-1] = (before, move.new)
-        else:
-            before = move.old
-            rows.append((before, move.new))
-        if move.new == start:
-            before = ""
-    return rows
+def own_commits(log: list[Move], since: int, start: str) -> list[Written]:
+    """Each commit after the first `since` moves that this checkout wrote itself. Each one is compared with its parent, and with the commit before its row of commits, so that a text which the row changed and put back stays the text of the other branch; a row also ends at the start commit of the branch. During a rebase a commit is compared with the old tip and with the new base too, and a merge that stopped with each of its parents. A switch, a clean merge, a clean pick and a reset only take over what another commit made. An unknown reason counts as a commit."""
+    found: list[Written] = []
+    sides: tuple[str, ...] = ()
+    row = ""
+    for number, move in enumerate(log):
+        action, _, step = move.reason.partition(": ")[0].partition(" (")
+        rebases = action.startswith(("rebase", "pull")) and step
+        if rebases:
+            sides = (move.old, move.new) if step == "start)" else sides
+            sides = () if step in ("finish)", "abort)") else sides
+        if number < since:
+            continue
+        if move.reason.startswith("commit (merge)"):
+            parents = tuple(f"{move.new}^{place}" for place in MERGED_PARENTS)
+            found.append(Written(move.new, (move.old, *sides, *parents)))
+        elif rebases and step in REBASE_STOPS:
+            found.append(Written(move.new, (move.old, *sides)))
+        elif move.reason.startswith(WRITES) or (
+            move.old.strip("0") and not move.reason.startswith(TAKES_OVER)
+        ):
+            row = row or move.old
+            found.append(Written(move.new, (row, move.old, *sides)))
+            if move.new != start:
+                continue
+        row = ""
+    return found
 
 
 def branch_start(root: Path) -> tuple[str, str] | None:
@@ -117,37 +172,40 @@ def branch_start(root: Path) -> tuple[str, str] | None:
     return branch, start
 
 
-def held_texts(
+def held_ids(
     root: Path, commits: list[str], names: list[str]
 ) -> list[list[str | None] | None]:
-    """For each commit the text of each named file, or None for a commit that does not exist; one Git process reads them all."""
+    """For each commit the object ID of each named file, or None for a commit that does not exist; one Git process answers for them all, and it sends no file text, because a long session asks for each plan at each commit."""
     asked = [
         each
         for commit in commits
         for each in (f"{commit}^{{commit}}", *(f"{commit}:{name}" for name in names))
     ]
     shown = subprocess.run(
-        ["git", "cat-file", "--batch"],
+        ["git", "cat-file", "--batch-check=%(objectname)"],
         cwd=root,
         input="\n".join([*asked, ""]).encode(),
         capture_output=True,
         check=True,
-    ).stdout
-    found: list[str | None] = []
-    at = 0
-    for _ in asked:
-        end = shown.index(b"\n", at)
-        size = shown[at:end].rpartition(b" ")[2]
-        at = end + 1
-        if not size.isdigit():
-            found.append(None)
-            continue
-        text = shown[at : at + int(size)].decode(errors="replace")
-        found.append(text.replace("\r\n", "\n").replace("\r", "\n"))
-        at += int(size) + 1
+    ).stdout.split(b"\n")
+    found = [line.decode() if line.isalnum() else None for line in shown[:-1]]
     step = len(names) + 1
+    if len(found) != len(asked):
+        raise ValueError("Git did not answer for each file")
     held = [found[row : row + step] for row in range(0, len(found), step)]
-    return [None if commit is None else texts for commit, *texts in held]
+    return [None if commit is None else ids for commit, *ids in held]
+
+
+def text_ids(text: str) -> set[str]:
+    """The object IDs that Git gives a file with this text, with either line ending and in either kind of repository."""
+    forms = [text.encode(), text.replace("\n", "\r\n").encode()]
+    return {
+        hashlib.new(
+            kind, b"blob %d\0" % len(form) + form, usedforsecurity=False
+        ).hexdigest()
+        for form in forms
+        for kind in ("sha1", "sha256")
+    }
 
 
 def base_names(root: Path) -> tuple[str, ...]:
@@ -200,26 +258,26 @@ def unchanged_plans(root: Path, texts: dict[str, str], since: int) -> Unchanged:
     log = moves(git_folder(root) / "logs/HEAD")
     if not log:
         return nothing
-    rows = own_commits(log[since:], start)
-    asked = [start, *bases, *(commit for row in rows for commit in row)]
-    then, *found = held_texts(root, asked, names)
-    tips = [tip for tip in found[: len(bases)] if tip is not None]
-    if then is None or not tips:
+    written = own_commits(log, since, start)
+    asked = dict.fromkeys(each for one in written for each in (one.commit, *one.others))
+    then, *found = held_ids(root, [start, *bases, *asked], names)
+    tips, later = found[: len(bases)], found[len(bases) :]
+    if then is None or not any(tip is not None for tip in tips):
         return nothing
-    ends = [held or [None] * len(names) for held in found[len(bases) :]]
+    present = {name: text_ids(texts[name]) for name in names}
+
+    def unchanged_in(held: list[str | None] | None) -> set[str]:
+        rows = zip(names, held or [None] * len(names), strict=True)
+        return {name for name, each in rows if each in present[name]}
+
+    at = {commit: unchanged_in(held) for commit, held in zip(asked, later, strict=True)}
     own = {
         name
-        for before, after in zip(ends[::2], ends[1::2], strict=True)
-        for name, old, new in zip(names, before, after, strict=True)
-        if old != new == texts[name]
+        for one in written
+        for name in at[one.commit].difference(*(at[other] for other in one.others))
     }
-    same = {name for name, text in zip(names, then, strict=True) if text == texts[name]}
-    at_tip = {
-        name
-        for tip in tips
-        for name, text in zip(names, tip, strict=True)
-        if text == texts[name]
-    }
+    same = unchanged_in(then)
+    at_tip = {name for tip in tips for name in unchanged_in(tip)}
     ready = {name for name in same - own if status[name] == "Ready"}
     done = same - own - ready - at_tip
     if not ready | done:
@@ -327,6 +385,16 @@ def owed_gates(root: Path, base: str | None, groups: list[Group]) -> list[Group]
     ]
 
 
+def both_refusals(output: str, below: str) -> str:
+    """The first refusal, and below it what the second look found. The words between them say whose plans the first one can name, so that no one completes the plan of another task. Without such a plan in it, a refusal that both looks give is shown once."""
+    from turn_text import NOT_YOURS
+
+    if below in output and not any(name in output for name in LEFT_OUT):
+        return output
+    names = ", ".join(sorted(LEFT_OUT))
+    return f"{output.rstrip()}\n\n{NOT_YOURS} {names}. Do not edit these plans, and leave each finding above that names one of them. Fix the findings below; the turn then passes.\nHard Eng: the turn is also refused without the plans that this branch took unchanged ({names}):\n{below}"
+
+
 def second_look(
     root: Path,
     found: tuple[int, str, dict[str, str]],
@@ -346,9 +414,7 @@ def second_look(
             kept.clear()
             answer = look(Again(SECOND_LOOKS[returncode], since, files))
             if REFUSED in answer:
-                names, below = ", ".join(sorted(LEFT_OUT)), str(answer[REFUSED])
-                both = f"{output.rstrip()}\n\nHard Eng: the turn is also refused without the plans that this branch took unchanged ({names}):\n{below}"
-                answer = {REFUSED: output if below in output else both}
+                answer = {REFUSED: both_refusals(output, str(answer[REFUSED]))}
     except FAULTS:
         answer = None
     if answer is None or REFUSED in answer:

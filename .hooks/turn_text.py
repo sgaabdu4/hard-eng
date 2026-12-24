@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from taken_plans import Again
 
 REVIEWER = "HARD_ENG_REVIEWER"
+NOT_YOURS = "Hard Eng: these plans belong to another task:"
 HANDS = ("click", "tap", "merge", "reply", "respond")
 SKIP_WORDS = ("waiv", "n/a", "excluded by", "skip", "overrid", "no-verify")
 WORDS = (*HANDS, "let me know", *SKIP_WORDS)
@@ -143,6 +144,20 @@ def held_elsewhere(building: bool) -> JsonObject:
     return {
         "decision": "block",
         "reason": f"Hard Eng: another Hard Eng check holds this checkout's lock, so this turn's changes are not checked; that check may predate your last edits. You started it after your last edit → read its exit notice + fix its findings. Else → start `python3 .hooks/hard-eng.py {step}` in the background (it waits its turn) + read its exit notice. Don't claim done.",
+    }
+
+
+def failed_block(output: str, notes: str, learning: str) -> JsonObject:
+    """The Stop response for a refused check. When the refusal names plans of another task, it asks only for the findings below that line."""
+    asked = "Fix every finding (unrelated too)"
+    if NOT_YOURS in output:
+        asked = "Fix every finding below the line about the plans of another task (unrelated too)"
+    return {
+        "decision": "block",
+        "reason": output.rstrip("\n")
+        + notes
+        + f"\n\nVerification failed; don't claim done. {asked} as its own commit, then reverify. Edits/commits not allowed → report + stop. "
+        + learning,
     }
 
 
