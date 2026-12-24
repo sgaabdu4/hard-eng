@@ -38,10 +38,7 @@ fn whole(repo: &Repo) -> Result<Told, Box<dyn Error>> {
 
 fn whole_with(repo: &Repo, env: &[(&str, &str)]) -> Result<Told, Box<dyn Error>> {
     if !repo.xdg.exists() {
-        ws::command::link_tree(
-            &ws::command::bun_dir()?,
-            &repo.xdg.join("hard-eng/tools/bun"),
-        )?;
+        ws::command::link_tools(&repo.xdg.join("hard-eng/tools"))?;
     }
     let out = ws::program()?
         .args([

@@ -12,10 +12,7 @@ pub fn ran_in_child() -> Result<bool, Box<dyn Error>> {
         return Ok(false);
     }
     let data = super::scratch::scratch(&folder)?;
-    super::ws::command::link_tree(
-        &super::ws::command::bun_dir()?,
-        &data.join("hard-eng/tools/bun"),
-    )?;
+    super::ws::command::link_tools(&data.join("hard-eng/tools"))?;
     let child = Command::new(std::env::current_exe()?)
         .args(["--exact", name])
         .env("XDG_DATA_HOME", &data)
