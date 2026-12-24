@@ -15,8 +15,9 @@ pub(crate) fn opens_database(line: &str) -> bool {
             return false;
         };
         let in_scheme = |one: char| one.is_ascii_alphanumeric() || "+-._".contains(one);
-        let scheme = front.trim_start_matches(front.trim_end_matches(in_scheme));
-        let scheme = scheme.split('+').next().unwrap_or_default();
+        let scheme = front.get(front.trim_end_matches(in_scheme).len()..);
+        let scheme = scheme.unwrap_or_default().split('+').next();
+        let scheme = scheme.unwrap_or_default();
         let ends = |one: char| one.is_whitespace() || "/?#\"'`\\".contains(one);
         let password = rest.split(ends).next().and_then(|host| {
             let (login, _) = host.rsplit_once('@')?;
@@ -29,14 +30,18 @@ pub(crate) fn opens_database(line: &str) -> bool {
                 let first = start + rest.find(':').unwrap_or_default() + 1;
                 !is_example(user, password)
                     && !is_filled_in(password)
+                    && !line
+                        .get(first + password.len()..)
+                        .is_some_and(is_example_host)
                     && is_local_at(line, first, first + password.len()) != Some(true)
             })
     })
 }
 
-const EXAMPLES: [&str; 14] = [
+const EXAMPLES: [&str; 16] = [
     "changeme",
     "changethis",
+    "dbpass",
     "dbpassword",
     "example",
     "mypassword",
@@ -48,6 +53,7 @@ const EXAMPLES: [&str; 14] = [
     "pwd",
     "redacted",
     "secret",
+    "test",
     "yourpassword",
 ];
 
@@ -56,7 +62,20 @@ fn is_example(user: &str, password: &str) -> bool {
     let word = letters.collect::<String>().to_lowercase();
     password == user
         || EXAMPLES.contains(&word.as_str())
-        || password.chars().all(|one| "xX*.".contains(one))
+        || password.chars().all(|one| "xX*.-".contains(one))
+        || names_a_value(password)
+}
+
+/// The name of a setting such as `DB_PASS`, or a request such as `your-password-here`.
+fn names_a_value(password: &str) -> bool {
+    let words: Vec<&str> = password.split(['_', '-']).collect();
+    let is_name = !password.contains(|one: char| !one.is_ascii_uppercase() && one != '_');
+    let is_secret = |word: &&str| ["PASS", "PASSWORD", "PASSWD", "PWD", "SECRET"].contains(word);
+    (is_name && words.len() > 1 && words.iter().any(is_secret))
+        || (words.len() > 1
+            && words
+                .first()
+                .is_some_and(|word| word.eq_ignore_ascii_case("your")))
 }
 
 /// A value such as `${NAME}`, `<name>` or `%s`. In an address, `%` and two hex digits are one character.
@@ -64,10 +83,45 @@ fn is_filled_in(password: &str) -> bool {
     let format = password.strip_prefix('%').unwrap_or("00");
     password.contains(['{', '<'])
         || password.starts_with('$')
+        || password.starts_with("env(")
+        || password.len() == 2 && password.starts_with('%')
         || !format.starts_with(|one: char| one.is_ascii_hexdigit())
 }
 
-const DATABASES: [&str; 4] = ["postgres", "postgresql", "mysql", "mongodb"];
+const DATABASES: [&str; 6] = [
+    "postgres",
+    "postgresql",
+    "mysql",
+    "mysql2",
+    "mariadb",
+    "mongodb",
+];
+
+/// Hosts that no database can have, because they are reserved for examples.
+const EXAMPLE_HOSTS: [&str; 3] = ["example.com", "example.net", "example.org"];
+
+fn is_example_host(after: &str) -> bool {
+    let host = after.strip_prefix('@').unwrap_or(after);
+    let ends = |one: char| !one.is_ascii_alphanumeric() && !".-,".contains(one);
+    let host = host.split(ends).next().unwrap_or_default();
+    EXAMPLE_HOSTS.iter().any(|name| {
+        let front = host.strip_suffix(name);
+        front
+            .is_some_and(|front| !front.contains(',') && (front.is_empty() || front.ends_with('.')))
+    })
+}
+
+/// The address with no port, because a port that is filled in later stops a URL reader. `None`:
+/// it names more than one host.
+fn without_port(after: &str) -> Option<String> {
+    let (hosts, rest) = after.split_at_checked(after.find(['/', '?']).unwrap_or(after.len()))?;
+    let name = hosts.find(']').map_or(0, |at| at + 1);
+    let end = hosts
+        .get(name..)?
+        .find(':')
+        .map_or(hosts.len(), |at| name + at);
+    (!hosts.contains(',')).then(|| format!("{}{rest}", hosts.get(..end).unwrap_or_default()))
+}
 
 fn is_local_at(line: &str, start: usize, end: usize) -> Option<bool> {
     let (front, _) = line.split_at_checked(start)?;
@@ -76,7 +130,9 @@ fn is_local_at(line: &str, start: usize, end: usize) -> Option<bool> {
         .trim_end_matches(|one: char| one.is_ascii_alphanumeric())
         .len();
     let (before, after) = line.split_at_checked(end)?;
-    let after = whole(after);
+    // Two addresses in one text cannot be read, so no more than the next mark is of use.
+    let next = after.find("://").map_or(after.len(), |at| at + 3);
+    let after = without_port(whole(after.get(..next)?))?;
     // One finding of the scanner can span two addresses that a comma joins. In Ruby `#{` in the
     // host is a value, and a URL reader takes it for the end of the host.
     if after.contains("://") || after.split(['/', '?']).next()?.contains("#{") {
