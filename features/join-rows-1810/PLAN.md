@@ -40,16 +40,16 @@ Authority: Autonomous — the maintainer ordered the open issues of this reposit
 
 ## Acceptance + steps
 
-- [ ] Regression: a join passes for a landed Pin row whose file the default branch moved; `.hooks/plan_order_full.py` → `tests/test_plan_order_join.py::test_a_join_does_not_judge_a_landed_pin_row_whose_file_the_default_branch_moved`
-- [ ] Regression: a join passes for a landed row whose test the default branch renamed; `.hooks/plan_order_full.py` → `tests/test_plan_order_join.py::test_a_join_does_not_judge_a_landed_row_whose_test_the_default_branch_renamed`
-- [ ] Regression: a ticked row of a landed plan asks no records for its landed mock; `.hooks/plan_order.py` → `tests/test_plan_order_join.py::test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock`
-- [ ] Regression: a join that starts from the default branch passes; `.hooks/plan_order.py` → `tests/test_plan_order_join.py::test_a_join_that_starts_from_the_default_branch_does_not_judge_its_history`
-- [ ] Logic: own late work beside a landed Pin row of a moved file still fails, and so does own work against such a row: an own move of the file, and an own refactor before its pin → `tests/test_plan_order_join.py::test_own_late_work_beside_a_landed_pin_row_of_a_moved_file_is_still_judged`, `tests/test_plan_order_join.py::test_own_work_against_a_landed_pin_row_is_still_judged`
-- [ ] Logic: an own late test with the old name of a landed row still fails, and so does an own rename of that test → `tests/test_plan_order_join.py::test_an_own_late_test_with_the_old_name_of_a_landed_row_is_still_judged`, `tests/test_plan_order_join.py::test_an_own_rename_of_the_test_of_a_landed_row_is_still_judged`
-- [ ] Logic: an own new image in a landed plan still needs its records → `tests/test_plan_order_join.py::test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock`
-- [ ] Logic: own late work after a join that starts from the default branch still fails, and the landed test is not named → `tests/test_plan_order_join.py::test_own_late_work_after_a_join_that_starts_from_the_default_branch_is_still_judged`
-- [ ] Logic: an ordinary branch asks Git nothing about the default branch, also when its first commit is other work → `tests/test_plan_order_join.py::test_an_ordinary_late_test_branch_skips_hotfix_git_lookups`
-- [ ] Logic: the history read takes no fact from the text of a commit message → `tests/test_plan_order_join.py::test_the_history_read_takes_no_fact_from_a_commit_message`
+- [x] Regression: a join passes for a landed Pin row whose file the default branch moved; `.hooks/plan_order_full.py` → `tests/test_plan_order_join.py::test_a_join_does_not_judge_a_landed_pin_row_whose_file_the_default_branch_moved`
+- [x] Regression: a join passes for a landed row whose test the default branch renamed; `.hooks/plan_order_full.py` → `tests/test_plan_order_join.py::test_a_join_does_not_judge_a_landed_row_whose_test_the_default_branch_renamed`
+- [x] Regression: a ticked row of a landed plan asks no records for its landed mock; `.hooks/plan_order.py` → `tests/test_plan_order_join.py::test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock`
+- [x] Regression: a join that starts from the default branch passes; `.hooks/plan_order.py` → `tests/test_plan_order_join.py::test_a_join_that_starts_from_the_default_branch_does_not_judge_its_history`
+- [x] Logic: own late work beside a landed Pin row of a moved file still fails, and so does own work against such a row: an own move of the file, and an own refactor before its pin → `tests/test_plan_order_join.py::test_own_late_work_beside_a_landed_pin_row_of_a_moved_file_is_still_judged`, `tests/test_plan_order_join.py::test_own_work_against_a_landed_pin_row_is_still_judged`
+- [x] Logic: an own late test with the old name of a landed row still fails, and so does an own rename of that test → `tests/test_plan_order_join.py::test_an_own_late_test_with_the_old_name_of_a_landed_row_is_still_judged`, `tests/test_plan_order_join.py::test_an_own_rename_of_the_test_of_a_landed_row_is_still_judged`
+- [x] Logic: an own new image in a landed plan still needs its records → `tests/test_plan_order_join.py::test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock`
+- [x] Logic: own late work after a join that starts from the default branch still fails, and the landed test is not named → `tests/test_plan_order_join.py::test_own_late_work_after_a_join_that_starts_from_the_default_branch_is_still_judged`
+- [x] Logic: an ordinary branch asks Git nothing about the default branch, also when its first commit is other work → `tests/test_plan_order_join.py::test_an_ordinary_late_test_branch_skips_hotfix_git_lookups`
+- [x] Logic: the history read takes no fact from the text of a commit message → `tests/test_plan_order_join.py::test_the_history_read_takes_no_fact_from_a_commit_message`
 
 ## Baseline + execution
 
@@ -71,12 +71,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On the commit with only the tests, 13 cases of `tests/test_plan_order_join.py` failed: the four joins, and own late work whose message also named the landed plan or its test. All 77 cases pass after the fixes. The 58 test files that use the order code gave 3,010 passed and 2 failed; those two, in `tests/test_push_text_checks.py`, count the commits of a clone and fail on the starting code too. The old and the new history read gave the same commits, changes and dates in 1,620 comparisons on random merge histories, 270 of them with SHA-256; in 270 of the 1,620 the new read also lists a merge that the old one hid. Static and quick pass. Each Regression row fails on the code before the fixes. The hook cost comparison gives no more calls, imports, file opens, process starts or regex compiles for each of the five entries, and the CPU times are inside the control band.
 E2E: N/A — a check with no user journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending
+Retro: The fix for #1807 left out landed commits where it looked at commits, and three readers looked at files or at the merge itself → the four Regression tests above. The first static check refused the form of this plan and a copied test block → None — the existing gates caught both.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
