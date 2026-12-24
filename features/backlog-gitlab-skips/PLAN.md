@@ -66,7 +66,7 @@ Decision (#1620): measured with uv 0.14.0 and a private cache: while `uvx --from
 - [x] Regression: a coverage file that a tests gate of the group writes, but not in this run, has its own words → `tests/test_left_coverage_reader.py::test_each_coverage_refusal_names_its_own_cause`; fixed files `.hooks/fallow_resolved.py`, `.hooks/resolved_settings.py`, `.hooks/fallow_settings.py` and `.hooks/reports.py`
 - [x] Logic: a script gate that reads the coverage of a tests gate that is left to CI is left with it, by name → `tests/test_left_coverage_reader.py::test_a_script_reader_of_coverage_is_left_to_ci_with_its_tests_gate`
 - [x] Regression: no Sentry notice when the update branch that holds this commit has the DSN → `tests/test_sentry_update_branch.py::test_the_notice_reads_the_update_branch_head`; fixed files `.hooks/local_stack_setup.py`
-- [x] Regression: the Appwrite start script runs an installed server of the pinned version and else uvx → `tests/test_appwrite_mcp_installed.py::test_the_start_script_runs_an_installed_server_of_the_pin`; fixed files `.hooks/mcp_start.py`
+- [x] Regression: the Appwrite start script runs an installed server of the pinned version and else uvx → `tests/test_appwrite_mcp_installed.py::test_the_start_script_runs_an_installed_server_of_the_pin`; fixed files `.hooks/appwrite_mcp_start.py`
 - [x] Logic: an update gives an existing generated start script the new lines and leaves an edited one → `tests/test_appwrite_mcp_installed.py::test_an_update_gives_an_old_start_script_the_new_lines`
 
 ## Baseline + execution
@@ -102,4 +102,6 @@ E2E: N/A — no user journey; the tests run the check and the start script on te
 Real service: N/A — the change calls no outside service.
 AI calls: N/A — no AI or paid call is added.
 Retro: None — two faults that the checks of this branch found were repaired before the report; no new check is needed.
+
+Delivery target: Merge
 Delivery: Pending — required remote proof.
