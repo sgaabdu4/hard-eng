@@ -1,0 +1,117 @@
+# The screen review keeps its points and reasons
+
+Status: Ready
+
+## Outcome + scope
+
+A renamed picture that no look run followed stops `ship ready` and `look --dispute`; a finding repeated as shown is accepted and keeps its design quote; a full read counts a quoted design line; `look` takes several plans; `ship ready` lists its refusals in one run; `look.md` says what counts. Non-goals: #1531 (which older read decides), a new option or dependency, the capture format.
+Journeys: N/A — command results and records only; no screen or channel journey changes.
+
+## Sources + coverage
+
+Sources: issue #1733, read in full; issue #1571 with its comment, read in full; issue #1565, read in full; issue #1059 with its comment, read in full; issue #1582 with its two comments, read in full; batch notes of 23 Dec 2026, read in full; shared builder rules, read in full.
+Reviewer: N/A — the rules allow no subagent; each claim of the notes was checked against the code or reproduced.
+Deliverables: None
+
+- #1733: In scope — `ship ready` and `look --dispute` stop on a stored name that no capture has
+- #1571 point 1, the design reason of a continued finding: In scope — A repeated point keeps the quote that it was first counted for
+- #1571 point 2, removed design words: In scope — A part repeated as shown passes the item and cite checks
+- #1571 point 3, a claim that a later read can measure: In scope — A part repeated as shown passes the item and cite checks
+- #1571 point 4, a quote of another picture's line: In scope — The refusal names the picture that the quoted line was offered for
+- #1571 comment, a quote without its item: In scope — A joined line drops a quote when its Fail line keeps no item
+- #1565: In scope — A full read of a picture read before counts a new item that quotes an added or changed design line
+- #1059 comment point 1, one plan in `look`: In scope — `look` takes `--plan` more than once
+- #1059 comment point 3, one refusal per run: In scope — `ship ready` lists the refusals of the pull request in one run
+- #1059 comment point 2, the status and target of each changed plan: In scope — The required check already refuses a changed plan that is not Complete
+- #1059 comment point 2, the deferred real run of a second plan at the delivered stage: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+- #1059 stated fault, the added plan: In scope — the stated fault is done on the base (`4ca175416`)
+- #1582 points 4 and 5 and three shorter sentences: In scope — `look.md` states the two exceptions and the three shorter sentences
+- #1582 points 1 to 3: In scope — done on the base (PR 1731)
+- #1582 and #1565 reading cases: Later — coordinator — Authority: "No, test with Claude only" (owner, 24 Dec 2026)
+- #1531: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
+
+## Repository context
+
+Owners: `.hooks/look_records.py` (stored names, kept quotes), `.hooks/look_ends.py` (what counts), `.hooks/look_pictures.py` (design lines since a read), `.hooks/look_answer.py` (answer checks), `.hooks/look.py` (options and record), `.hooks/ship_scope.py` (ship refusals), `.agents/skills/he-ship/references/look.md` (rule text).
+Same cause: #1495 (design-delta read) gave quotes to delta reads only; #1541 repaired a rename that a look run follows. Searched `.hooks` for callers of `without_opening_quotes`, `rename_links` and `ready_threads_and_text`.
+Single source: each rule keeps the owner above; no copy found.
+
+## Decisions + authorization
+
+Blockers: None
+Handoff: Approval
+Authority: Autonomous — the owner gave full authority for this backlog on 23 Dec 2026.
+
+Closed table, a stored name (`ship ready` and `look --dispute`):
+
+| Entries with equal bytes | A capture has the entry's name | Another of them is captured under its name | Result       |
+| ------------------------ | ------------------------------ | ------------------------------------------ | ------------ |
+| one                      | any                            | none                                       | as on base   |
+| two or more              | yes                            | any                                        | as on base   |
+| two or more              | no                             | no                                         | as on base   |
+| two or more              | no                             | yes                                        | stop, step   |
+
+Closed table, a part of a Fail line of the reviewer:
+
+| Equal to a part that the prompt showed under this rule | Result                                          |
+| ------------------------------------------------------ | ----------------------------------------------- |
+| yes (spaces and a closing period aside)                | no item check, claim check or cite check for it |
+| no                                                     | checked as on base                              |
+
+The line checks (a `Fix:`, a frame of this run, one item per part, the No clutter count) stay for both.
+
+Closed table, a new `[judgement]` item (not under a measured rule that the reviewer judges):
+
+| Picture touched | Read before | Lines added since that read | Quotes one | Result                   |
+| --------------- | ----------- | --------------------------- | ---------- | ------------------------ |
+| no              | any         | any                         | any        | not counted, as on base  |
+| yes             | no          | any                         | any        | counts, as on base       |
+| yes             | yes         | no                          | any        | not counted, as on base  |
+| yes             | yes         | yes                         | no         | not counted, as on base  |
+| yes             | yes         | yes                         | yes        | counts                   |
+
+Several plans: the first `--plan` gives the scope, the Rules lines and the plan of the record. Each further plan adds its Decision lines only.
+
+## Acceptance + steps
+
+- [ ] Regression: a renamed picture with no later look run passed `ship ready` (#1733) → `tests/test_look_renamed_stored.py::test_ready_stops_on_a_stored_name_that_no_capture_has`; `ship ready` and `look --dispute` stop on a stored name that no capture has
+- [ ] Logic: the named step ends the refusal, and a changed picture under its own name gets none → `tests/test_look_renamed_stored.py::test_the_named_step_ends_the_refusal`
+- [ ] Regression: a repeat of a shown finding was refused (#1571 points 2 and 3) → `tests/test_look_repeat.py::test_a_part_repeated_as_shown_is_accepted`; a part repeated as shown passes the item and cite checks
+- [ ] Logic: at least 10 near-miss repeats are still refused → `tests/test_look_repeat.py::test_a_near_repeat_is_still_refused`
+- [ ] Regression: a continued finding lost its design quote one read later (#1571 point 1) → `tests/test_look_repeat.py::test_a_repeated_point_keeps_its_quote`; a repeated point keeps the quote that it was first counted for
+- [ ] Regression: a quote stayed without its item (#1571 comment) → `tests/test_look_repeat.py::test_a_quote_leaves_with_the_last_item_of_its_line`; a joined line drops a quote when its Fail line keeps no item
+- [ ] Logic: the refusal names the picture that the quoted line was offered for → `tests/test_look_repeat.py::test_a_refused_quote_of_another_picture_names_that_picture`
+- [ ] Regression: a design rule added on the branch did not count in a full read (#1565) → `tests/test_look_full_delta.py::test_a_full_read_counts_a_quoted_new_item`; a full read of a picture read before counts a new item that quotes an added or changed design line
+- [ ] Logic: a full read never counts less than a delta read, over generated design changes → `tests/test_look_full_delta.py::test_a_full_read_never_counts_less_than_a_delta_read`
+- [ ] Logic: `look` takes `--plan` more than once, and a dispute cites a Decision line of the second plan → `tests/test_look_plans.py::test_a_dispute_cites_a_decision_of_the_second_plan`
+- [ ] Logic: `ship ready` lists the refusals of the pull request in one run → `tests/test_ship_ready_problems.py::test_ready_lists_each_refusal_in_one_run`
+- [ ] Logic: The required check already refuses a changed plan that is not Complete → `tests/test_plan_parent.py::test_a_ready_plan_with_no_step_still_blocks_a_complete_check`
+- [ ] Logic: the stated fault is done on the base (`4ca175416`) → N/A — no change; the tests of `tests/test_ship_scope.py` cover the added plan
+- [ ] Logic: `look.md` states the two exceptions and the three shorter sentences, and the full-read rule → N/A — rule text; a judged reading case is owed
+- [ ] Logic: #1582 points 1 to 3 need no change → N/A — done on the base
+
+## Baseline + execution
+
+Result: Passed
+Evidence: `check --base origin/develop --quick --plan-stage Draft` exited 0 on `e983fbaba`.
+Execution: One builder: for each issue the red tests, then the fix; rule text last.
+
+## Risks + recovery
+
+A repeat accepted in error can only keep or add a Fail; it never removes one. A rename stop in error asks for one more `look` run. Each issue is its own commit set and reverts alone.
+New refusal: the stored-name stop. This repository and its two skill submodules hold 0 look records, so it reports 0 there; a count on installed private projects is owed.
+Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
+
+## ux_reference
+
+N/A — no screen changes.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — no user journey changes.
+Real service: N/A — no outside service call changes.
+AI calls: N/A — no model call is added.
+
+Delivery target: Merge
