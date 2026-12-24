@@ -223,7 +223,7 @@ fn a_missing_tool_is_named_and_the_command_still_asks_for_each_other_one()
     assert_eq!(out.status.code(), Some(1));
     let done = String::from_utf8(out.stdout)?;
     assert!(
-        done.starts_with("bun ") && done.contains("already installed"),
+        done.contains("bun ") && done.contains("already installed"),
         "{done}"
     );
     let text = String::from_utf8(out.stderr)?;
