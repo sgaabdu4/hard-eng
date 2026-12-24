@@ -142,7 +142,7 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
     let (mut clean, mut open, mut outdated) = (false, None, None::<(&String, &Round, usize)>);
     let (mut read_before, mut is_own_open) = (Vec::new(), false);
     for Record { branch, lives, .. } in &records {
-        for life in lives {
+        for (place, life) in lives.iter().enumerate() {
             let Some(round) = life.rounds.last() else {
                 continue;
             };
@@ -176,7 +176,9 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
                 if !is_own {
                     continue;
                 }
-                is_own_open |= points > 0 && stands_here(branch);
+                is_own_open |= points > 0
+                    && stands_here(branch)
+                    && (own.contains(read) || !read_clean_later(&lives[place + 1..], start)?);
                 if outdated.is_none_or(|(.., most)| points >= most) {
                     outdated = Some((branch, round, points));
                 }
@@ -219,6 +221,17 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
         },
         _ => Stored::Missing,
     })
+}
+
+/// Whether a clean round of the same branch came after commits that the branch then rewrote.
+fn read_clean_later(later: &[Life], start: &str) -> Result<bool, String> {
+    for life in later {
+        let last = life.rounds.last();
+        if last.is_some_and(|round| round.start == start) && open_points(life)? == 0 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// Whether HEAD has the files of the read head and only texts for people beside them. HEAD need not

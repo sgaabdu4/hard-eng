@@ -1716,6 +1716,27 @@ fn a_round_of_another_branch_does_not_hide_a_clean_round_before_documents()
         reviewed_on(&case, "b", MUST_FIX)?;
         judged(&noted(case)?)?.line("review-outdated: ")?;
     }
+    // One that the branch made anew and read again without a point does not.
+    let case = unread("decide-own-open-anew")?;
+    reviewed_on(&case, "b", MUST_FIX)?;
+    let root = &case.repo.root;
+    let start = git(root, &["merge-base", &case.repo.base, &case.head])?;
+    git(root, &["switch", "-q", "b"])?;
+    git(root, &["reset", "-q", "--soft", &start])?;
+    fs::write(root.join("b.txt"), "b\n")?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "one"])?;
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    let diff = format!("{start}..{head}");
+    let reply = root.join(".git/reply.json");
+    fs::write(&reply, reviewed::reply_to(&diff, "[]"))?;
+    let out = program()?
+        .args(["review", "--base", &case.repo.base, "--reply"])
+        .arg(&reply)
+        .current_dir(root)
+        .output()?;
+    assert!(out.stdout.starts_with(b"hard-eng review: clean"), "{out:?}");
+    judged(&noted(Case { head, ..case })?)?.allows(documents);
     // An open round of another branch on the same commit does not, once the head is past it.
     let case = unread("decide-other-open")?;
     reviewed_on(&case, "b", "[]")?;
