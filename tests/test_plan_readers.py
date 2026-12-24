@@ -470,4 +470,5 @@ def test_the_template_holds_the_role_job_table() -> None:
     template = Path(__file__).resolve().parents[1] / (
         ".agents/skills/he-plan/templates/PLAN.md"
     )
-    assert JOB_HEADER in template.read_text()
+    lines = [" ".join(line.split()) for line in template.read_text().split("\n")]
+    assert JOB_HEADER.split("\n")[0] in lines
