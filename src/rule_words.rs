@@ -133,6 +133,18 @@ const RULES: &[(&str, &str)] = &[
         "switch-off",
         "this line switches a check off. Remove it and repair what the check reports",
     ),
+    (
+        "unread-file",
+        "the program cannot read this changed file as text. Save it as UTF-8, or remove it",
+    ),
+    (
+        "unread-syntax",
+        "the program cannot read the syntax here, so no rule judges it. Repair the syntax",
+    ),
+    (
+        "unknown-changes",
+        "Git cannot show the changed lines of this file. Save it as UTF-8 text, or remove it",
+    ),
 ];
 
 /// A rule whose name is a sentence says all of this itself, so it has no words here.
