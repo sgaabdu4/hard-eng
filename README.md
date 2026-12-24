@@ -434,6 +434,7 @@ What `old --base` tells:
 - For each rule: the first count, the counted requests, the count now, the allowed count and how many must go. A line says if the count now is that of the present files or that of the base commit.
 - How many findings are gone and new against the base commit, when both runs are stored.
 - At most 20 findings with place and rule, those of a rule that owes first. Then the next command.
+- When something must go: what each other local branch cleared, see below.
 - A rule with no first count, or with more findings than its first count, is named. Those findings are not old.
 - A `hard-eng.old.json` that is neither that of the base commit nor that with one request more is named, and the exit code is 1. `old count` writes it again from the base commit.
 - The first counts are read from the base commit. A request that brings the file owes nothing when three things are true: no first count in it is higher than what the stored run of the base commit holds, no `counted` in it is above 0, and in the stored run of the present files each rule has a first count and is not above it. A finding of `secrets` or `switch-offs-added` never has one. When one of the three is not true, or when one of the two runs is not stored, the exit code is 1 and the text says why.
@@ -443,13 +444,26 @@ What `old --base` tells:
 - When the project folder was renamed, the first counts of the old folder hold, and a line says so. When only a later commit of the base has the file, the text says to bring the branch up to date, and the exit code is 1.
 - With no stored run of the present files it is not known what an ordinary request must clear, and the exit code is 1. The lines then show the numbers of the base commit.
 
+**Other branches.** Two branches of one project can each owe a cut, and then both repair the same lines. So when something must go, `old --base` reads the local branches whose last commit is not in the base, also those of other worktrees. For each it compares the stored findings of the base commit with those of the last commit of the branch:
+
+| Line | Meaning |
+| --- | --- |
+| `cleared on <branch>: 2 findings` | the base commit has them and the branch has them no more |
+| `not there on <branch>: 1 finding. ...` | the same, but the branch started before the base commit. The finding can also be newer than the branch. It counts as taken |
+| `not known on <branch>: ...` | no finished run is stored for the last commit of the branch. The line gives the next step. The branch takes nothing |
+
+- The list then shows the free findings of a rule that owes before the taken ones, and a taken one ends with `(taken)`. The line above the list says how many are taken. A rule with fewer free findings than must go is named.
+- Of equal lines as many are taken as the branch cleared. When they are in more than one file, the file from which the branch cleared one tells which.
+- It reads the 20 branches with the newest commits and counts the rest. The own branch is not named. With no other branch the output is the same as without this part.
+- It is advice. The numbers of what must go and the exit code do not follow it. It opens no connection, so a request of the host with no local branch is not seen.
+
 `--kind` is `ordinary`, `small`, `version-only` or `hotfix`. With no `--kind` the program finds out if the change only moves versions, as `hard-eng version-only` does. When it does, the kind is `version-only`, and a line says so. Each other change is `ordinary`. A `--kind version-only` for a change that does more ends with exit code 2 and names the file and the reason. The program does not judge the words `small` and `hotfix`. Only an ordinary request owes. For the others the text says that nothing is owed, and what the next request that owes must clear. Such a request does not run `old count`.
 
 Exit code 0 means that nothing must go. Exit code 1 means that something must go, or that it is not known. Exit code 2 means wrong words, or a kind that the change does not have.
 
 When the project has a `hard-eng.old.json`, `hard-eng whole` prints one more line: what the next request that owes must clear.
 
-Measured in December 2026 with the release build, on a 4 core Linux machine that also ran other work (load 4 to 6): `old --base` on a project of 11 files with 5,000 findings takes 54 ms, the median of 41 runs, and the worst was 72 ms.
+Measured in December 2026 with the release build, on a 4 core Linux machine that also ran other work (load 4 to 6): `old --base` on a project of 11 files with 5,000 findings takes 54 ms, the median of 41 runs, and the worst was 72 ms. With 20 other branches of 5,000 findings each it takes 154 ms, the median of 31 runs, and the worst was 176 ms. Without them it took 67 ms on the same machine in the same minute.
 
 ## A new version of the program
 
@@ -563,6 +577,8 @@ The answer is yes only when each changed file is one of these, and no file is ad
 - In `bun.lock` and `deno.lock` a new version must be in the range that asks for it.
 - In `bun.lock` an override counts in place of the range that a package asks for, and one for the needs of a single package counts before one for all. When an override or a catalog value moves, each package that it holds for must follow it in the lock. An override for a package that the lock does not hold can move alone.
 - A `catalog` or `catalogs` in the field `workspaces` hides both at the top of `package.json`, as in Bun 1.5.0.
+
+**Lock files of iOS and macOS.** When `pubspec.lock` differs from the base commit, `version-only` and `versions --base` look at the app of that lock: at `ios/Podfile.lock`, `macos/Podfile.lock` and each `Package.resolved` below `ios` and `macos`. A file that did not change gets a line. For a `Podfile.lock` the line has the commands for a Mac. For a `Package.resolved` it names only the file and the folder. An app of a Dart workspace, with `resolution: workspace`, follows the lock above it. The line is told and not refused: a package with no code for iOS or macOS changes neither file, and only a Mac can write them. The exit code stays as it was.
 
 `hard-eng decide` uses the answer for the review, and `hard-eng old` for the kind of a request. For a file of another package manager than Bun the review stays, because no job judges the faults and the age of each package that its lock brings.
 
