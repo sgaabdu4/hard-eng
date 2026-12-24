@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 from typing import NamedTuple
 
+from plan_parent import outside_code
 from plans import SECTION_HEADING
 
 DECISION = re.compile(r"Decision:\s*(\S.*?)\s+—\s+(\S.*)")
@@ -179,14 +180,7 @@ def read_line(line: str) -> Decision | None:
 def section_lines(text: str, section: str) -> Iterator[tuple[int, str]]:
     """Each line of one plan section, outside fenced code blocks, as its line number and the stripped line."""
     inside = False
-    fence = ""
-    for number, raw in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
-        if raw.lstrip().startswith(("```", "~~~")):
-            mark = raw.lstrip()[:3]
-            fence = "" if fence == mark else fence or mark
-            continue
-        if fence:
-            continue
+    for number, raw in outside_code(text):
         if heading := SECTION_HEADING.match(raw + "\n"):
             inside = heading[1].strip() == section
             continue

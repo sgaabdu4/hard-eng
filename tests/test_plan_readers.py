@@ -44,7 +44,7 @@ FENCE_FORMS = [
     (f"a\n- {F3}\n  b\n  {F3}\nc", "a c"),
     (f"a\n- step\n\n    {F3}\n    b\nc", "a - step  c"),
     (f"a\r\n{F3}\r\nb\r\n{F3}\r\nc", "a c"),
-    (f"a\n{F3}`\nb", f"a {F3}` b"),
+    (f"a\n{T3} `x`\nb\n{T3}\nc", "a c"),
 ]
 
 
@@ -58,8 +58,8 @@ def test_each_fence_form_gives_the_lines_outside_code(text: str, outside: str) -
 def test_every_plan_line_reader_skips_code_blocks() -> None:
     from decision_lines import scan_decisions
     from plan_controls import control_entries
-    from plan_texts import answer_line_errors, declined_in
     from plan_tests import acceptance_rows
+    from plan_texts import answer_line_errors, declined_in
     from plans import plan_sections
 
     block = f"{F4}\n{F3}\n{F4}"

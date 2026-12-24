@@ -4,6 +4,7 @@ import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
+from plan_parent import outside_code
 from plans import is_plan_path
 from project_files import keep
 
@@ -161,15 +162,8 @@ def _decline_lines(text: str) -> list[tuple[int, str]]:
     """Each `Review declined:` line outside fenced code blocks, as `(line_number, body)`."""
     prefix = "Review declined:"
     found: list[tuple[int, str]] = []
-    fence = ""
-    for number, raw in enumerate(text.replace("\r\n", "\n").split("\n"), 1):
+    for number, raw in outside_code(text):
         stripped = raw.lstrip()
-        if stripped.startswith(("```", "~~~")):
-            mark = stripped[:3]
-            fence = "" if fence == mark else fence or mark
-            continue
-        if fence:
-            continue
         line = stripped.lstrip("-*+ ").strip()
         if line.startswith(prefix):
             found.append((number, line.removeprefix(prefix).strip()))

@@ -18,6 +18,7 @@ from plan_parent import (
     names_seen,
     read_plan,
     scope_problem,
+    split_outside_code,
 )
 from project_files import GIT_LISTING, KEPT, NIGHTLY_UNCONFIGURED, keep, left_out
 
@@ -235,7 +236,7 @@ def _parse_sections(
         errors.append("plan contains unfilled template placeholders")
     if not TITLE_LINE.search(content):
         errors.append("plan needs a title")
-    parts = SECTION_HEADING.split(content + "\n")
+    parts = split_outside_code(SECTION_HEADING, content + "\n")
     headings = [heading.strip() for heading in parts[1::2]]
     sections = dict(zip(headings, parts[2::2]))
     for heading in SECTIONS:
