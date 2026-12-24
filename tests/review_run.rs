@@ -2283,6 +2283,17 @@ fn a_commit_of_documents_after_a_clean_round_needs_no_new_round() -> Tested {
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
     lab.commit("notes.md", "another note\n")?;
     lab.review(&[])?.is_brief(3);
+    // Another branch found a fault in the read commit.
+    let lab = Lab::new("review-documents-other")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "-c", "other"])?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "work"])?;
+    lab.commit("notes.md", "a note\n")?;
+    let said = lab.review(&[])?;
+    said.is(0, "clean");
+    let told = "\nThe rounds of the branch other read the same change and have an open must-fix point.\n  must fix: a.txt:1\n";
+    assert!(said.out.contains(told), "{said:?}");
     // An amend with a note: HEAD does not hold the read head.
     let lab = Lab::new("review-documents-amend")?;
     lab.reply(NONE)?.is(0, "clean");
