@@ -11,6 +11,10 @@ const MOST_CAUSES: usize = 200;
 /// The largest record, without the digest that seals it.
 const MOST_BYTES: usize = 64 * 1024 - 256;
 const LONGEST_RULE: usize = 100;
+/// Of a longer file name, the question shows the end.
+const LONGEST_NAME: usize = 200;
+/// Of more causes, the refusal of an unknown id names these and counts the others.
+const MOST_NAMED: usize = 10;
 /// The lines after one of these are no lines of the report.
 const ENDS: [&str; 3] = ["Next step: ", "hard-eng check: ", "hard-eng: "];
 const MOVED: &str = ": a file changed during the run, so no record was written";
@@ -75,21 +79,41 @@ impl Report<'_> {
 
     /// A path outside the project is one of this machine, so only its last part is kept.
     fn relative(&self, file: &str) -> String {
-        if !file.starts_with('/') {
-            return file.to_owned();
-        }
-        let inside = file.strip_prefix(self.root);
-        match inside.and_then(|rest| rest.strip_prefix('/')) {
-            Some(rest) => rest.to_owned(),
-            None => file.rsplit('/').next().unwrap_or_default().to_owned(),
-        }
+        let path = file
+            .strip_prefix("file:")
+            .map_or(file, |rest| rest.strip_prefix("//").unwrap_or(rest));
+        let inside = if path.starts_with('/') {
+            let below = path.strip_prefix(self.root);
+            below.and_then(|rest| rest.strip_prefix('/'))
+        } else {
+            // A file address with a host names another machine.
+            (path == file || !file.starts_with("file://")).then_some(path)
+        };
+        inside
+            .and_then(resolved)
+            .unwrap_or_else(|| path.rsplit('/').next().unwrap_or_default().to_owned())
     }
 }
 
-/// A line that a job writes about its own run, such as one that it did not run.
+/// The path without `.` and `..`, when it stays in the folder that it starts in.
+fn resolved(path: &str) -> Option<String> {
+    let mut parts = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            part => parts.push(part),
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("/"))
+}
+
+/// A line that jobs write about their own run, such as one that they did not run.
 fn is_about_a_job(line: &str) -> bool {
     line.split_once(": ")
-        .is_some_and(|(job, _)| jobs::host_job(job).is_some())
+        .is_some_and(|(names, _)| names.split(", ").all(|job| jobs::host_job(job).is_some()))
 }
 
 /// The job of a finding line and what stands before it.
@@ -145,6 +169,8 @@ pub(crate) struct Answer {
     pub at: u64,
     /// The sightings since the last pass when the answer was given.
     pub open: u32,
+    /// A turn end passed after the answer.
+    pub passed: bool,
     pub assumed: String,
     pub seen: String,
     pub result: String,
@@ -174,9 +200,24 @@ impl Seen {
         }
     }
 
+    /// As the question names it: the file name quoted, so that no part of it is read as a part of the line.
+    fn asked_as(&self) -> String {
+        let (Some(rule), Some(file)) = (&self.rule, &self.file) else {
+            return self.what();
+        };
+        let cut = file.char_indices().rev().nth(LONGEST_NAME - 1);
+        let end = cut.and_then(|(at, _)| file.get(at..)).unwrap_or(file);
+        let dots = if end.len() < file.len() { "..." } else { "" };
+        format!("{rule} in {dots}{end:?}")
+    }
+
     fn asks(&self) -> bool {
         let answered = self.answer.as_ref().map_or(0, |answer| answer.open);
         self.open.saturating_sub(answered) >= 2
+    }
+
+    fn a_pass_changes(&self) -> bool {
+        self.open > 0 || self.answer.as_ref().is_some_and(|answer| !answer.passed)
     }
 }
 
@@ -200,6 +241,9 @@ pub(crate) struct Record {
     branch: String,
     causes: BTreeMap<String, Seen>,
     escaped: Vec<Escaped>,
+    /// The id that was answered now, whose causes are the last to be trimmed.
+    #[serde(skip)]
+    answered: Option<String>,
 }
 
 /// The question on the cause that was seen most often.
@@ -251,6 +295,7 @@ impl Record {
             branch: branch.to_owned(),
             causes: BTreeMap::new(),
             escaped: Vec::new(),
+            answered: None,
         }
     }
 
@@ -268,7 +313,7 @@ impl Record {
         now: u64,
     ) -> (bool, Option<Ask>) {
         let mut asked = Vec::new();
-        let mut changed = false;
+        let mut changed = self.zero_absent(&found, project);
         for cause in found {
             let Some(seen) = self.causes.get_mut(&cause.key) else {
                 let seen = Seen {
@@ -307,6 +352,19 @@ impl Record {
         (changed, self.ask(&asked))
     }
 
+    /// A cause of the project that the report does not name has no finding now.
+    fn zero_absent(&mut self, found: &[Cause], project: &str) -> bool {
+        let mut changed = false;
+        let of_project = self.causes.iter_mut().filter(|(key, seen)| {
+            seen.project == project && !found.iter().any(|cause| cause.key == **key)
+        });
+        for (_, seen) in of_project.filter(|(_, seen)| seen.count > 0) {
+            seen.count = 0;
+            changed = true;
+        }
+        changed
+    }
+
     fn ask(&self, asked: &[String]) -> Option<Ask> {
         let others = asked.len().checked_sub(1)?;
         let (key, seen) = asked
@@ -316,21 +374,24 @@ impl Record {
             .max_by_key(|(_, seen)| seen.open)?;
         Some(Ask {
             times: seen.open,
-            what: seen.what(),
+            what: seen.asked_as(),
             id: id(key).to_owned(),
-            assumed: seen.answer.as_ref().map(|answer| answer.assumed.clone()),
+            assumed: (seen.answer.as_ref())
+                .filter(|answer| !answer.passed)
+                .map(|answer| answer.assumed.clone()),
             others,
         })
     }
 
-    /// Whether a count of this project was still open. The history stays.
+    /// Whether the pass changed a cause of this project. The history stays.
     pub(crate) fn pass(&mut self, project: &str) -> bool {
         let mut changed = false;
-        let open = self.causes.values_mut();
-        for seen in open.filter(|seen| seen.project == project && seen.open > 0) {
+        let all = self.causes.values_mut();
+        for seen in all.filter(|seen| seen.project == project && seen.a_pass_changes()) {
             seen.open = 0;
             if let Some(answer) = &mut seen.answer {
                 answer.open = 0;
+                answer.passed = true;
             }
             changed = true;
         }
@@ -345,32 +406,53 @@ impl Record {
             seen.answer = Some(answer.clone());
             what = Some(seen.what());
         }
+        self.answered = Some(wanted.to_owned());
         what
     }
 
-    pub(crate) fn known(&self) -> Vec<String> {
-        self.causes
-            .iter()
+    pub(crate) fn known(&self) -> String {
+        let names = self.causes.iter().take(MOST_NAMED);
+        let names: Vec<_> = names
             .map(|(key, seen)| format!("{} ({})", id(key), seen.what()))
-            .collect()
+            .collect();
+        match self.causes.len().saturating_sub(MOST_NAMED) {
+            _ if names.is_empty() => "none".to_owned(),
+            0 => names.join(", "),
+            more => format!("{} and {more} more", names.join(", ")),
+        }
     }
 
-    pub(crate) fn escape(&mut self, fault: Escaped) {
-        self.escaped.push(fault);
+    /// False when the same fault is stored.
+    pub(crate) fn escape(&mut self, fault: Escaped) -> bool {
+        let parts = |one: &Escaped| {
+            let project = one.project.clone();
+            (
+                project,
+                one.rule.clone(),
+                one.file.clone(),
+                one.job.clone(),
+                one.now_by.clone(),
+            )
+        };
+        let is_new = !self.escaped.iter().any(|one| parts(one) == parts(&fault));
+        if is_new {
+            self.escaped.push(fault);
+        }
+        is_new
     }
 
-    pub(crate) fn has_open_count(&self) -> bool {
-        self.causes.values().any(|seen| seen.open > 0)
+    pub(crate) fn a_pass_changes(&self) -> bool {
+        self.causes.values().any(Seen::a_pass_changes)
     }
 
     pub(crate) fn is_empty(&self) -> bool {
         self.causes.is_empty() && self.escaped.is_empty()
     }
 
-    /// Whether a cause was seen twice and has no answer.
+    /// Whether a cause was seen twice and has no answer, or the turn end asks about it.
     pub(crate) fn is_open(&self) -> bool {
         let mut causes = self.causes.values();
-        causes.any(|seen| seen.total >= 2 && seen.answer.is_none())
+        causes.any(|seen| seen.asks() || seen.total >= 2 && seen.answer.is_none())
     }
 
     pub(crate) fn told(&self, date: impl Fn(u64) -> String) -> Vec<String> {
@@ -400,8 +482,13 @@ impl Record {
                     )
                 },
             );
+            let back = if seen.answer.is_some() && seen.asks() {
+                ", the question is back"
+            } else {
+                ""
+            };
             format!(
-                "{} {}{}: {} {word}, {} since the last pass, first {}, last {}, {answer}",
+                "{} {}{}: {} {word}, {} since the last pass, first {}, last {}, {answer}{back}",
                 id(key),
                 seen.what(),
                 folder(&seen.project),
@@ -425,19 +512,21 @@ impl Record {
         causes.chain(escaped).collect()
     }
 
-    /// The oldest entries go until the record is inside its bounds; of causes of one age, the least seen ones.
+    /// The oldest entries go until the record is inside its bounds; of causes of one age, the least seen ones. The answered one goes last.
     pub(crate) fn trim(&mut self) {
         let size = |value: Result<Vec<u8>, serde_json::Error>| value.map_or(0, |bytes| bytes.len());
         let mut bytes = size(serde_json::to_vec(self));
-        let mut oldest: Vec<(u64, u32, String)> = self
+        let is_answered = |key: &str| self.answered.as_deref() == Some(id(key));
+        let mut oldest: Vec<(bool, u64, u32, String)> = self
             .causes
             .iter()
-            .map(|(key, seen)| (seen.last, seen.total, key.clone()))
+            .map(|(key, seen)| (is_answered(key), seen.last, seen.total, key.clone()))
             .collect();
         oldest.sort();
         let mut oldest = oldest.into_iter();
         while self.causes.len() > MOST_CAUSES || bytes > MOST_BYTES {
-            let cause = oldest.as_slice().first().map(|(at, ..)| *at);
+            let next = oldest.as_slice().first();
+            let cause = next.filter(|(last, ..)| !last).map(|(_, at, ..)| *at);
             let fault = self.escaped.first().map(|fault| fault.at);
             let is_fault = self.causes.len() <= MOST_CAUSES
                 && fault.is_some_and(|fault| cause.is_none_or(|cause| fault < cause));
