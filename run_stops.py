@@ -2,9 +2,11 @@
 
 import contextlib
 import signal
+import subprocess
 import sys
 import time
 from collections.abc import Generator
+from pathlib import Path
 
 # Long enough for the callback that dropped a stop to end.
 ASK_AGAIN_SECONDS = 0.05
@@ -78,3 +80,34 @@ def stops_wait() -> Generator[None]:
             signal.signal(number, handler)
         for number in asked:
             signal.raise_signal(number)
+
+
+# A signal that lands just before a wait does not break it, so the wait for a hook ends by itself.
+WAKE_SECONDS = 1.0
+
+
+def run_hook(
+    command: list[str], cwd: Path, data: str, env: dict[str, str]
+) -> subprocess.CompletedProcess[str]:
+    """A hook run with `data` on standard input; a stop that was asked for ends the wait and kills the hook."""
+    pipe = subprocess.PIPE
+    with subprocess.Popen(
+        command,
+        cwd=cwd,
+        stdin=pipe,
+        stdout=pipe,
+        stderr=pipe,
+        text=True,
+        env=env,
+    ) as hook:
+        try:
+            unsent: str | None = data
+            while True:
+                try:
+                    said = hook.communicate(unsent, timeout=WAKE_SECONDS)
+                    break
+                except subprocess.TimeoutExpired:
+                    unsent = None
+        finally:
+            hook.kill()
+    return subprocess.CompletedProcess(command, hook.returncode, *said)

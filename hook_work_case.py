@@ -21,6 +21,8 @@ from collections.abc import Callable, Generator
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple
 
+from hook_work_rules import Calls
+
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
 OWNED = (".hooks", ".agents")
@@ -58,153 +60,6 @@ DOCS = {
 OpenPath = tuple[str, str]
 OpenCounts = Counter[OpenPath]
 MAX_OPEN_LINES = 20
-COUNTER = """import sys
-
-_names = set()
-_opened = []
-_state = {
-    "calls": 0, "opens": 0, "sampler_reads": 0, "sampler_scans": 0,
-    "starts": 0, "git": 0, "regex": 0, "gates": 0,
-}
-_live = [True]
-_sampler_name = "resident_by_session"
-_sampler_file = "/gate_memory.py"
-
-
-def _chain():
-    here = __file__.rsplit("/", 1)[0]
-    for entry in sys.path:
-        if not entry or entry.rstrip("/") == here:
-            continue
-        path = entry + "/sitecustomize.py"
-        try:
-            with open(path) as handle:
-                source = handle.read()
-        except OSError:
-            continue
-        exec(compile(source, path, "exec"), {"__name__": "sitecustomize", "__file__": path})
-        return
-
-
-def _program(event, args):
-    if event == "subprocess.Popen":
-        command = args[1]
-        return command if isinstance(command, str) else command[0]
-    return args[0]
-
-
-def _sampler_read(path):
-    if isinstance(path, bytes):
-        path = bytes.decode(path, "utf-8", "surrogateescape")
-    if not isinstance(path, str) or not path.endswith("/stat"):
-        return False
-    root, _, pid = path[:-5].rpartition("/")
-    if root != "/proc" or not pid.isascii() or not pid.isdecimal():
-        return False
-    frame = sys._getframe().f_back.f_back
-    while frame is not None:
-        code = frame.f_code
-        if code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
-            return True
-        frame = frame.f_back
-    return False
-
-
-def _audit(event, args):
-    if not _live[0]:
-        return
-    if event == "import":
-        _names.add(args[0])
-    elif event == "open":
-        if args and _sampler_read(args[0]):
-            _state["sampler_reads"] += 1
-            return
-        _state["opens"] += 1
-        if args and isinstance(args[0], (str, bytes)):
-            writing = len(args) > 2 and bool(args[2] & (_posix.O_WRONLY | _posix.O_RDWR))
-            name = args[0]
-            if writing and args[1] is None and isinstance(name, str):
-                frame = sys._getframe().f_back
-                if frame and frame.f_code.co_name == "_get_default_tempdir" and frame.f_globals.get("__name__") == "tempfile":
-                    name = name.rsplit("/", 1)[0] + "/<probe>"
-            _opened.append((name, writing))
-        else:
-            _opened.append(None)
-    elif event in ("subprocess.Popen", "os.system", "os.posix_spawn", "os.exec"):
-        _state["starts"] += 1
-        if str(_program(event, args)).split(" ")[0].rsplit("/", 1)[-1] == "git":
-            _state["git"] += 1
-        if event == "os.exec":
-            _flush(False)
-            _reset()
-    elif event.startswith("_thread.start"):
-        threading = sys.modules.get("threading")
-        if threading is not None:
-            threading.setprofile(_profile)
-
-
-def _profile(frame, event, argument):
-    if event != "call" and event != "c_call":
-        return
-    code = frame.f_code
-    if code.co_filename.startswith("<frozen importlib"):
-        return
-    _state["calls"] += 1
-    if code.co_name == "compile" and code.co_filename.endswith("_compiler.py"):
-        _state["regex"] += 1
-    elif event == "call":
-        if code.co_name == "run_gate" and code.co_filename.endswith("/gate_runner.py"):
-            _state["gates"] += 1
-        elif code.co_name == _sampler_name and code.co_filename.endswith(_sampler_file):
-            _state["sampler_scans"] += 1
-
-
-def _reset():
-    _names.clear()
-    _opened.clear()
-    for key in _state:
-        _state[key] = 0
-    _live[0] = True
-
-
-def _flush(last=True):
-    _live[0] = False
-    posix = sys.modules["posix"]
-    path = posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(posix.getpid())
-    line = "%d %d %d %d %d %d %d %d %d\\n" % (
-        _state["calls"], len(_names), _state["opens"], _state["sampler_reads"], _state["sampler_scans"],
-        _state["starts"], _state["git"], _state["regex"], _state["gates"],
-    )
-    with open(path, "a") as out:
-        out.write(line)
-        for opened in _opened:
-            if opened is None:
-                out.write("unnamed\\n")
-            else:
-                name, writing = opened
-                if isinstance(name, bytes):
-                    kind, raw = "b", bytes.hex(name)
-                else:
-                    kind, raw = "s", str.encode(name, "utf-8", "surrogatepass").hex()
-                out.write(f"{kind} {int(writing)} {raw}\\n")
-    if last:
-        posix.unlink(path + ".live")
-
-
-_chain()
-_posix = sys.modules["posix"]
-if b"HOOK_WORK_OUT" in _posix.environ:
-    open(_posix.environ[b"HOOK_WORK_OUT"].decode() + "/" + str(_posix.getpid()) + ".live", "w").close()
-    import atexit
-
-    atexit.register(_flush)
-    del sys.modules["atexit"]
-    del atexit
-    sys.addaudithook(_audit)
-    sys.setprofile(_profile)
-"""
-
-
 PUSH_COPY = re.compile(r"^(/hard-eng-pushes-[0-9]+/hard-eng-push-)[a-z0-9_]{8}(?=/|$)")
 SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
 GATE_TIMES = re.compile(
@@ -290,6 +145,22 @@ def open_name(path: str, roots: tuple[OpenPath, ...]) -> OpenPath:
         if path == root or path.startswith(root + "/"):
             return scope, path[len(root) :]
     return "", path
+
+
+def add_function_calls(
+    line: str, roots: tuple[OpenPath, ...], functions: Calls
+) -> None:
+    """One `f` line of the counter; a file is named relative to its clone, so the same function has one key on every side."""
+    number, *parts = line.split(" ", 4)[1:]
+    path, name, callee = (
+        bytes.fromhex(part).decode("utf-8", "surrogatepass") for part in parts
+    )
+    scope, path = open_name(path, roots)
+    if scope == "clone ":
+        path = path.lstrip("/")
+    else:
+        path = scope + grouped_open_name(scope, path)
+    functions[path, name, callee] += int(number)
 
 
 def open_roots(source: Path) -> tuple[OpenPath, ...]:
@@ -446,7 +317,7 @@ def record_path(
         "python": [sys.version, sys.executable, platform.platform(), os.cpu_count()],
         "tool": [
             (SOURCE / name).read_text()
-            for name in ("hook_work.py", "hook_work_case.py")
+            for name in ("hook_work.py", "hook_work_case.py", "hook_work_probes.py")
         ],
         "tools": tool_versions(),
         "environment": {
@@ -461,11 +332,28 @@ def record_path(
 
 
 class Record(NamedTuple):
-    """The counted runs and the named opens of the base and the control, and the counts of the unmeasured base run before them."""
+    """The counted runs, the named opens and each run's calls by function of the base and the control, and the counts of the unmeasured base run before them."""
 
     counted: dict[str, list[dict[str, int | str | bool]]]
     opened: dict[str, OpenCounts]
     unmeasured: dict[str, int]
+    functions: dict[str, list[Calls]]
+
+
+def function_rows(runs: list[Calls]) -> list[tuple[str, str, str, list[int]]]:
+    """One row for each function, with its calls in each run."""
+    return [(*key, [run[key] for run in runs]) for key in sorted(set().union(*runs))]
+
+
+def function_runs(
+    rows: list[tuple[str, str, str, list[int]]], runs: int
+) -> list[Calls]:
+    found: list[Calls] = [Counter() for _ in range(runs)]
+    for path, name, callee, numbers in rows:
+        for run, number in zip(found, numbers, strict=True):
+            if number:
+                run[path, name, callee] = number
+    return found
 
 
 def load_record(path: Path, runs: int, fields: tuple[str, ...]) -> Record | None:
@@ -484,11 +372,14 @@ def load_record(path: Path, runs: int, fields: tuple[str, ...]) -> Record | None
             for side in counted
         }
         unmeasured = {name: int(count) for name, count in held["unmeasured"].items()}
+        functions = {
+            side: function_runs(held["functions"][side], runs) for side in counted
+        }
         if needed - {"ending"} - unmeasured.keys():
             return None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    return Record(counted, opened, unmeasured)
+    return Record(counted, opened, unmeasured, functions)
 
 
 def save_record(path: Path, record: Record) -> None:
@@ -499,7 +390,12 @@ def save_record(path: Path, record: Record) -> None:
     }
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
-        write_record(path, {**record._asdict(), "opened": opened})
+        functions = {
+            side: function_rows(runs) for side, runs in record.functions.items()
+        }
+        write_record(
+            path, {**record._asdict(), "opened": opened, "functions": functions}
+        )
         held = sorted(path.parent.glob("*.json"), key=os.path.getmtime, reverse=True)
         for old in held[KEPT_RECORDS:]:
             old.unlink(missing_ok=True)
@@ -533,6 +429,27 @@ def outside_names(opened: OpenCounts, source: Path) -> set[OpenPath]:
     """The files a run opened outside its own clone and temp folders; they name the versions of what it loaded."""
     grouped = open_groups(opened, source)
     return {path for path in grouped if path[0] not in ("clone ", "temp ")}
+
+
+def alive(process: int) -> bool:
+    try:
+        os.kill(process, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def wait_for_processes(folder: Path, seconds: float = 120.0) -> None:
+    """A hook may leave a process running after it ends; its work is the hook's work, so wait for it."""
+    deadline = time.monotonic() + seconds
+    while any(alive(int(marker.stem)) for marker in folder.glob("*.live")):
+        if time.monotonic() > deadline:
+            raise ValueError(
+                f"a process that the hook started did not end in {seconds:.0f} s"
+            )
+        time.sleep(0.02)
 
 
 def git(root: Path, *words: str, data: bytes | None = None) -> str:
