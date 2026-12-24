@@ -353,7 +353,10 @@ fn no_package(
     if let Some(cause) = &refusal {
         lines.insert(0, cause.unsettled("verify"));
     }
-    Ok(Summary { passed, lines })
+    Ok(Summary {
+        passed: passed && label != work::FAILED,
+        lines,
+    })
 }
 
 fn next_step(is_settled: bool, dir: &Path) -> String {
@@ -654,7 +657,7 @@ fn verify_changed(
         let store = note.map_or_else(String::new, |note| format!("; {note}"));
         let unsettled = refusal.as_ref().map(|cause| cause.unsettled("verify"));
         return Ok(Summary {
-            passed: refusal.is_none(),
+            passed: refusal.is_none() && label != work::FAILED,
             lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
                     finished.len(),
