@@ -69,6 +69,8 @@ pub(crate) fn played<'a>(
 
 fn sources(file: &str, text: &str) -> Option<Sources> {
     let mut found = Sources::default();
+    let mut spaces = Vec::new();
+    let mut with_test = BTreeSet::new();
     let of = |node: Node<'_>| text.get(node.byte_range());
     visit(text, script_grammar(file), |node| {
         let (source, takes) = match node.kind() {
@@ -84,6 +86,13 @@ fn sources(file: &str, text: &str) -> Option<Sources> {
                 };
                 (source, takes_test(node.child_by_field_name("name")?, text))
             }
+            "member_expression" => {
+                let of_child = |name| node.child_by_field_name(name).and_then(of);
+                if of_child("property") == Some("test") {
+                    with_test.extend(of_child("object"));
+                }
+                return Some(());
+            }
             _ => return Some(()),
         };
         if let Some(spec) = of(source).and_then(literal) {
@@ -91,10 +100,26 @@ fn sources(file: &str, text: &str) -> Option<Sources> {
             if takes {
                 found.named.push(spec.to_owned());
             }
+            if let Some(space) = namespace(node).and_then(of) {
+                spaces.push((space, spec));
+            }
         }
         Some(())
     })?;
+    let used = spaces.iter().filter(|(space, _)| with_test.contains(space));
+    found.named.extend(used.map(|(_, spec)| (*spec).to_owned()));
     Some(found)
+}
+
+/// The name in `import * as name from`. It brings `test` only where the file reads `name.test`.
+fn namespace(import: Node<'_>) -> Option<Node<'_>> {
+    let clause = import.named_child(0)?;
+    let is_type = import.child(1)?.kind() == "type";
+    let mut parts = clause.walk();
+    let space = clause
+        .named_children(&mut parts)
+        .find(|part| !is_type && part.kind() == "namespace_import")?;
+    space.named_child(0)
 }
 
 fn required<'a>(node: Node<'a>, text: &str) -> Option<Node<'a>> {
@@ -117,9 +142,6 @@ fn takes_test(node: Node<'_>, text: &str) -> bool {
         "pair_pattern" => node
             .child_by_field_name("key")
             .is_some_and(|key| of(key) == "test"),
-        "namespace_import" => node
-            .named_child(0)
-            .is_some_and(|name| text.contains(&format!("{}.test", of(name)))),
         "import_statement" | "export_statement" => {
             let mut parts = node.walk();
             let mut is_type = false;
@@ -217,6 +239,30 @@ mod tests {
                     false,
                 ),
             ),
+            (
+                "src/g.test.ts",
+                (
+                    "import * as pw from \"@playwright/test\";\ntest(\"x\", () => pw);\n",
+                    false,
+                ),
+            ),
+            (
+                "src/h.test.ts",
+                (
+                    "import * as pw from \"@playwright/test\";\n// no pw.test here\ntest(\"pw.test\", () => pw.testUser + mypw.test);\n",
+                    false,
+                ),
+            ),
+            (
+                "loop/a.ts",
+                (
+                    "export * from \"./b\";\nexport { test } from \"@playwright/test\";\n",
+                    true,
+                ),
+            ),
+            ("loop/b.ts", ("export * from \"./a\";\n", true)),
+            ("loop/a.spec.ts", ("import { test } from \"./a\";\n", true)),
+            ("loop/b.spec.ts", ("import { test } from \"./b\";\n", true)),
             (
                 "src/f.test.ts",
                 ("import { test } from \"./f.test\";\n", false),

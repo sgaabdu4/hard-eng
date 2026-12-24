@@ -210,11 +210,20 @@ fn is_older_hard_eng(changes: &[Change], path: &str) -> bool {
     path.starts_with(".hooks/") && changes.iter().any(is_one)
 }
 
-pub(crate) fn played(files: &BTreeSet<String>) -> Option<String> {
-    let files: Vec<&str> = files.iter().map(String::as_str).collect();
-    let shown = places("test", &files)?;
+pub(crate) fn played(files: &BTreeSet<String>, changes: &[Change]) -> Option<String> {
+    let all: Vec<&str> = files.iter().map(String::as_str).collect();
+    let shown = places("test", &all)?;
+    let paths = changes.iter().map(|change| &change.path);
+    let changed: Vec<&str> = paths
+        .filter(|path| files.contains(*path))
+        .map(String::as_str)
+        .collect();
+    let changed = match changed.as_slice() {
+        [] => String::new(),
+        names => format!(", changed: {}", names.join(", ")),
+    };
     Some(format!(
-        "{START}tests: Playwright runs these files and no job starts it, {shown}"
+        "{START}tests: Playwright runs these files and no job starts it, {shown}{changed}"
     ))
 }
 
