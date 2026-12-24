@@ -741,3 +741,16 @@ The others have limits:
 - More than 100 commits are refused for the default branch too, also when each job has a stored pass.
 - Install judges the hook when it runs. A later change of the hook, of its mode or of `core.hooksPath` is seen by the next `hard-eng install` only. The options of the `#!` line are not judged.
 - A push that is killed can leave the temporary file of the hook line, which holds names of refs and ids of commits.
+
+## Limits of the rule for production deploys
+
+- Only the name of the environment tells that a job goes to production. A job with no environment that runs a deploy command, or an environment with another name, is not seen.
+- A start by hand can choose any branch, and a schedule runs what the default branch holds. Both pass.
+- The files do not name the default branch. When `base_branch` is a name for work in progress, or is missing while the files name `develop`, a condition on the default branch gives the line `not known`, unless the job can deploy with one of the two names only.
+- With no `base_branch`, a push to a branch with a name that the program does not know, such as `trunk`, gives the line `not known`.
+- A value from `vars`, `secrets`, `env`, a step or the output of a job is not known. So is a GitLab variable that the pipeline does not set, because it can be a protected one. A variable that the pipeline sets counts with that value, also when the settings of the host replace it.
+- A text from the event, such as a label, a title or the person who started the run, can have any value. So such a condition does not protect a deploy.
+- `workflow_run`, `issue_comment` and any event that is not named in the README give the line `not known`. A `workflow_run` with a filter that lists only release branches passes, also when the run before it was one for a pull request from a branch with the same name.
+- A workflow in another repository is not read. A call to it gives the line `not known` when an input names production. A child pipeline of GitLab, a template of GitLab itself, a remote file and an include with rules are not read. A job that needs a template from there gives the line `not known`, unless it has its own `rules` or `only`.
+- YAML reads a branch `1.10` as the number 1.1, so such a branch gives the line `not known`.
+- An expression that is not read in full, and a condition with words outside of its `${{ }}`, gives the line `not known`.

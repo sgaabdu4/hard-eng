@@ -1,3 +1,4 @@
+use crate::deploy_change::{Before, Weighed};
 use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
@@ -366,7 +367,7 @@ fn grouped(found: Vec<Location>, texts: &Sources) -> BTreeMap<Group, BTreeSet<u3
 }
 
 /// The added lines of each file. `None` stands for a file whose lines Git cannot compare or numbers in another way.
-struct Fresh(BTreeMap<String, Option<BTreeSet<u32>>>);
+pub(crate) struct Fresh(BTreeMap<String, Option<BTreeSet<u32>>>);
 
 impl Fresh {
     fn of(added: &Added) -> Fresh {
@@ -390,7 +391,7 @@ impl Fresh {
         }
     }
 
-    fn has(&self, file: &str, line: u32) -> bool {
+    pub(crate) fn has(&self, file: &str, line: u32) -> bool {
         self.first(file, line, line).is_some()
     }
 
@@ -408,6 +409,7 @@ struct Judged {
     files: Vec<String>,
     unread: Vec<Value>,
     not_judged: BTreeMap<&'static str, BTreeSet<String>>,
+    deploys: Weighed,
 }
 
 impl Judged {
@@ -501,6 +503,7 @@ impl Judged {
                 if files.len() == 1 { "" } else { " and others" }
             ));
         }
+        notes.extend(self.deploys.notes());
         if self.old > 0 {
             let word = if self.old == 1 { "finding" } else { "findings" };
             notes.push(format!(
@@ -540,6 +543,7 @@ impl Judged {
             "old": self.old,
             "findings": findings,
             "unread": self.unread,
+            "deploys": self.deploys.body(),
             "not_judged": not_judged,
             "rules_not_read": not_read,
             "notes": self.notes(),
@@ -624,6 +628,7 @@ fn reformat(
 pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let engine = Engine::embedded_for(languages(run.root, run.changes)).map_err(CheckError)?;
     let mut judged = Judged::default();
+    let before_deploys = Before::of(run.root, run.base, run.changes, &run.texts);
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
     let Scanned { found, partial } = scan(&engine, &texts)?;
     let mut fresh = Fresh::of(run.added);
@@ -679,6 +684,12 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         let base = from(file);
         bases.contains_key(&base) && !before.partial.contains_key(&base)
     });
+    let deploys = before_deploys.weigh(&fresh)?;
+    judged.old += deploys.old;
+    for found in &deploys.new {
+        judged.block(&found.file, found.line, found.rule);
+    }
+    judged.deploys = deploys;
     let body = judged.body(texts.len());
     Ok((written(&run, &body)?, judged.notes()))
 }

@@ -312,6 +312,17 @@ A project names its screen folders in `hard-eng.json`: `"screens": {"pages": ["a
 
 `hard-eng parts "<job in plain words>"` lists the parts and then the templates that fit the job, the best first, each with the first line of the comment above it. It uses no network and no model.
 
+### Who can start a production deploy
+
+The job `own-rules` also reads the workflows of GitHub and the `.gitlab-ci.yml` with the files of the project that it includes, when a change touches one of them or the base branch in `hard-eng.json`. `src/deploy_start.rs` works out each job for each kind of run: an open, closed or merged pull request, a merge queue, a push to each branch that the files name, and a push to any other branch.
+
+- A job goes to production when the name of its environment holds the word `production`, `prod`, `prd` or `live`.
+- `production-deploy-by-request`: a pull request or a merge queue can start such a job. `production-deploy-by-branch`: a push to a work branch can, or a merge into one. Both block, and a line below the finding names the kind of run.
+- A push to `main`, `master`, `production`, `prod` or `release` may deploy, and so may a push to the `base_branch` of `hard-eng.json` unless its name is one for work in progress, such as `develop`. A tag, a finished release, a schedule and a start by hand may deploy too.
+- The program reads the condition of the job, of each job that it needs, the name of the environment as an expression, a matrix, templates, `!reference`, and a called workflow with the inputs of its caller.
+- When the files do not tell if a deploy can start, because a condition reads a variable or the output of a job, one line says so and nothing blocks.
+- A way that the base has too is old, until the change touches the line with the name of the job.
+
 ## A check of a whole project
 
 `hard-eng whole` judges every file of a project, not only a change. It is for the first run in a project and for a run each night. No other check starts it, so an old finding stops nobody.
