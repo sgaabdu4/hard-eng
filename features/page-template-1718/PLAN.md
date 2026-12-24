@@ -62,7 +62,7 @@ A Next app is the nearest folder above the file whose `package.json` names `next
 | Next: a page in a `@slot` or a `(.)` folder | no | it is a piece of another page, often a pop-up |
 | Next: `_app`, `_document`, `_error`, `404`, `500`, `pages/api`, `route`, `not-found`, `error`, `loading` | no | no page of the app |
 | Next: a page in `pages` when the settings name `pageExtensions` | no | the settings decide which file is a page |
-| SvelteKit: `+page.svelte` | yes | each `+layout.svelte` in a folder above it |
+| SvelteKit: `+page.svelte` | yes | each `+layout.svelte` and `+layout@….svelte` in a folder above it |
 | Astro: `.astro` in `pages`, no name that starts with `_` | yes | none, an Astro page names its layout |
 | Nuxt pages, `.md` and `.mdx` | no | settings give the layout and the parts, with no import |
 | React Router, TanStack Router, Vite with routes in code, Flutter, SwiftUI | no | the frame above a screen is in code |
@@ -70,20 +70,20 @@ A Next app is the nearest folder above the file whose `package.json` names `next
 
 ### Table 2, what the page reaches
 
-The reader starts at the page and at each layout of Table 1. It follows each import that the code uses, each re-export, each `import("…")` with a plain path and each library part with no import. A type import counts as nothing.
+The reader starts at the page and at each layout of Table 1. It follows each import that the code uses, each re-export, each import for its effect only, each `import("…")` with a plain path and each library part with no import. A type import counts as nothing.
 
 | The files that it reaches | The page draws | Result |
 | --- | --- | --- |
-| name a template of the library in any place but its own declaration | any | pass |
+| name a template of the library in any place but its own declaration, or reach a library file in a `templates` folder or with the file name of a page frame | any | pass |
 | name none, and one step cannot be read | any | pass, the reader cannot tell |
 | name none, and each step is read | nothing: a redirect, a not-found call, no element, or only parts of an outside package | pass |
 | name none, and each step is read | an element or a part that draws one | finding |
 
-A step cannot be read when: the path of an import is found in no file of the package and in no dependency; a path is built from a value; `import.meta.glob` is used; a tag has no import, no declaration and no library part; or a file of another package of the repository is not clearly the holder of the name.
+A step cannot be read when: the path of an import is found in no file of the package and in no dependency; a path is built from a value; `import.meta.glob` or `require.context` is used; the import is an `.mdx` or `.md` file; a file of the package can stand behind the name of an outside package; a tag has no import, no declaration and no library part; or a file of another package of the repository is not clearly the holder of the name.
 
 ### Table 3, which template the finding names
 
-A page can use a template in its own package, in a package above it, or in a package that its `package.json` names. With none, there is no finding. The finding names the page frame first, else the first name of the alphabet. One name keeps the words of a recorded finding the same when the library gets a second template.
+A page can use a template in its own package, in a package above it, or in a package that its `package.json` names. With none, there is no finding. A template counts here when it is in a `templates` folder, when `UI-LIBRARY.md` moves it to that layer, or when its name is `Page` or ends in `PageFrame`, `PageShell` or `PageLayout`. `LoginPage` and `SidePanel` have the layer only by the end of their name, so no page is told to use them. A `.vue`, `.svelte` or `.astro` template is not named for a Next page. The finding names the page frame first, else the first name of the alphabet. One name keeps the words of a recorded finding the same when the library gets a second template.
 
 ## Acceptance + steps
 
@@ -94,6 +94,10 @@ A page can use a template in its own package, in a package above it, or in a pac
 - [ ] Logic: A page that the reader cannot follow gives no finding → `tests/test_ui_page_template.py::test_a_page_that_the_reader_cannot_follow_passes`
 - [ ] Logic: A page that draws nothing gives no finding → `tests/test_ui_page_template.py::test_a_page_that_draws_nothing_passes`
 - [ ] Logic: A library with no template that the page can use gives no finding → `tests/test_ui_page_template.py::test_a_library_with_no_template_for_the_page_gives_no_finding`
+- [ ] Regression: A use of a template that is hard to see gives no finding → `tests/test_ui_page_template.py::test_a_use_that_is_hard_to_see_gives_no_finding`, fixed in `.hooks/ui_page_template.py`
+- [ ] Regression: A part that is no frame for each page is not named → `tests/test_ui_page_template.py::test_a_part_that_is_no_frame_for_each_page_is_not_named`, fixed in `.hooks/ui_page_template.py`
+- [ ] Regression: A template of another framework is not named → `tests/test_ui_page_template.py::test_a_template_of_another_framework_is_not_named`, fixed in `.hooks/ui_page_template.py`
+- [ ] Logic: A plain import hides no missing template → `tests/test_ui_page_template.py::test_a_plain_import_hides_no_missing_template`
 - [ ] Logic: The finding names the page frame first → `tests/test_ui_page_template.py::test_the_page_frame_is_named_first`
 - [ ] Logic: A recorded page passes and a new page fails → `tests/test_ui_page_template.py::test_a_recorded_page_passes_and_a_new_page_fails`
 - [ ] Logic: The rule reads files only, and no agent name → N/A — no agent name is an input of `.hooks/ui_page_template.py`; read the module.
