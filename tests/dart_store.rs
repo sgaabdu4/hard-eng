@@ -395,6 +395,228 @@ fn the_package_list_of_a_workspace_counts_for_its_member() -> Fine {
 }
 
 #[test]
+fn the_settings_of_the_workspace_root_count_beside_those_of_the_member() -> Fine {
+    let project = Project::new("dart-store-root-settings")?;
+    let (app, root) = (&project.app, &project.root);
+    fs::remove_dir_all(app.join(".dart_tool"))?;
+    project.list(root, "../app")?;
+    write(app, OPTIONS, "linter: {rules: [a]}\n")?;
+    write(root, OPTIONS, "analyzer: {exclude: [other/**]}\n")?;
+    project.each_edit_runs(&[(root, OPTIONS), (app, OPTIONS)])?;
+
+    let above = root.parent().ok_or("no parent")?;
+    write(above, "outside/o.yaml", "linter: {rules: []}\n")?;
+    for (body, word) in [
+        ("include: ../outside/o.yaml", "../outside/o.yaml"),
+        ("include: package:lost/all.yaml", "package:lost/all.yaml"),
+        ("plugins: {lints: ^1.0.0}", "plugin lints"),
+    ] {
+        write(root, OPTIONS, body)?;
+        project.refused(&[word, "ws/analysis_options.yaml"])?;
+    }
+    fs::remove_file(root.join(OPTIONS))?;
+    project.reused()?;
+    write(above, OPTIONS, "analyzer: {exclude: ['**/lib/**']}\n")?;
+    project.refused(&[OPTIONS, "above the repository"])
+}
+
+#[test]
+fn a_link_out_of_the_repository_counts_only_at_the_places_of_the_flutter_tool() -> Fine {
+    let project = Project::new("dart-store-link-places")?;
+    let (app, dep) = (&project.app, project.dep());
+    let place = |at: &str| -> Result<PathBuf, Box<dyn Error>> {
+        let link = app.join(at);
+        fs::create_dir_all(link.parent().ok_or("no parent")?)?;
+        symlink(&dep, &link)?;
+        Ok(link)
+    };
+    for at in [
+        "windows/flutter/ephemeral/.plugin_symlinks/dep",
+        "linux/flutter/ephemeral/.plugin_symlinks/dep",
+        "ios/.symlinks/plugins/dep",
+        "macos/Flutter/ephemeral/.symlinks/plugins/dep",
+    ] {
+        place(at)?;
+    }
+    project.reused()?;
+    for at in [
+        ".links/dep",
+        ".dart_tool/build",
+        ".symlinks/plugins/dep",
+        ".plugin_symlinks/dep",
+        "tool/ios/.symlinks/plugins/dep",
+        "ios/.symlinks/dep",
+        "ios/.symlinks/plugins/a/dep",
+        "ios/Flutter/.symlinks/plugins/dep",
+    ] {
+        let link = place(at)?;
+        project
+            .refused(&[at, "outside the project"])
+            .map_err(|e| format!("{at}: {e}"))?;
+        fs::remove_file(link)?;
+    }
+    project.reused()
+}
+
+#[test]
+fn an_app_in_a_dot_folder_has_no_exception_for_links() -> Fine {
+    let mut project = Project::new("dart-store-dot-app")?;
+    let hidden = project.root.join(".tools/app");
+    fs::create_dir_all(project.root.join(".tools"))?;
+    fs::rename(&project.app, &hidden)?;
+    project.app = hidden;
+    project.reused()?;
+    let links = project.app.join(PLUGIN_LINKS);
+    fs::create_dir_all(&links)?;
+    symlink(project.dep(), links.join("dep"))?;
+    project.refused(&[PLUGIN_LINKS, "outside the project"])?;
+    fs::remove_file(links.join("dep"))?;
+    write(&project.home, "o.yaml", "linter: {rules: []}\n")?;
+    symlink(
+        project.home.join("o.yaml"),
+        project.root.join(".tools").join(OPTIONS),
+    )?;
+    project.refused(&[".tools/analysis_options.yaml", "outside the project"])
+}
+
+#[test]
+fn files_behind_a_visible_link_are_judged_at_the_place_of_the_link() -> Fine {
+    let project = Project::new("dart-store-behind")?;
+    let (app, root) = (&project.app, &project.root);
+    let outside = root.with_file_name("outside");
+    write(&outside, "o.dart", "int o = 1;\n")?;
+    write(&outside, "o.yaml", "linter: {rules: []}\n")?;
+    write(root, "shared/deep/s.dart", "int s = 1;\n")?;
+    write(root, "shared/.x/bad.dart", "import '/gone/o.dart';\n")?;
+    fs::create_dir_all(app.join("tool"))?;
+    symlink("../../shared", app.join("tool/shared"))?;
+    project.each_edit_runs(&[(root, "shared/deep/s.dart")])?;
+
+    let out = url::Url::from_file_path(outside.join("o.dart")).map_err(|()| "no URI")?;
+    for uri in [out.as_str(), "../../../../../outside/o.dart"] {
+        write(root, "shared/deep/s.dart", &format!("import '{uri}';\n"))?;
+        project.refused(&[
+            "app/tool/shared/deep/s.dart",
+            uri,
+            "outside analyzer inputs",
+        ])?;
+    }
+    write(root, "shared/deep/s.dart", "int s = 1;\n")?;
+    write(
+        root,
+        "shared/analysis_options.yaml",
+        "include: ../../../../outside/o.yaml\n",
+    )?;
+    project.refused(&["app/tool/shared/analysis_options.yaml", "outside/o.yaml"])?;
+    fs::remove_file(root.join("shared/analysis_options.yaml"))?;
+    project.reused()?;
+    symlink("deep", root.join("shared/again"))?;
+    project.refused(&["app/tool/shared/again", "behind a link"])?;
+    write(
+        app,
+        OPTIONS,
+        "analyzer:\n  exclude:\n    - tool/shared/**\n",
+    )?;
+    project.reused()
+}
+
+#[test]
+fn a_built_file_that_dart_reads_in_place_of_a_source_is_judged_as_that_source() -> Fine {
+    let project = Project::new("dart-store-built")?;
+    let app = &project.app;
+    let built = ".dart_tool/build/generated/app/lib/g.g.dart";
+    write(app, "lib/g.dart", "part 'g.g.dart';\n")?;
+    write(app, "lib/g.g.dart", "part of 'g.dart';\n")?;
+    write(app, built, "part of 'g.dart';\n")?;
+    project.each_edit_runs(&[(app, built)])?;
+    let outside = project.root.with_file_name("outside");
+    write(&outside, "o.dart", "int o = 1;\n")?;
+    let uri = "../../../outside/o.dart";
+    write(app, built, &format!("import '{uri}';\n"))?;
+    project.refused(&["app/lib/g.g.dart", uri, "outside analyzer inputs"])?;
+    fs::remove_dir_all(app.join(".dart_tool/build"))?;
+    write(app, "out/generated/app/lib/g.g.dart", "part of 'g.dart';\n")?;
+    symlink("../out", app.join(".dart_tool/build"))?;
+    project.refused(&[".dart_tool/build", "link"])
+}
+
+#[test]
+fn an_import_in_a_doc_comment_is_an_input_like_any_other() -> Fine {
+    let project = Project::new("dart-store-doc-import")?;
+    let app = &project.app;
+    write(app, "lib/other.dart", "class Other {}\n")?;
+    let source = |line: &str| {
+        write(
+            app,
+            "lib/a.dart",
+            &format!("/// {line}\nlibrary;\n\n/// See [Other].\nint a = 1;\n"),
+        )
+    };
+    source("@docImport 'other.dart' show Other;")?;
+    project.each_edit_runs(&[(app, "lib/other.dart")])?;
+    write(
+        &project.root.with_file_name("outside"),
+        "o.dart",
+        "class Other {}\n",
+    )?;
+    source("@docImport '../../../outside/o.dart';")?;
+    project.refused(&[
+        "lib/a.dart",
+        "../../../outside/o.dart",
+        "outside analyzer inputs",
+    ])?;
+    source("@docImport '../../../outside/o.dart'")?;
+    project.refused(&["cannot read Dart directives", "lib/a.dart"])
+}
+
+#[test]
+fn a_pubspec_that_leads_out_of_the_known_folders_switches_the_store_off() -> Fine {
+    let project = Project::new("dart-store-pubspec")?;
+    let (app, root) = (&project.app, &project.root);
+    let outside = root.with_file_name("outside");
+    write(&outside, "foo/pubspec.yaml", "name: foo\n")?;
+    write(&outside, "i.png", "x")?;
+    write(app, "assets/i.png", "x")?;
+    let good = "name: app\ndescription: Shows ../ and more.\nhomepage: https://example.invalid/a\nenvironment: {sdk: ^3.9.0}\ndependencies:\n  dep: {path: ../../home/cache/dep-1.0.0}\nflutter:\n  assets: [assets/, assets/gone.png]\n";
+    write(app, "pubspec.yaml", good)?;
+    project.reused()?;
+    let gone = "../../outside/gone";
+    for (part, uri) in [
+        (
+            "dependencies: {foo: {path: ../../outside/foo}}",
+            "../../outside/foo",
+        ),
+        ("dependencies: {foo: {path: ../../outside/gone}}", gone),
+        (
+            "flutter: {assets: [../../outside/i.png]}",
+            "../../outside/i.png",
+        ),
+        (
+            "flutter: {assets: [{path: ../../outside/i.png}]}",
+            "../../outside/i.png",
+        ),
+        (
+            "screenshots: [{description: d, path: ../../outside/i.png}]",
+            "../../outside/i.png",
+        ),
+    ] {
+        write(app, "pubspec.yaml", &format!("name: app\n{part}\n"))?;
+        project.refused(&["app/pubspec.yaml", uri])?;
+    }
+    write(app, "pubspec.yaml", "name: [")?;
+    project.refused(&["app/pubspec.yaml", "YAML"])?;
+    write(app, "pubspec.yaml", good)?;
+    write(
+        app,
+        "tool/pubspec.yaml",
+        "name: t\ndependencies: {foo: {path: ../../../outside/foo}}\n",
+    )?;
+    project.refused(&["app/tool/pubspec.yaml", "../../../outside/foo"])?;
+    write(app, OPTIONS, "analyzer: {exclude: [tool/**]}\n")?;
+    project.reused()
+}
+
+#[test]
 fn a_listed_package_inside_the_app_uses_the_list_of_the_app() -> Fine {
     let project = Project::new("dart-store-member")?;
     let app = &project.app;
