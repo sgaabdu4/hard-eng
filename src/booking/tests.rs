@@ -135,7 +135,7 @@ fn damaged_table_and_reused_pid_keep_only_the_live_reservations() -> Test {
 #[test]
 fn an_unbooked_tool_runs_and_keeps_its_own_result() -> Test {
     for code in [0, 17] {
-        let out = Booking::unbooked(jobs::TEST).measure(|b| {
+        let out = Booking::unbooked(jobs::TEST, 1).measure(|b| {
             let mut cmd = Command::new("sh");
             cmd.args(["-c", &format!("echo ran; exit {code}")]);
             b.output(cmd).map_err(io)
