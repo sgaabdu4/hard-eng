@@ -3,7 +3,7 @@ use crate::plain;
 use crate::private::PrivateFolder;
 use crate::report::{Location, Outcome};
 use crate::work;
-use flate2::read::MultiGzDecoder;
+use flate2::read::{GzDecoder, MultiGzDecoder};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -17,7 +17,7 @@ const FOUND_EXIT: i32 = 200;
 const VERSION: &str = "2.23.0";
 const AUDIT: &str = "kingfisher.repository-audit.v1";
 const REPORT: &str = "report.sarif";
-const UNPACKED_BYTES: u64 = 1 << 30;
+const UNPACKED_BYTES: u64 = 1 << 26;
 const PACKED_DEPTH: u8 = 8;
 // Bzip2, xz, Zstandard, 7-Zip and RAR.
 const CLOSED: [&[u8]; 5] = [
@@ -430,12 +430,12 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, 
             .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
         let members = members(&content, PACKED_DEPTH, &mut budget)
             .map_err(|why| format!("{path} {why}, so the secret check cannot read it"))?;
-        let packed = !members.is_empty();
+        let packed = members.is_some();
         if packed {
             lines = None;
         }
         let named = !packed && !has_packed_name(path);
-        for bytes in std::iter::once(content).chain(members) {
+        for bytes in std::iter::once(content).chain(members.unwrap_or_default()) {
             let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
             if named {
                 write(folder, &format!("p/{path}"), &text)?;
@@ -476,36 +476,105 @@ fn write(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         .map_err(|error| format!("the copy {name} cannot be written: {error}"))
 }
 
-// Each member of a zip or gzip file, at each depth. Nothing for a file that is not packed.
-fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Vec<Vec<u8>>, &'static str> {
-    let inner = if bytes.starts_with(b"PK\x03\x04") {
-        zip_entries(bytes, budget)?
-    } else if bytes.starts_with(b"\x1f\x8b") {
-        vec![unpacked(MultiGzDecoder::new(bytes), budget)?]
-    } else if CLOSED.iter().any(|start| bytes.starts_with(start)) {
+type Members = Vec<Vec<u8>>;
+
+// Each member of a zip, gzip or tar file, at each depth. `None` for a file that is not packed.
+fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Members>, &'static str> {
+    if CLOSED.iter().any(|start| bytes.starts_with(start)) {
         return Err("is packed in a form that the program cannot open");
+    }
+    let inner = if bytes.starts_with(b"\x1f\x8b") {
+        vec![unpacked(MultiGzDecoder::new(bytes), budget)?]
+    } else if let Some(entries) = tar_entries(bytes, budget)? {
+        entries
+    } else if let Some(entries) = zip_entries(bytes, budget)? {
+        entries
     } else {
-        return Ok(Vec::new());
+        let found = later_gzips(bytes, budget)?;
+        if found.is_empty() {
+            return Ok(None);
+        }
+        found
     };
     let depth = depth.checked_sub(1).ok_or("is packed too many times")?;
     let mut all = Vec::new();
     for one in inner {
         let deeper = members(&one, depth, budget)?;
         all.push(one);
-        all.extend(deeper);
+        all.extend(deeper.unwrap_or_default());
     }
-    Ok(all)
+    Ok(Some(all))
 }
 
-fn zip_entries(bytes: &[u8], budget: &mut u64) -> Result<Vec<Vec<u8>>, &'static str> {
-    const BROKEN: &str = "is a zip file that cannot be opened";
-    let mut zip = ZipArchive::new(Cursor::new(bytes)).map_err(|_| BROKEN)?;
+fn tar_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'static str> {
+    const BROKEN: &str = "is a tar file that cannot be opened";
+    let mut tar = tar::Archive::new(bytes);
+    tar.set_ignore_zeros(true);
     let mut entries = Vec::new();
+    // The first header has a checksum, so bytes that are no tar file do not pass for one.
+    for (place, entry) in tar.entries().map_err(|_| BROKEN)?.enumerate() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(_) if place == 0 && bytes.get(257..262) != Some(b"ustar") => return Ok(None),
+            Err(_) => return Err(BROKEN),
+        };
+        let size = entry.size();
+        let content = unpacked(entry, budget)?;
+        if content.len() as u64 != size {
+            return Err(BROKEN);
+        }
+        entries.push(content);
+    }
+    Ok((!entries.is_empty()).then_some(entries))
+}
+
+// A zip file is read from its end, so bytes in front of it do not hide it. They can hold another
+// one, so they count as a member.
+fn zip_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'static str> {
+    const BROKEN: &str = "is a zip file that cannot be opened";
+    let is_zip = bytes.starts_with(b"PK\x03\x04") || ends_as_zip(bytes);
+    let mut zip = match ZipArchive::new(Cursor::new(bytes)) {
+        Ok(zip) if is_zip || !zip.is_empty() => zip,
+        Err(_) if is_zip => return Err(BROKEN),
+        _ => return Ok(None),
+    };
+    let before = usize::try_from(zip.offset()).ok();
+    let before = before.and_then(|end| bytes.get(..end)).ok_or(BROKEN)?;
+    let mut entries = Vec::new();
+    if !before.is_empty() {
+        entries.push(before.to_vec());
+    }
     for place in 0..zip.len() {
         let entry = zip.by_index(place).map_err(|_| BROKEN)?;
         entries.push(unpacked(entry, budget)?);
     }
-    Ok(entries)
+    Ok(Some(entries))
+}
+
+// The last record of a zip file ends with a comment and its length, so the file ends there.
+fn ends_as_zip(bytes: &[u8]) -> bool {
+    let mut ends = bytes.windows(22).enumerate();
+    ends.any(|(at, record)| {
+        let comment = record.last_chunk().map(|size| u16::from_le_bytes(*size));
+        record.starts_with(b"PK\x05\x06")
+            && comment.is_some_and(|size| at + 22 + usize::from(size) == bytes.len())
+    })
+}
+
+// The three bytes also stand in other files by chance, so only what unpacks whole counts.
+fn later_gzips(bytes: &[u8], budget: &mut u64) -> Result<Members, &'static str> {
+    let mut found = Vec::new();
+    let starts = bytes.windows(3).enumerate();
+    for (at, _) in starts.filter(|(_, three)| three == b"\x1f\x8b\x08") {
+        let mut content = Vec::new();
+        let packed = GzDecoder::new(bytes.get(at..).unwrap_or_default());
+        let is_whole = packed.take(*budget + 1).read_to_end(&mut content).is_ok();
+        spend(budget, &content)?;
+        if is_whole {
+            found.push(content);
+        }
+    }
+    Ok(found)
 }
 
 fn unpacked(packed: impl Read, budget: &mut u64) -> Result<Vec<u8>, &'static str> {
@@ -514,10 +583,15 @@ fn unpacked(packed: impl Read, budget: &mut u64) -> Result<Vec<u8>, &'static str
         .take(*budget + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| "is a packed file that cannot be opened")?;
+    spend(budget, &bytes)?;
+    Ok(bytes)
+}
+
+fn spend(budget: &mut u64, bytes: &[u8]) -> Result<(), &'static str> {
     *budget = budget
         .checked_sub(bytes.len() as u64)
-        .ok_or("unpacks to more than the program reads")?;
-    Ok(bytes)
+        .ok_or("unpacks to more than the 64 MiB that the program reads")?;
+    Ok(())
 }
 
 // The scanner guesses at UTF-16, so the program turns a marked text into UTF-8 itself.

@@ -680,12 +680,17 @@ fn a_packed_file_counts_whole_also_when_its_changed_lines_are_known() -> Result<
 fn a_file_that_unpacks_to_more_than_the_budget_is_named() -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-budget")?;
     let half = vec![b'a'; 1 << 25];
-    let over = [half.as_slice(), b"a"].concat();
-    project.write("full.zip", &zipped(&[("a", &half), ("b", &half)])?)?;
-    project.write("over.zip", &zipped(&[("a", &half), ("b", &over)])?)?;
-    says(&project.scan(&added(&[], &["full.zip"])), "expected SARIF");
+    let mut zip = zipped(&[("a", &half), ("b", &half), ("c", b"c")])?;
+    project.write("over.zip", &zip)?;
     let over = project.scan(&added(&[], &["over.zip"]));
     says(&over, "over.zip unpacks to more than");
+    // With a broken last member the same file gets that far, so the first two are in the budget.
+    let last = zip.windows(4).rposition(|four| four == b"PK\x03\x04");
+    *zip.get_mut(last.ok_or("no header")?)
+        .ok_or("no header byte")? = b'!';
+    project.write("full.zip", &zip)?;
+    let full = project.scan(&added(&[], &["full.zip"]));
+    says(&full, "full.zip is a zip file that cannot be opened");
     Ok(())
 }
 
@@ -701,7 +706,9 @@ fn a_packed_file_that_the_program_cannot_open_is_named() -> Result<(), Box<dyn E
         .take(40)
         .for_each(|byte| *byte = b'!');
     let mut no_directory = zipped(&[("a", b"a = 1\n")])?;
-    let directory = no_directory.windows(4).position(|four| four == b"PK\x01\x02");
+    let directory = no_directory
+        .windows(4)
+        .position(|four| four == b"PK\x01\x02");
     no_directory
         .get_mut(directory.ok_or("no directory")?)
         .into_iter()
