@@ -568,6 +568,13 @@ pub fn has_modules_folder(path: &str) -> bool {
     path.split('/').any(|part| part == "node_modules")
 }
 
+/// Bun looks for tests in no folder below the package that starts with a dot.
+pub(crate) fn has_dot_folder(package: &str, file: &str) -> bool {
+    let inside = file.strip_prefix(package).unwrap_or(file);
+    let folder = inside.rsplit_once('/').map_or("", |(folder, _)| folder);
+    folder.split('/').any(|part| part.starts_with('.'))
+}
+
 pub fn lintable(root: &Path, changes: &[Change]) -> Vec<String> {
     changes
         .iter()

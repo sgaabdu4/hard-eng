@@ -4,7 +4,8 @@ use crate::git::{self, Change, GitError};
 use crate::graph::{self, Pick};
 use crate::own_rules;
 use crate::plain;
-use crate::work::{has_modules_folder, is_own_source};
+use crate::verify::is_test_file;
+use crate::work::{has_dot_folder, has_modules_folder, is_own_source};
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::fs;
@@ -257,6 +258,15 @@ pub(crate) fn lines(
             format!("{START}{what}: JavaScript and TypeScript in no package, {shown}")
         }),
     );
+    let is_not_run = |path: &str| {
+        is_test_file(path)
+            && graph::owner(packages.iter(), path)
+                .is_some_and(|package| has_dot_folder(package, path))
+    };
+    let shown = places("changed", &changed(&is_not_run));
+    lines.extend(shown.map(|shown| {
+        format!("{START}tests: Bun looks for tests in no folder that starts with a dot, {shown}")
+    }));
     for one in untyped {
         let files: Vec<&str> = one.files.iter().map(String::as_str).collect();
         let package = graph::shown(&one.package);
