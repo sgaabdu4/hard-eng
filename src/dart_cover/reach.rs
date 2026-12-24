@@ -7,17 +7,7 @@ pub const UNLISTED: &str =
 pub const CROWDED: &str = "a test reaches only some of the callbacks and branches that start on one line with this one, and the coverage report does not say which";
 pub const NO_MAKER: &str = "coverage never lists this initializer: give the class a constructor or a method that a test runs";
 
-const SKIPPED: [&str; 9] = [
-    "annotation",
-    "comment",
-    "documentation_comment",
-    "import_or_export",
-    "library_name",
-    "part_directive",
-    "part_of_directive",
-    "script_tag",
-    "type_alias",
-];
+const SKIPPED: [&str; 3] = ["annotation", "comment", "documentation_comment"];
 const FUNCTIONS: [&str; 7] = [
     "function_declaration",
     "getter_declaration",
@@ -40,12 +30,10 @@ const JUMPS: [&str; 4] = [
     "continue_statement",
     "rethrow_statement",
 ];
-const LAZY: [&str; 9] = [
+const LAZY: [&str; 7] = [
     "assert_statement",
     "conditional_expression",
     "do_statement",
-    "for_element",
-    "if_element",
     "if_null_expression",
     "logical_and_expression",
     "logical_or_expression",
@@ -144,9 +132,8 @@ fn is_jump(node: Node<'_>) -> bool {
 
 fn is_lazy(node: Node<'_>) -> bool {
     match node.kind() {
-        "for_statement" => !holds(node, "in"),
+        "for_statement" | "for_element" => !holds(node, "in"),
         "if_statement" => holds(node, "case"),
-        "initialized_variable_declaration" => holds(node, "late"),
         kind => LAZY.contains(&kind),
     }
 }
@@ -365,13 +352,12 @@ impl<'t> Walk<'t> {
             || holds(inner, "initialized_identifier_list")
         {
             return self.variables(inner, class);
-        } else if makes || signature != inner || holds(inner, "external") {
+        } else if makes || signature != inner {
             let own = self.function(row, Owner::Nothing);
             if let Some(known) = self.reach.classes.get_mut(index) {
-                if makes && !holds(inner, "redirection") {
+                if makes {
                     known.makers.push(row);
-                } else if !makes
-                    && !holds(signature, "static")
+                } else if !holds(signature, "static")
                     && !holds(signature, "factory_constructor_signature")
                 {
                     known.members.push(row);
