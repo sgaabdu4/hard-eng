@@ -4,7 +4,7 @@ use crate::host::{self, Host};
 use crate::jobs;
 use crate::record::{Kind, Record, read_archive};
 use crate::settled_review::{Settled, settle};
-use crate::work::{CheckError, unique};
+use crate::work::{CheckError, TempFolder};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -139,8 +139,8 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
 }
 
 fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>, CheckError> {
-    let folder = git::temp_dir().join(format!("hard-eng-head-{}-{}", std::process::id(), unique()));
-    let checkout = DetachedCheckout::new(&config.root, &folder, head)?;
+    let folder = TempFolder::create("hard-eng-head")?;
+    let checkout = DetachedCheckout::new(&config.root, &folder.path().join("tree"), head)?;
     let prefix = git::prefix(&config.root)?;
     let project = checkout.path().join(prefix.trim_end_matches('/'));
     Ok(jobs::at(&project, base)?

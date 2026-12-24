@@ -23,6 +23,10 @@ const WHOLE_USAGE: &str =
     "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
+    crate::clean_run::recorded(|| command(args))
+}
+
+fn command(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
     match words.as_slice() {
@@ -237,6 +241,7 @@ fn run_job_command<T>(
         }
         return ExitCode::from(2);
     };
+    crate::clean_run::leftovers();
     match prepare_job(args, resolve)
         .and_then(|options| run(&options).map_err(|error| error.to_string()))
     {

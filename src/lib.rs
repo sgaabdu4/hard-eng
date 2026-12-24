@@ -9,6 +9,7 @@ pub mod blocked;
 pub mod booking;
 pub mod bunfig;
 pub mod check;
+mod clean_run;
 pub mod cli;
 pub mod covered;
 pub mod criteria;

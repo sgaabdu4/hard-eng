@@ -4,7 +4,7 @@ use crate::plan_run;
 use crate::regression_run;
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
-use crate::work::{CheckError, Tool, unique};
+use crate::work::{CheckError, TempFolder, Tool};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -92,6 +92,7 @@ pub(crate) fn judge(
     head: &str,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
     let mut judged = Vec::new();
+    let mut folder = None;
     let mut checkout = None;
     for file in regression_run::changed(root, start, head)? {
         if !file.ends_with(".json") {
@@ -109,10 +110,10 @@ pub(crate) fn judge(
         let checkout = match &mut checkout {
             Some(checkout) => checkout,
             none => {
-                let name = format!("hard-eng-proof-{}-{}", std::process::id(), unique());
+                let made = folder.insert(TempFolder::create("hard-eng-proof")?);
                 none.insert(DetachedCheckout::new(
                     root,
-                    &git::temp_dir().join(name),
+                    &made.path().join("tree"),
                     head,
                 )?)
             }

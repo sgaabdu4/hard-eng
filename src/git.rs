@@ -1582,6 +1582,7 @@ impl TreeHasher {
     ) -> Result<String, GitError> {
         static CLEANUP: std::sync::Once = std::sync::Once::new();
         CLEANUP.call_once(remove_abandoned_indexes);
+        crate::clean_run::leftovers();
         let top = repository(&self.root)?;
         std::thread::scope(|scope| {
             let hidden = scope.spawn(|| refuse_hidden(&top));
@@ -2574,6 +2575,27 @@ impl DetachedCheckout {
     pub fn path(&self) -> &Path {
         &self.path
     }
+}
+
+/// Removes a checkout whose run was killed, also one that Git was still making.
+pub(crate) fn forget_checkout(tree: &Path) -> Result<(), GitError> {
+    let program = trusted_git(tree)?;
+    let target = path_text(tree)?;
+    let trust = format!("safe.directory={target}");
+    let args = ["-c", &trust, "rev-parse", "--path-format=absolute"];
+    let args = [&args[..], &["--git-common-dir"]].concat();
+    let common = finished(closed_git(&program, tree), &args)?;
+    let common = Path::new(utf8(&common)?.trim_end_matches('\n'));
+    // Another account can own the repository. Then the settings of the person must name it.
+    let command = match common.parent().map(git_command) {
+        Some(Ok(command)) if common.ends_with(".git") => command,
+        _ => closed_git(&program, common),
+    };
+    finished(
+        command,
+        &["worktree", "remove", "--force", "--force", target],
+    )
+    .map(drop)
 }
 
 impl Drop for DetachedCheckout {

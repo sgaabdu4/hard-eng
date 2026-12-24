@@ -412,12 +412,8 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
         .into_iter()
         .map(|change| change.path)
         .collect();
-    let dir = git::temp_dir().join(format!(
-        "hard-eng-impact-{}-{}",
-        std::process::id(),
-        work::unique()
-    ));
-    let checkout = DetachedCheckout::new(&root, &dir, &base)?;
+    let folder = work::TempFolder::create("hard-eng-impact")?;
+    let checkout = DetachedCheckout::new(&root, &folder.path().join("tree"), &base)?;
     let old = checkout.path().join(git::prefix(&root)?);
     let base_files: Paths = git::files_at(&root, &base, ".")?.into_iter().collect();
     let head_files: Paths = git::tree_paths(&root, ".")?.into_iter().collect();

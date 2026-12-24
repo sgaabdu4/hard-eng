@@ -85,7 +85,7 @@ static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
             if state.hashes != 0 {
                 state.pending = Some(number);
             } else if state.groups.is_empty() {
-                let _ = signal_hook::low_level::emulate_default_handler(number);
+                end_by(number);
             }
             for (&group, sent) in &mut state.groups {
                 let signal = if *sent {
@@ -100,6 +100,12 @@ static FORWARDING: LazyLock<io::Result<()>> = LazyLock::new(|| {
     })?;
     Ok(())
 });
+
+/// Ends the program as the signal does by itself.
+fn end_by(number: i32) {
+    crate::clean_run::ended();
+    let _ = signal_hook::low_level::emulate_default_handler(number);
+}
 
 fn listen() -> io::Result<()> {
     FORWARDING
@@ -141,7 +147,7 @@ impl Drop for Hashing {
         if state.hashes == 0
             && let Some(number) = state.pending.take()
         {
-            let _ = signal_hook::low_level::emulate_default_handler(number);
+            end_by(number);
         }
     }
 }
@@ -160,7 +166,7 @@ impl Tool {
         if state.pending.is_some() {
             return Err(io::ErrorKind::Interrupted.into());
         }
-        let mut wrapped = CommandWrap::from(command);
+        let mut wrapped = CommandWrap::from(crate::clean_run::marked(command));
         #[cfg(target_os = "linux")]
         wrapped.wrap(process_wrap::std::PropagateThreadDeath::new(
             Signal::SIGKILL as i32,

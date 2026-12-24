@@ -634,29 +634,46 @@ pub fn lintable(root: &Path, changes: &[Change]) -> Vec<String> {
         .collect()
 }
 
-pub struct TempFolder(PathBuf);
+/// The lock says that the run lives, also to a run that cannot see its process.
+pub struct TempFolder {
+    path: PathBuf,
+    _lock: Option<fs::File>,
+}
 
 impl TempFolder {
     pub fn create(prefix: &str) -> Result<TempFolder, CheckError> {
         let parent = git::temp_dir();
         fs::create_dir_all(&parent).map_err(io)?;
-        let path = parent.join(format!("{prefix}-{}-{}", std::process::id(), unique()));
-        Self::create_at(path)
+        for _ in 0..100 {
+            let path = parent.join(format!("{prefix}-{}-{}", std::process::id(), unique()));
+            fs::create_dir(&path).map_err(io)?;
+            // Another start can take the folder for an abandoned one before the lock holds.
+            if let Ok(folder) = fs::File::open(&path)
+                && let Some(lock) = crate::private::locked(folder, &path)
+            {
+                return Ok(TempFolder {
+                    path,
+                    _lock: Some(lock),
+                });
+            }
+            let _ = fs::remove_dir(&path);
+        }
+        Err(CheckError("no temporary folder can be locked".into()))
     }
 
     pub(crate) fn create_at(path: PathBuf) -> Result<Self, CheckError> {
         fs::create_dir(&path).map_err(io)?;
-        Ok(TempFolder(path))
+        Ok(TempFolder { path, _lock: None })
     }
 
     pub fn path(&self) -> &Path {
-        &self.0
+        &self.path
     }
 }
 
 impl Drop for TempFolder {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        let _ = fs::remove_dir_all(&self.path);
     }
 }
 
