@@ -39,7 +39,9 @@ pub(crate) fn elsewhere(address: &str) -> Option<String> {
 
 pub(crate) fn is_public(registry: &str) -> bool {
     let host = registry.strip_prefix("http://").unwrap_or(registry);
-    PUBLIC_HOSTS.contains(&host.split(':').next().unwrap_or(host))
+    let host = host.split(':').next().unwrap_or(host);
+    // The dot marks a full host name and leads to the same host.
+    PUBLIC_HOSTS.contains(&host.strip_suffix('.').unwrap_or(host))
 }
 
 /// The registry that Bun asks for the packages of a scope, with every setting that Bun reads.
