@@ -69,6 +69,15 @@ fn listed() -> Option<Vec<Row>> {
 }
 
 fn told_by(ps: &mut Command) -> Option<Vec<Row>> {
+    let (own, out) = said_by(ps)?;
+    let text = std::str::from_utf8(&out).ok()?;
+    let mut rows = text.lines().map(from_ps).collect::<Option<Vec<_>>>()?;
+    rows.retain(|row| row.pid != own);
+    Some(rows)
+}
+
+/// The process ID and the whole answer of a `ps` that succeeds.
+fn said_by(ps: &mut Command) -> Option<(u32, Vec<u8>)> {
     /// A look must end, because the limit for the whole job is read after it.
     const PATIENCE: Duration = Duration::from_secs(5);
     let child = ps
@@ -89,13 +98,55 @@ fn told_by(ps: &mut Command) -> Option<Vec<Row>> {
         return None;
     };
     let out = out.ok()?;
-    let text = std::str::from_utf8(&out.stdout).ok()?;
-    if !out.status.success() {
-        return None;
+    out.status.success().then_some((own, out.stdout))
+}
+
+/// The value that this variable had at the start of each process that has it.
+pub(crate) fn started_with(name: &str) -> Vec<(Pid, String)> {
+    if cfg!(target_os = "macos") {
+        said_by(Command::new("/bin/ps").args(["-A", "-E", "-ww", "-o", "pid=,command="]))
+            .map(|(_, out)| settings_of_ps(&out, name))
+            .unwrap_or_default()
+    } else {
+        settings_of_proc(name)
     }
-    let mut rows = text.lines().map(from_ps).collect::<Option<Vec<_>>>()?;
-    rows.retain(|row| row.pid != own);
-    Some(rows)
+}
+
+fn settings_of_proc(name: &str) -> Vec<(Pid, String)> {
+    let all = fs::read_dir("/proc").into_iter().flatten().flatten();
+    all.filter_map(|entry| {
+        let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
+        let settings = fs::read(format!("/proc/{pid}/environ")).ok()?;
+        let value = settings.split(|byte| *byte == 0).find_map(|setting| {
+            std::str::from_utf8(setting)
+                .ok()?
+                .strip_prefix(name)?
+                .strip_prefix('=')
+        })?;
+        Some((Pid::from_raw(pid), value.to_owned()))
+    })
+    .collect()
+}
+
+/// `ps` on a Mac writes the settings behind the arguments, with a space between two. A value here is two words.
+fn settings_of_ps(text: &[u8], name: &str) -> Vec<(Pid, String)> {
+    let start = format!("{name}=");
+    text.split(|byte| *byte == b'\n')
+        .filter_map(|line| {
+            let mut words = std::str::from_utf8(line).ok()?.split_whitespace();
+            let pid = Pid::from_raw(words.next()?.parse().ok()?);
+            // Arguments come first, so the last one is the setting.
+            let mut words = words.rev();
+            let mut second = None;
+            loop {
+                let word = words.next()?;
+                if let Some(first) = word.strip_prefix(&start) {
+                    return Some((pid, format!("{first} {}", second?)));
+                }
+                second = Some(word);
+            }
+        })
+        .collect()
 }
 
 fn from_ps(line: &str) -> Option<Row> {
@@ -253,6 +304,18 @@ mod tests {
         assert_eq!(
             told_by(line.arg("7 3 42 0:01.50")),
             Some(vec![row(7, 3, 42, 1500)])
+        );
+    }
+
+    #[test]
+    fn a_setting_is_read_behind_the_arguments_that_ps_writes() {
+        let text = b"  7 bun test A=1 MARK=run-1 42 B=2\n8 grep MARK=run-1 42 MARK=run-2 43\n9 bun XMARK=run-1 42\n10 bun MARK=run-1\n11 (bun)\nps MARK=run-1 42\n12 \xff MARK=run-1 42\n";
+        assert_eq!(
+            settings_of_ps(text, "MARK"),
+            [
+                (Pid::from_raw(7), "run-1 42".to_owned()),
+                (Pid::from_raw(8), "run-2 43".to_owned()),
+            ]
         );
     }
 

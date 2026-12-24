@@ -4,6 +4,7 @@ mod linux;
 mod processes;
 mod share;
 mod signals;
+pub(crate) use processes::started_with;
 pub(crate) use signals::{Hashing, Tool as Program};
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
