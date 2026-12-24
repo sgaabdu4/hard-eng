@@ -392,14 +392,14 @@ def report_branches(
                 covered += summary.get("covered_branches", 0)
                 total += summary.get("num_branches", 0)
     else:
-        source = None
+        source, taken = None, dict[tuple[Path, str], bool]()
         for record in path.read_text().splitlines():
             if record.startswith("SF:"):
                 source = (directory / record[3:]).resolve()
             elif record.startswith("BRDA:") and source in expected:
-                hits = record.rsplit(",", 1)[-1]
-                covered += hits != "-" and int(hits) > 0
-                total += 1
+                branch, hits = record.rsplit(",", 1)
+                taken[source, branch] = taken.get((source, branch)) or hits not in "-0"
+        covered, total = sum(taken.values()), len(taken)
     if total:
         if not 0 <= covered <= total:
             raise ValueError("Invalid branch coverage counts")
