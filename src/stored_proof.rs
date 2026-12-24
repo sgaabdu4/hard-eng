@@ -205,6 +205,7 @@ pub(crate) fn judge(
         };
         let config = plan_run::Config {
             root: checkout.path().join(git::prefix(root)?),
+            disk: root.to_path_buf(),
             base: base.to_owned(),
             file: file.clone(),
             moment: Moment::Verify,

@@ -167,15 +167,14 @@ pub(crate) fn beside(root: &Path, name: &str) -> Result<BTreeMap<String, String>
     Ok(read.filter_map(|file| digest(root, file)).collect())
 }
 
-/// The first of those files that `folder` holds with another content. A new checkout holds none of them, so
-/// a file that is not there counts for nothing.
+/// The first of those files that `folder` lacks or holds with another content.
 pub(crate) fn changed_beside<'a>(
     folder: &Path,
     beside: &'a BTreeMap<String, String>,
 ) -> Option<&'a str> {
     let is_other = |(name, then): &(&String, &String)| {
         let now = git::name_of(name).and_then(|raw| digest(folder, &raw));
-        now.is_some_and(|(_, now)| now != **then)
+        now.is_none_or(|(_, now)| now != **then)
     };
     beside.iter().find(is_other).map(|(name, _)| name.as_str())
 }
