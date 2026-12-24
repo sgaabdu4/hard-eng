@@ -529,6 +529,8 @@ def test_a_real_refused_push_shows_the_refusal_as_each_side_last_line(
     commit(case, "two")
     source = tmp_path / "source"
     git(tmp_path, "clone", "-q", "--shared", str(SOURCE), str(source))
+    git(source, "config", "user.name", "Fixture")
+    git(source, "config", "user.email", "fixture@example.invalid")
     hook_work_case.link_submodules(SOURCE, source)
     (source / ".hooks/added.py").write_text("")
     commit(source, "one more hook file")
