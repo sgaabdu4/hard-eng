@@ -3,6 +3,7 @@
 mod bun_lock;
 mod cargo;
 mod dart;
+mod deno;
 mod graph_lock;
 pub mod number;
 mod package_json;
@@ -24,6 +25,7 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: hard-eng version-only --base <commit> [--root <dir>]";
 const MANIFEST: &str = "package.json";
 const LOCK: &str = "bun.lock";
+const DENO_LOCK: &str = "deno.lock";
 
 /// One file of the change with its text on both sides. A lock that stands for a changed package
 /// file is one too when it does not change.
@@ -72,6 +74,8 @@ enum Format {
     CargoLock,
     Pyproject,
     UvLock,
+    DenoSpec,
+    DenoLock,
 }
 
 fn split(path: &str) -> (&str, &str) {
@@ -91,6 +95,8 @@ fn format_of(path: &str) -> Option<Format> {
         "Cargo.lock" => Some(Format::CargoLock),
         "pyproject.toml" => Some(Format::Pyproject),
         "uv.lock" => Some(Format::UvLock),
+        "deno.json" | "deno.jsonc" => Some(Format::DenoSpec),
+        "deno.lock" => Some(Format::DenoLock),
         name if name.starts_with("requirements") && name.ends_with(".txt") => {
             Some(Format::Requirements)
         }
@@ -198,6 +204,8 @@ impl Format {
             Format::CargoLock => judge(toml_file::read, cargo::lock),
             Format::Pyproject => judge(toml_file::read, python::spec),
             Format::UvLock => judge(toml_file::read, python::lock),
+            Format::DenoSpec => judge(json, deno::spec),
+            Format::DenoLock => judge(json, deno::lock),
             Format::Requirements => requirements::moves(before, after),
         }
     }
@@ -229,11 +237,15 @@ fn comments(text: &str) -> Result<Vec<String>, String> {
 }
 
 /// The folder of the nearest lock at or above the package file, with the folder inside it.
-fn above(path: &str, is_lock: impl Fn(&str) -> bool) -> Option<(String, &str)> {
+fn above<'a>(
+    path: &'a str,
+    name: &str,
+    is_lock: impl Fn(&str) -> bool,
+) -> Option<(String, &'a str)> {
     let (folder, _) = split(path);
     let mut top = folder;
     loop {
-        let lock = joined(top, LOCK);
+        let lock = joined(top, name);
         if is_lock(&lock) {
             let inner = folder.strip_prefix(top).unwrap_or(folder);
             return Some((lock, inner.trim_start_matches('/')));
@@ -255,8 +267,11 @@ fn joined(folder: &str, name: &str) -> String {
 /// Each lock says what its package files say, and no workspace moves only in the lock.
 fn follow(files: &[File]) -> Named<()> {
     let mut objects: BTreeMap<&str, (Object, Object)> = BTreeMap::new();
-    let of_bun = |file: &&File| matches!(split(&file.edit.path).1, MANIFEST | LOCK);
-    for file in files.iter().filter(of_bun) {
+    let is_paired = |file: &&File| {
+        let name = split(&file.edit.path).1;
+        name == LOCK || name == DENO_LOCK || lock_name(&file.edit.path).is_some()
+    };
+    for file in files.iter().filter(is_paired) {
         let path = file.edit.path.as_str();
         let read = |text: &str| {
             plain::object(text).map_err(|why| (path.to_owned(), format!("cannot be read: {why}")))
@@ -267,13 +282,30 @@ fn follow(files: &[File]) -> Named<()> {
         if split(path).1 != MANIFEST {
             continue;
         }
-        let Some((lock, folder)) = above(path, |lock| objects.contains_key(lock)) else {
+        let Some((lock, folder)) = above(path, LOCK, |lock| objects.contains_key(lock)) else {
             continue;
         };
         if let Some((_, held)) = objects.get(lock.as_str())
             && let Some(why) = bun_lock::disagrees(held, folder, manifest)
         {
             return Err((lock, why));
+        }
+    }
+    for (path, lock) in objects
+        .iter()
+        .filter(|(path, _)| split(path).1 == DENO_LOCK)
+    {
+        let settings: Vec<_> = objects
+            .iter()
+            .filter(|(own, _)| lock_name(own) == Some(DENO_LOCK))
+            .filter(|(own, _)| {
+                let lock = above(own, DENO_LOCK, |lock| objects.contains_key(lock));
+                lock.is_some_and(|(lock, _)| lock == **path)
+            })
+            .map(|(own, both)| (*own, both))
+            .collect();
+        if let Some(why) = deno::disagrees(lock, &settings) {
+            return Err(((*path).to_owned(), why));
         }
     }
     for (path, (old, new)) in &objects {
@@ -291,6 +323,15 @@ fn follow(files: &[File]) -> Named<()> {
     Ok(())
 }
 
+/// The lock that has to say what this package file says.
+fn lock_name(path: &str) -> Option<&'static str> {
+    match split(path).1 {
+        MANIFEST => Some(LOCK),
+        "deno.json" | "deno.jsonc" => Some(DENO_LOCK),
+        _ => None,
+    }
+}
+
 /// Reads the changed files at both commits or trees and judges them. A change that has another
 /// file is judged by the names alone.
 pub(crate) fn between(
@@ -305,12 +346,15 @@ pub(crate) fn between(
     let top = git::repository(root)?;
     let mut edits = edits;
     let has = |lock: &str| edits.iter().any(|edit| edit.path == lock);
-    if edits.iter().any(|edit| split(&edit.path).1 == MANIFEST) {
+    if edits.iter().any(|edit| lock_name(&edit.path).is_some()) {
         let there: BTreeSet<String> = git::files_at(&top, to, ".")?.into_iter().collect();
         let locks: BTreeSet<String> = edits
             .iter()
-            .filter(|edit| split(&edit.path).1 == MANIFEST)
-            .filter_map(|edit| above(&edit.path, |lock| there.contains(lock)))
+            .filter_map(|edit| {
+                above(&edit.path, lock_name(&edit.path)?, |lock| {
+                    there.contains(lock)
+                })
+            })
             .map(|(lock, _)| lock)
             .filter(|lock| !has(lock))
             .collect();
@@ -356,7 +400,7 @@ pub(crate) fn is_judged_by_packages(
         .collect();
     let has_manifest = there.contains(&joined(split(&own).0, MANIFEST));
     let is_judged = |edit: &Edit| {
-        let lock = above(&edit.path, |lock| there.contains(lock));
+        let lock = above(&edit.path, LOCK, |lock| there.contains(lock));
         edit.path == own
             || split(&edit.path).1 == MANIFEST && lock.is_some_and(|(lock, _)| lock == own)
     };
