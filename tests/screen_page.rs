@@ -1,4 +1,4 @@
-use hard_eng::screen::{CaptureFacts, Check, Fault, Finding, Print};
+use hard_eng::screen::{CaptureFacts, Check, Fault, Finding, Print, RequestKind};
 use hard_eng::screen_page::{Answers, Asked, Audit, Unread, capture, done, is_still, look};
 use serde_json::{Value, json};
 
@@ -33,7 +33,7 @@ fn page(change: impl Fn(&mut Value)) -> String {
             "page": {"print": "ownContent", "elements": ["body-1"]},
             "footer": {"print": {"digest": "e".repeat(64)}, "elements": ["a-1", "a-2"]},
         },
-        "places": [], "overflow": [],
+        "places": [], "overflow": [], "objects": [],
     });
     change(&mut page);
     told(&json!({"origin": ORIGIN, "result": page.to_string()}))
@@ -55,6 +55,10 @@ fn errors(texts: &[&str]) -> String {
     told(&json!({ "errors": errors }))
 }
 
+fn requests(all: &[Value]) -> String {
+    told(&json!({ "requests": all }))
+}
+
 fn read(audit: &str, page: &str, console: &str, errors: &str) -> Result<CaptureFacts, Vec<Unread>> {
     let asked = Asked {
         origin: ORIGIN,
@@ -67,6 +71,7 @@ fn read(audit: &str, page: &str, console: &str, errors: &str) -> Result<CaptureF
         page,
         console,
         errors,
+        requests: &requests(&[]),
     };
     let audit = Audit::read(audit).map_err(|why| vec![why])?;
     capture(&asked, audit, &answers).map(|capture| capture.facts)
@@ -368,7 +373,9 @@ fn an_error_has_one_digest_in_two_builds() {
     };
     let first = digests(
         &console(&[("log", "fine"), ("warning", "old"), ("error", "bad thing")]),
-        &errors(&[&format!("Error: late at {ORIGIN}/app.js:4:115\n  at x")]),
+        &errors(&[&format!(
+            "Error: late at {ORIGIN}/app.js:4:115\n  at x (/app.js:9:1)"
+        )]),
     );
     assert_eq!(first.as_ref().map(Vec::len), Ok(2));
     let same = digests(
@@ -385,6 +392,12 @@ fn an_error_has_one_digest_in_two_builds() {
         ("late at 10:15", "late at 10:20"),
         ("bad port 127.0.0.1:80", "bad port 127.0.0.1:81"),
         ("no file a.js:4", "no file b.js:4"),
+        (
+            "at least one row is lost",
+            "at the end the payment was lost",
+        ),
+        ("no answer of db.local:5432", "no answer of db.local:6379"),
+        ("row.id:5", "row.id:6"),
     ] {
         assert_ne!(one(left), one(right), "{left}");
     }
@@ -392,6 +405,8 @@ fn an_error_has_one_digest_in_two_builds() {
         ("x (/a/b.js:4:115)", "x (/a/b.js:5:7)"),
         ("x /a.js:4", "x /a.js:5"),
         ("x\n    at f (/a.js:1:2)\ny", "x\n    at g (/c.js:3:4)\ny"),
+        ("x\n    at /a.js:1:2", "x\n    at new Promise (<anonymous>)"),
+        ("x (/a/b.ts?v=1:4:115)", "x (/a/b.ts?v=1:5:7)"),
     ] {
         assert_eq!(one(left), one(right), "{left}");
     }
@@ -445,4 +460,101 @@ fn a_part_keeps_what_the_page_script_tells_of_it() {
         read(&audit, &strange, &console(&[]), &errors(&[])),
         Err(vec![Unread::AnswerForm])
     );
+}
+
+#[test]
+fn a_request_that_failed_is_a_fault_with_its_kind_and_result() -> Result<(), Vec<Unread>> {
+    let faults = |all: &[Value]| {
+        let (page, console, errors) = (page(|_| {}), console(&[]), errors(&[]));
+        let answers = Answers {
+            page: &page,
+            console: &console,
+            errors: &errors,
+            requests: &requests(all),
+        };
+        let asked = Asked {
+            origin: ORIGIN,
+            route: "/a",
+            path: "/a",
+            state: None,
+            width: 390,
+        };
+        let audit = Audit::read(&report(&[], &[])).map_err(|why| vec![why])?;
+        let facts = capture(&asked, audit, &answers)?.facts;
+        Ok::<Vec<Fault>, Vec<Unread>>(facts.findings.into_iter().map(|one| one.fault).collect())
+    };
+    let one = |kind: &str, more: &Value| {
+        let mut request =
+            json!({"method": "GET", "url": format!("{ORIGIN}/x?at=1"), "resourceType": kind});
+        for (name, value) in more.as_object().into_iter().flatten() {
+            request[name] = value.clone();
+        }
+        request
+    };
+    for (kind, more, expected) in [
+        (
+            "Script",
+            json!({"status": 404, "error": "net::ERR_ABORTED (canceled)"}),
+            Some((RequestKind::Script, 404)),
+        ),
+        (
+            "Script",
+            json!({"status": 200, "mimeType": "text/html"}),
+            Some((RequestKind::Script, 200)),
+        ),
+        (
+            "Script",
+            json!({"error": "Failed (blocked: csp)"}),
+            Some((RequestKind::Script, 0)),
+        ),
+        (
+            "Stylesheet",
+            json!({"error": "net::ERR_CONNECTION_REFUSED"}),
+            Some((RequestKind::Stylesheet, 0)),
+        ),
+        (
+            "Image",
+            json!({"status": 404}),
+            Some((RequestKind::Image, 404)),
+        ),
+        (
+            "Fetch",
+            json!({"status": 500}),
+            Some((RequestKind::Data, 500)),
+        ),
+        (
+            "Fetch",
+            json!({"error": "net::ERR_ABORTED (canceled)"}),
+            None,
+        ),
+        (
+            "Fetch",
+            json!({"status": 200, "mimeType": "text/html"}),
+            None,
+        ),
+        (
+            "Script",
+            json!({"status": 200, "mimeType": "text/javascript"}),
+            None,
+        ),
+        ("Script", json!({"status": 304}), None),
+        ("Fetch", json!({}), None),
+    ] {
+        let found: Vec<_> = faults(&[one(kind, &more)])?
+            .into_iter()
+            .map(|fault| match fault {
+                Fault::FailedRequest { kind, status, .. } => Some((kind, status)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(found, Vec::from_iter(expected.map(Some)), "{kind} {more}");
+    }
+    let lost = json!({"status": 404});
+    let mut later = one("Fetch", &lost);
+    later["url"] = json!(format!("{ORIGIN}/x?at=2"));
+    let mut other = later.clone();
+    other["url"] = json!(format!("{ORIGIN}/y"));
+    assert_eq!(faults(&[one("Fetch", &lost)])?, faults(&[later.clone()])?);
+    assert_ne!(faults(&[later])?, faults(&[other])?);
+    Ok(())
 }

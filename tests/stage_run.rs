@@ -4137,7 +4137,8 @@ fn base_workflow() -> Value {
                         "name": "Tests of this part",
                         "env": {
                             "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
-                            "RULE_CHANGES": "${{ runner.temp }}/rule-changes"
+                            "RULE_CHANGES": "${{ runner.temp }}/rule-changes",
+                            "HARD_ENG_TEST_BROWSER": "/opt/google/chrome/chrome"
                         },
                         "run": "./gate.sh tests ${{ matrix.part }}/4"
                     },
