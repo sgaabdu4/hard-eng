@@ -1872,6 +1872,22 @@ fn a_promised_check_needs_something_that_wakes_the_session() -> Tested {
 }
 
 #[test]
+fn a_turn_end_reads_the_code_blocks_of_the_last_message_as_markdown_does() -> Tested {
+    let (root, data) = plain("hook-fence")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let blocks = |message: &str| -> Result<bool, Box<dyn Error>> {
+        let reply = session.reply(&said(&session, message))?.to_string();
+        Ok(reply.contains("promises a later check"))
+    };
+    let promise = "I'll check it when it finishes.";
+    assert!(blocks(&format!("````\n```\n````\n{promise}"))?);
+    assert!(blocks(&format!("    ```\n{promise}"))?);
+    assert!(!blocks(&format!("````\n```\n{promise}\n````"))?);
+    assert!(!blocks(&format!("```\n~~~\n{promise}\n```"))?);
+    Ok(())
+}
+
+#[test]
 fn a_question_card_that_offers_a_skip_is_refused_unless_the_question_is_stored() -> Tested {
     let (root, data) = plain("hook-card")?;
     let session = Session::new(Client::Claude, &root, &data);

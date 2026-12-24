@@ -54,6 +54,39 @@ fn an_ordinary_message_promises_no_check() {
 }
 
 #[test]
+fn a_promise_after_a_code_block_is_found() {
+    for message in [
+        "````\n```\n````\nI'll check it when it finishes.",
+        "~~~~\n~~~\n~~~~\nI'll check it when it finishes.",
+        "```\nlog\n````\nI'll check it when it finishes.",
+        "    ```\nI'll check it when it finishes.",
+        "```make``` is the step.\nI'll check it when it finishes.",
+        "- The step:\n\n  ```\n  make\n\nI'll check it when it finishes.",
+    ] {
+        assert!(promises_check(message), "{message}");
+    }
+}
+
+#[test]
+fn a_line_inside_a_code_block_promises_no_check() {
+    for message in [
+        "````\n```\nI'll check it when it finishes.\n````",
+        "````\n```\nmake\n```\nI'll check it when it finishes.\n````",
+        "```\n~~~\nI'll check it when it finishes.\n```",
+        "~~~\n```\nI'll check it when it finishes.\n~~~",
+        "```\n``` sh\nI'll check it when it finishes.\n```",
+        "   ```\nI'll check it when it finishes.\n   ```",
+        "1. The script prints:\n\n    ```\n    I'll check it when it finishes.\n    ```",
+        "- ```\n  I'll check it when it finishes.\n  ```",
+        "A block is written so:\n\n    ```\n    I'll check it when it finishes.\n    ```",
+        "The script prints:\n\n    I'll check it when it finishes.",
+        "```\nI'll check it when it finishes.",
+    ] {
+        assert!(!promises_check(message), "{message}");
+    }
+}
+
+#[test]
 fn a_card_that_offers_a_skip_is_refused_unless_its_question_is_stored() {
     let card = |question: &str, labels: [&str; 2]| {
         let options = labels.map(|label| json!({ "label": label, "description": "" }));
