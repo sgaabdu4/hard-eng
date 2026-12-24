@@ -4019,6 +4019,12 @@ fn base_workflow() -> Value {
         "working-directory": "${{ env.CARGO_TARGET_DIR }}",
         "run": "rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp"
     });
+    let keep_always = json!({
+        "name": "Keep only the built packages for the next run",
+        "env": {"CACHE_HIT": "${{ steps.cache.outputs.cache-hit }}"},
+        "working-directory": "${{ env.CARGO_TARGET_DIR }}",
+        "run": "test \"$CACHE_HIT\" = true || rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp"
+    });
     let cache = |kind: &str| {
         json!({
             "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
@@ -4090,7 +4096,7 @@ fn base_workflow() -> Value {
                             "retention-days": 1
                         }
                     },
-                    keep.clone()
+                    keep
                 ]
             },
             "gate": {
@@ -4172,11 +4178,78 @@ fn base_workflow() -> Value {
                             "retention-days": 14
                         }
                     },
-                    keep
+                    keep_always
                 ]
             }
         }
     })
+}
+
+type NamedSteps<'a> = (&'a String, &'a Vec<Value>);
+
+/// The host jobs that keep records, by the name of their archive.
+fn record_jobs(file: &Value) -> Result<Vec<NamedSteps<'_>>, Box<dyn Error>> {
+    let jobs = file["jobs"].as_object().ok_or("no jobs")?;
+    let steps = jobs
+        .iter()
+        .filter_map(|(name, job)| Some((name, job["steps"].as_array()?)));
+    Ok(steps
+        .filter(|(_, steps)| {
+            steps.iter().any(|step| {
+                let kept = step["with"]["name"].as_str();
+                kept.is_some_and(|name| name.starts_with("records-"))
+            })
+        })
+        .collect())
+}
+
+#[test]
+fn no_step_of_a_job_that_keeps_records_is_skipped_in_a_passed_run() -> Result<(), Box<dyn Error>> {
+    let file = workflow()?;
+    let jobs = record_jobs(&file)?;
+    assert_eq!(
+        jobs.iter()
+            .map(|(name, _)| name.as_str())
+            .collect::<Vec<_>>(),
+        ["project"]
+    );
+    for (name, steps) in jobs {
+        for step in steps {
+            let condition = &step["if"];
+            assert!(
+                condition.is_null() || condition == "success()",
+                "{name}: {step}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn the_clean_up_of_a_job_that_keeps_records_removes_the_program_only_without_a_cache_hit()
+-> Result<(), Box<dyn Error>> {
+    let file = workflow()?;
+    let (_, steps) = *record_jobs(&file)?.first().ok_or("no job keeps records")?;
+    let step = steps.last().ok_or("no steps")?;
+    let line = step["run"].as_str().ok_or("no clean-up line")?;
+    assert_eq!(
+        step["env"],
+        json!({"CACHE_HIT": "${{ steps.cache.outputs.cache-hit }}"})
+    );
+    for (hit, left) in [("true", true), ("false", false), ("", false)] {
+        let dir = scratch::scratch("stage-run-clean-up")?;
+        let built = dir.join("debug/hard-eng");
+        std::fs::create_dir_all(dir.join("debug"))?;
+        std::fs::write(&built, "built")?;
+        let ended = std::process::Command::new("bash")
+            .args(["-e", "-c", line])
+            .env("CACHE_HIT", hit)
+            .current_dir(&dir)
+            .status()?;
+        assert!(ended.success(), "{hit:?}");
+        assert_eq!(built.exists(), left, "{hit:?}");
+    }
+    Ok(())
 }
 
 #[test]
