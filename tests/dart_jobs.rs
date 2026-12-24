@@ -1157,6 +1157,73 @@ fn a_package_that_only_a_local_override_names_is_tested_with_its_user() -> Fine 
 }
 
 #[test]
+fn a_package_that_uses_another_one_with_no_word_in_its_manifest_is_tested() -> Fine {
+    let base = [
+        ("a/pubspec.yaml", "name: a\n"),
+        ("a/lib/a.dart", "int a() => 0;\n"),
+        ("a/test/fakes.dart", "int fake() => 0;\n"),
+        ("b/pubspec.yaml", "name: b\n"),
+        ("b/lib/b.dart", "import 'package:a/a.dart';\n"),
+        (
+            "b/test/b_test.dart",
+            "import 'package:b/b.dart';\nvoid main() {}\n",
+        ),
+        ("c/pubspec.yaml", "name: c\n"),
+        (
+            "c/test/c_test.dart",
+            "import '../../a/test/fakes.dart';\nvoid main() {}\n",
+        ),
+        ("d/pubspec.yaml", "name: d\n"),
+        ("d/test/d_test.dart", TEST),
+    ];
+    for (name, file, wanted) in [
+        ("import", "a/lib/a.dart", "test b"),
+        ("path", "a/test/fakes.dart", "test c"),
+    ] {
+        let project = Project::new(&format!("dart-jobs-uses-{name}"), &base, &[(file, CODE)])?;
+        project.tests("b", "test/b_test.dart", true, "")?;
+        project.tests("c", "test/c_test.dart", true, COVERED)?;
+        let said = project.run("verify", i32::from(name == "import"))?;
+        assert!(!said.contains("cannot be trusted"), "{said}");
+        assert_eq!(project.starts()?, [wanted], "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_that_uses_a_changed_one_through_a_package_outside_is_tested() -> Fine {
+    let base = [
+        ("a/pubspec.yaml", "name: a\n"),
+        ("a/lib/a.dart", "int a() => 0;\n"),
+        ("b/pubspec.yaml", "name: b\ndependencies: {mid: any}\n"),
+        ("b/lib/b.dart", "import 'package:mid/mid.dart';\n"),
+        (
+            "b/test/b_test.dart",
+            "import 'package:b/b.dart';\nvoid main() {}\n",
+        ),
+    ];
+    let project = Project::new("dart-jobs-uses-mid", &base, &[("a/lib/a.dart", CODE)])?;
+    let outside = project.root.with_file_name("cache");
+    let mid = "name: mid\ndependencies:\n  deep: any\n";
+    write(&outside, "mid/pubspec.yaml", mid)?;
+    let deep = "name: deep\ndependencies:\n  a: any\n";
+    write(&outside, "deep/pubspec.yaml", deep)?;
+    let own = r#"{"name":"b","rootUri":"../","packageUri":"lib/"}"#;
+    let others = ["mid", "deep"].map(|name| {
+        format!(r#"{{"name":"{name}","rootUri":"../../../cache/{name}","packageUri":"lib/"}}"#)
+    });
+    let list = format!(
+        r#"{{"configVersion":2,"packages":[{own},{}]}}"#,
+        others.join(",")
+    );
+    write(&project.root, "b/.dart_tool/package_config.json", &list)?;
+    project.tests("b", "test/b_test.dart", false, "")?;
+    project.run("verify", 1)?;
+    assert_eq!(project.starts()?, ["test b"]);
+    Ok(())
+}
+
+#[test]
 fn a_change_that_needs_no_dart_test_says_so() -> Fine {
     let edits = [(
         "test/page_test.dart",

@@ -15,7 +15,7 @@ mod kept;
 mod locked;
 mod packages;
 pub(crate) use excluded::Excluded;
-pub(crate) use locked::unlike_lock;
+pub(crate) use locked::{outside_packages, unlike_lock};
 use packages::{Packages, Scope};
 
 pub(crate) const REPORT: &str = "dart-analyze.report.json";

@@ -12,6 +12,7 @@ mod platform;
 mod reach;
 mod resolved;
 mod tests_run;
+mod uses;
 use platform::Place;
 pub(crate) use tests_run::{Ran, merged, run};
 
@@ -254,8 +255,13 @@ impl Scope {
         if packages.is_empty() {
             return Ok(Scope::default());
         }
+        let manifests = if files.changes.is_empty() {
+            uses::Manifests::default()
+        } else {
+            uses::Manifests::read(files.root, &packages)?
+        };
         let mut scope = Scope {
-            picked: picked(files, &packages, &before)?,
+            picked: picked(files, &packages, &before, &data, &manifests),
             packages,
             data,
             broken,
@@ -316,7 +322,7 @@ impl Scope {
             }
         }
         let idle = scope.elsewhere.union(&scope.foreign).cloned().collect();
-        let reached = reach::reached(files, packages, &scope.tests, &idle);
+        let reached = reach::reached(files, packages, &manifests.names, &scope.tests, &idle);
         if let Some(reached) = reached {
             for (dir, tests) in &mut scope.tests {
                 let before = tests.len();
@@ -456,7 +462,9 @@ fn picked(
     files: &Files<'_>,
     packages: &BTreeSet<String>,
     before: &BTreeSet<String>,
-) -> Result<BTreeSet<String>, CheckError> {
+    data: &BTreeSet<String>,
+    manifests: &uses::Manifests,
+) -> BTreeSet<String> {
     let scripts: BTreeSet<String> = files
         .listed
         .iter()
@@ -482,25 +490,11 @@ fn picked(
         }
     }
     if files.changes.is_empty() {
-        return Ok(found);
+        return found;
     }
     if before.difference(packages).next().is_some() {
-        return Ok(packages.clone());
+        return packages.clone();
     }
-    let mut names = BTreeMap::new();
-    for dir in packages {
-        names.insert(dir, manifest(files.root, dir)?);
-    }
-    let mut pending: Vec<String> = found.iter().cloned().collect();
-    while let Some(dir) = pending.pop() {
-        let Some((Some(name), _)) = names.get(&dir) else {
-            continue;
-        };
-        for (user, (_, needs)) in &names {
-            if needs.contains(name) && found.insert((*user).clone()) {
-                pending.push((*user).clone());
-            }
-        }
-    }
-    Ok(found)
+    manifests.add_users(files, data, &mut found);
+    found
 }

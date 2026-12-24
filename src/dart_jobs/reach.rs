@@ -1,6 +1,7 @@
 //! The tests that a change can reach by the imports of the Dart files.
 
-use super::{Files, is_dart, manifest, owner};
+use super::uses::Names;
+use super::{Files, is_dart, owner};
 use crate::git;
 use crate::graph;
 use std::collections::{BTreeMap, BTreeSet};
@@ -97,7 +98,8 @@ impl Loaded {
 struct Reader<'a> {
     root: &'a Path,
     packages: &'a BTreeSet<String>,
-    names: BTreeMap<String, String>,
+    folders: BTreeMap<String, String>,
+    names: &'a Names,
 }
 
 impl Reader<'_> {
@@ -121,10 +123,10 @@ impl Reader<'_> {
             }
             if let Some(rest) = uri.strip_prefix("package:") {
                 let (name, rest) = rest.split_once('/')?;
-                if let Some(dir) = self.names.get(name) {
+                if let Some(dir) = self.folders.get(name) {
                     let base = graph::join(dir, "lib");
                     found.push(graph::local(Path::new(&base), rest)?);
-                } else if is_of_a_test && !QUIET.contains(&name) {
+                } else if is_of_a_test && !QUIET.contains(&name) || self.names.leads_back(name) {
                     return None;
                 }
             } else if uri.contains([':', '%']) {
@@ -195,20 +197,15 @@ fn configs(dir: &str, test: &str, root: &Path) -> Vec<String> {
 pub(super) fn reached(
     files: &Files<'_>,
     packages: &BTreeSet<String>,
+    names: &Names,
     tests: &BTreeMap<String, BTreeSet<String>>,
     elsewhere: &BTreeSet<String>,
 ) -> Option<BTreeSet<String>> {
     let changed = changed(files, packages)?;
-    let mut names = BTreeMap::new();
-    for dir in packages {
-        let (name, _) = manifest(files.root, dir).ok()?;
-        if names.insert(name?, dir.clone()).is_some() {
-            return None;
-        }
-    }
     let reader = Reader {
         root: files.root,
         packages,
+        folders: names.single(packages)?,
         names,
     };
     let mut loaded = Loaded::default();
