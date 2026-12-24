@@ -2258,6 +2258,15 @@ impl ObjectGit {
 
     /// The attribute files are those of the tree that `head` joins, as in a checkout of it.
     pub(crate) fn join(&self, from: &str, onto: &str, head: &str) -> Result<TreeJoin, GitError> {
+        self.join_by(onto, [from, onto, head])
+    }
+
+    /// `attributes` is the tree whose attributes count. With the empty tree, a setting such as `merge=union` hides no conflict.
+    pub(crate) fn join_by(
+        &self,
+        attributes: &str,
+        [from, onto, head]: [&str; 3],
+    ) -> Result<TreeJoin, GitError> {
         let merge_base = format!("--merge-base={from}");
         let args = [
             "merge-tree",
@@ -2271,7 +2280,7 @@ impl ObjectGit {
         ];
         let output = self
             .command()
-            .arg(format!("--attr-source={onto}"))
+            .arg(format!("--attr-source={attributes}"))
             .args(args)
             .output()
             .map_err(cannot_start)?;
