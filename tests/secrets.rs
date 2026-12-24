@@ -288,7 +288,7 @@ fn a_report_that_does_not_prove_the_scan_is_no_pass() -> Result<(), Box<dyn Erro
     not_proved("", Some(0), &all, "expected SARIF");
     not_proved(&clean.replace('}', ""), Some(0), &all, "expected SARIF");
     type Change = fn(&mut Value);
-    let changes: [(Change, &str); 12] = [
+    let changes: [(Change, &str); 14] = [
         (|report| report["version"] = json!("2.0.0"), "version"),
         (|report| report["runs"] = json!([]), "one run"),
         (
@@ -311,6 +311,17 @@ fn a_report_that_does_not_prove_the_scan_is_no_pass() -> Result<(), Box<dyn Erro
         ),
         (
             |report| audit(report)["summary"]["pending"] = json!(1),
+            "did not complete",
+        ),
+        (
+            |report| audit(report)["summary"]["scan_succeeded"] = json!(3),
+            "did not complete",
+        ),
+        (
+            |report| {
+                audit(report)["summary"]["discovered"] = json!(5);
+                audit(report)["summary"]["scan_succeeded"] = json!(5);
+            },
             "did not complete",
         ),
         (
@@ -897,15 +908,33 @@ fn text_with_a_zero_beside_each_character_is_also_read_without_the_zeros()
 fn a_change_with_no_file_content_starts_no_scanner() -> Result<(), Box<dyn Error>> {
     let root = scratch("secrets-nothing")?;
     std::os::unix::fs::symlink("elsewhere", root.join("link"))?;
+    fs::write(root.join("file"), planted())?;
+    std::os::unix::fs::symlink("file", root.join("link-to-file"))?;
     assert_eq!(
         scan(
             &root.join("no-scanner"),
             &root,
-            &added(&[], &["link", "gone"]),
+            &added(&[], &["link", "link-to-file", "gone"]),
             TIME_LIMIT
         ),
         Outcome::Pass
     );
+    Ok(())
+}
+
+#[test]
+fn a_path_outside_the_project_is_not_copied() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-outside")?;
+    let inner = project.root.join("src");
+    project.write("x.ts", b"one\n")?;
+    let change = added(&[("../x.ts", 1)], &[]);
+    let outcome = scan(
+        &project.root.join(".fake/scanner"),
+        &inner,
+        &change,
+        TIME_LIMIT,
+    );
+    says(&outcome, "../x.ts is not a path inside the project");
     Ok(())
 }
 
