@@ -294,6 +294,9 @@ impl Bench<'_> {
                 Err(error) => return Err(io(error)),
             }
             self.add_lines(folder, &out, &mut tested)?;
+            if bail && tested.failed().next().is_some() {
+                break;
+            }
         }
         Ok(tested)
     }
