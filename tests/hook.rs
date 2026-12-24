@@ -13,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::{Duration, SystemTime};
 use support::write;
-use ws::command::link_tree;
 use ws::{Repo, git, program, ready, text};
 
 type Tested = Result<(), Box<dyn Error>>;
@@ -185,8 +184,7 @@ fn workspace(name: &str) -> Result<Repo, Box<dyn Error>> {
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "install"])?;
     name_the_base(&repo.root)?;
-    let bun = repo.xdg.join("hard-eng/tools/bun");
-    link_tree(&ws::command::bun_dir()?, &bun)?;
+    ws::command::link_tools(&repo.xdg.join("hard-eng/tools"))?;
     let rules = compiled_rules(&repo.xdg);
     write(&rules, "rules.vscdb", "")?;
     Ok(repo)

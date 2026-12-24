@@ -2113,7 +2113,7 @@ fn a_stored_proof_counts_only_for_its_own_run() -> Result<(), Box<dyn Error>> {
 fn a_damaged_proof_counts_as_none() -> Result<(), Box<dyn Error>> {
     let case = regression("decide-proof-damaged", "-")?;
     let data = scratch::scratch("decide-proof-damaged-data")?;
-    ws::command::link_tree(&ws::command::bun_dir()?, &data.join("hard-eng/tools/bun"))?;
+    ws::command::link_tools(&data.join("hard-eng/tools"))?;
     let env = [("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)];
     let (root, base) = (&case.repo.root, &case.repo.base);
     let mut command = program()?;

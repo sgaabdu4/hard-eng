@@ -81,10 +81,7 @@ fn lock(repo: &Repo, packages: &[(&str, &str)]) -> Fine {
 /// The fixture project with the pinned Bun in its own data folder.
 fn project(name: &str) -> Result<Repo, Box<dyn Error>> {
     let repo = ready(name)?;
-    ws::command::link_tree(
-        &ws::command::bun_dir()?,
-        &repo.xdg.join("hard-eng/tools/bun"),
-    )?;
+    ws::command::link_tools(&repo.xdg.join("hard-eng/tools"))?;
     Ok(repo)
 }
 
