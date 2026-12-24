@@ -1,5 +1,5 @@
 use super::holds::{self, Hold, Holds};
-use super::rule::{Known, Next, Verdict, judge};
+use super::rule::{Known, Next, Verdict};
 use super::store::{self, Copy, Stored};
 use super::tree::{Found, From, Held, Kind, Tree};
 use super::{Asked, now};
@@ -51,7 +51,7 @@ pub(super) fn date(day: u64) -> String {
     whole.split(' ').next().unwrap_or_default().to_owned()
 }
 
-fn stored(root: &Path, asked: &Asked) -> Result<Copy, String> {
+pub(super) fn stored(root: &Path, asked: &Asked) -> Result<Copy, String> {
     let repair = asked.repair();
     let copy = match store::read(&store::file(root)?) {
         Stored::Copy(copy) => copy,
@@ -133,34 +133,15 @@ fn verdict(
             }
             Some(Ok(known)) => known,
         };
-        let mut verdict = judge(&held.version, known, &BTreeSet::new(), copy.read);
-        let mut is_held = false;
-        if let Some(hold) = holds.of(&key) {
-            let barred = BTreeSet::from([hold.version.as_str()]);
-            let rest = judge(&held.version, known, &barred, copy.read);
-            if rest != verdict {
-                let Hold {
-                    version,
-                    until,
-                    reason,
-                    ..
-                } = hold;
-                add(
-                    Word::Held,
-                    format!(
-                        ": {} -> {version} waits until {until}: {reason}",
-                        held.version
-                    ),
-                );
-                verdict = rest;
-                is_held = true;
-            }
+        let (verdict, hold) = holds.judge(held, known, copy.read);
+        if let Some(hold) = hold {
+            add(Word::Held, waits(held, hold));
         }
         let (word, mut detail) = told(held, verdict, known);
         if matches!(word, Word::Fault | Word::Overdue | Word::Due | Word::Soon) {
             detail.push_str(base.map_or("", |base| advice(held, base)));
         }
-        if word != Word::Newest || !is_held {
+        if word != Word::Newest || hold.is_none() {
             add(word, detail);
         }
         if let Some(detail) = differs(held, known) {
@@ -204,6 +185,32 @@ fn verdict(
         date(copy.read / DAY)
     ));
     Said { lines, is_late }
+}
+
+fn waits(held: &Held, hold: &Hold) -> String {
+    let Hold {
+        version,
+        until,
+        reason,
+        ..
+    } = hold;
+    format!(
+        ": {} -> {version} waits until {until}: {reason}",
+        held.version
+    )
+}
+
+/// The line for a name that a person wants to move and that is not due.
+pub(super) fn stays(
+    held: &Held,
+    (verdict, hold): (Verdict, Option<&Hold>),
+    known: &Known,
+) -> String {
+    let (word, detail) = match hold {
+        Some(hold) => (Word::Held, waits(held, hold)),
+        None => told(held, verdict, known),
+    };
+    format!("{} {}{detail}", word.text(), held.key())
 }
 
 /// A pin whose comment names another commit, or none that is there.
