@@ -1,11 +1,14 @@
 """A rerun of `hook-work` on the same base counts only the head; a doubt counts the base again."""
 
 import json
+import sys
 from pathlib import Path
 
 import pytest
+import tool_setup
 from conftest import commit
 from test_hook_work import (
+    OPTIONS,
     case_repository,
     command_line,
     hooks_repository,
@@ -17,6 +20,18 @@ from test_hook_work import (
 import hook_work
 
 STORED = "stored by an earlier run"
+OTHER_CHECKOUT = """
+import json, subprocess, sys
+from pathlib import Path
+
+revision, *setup = sys.argv[1:]
+subprocess.run(setup, check=True)
+marker = Path(".hooks/hard-eng-source.json")
+marker.write_text(json.dumps({**json.loads(marker.read_text()), "revision": revision}))
+with open(".hooks/polling.py", "a") as hook:
+    hook.write(f"revision = {revision!r}\\n")
+subprocess.run(["git", "commit", "-qa", "--amend", "--no-edit"], check=True)
+"""
 
 
 class Repeated:
@@ -103,3 +118,71 @@ def test_a_head_with_more_work_counts_base_again_and_is_refused(
     again, verdict, lines = runs.run()
     assert (again, verdict) == (full, "no")
     assert not any(STORED in line for line in lines)
+
+
+@pytest.mark.parametrize(
+    ("step", "busy", "added"),
+    [("len('x')", 20000, 10000), ("open({times!r}).close()", 40, 5)],
+    ids=["calls", "file opens"],
+)
+def test_a_stored_base_that_this_machine_no_longer_counts_is_counted_again(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    step: str,
+    busy: int,
+    added: int,
+) -> None:
+    runs = Repeated(tmp_path, capsys, monkeypatch)
+    times = tmp_path / "times"
+    step = step.format(times=str(times))
+    body = f"for _ in range(int(Path({str(times)!r}).read_text())):\n        {step}"
+    more = f"{body}\n    for _ in range({added}):\n        {step}"
+    times.write_text(str(busy))
+    runs.base = write_hooks(runs.source, "base", body)
+    runs.head = write_hooks(runs.source, "head", body)
+    full = runs.run()[0]
+    times.write_text("0")
+    runs.head = write_hooks(runs.source, "head", more)
+    again, verdict, lines = runs.run()
+    assert (again, verdict) == (full, "no")
+    assert not any(STORED in line for line in lines)
+
+
+def test_a_setting_that_no_hook_gets_keeps_the_stored_record(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Repeated(tmp_path, capsys, monkeypatch)
+    full = runs.run()[0]
+    for name in ("GIT_PAGER", "HARD_ENG_GATE_STORE", "NO_PROXY", "HTTPS_PROXY"):
+        monkeypatch.setenv(name, "changed")
+    assert runs.run()[0] < full
+
+
+def test_two_commits_of_this_tool_share_the_record_of_the_standard_case(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs = Repeated(tmp_path, capsys, monkeypatch)
+    setup = tool_setup.yaml_python
+
+    def run_as(revision: str) -> list[str]:
+        monkeypatch.setattr(
+            tool_setup,
+            "yaml_python",
+            lambda *words: [
+                sys.executable,
+                "-c",
+                OTHER_CHECKOUT,
+                revision,
+                *setup(*words),
+            ],
+        )
+        words = ["--source", str(runs.source), "--base", runs.base, "--head", runs.head]
+        entries = ["--entry", "session", "--entry", "guard"]
+        assert hook_work.main([*words, *OPTIONS, *entries]) == 0
+        return capsys.readouterr().out.splitlines()
+
+    first = run_as("a" * 40)
+    again = run_as("b" * 40)
+    assert not any(STORED in line for line in first)
+    assert sum(STORED in line for line in again) == 2
