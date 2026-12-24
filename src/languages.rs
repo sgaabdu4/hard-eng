@@ -13,6 +13,7 @@ use crate::booking::{self, Booking};
 use crate::git::{self, Added, Change};
 use crate::jobs;
 use crate::owed::Why;
+use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
 use crate::store::Store;
 use crate::supply::{self, Answer};
@@ -426,6 +427,69 @@ fn done(
     Ok((done, told.kept))
 }
 
+/// Takes the findings of `risky-code` out in files with no change but the format, as `js-lint` does.
+pub(crate) fn without_format_only(
+    answers: &mut [Answer],
+    reformatted: &Reformatted<'_>,
+) -> Result<(), CheckError> {
+    for answer in answers {
+        let Answer::Done { job, note, .. } = answer else {
+            continue;
+        };
+        let Outcome::Findings { locations, .. } = &job.outcome else {
+            continue;
+        };
+        if job.name != jobs::RISKY_CODE {
+            continue;
+        }
+        let named = locations.iter().map(|one| one.file.as_str()).collect();
+        let mut left = reformatted.sides(&named)?;
+        left.retain(|_, sides| sides.is_format_only());
+        let (dropped, kept): (Vec<Location>, Vec<Location>) = locations
+            .iter()
+            .cloned()
+            .partition(|one| left.contains_key(&one.file));
+        if dropped.is_empty() {
+            continue;
+        }
+        let body = fs::read(&job.evidence).map_err(io)?;
+        let mut body: Value = serde_json::from_slice(&body).map_err(|error| {
+            CheckError(format!("the evidence of {} is not JSON: {error}", job.name))
+        })?;
+        body["findings"] = findings_json(&kept);
+        body["format_only"] = findings_json(&dropped);
+        fs::write(&job.evidence, body.to_string()).map_err(io)?;
+        let (file, finding) = (some(left.len(), "file"), some(dropped.len(), "finding"));
+        let said = format!("{file} with no change but the format, {finding} left out");
+        *note = Some(match note.take() {
+            Some(first) => format!("{first}; {said}"),
+            None => format!("{}: {said}", job.name),
+        });
+        job.outcome = Told {
+            findings: kept,
+            ..Told::default()
+        }
+        .outcome();
+    }
+    Ok(())
+}
+
+fn some(count: usize, what: &str) -> String {
+    format!("{count} {what}{}", if count == 1 { "" } else { "s" })
+}
+
+fn findings_json(findings: &[Location]) -> Value {
+    let found = findings.iter().map(|place| {
+        json!({
+            "file": place.file,
+            "line": place.line,
+            "rule": place.rule,
+            "message": place.message,
+        })
+    });
+    found.collect()
+}
+
 fn joined(job: &str, one: Option<String>, other: Option<String>) -> Option<String> {
     let parts: Vec<String> = one.into_iter().chain(other).collect();
     (!parts.is_empty()).then(|| format!("{job}: {}", parts.join("; ")))
@@ -438,21 +502,9 @@ fn answer_of(
     told: &Told,
     files: &[String],
 ) -> Result<Job, CheckError> {
-    let findings: Vec<Value> = told
-        .findings
-        .iter()
-        .map(|place| {
-            json!({
-                "file": place.file,
-                "line": place.line,
-                "rule": place.rule,
-                "message": place.message,
-            })
-        })
-        .collect();
     let body = json!({
         "files": files,
-        "findings": findings,
+        "findings": findings_json(&told.findings),
         "fault": told.fault,
         "reports": told.reports,
     })

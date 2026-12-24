@@ -610,7 +610,10 @@ The others have limits:
 
 ## Limits for Python, shell scripts, workflow files and risky code
 
-- `risky-code` follows no value from one file into another one. Code in Dart, Swift, Go, Rust, SQL, Vue, Svelte and Astro, a Dockerfile and Terraform get no such check.
+- `risky-code` follows no value from one file into another one. Code in Dart, Swift, Go, Rust, SQL, Vue, Svelte and Astro gets no such check.
+- A Docker Compose file gets no such check, because the public rules for it want the old `version` key. A Dockerfile is known by a name such as `Dockerfile`, `Dockerfile.dev`, `web.dockerfile` or `Containerfile`, and a file of Kubernetes by a line with `apiVersion:` and one with `kind:`.
+- Of the rules for a Dockerfile, the one for a secret in a build argument is left out: it also reports an address. Of those for Kubernetes, the one for a container that can write its own files is left out.
+- The rules for Terraform also ask for good habits, such as a log of a database. An old one in a changed file is reported too.
 - `risky-code` does not know a cleaner of the project. HTML that an own function made safe is still a finding at `dangerouslySetInnerHTML`; it needs the cleaner of a library, such as `DOMPurify.sanitize`, at that place.
 - `risky-code` names an old finding of a changed file too, as the lint jobs do.
 - Opengrep cannot read some files that hold mostly complex types of TypeScript. The whole file is then named as not read, with line 1.

@@ -721,7 +721,8 @@ pub(crate) fn run_checks(
     if (answers.is_err() || others.is_err()) && refusal.is_none() {
         context.save_finished(&finished);
     }
-    let (others, kept) = others?;
+    let (mut others, kept) = others?;
+    languages::without_format_only(&mut others, &context.reformatted)?;
     for answer in answers?.into_iter().chain(others) {
         is_tree_checked = false;
         match answer {

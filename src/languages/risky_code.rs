@@ -280,10 +280,8 @@ pub(super) fn judge(
         let Some(answer) = new.remove(path) else {
             return Ok(Told::fault(format!("{path} changed during the run")));
         };
-        if let (Some(before), Ok(report)) = (&key, serde_json::to_vec(&answer))
-            && self::key(run.root, path) == key
-        {
-            kept.push((before.clone(), report));
+        if let (Some(key), Ok(report)) = (key, serde_json::to_vec(&answer)) {
+            kept.push((key, report));
         }
         answers.insert(path.clone(), answer);
     }
@@ -297,6 +295,11 @@ pub(super) fn judge(
 fn rule_name(told: &str, version: &str) -> String {
     let own = told.rsplit_once(&format!("{version}."));
     own.map_or(told, |(_, name)| name).to_owned()
+}
+
+fn left_a_rule_out(said: &str) -> Option<String> {
+    let line = said.lines().find(|line| line.contains(DROPPED))?;
+    Some(format!("{SCANNER} said: {}", line.trim()))
 }
 
 /// One answer for each file.
@@ -325,9 +328,8 @@ fn scan(
     }
     command.args(path_args(files));
     let output = tools.output(SCANNER, command)?;
-    let said = crate::check::escaped_output(&output.stderr);
-    if let Some(line) = said.lines().find(|line| line.contains(DROPPED)) {
-        return Ok(Err(format!("{SCANNER} said: {line}")));
+    if let Some(why) = left_a_rule_out(&crate::check::escaped_output(&output.stderr)) {
+        return Ok(Err(why));
     }
     let (found, _) = match report::<Report>(SCANNER, &output, &[0, 1, 2, 3]) {
         Ok(read) => read,
@@ -371,4 +373,13 @@ fn scan(
         };
     }
     Ok(Ok(answers))
+}
+
+#[test]
+fn a_rule_that_the_scanner_drops_is_a_fault_and_its_other_words_are_none() {
+    let line = "warning  Duplicated rule id. Rule 'rules.python.md5' (/rules/md5.yaml:2:6) will be ignored.";
+    let quiet = "warning  interfile mode not enabled: 10 interfile rules run per file only:\n";
+    assert_eq!(left_a_rule_out(quiet), None);
+    let told = left_a_rule_out(&format!("{quiet}{line}\n"));
+    assert_eq!(told, Some(format!("opengrep said: {line}")));
 }

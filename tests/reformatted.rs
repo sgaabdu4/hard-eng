@@ -63,10 +63,12 @@ fn project(name: &str, files: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
 
 fn setup(repo: &Repo) -> Fine {
     if !repo.xdg.exists() {
-        ws::command::link_tree(
-            &ws::command::bun_dir()?,
-            &repo.xdg.join("hard-eng/tools/bun"),
-        )?;
+        let bun = ws::command::bun_dir()?;
+        let tools = bun.parent().ok_or("the pinned Bun has no folder")?;
+        for name in ["bun", "opengrep", "semgrep-rules"] {
+            let place = repo.xdg.join("hard-eng/tools").join(name);
+            ws::command::link_tree(&tools.join(name), &place)?;
+        }
     }
     let records = hard_eng::git::path_text(&repo.records)?;
     let out = ws::program()?
@@ -164,6 +166,23 @@ fn the_commit_of_setup_passes_and_a_later_new_line_is_the_only_one_named() -> Fi
     // Against the commit of setup the same line is the one change.
     repo.base = git(&repo.root, &["rev-parse", "HEAD~1"])?;
     passes(&repo, "check")?;
+    Ok(())
+}
+
+#[test]
+fn old_risky_code_stops_only_a_file_with_a_change_beside_the_format() -> Fine {
+    let open = "\nexport function hidden( ): Promise<Response> {\n    return fetch( \"http://example.com/on\" )\n}\n";
+    let mut repo = project("reformatted-risky", &[(OLD, &format!("{UNTIDY}{open}"))])?;
+    setup(&repo)?;
+    let said = passes(&repo, "check")?;
+    let left = "risky-code: 1 file with no change but the format, 1 finding left out";
+    assert!(said.contains(left), "{said}");
+    repo.edit(OLD, |text| text.replace("com/on", "com/off"))?;
+    let (passed, said) = run(&repo, "check")?;
+    assert!(!passed, "{said}");
+    let named = place(&repo, OLD, "example.com")?;
+    assert_eq!(places(&said, "risky-code"), [named], "{said}");
+    commit(&mut repo)?;
     Ok(())
 }
 
