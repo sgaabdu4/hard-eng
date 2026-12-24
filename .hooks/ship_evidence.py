@@ -341,7 +341,7 @@ def keep_captures(
     visible: list[str],
     plan_text: str,
 ) -> None:
-    """Keep the capture records that ready judged for this head where every checkout of the repository finds them: every width of each capture set of an After image or of an image of the look record whose block the body holds, every capture set of the same screens, which holds the base capture of old findings, and both sets of the unchanged pair when a visible change judged it. Nothing is written when no capture record was judged."""
+    """Keep the capture records that ready judged for this head where every checkout of the repository finds them: every width of each capture set of an After image or of an image of the look record whose block the body holds, every capture set of the same screens, which holds the base capture of old findings, and both sets of each unchanged pair when a visible change judged it. Nothing is written when no capture record was judged."""
     from challenge import store
     from look import block_text, listed_images
     from look_records import records_for
@@ -369,10 +369,11 @@ def keep_captures(
         for _, record in items
         if any(retain_comparison_screen(record, judged) for judged in after)
     }
-    if visible and (pair := UNCHANGED_LINE.match(reference_section(plan_text))):
-        from ui_unchanged import pair_stems
+    if visible and UNCHANGED_LINE.match(reference := reference_section(plan_text)):
+        from ui_unchanged import pair_stems, unchanged_pairs
 
-        stems |= set(pair_stems(root, pair)[0])
+        for pair in unchanged_pairs(reference):
+            stems |= set(pair_stems(root, pair)[0])
     folder = store(root, pull.head_sha, "browser")
     if folder.is_dir():
         shutil.rmtree(folder)

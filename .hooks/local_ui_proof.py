@@ -485,10 +485,19 @@ def _unchanged_routes(plan_text: str, reference: str) -> tuple[list[str], str | 
     routes, problem = surface_routes_or_problem(plan_text)
     if routes or problem:
         return routes, problem
-    tail = reference.rpartition(" — ")[2].strip()
-    if match := PLAN_ROUTE_TOKEN.search(tail):
-        return [match[1] or match[2] or match[3] or match[4] or ""], None
-    return [], None
+    from ui_unchanged import unchanged_pairs
+
+    if len(pairs := unchanged_pairs(reference)) > 1:
+        named = [pair.route for pair in pairs]
+        return list(dict.fromkeys(named)) if all(named) else [], None
+    route = named_route(reference.rpartition(" — ")[2].strip())
+    return [route] if route else [], None
+
+
+def named_route(text: str) -> str:
+    """The first route in the text of an unchanged pair, or empty."""
+    match = PLAN_ROUTE_TOKEN.search(text)
+    return (match[1] or match[2] or match[3] or match[4]) if match else ""
 
 
 type VisibleContext = tuple[str, str, list[str], set[str], list[str], list[str]]
