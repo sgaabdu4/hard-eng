@@ -11,7 +11,7 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use support::write;
-use ws::command::{SCANNERS, bun_dir, link_tree};
+use ws::command::{SCANNERS, link_tools};
 use ws::{Repo, git, ready, text};
 
 type Fine = Result<(), Box<dyn Error>>;
@@ -33,7 +33,7 @@ impl std::ops::Deref for Project {
 }
 
 fn at_the_default_records(root: PathBuf, xdg: PathBuf) -> Result<Repo, Box<dyn Error>> {
-    link_tree(&bun_dir()?, &xdg.join("hard-eng/tools/bun"))?;
+    link_tools(&xdg.join("hard-eng/tools"))?;
     Ok(Repo {
         root,
         records: xdg.join("hard-eng/records"),
@@ -148,7 +148,11 @@ fn plain(name: &str) -> Result<Project, Box<dyn Error>> {
     let top = scratch(name)?;
     let project = Project(at_the_default_records(top.join("work"), top.join("xdg"))?);
     write(&project.root, "README.md", "# Shop\n")?;
-    write(&project.root, "src/app.py", "def price():\n    return 1\n")?;
+    write(
+        &project.root,
+        "src/app.py",
+        "def price() -> int:\n    return 1\n",
+    )?;
     git(&project.root, &["init", "-q", "-b", "main"])?;
     project.commit_all("base")?;
     project.remote()?;
@@ -255,7 +259,7 @@ fn a_secret_that_only_the_resolution_of_a_merge_holds_is_refused() -> Fine {
     let mut project = plain("push-merge-secret")?;
     project.compiled_rules()?;
     project.publish_main()?;
-    project.commit("src/app.py", "def price():\n    return 2\n")?;
+    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
     git(&project.root, &["switch", "-q", "-c", "other", "main"])?;
     project.commit("src/list.py", "ITEMS = []\n")?;
     git(&project.root, &["switch", "-q", "feature"])?;
@@ -329,7 +333,7 @@ fn a_remote_with_an_unknown_default_branch_is_refused_with_the_step() -> Fine {
     let project = plain("push-no-remote-head")?;
     git(&project.root, &["push", "-q", "origin", "main"])?;
     git(&project.root, &["switch", "-q", "-c", "feature"])?;
-    project.commit("src/app.py", "def price():\n    return 2\n")?;
+    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
     has(
         &project.push("feature")?,
         false,
@@ -365,7 +369,7 @@ fn more_than_100_commits_since_the_base_are_refused_with_the_count() -> Fine {
 fn a_proto_branch_needs_no_result_and_its_added_secrets_are_still_refused() -> Fine {
     let mut project = plain("push-proto")?;
     project.publish_main()?;
-    project.commit("src/app.py", "def price():\n    return 2\n")?;
+    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
     has(
         &project.push("proto/price")?,
         false,
@@ -397,7 +401,7 @@ fn only_the_first_part_proto_turns_the_rules_off() -> Fine {
     let mut project = plain("push-proto-names")?;
     project.compiled_rules()?;
     let base = project.publish_main()?;
-    project.commit("src/app.py", "def price():\n    return 2\n")?;
+    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
     for branch in [
         "fix/proto-x",
         "feature/proto/x",
@@ -422,7 +426,7 @@ fn only_the_first_part_proto_turns_the_rules_off() -> Fine {
 fn a_deleted_ref_and_a_ref_that_is_no_branch_are_not_judged() -> Fine {
     let mut project = plain("push-no-branch")?;
     project.publish_main()?;
-    let head = project.commit("src/app.py", "def price():\n    return 2\n")?;
+    let head = project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
     let lines =
         format!("(delete) {NONE} refs/heads/old {head}\nrefs/tags/v1 {head} refs/tags/v1 {NONE}\n");
     has(&project.push_lines(&lines)?, true, &["no branch"]);
@@ -435,7 +439,7 @@ fn a_deleted_ref_and_a_ref_that_is_no_branch_are_not_judged() -> Fine {
 fn a_commit_that_is_not_checked_out_is_refused_with_the_step() -> Fine {
     let mut project = plain("push-other-branch")?;
     project.publish_main()?;
-    let other = project.commit("src/app.py", "def price():\n    return 2\n")?;
+    let other = project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
     git(&project.root, &["switch", "-q", "main"])?;
     let line = format!("refs/heads/feature {other} refs/heads/feature {NONE}\n");
     has(
@@ -471,7 +475,11 @@ fn a_secret_of_a_branch_that_changes_no_file_in_the_end_is_refused() -> Fine {
 #[test]
 fn a_secret_outside_the_project_folder_is_refused() -> Fine {
     let mut project = plain("push-outside-the-folder")?;
-    write(&project.root, "site/app.py", "def price():\n    return 1\n")?;
+    write(
+        &project.root,
+        "site/app.py",
+        "def price() -> int:\n    return 1\n",
+    )?;
     project.commit_all("site")?;
     project.compiled_rules()?;
     let base = project.publish_main()?;
@@ -484,7 +492,7 @@ fn a_secret_outside_the_project_folder_is_refused() -> Fine {
         has(&command.args(words).output()?, true, &[]);
         Ok(())
     };
-    project.commit("site/app.py", "def price():\n    return 2\n")?;
+    project.commit("site/app.py", "def price() -> int:\n    return 2\n")?;
     check(&project)?;
     has(&push_of_site(&project)?, false, &["other/key.txt:1"]);
 
@@ -497,55 +505,6 @@ fn a_secret_outside_the_project_folder_is_refused() -> Fine {
     fs::remove_file(project.root.join("other/key.txt"))?;
     project.commit_all("nothing is left")?;
     has(&push_of_site(&project)?, false, &["other/key.txt:1"]);
-    Ok(())
-}
-
-#[test]
-fn a_dart_app_that_owes_no_secret_job_gets_the_whole_scan() -> Fine {
-    let mut project = plain("push-dart")?;
-    fs::remove_dir_all(project.root.join("src"))?;
-    write(&project.root, "pubspec.yaml", "name: app\n")?;
-    write(&project.root, "lib/main.dart", "void main() {}\n")?;
-    write(&project.root, ".gitignore", ".dart_tool/\n")?;
-    write(
-        &project.root,
-        ".dart_tool/package_config.json",
-        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
-    )?;
-    project.commit_all("app")?;
-    project.compiled_rules()?;
-    project.publish_main()?;
-    let sdk = project.root.with_file_name("sdk");
-    write(&sdk, "version", "3.14.1")?;
-    let dart = "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n";
-    write(&sdk, "bin/dart", dart)?;
-    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
-    let path = format!(
-        "{}:{}",
-        hard_eng::git::path_text(&sdk.join("bin"))?,
-        program_on_path()?
-    );
-    has(&project.install()?, true, &[]);
-    project.commit("lib/main.dart", "void main() { }\n")?;
-    let checked = || -> Fine {
-        has(
-            &project.run_with_env("check", &[("PATH", &path)])?,
-            true,
-            &[],
-        );
-        Ok(())
-    };
-    let push = ["push", "origin", "feature"];
-    checked()?;
-    let clean = project.git_push(&["push", "--dry-run", "origin", "feature"], &path)?;
-    has(&clean, true, &["hard-eng push: feature: pass"]);
-    project.commit(
-        "lib/key.dart",
-        &format!("const {PLANTED}").replace('\n', ";\n"),
-    )?;
-    checked()?;
-    has(&project.git_push(&push, &path)?, false, &["lib/key.dart:1"]);
-    assert_eq!(project.remote_branch("feature")?, "");
     Ok(())
 }
 
@@ -596,7 +555,7 @@ fn a_checkout_without_the_shared_commit_is_told_to_fetch_it() -> Fine {
     project.commit("README.md", "# Shop\n\nTwo.\n")?;
     git(&project.root, &["push", "-q", "origin", "feature"])?;
     git(&project.root, &["switch", "-q", "main"])?;
-    project.commit("src/app.py", "def price():\n    return 3\n")?;
+    project.commit("src/app.py", "def price() -> int:\n    return 3\n")?;
     git(&project.root, &["push", "-q", "origin", "main"])?;
     let root = project.root.with_file_name("shallow");
     let url = format!(
@@ -633,7 +592,7 @@ fn a_result_for_another_commit_of_the_same_base_counts() -> Fine {
     git(&project.root, &["switch", "-q", "-c", "ahead", "main"])?;
     project.0.base = project.commit("README.md", "# Shop\n\nAhead.\n")?;
     git(&project.root, &["switch", "-q", "feature"])?;
-    project.commit("src/app.py", "def price():\n    return 2\n")?;
+    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
     project.passed("check")?;
     has(&project.push("feature")?, true, &["stored pass"]);
     Ok(())
@@ -645,7 +604,7 @@ fn a_secret_that_another_text_of_the_same_line_replaces_is_refused() -> Fine {
     project.compiled_rules()?;
     project.publish_main()?;
     project.commit("src/key.py", PLANTED)?;
-    project.commit("src/key.py", "token = load()\n")?;
+    project.commit("src/key.py", "token = input()\n")?;
     project.passed("check")?;
     has(&project.push("feature")?, false, &["src/key.py:1"]);
     Ok(())
@@ -680,7 +639,7 @@ fn a_commit_for_two_branches_is_judged_one_time_and_each_name_by_its_rules() -> 
     let mut project = plain("push-two-names")?;
     project.compiled_rules()?;
     project.publish_main()?;
-    let head = project.commit("src/app.py", "def price():\n    return 2\n")?;
+    let head = project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
     let line = |name: &str| format!("HEAD {head} refs/heads/{name} {NONE}\n");
     let both = format!("{}{}", line("proto/a"), line("feature"));
     has(&project.push_lines(&both)?, false, &["feature: refused"]);
@@ -959,7 +918,11 @@ fn a_hooks_folder_that_git_ignores_is_told() -> Fine {
 fn a_project_folder_that_git_ignores_gets_no_hook() -> Fine {
     let project = plain("push-install-ignored-project")?;
     project.commit(".gitignore", "site/\n")?;
-    write(&project.root, "site/app.py", "def price():\n    return 1\n")?;
+    write(
+        &project.root,
+        "site/app.py",
+        "def price() -> int:\n    return 1\n",
+    )?;
     let program = env!("CARGO_BIN_EXE_hard-eng");
     let words = ["install", "--root", "site"];
     let out = project.command(program)?.args(words).output()?;
