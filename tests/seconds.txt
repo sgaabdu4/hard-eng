@@ -8,8 +8,8 @@
 15 rule_variants
 14 hook
 13 trial
-10 stage_run
-10 verify
+12 stage_run
+12 verify
 9 plan
 7 merge
 7 apps
