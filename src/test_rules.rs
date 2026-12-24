@@ -224,7 +224,7 @@ fn said(evidence: &Path) -> Option<String> {
         .collect();
     let broken = (!broken.is_empty()).then(|| {
         format!(
-            "these removed tests fail against the new code, because the change takes lines away: {}",
+            "these removed tests fail against the new code, and they ran no changed line of code: {}",
             broken.join(", ")
         )
     });

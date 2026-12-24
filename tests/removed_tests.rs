@@ -416,11 +416,47 @@ fn a_case_that_a_change_breaks_goes_only_with_a_new_test_of_the_changed_line() -
     project.write("src/price.test.ts", &file(&[]))?;
     project.write("src/other.test.ts", &file(&[BULK]))?;
     assert_eq!(judged(&project)?, refused);
+    // Another title alone makes no new test.
+    project.write(
+        "src/other.test.ts",
+        &file(&[&BULK.replace("bulk price", "large price")]),
+    )?;
+    assert_eq!(judged(&project)?, refused);
     let ten = "test(\"ten\", () => expect(price(10)).toBe(1));\n";
     project.write("src/other.test.ts", &file(&[BULK, ten]))?;
     assert_eq!(judged(&project)?, []);
     project.remove("src/other.test.ts")?;
     project.write("src/price.test.ts", &file(&[&BULK.replace("11", "10")]))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
+/// The rows that stay were there before, so they say nothing about the new behaviour.
+#[test]
+fn a_row_that_a_change_breaks_goes_only_with_a_new_row_of_the_changed_line() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let table = |rows: &str| {
+        format!(
+            "test.each([{rows}])(\"price %d\", (count, want) => {{\n  expect(price(count)).toBe(want);\n}});\n"
+        )
+    };
+    let project = Project::new(
+        "removed-broken-row",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[&table("[11, 1], [10, 2]")])),
+        ],
+    )?;
+    project.write("src/price.ts", &PRICE.replace("count > 10", "count > 9"))?;
+    project.write("src/price.test.ts", &file(&[&table("[11, 1]")]))?;
+    let message = "price %d: it fails against the new code, and no new or changed test runs the changed line src/price.ts:2";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 3, message)]
+    );
+    project.write("src/price.test.ts", &file(&[&table("[11, 1], [10, 1]")]))?;
     assert_eq!(judged(&project)?, []);
     Ok(())
 }

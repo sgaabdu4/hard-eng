@@ -547,9 +547,9 @@ The others have limits:
 - A base test file that does not load for another reason than such a name, such as a path alias to a deleted file, is allowed to go when code that it imports changed.
 - A helper of the tests runs as at the base only when tests alone import it and, when it still exists, its folder or name marks it as a helper (`test`, `tests`, `helpers`, `mocks`, `fixtures` and the like). Another helper counts as production code, so a removed case that caught a fault only in it is a finding.
 - A case that is made by a function of the file, and removed by deleting the call of that function, is not seen: the `test` call in the function is still there. A name that stands for `test`, such as `const slow = test.if(x)`, is not seen either.
-- A new or changed test that runs the changed line is enough for a removed case that fails against the new code. That it checks the new behaviour is not looked at. A line that only a formatter moved is not a changed line.
+- A new or changed test that runs the changed line is enough for a removed case that fails against the new code. That it checks the new behaviour is not looked at, and a `beforeEach` of its file counts as its own code. A line that only a formatter moved is not a changed line.
 - The removed cases of a file get 60 seconds and 3 GiB of memory against the new code. When they reach one of the two, each of them is a finding, also when only one of them does not end. The memory is read on Linux only.
-- A change that only takes a line away, such as a guard, together with the test of it, passes. `verify` names the test, and a person must read it.
+- A change that only takes a line away, such as a guard, or that changes a file with no code, such as SQL, passes together with the removal of its test. `verify` names the test, and a person must read it.
 - A case that changed and kept its title in the same file is not removed, also when it now checks less.
 - Cases that Playwright ran at the base are not judged.
 - A removed case that runs much code is judged by a part of its faults only: at most 20, and no new one after 30 seconds in each of the two rounds. A fault that only this case catches can be among the others. `verify` prints how many were left out. The runs without a fault come on top of this time.

@@ -324,13 +324,37 @@ fn a_removed_test_of_a_guard_that_went_is_named_in_a_pass() -> Fine {
     })?;
     repo.edit(BIG_TEST, |text| text.replace(zero, ""))?;
     let line = format!(
-        "{JOB}: these removed tests fail against the new code, because the change takes lines away: {BIG_TEST}:9 zero"
+        "{JOB}: these removed tests fail against the new code, and they ran no changed line of code: {BIG_TEST}:9 zero"
     );
     for _ in 0..2 {
         let out = repo.run("verify")?;
         assert!(out.status.success(), "{}", said(&out));
         assert!(said(&out).contains(&line), "{}", said(&out));
     }
+    Ok(())
+}
+
+/// No line of code runs in such a test.
+#[test]
+fn a_removed_test_of_a_text_file_that_changed_is_named_in_a_pass() -> Fine {
+    let head =
+        "import { expect, test } from \"bun:test\";\nimport { readFileSync } from \"node:fs\";\n\n";
+    let kept = "test(\"one\", () => {\n  expect(1).toBe(1);\n});\n";
+    let read = "\ntest(\"query\", () => {\n  expect(readFileSync(`${import.meta.dir}/one.sql`, \"utf8\")).toBe(\"select 1;\\n\");\n});\n";
+    let repo = app_two(
+        "rules-text",
+        &[
+            ("one.sql", "select 1;\n".to_owned()),
+            ("one.test.ts", format!("{head}{kept}{read}")),
+        ],
+    )?;
+    write(&repo.root, "packages/app-two/src/one.sql", "select 2;\n")?;
+    let test = "packages/app-two/src/one.test.ts";
+    repo.edit(test, |text| text.replace(read, ""))?;
+    let out = repo.run("verify")?;
+    assert!(out.status.success(), "{}", said(&out));
+    let line = format!("they ran no changed line of code: {test}:8 query");
+    assert!(said(&out).contains(&line), "{}", said(&out));
     Ok(())
 }
 
