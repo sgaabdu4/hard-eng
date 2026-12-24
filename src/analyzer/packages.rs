@@ -51,7 +51,7 @@ impl List {
         &self.dir
     }
 
-    fn read(app: &Path, top: &Path) -> Result<Self, String> {
+    pub(super) fn read(app: &Path, top: &Path) -> Result<Self, String> {
         let holder = app
             .ancestors()
             .find(|dir| there(&dir.join(CONFIG)))
@@ -348,7 +348,7 @@ impl Packages {
     }
 }
 
-fn yaml(path: &Path) -> Result<Value, Unnamed> {
+pub(super) fn yaml(path: &Path) -> Result<Value, Unnamed> {
     let shown = git::shown(path);
     let bytes =
         fs::read(path).map_err(|e| Repair::Read.refuse(format!("{shown} cannot be read: {e}")))?;
@@ -356,7 +356,7 @@ fn yaml(path: &Path) -> Result<Value, Unnamed> {
         .map_err(|_| Repair::Read.refuse(format!("{shown} cannot be read as YAML")))
 }
 
-fn list(value: Option<&Value>) -> &[Value] {
+pub(super) fn list(value: Option<&Value>) -> &[Value] {
     match value {
         None | Some(Value::Null) => &[],
         Some(Value::Sequence(values)) => values,
@@ -365,7 +365,7 @@ fn list(value: Option<&Value>) -> &[Value] {
 }
 
 /// Dart reads `<<` as a plain key. What it names is judged too, so no reader of merges can see more.
-fn layers(value: &Value) -> Vec<&Value> {
+pub(super) fn layers(value: &Value) -> Vec<&Value> {
     let mut found = vec![value];
     let mut at = 0;
     while let Some(layer) = found.get(at) {

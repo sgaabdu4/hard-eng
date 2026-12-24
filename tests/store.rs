@@ -1,3 +1,4 @@
+mod dart_sdk;
 mod isolated;
 mod locks;
 mod scratch;
@@ -2996,20 +2997,24 @@ fn a_project_dart_pin_precedes_path_and_must_match() -> Fine {
     let other = repo.root.with_file_name("other-sdk");
     for (dir, name) in [(&sdk, "pin"), (&other, "path")] {
         write(dir, "version", "3.14.1")?;
-        write(
-            dir,
-            "bin/dart",
+        dart_sdk::dart(
+            &dir.join("bin/dart"),
             &format!(
-                r#"#!/bin/sh
+                r#"
 echo {name} >> "$HOME/starts"
 echo '{{"version":1,"diagnostics":[]}}'
 "#
             ),
         )?;
-        fs::set_permissions(dir.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
     }
     let app = repo.root.join("app");
     write(&app, "pubspec.yaml", "name: app\n")?;
+    write(&app, "lib/main.dart", "void main() {}\n")?;
+    write(
+        &app,
+        ".dart_tool/package_config.json",
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
+    )?;
     let platform = hard_eng::tools::platform().ok_or("platform")?;
     let lock = serde_json::json!({"schema":1,"tools":{"dart":{"version":"3.14.1","platforms":{(platform):{
         "url":"https://example.invalid/sdk.zip","sha256":"1".repeat(64),"content_sha256":hard_eng::tools::content_hash(&sdk)?,"root":"","binary":"bin/dart"
@@ -3050,18 +3055,16 @@ fn a_warm_flutter_pin_skips_content_reads_but_rechecks_the_whole_installation() 
     let sdk = repo.xdg.join("hard-eng/tools/flutter/3.50.2");
     write(&sdk, "bin/flutter", "#!/bin/sh\nexit 1\n")?;
     write(&sdk, "bin/cache/dart-sdk/version", "3.14.2")?;
-    write(
-        &sdk,
-        "bin/cache/dart-sdk/bin/dart",
-        "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n",
+    dart_sdk::dart(
+        &sdk.join("bin/cache/dart-sdk/bin/dart"),
+        "echo '{\"version\":1,\"diagnostics\":[]}'\n",
     )?;
-    for binary in ["bin/flutter", "bin/cache/dart-sdk/bin/dart"] {
-        fs::set_permissions(sdk.join(binary), fs::Permissions::from_mode(0o755))?;
-    }
+    fs::set_permissions(sdk.join("bin/flutter"), fs::Permissions::from_mode(0o755))?;
     let payload = sdk.join("library");
     fs::write(&payload, "first")?;
     let app = repo.root.join("app");
     write(&app, "pubspec.yaml", "name: app\n")?;
+    write(&app, "lib/main.dart", "void main() {}\n")?;
     write(
         &app,
         ".dart_tool/package_config.json",
@@ -3137,14 +3140,12 @@ fn dart_directives_that_leave_the_snapshot_never_reuse_an_analyzer_pass() -> Fin
     let home = repo.root.with_file_name("home");
     let sdk = home.join("standalone");
     write(&sdk, "version", "3.14.1")?;
-    write(
-        &sdk,
-        "bin/dart",
-        r#"#!/bin/sh
+    dart_sdk::dart(
+        &sdk.join("bin/dart"),
+        r#"
 echo '{"version":1,"diagnostics":[]}'
 "#,
     )?;
-    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
     let app = repo.root.join("app");
     write(&app, "pubspec.yaml", "name: app\n")?;
     write(
@@ -3269,7 +3270,7 @@ echo '{"version":1,"diagnostics":[]}'
     write(&app, "lib/main.dart", "analyzer: {}")?;
     for _ in 0..2 {
         let out = check()?;
-        assert!(out.status.success(), "{}", say(&out));
+        assert!(say(&out).contains("unread-syntax"), "{}", say(&out));
         assert!(
             say(&out).contains("cannot read Dart directives"),
             "{}",
@@ -3290,10 +3291,9 @@ fn a_nested_package_cannot_reuse_the_apps_analysis_after_its_own_dependency_chan
     let home = repo.root.with_file_name("home");
     let sdk = home.join("flutter/bin/cache/dart-sdk");
     write(&sdk, "version", "3.14.2")?;
-    write(
-        &sdk,
-        "bin/dart",
-        r#"#!/bin/sh
+    dart_sdk::dart(
+        &sdk.join("bin/dart"),
+        r#"
 if grep -q 'int raw()' "$HOME/dep2/lib/dep.dart"; then
     echo '{"version":1,"diagnostics":[]}'
 else
@@ -3302,7 +3302,6 @@ else
 fi
 "#,
     )?;
-    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
     let app = repo.root.join("app");
     let config = ".dart_tool/package_config.json";
     let list = |name: &str, dep: &str| -> Result<String, Box<dyn Error>> {
@@ -3378,16 +3377,14 @@ fn the_analyzer_restores_only_a_complete_clean_report_for_the_same_inputs() -> F
     write(&sdk, "version", "3.14.1")?;
     let tool = sdk.join("bin/dart");
     let app = repo.root.join("apps/app");
-    write(
-        &sdk,
-        "bin/dart",
-        r#"#!/bin/sh
+    dart_sdk::dart(
+        &tool,
+        r#"
 echo start >> "$HOME/starts"
 echo "$1 $2" > "$HOME/words"
 cat "$HOME/answer"
 "#,
     )?;
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
     let cache = home.join("cache");
     write(&cache, "lib/value.dart", "int value=1;")?;
     write(

@@ -1,5 +1,6 @@
 use crate::booking::{self, Booking};
 use crate::covered;
+use crate::foreign;
 use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::{self, Pick};
 use crate::jobs;
@@ -56,6 +57,34 @@ fn is_switch_off(text: &str) -> bool {
                 })
             })
         })
+}
+
+/// A line such as `unused_import: ignore` in the settings of the Dart analyzer.
+fn is_ignored_rule(text: &str) -> bool {
+    let code = text.split(" #").next().unwrap_or_default();
+    let code = code.trim_end().trim_end_matches(['}', ' ']);
+    code.split(',').any(|entry| {
+        let value = entry.rsplit_once(':').map(|(_, value)| value.trim());
+        value.is_some_and(|value| value.trim_matches(['"', '\'']) == "ignore")
+    }) && !code.trim_start().starts_with('#')
+}
+
+/// A comment that a Dart tool obeys, or a form that leaves other tests out.
+fn is_dart_switch_off(text: &str) -> bool {
+    let is_comment = text.match_indices("//").any(|(at, _)| {
+        let is_address = text.get(..at).is_some_and(|before| before.ends_with(':'));
+        let comment = text.get(at..).filter(|_| !is_address).unwrap_or_default();
+        let words = comment.trim_start_matches('/').trim_start();
+        [
+            "ignore:",
+            "ignore_for_file:",
+            "dart format off",
+            "coverage:ignore",
+        ]
+        .iter()
+        .any(|form| words.starts_with(form))
+    });
+    is_comment || text.contains("@Skip(") || text.contains("solo: true")
 }
 
 pub const LINT_SETTINGS: &str = include_str!("lint-settings.json");
@@ -380,9 +409,6 @@ pub(crate) fn run_checks(
         Some(path) if !origin::in_ci(&writer, ci) => Some(Store::new(work::absolute(path)?)),
         _ => None,
     };
-    if crate::analyzer::app(&options.root) {
-        return crate::analyzer::run(options, &writer, store.as_ref(), ledger);
-    }
     let loaded = work::load(&options.root, &options.base)?;
     if loaded.changes.is_empty() {
         return Ok(Summary {
@@ -411,7 +437,7 @@ pub(crate) fn run_checks(
         !lintable.is_empty(),
         scope.runs(),
         covered::has_added_source(&loaded, &added)?,
-        loaded.has_types(),
+        loaded.dart.has_source(&added),
         &loaded,
     );
     // A newer list only counts old faults, so a turn end does not wait for it.
@@ -430,6 +456,7 @@ pub(crate) fn run_checks(
     unjudged.extend(scope.unjudged(&loaded.changes));
     let has_types = loaded.has_types();
     let diff_identity = loaded.diff_identity.clone();
+    let dart = loaded.dart.clone();
     let asked = Asked {
         options,
         writer,
@@ -567,6 +594,36 @@ pub(crate) fn run_checks(
         }
         finished.push((job, hit, saved));
     }
+    let missing = dart
+        .needs_sdk_for_check()
+        .then(|| crate::analyzer::dart_sdk(&context.root, context.store).err())
+        .flatten();
+    if let Some(why) = missing {
+        passed = false;
+        lines.extend(no_sdk(
+            &why,
+            &expected,
+            jobs::CHECK_HOST,
+            (options, &context.asked_base),
+            ledger,
+        ));
+    } else {
+        for (job, is_hit, said) in dart_checks(&context, &dart, &mut notes)? {
+            let Some(said) = said else {
+                let mut stopped = changed(job.name, ledger);
+                stopped.lines.splice(0..0, lines);
+                return Ok(stopped);
+            };
+            ledger.note_failure(&job);
+            is_tree_checked &= is_hit;
+            ran += 1;
+            passed &= job.outcome == Outcome::Pass;
+            format_findings |=
+                job.name == jobs::DART_FORMAT && matches!(job.outcome, Outcome::Findings { .. });
+            lines.extend(said);
+            finished.push((job, is_hit, None));
+        }
+    }
     let secrets_key = own_key(&context, jobs::SECRETS);
     let answers = crate::supply::run(
         &crate::supply::Run {
@@ -679,6 +736,9 @@ pub(crate) fn run_checks(
             && let Ok(disk) = context.disk()
         {
             job.inputs = diff_key(job.name, &context.tree, &context.base, &diff_identity, disk);
+            if jobs::is_dart(job.name) {
+                job.inputs = dart_key(&job.inputs, &context.root, context.store)?;
+            }
             if job.name == jobs::PACKAGES {
                 job.inputs = crate::supply::packages_key(&job.inputs);
             }
@@ -1044,17 +1104,167 @@ pub(crate) fn escaped_output(bytes: &[u8]) -> String {
     String::from_utf8(bytes.to_vec()).unwrap_or_else(|_| bytes.escape_ascii().to_string())
 }
 
+/// Without an SDK the jobs of the Dart tools are owed, and the others still run.
+pub(crate) fn no_sdk(
+    why: &CheckError,
+    expected: &[jobs::Expected],
+    host: &str,
+    (options, base): (&Options, &str),
+    ledger: &mut work::RunLedger,
+) -> Vec<String> {
+    let mut names = Vec::new();
+    for name in jobs::DART {
+        let is_due = expected.iter().any(|item| item.job == name);
+        if !is_due || jobs::host_job(name) != Some(host) {
+            continue;
+        }
+        names.push(name);
+        if let Some(command) = work::RunLedger::command(options, name, base) {
+            ledger.owes(name, crate::owed::Why::NoTool, command);
+        }
+    }
+    let is_due = !names.is_empty();
+    is_due
+        .then(|| format!("{}: not run, {why}", names.join(", ")))
+        .into_iter()
+        .collect()
+}
+
+/// A job of the Dart tools, whether it is answered from the store, and its lines, or none when a file changed while it ran.
+type DartJob = (Job, bool, Option<Vec<String>>);
+
+fn dart_checks(
+    context: &Context<'_>,
+    dart: &crate::dart_jobs::Scope,
+    notes: &mut Vec<String>,
+) -> Result<Vec<DartJob>, CheckError> {
+    let mut done = Vec::new();
+    if !dart.format.is_empty() {
+        let job = dart_format_job(context, &dart.format)?;
+        let lines = describe(&job);
+        done.push((job, false, Some(lines)));
+    }
+    if !dart.roots.is_empty() {
+        let found = crate::analyzer::Run {
+            project: &context.root,
+            roots: &dart.roots,
+            dir: &context.dir,
+            tree: &context.tree,
+            base: &context.base,
+            store: context.store,
+        }
+        .job()?;
+        notes.extend(found.notes);
+        done.push((
+            found.job,
+            found.is_hit,
+            (!found.is_moved).then_some(found.lines),
+        ));
+    }
+    Ok(done)
+}
+
+fn dart_format_job(context: &Context<'_>, files: &[String]) -> Result<Job, CheckError> {
+    let sdk = crate::analyzer::dart_sdk(&context.root, context.store)?;
+    let is_unresolved = |file: &&String| {
+        let place = context.root.join(file.as_str());
+        !place.parent().is_some_and(crate::dart_format::resolved)
+    };
+    let unresolved = files.iter().find(is_unresolved);
+    let format = || {
+        booking::run(
+            &context.root,
+            jobs::DART_FORMAT,
+            std::iter::empty::<&str>(),
+            |lease| {
+                crate::dart_format::run(&sdk.dart(), &context.root, files, |command| {
+                    lease.output(command)
+                })
+            },
+        )
+    };
+    let outcome = match unresolved {
+        Some(file) => Outcome::Invalid(format!("{file} {}", crate::dart_test::UNRESOLVED)),
+        None => format()?,
+    };
+    let evidence = context.dir.join("dart-format.txt");
+    let job = Job {
+        name: jobs::DART_FORMAT,
+        outcome,
+        skipped: false,
+        evidence,
+        inputs: String::new(),
+    };
+    let text = format!(
+        "{} files judged\n{}\n",
+        files.len(),
+        describe(&job).join("\n")
+    );
+    fs::write(&job.evidence, text).map_err(io)?;
+    Ok(job)
+}
+
+/// The version of the Dart SDK belongs to the key of a record of its jobs.
+pub(crate) fn dart_key(
+    key: &str,
+    root: &Path,
+    store: Option<&Store>,
+) -> Result<String, CheckError> {
+    let version = crate::analyzer::dart_sdk(root, store)?.version()?;
+    Ok(tools::sha256_hex(format!("{key} {version}").as_bytes()))
+}
+
 /// Each language has its own formatter, and one that fails stops no other.
 pub fn format(options: &Options) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
-    let scripts = format_scripts(options, &loaded)?;
-    Ok(match languages::format(&loaded.root, &loaded.changes)? {
-        None => scripts,
-        Some(told) => Summary {
-            passed: scripts.passed && told.is_ok(),
-            lines: [scripts.lines, vec![told.unwrap_or_else(|said| said)]].concat(),
+    let dart = format_dart(&loaded)?;
+    let is_only_dart = work::lintable(&loaded.root, &loaded.changes).is_empty();
+    let mut summary = match &dart {
+        Some(_) if is_only_dart => Summary {
+            passed: true,
+            lines: Vec::new(),
         },
-    })
+        _ => format_scripts(options, &loaded)?,
+    };
+    if let Some(dart) = dart {
+        summary.passed &= dart.passed;
+        summary.lines.extend(dart.lines);
+    }
+    if let Some(told) = languages::format(&loaded.root, &loaded.changes)? {
+        summary.passed &= told.is_ok();
+        summary.lines.push(told.unwrap_or_else(|said| said));
+    }
+    Ok(summary)
+}
+
+fn format_dart(loaded: &work::Loaded) -> Result<Option<Summary>, CheckError> {
+    let files = &loaded.dart.format;
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let read = |file: &String| git::read_project_file(&loaded.root, file);
+    let before: Vec<_> = files.iter().map(read).collect();
+    let dart = crate::analyzer::dart_sdk(&loaded.root, None)?.dart();
+    let output = work::tool_command(&dart, &loaded.root)
+        .args(["--suppress-analytics", "format"])
+        .args(work::path_args(files))
+        .output()
+        .map_err(io)?;
+    let changed = files
+        .iter()
+        .zip(&before)
+        .filter(|(file, before)| read(file) != **before)
+        .count();
+    let passed = output.status.success();
+    let lines = if passed {
+        vec![format!(
+            "hard-eng format: {changed} Dart files changed ({} files judged)",
+            files.len()
+        )]
+    } else {
+        vec![escaped_output(&output.stderr).trim_end().to_owned()]
+    };
+    Ok(Some(Summary { passed, lines }))
 }
 
 fn format_scripts(options: &Options, loaded: &work::Loaded) -> Result<Summary, CheckError> {
@@ -1279,6 +1489,13 @@ impl Owner<'_> {
         key
     }
 
+    fn dart_jobs(&self) -> impl Iterator<Item = &'static str> {
+        let dart = &self.loaded.dart;
+        let format = (!dart.format.is_empty()).then_some(jobs::DART_FORMAT);
+        let analyze = (!dart.roots.is_empty()).then_some(jobs::ANALYZE);
+        format.into_iter().chain(analyze)
+    }
+
     fn supply_jobs(&self) -> impl Iterator<Item = &'static str> {
         let changes = &self.loaded.changes;
         let secrets = crate::supply::has_new_text(changes).then_some(jobs::SECRETS);
@@ -1348,6 +1565,11 @@ pub(crate) fn prior(
     for name in owner.supply_jobs() {
         ledger.prior(stamp.dir, name, owner.diff_job(name));
     }
+    for name in owner.dart_jobs() {
+        if let Ok(key) = dart_key(&owner.diff_job(name), &loaded.root, None) {
+            ledger.prior(stamp.dir, name, key);
+        }
+    }
     let hash = Ok(bun_hash(bun)?);
     for name in KEYED {
         if let Some(key) = owner.job_key(&hash, name) {
@@ -1370,12 +1592,6 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
         jobs: BTreeMap::new(),
         refused: Some(cause),
     };
-    if crate::analyzer::app(root) {
-        return Ok(refused(
-            String::new(),
-            "the analyzer checks this project, so check keys none of these jobs".to_owned(),
-        ));
-    }
     let loaded = work::load(root, base)?;
     let tree = TreeHasher::new(&loaded.root).hash()?;
     if loaded.changes.is_empty() {
@@ -1408,6 +1624,10 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     for name in [jobs::SWITCH_OFFS].into_iter().chain(ruled).chain(supply) {
         jobs.insert(name.to_owned(), Ok(owner.diff_job(name)));
     }
+    for name in owner.dart_jobs() {
+        let key = dart_key(&owner.diff_job(name), &loaded.root, None);
+        jobs.insert(name.to_owned(), key.map_err(|error| error.0));
+    }
     for name in KEYED {
         if let Some(key) = owner.job_key(&hash, name) {
             jobs.insert(name.to_owned(), key.map_err(|cause| cause.0));
@@ -1420,7 +1640,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     })
 }
 
-fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key::Disk) -> String {
+pub(crate) fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key::Disk) -> String {
     tools::sha256_hex(
         format!(
             "{job} {} {tree} {base} {diff} {}",
@@ -1433,11 +1653,24 @@ fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key::Disk) -> 
 
 fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckError> {
     const NAME: &str = jobs::SWITCH_OFFS;
-    let switched = all.lines.iter().filter(|line| is_switch_off(&line.text));
+    const RULES: &str = "analysis_options.yaml";
+    let is_rules = |path: &str| path.rsplit('/').next() == Some(RULES);
+    let is_dart = |path: &str| path.ends_with(".dart");
+    let is_judged = |path: &str| {
+        let is_other = (is_dart(path) || is_rules(path)) && !work::has_modules_folder(path);
+        work::is_own_source(&context.root, path)
+            || is_other && !foreign::is_foreign(&context.root, path)
+    };
+    let is_test = |path: &str| {
+        crate::verify::is_test_file(path) || is_dart(path) && path.ends_with("_test.dart")
+    };
+    let switched = all
+        .lines
+        .iter()
+        .filter(|line| work::is_own_source(&context.root, &line.path) && is_switch_off(&line.text));
     let switched: BTreeSet<&str> = switched.map(|line| line.path.as_str()).collect();
     let narrowed = context.reformatted.narrowed(all, &switched)?;
     let all = narrowed.as_ref().map_or(all, |narrowed| &narrowed.added);
-    let is_judged = |path: &str| work::is_own_source(&context.root, path);
     let paths: BTreeSet<&str> = all.lines.iter().map(|line| line.path.as_str()).collect();
     let is_written_by_a_tool = |path: &&str| {
         let bytes = git::read_project_file(&context.root, path);
@@ -1446,7 +1679,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     };
     let generated: BTreeSet<&str> = paths
         .into_iter()
-        .filter(|path| is_judged(path) && !crate::verify::is_test_file(path))
+        .filter(|path| is_judged(path) && !is_test(path))
         .filter(is_written_by_a_tool)
         .collect();
     let added: Vec<&AddedLine> = all
@@ -1468,7 +1701,16 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         });
     let findings: Vec<serde_json::Value> = added
         .iter()
-        .filter(|line| is_switch_off(&line.text))
+        .filter(|line| {
+            let is_one = if is_rules(&line.path) {
+                is_ignored_rule
+            } else if is_dart(&line.path) {
+                is_dart_switch_off
+            } else {
+                is_switch_off
+            };
+            is_one(&line.text)
+        })
         .map(|line| {
             serde_json::json!({
                 "file": line.path,

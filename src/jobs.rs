@@ -27,6 +27,9 @@ pub const WORKFLOWS: &str = "workflows";
 pub const SHELL: &str = "shell";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
+pub const DART_FORMAT: &str = "dart-format";
+pub const DART_TEST: &str = "dart-test";
+pub const DART_COVERED: &str = "dart-lines-covered";
 
 pub const CHECK_HOST: &str = "check";
 pub const VERIFY_HOST: &str = "verify";
@@ -35,10 +38,17 @@ pub const STAGE_HOST: &str = "stage";
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE
-        | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL => Some(CHECK_HOST),
-        TEST | COVERED => Some(VERIFY_HOST),
+        | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => Some(CHECK_HOST),
+        TEST | COVERED | DART_TEST | DART_COVERED => Some(VERIFY_HOST),
         _ => None,
     }
+}
+
+pub(crate) const DART: [&str; 4] = [ANALYZE, DART_FORMAT, DART_TEST, DART_COVERED];
+
+/// The record of such a job says nothing about another run in CI: its key needs the SDK and the packages of the machine.
+pub(crate) fn is_dart(job: &str) -> bool {
+    DART.contains(&job)
 }
 
 pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
@@ -48,11 +58,14 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     let has_lintable = !work::lintable(&loaded.root, &loaded.changes).is_empty();
     let has_tests = verify::scope(loaded)?.runs();
     let has_changed_source = covered::has_changed_source(loaded)?;
+    let dart = &loaded.dart;
+    let has_dart_source =
+        dart.has_source(&dart.source(&loaded.root, &loaded.base, &loaded.changes)?);
     Ok(planned(
         has_lintable,
         has_tests,
         has_changed_source,
-        loaded.has_types(),
+        has_dart_source,
         loaded,
     ))
 }
@@ -61,17 +74,17 @@ pub(crate) fn planned(
     has_lintable: bool,
     has_tests: bool,
     has_changed_source: bool,
-    has_types: bool,
+    has_dart_source: bool,
     loaded: &Loaded,
 ) -> Vec<Expected> {
-    let changes = &loaded.changes;
+    let (changes, dart) = (&loaded.changes, &loaded.dart);
     let others = languages::wanted(&loaded.root, changes);
     let wanted = [
         (FORMAT, has_lintable),
         (LINT, has_lintable),
         (SWITCH_OFFS, true),
         (OWN_RULES, own_rules::reads(&loaded.root, changes)),
-        (TYPES, has_types),
+        (TYPES, loaded.has_types()),
         (SECRETS, supply::has_new_text(changes)),
         (PACKAGES, supply::has_package_file(changes)),
         (PY_FORMAT, others.contains(&PY_FORMAT)),
@@ -81,6 +94,10 @@ pub(crate) fn planned(
         (SHELL, others.contains(&SHELL)),
         (TEST, has_tests),
         (COVERED, has_changed_source),
+        (ANALYZE, !dart.roots.is_empty()),
+        (DART_FORMAT, !dart.format.is_empty()),
+        (DART_TEST, dart.has_tests()),
+        (DART_COVERED, has_dart_source),
     ];
     wanted
         .into_iter()
@@ -93,21 +110,13 @@ pub(crate) fn planned(
 }
 
 pub(crate) fn at(root: &std::path::Path, base: &str) -> Result<Vec<Expected>, CheckError> {
-    if crate::analyzer::app(root) {
-        let base = crate::git::compared(root, base)?.from;
-        crate::git::refuse_hidden(root)?;
-        if crate::git::changes(root, &base)?.is_empty() {
-            return Ok(Vec::new());
-        }
-        work::refuse_replaced_package(root, &base)?;
-        return Ok(vec![Expected {
-            workflow: WORKFLOW.to_owned(),
-            job: ANALYZE.to_owned(),
-        }]);
-    }
     expected(&work::load(root, base)?)
 }
 
 pub fn needs(job: &str) -> Option<&'static str> {
-    (job == COVERED).then_some(TEST)
+    match job {
+        COVERED => Some(TEST),
+        DART_COVERED => Some(DART_TEST),
+        _ => None,
+    }
 }

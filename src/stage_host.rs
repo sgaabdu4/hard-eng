@@ -642,8 +642,8 @@ fn archive(
 }
 
 fn open(read: &Result<record::Archive, Unread>, job: &str) -> Found {
-    if job == jobs::ANALYZE {
-        return Found::Unreadable("the analyzer report is not read by the stage adapter".into());
+    if jobs::is_dart(job) {
+        return Found::Unreadable("a Dart job is not read by the stage adapter".into());
     }
     let archive = match read {
         Ok(archive) => archive,

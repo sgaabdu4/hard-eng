@@ -46,7 +46,7 @@ enum Want {
 type Vars = BTreeMap<&'static str, String>;
 type Told = (Vec<String>, Vec<String>, Parts);
 type Names = Option<Vec<&'static str>>;
-type StateRow<'a> = (&'a str, Option<&'a [&'static str]>, bool, bool, &'a str);
+type StateRow<'a> = (&'a str, Option<&'a [&'static str]>, bool, &'a str);
 type PartRow<'a> = (String, World, Names, Option<&'a str>, &'a str);
 type Edit = fn(&mut Vars, &mut Option<Vec<u8>>);
 
@@ -911,7 +911,7 @@ fn told(
         top: &repo.root,
         project,
     };
-    let (lines, parts) = report(push, &place, &host, Listed::of(listed, false), owners);
+    let (lines, parts) = report(push, &place, &host, Listed::of(listed), owners);
     assert!(
         lines.iter().all(|line| !line.contains(TOKEN)),
         "a printed line holds the token"
@@ -2475,7 +2475,7 @@ fn fixture_repo(name: &str) -> Result<(PathBuf, PathBuf, String), Box<dyn Error>
 }
 
 #[test]
-fn the_owner_refuses_an_unchanged_tree_a_project_with_nothing_installed_and_an_analyzer_project()
+fn the_owner_refuses_an_unchanged_tree_of_scripts_or_dart_and_a_project_with_nothing_installed()
 -> Result<(), Box<dyn Error>> {
     let bun: hard_eng::work::Tool = PathBuf::from("/absent/bun").into();
     let (_, project, before) = fixture_repo("stage-run-key-unchanged")?;
@@ -2499,7 +2499,7 @@ fn the_owner_refuses_an_unchanged_tree_a_project_with_nothing_installed_and_an_a
     let want = [
         "no file changed, so check writes no record",
         "nothing is installed",
-        "the analyzer checks this project, so check keys none of these jobs",
+        "no file changed, so check writes no record",
     ]
     .map(|cause| (Some(cause.to_owned()), true));
     assert_eq!(got, want);
@@ -5626,12 +5626,7 @@ fn one_gap_one_run_or_one_refusal_takes_its_part_and_a_gap_without_a_job_takes_b
     };
     for (case, verdicts, gaps, (check, verify)) in rows {
         assert_eq!(
-            Parts::of(
-                &Listed::of(Some(names.to_vec()), false),
-                true,
-                &verdicts,
-                &gaps
-            ),
+            Parts::of(&Listed::of(Some(names.to_vec())), true, &verdicts, &gaps),
             Parts {
                 check: word(check),
                 verify: word(verify)
@@ -5655,33 +5650,19 @@ fn a_list_that_is_not_read_an_empty_list_and_a_list_with_jobs_are_three_states_o
         fact: "fact",
     };
     let (both, lint, test) = (["js-lint", "js-test"], ["js-lint"], ["js-test"]);
-    let rows: [StateRow; 11] = [
-        ("not read", None, false, true, "check run, verify run"),
-        (
-            "empty",
-            Some(&[]),
-            false,
-            true,
-            "check nothing, verify nothing",
-        ),
+    let rows: [StateRow; 9] = [
+        ("not read", None, true, "check run, verify run"),
+        ("empty", Some(&[]), true, "check nothing, verify nothing"),
         (
             "empty, another work tree",
             Some(&[]),
             false,
-            false,
             "check run, verify run",
         ),
-        (
-            "jobs",
-            Some(&both),
-            false,
-            true,
-            "check covered, verify covered",
-        ),
+        ("jobs", Some(&both), true, "check covered, verify covered"),
         (
             "no verify job",
             Some(&lint),
-            false,
             true,
             "check covered, verify nothing",
         ),
@@ -5689,47 +5670,29 @@ fn a_list_that_is_not_read_an_empty_list_and_a_list_with_jobs_are_three_states_o
             "no verify job, another work tree",
             Some(&lint),
             false,
-            false,
             "check covered, verify run",
         ),
         (
             "no check job",
             Some(&test),
-            false,
             true,
             "check nothing, verify covered",
         ),
         (
             "a name with no host job",
             Some(&["js-lint", "gate"]),
-            false,
             true,
             "check run, verify run",
         ),
         (
             "only a name with no host job",
             Some(&["gate"]),
-            false,
-            true,
-            "check run, verify run",
-        ),
-        (
-            "an analyzer project",
-            Some(&[]),
-            true,
-            true,
-            "check nothing, verify run",
-        ),
-        (
-            "an analyzer project, not read",
-            None,
-            true,
             true,
             "check run, verify run",
         ),
     ];
-    for (case, names, analyzer, same_tree, want) in rows {
-        let listed = Listed::of(names.map(<[_]>::to_vec), analyzer);
+    for (case, names, same_tree, want) in rows {
+        let listed = Listed::of(names.map(<[_]>::to_vec));
         let parts = Parts::of(&listed, same_tree, &all, &[]);
         assert_eq!(parts.to_string(), want, "{case}");
         let parts = Parts::of(&listed, same_tree, &all, std::slice::from_ref(&gap));
@@ -5848,7 +5811,7 @@ fn a_part_that_says_nothing_is_one_whose_real_command_passes_with_no_job()
             app.as_path(),
             ("notes.md", "new\n"),
             "check=nothing\n",
-            vec![("check", none)],
+            vec![("check", none), ("verify", none)],
         ),
     ];
     for (name, project, file, want, commands) in rows {
@@ -5860,7 +5823,7 @@ fn a_part_that_says_nothing_is_one_whose_real_command_passes_with_no_job()
             let wanted = commands.iter().find(|(named, _)| *named == part);
             if let Some((_, words)) = wanted {
                 assert!(passed && said.contains(words), "{name}, {part}: {said}");
-            } else if project == app || project == bare {
+            } else if project == bare {
                 assert!(!passed, "{name}, {part}: {said}");
             }
         }

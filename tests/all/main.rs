@@ -22,6 +22,8 @@ mod criteria;
 mod dart_cover;
 #[path = "../dart_format.rs"]
 mod dart_format;
+#[path = "../dart_jobs.rs"]
+mod dart_jobs;
 #[path = "../dart_report.rs"]
 mod dart_report;
 #[path = "../dart_run.rs"]

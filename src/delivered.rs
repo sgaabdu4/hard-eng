@@ -149,11 +149,7 @@ impl Judge<'_> {
         }
         let found = self.host.jobs(&self.config.repo, run.id, run.run_attempt)?;
         let staged = host_job(&found, jobs::STAGE_HOST, &run.head_sha, false).is_ok();
-        let hosts: &[&str] = if crate::analyzer::app(&self.config.root) {
-            &[jobs::CHECK_HOST]
-        } else {
-            &[jobs::CHECK_HOST, jobs::VERIFY_HOST]
-        };
+        let hosts = [jobs::CHECK_HOST, jobs::VERIFY_HOST];
         let judged: Result<Vec<String>, String> = hosts
             .iter()
             .map(|host| host_job(&found, host, &run.head_sha, staged))

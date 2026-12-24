@@ -291,7 +291,7 @@ impl Disk {
             root: &root,
             prefix,
             checkouts: Some(common.canonicalize().unwrap_or(common).join("worktrees")),
-            unread: &|_| false,
+            unread: &|link| is_dart_link(&root, link),
         };
         Self::tree(&place, store)
     }
@@ -503,6 +503,30 @@ enum Nested {
     Repository,
 }
 
+/// A link of the Flutter tool to a package, of CocoaPods to a header behind such a link, or of FVM to an SDK.
+fn is_dart_link(root: &Path, link: &Path) -> bool {
+    const PLACES: [&str; 6] = [
+        "windows/flutter/ephemeral/.plugin_symlinks",
+        "linux/flutter/ephemeral/.plugin_symlinks",
+        "ios/.symlinks/plugins",
+        "macos/Flutter/ephemeral/.symlinks/plugins",
+        ".fvm",
+        ".fvm/versions",
+    ];
+    const PODS: [&str; 2] = ["ios/Pods/Headers", "macos/Pods/Headers"];
+    link.parent().is_some_and(|folder| {
+        folder
+            .ancestors()
+            .take_while(|dir| dir.starts_with(root))
+            .filter(|dir| dir.join("pubspec.yaml").is_file())
+            .filter_map(|dir| folder.strip_prefix(dir).ok())
+            .any(|rest| {
+                PLACES.iter().any(|place| rest == Path::new(place))
+                    || PODS.iter().any(|place| rest.starts_with(place))
+            })
+    })
+}
+
 fn is_in_dot_folder(path: &Path) -> bool {
     path.iter()
         .any(|name| name.as_encoded_bytes().starts_with(b"."))
@@ -552,6 +576,24 @@ fn is_interpreter(folder: &Path, name: &str) -> bool {
         })
 }
 
+/// The folders that the test tools of Dart write into on each run. No tool reads a source or a setting there.
+const DART_OUTPUT: [(&str, &[&str]); 2] = [
+    (".dart_tool", &["dartdev", "pub", "test"]),
+    (
+        "build",
+        &["native_assets", "test_cache", "unit_test_assets"],
+    ),
+];
+
+/// The names in `dir` that count for nothing, because it belongs to a Dart package.
+fn dart_output(root: &Path, dir: &str) -> &'static [&'static str] {
+    let (package, own) = dir.rsplit_once('/').unwrap_or(("", dir));
+    let found = DART_OUTPUT.iter().find(|(name, _)| *name == own);
+    found
+        .filter(|_| root.join(package).join("pubspec.yaml").is_file())
+        .map_or(&[], |(_, names)| names)
+}
+
 fn walk(
     place: &Scope<'_>,
     dir: &str,
@@ -582,6 +624,7 @@ fn walk(
         });
         return Ok(());
     }
+    let output = dart_output(root, dir);
     for entry in listing {
         let name = entry
             .file_name()
@@ -591,6 +634,10 @@ fn walk(
             continue;
         }
         let path = join(dir, &name);
+        let kind = entry.file_type().map_err(error)?;
+        if kind.is_dir() && output.contains(&name.as_str()) {
+            continue;
+        }
         if name == ".git" && nested.is_some() {
             entries.push(Entry {
                 path,
@@ -604,7 +651,6 @@ fn walk(
                 Repair::Nested.refuse(format!("{path} makes a submodule or nested repository"))
             );
         }
-        let kind = entry.file_type().map_err(error)?;
         let value = if kind.is_dir() {
             if workers > 1 {
                 folders.push(path.clone());

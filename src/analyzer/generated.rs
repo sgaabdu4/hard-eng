@@ -35,7 +35,7 @@ impl Sources<'_> {
         found.filter(|path| path.starts_with(self.top))
     }
 
-    /// The missing generated file that a finding is about.
+    /// The missing file that a finding is about.
     fn lost(&self, item: &Value) -> Option<PathBuf> {
         if !LOST.iter().any(|code| item["code"] == *code) {
             return None;
@@ -47,11 +47,7 @@ impl Sources<'_> {
         let text: Vec<u16> = fs::read_to_string(file).ok()?.encode_utf16().collect();
         let word = String::from_utf16(text.get(start..end)?).ok()?;
         self.resolve(file, crate::graph::literal(&word)?)
-            .filter(|path| {
-                path.extension().is_some_and(|end| end == "dart")
-                    && crate::rules::has_generated_name(&git::shown(path))
-                    && !there(path)
-            })
+            .filter(|path| path.extension().is_some_and(|end| end == "dart") && !there(path))
     }
 
     /// The files that read one of `goals`, by any number of steps. Only these can miss a name because of it.
@@ -61,8 +57,10 @@ impl Sources<'_> {
         let mut pending: Vec<PathBuf> = files.into_iter().collect();
         while let Some(file) = pending.pop() {
             let source = fs::read_to_string(&file).unwrap_or_default();
-            for uri in crate::graph::dart_uris(&source).unwrap_or_default() {
-                let Some(target) = self.resolve(&file, uri) else {
+            let uris =
+                crate::graph::dart_head(&source).or_else(|| crate::graph::dart_uris(&source));
+            for uri in uris.unwrap_or_default() {
+                let Some(target) = self.resolve(&file, &uri) else {
                     continue;
                 };
                 if seen.insert(target.clone()) {
@@ -107,6 +105,14 @@ fn names(manifest: &Path, package: &str) -> bool {
     })
 }
 
+fn package<'a>(root: &'a Path, top: &Path, file: &'a Path) -> &'a Path {
+    file.ancestors()
+        .skip(1)
+        .take_while(|dir| dir.starts_with(top))
+        .find(|dir| there(&dir.join("pubspec.yaml")))
+        .unwrap_or(root)
+}
+
 /// The files that an ignore file of the project hides, in the order of their paths.
 fn git_ignored(top: &Path, files: &BTreeSet<&PathBuf>) -> Vec<PathBuf> {
     let asked: Vec<(String, bool)> = files
@@ -125,13 +131,7 @@ fn git_ignored(top: &Path, files: &BTreeSet<&PathBuf>) -> Vec<PathBuf> {
 fn steps(root: &Path, top: &Path, missing: &[PathBuf], shown: impl Fn(&Path) -> String) -> String {
     let folders: BTreeSet<&Path> = missing
         .iter()
-        .map(|file| {
-            file.ancestors()
-                .skip(1)
-                .take_while(|dir| dir.starts_with(top))
-                .find(|dir| there(&dir.join("pubspec.yaml")))
-                .unwrap_or(root)
-        })
+        .map(|file| package(root, top, file))
         .collect();
     let (ready, other): (Vec<&Path>, Vec<&Path>) = folders
         .into_iter()
@@ -157,8 +157,11 @@ fn steps(root: &Path, top: &Path, missing: &[PathBuf], shown: impl Fn(&Path) -> 
     steps.join(" ")
 }
 
+/// FlutterFire writes a file of this name, and no part of the name says that a tool wrote it.
+const FIREBASE: &str = "firebase_options.dart";
+
 /// One line for the lost generated files that Git ignores, in place of the findings that follow from them.
-pub(super) fn lines(root: &Path, job: &Job) -> Result<Vec<String>, CheckError> {
+pub(super) fn lines(project: &Path, root: &Path, job: &Job) -> Result<Vec<String>, CheckError> {
     let all = describe(job);
     let Outcome::Findings { count, locations } = &job.outcome else {
         return Ok(all);
@@ -178,11 +181,48 @@ pub(super) fn lines(root: &Path, job: &Job) -> Result<Vec<String>, CheckError> {
         .enumerate()
         .filter_map(|(at, item)| Some((at, sources.lost(item)?)))
         .collect();
-    let missing = git_ignored(&top, &lost.values().collect());
-    lost.retain(|_, target| missing.contains(target));
-    let Some(first) = missing.first() else {
-        return Ok(all);
+    let ignored = git_ignored(&top, &lost.values().collect());
+    let (missing, unsure): (Vec<PathBuf>, Vec<PathBuf>) = ignored
+        .into_iter()
+        .partition(|path| crate::rules::has_generated_name(&git::shown(path)));
+    let shown = |path: &Path| match path.strip_prefix(&top) {
+        Ok(rest) if rest.as_os_str().is_empty() => "the root folder".to_owned(),
+        Ok(rest) => git::shown(rest),
+        Err(_) => git::shown(path),
     };
+    let cause = |file: &Path| {
+        lost.iter()
+            .find(|(_, target)| *target == file)
+            .and_then(|(at, _)| locations.get(*at))
+            .map(|place| {
+                let line = place.line.unwrap_or(1);
+                format!(", named by {}:{line}", shown(&project.join(&place.file)))
+            })
+            .unwrap_or_default()
+    };
+    let mut lines: Vec<String> = unsure
+        .iter()
+        .map(|file| {
+            let step = if file.file_name().is_some_and(|name| name == FIREBASE) {
+                let folder = shown(package(root, &top, file));
+                format!("Keep the file in Git, because it holds no secret, or run `flutterfire configure` in {folder} or the step")
+            } else {
+                "Run the step".to_owned()
+            };
+            format!(
+                "{}: {} is missing and Git ignores it{}. {step} of the project that writes this file. Then check again.",
+                job.name,
+                shown(file),
+                cause(file)
+            )
+        })
+        .collect();
+    let Some(first) = missing.first() else {
+        lines.extend(all);
+        return Ok(lines);
+    };
+    let cause = cause(first);
+    lost.retain(|_, target| missing.contains(target));
     let at = |at: &usize| items.get(*at).and_then(file);
     let unknown = items.iter().filter(|item| is_unknown_name(item));
     let readers = sources.readers(
@@ -201,20 +241,6 @@ pub(super) fn lines(root: &Path, job: &Job) -> Result<Vec<String>, CheckError> {
         .filter(|(at, _)| !follows(*at))
         .map(|(_, place)| place.clone())
         .collect();
-    let shown = |path: &Path| match path.strip_prefix(&top) {
-        Ok(rest) if rest.as_os_str().is_empty() => "the root folder".to_owned(),
-        Ok(rest) => git::shown(rest),
-        Err(_) => git::shown(path),
-    };
-    let cause = lost
-        .iter()
-        .find(|(_, target)| *target == first)
-        .and_then(|(at, _)| locations.get(*at))
-        .map(|place| {
-            let line = place.line.unwrap_or(1);
-            format!(", named by {}:{line}", shown(&root.join(&place.file)))
-        })
-        .unwrap_or_default();
     let files = match missing.len() {
         1 => "1 generated file that Git ignores is".to_owned(),
         n => format!("{n} generated files that Git ignores are"),
@@ -223,13 +249,13 @@ pub(super) fn lines(root: &Path, job: &Job) -> Result<Vec<String>, CheckError> {
         1 => "1 finding that follows from this is".to_owned(),
         n => format!("{n} findings that follow from this are"),
     };
-    let mut lines = vec![format!(
+    lines.push(format!(
         "{}: {files} missing, the first is {}{cause}. {} Then check again, or remove the reference. {left_out} not listed, see {}",
         job.name,
         shown(first),
         steps(root, &top, &missing, shown),
         git::shown(&job.evidence)
-    )];
+    ));
     lines.extend(describe(&Job {
         name: job.name,
         inputs: String::new(),
