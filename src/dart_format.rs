@@ -108,10 +108,11 @@ pub fn run(
         }
         sources.insert(file.clone(), bytes);
     }
+    let files: Vec<String> = sources.keys().cloned().collect();
     let mut command = work::tool_command(dart, root);
     command
         .args(["--suppress-analytics", "format", "--output=json"])
-        .args(work::path_args(files));
+        .args(work::path_args(&files));
     let done = output(command).map_err(io)?;
     Ok(read(
         &sources,
