@@ -324,10 +324,9 @@ fn the_commit_holds_only_the_files_of_setup_when_other_work_is_open() -> Result<
     let folder = TempFolder::create("setup-own-files")?;
     let root = folder.path().canonicalize().map_err(io)?;
     let run = |args: &[&str]| -> Result<String, CheckError> {
-        let output = std::process::Command::new("git")
+        let output = crate::work::tool_command(Path::new("git"), &root)
             .args(["-c", "user.name=t", "-c", "user.email=t@t"])
             .args(args)
-            .current_dir(&root)
             .output()
             .map_err(io)?;
         assert!(output.status.success(), "{args:?}: {output:?}");

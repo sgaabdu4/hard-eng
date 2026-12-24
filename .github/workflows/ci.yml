@@ -72,6 +72,8 @@ jobs:
           key: lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
       - name: Format, lints and switch-offs
         run: ./gate.sh lint
+      - name: Tests inside the program
+        run: ./gate.sh library
       - name: Name the judged tree
         if: github.event_name == 'pull_request'
         id: tree
@@ -92,19 +94,14 @@ jobs:
         working-directory: ${{ env.CARGO_TARGET_DIR }}
         run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
 
-  tests:
+  build:
     needs: proved
     if: ${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
       - name: Install the pinned toolchain
         run: rustup toolchain install
@@ -115,17 +112,57 @@ jobs:
             ~/.cargo/registry
             /home/runner/target
           key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - name: Build the programs that the test parts start
+        run: |
+          ./gate.sh build "$RUNNER_TEMP/programs"
+          cp "$CARGO_TARGET_DIR/debug/hard-eng" "$RUNNER_TEMP/programs/hard-eng"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 1
+          retention-days: 1
+      - name: Keep only the built packages for the next run
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: ${{ env.CARGO_TARGET_DIR }}
+        run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
+
+  tests:
+    needs: [proved, build]
+    if: ${{ !cancelled() && needs.proved.outputs.proved != 'yes' && needs.build.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs
+      - name: Put the program where the tests start it
+        run: |
+          chmod 755 "$RUNNER_TEMP/programs/"*
+          mkdir -p "$CARGO_TARGET_DIR/debug" "$CARGO_TARGET_DIR/tmp"
+          mv "$RUNNER_TEMP/programs/hard-eng" "$CARGO_TARGET_DIR/debug/hard-eng"
       - name: Install the tools that the tests start
-        run: for tool in bun agent-browser fallow; do cargo run --locked -- tools install "$tool"; done
+        run: for tool in bun agent-browser fallow; do "$CARGO_TARGET_DIR/debug/hard-eng" tools install "$tool"; done
       - name: Install the fixture's locked packages
         working-directory: tests/fixtures/ts-workspace
-        run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
+        run: '"$("$CARGO_TARGET_DIR/debug/hard-eng" tools path bun)" install --frozen-lockfile --ignore-scripts'
       - name: Tests of this part
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}
           RULE_CHANGES: ${{ runner.temp }}/rule-changes
           HARD_ENG_TEST_BROWSER: /opt/google/chrome/chrome
-        run: ./gate.sh tests ${{ matrix.part }}/4
+        run: ./gate.sh tests ${{ matrix.part }}/6 "$RUNNER_TEMP/programs"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rule-cases
@@ -133,13 +170,9 @@ jobs:
           if-no-files-found: ignore
           overwrite: true
           retention-days: 1
-      - name: Keep only the built packages for the next run
-        if: steps.cache.outputs.cache-hit != 'true'
-        working-directory: ${{ env.CARGO_TARGET_DIR }}
-        run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
 
   gate:
-    needs: [proved, lint, tests, check, verify]
+    needs: [proved, lint, build, tests, check, verify]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -149,16 +182,18 @@ jobs:
       - name: Every part passed
         env:
           LINT: ${{ needs.lint.result }}
+          BUILD: ${{ needs.build.result }}
           TESTS: ${{ needs.tests.result }}
           CHECK: ${{ needs.check.result }}
           VERIFY: ${{ needs.verify.result }}
           PROVED: ${{ needs.proved.outputs.proved }}
           EVENT: ${{ github.event_name }}
         run: |
-          echo "proved ${PROVED:-not asked}, lint $LINT, tests $TESTS, check $CHECK, verify $VERIFY"
+          echo "proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, check $CHECK, verify $VERIFY"
           wanted=success
           if test "$EVENT" = push && test "$PROVED" = yes; then wanted=skipped; fi
           test "$LINT" = "$wanted"
+          test "$BUILD" = "$wanted"
           test "$TESTS" = "$wanted"
           # The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.
           if test "$EVENT" = push; then exit 0; fi
