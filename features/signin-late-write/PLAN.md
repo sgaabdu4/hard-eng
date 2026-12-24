@@ -1,6 +1,6 @@
 # The sign-in waits for the reopened page's database work and names what the page did not save
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -37,10 +37,10 @@ Authority: Autonomous — the owner's message of 23 Dec 2026, "get all the 220+ 
 
 ## Acceptance + steps
 
-- [ ] Regression: a sign-in whose reopened page writes its database late, but inside the settle limit, saves that record → `tests/test_browser_signin_late.py::test_signin_waits_for_a_late_write_on_the_reopened_page`; fixed file `.hooks/browser_signin.py`
-- [ ] Regression: a sign-in that ends with nothing saved says that nothing was saved in time, and names no wait limit → `tests/test_browser_signin_late.py::test_signin_says_nothing_was_saved_in_time`; fixed file `.hooks/browser_signin.py`
-- [ ] Logic: a page that holds a database open and idle ends no wait at the settle limit → `tests/test_browser_signin_late.py::test_an_idle_database_connection_does_not_slow_the_sign_in`
-- [ ] Logic: a tool step that fails keeps the wait limit message → `tests/test_browser_signin_late.py::test_a_failed_login_step_keeps_the_wait_limit_message`
+- [x] Regression: a sign-in whose reopened page writes its database late, but inside the settle limit, saves that record → `tests/test_browser_signin_late.py::test_signin_waits_for_a_late_write_on_the_reopened_page`; fixed file `.hooks/browser_signin.py`
+- [x] Regression: a sign-in that ends with nothing saved says that nothing was saved in time, and names no wait limit → `tests/test_browser_signin_late.py::test_signin_says_nothing_was_saved_in_time`; fixed file `.hooks/browser_signin.py`
+- [x] Logic: a page that holds a database open and idle ends no wait at the settle limit → `tests/test_browser_signin_late.py::test_an_idle_database_connection_does_not_slow_the_sign_in`
+- [x] Logic: a tool step that fails keeps the wait limit message → `tests/test_browser_signin_late.py::test_a_failed_login_step_keeps_the_wait_limit_message`
 
 The words of the refused sign-in, by the facts that decide them; all else exactly as on the base:
 
@@ -66,8 +66,8 @@ N/A — no screen changes; one command line message and one wait change.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the results come with the last commit of this plan.
+Result: Passed
+Evidence: The new tests failed before the fix (4 failed, 2 passed) and the sign-in, browser, IndexedDB and loading test files passed after it (191 passed). The idle connection test and the failed login test were proved by hand: an open that is counted without end failed the first, and the wait limit words removed failed the second. The quick check passed its 7 gates and reported one plan fault, the second reader that has not run. Dead code, duplicates, declarations, complexity, annotations, types and hot paths passed. The red replay gave no bad result. The hook text tests passed. In the gate speed and GitLab files 95 tests passed and 1 failed, a Stop count of Git commands that also fails on the base. Not checked: macOS, Windows and a real project app. On the joined branch, on `develop` at `3519891d8`: the 160 test files that name a changed module gave 7,646 passed and 10 failed, and the same 10 fail on plain `develop` on this machine. Red replay: 11 candidates, `order: None`, `bad: 0`. Hook cost for session, Stop and guard: "counts head <= base: yes; CPU difference inside the control band: yes". For pre-push there is no verdict, because the security gate of its sample project fails on this machine on the base too. Static at Complete passes. The `rest` shard passes but for source-freshness, whose registry this machine cannot reach. The types gate also passes for macOS.
 E2E: Passed — `browser signin` in a real browser: `tests/test_browser_signin_late.py`, all pass.
 Real service: N/A — no outside service call changes.
 AI calls: N/A — no AI or paid-media calls.
