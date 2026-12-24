@@ -1,5 +1,6 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
+use super::repeats::{Flow, Goes, shared};
 use super::{Branch, Deploy, Deploys, GITLAB_FILE, OTHER, Project, Start, is_production};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -801,64 +802,89 @@ pub(super) fn deploys(project: &Project<'_>, text: &Yaml) -> Deploys {
         None if pipeline.has_foreign_rules => Can::HIDDEN,
         None => Can::NO,
     };
+    let reached = |start: &Start,
+                   default: &str,
+                   sources: &Values,
+                   goes_to: &mut dyn FnMut(&str, &Values, Can)| {
+        let scene = Scene {
+            start,
+            default,
+            variables: &global,
+            sources,
+            read: &read,
+        };
+        let lines = match rules {
+            None if pipeline.has_foreign_rules => vec![Way::of(Can::HIDDEN, &global)],
+            None => vec![Way::of(Can::YES, &global)],
+            Some(rules) => match pipeline.list(rules, 0) {
+                Some(rules) => ways(&rules, &pipeline, &scene),
+                None => vec![Way::of(Can::HIDDEN, &global)],
+            },
+        };
+        for line in lines.iter().filter(|line| line.can != Can::NO) {
+            let scene = Scene {
+                variables: &line.variables,
+                ..scene
+            };
+            let held = |job: &Job| job.ways(&pipeline, limits, &scene);
+            let mut seen: BTreeMap<&str, Can> = BTreeMap::new();
+            for (name, job) in &going {
+                for way in held(job) {
+                    let own = Scene {
+                        variables: &way.variables,
+                        ..scene
+                    };
+                    let mut can = way.can;
+                    // The host makes no pipeline when a job needs one that the pipeline does not hold.
+                    if let Some(needs) = way.needs.as_ref().or(job.needs.as_ref())
+                        && can != Can::NO
+                    {
+                        for need in &needs.names {
+                            let Some((need, other)) = jobs.get_key_value(need) else {
+                                continue;
+                            };
+                            let is_held = seen.entry(need).or_insert_with(|| any(&held(other)));
+                            can = can.and(*is_held);
+                        }
+                        if !needs.is_whole {
+                            can = can.and(Can::HIDDEN);
+                        }
+                    }
+                    goes_to(name, &job.environment(&pipeline, &own), line.can.and(can));
+                }
+            }
+        }
+    };
     for start in starts {
         for default in &defaults {
-            let scene = Scene {
-                start: &start,
-                default,
-                variables: &global,
-                sources: &sources,
-                read: &read,
-            };
-            let lines = match rules {
-                None if pipeline.has_foreign_rules => vec![Way::of(Can::HIDDEN, &global)],
-                None => vec![Way::of(Can::YES, &global)],
-                Some(rules) => match pipeline.list(rules, 0) {
-                    Some(rules) => ways(&rules, &pipeline, &scene),
-                    None => vec![Way::of(Can::HIDDEN, &global)],
-                },
-            };
-            for line in lines.iter().filter(|line| line.can != Can::NO) {
-                let scene = Scene {
-                    variables: &line.variables,
-                    ..scene
-                };
-                let held = |job: &Job| job.ways(&pipeline, limits, &scene);
-                let mut seen: BTreeMap<&str, Can> = BTreeMap::new();
-                for (name, job) in &going {
-                    let mut goes = Can::NO;
-                    for way in held(job) {
-                        let own = Scene {
-                            variables: &way.variables,
-                            ..scene
-                        };
-                        let production = is_production(&job.environment(&pipeline, &own));
-                        let mut can = way.can.and(production);
-                        // The host makes no pipeline when a job needs one that the pipeline does not hold.
-                        if let Some(needs) = way.needs.as_ref().or(job.needs.as_ref())
-                            && can != Can::NO
-                        {
-                            for need in &needs.names {
-                                let Some((need, other)) = jobs.get_key_value(need) else {
-                                    continue;
-                                };
-                                let is_held = seen.entry(need).or_insert_with(|| any(&held(other)));
-                                can = can.and(*is_held);
-                            }
-                            if !needs.is_whole {
-                                can = can.and(Can::HIDDEN);
-                            }
-                        }
-                        goes = goes.or(can);
+            reached(&start, default, &sources, &mut |job, names, can| {
+                deploys.found.push(Deploy {
+                    file: GITLAB_FILE.to_owned(),
+                    job: job.to_owned(),
+                    start: start.clone(),
+                    default: default.clone(),
+                    can: can.and(is_production(names)),
+                });
+            });
+        }
+    }
+    if let Some(flow) = Flow::of(project) {
+        let sources = expr::text(flow.work);
+        let starts = flow.names(&names);
+        for start in starts.iter().flat_map(both).filter(|it| flow.has(it)) {
+            for default in &defaults {
+                reached(&start, default, &sources, &mut |job, names, can| {
+                    for (place, is_there) in shared(names) {
+                        deploys.goes.push(Goes {
+                            file: GITLAB_FILE.to_owned(),
+                            job: job.to_owned(),
+                            place,
+                            start: start.clone(),
+                            default: default.clone(),
+                            can: can.and(is_there),
+                        });
                     }
-                    deploys.found.push(Deploy {
-                        file: GITLAB_FILE.to_owned(),
-                        job: (*name).clone(),
-                        start: start.clone(),
-                        default: default.clone(),
-                        can: line.can.and(goes),
-                    });
-                }
+                });
             }
         }
     }

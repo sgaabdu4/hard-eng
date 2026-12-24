@@ -1,6 +1,7 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
-use super::together::Together;
+use super::repeats::{Flow, Goes, shared};
+use super::together::{self, Together};
 use super::{Branch, Deploy, Deploys, OTHER, Project, Start, WORKFLOWS, is_production};
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value as Yaml;
@@ -20,6 +21,8 @@ pub(super) struct Run<'a> {
     pub(super) start: &'a Start,
     /// The base branch of a request and the branch of a push.
     branch: &'a str,
+    /// The branch that a request comes from, when it is known.
+    head: Option<&'a str>,
     actions: Vec<String>,
     pub(super) default: &'a str,
 }
@@ -115,7 +118,9 @@ impl Run<'_> {
             "ref_type" => known("branch"),
             "base_ref" if is_request => known(self.branch),
             "base_ref" | "head_ref" if !is_request => known(""),
-            "head_ref" => vec![Value::Free],
+            "head_ref" | "event.pull_request.head.ref" if is_request => {
+                self.head.map_or_else(|| vec![Value::Free], known)
+            }
             "ref_protected" => vec![Value::Hidden],
             "event.action" if is_request => self
                 .actions
@@ -756,6 +761,7 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
                         event: &event,
                         start: &start,
                         branch: start.branch().unwrap_or(default),
+                        head: None,
                         actions: actions.clone(),
                         default,
                     };
@@ -786,8 +792,62 @@ pub(super) fn deploys(project: &Project<'_>, files: &Files) -> Deploys {
         }
         let mixed = together.found().into_iter();
         deploys.mixed.extend(mixed.map(|one| (path.clone(), one)));
+        if let Some(flow) = Flow::of(project) {
+            let calls = Calls {
+                files: &workflows,
+                seen: BTreeMap::new(),
+            };
+            deploys
+                .goes
+                .extend(goes(project, flow, &workflow, text, &names, &calls));
+        }
     }
     deploys
+}
+
+/// Each deploy to a shared place by a push to the work branch or a request from it into a release branch.
+fn goes(
+    project: &Project<'_>,
+    flow: Flow<'_>,
+    workflow: &Workflow<'_>,
+    text: &Yaml,
+    named: &BTreeSet<String>,
+    calls: &Calls<'_>,
+) -> Vec<Goes> {
+    let names = flow.names(named);
+    let mut found = Vec::new();
+    for (event, filter) in events(text) {
+        for (start, let_in, actions) in starts(project, &event, filter, &names) {
+            if !flow.has(&start) {
+                continue;
+            }
+            for default in project.defaults(&names) {
+                let run = Run {
+                    event: &event,
+                    start: &start,
+                    branch: start.branch().unwrap_or(flow.work),
+                    head: Some(flow.work),
+                    actions: actions.clone(),
+                    default: &default,
+                };
+                let held = &mut together::Held::new();
+                let places = together::places(workflow, text, &run, &Inputs::new(), calls, held);
+                for place in places {
+                    for (name, _) in shared(&[Value::Text(place.name)]) {
+                        found.push(Goes {
+                            file: workflow.file.to_owned(),
+                            job: place.job.clone(),
+                            place: name,
+                            start: start.clone(),
+                            default: default.clone(),
+                            can: let_in.and(place.can),
+                        });
+                    }
+                }
+            }
+        }
+    }
+    found
 }
 
 fn open_inputs(text: &Yaml) -> Inputs {

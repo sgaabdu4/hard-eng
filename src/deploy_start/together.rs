@@ -2,7 +2,7 @@
 
 use super::expr::{self, Can, Value, Values, World};
 use super::github::{Calls, Inputs, Run, Scene, Workflow};
-use super::{PRODUCTION, Start};
+use super::{MIXED, PRODUCTION, Start};
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value as Yaml;
 
@@ -37,7 +37,7 @@ const OWN: [&str; 11] = [
 /// Stands in the name of a group for a value that is another one in each run.
 const EACH_RUN: &str = "\u{1}";
 
-fn is_shared(place: &str) -> bool {
+pub(super) fn is_shared(place: &str) -> bool {
     let words = place.split(|c: char| !c.is_alphabetic());
     let words: Vec<String> = words.map(str::to_lowercase).collect();
     let has = |all: &[&str]| words.iter().any(|word| all.contains(&word.as_str()));
@@ -108,17 +108,18 @@ fn lock(holder: &Yaml, scene: &Scene<'_>, is_short: bool) -> Option<Lock> {
 }
 
 #[derive(Clone, PartialEq)]
-struct Place {
-    job: String,
-    name: String,
+pub(super) struct Place {
+    pub(super) job: String,
+    pub(super) name: String,
+    pub(super) can: Can,
     /// One for each level that can have a group: the workflow, the job and what it calls.
     locks: Vec<Option<Lock>>,
 }
 
 /// What each called workflow gave in this run.
-type Held = BTreeMap<(String, String), Vec<Place>>;
+pub(super) type Held = BTreeMap<(String, String), Vec<Place>>;
 
-fn places(
+pub(super) fn places(
     workflow: &Workflow<'_>,
     text: &Yaml,
     run: &Run<'_>,
@@ -134,7 +135,8 @@ fn places(
         .collect();
     let mut found = Vec::new();
     for (job, body) in &workflow.jobs {
-        if !runs.get(job).is_some_and(|can| can.yes) {
+        let can = runs.get(job).copied().unwrap_or(Can::HIDDEN);
+        if can == Can::NO {
             continue;
         }
         let scene = Scene::of(run, inputs, body);
@@ -142,16 +144,22 @@ fn places(
             lock(text, &scene, false),
             lock(body, &scene, needed.contains(job)),
         ];
-        for value in super::github::environment(body)
+        let names = super::github::environment(body)
             .map(|it| super::github::written(it, &scene))
-            .unwrap_or_default()
-        {
+            .unwrap_or_default();
+        let can = if names.len() > 1 {
+            can.and(Can::FREE)
+        } else {
+            can
+        };
+        for value in names {
             if let Value::Text(name) = value
                 && is_shared(&name)
             {
                 found.push(Place {
                     job: job.clone(),
                     name,
+                    can,
                     locks: own.to_vec(),
                 });
             }
@@ -178,6 +186,7 @@ fn places(
                 let place = Place {
                     job: job.clone(),
                     name: inner.name,
+                    can: can.and(inner.can),
                     locks: own.iter().cloned().chain(inner_locks).collect(),
                 };
                 if !found.contains(&place) {
@@ -210,6 +219,7 @@ pub(super) struct Together(BTreeMap<String, BTreeMap<(String, String), Seen>>);
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Mixed {
+    pub(super) rule: &'static str,
     pub(super) job: String,
     pub(super) by: String,
     pub(super) is_sure: bool,
@@ -228,7 +238,8 @@ impl Together {
             return;
         }
         let world = self.0.entry(run.default.to_owned()).or_default();
-        for place in places(workflow, text, run, inputs, calls, &mut Held::new()) {
+        let all = places(workflow, text, run, inputs, calls, &mut Held::new());
+        for place in all.into_iter().filter(|place| place.can.yes) {
             let seen = world.entry((place.job, place.name)).or_default();
             for (at, lock) in place.locks.iter().enumerate() {
                 let level = seen.levels.entry(at).or_default();
@@ -266,6 +277,7 @@ impl Seen {
         let mut found = Vec::new();
         let mut add = |by: String, is_sure: bool| {
             found.push(Mixed {
+                rule: MIXED,
                 job: job.to_owned(),
                 by,
                 is_sure,
