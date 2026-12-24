@@ -1,5 +1,6 @@
 mod git;
 mod host;
+mod kill;
 mod options;
 mod shell;
 mod values;
@@ -67,6 +68,9 @@ pub fn refusal_at(command: &str, place: &Place) -> Option<String> {
         }
         texts.extend(reading.quoted.iter().cloned());
         for call in &reading.calls {
+            if let Some(refusal) = kill::judge(&reading, call) {
+                return Some(refusal.text());
+            }
             for made in values::calls(&reading, call, &mut left) {
                 match judge(made, base, &mut texts) {
                     Some(Refusal::Merge(_)) if !(place.is_project)() => {}

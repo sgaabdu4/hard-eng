@@ -20,6 +20,7 @@ const DELETE_UNNAMED: &str = "deletes branches, and the command does not name ea
 const MERGE: &str = "merges directly";
 const RULES: &str = "changes the branch rules of the host";
 const HIDDEN: &str = "cannot read";
+const KILL: &str = "picks processes by their name";
 const WAIT: &str = "can hold your turn for 30 seconds or more";
 const UNREAD: &str = "cannot read the part of this command";
 
@@ -1482,6 +1483,10 @@ fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
             "`glab mr merge` merges directly. Leave the merge to the person.",
         ),
         (
+            "pkill node",
+            "This `pkill` picks processes by their name, so it can stop a program of another agent. Stop the program that you started by its PID: `<command> & pid=$!`, then `kill \"$pid\"`.",
+        ),
+        (
             "gh pr $x",
             "The guard cannot read the gh subcommand in this command, because a variable or a substitution stands in its place. Write the word itself.",
         ),
@@ -1493,6 +1498,92 @@ fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
         );
     }
     Ok(())
+}
+
+#[test]
+fn a_kill_by_name_is_refused_and_one_by_number_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "pkill node",
+            "pkill -f 'bun run dev'",
+            "pkill -9 -f vite || true",
+            "pkill -HUP nginx",
+            "pkill -TSTP node",
+            "pkill -u \"$USER\"",
+            "sudo pkill -f \"$ROOT/server\"",
+            "npm test; pkill -f vitest",
+            "bash -c 'pkill node'",
+            "ls | xargs pkill",
+            "killall node",
+            "killall -9 'Google Chrome'",
+            "kill $(pgrep -f vite)",
+            "kill -9 $(pgrep node) 2>/dev/null",
+            "kill \"$(pgrep -f vite)\"",
+            "kill `pgrep -f vite`",
+            "kill $(pidof node)",
+            "kill $(ps aux | grep '[v]ite' | awk '{print $2}')",
+            "kill $(ps aux | awk '/vite/ {print $2}')",
+            "pgrep -f vite | xargs kill",
+            "pgrep -f vite | xargs -r kill -9",
+            "pgrep -f vite | xargs -I{} kill {}",
+            "ps aux | grep vite | grep -v grep | awk '{print $2}' | xargs kill -9",
+            "PID=$(pgrep -f vite); kill $PID",
+            "PID=$(pgrep -f vite)\nif [ -n \"$PID\" ]; then kill \"$PID\"; fi",
+            "for p in $(pgrep node); do kill $p; done",
+            "pgrep node | while read -r p; do kill \"$p\"; done",
+        ],
+        Some(KILL),
+    );
+    rows.extend(all(
+        &[
+            "pkill -P $$",
+            "pkill -P 12345",
+            "pkill -P \"$server_pid\"",
+            "pkill -P12345",
+            "pkill -TERM -P 12345",
+            "pkill -STOP -P 12345",
+            "pkill -9 -P 12345 node",
+            "pkill --parent 12345",
+            "pkill --parent=12345",
+            "pkill -g 0",
+            "pkill -F server.pid",
+            "pkill -0 node",
+            "pkill --help",
+            "killall -l",
+            "killall -s 0 node",
+            "kill $(ps h -o pid -t pts/3)",
+            "pgrep -f vite | { cat; kill 5; }",
+            "kill $(pgrep -P $$)",
+            "pgrep -P \"$pid\" | xargs kill",
+            "kill 123",
+            "kill \"$pid\"",
+            "kill -9 \"$pid\" 2>/dev/null || true",
+            "kill -- -123",
+            "kill %1",
+            "kill -0 $(pgrep node)",
+            "kill -l",
+            "kill $(cat server.pid)",
+            "kill $(jobs -p)",
+            "kill $(lsof -ti:3000)",
+            "lsof -ti:3000 | xargs kill -9",
+            "kill $(ps -o pid= --ppid $$ | grep 1)",
+            "server & pid=$!; sleep 2; kill $pid",
+            "PID=$(pgrep x); PID=$!; kill $PID",
+            "pgrep -f vite",
+            "if pgrep -f vite; then echo up; else kill \"$pid\"; fi",
+            "pgrep -fl vite | head; kill 5",
+            "ps aux | grep vite",
+            "pgrep vite | xargs -I{} ps -p {}",
+            "rg pkill src",
+            "echo 'pkill node'",
+            "command -v pkill",
+            "cat > stop.sh <<'EOF'\npkill node\nEOF",
+            "trap 'kill $pid' EXIT",
+            "npm run kill",
+        ],
+        None,
+    ));
+    judge("kill", &rows)
 }
 
 #[test]
@@ -1625,6 +1716,7 @@ fn outside_a_project_only_a_merge_is_not_refused() {
         ("git push --force origin main", BASE),
         ("gh pr merge 5; git push --no-verify", SKIP),
         ("gh api -X DELETE repos/a/b/rulesets/7", RULES),
+        ("pkill node", KILL),
         ("sleep 60", WAIT),
     ] {
         assert!(judged(command, false).contains(part), "{command}");
