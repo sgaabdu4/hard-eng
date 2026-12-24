@@ -20,10 +20,18 @@ pub(crate) fn names_playwright<'a>(
     files: impl IntoIterator<Item = &'a String>,
     read: impl Fn(&str) -> Option<String>,
 ) -> bool {
+    names(files, read, PLAYWRIGHT)
+}
+
+pub(crate) fn names<'a>(
+    files: impl IntoIterator<Item = &'a String>,
+    read: impl Fn(&str) -> Option<String>,
+    package: &str,
+) -> bool {
     files
         .into_iter()
         .filter(|file| file.rsplit('/').next() == Some("package.json") && !has_modules_folder(file))
-        .any(|file| read(file).is_some_and(|text| text.contains(PLAYWRIGHT)))
+        .any(|file| read(file).is_some_and(|text| text.contains(package)))
 }
 
 /// The files of `tests` whose `test` comes from Playwright: from the package itself, or by relative paths through helper files.

@@ -181,7 +181,51 @@ pub(crate) fn unnamed_configs<'a>(
 
 pub(crate) fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bool {
     let is_foreign = crate::foreign::is_foreign(&loaded.root, path);
-    counted(packages, path) && !is_foreign && !loaded.tool_configs.contains(path)
+    counted(packages, path)
+        && !is_foreign
+        && !loaded.tool_configs.contains(path)
+        && !loaded
+            .untested()
+            .iter()
+            .any(|(_, files)| files.contains(path))
+}
+
+pub(crate) type Untested = [(&'static str, BTreeSet<String>); 2];
+
+/// The changed scripts that need no test, by cause. A header that this change puts above old code frees nothing.
+pub(crate) fn untested(loaded: &Loaded) -> Untested {
+    let is_generated = |path: &str, text: Option<Vec<u8>>| {
+        text.and_then(|bytes| String::from_utf8(bytes).ok())
+            .is_some_and(|text| crate::rules::is_generated(path, &text))
+    };
+    let was_generated = |path: &str| match git::file_at(&loaded.root, &loaded.base, path) {
+        Ok(None) => true,
+        Ok(text) => is_generated(path, text),
+        Err(_) => false,
+    };
+    let is_story = |path: &str| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        name.contains(".stories.") && loaded.names("storybook")
+    };
+    let mut found = [
+        ("written by a tool", BTreeSet::new()),
+        ("stories of Storybook", BTreeSet::new()),
+    ];
+    let [(_, generated), (_, stories)] = &mut found;
+    for change in &loaded.changes {
+        let path = change.path.as_str();
+        if change.deleted || !tsc::is_source(path) || has_modules_folder(path) {
+            continue;
+        }
+        if is_story(path) {
+            stories.insert(path.to_owned());
+        } else if is_generated(path, git::read_project_file(&loaded.root, path))
+            && was_generated(path)
+        {
+            generated.insert(path.to_owned());
+        }
+    }
+    found
 }
 
 pub fn counted(packages: &BTreeSet<&str>, path: &str) -> bool {
