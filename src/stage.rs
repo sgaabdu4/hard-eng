@@ -97,6 +97,7 @@ pub enum Reason {
     OtherWorkflow,
     OtherJob,
     OtherTree,
+    OtherBase,
     OlderAttempt,
     ZeroAttempt,
     NotSuccess,
@@ -132,6 +133,7 @@ impl Reason {
             Reason::OtherWorkflow => "other-workflow",
             Reason::OtherJob => "other-job",
             Reason::OtherTree => "other-tree",
+            Reason::OtherBase => "other-base",
             Reason::OlderAttempt => "older-attempt",
             Reason::ZeroAttempt => "zero-attempt",
             Reason::NotSuccess => "not-success",
@@ -262,6 +264,10 @@ pub fn trust(now: &Now, job: &JobSpec, prior: &Prior) -> Result<(), Reason> {
     check(*attempt == witness.newest_attempt, Reason::ForgedWriter)?;
     check(record.result == Outcome::Success, Reason::NotSuccess)?;
     check(record.subject.tree == now.tree, Reason::OtherTree)?;
+    check(
+        job.class != Class::Diff || record.subject.base == now.base,
+        Reason::OtherBase,
+    )?;
     check(record.inputs == wanted, Reason::OtherInputs)?;
     check(!job.scope.is_empty(), Reason::EmptyScope)?;
     let Some(host_scope) = &witness.scope else {
