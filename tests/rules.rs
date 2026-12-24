@@ -949,3 +949,41 @@ fn a_sentence_of_a_person_that_names_a_tool_does_not_mark_the_file_as_generated(
         assert!(!is_generated(path, &format!("{header}\n")), "{header}");
     }
 }
+
+#[test]
+fn a_secret_is_seen_in_an_expression_whose_text_holds_braces() -> Result<(), String> {
+    let engine = Engine::embedded()?;
+    let is_found = |value: &str| -> Result<bool, String> {
+        let source = format!(
+            "jobs:\n  suite:\n    env:\n      SAMPLE: {value}\n    steps:\n      - uses: actions/upload-artifact@v4\n        if: failure()\n        with:\n          path: test-results\n"
+        );
+        let (hits, partial) = engine
+            .scan([(".github/workflows/ci.yml", source.as_str())])?
+            .into_parts();
+        assert!(partial.is_empty(), "{value}");
+        let rule = Some("workflow-secret-upload");
+        Ok(hits.iter().any(|hit| hit.rule.as_deref() == rule))
+    };
+    for (secret, is_secret) in [
+        ("secrets.SAMPLE", true),
+        ("secrets['SAMPLE']", true),
+        ("toJSON(secrets)", true),
+        ("github.sha", false),
+    ] {
+        for wrapper in [
+            "${{ @ }}",
+            "${{ format('{0}', @) }}",
+            r#"${{ format('{{"key":"{0}"}}', @) }}"#,
+            "${{ @ || 'it''s }} or {' }}",
+            "${{ format('${{ {0} }}', @) }}",
+            "${{ format('}} {0}', @) }} and ${{ github.ref }}",
+        ] {
+            let value = wrapper.replace('@', secret);
+            assert_eq!(is_found(&value)?, is_secret, "{value}");
+        }
+    }
+    assert!(!is_found(
+        "${{ format('{0}', github.sha) }} secrets.SAMPLE"
+    )?);
+    Ok(())
+}
