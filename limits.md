@@ -319,6 +319,22 @@
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart app. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away, such as a root `package.json` without `workspaces` in a Dart app, blocks once in a session.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
 
+## Questions and answers
+
+- A record of an answer is evidence and not proof. Another program of the same user can write such a file or start the hook with made-up input. The guard refuses the plain forms of that in a shell command, and sees none of it in a script file or in a tool that edits files. A yes that has to hold against a forger comes from a review on the host by a login that no agent has.
+- The hook sees the words of the person, not what the person read. When the agent shows another text than the one that `hard-eng ask` printed, the yes is stored for the stored question. The record holds that question, so a reader can compare.
+- A client that an agent starts, such as `claude -p` or `codex exec`, fires the same event as a message of the person. The guard refuses it with a phrase of agreement or an id in its words. It does not see words from a pipe, a bare number or a phrase of refusal.
+- Claude Code gives a scheduled prompt in the same event as a typed one, with no field that tells them apart. The hook compares it with the tool calls in the transcript of the session. It does not see a task that another session scheduled, or a transcript that cannot be read. No such comparison is made for Codex.
+- The known notices are a closed list. A notice in another form is stored as an unclear answer, which approves nothing.
+- Antigravity has no event for a message of the person. Its events carry the field `lastUserInput`, which does not say who wrote it or when, so the hook does not read it. A question that is asked in Antigravity is answered in Claude Code or Codex with its id.
+- `hard-eng ask` knows its session from `CLAUDE_CODE_SESSION_ID`, or from `CODEX_SESSION_ID` or `CODEX_THREAD_ID`. The names for Codex come from its source and are not on its documentation page. With none of them, or with those of both clients, only an answer with the id counts.
+- The phrases are English. A person who writes in another language answers with the number.
+- When the VS Code extension puts the open file or the selected text before a message, the message is not a clear answer. The question tool still works there.
+- A message is kept up to 4,000 characters, and 20 unclear messages for each question. The files stay until a person removes them. They hold what the person typed while a question was open.
+- When the project folder moves, its answers are not found, because the project is known by the path of its Git common folder. Another clone has its own answers.
+- An input that the hook cannot read ends with exit code 2. For a message of the person, Claude Code and Codex then hold the message back and show the reason.
+- `hard-eng ask --standing-off` needs no word of the person, because it only takes a permission away.
+
 ## Dart tests, coverage and format
 
 - No Flutter run has been made. The report reader, the start flags, the branch lines of its coverage, the absolute test file paths, the place of a `testWidgets` test and the relative coverage paths follow the JSON reporter protocol and the `flutter_tools` source. The Dart cases are recorded from Dart 3.14.5 with test 1.34.0.

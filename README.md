@@ -367,7 +367,7 @@ The whole input is checked before any decision. If a required string is empty, i
 - Limit: an unreadable CLAUDE file gets the advice to make it readable, and the next run can then refuse it for its content.
 - The rule files, the CLAUDE files, the hook files and the folders `.claude`, `.codex` and `.agents` may not be links. The root may be a link, or be below one. Install never writes through a link and never reads a rule file through one.
 - The CLAUDE files pass by their exact bytes. `CLAUDE.md` passes when its whole content is `@AGENTS.md` or `@./AGENTS.md`, with at most one LF or CRLF after it. `.claude/CLAUDE.md` passes in the same way with `@../AGENTS.md`. `CLAUDE.local.md` passes when its first line is exactly `@AGENTS.md` or `@./AGENTS.md`; any bytes may follow that line, and they stay private.
-- In a hook file, install writes only its own three groups. Every other setting and group stays, and so do their bytes, except that a list or object that gets a new entry can be set on more lines, and that a changed file gets LF line ends. A second run changes nothing. An own group in another form (another timeout or matcher, a path before `hard-eng hook`, or `hook` in `args`) is replaced in its place, and a second own group is removed. A handler of the person in the same group stays. A command is Hard Eng's own only when it is an optional path, `hard-eng` and `hook`, and nothing else. Every other command in which the shell starts `hard-eng hook`, also through a program that the guard looks through, such as `env`, is a wrapper of the person: it stays as it is, and install then leaves no own group for that event. A program name that is built at run time (`$H hook`) does not count. For `PreToolUse` this counts only when the matcher, or a part of it between `|` signs, is empty, `*`, `.*` or the shell tool of the client, and for `SessionStart` only when it is empty, `*` or `.*`. The command of another hook stays as it is written, in each spelling of its folder.
+- In a hook file, install writes only its own groups, one for each event. Every other setting and group stays, and so do their bytes, except that a list or object that gets a new entry can be set on more lines, and that a changed file gets LF line ends. A second run changes nothing. An own group in another form (another timeout or matcher, a path before `hard-eng hook`, or `hook` in `args`) is replaced in its place, and a second own group is removed. A handler of the person in the same group stays. A command is Hard Eng's own only when it is an optional path, `hard-eng` and `hook`, and nothing else. Every other command in which the shell starts `hard-eng hook`, also through a program that the guard looks through, such as `env`, is a wrapper of the person: it stays as it is, and install then leaves no own group for that event. A program name that is built at run time (`$H hook`) does not count. For `PreToolUse` this counts only when the matcher, or a part of it between `|` signs, is empty, `*`, `.*` or the shell tool of the client, for `PostToolUse` in the same way with `AskUserQuestion`, and for `SessionStart` only when it is empty, `*` or `.*`. The command of another hook stays as it is written, in each spelling of its folder.
 - In `.agents/hooks.json` the own entries stand under the name `hard-eng`, and an own command under another name moves there. Install refuses the file when `enabled` of `hard-eng` is false. A wrapper under a name with `enabled: false` does not count.
 - Install refuses a hook file, and changes no file, for: text that is not one strict JSON object (a comment, a comma after a last item, a name that stands two times in one object); a byte order mark; bytes that are not UTF-8; a `hooks` value of another shape; `"disableAllHooks": true` in `.claude/settings.json`; and a hook that runs `hard-eng.py`, `failures.py`, `polling.py` or `previews.py` in a `.hooks` folder, which is an older Hard Eng and has to go first.
 - Install refuses, and changes no file, for: a link or a folder in place of a rule file or a CLAUDE file; a link or a file in place of `.claude`, `.codex` or `.agents`; a rule file (`AGENTS.md` or `AGENTS.override.md`) that is not UTF-8 or that starts with a byte order mark; a lone, doubled or reversed marker line; a block below line 1; other text beside the start marker at line 1; a block whose text does not match the digest in its end marker; a CLAUDE file that does not pass; a file that changed while install ran. Each refusal ends with `Next step:` and the command as it was given.
@@ -375,7 +375,7 @@ The whole input is checked before any decision. If a required string is empty, i
 
 ## Agent hooks
 
-Install writes one command, `hard-eng hook`, for three events of [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks) and [Antigravity](https://antigravity.google/docs/hooks): `SessionStart` and `PreToolUse` with a timeout of 10 seconds, and `Stop` with a timeout of 20 seconds. The matcher of `PreToolUse` is `Bash`, and `run_command` for Antigravity. `SessionStart` has no matcher, so it runs for each source. `hard-eng` has to be on the `PATH` of the client. The command reads the JSON of the event on standard input and acts by `hook_event_name`. Another event or another tool gets no answer. Input that is not such JSON ends with exit code 2 and the reason on standard error.
+Install writes one command, `hard-eng hook`, for events of [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks) and [Antigravity](https://antigravity.google/docs/hooks): `SessionStart` and `PreToolUse` with a timeout of 10 seconds, and `Stop` with a timeout of 20 seconds. Claude Code and Codex also get `UserPromptSubmit`, and Claude Code gets `PostToolUse` with the matcher `AskUserQuestion`, each with a timeout of 10 seconds. The matcher of `PreToolUse` is `Bash`, and `run_command` for Antigravity. `SessionStart` has no matcher, so it runs for each source. `hard-eng` has to be on the `PATH` of the client. The command reads the JSON of the event on standard input and acts by `hook_event_name`. Another event or another tool gets no answer. Input that is not such JSON ends with exit code 2 and the reason on standard error.
 
 Claude Code and Codex use the same fields and accept the same answers:
 
@@ -384,6 +384,8 @@ Claude Code and Codex use the same fields and accept the same answers:
 | Guard | `hook_event_name`, `cwd`, `tool_name` (`Bash` in both), `tool_input.command`, `tool_input.run_in_background` (Claude Code) | `hookSpecificOutput` with `permissionDecision: "deny"` and `permissionDecisionReason` |
 | Turn end | `hook_event_name`, `cwd`, `session_id`, `stop_hook_active`, and `background_tasks` of Claude Code | `decision: "block"` with `reason`, or `systemMessage` |
 | Session start | `hook_event_name`, `cwd`, `session_id`, `source` | `hookSpecificOutput` with `additionalContext` |
+| Message of the person | `hook_event_name`, `cwd`, `session_id`, `prompt`, `transcript_path`, `agent_id`, `turn_id` (Codex) | `hookSpecificOutput` with `additionalContext` |
+| Question tool (Claude Code) | `hook_event_name`, `cwd`, `session_id`, `tool_name` (`AskUserQuestion`), `tool_response` with `questions`, `answers` and `annotations`, `transcript_path` | `hookSpecificOutput` with `additionalContext` |
 
 Antigravity has its own form. An event with the field `hookEventName` is read in this form:
 
@@ -422,6 +424,7 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 - staging without a path: `git add -A`, `git add .`, `git add -u`, `git commit -a` and `git stash -u`, because each also takes the changes of another agent in the folder. A named path passes. So does a command that makes the repository itself with `git init`, `git clone` or `git worktree add`, that goes to a folder for temporary files, or that sets `GIT_INDEX_FILE`;
 - a deploy or a change of production settings with `supabase`, `vercel`, `netlify`, `firebase`, `wrangler`, `fly`, `eas`, `fastlane`, `terraform`, `kubectl` or `gh secret set`, also through a package runner such as `npx`. `src/guard/deploy.rs` holds the list. `--dry-run`, `--help` and local forms pass;
 - a wait in the foreground: a `sleep` of 30 seconds or more, and a loop in which one `sleep` can come to more than 60 seconds over all rounds. A command in the background (`&`, or `run_in_background: true`) and one under `timeout` of less than 30 seconds pass;
+- an answer in the name of the person: `hard-eng hook`, a write into the `answers` folder of the data folder, and `claude` or `codex` with words that are an agreement or start with the id of a question. Reading the folder passes;
 - a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;
 - a part that the grammar cannot read, when it holds `git`, `gh` or `glab` and after it a word that one of these refusals can follow from.
 
@@ -432,6 +435,44 @@ The guard stops a mistake, not a person who wants to get past it: see [limits.md
 Time for one command, from the start of the process to its end, with a release build on Linux x86-64 with 4 processors, three sets of 20 runs each: a command that is no push has a median of at most 2.4 ms and a worst run of 3.6 ms. A force push to a named branch, where the guard asks Git for the base branch, has a median of at most 4.0 ms and a worst run of 4.9 ms.
 
 Time for the other events, on a machine of the same kind that also ran other work, three sets of 20 runs each, with the TypeScript workspace of the tests and 1,574 installed files: a session start has a median of at most 38 ms and a worst run of 48 ms. A turn end with the tree of the session's start has a median of at most 28 ms. A turn end with the inputs of the last one has a median of at most 38 ms and a worst run of 84 ms, after a pass and after a failure.
+
+## Questions and answers
+
+A yes counts only as a record of the person's own answer. `hard-eng ask` stores a question, and only the hook stores an answer, from the event in which the client gives the person's words. An agent cannot give an answer as an argument.
+
+`hard-eng ask` reads one question as JSON on standard input, and `hard-eng ask <file>` from a file:
+
+```json
+{
+  "act": "skip:real-service",
+  "scope": "this task",
+  "question": "Skip the run against the real service?",
+  "options": [
+    { "label": "Yes", "consequence": "The change ships without that run." },
+    { "label": "No", "consequence": "The task waits for the service." }
+  ],
+  "recommended": 2,
+  "kind": "act"
+}
+```
+
+- `act` is what the yes covers, and `scope` is where it holds. `recommended` is the number of an option, from 1.
+- `kind` is `act` or `choice`, and `act` when it is absent. In an act, the label of option 1 starts with `Yes`, and no other label does. In a choice, no label starts with yes or no.
+- The command prints an id and the text for the person, with numbers and the mark `(recommended)`. The id comes from the content, so the same question finds its answer and is not asked again. `hard-eng ask --id <id>` prints the text again.
+
+**Reader.** A message is a clear answer when it is only the number, the exact label, or one of the phrases of agreement or refusal in `src/approval/reader.rs`, also after the id (`3f2a91bc 2`). Case, commas and a full stop or exclamation mark at the end do not count. An agreement means option 1 of an act and the recommended option of a choice. Every other message to a session with one open question is stored word for word as unclear and approves nothing; the question stays open. With more than one open question in the session, an answer needs the id, and the agent gets one line that says so. An answer with the id counts from each session of the project, also when the question has an answer already. The newest answer holds.
+
+**Who speaks.** An event with `agent_id` is not read. A message that starts with a tag (`<task-notification>`, `<cross-session-message>`, `<system-reminder>`) or with a known notice of another session or agent is not stored. A message with the same words as the `prompt` of a tool call in the transcript of Claude Code, such as a scheduled task, is not stored, and the agent gets a line that says so. A message that the person types during a turn arrives in the same event: this was seen in a run of Claude Code 2.1.357, and is so in the source of Codex.
+
+**Question tool.** In Claude Code, `AskUserQuestion` answers a stored question when its text and its labels are those of the question. Only `tool_response` is read, never the input that the agent wrote. An answer with a note of the person is unclear.
+
+**Record.** Each answer is one file with mode 0600 in `answers/<project>` of the data folder. It holds the id, act, scope, option, exact words, time, client, session and the digest of the question. `<project>` is the digest of the Git common folder, so each worktree and session of the clone reads it. An answer does not count for a question with another text, act or scope. When a later question has the same act and scope, only that one counts. A damaged file is named and approves nothing.
+
+**Reading.** `hard-eng answers` lists each answer and each open question, the newest first, and `--find <words>` only those that hold all the words. `hard-eng answers --id <id>` and `hard-eng answers --act <act> --scope <scope>` print one line and end with 0 for a yes and for a chosen option of a choice, and with 1 for everything else.
+
+**Standing answer.** `hard-eng ask --standing` asks "Take the recommended option from now on?". After a yes, `hard-eng ask` takes the recommended option of each new `choice` in this project and prints `taken: recommended, by the standing answer of <date>`. The record says that a rule took it and holds no words of the person. An `act` is always asked. `hard-eng ask --standing-off` ends it.
+
+Time, with a release build on Linux x86-64 with 4 processors that also ran other work, three sets of 20 runs each, and 300 stored answers: a message with no open question has a median of at most 4.0 ms and a worst run of 7.7 ms, and starts no program. `hard-eng answers --find` has a median of at most 12 ms.
 
 ## Workflows
 
