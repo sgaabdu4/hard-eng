@@ -3957,6 +3957,8 @@ fn the_requests_of_a_commit_are_read_with_their_heads_bases_and_merge_times()
 
 const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1";
 const UPLOAD: &str = "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9";
+const CACHED: &str = "~/.cargo/registry\n/home/runner/target\n";
+const BUN_INSTALL: &str = "\"$(cargo run --locked --quiet --manifest-path \"$GITHUB_WORKSPACE/Cargo.toml\" -- tools path bun)\" install --frozen-lockfile --ignore-scripts";
 const STAGE_LINE: &str = "cargo run --locked --quiet -- stage --root tests/fixtures/ts-workspace --base \"$BEFORE\" --base-branch rebuild/from-scratch --keep \"$RUNNER_TEMP/stage-replies\"";
 
 fn workflow() -> Result<Value, Box<dyn Error>> {
@@ -3972,20 +3974,22 @@ fn base_workflow() -> Value {
         json!({"name": "Install the pinned toolchain", "run": "rustup toolchain install"});
     let tools =
         json!({"name": "Install the pinned tools", "run": "cargo run --locked -- tools install"});
-    let bun = "\"$(cargo run --locked --quiet --manifest-path \"$GITHUB_WORKSPACE/Cargo.toml\" -- tools path bun)\" install --frozen-lockfile --ignore-scripts";
     let download = json!({
         "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
         "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
     });
     let keep = json!({
         "name": "Keep only the built packages for the next run",
-        "run": "rm -rf target/debug/build/hard-eng target/debug/incremental target/debug/*hard?eng* target/tmp"
+        "if": "steps.cache.outputs.cache-hit != 'true'",
+        "working-directory": "${{ env.CARGO_TARGET_DIR }}",
+        "run": "rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp"
     });
     let cache = |kind: &str| {
         json!({
             "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+            "id": "cache",
             "with": {
-                "path": "~/.cargo/registry\ntarget\n",
+                "path": CACHED,
                 "key": format!("{kind}-${{{{ runner.os }}}}-${{{{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}}}")
             }
         })
@@ -4006,7 +4010,7 @@ fn base_workflow() -> Value {
             "group": "ci-${{ github.event.pull_request.number || github.ref }}",
             "cancel-in-progress": true
         },
-        "env": {"CARGO_INCREMENTAL": 0},
+        "env": {"CARGO_INCREMENTAL": 0, "CARGO_TARGET_DIR": "/home/runner/target"},
         "jobs": {
             "lint": {
                 "runs-on": "ubuntu-24.04",
@@ -4031,7 +4035,7 @@ fn base_workflow() -> Value {
                     {
                         "name": "Install the fixture's locked packages",
                         "working-directory": "tests/fixtures/ts-workspace",
-                        "run": bun
+                        "run": BUN_INSTALL
                     },
                     {
                         "name": "Tests of this part",
@@ -4116,7 +4120,7 @@ fn base_workflow() -> Value {
                     {
                         "name": "Install the project's locked packages without lifecycle scripts",
                         "working-directory": "tests/fixtures/ts-workspace",
-                        "run": bun
+                        "run": BUN_INSTALL
                     },
                     {
                         "name": "Run the command",
@@ -4128,7 +4132,7 @@ fn base_workflow() -> Value {
                         "uses": UPLOAD,
                         "with": {
                             "name": "records-${{ matrix.command }}-${{ github.run_attempt }}",
-                            "path": "${{ runner.temp }}/records/**/*.json",
+                            "path": "${{ runner.temp }}/records/**/*.json\n${{ runner.temp }}/records/**/lcov.info\n",
                             "if-no-files-found": "ignore",
                             "retention-days": 14
                         }
@@ -4153,14 +4157,14 @@ fn every_job_but_the_stage_job_is_the_base_job_in_every_key() -> Result<(), Box<
 }
 
 #[test]
-fn the_stage_job_runs_only_on_a_base_push_with_read_rights_ten_minutes_and_no_power_to_fail()
+fn the_stage_job_runs_only_on_a_base_push_with_read_rights_a_time_limit_and_no_power_to_fail()
 -> Result<(), Box<dyn Error>> {
     assert_eq!(
         workflow()?["jobs"]["stage"],
         json!({
             "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
             "runs-on": "ubuntu-24.04",
-            "timeout-minutes": 10,
+            "timeout-minutes": 16,
             "continue-on-error": true,
             "permissions": {"contents": "read", "actions": "read", "pull-requests": "read"},
             "steps": [
@@ -4173,6 +4177,25 @@ fn the_stage_job_runs_only_on_a_base_push_with_read_rights_ten_minutes_and_no_po
                     "name": "Install the pinned toolchain",
                     "timeout-minutes": 2,
                     "run": "rustup toolchain install"
+                },
+                {
+                    "uses": "actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+                    "timeout-minutes": 1,
+                    "with": {
+                        "path": CACHED,
+                        "key": "tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}"
+                    }
+                },
+                {
+                    "name": "Install the pinned tools",
+                    "timeout-minutes": 4,
+                    "run": "cargo run --locked -- tools install"
+                },
+                {
+                    "name": "Install the project's locked packages without lifecycle scripts",
+                    "timeout-minutes": 1,
+                    "working-directory": "tests/fixtures/ts-workspace",
+                    "run": BUN_INSTALL
                 },
                 {
                     "name": "Print the stage list",
@@ -4211,10 +4234,10 @@ fn each_stage_step_has_its_own_time_limit_and_the_step_limits_sum_strictly_under
         .iter()
         .map(|step| step["timeout-minutes"].as_u64())
         .collect();
-    assert_eq!(limits, vec![Some(1), Some(2), Some(5), Some(1)]);
+    assert_eq!(limits, [1, 2, 1, 4, 1, 5, 1].map(Some));
     let sum: u64 = limits.iter().flatten().sum();
     let job_limit = job["timeout-minutes"].as_u64().ok_or("no job limit")?;
-    assert_eq!(job_limit, 10);
+    assert_eq!(job_limit, 16);
     assert!(
         sum < job_limit,
         "the step limits sum to {sum}, which is not strictly under the job limit {job_limit}"
@@ -4225,8 +4248,12 @@ fn each_stage_step_has_its_own_time_limit_and_the_step_limits_sum_strictly_under
 #[test]
 fn the_stage_words_of_the_workflow_pass_the_flag_reader() -> Result<(), Box<dyn Error>> {
     let file = workflow()?;
-    let line = file["jobs"]["stage"]["steps"][2]["run"]
-        .as_str()
+    let line = file["jobs"]["stage"]["steps"]
+        .as_array()
+        .ok_or("no stage steps")?
+        .iter()
+        .filter_map(|step| step["run"].as_str())
+        .find(|line| line.contains("-- stage "))
         .ok_or("no stage line")?;
     let words: Vec<&str> = line.split(' ').map(|word| word.trim_matches('"')).collect();
     let start = words
