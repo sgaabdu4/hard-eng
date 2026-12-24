@@ -130,6 +130,7 @@ pub(super) fn rises(old: &str, new: &str, signs: &[&str]) -> Result<(), String> 
 
 pub(super) const SIGNS: [&str; 3] = ["^", "~", ">="];
 
+#[derive(PartialEq)]
 enum Bound {
     From(Version),
     After(Version),
@@ -275,6 +276,11 @@ fn one_range(text: &str) -> Option<Vec<Bound>> {
         }
     }
     waiting.is_empty().then_some(found)
+}
+
+/// If two texts of one range without `||` hold the same versions by their bounds.
+pub(super) fn same_range(one: &str, other: &str) -> bool {
+    one_range(one).is_some_and(|one| one_range(other) == Some(one))
 }
 
 /// If the version is in the range of npm, or none for a range that is not understood. A

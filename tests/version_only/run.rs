@@ -205,3 +205,30 @@ fn a_package_that_is_too_young_is_refused_by_its_job_and_not_by_the_judge() -> F
     }
     Ok(())
 }
+
+#[test]
+fn a_lock_of_deno_that_stays_behind_is_read_too() -> Fine {
+    let mut repo = repo("version-only-deno", false)?;
+    let settings = |version: &str| format!(r#"{{ "imports": {{ "a": "npm:a@{version}" }} }}"#);
+    let lock = |version: &str, hash: &str| {
+        format!(
+            r#"{{ "version": "5", "specifiers": {{ "npm:a@{version}": "{version}" }},
+              "npm": {{ "a@{version}": {{ "integrity": "{hash}" }} }},
+              "workspace": {{ "members": {{ "m": {{ "dependencies": ["npm:a@{version}"] }} }} }} }}"#
+        )
+    };
+    put(&repo, "tools/m/deno.json", &settings("1.0.0"))?;
+    put(&repo, "tools/deno.lock", &lock("1.0.0", "h1"))?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "deno"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo, "tools/m/deno.json", &settings("1.1.0"))?;
+    let behind = version_only(&repo, &["--base", &repo.base])?;
+    let why = "tools/deno.lock does not hold the import npm:a@1.1.0 of tools/m/deno.json";
+    let no = format!("hard-eng version-only: no. {why}\n");
+    assert_eq!((behind.code, behind.text), (Some(1), no));
+    put(&repo, "tools/deno.lock", &lock("1.1.0", "h2"))?;
+    let both = version_only(&repo, &["--base", &repo.base])?;
+    assert_eq!(both.code, Some(0), "{}", both.text);
+    Ok(())
+}
