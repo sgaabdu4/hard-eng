@@ -295,9 +295,9 @@ fn a_switch_off_in_a_file_that_a_tool_wrote_is_no_finding_and_one_in_a_test_or_a
     assert_eq!(
         found,
         [
-            "packages/shared/src/plain.ts:1 switch-off (switch-offs-added)",
-            "packages/shared/src/routes.test.ts:1 switch-off (switch-offs-added)",
-            "packages/shared/src/routes.test.ts:3 switch-off (switch-offs-added)",
+            "packages/shared/src/plain.ts:1 switch-off: this line switches a check off. Remove it and repair what the check reports (switch-offs-added)",
+            "packages/shared/src/routes.test.ts:1 switch-off: this line switches a check off. Remove it and repair what the check reports (switch-offs-added)",
+            "packages/shared/src/routes.test.ts:3 switch-off: this line switches a check off. Remove it and repair what the check reports (switch-offs-added)",
         ],
         "{errors}"
     );
