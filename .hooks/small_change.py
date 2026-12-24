@@ -94,7 +94,7 @@ DART_TEXT = re.compile(r"""(?<![\w.])Text\(\s*["']$""")
 DART_TEXT_END = re.compile(r"\s*[,)]")
 # A line that wants something to be absent passes with each new word.
 WANTS_ABSENT = re.compile(
-    r"!|\b0\b|\bnot|[a-z]Not|(?i:\bno\b|false|null|none|nothing|undefined|never|empty|absent|falsy|query)"
+    r"!|\b0\b|\bnot|[a-z]Not|\bstate:|(?i:\bno\b|false|null|none|nothing|undefined|never|empty|absent|falsy|query|hidden|removed|detached)"
 )
 CODE_USERS = {
     ".astro",

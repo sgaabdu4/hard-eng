@@ -227,15 +227,36 @@ def tests_passed(report: Path | None, kind: str) -> bool | None:
         return False
 
 
+def below_minimum(directory: Path, command: list[str], coverage: Path) -> bool:
+    """Whether pytest's own total is under its minimum; any other cause of a failed run stays with that run."""
+    import json
+
+    from shards import coverage_minimum
+
+    try:
+        total = json.loads(coverage.read_text())["totals"]["percent_covered"]
+        return float(total) < coverage_minimum(directory, command)[0]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def next_run(
-    owner: Owner, left: Split, returncode: int, passed: bool | None
+    owner: Owner,
+    left: Split,
+    returncode: int,
+    reports: tuple[Path, Path],
 ) -> tuple[list[str], bool]:
     """The second run of a tests gate that did not pass without the left-out files, and whether its exit code decides; no command when those files cannot repair it."""
+    root, group, gate = owner
+    passed = tests_passed(reports[0], gate.get("report", {}).get("type", ""))
     if returncode < 0 or passed is False:
         return [], False
     if passed is None:
         return (left[0], True) if returncode else ([], False)
     command, decides = coverage_run(*owner, *left)
+    if returncode and "--cov-append" in command:
+        if not below_minimum(root / group["path"], left[0], reports[1]):
+            return [], False
     return (command if decides or not returncode else []), decides
 
 
@@ -329,7 +350,7 @@ def judge_tests(
                 ) from error
             shortage = error
     command, decides = (
-        next_run(owner, left, result.returncode, tests_passed(reports[0], kind))
+        next_run(owner, left, result.returncode, reports)
         if left and not gate.get("part")
         else ([], False)
     )
