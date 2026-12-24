@@ -113,6 +113,10 @@
 2 evals
 1 made_images
 3 model_calls
+15 decide_gitlab
+6 merge_gitlab
+1 pipeline
+6 pipeline_write
 4 request
 2 clean_store
 11 tidy

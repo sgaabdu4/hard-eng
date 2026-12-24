@@ -46,6 +46,8 @@ mod dead_code;
 mod debt;
 #[path = "../decide.rs"]
 mod decide;
+#[path = "../decide_gitlab.rs"]
+mod decide_gitlab;
 #[path = "../delicate.rs"]
 mod delicate;
 #[path = "../delivered.rs"]
@@ -120,6 +122,8 @@ mod local_backend;
 mod made_images;
 #[path = "../merge.rs"]
 mod merge;
+#[path = "../merge_gitlab.rs"]
+mod merge_gitlab;
 #[path = "../mockup.rs"]
 mod mockup;
 #[path = "../model_calls.rs"]
@@ -142,6 +146,10 @@ mod pin;
 mod pin_arrive;
 #[path = "../pin_moves.rs"]
 mod pin_moves;
+#[path = "../pipeline.rs"]
+mod pipeline;
+#[path = "../pipeline_write.rs"]
+mod pipeline_write;
 #[path = "../plan.rs"]
 mod plan;
 #[path = "../plan_run.rs"]

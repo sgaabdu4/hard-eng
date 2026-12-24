@@ -221,6 +221,7 @@ fn pull(world: &World) -> Value {
         "head": {"ref": "work", "sha": world.head, "repo": {"full_name": REPO}},
         "base": {"ref": BRANCH, "sha": world.base, "repo": {"full_name": REPO}},
         "user": {"login": "author"},
+        "mergeable_state": "clean",
     })
 }
 
@@ -259,6 +260,11 @@ fn route(world: &World, asked: &AtomicBool, call: &Seen, port: u16) -> Reply {
         "id": RUN, "path": WORKFLOW, "head_sha": world.head, "event": "pull_request",
         "run_attempt": 1, "status": "completed", "conclusion": "success",
         "head_repository": {"full_name": REPO},
+        "pull_requests": [{
+            "number": 7,
+            "head": {"ref": "work", "sha": world.head},
+            "base": {"ref": BRANCH, "sha": world.base},
+        }],
     });
     let job = |name: &str| {
         json!({
@@ -736,6 +742,7 @@ fn a_review_that_only_the_author_could_give_stops_with_the_step_for_a_person() -
         (0, alone.clone()),
         (1, json!([{"login": "author"}, {"login": "second"}])),
         (1, json!([])),
+        (1, json!([{"login": "second"}])),
     ] {
         let answer = ask(&case, asked(json!("blocked"), 405, count, writers.clone())?)?;
         answer.stopped("blocked: ", 0);
@@ -744,7 +751,13 @@ fn a_review_that_only_the_author_could_give_stops_with_the_step_for_a_person() -
         answer.stopped("Repository rule violations found", 1);
         assert!(answer.err.contains("not proved"), "{}", answer.err);
     }
-    ask(&case, asked(json!("unknown"), 405, 1, alone)?)?.stopped("not-computed: ", 0);
+    ask(&case, asked(json!("unknown"), 405, 1, alone.clone())?)?.stopped("not-computed: ", 0);
+    ask(&case, asked(json!(null), 405, 1, alone.clone())?)?.stopped("not-computed: ", 0);
+    ask(&case, asked(json!("new-word"), 405, 1, alone.clone())?)?
+        .stopped("state-unknown: the host gives the state \"new-word\"", 0);
+    let answer = ask(&case, asked(json!("clean"), 409, 1, alone)?)?;
+    answer.stopped("merge-refused: ", 1);
+    assert!(!answer.err.contains("review-only-owner"), "{}", answer.err);
     Ok(())
 }
 
@@ -794,6 +807,30 @@ fn a_prototype_branch_is_not_merged_and_a_name_that_only_holds_the_word_is() -> 
             answer.err
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_proxy_of_the_environment_gets_no_read_and_no_merge_of_this_machine() -> Tested {
+    let case = case("merge-proxy")?;
+    let fake = start(standard(&case)?)?;
+    let proxy = serve(|_, _| Reply::missing())?;
+    let mut command = program()?;
+    command
+        .args(["merge", "--repo", REPO, "--pr", "7", "--method", "rebase"])
+        .current_dir(&case.root)
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_API_URL", fake.address())
+        .env("GITHUB_TOKEN", "test-token");
+    for name in ["ALL_PROXY", "HTTPS_PROXY", "HTTP_PROXY"] {
+        command
+            .env(name, proxy.address())
+            .env(name.to_lowercase(), proxy.address());
+    }
+    command.env("NO_PROXY", "").env("no_proxy", "");
+    let out = command.output()?;
+    assert_eq!(proxy.targets().len(), 0, "{:?}", proxy.targets());
+    assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr));
     Ok(())
 }
 
