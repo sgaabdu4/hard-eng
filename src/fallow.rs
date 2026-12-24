@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -73,7 +74,10 @@ pub(crate) type Places = BTreeSet<Place>;
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(crate) enum Mark {
     Said(String),
-    Copied(String),
+    Copied {
+        text: String,
+        lines: u32,
+    },
     Complex {
         function: String,
         cyclomatic: u32,
@@ -391,11 +395,15 @@ impl Details {
                     "copied code, {} lines, also in {other}. Keep one of them and use it in both places",
                     group.line_count
                 );
+                let mark = Mark::Copied {
+                    text: plain(&one.fragment),
+                    lines: one.fragment.lines().count().try_into().unwrap_or(u32::MAX),
+                };
                 found
                     .copies
                     .entry((one.file.clone(), one.start_line))
                     .or_default()
-                    .push((Mark::Copied(plain(&one.fragment)), words));
+                    .push((mark, words));
             }
         }
         for one in &facts.health.findings {
@@ -503,32 +511,64 @@ pub(crate) fn fresh(now: &Marked, before: &Marked, from: impl Fn(&str) -> String
     }
     let mut fresh = Places::new();
     for (key, marks) in news {
-        let mut held: Vec<&Mark> = olds
-            .get(&key)
-            .into_iter()
-            .flatten()
-            .map(|(_, mark)| *mark)
-            .collect();
+        let olds = olds.get(&key).into_iter().flatten().map(|(_, mark)| *mark);
+        let mut held: Vec<&Mark> = olds.collect();
+        let mut pieces: Vec<Piece> = Vec::new();
         for (place, mark) in marks {
+            if let Mark::Copied { text, lines } = mark {
+                let first = place.1.unwrap_or(0);
+                match piece_of(&held, text, first..first.saturating_add(*lines), &pieces) {
+                    Some(piece) => pieces.push(piece),
+                    None => {
+                        fresh.insert(place.clone());
+                    }
+                }
+                continue;
+            }
             let covering = held.iter().enumerate();
             let covering = covering.filter(|(_, old)| covers(old, mark));
             let Some((at, _)) = covering.min_by_key(|(_, old)| **old) else {
                 fresh.insert(place.clone());
                 continue;
             };
-            // One old copy can now be in several pieces.
-            if !matches!(mark, Mark::Copied(_)) {
-                held.swap_remove(at);
-            }
+            held.swap_remove(at);
         }
     }
     fresh
 }
 
+/// A part of an old copy, and the lines where it is now.
+struct Piece {
+    old: usize,
+    part: Range<usize>,
+    lines: Range<u32>,
+}
+
+/// One old copy can now be in several pieces, and one piece in several groups. But the same part of it on other lines is one copy more.
+fn piece_of(olds: &[&Mark], text: &str, lines: Range<u32>, taken: &[Piece]) -> Option<Piece> {
+    let is_free = |old: usize, part: &Range<usize>| {
+        taken.iter().filter(|one| one.old == old).all(|one| {
+            let is_same_part = one.part.start < part.end && part.start < one.part.end;
+            let is_same_place = one.lines.start < lines.end && lines.start < one.lines.end;
+            !is_same_part || is_same_place
+        })
+    };
+    let mut parts = olds.iter().enumerate().flat_map(|(old, mark)| {
+        let whole = match mark {
+            Mark::Copied { text, .. } => text.as_str(),
+            _ => "",
+        };
+        whole
+            .match_indices(text)
+            .map(move |(at, found)| (old, at..at + found.len()))
+    });
+    let (old, part) = parts.find(|(old, part)| is_free(*old, part))?;
+    Some(Piece { old, part, lines })
+}
+
 fn covers(old: &Mark, now: &Mark) -> bool {
     match (old, now) {
         (Mark::Said(old), Mark::Said(now)) => old == now,
-        (Mark::Copied(old), Mark::Copied(now)) => old.contains(now),
         (
             Mark::Complex {
                 function: old,
