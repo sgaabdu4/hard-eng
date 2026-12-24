@@ -361,6 +361,7 @@ fn run(config: &Config, host: &Host) -> Result<Told, CheckError> {
         said: BTreeSet::new(),
     };
     let started = Instant::now();
+    let mut told = String::new();
     loop {
         let (state, why) = judge.look()?;
         if state != State::Waiting || config.wait.is_zero() {
@@ -374,7 +375,10 @@ fn run(config: &Config, host: &Host) -> Result<Told, CheckError> {
                 format!("{why} (the wait of {seconds} seconds ended)"),
             ));
         }
-        judge.say(format!("{}: {why}", state.word()));
+        if told != why {
+            eprintln!("hard-eng delivered: {}: {why}", state.word());
+            told = why;
+        }
         std::thread::sleep(config.step.min(left));
     }
 }
