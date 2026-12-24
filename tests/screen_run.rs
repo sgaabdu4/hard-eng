@@ -1,12 +1,13 @@
 use hard_eng::screen_page::Unread;
-use hard_eng::screen_run::{App, BadWord, NotMeasured, Plan, Stopped, Why, new_line, run};
+use hard_eng::screen_run::{App, BadWord, NotMeasured, Outcome, Plan, Stopped, Why, run};
 use hard_eng::screen_state::BadState;
 use hard_eng::screen_store::{Kept, Sources};
 use hard_eng::store::Store;
 use hard_eng::work::TempFolder;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::{Duration, Instant};
 
 type Fine = Result<(), Box<dyn std::error::Error>>;
 
@@ -25,39 +26,77 @@ fn refused(words: &[&str]) -> Vec<BadWord> {
 }
 
 /// A stand-in for the browser tool: it writes its words to `calls` and answers from the files of the opened page.
+/// A click opens the page `<page>~<element>`. A click that the page does not hear opens `<page>+`, or stays.
 struct Tool {
     folder: TempFolder,
 }
 
 const STAND_IN: &str = r#"#!/bin/sh
 here=$(dirname "$0")
-[ "$1" = --executable-path ] && shift 2
+program=
+[ "$1" = --executable-path ] && { program="[$2] "; shift 2; }
 session=$2; shift 5
-echo "$session $*" >> "$here/calls"
+script=
+if [ "$1" = eval ]; then
+  case "$(cat)" in *'"still"'*) script=settle ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
+fi
+echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
+[ -d "$AGENT_BROWSER_SOCKET_DIR" ] || exit 3
+echo "$session $program$* $script" | sed 's/ $//' >> "$here/calls"
 ok='{"success":true,"data":{}}'
+if [ -e "$here/fail" ] && echo "$* $script" | grep -q "$(cat "$here/fail")"; then
+  echo '{"success":false,"data":null}'; exit
+fi
+if [ -e "$here/linger" ] && [ "$1" = console ]; then
+  cat "$here/$(cat "$here/$session.at").$1"; exec >&-; exec sleep 30
+fi
 case "$1 $2" in
-  "open about:blank") echo "$ok" ;;
+  "open about:blank") rm -f "$here/$session.dead"; echo "$ok" ;;
   open\ *) echo "$2" | sed 's|.*:\([0-9]*\)/\(.*\)|\1-\2|' > "$here/$session.at"; echo "$ok" ;;
   set\ *) echo "$3" > "$here/width"; echo "$ok" ;;
   wait\ * | close*) echo "$ok" ;;
   click\ * | fill\ *)
-    next="$(cat "$here/$session.at")~$(echo "$2" | tr -dc a-z)"
+    at=$(cat "$here/$session.at")
+    if [ -e "$here/$session.dead" ]; then
+      if [ "$1" = fill ]; then echo '{"success":false,"data":null}'; exit; fi
+      [ -e "$here/$at+.eval" ] && echo "$at+" > "$here/$session.at"
+      echo "$ok"; exit
+    fi
+    next="$at~$(echo "$2" | tr -dc a-z)"
     if [ -e "$here/$next.eval" ]; then echo "$next" > "$here/$session.at"; echo "$ok"
     else echo '{"success":false,"data":null}'; fi ;;
   *)
     file="$here/$(cat "$here/$session.at").$1"
-    case "$(cat)" in *'"still"'*) echo "$ok"; exit ;; esac
+    case "$script" in
+      settle) echo '{"success":true,"data":{"result":"still"}}'; exit ;;
+      block) touch "$here/$session.dead"; echo "$ok"; exit ;;
+    esac
     sed "s/:390}/:$(cat "$here/width")}/" "$file"
     if [ -e "$file.next" ]; then mv "$file.next" "$file"; fi ;;
 esac
 "#;
 
+/// A shell writes the file, so that no other thread of this test holds it open when it starts.
+fn write_program(file: &Path, script: &str) -> Fine {
+    let made = Command::new("sh")
+        .args(["-c", "printf %s \"$2\" > \"$1\" && chmod 755 \"$1\"", "sh"])
+        .arg(file)
+        .arg(script)
+        .status()?;
+    assert!(made.success(), "{made}");
+    Ok(())
+}
+
+fn new_lines(outcome: &Outcome) -> Vec<String> {
+    let line = |line: String| line.replace("; find it with body > b:nth-child(1)", "");
+    outcome.new_lines().into_iter().map(line).collect()
+}
+
 impl Tool {
     fn new() -> Result<Self, Box<dyn std::error::Error>> {
         let folder = TempFolder::create("screen-tool")?;
         let tool = Self { folder };
-        fs::write(tool.path(), STAND_IN)?;
-        fs::set_permissions(tool.path(), fs::Permissions::from_mode(0o755))?;
+        write_program(&tool.path(), STAND_IN)?;
         Ok(tool)
     }
 
@@ -88,19 +127,20 @@ impl Tool {
         let overflow: Vec<_> = overflow
             .iter()
             .map(|(element, pixels)| {
-                serde_json::json!({"part": "footer", "element": element, "pixels": pixels})
+                serde_json::json!({"part": "footer", "element": element, "way": "body > b:nth-child(1)", "pixels": pixels})
             })
             .collect();
         let path = name.split_once('-').map_or("", |(_, path)| path);
-        let path = path.split('~').next().unwrap_or_default();
+        let path = path.split(['~', '+']).next().unwrap_or_default();
+        let host = if name.starts_with("4100") { BASE } else { HEAD };
         let page = serde_json::json!({
-            "status": status, "path": format!("/{path}"), "width": 390, "isBlank": false, "look": look.repeat(64),
+            "status": status, "origin": host.trim_end_matches('/'), "path": format!("/{path}"), "width": 390, "isBlank": false, "look": look.repeat(64),
             "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow,
         });
         for (call, data) in [
             (
                 "a11y",
-                serde_json::json!({"violations": [], "incomplete": []}),
+                serde_json::json!({"violations": [], "incomplete": [], "counts": {"passes": 2}}),
             ),
             ("eval", serde_json::json!({"result": page.to_string()})),
             ("console", serde_json::json!({"messages": []})),
@@ -155,6 +195,8 @@ fn each_bad_word_is_named() {
             BadWord::Width(3),
         ]
     );
+    let two = [&words(&["/"], &["390"])[..], &["--base", HEAD]].concat();
+    assert_eq!(refused(&two), vec![BadWord::Twice("--base")]);
     let mut more = words(&["/"], &["390"]);
     more.extend(["loose", "--width"]);
     assert_eq!(
@@ -171,6 +213,16 @@ fn the_digests_of_the_two_apps_come_together_and_with_the_browser() {
     let browser = ["--browser", "/opt/chrome"];
     assert_eq!(read(&[&both[..], &browser].concat()), vec![]);
     assert_eq!(read(&both), vec![BadWord::Missing("--browser")]);
+    let keep = ["--steps-keep-data"];
+    assert_eq!(read(&[&both[..], &browser, &keep].concat()), vec![]);
+    assert_eq!(
+        read(&[&both[..], &browser, &keep, &keep].concat()),
+        vec![BadWord::Twice("--steps-keep-data")]
+    );
+    assert_eq!(
+        read(&keep),
+        ["--base-digest", "--browser", "--head-digest"].map(BadWord::Missing)
+    );
     for (one, other) in [(&both[..2], "--head-digest"), (&both[2..], "--base-digest")] {
         let words = [one, &browser].concat();
         assert_eq!(read(&words), vec![BadWord::Missing(other)]);
@@ -191,6 +243,9 @@ fn only_an_address_of_this_machine_is_opened() {
         "http://10.0.0.1:3000",
         "http://localhost.example.invalid:3000",
         "http://user@127.0.0.1:3000",
+        "http://:word@127.0.0.1:3000",
+        "ftp://127.0.0.1:3000",
+        "http://127.0.0.1:3000/#a",
         "http://127.0.0.1:3000/path",
         "http://127.0.0.1:3000/?a=1",
         "file:///etc",
@@ -215,15 +270,17 @@ fn a_new_fault_of_the_head_blocks_and_an_old_one_does_not() -> Fine {
     let tool = Tool::new()?;
     tool.page("4100-a", 200, &[("a-1", 7)])?;
     tool.page("4200-a", 200, &[("a-1", 7)])?;
-    let judged = run(&plan(&["/a"])?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
-    assert!(!judged.blocks());
-    assert_eq!(judged.old_findings().len(), 1);
+    let told = run(&plan(&["/a"])?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
+    assert!(!told.judged.blocks());
+    assert_eq!(told.judged.old_findings().len(), 1);
+    assert_eq!((told.measured, told.stored), (2, 0));
     tool.page("4200-a", 200, &[("a-1", 7), ("a-2", 3)])?;
-    let judged = run(&plan(&["/a"])?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
-    let lines: Vec<String> = judged.new_findings().iter().map(new_line).collect();
+    let told = run(&plan(&["/a"])?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
     assert_eq!(
-        lines,
-        vec!["/a at 390 px, footer: a-2 is 3 px too wide; the base does not have this fault"]
+        told.new_lines(),
+        vec![
+            "/a at 390 px, footer: a-2 is 3 px too wide; the base does not have this fault; find it with body > b:nth-child(1)"
+        ]
     );
     Ok(())
 }
@@ -235,8 +292,12 @@ fn a_new_page_pays_for_a_shared_part_only_when_the_change_can_have_made_the_faul
     tool.page("4100-new", 404, &[])?;
     tool.page("4200-new", 200, &[("a-1", 7)])?;
     let causes = |routes: &[&'static str]| -> Result<Vec<String>, Box<dyn std::error::Error>> {
-        let judged = run(&plan(routes)?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
-        Ok(judged.new_findings().iter().map(new_line).collect())
+        let told = run(&plan(routes)?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
+        assert!(told.alone.iter().all(|one| one.route == "/new"
+            && one.why == Why::Unread(Unread::PageMissing)
+            && one.app == App::Base));
+        assert_eq!(told.alone.len(), 1);
+        Ok(new_lines(&told))
     };
     tool.page("4200-a", 200, &[("a-1", 7)])?;
     assert_eq!(causes(&["/a", "/new"])?, Vec::<String>::new());
@@ -310,7 +371,7 @@ fn each_app_has_its_own_session_and_each_session_is_closed() -> Fine {
     assert!(run(&plan(&["/a", "/b"])?, &tool.path(), None).is_err());
     let calls = tool.calls()?;
     for (app, port) in [("base", "127.0.0.1:4100"), ("head", "localhost:4200")] {
-        let session = format!("hard-eng-{}-{app} ", std::process::id());
+        let session = format!("hard-eng-{app} ");
         let own: Vec<&str> = calls
             .lines()
             .filter_map(|line| line.strip_prefix(&session))
@@ -323,6 +384,13 @@ fn each_app_has_its_own_session_and_each_session_is_closed() -> Fine {
             .collect();
         assert_eq!(around.len(), 5);
         assert!(around.iter().step_by(2).all(|call| *call == "close"));
+    }
+    let sockets = fs::read_to_string(tool.folder.path().join("sockets"))?;
+    let folders: std::collections::BTreeSet<_> = sockets.lines().collect();
+    assert_eq!(folders.len(), 2, "{folders:?}");
+    for line in folders {
+        let (_, folder) = line.split_once(' ').ok_or("no folder")?;
+        assert!(Path::new(folder).is_absolute() && !Path::new(folder).exists());
     }
     Ok(())
 }
@@ -360,6 +428,8 @@ fn each_bad_state_is_named() {
         let words = [&["--state", "open"][..], &step].concat();
         assert_eq!(read(&words), state(BadState::Step(0)));
     }
+    let fill = ["--state", "open", "--fill", "#name", "-x"];
+    assert_eq!(read(&fill), state(BadState::Step(0)));
     let first = [&OPEN[..], &words(&["/a"], &["390"])].concat();
     assert_eq!(refused(&first), state(BadState::NoRoute(0)));
     for flag in ["--state", "--click", "--fill"] {
@@ -375,9 +445,16 @@ fn a_state_is_measured_and_a_state_of_the_head_alone_is_compared_with_the_plain_
     tool.state("4200-a~menu", "b", &[("a-1", 7), ("a-2", 3)])?;
     let lines = || -> Result<(Vec<String>, usize), Box<dyn std::error::Error>> {
         let plan = plan_of(&[&words(&["/a"], &["390"])[..], &OPEN].concat())?;
-        let judged = run(&plan, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
-        let new = judged.new_findings().iter().map(new_line).collect();
-        Ok((new, judged.old_findings().len()))
+        let told = run(&plan, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
+        let alone: Vec<_> = told.alone.iter().map(|one| (one.app, one.why)).collect();
+        let is_alone = !tool.folder.path().join("4100-a~menu.eval").exists();
+        let expected = if is_alone {
+            vec![(App::Base, Why::Step(1))]
+        } else {
+            vec![]
+        };
+        assert_eq!(alone, expected);
+        Ok((new_lines(&told), told.judged.old_findings().len()))
     };
     let new = "/a in state open at 390 px, footer: a-2 is 3 px too wide; the base does not have this fault";
     assert_eq!(lines()?, (vec![new.to_owned()], 2));
@@ -407,14 +484,38 @@ fn a_state_that_the_head_does_not_reach_is_never_a_pass() -> Fine {
     Ok(())
 }
 
-fn sources(letters: [&str; 4]) -> Sources {
-    let [base, head, tool, browser] = letters.map(|letter| letter.repeat(64));
+fn sources(letters: [&str; 5]) -> Sources {
+    let [base, head, tool, browser, program] = letters.map(|letter| letter.repeat(64));
     Sources {
         base,
         head,
         tool,
         browser,
+        program,
     }
+}
+
+fn kept_words(steps_keep_data: bool) -> Vec<String> {
+    let [base, head] = ["1", "2"].map(|letter| letter.repeat(64));
+    let words = [
+        "--browser",
+        "/chrome",
+        "--base-digest",
+        &base,
+        "--head-digest",
+        &head,
+    ];
+    let flag = steps_keep_data.then_some("--steps-keep-data");
+    words.into_iter().chain(flag).map(String::from).collect()
+}
+
+fn state_plan(name: &str, step: &str, steps_keep_data: bool) -> Result<Plan, String> {
+    let kept = kept_words(steps_keep_data);
+    let mut all = words(&["/a"], &["390"]);
+    let mut own: Vec<&str> = kept.iter().map(String::as_str).collect();
+    own.splice(0..0, all.drain(..));
+    own.extend(["--state", name, "--click", step]);
+    plan_of(&own)
 }
 
 #[test]
@@ -439,35 +540,216 @@ fn a_capture_is_taken_again_when_anything_that_it_comes_from_is_different() -> F
         Ok(after - before)
     };
     let one = plan(&["/a"])?;
-    let same = ["1", "2", "3", "4"];
+    let same = ["1", "2", "3", "4", "7"];
     assert_eq!(taken(&one, same)?, 4);
     assert_eq!(taken(&one, same)?, 0);
-    assert_eq!(taken(&one, ["5", "2", "3", "4"])?, 2);
-    assert_eq!(taken(&one, ["1", "6", "3", "4"])?, 2);
-    assert_eq!(taken(&one, ["1", "2", "5", "4"])?, 4);
-    assert_eq!(taken(&one, ["1", "2", "3", "5"])?, 4);
-    assert_eq!(taken(&one, ["1", "1", "3", "4"])?, 0);
+    assert_eq!(taken(&one, ["5", "2", "3", "4", "7"])?, 2);
+    assert_eq!(taken(&one, ["1", "6", "3", "4", "7"])?, 2);
+    assert_eq!(taken(&one, ["1", "2", "5", "4", "7"])?, 4);
+    assert_eq!(taken(&one, ["1", "2", "3", "5", "7"])?, 4);
+    assert_eq!(taken(&one, ["1", "2", "3", "4", "8"])?, 4);
+    assert_eq!(taken(&one, ["1", "1", "3", "4", "7"])?, 0);
+    let new_app = |letters, app: &str| -> Result<bool, Box<dyn std::error::Error>> {
+        fs::remove_file(tool.folder.path().join("calls"))?;
+        assert_eq!(taken(&one, letters)?, 2);
+        let calls = tool.calls()?;
+        let mut opened = calls.lines().filter(|call| call.contains(" open http"));
+        Ok(opened.all(|call| call.contains(app)))
+    };
+    assert!(new_app(["9", "2", "3", "4", "7"], "-base ")?);
+    assert!(new_app(["1", "a", "3", "4", "7"], "-head ")?);
     let both = plan(&["/a", "/b"])?;
     assert_eq!(taken(&both, same)?, 4);
     assert_eq!(taken(&both, same)?, 0);
     let wide = plan_of(&words(&["/a"], &["390", "1280"]))?;
     assert_eq!(taken(&wide, same)?, 4);
     assert_eq!(taken(&wide, same)?, 0);
-    let state = |name, step| {
-        plan_of(
-            &[
-                &words(&["/a"], &["390"])[..],
-                &["--state", name, "--click", step],
-            ]
-            .concat(),
-        )
-    };
+    let state = |name, step| state_plan(name, step, true);
     assert_eq!(taken(&state("open", "menu")?, same)?, 4);
     assert_eq!(taken(&state("open", "menu")?, same)?, 0);
     assert_eq!(taken(&state("open", "list")?, same)?, 4);
     assert_eq!(taken(&state("wide", "list")?, same)?, 4);
     assert_eq!(taken(&state("open", "list")?, same)?, 0);
     assert_eq!(taken(&state("wide", "list")?, same)?, 0);
+    let unsafe_state = state_plan("open", "menu", false)?;
+    assert_eq!(taken(&unsafe_state, same)?, 2);
+    assert_eq!(taken(&unsafe_state, same)?, 2);
+    Ok(())
+}
+
+#[test]
+fn each_plain_page_is_measured_before_the_first_step() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a", "4100-b", "4200-b"] {
+        tool.page(name, 200, &[])?;
+        tool.state(&format!("{name}~menu"), "b", &[])?;
+    }
+    let mut words = words(&["/a"], &["390", "1280"]);
+    words.extend(OPEN.into_iter().chain(["--route", "/b"]).chain(OPEN));
+    run(&plan_of(&words)?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
+    let calls = tool.calls()?;
+    for app in ["-base ", "-head "] {
+        let own: Vec<&str> = calls.lines().filter(|call| call.contains(app)).collect();
+        let audits = |calls: &[&str]| calls.iter().filter(|call| call.contains(" a11y")).count();
+        let first = own.iter().position(|call| call.contains(" click "));
+        let (plain, states) = own.split_at(first.ok_or("no click")?);
+        assert_eq!((audits(plain), audits(states)), (4, 4));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_click_that_changes_only_the_look_of_the_pointed_element_is_not_a_state() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a"] {
+        tool.page(name, 200, &[])?;
+        tool.state(&format!("{name}~menu"), "b", &[])?;
+    }
+    let plan = plan_of(&[&words(&["/a"], &["390"])[..], &OPEN].concat())?;
+    assert!(run(&plan, &tool.path(), None).is_ok());
+    tool.state("4200-a+", "b", &[])?;
+    let missed = NotMeasured {
+        app: App::Head,
+        route: "/a".into(),
+        state: Some("open".into()),
+        width: 390,
+        why: Why::SameAsPlain,
+    };
+    let dead = Err(Stopped::NotMeasured(vec![missed]));
+    assert_eq!(run(&plan, &tool.path(), None), dead);
+    tool.state("4200-a+", "c", &[])?;
+    assert!(run(&plan, &tool.path(), None).is_ok());
+    let store = Store::new(tool.folder.path().join("store"));
+    let kept = Kept::new(&store, sources(["1", "2", "3", "4", "7"])).ok_or("a bad source")?;
+    tool.state("4200-a+", "b", &[])?;
+    let safe = state_plan("open", "menu", true)?;
+    assert_eq!(run(&safe, &tool.path(), Some(&kept)), dead);
+    assert_eq!(run(&safe, &tool.path(), Some(&kept)), dead);
+    tool.state("4200-a~menu~name", "b", &[])?;
+    tool.state("4100-a~menu~name", "b", &[])?;
+    let fill = [
+        &words(&["/a"], &["390"])[..],
+        &OPEN,
+        &["--fill", "name", "x"],
+    ]
+    .concat();
+    assert!(run(&plan_of(&fill)?, &tool.path(), None).is_ok());
+    Ok(())
+}
+
+#[test]
+fn a_state_of_the_base_with_another_failure_than_a_step_is_never_dropped() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a"] {
+        tool.page(name, 200, &[])?;
+        tool.state(&format!("{name}~menu"), "b", &[])?;
+    }
+    fs::write(tool.folder.path().join("4100-a~menu.a11y"), "not json")?;
+    let plan = plan_of(&[&words(&["/a"], &["390"])[..], &OPEN].concat())?;
+    let missed = NotMeasured {
+        app: App::Base,
+        route: "/a".into(),
+        state: Some("open".into()),
+        width: 390,
+        why: Why::Unread(Unread::AnswerForm),
+    };
+    assert_eq!(
+        run(&plan, &tool.path(), None),
+        Err(Stopped::NotMeasured(vec![missed]))
+    );
+    Ok(())
+}
+
+#[test]
+fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a", "4200-a"] {
+        tool.page(name, 200, &[])?;
+        tool.state(&format!("{name}~menu"), "b", &[])?;
+    }
+    let mut words = words(&["/a"], &["1280"]);
+    words.extend(["--browser", "/opt/chrome"]);
+    words.extend(OPEN);
+    let plan = plan_of(&words)?;
+    assert!(run(&plan, &tool.path(), None).is_ok());
+    let start = "hard-eng-head [/opt/chrome] ";
+    let calls = tool.calls()?;
+    let own: Vec<&str> = calls
+        .lines()
+        .filter_map(|line| line.strip_prefix(start))
+        .collect();
+    let show = [
+        "close",
+        "open about:blank",
+        "set viewport 1280 900",
+        "open http://localhost:4200/a",
+        "wait --load networkidle",
+    ];
+    let end = [
+        "eval --stdin settle",
+        "a11y --tags wcag2aa,wcag22aa",
+        "eval --stdin page",
+        "console",
+        "errors",
+    ];
+    let steps = ["click menu", "wait --load networkidle"];
+    let dead = ["eval --stdin settle", "eval --stdin page"];
+    let expected = [
+        &show[..],
+        &end,
+        &show,
+        &["eval --stdin block"],
+        &steps,
+        &dead,
+        &show,
+        &steps,
+        &end,
+        &["close"],
+    ]
+    .concat();
+    assert_eq!(own, expected);
+    for call in own.into_iter().filter(|call| *call != "close") {
+        fs::write(tool.folder.path().join("fail"), format!("^{call} *$"))?;
+        assert!(run(&plan, &tool.path(), None).is_err(), "{call}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_browser_that_does_not_start_is_named() -> Fine {
+    let tool = Tool::new()?;
+    fs::write(tool.folder.path().join("fail"), "about:blank")?;
+    let Err(Stopped::NotMeasured(missed)) = run(&plan(&["/a"])?, &tool.path(), None) else {
+        return Err("a pass".into());
+    };
+    let causes: Vec<Why> = missed.iter().map(|one| one.why).collect();
+    assert_eq!(causes, vec![Why::NoBrowser, Why::NoBrowser]);
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_does_not_end_after_its_answer_is_ended() -> Fine {
+    let tool = Tool::new()?;
+    tool.page("4100-a", 200, &[])?;
+    tool.page("4200-a", 200, &[])?;
+    fs::write(tool.folder.path().join("linger"), "")?;
+    let start = Instant::now();
+    assert!(run(&plan(&["/a"])?, &tool.path(), None).is_ok());
+    assert!(start.elapsed() < Duration::from_secs(25));
+    Ok(())
+}
+
+#[test]
+fn a_route_is_opened_and_compared_as_a_browser_writes_it() -> Fine {
+    let tool = Tool::new()?;
+    for name in ["4100-a%20b%23c", "4200-a%20b%23c"] {
+        tool.page(name, 200, &[])?;
+    }
+    run(&plan(&["/a b#c"])?, &tool.path(), None).map_err(|why| format!("{why:?}"))?;
+    assert!(
+        tool.calls()?
+            .contains("open http://127.0.0.1:4100/a%20b%23c\n")
+    );
     Ok(())
 }
 
@@ -478,7 +760,7 @@ fn a_damaged_or_unstable_capture_is_never_used() -> Fine {
     tool.page("4200-a", 200, &[])?;
     let folder = tool.folder.path().join("store");
     let store = Store::new(folder.clone());
-    let kept = Kept::new(&store, sources(["1", "2", "3", "4"])).ok_or("a bad source")?;
+    let kept = Kept::new(&store, sources(["1", "2", "3", "4", "7"])).ok_or("a bad source")?;
     let one = plan(&["/a"])?;
     let page = fs::read_to_string(tool.folder.path().join("4200-a.eval"))?;
     let other = page.replace(&"a".repeat(64), &"c".repeat(64));
@@ -509,10 +791,31 @@ fn a_damaged_or_unstable_capture_is_never_used() -> Fine {
 }
 
 #[test]
+fn two_captures_with_one_look_and_other_faults_are_not_the_same() -> Fine {
+    let tool = Tool::new()?;
+    tool.page("4100-a", 200, &[])?;
+    let file = |name: &str| tool.folder.path().join(name);
+    tool.page("4200-a", 200, &[("a-1", 7)])?;
+    fs::rename(file("4200-a.eval"), file("4200-a.eval.next"))?;
+    tool.page("4200-a", 200, &[])?;
+    let next = fs::read(file("4200-a.eval.next"))?;
+    let kept = kept_words(false);
+    let mut all = words(&["/a"], &["390"]);
+    let mut own: Vec<&str> = kept.iter().map(String::as_str).collect();
+    own.splice(0..0, all.drain(..));
+    fs::write(file("4200-a.eval.next"), next)?;
+    let Err(Stopped::NotMeasured(missed)) = run(&plan_of(&own)?, &tool.path(), None) else {
+        return Err("a pass".into());
+    };
+    assert_eq!(missed.first().map(|one| one.why), Some(Why::Unstable));
+    Ok(())
+}
+
+#[test]
 fn a_source_that_is_not_a_digest_keeps_nothing() {
     let store = Store::new(PathBuf::from("none"));
-    for bad in 0..4 {
-        let mut letters = ["1", "2", "3", "4"];
+    for bad in 0..5 {
+        let mut letters = ["1", "2", "3", "4", "7"];
         letters[bad] = "x";
         assert!(Kept::new(&store, sources(letters)).is_none());
     }
