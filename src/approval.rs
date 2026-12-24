@@ -86,6 +86,15 @@ pub(crate) fn answered(
     Ok(found)
 }
 
+/// Keeps a mark in the answers of the project, for a later session.
+pub(crate) fn keep_note(root: &Path, name: &str) -> Result<(), String> {
+    Shelf::of(root)?.mark(name)
+}
+
+pub(crate) fn has_note(root: &Path, name: &str) -> Result<bool, String> {
+    Ok(Shelf::of(root)?.is_marked(name))
+}
+
 fn answer(question: &Question, reply: Reply) -> Answer {
     let option = match reply.verdict {
         Verdict::Option(number) => question.option(number),

@@ -2,6 +2,7 @@
 
 use super::event::Reply;
 use crate::approval;
+use crate::tools::sha256_hex;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -42,12 +43,55 @@ pub(super) fn reply(input: &Value, cwd: &Path, transcript: Option<&Path>) -> Opt
             );
         }
     };
-    Some(match proved(quote, transcript) {
+    let known = Known::of(cwd, named, &page, quote);
+    let is_proved = match proved(quote, transcript) {
+        Ok(()) => {
+            known.keep();
+            Ok(())
+        }
+        Err(_) if known.is_kept() => Ok(()),
+        Err(why) => Err(why),
+    };
+    Some(match is_proved {
         Ok(()) => Reply::Context("PreToolUse", FREE.into()),
         Err(why) => Reply::Deny(format!(
             "Hard Eng refused this page: it says that the person asked for a redesign, but {why}. Next step: quote {MIN_WORDS} or more of the person's exact words that ask for it. If there are none, ask \"{QUESTION}\" and quote the answer \"yes\". Or remove the redesign line, make the change in the real app and show before and after captures."
         )),
     })
+}
+
+/// A mockup that the person asked for in an earlier session of this project: its file name and the quoted words.
+struct Known<'c> {
+    cwd: &'c Path,
+    name: String,
+}
+
+impl<'c> Known<'c> {
+    fn of(cwd: &'c Path, file: &str, page: &str, quote: &str) -> Known<'c> {
+        let quote = folded(quote);
+        // A plain yes names no design, so it stands for a page of the same title only.
+        let title = page.split_once("<title>").map_or("", |(_, rest)| rest);
+        let title = title.split("</title>").next().unwrap_or_default();
+        let is_answer = approval::agrees(&approval::plain(&quote));
+        let title = if is_answer {
+            folded(title)
+        } else {
+            String::new()
+        };
+        let file = Path::new(file).file_name().unwrap_or_default();
+        let parts = [file.as_encoded_bytes(), quote.as_bytes(), title.as_bytes()];
+        let name = format!("{}.mockup", sha256_hex(&parts.join(&b'\n')));
+        Known { cwd, name }
+    }
+
+    /// A note that cannot be written costs the next session one question, and this one nothing.
+    fn keep(&self) {
+        approval::keep_note(self.cwd, &self.name).ok();
+    }
+
+    fn is_kept(&self) -> bool {
+        approval::has_note(self.cwd, &self.name).unwrap_or(false)
+    }
 }
 
 fn opened(path: &Path) -> Result<File, String> {
