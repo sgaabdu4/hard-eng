@@ -1,3 +1,4 @@
+mod command;
 mod scratch;
 mod support;
 
@@ -805,5 +806,72 @@ fn a_change_with_no_files_is_an_empty_pick_that_is_not_everything() -> Result<()
     let result = pick(&base, &head, &[], &[]);
     assert!(!result.is_all());
     assert!(result.packages().is_empty());
+    Ok(())
+}
+
+/// The tests that `hard-eng impact` picks after a change of `units/lib/value.ts`, when a test of a package
+/// with no link to `lib` holds `load`.
+fn tests_after_a_change(name: &str, load: &str) -> Result<Value, Box<dyn Error>> {
+    let root = scratch(name)?;
+    write(&root, "package.json", r#"{"workspaces":["units/*"]}"#)?;
+    for unit in ["lib", "other"] {
+        let manifest = json!({"name": unit, "dependencies": {}}).to_string();
+        write(&root, &format!("units/{unit}/package.json"), &manifest)?;
+    }
+    let units = ["lib", "other"].map(|unit| json!({"name": unit, "path": format!("units/{unit}")}));
+    let config = json!({"schema_version": 1, "deploy_units": units}).to_string();
+    write(&root, "hard-eng.json", &config)?;
+    write(&root, "units/lib/value.ts", "export const n = 1;\n")?;
+    write(&root, "units/lib/value.test.ts", "import './value';\n")?;
+    write(&root, "units/other/load.test.ts", load)?;
+    for args in [
+        &["init", "-q"][..],
+        &["add", "-A"],
+        &["commit", "-qm", "base"],
+    ] {
+        let done = hard_eng::work::tool_command(Path::new("git"), &root)
+            .args(["-c", "user.name=fixture"])
+            .args(["-c", "user.email=fixture@example.invalid"])
+            .args(args)
+            .output()?;
+        assert!(done.status.success(), "{}", done.stderr.escape_ascii());
+    }
+    write(&root, "units/lib/value.ts", "export const n = 2;\n")?;
+    let out = command::program()?
+        .current_dir(&root)
+        .args(["impact", "--base", "HEAD"])
+        .output()?;
+    assert!(out.status.success(), "{}", out.stderr.escape_ascii());
+    Ok(serde_json::from_slice::<Value>(&out.stdout)?["tests"].take())
+}
+
+#[test]
+fn a_test_that_loads_a_file_through_another_form_of_require_is_chosen() -> Result<(), Box<dyn Error>>
+{
+    let forms = [
+        "import { createRequire } from 'node:module';\nconst load = createRequire(import.meta.url);\nload('../lib/value');\n",
+        "import * as tools from 'node:module';\ntools['createRequire'](import.meta.url)('../lib/value');\n",
+        "import.meta.require('../lib/value');\n",
+        "module.require('../lib/value');\n",
+        "const load = require;\nload('../lib/value');\n",
+        "const { require: load } = module;\nload('../lib/value');\n",
+    ];
+    for (at, load) in forms.into_iter().enumerate() {
+        assert_eq!(
+            tests_after_a_change(&format!("loader-{at}"), load)?,
+            json!(["units/lib/value.test.ts", "units/other/load.test.ts"]),
+            "{load}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_require_that_loads_nothing_else_leaves_the_pick_narrow() -> Result<(), Box<dyn Error>> {
+    let load = "declare const require: any;\nconst options = { require: true };\ninterface Loads { require(name: string): void }\nif (typeof require === 'function' && require.main === module) options.constructor;\n";
+    assert_eq!(
+        tests_after_a_change("loader-none", load)?,
+        json!(["units/lib/value.test.ts"])
+    );
     Ok(())
 }
