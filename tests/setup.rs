@@ -23,6 +23,12 @@ fn commit(repo: &mut Repo) -> Fine {
 /// A project from before Hard Eng, with a file in another format and loose type settings.
 fn old_project(name: &str) -> Result<Repo, Box<dyn Error>> {
     let mut repo = ready(name)?;
+    // The program commits as the person of the project, and a machine of CI names none.
+    git(&repo.root, &["config", "user.name", "fixture"])?;
+    git(
+        &repo.root,
+        &["config", "user.email", "fixture@example.invalid"],
+    )?;
     git(&repo.root, &["switch", "-q", "-c", "prepare"])?;
     fs::write(repo.root.join(SHARED), OLD)?;
     let base = |text: String| text.replace("    \"checkJs\": true,\n", "");
