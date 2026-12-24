@@ -152,6 +152,23 @@ def test_a_plan_that_the_session_put_on_the_default_branch_is_only_counted(
     assert "did not change" not in shown
 
 
+def test_a_pushed_plan_never_holds_the_turn_of_another_plan(
+    repository: Path, completed_plan: str
+) -> None:
+    pushed_plan(repository, completed_plan, "task")
+    own = repository / "features/own/PLAN.md"
+    own.write_text(own.read_text().replace("Handoff: Clarification", "Handoff: Later"))
+    commit(repository, "own plan with a fault")
+    git(repository, "push", "-q", "origin", "HEAD:task")
+    waiting(repository, "other", completed_plan)
+
+    reply = stop(repository)
+
+    assert "decision" not in reply
+    assert f"features/other/PLAN.md: waiting for: {QUESTION}" in reply["systemMessage"]
+    assert "features/own" not in reply["systemMessage"]
+
+
 @pytest.mark.parametrize(("pushed", "reads"), [(True, 1), (False, 0)])
 def test_a_stop_reads_the_pushed_commits_once_and_only_after_a_push(
     repository: Path,
