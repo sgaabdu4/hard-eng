@@ -3,4 +3,8 @@ set -e
 root=$(git rev-parse --show-toplevel)
 local_vars=$(git rev-parse --local-env-vars)
 unset $local_vars
-exec "$root/gate.sh"
+cd "$root"
+# A push that only deletes branches brings no files.
+while read -r _ commit _; do
+    case $commit in *[!0]*) exec ./gate.sh lint ;; esac
+done
