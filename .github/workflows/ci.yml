@@ -21,6 +21,8 @@ concurrency:
 
 env:
   CARGO_INCREMENTAL: 0
+  # Outside the checkout, because the key of a check covers every file in it.
+  CARGO_TARGET_DIR: /home/runner/target
 
 jobs:
   lint:
@@ -37,12 +39,13 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            target
+            /home/runner/target
           key: lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
       - name: Format, lints and switch-offs
         run: ./gate.sh lint
       - name: Keep only the built packages for the next run
-        run: rm -rf target/debug/build/hard-eng target/debug/incremental target/debug/*hard?eng* target/tmp
+        working-directory: ${{ env.CARGO_TARGET_DIR }}
+        run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
 
   tests:
     runs-on: ubuntu-24.04
@@ -62,7 +65,7 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            target
+            /home/runner/target
           key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
       - name: Install the pinned tools
         run: cargo run --locked -- tools install
@@ -82,7 +85,8 @@ jobs:
           overwrite: true
           retention-days: 1
       - name: Keep only the built packages for the next run
-        run: rm -rf target/debug/build/hard-eng target/debug/incremental target/debug/*hard?eng* target/tmp
+        working-directory: ${{ env.CARGO_TARGET_DIR }}
+        run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
 
   gate:
     needs: [lint, tests]
@@ -192,7 +196,7 @@ jobs:
         with:
           path: |
             ~/.cargo/registry
-            target
+            /home/runner/target
           key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
       - name: Install the pinned tools
         run: cargo run --locked -- tools install
@@ -210,4 +214,5 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Keep only the built packages for the next run
-        run: rm -rf target/debug/build/hard-eng target/debug/incremental target/debug/*hard?eng* target/tmp
+        working-directory: ${{ env.CARGO_TARGET_DIR }}
+        run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
