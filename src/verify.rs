@@ -236,7 +236,12 @@ fn verify_changed(
     let (covered, coverage_hit, required) =
         reuse.coverage(loaded, &options.tools.bun, &dir, &source, before.as_deref())?;
     let lintable = work::lintable(&loaded.root, &loaded.changes);
-    let expected = jobs::selected(!lintable.is_empty(), !tested.skipped, !covered.skipped);
+    let expected = jobs::planned(
+        !lintable.is_empty(),
+        !tested.skipped,
+        !covered.skipped,
+        &loaded.changes,
+    );
     ledger.plan(&loaded.base, expected);
     ledger.note_failure(&covered);
     if !coverage_hit && hasher.hash()? != tree {
