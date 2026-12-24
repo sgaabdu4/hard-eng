@@ -17,10 +17,8 @@ impl PrivateFolder {
         for _ in 0..100 {
             let path = parent.join(name(prefix, std::process::id(), crate::work::unique()));
             DirBuilder::new().mode(0o700).create(&path)?;
-            // Another start can take the folder for an abandoned one before the lock holds.
-            if let Ok(lock) = File::open(&path)
-                && lock.try_lock().is_ok()
-                && is_at(&lock, &path)
+            if let Ok(folder) = File::open(&path)
+                && let Some(lock) = locked(folder, &path)
             {
                 remove_abandoned(parent, prefix, lock.metadata()?.uid());
                 return Ok(PrivateFolder { path, _lock: lock });
@@ -38,6 +36,11 @@ impl Drop for PrivateFolder {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
     }
+}
+
+// Another start can take the folder for an abandoned one before the lock holds.
+fn locked(folder: File, path: &Path) -> Option<File> {
+    (folder.try_lock().is_ok() && is_at(&folder, path)).then_some(folder)
 }
 
 fn is_at(open: &File, path: &Path) -> bool {
@@ -134,5 +137,21 @@ fn a_folder_of_another_account_stays() -> io::Result<()> {
     let gone = !killed.exists();
     fs::remove_dir_all(&parent)?;
     assert_eq!((stays, gone), (true, true));
+    Ok(())
+}
+
+#[test]
+fn a_folder_that_another_start_removed_before_the_lock_is_not_used() -> io::Result<()> {
+    let parent = crate::git::temp_dir().join(format!("private-{}", crate::work::unique()));
+    let path = parent.join("copies");
+    fs::create_dir_all(&path)?;
+    let kept = locked(File::open(&path)?, &path).is_some();
+    let early = File::open(&path)?;
+    fs::remove_dir(&path)?;
+    let removed = locked(early.try_clone()?, &path).is_some();
+    fs::create_dir(&path)?;
+    let replaced = locked(early, &path).is_some();
+    fs::remove_dir_all(&parent)?;
+    assert_eq!((kept, removed, replaced), (true, false, false));
     Ok(())
 }
