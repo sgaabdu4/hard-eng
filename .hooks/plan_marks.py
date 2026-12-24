@@ -1,6 +1,7 @@
 """What a new plan line says about the person: a skip that it records, or only the name of the mark, and the rows that record a yes of the user. Loaded only for a plan that holds such a mark."""
 
 import re
+from collections.abc import Callable
 
 RECORD = re.compile(
     r"(?:[\W_\d]|(?<=\[)x(?=\]))*(?:sources|e2e|real service)[\s*_`]*:",
@@ -58,3 +59,25 @@ def yes_rows(text: str) -> list[tuple[str, str]]:
         ):
             rows.append((row, answer))
     return rows
+
+
+def new_yes_rows(
+    name: str, text: str, old_text: Callable[[], str]
+) -> list[tuple[str, str, str]]:
+    """The `yes_rows` of the plan `name` that its old text lacks; the old text is read only when the plan holds such a row."""
+    if not (rows := yes_rows(text)):
+        return []
+    known = {line.strip() for line in old_text().splitlines()}
+    return [(name, *row) for row in rows if row[0] not in known]
+
+
+def new_skip_lines(
+    name: str, text: str, old: str, mark: re.Pattern[str]
+) -> list[tuple[str, str]]:
+    """Each line of the plan `name` that records a skip of the user and that its old text lacks."""
+    before = set(old.splitlines())
+    return [
+        (name, line.strip())
+        for line in text.splitlines()
+        if mark.search(line) and line not in before and not names_only(line, mark)
+    ]

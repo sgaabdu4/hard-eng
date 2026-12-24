@@ -3,6 +3,7 @@
 import re
 import subprocess
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 
 from project_files import keep, left_out
@@ -476,33 +477,24 @@ def plan_problems(
         if name in decides_in and DECISION_START.search(text):
             decided.append((name, text, text_at(root, texts, f"{since}:{name}")))
         if name in decides_in and "; yes — " in text:
-            from plan_marks import yes_rows
+            from plan_marks import new_yes_rows
 
-            if rows := yes_rows(text):
-                old = text_at(root, texts, f"{since}:{name}")
-                known = {line.strip() for line in old.splitlines()}
-                agreed += [(name, *row) for row in rows if row[0] not in known]
+            old_text = partial(text_at, root, texts, f"{since}:{name}")
+            agreed += new_yes_rows(name, text, old_text)
         if name not in names or not skips.search(text):
             continue
-        from plan_marks import names_only
+        from plan_marks import new_skip_lines
 
-        before = set(text_at(root, texts, f"{base}:{name}").splitlines())
-        added += [
-            (name, line.strip())
-            for line in text.splitlines()
-            if skips.search(line) and line not in before and not names_only(line, skips)
-        ]
+        added += new_skip_lines(
+            name, text, text_at(root, texts, f"{base}:{name}"), skips
+        )
     if not (added or decided or agreed) or (data := log()) is None:
         return []
     from person_words import folded, person_messages, person_words
 
     messages = person_messages(data)
     words = folded(" ".join(messages))
-    problems: list[str] = []
-    if decided or agreed:
-        proof = quote_proof(messages, data, cited)
-        problems = decision_problems(decided, messages, proof)
-        problems += yes_problems(agreed, proof)
+    problems = quote_problems(decided, agreed, messages, data, cited)
     for name, line in added:
         quotes = [
             " ".join((a or b).split()).lower() for a, b in PERSON_QUOTE.findall(line)
@@ -590,6 +582,20 @@ def quote_proof(
         return given(answers, questions, spoken, pairs[0] if questions else [])
 
     return proof
+
+
+def quote_problems(
+    decided: list[tuple[str, str, str]],
+    agreed: list[tuple[str, str, str]],
+    messages: list[str],
+    data: bytes,
+    cited: Callable[[str], bytes | None],
+) -> list[str]:
+    """The problems of the new Decision lines and of the new `Proposal` rows, proven from the same logs."""
+    if not (decided or agreed):
+        return []
+    proof = quote_proof(messages, data, cited)
+    return decision_problems(decided, messages, proof) + yes_problems(agreed, proof)
 
 
 def decision_problems(

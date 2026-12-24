@@ -510,6 +510,20 @@ def test_a_user_skip_that_this_session_adds_quotes_the_person(
     assert "Old:" not in str(output.get("reason", ""))
 
 
+def new_plan_line_reason(repository: Path, line: str) -> str:
+    """The Stop reason after a session, in which the person only said `Go on.`, adds this line to a plan."""
+    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
+    plan = repository / "features/demo/PLAN.md"
+    plan.parent.mkdir(parents=True)
+    plan.write_text("# Demo\n")
+    commit(repository, "plan")
+    log = claude_log(repository.parent / "session.jsonl", said("Go on."))
+    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
+    assert agent_hooks.record_session(repository, payload)
+    plan.write_text(plan.read_text() + line + "\n")
+    return str(agent_hooks.completion(repository, payload).get("reason", ""))
+
+
 @pytest.mark.parametrize(
     ("line", "shown", "not_shown"),
     [
@@ -521,16 +535,7 @@ def test_a_user_skip_that_this_session_adds_quotes_the_person(
 def test_a_held_user_skip_shows_the_form_of_its_own_line(
     repository: Path, line: str, shown: str, not_shown: str
 ) -> None:
-    (repository / ".git/info/exclude").write_text(".hard-eng/\n")
-    plan = repository / "features/demo/PLAN.md"
-    plan.parent.mkdir(parents=True)
-    plan.write_text("# Demo\n")
-    commit(repository, "plan")
-    log = claude_log(repository.parent / "session.jsonl", said("Go on."))
-    payload: JsonObject = {"session_id": "known", "transcript_path": str(log)}
-    assert agent_hooks.record_session(repository, payload)
-    plan.write_text(plan.read_text() + line + "\n")
-    reason = str(agent_hooks.completion(repository, payload).get("reason", ""))
+    reason = new_plan_line_reason(repository, line)
     assert shown in reason
     assert not_shown not in reason
 
