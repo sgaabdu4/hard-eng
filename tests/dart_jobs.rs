@@ -1186,6 +1186,34 @@ fn a_kept_flutter_with_no_dart_sdk_yet_stops_the_dart_jobs() -> Fine {
 }
 
 #[test]
+fn a_broken_pubspec_stops_only_a_change_in_its_own_folder() -> Fine {
+    let base = [
+        APP,
+        &[
+            ("testdata/broken/pubspec.yaml", "name: ["),
+            ("testdata/broken/test/b_test.dart", TEST),
+        ],
+    ]
+    .concat();
+    let project = Project::new("dart-jobs-broken", &base, &[("lib/a.dart", CODE)])?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    for command in ["check", "verify"] {
+        let said = project.run(command, 0)?;
+        assert!(
+            said.contains("not judged by any job: a folder with a pubspec.yaml that cannot be read counts as no Dart package, 1 package file, first testdata/broken/pubspec.yaml"),
+            "{said}"
+        );
+    }
+    write(&project.root, "testdata/broken/lib/b.dart", CODE)?;
+    let said = project.run("check", 1)?;
+    assert!(
+        said.contains("testdata/broken/pubspec.yaml cannot be read"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_package_that_goes_away_starts_the_tests_of_all_others() -> Fine {
     let base = [
         ("one/pubspec.yaml", "name: one\n"),

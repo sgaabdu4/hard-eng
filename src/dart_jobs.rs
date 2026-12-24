@@ -71,6 +71,8 @@ pub(crate) struct Scope {
     /// Changed files that the settings of the analyzer leave out.
     left_out: BTreeSet<String>,
     data: BTreeSet<String>,
+    /// The folders with a manifest that no job can read.
+    broken: BTreeSet<String>,
     /// Tests in a folder that counts as data.
     data_tests: BTreeSet<String>,
     generated: BTreeSet<String>,
@@ -172,6 +174,24 @@ fn imports_browser(text: &str) -> bool {
         .any(|uri| BROWSER_LIBRARIES.contains(&uri.as_str()))
 }
 
+/// The folders with an unreadable manifest in which nothing changed. A change there is refused later.
+fn broken(files: &Files<'_>, packages: &BTreeSet<String>) -> BTreeSet<String> {
+    let is_touched = |dir: &str| {
+        let mut changes = files.changes.iter();
+        changes.any(|change| is_below(dir, &change.path))
+    };
+    let mut found = BTreeSet::new();
+    if !files.changes.is_empty() {
+        let quiet = packages.iter().filter(|dir| !is_touched(dir));
+        found.extend(
+            quiet
+                .filter(|dir| read_manifest(files.root, dir).is_err())
+                .cloned(),
+        );
+    }
+    found
+}
+
 fn outermost(packages: &BTreeSet<String>) -> impl Iterator<Item = &String> {
     packages.iter().filter(|dir| {
         !packages
@@ -222,8 +242,14 @@ pub(crate) fn is_owned(packages: &BTreeSet<String>, file: &str) -> bool {
 
 impl Scope {
     pub(crate) fn of(files: &Files<'_>) -> Result<Scope, CheckError> {
-        let (packages, data) = folders(files.listed.iter());
-        let (before, data_before) = folders(files.base.iter());
+        let (mut packages, mut data) = folders(files.listed.iter());
+        let (mut before, data_before) = folders(files.base.iter());
+        let broken = broken(files, &packages);
+        for dir in &broken {
+            packages.remove(dir);
+            before.remove(dir);
+            data.insert(dir.clone());
+        }
         refuse_orphans(files, &packages, &before)?;
         if packages.is_empty() {
             return Ok(Scope::default());
@@ -232,6 +258,7 @@ impl Scope {
             picked: picked(files, &packages, &before)?,
             packages,
             data,
+            broken,
             manifests: resolved::manifests(files.changes),
             ..Scope::default()
         };
@@ -388,7 +415,10 @@ impl Scope {
         let tests = tests.into_iter().chain(foreign).chain(data);
         let sources = crate::unjudged::browser_only(&self.browser);
         let left_out = crate::unjudged::left_out(&self.left_out);
-        tests.chain(sources).chain(left_out).collect()
+        let broken = self.broken.iter().map(|dir| graph::join(dir, PUBSPEC));
+        let broken = crate::unjudged::broken(&broken.collect::<Vec<_>>());
+        let others = sources.into_iter().chain(left_out).chain(broken);
+        tests.chain(others).collect()
     }
 }
 
