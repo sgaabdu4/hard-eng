@@ -151,18 +151,26 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
     }
 }
 
+/// The place of the tree in the stored start of a session that went on: no tree is known to be from before it.
+const RESUMED: &str = "resumed";
+
 fn session_start(event: &Event, is_new: bool) -> Option<String> {
     let root = project(event).ok()?;
+    let start = Slot::start(&event.session);
+    let is_unknown = !is_new && start.read().is_none();
     let (tree, commit, branch) = std::thread::scope(|scope| {
         let branch = scope.spawn(|| base_branch(&root).ok().flatten());
-        let commit = is_new.then(|| scope.spawn(|| git::resolve(&root, "HEAD").ok()));
+        let commit =
+            (is_new || is_unknown).then(|| scope.spawn(|| git::resolve(&root, "HEAD").ok()));
         let tree = git::TreeHasher::new(&root).hash().ok();
         let commit = commit.and_then(|commit| commit.join().ok().flatten());
         (tree, commit, branch.join().ok().flatten())
     });
     if is_new && let Some(tree) = &tree {
         let commit = commit.map(|commit| format!(" {commit}"));
-        Slot::start(&event.session).keep(&format!("{tree}{}", commit.unwrap_or_default()));
+        start.keep(&format!("{tree}{}", commit.unwrap_or_default()));
+    } else if is_unknown && let Some(commit) = commit {
+        start.keep(&format!("{RESUMED} {commit}"));
     }
     let base = match branch {
         Some(branch) => format!("is `{branch}`"),
@@ -530,7 +538,9 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     };
     let held = |found: &Base| {
         let (base, head) = (&found.merge_base, &found.head);
-        began_commit.and_then(|start| started_at(&root, start, base, head))
+        // The commits from before a session that went on can be its own.
+        let start = began_commit.filter(|_| began_tree != RESUMED)?;
+        started_at(&root, start, base, head)
     };
     let mut began = held(&found);
     if began.is_none()
