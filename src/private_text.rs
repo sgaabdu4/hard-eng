@@ -5,61 +5,99 @@ const PATH: &str =
     "hard-eng.private-path, a folder of one machine: write the path from the project root";
 const SESSION: &str = "hard-eng.session-id, the ID of an agent session: leave it out";
 
-/// Names that stand for anyone, and the accounts of images and build machines.
-const ANYONE: [&str; 53] = [
+/// Names that stand for anyone, and the accounts of images and build machines, in the form of `plain`.
+const ANYONE: [&str; 86] = [
     "admin",
     "administrator",
+    "airflow",
     "alice",
     "app",
     "appuser",
+    "azureuser",
     "bar",
     "bob",
     "builder",
+    "buildkite",
+    "bun",
     "carol",
     "circleci",
     "claude",
-    "codespace",
+    "codebuild",
     "coder",
+    "codespace",
+    "containeradministrator",
+    "containeruser",
     "default",
     "demo",
     "deploy",
     "dev",
     "developer",
+    "distiller",
     "doe",
-    "ec2-user",
+    "ec2user",
+    "elixir",
     "example",
+    "exampleuser",
     "foo",
+    "foobar",
+    "git",
     "gitpod",
+    "gradle",
     "guest",
     "homeuser",
     "jane",
     "janedoe",
+    "janesmith",
     "jdoe",
+    "jenkins",
     "john",
     "johndoe",
+    "johnsmith",
     "jovyan",
+    "jsmith",
     "linuxbrew",
+    "me",
+    "myname",
+    "myuser",
     "name",
+    "nginx",
     "node",
+    "nodeuser",
     "nonroot",
+    "opc",
     "pi",
+    "postgres",
     "public",
+    "pwuser",
     "root",
     "runner",
     "runneradmin",
     "sample",
+    "seluser",
     "shared",
     "somebody",
     "someone",
+    "someuser",
     "test",
     "tester",
+    "testuser",
     "travis",
     "ubuntu",
     "user",
     "username",
     "vagrant",
     "vscode",
+    "vsts",
+    "whoever",
     "work",
+    "wwwdata",
+    "xxx",
+    "you",
+];
+/// Words behind the folder of the users in an address of an app.
+const PAGES: [&str; 11] = [
+    "billing", "create", "delete", "edit", "list", "login", "new", "profile", "search", "services",
+    "settings",
 ];
 /// A path of a web site can start with `/home/` too, so there the folder after the name must be one
 /// that people have.
@@ -116,14 +154,44 @@ fn names_a_machine(line: &str) -> bool {
 /// What follows the folder of a person, when the name stands for one.
 fn home(rest: &str) -> Option<&str> {
     let name = rest.split('/').next().filter(|name| word(name) == *name)?;
-    let known = name.to_ascii_lowercase();
+    let known = plain(name);
     let is_someone = name.len() > 2
         && name.starts_with(|one: char| one.is_ascii_alphabetic())
         && !known.starts_with("your")
-        && !ANYONE.contains(&known.as_str());
+        && !ANYONE.contains(&known.as_str())
+        && !PAGES.contains(&known.as_str());
     rest.get(name.len()..)?
         .strip_prefix('/')
         .filter(|_| is_someone)
+}
+
+/// `my-name`, `MyName` and `myname2` are one name.
+fn plain(name: &str) -> String {
+    let letters = name.chars().filter(|one| !"-_.".contains(*one));
+    let known = letters.collect::<String>().to_ascii_lowercase();
+    known
+        .trim_end_matches(|one: char| one.is_ascii_digit())
+        .to_owned()
+}
+
+/// A container file or a CI file names the folders of the machine that it makes or gets.
+pub(crate) fn makes_a_machine(path: &str) -> bool {
+    let path = path.to_lowercase();
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or_default();
+    let is_yaml = name.ends_with(".yml") || name.ends_with(".yaml");
+    let is_text = name.ends_with(".md") || name.ends_with(".txt");
+    let is_named = |start: &str| name == start || name.starts_with(&format!("{start}."));
+    let is_container = is_named("dockerfile") || is_named("containerfile");
+    let folders: Vec<&str> = parts.collect();
+    is_container && !is_text
+        || name.ends_with(".dockerfile")
+        || name == "jenkinsfile"
+        || is_yaml && (is_named("compose") || name.starts_with("docker-compose"))
+        || is_yaml && name.starts_with(".gitlab-ci")
+        || is_yaml && folders.starts_with(&["workflows", ".github"])
+        || folders.contains(&".circleci")
+        || folders.contains(&".devcontainer")
 }
 
 fn word(text: &str) -> &str {

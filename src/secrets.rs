@@ -834,10 +834,11 @@ fn database_addresses(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) 
         .collect()
 }
 
-/// A test of a tool for one machine makes up the folder of a person, so there only a session counts.
+/// A test of a tool for one machine makes up the folder of a person, and a container has its own, so
+/// there only a session counts.
 /// Content with no lines, such as a built program, was not written by hand and is not read.
 fn private_texts(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) -> Places {
-    let reads_paths = !is_test_code(path);
+    let reads_paths = !is_test_code(path) && !private_text::makes_a_machine(path);
     let lines = (1..).zip(text.split(|byte| *byte == b'\n'));
     lines
         .filter(|(number, _)| changed.is_some_and(|changed| changed.contains(number)))
