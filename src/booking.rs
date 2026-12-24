@@ -1,6 +1,6 @@
 mod linux;
 mod signals;
-pub(crate) use signals::Hashing;
+pub(crate) use signals::{Hashing, Tool as Program};
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 

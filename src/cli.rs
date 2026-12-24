@@ -37,6 +37,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["decide", rest @ ..] => run_decide(rest),
         ["merge", rest @ ..] => crate::merge::command(rest),
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
+        ["apps", rest @ ..] => crate::apps::command(rest, pinned_bun),
         ["stage", rest @ ..] => crate::stage_run::command(rest, connect, &owner_keys),
         ["review", rest @ ..] => crate::review_run::command(rest, USAGE),
         ["hook"] => crate::hook::command(|root, base| {

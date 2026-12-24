@@ -276,6 +276,21 @@ The exit is 0 only when the decision is complete and at least one pull request s
 
 The program prints row IDs, paths and rule names that have the right form, and its own words. It prints no `text`, `outcome` or test title of the file. The exit is 0 only when every row holds, and 2 for a wrong command line.
 
+## The two apps of a screen check
+
+`hard-eng apps --base <commit> --start <words> [--build <words>] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] -- <program> [<word>]...` starts the app of the base commit and the app of HEAD side by side, waits until both answer, runs the given program, and stops both apps. The exit is the exit of that program. It is 1 when an app fails and 2 for a wrong command line.
+
+In the words of the program, `{base-url}` and `{head-url}` become the two addresses, such as `http://127.0.0.1:40123`. `{base-digest}` and `{head-digest}` become a SHA-256 value of each app, for the key of a kept picture.
+
+- Each app runs in a clean checkout of its commit, with the packages of its own lock file and no install script. The packages are copies, so an app that changes one touches no other app. An app cannot load another package while it runs: Bun runs with `--no-install`, a tracked `bunfig.toml` that sets `install.auto` or `install.globalStore` is refused in the commit and in `--data`, also as a link, and so is a `node_modules`, `package.json`, `tsconfig.json`, `jsconfig.json` or `bunfig.toml` above the checkouts. No `--setting` may start with `BUN_`. The install reads the package cache of the person, and no personal setting. A registry that needs a token gets it from a tracked `.npmrc` and a `--setting`. A working tree that is not the tree of HEAD is refused, and so is a file that is only a pointer of Git LFS.
+- `--start` and `--build` hold a script of `package.json`, a file or a tool of the project, and its words. The pinned Bun runs them, no shell reads them, and `node` is the pinned Bun too. `--app` is the folder where they run. `{port}` in `--start` becomes the port, and the app also gets it as `PORT`.
+- An app sees no variable of the caller. `--setting NAME` passes one on to both apps, with its present value. `HOME` and `TMPDIR` are empty folders of that app.
+- `--data` copies a file or a folder that Git ignores into both checkouts, at the same path. A link in it is refused, and so is a path that a commit holds.
+- An app is ready when `/` answers with a status below 500, in 120 seconds or in `--wait`. When an app ends before the program has ended, the run fails, also when the program gave exit 0. Both must still answer after it has ended. The error shows the last lines of the app, with the value of each setting replaced by its name.
+- `--closed` states that the pages of both apps depend on nothing except the commit, the settings and the data files. Only then are the digests given. The program cannot prove this, so without the flag a word with a digest is refused and each picture is taken again.
+- A digest covers the operating system and the processor type, the tree of the commit with its lock file, each tracked file as Git wrote it to disk, the pinned Bun, the folder of the app, the build words, the start words, each setting with its value, and each data file with its path, its mode and its content. A commit with packages and no `bun.lock` gets no digest.
+- An interrupt stops both apps, the build and the program, removes the checkouts, and ends the command by that signal.
+
 ## Stage job list
 
 `src/stage.rs` decides, for each job of a stage, run, covered or refused. The stages are task request, base push, release request and release push. Only a record of an earlier stage can cover a job, and only such records count as duplicates. The newest attempt of a run is read from every observation of that run, and an older attempt never covers. A zero attempt in any observation of a run makes every observation of that run unusable. A job's identity hashes its name, class, definition digest, tools digest and tree. A Diff job's identity also hashes the base.

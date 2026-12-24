@@ -6,7 +6,7 @@ use signal_hook::iterator::Signals;
 use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
-use std::process::{Command, Output, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::sync::{LazyLock, Mutex};
 
 struct Active {
@@ -135,13 +135,13 @@ impl Drop for Hashing {
     }
 }
 
-pub(super) struct Tool {
+pub(crate) struct Tool {
     child: Option<Box<dyn ChildWrapper>>,
     group: i32,
 }
 
 impl Tool {
-    pub(super) fn spawn(command: Command) -> io::Result<Self> {
+    pub(crate) fn spawn(command: Command) -> io::Result<Self> {
         listen()?;
         let mut state = active();
         if state.pending.is_some() {
@@ -163,6 +163,20 @@ impl Tool {
 
     pub(super) fn id(&self) -> u32 {
         self.group.unsigned_abs()
+    }
+
+    /// The exit of a program that runs beside the caller, or an error after an interrupt.
+    pub(crate) fn poll(&mut self) -> io::Result<Option<ExitStatus>> {
+        if active().groups.get(&self.group) == Some(&true) {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "tool interrupted",
+            ));
+        }
+        self.child
+            .as_mut()
+            .ok_or_else(|| io::Error::other("tool already waited"))?
+            .try_wait()
     }
 
     pub(super) fn wait(mut self) -> io::Result<Output> {

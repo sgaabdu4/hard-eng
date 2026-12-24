@@ -1,4 +1,5 @@
 mod analyzer;
+mod apps;
 pub mod batch;
 pub mod batch_git;
 pub mod batch_run;
