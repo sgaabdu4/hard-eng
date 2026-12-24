@@ -92,7 +92,8 @@ def _commit(chunk: str, size: int) -> Commit:
     files: dict[str, Touch] = {}
     current: Touch | None = None
     patches = hunk = False
-    for line in f"{raw[1:]}{body}".split("\n"):
+    for whole in f"{raw[1:]}{body}".split("\n"):
+        line = whole.partition("\r")[0]
         if line.startswith("diff --git "):
             current, patches, hunk = None, True, False
         elif not patches:
@@ -150,11 +151,10 @@ def _path_history(
         ],
         cwd=root,
         capture_output=True,
-        text=True,
-        errors="replace",
         check=False,
     )
-    log = f"\n{done.stdout}".split("\ncommit ")[1:]
+    # Text mode would turn a lone return into a line end, so a message could start a line.
+    log = f"\n{done.stdout.decode(errors='replace')}".split("\ncommit ")[1:]
     if done.returncode or not log:
         return []
     size = log[0].index("\n")

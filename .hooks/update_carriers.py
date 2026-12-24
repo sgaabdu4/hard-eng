@@ -202,7 +202,30 @@ def _carries(root: Path, head: str, tip: str, default_tip: str) -> bool:
         return False
     folders = [f"{commit}:.hooks" for commit in (head, default_tip)]
     trees = git_lines(root, "rev-parse", *folders)
-    return trees is not None and len(set(trees)) == 1
+    if trees is None or len(set(trees)) != 1:
+        return False
+    return not _edits_in_merges(root, head, tip, default_tip)
+
+
+def _edits_in_merges(root: Path, head: str, tip: str, default_tip: str) -> bool:
+    """Whether a merge commit of the join changes a file that had no conflict, or has more than two parents; also when Git gives no answer. One `git log` for the whole range."""
+    shown = ["--merges", "--remerge-diff", "--format=%x00%P", "--no-renames"]
+    plain = ["--no-ext-diff", "--no-textconv", "--no-color", "--no-show-signature"]
+    plain += ["--submodule=short", "--ignore-submodules=none"]
+    commits = [f"{tip}..{head}", "--not", default_tip]
+    done = subprocess.run(
+        ["git", "log", *shown, *plain, *commits],
+        cwd=root,
+        capture_output=True,
+        check=False,
+    )
+    for merge in done.stdout.split(b"\0")[1:]:
+        parents, *files = merge.split(b"\ndiff --git ")
+        if len(parents.split()) > 2 or any(
+            b"\nremerge CONFLICT" not in file for file in files
+        ):
+            return True
+    return done.returncode != 0
 
 
 def _fails(root: Path, tip: str, joining: Joining, gitlab: bool) -> bool:
