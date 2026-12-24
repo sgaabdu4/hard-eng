@@ -96,6 +96,7 @@ Red first: the test file cannot load before the module exists, so every row fail
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
+Retro: None — a new command with no escaped bug, and the second reader found no fault in it.
 
 Delivery target: Merge
 Delivery: Pending — the pull request run and the merge.
