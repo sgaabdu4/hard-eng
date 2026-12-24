@@ -423,6 +423,8 @@ def expression_arms(value: str) -> list[tuple[list[str], str]] | None:
             arms[-1].append(joint or literal or f"{left} {op} {right}")
     found: list[tuple[list[str], str]] = []
     for arm in arms:
+        if arm[:1] == ["("] and arm[-1] == ")" and arm[-2].startswith("'"):
+            arm = arm[1:-1]
         given = arm.pop() if arm and arm[-1].startswith("'") else ""
         joined = not given or not arm or arm.pop() == "&&"
         if not joined or not (arm or given) or any(w.startswith("'") for w in arm):
