@@ -98,6 +98,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
         "types or tests: Rust, 1 changed file, first src/main.rs",
         "types or tests: Swift, 1 changed file, first Sources/App.swift",
         "any job: Go, 1 changed file, first main.go",
+        "any job: the older Hard Eng, 2 changed files, first .hooks/hard-eng.py",
     ] {
         assert!(
             heard.contains(&format!("\nnot judged by {line}\n")),

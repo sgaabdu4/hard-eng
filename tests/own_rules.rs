@@ -173,6 +173,11 @@ fn a_rule_that_is_mostly_wrong_in_a_language_is_off_there_and_its_other_forms_st
     )?;
     put(
         &repo,
+        "packages/shared/src/split.mjs",
+        "export const split = (text) => new\n  RegExp(\"b+\").test(text);\n",
+    )?;
+    put(
+        &repo,
         "app/lib/wait.dart",
         "Future<void> f() async {\n  final a = await g();\n  final b = await h();\n}\n",
     )?;
@@ -181,13 +186,11 @@ fn a_rule_that_is_mostly_wrong_in_a_language_is_off_there_and_its_other_forms_st
         "app/lib/l10n/app_en.arb",
         "{\"wait\":\"Loading...\"}\n",
     )?;
+    let file = "packages/shared/src/match.ts";
     let wanted = [
-        regex_at("packages/shared/src/match.ts", 2),
-        at(
-            "packages/shared/src/match.ts",
-            4,
-            "hot-path-sequential-awaits",
-        ),
+        regex_at(file, 2),
+        regex_at("packages/shared/src/split.mjs", 1),
+        at(file, 4, "hot-path-sequential-awaits"),
     ];
     assert_own(&repo, &wanted, false)
 }
