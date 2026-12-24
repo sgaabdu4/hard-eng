@@ -265,7 +265,11 @@ def _after_write(
         commit, at, *row = entry.split()
         if row and row[2] == row[3]:
             mode_only = True
-        elif row or _picture_blob(root, f"{commit}^", after) != blob:
+        elif row:
+            # another picture under this name, as on a merged branch, is not the After
+            if row[3] == blob:
+                return commit, int(at), False
+        elif _picture_blob(root, f"{commit}^", after) != blob:
             return commit, int(at), False
     return "", 0, mode_only
 
