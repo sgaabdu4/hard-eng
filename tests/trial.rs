@@ -48,12 +48,24 @@ const UNITS: [&str; 1] = ["app-one"];
 
 const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
 const WORKFLOW: &str = ".github/workflows/ci.yml";
+const WORKFLOW_HEAD: &str = "name: ci
+on:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+";
 const CHECK_JOB: &str = "  check:
+    name: check
     runs-on: ubuntu-24.04
     steps:
       - run: hard-eng check --base \"$BASE_SHA\" --records \"$RUNNER_TEMP\"
 ";
 const VERIFY_JOB: &str = "  verify:
+    name: verify
     runs-on: ubuntu-24.04
     steps:
       - run: hard-eng verify --base \"$BASE_SHA\" --records \"$RUNNER_TEMP\"
@@ -286,7 +298,7 @@ fn install_project() -> Result<PathBuf, Box<dyn Error>> {
     write(
         &project,
         WORKFLOW,
-        &format!("name: ci\non:\n  pull_request:\njobs:\n{CHECK_JOB}{VERIFY_JOB}"),
+        &format!("{WORKFLOW_HEAD}{CHECK_JOB}{VERIFY_JOB}"),
     )?;
     write(&project, "tools.lock.json", "{}\n")?;
     let said = step(
