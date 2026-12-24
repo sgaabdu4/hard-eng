@@ -227,7 +227,15 @@
 - An exit of 1 covers a merge that did not happen, one that happened with another tree and one with an unknown result. Only the text tells them apart.
 - The program does not use a merge queue. When the host refuses the merge for a queue or a branch rule, the program prints the host's words.
 - The delivery target of a project (stop at an open pull request, or merge) is not read yet. Who runs `merge` decides it.
-- `merge` reads no approval of a person and no open review thread. A branch rule of the host must ask for them.
+- `merge` reads no approval and no open review thread of the host. A branch rule of the host must ask for them.
+- The review rounds, the stored proofs and the answers of the person are files in the data folder of one machine. Another program of the same user can write each of them, so they stop a mistake and not a forger. Their digests show damage only.
+- No CI job carries a review. The records of the host jobs come from a run on the host, and a review runs on a developer machine, so an artifact of it would hold only what that machine says. A workflow that runs `decide` therefore sees `review-missing` for each change that is not small, and `proof-missing` for each regression row that was not run on that machine. Run `decide`, `merge` and `batch` on the machine that holds the review.
+- `decide` does not know who wrote a review reply or who declined a point.
+- A change with no criteria file is not refused, also when it repairs a fault. The review has to ask for the test.
+- A criteria file outside the folder of `--root` is not judged.
+- The small-change rule knows a sensitive file by its path only. A change of up to 20 lines in code for sign-in, permissions or payments counts as small. A line can have any length.
+- A base branch that moved to a new commit makes each stored proof count no more, because the proof names the base commit. The review still counts while the merge base and the tree stay the same.
+- One damaged file in the review folder of the clone hides the reviews of all its branches, because the program cannot tell what the file said.
 - One call to the host can take up to 120 seconds, and no test covers such a wait.
 
 ## Batch command limits
@@ -249,6 +257,7 @@
 - Each checked tree leaves one commit in the clone that no name points to, and the run adds one with no file. Git removes them later.
 - A line about a refused pull request gives only the reason words and the job names of the decision. `hard-eng decide` gives the sentences.
 - When the host cannot be read, the error does not say which right of the token is missing.
+- The reviews of the members are no review of their join. The pull request of the joined commit needs its own.
 
 ## Plan limits
 
@@ -272,12 +281,12 @@
 - `expect.unreachable` gives an error of its own type, so it is no proof on the old code.
 - A project with no workspace package gets no run, because the settings of its tests are not known.
 - The history from the base to HEAD must be one line of commits that each have one parent, for each row that is not at both ends with its test.
-- `plan` writes no record, so no later command reads its answer yet.
+- The stored result of `--moment verify` does not name the version of Bun or of the program that made it.
 
 ## Review command limits
 
 - `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
-- Nothing calls `hard-eng review` by itself, and `decide` does not read its result, so a merge does not wait for a clean review yet.
+- Nothing calls `hard-eng review` by itself.
 - Only the last review round is asked for its head and its diff start. A HEAD that went back to an older commit, or a base with another diff start, needs a new round, even when an older round read that diff.
 - No form takes a recorded review reply back. A wrong reply is answered with a decline or with the round of the next commit.
 - A clean review counts for the given base. A base that is too new gives a smaller diff, and the program cannot know that; the output names the diff.
