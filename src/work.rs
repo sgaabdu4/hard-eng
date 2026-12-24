@@ -64,6 +64,11 @@ pub(crate) fn bun_error(error: std::io::Error) -> CheckError {
     if error.kind() == std::io::ErrorKind::Interrupted {
         return CheckError("Bun was interrupted".into());
     }
+    if error.kind() == std::io::ErrorKind::ArgumentListTooLong {
+        return CheckError(
+            "the list of files is too long for one start of Bun, so this job judged nothing. A change with fewer files can be judged.".into(),
+        );
+    }
     CheckError(format!(
         "bun cannot start: {error}. Next step: {INSTALL_STEPS}."
     ))

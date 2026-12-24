@@ -465,7 +465,11 @@
 ## Limits of the check of a whole project
 
 - `whole` runs no test and measures no coverage. `verify` does that for a change.
-- Exit code 0 is possible while files are not judged in full. The answer names them, and names each rule that needs a setting of the project. A file that a tool wrote is one of them.
+- Exit code 0 is possible while files are judged in part or read by no job. The last line gives both numbers. A line with `not judged` gives each reason with its count and the first file, and `whole.json` lists each file.
+- No job reads a file in a language that the program does not know, such as `.vue`, `.go` or `.sql`, a script with no ending, a text for people, a picture, a Git submodule or a file in a tracked `node_modules`.
+- An app of Dart in a folder of a JavaScript project gets the rules of this program and no analyzer.
+- Bun gets all files in one command line. With about 28,000 files the line is too long. The format, lint and type jobs then do not run, and the answer is not a pass.
+- Keep the records of `whole` apart from those of `check`. A workflow that puts both into one archive gives two records of one job, and `decide` then refuses the pull request.
 - An app of Dart gets `dart-analyze` and the rules of this program only.
 - A project with no JavaScript package gets only the rules of this program, and the answer is never a pass.
 - A finding about something that is missing, such as a test that no workflow runs, needs a rule of its own. No rule does that yet.
