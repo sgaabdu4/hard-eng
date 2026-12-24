@@ -1,15 +1,18 @@
 //! What a killed run left behind: its processes and its temporary folders.
+use crate::booking;
 use crate::git;
 use crate::private::{PrivateFolder, parts};
 use nix::errno::Errno;
-use nix::sys::signal::kill;
+use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, getsid};
+use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, Once, PoisonError};
+use std::time::Duration;
 
 /// The variable that names the record and the session of the run in each process that the run starts.
 const MARK: &str = "HARD_ENG_RUN";
@@ -70,7 +73,7 @@ pub(crate) fn leftovers() {
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         let found = left(&git::temp_dir());
-        processes::end(found.iter().filter_map(|one| one.record.clone()).collect());
+        end(&found.iter().filter_map(|one| one.record.clone()).collect());
         for folder in found {
             checkouts(&folder.path);
             let _ = fs::remove_dir_all(&folder.path);
@@ -124,60 +127,75 @@ fn checkouts(folder: &Path) {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
-mod processes {
-    pub(super) fn end(_: std::collections::BTreeSet<String>) {}
-}
-
-#[cfg(target_os = "linux")]
-mod processes {
-    use super::MARK;
-    use nix::sys::signal::{Signal, kill};
-    use nix::unistd::{Pid, getsid};
-    use std::collections::BTreeSet;
-    use std::fs;
-    use std::time::Duration;
-
-    pub(super) fn end(killed: BTreeSet<String>) {
-        if killed.is_empty() {
+fn end(killed: &BTreeSet<String>) {
+    if killed.is_empty() {
+        return;
+    }
+    // A process can start another one while it is being ended.
+    for _ in 0..5 {
+        let found = running(killed);
+        if found.is_empty() {
             return;
         }
-        // A process can start another one while it is being ended.
-        for _ in 0..5 {
-            let found = left(&killed);
-            if found.is_empty() {
-                return;
-            }
-            for pid in found {
-                let _ = kill(pid, Signal::SIGKILL);
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        for pid in found {
+            let _ = kill(pid, Signal::SIGKILL);
         }
+        std::thread::sleep(Duration::from_millis(5));
     }
+}
 
-    fn left(killed: &BTreeSet<String>) -> Vec<Pid> {
-        let all = fs::read_dir("/proc").into_iter().flatten().flatten();
-        all.filter_map(|entry| entry.file_name().to_str()?.parse().ok())
-            .map(Pid::from_raw)
-            .filter(|pid| *pid != Pid::this() && is_left(*pid, killed))
-            .collect()
-    }
+fn running(killed: &BTreeSet<String>) -> Vec<Pid> {
+    booking::started_with(MARK)
+        .into_iter()
+        .filter(|(pid, mark)| *pid != Pid::this() && is_left(*pid, mark, killed))
+        .map(|(pid, _)| pid)
+        .collect()
+}
 
-    /// Other programs can use a daemon by now. It has a session of its own.
-    fn is_left(pid: Pid, killed: &BTreeSet<String>) -> bool {
-        let settings = fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
-        let mark = settings.split(|byte| *byte == 0).find_map(|setting| {
-            std::str::from_utf8(setting)
-                .ok()?
-                .strip_prefix(MARK)?
-                .strip_prefix('=')
-        });
-        mark.and_then(|mark| mark.split_once(' '))
-            .is_some_and(|(record, session)| {
-                killed.contains(record)
-                    && getsid(Some(pid)).is_ok_and(|now| now.to_string() == session)
-            })
+/// Other programs can use a daemon by now. It has a session of its own.
+fn is_left(pid: Pid, mark: &str, killed: &BTreeSet<String>) -> bool {
+    mark.split_once(' ').is_some_and(|(record, session)| {
+        killed.contains(record) && getsid(Some(pid)).is_ok_and(|now| now.to_string() == session)
+    })
+}
+
+/// A Mac shows the settings of a program that Apple did not make, so the case starts this test program again.
+#[test]
+fn a_process_of_a_killed_run_is_ended_and_one_of_another_run_is_not() -> std::io::Result<()> {
+    const WAITS: &str = "HARD_ENG_TEST_WAITS";
+    if std::env::var_os(WAITS).is_some() {
+        std::thread::sleep(Duration::from_secs(60));
+        return Ok(());
     }
+    let session = getsid(None)?;
+    let id = crate::work::unique();
+    let mut started = Vec::new();
+    for mark in [
+        format!("killed-{id} {session}"),
+        format!("live-{id} {session}"),
+        format!("killed-{id} 1"),
+    ] {
+        let child = Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                "clean_run::a_process_of_a_killed_run_is_ended_and_one_of_another_run_is_not",
+            ])
+            .env(WAITS, "1")
+            .env(MARK, mark)
+            .stdout(std::process::Stdio::null())
+            .spawn()?;
+        started.push(child);
+    }
+    end(&BTreeSet::from([format!("killed-{id}")]));
+    std::thread::sleep(Duration::from_millis(200));
+    let mut is_gone = Vec::new();
+    for child in &mut started {
+        is_gone.push(child.try_wait()?.is_some());
+        child.kill()?;
+        child.wait()?;
+    }
+    assert_eq!(is_gone, [true, false, false]);
+    Ok(())
 }
 
 #[test]
