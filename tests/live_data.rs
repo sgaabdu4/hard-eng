@@ -294,3 +294,146 @@ fn a_package_script_that_names_the_production_values_itself_is_judged_as_the_com
     ];
     judge(&root, &other, None)
 }
+
+/// A workspace with one package, and scripts of other kinds, all merged.
+fn workspace(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = project(name)?;
+    for (file, text) in [
+        (
+            "packages/api/package.json",
+            "{\"name\": \"@shop/api\", \"scripts\": {\"repair\": \"tsx scripts/fix.ts\", \"pack\": \"vite build\"}}",
+        ),
+        ("packages/web/package.json", "{\"name\": \"web\"}"),
+        ("packages/api/scripts/fix.ts", "export {};\n"),
+        (
+            "deno.json",
+            "{\"tasks\": {\"mend\": \"deno run -A scripts/fix.ts\"}}",
+        ),
+        ("scripts/fix.js", "db.a.deleteMany({});\n"),
+        ("scripts/fix.py", "print(1)\n"),
+    ] {
+        support::write(&root, file, text)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "workspace"])?;
+    git(
+        &root,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    )?;
+    support::write(&root, "config/.env.production", "URL=x\n")?;
+    Ok(root)
+}
+
+/// The commands pass while all is merged, and none does with an open change.
+fn judged_by_the_change(root: &Path, commands: &[&str]) -> Tested {
+    judge(root, commands, None)?;
+    support::write(root, "scripts/fix.ts", "export const a = 1;\n")?;
+    judge(root, commands, Some("not committed"))
+}
+
+#[test]
+fn a_script_of_another_package_is_found_by_the_folder_or_the_filter() -> Tested {
+    let root = workspace("live-workspace")?;
+    let build = [
+        "npx dotenv -e .env.production -- pnpm --filter api run pack",
+        "npx dotenv -e .env.production -- npm run pack -w packages/api",
+        "npx dotenv -e .env.production -- pnpm --filter web exec vite build",
+    ];
+    judge(&root, &build, None)?;
+    let runs = [
+        "npx dotenv -e .env.production -- pnpm --filter api run repair",
+        "npx dotenv -e .env.production -- pnpm --filter @shop/api repair",
+        "npx dotenv -e .env.production -- pnpm --filter './packages/**' run repair",
+        "npx dotenv -e .env.production -- pnpm -r run repair",
+        "npx dotenv -e .env.production -- pnpm -C packages/api repair",
+        "npx dotenv -e .env.production -- npm run repair -w packages/api",
+        "npx dotenv -e .env.production -- npm run repair --workspace=@shop/api",
+        "npx dotenv -e .env.production -- npm run repair --workspaces",
+        "npx dotenv -e .env.production -- npm --prefix packages/api run repair",
+        "npx dotenv -e .env.production -- yarn workspace @shop/api repair",
+        "npx dotenv -e .env.production -- yarn --cwd packages/api repair",
+        "npx dotenv -e .env.production -- bun run --cwd packages/api repair",
+        "npx dotenv -e .env.production -- bun --filter api repair",
+        "npx dotenv -e .env.production -- bun run --filter '*' repair",
+    ];
+    judged_by_the_change(&root, &runs)?;
+    judge(&root, &build, None)
+}
+
+#[test]
+fn a_file_of_statements_is_found_in_each_spelling() -> Tested {
+    let root = workspace("live-statements")?;
+    let reads = [
+        "source .env.production && psql \"$URL\" -Xc 'select id from a'",
+        "source .env.production && mongosh \"$URL\" --eval 'db.a.find({})'",
+        "source .env.production && psql \"$URL\" -c 'copy (select row_to_json(t) from a t) to stdout'",
+        "source .env.production && psql \"$URL\" -c '\\copy (select id from a) to before.csv csv header'",
+        "source .env.production && psql \"$URL\" -c 'copy a (id, b) to stdout'",
+    ];
+    judge(&root, &reads, None)?;
+    let writes = [
+        "source .env.production && psql \"$URL\" -c 'copy a from stdin'",
+        "source .env.production && psql \"$URL\" -c 'copy (delete from a returning id) to stdout'",
+        "source .env.production && psql \"$URL\" -c \"copy a to program 'sh'\"",
+        "source .env.production && psql \"$URL\" -c 'copy (select 1) to stdout; delete from a'",
+        "source .env.production && mongosh \"$URL\" --eval 'db.a.remove({})'",
+        "source .env.production && mongosh \"$URL\" --eval 'db.a.bulkWrite([])'",
+        "source .env.production && mongosh \"$URL\" --eval 'db.a.findOneAndDelete({})'",
+        "source .env.production && mongosh \"$URL\" --eval 'db.a.findOneAndUpdate({}, {})'",
+        "source .env.production && mongosh \"$URL\" --eval 'db.a.findAndModify({})'",
+        "source .env.production && mariadb app -e 'delete from a'",
+    ];
+    judge(&root, &writes, Some("stands in the command"))?;
+    let runs = [
+        "source .env.production && psql \"$URL\" -1f scripts/fix.sql",
+        "source .env.production && psql \"$URL\" -Xqf scripts/fix.sql",
+        "source .env.production && psql \"$URL\" -fscripts/fix.sql",
+        "source .env.production && psql \"$URL\" -c '\\i scripts/fix.sql'",
+        "source .env.production && psql \"$URL\" <<'EOF'\n\\ir scripts/fix.sql\nEOF",
+        "source .env.production && mysql app -e 'source scripts/fix.sql'",
+        "source .env.production && mysql app -e '\\. scripts/fix.sql'",
+        "source .env.production && mariadb app < scripts/fix.sql",
+        "source .env.production && mongosh \"$URL\" scripts/fix.js",
+        "source .env.production && mongosh \"$URL\" --file scripts/fix.js",
+    ];
+    judged_by_the_change(&root, &runs)?;
+    judge(&root, &reads, None)
+}
+
+#[test]
+fn the_mode_for_production_and_deno_are_followed_in_each_form() -> Tested {
+    let root = workspace("live-forms")?;
+    let runs = [
+        "NODE_ENV=production bun run scripts/fix.ts",
+        "NODE_ENV=production bun run fix",
+        "export NODE_ENV=production; bun scripts/fix.ts",
+        "export NODE_ENV=production && bun run fix",
+        "deno -A --env-file=.env.production scripts/fix.ts",
+        "source .env.production && deno task mend",
+        "source .env.production && deno task fix",
+    ];
+    judged_by_the_change(&root, &runs)?;
+    let other = [
+        "NODE_ENV=production bun run build",
+        "export NODE_ENV=test; bun scripts/fix.ts",
+        "NODE_ENV=production node scripts/fix.ts",
+        "deno fmt --env-file=.env.production",
+        "source .env.production && deno check scripts/fix.ts",
+    ];
+    judge(&root, &other, None)
+}
+
+#[test]
+fn the_path_of_the_file_with_values_is_not_taken_for_the_script() -> Tested {
+    let root = workspace("live-value-path")?;
+    let runs = [
+        "uv run --env-file config/.env.production scripts/fix.py",
+        "uv run --env-file=config/.env.production scripts/fix.py",
+        "uv run --env-file config/.env.production --with ./lib python scripts/fix.py",
+        "npx dotenv -e ./.env.production node scripts/fix.js",
+        "npx env-cmd -f ./.env.production node scripts/fix.js",
+        "npx env-cmd -f ./config/.env.production -- node scripts/fix.js",
+        "cd packages/api/scripts && source ../../../.env.production && npm run repair",
+    ];
+    judged_by_the_change(&root, &runs)
+}

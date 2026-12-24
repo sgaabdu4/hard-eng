@@ -195,3 +195,20 @@ fn a_change_that_lets_a_work_branch_release_to_the_store_blocks() -> Fine {
     )?;
     assert_said(&repo, &[], Outcome::Success)
 }
+
+#[test]
+fn a_deploy_after_the_close_of_a_request_that_each_open_one_starts_now_is_new() -> Fine {
+    let mut repo = ready("deploy-closed")?;
+    let text = |types: &str| {
+        format!(
+            "on:\n  pull_request:\n    types: [{types}]\nconcurrency: ship\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: ./deploy.sh\n"
+        )
+    };
+    let path = ".github/workflows/ship.yml";
+    put(&repo, path, &text("closed"))?;
+    commit(&mut repo)?;
+    put(&repo, path, &text("opened, closed"))?;
+    let told =
+        "own-rules: .github/workflows/ship.yml: job `ship` goes to production on a pull request";
+    assert_said(&repo, &[told], Outcome::Failure)
+}
