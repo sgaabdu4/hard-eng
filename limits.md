@@ -400,7 +400,8 @@ The others have limits:
 - The program cannot see which service or environment a script or an MCP call reached. It refuses only the whole names `production`, `prod`, `prd` and `live` in the row, so `production-eu` passes. A script that does not read `HARD_ENG_SERVICE_ENVIRONMENT` can call production.
 - The record says what the script reported. A script that reports a call that it did not make passes, and so does a script that talks to a stand-in. The review reads the script.
 - The environment of the person goes to the script. A variable such as a proxy or a base address can point the script at a stand-in, and so can a `.env` file or a `preload` of `bunfig.toml`, which Bun reads by itself.
-- A record stays good when something changes that the script does not import: a file that it reads by its path, `.env`, `bunfig.toml`, an installed package, the lock file, a generated file that Git ignores, or the service itself.
+- A record stays good when something changes that the script does not import: a file that it reads by its path, `.env`, `bunfig.toml`, an installed package, the lock file, or the service itself. A file that Git ignores counts only when a relative import names it, so one that a package of the project brings by its name does not.
+- An imported file that Git ignores is compared only where it lies. A new checkout holds none, so its removal makes no record stale. It is read after the run, so a change during the run is not seen.
 - A row that the base holds unchanged needs no run, also when its script or the code that it calls changed since.
 - A record of an MCP call holds while the row is the same, so a later change of the code does not ask for a new call.
 - An MCP tool that tells an error as a normal answer counts as a success. Claude Code starts `PostToolUse` only after a tool that succeeded, except for a hook in managed settings, which also gets some failed calls with the error as text. So do not install this hook as a managed setting.
@@ -408,6 +409,7 @@ The others have limits:
 - A run of `hard-eng service` that the person ends, or that cannot start, records nothing, so an earlier pass stays.
 - A call in Antigravity writes no record: its documentation does not say that the event of a failed MCP call carries an error.
 - A record lies on the machine that made the run. A merge from another machine, or from CI, asks for a new run.
+- A run that is killed can leave the folder of its report in the temporary folder. Only the same user can open it.
 - A person or a program that writes a file in `services/` of the data folder with the right digests is not told apart from the program.
 
 ## Review command limits

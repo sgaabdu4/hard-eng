@@ -7,6 +7,7 @@ use crate::service_record::{Found, Inputs, Place};
 use crate::stored_proof;
 use crate::work::CheckError;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The line for the agent, when a row asks for this tool. `base` is asked for only then.
@@ -117,7 +118,8 @@ impl Call<'_> {
         let commit = git::resolve(self.root, "HEAD")?;
         let tool = self.tool.to_owned();
         let inputs = Inputs::Tool(tool.clone());
-        place.write(self.root, &commit, inputs, vec![tool], failure)
+        let beside = BTreeMap::new();
+        place.write(self.root, &commit, inputs, beside, vec![tool], failure)
     }
 }
 

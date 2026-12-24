@@ -129,17 +129,31 @@ enum Verdict {
 
 struct Asked<'a> {
     root: &'a Path,
+    /// The folder of the person, which holds the files that Git ignores. `root` can be a new checkout.
+    disk: &'a Path,
     landed: &'a [String],
     base: &'a str,
     file: &'a str,
 }
 
 impl Asked<'_> {
+    /// The line of a row that has landed. The base is the first of the landed commits.
+    fn settled(&self, row: &Value) -> Result<Option<&'static str>, CheckError> {
+        let Some((base, others)) = self.landed.split_first() else {
+            return Ok(None);
+        };
+        if is_settled(self.root, std::slice::from_ref(base), self.file, row)? {
+            return Ok(Some("unchanged since the base, no run needed"));
+        }
+        let elsewhere = is_settled(self.root, others, self.file, row)?;
+        Ok(elsewhere.then_some(
+            "unchanged on the default branch or the base branch of the project, no run needed",
+        ))
+    }
+
     fn verdict(&self, row: &ServiceRow<'_>) -> Result<Verdict, CheckError> {
-        if is_settled(self.root, self.landed, self.file, &row.raw)? {
-            return Ok(Verdict::Proved(
-                "unchanged since the base, no run needed".into(),
-            ));
+        if let Some(line) = self.settled(&row.raw)? {
+            return Ok(Verdict::Proved(line.into()));
         }
         let step = match row.call {
             ServiceCall::Script(_) => {
@@ -188,7 +202,12 @@ impl Asked<'_> {
                         found.commit
                     ));
                 }
-                if let Some(what) = now.as_ref().and_then(|now| changed(&found.inputs, now)) {
+                let ignored = || {
+                    record::changed_beside(self.disk, &found.beside)
+                        .map(|name| format!("{name} changed since"))
+                };
+                let committed = now.as_ref().and_then(|now| changed(&found.inputs, now));
+                if let Some(what) = committed.or_else(ignored) {
                     return owed(format!(
                         "the record of the run at the commit {} is stale: {what}",
                         found.commit
@@ -243,7 +262,7 @@ fn changed(then: &Inputs, now: &Inputs) -> Option<String> {
             format!("{} changed since", name.map_or("a file", String::as_str))
         }
         (_, Inputs::Tree { unread, .. }) => format!(
-            "the imports of {unread} cannot be followed, so a record holds only for the files of its run, and they changed since (import a file of the project by a relative path, write node: before a module of Node.js, and name each package in a package.json)"
+            "the imports of {unread} cannot be followed, so a record holds only for the files of its run, and they changed since (import a committed file of the project by a relative path, write node: before a module of Node.js, and name each package in a package.json)"
         ),
         _ => "what the script imports changed since".into(),
     })
@@ -275,6 +294,7 @@ pub(crate) fn lines(
 ) -> Result<(Vec<String>, Vec<String>), CheckError> {
     let asked = Asked {
         root,
+        disk: root,
         landed,
         base,
         file,
@@ -302,8 +322,13 @@ pub(crate) fn has_rows(text: &str) -> bool {
         .any(|row| row["proof"]["kind"] == "service")
 }
 
-/// The first row of the file at HEAD of `root` that is not proved.
-pub(crate) fn owed(root: &Path, base: &str, file: &str) -> Result<Option<Owed>, CheckError> {
+/// The first row of the file at HEAD of `root` that is not proved. `disk` is the folder of the person.
+pub(crate) fn owed(
+    root: &Path,
+    disk: &Path,
+    base: &str,
+    file: &str,
+) -> Result<Option<Owed>, CheckError> {
     let root = root.canonicalize().map_err(io)?;
     let Some(text) = git::name_of(file)
         .and_then(|name| git::read_project_file(&root, &name))
@@ -318,6 +343,7 @@ pub(crate) fn owed(root: &Path, base: &str, file: &str) -> Result<Option<Owed>, 
     let start = landed.first().cloned().unwrap_or_default();
     let asked = Asked {
         root: &root,
+        disk,
         landed: &landed,
         base: &start,
         file,
@@ -334,5 +360,5 @@ pub(crate) fn owed(root: &Path, base: &str, file: &str) -> Result<Option<Owed>, 
 
 /// Whether each service row of the file is proved for the files of HEAD. When this is not known, it is not.
 pub(crate) fn all_held(root: &Path, base: &str, file: &str) -> bool {
-    matches!(owed(root, base, file), Ok(None))
+    matches!(owed(root, root, base, file), Ok(None))
 }

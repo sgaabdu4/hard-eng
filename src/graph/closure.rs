@@ -57,10 +57,16 @@ pub(crate) fn is_script(file: &str) -> bool {
         .is_some_and(|(_, ending)| SCRIPTS.contains(&ending))
 }
 
-/// The files of `files` that `start` imports, directly or through others, and `start` itself. A package of the
-/// project that a script imports by its name brings all its files. The error is a file with an import that
-/// cannot be followed.
-pub(crate) fn closure(root: &Path, files: &Paths, start: &str) -> Result<Paths, String> {
+pub(crate) struct Closure {
+    /// `start` and each file of the project that it imports, directly or through others.
+    pub(crate) files: Paths,
+    /// The first file found with an import that cannot be followed.
+    pub(crate) unread: Option<String>,
+}
+
+/// A package of the project that a script imports by its name brings all its files of `files`. A relative
+/// import can also name a file of `ignored`.
+pub(crate) fn closure(root: &Path, files: &Paths, ignored: &Paths, start: &str) -> Closure {
     let own: BTreeMap<String, String> = packages(root)
         .into_iter()
         .filter_map(|dir| {
@@ -68,52 +74,82 @@ pub(crate) fn closure(root: &Path, files: &Paths, start: &str) -> Result<Paths, 
             Some((manifest["name"].as_str()?.to_owned(), dir))
         })
         .collect();
+    let project = Project {
+        root,
+        files,
+        ignored,
+        own,
+    };
     let mut seen = Paths::from([start.to_owned()]);
     let mut queue = vec![start.to_owned()];
+    let mut unread = None;
     while let Some(file) = queue.pop() {
         if !is_script(&file) {
             continue;
         }
-        let found = imports(root, files, &own, &file).ok_or_else(|| file.clone())?;
+        let mut found = Paths::new();
+        if project.imports(&file, &mut found).is_none() {
+            unread.get_or_insert(file);
+        }
         for next in found {
             if seen.insert(next.clone()) {
                 queue.push(next);
             }
         }
     }
-    Ok(seen)
+    Closure {
+        files: seen,
+        unread,
+    }
 }
 
-fn imports(
-    root: &Path,
-    files: &Paths,
-    own: &BTreeMap<String, String>,
-    file: &str,
-) -> Option<Paths> {
-    let source = String::from_utf8(crate::git::read_project_file(root, file)?).ok()?;
-    let mut found = Paths::new();
-    visit(&source, script_grammar(file), |node| {
-        let Some(spec) = script_spec(&source, node)? else {
-            return Some(());
-        };
+struct Project<'a> {
+    root: &'a Path,
+    files: &'a Paths,
+    ignored: &'a Paths,
+    /// Each package of the project by its name, with its folder.
+    own: BTreeMap<String, String>,
+}
+
+impl Project<'_> {
+    /// Adds what `file` imports to `found`. None when one of its imports cannot be followed.
+    fn imports(&self, file: &str, found: &mut Paths) -> Option<()> {
+        let source = String::from_utf8(crate::git::read_project_file(self.root, file)?).ok()?;
+        let mut is_whole = true;
+        visit(&source, script_grammar(file), |node| {
+            match script_spec(&source, node) {
+                Some(Some(spec)) => is_whole &= self.follow(file, spec, found),
+                Some(None) => {}
+                None => is_whole = false,
+            }
+            Some(())
+        })?;
+        is_whole.then_some(())
+    }
+
+    /// Whether the import is one that is known.
+    fn follow(&self, file: &str, spec: &str, found: &mut Paths) -> bool {
         if spec.starts_with('.') {
-            let matches = relative(files, file, spec)?;
+            let matches: Paths = [self.files, self.ignored]
+                .into_iter()
+                .filter_map(|files| relative(files, file, spec))
+                .flatten()
+                .collect();
             let is_found = !matches.is_empty();
             found.extend(matches);
-            return is_found.then_some(());
+            return is_found;
         }
         let name = package_of(spec);
         if spec.starts_with("node:") || spec.starts_with("bun:") || name == "bun" {
-            return Some(());
+            return true;
         }
-        if let Some(dir) = own.get(name) {
+        if let Some(dir) = self.own.get(name) {
             let inside = |held: &&String| dir.is_empty() || held.starts_with(&format!("{dir}/"));
-            found.extend(files.iter().filter(inside).cloned());
-            return Some(());
+            found.extend(self.files.iter().filter(inside).cloned());
+            return true;
         }
-        (BUILT_IN.contains(&name) || is_from_registry(root, file, name)).then_some(())
-    })?;
-    Some(found)
+        BUILT_IN.contains(&name) || is_from_registry(self.root, file, name)
+    }
 }
 
 fn package_of(spec: &str) -> &str {
