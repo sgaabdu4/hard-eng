@@ -1,0 +1,793 @@
+use crate::cli;
+use crate::host::{Host, Next, PAGE, is_repo_name};
+use crate::host_write::url_path;
+use crate::jobs;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+use std::collections::BTreeMap;
+use std::process::ExitCode;
+
+const RIGHTS: &str = "read the rules of the branches (metadata: read, and administration: read for classic protection and for bypass lists)";
+const ADMIN: &str = "the token needs the right Administration: read";
+const SOURCE: &str = "release source";
+/// The app id of GitHub Actions on github.com, which gives the checks of a workflow.
+const ACTIONS: i64 = 15368;
+/// The id of the repository role admin in a bypass list.
+const ADMIN_ROLE: u64 = 5;
+const PLAN: &str = "upgrade to github pro or make this repository public";
+
+struct Config {
+    repo: String,
+    base: Option<String>,
+}
+
+enum Unread {
+    Plan(String),
+    Why(String),
+}
+
+enum Got {
+    Found(Vec<u8>, Next),
+    /// The host's own message of a 404.
+    Missing(String),
+}
+
+#[derive(Deserialize)]
+struct Told {
+    message: String,
+}
+
+fn get(host: &Host, path: &str) -> Result<Got, Unread> {
+    let (status, body, next) = host
+        .reply(path)
+        .map_err(|error| Unread::Why(error.0.clone()))?;
+    let message =
+        serde_json::from_slice::<Told>(&body).map_or_else(|_| String::new(), |t| t.message);
+    match status {
+        200 => Ok(Got::Found(body, next)),
+        404 => Ok(Got::Missing(message)),
+        403 if message.to_ascii_lowercase().contains(PLAN) => Err(Unread::Plan(message)),
+        _ => Err(Unread::Why(format!(
+            "GET {path}: the host answered {status} {message:?}; {ADMIN}"
+        ))),
+    }
+}
+
+fn shaped<T: DeserializeOwned>(path: &str, body: &[u8]) -> Result<T, Unread> {
+    serde_json::from_slice(body).map_err(|error| {
+        Unread::Why(format!(
+            "GET {path}: the answer is not in a shape the program knows: {error}"
+        ))
+    })
+}
+
+fn found<T: DeserializeOwned>(host: &Host, path: &str) -> Result<T, Unread> {
+    match get(host, path)? {
+        Got::Found(body, _) => shaped(path, &body),
+        Got::Missing(message) => Err(Unread::Why(format!(
+            "GET {path}: the host answered 404 {message:?}; the name is wrong or {ADMIN}"
+        ))),
+    }
+}
+
+#[derive(Deserialize)]
+struct Rule {
+    #[serde(rename = "type")]
+    kind: String,
+    parameters: Option<Value>,
+    ruleset_id: u64,
+}
+
+#[derive(Deserialize)]
+struct Actor {
+    actor_type: Option<String>,
+    actor_id: Option<u64>,
+}
+
+impl Actor {
+    fn named(&self) -> String {
+        let kind = self.actor_type.as_deref().unwrap_or("an unnamed actor");
+        let kind = kind.escape_default().to_string();
+        self.actor_id
+            .map_or(kind.clone(), |id| format!("{kind} {id}"))
+    }
+
+    fn is_below_admin(&self) -> bool {
+        self.actor_type.as_deref() == Some("RepositoryRole") && self.actor_id != Some(ADMIN_ROLE)
+    }
+}
+
+#[derive(Deserialize)]
+struct Ruleset {
+    enforcement: String,
+    bypass_actors: Option<Vec<Actor>>,
+    current_user_can_bypass: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RequiredChecks {
+    required_status_checks: Vec<RuleCheck>,
+}
+
+#[derive(Deserialize)]
+struct RuleCheck {
+    context: String,
+    integration_id: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct Protection {
+    required_pull_request_reviews: Option<Reviews>,
+    required_status_checks: Option<Statuses>,
+    enforce_admins: Enabled,
+    allow_force_pushes: Enabled,
+    allow_deletions: Enabled,
+}
+
+#[derive(Deserialize)]
+struct Enabled {
+    enabled: bool,
+}
+
+#[derive(Deserialize)]
+struct Reviews {
+    bypass_pull_request_allowances: Option<BTreeMap<String, Vec<Value>>>,
+}
+
+#[derive(Deserialize)]
+struct Statuses {
+    strict: bool,
+    checks: Vec<ClassicCheck>,
+    #[serde(default)]
+    contexts: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct ClassicCheck {
+    context: String,
+    app_id: Option<i64>,
+}
+
+#[derive(Default)]
+struct Held {
+    pull_request: bool,
+    no_force: bool,
+    no_delete: bool,
+    /// Each required check with the one source that may set it, when one is named.
+    checks: Vec<(String, Option<i64>)>,
+}
+
+#[derive(Default)]
+struct Branch {
+    held: Held,
+    classic: Option<Protection>,
+    unread: Vec<String>,
+    plan: Option<String>,
+    notes: Vec<String>,
+    bypassed: Vec<String>,
+}
+
+impl Branch {
+    fn lacks(&mut self, unread: Unread) {
+        match unread {
+            Unread::Plan(message) => self.plan = Some(message),
+            Unread::Why(why) => self.unread.push(why),
+        }
+    }
+
+    fn rulesets(&mut self, host: &Host, repo: &str, name: &str) -> Result<(), Unread> {
+        let path = format!(
+            "/repos/{repo}/rules/branches/{}?per_page={PAGE}",
+            url_path(name)
+        );
+        let Got::Found(body, next) = get(host, &path)? else {
+            return Err(Unread::Why(format!(
+                "GET {path}: the host answered 404; {ADMIN}"
+            )));
+        };
+        let rules: Vec<Rule> = shaped(&path, &body)?;
+        if next != Next::No || rules.len() as u64 >= PAGE {
+            return Err(Unread::Why(format!(
+                "GET {path}: the list is cut, and the program does not read more than one page"
+            )));
+        }
+        let mut sets: BTreeMap<u64, Vec<Rule>> = BTreeMap::new();
+        for rule in rules {
+            sets.entry(rule.ruleset_id).or_default().push(rule);
+        }
+        for (id, rules) in sets {
+            if let Err(unread) = self.ruleset(host, repo, id, rules) {
+                self.lacks(unread);
+            }
+        }
+        Ok(())
+    }
+
+    fn ruleset(
+        &mut self,
+        host: &Host,
+        repo: &str,
+        id: u64,
+        rules: Vec<Rule>,
+    ) -> Result<(), Unread> {
+        let path = format!("/repos/{repo}/rulesets/{id}");
+        let set: Ruleset = found(host, &path)?;
+        match set.enforcement.as_str() {
+            "active" => {}
+            "evaluate" | "disabled" => return Ok(()),
+            other => {
+                return Err(Unread::Why(format!(
+                    "GET {path}: the enforcement {other:?} is not known"
+                )));
+            }
+        }
+        for rule in rules {
+            match rule.kind.as_str() {
+                "pull_request" => self.held.pull_request = true,
+                "non_fast_forward" => self.held.no_force = true,
+                "deletion" => self.held.no_delete = true,
+                "required_status_checks" => {
+                    let body = rule.parameters.unwrap_or_default().to_string();
+                    let required: RequiredChecks = shaped(&path, body.as_bytes())?;
+                    let checks = required.required_status_checks.into_iter();
+                    self.held
+                        .checks
+                        .extend(checks.map(|c| (c.context, c.integration_id.filter(|id| *id > 0))));
+                }
+                _ => {}
+            }
+        }
+        match set.bypass_actors {
+            Some(actors) if !actors.is_empty() => {
+                let named: Vec<String> = actors.iter().map(Actor::named).collect();
+                self.notes.push(format!(
+                    "ruleset {id} has a bypass list, which goes around its rules: {}",
+                    named.join(", ")
+                ));
+                for actor in actors.iter().filter(|actor| actor.is_below_admin()) {
+                    self.bypassed.push(format!(
+                        "ruleset {id} lets the role {} go around its rules, and that role is below admin. Next step: take it out of the bypass list",
+                        actor.named()
+                    ));
+                }
+            }
+            Some(_) => {}
+            None => self.unread.push(format!(
+                "GET {path}: the bypass list is not given; {ADMIN}, and write access to the ruleset"
+            )),
+        }
+        if let Some(how) = set.current_user_can_bypass.filter(|how| how != "never") {
+            self.notes.push(format!(
+                "the owner of this token can go around ruleset {id} ({how:?})"
+            ));
+        }
+        Ok(())
+    }
+
+    fn classic(&mut self, host: &Host, repo: &str, name: &str) -> Result<(), Unread> {
+        let path = format!("/repos/{repo}/branches/{}/protection", url_path(name));
+        let body = match get(host, &path)? {
+            Got::Found(body, _) => body,
+            Got::Missing(message) if message == "Branch not protected" => return Ok(()),
+            Got::Missing(message) => {
+                return Err(Unread::Why(format!(
+                    "GET {path}: the host answered 404 {message:?}; the branch does not exist or {ADMIN}"
+                )));
+            }
+        };
+        let set: Protection = shaped(&path, &body)?;
+        self.held.pull_request |= set.required_pull_request_reviews.is_some();
+        self.held.no_force |= !set.allow_force_pushes.enabled;
+        self.held.no_delete |= !set.allow_deletions.enabled;
+        if let Some(required) = &set.required_status_checks {
+            for check in &required.checks {
+                let app = check.app_id.filter(|id| *id > 0);
+                self.held.checks.push((check.context.clone(), app));
+            }
+            for context in &required.contexts {
+                if !required.checks.iter().any(|c| c.context == *context) {
+                    self.held.checks.push((context.clone(), None));
+                }
+            }
+        }
+        if !set.enforce_admins.enabled {
+            self.notes.push(
+                "enforce_admins is off, so an administrator goes around the classic protection"
+                    .into(),
+            );
+        }
+        let allowed = set
+            .required_pull_request_reviews
+            .as_ref()
+            .and_then(|reviews| reviews.bypass_pull_request_allowances.as_ref());
+        if allowed.is_some_and(|lists| lists.values().any(|list| !list.is_empty())) {
+            self.notes.push(
+                "the classic protection lets named users, teams or apps pass without a pull request"
+                    .into(),
+            );
+        }
+        self.classic = Some(set);
+        Ok(())
+    }
+}
+
+fn read(host: &Host, repo: &str, name: &str) -> Branch {
+    let mut branch = Branch::default();
+    if let Err(unread) = branch.rulesets(host, repo, name) {
+        branch.lacks(unread);
+    }
+    if let Err(unread) = branch.classic(host, repo, name) {
+        branch.lacks(unread);
+    }
+    branch
+}
+
+#[derive(Default)]
+struct Missing {
+    pull_request: bool,
+    force: bool,
+    delete: bool,
+    checks: Vec<String>,
+}
+
+struct Report {
+    lines: Vec<String>,
+    passed: bool,
+}
+
+impl Report {
+    fn fault(&mut self, word: &str, branch: &str, what: &str) {
+        self.passed = false;
+        self.lines.push(format!("{word}: {branch}: {what}"));
+    }
+}
+
+/// Tells the faults of one branch and gives what a repair has to add.
+fn judge(report: &mut Report, name: &str, branch: &Branch, wanted: &[&str]) -> Missing {
+    let shown = name.escape_default().to_string();
+    let mut missing = Missing::default();
+    for note in &branch.notes {
+        report.lines.push(format!("note: {shown}: {note}"));
+    }
+    if let Some(message) = &branch.plan {
+        report.fault(
+            "rules-unavailable",
+            &shown,
+            &format!("the rules cannot hold on this private repository with its plan: the host says {message:?}. Next step: make the repository public or change the plan"),
+        );
+        return missing;
+    }
+    for bypass in &branch.bypassed {
+        report.fault("rules-bypassed", &shown, bypass);
+    }
+    let unread = !branch.unread.is_empty();
+    let mut unknown = Vec::new();
+    let held = &branch.held;
+    for (holds, word, what, short, slot) in [
+        (
+            held.pull_request,
+            "pull-request-not-required",
+            "a commit can be pushed to the branch with no pull request",
+            "the pull request rule",
+            &mut missing.pull_request,
+        ),
+        (
+            held.no_force,
+            "force-push-allowed",
+            "the branch takes a force push",
+            "the force push rule",
+            &mut missing.force,
+        ),
+        (
+            held.no_delete,
+            "deletion-allowed",
+            "the branch can be deleted",
+            "the deletion rule",
+            &mut missing.delete,
+        ),
+    ] {
+        match (holds, unread) {
+            (true, _) => {}
+            (false, true) => unknown.push(short.to_owned()),
+            (false, false) => {
+                report.fault(word, &shown, what);
+                *slot = true;
+            }
+        }
+    }
+    for check in wanted {
+        let sources: Vec<Option<i64>> = held
+            .checks
+            .iter()
+            .filter(|(context, _)| context == check)
+            .map(|(_, app)| *app)
+            .collect();
+        for app in sources.iter().flatten().filter(|app| **app != ACTIONS) {
+            report.fault(
+                "check-other-source",
+                &shown,
+                &format!("the check {check:?} is required from the app {app}, and the workflow runs as GitHub Actions ({ACTIONS}), so it cannot meet this. Next step: take that requirement away and require the check from GitHub Actions"),
+            );
+        }
+        if sources.contains(&Some(ACTIONS)) {
+            continue;
+        }
+        if unread {
+            unknown.push(format!("the check {check:?}"));
+            continue;
+        }
+        if sources.is_empty() {
+            report.fault(
+                "check-not-required",
+                &shown,
+                &format!(
+                    "the check {check:?} is not required, so a red or missing run stops no merge"
+                ),
+            );
+        } else if sources.iter().all(Option::is_none) {
+            report.fault(
+                "check-any-source",
+                &shown,
+                &format!("the check {check:?} is required from any source, so each person with write access can set it"),
+            );
+        }
+        missing.checks.push((*check).to_owned());
+    }
+    if unread {
+        let open = if unknown.is_empty() {
+            String::new()
+        } else {
+            format!("; not known: {}", unknown.join(", "))
+        };
+        for why in &branch.unread {
+            report.fault("not-checked", &shown, &format!("{why}{open}"));
+        }
+    }
+    missing
+}
+
+fn quoted(word: &str) -> String {
+    let plain = |c: char| c.is_ascii_alphanumeric() || "/._-=".contains(c);
+    if word.chars().all(plain) {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+struct Command(Vec<String>);
+
+impl Command {
+    fn new(method: &str, path: String) -> Command {
+        Command(
+            ["gh", "api", "--method", method, &path]
+                .map(str::to_owned)
+                .to_vec(),
+        )
+    }
+
+    /// `gh api` keeps a `-f` value as text, and types a `-F` value.
+    fn text(mut self, key: &str, value: &str) -> Command {
+        self.0.extend(["-f".into(), format!("{key}={value}")]);
+        self
+    }
+
+    fn typed(mut self, field: String) -> Command {
+        self.0.extend(["-F".into(), field]);
+        self
+    }
+
+    fn line(&self) -> String {
+        let words: Vec<String> = self.0.iter().map(|word| quoted(word)).collect();
+        format!("  {}", words.join(" "))
+    }
+}
+
+/// Whether `-F` keeps the value as this text.
+fn stays_text(value: &str) -> bool {
+    !matches!(value, "true" | "false" | "null")
+        && value.parse::<i64>().is_err()
+        && !value.starts_with('@')
+        && !value.contains('{')
+}
+
+/// The list of objects goes with `-F` only, because `gh api` reads all `-f` words first.
+fn with_checks(mut command: Command, checks: &[(String, Option<i64>)]) -> Command {
+    for (context, app) in checks {
+        command = command
+            .typed(format!(
+                "required_status_checks[checks][][context]={context}"
+            ))
+            .typed(format!(
+                "required_status_checks[checks][][app_id]={}",
+                app.unwrap_or(-1)
+            ));
+    }
+    command
+}
+
+struct Repair {
+    commands: Vec<String>,
+    by_hand: Vec<String>,
+}
+
+/// `gh api` cannot type a ruleset rule that has two settings, so checks and the pull request rule
+/// go into the classic protection.
+fn repair(repo: &str, name: &str, branch: &Branch, wanted: &[&str], missing: &Missing) -> Repair {
+    let mut commands = Vec::new();
+    let mut by_hand = Vec::new();
+    let path = format!("repos/{repo}/branches/{}/protection", url_path(name));
+    let pinned = |names: &[&str]| -> Vec<(String, Option<i64>)> {
+        names
+            .iter()
+            .map(|check| ((*check).to_owned(), Some(ACTIONS)))
+            .collect()
+    };
+    let asks_classic = missing.pull_request || !missing.checks.is_empty();
+    let mut kept_apart = missing.force || missing.delete;
+    match &branch.classic {
+        None if asks_classic => {
+            kept_apart = false;
+            let command =
+                Command::new("PUT", path).typed("required_status_checks[strict]=false".into());
+            let command = with_checks(command, &pinned(wanted))
+                .typed("enforce_admins=true".into())
+                .typed("required_pull_request_reviews[required_approving_review_count]=0".into())
+                .typed("restrictions=null".into())
+                .typed("allow_force_pushes=false".into())
+                .typed("allow_deletions=false".into());
+            commands.push(command.line());
+        }
+        None => {}
+        Some(set) => {
+            if missing.pull_request {
+                let command =
+                    Command::new("PATCH", format!("{path}/required_pull_request_reviews"))
+                        .typed("required_approving_review_count=0".into());
+                commands.push(command.line());
+            }
+            let kept = set
+                .required_status_checks
+                .as_ref()
+                .filter(|required| required.checks.iter().all(|c| stays_text(&c.context)));
+            match kept {
+                _ if missing.checks.is_empty() => {}
+                Some(required) => {
+                    let mut checks: Vec<(String, Option<i64>)> = required
+                        .checks
+                        .iter()
+                        .filter(|c| !missing.checks.contains(&c.context))
+                        .map(|c| (c.context.clone(), c.app_id))
+                        .collect();
+                    let added: Vec<&str> = missing.checks.iter().map(String::as_str).collect();
+                    checks.extend(pinned(&added));
+                    let command =
+                        Command::new("PATCH", format!("{path}/required_status_checks")).typed(
+                            format!("strict={}", required.strict),
+                        );
+                    let command = checks.iter().fold(command, |command, (context, app)| {
+                        command
+                            .typed(format!("checks[][context]={context}"))
+                            .typed(format!("checks[][app_id]={}", app.unwrap_or(-1)))
+                    });
+                    commands.push(command.line());
+                }
+                None => by_hand.push(format!(
+                    "in the settings of the repository, open the protection of the branch {name:?} and require these checks from GitHub Actions: {}",
+                    missing.checks.join(", ")
+                )),
+            }
+        }
+    }
+    if kept_apart {
+        let mut command = Command::new("POST", format!("repos/{repo}/rulesets"))
+            .text("name", &format!("hard-eng: keep {name}"))
+            .text("target", "branch")
+            .text("enforcement", "active")
+            .text(
+                "conditions[ref_name][include][]",
+                &format!("refs/heads/{name}"),
+            )
+            .typed("conditions[ref_name][exclude][]".into());
+        if missing.delete {
+            command = command.typed("rules[][type]=deletion".into());
+        }
+        if missing.force {
+            command = command.typed("rules[][type]=non_fast_forward".into());
+        }
+        commands.push(command.line());
+    }
+    Repair { commands, by_hand }
+}
+
+fn yaml(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+/// No `if:` on the job: GitHub takes a skipped required check as passed.
+fn source_job(default: &str, base: &str) -> String {
+    format!(
+        r#"name: release source
+on:
+  pull_request:
+    branches: [{}]
+    types: [opened, synchronize, reopened, edited]
+permissions: {{}}
+jobs:
+  release-source:
+    name: release source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Only the work base and hotfix branches of this repository enter the default branch
+        env:
+          HEAD_REF: ${{{{ github.head_ref }}}}
+          HEAD_REPO: ${{{{ github.event.pull_request.head.repo.full_name }}}}
+          REPO: ${{{{ github.repository }}}}
+          BASE: {}
+        run: |
+          if [ "$HEAD_REPO" != "$REPO" ]; then echo "the head branch is in another repository"; exit 1; fi
+          case "$HEAD_REF" in
+            "$BASE"|hotfix/*) ;;
+            *) printf '%s does not release; only %s and hotfix/* do\n' "$HEAD_REF" "$BASE"; exit 1 ;;
+          esac"#,
+        yaml(default),
+        yaml(base)
+    )
+}
+
+#[derive(Deserialize)]
+struct Repository {
+    default_branch: String,
+}
+
+fn run(config: &Config, host: &Host) -> Result<Report, String> {
+    let repo = &config.repo;
+    let told = |unread| match unread {
+        Unread::Plan(why) | Unread::Why(why) => format!("not-checked: {why}"),
+    };
+    let Repository { default_branch } = found(host, &format!("/repos/{repo}")).map_err(told)?;
+    let mut report = Report {
+        lines: Vec::new(),
+        passed: true,
+    };
+    let base = match &config.base {
+        Some(base) => Some(base.clone()),
+        None => {
+            let path = format!("/repos/{repo}/branches/develop");
+            match get(host, &path) {
+                Ok(Got::Found(..)) => Some("develop".to_owned()),
+                Ok(Got::Missing(_)) => None,
+                Err(unread) => {
+                    let why = told(unread);
+                    report.fault(
+                        "not-checked",
+                        "develop",
+                        &format!("it is not known if the branch exists: {why}"),
+                    );
+                    None
+                }
+            }
+        }
+    }
+    .filter(|base| *base != default_branch);
+    let shown = |name: &str| name.escape_default().to_string();
+    let work = base
+        .as_ref()
+        .map_or_else(String::new, |base| format!(", {} (work base)", shown(base)));
+    report.lines.insert(
+        0,
+        format!("judged: {} (default branch){work}", shown(&default_branch)),
+    );
+    let jobs = [jobs::CHECK_HOST, jobs::VERIFY_HOST];
+    let mut wanted = vec![(default_branch.as_str(), jobs.to_vec())];
+    if let Some(base) = &base {
+        wanted[0].1.push(SOURCE);
+        wanted.push((base, jobs.to_vec()));
+    }
+    let mut repairs = Repair {
+        commands: Vec::new(),
+        by_hand: Vec::new(),
+    };
+    let mut source = None;
+    for (name, checks) in wanted {
+        let branch = read(host, repo, name);
+        let before = report.passed;
+        report.passed = true;
+        let missing = judge(&mut report, name, &branch, &checks);
+        if report.passed {
+            report.lines.push(format!(
+                "ok: {}: a pull request is required, no force push, no deletion, and the required checks are {}",
+                shown(name),
+                checks.join(", ")
+            ));
+        }
+        report.passed &= before;
+        if let Some(base) = &base
+            && missing.checks.iter().any(|check| check == SOURCE)
+        {
+            source = Some(source_job(&default_branch, base));
+        }
+        let found = repair(repo, name, &branch, &checks, &missing);
+        repairs.commands.extend(found.commands);
+        repairs.by_hand.extend(found.by_hand);
+    }
+    if let Some(job) = source {
+        report.lines.push(format!("repair: first add this workflow, for example as .github/workflows/release-source.yml, on the default branch and the work base. A check that is required and never runs stops each merge. GitHub takes a skipped or neutral required check as passed, so this job always runs and fails:\n{job}"));
+    }
+    if !repairs.commands.is_empty() {
+        report.lines.push("repair: a person runs these commands, because the guard of hard-eng refuses a change of branch rules by an agent. This command changed nothing:".into());
+        report.lines.extend(repairs.commands);
+    }
+    report.lines.extend(
+        repairs
+            .by_hand
+            .into_iter()
+            .map(|step| format!("repair: {step}")),
+    );
+    Ok(report)
+}
+
+/// A name that is safe in an address, in a printed command and in the YAML.
+fn is_branch(name: &str) -> bool {
+    !name.is_empty()
+        && !name.starts_with('-')
+        && !name.contains("..")
+        && !name.contains("${{")
+        && !name
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || "~^:?*[\\".contains(c))
+}
+
+fn parse(words: &[&str]) -> Option<Config> {
+    let (mut repo, mut base) = (None, None);
+    let mut rest = words.iter();
+    while let Some(flag) = rest.next() {
+        let value = *rest.next()?;
+        let slot = match *flag {
+            "--repo" => &mut repo,
+            "--base" => &mut base,
+            _ => return None,
+        };
+        if slot.replace(value).is_some() {
+            return None;
+        }
+    }
+    if base.is_some_and(|base| !is_branch(base)) {
+        return None;
+    }
+    Some(Config {
+        repo: repo.filter(|name| is_repo_name(name))?.to_owned(),
+        base: base.map(str::to_owned),
+    })
+}
+
+pub fn command(words: &[&str]) -> ExitCode {
+    let Some(config) = parse(words) else {
+        eprintln!("usage: hard-eng {}", cli::usage_of("branch-rules"));
+        return ExitCode::from(2);
+    };
+    let told = cli::access(RIGHTS).and_then(|access| {
+        run(
+            &config,
+            &Host::new(access.api, access.loopback, access.token),
+        )
+    });
+    match told {
+        Ok(report) => {
+            for line in report.lines {
+                println!("{line}");
+            }
+            if report.passed {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            eprintln!("hard-eng branch-rules: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}

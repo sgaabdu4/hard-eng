@@ -25,7 +25,7 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 /// and the finding of a project with no local backend names `stack`.
 /// `branch-rules` and `pipeline` are for a host, a refused push names `fold`, and the guard names `request write`.
 /// The turn end names `learn` itself.
-pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | pipeline [--write] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
+pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | branch-rules --repo <owner>/<name> [--base <branch>] | pipeline [--write] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::clean_run::recorded(|| command(args))
@@ -90,6 +90,7 @@ fn command(args: &[String]) -> ExitCode {
         ["decide", rest @ ..] => run_decide(rest),
         ["merge", rest @ ..] => crate::merge::command(rest),
         ["delivered", rest @ ..] => crate::delivered::command(rest),
+        ["branch-rules", rest @ ..] => crate::branch_rules::command(rest),
         ["batch", rest @ ..] => crate::batch_run::command(rest, pinned_bun),
         ["old", rest @ ..] => crate::old::command(rest),
         ["pin", "move", rest @ ..] => crate::pin_arrive::command(rest),
