@@ -17,6 +17,7 @@
 5 batch
 5 batch_git
 5 install
+5 other_languages
 4 criteria
 4 routes
 3 blocked
