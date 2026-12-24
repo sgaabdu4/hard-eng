@@ -2,6 +2,8 @@
 mod approval;
 #[path = "../apps.rs"]
 mod apps;
+#[path = "../apps_deploy.rs"]
+mod apps_deploy;
 #[path = "../batch.rs"]
 mod batch;
 #[path = "../batch_git.rs"]
@@ -38,6 +40,16 @@ mod decide;
 mod delicate;
 #[path = "../delivered.rs"]
 mod delivered;
+#[path = "../deploy_branches.rs"]
+mod deploy_branches;
+#[path = "../deploy_change.rs"]
+mod deploy_change;
+#[path = "../deploy_repeats.rs"]
+mod deploy_repeats;
+#[path = "../deploy_start.rs"]
+mod deploy_start;
+#[path = "../deploy_together.rs"]
+mod deploy_together;
 #[path = "../design_find.rs"]
 mod design_find;
 #[path = "../design_pages.rs"]
@@ -82,6 +94,8 @@ mod install;
 mod languages;
 #[path = "../lint_rules.rs"]
 mod lint_rules;
+#[path = "../live_data.rs"]
+mod live_data;
 #[path = "../merge.rs"]
 mod merge;
 #[path = "../mockup.rs"]
@@ -134,6 +148,8 @@ mod review_run;
 mod risk;
 #[path = "../routes.rs"]
 mod routes;
+#[path = "../rows.rs"]
+mod rows;
 #[path = "../rule_types.rs"]
 mod rule_types;
 #[path = "../rule_variants.rs"]
@@ -150,6 +166,8 @@ mod screen_page;
 mod screen_run;
 #[path = "../secrets.rs"]
 mod secrets;
+#[path = "../self_start.rs"]
+mod self_start;
 #[path = "../settled.rs"]
 mod settled;
 #[path = "../setup.rs"]
