@@ -1,6 +1,6 @@
 This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. In the code that you change: fix faults at their cause, merge copies of that code, move code to its owner, one commit each.
 A workspace is a root package.json whose workspaces field finds a package. A Dart app is a root pubspec.yaml and no root package.json. decide, merge and batch need GITHUB_TOKEN.
-- `hard-eng install`: writes or updates this block at the top of AGENTS.md.
+- `hard-eng install`: writes or updates this block and the agent hooks.
 - `hard-eng check --base <commit>`: the turn-end check. In a workspace with installed packages and a tsconfig.json in each package reached: format, lint, types and added switch-offs. In a Dart app: dart analyze.
 - `hard-eng verify --base <commit>`: in a workspace with installed packages: runs the tests of the reached packages.
 - `hard-eng format --base <commit>`: in a workspace: formats changed JavaScript and TypeScript files.
