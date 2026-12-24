@@ -235,6 +235,16 @@ The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the change
 - Exit code 0 means that each job ran and found nothing in the parts that it judged. Exit code 1 means a finding or a job that stopped.
 - `whole.json` in the records folder holds the counts, the findings and the reasons.
 
+## Setup of a project
+
+`hard-eng setup` prepares a project one time, on a branch of its own, so that its first change is judged on its own work.
+
+- It writes the format of every JavaScript and TypeScript file, as `hard-eng format` does for a change.
+- It corrects the type settings that `check` refuses: `checkJs`, `strict`, the nine settings that `strict` holds, and `noCheck`. It writes them into the file that `check` names, also when an inherited file holds the old value. Comments and all other settings stay.
+- Both go into one commit. The commit runs the Git hooks of the project. A second run finds nothing to change and makes no commit.
+- It never makes a rule weaker and never repairs a type error. After the commit it runs the types job again. A finding that is left is named, and the exit code is then 1.
+- It changes nothing when the project has changes that are not in a commit, on the default branch, or when the types job cannot run. The packages must be installed.
+
 ## The merge decision
 
 `hard-eng decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]` says whether a pull request may merge. It prints `allow` and exits 0, or prints one line for each refusal, each starting with a reason word, and exits 1. It changes nothing on the host.

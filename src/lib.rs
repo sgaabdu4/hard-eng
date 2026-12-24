@@ -58,6 +58,7 @@ pub mod screen_state;
 pub mod screen_store;
 pub mod secrets;
 mod settled_review;
+mod setup;
 pub mod small_change;
 pub mod stage;
 pub mod stage_host;
