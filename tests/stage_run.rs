@@ -1640,12 +1640,13 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
 }
 
 const BOTH: [&str; 2] = ["js-lint", "js-test"];
-const PROJECT_JOBS: [&str; 7] = [
+const PROJECT_JOBS: [&str; 8] = [
     "js-format",
     "js-lint",
     "switch-offs-added",
     "own-rules",
     "js-types",
+    "secrets",
     "js-test",
     "changed-lines-covered",
 ];
@@ -2418,6 +2419,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         "js-lint",
         "js-types",
         "own-rules",
+        "secrets",
         "switch-offs-added",
     ];
     let (lines, _) = reported_with(
@@ -2453,6 +2455,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
                 ("js-lint", false),
                 ("js-types", false),
                 ("own-rules", true),
+                ("secrets", true),
                 ("switch-offs-added", true)
             ]
         )
@@ -2633,6 +2636,8 @@ fn only_the_known_jobs_are_named() {
         "switch-offs-added",
         "own-rules",
         "js-types",
+        "secrets",
+        "packages",
         "dart-analyze",
         "js-test",
         "changed-lines-covered",
@@ -2654,6 +2659,8 @@ fn a_job_whose_answer_depends_on_the_base_is_a_diff_job_and_every_other_known_jo
         ("switch-offs-added", Class::Diff),
         ("own-rules", Class::Diff),
         ("js-types", Class::Tree),
+        ("secrets", Class::Diff),
+        ("packages", Class::Diff),
         ("dart-analyze", Class::Tree),
         ("js-test", Class::Diff),
         ("changed-lines-covered", Class::Diff),
@@ -5025,7 +5032,7 @@ const PROOF: &str = "though the merged request was up to date, changed the proje
 fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothing()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-parts")?;
-    let (check, verify) = PROJECT_JOBS.split_at(5);
+    let (check, verify) = PROJECT_JOBS.split_at(6);
     let whole = || all_jobs_world(&repo, &[]);
     let mut rows: Vec<PartRow> = vec![
         (

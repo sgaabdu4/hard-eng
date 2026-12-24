@@ -1,13 +1,14 @@
+mod faults;
 mod scratch;
 mod ws;
 
+use faults::NONE_KNOWN;
 use hard_eng::record::{Evidence, Outcome};
 use scratch::scratch;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
-use std::time::{SystemTime, UNIX_EPOCH};
 use ws::{Repo, git, ready, text};
 
 type Fine = Result<(), Box<dyn Error>>;
@@ -93,17 +94,8 @@ fn list(repo: &Repo) -> PathBuf {
     repo.xdg.join("hard-eng/advisories")
 }
 
-/// Stores a fault list as `packages refresh` does.
 fn store_list(repo: &Repo, faults: &str, age: u64) -> Fine {
-    let list = list(repo);
-    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
-    let record = serde_json::json!({
-        "sha256": hard_eng::tools::sha256_hex(faults.as_bytes()),
-        "confirmed": now - age,
-    });
-    fs::create_dir_all(list.join("osv-scalibr/npm"))?;
-    fs::write(list.join("osv-scalibr/npm/all.zip"), faults)?;
-    Ok(fs::write(list.join("npm.json"), record.to_string())?)
+    faults::store_list(&repo.xdg, faults, age)
 }
 
 fn refresh(repo: &Repo, args: &[&str]) -> Result<Output, Box<dyn Error>> {
@@ -184,7 +176,7 @@ fn a_missing_scanner_is_owed_with_its_step_and_never_a_pass() -> Fine {
     let repo = project("supply-no-tool")?;
     let none = scratch("supply-no-tool-scanners")?;
     lock(&repo, &[("left-pad", "1.3.0")])?;
-    store_list(&repo, "a@1.0.0 X CWE-1\n", 0)?;
+    store_list(&repo, NONE_KNOWN, 0)?;
     let env = [("HARD_ENG_TEST_SCANNERS", hard_eng::git::path_text(&none)?)];
     let out = repo.run_with_env("check", &env)?;
     has(
@@ -208,7 +200,7 @@ fn a_change_of_the_lock_without_a_fault_list_is_owed_until_the_refresh() -> Fine
     has(&owed, false, &[&format!("packages (no-list) {step}")]);
     assert_eq!(result_of(&repo, "packages")?, None);
 
-    store_list(&repo, "a@1.0.0 X CWE-1\n", 86_401)?;
+    store_list(&repo, NONE_KNOWN, 86_401)?;
     let owed = repo.run("check")?;
     has(&owed, false, &[&format!("packages (old-list) {step}")]);
 
@@ -293,7 +285,7 @@ fn a_second_faulty_version_of_a_package_is_new() -> Fine {
 #[test]
 fn a_young_package_blocks_and_an_unknown_release_time_is_owed() -> Fine {
     let repo = project("supply-young")?;
-    store_list(&repo, "a@1.0.0 X CWE-1\n", 0)?;
+    store_list(&repo, NONE_KNOWN, 0)?;
     lock(&repo, &[("brand-new", "9.0.0")])?;
     let owed = repo.run("check")?;
     let step = format!("run hard-eng packages refresh --base {}", repo.base);
@@ -312,7 +304,7 @@ fn a_young_package_blocks_and_an_unknown_release_time_is_owed() -> Fine {
 fn a_newer_fault_list_starts_the_job_again_and_counts_without_blocking() -> Fine {
     let repo = based_on("supply-newer", &[("lodash", "4.17.20")])?;
     repo.append("packages/shared/src/money.ts", "\nexport const more = 1;\n")?;
-    store_list(&repo, "a@1.0.0 X CWE-1\n", 0)?;
+    store_list(&repo, NONE_KNOWN, 0)?;
     let first = repo.run("check")?;
     has(&first, true, &[]);
     assert!(started(&first, "packages"), "{}", said(&first));
@@ -337,7 +329,7 @@ fn verify_counts_the_jobs_of_check_that_passed_here() -> Fine {
         !all.contains("secrets (") && !all.contains("packages ("),
         "{all}"
     );
-    store_list(&repo, "a@1.0.0 X CWE-1\n", 0)?;
+    store_list(&repo, NONE_KNOWN, 0)?;
     let other = said(&repo.run("verify")?);
     assert!(other.contains("packages (other-inputs)"), "{other}");
     Ok(())

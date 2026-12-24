@@ -1,4 +1,5 @@
 mod data;
+mod faults;
 mod isolated;
 mod locks;
 mod scratch;
@@ -14,12 +15,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
-const JOBS: [&str; 5] = [
+const JOBS: [&str; 6] = [
     "js-format",
     "js-lint",
     "switch-offs-added",
     "own-rules",
     "js-types",
+    "secrets",
 ];
 
 #[test]
@@ -816,6 +818,7 @@ fn a_package_that_the_change_removes_leaves_the_type_job_to_the_packages_that_re
     let mut repo = ready("check-removed-package")?;
     fs::remove_dir_all(repo.root.join("packages/app-two"))?;
     locks::commit_matching_lock(&mut repo)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let out = repo.run("check")?;
     assert!(
         out.status.success(),
@@ -1541,6 +1544,7 @@ fn a_folder_name_that_starts_with_a_dash_is_a_path_for_the_compiler_the_test_run
         "export type Id = number;\n",
     )?;
     locks::commit_matching_lock(&mut repo)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let checked = repo.run("check")?;
     assert_eq!(
         checked.status.code(),

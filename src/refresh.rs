@@ -51,7 +51,7 @@ fn usage() -> ExitCode {
 
 fn new_list() -> Result<Vec<String>, String> {
     let program = supply::program("osv-scanner")
-        .map_err(|why| format!("{why} Next step: run hard-eng tools install osv-scanner."))?;
+        .map_err(|why| format!("{why}. Next step: run hard-eng tools install osv-scanner."))?;
     let scanner = Scanner {
         program: &program,
         list: &supply::list_folder()?,
@@ -117,7 +117,7 @@ fn ask_all(root: &Path, list: &Path, open: &[&Package]) -> Result<Vec<String>, S
         return Ok(Vec::new());
     }
     let bun = supply::program("bun")
-        .map_err(|why| format!("{why} Next step: run hard-eng tools install bun."))?;
+        .map_err(|why| format!("{why}. Next step: run hard-eng tools install bun."))?;
     let next = AtomicUsize::new(0);
     let work = || {
         let mut faults = Vec::new();

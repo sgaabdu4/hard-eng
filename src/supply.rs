@@ -103,9 +103,17 @@ pub(crate) fn program(name: &str) -> Result<PathBuf, String> {
         return program
             .is_file()
             .then_some(program)
-            .ok_or_else(|| format!("{name} is not installed."));
+            .ok_or_else(|| format!("{name} is not installed"));
     }
-    let failed = |error: tools::ToolsError| error.to_string();
+    let failed = |error: tools::ToolsError| match error {
+        tools::ToolsError::NotInstalled { tool, version } => {
+            format!("{tool} {version} is not installed")
+        }
+        tools::ToolsError::Damaged { tool, version } => {
+            format!("the installed files of {tool} {version} do not match tools.lock.json")
+        }
+        other => other.to_string(),
+    };
     let lock = tools::embedded_lock().map_err(failed)?;
     let platform = tools::platform().ok_or("this platform has no pinned tools")?;
     let data = tools::data_dir_from_env().map_err(failed)?;
