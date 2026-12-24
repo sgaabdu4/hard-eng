@@ -1439,6 +1439,33 @@ fn a_session_start_names_the_base_branch_and_the_open_findings_and_runs_no_check
 }
 
 #[test]
+fn a_failure_while_a_helper_runs_is_told_and_blocks_after_it() -> Tested {
+    let (root, data) = plain("hook-helpers")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let with = |kind: &str| -> Result<Value, Box<dyn Error>> {
+        let mut input = session.stop(false);
+        input["background_tasks"] = json!([
+            { "id": "a", "type": "shell", "status": "running", "description": "logs" },
+            { "id": "b", "type": kind, "status": "running", "description": "work" },
+        ]);
+        session.reply(&input)
+    };
+    for kind in ["subagent", "workflow", "teammate"] {
+        let told = with(kind)?;
+        let line = told["systemMessage"].as_str().unwrap_or_default();
+        assert!(
+            line.starts_with("hard-eng check fails while a helper of this session still works, so the turn end is not blocked: "),
+            "{told}"
+        );
+        assert!(line.contains("no package was found"), "{told}");
+        assert_eq!(told["decision"], Value::Null);
+    }
+    assert_eq!(with("shell")?["decision"], "block");
+    assert!(session.told()?.contains("still fails"));
+    Ok(())
+}
+
+#[test]
 fn a_half_done_rebase_or_merge_is_told_once_and_not_judged() -> Tested {
     let (root, data) = plain("hook-half-done")?;
     write(&root, "a.txt", "base\n")?;

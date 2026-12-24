@@ -259,7 +259,7 @@
 - Both clients let the action go on when the hook does not answer in time, ends with another code than 0 or 2, or is not found. So nothing is checked when `hard-eng` is not on the `PATH` of the client.
 - Codex skips the hooks until the person trusts them, and again after each change of a hook. `[features] hooks = false` in its settings turns them off, and in a worktree it can read them from the main checkout. Claude Code runs project hooks only in a folder that the person trusts. Install reads `disableAllHooks` only in `.claude/settings.json`, not in the local file or in the settings of the user.
 - Claude Code ends the turn after 8 blocks in a row with no tool call between them (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` changes that). The Codex page gives no such number. Codex gives the model about 2,500 tokens of a reason and puts the rest in a file.
-- An edit by another session, by the person or by a helper in the same folder counts as an edit of the session. A helper needs its own worktree.
+- An edit by another session, by the person or by a helper in the same folder counts as an edit of the session. Only Claude Code names the running helpers in its `Stop` event. A helper in Codex needs its own worktree.
 - A session that changed only ignored files, such as installed packages, counts as one that changed nothing.
 - When a check is stopped at the time limit, the jobs that finished in that run are not stored, so the next turn end starts them again. On a system without `/proc`, such as macOS, only the tools are stopped; a Git command that the check started can go on until it ends by itself.
 - `SubagentStop` is not wired: only the end of the main turn is checked. Claude Code starts no `PreToolUse` for a command that a skill puts into its own text.

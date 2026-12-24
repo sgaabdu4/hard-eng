@@ -8,7 +8,9 @@ pub(super) enum Kind {
     Start {
         is_new: bool,
     },
-    TurnEnd,
+    TurnEnd {
+        has_helper: bool,
+    },
 }
 
 pub(super) struct Event {
@@ -29,9 +31,17 @@ struct Input {
     #[serde(default)]
     source: String,
     #[serde(default)]
+    background_tasks: Vec<Task>,
+    #[serde(default)]
     tool_name: String,
     #[serde(default)]
     tool_input: Value,
+}
+
+#[derive(Deserialize)]
+struct Task {
+    #[serde(rename = "type", default)]
+    kind: String,
 }
 
 /// The event, or none for one that gets no answer.
@@ -52,7 +62,12 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         "SessionStart" => Kind::Start {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),
         },
-        "Stop" => Kind::TurnEnd,
+        "Stop" => Kind::TurnEnd {
+            has_helper: input
+                .background_tasks
+                .iter()
+                .any(|task| ["subagent", "workflow", "teammate"].contains(&task.kind.as_str())),
+        },
         _ => return Ok(None),
     };
     Ok(Some(Event {
