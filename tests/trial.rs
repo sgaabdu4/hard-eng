@@ -24,7 +24,7 @@ const BASE: &str = "origin/main";
 const PUSH: &str = "git push origin task";
 
 /// What the change of the shared package must reach, stated before any command runs. `app-one` uses the package, `consumer` uses `app-one`, and `app-two` uses neither.
-const JOBS: [&str; 10] = [
+const JOBS: [&str; 11] = [
     "js-format",
     "js-lint",
     "switch-offs-added",

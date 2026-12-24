@@ -570,7 +570,9 @@ fn attempt(
         first_rules_key = own_rules_key(&context);
         refusal = refusal.or_else(|| context.fault());
     }
-    let dead_key = own_key(&context, jobs::DEAD_CODE);
+    let mut dead_key = (!is_first)
+        .then(|| own_key(&context, jobs::DEAD_CODE))
+        .flatten();
     let is_dead_code_due = expected.iter().any(|item| item.job == jobs::DEAD_CODE);
     let beside = dead_code::Beside::start(is_dead_code_due.then(|| {
         dead_code::Run {
@@ -582,13 +584,11 @@ fn attempt(
             packages: context.head_packages.clone(),
             listed: context.listed.clone(),
             base_files,
-            store: store.clone(),
+            store: store.cloned(),
             key: dead_key.clone(),
-            installed: context
-                .disk()
-                .as_ref()
-                .ok()
-                .map(|disk| disk.digest().to_owned()),
+            installed: (!is_first)
+                .then(|| Some(context.disk().as_ref().ok()?.digest().to_owned()))
+                .flatten(),
         }
     }));
     for name in [
@@ -788,6 +788,7 @@ fn attempt(
         context.name(&mut finished, &mut refusal);
         first_rules_key = own_rules_key(&context);
         secrets_key = own_key(&context, jobs::SECRETS);
+        dead_key = own_key(&context, jobs::DEAD_CODE);
     }
     if (answers.is_err() || others.is_err()) && refusal.is_none() {
         context.save_finished(&finished);
