@@ -1,0 +1,139 @@
+use crate::approval::{self, Answer};
+use crate::decision::Reason;
+use crate::git::{self, shell_word, shown};
+use crate::review_run::{Stored, stored};
+use crate::small_change::small;
+use crate::work::CheckError;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+
+/// The act of a yes that stands in for a review. Its scope is the tree of the head commit.
+const WITHOUT_REVIEW: &str = "merge-without-review";
+
+/// What the review of one head says, in a sentence for the person.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settled {
+    pub unsettled: Vec<Reason>,
+    pub is_read: bool,
+    pub review: String,
+}
+
+pub(crate) fn settle(root: &Path, base: &str, head: &str) -> Result<Settled, CheckError> {
+    let root = &root.canonicalize().map_err(crate::work::io)?;
+    let place = Place { root, base, head };
+    let mut settled = Settled::default();
+    // With no single merge base, the review command names the repair.
+    let Ok(start) = git::merge_base(root, base, head) else {
+        let next = place.review(None)?;
+        settled.unsettled.push(Reason::ReviewMissing { next });
+        return Ok(settled);
+    };
+    let found = stored(root, &start, head).map_err(CheckError)?;
+    settled.is_read = found == Stored::Clean;
+    match place.standing(&start, &found)? {
+        Some(review) => settled.review = format!("Review: {review}."),
+        None => settled.unsettled.extend(place.refusal(found)?),
+    }
+    Ok(settled)
+}
+
+struct Place<'a> {
+    root: &'a Path,
+    base: &'a str,
+    head: &'a str,
+}
+
+impl Place<'_> {
+    /// Why the head may land as far as its review goes.
+    fn standing(&self, start: &str, found: &Stored) -> Result<Option<String>, CheckError> {
+        match found {
+            Stored::Clean => {
+                return Ok(Some(
+                    "the stored review of this tree has no open must-fix point".into(),
+                ));
+            }
+            Stored::Open { .. } => return Ok(None),
+            _ => {}
+        }
+        let edits = git::edits_between(self.root, start, self.head)?;
+        let top = git::repository(self.root)?;
+        let packages: BTreeSet<String> = git::files_at(&top, self.head, ".")?
+            .iter()
+            .filter_map(|file| file.strip_suffix("/package.json"))
+            .map(|folder| git::plain_path(folder.as_bytes()))
+            .collect();
+        if let Some(why) = small(&edits, &packages) {
+            return Ok(Some(format!("not needed for {why}")));
+        }
+        let tree = git::tree_of(self.root, self.head)?;
+        let answer = approval::find(self.root, WITHOUT_REVIEW, &tree).map_err(CheckError)?;
+        // A choice counts each option as a yes, and a rule can take one with no person. No label of a choice starts with yes.
+        let is_yes = |label: &str| label.to_lowercase().starts_with("yes");
+        Ok(match answer {
+            Answer::Yes(given) if given.option.as_deref().is_some_and(is_yes) => Some(format!(
+                "none; the person said {:?} to {WITHOUT_REVIEW} for this tree (question {})",
+                given.words, given.id
+            )),
+            _ => None,
+        })
+    }
+
+    fn refusal(&self, found: Stored) -> Result<Option<Reason>, CheckError> {
+        Ok(Some(match found {
+            Stored::Clean => return Ok(None),
+            Stored::Missing => Reason::ReviewMissing {
+                next: self.review(None)?,
+            },
+            Stored::Outdated { branch, read } => Reason::ReviewOutdated {
+                next: self.review(Some(&branch))?,
+                read,
+            },
+            Stored::Open { branch, points } => Reason::ReviewOpen {
+                next: self.review(Some(&branch))?,
+                points,
+            },
+            Stored::Unreadable(file) => Reason::ReviewUnreadable {
+                next: format!(
+                    "run `rm {}`, and then the same command again.",
+                    shell_word(&file)
+                ),
+                file: shown(&file),
+            },
+        }))
+    }
+
+    fn review(&self, branch: Option<&str>) -> Result<String, CheckError> {
+        let words = format!("hard-eng review --base {}", self.base);
+        let step = self.at_head(branch, &words)?;
+        Ok(format!("{step}, and do what it prints."))
+    }
+
+    /// The step that starts a command in a working tree on a branch at the head, the given branch before others.
+    fn at_head(&self, wanted: Option<&str>, words: &str) -> Result<String, CheckError> {
+        let Place { root, head, .. } = self;
+        let run = |root: &Path| format!("`{words} --root {}`", shell_word(root));
+        let here = git::branches_checked_out(root, head)?;
+        let stands = |branch: &str| {
+            git::resolve(root, &format!("refs/heads/{branch}")).is_ok_and(|tip| tip == *head)
+        };
+        let wanted = wanted.filter(|branch| stands(branch));
+        let is_wanted = |(_, branch): &&(_, String)| wanted.is_none_or(|name| name == branch);
+        if let Some((folder, _)) = here.iter().find(is_wanted) {
+            let folder = folder.join(git::prefix(root)?);
+            return Ok(format!(
+                "run {}",
+                run(&folder.components().collect::<PathBuf>())
+            ));
+        }
+        let own = format!("review-{head}");
+        let switch = match wanted.or(stands(&own).then_some(&own)) {
+            Some(branch) => shell_word(Path::new(branch)),
+            None => format!("-c {own} {head}"),
+        };
+        Ok(format!(
+            "run `git -C {} switch {switch}`, and then {}",
+            shell_word(root),
+            run(root)
+        ))
+    }
+}

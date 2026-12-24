@@ -1,10 +1,13 @@
 mod archives;
 mod fake_host;
+mod isolated;
+mod reviewed;
 mod scratch;
 mod ws;
 
 use fake_host::{Fake, Reply, serve};
 use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Writer};
+use reviewed::reviewed;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -52,6 +55,97 @@ fn case_from(
         tree,
         jobs,
     })
+}
+
+const MUST_FIX: &str = r#"[{"place":{"file":"packages/shared/src/more.ts","line":1},"kind":"must_fix","claim":"The number is wrong.","trigger":"Every call.","remedy":"Use 2."}]"#;
+
+impl Case {
+    fn review(&self, findings: &str) -> Result<(), Box<dyn Error>> {
+        let root = &self.repo.root;
+        reviewed(program()?, root, &self.repo.base, &self.head, findings)
+    }
+
+    /// The same pull request after one more commit on its head.
+    fn with_commit(mut self, words: &[&str]) -> Result<Case, Box<dyn Error>> {
+        let root = &self.repo.root;
+        git(root, &["checkout", "-q", "--detach", &self.head])?;
+        git(root, &["add", "-A"])?;
+        git(root, &[&["commit", "-q"], words].concat())?;
+        self.head = git(root, &["rev-parse", "HEAD"])?;
+        self.tree = git(root, &["rev-parse", "HEAD^{tree}"])?;
+        git(root, &["checkout", "-q", "--detach", &self.repo.base])?;
+        Ok(self)
+    }
+
+    /// Runs the commands that the refusal prints, word for word, from a folder outside the repository.
+    fn follow(&self, line: &str) -> Result<String, Box<dyn Error>> {
+        let (_, step) = line.split_once("Next step: ").ok_or("no next step")?;
+        let binary = std::path::Path::new(env!("CARGO_BIN_EXE_hard-eng"));
+        let folder = hard_eng::git::path_text(binary.parent().ok_or("no folder")?)?;
+        let path = format!("{folder}:{}", std::env::var("PATH")?);
+        let mut told = String::new();
+        for command in step.split('`').skip(1).step_by(2) {
+            let mut shell = std::process::Command::new("sh");
+            for (name, value) in program()?.get_envs() {
+                match value {
+                    Some(value) => shell.env(name, value),
+                    None => shell.env_remove(name),
+                };
+            }
+            let out = shell
+                .args(["-c", command])
+                .env("PATH", &path)
+                .current_dir(self.repo.root.parent().ok_or("no parent")?)
+                .output()?;
+            told.push_str(&format!(
+                "{command}\n{}{}",
+                text(&out.stdout),
+                text(&out.stderr)
+            ));
+        }
+        Ok(told)
+    }
+}
+
+impl Answer {
+    fn line(&self, word: &str) -> Result<&str, Box<dyn Error>> {
+        assert_eq!(self.code, Some(1), "{}{}", self.out, self.err);
+        let mut lines = self.err.lines().filter(|line| line.starts_with(word));
+        let line = lines
+            .next()
+            .ok_or_else(|| format!("no {word}: {}", self.err))?;
+        assert_eq!(lines.next(), None);
+        Ok(line)
+    }
+
+    fn allows(&self, words: &str) {
+        assert_eq!(self.code, Some(0), "{}{}", self.out, self.err);
+        assert!(
+            self.out.starts_with("hard-eng decide: allow"),
+            "{}",
+            self.out
+        );
+        assert!(self.out.contains(words), "{words:?} not in {}", self.out);
+    }
+}
+
+/// A pull request that adds a source file, so it needs a review.
+fn unread(name: &str) -> Result<Case, Box<dyn Error>> {
+    let case = case_from(repo(name, false)?, "", |repo| {
+        Ok(fs::write(
+            repo.root.join("packages/shared/src/more.ts"),
+            "export const more = 1;\n",
+        )?)
+    })?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    Ok(case)
+}
+
+fn judged(case: &Case) -> Result<Answer, Box<dyn Error>> {
+    ask(case, &start(standard(case)?)?, &[])
 }
 
 fn case(name: &str) -> Result<Case, Box<dyn Error>> {
@@ -956,6 +1050,9 @@ fn job_names_in(project: &std::path::Path, base: &str) -> Result<Vec<String>, Bo
 
 #[test]
 fn a_run_that_ends_while_the_program_waits_is_judged_when_it_ends() -> Result<(), Box<dyn Error>> {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
     let case = case("decide-wait")?;
     let mut world = standard(&case)?;
     world.runs = vec![run_json(&case.head, 1, "in_progress")];
@@ -1231,6 +1328,7 @@ fn analyzer_report_is_required_by_the_merge_decision() -> Result<(), Box<dyn Err
         Ok(())
     })?;
     assert_eq!(case.jobs, ["dart-analyze"]);
+    case.review("[]")?;
     let clean = br#"{"version":1,"diagnostics":[]}"#;
     let record = record(
         "dart-analyze",
@@ -1312,5 +1410,316 @@ fn an_archive_that_is_too_large_doubled_or_damaged_is_refused_as_unreadable()
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_head_with_no_review_is_refused_and_the_printed_commands_start_one()
+-> Result<(), Box<dyn Error>> {
+    let case = unread("decide-no-review")?;
+    let answer = judged(&case)?;
+    let line = answer.line("review-missing: ")?;
+    let brief = case.follow(line)?;
+    let wanted = format!("Review brief: round 1 of {}", case.head);
+    assert!(brief.contains(&wanted), "{brief}");
+    let brief = case.follow(judged(&case)?.line("review-missing: ")?)?;
+    assert!(
+        brief.contains(&wanted) && !brief.contains("switch"),
+        "{brief}"
+    );
+    case.review("[]")?;
+    judged(&case)?.allows("Review: the stored review of this tree has no open must-fix point.");
+    Ok(())
+}
+
+#[test]
+fn a_review_that_is_older_than_the_last_commit_is_refused_with_the_other_reasons()
+-> Result<(), Box<dyn Error>> {
+    let case = unread("decide-old-review")?;
+    case.review("[]")?;
+    let read = case.head.clone();
+    let case = case.with_commit(&["--allow-empty", "-m", "the same tree"])?;
+    judged(&case)?.allows("Review: the stored review");
+    fs::write(case.repo.root.join("packages/shared/src/late.ts"), "")?;
+    let case = case.with_commit(&["-m", "late"])?;
+    let mut world = standard(&case)?;
+    world.jobs[0] = job_json("check", &case.head, 1, "failure");
+    let answer = ask(&case, &start(world)?, &[])?;
+    refused(&answer, "job-failed", Some(&case.jobs[0]));
+    let line = answer.line("review-outdated: ")?;
+    assert!(line.contains(&read), "{line}");
+    let brief = case.follow(line)?;
+    assert!(brief.contains(&format!(" of {}", case.head)), "{brief}");
+    let mut world = standard(&case)?;
+    world.runs = Vec::new();
+    let answer = ask(&case, &start(world)?, &[])?;
+    refused(&answer, "no-run", None);
+    answer.line("review-outdated: ")?;
+    Ok(())
+}
+
+#[test]
+fn an_amended_head_still_names_the_commit_that_its_branch_had_reviewed()
+-> Result<(), Box<dyn Error>> {
+    let case = unread("decide-amended")?;
+    case.review("[]")?;
+    let read = case.head.clone();
+    fs::write(case.repo.root.join("packages/shared/src/late.ts"), "")?;
+    let case = case.with_commit(&["--amend", "-m", "late"])?;
+    let branch = format!("reviewed-{read}");
+    git(&case.repo.root, &["branch", "-f", &branch, &case.head])?;
+    let answer = judged(&case)?;
+    let line = answer.line("review-outdated: ")?;
+    assert!(line.contains(&read), "{line}");
+    let brief = case.follow(line)?;
+    assert!(
+        brief.contains(&format!("Review brief: round 2 of {}", case.head)),
+        "{brief}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_review_with_an_open_must_fix_point_is_refused_until_the_point_is_closed()
+-> Result<(), Box<dyn Error>> {
+    let case = unread("decide-open-review")?;
+    case.review(MUST_FIX)?;
+    let answer = judged(&case)?;
+    let line = answer.line("review-open: ")?;
+    assert!(line.contains("1 open must-fix point"), "{line}");
+    let told = case.follow(line)?;
+    assert!(told.contains("Point 1 (must fix)"), "{told}");
+    let out = program()?
+        .args(["review", "--base", &case.repo.base])
+        .args(["--decline", "1", "--reason", "The number is right."])
+        .current_dir(&case.repo.root)
+        .output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    judged(&case)?.allows("Review: the stored review");
+    Ok(())
+}
+
+#[test]
+fn a_small_change_with_an_open_must_fix_point_is_refused() -> Result<(), Box<dyn Error>> {
+    let case = case("decide-small-open")?;
+    judged(&case)?.allows("Review: not needed for a small change (1 files, 4 lines).");
+    case.review(&MUST_FIX.replace("more.ts", "money.ts"))?;
+    judged(&case)?.line("review-open: ")?;
+    Ok(())
+}
+
+#[test]
+fn a_stored_review_that_cannot_be_read_is_named_and_counts_as_none() -> Result<(), Box<dyn Error>> {
+    let case = unread("decide-damaged-review")?;
+    let data = scratch::scratch("decide-damaged-review-data")?;
+    let env = [("XDG_DATA_HOME", hard_eng::git::path_text(&data)?)];
+    let mut command = program()?;
+    command.envs(env);
+    reviewed(command, &case.repo.root, &case.repo.base, &case.head, "[]")?;
+    let fake = start(standard(&case)?)?;
+    ask_env(&case, &fake, &[], &env)?.allows("Review: the stored review");
+    let mut files = Vec::new();
+    collect(&data, &data, &mut files)?;
+    let (name, bytes) = files
+        .iter()
+        .find(|(name, _)| name.contains("/reviews/") && name.ends_with(".json"))
+        .ok_or("no stored review")?;
+    let head = |id: &str| format!("\"head\":\"{id}\"");
+    let damaged = text(bytes).replace(&head(&case.head), &head(&case.repo.base));
+    assert_ne!(damaged, text(bytes));
+    let other = format!("{}.json", "0".repeat(64));
+    let other = std::path::Path::new(name).with_file_name(other);
+    let other = hard_eng::git::path_text(&other)?;
+    for (file, body) in [(other, text(bytes)), (name, damaged)] {
+        fs::write(data.join(file), body)?;
+        let answer = ask_env(&case, &fake, &[], &env)?;
+        let line = answer.line("review-unreadable: ")?;
+        assert!(line.contains(file), "{line}");
+        case.follow(line)?;
+        assert!(!data.join(file).exists());
+    }
+    ask_env(&case, &fake, &[], &env)?.line("review-missing: ")?;
+    Ok(())
+}
+
+fn answered(case: &Case, question: &Value, words: &str) -> Result<(), Box<dyn Error>> {
+    let heard = json!({
+        "hook_event_name": "UserPromptSubmit",
+        "session_id": "s1",
+        "cwd": hard_eng::git::path_text(&case.repo.root)?,
+        "prompt": words,
+    });
+    for (command, input) in [("ask", question), ("hook", &heard)] {
+        let mut child = program()?
+            .arg(command)
+            .current_dir(&case.repo.root)
+            .env("CLAUDE_CODE_SESSION_ID", "s1")
+            .env_remove("CODEX_SESSION_ID")
+            .env_remove("CODEX_THREAD_ID")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()?;
+        let mut stdin = child.stdin.take().ok_or("no input")?;
+        stdin.write_all(input.to_string().as_bytes())?;
+        drop(stdin);
+        assert!(child.wait()?.success());
+    }
+    Ok(())
+}
+
+fn skip_question(scope: &str, kind: &str, labels: [&str; 2]) -> Value {
+    json!({
+        "act": "merge-without-review",
+        "scope": scope,
+        "question": format!("Merge the tree {scope} with no review?"),
+        "options": [
+            {"label": labels[0], "consequence": "It lands unread."},
+            {"label": labels[1], "consequence": "It waits."},
+        ],
+        "recommended": 1,
+        "kind": kind,
+    })
+}
+
+#[test]
+fn only_a_yes_of_the_person_for_this_tree_stands_in_for_a_review() -> Result<(), Box<dyn Error>> {
+    let case = unread("decide-person")?;
+    let act = |scope: &str| skip_question(scope, "act", ["Yes", "No"]);
+    answered(&case, &act(&case.repo.base), "yes")?;
+    judged(&case)?.line("review-missing: ")?;
+    let choice = skip_question(&case.tree, "choice", ["Land it", "Wait"]);
+    answered(&case, &choice, "Wait")?;
+    judged(&case)?.line("review-missing: ")?;
+    let refusal = skip_question(&case.tree, "act", ["Yes", "Later"]);
+    answered(&case, &refusal, "Later")?;
+    judged(&case)?.line("review-missing: ")?;
+    answered(&case, &act(&case.tree), "yes")?;
+    let allowed = judged(&case)?;
+    allowed.allows("the person said \"yes\" to merge-without-review for this tree");
+    let late = case.repo.root.join("packages/shared/src/late.ts");
+    fs::write(late, "")?;
+    let case = case.with_commit(&["-m", "late"])?;
+    judged(&case)?.line("review-missing: ")?;
+    Ok(())
+}
+
+fn write_all(repo: &Repo, files: &[(&str, &str)]) -> Result<(), Box<dyn Error>> {
+    for (path, body) in files {
+        let path = repo.root.join(path);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path, body)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_of_another_kind_or_size_is_not_small() -> Result<(), Box<dyn Error>> {
+    let money = "packages/shared/src/money.ts";
+    type Edit = fn(&Repo, &str) -> Result<(), Box<dyn Error>>;
+    let edits: [(&str, Edit); 6] = [
+        ("mode", |repo, money| {
+            let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+            Ok(fs::set_permissions(repo.root.join(money), mode)?)
+        }),
+        ("move", |repo, money| {
+            git(&repo.root, &["mv", money, "packages/shared/src/coins.ts"]).map(|_| ())
+        }),
+        ("long", |repo, money| {
+            repo.append(money, &"// more\n".repeat(21))
+        }),
+        ("binary", |repo, money| repo.append(money, "// \0\n")),
+        ("link", |repo, money| {
+            Ok(std::os::unix::fs::symlink(
+                money,
+                repo.root.join("NOTES.md"),
+            )?)
+        }),
+        ("site", |repo, _| {
+            write_all(repo, &[("packages/shared/post.md", "words\n")])
+        }),
+    ];
+    for (name, change) in edits {
+        let case = case_from(repo(&format!("decide-big-{name}"), false)?, "", |repo| {
+            change(repo, money)
+        })?;
+        git(
+            &case.repo.root,
+            &["checkout", "-q", "--detach", &case.repo.base],
+        )?;
+        let answer = judged(&case)?;
+        answer.line("review-missing: ")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_changed_workflow_and_a_missing_review_are_told_together() -> Result<(), Box<dyn Error>> {
+    let case = case_from(repo("decide-workflow-unread", false)?, "", |repo| {
+        write_all(repo, &[(".github/workflows/new.yml", "name: new\n")])
+    })?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    let answer = judged(&case)?;
+    answer.line("workflow-changed: ")?;
+    answer.line("review-missing: ")?;
+    Ok(())
+}
+
+#[test]
+fn an_open_point_of_a_branch_that_left_the_head_ends_with_a_clean_review()
+-> Result<(), Box<dyn Error>> {
+    let case = unread("decide-two-branches")?;
+    case.review(MUST_FIX)?;
+    let first = format!("reviewed-{}", case.head);
+    let case = case.with_commit(&["--amend", "-m", "the same tree"])?;
+    judged(&case)?.line("review-open: ")?;
+    case.review("[]")?;
+    judged(&case)?.allows("Review: the stored review");
+    git(&case.repo.root, &["branch", "-f", &first, &case.head])?;
+    let answer = judged(&case)?;
+    let line = answer.line("review-open: ")?;
+    assert!(line.contains(&format!("switch {first}`")), "{line}");
+    Ok(())
+}
+
+#[test]
+fn a_review_of_a_part_of_the_change_does_not_count() -> Result<(), Box<dyn Error>> {
+    let case = unread("decide-part-review")?;
+    let first = case.head.clone();
+    fs::write(case.repo.root.join("packages/shared/src/late.ts"), "")?;
+    let case = case.with_commit(&["-m", "late"])?;
+    reviewed(program()?, &case.repo.root, &first, &case.head, "[]")?;
+    judged(&case)?.line("review-outdated: ")?;
+    Ok(())
+}
+
+#[test]
+fn a_change_that_no_check_job_judges_needs_its_review_too() -> Result<(), Box<dyn Error>> {
+    let case = case_from(moved_repo("decide-outside-unread")?, "project", |repo| {
+        write_all(repo, &[("tool.ts", "export {};\n")])
+    })?;
+    assert!(case.jobs.is_empty(), "{:?}", case.jobs);
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    judged(&case)?.line("review-missing: ")?;
+    case.review("[]")?;
+    assert_eq!(judged(&case)?.code, Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_head_with_no_common_commit_is_refused_and_the_review_command_says_why()
+-> Result<(), Box<dyn Error>> {
+    let case = case_from(repo("decide-orphan", false)?, "", |repo| {
+        git(&repo.root, &["checkout", "-q", "--orphan", "lone"])?;
+        repo.append("packages/shared/src/money.ts", ADDITION)
+    })?;
+    let answer = judged(&case)?;
+    let told = case.follow(answer.line("review-missing: ")?)?;
+    assert!(told.contains("share no commit"), "{told}");
     Ok(())
 }

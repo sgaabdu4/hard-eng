@@ -1802,6 +1802,66 @@ pub struct Edit {
     pub lines: Option<(usize, usize)>,
 }
 
+/// A renamed file is one deleted and one added file.
+pub(crate) fn edits_between(root: &Path, from: &str, to: &str) -> Result<Vec<Edit>, GitError> {
+    let entries = entries_between(root, from, to)?;
+    let args = [
+        "diff",
+        "--numstat",
+        "-z",
+        "--no-renames",
+        "--no-relative",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        from,
+        to,
+        "--",
+    ];
+    let out = git(root, &args, None)?;
+    let mut lines = BTreeMap::new();
+    for row in out.split(|byte| *byte == 0) {
+        let mut parts = row.splitn(3, |byte| *byte == b'\t');
+        if let (Some(added), Some(removed), Some(path)) = (parts.next(), parts.next(), parts.next())
+        {
+            let count = |text: &[u8]| utf8(text).ok()?.parse().ok();
+            lines.insert(plain_path(path), count(added).zip(count(removed)));
+        }
+    }
+    let is_file = |mode: &str| mode.starts_with("100");
+    let edits = entries.into_iter().map(|(entry, _)| Edit {
+        is_plain: [&entry.src_mode, &entry.dst_mode]
+            .iter()
+            .all(|mode| is_file(mode) || *mode == "000000"),
+        is_edit: entry.src_mode == entry.dst_mode,
+        lines: lines.get(&entry.path).copied().flatten(),
+        path: entry.path,
+    });
+    Ok(edits.collect())
+}
+
+/// The folder and the branch of each working tree of the clone that stands at this commit.
+pub(crate) fn branches_checked_out(
+    root: &Path,
+    head: &str,
+) -> Result<Vec<(PathBuf, String)>, GitError> {
+    let out = git(root, &["worktree", "list", "--porcelain", "-z"], None)?;
+    let (mut found, mut folder, mut is_here) = (Vec::new(), PathBuf::new(), false);
+    for line in out.split(|byte| *byte == 0) {
+        if let Some(path) = line.strip_prefix(b"worktree ") {
+            folder = PathBuf::from(OsStr::from_bytes(path));
+        } else if let Some(id) = line.strip_prefix(b"HEAD ") {
+            is_here = id == head.as_bytes();
+        } else if let Some(branch) = line.strip_prefix(b"branch refs/heads/")
+            && is_here
+            && folder.is_dir()
+        {
+            found.push((folder.clone(), utf8(branch)?.to_owned()));
+        }
+    }
+    Ok(found)
+}
+
 /// The branch that HEAD names, or none for a detached HEAD.
 pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
     let args = ["symbolic-ref", "--quiet", "HEAD"];

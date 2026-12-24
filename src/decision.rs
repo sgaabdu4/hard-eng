@@ -34,6 +34,8 @@ pub struct Facts<'a> {
     pub run: Option<&'a RunFact>,
     pub jobs: &'a [Job],
     pub records: &'a BTreeMap<String, Found>,
+    /// What the review of the head leaves open.
+    pub unsettled: &'a [Reason],
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +68,10 @@ pub enum Reason {
     OtherTree,
     OtherBase,
     RecordNotSuccess,
+    ReviewMissing { next: String },
+    ReviewOutdated { read: String, next: String },
+    ReviewOpen { points: usize, next: String },
+    ReviewUnreadable { file: String, next: String },
 }
 
 impl Reason {
@@ -99,6 +105,10 @@ impl Reason {
             Reason::OtherTree => "other-tree",
             Reason::OtherBase => "other-base",
             Reason::RecordNotSuccess => "record-not-success",
+            Reason::ReviewMissing { .. } => "review-missing",
+            Reason::ReviewOutdated { .. } => "review-outdated",
+            Reason::ReviewOpen { .. } => "review-open",
+            Reason::ReviewUnreadable { .. } => "review-unreadable",
         }
     }
 
@@ -136,6 +146,10 @@ impl Reason {
             Reason::OtherTree => "the record is for another tree than the head commit's".into(),
             Reason::OtherBase => "the record is for another base commit than the pull request's".into(),
             Reason::RecordNotSuccess => "the record's own result is not success".into(),
+            Reason::ReviewMissing { next } => format!("this machine holds no review of the head commit. Next step: {next}"),
+            Reason::ReviewOutdated { read, next } => format!("the last review read the commit {read}, and the head commit has another tree or base. Next step: {next}"),
+            Reason::ReviewOpen { points, next } => format!("the review of the head commit has {points} open must-fix point{}. Next step: {next}", if *points == 1 { "" } else { "s" }),
+            Reason::ReviewUnreadable { file, next } => format!("the stored review {file} is damaged, so no stored review counts. Next step: {next}"),
         }
     }
 }
@@ -167,24 +181,36 @@ pub enum Decision {
     Refuse(Vec<Refusal>),
 }
 
-fn whole(reason: Reason) -> Decision {
-    Decision::Refuse(vec![Refusal { job: None, reason }])
+pub fn about_all(reason: Reason) -> Refusal {
+    Refusal { job: None, reason }
 }
 
 pub fn decide(facts: &Facts<'_>) -> Decision {
     if let Some(reason) = pull_problem(facts) {
-        return whole(reason);
+        return Decision::Refuse(vec![about_all(reason)]);
     }
+    let mut refusals = host_refusals(facts);
+    refusals.extend(facts.unsettled.iter().cloned().map(about_all));
+    if !refusals.is_empty() {
+        Decision::Refuse(refusals)
+    } else if facts.expected.is_empty() {
+        Decision::NothingExpected
+    } else {
+        Decision::Allow
+    }
+}
+
+fn host_refusals(facts: &Facts<'_>) -> Vec<Refusal> {
     if facts.expected.is_empty() {
-        return Decision::NothingExpected;
+        return Vec::new();
     }
     let Some(run) = facts.run else {
-        return whole(Reason::NoRun);
+        return vec![about_all(Reason::NoRun)];
     };
     if run.status != "completed" {
-        return whole(Reason::RunNotFinished(run.status.clone()));
+        return vec![about_all(Reason::RunNotFinished(run.status.clone()))];
     }
-    let refusals: Vec<Refusal> = facts
+    facts
         .expected
         .iter()
         .filter_map(|name| {
@@ -193,12 +219,7 @@ pub fn decide(facts: &Facts<'_>) -> Decision {
                 reason,
             })
         })
-        .collect();
-    if refusals.is_empty() {
-        Decision::Allow
-    } else {
-        Decision::Refuse(refusals)
-    }
+        .collect()
 }
 
 pub fn pull_gate(repo: &str, first: &Pull) -> Option<Reason> {

@@ -1,8 +1,9 @@
-use crate::decision::{self, Decision, Facts, Found, Reason, Refusal, RunFact};
+use crate::decision::{self, Decision, Facts, Found, Reason, RunFact, about_all};
 use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host};
 use crate::jobs;
 use crate::record::{Kind, Record, read_archive};
+use crate::settled_review::{Settled, settle};
 use crate::work::{CheckError, unique};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -23,6 +24,7 @@ pub struct Outcome {
     pub head: String,
     pub base: String,
     pub jobs: Vec<String>,
+    pub settled: Settled,
 }
 
 impl From<host::HostError> for CheckError {
@@ -31,19 +33,22 @@ impl From<host::HostError> for CheckError {
     }
 }
 
-fn early(reason: Reason, head: &str, base: &str) -> Outcome {
+fn early(reason: Reason, settled: Settled, head: &str, base: &str) -> Outcome {
+    let reasons = [&[reason], &settled.unsettled[..]].concat();
     Outcome {
-        decision: Decision::Refuse(vec![Refusal { job: None, reason }]),
+        decision: Decision::Refuse(reasons.into_iter().map(about_all).collect()),
         head: head.to_owned(),
         base: base.to_owned(),
         jobs: Vec::new(),
+        settled,
     }
 }
 
 pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     let first = host.pull(&config.repo, config.pull)?;
     if let Some(reason) = decision::pull_gate(&config.repo, &first) {
-        return Ok(early(reason, &first.head.sha, &first.base.sha));
+        let settled = Settled::default();
+        return Ok(early(reason, settled, &first.head.sha, &first.base.sha));
     }
     let head = git::resolve(&config.root, &first.head.sha).map_err(|error| {
         CheckError(format!(
@@ -57,6 +62,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     if !changed_workflows.is_empty() {
         return Ok(early(
             Reason::WorkflowChanged(changed_workflows),
+            settle(&config.root, &base, &head)?,
             &head,
             &base,
         ));
@@ -64,6 +70,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
     let expected = expected_jobs(config, &head, &base)?;
 
     if expected.is_empty() {
+        let settled = settle(&config.root, &base, &head)?;
         let last = host.pull(&config.repo, config.pull)?;
         let facts = Facts {
             repo: &config.repo,
@@ -76,12 +83,14 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
             run: None,
             jobs: &[],
             records: &BTreeMap::new(),
+            unsettled: &settled.unsettled,
         };
         return Ok(Outcome {
             decision: decision::decide(&facts),
             head,
             base,
             jobs: expected,
+            settled,
         });
     }
 
@@ -105,6 +114,7 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
         }
         _ => BTreeMap::new(),
     };
+    let settled = settle(&config.root, &base, &head)?;
     let last = host.pull(&config.repo, config.pull)?;
     let facts = Facts {
         repo: &config.repo,
@@ -117,12 +127,14 @@ pub fn run(config: &Config, host: &Host) -> Result<Outcome, CheckError> {
         run: run.as_ref(),
         jobs: &jobs_found,
         records: &records,
+        unsettled: &settled.unsettled,
     };
     Ok(Outcome {
         decision: decision::decide(&facts),
         head,
         base,
         jobs: expected,
+        settled,
     })
 }
 

@@ -1,3 +1,7 @@
+mod stored;
+
+pub(crate) use stored::{Stored, stored};
+
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::record::decimal;
@@ -372,6 +376,12 @@ struct Round {
 }
 
 impl Record {
+    fn read(bytes: &[u8]) -> Option<Record> {
+        let Sealed { digest, record } = serde_json::from_slice(bytes).ok()?;
+        let is_whole = record.format == FORMAT && record.digest().as_ref() == Some(&digest);
+        is_whole.then_some(record)
+    }
+
     fn digest(&self) -> Option<String> {
         serde_json::to_vec(self)
             .ok()
@@ -455,6 +465,14 @@ impl Life {
     }
 }
 
+fn shelf_folder(root: &Path) -> Result<PathBuf, Refusal> {
+    let data = data_dir_from_env().map_err(|error| Refusal(error.to_string()))?;
+    let common = git::common_dir(root)?;
+    Ok(data
+        .join("reviews")
+        .join(sha256_hex(common.as_os_str().as_encoded_bytes())))
+}
+
 /// The stored rounds of one branch of one repository. The lock ends with this value.
 struct Shelf {
     file: PathBuf,
@@ -463,11 +481,7 @@ struct Shelf {
 
 impl Shelf {
     fn open(change: &Change) -> Result<Shelf, Refusal> {
-        let data = data_dir_from_env().map_err(|error| Refusal(error.to_string()))?;
-        let common = git::common_dir(&change.top)?;
-        let folder = data
-            .join("reviews")
-            .join(sha256_hex(common.as_os_str().as_encoded_bytes()));
+        let folder = shelf_folder(&change.top)?;
         let name = sha256_hex(change.branch.as_bytes());
         let lock = fs::create_dir_all(&folder)
             .and_then(|()| fs::File::create(folder.join(format!("{name}.lock"))))
@@ -498,14 +512,9 @@ impl Shelf {
             }
             read => read.ok(),
         };
-        let sealed = read.and_then(|bytes| serde_json::from_slice::<Sealed>(&bytes).ok());
-        let whole = sealed.filter(|Sealed { digest, record }| {
-            record.format == FORMAT
-                && record.branch == branch
-                && record.digest().as_ref() == Some(digest)
-        });
-        match whole {
-            Some(Sealed { record, .. }) => Ok(record),
+        let whole = read.and_then(|bytes| Record::read(&bytes));
+        match whole.filter(|record| record.branch == branch) {
+            Some(record) => Ok(record),
             None => refuse(
                 format!(
                     "the stored review rounds of this branch cannot be read: {}",
