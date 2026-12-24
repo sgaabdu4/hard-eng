@@ -187,7 +187,7 @@ def test_a_pin_for_a_person_does_not_hold_back_the_others(
     first, second = left.splitlines()
     assert first.startswith(f"{large}/SOURCE.json: the move failed: ")
     assert second.startswith(
-        f".: Outdated direct dependencies: {off}/SOURCE.json {OLD} → "
+        f"{off}/SOURCE.json: .: Outdated direct dependencies: {off}/SOURCE.json {OLD} → "
         "a commit not on its default branch. Move each pin to its target by hand"
     )
     assert "Every direct dependency" not in output
