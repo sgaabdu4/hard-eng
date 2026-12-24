@@ -178,7 +178,7 @@
 ## Own rule limits
 
 - An old finding in a file that the change does not touch is neither read nor counted.
-- A standalone Dart app gets only the analyzer. The job `own-rules` runs in a workspace project.
+- A standalone Dart app gets only the analyzer. The job `own-rules` runs in a TypeScript project, with a workspace or with one package.
 - The project cannot name its screen folders yet. So `ui-atomic-layers`, `ui-base-elements-in-library`, `ui-disclosure-part`, `ui-screen-styling` and `ui-typed-values` read nothing, and `ui-loading-states` reads only `.arb` files. The evidence file names all six.
 - A finding whose first line is untouched stays old when another of its lines is edited, as long as the base file has the same finding at the same first line text. An old finding that moves to an added line blocks.
 - A renamed file is compared under its base path. A file that moves to a folder where a rule starts to read it gets that rule's findings as new. Git compares contents only up to a limit on the product of new and removed files (`-l1000`, one million pairs). Above it only files with equal content are pairs, and the findings of the others are new.

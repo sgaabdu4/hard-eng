@@ -190,8 +190,6 @@ At 50,000 files the eight-worker median was 10.28% lower than with digest reuse 
 
 - A change in a standalone Dart app requires `dart-analyze` from the `check` host job. The other rules below apply to TypeScript projects.
 - `switch-offs-added` and `js-types` are expected for every change of a TypeScript project that has a file.
-- A change in a standalone Dart app requires `dart-analyze` from the `check` host job. The other rules below apply to TypeScript workspaces.
-- `switch-offs-added` and `js-types` are expected for every TypeScript workspace change that has a file.
 - `own-rules` is expected when a changed file still exists, lies outside `node_modules` and has a name that the rule engine reads.
 - `js-format` and `js-lint` are expected when a source file is added or edited. A `js-format` finding names the file only, with no line, because the formatter lists files and not places. A `js-lint` finding names the file, the line and the rule.
 - `js-test` is expected when a picked package has a test file at the base or at the head, so a change that deletes the tests cannot remove it.
@@ -208,7 +206,7 @@ The graph parses TypeScript, TSX, JavaScript, Python and Dart with Tree-sitter. 
 
 ## Own rules in check
 
-The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the changed files of a workspace project. It reads all languages of the engine and the changed `shellcheckrc` files. It starts no tool.
+The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the changed files of a TypeScript project, with a workspace or with one package. It reads all languages of the engine and the changed `shellcheckrc` files. It starts no tool.
 
 - A finding blocks when its line is an added line, or when the base file holds fewer findings with the same rule and the same trimmed line. When no added line explains the greater number, each finding of that group is printed.
 - Every other finding is old. The job prints one line with their count and does not block.
