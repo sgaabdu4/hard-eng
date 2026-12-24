@@ -506,7 +506,7 @@ The others have limits:
 ## Limits of the test rules
 
 - The floor is for the whole package. A package that is far below 70% fails on each change of one of its files, also a change of a file that is no source, until enough tests are there.
-- The floor does not judge a package with no test file of Bun, also one that only Playwright tests. The risk score does judge a changed function there, with no tested line. A change that removes the last test file of a package is a finding of `js-test`, also when only a part of the code that it imports is deleted with it.
+- The floor does not judge a package with no test file of Bun, also one that only Playwright tests. The risk score does judge a changed function there, with no tested line. A change that removes the last test file of a package is a finding of `js-test`, also when only a part of the code that it ran is deleted with it.
 - A file that no test loads counts only the lines on which a statement starts, and Bun lists more lines for a loaded file, such as the further lines of a long call, of an object or of JSX. So such a file weighs less than it would after a test loads it, and a package can pass with more untested code than the percent says.
 - A file that cannot be parsed, and that no test loads, counts each line with text.
 - In a file that no test loads, an import that serves only as a type but has no `type` counts as a line when the file has other code. A `namespace` that holds only types can count one line.
@@ -530,7 +530,11 @@ The others have limits:
 - A case that is made by a function of the file, and removed by deleting the call of that function, is not seen: the `test` call in the function is still there. A name that stands for `test`, such as `const slow = test.if(x)`, is not seen either.
 - A case that changed and kept its title in the same file is not removed, also when it now checks less.
 - Cases that Playwright ran at the base are not judged.
-- The verdict on removed cases plants each fault in the lines that they run, with no cap, so the removal of a case that runs much code takes long.
+- A removed case that runs much code is judged by a part of its faults only: at most 20, and no new one after 30 seconds in each of the two rounds. A fault that only this case catches can be among the others. `verify` prints how many were left out. The runs without a fault come on top of this time.
+- A test file that imports a package which left the manifests can go when it does not load, also when its other imports are still there.
+- A data file of the base is not put back when the new code has a folder, or a file or link on the way, at its place. A removed case that needs it then fails, and can go when the tests that stay run the same lines.
+- Two equal cases in one file in groups with the same titles are not told apart, so the wrong one of the two can be judged.
+- The last tests of a package can go with their code. Code that they reached in a way that no import and no file name in a text shows, such as a name that is put together at run time, is not seen.
 
 ## Dart tests, coverage and format
 

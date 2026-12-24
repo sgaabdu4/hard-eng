@@ -453,6 +453,13 @@ struct Dependency {
     spec: String,
 }
 
+/// The names of the packages that the manifest of a folder asks for.
+pub(crate) fn dependencies(root: &Path, dir: &str) -> Vec<String> {
+    let stated = manifest_dependencies(root, dir);
+    let all = stated.into_iter().flat_map(|(_, all)| all);
+    all.map(|one| one.name).collect()
+}
+
 fn manifest_dependencies(root: &Path, dir: &str) -> Option<(Option<String>, Vec<Dependency>)> {
     stated(&read_json(root, &join(dir, "package.json"))?)
 }

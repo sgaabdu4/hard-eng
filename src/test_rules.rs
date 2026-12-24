@@ -73,6 +73,7 @@ pub(crate) enum Answer {
         job: Job,
         /// No tool started.
         hit: bool,
+        note: Option<String>,
     },
     Owed {
         said: String,
@@ -92,7 +93,7 @@ pub(crate) fn key(
         tools::platform().ok_or_else(|| CheckError("this platform has no pinned tools".into()))?;
     let pin = tools::pin(&lock, TOOL, platform).map_err(failed)?;
     let mut parts = vec![
-        "hard-eng test-rules 2".to_owned(),
+        "hard-eng test-rules 3".to_owned(),
         test_key.to_owned(),
         loaded.base.clone(),
         loaded.diff_identity.clone(),
@@ -152,7 +153,12 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
                 evidence,
                 inputs: inputs_of(&[]),
             };
-            return Ok(Answer::Done { job, hit: true });
+            let note = left_note(&job.evidence);
+            return Ok(Answer::Done {
+                job,
+                hit: true,
+                note,
+            });
         }
     }
     let (outcome, files) = match judge(inputs, &reports)? {
@@ -165,6 +171,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
             packages,
             findings,
             files,
+            left,
         } => {
             let findings: Vec<Value> = findings
                 .into_iter()
@@ -177,7 +184,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
                     })
                 })
                 .collect();
-            let body = json!({ "judged_packages": packages, "findings": findings });
+            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: left });
             fs::write(&evidence, body.to_string()).map_err(io)?;
             (read_evidence(&evidence), files)
         }
@@ -189,7 +196,23 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
         evidence,
         inputs: inputs_of(&files),
     };
-    Ok(Answer::Done { job, hit: false })
+    let note = left_note(&job.evidence);
+    Ok(Answer::Done {
+        job,
+        hit: false,
+        note,
+    })
+}
+
+const LEFT: &str = "faults_not_planted_for_removed_tests";
+
+fn left_note(evidence: &Path) -> Option<String> {
+    let body: Value = serde_json::from_slice(&fs::read(evidence).ok()?).ok()?;
+    let left = body.get(LEFT)?.as_u64().filter(|left| *left > 0)?;
+    Some(format!(
+        "{}: the removed tests run much code, so {left} of its faults were not planted",
+        jobs::TEST_RULES
+    ))
 }
 
 fn slow_files(starts: &[Start]) -> Result<Vec<Location>, String> {
@@ -220,6 +243,7 @@ enum Judgement {
         packages: usize,
         findings: Vec<Location>,
         files: Vec<String>,
+        left: usize,
     },
     NotProven(String),
     Owed {
@@ -297,7 +321,8 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
         Ok(slow) => findings.extend(slow),
         Err(why) => return Ok(Judgement::NotProven(why)),
     }
-    match removed_tests::judge_loaded(loaded, inputs.bun)? {
+    let (removed, left) = removed_tests::judge_loaded(loaded, inputs.bun)?;
+    match removed {
         Outcome::Pass => {}
         Outcome::Findings { locations, .. } => findings.extend(locations),
         Outcome::Invalid(why) => return Ok(Judgement::NotProven(why)),
@@ -306,6 +331,7 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
         packages: packages.len(),
         findings,
         files: wanted.into_iter().collect(),
+        left,
     })
 }
 
@@ -459,7 +485,7 @@ fn tree_of(file: &str, source: &[u8]) -> Option<Tree> {
 
 /// The number of lines on which a statement starts that is still there when the types are gone. A
 /// file that cannot be parsed counts each line with text.
-fn statement_lines(file: &str, source: &[u8]) -> usize {
+pub(crate) fn statement_lines(file: &str, source: &[u8]) -> usize {
     if [".d.ts", ".d.mts", ".d.cts"]
         .iter()
         .any(|end| file.ends_with(end))

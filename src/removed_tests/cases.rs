@@ -12,6 +12,8 @@ pub(super) struct Case {
     pub(super) file: String,
     pub(super) title: String,
     key: String,
+    /// The titles of the groups around it, which can have another start for equal cases.
+    groups: String,
     body: String,
     pub(super) line: u32,
     range: Range<usize>,
@@ -64,9 +66,11 @@ fn unmatched(mut before: Vec<Case>, now: &[Case]) -> Vec<Case> {
     let mut used = vec![false; now.len()];
     let same_file = |old: &Case, new: &Case| old.file == new.file && old.key == new.key;
     let unchanged = |old: &Case, new: &Case| same_file(old, new) && old.body == new.body;
+    let untouched = |old: &Case, new: &Case| unchanged(old, new) && old.groups == new.groups;
     let moved = |old: &Case, new: &Case| old.key == new.key && old.body == new.body;
     for matches in [
-        &unchanged as &dyn Fn(&Case, &Case) -> bool,
+        &untouched as &dyn Fn(&Case, &Case) -> bool,
+        &unchanged,
         &same_file,
         &moved,
     ] {
@@ -134,12 +138,24 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
     Some(Case {
         file: file.to_owned(),
         key: format!("{title}\u{1}{table}"),
+        groups: groups(source, node),
         title,
         body,
         line: u32::try_from(title_node.start_position().row + 1).ok()?,
         range: node.byte_range(),
         uses,
     })
+}
+
+fn groups(source: &str, node: Node<'_>) -> String {
+    let above = std::iter::successors(node.parent(), Node::parent);
+    let titles = above
+        .filter(|one| one.kind() == "call_expression")
+        .filter_map(|one| {
+            let title = one.child_by_field_name("arguments")?.named_child(0)?;
+            source.get(title.byte_range())
+        });
+    titles.flat_map(|title| [title, "\u{1}"]).collect()
 }
 
 /// The `each` table of the callee of a test call. `None`: no test call.
