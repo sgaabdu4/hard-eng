@@ -73,7 +73,7 @@
 
 - A new test can use more memory than any previous run. Its tree can pass its reservation before the next sample. The sampler waits 2 ms between reads. Scheduling, reading process data and writing the table can delay a correction, and a short peak between reads can go unseen.
 
-- A mixed app with `package.json` follows the TypeScript rules. The limits of a stored Dart result are in "Reuse of a Dart result".
+- The limits of a stored Dart result are in "Reuse of a Dart result".
 
 - Digest reuse assumes the filesystem updates change time on writes, with clock resolution of one second or finer. A zero change time forces a full read. A filesystem reporting a fixed positive change time or a coarser clock could hide a same-size edit with restored modification time. The tests cover the one-second boundary, a missing change time and edits that restore modification time on Linux.
 - A writer with access to the store can forge both an entry and its manifest. Digests detect damage but provide no proof of who wrote them.
@@ -183,7 +183,6 @@
 ## Own rule limits
 
 - An old finding in a file that the change does not touch is neither read nor counted.
-- A standalone Dart app gets only the analyzer. The jobs `own-rules`, `secrets` and `packages` run in a TypeScript project, with a workspace or with one package.
 - The project cannot name its screen folders yet. So `ui-atomic-layers`, `ui-base-elements-in-library`, `ui-disclosure-part`, `ui-screen-styling` and `ui-typed-values` read nothing, and `ui-loading-states` too. The evidence file names all six.
 - Three rules leave out the places where they were mostly wrong in a run over 34 projects. `hot-path-sequential-awaits` is off in Dart, because 4 of 5 findings that a person read were waits in an order that the code needs. `ui-loading-states` is off in `.arb` files, because a translated text does not tell how the screen shows it. `hot-path-regex-in-function` names a constructor such as `new RegExp("a+")` in JavaScript and no literal such as `/a+/`: with the pinned Bun a literal in a function took 8 to 15 ns for each call, as long as a shared one, and a constructor 65 to 90 ns. A literal on a line that also holds the word `RegExp` is still named. The evidence file names the first two under `rules_not_read`.
 - `real-clock-tests` is off in tests of the whole product: in a folder `integration_test`, `e2e` or with a name that starts with `e2e-`, and in files such as `flow.e2e.ts` and `flow_e2e_test.dart`. A deadline, a unique name and a measured time need the real clock there. `fixed-waits-tests` leaves out a wait inside a `while` or `for` loop whose head stands at most three lines above it and asks for a condition such as `!ready()`, in JavaScript, TypeScript and Dart. It reads the indentation of the lines and not the syntax. A person read 25 findings of each rule from real projects: 10 clock findings and 15 waits were right. These two changes remove 11 and 2 of the wrong ones and no right one. A clock value that no assertion depends on, two readings around a call, and a recording or a retry pause of a fixed length are still named.
@@ -376,7 +375,7 @@ The others have limits:
 - The rule on question cards knows English phrases and no meaning. Another wording passes, and an ordinary question can match. A card is refused each time, until its words change or `hard-eng ask` stores its question. A card whose offer stands in backticks inside a longer question passes.
 - The words of the last message are not read. An agent that promises to look again later, with nothing set to wake its session, is not stopped. A list of phrases was tried on messages that its writer had not seen: it found 0 of 60 empty promises and stopped 1 of 160 honest messages.
 - A guess that is written as a fact, a task that ends before what the person asked for, and work that stops while other work is open are not found: no field of the client says it.
-- The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart app. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away, such as a root `package.json` without `workspaces` in a Dart app, blocks once in a session.
+- The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart package. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away blocks once in a session.
 - A test counts the Git programs that each hook starts, in a clone and in a linked worktree. It does not count opened files or the time, and no command measures a hook of two versions against each other.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
 
@@ -411,7 +410,7 @@ The others have limits:
 - The address of a `@docImport` counts only in files of the repository. A line with this word that is not one complete import switches storage off.
 - The package list is the first `.dart_tool/package_config.json` from the app up the folders, as Dart finds it, so the list of a pub workspace counts for its member. A list or a settings file above the repository switches storage off when it is the one that Dart uses. Only version 2 of the list is read.
 - A nested repository or a special file anywhere in the repository or in a package folder switches storage off, also in a build folder.
-- After a clean run the program follows directives from the analyzed Dart files through package and relative references, whatever the target is called. A target outside the covered folders, or a directive that the parser cannot read, prevents storage. The separate inspection graph chooses files to parse by extension and can miss a further import inside a file with another extension.
+- After a clean run the program follows directives from the analyzed Dart files through package and relative references, whatever the target is called. A target outside the covered folders, or a directive that the parser cannot read, prevents storage. In a file outside the repository only the top is read, up to the first declaration; when a later line looks like a directive, the whole file is parsed. The separate inspection graph chooses files to parse by extension and can miss a further import inside a file with another extension.
 - CI must provide the SDK and resolved packages. The repository workflow currently exercises the TypeScript fixture.
 - The tests use a small program in the place of the SDK. The real Dart 3.14.5 was run by hand on a project with the folders of a Flutter app, 300 files and 67 packages: 22.1 s for the first check and 0.64 to 0.76 s for the next four. No real Flutter SDK and no Flutter package was in that trial.
 - One line stands for the generated files that are missing and that Git ignores. It counts a file only when its name ends in `.g.dart`, `.gr.dart`, `.freezed.dart`, `.mocks.dart` or one of the `.pb*.dart` endings in `src/rules/generated.rs`. Another missing file, such as `app_localizations.dart` or `injection.config.dart`, stays a plain finding.
@@ -436,7 +435,10 @@ The others have limits:
 
 ## Dart tests, coverage and format
 
-- No Flutter run has been made. The report reader, the start flags, the branch lines of its coverage, the absolute test file paths, the place of a `testWidgets` test and the relative coverage paths follow the JSON reporter protocol and the `flutter_tools` source. The Dart cases are recorded from Dart 3.14.5 with test 1.34.0.
+- The automatic tests use a small program in the place of the SDK, and reports recorded from Dart 3.14.5 with test 1.34.0. Flutter 3.50.4 was run by hand on one app with one widget test: `check` 34 s and then 0.7 s, `verify` 7.4 s and then 0.9 s. No automatic test starts a real SDK.
+- A stated Flutter version counts only when it is exact (`3.47.9`, or `3.47.x` for each patch). A channel, a range, an expression, several versions in the workflows and the image of a GitLab job state nothing, and then the `flutter` on PATH is used with no word. A standalone `dart` is not compared.
+- All tests of a picked package run, also when the change reaches only some of them.
+- The stage of the merge decision does not reuse a result of the Dart jobs. They run again there.
 - Dart gives no count for some code, so these changed lines can pass although no test reached them: a constant or a plain variable as an arm of `? :` or `??` on a line of its own; a `late` local variable whose initializer never ran; constants or plain variables on lines of their own as arguments of a `?.` call that was skipped; after code that always left or threw (a branch, a loop, a call or an `await`), each statement that only declares, assigns or returns constants or plain variables, and each bare `return`, `break` or `continue`; and code on a line that did run. In 17 published packages, 23 of 266 such statement lines that no test reached passed. One reached line was a finding, because Dart itself counts 0 for it.
 - When two callbacks or branches start on one line and one ran in two test files, the counts look the same as when each ran once. The callback that never ran then passes.
 - When several arms of one `if` or `switch` start on one line and more than one ran, their counts can hide an arm or a callback on that line that never ran. `dart format` puts the arms of an `if` statement and of a `switch` on lines of their own.
@@ -445,14 +447,15 @@ The others have limits:
 - A field initializer that computes something is a finding when no constructor and no method that is written in the same class or mixin ran, even when a test makes an object of it, because Dart lists nothing for it. This includes a class with methods that no test runs, an abstract class of which only a subclass ran, and a mixin with only fields. A mixin cannot have a constructor, so there only a method that a test runs helps.
 - After an import changed, Dart can keep an old compile for one run and write an empty report. A test that imports `../lib/a.dart` by a relative path also gets no coverage. Both read as a file that the report does not list, and the text names both causes.
 - `dart test` reports files under `lib/` of the package that it runs in, and in a pub workspace also those of the other packages of the workspace. A changed file with code in `bin/`, `tool/` or another folder is always a finding. Outside a workspace, a line that only the test of another package reaches counts as not reached.
-- An unlisted file with code that Dart always lists stays a finding until a test loads it. This includes generated files that hold `coverage:ignore-file`, and files that only a browser can load.
+- An unlisted file with code that Dart always lists stays a finding until a test loads it. This includes generated files that hold `coverage:ignore-file`. A changed file that imports a library of the browser, such as `dart:js_interop` or `package:web`, with no other file for the virtual machine, needs no test, because Flutter writes no coverage for a run in Chrome; one line names it. A file that reaches such a library through another file is still asked for a test.
 - Tests can be hidden with no trace in the report: by `exclude_tags`, `include_tags` or `names` in `dart_test.yaml`, and by `testOn` on one test or group. No check sees it while the file still has a test case. A test that passes on a retry is passed.
 - A test file for a browser only, beside a file for the VM, is left out with exit code 0 and no trace. The run passes unless that file is in the list of files that must have a test case. Alone, it makes the run invalid.
 - `integration_test/` is not run.
 - `dart test` has no flag that stops it from resolving packages itself when `pubspec.yaml` changed. `flutter test` is started with `--no-pub`.
 - Flutter prints its report on standard output. It prints each line of a test with `Shell: ` before it (read from its source), so the output of a test cannot damage an event.
 - With `--suppress-analytics`, `dart format` writes nothing to an empty home folder. `dart test` still writes one file there when it is asked for coverage, and this program always asks for it: `~/.local/state/Dart/dtd/<process id>`, with a local service address and the full path of the package. The file stays after the run, and the next run replaces it. `dart analyze` still writes `~/.dartServer/.instrumentation/uuid.txt` there.
-- `dart format` applies the formatter settings of the project and obeys `// dart format off`. No part refuses that comment.
+- The Flutter version is read for the folder that is checked and those above it. An `.fvmrc` or a `pubspec.yaml` of one app below that folder does not count, so the Flutter on `PATH` is used there.
+- `dart format` applies the formatter settings of the project and obeys `// dart format off`. An added `// dart format off`, `// ignore:`, `// ignore_for_file:` or `coverage:ignore` comment is refused in a file that no tool writes, and so is `@Skip(` or `solo: true`, and a line such as `unused_import: ignore` in `analysis_options.yaml`. An added `exclude` there is no finding: only the changed files that it leaves out are named, not the unchanged ones. A rule set to `false` under `linter` is a choice of the project. A `skip:` argument of a test is no added switch-off, but `dart-test` fails for the skipped test.
 
 ## Limits of the two apps
 
@@ -488,7 +491,7 @@ The others have limits:
 
 ## Supply chain checks
 
-- The jobs `secrets` and `packages` run in a TypeScript project only. A standalone Dart app gets neither. They judge the project folder, so a changed file of the repository outside that folder is not scanned.
+- The jobs `secrets` and `packages` judge the project folder, so a changed file of the repository outside that folder is not scanned.
 - The tests use a stand-in for each tool. The real tools were run by hand on Linux x64. On macOS only the hashes of the downloads were compared with the publishers' records. The signature of Kingfisher's record was not checked.
 - On a push to the base branch the stage job has no fault list, so the key of `packages` is never equal there. A push that changes a lock file or package file always starts the host job `check`.
 - The secrets scan takes about 0.6 seconds in each check of a new state, so also at each turn end after an edit. It takes about 3 seconds more when a line can hold a secret: an edited line, a line up to 30 lines from one for the rule `betterleaks.generic-api-key`, or any line of an edited file for a rule other than `betterleaks.generic-api-key`. The first scan has the patterns of the scanner and none of its filters. Nothing was missed in a comparison with the full scan over about 24,000 files, in which 449 of the 610 rules had a finding. The other rules were compared by reading the source of Kingfisher 2.23.0.
@@ -543,7 +546,6 @@ The others have limits:
 - A comment `// @ts-check` in a JavaScript file does not make the type job run. Only the settings files are read.
 - The names of the languages come from the endings of the changed files. A file with an ending outside that list, such as `.sql` or `.lua`, is not named.
 - A folder with its own `package.json` below a root that is no package is not found as a project. Its changed files are named. Run the program with `--root <folder>` for it.
-- A standalone Dart app gets only the analyzer.
 - Code that the type job judged leaves it when its lines go into a JavaScript file that another package held before, or when the settings go in one change and the code moves in a later one. The line `not judged by types` still names that package.
 - `verify` counts a test file whose name or ending has upper case letters, such as `a.test.TS`, because Bun runs it. No job of `check` judges such a file yet: a type fault or a skipped test in it is not found there. `verify` does refuse the skipped test.
 - When an installed package is a link to an ignored folder and a file in that folder is a link again, a change of the last target during the tests is not noticed by `verify`, unless its name makes it an input.
@@ -571,10 +573,9 @@ The others have limits:
 - `whole` runs no test and measures no coverage. `verify` does that for a change.
 - Exit code 0 is possible while files are judged in part, read only by the secret scan or read by no job. The last line gives each number. A line with `not judged` gives each reason with its count and the first file, and `whole.json` lists each file.
 - Only the secret scan reads a file in a language that the program does not know, such as `.vue`, `.go` or `.sql`, a script with no ending, a text for people, a picture or a file in a tracked `node_modules`: it looks for secrets there and judges nothing else. Such a file is named as read only by the secret scan. When the scan did not run, it is read by no job. No job reads a Git submodule or a link. The job `missing` looks into readmes and command files for its two rules, which does not count as reading here.
-- An app of Dart in a folder of a JavaScript project gets the rules of this program and no analyzer.
 - Bun gets all files in one command line. With about 28,000 files the line is too long. The format, lint and type jobs then do not run, and the answer is not a pass.
 - Keep the records of `whole` apart from those of `check`. A workflow that puts both into one archive gives two records of one job, and `decide` then refuses the pull request.
-- An app of Dart gets `dart-analyze` and the rules of this program only.
+- A Dart package gets `dart-analyze`, `dart-format` and the rules of this program.
 - A project with no JavaScript package gets no type job. The answer names each of its files that only the secret scan or no job reads, and it can end with exit 0.
 - A finding about something that is missing, such as a test that no workflow runs, needs a rule of its own. The job `missing` has two such rules, and no other rule does that yet.
 - The job `missing` names two things that a project lacks. No change is refused for them, because `check` does not run this job.

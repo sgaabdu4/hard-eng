@@ -198,9 +198,17 @@ impl Subject<'_> {
         let data = data_dir_from_env().ok()?;
         let store = Store::new(store::results(&data));
         let records = data.join("records").join(self.tree);
-        if analyzer::app(self.root) {
-            let (root, base, tree) = (self.root, self.base, self.tree);
-            return analyzer::failure_key(root, base, tree, &store, &records, is_strict);
+        let mut dart = Vec::new();
+        for dir in crate::dart_jobs::roots(self.root).ok()? {
+            let (base, tree) = (self.base, self.tree);
+            let root = if dir.is_empty() {
+                self.root.to_owned()
+            } else {
+                self.root.join(dir)
+            };
+            let key =
+                analyzer::failure_key(self.root, &root, base, tree, &store, &records, is_strict);
+            dart.push(key?);
         }
         let disk = Disk::read(self.root, false, Some(&store), &[records]).ok()?;
         if is_strict {
@@ -212,7 +220,7 @@ impl Subject<'_> {
         let kept = KEPT_ENV.map(std::env::var_os);
         let build = env!("PROGRAM_BUILD");
         let list = crate::supply::list_word();
-        let parts = (build, self.base, self.tree, disk.digest(), kept, list);
+        let parts = (build, self.base, self.tree, disk.digest(), kept, list, dart);
         Some(sha256_hex(format!("{parts:?}").as_bytes()))
     }
 
@@ -225,11 +233,16 @@ impl Subject<'_> {
             let record = Record::from_json(&text?).ok()?;
             Some(record.subject.base == self.base && record.result == Outcome::Success)
         };
-        let jobs = [jobs::TEST, jobs::COVERED]
-            .into_iter()
-            .filter(|job| owed.contains(&format!("{job} (")) && is_passed(job) != Some(true))
-            .collect::<Vec<_>>()
-            .join(", ");
+        let jobs = [
+            jobs::TEST,
+            jobs::COVERED,
+            jobs::DART_TEST,
+            jobs::DART_COVERED,
+        ]
+        .into_iter()
+        .filter(|job| owed.contains(&format!("{job} (")) && is_passed(job) != Some(true))
+        .collect::<Vec<_>>()
+        .join(", ");
         let command = owed::command(jobs::TEST, self.base, Some(self.root), None)?;
         let line =
             format!("hard-eng check passes. Still owed: {jobs}. Next step: run `{command}`.");
@@ -281,12 +294,13 @@ impl Subject<'_> {
     }
 }
 
-const JOBS: [&str; 5] = [
+const JOBS: [&str; 6] = [
     jobs::FORMAT,
     jobs::LINT,
     jobs::SWITCH_OFFS,
     jobs::TYPES,
     jobs::ANALYZE,
+    jobs::DART_FORMAT,
 ];
 
 /// The count of the findings, or none when a line says something else, such as a report that cannot be trusted.

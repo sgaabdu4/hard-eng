@@ -1,3 +1,4 @@
+mod dart_sdk;
 mod faults;
 mod scratch;
 mod support;
@@ -1049,7 +1050,7 @@ fn a_project_of_one_package_is_checked_and_its_loss_is_told() -> Tested {
 }
 
 #[test]
-fn a_dart_app_that_gets_a_package_json_of_tools_blocks() -> Tested {
+fn a_dart_app_that_loses_its_pubspec_blocks() -> Tested {
     let (root, data) = plain("hook-gone-dart")?;
     fs::remove_file(root.join("package.json"))?;
     write(&root, "pubspec.yaml", "name: app\n")?;
@@ -1057,7 +1058,7 @@ fn a_dart_app_that_gets_a_package_json_of_tools_blocks() -> Tested {
     git(&root, &["add", "-A"])?;
     git(&root, &["commit", "-q", "-m", "app"])?;
     name_the_base(&root)?;
-    write(&root, "package.json", "{\"private\": true}")?;
+    fs::remove_file(root.join("pubspec.yaml"))?;
     for client in CLIENTS {
         let session = Session::new(client, &root, &data);
         let reason = session.blocked()?;
@@ -1349,6 +1350,7 @@ fn dart(name: &str, script: &str) -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn
     write(&root, ".gitignore", ".dart_tool/\n")?;
     write(&root, "pubspec.yaml", "name: app\n")?;
     write(&root, "lib/main.dart", "void main() {}\n")?;
+    write(&root, "test/main.dart", "void main() {}\n")?;
     write(
         &root,
         ".dart_tool/package_config.json",
@@ -1357,10 +1359,11 @@ fn dart(name: &str, script: &str) -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn
     git(&root, &["add", "-A"])?;
     git(&root, &["commit", "-q", "-m", "app"])?;
     name_the_base(&root)?;
-    write(&root, "lib/main.dart", "void main() { }\n")?;
+    write(&root, "test/main.dart", "void main() { }\n")?;
+    write(&compiled_rules(&data), "rules.vscdb", "")?;
     let sdk = root.with_file_name("sdk");
     write(&sdk, "version", "3.14.1")?;
-    stub(&sdk.join("bin"), "dart", script)?;
+    dart_sdk::dart(&sdk.join("bin/dart"), script)?;
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::iter::once(sdk.join("bin")).chain(std::env::split_paths(&path));
     let path = std::env::join_paths(path)?.into();
@@ -1578,7 +1581,7 @@ fn a_changed_file_starts_a_check_that_was_out_of_time_again() -> Tested {
     assert!(session.told()?.starts_with(OUT_OF_TIME));
     fs::write(&flag, "")?;
     assert!(session.told()?.starts_with(NOT_AGAIN));
-    write(&root, "lib/main.dart", "void main() {  }\n")?;
+    write(&root, "test/main.dart", "void main() {  }\n")?;
     assert_eq!(session.turn_end()?, Value::Null);
     assert_eq!(starts(&ran), 2);
     Ok(())

@@ -17,7 +17,6 @@ use std::sync::{OnceLock, PoisonError};
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
-const DART: &str = "pubspec.yaml";
 const MANIFEST: &str = "package.json";
 pub const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 pub const TOOL_ENV: [(&str, &str); 3] = [
@@ -170,6 +169,7 @@ pub struct Loaded {
     /// The changed tool settings that owe no test.
     pub tool_configs: BTreeSet<String>,
     names_playwright: OnceLock<bool>,
+    pub(crate) dart: crate::dart_jobs::Scope,
 }
 
 impl Loaded {
@@ -221,9 +221,15 @@ impl Loaded {
     }
 
     pub(crate) fn unjudged(&self) -> Vec<String> {
-        let packages = self.known_packages();
-        let mut lines = unjudged::lines(&self.root, &self.changes, &packages, &self.untyped, false);
+        let mut lines = unjudged::lines(
+            &self.root,
+            &self.changes,
+            &self.known_packages(),
+            &self.untyped,
+            &self.dart,
+        );
         lines.extend(self.unread_bunfigs());
+        lines.extend(self.dart.unjudged(&self.changes));
         lines
     }
 
@@ -256,7 +262,14 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let test_settings = supported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
-    if !holds_package(&root, &head_packages, &listed, &base_files, &changes)? {
+    let has_package = holds_package(&root, &head_packages, &listed, &base_files, &changes)?;
+    let dart = crate::dart_jobs::Scope::of(&crate::dart_jobs::Files {
+        root: &root,
+        listed: &listed,
+        base: &base_files,
+        changes: &changes,
+    })?;
+    if !has_package {
         return Ok(Loaded {
             tool_configs: BTreeSet::new(),
             diff_identity,
@@ -278,6 +291,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
             has_package: false,
             untyped: Vec::new(),
             names_playwright: OnceLock::new(),
+            dart,
         });
     }
     refuse_unsure(&pick)?;
@@ -316,6 +330,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         has_package: true,
         untyped,
         names_playwright: OnceLock::new(),
+        dart,
     })
 }
 
@@ -483,10 +498,6 @@ fn is_left(
             .any(|file| is_one(file) && is_there(root, file).unwrap_or(true))
 }
 
-fn is_dart(file: &str) -> bool {
-    file.ends_with(".dart") && !has_modules_folder(file)
-}
-
 /// True too when the root should be a package and is none, so that the refusal of that fault stays.
 fn holds_package(
     root: &Path,
@@ -497,53 +508,13 @@ fn holds_package(
 ) -> Result<bool, CheckError> {
     let moved = foreign::moved(root, changes, base_files);
     let is_code = |file: &str| is_own_source(root, file) || moved.contains(file);
-    let had = |file: &str| base_files.iter().any(|one| one == file);
-    let has_dart = is_left(root, listed, base_files, is_dart);
-    let lost = || {
-        CheckError(format!(
-            "the project holds Dart files, but the root is no Dart app any more: a Dart app has a root {DART} and no root package.json. Without it no job analyzes the Dart files. Next step: restore {DART}, or move the package.json into a folder below the root."
-        ))
-    };
     if is_there(root, MANIFEST)? {
         let is_one = packages.iter().map(String::as_str).eq([graph::ONE_PACKAGE]);
         let mut files = listed.iter().chain(base_files);
-        let is_package = !is_one || files.any(|file| is_code(file));
-        let was_app = had(DART) && !had(MANIFEST);
-        if has_dart && was_app {
-            return Err(lost());
-        }
-        return Ok(is_package);
+        return Ok(!is_one || files.any(|file| is_code(file)));
     }
-    if had(MANIFEST) && is_left(root, listed, base_files, is_code) {
-        return Ok(true);
-    }
-    if crate::analyzer::app(root) {
-        return Err(CheckError(
-            "the project is a standalone Dart app, and this command does nothing for one yet. Next step: run hard-eng check for its analyzer, and its tests with the tool of the project.".into(),
-        ));
-    }
-    if has_dart && (had(DART) || is_there(root, DART)?) {
-        return Err(lost());
-    }
-    Ok(false)
-}
-
-/// The analyzer reads no JavaScript, so a package that becomes a Dart app must take its source with it.
-pub(crate) fn refuse_replaced_package(root: &Path, base: &str) -> Result<(), CheckError> {
-    let base_files = git::files_at(root, base, ".")?;
-    let is_code = |file: &str| is_own_source(root, file);
-    if !base_files.iter().any(|file| file == MANIFEST)
-        || !base_files.iter().any(|file| is_code(file))
-    {
-        return Ok(());
-    }
-    let listed = git::tree_paths(root, ".")?.into_iter().collect();
-    if is_left(root, &listed, &base_files, is_code) {
-        return Err(CheckError(format!(
-            "no package was found: the root {MANIFEST} is gone, but JavaScript or TypeScript files remain, so their checks and tests would vanish. Next step: restore {MANIFEST}, or delete the files that remain."
-        )));
-    }
-    Ok(())
+    let had = base_files.iter().any(|file| file == MANIFEST);
+    Ok(had && is_left(root, listed, base_files, is_code))
 }
 
 pub(crate) fn is_own_source(root: &Path, file: &str) -> bool {
@@ -1183,6 +1154,15 @@ impl RunLedger {
         let records =
             (defaults.as_ref() != Some(&options.records)).then_some(options.records.as_path());
         (root, records)
+    }
+
+    pub(crate) fn command(
+        options: &crate::check::Options,
+        job: &str,
+        base: &str,
+    ) -> Option<String> {
+        let (root, records) = Self::folders(options);
+        crate::owed::command(job, base, root, records)
     }
 
     pub(crate) fn finish(

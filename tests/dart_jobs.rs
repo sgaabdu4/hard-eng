@@ -1,0 +1,714 @@
+//! `check` and `verify` with Dart packages, through the real command and a stand-in for the Dart SDK.
+
+mod command;
+mod dart_sdk;
+mod scratch;
+mod support;
+
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Output;
+use support::write;
+
+type Fine = Result<(), Box<dyn Error>>;
+type Named<'a> = &'a [(&'a str, &'a str)];
+
+const CONFIG: &str =
+    r#"{"configVersion":2,"packages":[{"name":"own","rootUri":"../","packageUri":"lib/"}]}"#;
+const CODE: &str = "int a() {\n  return 1;\n}\n";
+const TEST: &str = "void main() {}\n";
+/// Each start of the analyzer or of the tests is written down with its folder.
+const SDK: &str = r#"echo "$2 $(basename "$PWD")" >> "$HOME/starts"
+if [ "$2" = analyze ]; then
+  cat "$HOME/answer"
+  exit 0
+fi
+mkdir -p .dart_tool/test .dart_tool/pub/bin
+date +%N > .dart_tool/test/incremental_kernel
+date +%N > .dart_tool/pub/bin/stamp
+for word in "$@"; do
+  case "$word" in
+    --file-reporter=json:*) cat "$HOME/report.$(basename "$PWD")" > "${word#*json:}" ;;
+    --coverage-path=*) cat "$HOME/lcov.$(basename "$PWD")" > "${word#*=}" 2> /dev/null ;;
+  esac
+done
+grep -q '"success":true' "$HOME/report.$(basename "$PWD")" || exit 1
+"#;
+
+struct Project {
+    root: PathBuf,
+    base: String,
+}
+
+fn text(out: &Output) -> Result<String, Box<dyn Error>> {
+    let (said, told) = (out.stdout.clone(), out.stderr.clone());
+    Ok(String::from_utf8(said)? + &String::from_utf8(told)?)
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
+    let own = ["-c", "user.name=fixture"];
+    let mail = ["-c", "user.email=fixture@example.invalid"];
+    let out = hard_eng::work::tool_command(Path::new("git"), root)
+        .args(own)
+        .args(mail)
+        .args(args)
+        .output()?;
+    assert!(out.status.success(), "git {args:?}: {}", text(&out)?);
+    Ok(text(&out)?.trim().to_owned())
+}
+
+impl Project {
+    /// `base` is committed and `edits` are not. Each package gets a resolved package list.
+    fn new(name: &str, base: Named, edits: Named) -> Result<Self, Box<dyn Error>> {
+        let top = scratch::scratch(name)?;
+        let mut project = Self {
+            root: top.join("project"),
+            base: String::new(),
+        };
+        let root = &project.root;
+        fs::create_dir_all(root)?;
+        git(root, &["init", "-q"])?;
+        write(
+            root,
+            ".gitignore",
+            ".dart_tool/\nios/.symlinks/\nios/Pods/\n",
+        )?;
+        for (file, content) in base {
+            write(root, file, content)?;
+        }
+        git(root, &["add", "-A"])?;
+        git(root, &["commit", "-q", "-m", "base"])?;
+        project.base = git(root, &["rev-parse", "HEAD"])?;
+        for (file, content) in edits {
+            write(root, file, content)?;
+        }
+        for (file, _) in base.iter().chain(edits) {
+            if let Some(dir) = file.strip_suffix("pubspec.yaml") {
+                write(
+                    root,
+                    &format!("{dir}.dart_tool/package_config.json"),
+                    CONFIG,
+                )?;
+            }
+        }
+        write(&top, "home/answer", r#"{"version":1,"diagnostics":[]}"#)?;
+        write(&top, "home/starts", "")?;
+        write(&top, "sdk/version", "3.14.1")?;
+        dart_sdk::dart(&top.join("sdk/bin/dart"), SDK)?;
+        Ok(project)
+    }
+
+    fn home(&self) -> std::path::PathBuf {
+        self.root.with_file_name("home")
+    }
+
+    /// What the tests of the package in `folder` report.
+    fn tests(&self, folder: &str, file: &str, is_pass: bool, lcov: &str) -> Fine {
+        let result = if is_pass { "success" } else { "failure" };
+        let mut lines = vec![
+            r#"{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":1,"type":"start","time":0}"#.to_owned(),
+            format!(r#"{{"suite":{{"id":0,"platform":"vm","path":"{file}"}},"type":"suite","time":0}}"#),
+            r#"{"count":1,"time":1,"type":"allSuites"}"#.to_owned(),
+            r#"{"group":{"id":1,"suiteID":0,"parentID":null,"name":"","testCount":1,"line":null,"column":null,"url":null},"type":"group","time":1}"#.to_owned(),
+            r#"{"test":{"id":2,"name":"adds","suiteID":0,"groupIDs":[1],"line":1,"column":1,"url":null},"type":"testStart","time":1}"#.to_owned(),
+        ];
+        if !is_pass {
+            lines.push(r#"{"testID":2,"error":"Expected: 2","stackTrace":"","isFailure":true,"type":"error","time":2}"#.to_owned());
+        }
+        lines.push(format!(
+            r#"{{"testID":2,"result":"{result}","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":2}}"#
+        ));
+        lines.push(format!(r#"{{"success":{is_pass},"type":"done","time":3}}"#));
+        let home = self.home();
+        write(
+            &home,
+            &format!("report.{folder}"),
+            &(lines.join("\n") + "\n"),
+        )?;
+        write(&home, &format!("lcov.{folder}"), lcov)
+    }
+
+    fn run(&self, command: &str, code: i32) -> Result<String, Box<dyn Error>> {
+        let sdk = self.root.with_file_name("sdk");
+        let path = format!("{}/bin:/usr/bin:/bin", hard_eng::git::path_text(&sdk)?);
+        let home = self.home();
+        let home = hard_eng::git::path_text(&home)?;
+        let xdg = self.root.with_file_name("xdg");
+        if !xdg.exists() {
+            command::link_tree(&command::bun_dir()?, &xdg.join("hard-eng/tools/bun"))?;
+        }
+        let mut program = command::program()?;
+        program.args([command, "--base", &self.base]);
+        if command != "format" {
+            let records = self.root.with_file_name("records");
+            program.arg("--records").arg(records);
+        }
+        let out = program
+            .env("PATH", path)
+            .env("HOME", home)
+            .env("XDG_DATA_HOME", xdg)
+            .current_dir(&self.root)
+            .output()?;
+        let said = text(&out)?;
+        assert_eq!(out.status.code(), Some(code), "{command}: {said}");
+        Ok(said)
+    }
+
+    /// The starts since the last call.
+    fn starts(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let place = self.home().join("starts");
+        let said = fs::read_to_string(&place)?;
+        fs::write(place, "")?;
+        Ok(said.lines().map(str::to_owned).collect())
+    }
+
+    fn jobs(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let out = command::program()?
+            .args(["jobs", "--base", &self.base])
+            .current_dir(&self.root)
+            .output()?;
+        let value: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+        let all = value["jobs"].as_array().ok_or("jobs")?;
+        let names = all.iter().filter_map(|item| item["job"].as_str());
+        Ok(names
+            .filter(|job| job.starts_with("dart-"))
+            .map(str::to_owned)
+            .collect())
+    }
+}
+
+const ALL_JOBS: [&str; 4] = [
+    "dart-analyze",
+    "dart-format",
+    "dart-test",
+    "dart-lines-covered",
+];
+const APP: Named = &[
+    ("pubspec.yaml", "name: own\n"),
+    ("lib/a.dart", "int a() => 0;\n"),
+    ("test/a_test.dart", TEST),
+];
+const COVERED: &str = "SF:lib/a.dart\nDA:1,1\nDA:2,1\nend_of_record\n";
+
+#[test]
+fn a_failing_dart_test_stops_verify_and_a_pass_is_answered_again() -> Fine {
+    let project = Project::new("dart-jobs-test", APP, &[("lib/a.dart", CODE)])?;
+    assert_eq!(project.jobs()?, ALL_JOBS);
+    project.tests("project", "test/a_test.dart", false, COVERED)?;
+    for _ in 0..2 {
+        let said = project.run("verify", 1)?;
+        assert!(
+            said.contains("test/a_test.dart")
+                && said.contains("test failed: adds: Expected: 2 (dart-test)"),
+            "{said}"
+        );
+        assert!(said.contains(" 1 failed: dart-test"), "{said}");
+        assert_eq!(project.starts()?, ["test project"], "a failure runs again");
+    }
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let said = project.run("verify", 0)?;
+    assert!(
+        said.contains("(2 jobs, 1 test files, 1 packages)"),
+        "{said}"
+    );
+    assert_eq!(project.starts()?, ["test project"]);
+    project.run("verify", 0)?;
+    assert!(
+        project.starts()?.is_empty(),
+        "the test tool wrote only its own files"
+    );
+    project.run("check", 0)?;
+    assert_eq!(project.starts()?, ["analyze project"]);
+    let said = project.run("verify", 0)?;
+    assert!(said.contains(" 0 failed, 0 owed"), "{said}");
+    write(&project.root, "assets/a.json", "{}")?;
+    project.run("verify", 0)?;
+    assert_eq!(
+        project.starts()?,
+        ["test project"],
+        "a test can read any file"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_changed_dart_line_needs_a_test_that_reaches_it_and_a_generated_one_does_not() -> Fine {
+    let made = "// GENERATED CODE - DO NOT MODIFY BY HAND\n\nint b() {\n  return 2;\n}\n";
+    let edits = [("lib/a.dart", CODE), ("lib/b.g.dart", made)];
+    let project = Project::new("dart-jobs-covered", APP, &edits)?;
+    let missed = "SF:lib/a.dart\nDA:1,1\nDA:2,0\nend_of_record\n";
+    project.tests("project", "test/a_test.dart", true, missed)?;
+    let said = project.run("verify", 1)?;
+    assert!(
+        said.contains("lib/a.dart:2 no test reaches this line (dart-lines-covered)"),
+        "{said}"
+    );
+    assert!(!said.contains("b.g.dart"), "{said}");
+    project.run("verify", 1)?;
+    assert_eq!(project.starts()?.len(), 1, "the passed tests are kept");
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    write(&project.root, "note.txt", "")?;
+    project.run("verify", 0)?;
+    Ok(())
+}
+
+#[test]
+fn dart_beside_a_package_json_and_in_folders_is_analyzed_formatted_and_tested() -> Fine {
+    let base = [
+        ("package.json", "{\"private\": true}\n"),
+        ("one/pubspec.yaml", "name: one\n"),
+        ("two/pubspec.yaml", "name: two\n"),
+        ("two/test/a_test.dart", TEST),
+    ];
+    let edits = [
+        ("one/lib/a.dart", "int a = 1 ;\n"),
+        ("two/lib/b.dart", CODE),
+        ("loose/c.dart", CODE),
+    ];
+    let project = Project::new("dart-jobs-beside", &base, &edits)?;
+    let said = project.run("check", 1)?;
+    assert!(
+        said.contains("one/lib/a.dart format: not in the standard format"),
+        "{said}"
+    );
+    assert!(said.contains("The format findings are fixed by: hard-eng format"));
+    assert!(
+        said.contains("types or tests: Dart, 1 changed file, first loose/c.dart"),
+        "{said}"
+    );
+    let mut starts = project.starts()?;
+    starts.sort();
+    assert_eq!(starts, ["analyze one", "analyze two"]);
+    let finding = r#"{"version":1,"diagnostics":[{"code":"unused","location":{"file":"PLACE","range":{"start":{"offset":0,"line":1},"end":{"offset":1}}}}]}"#;
+    let place = project.root.join("two/lib/b.dart");
+    let place = hard_eng::git::path_text(&place)?;
+    write(&project.home(), "answer", &finding.replace("PLACE", place))?;
+    write(&project.root, "one/lib/a.dart", "int a = 1;\n")?;
+    let said = project.run("check", 1)?;
+    assert!(
+        said.contains("two/lib/b.dart:1 unused (dart-analyze)"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn only_the_changed_dart_package_and_those_that_need_it_are_tested() -> Fine {
+    let base = [
+        ("core/pubspec.yaml", "name: core\n"),
+        ("core/lib/a.dart", "int a() => 0;\n"),
+        ("core/test/a_test.dart", TEST),
+        (
+            "app/pubspec.yaml",
+            "name: app\ndependencies: {core: {path: ../core}}\n",
+        ),
+        ("app/test/a_test.dart", TEST),
+        ("other/pubspec.yaml", "name: other\n"),
+        ("other/test/a_test.dart", TEST),
+        ("core/test/fixtures/bad/pubspec.yaml", ": not yaml ["),
+        ("core/test/fixtures/bad/test/b_test.dart", "broken"),
+    ];
+    let project = Project::new("dart-jobs-picked", &base, &[("core/lib/a.dart", CODE)])?;
+    project.tests("core", "test/a_test.dart", true, COVERED)?;
+    project.tests("app", "test/a_test.dart", true, "")?;
+    project.run("verify", 0)?;
+    assert_eq!(project.starts()?, ["test app", "test core"]);
+    write(&project.root, "analysis_options.yaml", "linter:\n")?;
+    project.tests("other", "test/a_test.dart", true, "")?;
+    project.run("verify", 0)?;
+    assert_eq!(
+        project.starts()?,
+        ["test app", "test core", "test other"],
+        "settings above count for all"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dart_package_that_loses_its_tests_or_its_manifest_stops() -> Fine {
+    let base = [
+        ("one/pubspec.yaml", "name: one\n"),
+        ("one/test/a_test.dart", TEST),
+    ];
+    let project = Project::new("dart-jobs-lost", &base, &[])?;
+    let root = &project.root;
+    fs::remove_file(root.join("one/test/a_test.dart"))?;
+    let said = project.run("verify", 1)?;
+    assert!(
+        said.contains("one/pubspec.yaml this package had test files at the base and has none now"),
+        "{said}"
+    );
+    write(root, "one/test/a_test.dart", TEST)?;
+    fs::remove_file(root.join("one/pubspec.yaml"))?;
+    for command in ["check", "verify"] {
+        let said = project.run(command, 1)?;
+        assert!(
+            said.contains(
+                "the folder one is no longer a Dart package, but one/test/a_test.dart remains"
+            ),
+            "{said}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_dart_test_for_a_device_or_a_browser_is_named_and_not_missed() -> Fine {
+    let edits = [
+        ("lib/a.dart", CODE),
+        ("integration_test/flow_test.dart", TEST),
+        (
+            "test/page_test.dart",
+            "@TestOn('browser')\nlibrary;\nvoid main() {}\n",
+        ),
+    ];
+    let project = Project::new("dart-jobs-device", APP, &edits)?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let said = project.run("verify", 0)?;
+    assert!(
+        said.contains("not judged by tests: a device or a browser runs these Dart files and no job starts it, 2 test files, first integration_test/flow_test.dart"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dart_package_with_no_resolved_packages_is_told_the_step() -> Fine {
+    let project = Project::new("dart-jobs-unresolved", APP, &[("lib/a.dart", CODE)])?;
+    fs::remove_dir_all(project.root.join(".dart_tool"))?;
+    for (command, place) in [("check", "lib/a.dart"), ("verify", "the project root")] {
+        let said = project.run(command, 1)?;
+        let step = "has no resolved packages. Next step: run dart pub get or flutter pub get.";
+        assert!(said.contains(&format!("{place} {step}")), "{said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn hard_eng_format_writes_dart_files_too() -> Fine {
+    let project = Project::new("dart-jobs-format", APP, &[("lib/a.dart", "int a = 1 ;\n")])?;
+    let said = project.run("format", 0)?;
+    assert!(
+        said.contains("1 Dart files changed (1 files judged)"),
+        "{said}"
+    );
+    let file = fs::read_to_string(project.root.join("lib/a.dart"))?;
+    assert_eq!(file, "int a = 1;\n");
+    Ok(())
+}
+
+#[test]
+fn the_links_of_the_flutter_tool_do_not_stop_a_check() -> Fine {
+    let project = Project::new("dart-jobs-links", APP, &[("lib/a.dart", CODE)])?;
+    let plugins = project.root.join("ios/.symlinks/plugins");
+    fs::create_dir_all(&plugins)?;
+    std::os::unix::fs::symlink("/usr/bin", plugins.join("camera"))?;
+    let headers = project.root.join("ios/Pods/Headers/Public/camera");
+    fs::create_dir_all(&headers)?;
+    std::os::unix::fs::symlink("/usr/bin/env", headers.join("camera.h"))?;
+    project.run("check", 0)?;
+    std::os::unix::fs::symlink("/usr/bin", project.root.join("ios/programs"))?;
+    let said = project.run("check", 1)?;
+    assert!(
+        said.contains("the link ios/programs points outside"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dart_test_that_writes_into_the_project_leaves_no_record() -> Fine {
+    let project = Project::new("dart-jobs-writes", APP, &[("lib/a.dart", CODE)])?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let dart = project.root.with_file_name("sdk/bin/dart");
+    dart_sdk::dart(&dart, &format!("{SDK}\necho a >> golden.txt\n"))?;
+    let said = project.run("verify", 1)?;
+    assert!(
+        said.contains("dart-test: a file changed during the run, so no record was written"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_package_that_the_settings_above_leave_out_is_analyzed_by_itself() -> Fine {
+    let list = |exclude: &str| format!("analyzer:\n  exclude: ['{exclude}']\n");
+    let hidden = list("packages/**");
+    let included = "include: more/lints.yaml\n";
+    for (name, settings, own, wanted) in [
+        ("folder", hidden.as_str(), "", &["project", "b"][..]),
+        (
+            "own",
+            &list("packages/{b,c}/**"),
+            "linter:\n",
+            &["project", "b"],
+        ),
+        ("include", included, "", &["project", "b"]),
+        ("files", &list("**/*.g.dart"), "", &["project"]),
+    ] {
+        let mut base = vec![
+            APP[0],
+            APP[1],
+            ("analysis_options.yaml", settings),
+            ("more/lints.yaml", &hidden),
+            ("packages/b/pubspec.yaml", "name: b\n"),
+            ("packages/b/example/pubspec.yaml", "name: example\n"),
+            ("packages/b/example/lib/a.dart", "int a() => 0;\n"),
+        ];
+        if !own.is_empty() {
+            base.push(("packages/b/analysis_options.yaml", own));
+        }
+        let edits = [
+            ("packages/b/lib/a.dart", CODE),
+            ("packages/b/example/lib/a.dart", CODE),
+        ];
+        let project = Project::new(&format!("dart-jobs-hidden-{name}"), &base, &edits)?;
+        let said = project.run("check", 0)?;
+        let starts: Vec<String> = wanted.iter().map(|one| format!("analyze {one}")).collect();
+        assert_eq!(project.starts()?, starts, "{name}");
+        assert!(!said.contains("leaves these Dart files out"), "{said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_changed_dart_file_that_the_settings_leave_out_is_named() -> Fine {
+    let settings = "analyzer:\n  exclude:\n    - lib/old/**\n    - packages/b/**\n";
+    let base = [
+        APP,
+        &[
+            ("analysis_options.yaml", settings),
+            ("packages/b/pubspec.yaml", "name: b\n"),
+        ],
+    ]
+    .concat();
+    let edits = [
+        ("lib/a.dart", CODE),
+        ("lib/old/b.dart", CODE),
+        ("packages/b/lib/c.dart", CODE),
+    ];
+    let project = Project::new("dart-jobs-left-out", &base, &edits)?;
+    let said = project.run("check", 0)?;
+    assert!(
+        said.contains("not judged by dart-analyze: exclude in analysis_options.yaml leaves these Dart files out, 2 changed files, first lib/old/b.dart"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_added_rule_that_the_analyzer_ignores_is_refused() -> Fine {
+    let old = "analyzer:\n  errors:\n    dead_code: ignore\n";
+    let base = [APP, &[("analysis_options.yaml", old)]].concat();
+    let new = format!("{old}    unused_import: ignore # later\n    todo: warning\n");
+    let project = Project::new("dart-jobs-rule", &base, &[("analysis_options.yaml", &new)])?;
+    let said = project.run("check", 1)?;
+    let lines = said
+        .lines()
+        .filter(|line| line.ends_with("(switch-offs-added)"));
+    let lines: Vec<&str> = lines.collect();
+    assert_eq!(lines.len(), 1, "{said}");
+    assert!(
+        lines.concat().starts_with("analysis_options.yaml:4 "),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_stored_pass_of_the_dart_tests_ends_with_each_file_that_they_can_read() -> Fine {
+    let project = Project::new("dart-jobs-inputs", APP, &[("lib/a.dart", CODE)])?;
+    let root = &project.root;
+    let outside = root.with_file_name("dep");
+    write(&outside, "lib/dep.dart", "int dep = 1;\n")?;
+    let own = r#"{"name":"own","rootUri":"../","packageUri":"lib/"}"#;
+    let dep = r#"{"name":"dep","rootUri":"../../dep","packageUri":"lib/"}"#;
+    let list = format!(r#"{{"configVersion":2,"packages":[{own},{dep}]}}"#);
+    write(root, ".dart_tool/package_config.json", &list)?;
+    write(root, ".git/info/exclude", "local.env\n")?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let run = |why: &str, starts: usize| -> Fine {
+        project.run("verify", 0)?;
+        assert_eq!(project.starts()?.len(), starts, "{why}");
+        Ok(())
+    };
+    run("the first", 1)?;
+    run("the same", 0)?;
+    write(root, "local.env", "A=1\n")?;
+    run("a file that Git ignores", 1)?;
+    run("the same again", 0)?;
+    write(&outside, "lib/dep.dart", "int dep = 2;\n")?;
+    run("a package outside the repository", 1)?;
+    let dart = root.with_file_name("sdk/bin/dart");
+    dart_sdk::dart(&dart, &format!("{SDK}\ndate +%N >> local.env\n"))?;
+    run("a test that writes an ignored file", 1)?;
+    run("such a pass is not kept", 1)
+}
+
+/// Writes a Flutter whose analyzer says `mark` when it starts.
+fn flutter(root: &Path, version: &str, mark: &str) -> Fine {
+    write(root, "bin/flutter", "#!/bin/sh\nexit 2\n")?;
+    fs::set_permissions(root.join("bin/flutter"), fs::Permissions::from_mode(0o755))?;
+    let named = format!(r#"{{"frameworkVersion":"{version}"}}"#);
+    write(root, "bin/cache/flutter.version.json", &named)?;
+    write(root, "bin/cache/dart-sdk/version", "3.14.4")?;
+    let script = format!("echo {mark} >> \"$HOME/starts\"\n{SDK}");
+    dart_sdk::dart(&root.join("bin/cache/dart-sdk/bin/dart"), &script)
+}
+
+#[test]
+fn the_flutter_version_that_the_project_states_is_used_or_the_dart_jobs_stop() -> Fine {
+    let edits = &[("lib/a.dart", CODE)];
+    for (name, file, content, is_other) in [
+        ("fvm", ".fvmrc", r#"{"flutter": "3.47.9"}"#, true),
+        (
+            "asdf",
+            ".tool-versions",
+            "nodejs 24.1.0\nflutter 3.47.9-stable\n",
+            true,
+        ),
+        (
+            "ci",
+            ".github/workflows/ci.yml",
+            "jobs:\n  a:\n    steps:\n      - uses: subosito/flutter-action@v2\n        with:\n          flutter-version: 3.47.x\n",
+            true,
+        ),
+        ("same", ".fvmrc", r#"{"flutter": "3.50.4"}"#, false),
+        ("channel", ".fvmrc", r#"{"flutter": "stable"}"#, false),
+        (
+            "two",
+            ".github/workflows/ci.yml",
+            "a:\n  - flutter-version: 3.47.9\n  - flutter-version: 3.50.4\n",
+            false,
+        ),
+    ] {
+        let base = [APP, &[(file, content)]].concat();
+        let project = Project::new(&format!("dart-jobs-flutter-{name}"), &base, edits)?;
+        flutter(&project.root.with_file_name("sdk"), "3.50.4", "path")?;
+        if is_other {
+            let said = project.run("check", 1)?;
+            for part in [
+                file,
+                "states Flutter 3.47",
+                "flutter on PATH is 3.50.4",
+                "dart-analyze (no-tool), dart-format (no-tool)",
+            ] {
+                assert!(said.contains(part), "{part}: {said}");
+            }
+            assert_eq!(project.starts()?, [""; 0], "{name}");
+            let kept = project.home().join("fvm/versions");
+            flutter(&kept.join("3.47.9"), "3.47.9", "kept")?;
+            if content.contains("3.47.x") {
+                flutter(&kept.join("3.47.10"), "3.47.10", "newest")?;
+            }
+        }
+        project.run("check", 0)?;
+        let mark = match is_other {
+            true if content.contains("3.47.x") => "newest",
+            true => "kept",
+            false => "path",
+        };
+        assert!(project.starts()?.contains(&mark.to_owned()), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_statement_of_the_flutter_version_that_cannot_be_read_is_named() -> Fine {
+    let base = [APP, &[(".fvmrc", "{")]].concat();
+    let project = Project::new("dart-jobs-flutter-unread", &base, &[("lib/a.dart", CODE)])?;
+    flutter(&project.root.with_file_name("sdk"), "3.50.4", "path")?;
+    let said = project.run("check", 1)?;
+    assert!(said.contains(".fvmrc cannot be read"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn an_added_dart_switch_off_is_refused_and_an_old_or_generated_one_is_not() -> Fine {
+    let old = "// ignore: old_rule\nint a() => 0;\n";
+    let base = [&APP[..1], &[("lib/a.dart", old)]].concat();
+    let edits = &[
+        (
+            "lib/a.dart",
+            "// ignore: old_rule\nint a() => 1; // ignore: new_rule\n",
+        ),
+        (
+            "lib/b.dart",
+            "// ignore_for_file: x\n/// See https://ignore:1 here.\nint b = 1;\n",
+        ),
+        (
+            "lib/c.dart",
+            "//ignore:x\n// dart format off\n// coverage:ignore-line\nint c = 1;\n",
+        ),
+        (
+            "lib/d.g.dart:",
+            "// GENERATED CODE - DO NOT MODIFY BY HAND\n// ignore_for_file: x\nint d = 1;\n",
+        ),
+        (
+            "lib/e.dart",
+            "const text = 'ignore: this';\n// We ignore: nothing.\n",
+        ),
+        ("test/helper.dart", "@Skip('later')\nlibrary;\n"),
+        (
+            "test/one.dart",
+            "void one() => test('a', () {}, solo: true);\n",
+        ),
+    ];
+    let project = Project::new("dart-jobs-switch-offs", &base, edits)?;
+    let said = project.run("check", 1)?;
+    for place in [
+        "lib/a.dart:2",
+        "lib/b.dart:1",
+        "lib/c.dart:1",
+        "lib/c.dart:2",
+        "lib/c.dart:3",
+        "test/helper.dart:1",
+        "test/one.dart:1",
+    ] {
+        assert!(
+            said.contains(&format!("{place} switch-off")),
+            "{place}: {said}"
+        );
+    }
+    for place in [
+        "lib/a.dart:1 ",
+        "lib/b.dart:2 ",
+        "lib/d.g.dart:",
+        "lib/e.dart",
+    ] {
+        assert!(!said.contains(place), "{place}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_dart_source_that_only_a_browser_loads_is_named_and_asks_for_no_test() -> Fine {
+    let edits = &[
+        (
+            "lib/page.dart",
+            "import 'dart:js_interop';\nint page() {\n  return 2;\n}\n",
+        ),
+        (
+            "lib/blob.dart",
+            "import 'package:web/web.dart' as web;\nint blob() => 3;\n",
+        ),
+    ];
+    let project = Project::new("dart-jobs-web", APP, edits)?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let said = project.run("verify", 0)?;
+    let line = "not judged by tests: only a browser loads these Dart files, so no line of them needs a test, 2 changed files, first lib/blob.dart";
+    assert!(said.contains(line), "{said}");
+    write(
+        &project.root,
+        "lib/blob.dart",
+        "import 'stub.dart' if (dart.library.js_interop) 'dart:js_interop';\nint blob() => 3;\n",
+    )?;
+    let said = project.run("verify", 1)?;
+    assert!(
+        said.contains("lib/blob.dart:"),
+        "a file with a stand-in: {said}"
+    );
+    Ok(())
+}

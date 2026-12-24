@@ -28,6 +28,8 @@ const STATES_RETRY: u32 = 2;
 const NO_RETRY_FIELD: &str =
     "a testDone event of protocol 0.1.2 does not say if the test was retried";
 const ALL_HOOKS: [&str; 2] = ["(setUpAll)", "(tearDownAll)"];
+pub(crate) const UNRESOLVED: &str =
+    "has no resolved packages. Next step: run dart pub get or flutter pub get.";
 pub const REPORT: &str = "dart-test.report.jsonl";
 pub const LCOV: &str = "dart-test.lcov.info";
 pub const LOG: &str = "dart-test.output.txt";
@@ -118,7 +120,7 @@ pub fn run(
 ) -> Result<Ran, CheckError> {
     if !resolved(start.package) {
         return Err(CheckError(format!(
-            "{} has no resolved packages. Next step: run dart pub get or flutter pub get.",
+            "{} {UNRESOLVED}",
             crate::git::shown(start.package)
         )));
     }

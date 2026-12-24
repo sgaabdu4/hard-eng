@@ -7,7 +7,7 @@ use crate::reformatted::{Texts, formatted};
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{CheckError, Summary, TempFolder, io};
-use crate::{analyzer, jobs, tsc, unlisted, work};
+use crate::{jobs, tsc, unlisted, work};
 use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -29,7 +29,7 @@ pub(crate) struct Change {
 /// Formats every file and corrects the type settings in one commit, so that a first change is judged on its own work.
 pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let root = options.root.canonicalize().map_err(io)?;
-    if analyzer::app(&root) {
+    if git::is_project_file(&root, "pubspec.yaml") && !root.join("package.json").exists() {
         return Ok(Summary {
             passed: true,
             lines: vec![DART.into()],

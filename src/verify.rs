@@ -260,7 +260,7 @@ pub fn run_as(
     let ran = if loaded.has_package {
         verify_changed(options, writer, ci, &loaded, &mut ledger)
     } else {
-        no_package(options, &writer, &loaded, &mut ledger)
+        no_package(options, &writer, ci, &loaded, &mut ledger)
     };
     ran.or_else(|error| {
         ledger.plan_if_missing(&loaded);
@@ -272,11 +272,18 @@ pub fn run_as(
 fn no_package(
     options: &Options,
     writer: &Writer,
+    ci: Option<std::ffi::OsString>,
     loaded: &work::Loaded,
     ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
-    ledger.plan(&loaded.base, jobs::expected(loaded)?);
-    let tree = TreeHasher::new(&loaded.root).hash()?;
+    ledger.plan(&loaded.asked_base, jobs::expected(loaded)?);
+    let store = match &options.tools.store {
+        Some(dir) if !origin::in_ci(writer, ci) => Some(Store::new(work::absolute(dir)?)),
+        _ => None,
+    };
+    let store = store.as_ref().filter(|_| loaded.dart.has_tests());
+    let hasher = TreeHasher::new(&loaded.root);
+    let tree = hasher.hash()?;
     let records = work::absolute(&options.records)?;
     let dir = records.join(&tree);
     fs::create_dir_all(&dir).map_err(io)?;
@@ -285,12 +292,12 @@ fn no_package(
         writer,
         dir: &dir,
         tree: &tree,
-        base: &loaded.base,
+        base: &loaded.asked_base,
         changes: &loaded.changes,
     };
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let read =
-        key::Disk::read(&loaded.root, false, None, &left_out(options, &records)).map(|disk| {
+        key::Disk::read(&loaded.root, false, store, &left_out(options, &records)).map(|disk| {
             let judged = key::judge(&loaded.root, &loaded.pick, &disk);
             (disk, judged)
         });
@@ -299,21 +306,155 @@ fn no_package(
             crate::check::prior(ledger, loaded, &stamp, &read, &options.tools.bun, &lintable)
         })
         .err();
-    let (_, end) = match &refusal {
+    let dart = Dart {
+        options,
+        loaded,
+        stamp: &stamp,
+        store,
+        left_out: &left_out(options, &records),
+    };
+    let (finished, left) = match dart.run(&hasher, ledger)? {
+        Ok(ran) => ran,
+        Err(lines) => {
+            return Ok(Summary {
+                passed: false,
+                lines: [&lines[..], &[ledger.stopped_line(options)]].concat(),
+            });
+        }
+    };
+    let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
     };
-    let mut lines =
-        vec!["hard-eng verify: no test ran, because the project has no JavaScript package".into()];
-    lines.extend(loaded.unjudged());
+    let mut lines: Vec<String> = finished.iter().flat_map(describe).chain(left).collect();
+    let passed = lines.is_empty() && refusal.is_none();
+    if lines.is_empty() {
+        let tests: usize = loaded.dart.tests.values().map(BTreeSet::len).sum();
+        lines.push(if finished.is_empty() {
+            "hard-eng verify: no test ran, because the project has no JavaScript package".into()
+        } else {
+            format!(
+                "hard-eng verify: {label} ({} jobs, {tests} test files, {} packages). Records: {}",
+                finished.len(),
+                loaded.dart.tests.len(),
+                crate::git::shown(&dir)
+            )
+        });
+    } else {
+        lines.push(next_step(refusal.is_none(), &dir));
+    }
+    let at = if passed || refusal.is_some() {
+        lines.len()
+    } else {
+        lines.len() - 1
+    };
+    lines.splice(at..at, loaded.unjudged());
     lines.push(end);
     if let Some(cause) = &refusal {
         lines.insert(0, cause.unsettled("verify"));
     }
-    Ok(Summary {
-        passed: refusal.is_none(),
-        lines,
-    })
+    Ok(Summary { passed, lines })
+}
+
+fn next_step(is_settled: bool, dir: &Path) -> String {
+    let retry = if is_settled {
+        ", then run hard-eng verify again"
+    } else {
+        ""
+    };
+    format!(
+        "Next step: fix the findings above{retry}. Evidence is in {}.",
+        crate::git::shown(dir)
+    )
+}
+
+/// Jobs with their records written, and the lines of those that did not run.
+type Ended = (Vec<Job>, Vec<String>);
+
+/// The Dart jobs of `verify`, beside those of JavaScript.
+struct Dart<'a> {
+    options: &'a Options,
+    loaded: &'a work::Loaded,
+    stamp: &'a Stamp<'a>,
+    store: Option<&'a Store>,
+    left_out: &'a [PathBuf],
+}
+
+impl Dart<'_> {
+    /// The jobs, or the lines that say that a file changed.
+    fn run(
+        &self,
+        hasher: &TreeHasher,
+        ledger: &mut work::RunLedger,
+    ) -> Result<Result<Ended, Vec<String>>, CheckError> {
+        let Dart {
+            loaded,
+            stamp,
+            store,
+            ..
+        } = *self;
+        let dart = &loaded.dart;
+        let added = dart.source(&loaded.root, &loaded.base, &loaded.changes)?;
+        if !dart.has_tests() && !dart.has_source(&added) {
+            return Ok(Ok((Vec::new(), Vec::new())));
+        }
+        let sdk = crate::analyzer::dart_sdk(&loaded.root, store);
+        if let (false, Err(why)) = (dart.tests.is_empty(), sdk) {
+            let host = jobs::VERIFY_HOST;
+            let expected = jobs::expected(loaded)?;
+            let place = (self.options, loaded.asked_base.as_str());
+            let lines = crate::check::no_sdk(&why, &expected, host, place, ledger);
+            return Ok(Ok((Vec::new(), lines)));
+        }
+        let read = || key::Disk::read(&loaded.root, loaded.has_package, store, self.left_out);
+        let ran = crate::dart_jobs::run(&crate::dart_jobs::Ran {
+            scope: dart,
+            root: &loaded.root,
+            dir: stamp.dir,
+            tree: stamp.tree,
+            added: &added,
+            store,
+            disk: &read,
+        })?;
+        for (job, _) in &ran {
+            ledger.note_failure(job);
+        }
+        if ran.iter().any(|(_, is_hit)| !is_hit) && hasher.hash()? != stamp.tree {
+            return Ok(Err(vec![
+                "dart-test: a file changed during the run, so no record was written".to_owned(),
+                format!(
+                    "Next step: finish the edit, or keep the tests from writing into the project, then run hard-eng verify --base {} again.",
+                    crate::git::shell_word(Path::new(&self.options.base))
+                ),
+            ]));
+        }
+        let disk = read();
+        let mut done = Vec::new();
+        for (mut job, is_hit) in ran {
+            job.inputs = match &disk {
+                Ok(disk) => {
+                    let (tree, base) = (stamp.tree, &loaded.base);
+                    let key =
+                        crate::check::diff_key(job.name, tree, base, &loaded.diff_identity, disk);
+                    crate::check::dart_key(&key, &loaded.root, None).ok()
+                }
+                Err(_) => None,
+            }
+            .unwrap_or_else(|| identity(&loaded.root, job.name, &[], &[]));
+            let record = if is_hit {
+                let evidence = Evidence::StoreHit {
+                    path: crate::git::shown(&job.evidence),
+                    key: job.inputs.clone(),
+                };
+                write_record_with(stamp, &job, evidence)?
+            } else {
+                write_record(stamp, &job)?
+            };
+            ledger.ran(&job, record);
+            done.push(job);
+        }
+        Ok(Ok((done, Vec::new())))
+    }
 }
 
 fn verify_changed(
@@ -383,11 +524,14 @@ fn verify_changed(
     let (covered, coverage_hit, required) =
         reuse.coverage(loaded, &options.tools.bun, &dir, &source, before.as_deref())?;
     let lintable = work::lintable(&loaded.root, &loaded.changes);
+    let dart = &loaded.dart;
+    let has_dart_source =
+        dart.has_source(&dart.source(&loaded.root, &loaded.base, &loaded.changes)?);
     let expected = jobs::planned(
         !lintable.is_empty(),
         !tested.skipped,
         !covered.skipped,
-        loaded.has_types(),
+        has_dart_source,
         loaded,
     );
     ledger.plan(&loaded.asked_base, expected);
@@ -468,7 +612,7 @@ fn verify_changed(
         }
         is_told
     });
-    let finished = [tested, covered];
+    let mut finished = vec![tested, covered];
     for (job, hit) in finished.iter().zip([reuse.hit, coverage_hit]) {
         let record = if hit {
             let evidence = Evidence::StoreHit {
@@ -481,6 +625,26 @@ fn verify_changed(
         };
         ledger.ran(job, record);
     }
+    let dart = Dart {
+        options,
+        loaded,
+        stamp: &stamp,
+        store: reuse.store.as_ref(),
+        left_out: &naming.left_out,
+    };
+    let left = match dart.run(&hasher, ledger)? {
+        Ok((jobs, lines)) => {
+            finished.extend(jobs);
+            lines
+        }
+        Err(lines) => {
+            let stopped = ledger.stopped_line(options);
+            return Ok(Summary {
+                passed: false,
+                lines: [&lines[..], &[stopped]].concat(),
+            });
+        }
+    };
     let (label, end) = match &refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
@@ -489,6 +653,7 @@ fn verify_changed(
         .iter()
         .filter(|job| !job.skipped)
         .flat_map(describe)
+        .chain(left)
         .collect();
     if lines.is_empty() {
         let store = note.map_or_else(String::new, |note| format!("; {note}"));
@@ -498,25 +663,18 @@ fn verify_changed(
             lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
                     finished.len(),
-                    scope.tests.len(),
+                    scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain([end]).collect(),
+                )]).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain(loaded.dart.unjudged(&loaded.changes)).chain([end]).collect(),
         });
     }
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(scope.unjudged(&loaded.changes));
     lines.extend(foreign::lines(&loaded.root, &loaded.changes));
-    let retry = if refusal.is_none() {
-        ", then run hard-eng verify again"
-    } else {
-        ""
-    };
-    lines.push(format!(
-        "Next step: fix the findings above{retry}. Evidence is in {}.",
-        crate::git::shown(&dir)
-    ));
+    lines.extend(loaded.dart.unjudged(&loaded.changes));
+    lines.push(next_step(refusal.is_none(), &dir));
     lines.push(end);
     Ok(Summary {
         passed: false,

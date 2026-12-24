@@ -190,7 +190,7 @@ impl<'a> Resolver<'a> {
             Language::Dart => {
                 for uri in dart_uris(source)? {
                     if !uri.starts_with("dart:") {
-                        let path = local(Path::new(file).parent()?, uri)?;
+                        let path = local(Path::new(file).parent()?, &uri)?;
                         if !self.files.contains(&path) {
                             return None;
                         }
@@ -293,11 +293,11 @@ pub(crate) fn imports_file(file: &str, source: &str, target: &str) -> bool {
     is_found || read.is_none()
 }
 
-pub(crate) fn dart_uris(source: &str) -> Option<Vec<&str>> {
+pub(crate) fn dart_uris(source: &str) -> Option<Vec<String>> {
     let mut uris = Vec::new();
     visit(source, tree_sitter_dart::LANGUAGE.into(), |node| {
         if node.kind() == "uri" {
-            uris.push(literal(source.get(node.byte_range())?)?);
+            uris.push(super::directives::joined(source.get(node.byte_range())?)?);
         }
         Some(())
     })?;
@@ -332,6 +332,13 @@ pub(crate) fn literal(text: &str) -> Option<&str> {
     let quote = text.chars().next()?;
     let value = text.strip_prefix(quote)?.strip_suffix(quote)?;
     (matches!(quote, '\'' | '"') && !value.contains([quote, '\\', '$'])).then_some(value)
+}
+
+/// The text of the literal that `text` starts with.
+pub(crate) fn literal_start(text: &str) -> Option<&str> {
+    let quote = text.chars().next()?;
+    let end = text.get(1..)?.find(quote)? + 2;
+    literal(text.get(..end)?)
 }
 
 #[derive(Default)]

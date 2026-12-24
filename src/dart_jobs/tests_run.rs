@@ -1,0 +1,328 @@
+use super::Scope;
+use crate::analyzer::{self, Sdk};
+use crate::booking;
+use crate::dart_cover;
+use crate::dart_test::{self, LOG, Lines, REPORT, Runner, Start};
+use crate::git::Added;
+use crate::graph;
+use crate::jobs;
+use crate::key::Disk;
+use crate::report::{Location, Outcome};
+use crate::store::{Lookup, Store};
+use crate::tools::sha256_hex;
+use crate::work::{self, CheckError, Job, io};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const LOST: &str = "this package had test files at the base and has none now";
+const HEAD: usize = 3;
+
+pub(crate) struct Ran<'a> {
+    pub(crate) scope: &'a Scope,
+    pub(crate) root: &'a Path,
+    pub(crate) dir: &'a Path,
+    pub(crate) tree: &'a str,
+    pub(crate) added: &'a Added,
+    pub(crate) store: Option<&'a Store>,
+    /// Reads the files on the disk again.
+    pub(crate) disk: &'a dyn Fn() -> Result<Disk, crate::key::Unnamed>,
+}
+
+/// What a run of one package leaves for the next one.
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Kept {
+    report: String,
+    lcov: Option<String>,
+}
+
+struct Part {
+    folder: String,
+    outcome: Outcome,
+    lcov: Option<Vec<u8>>,
+    evidence: PathBuf,
+    is_hit: bool,
+}
+
+fn said(log: &Path) -> String {
+    let text = fs::read(log).unwrap_or_default();
+    let text = crate::check::escaped_output(&text);
+    let lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+    lines.take(HEAD).collect::<Vec<_>>().join(" ")
+}
+
+impl Ran<'_> {
+    fn key(
+        &self,
+        sdk: &Sdk,
+        package: &Path,
+        is_flutter: bool,
+        disk: &str,
+    ) -> Result<String, String> {
+        let outside = analyzer::outside(package, sdk, self.store, self.dir, is_flutter)?;
+        let parts = (
+            (env!("PROGRAM_BUILD"), jobs::DART_TEST),
+            (std::env::consts::OS, std::env::consts::ARCH),
+            (package, self.tree, disk, is_flutter),
+            work::KEPT_ENV.map(std::env::var_os),
+            std::env::var_os("PUB_CACHE"),
+            outside,
+        );
+        Ok(sha256_hex(format!("{parts:?}").as_bytes()))
+    }
+
+    fn digest(&self) -> Result<String, String> {
+        (self.disk)()
+            .map(|disk| disk.digest().to_owned())
+            .map_err(|why| why.0)
+    }
+
+    fn part(
+        &self,
+        sdk: &Sdk,
+        number: usize,
+        folder: &str,
+        tests: &BTreeSet<String>,
+    ) -> Result<Part, CheckError> {
+        let package = self.root.join(folder);
+        let is_flutter = dart_test::uses_flutter(&package)?;
+        let out = self.dir.join(jobs::DART_TEST).join(number.to_string());
+        let report = out.join(REPORT);
+        let judged = |bytes: &[u8], lines, code| {
+            dart_test::read(self.root, folder, (bytes, lines), code, tests).outcome
+        };
+        let lines = if is_flutter {
+            Lines::EventsAndText
+        } else {
+            Lines::Events
+        };
+        let key = |digest: Result<String, String>| {
+            digest.and_then(|disk| self.key(sdk, &package, is_flutter, &disk))
+        };
+        let before = self.store.map(|store| (store, key(self.digest())));
+        if let Some((store, Ok(key))) = &before
+            && let Lookup::Report(bytes) = store.lookup(key)
+            && let Ok(kept) = serde_json::from_slice::<Kept>(&bytes)
+            && judged(kept.report.as_bytes(), lines, Some(0)) == Outcome::Pass
+        {
+            fs::create_dir_all(&out).map_err(io)?;
+            fs::write(&report, &kept.report).map_err(io)?;
+            work::stat(&format!("dart-test {}: hit", graph::shown(folder)));
+            return Ok(Part {
+                folder: folder.to_owned(),
+                outcome: Outcome::Pass,
+                lcov: kept.lcov.map(String::into_bytes),
+                evidence: report,
+                is_hit: true,
+            });
+        }
+        if !crate::dart_format::resolved(&package) {
+            let why = format!("{} {}", graph::shown(folder), dart_test::UNRESOLVED);
+            fs::create_dir_all(&out).map_err(io)?;
+            fs::write(&report, format!("{why}\n")).map_err(io)?;
+            return Ok(Part {
+                folder: folder.to_owned(),
+                outcome: Outcome::Invalid(why),
+                lcov: None,
+                evidence: report,
+                is_hit: false,
+            });
+        }
+        let (dart, flutter) = (sdk.dart(), sdk.flutter());
+        let runner = match (is_flutter, &flutter) {
+            (false, _) => Runner::Dart(&dart),
+            (true, Some(flutter)) => Runner::Flutter(flutter),
+            (true, None) => {
+                return Err(CheckError(format!(
+                    "{} needs Flutter for its tests, and only Dart was found. Next step: put flutter on PATH.",
+                    graph::shown(folder)
+                )));
+            }
+        };
+        let ran = booking::run(self.root, jobs::DART_TEST, [folder], |lease| {
+            let start = Start {
+                runner,
+                package: &package,
+                out: &out,
+                workers: lease.workers,
+            };
+            dart_test::run(&start, |command| lease.output(command))
+        })?;
+        let mut outcome = judged(&ran.report, ran.lines, ran.code);
+        if let Outcome::Invalid(why) = &mut outcome {
+            *why = format!("{why} ({})", graph::shown(folder));
+            let said = said(&out.join(LOG));
+            if ran.report.is_empty() && !said.is_empty() {
+                why.push_str(&format!(": {said}"));
+            }
+        }
+        if outcome == Outcome::Pass {
+            let note = match before {
+                None => "result store: off".to_owned(),
+                Some((_, Err(why))) => format!("result store: not used ({why})"),
+                Some((store, Ok(before))) if key(self.digest()).as_ref() == Ok(&before) => {
+                    let text = |bytes: Vec<u8>| String::from_utf8(bytes).ok();
+                    let kept = text(ran.report).map(|report| Kept {
+                        report,
+                        lcov: ran.lcov.clone().and_then(text),
+                    });
+                    let bytes = kept.and_then(|kept| serde_json::to_vec(&kept).ok());
+                    match bytes.map(|bytes| store.save_report(&before, &bytes)) {
+                        Some(Ok(())) => "miss, stored".to_owned(),
+                        _ => "miss, not stored".to_owned(),
+                    }
+                }
+                Some(_) => "miss, not stored (a file changed during the tests)".to_owned(),
+            };
+            work::stat(&format!("dart-test {}: {note}", graph::shown(folder)));
+        }
+        Ok(Part {
+            folder: folder.to_owned(),
+            outcome,
+            lcov: ran.lcov,
+            evidence: report,
+            is_hit: false,
+        })
+    }
+
+    fn tested(&self, parts: &[Part]) -> Result<Job, CheckError> {
+        let mut outcome = merged(parts.iter().map(|part| part.outcome.clone()));
+        let lost = self.scope.vanished.iter().map(|dir| Location {
+            file: graph::join(dir, super::PUBSPEC),
+            line: None,
+            rule: Some(LOST.to_owned()),
+            message: None,
+        });
+        let lost: Vec<Location> = lost.collect();
+        if !lost.is_empty() {
+            let lost = Outcome::Findings {
+                count: lost.len(),
+                locations: lost,
+            };
+            outcome = merged([outcome, lost].into_iter());
+        }
+        let evidence = match parts {
+            [only] => only.evidence.clone(),
+            _ => {
+                let path = self.dir.join("dart-test.evidence.txt");
+                let mut text = Vec::new();
+                for part in parts {
+                    text.extend(format!("start in {}\n", graph::shown(&part.folder)).into_bytes());
+                    text.extend(fs::read(&part.evidence).unwrap_or_default());
+                }
+                for dir in &self.scope.vanished {
+                    text.extend(format!("{LOST}: {}\n", graph::shown(dir)).into_bytes());
+                }
+                fs::write(&path, text).map_err(io)?;
+                path
+            }
+        };
+        Ok(Job {
+            name: jobs::DART_TEST,
+            outcome,
+            skipped: false,
+            evidence,
+            inputs: String::new(),
+        })
+    }
+
+    fn covered(&self, parts: &[Part], tested: Option<&Outcome>) -> Result<Job, CheckError> {
+        let outcome = if let Some(Outcome::Invalid(why)) = tested {
+            Outcome::Invalid(format!(
+                "the test run is not proven, so no line is judged: {why}"
+            ))
+        } else {
+            let reports: Vec<(&str, &[u8])> = parts
+                .iter()
+                .filter_map(|part| Some((part.folder.as_str(), part.lcov.as_deref()?)))
+                .collect();
+            dart_cover::judge(self.root, &self.scope.picked, self.added, &reports).outcome
+        };
+        let evidence = self.dir.join("dart-lines-covered.txt");
+        let mut job = Job {
+            name: jobs::DART_COVERED,
+            outcome,
+            skipped: false,
+            evidence,
+            inputs: String::new(),
+        };
+        let lines = work::describe(&job);
+        let text = if lines.is_empty() {
+            "a test reaches each changed line\n".to_owned()
+        } else {
+            lines.join("\n")
+        };
+        fs::write(&job.evidence, text).map_err(io)?;
+        job.evidence = fs::canonicalize(&job.evidence).map_err(io)?;
+        Ok(job)
+    }
+}
+
+/// One outcome for all. A part that cannot be trusted counts more than a finding.
+pub(crate) fn merged(parts: impl Iterator<Item = Outcome>) -> Outcome {
+    let mut found = Vec::new();
+    let mut total = 0;
+    let mut unread = Vec::new();
+    for part in parts {
+        match part {
+            Outcome::Pass => {}
+            Outcome::Findings { count, locations } => {
+                total += count;
+                found.extend(locations);
+            }
+            Outcome::Invalid(why) => unread.push(why),
+        }
+    }
+    if !unread.is_empty() {
+        return Outcome::Invalid(unread.join("; "));
+    }
+    if total == 0 {
+        return Outcome::Pass;
+    }
+    Outcome::Findings {
+        count: total,
+        locations: found,
+    }
+}
+
+/// The test job and the coverage job, each with whether it is answered from the store.
+pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
+    let mut parts = Vec::new();
+    if !ran.scope.tests.is_empty() {
+        let sdk = analyzer::dart_sdk(ran.root, ran.store)?;
+        for (number, (folder, tests)) in ran.scope.tests.iter().enumerate() {
+            parts.push(ran.part(&sdk, number, folder, tests)?);
+        }
+    }
+    let mut done = Vec::new();
+    if ran.scope.has_tests() {
+        let is_hit = !parts.is_empty() && parts.iter().all(|part| part.is_hit);
+        done.push((ran.tested(&parts)?, is_hit));
+    }
+    if ran.scope.has_source(ran.added) {
+        let tested = done.first().map(|(job, _)| &job.outcome);
+        done.push((ran.covered(&parts, tested)?, false));
+    }
+    Ok(done)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merged;
+    use crate::report::Outcome;
+
+    #[test]
+    fn a_part_that_cannot_be_trusted_is_never_hidden_by_a_finding() {
+        let found = || Outcome::Findings {
+            count: 2,
+            locations: Vec::new(),
+        };
+        let bad = || Outcome::Invalid("cut".into());
+        let all = |parts: Vec<Outcome>| merged(parts.into_iter());
+        assert_eq!(all(vec![found(), bad(), Outcome::Pass]), bad());
+        assert_eq!(all(vec![Outcome::Pass, found()]), found());
+        assert_eq!(all(vec![Outcome::Pass]), Outcome::Pass);
+    }
+}

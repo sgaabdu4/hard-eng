@@ -1,4 +1,5 @@
 mod command;
+mod dart_sdk;
 mod scratch;
 mod support;
 
@@ -66,15 +67,11 @@ impl Project {
         let home = root.with_file_name("home");
         let sdk = home.join("flutter/bin/cache/dart-sdk");
         write(&sdk, "version", "3.14.2")?;
-        write(
-            &sdk,
-            "bin/dart",
-            "#!/bin/sh\necho start \"$@\" >> \"$HOME/starts\"\ncat \"$HOME/answer\"\n",
-        )?;
+        let script = "echo start \"$@\" >> \"$HOME/starts\"\ncat \"$HOME/answer\"\n";
+        dart_sdk::dart(&sdk.join("bin/dart"), script)?;
         write(&home, "flutter/bin/flutter", "#!/bin/sh\nexit 2\n")?;
-        for tool in [sdk.join("bin/dart"), home.join("flutter/bin/flutter")] {
-            fs::set_permissions(tool, fs::Permissions::from_mode(0o755))?;
-        }
+        let flutter = home.join("flutter/bin/flutter");
+        fs::set_permissions(flutter, fs::Permissions::from_mode(0o755))?;
         write(&home, "answer", CLEAN)?;
         write(&home, "starts", "")?;
         let app = root.join("app");
@@ -115,13 +112,12 @@ impl Project {
         )
     }
 
-    fn check(&self) -> Result<(String, bool, bool), Box<dyn Error>> {
+    fn start(&self) -> Result<Output, Box<dyn Error>> {
         let records = self.root.with_file_name("records");
         if records.exists() {
             fs::remove_dir_all(&records)?;
         }
-        let before = self.starts()?;
-        let out = command::program()?
+        Ok(command::program()?
             .args(["check", "--base", &self.base, "--records"])
             .arg(&records)
             .current_dir(&self.app)
@@ -131,19 +127,26 @@ impl Project {
             )
             .env("HOME", &self.home)
             .env("XDG_DATA_HOME", self.root.with_file_name("xdg"))
-            .output()?;
+            .output()?)
+    }
+
+    fn check(&self) -> Result<(String, bool, bool), Box<dyn Error>> {
+        let before = self.starts()?;
+        let out = self.start()?;
         let said = say(&out)?;
+        let records = self.root.with_file_name("records");
         let tree = fs::read_dir(&records)?.next().ok_or("no records")??;
         let record =
             Record::from_json(&fs::read_to_string(tree.path().join("dart-analyze.json"))?)?;
-        assert_eq!(
-            out.status.success(),
-            record.result == Outcome::Success,
-            "{said}"
-        );
+        let passed = record.result == Outcome::Success;
+        let failed = said.rsplit_once(" failed: ").map_or("", |(_, end)| end);
+        let is_other = |job: &str| job.contains('-') && !job.starts_with("dart-analyze");
+        let names = failed.split(" owed").next().unwrap_or_default().split(", ");
+        let is_alone = !said.contains("but no result counts") && !names.clone().any(is_other);
+        assert_eq!(out.status.success(), passed && is_alone, "{said}");
         let hit = matches!(record.evidence, Evidence::StoreHit { .. });
         assert_eq!(self.starts()? - before, usize::from(!hit), "{said}");
-        Ok((said, out.status.success(), hit))
+        Ok((said, passed, hit))
     }
 
     fn starts(&self) -> Result<usize, Box<dyn Error>> {
@@ -397,7 +400,6 @@ fn settings_that_the_analyzer_never_reads_do_not_switch_the_store_off() -> Fine 
     )?;
     write(app, OPTIONS, "analyzer:\n  exclude:\n    - samples/**\n")?;
     write(app, "samples/one/analysis_options.yaml", lost)?;
-    write(app, "samples/one/pubspec.yaml", "name: one\n")?;
     write(
         app,
         "samples/one/lib/a.dart",
@@ -714,6 +716,32 @@ fn an_import_in_a_doc_comment_is_an_input_like_any_other() -> Fine {
 }
 
 #[test]
+fn an_address_of_two_literals_side_by_side_is_followed() -> Fine {
+    let project = Project::new("dart-store-two-literals")?;
+    let (app, dep) = (&project.app, project.dep());
+    write(app, "lib/other.dart", "class Other {}\n")?;
+    write(app, "lib/a.dart", "import 'oth' 'er.dart';\nint a = 1;\n")?;
+    write(&dep, "lib/more.dart", "class More {}\n")?;
+    write(
+        &dep,
+        "lib/dep.dart",
+        "import 'package:dep'\n    '/more.dart' as more show More;\nint dep = 1;\n",
+    )?;
+    write(
+        app,
+        "lib/b.dart",
+        "import 'package:dep/dep.dart';\nint b = 1;\n",
+    )?;
+    project.each_edit_runs(&[(app, "lib/other.dart"), (&dep, "lib/more.dart")])?;
+    write(
+        &dep,
+        "lib/dep.dart",
+        "import '../../../' 'outside/o.dart';\nint dep = 1;\n",
+    )?;
+    project.refused(&["lib/dep.dart"])
+}
+
+#[test]
 fn a_pubspec_that_leads_out_of_the_known_folders_switches_the_store_off() -> Fine {
     let project = Project::new("dart-store-pubspec")?;
     let (app, root) = (&project.app, &project.root);
@@ -759,7 +787,10 @@ fn a_pubspec_that_leads_out_of_the_known_folders_switches_the_store_off() -> Fin
         project.refused(&["app/pubspec.yaml", uri])?;
     }
     write(app, "pubspec.yaml", "name: [")?;
-    project.refused(&["app/pubspec.yaml", "YAML"])?;
+    let out = project.start()?;
+    let said = say(&out)?;
+    let words = "pubspec.yaml cannot be read: ";
+    assert!(!out.status.success() && said.contains(words), "{said}");
     write(app, "pubspec.yaml", good)?;
     write(
         app,
@@ -823,10 +854,8 @@ fn an_older_dart_starts_without_the_option_and_its_plugins_leave_the_store_off()
 fn a_usage_error_of_dart_is_told() -> Fine {
     let project = Project::new("dart-store-usage")?;
     let dart = project.home.join("flutter/bin/cache/dart-sdk/bin/dart");
-    fs::write(
-        &dart,
-        "#!/bin/sh\necho start >> \"$HOME/starts\"\necho 'no such option' >&2\nexit 64\n",
-    )?;
+    let script = "echo start >> \"$HOME/starts\"\necho 'no such option' >&2\nexit 64\n";
+    dart_sdk::dart(&dart, script)?;
     let (said, passed, _) = project.check()?;
     assert!(
         !passed && said.contains("the report is empty: no such option"),
@@ -1006,6 +1035,48 @@ fn only_undefined_names_that_can_come_from_a_missing_generated_file_are_left_out
         !said.contains("undefined_function") && !said.contains("c.dart:2 "),
         "{said}"
     );
+    Ok(())
+}
+
+#[test]
+fn a_missing_file_that_git_ignores_is_named_with_the_step_that_writes_it() -> Fine {
+    let project = Project::new("dart-store-ignored")?;
+    let app = &project.app;
+    write(
+        app,
+        ".gitignore",
+        "lib/firebase_options.dart\nlib/env.dart\n",
+    )?;
+    write(
+        app,
+        "lib/a.dart",
+        "import 'firebase_options.dart';\nimport 'env.dart';\nimport 'gone.dart';\nvar a = Options.now;\n",
+    )?;
+    let mut report = Report::new(&project);
+    report.add(
+        "lib/a.dart",
+        "uri_does_not_exist",
+        "'firebase_options.dart'",
+    )?;
+    report.add("lib/a.dart", "undefined_identifier", "Options")?;
+    let firebase = "app/lib/firebase_options.dart is missing and Git ignores it, named by app/lib/a.dart:1. Keep the file in Git, because it holds no secret, or run `flutterfire configure` in app or the step of the project that writes this file. Then check again.";
+    let listed = "lib/a.dart:4 undefined_identifier";
+    let (said, passed, _) = project.check()?;
+    assert!(
+        !passed && said.contains(firebase) && said.contains(listed),
+        "{said}"
+    );
+    report.add("lib/a.dart", "uri_does_not_exist", "'env.dart'")?;
+    report.add("lib/a.dart", "uri_does_not_exist", "'gone.dart'")?;
+    let (said, _, _) = project.check()?;
+    let env = "app/lib/env.dart is missing and Git ignores it, named by app/lib/a.dart:2. Run the step of the project that writes this file. Then check again.";
+    for words in [firebase, env, listed, "lib/a.dart:3 uri_does_not_exist"] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(!said.contains("gone.dart is missing"), "{said}");
+    write(app, "lib/env.dart", "")?;
+    let (said, _, _) = project.check()?;
+    assert!(said.contains(firebase) && !said.contains(env), "{said}");
     Ok(())
 }
 
