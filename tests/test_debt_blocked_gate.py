@@ -5,7 +5,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 from types import ModuleType
-from typing import cast, override
+from typing import override
 
 import debt
 import fallow_settings
@@ -79,7 +79,7 @@ def fallow_report(dead: list[str], source: str | None) -> str:
     )
 
 
-def package(path: str, checks: list[Gate], *needs: str) -> dict[str, object]:
+def package(path: str, checks: list[object], *needs: str) -> dict[str, object]:
     return {"path": path, "depends_on": list(needs), "checks": checks}
 
 
@@ -143,9 +143,15 @@ class Project:
     def gates(self, command: list[str]) -> None:
         report = {**FALLOW["report"], "stdout": True}
         fallow = {**FALLOW, "command": command, "report": report}
-        packages(self.root, self.monkeypatch, *self.groups(fallow, report))
+        packages(
+            self.root,
+            self.monkeypatch,
+            *self.groups(fallow, {**FALLOW, "report": report}),
+        )
 
-    def groups(self, fallow: Gate, _report: object) -> list[dict[str, object]]:
+    def groups(self, fallow: object, same: object) -> list[dict[str, object]]:
+        """`same`: the Fallow gate of a package whose gates the release leaves as they are."""
+        del same
         return [package("web", [TESTS, fallow])]
 
     def update(self, revision: str) -> str:
@@ -193,16 +199,15 @@ class OtherReader(Project):
     """A second package, checked with the first one, whose own Fallow gate the release does not change."""
 
     @override
-    def groups(self, fallow: Gate, report: object) -> list[dict[str, object]]:
-        same = cast("Gate", {**FALLOW, "report": report})
-        return [*super().groups(fallow, report), package("lib", [TESTS, same], "web")]
+    def groups(self, fallow: object, same: object) -> list[dict[str, object]]:
+        return [*super().groups(fallow, same), package("lib", [TESTS, same], "web")]
 
 
 class NeedsLib(Project):
     """The failing tests gate belongs to a package that the update does not reach, so the check runs the Fallow gate without it."""
 
     @override
-    def groups(self, fallow: Gate, report: object) -> list[dict[str, object]]:
+    def groups(self, fallow: object, same: object) -> list[dict[str, object]]:
         return [package("lib", [TESTS]), package("web", [fallow], "lib")]
 
 
