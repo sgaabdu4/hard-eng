@@ -5,6 +5,8 @@ use crate::store::Lookup;
 use crate::tools::sha256_hex;
 use crate::verify::is_test_file;
 use crate::work::{CheckError, io, path_args};
+use ast_grep_core::AstGrep;
+use ast_grep_language::SupportLang;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -21,34 +23,56 @@ const GROUPS: [Group; 5] = [
     Group {
         has: |_, path| ending(path) == "py",
         rules: &["python"],
-        has_own: false,
+        own: Some(OWN_PYTHON),
     },
     Group {
         has: |_, path| SCRIPTS.contains(&ending(path)),
         rules: &["javascript", "typescript", "problem-based-packs"],
-        has_own: true,
+        own: Some(OWN_SCRIPTS),
     },
     Group {
         has: |_, path| is_docker(path),
         rules: &["dockerfile"],
-        has_own: false,
+        own: None,
     },
     Group {
         has: |_, path| ending(path) == "tf",
         rules: &["terraform"],
-        has_own: false,
+        own: None,
     },
     Group {
         has: is_kubernetes,
         rules: &["yaml"],
-        has_own: false,
+        own: None,
     },
 ];
-/// The pinned packs know `child_process` only by its older name, and they follow no request into a database command that is built apart.
-const OWN: &str = include_str!("risky-code.yaml");
-const OWN_FILE: &str = "risky-code-own.yaml";
-/// They share a file with a rule of a pack and are in no pack.
-const LEFT_OUT: [&str; 3] = [".avoid-pickle", ".avoid-cPickle", ".avoid-dill"];
+/// The pinned packs follow no request into a database command that is built apart, and into few addresses.
+const OWN_SCRIPTS: (&str, &str) = ("risky-code-scripts.yaml", include_str!("risky-code.yaml"));
+/// The pinned packs know no input of FastAPI.
+const OWN_PYTHON: (&str, &str) = (
+    "risky-code-python.yaml",
+    include_str!("risky-code-python.yaml"),
+);
+/// The pinned packs know the modules of Node only by their older names, such as `path` for `node:path`.
+const NODE: [(&str, &str); 2] = [("\"node:", "\""), ("'node:", "'")];
+const COPIES: &str = "risky-code-copies";
+/// A log line must not hold a value with one of these names.
+const SECRETS: [&str; 7] = [
+    "api_key",
+    "api-key",
+    "apikey",
+    "credential",
+    "password",
+    "secret",
+    "token",
+];
+/// The first three share a file with a rule of a pack and are in no pack. The last one takes an object that was found by an id for HTML; an own rule stands for it.
+const LEFT_OUT: [&str; 4] = [
+    ".avoid-pickle",
+    ".avoid-cPickle",
+    ".avoid-dill",
+    ".direct-response-write",
+];
 /// Two rules of one name in one folder. The scanner drops one of them and goes on.
 const DROPPED: &str = "Duplicated rule id";
 const TEST_FOLDERS: [&str; 3] = ["test", "tests", "__tests__"];
@@ -59,7 +83,8 @@ const TIME_LIMIT: &str = "--timeout=60";
 struct Group {
     has: fn(&Path, &str) -> bool,
     rules: &'static [&'static str],
-    has_own: bool,
+    /// The name and the text of the own rules for these files.
+    own: Option<(&'static str, &'static str)>,
 }
 
 /// `Dockerfile`, `Dockerfile.dev` and `web.dockerfile`.
@@ -202,11 +227,26 @@ struct Answer {
     unread: BTreeSet<u64>,
 }
 
+impl Answer {
+    /// An own rule has no folder in its name. A rule of a pack for the same line says it already.
+    fn keep_one_of_two(&mut self) {
+        let is_own = |rule: &str| !rule.contains('.');
+        let told: BTreeSet<u32> = self
+            .found
+            .iter()
+            .filter(|(_, rule, _)| !is_own(rule))
+            .map(|(line, ..)| *line)
+            .collect();
+        self.found
+            .retain(|(line, rule, _)| !is_own(rule) || !told.contains(line));
+    }
+}
+
 fn key(root: &Path, path: &str) -> Option<String> {
     let content = sha256_hex(&git::read_project_file(root, path)?);
     let build = env!("PROGRAM_BUILD");
     Some(sha256_hex(
-        format!("risky code 1\n{build}\n{content}\n{path}").as_bytes(),
+        format!("risky code 2\n{build}\n{content}\n{path}").as_bytes(),
     ))
 }
 
@@ -314,7 +354,56 @@ fn rule_name(told: &str, version: &str) -> String {
         .to_owned()
 }
 
-/// The code says that a checksum is not for security, or it gives a file to its owner alone. The packs know neither.
+/// `JSON.stringify(...)` with each `<` written as `\u003c` holds no tag, as the documents of Next.js show it.
+fn is_escaped_json(code: &str) -> bool {
+    const START: &str = "__html:JSON.stringify(";
+    let Some((_, rest)) = code.split_once(START) else {
+        return false;
+    };
+    let mut open = 1_usize;
+    let end = rest.char_indices().find(|(_, one)| {
+        match one {
+            '(' => open += 1,
+            ')' => open -= 1,
+            _ => {}
+        }
+        open == 0
+    });
+    let after = end.and_then(|(at, _)| rest.get(at + 1..));
+    after.is_some_and(|after| {
+        ["\"", "'"].iter().any(|quote| {
+            let wanted = format!(".replace(/</g,{quote}\\\\u003c{quote})");
+            let left = after.strip_prefix(&wanted);
+            left.is_some_and(|left| left.trim_start_matches(',').starts_with('}'))
+        })
+    })
+}
+
+/// The log line names a secret in its text only, such as "password reset asked for %s", and gives no value of that name.
+fn names_no_secret(code: &str) -> bool {
+    let is_secret = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        SECRETS.iter().any(|word| text.contains(word))
+    };
+    let shows = |text: &str| {
+        let text = text.to_ascii_lowercase();
+        SECRETS.iter().any(|word| {
+            text.match_indices(word).any(|(at, _)| {
+                let after = text.get(at + word.len()..).unwrap_or_default();
+                let after = after.trim_start_matches([' ', ':', '=', '\'', '"', '(', '[']);
+                after.starts_with("%s")
+            })
+        })
+    };
+    let tree = AstGrep::new(code.trim(), SupportLang::Python);
+    let has_value = tree
+        .root()
+        .dfs()
+        .any(|one| one.kind() == "identifier" && is_secret(&one.text()));
+    !has_value && !shows(code)
+}
+
+/// The code shows by itself that it does no harm, in a way that the packs do not know.
 fn is_right(rule: &str, one: &Extra) -> bool {
     let is_owner_only = || {
         let mode = one.message.split("`0o").nth(1)?.split('`').next()?;
@@ -324,6 +413,8 @@ fn is_right(rule: &str, one: &Extra) -> bool {
     let code: String = one.lines.split_whitespace().collect();
     rule.contains(".insecure-hash-") && code.contains("usedforsecurity=False")
         || rule.ends_with(".insecure-file-permissions") && is_owner_only() == Some(true)
+        || rule.ends_with(".react-dangerouslysetinnerhtml") && is_escaped_json(&code)
+        || rule.ends_with(".python-logger-credential-disclosure") && names_no_secret(&one.lines)
 }
 
 fn left_a_rule_out(said: &str) -> Option<String> {
@@ -355,12 +446,22 @@ fn scan(
     for name in group.rules {
         command.arg("--config").arg(rules.join(name));
     }
-    if group.has_own {
-        let own = run.dir.join(OWN_FILE);
-        fs::write(&own, OWN).map_err(io)?;
+    if let Some((name, text)) = group.own {
+        let own = run.dir.join(name);
+        fs::write(&own, text).map_err(io)?;
         command.arg("--config").arg(own);
     }
-    command.args(path_args(files));
+    let copies = copies(run, files)?;
+    let given: Vec<String> = files
+        .iter()
+        .map(|path| copies.get(path).unwrap_or(path).clone())
+        .collect();
+    let real: BTreeMap<&str, &String> = copies
+        .iter()
+        .map(|(path, copy)| (copy.as_str(), path))
+        .collect();
+    let real = |told: &str| real.get(told).map_or(told, |path| path.as_str()).to_owned();
+    command.args(path_args(&given));
     let output = tools.output(SCANNER, command)?;
     if let Some(why) = left_a_rule_out(&crate::check::escaped_output(&output.stderr)) {
         return Ok(Err(why));
@@ -379,14 +480,14 @@ fn scan(
             return Ok(Err(fault.said()));
         };
         for (path, line) in places {
-            match answers.get_mut(path.as_str()) {
+            match answers.get_mut(&real(&path)) {
                 Some(answer) => answer.unread.insert(line),
                 None => return Ok(Err(unknown(&path))),
             };
         }
     }
     let is_missing = |path: &&String| !found.paths.scanned.contains(*path);
-    if let Some(path) = files.iter().find(is_missing) {
+    if let Some(path) = given.iter().find(is_missing) {
         return Ok(Err(format!("{SCANNER} did not read {path}")));
     }
     let counted = found.results.iter().filter(|one| !one.extra.is_ignored);
@@ -401,12 +502,38 @@ fn scan(
             continue;
         }
         let place = (one.start.line, rule, short(&one.extra.message));
-        match answers.get_mut(one.path.as_str()) {
+        match answers.get_mut(&real(&one.path)) {
             Some(answer) => answer.found.insert(place),
             None => return Ok(Err(unknown(&one.path))),
         };
     }
+    for answer in answers.values_mut() {
+        answer.keep_one_of_two();
+    }
     Ok(Ok(answers))
+}
+
+/// The files with a `node:` import, each beside its copy without that word. No line moves.
+fn copies(run: &Run<'_>, files: &[String]) -> Result<BTreeMap<String, String>, CheckError> {
+    let mut made = BTreeMap::new();
+    for path in files.iter().filter(|path| SCRIPTS.contains(&ending(path))) {
+        let Some(text) = text_of(run.root, path) else {
+            continue;
+        };
+        if !NODE.iter().any(|(name, _)| text.contains(name)) {
+            continue;
+        }
+        let plain = NODE
+            .iter()
+            .fold(text, |text, (name, plain)| text.replace(name, plain));
+        let copy = run.dir.join(COPIES).join(path);
+        if let Some(folder) = copy.parent() {
+            fs::create_dir_all(folder).map_err(io)?;
+        }
+        fs::write(&copy, plain).map_err(io)?;
+        made.insert(path.clone(), git::path_text(&copy)?.to_owned());
+    }
+    Ok(made)
 }
 
 #[test]

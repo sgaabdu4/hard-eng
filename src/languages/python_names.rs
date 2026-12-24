@@ -97,12 +97,15 @@ pub(super) fn is_left_out(root: &Path, packages: &[PathBuf], one: &Found) -> boo
 
 /// Python runs the import only when it is there, or not at all.
 fn is_guarded(statement: &Node<'_>) -> bool {
+    let is_checking = |above: &Node<'_>| {
+        let asks = above.field("condition").is_some_and(|asked| {
+            asked.text().ends_with("TYPE_CHECKING") && !asked.text().starts_with("not ")
+        });
+        let body = above.field("consequence").map(|body| body.range());
+        asks && body.is_some_and(|body| body.contains(&statement.range().start))
+    };
     statement.ancestors().any(|above| {
-        above.kind() == "try_statement"
-            || above.kind() == "if_statement"
-                && above
-                    .field("condition")
-                    .is_some_and(|asked| asked.text().contains("TYPE_CHECKING"))
+        above.kind() == "try_statement" || above.kind() == "if_statement" && is_checking(&above)
     })
 }
 

@@ -18,6 +18,8 @@ const LABEL: &str = "runner-label";
 pub(super) const SYNTAX: &str = "syntax-check";
 /// It asks for the `$/` path, which actionlint refuses.
 const LEFT_OUT: &str = "self-repository";
+/// A right to write for all jobs counts also when the workflow has one job, though the program calls that an opinion.
+const RIGHTS: &str = "excessive-permissions";
 const SETTINGS: [&str; 2] = [".github/actionlint.yaml", ".github/actionlint.yml"];
 
 fn is_yaml(path: &str) -> bool {
@@ -47,8 +49,23 @@ pub(super) struct Lint {
 #[derive(Deserialize)]
 struct Audit {
     ident: String,
+    determinations: Weight,
     desc: String,
     locations: Vec<AuditPlace>,
+}
+
+#[derive(Deserialize)]
+struct Weight {
+    severity: String,
+    persona: String,
+}
+
+impl Audit {
+    /// The other answers of a stricter reader are opinions, such as a comment for each right.
+    fn counts(&self) -> bool {
+        let is_right_to_write = self.ident == RIGHTS && self.determinations.severity == "High";
+        self.ident != LEFT_OUT && (self.determinations.persona == "Regular" || is_right_to_write)
+    }
 }
 
 #[derive(Deserialize)]
@@ -231,7 +248,7 @@ fn audit(
             "--no-ignores",
             "--no-progress",
             "--strict-collection",
-            "--persona=regular",
+            "--persona=pedantic",
             "--format=json-v1",
         ])
         .args(path_args(files));
@@ -241,7 +258,7 @@ fn audit(
     let read =
         read.and_then(|(found, raw)| agrees(AUDITOR, &output, found.len()).map(|()| (found, raw)));
     Ok(read.and_then(|(found, raw)| {
-        let own = found.into_iter().filter(|one| one.ident != LEFT_OUT);
+        let own = found.into_iter().filter(Audit::counts);
         let findings: Result<Vec<Location>, String> = own.map(place).collect();
         Ok((findings?, raw))
     }))

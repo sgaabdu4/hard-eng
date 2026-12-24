@@ -1062,3 +1062,109 @@ fn a_checksum_that_is_not_for_security_and_a_file_for_its_owner_are_no_finding()
     }
     Ok(())
 }
+
+/// Each line of a program that `risky-code` names, with the last word of the rule.
+fn risky(repo: &Repo, file: &str, text: &str) -> Result<Vec<String>, Box<dyn Error>> {
+    write(&repo.root, file, text)?;
+    let out = run(repo, "check")?;
+    fs::remove_file(repo.root.join(file))?;
+    let heard = String::from_utf8([out.stdout, out.stderr].concat())?;
+    assert!(heard.contains(" passed here"), "{heard}");
+    let mut found = Vec::new();
+    for line in heard.lines().filter(|line| line.ends_with("(risky-code)")) {
+        let rest = line.strip_prefix(&format!("{file}:")).ok_or("file")?;
+        let (place, _) = rest.split_once(": ").ok_or("place")?;
+        let (number, rule) = place.split_once(' ').ok_or("rule")?;
+        let rule = rule.rsplit('.').next().ok_or("name")?;
+        found.push(format!("{number} {rule}"));
+    }
+    Ok(found)
+}
+
+/// The places of the lines that end with `// RULE` or `# RULE`.
+fn marked(text: &str) -> Vec<String> {
+    let lines = text.lines().zip(1..);
+    let marks = lines.filter_map(|(line, number)| {
+        let (_, rule) = line.rsplit_once("// ").or(line.rsplit_once("  # "))?;
+        Some(format!("{number} {rule}"))
+    });
+    marks.collect()
+}
+
+#[test]
+fn a_request_in_a_script_is_followed_to_a_shell_a_database_an_address_and_a_page() -> Tested {
+    let repo = project("lang-followed", &[])?;
+    let bad = include_str!("fixtures/risky/bad.ts.txt");
+    assert_eq!(risky(&repo, "server.ts", bad)?, marked(bad));
+    let good = include_str!("fixtures/risky/good.ts.txt");
+    assert_eq!(risky(&repo, "server.ts", good)?, Vec::<String>::new());
+    let line = "export async function a(req: Req, db: Db): Promise<void> {\n  await db.query(`SELECT a FROM t ORDER BY ${req.query.name}`);\n}\n";
+    write(&repo.root, "server.ts", line)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &[
+            "server.ts:2 request-in-query: A value of a request is written into the text of a database command, so the sender can change the command. Write a `?` in its place and give the value beside the text, in the list that the driver takes. (risky-code)",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_request_in_python_is_followed_to_a_shell_a_redirect_and_a_page() -> Tested {
+    let repo = project("lang-followed-python", &[])?;
+    let bad = include_str!("fixtures/risky/bad.py.txt");
+    assert_eq!(risky(&repo, "server.py", bad)?, marked(bad));
+    let good = include_str!("fixtures/risky/good.py.txt");
+    assert_eq!(risky(&repo, "server.py", good)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn a_module_of_node_with_its_newer_name_is_judged_like_the_older_one() -> Tested {
+    let repo = project("lang-node", &[])?;
+    let text = |name: &str| {
+        format!(
+            "import express from \"express\";\nimport path from \"{name}\";\n\nconst app = express();\napp.get(\"/a\", (req, res) => {{\n  res.json(path.join(\"/data\", req.query.name));\n}});\n"
+        )
+    };
+    let wanted = ["6 express-path-join-resolve-traversal"];
+    assert_eq!(risky(&repo, "web/a.ts", &text("path"))?, wanted);
+    assert_eq!(risky(&repo, "web/a.ts", &text("node:path"))?, wanted);
+    Ok(())
+}
+
+#[test]
+fn data_for_search_engines_with_each_bracket_escaped_is_no_open_html() -> Tested {
+    let repo = project("lang-json-ld", &[])?;
+    let page = |value: &str| {
+        format!(
+            "export function Data({{ data }}: {{ data: object }}) {{\n  return <script type=\"application/ld+json\" dangerouslySetInnerHTML={{{{ __html: {value} }}}} />;\n}}\n"
+        )
+    };
+    let wanted = ["2 react-dangerouslysetinnerhtml"];
+    for good in [
+        r#"JSON.stringify(data).replace(/</g, "\\u003c")"#,
+        r#"JSON.stringify(of(data)).replace(/</g, '\\u003c')"#,
+    ] {
+        let found = risky(&repo, "data.tsx", &page(good))?;
+        assert_eq!(found, Vec::<String>::new(), "{good}");
+    }
+    for bad in [
+        "String(data)",
+        "JSON.stringify(data)",
+        r#"JSON.stringify(data).replace(/</g, "\u003c")"#,
+        r#"JSON.stringify(1) + data.replace(/</g, "\\u003c")"#,
+        r#"JSON.stringify(1).replace(/</g, "\\u003c") + data"#,
+    ] {
+        assert_eq!(risky(&repo, "data.tsx", &page(bad))?, wanted, "{bad}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_log_line_that_only_speaks_of_a_password_passes_and_one_that_shows_it_does_not() -> Tested {
+    let repo = project("lang-log", &[])?;
+    let text = "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef told(user: str, password: str, given: str) -> None:\n    logger.info(\"password reset asked for user %s\", user)\n    logger.info(\"password reset asked for user %s\", password)  # python-logger-credential-disclosure\n    logger.info(\"the password: %s\", given)  # python-logger-credential-disclosure\n";
+    assert_eq!(risky(&repo, "app.py", text)?, marked(text));
+    Ok(())
+}

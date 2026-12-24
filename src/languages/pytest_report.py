@@ -4,23 +4,63 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 SEEN = {"failed": [], "skipped": [], "passed": 0}
 # Every test that pytest found. One leaves the list when its own code ran, or when it failed or was skipped.
 FOUND = {}
 FILES = set()
 
 
+# Classes that look like tests, by file and name.
+CLASSES = {}
+# Classes with a test that pytest found, and what they are made of.
+USED = set()
+# A project can switch these plug-ins off, and then nothing knows the option that this run gives.
+OPTIONS = {"xdist": "--numprocesses", "pytest_cov": "--no-cov"}
+
+
+def pytest_addoption(parser, pluginmanager):
+    for plugin, option in OPTIONS.items():
+        if pluginmanager.is_blocked(plugin):
+            parser.addoption(option, nargs="?")
+
+
 def pytest_configure(config):
     config.option.collectonly = False
+    # The tests run in the order of the file, each time the same.
+    for name in ("randomly_reorganize", "randomly_reset_seed"):
+        if hasattr(config.option, name):
+            setattr(config.option, name, False)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_pycollect_makeitem(collector, name, obj):
+    if isinstance(obj, type) and obj.__module__ == getattr(collector.obj, "__name__", None) and is_named(name):
+        tests = [getattr(one, "__code__", None) for test, one in vars(obj).items() if test.startswith("test")]
+        lines = [code.co_firstlineno for code in tests if code]
+        if lines:
+            said = f"{name} is no test class for pytest. Start its name with Test"
+            CLASSES[obj] = {"file": str(collector.path), "line": min(lines), "said": said}
+
+
+def is_named(name):
+    is_shared = any(word in name for word in ("Abstract", "Base", "Common", "Mixin", "Shared"))
+    return not is_shared and (name.startswith("Test") or name.endswith(("Test", "Tests", "TestCase")))
 
 
 def pytest_itemcollected(item):
     FOUND[item.nodeid] = place_of(item)
     FILES.add(str(item.path))
+    USED.update(getattr(getattr(item, "cls", None), "__mro__", ()))
 
 
 def place_of(item):
     return {"file": str(item.path), "line": (item.location[1] or 0) + 1, "said": item.name}
+
+
+def unused():
+    return [place for one, place in CLASSES.items() if one not in USED]
 
 
 def left(place):
@@ -68,6 +108,6 @@ def last(text):
 
 
 def pytest_sessionfinish(session, exitstatus):
-    told = {**SEEN, "files": sorted(FILES), "left_out": [left(place) for place in FOUND.values()]}
+    told = {**SEEN, "files": sorted(FILES), "left_out": [left(place) for place in FOUND.values()] + unused()}
     path = Path(os.environ["HARD_ENG_PYTEST_REPORT"])
     path.write_text(json.dumps({**told, "exit": int(exitstatus)}), encoding="utf-8")

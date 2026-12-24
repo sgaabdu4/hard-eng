@@ -2,6 +2,7 @@
 
 mod actions;
 mod python;
+mod python_code;
 mod python_names;
 mod python_tests;
 mod python_types;

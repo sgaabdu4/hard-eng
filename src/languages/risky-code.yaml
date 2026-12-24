@@ -33,24 +33,54 @@ rules:
               - pattern: event.pathParameters
               - pattern: searchParams
               - pattern: formData.get(...)
-    pattern-sanitizers: &cleaner
+              - pattern: ctx.query
+              - pattern: ctx.params
+              - pattern: context.params
+      - patterns:
+          - pattern-either:
+              - pattern-inside: "export async function $METHOD($FIRST, { params }, ...) { ... }"
+              - pattern-inside: "export async function $METHOD($FIRST, { params }: $TYPE, ...) { ... }"
+              - pattern-inside: "export function $METHOD($FIRST, { params }: $TYPE, ...) { ... }"
+          - pattern: params
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(GET|POST|PUT|PATCH|DELETE)$
+    pattern-sanitizers:
       - pattern: Number(...)
       - pattern: parseInt(...)
       - pattern: parseFloat(...)
       - pattern: Number.parseInt(...)
       - pattern: Number.parseFloat(...)
       - pattern: BigInt(...)
+      - pattern: +$VALUE
+      - pattern: $VALUE.length
       - pattern: quote(...)
       - pattern: $ANY.quote(...)
-      - pattern: $ANY.escape(...)
-      - pattern: $ANY.escapeId(...)
-      - pattern: $ANY.escapeLiteral(...)
-      - pattern: $ANY.escapeIdentifier(...)
+      - pattern: shellescape(...)
+      - pattern: shellEscape(...)
       - patterns:
           - pattern: $LIST[...]
           - metavariable-regex:
               metavariable: $LIST
               regex: ^[A-Z][A-Z0-9_]*$
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.body ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.query ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.params ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.headers ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.cookies ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = await $ANY.json()
+              ...
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -100,24 +130,21 @@ rules:
                       - pattern: $LIB.execSync($CMD, ...)
               - pattern: require("$CP").exec($CMD, ...)
               - pattern: require("$CP").execSync($CMD, ...)
-              - patterns:
-                  - pattern-either:
-                      - pattern-inside: |
-                          import { promisify } from "$UTIL"
-                          ...
-                      - pattern-inside: |
-                          const { promisify } = require("$UTIL")
-                          ...
-                  - pattern-inside: |
-                      import { ..., exec, ... } from "$CP"
-                      ...
-                  - pattern-inside: |
-                      const $NAME = promisify(exec)
-                      ...
-                  - pattern: $NAME($CMD, ...)
           - metavariable-regex:
               metavariable: $CP
               regex: ^(node:)?child_process$
+          - focus-metavariable: $CMD
+      - patterns:
+          - pattern-inside: |
+              const $NAME = $PROMISIFY($EXEC)
+              ...
+          - pattern: $NAME($CMD, ...)
+          - metavariable-regex:
+              metavariable: $PROMISIFY
+              regex: ^([\w$]+\.)?promisify$
+          - metavariable-regex:
+              metavariable: $EXEC
+              regex: ^(.*\.)?exec$
           - focus-metavariable: $CMD
       - patterns:
           - pattern-either:
@@ -140,27 +167,82 @@ rules:
   - id: request-in-query
     message: >-
       A value of a request is written into the text of a database command, so the sender can change the
-      command. Write a place such as `$1` or `?` there and give the value beside the text.
+      command. Write a `?` in its place and give the value beside the text, in the list that the driver takes.
     severity: ERROR
     languages: [javascript, typescript]
     mode: taint
     pattern-sources: *request
-    pattern-sanitizers: *cleaner
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: parseFloat(...)
+      - pattern: Number.parseInt(...)
+      - pattern: Number.parseFloat(...)
+      - pattern: BigInt(...)
+      - pattern: +$VALUE
+      - pattern: $VALUE.length
+      - pattern: $VALUES.map(() => ...)
+      - patterns:
+          - pattern: $VALUES.map(($UNUSED, ...) => ...)
+          - metavariable-regex:
+              metavariable: $UNUSED
+              regex: ^_\w*$
+      - pattern: $ANY.escapeId(...)
+      - pattern: $ANY.escapeLiteral(...)
+      - pattern: $ANY.escapeIdentifier(...)
+      - patterns:
+          - pattern: $DATABASE.escape(...)
+          - metavariable-regex:
+              metavariable: $DATABASE
+              regex: (?i)^.*(sql|db|database|conn|connection|pool|client)\w*$
+      - patterns:
+          - pattern: $LIST[...]
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^[A-Z][A-Z0-9_]*$
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.body ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.query ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.params ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.headers ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.cookies ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = await $ANY.json()
+              ...
     pattern-sinks:
       - patterns:
           - pattern-either:
               - pattern: "`$SQL${...}...`"
               - pattern: '"$SQL" + $VALUE'
           - pattern-not-inside: $TAG`...`
+          - pattern-not-inside: new Error(...)
+          - pattern-not-inside: console.$SAY(...)
+          - pattern-not-inside: logger.$SAY(...)
+          - pattern-not-inside: log.$SAY(...)
           - metavariable-regex:
               metavariable: $SQL
               regex: >-
-                ^\s*((select|SELECT)\s[\s\S]*?\s(from|FROM)\s|(insert|INSERT)\s+(into|INTO)\s|(update|UPDATE)\s+\S+\s+(set|SET)\s|(delete|DELETE)\s+(from|FROM)\s|(drop|DROP|alter|ALTER|create|CREATE)\s+(table|TABLE|database|DATABASE)\s)
+                ^\s*((with|WITH)\s+\w+\s+(as|AS)\s*\(|(select|SELECT)\s[\s\S]*?\s(from|FROM)\s|(insert|INSERT)\s+(into|INTO)\s|(update|UPDATE)\s+\S+\s+(set|SET)\s|(delete|DELETE)\s+(from|FROM)\s|(drop|DROP|alter|ALTER|create|CREATE)\s+(table|TABLE|database|DATABASE)\s)
       - patterns:
           - pattern-either:
               - pattern: $DB.unsafe($TEXT, ...)
               - pattern: $DB.$queryRawUnsafe($TEXT, ...)
               - pattern: $DB.$executeRawUnsafe($TEXT, ...)
+          - focus-metavariable: $TEXT
+      - patterns:
+          - pattern: $TAG.raw($TEXT, ...)
+          - metavariable-regex:
+              metavariable: $TAG
+              regex: ^(sql|Sql|Prisma|knex|db)$
           - focus-metavariable: $TEXT
 
   - id: certificate-check-off
@@ -176,3 +258,175 @@ rules:
       - metavariable-regex:
           metavariable: $OFF
           regex: ^["'`]?0["'`]?$
+
+  - id: request-in-address
+    message: >-
+      A value of a request is the address that this program asks, so the sender can reach servers inside
+      the network. Start the address with a fixed host, or compare the host with a fixed list in an `if`
+      with `includes` or `has`, or with a function such as `isAllowed(url)`, before the call.
+    severity: ERROR
+    languages: [javascript, typescript]
+    mode: taint
+    options:
+      taint_assume_safe_functions: true
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query
+              - pattern: $REQ.params
+              - pattern: $REQ.body
+              - pattern: $REQ.json()
+              - pattern: $REQ.formData()
+              - pattern: $REQ.param(...)
+              - pattern: $REQ.nextUrl.searchParams.get(...)
+              - pattern: new URL($REQ.url).searchParams.get(...)
+              - pattern: new URL($REQ.url, ...).searchParams.get(...)
+              - pattern: $REQ.$ONE.query
+              - pattern: $REQ.$ONE.body
+          - metavariable-regex: &names
+              metavariable: $REQ
+              regex: ^(req|request|_req|_request|ctx\.req|ctx\.request|c\.req|context\.req|context\.request|event\.request)$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  const { searchParams } = new URL($REQ.url)
+                  ...
+              - pattern-inside: |
+                  const { searchParams } = $REQ.nextUrl
+                  ...
+          - pattern: searchParams.get(...)
+          - metavariable-regex: *names
+      - patterns:
+          - pattern-inside: |
+              const $URL = new URL($REQ.url)
+              ...
+          - pattern: $URL.searchParams.get(...)
+          - metavariable-regex: *names
+    pattern-sanitizers:
+      - pattern: Number(...)
+      - pattern: parseInt(...)
+      - pattern: Number.parseInt(...)
+      - pattern: encodeURIComponent(...)
+      - pattern: new URL("...", ...)
+      - patterns:
+          - pattern: $LIST[...]
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^[A-Z][A-Z0-9_]*$
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.body ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.query ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.params ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.headers ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.cookies ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = await $ANY.json()
+              ...
+      - patterns:
+          - pattern-either:
+              - pattern: "`...`"
+              - pattern: $START + $REST
+          - pattern: $TEXT
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: ^([`"'](/[^/]|https?://[^/$"'`]+/)|(`\$\{)?(process\.env\.|env\.|config\.|this\.|[A-Z][A-Z0-9_]*\b|\w*([bB]ase|[aA]pi|[oO]rigin)\w*))
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if (<... $CHECK(..., $VALUE, ...) ...>) $THEN
+                  ...
+              - pattern-inside: if (<... $CHECK(..., $VALUE, ...) ...>) { ... }
+          - pattern: $VALUE
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: ^([\w.]*\.)?(is(?!String|Array|Empty|NaN|Nil|Null|Undefined)|validate|assert|allow|check)\w*$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fetch($URL, ...)
+              - patterns:
+                  - pattern: $LIB($URL, ...)
+                  - metavariable-regex:
+                      metavariable: $LIB
+                      regex: ^(axios|got|ky)(\.(get|post|put|patch|delete|head|request|stream))?$
+          - focus-metavariable: $URL
+          - pattern-not-inside: |
+              if (<... $LIST.includes(<... $URL ...>) ...>) $THEN
+              ...
+          - pattern-not-inside: |
+              if (<... $LIST.has(<... $URL ...>) ...>) $THEN
+              ...
+          - pattern-not-inside: |
+              if (<... $URL.hostname ...>) $THEN
+              ...
+          - pattern-not-inside: |
+              if (<... $URL.host ...>) $THEN
+              ...
+          - pattern-not-inside: |
+              if (<... $URL.origin ...>) $THEN
+              ...
+          - pattern-not-inside: if (<... $LIST.includes(<... $URL ...>) ...>) { ... }
+          - pattern-not-inside: if (<... $LIST.has(<... $URL ...>) ...>) { ... }
+
+  - id: request-in-page
+    message: >-
+      `send` gives a text to the browser as HTML, and this text comes from the request, so a link can carry
+      a script into the page. Send it with `json`, or escape it.
+    severity: ERROR
+    languages: [javascript, typescript]
+    mode: taint
+    options:
+      taint_assume_safe_functions: true
+      taint_assume_safe_comparisons: true
+    pattern-sources:
+      - patterns:
+          - pattern-either:
+              - pattern: $REQ.query.$ONE
+              - pattern: $REQ.query[$ONE]
+              - pattern: $REQ.params.$ONE
+              - pattern: $REQ.params[$ONE]
+              - pattern: $REQ.body.$ONE
+              - pattern: $REQ.cookies.$ONE
+          - metavariable-regex: *names
+    pattern-sanitizers:
+      - pattern: "{...}"
+      - pattern: "[...]"
+      - patterns:
+          - pattern: $LIST[...]
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^[A-Z][A-Z0-9_]*$
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.body ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.query ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.params ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.headers ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = <... $ANY.cookies ...>
+              ...
+          - pattern-not-inside: |
+              const $LIST = await $ANY.json()
+              ...
+    pattern-sinks:
+      - patterns:
+          - pattern: $RES.send($TEXT)
+          - metavariable-regex:
+              metavariable: $RES
+              regex: ^(res|_res|response|reply)(\.status\(.*\))?$
+          - focus-metavariable: $TEXT
