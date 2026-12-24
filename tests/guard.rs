@@ -21,6 +21,7 @@ const MERGE: &str = "merges directly";
 const RULES: &str = "changes the branch rules of the host";
 const HIDDEN: &str = "cannot read";
 const KILL: &str = "picks processes by their name";
+const STAGE: &str = "takes every change in the folder";
 const WAIT: &str = "can hold your turn for 30 seconds or more";
 const UNREAD: &str = "cannot read the part of this command";
 
@@ -273,7 +274,7 @@ fn a_word_that_only_looks_like_a_hook_skip_passes() -> Tested {
             "git commit -m 'never run git push --no-verify'",
             "git commit -m --no-verify",
             "git commit -mn",
-            "git commit -am 'n'",
+            "git commit -qm 'n'",
             "git commit -uno -m save",
             "git commit -Snone -m save",
             "git commit -- --no-verify",
@@ -362,7 +363,7 @@ fn a_hooks_path_override_is_refused_where_a_hook_checks_the_change() -> Tested {
             "git -c core.hooksPath=/dev/null worktree add --detach /tmp/copy HEAD",
             "git -c core.hooksPath=/dev/null switch --detach",
             "git -c core.hooksPath=/dev/null log -1",
-            "git -c core.hooksPath=/dev/null add -A",
+            "git -c core.hooksPath=/dev/null add src",
             "git -c core.hooksPath=/dev/null clean -fd",
             "git -c core.hooksPath=/dev/null apply fix.patch",
             "git -c core.hooksPath=/dev/null for-each-ref",
@@ -1158,7 +1159,7 @@ fn a_variable_is_judged_by_the_words_that_the_shell_makes_of_it() -> Tested {
             "E=; git status $E",
             "save() { git commit -m \"$@\"; }; save --no-verify",
             "B='main'; git push -f origin \"\\$B-feat\"",
-            "B=feat/login\nseq 2 | while IFS= read -r f; do echo \"$f\" >&2; done\ngit commit -am \"style: format\"\ngit push --force-with-lease origin \"$B\"",
+            "B=feat/login\nseq 2 | while IFS= read -r f; do echo \"$f\" >&2; done\ngit commit -qm \"style: format\"\ngit push --force-with-lease origin \"$B\"",
             "API=repos/o/r/issues\nwhile IFS=, read -r t b; do gh api \"$API\" -f title=\"$t\" -f body=\"$b\"; done <<< a,b",
             "B=feat/x; IFS=/ read -r kind name <<< \"$B\"; git push --force-with-lease origin \"$B\"",
             "IFS=$'\\n\\t'; B=feat/x; git push --force-with-lease origin $B",
@@ -1487,6 +1488,18 @@ fn each_refusal_names_what_it_refused_and_the_step() -> Tested {
             "This `pkill` picks processes by their name, so it can stop a program of another agent. Stop the program that you started by its PID: `<command> & pid=$!`, then `kill \"$pid\"`.",
         ),
         (
+            "git add -A",
+            "`git add -A` takes every change in the folder, also the files of another agent. Name your own paths: `git add <paths>`.",
+        ),
+        (
+            "git commit -am x",
+            "`git commit -a` takes every change in the folder, also the files of another agent. Name your own paths: `git add <paths>`, then `git commit` without that word.",
+        ),
+        (
+            "git stash -u",
+            "`git stash -u` takes every change in the folder, also the files of another agent. Name your own paths: `git stash push -u -- <paths>`.",
+        ),
+        (
             "gh pr $x",
             "The guard cannot read the gh subcommand in this command, because a variable or a substitution stands in its place. Write the word itself.",
         ),
@@ -1584,6 +1597,110 @@ fn a_kill_by_name_is_refused_and_one_by_number_passes() -> Tested {
         None,
     ));
     judge("kill", &rows)
+}
+
+#[test]
+fn staging_everything_is_refused_and_a_named_path_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "git add -A",
+            "git add --all",
+            "git add --al",
+            "git add --no-ignore-removal",
+            "git add .",
+            "git add ./",
+            "git add ..",
+            "git add :/",
+            "git add ':(top)'",
+            "git add *",
+            "git add './*'",
+            "git add -A .",
+            "git add -A -- .",
+            "git add -fA",
+            "git add -u",
+            "git add --update",
+            "git add . ':!secret.txt'",
+            "git add -A ':!secret.txt'",
+            "git add src . docs",
+            "git -C app add -A",
+            "git -C \"$ROOT\" add -A",
+            "cd app && git add -A && git status",
+            "cd /srv/app && git add . && git commit -m 'save'",
+            "cd /tmp/x && ls; cd /srv/app && git add -A",
+            "cd /tmp/x && ls; cd \"$ROOT\" && git add -A",
+            "D=/srv/app; cd \"$D\"; git add -A",
+            "git add -A && git rebase --continue",
+            "bash -c 'git add -A'",
+            "git commit -a -m save",
+            "git commit -am save",
+            "git commit --all -m save",
+            "git commit -m save .",
+            "git commit -qam \"$MSG\"",
+            "git stash -u",
+            "git stash push -u -m wip",
+            "git stash --include-untracked",
+            "git stash -a",
+            "git stash save -u wip",
+            "git stash push -u .",
+        ],
+        Some(STAGE),
+    );
+    rows.extend(all(
+        &[
+            "git add src/a.py",
+            "git add src/ docs/",
+            "git add -A -- src/x",
+            "git add -A src",
+            "git add -u src",
+            "git add \"$file\"",
+            "git add -- \"${files[@]}\"",
+            "git add -A \"$dir\"",
+            "git add '*.rs'",
+            "git add src/*",
+            "git add ./src",
+            "git add .github .gitignore",
+            "git add -p",
+            "git add -p .",
+            "git add -n .",
+            "git add -A --dry-run",
+            "git add -N .",
+            "git add --pathspec-from-file=list.txt",
+            "git ls-files -m src | xargs git add",
+            "git commit -m 'git add -A'",
+            "git commit --amend --no-edit",
+            "git commit --author='A <a@example.com>' -m x",
+            "git commit --allow-empty -m x",
+            "git commit -a --dry-run",
+            "git commit -m x src/a.rs",
+            "git stash",
+            "git stash push -m wip",
+            "git stash push -u -- src/x",
+            "git stash list",
+            "git stash pop",
+            "git stash show -u",
+            "git diff -- .",
+            "git checkout -- src",
+            "git log -u .",
+            "npm add -A",
+            "cd \"$(mktemp -d)\" && git init && git add -A",
+            "git init -q demo && cd demo && echo x > a && git add . && git commit -qm base",
+            "T=$(mktemp -d)\ngit -C \"$T\" init -q\ngit -C \"$T\" add -A\ngit -C \"$T\" commit -qam base",
+            "git clone -q ../lib copy && cd copy && git add -A",
+            "git worktree add ../w -b x && cd ../w && git add -A",
+            "cd /tmp/fixture && git add -A && git commit -qm two",
+            "cd /tmp/fixture; cd sub; git add -A",
+            "git -C /tmp/fixture add -A",
+            "git -C \"$TMPDIR/fixture\" commit -qam two",
+            "D=/tmp/fixture; cd \"$D\" && git add .",
+            "D=/tmp/fixture; G=\"git -C $D\"; $G add .",
+            "D=$(mktemp -d); cp -r app \"$D\"; cd \"$D/app\"; git add .",
+            "GIT_INDEX_FILE=/tmp/index git add -A",
+            "export GIT_INDEX_FILE=/tmp/index; git add -A; git write-tree",
+        ],
+        None,
+    ));
+    rows.push(("git add -A && git commit --no-verify -m x", Some(SKIP)));
+    judge("stage", &rows)
 }
 
 #[test]
@@ -1717,6 +1834,7 @@ fn outside_a_project_only_a_merge_is_not_refused() {
         ("gh pr merge 5; git push --no-verify", SKIP),
         ("gh api -X DELETE repos/a/b/rulesets/7", RULES),
         ("pkill node", KILL),
+        ("git add -A", STAGE),
         ("sleep 60", WAIT),
     ] {
         assert!(judged(command, false).contains(part), "{command}");
