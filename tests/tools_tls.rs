@@ -287,6 +287,7 @@ fn install_over_https(root: &Path) -> Result<(), Box<dyn Error>> {
         root: "pack/".into(),
         binary: "tool-bin".into(),
         content_sha256: fs::read_to_string(root.join("content_sha256"))?,
+        bare: false,
     };
     let lock = Lock {
         schema: 1,

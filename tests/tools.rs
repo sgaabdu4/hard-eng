@@ -93,6 +93,7 @@ fn case(
         root: "pack/".into(),
         binary: "tool-bin".into(),
         content_sha256: content_sha256.to_owned(),
+        bare: false,
     };
     let lock = Lock {
         schema: 1,
@@ -550,6 +551,7 @@ fn two_tools(name: &str) -> Result<Case, Box<dyn Error>> {
                     root: "pack/".into(),
                     binary: "tool-bin".into(),
                     content_sha256: single(b"#!/bin/sh\necho second tool\n")?,
+                    bare: false,
                 },
             )]),
         },
@@ -598,6 +600,24 @@ fn a_tool_that_cannot_be_fetched_stops_no_other_tool() -> Result<(), Box<dyn Err
                 .is_file()
         );
     }
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_cannot_be_installed_does_not_stop_the_next_one() -> Result<(), Box<dyn Error>> {
+    let mut case = good_case("tools-one-fails")?;
+    let mut broken = case.lock.tools["tool"].clone();
+    for entry in broken.platforms.values_mut() {
+        entry.sha256 = "0".repeat(64);
+    }
+    case.lock.tools.insert("broken".to_owned(), broken);
+    let done = install_all(&case.lock, PLATFORM, &case.data, &case.fetch);
+    let states: Vec<(&str, bool)> = done
+        .iter()
+        .map(|(name, done)| (name.as_str(), done.is_ok()))
+        .collect();
+    assert_eq!(states, [("broken", false), ("tool", true)]);
+    assert!(binary_path(&case.lock, "tool", PLATFORM, &case.data).is_ok());
     Ok(())
 }
 
