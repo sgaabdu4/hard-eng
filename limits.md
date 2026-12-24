@@ -219,6 +219,40 @@
 - A file that a tool wrote is not judged. The words of a tool count only at the start of a comment line, after a closed list of lead-ins such as `This file was`. A person who writes such a line has the file skipped too. A tool with another header line, and a header below a first statement such as `"use strict"`, leaves the file judged. The job prints the count and the first name, and the evidence file has every name.
 - A change of only `.md` or `.txt` files gets no `own-rules` job. It still gets the type and test jobs, and every deploy unit when no package owns the file. A test can read any file by its path or list a folder, which leaves no import, and a deploy unit in `hard-eng.json` states a folder and not the files that it ships. So the program cannot tell that nothing reads the file.
 
+## Design library limits
+
+The job `design` runs for a project whose `hard-eng.json` names screen folders.
+
+**The yes of the person**
+
+- A yes lies in the data folder of the person's machine. A CI runner holds none, so its job names the changes of the library and passes them. `hard-eng decide` and `hard-eng merge` then judge them and refuse with `design-yes-missing`. A merge by the button of the host, or by another tool, is not stopped by this. `hard-eng batch` does not judge it.
+- The yes is for one part on one branch name. A later branch with the same name keeps it.
+- A part is found by its name and language. A part that changes its shape or its looks and keeps its name owes nothing.
+
+**What counts as a part**
+
+- A `.ts` file counts only a value that `styled`, `forwardRef`, `memo` or `lazy` makes. CommonJS exports, a Dart function that returns a widget and a widget of a private class are not parts. Kotlin, Java, Python, Go, Rust, Ruby, PHP, Objective-C and C# files are named as not read.
+- A `export * from` line that names a package is named as not read.
+
+**Pages**
+
+- Only pages of Next, SvelteKit and Astro are judged. Pages of React Router, TanStack Router, Nuxt, Flutter and SwiftUI are not.
+- Slots, intercepting routes and SvelteKit pages that leave their layouts are named as not judged.
+- A page passes when a template stands anywhere in what it imports and draws, also in a branch that never runs. Two templates in one page, and a template that does not fit the page, are not found.
+
+**Only the library styles its parts**
+
+- Judged: a `style` attribute on a part, a `*.module.css` class that a part gets, and a CSS rule for a class that the library styles and puts on a part. Only new lines block, and old ones are not counted.
+- Not judged: utility classes such as those of Tailwind, `styled(Part)` and other styles in scripts, a `style` that is not written out (named), the `sx` and theme settings of a UI kit, `<style>` blocks of Vue, Svelte and Astro, SCSS and Less (named), rules for a tag such as `button`, a theme of Flutter or SwiftUI, and React Native packages.
+- Width, height, margin and position pass, because a page sets them to place a part. Parts made to place others, such as `Box`, `Stack` and `Grid`, take any style.
+- A class that the project also puts on an element of its own is named and not judged.
+- Inside the library folders no style is judged.
+- Two rules of the issue are not built. "One part, one look" needs the project to say what its looks are, and no setting does. "No layer of paint as a method" cannot be told from a dark theme by the text of the rules: both are many rules under one switch at the root. A new paint rule outside the library for a class of a part is a finding under either one.
+
+**`hard-eng parts`**
+
+- The order comes from the words of the job, the name of each part and the first line of the comment above it. It knows English words only, and a part with no comment is found by its name alone.
+
 ## Screen limits
 
 - An animation that never comes to rest is held at one moment. A page that a script keeps changing is refused only when two captures of it are compared: both apps have a digest, or the page is a state of the head.

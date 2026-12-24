@@ -111,3 +111,33 @@ fn an_old_style_and_a_class_that_the_project_uses_itself_do_not_block() -> Fine 
     );
     Ok(())
 }
+
+#[test]
+fn a_sheet_with_words_of_a_tool_is_still_judged_and_a_part_style_in_a_value_is_named() -> Fine {
+    let repo = based("design-style-tool", &folders(), &base_files())?;
+    let globals = format!("{APP}/globals.css");
+    let shop = format!("{APP}/shop/view.tsx");
+    repo.append(
+        &globals,
+        "@import \"tailwindcss\";\n@custom-variant dark (&:is(.dark *));\n@theme inline {\n  --color-ink: #111;\n}\n@layer components {\n  .btn {\n    @apply rounded;\n    color: red;\n  }\n}\n",
+    )?;
+    put(
+        &repo,
+        &shop,
+        &view("    <Button style={look}>buy</Button>\n"),
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{globals}:12 part-style")],
+        "{}",
+        ran.said
+    );
+    assert!(
+        ran.told()
+            .contains("the style of the part Button is not written out"),
+        "{}",
+        ran.said
+    );
+    Ok(())
+}

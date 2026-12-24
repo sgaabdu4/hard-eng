@@ -78,7 +78,7 @@ pub(crate) fn line(node: Node<'_>) -> u32 {
 }
 
 /// Whether the path is one of a test, of a story or of types only, which hold no part of the design.
-fn is_aside(path: &str) -> bool {
+pub(crate) fn is_aside(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     is_test_file(path)
         || name.ends_with("_test.dart")
