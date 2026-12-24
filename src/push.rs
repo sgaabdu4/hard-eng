@@ -148,7 +148,12 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
             "hard-eng push: no branch gets a commit, so nothing is judged".into(),
         ));
     }
-    let full = root.canonicalize().map_err(io)?;
+    let full = root.canonicalize().map_err(|error| {
+        CheckError(format!(
+            "the project folder {} is not in the checked-out files: {error}. Next step: check out a branch that holds it, or, when the project is gone, take its line out of the pre-push hook, {AGAIN}",
+            git::shown(root)
+        ))
+    })?;
     let is_all_new = branches
         .iter()
         .all(|(update, _)| is_none(update.remote_commit));
@@ -163,8 +168,17 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
         passed: true,
         lines: Vec::new(),
     };
+    let mut clean: BTreeMap<(&str, bool), &str> = BTreeMap::new();
     for (update, name) in branches {
-        let judged = push.judge(&Branch { update, name })?;
+        let branch = Branch { update, name };
+        let id = (update.commit, branch.is_proto());
+        let judged = match clean.get(&id) {
+            Some(first) => branch.passed(&format!("the same commit as {first}")),
+            None => push.judge(&branch)?,
+        };
+        if judged.passed {
+            clean.entry(id).or_insert(name);
+        }
         all.passed &= judged.passed;
         all.lines.extend(judged.lines);
     }
@@ -183,7 +197,9 @@ impl Default {
     fn of(root: &Path, remote: &str, is_all_new: bool) -> Result<Self, CheckError> {
         let is_named = git::has_remote(root, remote)?;
         let word = shell_word(Path::new(remote));
-        let step = format!("run `git fetch {word}` and `git remote set-head {word} --auto`");
+        let step = format!(
+            "run `git fetch {word}` and `git remote set-head {word} --auto`. When Git finds no HEAD there, run `git remote set-branches --add {word} <default branch>`, `git fetch {word}` and `git remote set-head {word} <default branch>`,"
+        );
         if is_named {
             if let Some(name) = git::remote_default(root, remote)? {
                 let tip = git::resolve(root, &format!("refs/remotes/{remote}/{name}"));
@@ -198,7 +214,7 @@ impl Default {
             (false, true) => Self::Unknown(step),
             // The address of a remote can hold a password, so it is not printed.
             (false, false) => Self::Unknown(
-                "give the address a name with `git remote add`, run `git fetch` and `git remote set-head <name> --auto`, and push to that name".into(),
+                "give the address a name with `git remote add`, run `git fetch` and `git remote set-head <name> --auto`, and push to that name,".into(),
             ),
         })
     }
@@ -274,7 +290,7 @@ impl Push<'_> {
                     "the remote"
                 };
                 return Ok(Err(format!(
-                    "the default branch of {remote} is not known here, so the changes of this branch are not known. Next step: {step}, {AGAIN}"
+                    "the default branch of {remote} is not known here, so the changes of this branch are not known. Next step: {step} {AGAIN}"
                 )));
             }
         };
@@ -311,7 +327,7 @@ impl Push<'_> {
         }
         let edits = git::edits_between(&self.full, &base.id, &commit)?;
         if edits.is_empty() {
-            return Ok(branch.passed("no file changed since the base"));
+            return self.scanned(branch, &base, &commit, "no file changed since the base");
         }
         if are_documents(&edits, &package_folders(&self.full, &commit)?) {
             let words = "only documents changed, so nothing is verified beyond the secret scan of the added lines";
@@ -357,8 +373,8 @@ impl Push<'_> {
         self.judged_by_scan(branch, folder.path(), &pushed, words)
     }
 
-    /// The scan of what the commits wrote and `HEAD` no longer adds. The stored pass of the secret
-    /// job covers the rest.
+    /// The scan beside a stored pass of the secret job. That job read what `HEAD` adds in the
+    /// project folder, so the scan reads the rest: older versions and files outside that folder.
     fn history(
         &self,
         branch: &Branch<'_>,
@@ -366,12 +382,9 @@ impl Push<'_> {
         commit: &str,
         words: &str,
     ) -> Result<Summary, CheckError> {
-        let steps = Step::of(&self.top, base, commit)?;
-        if matches!(steps.as_slice(), [] | [_]) {
-            return Ok(branch.passed(words));
-        }
-        let judged = written(&self.top, [&Step::whole(base, commit)])?;
-        let mut versions = written(&self.top, &steps)?;
+        let mut judged = written(&self.top, [&Step::whole(base, commit)])?;
+        judged.retain(|version| self.top.join(&version.path).starts_with(&self.full));
+        let mut versions = written(&self.top, &Step::of(&self.top, base, commit)?)?;
         versions.retain(|version| !judged.iter().any(|whole| whole.holds(version)));
         let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-push").map_err(io)?;
         let pushed = Pushed::write(folder.path(), versions)?;
@@ -453,7 +466,7 @@ impl Push<'_> {
             self.workspace(&options, &tree, &dir)?
         };
         if expected.is_empty() {
-            return Ok(branch.passed("no job is owed for this change"));
+            return self.scanned(branch, base, commit, "no job is owed for this change");
         }
         let records = self.records(&expected, &dir, &base.id);
         let named = (self.root != Path::new(".")).then_some(self.root);
@@ -464,7 +477,11 @@ impl Push<'_> {
             .collect();
         if open.is_empty() {
             let words = format!("{} jobs have a stored pass", lines.len());
-            return self.history(branch, base, commit, &words);
+            return if lines.iter().any(|line| line.job == jobs::SECRETS) {
+                self.history(branch, base, commit, &words)
+            } else {
+                self.scanned(branch, base, commit, &words)
+            };
         }
         let mut commands: Vec<String> = Vec::new();
         for line in &open {
