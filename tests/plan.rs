@@ -77,6 +77,7 @@ fn succeeded(repo: &Repo) -> Result<BTreeSet<String>, Box<dyn Error>> {
         "js-lint",
         "switch-offs-added",
         "own-rules",
+        "secrets",
         "js-types",
         "js-test",
         "changed-lines-covered",
@@ -118,7 +119,7 @@ fn a_change_with_no_source_file_expects_only_the_jobs_that_run() -> Result<(), B
     let repo = ready("plan-prose")?;
     fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
     let pairs = listed(&repo)?;
-    let wanted: BTreeSet<String> = ["switch-offs-added", "js-types", "js-test"]
+    let wanted: BTreeSet<String> = ["switch-offs-added", "js-types", "secrets", "js-test"]
         .map(String::from)
         .into();
     assert_eq!(names(&pairs), wanted);

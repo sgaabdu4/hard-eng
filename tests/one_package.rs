@@ -1,5 +1,6 @@
 //! A project with one package has no `workspaces` field: its root is the package.
 
+mod faults;
 mod scratch;
 mod ws;
 
@@ -16,12 +17,13 @@ type Tested = Result<(), Box<dyn Error>>;
 
 const MANIFEST: &str =
     "{\"private\": true, \"type\": \"module\", \"devDependencies\": {\"@types/bun\": \"1.4.5\"}}\n";
-const JOBS: [&str; 7] = [
+const JOBS: [&str; 8] = [
     "js-format",
     "js-lint",
     "js-types",
     "switch-offs-added",
     "own-rules",
+    "secrets",
     "js-test",
     "changed-lines-covered",
 ];
@@ -171,6 +173,7 @@ fn a_root_with_no_source_file_is_no_package() -> Tested {
 
     let several = ws::ready("one-package-all-removed")?;
     to_one_package(&several.root, &one("one-package-all-removed-settings")?)?;
+    faults::store_list(&several.xdg, faults::NONE_KNOWN, 0)?;
     fs::remove_dir_all(several.root.join("packages"))?;
     said(&several, "check", 0)?;
     said(&several, "verify", 0)?;
@@ -187,6 +190,7 @@ fn a_root_with_no_source_file_is_no_package() -> Tested {
 #[test]
 fn source_that_no_package_owns_after_a_change_to_workspaces_is_refused() -> Tested {
     let mut repo = one("one-package-to-workspaces")?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     write(&repo.root, "some.config.ts", "export default {};\n")?;
     commit(&mut repo)?;
     let manifest = MANIFEST.replacen('{', "{\"workspaces\": [\"packages/*\"], ", 1);
@@ -323,6 +327,7 @@ fn to_workspaces(name: &str, base_manifest: Option<&str>) -> Result<Repo, Box<dy
 #[test]
 fn a_change_to_workspaces_judges_every_package() -> Tested {
     let repo = to_workspaces("one-package-widened", Some(MANIFEST))?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     assert!(said(&repo, "check", 0)?.contains("4 packages"));
     assert!(said(&repo, "verify", 0)?.contains("4 packages"));
     repo.edit("tsconfig.base.json", |text| text.replace("[\"bun\"]", "[]"))?;
