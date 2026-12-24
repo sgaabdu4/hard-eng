@@ -169,9 +169,14 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
     assert!(text.contains(&sent), "{text}");
     assert!(text.contains("Nothing was installed"), "{text}");
     let asked = [
+        "github.com",
         "registry.npmjs.org",
         "github.com",
         "registry.npmjs.org",
+        "github.com",
+        "github.com",
+        "github.com",
+        "github.com",
         "github.com",
         "github.com",
     ]
@@ -200,7 +205,7 @@ fn an_issuer_that_the_machine_does_not_name_is_refused() -> Result<(), Box<dyn E
         );
         assert!(!data.join("hard-eng/tools").exists(), "{certificates:?}");
     }
-    assert_eq!(proxy.seen()?.len(), 15);
+    assert_eq!(proxy.seen()?.len(), 30);
     Ok(())
 }
 
@@ -263,8 +268,8 @@ fn a_certificate_file_that_cannot_be_used_in_full_is_refused_by_name_before_any_
         for part in [name, "SSL_CERT_FILE", "Nothing was downloaded", reason] {
             assert!(text.contains(part), "{name} lacks {part:?}: {text}");
         }
-        // One line for each of the five tools and one that names them again.
-        assert!(text.len() < 2_500, "{name} prints file content: {text}");
+        // One line for each of the ten tools and one that names them again.
+        assert!(text.len() < 5_000, "{name} prints file content: {text}");
         for content in ["45, 45, 45", "-----", "67, 69, 82"] {
             assert!(!text.contains(content), "{name} prints {content:?}: {text}");
         }

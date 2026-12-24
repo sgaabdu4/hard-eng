@@ -514,7 +514,215 @@ fn the_types_are_those_of_the_lowest_python_of_the_project() -> Tested {
     );
     write(&repo.root, "pyproject.toml", &settings("==3.12.*"))?;
     said(&repo, "check", 0)?;
-    write(&repo.root, "pyproject.toml", &settings("2.7"))?;
-    has(&said(&repo, "check", 1)?, &["names no lowest version"]);
+    for old in ["2.7", ">=2.7,<3", "new"] {
+        write(&repo.root, "pyproject.toml", &settings(old))?;
+        has(&said(&repo, "check", 1)?, &["names no version of Python 3"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn each_usual_text_of_a_version_gives_an_answer() -> Tested {
+    let project_line = |version: &str| format!("[project]\nrequires-python = \"{version}\"\n");
+    let poetry = |version: &str| format!("[tool.poetry.dependencies]\npython = \"{version}\"\n");
+    let repo = project("types-texts", &[])?;
+    write(&repo.root, "app.py", MATCH)?;
+    // `match` came with 3.10, so a lower version is a finding of the format and the lint job.
+    let old = [
+        project_line(">=3"),
+        project_line("==3.*"),
+        project_line(">=2.7"),
+        project_line(">=2.7, !=3.0.*, !=3.1.*"),
+        poetry("^3.9 || ^3.11"),
+        poetry("~2.7 || ^3.6"),
+        poetry(">=3.8 <4.0"),
+    ];
+    for text in old {
+        write(&repo.root, "pyproject.toml", &text)?;
+        let heard = said(&repo, "check", 1)?;
+        has(&heard, &["app.py:2 "]);
+        assert!(!heard.contains("cannot be trusted"), "{text}: {heard}");
+    }
+    let new = [
+        project_line("<4"),
+        project_line(">=3.99"),
+        poetry("*"),
+        poetry("^3.11 || ^3.12"),
+        poetry(">=3.8,>=3.10"),
+    ];
+    for text in new {
+        write(&repo.root, "pyproject.toml", &text)?;
+        said(&repo, "check", 0)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_started_script_finds_what_its_own_folder_holds_and_a_package_does_not() -> Tested {
+    let helper = "def size() -> int:\n    return 1\n";
+    let files = [
+        ("scripts/helper.py", helper),
+        ("backend/app/__init__.py", ""),
+        ("backend/app/core.py", helper),
+    ];
+    let repo = project("types-started", &files)?;
+    let run = "from helper import size\n\nprint(size())\n";
+    let manage = "from app.core import size\n\nprint(size())\n";
+    write(&repo.root, "scripts/run.py", run)?;
+    write(&repo.root, "backend/manage.py", manage)?;
+    write(&repo.root, "backend/app/views.py", manage)?;
+    said(&repo, "check", 0)?;
+    let wrong = "from helper import size\n\nWIDE: str = size()\n";
+    write(&repo.root, "scripts/run.py", wrong)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["scripts/run.py:3 bad-assignment"],
+    );
+    write(
+        &repo.root,
+        "scripts/run.py",
+        "import nowhere\n\nprint(nowhere)\n",
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["scripts/run.py:1 missing-import"],
+    );
+    write(&repo.root, "scripts/run.py", run)?;
+    write(
+        &repo.root,
+        "backend/app/views.py",
+        "from core import size\n\nprint(size())\n",
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["backend/app/views.py:1 missing-import"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_with_settings_of_a_tool_only_makes_no_project_of_its_folder() -> Tested {
+    let files = [
+        (
+            "pyproject.toml",
+            "[project]\nname = \"a\"\nrequires-python = \">=3.9\"\n",
+        ),
+        ("pkg/__init__.py", ""),
+        ("pkg/sizes.py", TYPED),
+        ("tests/pyproject.toml", "[tool.black]\nline-length = 90\n"),
+    ];
+    let repo = project("types-tool-only", &files)?;
+    let user = "from pkg.sizes import double\n\nprint(double(2))\n";
+    write(&repo.root, "tests/use.py", user)?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn listed_packages_that_are_not_installed_are_told_without_a_lock_file_too() -> Tested {
+    let listed = "[project]\nname = \"a\"\nversion = \"1\"\ndependencies = [\"paint\"]\n";
+    let files = [(".gitignore", ".venv\n"), ("pyproject.toml", listed)];
+    let repo = project("types-listed", &files)?;
+    let user = "from paint import mix\n\nprint(mix(1))\n";
+    write(&repo.root, "app.py", user)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["not installed. Next step: run python3 -m venv .venv"],
+    );
+    install(&repo, "")?;
+    said(&repo, "check", 0)?;
+    // An editable install names the folder from its own place.
+    write(&repo.root, "libs/own.py", TYPED)?;
+    write(
+        &repo.root,
+        "app.py",
+        "from own import double\n\nprint(double(2))\n",
+    )?;
+    has(&said(&repo, "check", 1)?, &["app.py:1 missing-import"]);
+    let list = ".venv/lib/python3.12/site-packages/_own.pth";
+    write(&repo.root, list, "../../../../libs\n")?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn only_whole_words_of_a_comment_switch_a_check_off() -> Tested {
+    let repo = project("lang-words", &[])?;
+    let plain = [
+        "No seconds are shown here.",
+        "no secrets in here",
+        "nosecond",
+        "type: ignored values are left out",
+        "pragma: no covers",
+    ];
+    for words in plain {
+        write(&repo.root, "app.py", &format!("X = 1  # {words}\n"))?;
+        said(&repo, "check", 0)?;
+    }
+    let marks = [
+        "nosec",
+        "nosec B101",
+        "nosecB101",
+        "nosec: B101",
+        "NOSEC",
+        "noqa",
+        "noqa:F401",
+        "type:ignore[misc]",
+        "a reason # type: ignore",
+        "pylint: disable=all",
+        "pylint: skip-file",
+        "pragma: no cover",
+        "pragma no cover",
+        "isort: off",
+        "isort: skip_file",
+        "fmt: off",
+        "fmt:skip",
+    ];
+    for words in marks {
+        write(&repo.root, "app.py", &format!("X = 1  # {words}\n"))?;
+        let heard = said(&repo, "check", 1)?;
+        assert!(heard.contains("app.py:1 switch-off"), "{words}: {heard}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_shell_switch_off_is_seen_behind_another_word_and_inside_a_workflow_step() -> Tested {
+    let old = workflow(
+        "run: |\n          # shellcheck disable=SC2086\n          echo $HOME/$OLD",
+        "ubuntu-latest",
+    );
+    let files = [(".github/workflows/old.yml", old.as_str())];
+    let repo = project("lang-shell-words", &files)?;
+    let hidden = [
+        "shell=bash disable=SC2086",
+        "disable=all",
+        "extended-analysis=false",
+        "source=/dev/null  disable=SC2086",
+    ];
+    for words in hidden {
+        let line = format!("# shellcheck {words}");
+        write(
+            &repo.root,
+            "run.sh",
+            &format!("#!/bin/bash\n{line}\necho hello\n"),
+        )?;
+        let heard = said(&repo, "check", 1)?;
+        assert!(heard.contains("run.sh:2 switch-off"), "{words}: {heard}");
+        fs::remove_file(repo.root.join("run.sh"))?;
+        let step = format!("run: |\n          {line}\n          echo hello");
+        let file = ".github/workflows/tests.yml";
+        write(&repo.root, file, &workflow(&step, "ubuntu-latest"))?;
+        let heard = said(&repo, "check", 1)?;
+        assert!(
+            heard.contains("tests.yml:15 switch-off"),
+            "{words}: {heard}"
+        );
+        assert!(!heard.contains("old.yml"), "{heard}");
+        fs::remove_file(repo.root.join(file))?;
+    }
+    let plain = "#!/bin/bash\n# shellcheck shell=bash\n# the disable= of shellcheck is not used\necho hello\n";
+    write(&repo.root, "run.sh", plain)?;
+    said(&repo, "check", 0)?;
     Ok(())
 }
