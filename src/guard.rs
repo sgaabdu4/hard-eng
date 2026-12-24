@@ -2,9 +2,11 @@ mod git;
 mod host;
 mod options;
 mod shell;
+mod values;
 
 use options::{Argument, Form};
-use shell::{Call, RUN_TIME, Reading, Word};
+use shell::{Call, RUN_TIME, Word};
+use std::cell::OnceCell;
 
 /// Why a command is refused, with the step to take.
 enum Refusal {
@@ -26,6 +28,9 @@ impl Refusal {
 
 /// The first refusal of a shell command. `base` gives the base branch of the project, if it is known.
 pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<String> {
+    let asked = OnceCell::new();
+    let base = &|| asked.get_or_init(base).clone();
+    let mut left = values::MOST;
     let mut texts = vec![command.to_owned()];
     while let Some(text) = texts.pop() {
         let reading = match shell::read(&text) {
@@ -37,10 +42,10 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
         }
         texts.extend(reading.quoted.iter().cloned());
         for call in &reading.calls {
-            if let Some(refusal) = judge(call.clone(), base, &mut texts)
-                && !passes(call.clone(), &reading, 3, base, &mut texts)
-            {
-                return Some(refusal.text());
+            for made in values::calls(&reading, call, &mut left) {
+                if let Some(refusal) = judge(made, base, &mut texts) {
+                    return Some(refusal.text());
+                }
             }
         }
         let mut unread = reading.unread.iter().map(|word| program(word));
@@ -55,41 +60,32 @@ pub fn refusal(command: &str, base: &dyn Fn() -> Option<String>) -> Option<Strin
     None
 }
 
-/// True when no value that the text gives the words of a call is refused.
-fn passes(
-    call: Call,
-    reading: &Reading,
-    depth: usize,
-    base: &dyn Fn() -> Option<String>,
-    texts: &mut Vec<String>,
-) -> bool {
-    let found = call.words.iter().enumerate().find_map(|(at, word)| {
-        let name = word.source.trim_matches('"').strip_prefix('$')?;
-        let name = match name {
-            "@" => format!("@{}", call.function),
-            _ => name.trim_matches(['{', '}']).to_owned(),
-        };
-        Some((at, reading.given.get(&name)?.as_ref()?))
-    });
-    let Some((at, lists)) = found else {
-        return judge(call, base, texts).is_none();
-    };
-    depth > 0
-        && lists.len() < 32
-        && lists.iter().all(|list| {
-            let mut form = call.clone();
-            form.words.splice(at..=at, list.iter().cloned());
-            passes(form, reading, depth - 1, base, texts)
-        })
-}
-
-/// The words of each program that a shell command starts.
+/// The words of each program that a shell command starts, and of a program that only starts it.
 pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
-    let calls = shell::read(command).map(|reading| reading.calls);
-    let words = |call: Call| call.words.into_iter().map(|word| word.text).collect();
-    calls.unwrap_or_default().into_iter().map(words).collect()
+    let mut found = Vec::new();
+    let mut texts = vec![command.to_owned()];
+    while let Some(text) = texts.pop() {
+        let calls = shell::read(&text).map(|reading| reading.calls);
+        for mut call in calls.unwrap_or_default() {
+            let words = |words: &[Word]| words.iter().map(|word| word.text.clone()).collect();
+            found.extend((!call.assignments.is_empty()).then(|| words(&call.assignments)));
+            found.push(words(&call.words));
+            let all = call.words.len();
+            unwrap(&mut call, &mut texts);
+            if call.words.len() < all {
+                found.push(words(&call.words));
+            }
+            if let Some((first, rest)) = call.words.split_first()
+                && SHELLS.contains(&program(&first.text))
+            {
+                texts.extend(shell_text(rest, &call.input));
+            }
+        }
+    }
+    found
 }
 
+const SHELLS: [&str; 4] = ["sh", "bash", "zsh", "dash"];
 const PROGRAMS: [&str; 3] = ["git", "gh", "glab"];
 
 /// The words after those programs that a refusal can follow from.
@@ -115,7 +111,7 @@ fn judge(
         "git" => return git::judge(words, overridden, base),
         "gh" => host::judge("gh", words, &call.input, base),
         "glab" => host::judge("glab", words, &call.input, base),
-        "sh" | "bash" | "zsh" | "dash" => {
+        _ if SHELLS.contains(&name) => {
             texts.extend(shell_text(words, &call.input));
             None
         }

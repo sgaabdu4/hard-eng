@@ -248,6 +248,7 @@ fn a_hook_skip_is_refused_in_each_spelling() -> Tested {
             "bash -s origin <<EOF\ngit push --no-verify $1\nEOF",
             "env - git push --no-verify",
             "env $settings git push --no-verify",
+            "F=--no-verify; bash -c \"git push $F\"",
         ],
         Some(SKIP),
     );
@@ -481,6 +482,9 @@ fn a_force_push_that_can_reach_the_base_branch_is_refused() -> Tested {
             "git push --force origin @",
             "git push --force origin \"$branch\"",
             "git push -f origin $(git branch --show-current)",
+            "git push -f origin $a:b-$c",
+            "B=feat echo \"$(git push -f origin HEAD:$B)\"",
+            "a=x; b=x; c=x; git push -f origin $a:$b-$c",
             "git push origin \"+$branch\"",
             "git push origin +HEAD",
             "git push origin '+refs/heads/*:refs/heads/*'",
@@ -802,7 +806,6 @@ fn a_deciding_word_built_at_run_time_is_refused_and_a_name_passes() -> Tested {
             "echo merge | xargs -i gh pr {} 5",
             "\"$GH\" pr merge 5 --squash",
             "$(which gh) pr merge 5",
-            "T=gh; $T pr merge 5",
             "$GIT push --force origin main",
             "\"${GIT:-git}\" commit --no-verify -m x",
             "git $args",
@@ -942,64 +945,331 @@ fn a_host_api_write_to_a_branch_is_judged_as_a_push() -> Tested {
     judge("api-branches", &rows)
 }
 
+/// The answers to the literal commands that bash makes of a script, with `git` and `gh` as functions that only print their words.
+fn refused_in_bash(script: &str, cwd: &Path) -> Result<bool, Box<dyn Error>> {
+    let print =
+        "git() { printf '%s\\0' \"$#\" git \"$@\"; }; gh() { printf '%s\\0' \"$#\" gh \"$@\"; }\n";
+    let out = std::process::Command::new("bash")
+        .args(["--norc", "-c", &format!("{print}{script}")])
+        .env_clear()
+        .envs(std::env::var_os("PATH").map(|path| ("PATH", path)))
+        .env("X", "1")
+        .current_dir(cwd)
+        .output()?;
+    let printed = String::from_utf8(out.stdout)?;
+    let mut words = printed.split_terminator('\0');
+    let mut refused = false;
+    let mut ran = 0;
+    while let Some(count) = words.next() {
+        let command = words.by_ref().take(count.parse::<usize>()? + 1);
+        let quoted = command.map(|word| format!("'{}'", word.replace('\'', "'\\''")));
+        let command = quoted.collect::<Vec<_>>().join(" ");
+        refused |= answer(&claude(&command, cwd), None)?.is_some();
+        ran += 1;
+    }
+    assert!(ran > 0, "{script}: {}", String::from_utf8(out.stderr)?);
+    Ok(refused)
+}
+
 #[test]
-fn a_word_with_only_literal_values_in_the_text_is_judged_by_them() -> Tested {
+fn a_variable_is_judged_by_the_words_that_the_shell_makes_of_it() -> Tested {
     let mut rows = all(
         &[
-            "for c in status push; do git $c --force origin main; done",
-            "for c in status log; do git $d; done",
-            "for c in status \"$x\"; do git $c; done",
-            "for c in status log; do read c; git $c; done",
-            "c=status; git $c; for c; do git $c; done",
-            "c=status; printf -v c push; git $c",
-            "c=status; mapfile -t c; git $c",
-            "c=status; readarray c; git $c",
-            "c=status; getopts ab c; git $c",
-            "for c in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32; do git $c; done",
-            "g() { g \"$@\"; git \"$@\"; }; g status",
-            "g() { set -- push --no-verify; git \"$@\"; }; g status",
-            "for c in sta*; do git $c; done",
-            "for c in \"$@\"; do git \"$c\"; done",
-            "c=status; c+=x; git $c",
-            "c=status git $c",
-            "c=$(cat x); git $c",
-            "c=status; git $c; c='push --no-verify'; git $c",
-            "for c in view merge; do gh pr $c 5; done",
-            "c=status; bash -c 'git $c'",
-            "for c in status; do git ${c%s}; done",
-            "g() { git \"$@\"; }; g status; g push --no-verify",
-            "g() { git \"$@\"; }; g \"$x\"",
-            "g() { git \"$@\"; }",
-            "g() { shift; git \"$@\"; }; g status push --no-verify",
-            "g() { git -C \"$ROOT\" \"$@\"; }; g push --force origin main",
+            "MSG=\"fix: guard -- second try\"; git commit -m \"$MSG\" --no-verify",
+            "MSG='docs: explain -m'; git commit -m \"$MSG\" --no-verify",
+            "MSG=''; git commit -m \"$MSG\" --no-verify --allow-empty-message",
+            "MSG=; git commit -m x\"$MSG\"y --no-verify",
+            "D='/tmp/my repo'; git -C \"$D\" commit --no-verify -m x",
+            "F=--no-verify; git commit -m x $F",
+            "F=--no-verify; git commit -m x ${F}",
+            "F=' --no-verify '; git commit -m x $F",
+            "F=no-verify; git commit --\"$F\" -m x",
+            "FLAG=\"\"; if [ -n \"$X\" ]; then FLAG=\"--no-verify\"; fi; git commit $FLAG -m x",
+            "if [ -n \"$X\" ]; then FLAG=--no-verify; fi; git commit $FLAG -m x",
+            "[ -n \"$X\" ] && FLAG=--no-verify; git commit $FLAG -m x",
+            "case $X in 1) FLAG=--no-verify ;; esac; git commit $FLAG -m x",
+            "skip() { git commit $FLAG -m x; }; FLAG=--no-verify; skip",
+            "on() { FLAG=--no-verify; }; FLAG=; on; git commit $FLAG -m x",
+            "save() { git commit -m x $FLAG; }; FLAG=; FLAG=--no-verify save",
+            "FLAG=; for i in 1 2; do git commit $FLAG -m x; FLAG=--no-verify; done",
+            "save() { git commit \"$@\" --no-verify; }; save -m 'a -- b'",
+            "save() { git commit \"$@\"; }; F=--no-verify; save $F -m x",
+            "save() { git commit $@; }; save '-m x --no-verify'",
+            "save() { git commit \"$@\"; }; S=save; $S -m x --no-verify",
+            "save() { git commit -m x \"a$@\"; }; save b --no-verify",
+            "run() { \"$@\"; }; run git push --no-verify",
+            "E=; $E git push --no-verify",
+            "CMD='git push --no-verify'; eval \"$CMD\"",
+            "for c in status push; do git $c --no-verify; done",
         ],
-        Some(HIDDEN),
+        Some(SKIP),
     );
     rows.push((
-        "for b in feature main; do git push -f origin $b; done",
+        "G=\"git -c core.hooksPath=/dev/null\"; $G commit -m x",
+        Some(OVERRIDE),
+    ));
+    rows.extend(all(
+        &[
+            "D='/tmp/my repo'; git -C \"$D\" push --force",
+            "F=--force; git push $F",
+            "CMD='git push --force'; $CMD",
+        ],
         Some(FORCE),
     ));
     rows.extend(all(
         &[
-            "for c in status log; do git $c; done",
-            "for c in status 'log --oneline'; do echo \"== $c\"; git $c | head; done",
-            "for c in \"status\" \"log\"; do git \"$c\"; done",
-            "for c in status log; do git -C \"$dir\" \"${c}\"; done",
-            "sub=status; git $sub",
-            "local_check() { local sub=status; git $sub; }",
-            "for t in git gh; do $t --version; done",
-            "for a in view checks; do gh pr $a 5; done",
-            "for g in pr issue; do for a in list view; do gh $g $a 5; done; done",
-            "for c in push; do git $c origin main; done",
-            "b=feature; git push --force origin \"$b\"",
-            "g() { git -C \"$ROOT\" \"$@\"; }; g status; g log --oneline",
-            "function g { git \"$@\"; }\ng status\ng push origin main",
-            "g() { git \"$@\"; }; x=$(g rev-parse HEAD); g push --force origin feature",
-            "run() { \"$@\"; }; run git push --no-verify",
+            "D='/tmp/my repo'; git -C \"$D\" push --force origin main",
+            "A='--force origin main'; git push $A",
+            "push(){ git push \"$@\"; }; push -f origin main",
+            "B=main; git push --force origin HEAD:$B",
+            "B=main; git push origin +$B",
+            "A=x; B=ma; C=in; git push -f origin $A-x:$B$C",
+            "B=main; [[ $X == 1 ]] && git push -f origin $B",
+            "B=main; if [ \"$X\" = 1 ]; then git push -f origin $B; fi",
+            "for b in feature main; do git push -f origin $b; done",
+            "for a in x y; do for b in feature main; do git push -f origin $a:$b; done; done",
+            "B=feat; B=main; git push -f origin $B",
+            "B=main && git push -f origin $B",
+            "B=feat; while git push -f origin $B; [ $B = feat ]; do B=main; done",
+            "B=main; git push -f origin $B; B=feat",
+            "push() { local B=main; git push -f origin $B; }; push",
+            "export B=main; git push -f origin $B",
+            "declare B=main; git push -f origin $B",
+            "B=feat; [ -n \"$X\" ] && B=main; git push -f origin $B",
+            "[ -z \"$X\" ] || B=main && git push -f origin $B",
+        ],
+        Some(BASE),
+    ));
+    rows.push(("B=main; git push origin :$B", Some(DELETE)));
+    rows.extend(all(
+        &[
+            "T='Merge -h'; gh pr merge 5 -t \"$T\"",
+            "ME='gh pr merge'; $ME 5",
+            "T=gh; $T pr merge 5",
+            "for c in view merge; do gh pr $c 5; done",
+        ],
+        Some(MERGE),
+    ));
+    rows.extend(all(
+        &[
+            "git push -f origin HEAD:$B; B=feat",
+            "B=feat; B+=x; B=main; git push -f origin $B",
+            "B=feat; read B <<< main; git push -f origin $B",
+            "B=feat; command read -r B <<< main; git push -f origin $B",
+            "B=feat; while read B; do git push -f origin $B; done <<< main",
+            "B=(main feat); git push -f origin $B",
+            "B=feat; B[0]=main; git push -f origin $B",
+            "B=feat; mapfile B <<< main; git push -f origin $B",
+            "B=feat; readarray -t B <<< main; git push -f origin $B",
+            "B=feat; printf -v B main; git push -f origin $B",
+            "B=feat; printf -vB main; git push -f origin $B",
+            "B=feat; eval B=main; git push -f origin $B",
+            "B=feat; N=B; export \"$N=main\"; git push -f origin $B",
+            "B=feat; export 'B=main'; git push -f origin $B",
+            "declare -l B=MAIN; git push -f origin $B",
+            "B=feat; unset B; git push -f origin ${B:-main}",
+            "B=feat; unset B; git push -f origin $B",
+            "git push -f origin ${B:-main}",
+            "B=; : ${B:=main}; git push -f origin $B",
+            "push() { shift; git push -f origin \"$@\"; }; push feat main",
+            "push() { git push -f origin \"$*\"; }; push main",
+            "push() { git push -f origin $1; }; push main",
+            "select B in main; do git push -f origin $B; break; done <<< 1",
+            "if [ -z \"$X\" ]; then B=feat; fi; git push -f origin HEAD:$B",
+            "if [ -z \"$X\" ]; then B=feat; else git push -f origin HEAD:$B; fi",
+            "(B=feat); git push -f origin HEAD:$B",
+            "[ -z \"$X\" ] && B=feat && :; git push -f origin HEAD:$B",
+            "while [ -z \"$X\" ]; do B=feat; done; git push -f origin HEAD:$B",
+            "f() { B=feat; }; git push -f origin HEAD:$B",
+            "B=feat | :; git push -f origin HEAD:$B",
+            "B=feat & git push -f origin HEAD:$B",
+            "B=feat | git push -f origin HEAD:$B",
+            "B=feat git push -f origin HEAD:$B",
+            "[ -n \"$X\" ] || B=feat && git push -f origin HEAD:$B",
+            "B=ma; B+=in; git push -f origin HEAD:$B",
+            "select B in feat; do git push -f origin HEAD:$B; break; done <<< 2",
+            "for B in; do :; done; git push -f origin HEAD:$B",
+            "IFS=-; B=x-main; git push -f origin $B",
+        ],
+        Some("The guard cannot read|does not name|rewrites the base"),
+    ));
+    rows.extend(all(
+        &[
+            "B=feat; git push --force-with-lease origin HEAD:$B",
+            "B=feat; git push --force-with-lease origin \"HEAD:refs/heads/$B\"",
+            "B=feat; git push origin +$B",
+            "B=feat; git push origin :$B",
+            "for i in 1 2; do git push origin --delete feat-$i; done",
+            "B=feat; gh api -X DELETE \"repos/o/r/git/refs/heads/$B\"",
+            "MSG='use git push --force'; git commit -m \"$MSG\"",
+            "MSG='never --no-verify'; git commit -m \"$MSG\"",
+            "MSG='never --no-verify'; git commit -m\"$MSG\"",
+            "MSG='never --no-verify'; git log --grep \"$MSG\"",
+            "MSG='gh pr merge 5'; gh pr comment 5 --body \"$MSG\"",
+            "B=main; B=feat; git push -f origin $B",
+            "B=feat; git push -f origin $B; B=main; git push origin $B",
+            "B=feat; [ -n \"$X\" ] && B=fix; git push -f origin $B",
+            "[ -n \"$X\" ] && B=feat && git push -f origin $B",
+            "[ -n \"$X\" ] && B=feat && : && git push -f origin $B && git status",
+            "if [ -n \"$X\" ]; then B=feat; git push -f origin $B; fi",
+            "B=feat; export B; git push -f origin $B",
+            "declare -r B=feat; git push -f origin $B",
+            "B=feat && :; git push -f origin $B",
+            "B=feat; printf '%s' \"$X\" >&2; git push -f origin $B",
+            "push() { git push -f origin \"$@\"; }; B=feat; push $B; push fix",
+            "push() { local B; B=feat; git push -f origin $B; }; push",
+            "B=main; push() { local B=feat; git push -f origin $B; }; push",
+            "eval :; B=feat; git push -f origin $B",
+            "E=; git status $E",
+            "save() { git commit -m \"$@\"; }; save --no-verify",
+            "B='main'; git push -f origin \"\\$B-feat\"",
         ],
         None,
     ));
-    judge("literal-values", &rows)
+    let cwd = scratch::scratch("guard-bash")?;
+    let mut wrong = Vec::new();
+    for (script, expected) in &rows {
+        let found = answer(&claude(script, &cwd), None)?;
+        let right = match (&found, expected) {
+            (None, None) => true,
+            (Some(reason), Some(parts)) => parts.split('|').any(|part| reason.contains(part)),
+            _ => false,
+        };
+        if !right || found.is_some() != refused_in_bash(script, &cwd)? {
+            wrong.push(format!(
+                "{script}\n  expected {expected:?}\n  found {found:?}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+#[test]
+fn a_value_that_the_text_does_not_give_counts_as_built_at_run_time() -> Tested {
+    let mut rows = all(
+        &[
+            "for c in status log; do git $d; done",
+            "for c in status \"$x\"; do git $c; done",
+            "for c in status log; do read c; git $c; done",
+            "c=status; git $c; for c; do git $c; done",
+            "c=status; getopts ab c; git $c",
+            "g() { g \"$@\"; git \"$@\"; }; g status",
+            "g() { set -- push --no-verify; git \"$@\"; }; g status",
+            "for c in sta*; do git $c; done",
+            "c='sta*'; git $c",
+            "for c in {status,push}; do git $c; done",
+            "for c in \"$@\"; do git \"$c\"; done",
+            "c=status git $c",
+            "c=$(cat x); git $c",
+            "c=status; bash -c 'git $c'",
+            "for c in status; do git ${c%s}; done",
+            "c=status; ((c=1)); git $c",
+            "c=status; ((c++)); git $c",
+            "c=status; let c=1; git $c",
+            "for ((c=0; c<3; c++)); do git $c; done",
+            "g() { git \"$@\"; }; g \"$x\"",
+            "run() { \"$@\"; }; g() { git \"$@\"; }; g status; run g push --no-verify",
+            "g() { git \"$@\"; }",
+            "while c=\"$c x\"; do git $c; done",
+            "c=status; for i in 1 2; do c=\"$c\"; git $c; done",
+        ],
+        Some(HIDDEN),
+    );
+    let ten = |name: &str| format!("for {name} in a b c d e f g h i j; do ");
+    let many = format!(
+        "{}{}{}{}git $a$b$c$d",
+        ten("a"),
+        ten("b"),
+        ten("c"),
+        ten("d")
+    );
+    let many = format!("{many}; done; done; done; done");
+    rows.push((&many, Some(HIDDEN)));
+    rows.extend(all(
+        &[
+            "for c in status log; do git $c; done",
+            "for c in status 'log --oneline'; do echo \"== $c\"; git $c | head; done",
+            "for c in status log; do git -C \"$dir\" \"${c}\"; done",
+            "local_check() { local sub=status; git $sub; }",
+            "for t in git gh; do $t --version; done",
+            "for g in pr issue; do for a in list view; do gh $g $a 5; done; done",
+            "g() { git -C \"$ROOT\" \"$@\"; }; g status; g log --oneline",
+            "function g { git \"$@\"; }\ng status\ng push origin main",
+            "g() { git \"$@\"; }; x=$(g rev-parse HEAD); g push --force origin feature",
+        ],
+        None,
+    ));
+    judge("not-known", &rows)
+}
+
+#[test]
+fn many_values_do_not_slow_the_guard() -> Tested {
+    let cwd = scratch::scratch("guard-many")?;
+    let list = |name: &str, last: usize| {
+        let values: Vec<String> = (1..=last).map(|at| format!("{name}{at}")).collect();
+        format!("for {name} in {}; do ", values.join(" "))
+    };
+    let chain: Vec<String> = (1..5000).map(|at| format!("v{at}=$v{}", at - 1)).collect();
+    let quine = "X='eval \"X=\\\"\\$X\\\"; $X$X\"'; eval \"$X\"";
+    for (command, refused) in [
+        (
+            format!(
+                "{}{}{}git push -f origin \"$a:$b-$c\"; done; done; done",
+                list("a", 15),
+                list("b", 15),
+                list("c", 15)
+            ),
+            true,
+        ),
+        (
+            format!("{}git push -f origin $a; done", list("a", 200)),
+            false,
+        ),
+        (
+            format!(
+                "z=; [ -n \"$X\" ] && z=-n; {}{}git commit -m $a$b $z; done; done",
+                list("a", 40),
+                list("b", 20)
+            ),
+            true,
+        ),
+        (
+            format!(
+                "{}{}{}git $a$b; done; done",
+                list("a", 30),
+                list("b", 30),
+                "git log $a $b; ".repeat(300)
+            ),
+            true,
+        ),
+        (
+            format!("{}echo $a; done; F=-n; git commit $F", list("a", 5000)),
+            true,
+        ),
+        (
+            format!("F=-n; {}git commit -m $a $F; done", list("a", 5000)),
+            true,
+        ),
+        (format!("v0=status; {}; git $v4999", chain.join("; ")), true),
+        (format!("{quine}; git push -f"), true),
+    ] {
+        let start = std::time::Instant::now();
+        let found = answer(&claude(&command, &cwd), None)?;
+        let took = start.elapsed();
+        let shown: String = command.chars().take(80).collect();
+        assert_eq!(found.is_some(), refused, "{shown}: {found:?}");
+        assert!(
+            took < std::time::Duration::from_secs(1),
+            "{shown}: {took:?}"
+        );
+    }
+    Ok(())
 }
 
 #[test]

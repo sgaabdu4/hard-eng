@@ -1,6 +1,7 @@
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use tree_sitter::Node;
 
 /// Stands in a word for text that the shell builds at run time.
@@ -10,6 +11,14 @@ pub(super) const RUN_TIME: char = '\u{e000}';
 pub(super) struct Word {
     pub text: String,
     pub source: String,
+    /// The text again with its variables; none for a word without them.
+    pub parts: Vec<Part>,
+}
+
+#[derive(Debug, Clone)]
+pub(super) enum Part {
+    Text(String),
+    Variable { name: String, quoted: bool },
 }
 
 impl Word {
@@ -17,6 +26,24 @@ impl Word {
         Word {
             text: text.to_owned(),
             source: text.to_owned(),
+            parts: Vec::new(),
+        }
+    }
+
+    pub(super) fn with(&self, text: String) -> Word {
+        Word {
+            text,
+            source: self.source.clone(),
+            parts: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, other: Word) {
+        self.text.push_str(&other.text);
+        if other.parts.is_empty() {
+            self.parts.push(Part::Text(other.text));
+        } else {
+            self.parts.extend(other.parts);
         }
     }
 
@@ -34,8 +61,16 @@ pub(super) struct Call {
     pub assignments: Vec<Word>,
     pub words: Vec<Word>,
     pub input: Vec<Word>,
-    /// The name of the function that the call stands in.
-    pub function: String,
+    pub at: usize,
+}
+
+#[derive(Debug)]
+pub(super) struct Assigned {
+    pub name: String,
+    pub at: usize,
+    /// Where the shell comes only after this place.
+    pub holds: Range<usize>,
+    pub values: Vec<String>,
 }
 
 #[derive(Debug, Default)]
@@ -47,8 +82,31 @@ pub(super) struct Reading {
     pub unread: Vec<String>,
     /// Commands in backticks that the grammar leaves in the text of a here-document.
     pub quoted: Vec<String>,
-    /// The words that the text gives `$name`, or as `@name` the `"$@"` of a function; none when it does not give them all.
-    pub given: HashMap<String, Option<Vec<Vec<Word>>>>,
+    pub assigned: Vec<Assigned>,
+    /// Variables that more than plain assignments set, `*` for all, and `@name` for the words of a function.
+    pub unfollowed: HashSet<String>,
+    functions: Vec<(Range<usize>, String)>,
+    loops: Vec<Range<usize>>,
+}
+
+impl Reading {
+    /// The function around a place.
+    pub(super) fn function(&self, at: usize) -> Option<&str> {
+        let around = self
+            .functions
+            .iter()
+            .rfind(|(range, _)| range.contains(&at));
+        around.map(|(_, name)| name.as_str())
+    }
+
+    pub(super) fn is_function(&self, name: &str) -> bool {
+        self.functions.iter().any(|(_, function)| function == name)
+    }
+
+    /// True where the shell can come again after a later place.
+    pub(super) fn repeats(&self, at: usize) -> bool {
+        self.function(at).is_some() || self.loops.iter().any(|range| range.contains(&at))
+    }
 }
 
 const LITERALS: [&str; 16] = [
@@ -103,6 +161,43 @@ pub(super) fn read(source: &str) -> Result<Reading, String> {
     Ok(reader.reading)
 }
 
+/// The end of the part that the shell reaches only when `node` has run.
+fn holds_until(mut node: Node<'_>) -> usize {
+    let comes =
+        |node: Node<'_>, sign: &str| node.next_sibling().is_some_and(|next| next.kind() == sign);
+    while let Some(above) = node.parent() {
+        let is_first = above.child(0) == Some(node);
+        let is_and = above.child(1).is_some_and(|sign| sign.kind() == "&&");
+        match above.kind() {
+            _ if comes(node, "&") => return 0,
+            "compound_statement"
+            | "redirected_statement"
+            | "negated_command"
+            | "declaration_command"
+            | "variable_assignments" => {}
+            "list" if is_first => {}
+            "list" if is_and => {
+                let mut last = above;
+                while comes(last, "&&")
+                    && let Some(next) = last.parent()
+                {
+                    last = next;
+                }
+                return last.end_byte();
+            }
+            "list" | "pipeline" | "command" => return 0,
+            "if_statement" => {
+                let mut after = std::iter::successors(Some(node), Node::next_sibling);
+                let other = after.find(|next| matches!(next.kind(), "elif_clause" | "else_clause"));
+                return other.map_or(above.end_byte(), |other| other.start_byte());
+            }
+            _ => return above.end_byte(),
+        }
+        node = above;
+    }
+    usize::MAX
+}
+
 fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.children(&mut node.walk()).collect()
 }
@@ -119,31 +214,70 @@ impl Reader<'_> {
             "command" => self.command(node),
             "redirected_statement" => self.redirected(node),
             "for_statement" => {
-                let mut values = children(node);
-                values.retain(|part| LITERALS.contains(&part.kind()));
-                if values.is_empty() {
-                    self.assigns(node.child(1), None);
-                }
-                for value in values {
-                    self.assigns(node.child(1), Some(value));
+                self.reading.loops.push(node.byte_range());
+                let mut parts = children(node);
+                let is_list = node.child(0).is_some_and(|word| word.kind() == "for")
+                    && parts.iter().any(|part| part.kind() == "in");
+                parts.retain(|part| LITERALS.contains(&part.kind()));
+                let values = parts.into_iter().map(|part| self.word(part).text);
+                let values = values.map(|text| {
+                    let is_plain = !text.contains(['*', '?', '[', '{', RUN_TIME]);
+                    if is_plain { text } else { RUN_TIME.to_string() }
+                });
+                let values = is_list.then(|| values.collect());
+                self.assign(node.child(1), node.child(1), values);
+            }
+            "while_statement" | "c_style_for_statement" => {
+                self.reading.loops.push(node.byte_range());
+            }
+            "function_definition" => {
+                let name = node.child_by_field_name("name");
+                let name = name.map_or_else(String::new, |name| self.word(name).text);
+                self.reading.functions.push((node.byte_range(), name));
+            }
+            "expansion" | "binary_expression" | "unary_expression" | "postfix_expression" => {
+                let source = self.slice(node.start_byte(), node.end_byte());
+                if ["=", "++", "--"].iter().any(|sign| source.contains(sign)) {
+                    let name = children(node).into_iter().find(Node::is_named);
+                    let is_name = |name: &Node<'_>| {
+                        name.kind() != "simple_expansion" && name.kind() != "string"
+                    };
+                    self.assign(name.filter(is_name), None, None);
                 }
             }
             "variable_assignment" => {
+                let is_plain = node.child(1).is_some_and(|sign| sign.kind() == "=");
+                let value = node.child(2).map(|value| self.word(value).text);
+                let values = is_plain.then(|| vec![value.unwrap_or_default()]);
+                self.assign(node.child(0), Some(node), values);
                 if node.parent().is_none_or(|above| above.kind() != "command") {
-                    let whole = node.child(1).is_some_and(|part| part.kind() == "=");
-                    self.assigns(node.child(0), node.child(2).filter(|_| whole));
                     let assignment = self.assignment(node);
                     self.reading.kept.push(assignment);
                 }
             }
             "declaration_command" => {
-                for part in children(node)
+                let parts: Vec<_> = children(node)
                     .into_iter()
-                    .filter(|part| LITERALS.contains(&part.kind()))
-                {
-                    let word = self.word(part);
-                    self.reading.kept.push(word);
+                    .map(|part| (part, self.word(part)))
+                    .collect();
+                let shapes = |word: &Word| {
+                    word.text.starts_with('-') && !["-r", "-x", "-g"].contains(&&*word.text)
+                };
+                let changes = parts.iter().any(|(_, word)| shapes(word));
+                for (part, word) in parts {
+                    let is_word = LITERALS.contains(&part.kind());
+                    if changes || is_word && word.text.contains('=') {
+                        self.unfollow(&word.text);
+                    }
+                    if is_word {
+                        self.reading.kept.push(word);
+                    }
                 }
+            }
+            "unset_command" => {
+                let names = children(node).into_iter().map(|name| self.word(name).text);
+                let names: Vec<String> = names.collect();
+                names.iter().for_each(|name| self.unfollow(name));
             }
             "heredoc_redirect" => self.backticks(node),
             _ if node.is_error() => self.unread(node),
@@ -151,29 +285,73 @@ impl Reader<'_> {
         }
     }
 
-    fn gives(&mut self, name: String, words: Option<Vec<Word>>) {
-        let known = self.reading.given.entry(name);
-        let known = known.or_insert_with(|| Some(Vec::new()));
-        match (known.as_mut(), words) {
-            (Some(known), Some(words)) => known.push(words),
-            _ => *known = None,
+    /// Notes the values that a variable gets at a place; none when the text does not give them.
+    fn assign(
+        &mut self,
+        name: Option<Node<'_>>,
+        at: Option<Node<'_>>,
+        values: Option<Vec<String>>,
+    ) {
+        let name = name.map_or_else(String::new, |name| self.word(name).text);
+        match (at, values) {
+            (Some(at), Some(values)) if name != "IFS" && !name.contains('[') => {
+                self.reading.assigned.push(Assigned {
+                    name,
+                    at: at.start_byte(),
+                    holds: at.end_byte()..holds_until(at),
+                    values,
+                });
+            }
+            _ => self.unfollow(&name),
         }
     }
 
-    fn assigns(&mut self, name: Option<Node<'_>>, value: Option<Node<'_>>) {
-        let value = value.map(|value| self.word(value).text);
-        let literal = value.filter(|text| !text.contains([RUN_TIME, '*', '?', '[', '{']));
-        let words = literal.map(|text| text.split_whitespace().map(Word::plain).collect());
-        let name = name.map_or_else(String::new, |name| self.word(name).text);
-        self.gives(name, words);
+    /// Takes the names at the start of `text`, or each name when the splitting of words changes.
+    fn unfollow(&mut self, text: &str) {
+        let mut name = text.trim_start_matches("-v").split(['=', '[', '+', '-']);
+        let name = name.next().unwrap_or_default();
+        let name = if name == "IFS" || name.contains(RUN_TIME) {
+            "*"
+        } else {
+            name
+        };
+        self.reading.unfollowed.insert(name.to_owned());
+    }
+
+    /// Notes the variables that a command of the shell sets.
+    fn sets(&mut self, node: Node<'_>, words: &[Word]) {
+        let starts = |word: &&Word| ["builtin", "command"].contains(&&*word.text);
+        let mut words = words.iter().skip_while(starts);
+        match words.next().map(|first| &*first.text) {
+            Some("read" | "mapfile" | "readarray" | "getopts" | "printf" | "let") => {
+                let words = words.filter(|word| word.is_known());
+                words.for_each(|word| self.unfollow(&word.text));
+            }
+            Some("eval" | "source" | ".") => self.reading.assigned.push(Assigned {
+                name: "*".into(),
+                at: node.start_byte(),
+                holds: 0..0,
+                values: vec![RUN_TIME.to_string()],
+            }),
+            Some("shift" | "set") => {
+                let function = self.reading.function(node.start_byte());
+                let name = format!("@{}", function.unwrap_or_default());
+                self.reading.unfollowed.insert(name);
+            }
+            _ => {}
+        }
     }
 
     fn command(&mut self, node: Node<'_>) {
-        let mut call = Call::default();
         let mut at = node.start_byte();
+        let mut call = Call {
+            at,
+            ..Call::default()
+        };
         let mut torn = false;
         for part in children(node) {
             self.dropped(at, part.start_byte(), &mut call);
+            let is_torn_off = at == part.start_byte();
             at = part.end_byte();
             if part.is_error() {
                 torn = true;
@@ -187,35 +365,29 @@ impl Reader<'_> {
                 "variable_assignment" => call.assignments.push(self.assignment(part)),
                 "file_redirect" | "herestring_redirect" => self.redirect(part, &mut call),
                 "subshell" | "comment" => {}
-                _ => call.words.push(self.word(part)),
+                _ => {
+                    // The grammar makes two words of `$a:$b-$c`.
+                    let last = call.words.pop_if(|_| is_torn_off);
+                    let whole = last.map(|last| last.with(format!("{}{RUN_TIME}", last.text)));
+                    call.words.push(whole.unwrap_or_else(|| self.word(part)));
+                }
             }
         }
         if let Some(added) = self.added.remove(&node.id()) {
             call.words.extend(added.words);
             call.input.extend(added.input);
         }
-        let mut above = node.parent();
-        while let Some(outer) = above.filter(|outer| outer.kind() != "function_definition") {
-            above = outer.parent();
-        }
-        let name = above.and_then(|function| function.child_by_field_name("name"));
-        call.function = name.map_or_else(String::new, |name| self.word(name).text);
-        let mut words = call.words.iter().cloned();
-        let first = words.next().unwrap_or_default().text;
-        match &*first {
-            "read" | "mapfile" | "readarray" | "getopts" | "printf" => {
-                words.for_each(|word| self.gives(word.text, None));
-            }
-            "shift" | "set" => self.gives(format!("@{}", call.function), None),
-            _ => self.gives(format!("@{first}"), Some(words.collect())),
-        }
+        self.sets(node, &call.words);
         self.reading.calls.push(call);
     }
 
     fn redirected(&mut self, node: Node<'_>) {
-        let mut added = Call::default();
-        let mut body = None;
         let mut at = node.start_byte();
+        let mut added = Call {
+            at,
+            ..Call::default()
+        };
+        let mut body = None;
         for part in children(node) {
             self.dropped(at, part.start_byte(), &mut added);
             at = part.end_byte();
@@ -313,13 +485,11 @@ impl Reader<'_> {
     }
 
     fn assignment(&self, node: Node<'_>) -> Word {
-        let mut word = Word {
-            text: String::new(),
-            source: self.slice(node.start_byte(), node.end_byte()).to_owned(),
-        };
+        let mut word = Word::default();
         for part in children(node) {
-            word.text.push_str(&self.word(part).text);
+            word.add(self.word(part));
         }
+        word.source = self.slice(node.start_byte(), node.end_byte()).to_owned();
         word
     }
 
@@ -349,52 +519,63 @@ impl Reader<'_> {
 
     fn word(&self, node: Node<'_>) -> Word {
         let source = self.slice(node.start_byte(), node.end_byte());
-        let text = match node.kind() {
-            "word" | "variable_name" | "subscript" => unescaped(source, None),
-            "raw_string" => within(source, "'", "'").to_owned(),
-            "ansi_c_string" => ansi(within(source, "$'", "'")),
+        let mut word = match node.kind() {
+            "word" | "variable_name" | "subscript" => Word::plain(&unescaped(source, None)),
+            "raw_string" => Word::plain(within(source, "'", "'")),
+            "ansi_c_string" => Word::plain(&ansi(within(source, "$'", "'"))),
             "string" => self.joined(node, Some("\"$`\\")),
             "heredoc_body" => self.joined(node, Some("$`\\")),
             "translated_string" | "command_name" | "concatenation" => self.joined(node, None),
-            "number" if node.child_count() == 0 => source.to_owned(),
-            "simple_expansion"
-            | "expansion"
-            | "command_substitution"
+            "simple_expansion" | "expansion" => self.variable(node, source),
+            "number" if node.child_count() == 0 => Word::plain(source),
+            "command_substitution"
             | "process_substitution"
             | "arithmetic_expansion"
             | "brace_expression"
             | "array"
-            | "number" => RUN_TIME.to_string(),
-            "``" => String::new(),
-            _ => source.to_owned(),
+            | "number" => Word::plain(&RUN_TIME.to_string()),
+            "``" => Word::default(),
+            _ => Word::plain(source),
         };
-        Word {
-            text,
-            source: source.to_owned(),
+        word.source = source.to_owned();
+        word
+    }
+
+    fn variable(&self, node: Node<'_>, source: &str) -> Word {
+        let mut word = Word::plain(&RUN_TIME.to_string());
+        let name = source.strip_prefix('$').unwrap_or_default();
+        let name = within(name, "{", "}");
+        if name == "@" || name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            let above = node.parent().map_or("", |above| above.kind());
+            word.parts.push(Part::Variable {
+                name: name.to_owned(),
+                quoted: matches!(above, "string" | "heredoc_body"),
+            });
         }
+        word
     }
 
     /// The parts of a word, with the text between them that the grammar gives no node.
-    fn joined(&self, node: Node<'_>, quoted: Option<&str>) -> String {
-        let mut text = String::new();
+    fn joined(&self, node: Node<'_>, quoted: Option<&str>) -> Word {
+        let mut word = Word::default();
         let mut at = node.start_byte();
+        let plain = |from: usize, to: usize, word: &mut Word| {
+            if from < to {
+                word.add(Word::plain(&unescaped(self.slice(from, to), quoted)));
+            }
+        };
         for part in children(node) {
-            text.push_str(&unescaped(self.slice(at, part.start_byte()), quoted));
+            plain(at, part.start_byte(), &mut word);
+            at = part.end_byte();
             match part.kind() {
                 "\"" => {}
                 "$" if node.kind() == "translated_string" => {}
-                "string_content" | "heredoc_content" => {
-                    text.push_str(&unescaped(
-                        self.slice(part.start_byte(), part.end_byte()),
-                        quoted,
-                    ));
-                }
-                _ => text.push_str(&self.word(part).text),
+                "string_content" | "heredoc_content" => plain(part.start_byte(), at, &mut word),
+                _ => word.add(self.word(part)),
             }
-            at = part.end_byte();
         }
-        text.push_str(&unescaped(self.slice(at, node.end_byte()), quoted));
-        text
+        plain(at, node.end_byte(), &mut word);
+        word
     }
 }
 

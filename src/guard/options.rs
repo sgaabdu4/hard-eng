@@ -69,13 +69,7 @@ fn long(
         .any(|full| *full == name || form.short_forms && name.len() > 2 && full.starts_with(name));
     let name = format!("--{name}");
     let (value, used) = match (value, next) {
-        (Some(value), _) => {
-            let value = Word {
-                text: value.to_owned(),
-                source: word.source.clone(),
-            };
-            (Some(value), false)
-        }
+        (Some(value), _) => (Some(word.with(value.to_owned())), false),
         (None, Some(next)) if takes => (Some(next.clone()), true),
         _ => (None, false),
     };
@@ -105,10 +99,7 @@ fn group(word: &Word, next: Option<&Word>, form: Form, found: &mut Vec<Argument>
             let value = if used {
                 next.cloned().unwrap_or_default()
             } else {
-                Word {
-                    text: rest.strip_prefix('=').unwrap_or(rest).to_owned(),
-                    source: word.source.clone(),
-                }
+                word.with(rest.strip_prefix('=').unwrap_or(rest).to_owned())
             };
             found.push(Argument::Value(name, value));
             return used;
