@@ -146,3 +146,25 @@ fn a_process_that_left_the_group_and_holds_the_output_does_not_hold_the_job() ->
     assert!(begun.elapsed() < Duration::from_secs(30));
     Ok(())
 }
+
+#[test]
+fn a_tool_that_the_system_killed_is_told_with_its_memory_its_workers_and_the_failed_tests() -> Test {
+    let lease = limited(60, 60, 60);
+    let ended = lease.output(shell("echo '(fail) one > adds'; echo '(pass) two'; kill -9 $$"))?;
+    let told = killed("js-test", 4, 3 << 20, &ended).ok_or("not told")?;
+    for part in [
+        "js-test: signal 9 ended a tool",
+        "4 worker(s)",
+        "3072 MiB",
+        "Next step: ",
+        "failed before that: one > adds",
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+    assert!(!told.contains("two"), "{told}");
+    let unknown = killed("js-test", 4, 0, &ended).ok_or("not told")?;
+    assert!(!unknown.contains("MiB"), "{unknown}");
+    let red = lease.output(shell("echo '(fail) one'; exit 1"))?;
+    assert_eq!(killed("js-test", 4, 0, &red), None);
+    Ok(())
+}
