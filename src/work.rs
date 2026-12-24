@@ -2,6 +2,7 @@ use crate::bunfig;
 use crate::foreign;
 use crate::git::{self, Change, Passed};
 use crate::graph::{self, Cause, Pick};
+use crate::languages;
 use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer};
 use crate::report::Outcome;
 use crate::tools::sha256_hex;
@@ -236,6 +237,7 @@ impl Loaded {
             &self.known_packages(),
             &self.untyped,
             &self.dart,
+            &languages::untested(self),
         );
         lines.extend(self.unread_bunfigs());
         lines.extend(self.dart.unjudged(&self.changes));

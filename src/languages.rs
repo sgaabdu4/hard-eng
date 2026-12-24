@@ -1,6 +1,7 @@
 //! The jobs of `check` for Python, shell scripts and workflow files. Each one starts a pinned program and reads its own report.
 
 mod python;
+mod python_tests;
 mod python_types;
 mod python_version;
 mod shell;
@@ -13,7 +14,7 @@ use crate::jobs;
 use crate::owed::Why;
 use crate::report::{Location, Outcome};
 use crate::supply::{self, Answer};
-use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
+use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -319,6 +320,20 @@ fn answer(run: &Run<'_>, kind: &Kind) -> Result<Answer, CheckError> {
             (kind.start)(run, &files, &mut tools)
         })?
     };
+    Ok(Answer::Done {
+        job: answer_of(run.root, run.dir, kind.job, &told, &files.judged)?,
+        hit: false,
+        note: files.note(kind.job),
+    })
+}
+
+fn answer_of(
+    root: &Path,
+    dir: &Path,
+    name: &'static str,
+    told: &Told,
+    files: &[String],
+) -> Result<Job, CheckError> {
     let findings: Vec<Value> = told
         .findings
         .iter()
@@ -332,25 +347,40 @@ fn answer(run: &Run<'_>, kind: &Kind) -> Result<Answer, CheckError> {
         })
         .collect();
     let body = json!({
-        "files": files.judged,
+        "files": files,
         "findings": findings,
         "fault": told.fault,
         "reports": told.reports,
     })
     .to_string();
-    let evidence = run.dir.join(format!("{}.evidence.json", kind.job));
+    let evidence = dir.join(format!("{name}.evidence.json"));
     fs::write(&evidence, &body).map_err(io)?;
-    Ok(Answer::Done {
-        job: Job {
-            name: kind.job,
-            outcome: told.outcome(),
-            skipped: false,
-            evidence,
-            inputs: identity(run.root, kind.job, &[body], &files.judged),
-        },
-        hit: false,
-        note: files.note(kind.job),
+    Ok(Job {
+        name,
+        outcome: told.outcome(),
+        skipped: false,
+        evidence,
+        inputs: identity(root, name, &[body], files),
     })
+}
+
+/// The jobs of `verify` that this change needs.
+pub(crate) fn wanted_tests(loaded: &Loaded) -> Vec<&'static str> {
+    python_tests::wanted(loaded)
+}
+
+/// The changed Python files that no job of `verify` reads.
+pub(crate) fn untested(loaded: &Loaded) -> BTreeSet<String> {
+    python_tests::untested(loaded)
+}
+
+/// Runs the tests of the languages in this module.
+pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<Vec<Job>, CheckError> {
+    if wanted_tests(loaded).is_empty() {
+        return Ok(Vec::new());
+    }
+    let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
+    python_tests::run(loaded, dir, &added)
 }
 
 /// `hard-eng format` repairs a finding of this job.
