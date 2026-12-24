@@ -1,0 +1,558 @@
+mod scratch;
+mod support;
+mod ws;
+
+use serde_json::{Value, json};
+use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use support::write;
+use ws::{program, text};
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const ASKED: &str = "The orders page is ugly.\nShow me something  totally different.";
+const QUOTE: &str = "show me something totally different";
+const QUESTION: &str = "Do you want a free redesign mockup?";
+
+#[derive(Debug, PartialEq)]
+enum Reply {
+    Nothing,
+    Note(String),
+    Refused(String),
+}
+
+fn hook(cwd: &Path, input: &Value) -> Result<Reply, Box<dyn Error>> {
+    let mut child = program()?
+        .arg("hook")
+        .current_dir(cwd)
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    stdin.write_all(input.to_string().as_bytes())?;
+    drop(stdin);
+    let out = child.wait_with_output()?;
+    assert_eq!(out.status.code(), Some(0), "{input}: {}", text(&out.stderr));
+    assert_eq!(text(&out.stderr), "", "{input}");
+    if out.stdout.is_empty() {
+        return Ok(Reply::Nothing);
+    }
+    let reply: Value = serde_json::from_slice(&out.stdout)?;
+    let own = &reply["hookSpecificOutput"];
+    assert_eq!(own["hookEventName"], "PreToolUse", "{reply}");
+    if own["permissionDecision"] == "deny" {
+        let reason = own["permissionDecisionReason"]
+            .as_str()
+            .ok_or("no reason")?;
+        return Ok(Reply::Refused(reason.to_owned()));
+    }
+    assert!(own.get("permissionDecision").is_none(), "{reply}");
+    let note = own["additionalContext"].as_str().ok_or("no note")?;
+    Ok(Reply::Note(note.to_owned()))
+}
+
+fn event(cwd: &Path, tool: &str, tool_input: Value, transcript: Option<&Path>) -> Value {
+    json!({
+        "session_id": "session-mockup",
+        "transcript_path": transcript,
+        "cwd": cwd,
+        "permission_mode": "default",
+        "hook_event_name": "PreToolUse",
+        "tool_name": tool,
+        "tool_input": tool_input,
+    })
+}
+
+fn is_rule(reply: &Reply) -> bool {
+    matches!(reply, Reply::Note(note)
+        if note.contains("do not publish a hand-made mock")
+            && note.contains("`<!-- redesign: \"their words\" -->`"))
+}
+
+fn is_free(reply: &Reply) -> bool {
+    matches!(reply, Reply::Note(note)
+        if !note.contains("do not publish a hand-made mock")
+            && note.contains("real components")
+            && note.contains("before and after"))
+}
+
+fn is_refused(reply: &Reply) -> bool {
+    matches!(reply, Reply::Refused(reason)
+        if reason.contains("redesign") && reason.contains("Next step: "))
+}
+
+fn typed(words: &str) -> Value {
+    json!({ "type": "user", "message": { "role": "user", "content": words } })
+}
+
+/// A user row with further fields, such as the marks of a client.
+fn marked(words: &str, mark: &str, value: Value) -> Value {
+    let mut row = typed(words);
+    row[mark] = value;
+    row
+}
+
+fn blocks(parts: &[&str]) -> Value {
+    let parts: Vec<Value> = parts
+        .iter()
+        .map(|part| json!({ "type": "text", "text": part }))
+        .collect();
+    json!({ "type": "user", "message": { "role": "user", "content": parts } })
+}
+
+fn said(id: &str, words: &str) -> Value {
+    json!({ "type": "assistant", "message": { "id": id, "content": [{ "type": "text", "text": words }] } })
+}
+
+fn called(name: &str, input: Value) -> Value {
+    json!({ "type": "assistant", "message": { "id": "m-call", "content": [
+        { "type": "tool_use", "id": "t1", "name": name, "input": input },
+    ] } })
+}
+
+fn returned(content: &str) -> Value {
+    json!({ "type": "user", "message": { "role": "user", "content": [
+        { "type": "tool_result", "tool_use_id": "t1", "content": content },
+    ] } })
+}
+
+/// The call of a question tool and the row with the answer of the person.
+fn dialog(tool: &str, question: &str, answer: &str) -> Vec<Value> {
+    let mut result = returned("answered");
+    result["toolUseResult"] = json!({ "answers": { question: answer } });
+    vec![
+        called(tool, json!({ "questions": [{ "question": question }] })),
+        result,
+    ]
+}
+
+fn chat(question: &str, answer: &str) -> Vec<Value> {
+    vec![said("m1", question), typed(answer)]
+}
+
+fn queued(words: &str, mode: &str) -> Value {
+    json!({ "type": "attachment", "attachment": {
+        "type": "queued_command", "commandMode": mode, "prompt": words,
+    } })
+}
+
+fn command(words: &str) -> String {
+    format!(
+        "<command-message>he-plan</command-message>\n<command-name>/he-plan</command-name>\n<command-args>{words}</command-args>"
+    )
+}
+
+fn page(dir: &Path, line: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let body = format!("<title>Mockup</title>\n{line}\n<p>Orders</p>\n");
+    write(dir, "mock.html", &body)?;
+    Ok(dir.join("mock.html"))
+}
+
+fn log(dir: &Path, rows: &[Value]) -> Result<PathBuf, Box<dyn Error>> {
+    let lines: String = rows.iter().map(|row| format!("{row}\n")).collect();
+    write(dir, "session.jsonl", &lines)?;
+    Ok(dir.join("session.jsonl"))
+}
+
+/// What the hook answers to a page that quotes `quote`, in a session with these rows.
+fn published(dir: &Path, quote: &str, rows: &[Value]) -> Result<Reply, Box<dyn Error>> {
+    let file = page(dir, &format!("<!-- redesign: \"{quote}\" -->"))?;
+    let session = log(dir, rows)?;
+    let input = json!({ "file_path": file });
+    hook(dir, &event(dir, "Artifact", input, Some(&session)))
+}
+
+#[test]
+fn each_publish_and_quickstart_of_a_page_gets_the_short_note_of_the_rule() -> Tested {
+    let dir = scratch::scratch("mockup-note")?;
+    let file = page(&dir, "<p>No claim here</p>")?;
+    for input in [
+        json!({ "file_path": file, "icon": "layout" }),
+        json!({ "action": "publish", "file_path": file, "url": "https://claude.ai/artifact/x" }),
+        json!({ "action": "publish", "file_path": "mock.html" }),
+        json!({ "action": "quickstart", "intent": "other", "design_systems": false }),
+        json!({ "action": "publish", "files": [] }),
+        json!({ "action": 5 }),
+        json!("mock.html"),
+    ] {
+        let reply = hook(&dir, &event(&dir, "Artifact", input.clone(), None))?;
+        assert!(is_rule(&reply), "{input}: {reply:?}");
+    }
+    let mut helper = event(&dir, "Artifact", json!({ "file_path": file }), None);
+    helper["agent_id"] = json!("worker");
+    assert!(is_rule(&hook(&dir, &helper)?));
+    Ok(())
+}
+
+#[test]
+fn another_action_and_another_tool_get_no_answer() -> Tested {
+    let dir = scratch::scratch("mockup-other")?;
+    let file = page(&dir, "<!-- redesign: \"never typed by anyone\" -->")?;
+    for (tool, input) in [
+        (
+            "Artifact",
+            json!({ "action": "read", "url": "https://claude.ai/artifact/x" }),
+        ),
+        ("Artifact", json!({ "action": "list" })),
+        ("Write", json!({ "file_path": file, "content": "x" })),
+        ("Read", json!({ "file_path": file })),
+    ] {
+        let reply = hook(&dir, &event(&dir, tool, input, None))?;
+        assert_eq!(reply, Reply::Nothing, "{tool}");
+    }
+    Ok(())
+}
+
+#[test]
+fn words_that_the_person_typed_allow_a_free_mockup() -> Tested {
+    let dir = scratch::scratch("mockup-typed")?;
+    let long = |words: &str| vec![typed(words)];
+    let rows: Vec<(&str, &str, Vec<Value>)> = vec![
+        ("typed", QUOTE, long(ASKED)),
+        (
+            "other line break",
+            "Show me something\ntotally different.",
+            vec![typed("Hello"), typed(ASKED)],
+        ),
+        (
+            "blocks beside a tag of the client",
+            QUOTE,
+            vec![blocks(&["<ide_selection>a line</ide_selection>", ASKED])],
+        ),
+        ("queued", QUOTE, vec![queued(ASKED, "prompt")]),
+        (
+            "marked as human",
+            QUOTE,
+            vec![marked(ASKED, "origin", json!({ "kind": "human" }))],
+        ),
+        (
+            "markup of the person",
+            QUOTE,
+            long(&format!("<div> {ASKED}")),
+        ),
+        (
+            "forwarded to a helper afterwards",
+            QUOTE,
+            vec![typed(ASKED), called("Agent", json!({ "prompt": ASKED }))],
+        ),
+        ("after a slash command", QUOTE, long(&command(ASKED))),
+        (
+            "dialog answer",
+            "a free new look",
+            dialog("AskUserQuestion", "Small change?", "No, a free new look"),
+        ),
+        (
+            "yes",
+            "yes",
+            dialog("AskUserQuestion", QUESTION, "Yes, please"),
+        ),
+        (
+            "yes with a stop",
+            "Yes.",
+            dialog("AskUserQuestion", QUESTION, "Yes."),
+        ),
+        ("sure", "yes", dialog("AskUserQuestion", QUESTION, "Sure")),
+        (
+            "ok",
+            "yes",
+            dialog("AskUserQuestion", QUESTION, "ok, go ahead"),
+        ),
+        (
+            "yes in a label",
+            "yes",
+            dialog("AskUserQuestion", QUESTION, "Yes, a free mockup"),
+        ),
+        ("yes in the chat", "yes", chat(QUESTION, "yes")),
+        (
+            "sure in the chat",
+            "yes",
+            chat(&format!("It can look new. {QUESTION}"), "sure"),
+        ),
+        (
+            "chinese",
+            "请重新设计这个页面",
+            long("请重新设计这个页面，谢谢"),
+        ),
+        ("thai", "ออกแบบหน้านี้ใหม่", long("ช่วยออกแบบหน้านี้ใหม่หน่อย")),
+        (
+            "curly apostrophe",
+            "I don't like this look",
+            long("I don\u{2019}t like this look, redo it"),
+        ),
+        (
+            "html ampersand",
+            "a new look &amp; feel",
+            long("Try a new look & feel here"),
+        ),
+        (
+            "inner quotes",
+            "make it \"pop\" more",
+            long("Please make it \"pop\" more"),
+        ),
+    ];
+    for (name, quote, rows) in rows {
+        let reply = published(&dir, quote, &rows)?;
+        assert!(is_free(&reply), "{name}: {reply:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_redesign_that_the_person_did_not_ask_for_is_refused() -> Tested {
+    let dir = scratch::scratch("mockup-refused")?;
+    let yes = |answer: &str| dialog("AskUserQuestion", QUESTION, answer);
+    let relay = format!("[T3 Code: the agent in T3 thread \"x\" sent this] {ASKED}");
+    let rows: Vec<(&str, &str, Vec<Value>)> = vec![
+        ("never typed", "show me a full redesign", vec![typed(ASKED)]),
+        ("one word", "ugly", vec![typed(ASKED)]),
+        ("two words", "totally different", vec![typed(ASKED)]),
+        ("empty", "", vec![typed(ASKED)]),
+        ("signs without words", "- - -", vec![typed("- - - no")]),
+        (
+            "a part of a word",
+            "how me something totally",
+            vec![typed(ASKED)],
+        ),
+        (
+            "two chinese signs",
+            "设计",
+            vec![typed("请重新设计这个页面")],
+        ),
+        (
+            "prompt of a subagent",
+            QUOTE,
+            vec![marked(ASKED, "isSidechain", json!(true))],
+        ),
+        (
+            "row of the client",
+            QUOTE,
+            vec![marked(ASKED, "isMeta", json!(true))],
+        ),
+        (
+            "summary",
+            QUOTE,
+            vec![marked(ASKED, "isCompactSummary", json!(true))],
+        ),
+        (
+            "approved plan of the agent",
+            QUOTE,
+            vec![marked(
+                &format!("Implement the following plan: {ASKED}"),
+                "planContent",
+                json!(ASKED),
+            )],
+        ),
+        (
+            "content of a skill",
+            QUOTE,
+            vec![marked(ASKED, "sourceToolUseID", json!("t1"))],
+        ),
+        (
+            "another origin",
+            QUOTE,
+            vec![marked(
+                ASKED,
+                "origin",
+                json!({ "kind": "task-notification" }),
+            )],
+        ),
+        (
+            "tag of another session",
+            QUOTE,
+            vec![typed(&format!("<cross-session-message>{ASKED}"))],
+        ),
+        (
+            "tag of a task",
+            QUOTE,
+            vec![typed(&format!("<task-notification>{ASKED}"))],
+        ),
+        (
+            "output of a command",
+            QUOTE,
+            vec![typed(&format!("<local-command-stdout>{ASKED}"))],
+        ),
+        (
+            "output of a shell",
+            QUOTE,
+            vec![blocks(&[&format!("<bash-stdout>{ASKED}</bash-stdout>")])],
+        ),
+        (
+            "reminder after the words",
+            QUOTE,
+            vec![typed(&format!(
+                "Go on.\n<system-reminder>{ASKED}</system-reminder>"
+            ))],
+        ),
+        (
+            "notice of another agent",
+            QUOTE,
+            vec![typed(&format!(
+                "Another Claude session sent a message: {ASKED}"
+            ))],
+        ),
+        ("relayed by a harness", QUOTE, vec![typed(&relay)]),
+        (
+            "queued notice",
+            QUOTE,
+            vec![queued(ASKED, "task-notification")],
+        ),
+        (
+            "prompt of an earlier tool call",
+            QUOTE,
+            vec![
+                called("CronCreate", json!({ "prompt": ASKED })),
+                typed(ASKED),
+            ],
+        ),
+        (
+            "command of an earlier tool call",
+            QUOTE,
+            vec![
+                called(
+                    "CronCreate",
+                    json!({ "prompt": format!("/he-plan {ASKED}") }),
+                ),
+                typed(&command(ASKED)),
+            ],
+        ),
+        (
+            "command of a subagent",
+            QUOTE,
+            vec![marked(&command(ASKED), "isSidechain", json!(true))],
+        ),
+        (
+            "command in a tool result",
+            QUOTE,
+            vec![returned(&command(ASKED))],
+        ),
+        (
+            "words of the agent",
+            QUOTE,
+            vec![said("m1", ASKED), typed("Move the button.")],
+        ),
+        ("result of a tool", QUOTE, vec![returned(ASKED)]),
+        (
+            "yes to another question",
+            "yes",
+            dialog("AskUserQuestion", "Shall I move the button?", "Yes"),
+        ),
+        ("a no", "yes", yes("No, yes to the button")),
+        ("sure with a no", "yes", yes("Sure, but no redesign")),
+        ("yes with a no", "yes", yes("Yes? No.")),
+        (
+            "two questions in one",
+            "yes",
+            dialog("AskUserQuestion", &format!("Ship it? {QUESTION}"), "Yes"),
+        ),
+        (
+            "another question tool",
+            "yes",
+            dialog("mcp__x__AskUserQuestion", QUESTION, "Yes"),
+        ),
+        ("yes to nothing", "yes", vec![typed("yes")]),
+        (
+            "chat yes to another question",
+            "yes",
+            chat("Shall I push?", "yes"),
+        ),
+        (
+            "chat yes to two questions",
+            "yes",
+            chat(&format!("Shall I push? {QUESTION}"), "yes"),
+        ),
+        (
+            "chat yes after another message",
+            "yes",
+            vec![
+                said("m1", QUESTION),
+                said("m2", "Shall I push?"),
+                typed("yes"),
+            ],
+        ),
+        (
+            "chat yes one message too late",
+            "yes",
+            vec![said("m1", QUESTION), typed("Wait."), typed("yes")],
+        ),
+        ("chat no", "yes", chat(QUESTION, "no")),
+    ];
+    for (name, quote, rows) in rows {
+        let reply = published(&dir, quote, &rows)?;
+        assert!(is_refused(&reply), "{name}: {reply:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_claim_that_no_record_of_the_session_can_prove_is_refused() -> Tested {
+    let dir = scratch::scratch("mockup-no-log")?;
+    let file = page(&dir, &format!("<!-- redesign: \"{QUOTE}\" -->"))?;
+    write(&dir, "garbage.jsonl", "{ \"type\": \"user\", \n\u{1}\n")?;
+    let pipe = dir.join("pipe.jsonl");
+    assert!(Command::new("mkfifo").arg(&pipe).status()?.success());
+    for session in [
+        None,
+        Some(dir.join("missing.jsonl")),
+        Some(dir.clone()),
+        Some(dir.join("garbage.jsonl")),
+        Some(pipe),
+    ] {
+        let input = json!({ "file_path": file });
+        let reply = hook(&dir, &event(&dir, "Artifact", input, session.as_deref()))?;
+        assert!(is_refused(&reply), "{session:?}: {reply:?}");
+    }
+    let mut unread = event(&dir, "Artifact", json!({ "file_path": file }), None);
+    unread["transcript_path"] = json!(7);
+    assert!(is_refused(&hook(&dir, &unread)?));
+    Ok(())
+}
+
+#[test]
+fn a_page_that_cannot_be_read_gets_the_rule_and_is_named() -> Tested {
+    let dir = scratch::scratch("mockup-no-page")?;
+    let pipe = dir.join("pipe.html");
+    assert!(Command::new("mkfifo").arg(&pipe).status()?.success());
+    let large = fs::File::create(dir.join("large.html"))?;
+    large.set_len(17 * 1024 * 1024)?;
+    for name in ["missing.html", ".", "pipe.html", "large.html"] {
+        let input = json!({ "file_path": dir.join(name) });
+        let reply = hook(&dir, &event(&dir, "Artifact", input, None))?;
+        assert!(is_rule(&reply), "{name}: {reply:?}");
+        let Reply::Note(note) = reply else {
+            return Err("no note".into());
+        };
+        assert!(note.contains("could not be read"), "{name}: {note}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_redesign_comment_in_another_form_gets_the_rule_and_is_named() -> Tested {
+    let dir = scratch::scratch("mockup-form")?;
+    let session = log(&dir, &[typed(ASKED)])?;
+    for line in [
+        format!("<!-- redesign: {QUOTE} -->"),
+        format!("<!-- redesign: '{QUOTE}' -->"),
+        format!("<!-- redesign: \"{QUOTE} -->"),
+        format!("<!-- redesign: \"{QUOTE}\""),
+    ] {
+        let file = page(&dir, &line)?;
+        let input = json!({ "file_path": file });
+        let reply = hook(&dir, &event(&dir, "Artifact", input, Some(&session)))?;
+        assert!(is_rule(&reply), "{line}: {reply:?}");
+        let Reply::Note(note) = reply else {
+            return Err("no note".into());
+        };
+        assert!(note.contains("does not count"), "{line}: {note}");
+    }
+    let file = page(&dir, &format!("<!--Redesign:\n\"{QUOTE}\"-->"))?;
+    let input = json!({ "file_path": file });
+    let reply = hook(&dir, &event(&dir, "Artifact", input, Some(&session)))?;
+    assert!(is_free(&reply), "{reply:?}");
+    Ok(())
+}
