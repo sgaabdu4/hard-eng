@@ -260,10 +260,11 @@ def test_only_the_files_the_verified_update_wrote_read_as_the_update_alone(
             return written(root, point, names, sources) | (names & {"package.json"})
 
         monkeypatch.setattr(ci_setup, "setup_written", setup_wrote)
-    commit(target, f"a {edit} edit on the update branch")
     if edit == "setup":
+        git(target, "commit", "-qa", "--amend", "--no-edit")
         debt.require_shrink(target, base)
     else:
+        commit(target, f"a {edit} edit on the update branch")
         with pytest.raises(ValueError, match=ALONE):
             debt.require_shrink(target, base)
 

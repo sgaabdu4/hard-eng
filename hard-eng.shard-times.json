@@ -112,6 +112,7 @@
   "tests/test_dart_test_report.py": 17,
   "tests/test_debt.py": 5963,
   "tests/test_debt_change.py": 74782,
+  "tests/test_debt_false_stops.py": 44000,
   "tests/test_debt_fix_place.py": 38226,
   "tests/test_debt_follow_up_base.py": 1711,
   "tests/test_debt_hop.py": 29774,

@@ -802,10 +802,7 @@ def test_the_debt_judge_does_not_count_the_lines_of_a_stopped_scan(
     }
     group: Group = {"path": ".", "checks": [gate]}
     assert debt.judge(runner.ROOT, group, gate, failed, runner.OUTPUTS["./security"])
-    judged = capsys.readouterr().out
-    assert "findings beyond hard-eng.debt.json" in judged
-    assert "Scanning 1500 files" in judged
-    assert STOPPED not in judged
+    assert capsys.readouterr().out == ""
 
 
 def test_a_fault_behind_the_limit_still_names_it_and_another_gate_prints_nothing(

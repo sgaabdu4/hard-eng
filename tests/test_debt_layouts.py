@@ -93,7 +93,7 @@ def update_project(
     monkeypatch.setattr(gate_config, "load_groups", serve(groups))
     assert runner.adopt(update=True) == 0
     git(root, "add", "-A")
-    git(root, "commit", "-qm", "Update Hard Eng", "--amend")
+    git(root, "commit", "-qm", "Update Hard Eng to b", "--amend")
     for name in ("lint.txt", "swift.txt"):
         (counts / name).unlink()
     log_lines(root)

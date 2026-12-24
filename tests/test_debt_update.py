@@ -365,7 +365,7 @@ def gate_update(
         config = json.loads((root / "hard-eng.gates.json").read_text())
         config["shared"][0]["command"] = changed
         (root / "hard-eng.gates.json").write_text(json.dumps(config))
-        git(root, "commit", "-qam", "Update Hard Eng", "--amend")
+        git(root, "commit", "-qam", "Update Hard Eng to b", "--amend")
         made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
     monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)
