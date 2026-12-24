@@ -311,6 +311,35 @@ fn the_two_forms_are_not_mixed_and_the_step_names_the_word_to_leave_out() -> Tes
 }
 
 #[test]
+fn the_pinned_browser_is_used_when_it_is_there_and_never_when_it_is_damaged() -> Tested {
+    let project = Project::plain("sa-pin")?;
+    let base = project.head()?;
+    project.commit(&[("a.html", &styled("changed"))])?;
+    let own = project.top.path().join("own");
+    for tool in ["tools/bun", "tools/agent-browser"] {
+        link_tree(&data_home()?.join(tool), &own.join("hard-eng").join(tool))?;
+    }
+    let lock = tools::embedded_lock()?;
+    let version = &lock.tools["chrome-headless-shell"].version;
+    let pinned = own
+        .join("hard-eng/tools/chrome-headless-shell")
+        .join(version);
+    fs::create_dir_all(&pinned)?;
+    fs::write(pinned.join("chrome-headless-shell"), "no browser")?;
+    let words = form(&base, &["--closed", "--steps-keep-data"]);
+    let mut command = project.screen_in(&project.root, &words)?;
+    let out = command.env("XDG_DATA_HOME", &own).output()?;
+    let told = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{told}");
+    assert!(
+        told.contains("hard-eng tools install chrome-headless-shell"),
+        "{told}"
+    );
+    assert!(!project.mark().exists(), "an app was started");
+    Ok(())
+}
+
+#[test]
 fn a_change_that_no_page_uses_starts_no_app() -> Tested {
     let project = Project::plain("sa-doc")?;
     let base = project.head()?;

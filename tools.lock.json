@@ -58,6 +58,26 @@
         }
       }
     },
+    "chrome-headless-shell": {
+      "version": "159.0.8154.112",
+      "by_name": true,
+      "platforms": {
+        "linux-x64": {
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
+          "sha256": "698e182d4e1144476a76e1453057a7cd8b4a5532270ff8813942df620b02a802",
+          "root": "chrome-headless-shell-linux64/",
+          "binary": "chrome-headless-shell",
+          "content_sha256": "29320fb807bff7bffdd63f65599bc52a0ac781c1107dc842c28e4561afb30120"
+        },
+        "darwin-arm64": {
+          "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+          "sha256": "8f64b835cbc04ab0a6f6cf014fcf5b1acd97bc386045e96d5e3d8fddc9714a54",
+          "root": "chrome-headless-shell-mac-arm64/",
+          "binary": "chrome-headless-shell",
+          "content_sha256": "c64769fc841957c2e9a4d24a990a4322952e200a04faeebc3a1cbdba062be557"
+        }
+      }
+    },
     "fallow": {
       "version": "3.59.1",
       "platforms": {

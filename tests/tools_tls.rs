@@ -301,8 +301,9 @@ fn a_certificate_file_that_cannot_be_used_in_full_is_refused_by_name_before_any_
         for part in [name, "SSL_CERT_FILE", "Nothing was downloaded", reason] {
             assert!(text.contains(part), "{name} lacks {part:?}: {text}");
         }
-        // One line for each tool and one that names them again.
-        let tools = hard_eng::tools::embedded_lock()?.tools.len();
+        // One line for each tool that no name is needed for, and one that names them again.
+        let lock = hard_eng::tools::embedded_lock()?;
+        let tools = lock.tools.values().filter(|tool| !tool.by_name).count();
         assert_eq!(text.lines().count(), tools + 1, "{name}: {text}");
         let is_short = text.lines().all(|line| line.len() < 420);
         assert!(is_short, "{name} prints file content: {text}");
@@ -344,6 +345,7 @@ fn install_over_https(root: &Path) -> Result<(), Box<dyn Error>> {
             "tool".to_owned(),
             Tool {
                 only: std::collections::BTreeSet::new(),
+                by_name: false,
                 version: "1.0.0".into(),
                 platforms: BTreeMap::from([("linux-x64".to_owned(), artifact)]),
             },

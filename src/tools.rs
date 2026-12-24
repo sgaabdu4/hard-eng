@@ -33,6 +33,9 @@ pub struct Tool {
     /// packs such an archive for each request.
     #[serde(default)]
     pub only: BTreeSet<String>,
+    /// A large tool that few projects need: only `tools install <name>` fetches it.
+    #[serde(default)]
+    pub by_name: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -179,7 +182,7 @@ impl fmt::Display for ToolsError {
             ),
             ToolsError::Damaged { tool, version } => write!(
                 out,
-                "the installed files of {tool} {version} do not match their content hash in tools.lock.json. Run hard-eng tools install to repair it."
+                "the installed files of {tool} {version} do not match their content hash in tools.lock.json. Run hard-eng tools install {tool} to repair it."
             ),
         }
     }
@@ -1026,7 +1029,8 @@ pub fn install_all(
     fetch: &dyn Fetch,
 ) -> Vec<(String, Result<Installed, ToolsError>)> {
     lock.tools
-        .keys()
-        .map(|name| (name.clone(), install(lock, name, platform, data, fetch)))
+        .iter()
+        .filter(|(_, tool)| !tool.by_name)
+        .map(|(name, _)| (name.clone(), install(lock, name, platform, data, fetch)))
         .collect()
 }
