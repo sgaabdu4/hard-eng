@@ -1014,6 +1014,24 @@ fn an_id_or_a_hash_under_the_name_of_an_id_is_no_finding() -> Result<(), Box<dyn
             assert!(!is_found(code, front, value)?, "{front} {value}");
         }
     }
+    // The public half of a web push key is a point: 65 bytes, the first is 4. Each visitor gets it.
+    let public = format!("BB1O9l62{}rz8JtA", "aZ9_-x7Q".repeat(9));
+    let private = "7KKsbnv8Ct0uxADAa6mvCJkUrsZWfkY4TiOFM2Wm4G0";
+    for front in ["vapidKey: ", "PUSH_PUBLIC_KEY = "] {
+        assert!(!is_found(code, front, &public)?, "{front}");
+        assert!(!is_found(code, front, &format!("{public}="))?, "{front}");
+        for value in [
+            private,
+            &public[1..],
+            &format!("{public}A"),
+            &public.replacen("BB", "CB", 1),
+            &public.replacen("BB", "BQ", 1),
+            &public.replacen("tA", "tB", 1),
+            &public.replacen('_', "+", 1),
+        ] {
+            assert!(is_found(code, front, value)?, "{front} {value}");
+        }
+    }
     for front in [
         "apiKey: ",
         "SERVICE_API_TOKEN = ",
@@ -1147,6 +1165,36 @@ fn a_path_of_one_machine_is_named_with_the_way_to_write_it() -> Result<(), Box<d
 }
 
 #[test]
+fn a_path_behind_a_text_tag_a_shell_sign_a_flag_or_with_escaped_slashes_is_named()
+-> Result<(), Box<dyn Error>> {
+    let paths = [
+        folder_of("<code>/Us", "ers/marla/shop/x</code>"),
+        folder_of("<td class=\"x\">/ho", "me/marla/projects/x</td>"),
+        folder_of("a<br/>/Us", "ers/marla/shop"),
+        folder_of("make >/Us", "ers/marla/log"),
+        folder_of("make 2>/Us", "ers/marla/log"),
+        folder_of("make >>/Us", "ers/marla/log"),
+        folder_of("cc -I/Us", "ers/marla/shop/include"),
+        folder_of("ld \"-L/Us", "ers/marla/shop/lib\""),
+        folder_of("{\"cwd\":\"\\/Us", "ers\\/marla\\/shop\\/x\"}"),
+    ];
+    let lines: Vec<String> = paths.iter().map(|path| format!("{path}\n")).collect();
+    let found = private_lines("private-paths-signs", &lines)?;
+    let numbers: Vec<_> = found.iter().map(|(line, _)| *line).collect();
+    assert_eq!(numbers, (1..=9).collect::<Vec<_>>());
+    let others = [
+        folder_of("<root>/Us", "ers/marla/shop"),
+        folder_of("<site-code>/Us", "ers/marla/shop"),
+        folder_of("${base}-I/Us", "ers/marla/shop"),
+        folder_of("x-Lab/Us", "ers/marla/shop"),
+        folder_of("api\\/Us", "ers\\/marla\\/shop"),
+    ];
+    let lines: Vec<String> = others.iter().map(|path| format!("{path}\n")).collect();
+    assert_eq!(private_lines("private-paths-no-signs", &lines)?, []);
+    Ok(())
+}
+
+#[test]
 fn a_path_that_stands_for_anyone_and_a_path_of_a_site_are_no_finding() -> Result<(), Box<dyn Error>>
 {
     let paths = [
@@ -1177,6 +1225,11 @@ fn a_path_that_stands_for_anyone_and_a_path_of_a_site_are_no_finding() -> Result
         folder_of("/ho", "me/marla/offers"),
         folder_of("https://shop.example/ho", "me/marla/projects/1"),
         folder_of("/ho", "me/marla"),
+        folder_of("C:\\Us", "ers\\firstname\\AppData\\x"),
+        folder_of("/Us", "ers/first.last/x"),
+        folder_of("/Us", "ers/XXXX/x"),
+        folder_of("/ho", "me/nextjs/.cache/x"),
+        folder_of("/ho", "me/pptruser/.cache/puppeteer"),
     ];
     let lines: Vec<String> = paths.iter().map(|path| format!("See {path}\n")).collect();
     assert_eq!(private_lines("private-paths-anyone", &lines)?, []);
@@ -1195,7 +1248,21 @@ fn a_made_up_path_in_a_test_is_no_finding_and_a_session_there_is() -> Result<(),
         let found = private_lines_in("private-paths-test", path, &lines)?;
         assert_eq!(found, [(3, session.to_owned())], "{path}");
     }
-    for path in ["src/unit.ts", "tests/plan.md", "skills/shop/SKILL.md"] {
+    // The test writes its snapshot, so the same made-up path stands there.
+    for path in [
+        "src/__snapshots__/unit.test.ts.snap",
+        "tests/__snapshots__/unit.json",
+        "tests/unit.ambr",
+    ] {
+        let found = private_lines_in("private-paths-snapshot", path, &lines)?;
+        assert_eq!(found, [(3, session.to_owned())], "{path}");
+    }
+    for path in [
+        "src/unit.ts",
+        "tests/plan.md",
+        "tests/fixtures/answer.json",
+        "skills/shop/SKILL.md",
+    ] {
         let found = private_lines_in("private-paths-product", path, &lines)?;
         assert_eq!(found.len(), 3, "{path}");
     }
@@ -1220,7 +1287,17 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
         ".gitlab-ci.yml",
         ".circleci/config.yml",
         ".devcontainer/setup.sh",
+        ".devcontainer.json",
         "Jenkinsfile",
+        "Dockerfile-dev",
+        "docker/dockerfile_test",
+        "docker/entrypoint.sh",
+        "docker-entrypoint.sh",
+        "azure-pipelines.yml",
+        "azure-pipelines-release.yml",
+        "bitbucket-pipelines.yml",
+        ".github/actions/setup/action.yml",
+        "tools/setup/action.yaml",
     ] {
         assert_eq!(
             private_lines_in("private-paths-machine", path, &lines)?,
@@ -1228,9 +1305,25 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
             "{path}"
         );
     }
-    for path in ["Dockerfile.md", "workflows/ci.yml", "composer.yml"] {
+    for path in [
+        "Dockerfile.md",
+        "workflows/ci.yml",
+        "composer.yml",
+        "docs/entrypoint.md",
+        "src/entrypoint.ts",
+        "action.md",
+        "k8s/values.md",
+    ] {
         let found = private_lines_in("private-paths-no-machine", path, &lines)?;
         assert_eq!(found.len(), 2, "{path}");
+    }
+    let kubernetes = [
+        &["apiVersion: v1\n".to_owned(), "kind: Pod\n".to_owned()],
+        &lines[..],
+    ];
+    for (path, count) in [("deploy/web.yaml", 0), ("web.yml", 0), ("docs/web.md", 2)] {
+        let found = private_lines_in("private-paths-kubernetes", path, &kubernetes.concat())?;
+        assert_eq!(found.len(), count, "{path}");
     }
     Ok(())
 }
@@ -1266,6 +1359,9 @@ fn the_id_of_an_agent_session_is_named_and_no_other_id_of_an_app() -> Result<(),
         folder_of("id = session", "_01Ab\n"),
         folder_of("const session", "_length_of_a_long_visit_in_seconds = 1;\n"),
         folder_of("id = my_session", "_id\n"),
+        // The ID of a product: a ULID and a TypeID, each with its time in front.
+        folder_of("id = session", "_01H93ZY4F80QPBEZ1R5B2SHQG8\n"),
+        folder_of("id = session", "_01h455vb4pex5vsknk084sn02q\n"),
     ];
     let rule = "hard-eng.session-id, the ID of an agent session: leave it out";
     assert_eq!(
