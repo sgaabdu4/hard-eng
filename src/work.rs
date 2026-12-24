@@ -259,6 +259,8 @@ impl Loaded {
 
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
+    crate::project::Project::base_branch(&root)
+        .map_err(|error| CheckError(format!("{error}. Next step: correct hard-eng.json.")))?;
     let git::Compared {
         asked: asked_base,
         from: base,
