@@ -2033,37 +2033,143 @@ fn a_reply_from_the_first_part_of_a_cut_brief_records_no_round() -> Tested {
     Ok(())
 }
 
-#[test]
-fn a_change_too_large_for_one_brief_is_told_so_with_a_command_for_each_file() -> Tested {
-    let lab = Lab::new("review-large")?;
-    let long = "a long line of a large change\n".repeat(7_000);
-    lab.commit("large one.txt", &long)?;
-    let brief = lab.review(&[])?;
-    brief.is_brief(1);
-    assert!(brief.out.len() < 10_000, "{}", brief.out.len());
-    assert!(brief.out.contains("too large for one brief"), "{brief:?}");
-    assert!(!brief.out.contains("\n+first\n"), "{brief:?}");
+/// Runs each Git command of a brief, from a folder of the project.
+fn read_by_commands(lab: &Lab, brief: &Said, folder: &str) -> Result<String, Box<dyn Error>> {
     let steps = brief.out.lines().filter_map(|line| {
-        let step = line.trim().strip_prefix('`')?.split_once('`')?.0;
+        let step = line.trim().strip_prefix('`')?.strip_suffix('`')?;
         step.starts_with("git diff ").then(|| step.to_owned())
     });
     let mut read = String::new();
     for step in steps {
         let ran = std::process::Command::new("bash")
             .args(["-c", &step])
-            .current_dir(&lab.root)
+            .current_dir(lab.root.join(folder))
             .output()?;
         assert!(ran.status.success(), "{step}");
         read.push_str(&String::from_utf8(ran.stdout)?);
     }
+    Ok(read)
+}
+
+#[test]
+fn a_change_too_large_for_one_brief_is_told_so_with_a_command_for_each_file() -> Tested {
+    let lab = Lab::new("review-large")?;
+    lab.start(&["install"])?;
+    let long = "a long line of a large change\n".repeat(7_000);
+    // Each name reaches another file when Git reads it as a pattern or as magic.
+    write(&lab.root, "[l]arge one.txt", "one more\n")?;
+    write(&lab.root, ":odd.txt", "odd\n")?;
+    write(&lab.root, "sub/in.txt", "in\n")?;
+    lab.commit("large one.txt", &long)?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    assert!(brief.out.len() < 10_000, "{}", brief.out.len());
+    assert!(brief.out.contains("too large for one brief"), "{brief:?}");
+    assert!(!brief.out.contains("\n+first\n"), "{brief:?}");
+    let read = read_by_commands(&lab, &brief, "sub")?;
     assert!(read.contains("\n+first\n"));
+    assert!(read.contains("\n+odd\n") && read.contains("\n+in\n"));
     assert_eq!(read.matches("\n+a long line").count(), 7_000);
+    assert_eq!(read.matches("\n+one more\n").count(), 1);
+    assert!(!read.contains("+++ b/AGENTS.md"));
     lab.follow_with(&brief, NONE)?.is(0, "clean");
     lab.commit("a.txt", "second\n")?;
     let small = lab.review(&[])?;
     small.is_brief(2);
     assert!(small.out.contains("\n+second\n"), "{small:?}");
     assert!(!small.out.contains("too large"), "{small:?}");
+    Ok(())
+}
+
+#[test]
+fn the_limit_counts_the_text_that_the_brief_holds() -> Tested {
+    let plain = format!("{}\n", "x".repeat(99)).into_bytes();
+    let latin = [&[0xE9; 99][..], b"\n"].concat();
+    let hidden = format!("{}\n", "\u{200b}".repeat(33)).into_bytes();
+    for (name, line, count, stands) in [
+        ("under", &plain, 1_400, true),
+        // The diff is under the limit here, and the brief with it is over.
+        ("over", &plain, 1_480, false),
+        ("latin", &latin, 1_400, false),
+        ("hidden", &hidden, 1_400, false),
+    ] {
+        let lab = Lab::new(&format!("review-limit-{name}"))?;
+        fs::write(lab.root.join("wide.txt"), line.repeat(count))?;
+        lab.git(&["add", "-A"])?;
+        lab.git(&["commit", "-q", "-m", "wide"])?;
+        let brief = lab.review(&[])?;
+        brief.is_brief(1);
+        assert!(brief.out.len() <= 150_000, "{name}: {}", brief.out.len());
+        let is_told_large = brief.out.contains("too large for one brief");
+        assert_eq!(is_told_large, !stands, "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_of_very_many_files_names_each_once_and_is_read_by_folder() -> Tested {
+    let lab = Lab::new("review-many")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.start(&["install"])?;
+    let folders = ["", "q/", "q/sub/", "[q]/", "q q/"];
+    for (number, folder) in (0..3_000).zip(folders.iter().cycle()) {
+        write(&lab.root, &format!("{folder}q{number:04}"), "of many\n")?;
+    }
+    lab.commit("last.txt", "last\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.len() <= 150_000, "{}", brief.out.len());
+    assert_eq!(brief.out.matches("q0001").count(), 1);
+    let read = read_by_commands(&lab, &brief, "q")?;
+    assert_eq!(read.matches("\n+of many\n").count(), 3_000);
+    assert!(read.contains("\n+last\n"));
+    assert!(!read.contains("+++ b/AGENTS.md"));
+    lab.follow_with(&brief, NONE)?.is(0, "clean");
+    // The new lines fit by themselves, and not beside the list of all changed files.
+    lab.commit(
+        "later.txt",
+        &"a later line of a large repair\n".repeat(4_200),
+    )?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(3);
+    assert!(brief.out.len() <= 150_000, "{}", brief.out.len());
+    assert!(brief.out.contains(" after "), "no small round");
+    let read = read_by_commands(&lab, &brief, "q")?;
+    assert_eq!(read.matches("\n+a later line").count(), 4_200);
+    assert!(!read.contains("\n+of many\n"));
+    Ok(())
+}
+
+#[test]
+fn a_small_round_that_the_escapes_make_too_long_is_a_round_of_the_whole_diff() -> Tested {
+    let lab = Lab::new("review-small-escapes")?;
+    lab.commit(
+        "long.txt",
+        &"a long line of the first round\n".repeat(9_000),
+    )?;
+    lab.reply(NONE)?.is(0, "clean");
+    let latin = [&[0xE9; 99][..], b"\n"].concat();
+    fs::write(lab.root.join("wide.txt"), latin.repeat(400))?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "wide"])?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(!brief.out.contains(" after "), "a small round");
+    assert!(brief.out.contains("too large for one brief"));
+    Ok(())
+}
+
+#[test]
+fn a_small_round_tells_to_read_a_file_that_git_shows_no_lines_of() -> Tested {
+    let lab = Lab::new("review-unshown")?;
+    lab.commit(".gitattributes", "*.ts -diff\n")?;
+    lab.commit("a.ts", &"a line of code\n".repeat(20))?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("b.txt", "b\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    let told = "shows the whole diff. When Git shows no lines of a file, as for one that it takes as binary, read the file itself.\n";
+    assert!(brief.out.contains(told), "{brief:?}");
     Ok(())
 }
 
@@ -2091,6 +2197,76 @@ fn a_reply_with_faults_in_its_form_names_all_of_them_at_once() -> Tested {
     );
     let said = lab.hand_in("main", "```json\n{}\n```")?;
     said.refuses("it is not one JSON object");
+    for findings in ["null", "{}", "\"none\""] {
+        let said = lab.hand_in("main", &format!("{{\"findings\":{findings}}}"))?;
+        said.refuses("the field findings of the reply is not a list");
+    }
+    let said = lab.hand_in("main", r#"{"diff":1,"end":2,"findings":[7]}"#)?;
+    for part in [
+        "the field diff of the reply is not a text",
+        "the field end of the reply is not a text",
+        "finding 1 is not a JSON object",
+    ] {
+        said.refuses(part);
+    }
+    let changed = |from: &str, to: &str| good.replace(from, to);
+    let empty = changed("It is wrong.", "");
+    let foreign = changed("A start.", "Ü").replace("Turn it.", " ");
+    let said = lab.hand_in("main", &format!(r#"{{"findings":[{empty},{foreign}]}}"#))?;
+    for name in [
+        "claim of finding 1",
+        "trigger of finding 2",
+        "remedy of finding 2",
+    ] {
+        said.refuses(&format!("the {name} needs an ASCII letter or digit"));
+    }
+    let place = r#"{"file":"a.txt"}"#;
+    let kind = r#""kind":"must_fix""#;
+    let with = |more: &str| changed(kind, &format!("{kind},{more}"));
+    for (finding, part) in [
+        (
+            with(r#""point":0"#),
+            "the field point of finding 1 is not a whole number from 1",
+        ),
+        (
+            with(r#""point":"1""#),
+            "the field point of finding 1 is not a whole number from 1",
+        ),
+        (
+            with(r#""other_places":null"#),
+            "the field other_places of finding 1 is not a list",
+        ),
+        (
+            with(r#""other_places":{}"#),
+            "the field other_places of finding 1 is not a list",
+        ),
+        (
+            with(r#""other_places":[{"file":"../b"}]"#),
+            "the file of another place of finding 1 is not a name",
+        ),
+        (
+            changed(place, r#"{"file":"a.txt","line":4294967296}"#),
+            "the line of the place of finding 1 is not a whole number from 1",
+        ),
+        (
+            changed(place, r#"{"file":"a.txt","line":0}"#),
+            "the line of the place of finding 1 is not a whole number from 1",
+        ),
+        (
+            changed(place, "[]"),
+            "the place of finding 1 is not a JSON object",
+        ),
+        (
+            changed("\"It is wrong.\"", "5"),
+            "the field claim of finding 1 is not a text",
+        ),
+    ] {
+        let said = lab.hand_in("main", &format!(r#"{{"findings":[{finding}]}}"#))?;
+        said.refuses(part);
+    }
+    let unknown = with(r#""point":7"#);
+    let said = lab.reply(&format!(r#"{{"findings":[{good},{unknown}]}}"#))?;
+    said.refuses("finding 2 names point 7: a finding names a point that does not exist");
     Ok(())
 }
 
@@ -2107,6 +2283,26 @@ fn a_commit_of_documents_after_a_clean_round_needs_no_new_round() -> Tested {
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
     lab.commit("notes.md", "another note\n")?;
     lab.review(&[])?.is_brief(3);
+    // An amend with a note: HEAD does not hold the read head.
+    let lab = Lab::new("review-documents-amend")?;
+    lab.reply(NONE)?.is(0, "clean");
+    write(&lab.root, "notes.md", "a note\n")?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "--amend", "-m", "with a note"])?;
+    lab.review(&[])?.is_brief(2);
+    // The clean round read a part of the change only.
+    let lab = Lab::new("review-documents-part")?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply_on("HEAD~1", NONE)?.is(0, "clean");
+    lab.commit("notes.md", "a note\n")?;
+    lab.review(&[])?.is_brief(2);
+    // An empty commit is the read tree, not a change of documents.
+    let lab = Lab::new("review-documents-empty")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["commit", "-q", "--allow-empty", "-m", "nothing"])?;
+    let said = lab.review(&[])?;
+    said.is(0, "clean");
+    assert!(!said.out.contains("documents only"), "{said:?}");
     Ok(())
 }
 
@@ -2121,21 +2317,85 @@ fn a_repair_step_and_a_brief_say_what_belongs_to_them() -> Tested {
     Ok(())
 }
 
+const GONE: &str = "  note: its file is no longer in the change: report it again only when the fault now stands in another file\n";
+
+/// Point `number` as a brief lists it, up to the line of its remedy.
+fn listed(number: u32, place: &str) -> String {
+    format!(
+        "\nPoint {number} (must fix) {place}\n  claim: It is wrong.\n  trigger: A start.\n  remedy: Turn it.\n"
+    )
+}
+
 #[test]
-fn a_point_of_a_file_that_left_the_change_is_not_asked_again() -> Tested {
+fn a_point_of_a_file_that_left_the_change_is_asked_again_with_a_note() -> Tested {
     let lab = Lab::new("review-left")?;
     lab.commit("gone.txt", "wrong\n")?;
-    let both = must_fix("gone.txt").replace(
-        "\"findings\":[",
-        "\"findings\":[{\"place\":{\"file\":\"a.txt\"},\"kind\":\"must_fix\",\"claim\":\"It stays.\",\"trigger\":\"A start.\",\"remedy\":\"Turn it.\"},",
+    let finding = r#"{"place":{"file":"gone.txt","line":1},"kind":"must_fix","claim":"It is wrong.","trigger":"A start.","remedy":"Turn it."}"#;
+    let stays = finding.replace("gone.txt", "a.txt");
+    let both = finding.replace(
+        "\"kind\"",
+        "\"other_places\":[{\"file\":\"a.txt\"}],\"kind\"",
     );
-    lab.reply(&both)?.is(1, "repair");
+    lab.reply(&format!(r#"{{"findings":[{stays},{finding},{both}]}}"#))?
+        .is(1, "repair");
     lab.git(&["rm", "-q", "gone.txt"])?;
     lab.git(&["commit", "-q", "-m", "out"])?;
     let brief = lab.review(&[])?;
     brief.is_brief(2);
-    assert!(brief.out.contains("It stays."), "{brief:?}");
-    assert!(!brief.out.contains("must fix) gone.txt"), "{brief:?}");
+    let asked = [
+        listed(1, "a.txt:1"),
+        listed(2, "gone.txt:1").trim_start().to_owned(),
+        GONE.to_owned(),
+        listed(3, "gone.txt:1, a.txt").trim_start().to_owned(),
+    ];
+    assert!(brief.out.contains(&asked.concat()), "{brief:?}");
+    assert_eq!(brief.out.matches("  note: ").count(), 1, "{brief:?}");
+    // The file comes back before the next round.
+    lab.commit("gone.txt", "wrong\n")?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains(&listed(2, "gone.txt:1")), "{brief:?}");
+    assert!(!brief.out.contains("  note: "), "{brief:?}");
+    // It goes again, a round finds nothing, and it comes back after that.
+    lab.git(&["rm", "-q", "gone.txt"])?;
+    lab.git(&["commit", "-q", "-m", "out again"])?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("gone.txt", "wrong\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(3);
+    assert!(brief.out.contains("\n+wrong\n"), "{brief:?}");
+    assert!(
+        brief.out.contains("\nRepaired point 2 gone.txt:1\n"),
+        "{brief:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_point_stays_in_sight_after_a_rename_and_after_one_side_goes_back() -> Tested {
+    let lab = Lab::new("review-left-renamed")?;
+    lab.commit("src.ts", &"wrong\n".repeat(10))?;
+    lab.reply(&must_fix("src.ts"))?.is(1, "repair");
+    lab.git(&["mv", "src.ts", "dst.ts"])?;
+    lab.git(&["commit", "-q", "-m", "moved"])?;
+    let told = format!("{}{GONE}", listed(1, "src.ts:1"));
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains(&told), "{brief:?}");
+
+    let lab = Lab::new("review-left-reverted")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("rate.ts", "export const rate = (n) => n;\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    write(&lab.root, "cart.ts", "rate(1, 2);\n")?;
+    lab.commit("rate.ts", "export const rate = (n, m) => n * m;\n")?;
+    lab.reply(&must_fix("rate.ts"))?.is(1, "repair");
+    lab.git(&["checkout", "-q", "main", "--", "rate.ts"])?;
+    lab.git(&["commit", "-q", "-m", "back"])?;
+    let told = format!("{}{GONE}", listed(1, "rate.ts:1"));
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains(&told), "{brief:?}");
     Ok(())
 }
 
@@ -2179,6 +2439,33 @@ fn files_that_install_wrote_are_named_and_not_shown_until_one_byte_differs() -> 
     lab.git(&["commit", "-q", "-m", "mode"])?;
     let brief = lab.review(&[])?;
     assert!(brief.out.contains("+++ b/.codex/hooks.json"), "{brief:?}");
+    // A link whose target is the installed text is not the installed file.
+    let lab = Lab::new("review-installed-link")?;
+    lab.start(&["install"])?;
+    let path = lab.root.join(".codex/hooks.json");
+    let text = fs::read_to_string(&path)?;
+    fs::remove_file(&path)?;
+    std::os::unix::fs::symlink(text, &path)?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "link"])?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains("+++ b/.codex/hooks.json"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
+fn files_that_install_wrote_in_a_folder_outside_ascii_are_not_shown() -> Tested {
+    let lab = Lab::new("review-installed-root")?;
+    fs::create_dir(lab.root.join("pä"))?;
+    lab.start(&["install", "--root", "pä"])?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "install"])?;
+    let brief = lab.review(&["--root", "pä"])?;
+    brief.is_brief(1);
+    let named = "\n  p%C3%A4/AGENTS.md (written by the install step of Hard Eng";
+    assert!(brief.out.contains(named), "{brief:?}");
+    assert!(!brief.out.contains("+++ b/pä/"), "{brief:?}");
+    assert!(brief.out.contains("\n+first\n"), "{brief:?}");
     Ok(())
 }
 

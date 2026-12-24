@@ -1582,6 +1582,68 @@ fn a_commit_of_documents_after_a_clean_round_lands_with_it() -> Result<(), Box<d
     Ok(())
 }
 
+/// Stores one round of the head of the case on a branch of the given name.
+fn reviewed_on(case: &Case, branch: &str, findings: &str) -> Result<(), Box<dyn Error>> {
+    let root = &case.repo.root;
+    git(root, &["switch", "-q", "-C", branch, &case.head])?;
+    let start = git(root, &["merge-base", &case.repo.base, &case.head])?;
+    let reply = root.join(".git/reply.json");
+    let diff = format!("{start}..{}", case.head);
+    fs::write(&reply, reviewed::reply_to(&diff, findings))?;
+    let out = program()?
+        .args(["review", "--base", &case.repo.base, "--reply"])
+        .arg(&reply)
+        .current_dir(root)
+        .output()?;
+    assert!(out.stdout.starts_with(b"hard-eng review: "), "{out:?}");
+    git(root, &["checkout", "-q", "--detach"])?;
+    Ok(())
+}
+
+/// The case after one more commit that adds a note, with the branch `b` at its head.
+fn noted(case: Case) -> Result<Case, Box<dyn Error>> {
+    fs::write(case.repo.root.join("notes.md"), "a note\n")?;
+    let case = case.with_commit(&["-m", "a note"])?;
+    git(&case.repo.root, &["branch", "-f", "b", &case.head])?;
+    Ok(case)
+}
+
+#[test]
+fn a_round_of_another_branch_does_not_hide_a_clean_round_before_documents()
+-> Result<(), Box<dyn Error>> {
+    let documents = "the lines since then are a change of documents only";
+    for (older, findings) in [("a", "[]"), ("z", "[]"), ("a", MUST_FIX), ("z", MUST_FIX)] {
+        let case = unread(&format!("decide-hidden-{older}-{}", findings.len()))?;
+        reviewed_on(&case, older, findings)?;
+        let more = case.repo.root.join("packages/shared/src/more.ts");
+        fs::write(more, "export const more = 2;\n")?;
+        let case = case.with_commit(&["-m", "repair"])?;
+        reviewed_on(&case, "b", "[]")?;
+        judged(&noted(case)?)?.allows(documents);
+    }
+    // An open round of the branch that stands at the head still wins.
+    for other in ["a", "z"] {
+        let case = unread(&format!("decide-own-open-{other}"))?;
+        reviewed_on(&case, other, "[]")?;
+        reviewed_on(&case, "b", MUST_FIX)?;
+        judged(&noted(case)?)?.line("review-outdated: ")?;
+    }
+    // An open round of another branch on the same commit does not, once the head is past it.
+    let case = unread("decide-other-open")?;
+    reviewed_on(&case, "b", "[]")?;
+    reviewed_on(&case, "z", MUST_FIX)?;
+    judged(&noted(case)?)?.allows(documents);
+    // A clean round for a part of the change does not hide the one for all of it.
+    let case = unread("decide-hidden-part")?;
+    let first = case.head.clone();
+    fs::write(case.repo.root.join("packages/shared/src/late.ts"), "")?;
+    let case = case.with_commit(&["-m", "late"])?;
+    reviewed_on(&case, "a", "[]")?;
+    reviewed(program()?, &case.repo.root, &first, &case.head, "[]")?;
+    judged(&noted(case)?)?.allows(documents);
+    Ok(())
+}
+
 #[test]
 fn an_amended_head_still_names_the_commit_that_its_branch_had_reviewed()
 -> Result<(), Box<dyn Error>> {
@@ -2084,6 +2146,9 @@ fn a_review_of_a_part_of_the_change_does_not_count() -> Result<(), Box<dyn Error
     fs::write(case.repo.root.join("packages/shared/src/late.ts"), "")?;
     let case = case.with_commit(&["-m", "late"])?;
     reviewed(program()?, &case.repo.root, &first, &case.head, "[]")?;
+    judged(&case)?.line("review-outdated: ")?;
+    fs::write(case.repo.root.join("notes.md"), "a note\n")?;
+    let case = case.with_commit(&["-m", "a note"])?;
     judged(&case)?.line("review-outdated: ")?;
     Ok(())
 }
