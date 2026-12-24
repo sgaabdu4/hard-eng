@@ -25,12 +25,15 @@ from test_hook_work import (
 import hook_work
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def interrupt_is_heard() -> Generator[None]:
     """A shell starts a background job with the interrupt ignored, and each program that it starts inherits that."""
     earlier = signal.signal(signal.SIGINT, signal.default_int_handler)
     yield
     signal.signal(signal.SIGINT, earlier)
+
+
+interrupt_heard = pytest.mark.usefixtures(interrupt_is_heard.__name__)
 
 
 def ended(run: subprocess.Popen[bytes], stack: Path, seconds: float) -> None:
@@ -63,6 +66,7 @@ def ended(run: subprocess.Popen[bytes], stack: Path, seconds: float) -> None:
         )
 
 
+@interrupt_heard
 @pytest.mark.parametrize(
     "stopper", [signal.SIGTERM, signal.SIGHUP, signal.SIGALRM, signal.SIGINT]
 )
@@ -227,6 +231,7 @@ def stop_in(callback: str, number: signal.Signals) -> None:
     del held, kept
 
 
+@interrupt_heard
 @pytest.mark.parametrize(
     ("callback", "number"),
     [
@@ -270,6 +275,7 @@ def test_a_dropped_stop_gives_back_the_deadline_and_ends_even_at_the_last_line()
     assert 500 < left <= 600
 
 
+@interrupt_heard
 @pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
 def test_a_stop_during_the_cleanup_ends_the_run_after_the_folder_is_removed(
     number: signal.Signals, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -292,6 +298,7 @@ def test_a_stop_during_the_cleanup_ends_the_run_after_the_folder_is_removed(
     assert list(tmp_path.iterdir()) == []
 
 
+@interrupt_heard
 @pytest.mark.parametrize(
     ("first", "second"),
     [
