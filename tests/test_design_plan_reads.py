@@ -13,7 +13,7 @@ import pytest
 from conftest import commit, git
 from decision_lines import scan_decisions
 from plan_controls import control_entries
-from plans import plan_sections
+from plans import _parse_sections
 from test_design_change import (
     ASKED,
     ENTRY,
@@ -56,7 +56,7 @@ sys.exit(gate_runner.check(base="main", plan_stage=stage))
 LATER, UNDER = "features/later/PLAN.md", "features/billing/later/PLAN.md"
 CONTEXT = "## Repository context\n"
 SCREENS = "UI files found at components/ui/atoms/Button.tsx; add them to ui_paths."
-BYTES = "'utf-8' codec can't decode byte 0xff"
+NOT_UTF8 = "{}: is not valid UTF-8"
 TWO = "plan needs one 'Parent:' line at most"
 EMPTY = "'Parent:' needs the parent plan's path"
 Plans = dict[str, str | bytes]
@@ -77,7 +77,8 @@ BLOCKS = {
     "no end": "```\ncode",
     "marks inside a line": "Use ``` here.",
 }
-HIDING = [
+HIDING = ["no end"]
+SHOWN = [
     "four spaces",
     "tab",
     "four spaces in three marks",
@@ -151,7 +152,7 @@ def check_run(
     said = [line[10:] for line in lines if line.startswith("Hard Eng: ")]
     if "Traceback" in done.stderr:
         said.append(lines[-1])
-    cut = [line.partition(" in position ")[0] for line in said]
+    cut = [line.partition(" (byte ")[0] for line in said]
     return done.returncode, "the gates ran" in done.stdout, cut
 
 
@@ -184,10 +185,10 @@ def family(name: str, stage: str) -> tuple[Plans, Plans]:
 
 
 FAMILIES: dict[str, list[str]] = {
-    "root: bytes": [BYTES],
+    "root: bytes": [NOT_UTF8.format(LATER)],
     "root: two parents": [TWO],
     "root: empty parent": [EMPTY],
-    "epic: bytes": [BYTES],
+    "epic: bytes": [NOT_UTF8.format(UNDER)],
     "epic: two parents": [TWO],
     "epic: empty parent": [EMPTY],
     "bytes at the branch point": [],
@@ -222,13 +223,23 @@ def test_a_yes_that_the_plan_check_does_not_read_is_no_yes(
 
 
 @pytest.mark.parametrize("stage", ["Ready", "Complete"])
+@pytest.mark.parametrize("where", ["own", "landed"])
+@pytest.mark.parametrize("block", SHOWN)
+def test_a_yes_after_a_block_that_a_viewer_closes_counts(
+    tmp_path: Path, block: str, where: str, stage: str
+) -> None:
+    root = spinner_branch(tmp_path, *family(f"{block}: {where}", stage))
+    assert check_run(root, stage) == (1, True, [SCREENS])
+
+
+@pytest.mark.parametrize("stage", ["Ready", "Complete"])
 def test_a_changed_plan_with_no_text_reaches_the_gates(
     tmp_path: Path, stage: str
 ) -> None:
     """The base stops after the gates, where it counts the skipped tests of the plan."""
     root = spinner_branch(tmp_path, *family("bytes on disk", stage))
     code, gates_ran, said = check_run(root, stage)
-    assert (code, gates_ran, said[:2]) == (1, True, [BYTES, SCREENS])
+    assert (code, gates_ran, said[:2]) == (1, True, [NOT_UTF8.format(PARENT), SCREENS])
     assert "HE-UI-SOURCE" not in str(said)
 
 
@@ -241,7 +252,7 @@ def test_a_new_part_with_no_yes_is_found_beside_an_old_plan_with_no_text(
 
 def read_by_the_plan_check(text: str) -> tuple[set[str], list[str]]:
     """The `Decision:` lines and the `Controls:` entries that the plan check reads in this plan, from the owner of each."""
-    section = plan_sections(text, allow_placeholders=True)["ux_reference"]
+    section = _parse_sections(text, allow_placeholders=True)[0].get("ux_reference", "")
     return {line for _, line, _ in scan_decisions(text)}, control_entries(section) or []
 
 
