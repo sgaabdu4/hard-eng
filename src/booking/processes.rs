@@ -198,9 +198,7 @@ fn below(mut open: Vec<Row>, is_first: impl Fn(&Row) -> bool) -> Vec<Row> {
 }
 
 fn members(group: u32) -> Option<Vec<Row>> {
-    Some(below(rows()?, |row| {
-        row.pid == group || row.group == group
-    }))
+    Some(below(rows()?, |row| row.pid == group || row.group == group))
 }
 
 /// Each process of the group and each one below them.

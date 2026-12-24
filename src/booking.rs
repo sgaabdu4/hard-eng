@@ -1,6 +1,6 @@
+mod idle;
 #[cfg(test)]
 mod limit_tests;
-mod idle;
 mod linux;
 mod processes;
 mod share;
