@@ -2,10 +2,9 @@ use crate::approval::{self, Answer};
 use crate::decision::Reason;
 use crate::git::{self, shell_word, shown};
 use crate::review_run::{Stored, stored};
-use crate::small_change::small;
+use crate::small_change::{package_folders, small};
 use crate::stored_proof::{self, Fault};
 use crate::work::CheckError;
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The act of a yes that stands in for a review. Its scope is the tree of the head commit.
@@ -81,12 +80,7 @@ impl Place<'_> {
             _ => {}
         }
         let edits = git::edits_between(self.root, start, self.head)?;
-        let top = git::repository(self.root)?;
-        let packages: BTreeSet<String> = git::files_at(&top, self.head, ".")?
-            .iter()
-            .filter_map(|file| file.strip_suffix("/package.json"))
-            .map(|folder| git::plain_path(folder.as_bytes()))
-            .collect();
+        let packages = package_folders(self.root, self.head)?;
         let may_be_small = !matches!(found, Stored::Unreadable(_));
         if may_be_small && let Some(why) = small(&edits, &packages) {
             return Ok(Some(format!("not needed for {why}")));

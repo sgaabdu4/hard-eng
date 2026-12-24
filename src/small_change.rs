@@ -1,5 +1,6 @@
-use crate::git::Edit;
+use crate::git::{self, Edit, GitError};
 use std::collections::BTreeSet;
+use std::path::Path;
 
 const MOST_FILES: usize = 3;
 const MOST_LINES: usize = 20;
@@ -61,12 +62,26 @@ fn is_document(edit: &Edit, packages: &BTreeSet<String>) -> bool {
         && !packages.iter().any(is_inside)
 }
 
+/// The folders below the top that hold a package at `head`.
+pub(crate) fn package_folders(root: &Path, head: &str) -> Result<BTreeSet<String>, GitError> {
+    let top = git::repository(root)?;
+    Ok(git::files_at(&top, head, ".")?
+        .iter()
+        .filter_map(|file| file.strip_suffix("/package.json"))
+        .map(|folder| git::plain_path(folder.as_bytes()))
+        .collect())
+}
+
+pub(crate) fn are_documents(edits: &[Edit], packages: &BTreeSet<String>) -> bool {
+    edits.iter().all(|edit| is_document(edit, packages))
+}
+
 /// Why a change needs no review, or none for a change that needs one. `packages` are the folders below the top that hold a package.
 pub fn small(edits: &[Edit], packages: &BTreeSet<String>) -> Option<String> {
     if edits.is_empty() {
         return Some("no changed file".into());
     }
-    if edits.iter().all(|edit| is_document(edit, packages)) {
+    if are_documents(edits, packages) {
         return Some("a change of documents only".into());
     }
     let mut lines = 0;
