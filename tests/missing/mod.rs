@@ -153,12 +153,33 @@ fn a_test_that_a_command_can_run_is_not_named() -> Fine {
         ("tox.ini", "commands = pytest\n"),
         ("pyproject.toml", "[tool.poe.tasks]\ntest = 'pytest'\n"),
         ("tools/all.py", "import test_board\n"),
+        ("ci.yaml", "run: python manage.py test\n"),
+        (".mise.toml", "[tasks]\ntest = 'hatch test'\n"),
+        ("scripts/unit_test.sh", "#!/bin/sh\npytest\n"),
+        ("tools/check.py", "import pytest\npytest.main()\n"),
+        (
+            "run_tests.py",
+            "unittest.defaultTestLoader.discover('tests')\n",
+        ),
+        ("tasks.py", "c.run('uv run pytest')\n"),
+        ("tasks.py", "c.run(\"python manage.py test\")\n"),
+        ("tasks.py", "c.run('python -m pytest -q')\n"),
+        ("scripts/test.mjs", "spawnSync(\"pytest\", []);\n"),
     ];
     for (at, (file, command)) in commands.into_iter().enumerate() {
         let files = [("tests/test_board.py", PYTHON_TEST), (file, command)];
-        let found = missing(&format!("missing-run-by-{at}"), &files)?;
+        let mut found = missing(&format!("missing-run-by-{at}"), &files)?;
+        found.retain(|line| line.starts_with("tests/"));
         assert_eq!(found, [""; 0], "{file}");
     }
+    let shell = [
+        ("tests/test_release.sh", "exit 0\n"),
+        (
+            "Makefile",
+            "test:\n\tfor one in tests/*.sh; do sh $$one; done\n",
+        ),
+    ];
+    assert_eq!(missing("missing-run-shell", &shell)?, [""; 0]);
     Ok(())
 }
 
@@ -175,5 +196,37 @@ fn a_file_that_holds_no_test_of_the_project_is_not_named() -> Fine {
         ],
     )?;
     assert_eq!(found, [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_word_that_starts_no_test_leaves_the_test_named() -> Fine {
+    for (at, (file, text)) in [
+        (
+            "tests/conftest.py",
+            "import pytest\npytest_plugins = ['one']\n",
+        ),
+        ("setup.py", "setup(tests_require=['pytest'])\n"),
+        (
+            "tools/make.py",
+            "\"\"\"Not for pytest.\"\"\"\n# It doesn't start pytest\nimport pytest\n",
+        ),
+        ("Makefile", "lint:\n\tshellcheck scripts/*.sh\n"),
+        ("Makefile", "push:\n\tdocker rmi one:latest*\n"),
+        (
+            "tests/test_other.py",
+            "import test_board\n\ndef test_two():\n    assert 1\n",
+        ),
+        ("scripts/test_build.sh", "echo test_build\n"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let files = [("tests/test_board.py", PYTHON_TEST), (file, text)];
+        let found = missing(&format!("missing-no-run-{at}"), &files)?;
+        let named = |test: &str| found.contains(&format!("{test} missing test-not-run"));
+        assert!(named("tests/test_board.py"), "{file}: {found:?}");
+        assert_eq!(named(file), file.contains("/test_"), "{file}: {found:?}");
+    }
     Ok(())
 }
