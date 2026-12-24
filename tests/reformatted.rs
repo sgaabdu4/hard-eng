@@ -177,6 +177,14 @@ fn old_risky_code_stops_only_a_file_with_a_change_beside_the_format() -> Fine {
     let said = passes(&repo, "check")?;
     let left = "risky-code: 1 file with no change but the format, 1 finding left out";
     assert!(said.contains(left), "{said}");
+    let other = format!("{}/other.ts", OLD.rsplit_once('/').ok_or("no folder")?.0);
+    let neat = "export function shown(): Promise<Response> {\n  return fetch(\"http://example.com/on\");\n}\n";
+    fs::write(repo.root.join(&other), neat)?;
+    let (_, said) = run(&repo, "check")?;
+    let new = place(&repo, &other, "example.com")?;
+    assert_eq!(places(&said, "risky-code"), [new], "{said}");
+    assert!(said.contains(left), "{said}");
+    fs::remove_file(repo.root.join(&other))?;
     repo.edit(OLD, |text| text.replace("com/on", "com/off"))?;
     let (passed, said) = run(&repo, "check")?;
     assert!(!passed, "{said}");
