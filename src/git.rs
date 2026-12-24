@@ -525,13 +525,15 @@ pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
     } else {
         shell_word(Path::new(OsStr::from_bytes(name)))
     };
-    let clear =
-        |flag: &str| format!("git update-index {flag} {word} (and the same for each other file)");
+    let place = shell_word(&root.canonicalize().unwrap_or_else(|_| root.to_owned()));
+    let clear = |flag: &str| {
+        format!("git -C {place} update-index {flag} {word} (and the same for each other file)")
+    };
     let (what, step) = match kind {
         Hidden::AssumeUnchanged => ("marked assume-unchanged", clear("--no-assume-unchanged")),
         Hidden::SkipWorktree if is_sparse(root)? => (
             "marked skip-worktree",
-            "git sparse-checkout disable".to_owned(),
+            format!("git -C {place} sparse-checkout disable"),
         ),
         Hidden::SkipWorktree => ("marked skip-worktree", clear("--no-skip-worktree")),
     };
