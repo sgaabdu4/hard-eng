@@ -461,7 +461,7 @@ def settled_quotes(
     cited: Cited | None,
     earlier: list[tuple[str, str]],
 ) -> list[str]:
-    """The counted lines with their quotes settled. A quote of a joined line leaves when the answer line that wrote it keeps no item (see `joined_line`). A point that an earlier line counted with a quote in its opening words keeps that quote, since the prompt showed it without one (see `without_opening_quotes`)."""
+    """The counted lines with their quotes settled. A quote of a joined line leaves when the answer line that wrote it keeps no item (see `joined_line`). A line that holds every point of an earlier line keeps the quote of its opening words, since the prompt showed it without one (see `without_opening_quotes`)."""
     return [
         _kept_reason(_own_reason(line, stated, cited), earlier) for line in rule_lines
     ]
@@ -500,7 +500,7 @@ def _kept_reason(line: str, earlier: list[tuple[str, str]]) -> str:
     quotes: dict[str, None] = {}
     for rule, stored in earlier:
         parts = fail_parts(stored)[0] if rule == label else []
-        if parts and _points(stored) & points:
+        if parts and set() < _points(stored) <= points:
             opening = part_item(parts[0])[0]
             quotes.update(dict.fromkeys(hit[0] for hit in QUOTE.finditer(opening)))
     if not (missing := [quote for quote in quotes if quote not in line]):
