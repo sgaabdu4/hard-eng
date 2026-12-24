@@ -365,7 +365,7 @@ def move_due(root: Path, work: Path) -> int:
         # The gate's own words speak of every pin, but it reads one here.
         with contextlib.redirect_stdout(io.StringIO()):
             repairs, manual = due_repairs(root, [group])
-        left += manual
+        left += [f"{path}: {line}" for line in manual]
         if not repairs:
             continue
         pinned = path.removesuffix("/SOURCE.json")
