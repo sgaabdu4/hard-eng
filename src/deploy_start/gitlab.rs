@@ -1,7 +1,7 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
 use super::repeats::{Flow, Goes, shared};
-use super::{Branch, Deploy, Deploys, GITLAB_FILE, OTHER, Project, Start, is_production};
+use super::{Branch, Deploy, Deploys, GITLAB_FILE, OTHERS, Project, Start, is_production};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -729,7 +729,7 @@ fn branches(jobs: &[&Job], pipeline: &Pipeline, read: &Read) -> (BTreeSet<String
         }
     }
     let (mut names, unclear) = names.made();
-    names.extend([OTHER, "main"].map(str::to_owned));
+    names.extend(OTHERS.iter().chain(&["main"]).map(|one| (*one).to_owned()));
     (names, unclear)
 }
 

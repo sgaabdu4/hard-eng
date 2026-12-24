@@ -2,7 +2,7 @@ use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
 use super::repeats::{Flow, Goes, shared};
 use super::together::{self, Together};
-use super::{Branch, Deploy, Deploys, OTHER, Project, Start, WORKFLOWS, is_production};
+use super::{Branch, Deploy, Deploys, OTHER, OTHERS, Project, Start, WORKFLOWS, is_production};
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value as Yaml;
 
@@ -697,7 +697,7 @@ fn branches(files: &[&Yaml]) -> BTreeSet<String> {
         }
     }
     let (mut names, _) = names.made();
-    names.extend([OTHER, "main"].map(str::to_owned));
+    names.extend(OTHERS.iter().chain(&["main"]).map(|one| (*one).to_owned()));
     names
 }
 

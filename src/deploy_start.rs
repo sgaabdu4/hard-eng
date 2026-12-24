@@ -59,6 +59,8 @@ const WORK: [&str; 9] = [
 ];
 /// Stands for each branch that no file names.
 const OTHER: &str = "a-branch-with-no-name-here";
+/// The second name shares no letter with the first, so a condition that leaves out one still meets the other.
+const OTHERS: [&str; 2] = [OTHER, "zq7"];
 
 pub fn is_pipeline(path: &str) -> bool {
     let is_workflow = path.strip_prefix(WORKFLOWS).is_some_and(|name| {
@@ -109,7 +111,11 @@ impl Project<'_> {
         let is_work = WORK.contains(&name);
         if !is_work && (RELEASES.contains(&name) || self.base_branch == Some(name)) {
             Branch::Release
-        } else if is_work || name == OTHER || name.contains('/') || self.base_branch.is_some() {
+        } else if is_work
+            || OTHERS.contains(&name)
+            || name.contains('/')
+            || self.base_branch.is_some()
+        {
             Branch::Work
         } else {
             Branch::Unknown
@@ -149,7 +155,7 @@ enum Start {
 impl Start {
     fn shown(&self) -> String {
         let place = |verb: &str, branch: &str| {
-            if branch == OTHER {
+            if OTHERS.contains(&branch) {
                 format!("{verb} any branch")
             } else {
                 format!("{verb} `{branch}`")
