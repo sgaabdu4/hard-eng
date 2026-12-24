@@ -4,6 +4,10 @@ use std::path::PathBuf;
 
 pub(super) enum Kind {
     Guard(String),
+    /// `is_new` is false when the session goes on with work of its own.
+    Start {
+        is_new: bool,
+    },
     TurnEnd,
 }
 
@@ -22,6 +26,8 @@ struct Input {
     session_id: String,
     #[serde(default)]
     stop_hook_active: bool,
+    #[serde(default)]
+    source: String,
     #[serde(default)]
     tool_name: String,
     #[serde(default)]
@@ -43,6 +49,9 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
         "PreToolUse" if input.tool_name == "Bash" => {
             Kind::Guard(word(input.tool_input.get("command"), "tool_input.command")?)
         }
+        "SessionStart" => Kind::Start {
+            is_new: ["startup", "clear"].contains(&input.source.as_str()),
+        },
         "Stop" => Kind::TurnEnd,
         _ => return Ok(None),
     };
@@ -59,6 +68,8 @@ pub(super) enum Reply {
     Block(String),
     /// Words for the person.
     Tell(String),
+    /// Words for the agent at the start of a session.
+    Context(String),
 }
 
 impl Reply {
@@ -71,6 +82,10 @@ impl Reply {
             }}),
             Reply::Block(reason) => json!({ "decision": "block", "reason": reason }),
             Reply::Tell(words) => json!({ "systemMessage": words }),
+            Reply::Context(words) => json!({ "hookSpecificOutput": {
+                "hookEventName": "SessionStart",
+                "additionalContext": words,
+            }}),
         }
     }
 }

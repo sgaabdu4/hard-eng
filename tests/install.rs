@@ -1661,6 +1661,17 @@ fn an_edit_made_while_install_runs_is_kept_and_install_refuses() -> Tested {
 
 const NEW_HOOKS: &str = r#"{
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "hard-eng hook",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Bash",
@@ -1723,6 +1734,15 @@ const OWN_GUARD: &str = r#"            {
                     }
                 ]
             }"#;
+const OWN_START: &str = r#"            {
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "hard-eng hook",
+                        "timeout": 10
+                    }
+                ]
+            }"#;
 const OWN_STOP: &str = r#"            {
                 "hooks": [
                     {
@@ -1735,7 +1755,7 @@ const OWN_STOP: &str = r#"            {
 
 fn settings(guards: &[&str], stops: &[&str]) -> String {
     format!(
-        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [{{\"hooks\": []}}]\n    }},\n    \"limit\": 1.50\n}}",
+        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [{{\"hooks\": []}}]\n    }},\n    \"limit\": 1.50\n}}",
         guards.join(",\n"),
         stops.join(",\n"),
     )
