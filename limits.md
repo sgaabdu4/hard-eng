@@ -802,7 +802,7 @@ The others have limits:
 - Two branches from one base commit that both run `old count` write the same number, and Git joins them with no conflict. Two requests then count as one.
 - A request that renames the project folder and brings the first counts at the same time is not judged against the old folder. The new folder has no finding on the base commit, so each entry is refused. Bring the first counts before the rename.
 - A project that moves to or from the top folder of the repository does not count as renamed. From the top into a folder, each entry is refused, because that folder held no finding. To the top, the file counts as brought by the request, and it is compared with the findings of the whole base commit.
-- Git calls a file renamed when at least half of its content is the same. When a request renames a project and changes so much that half of the files or fewer count as renamed, the project does not count as renamed, and each entry is refused. The same is true for a project that is split, when the old folder keeps its `hard-eng.old.json`.
+- Git calls a file renamed when at least half of its content is the same. When a request renames a project and changes so much that half of the files or fewer count as renamed, the project does not count as renamed, and each entry is refused. The same is true for a project that is split, when the old folder keeps its `hard-eng.old.json`. When it is split into two new folders and the old one goes, both can get the first counts of the old one, so the two together can hold more findings than before.
 - A request that copies a project into a new folder brings no old findings there: each finding of the copy counts as new.
 - `old count` must be run by the person or the agent of the request. When nobody runs it, the allowed count stays as it is.
 - A rule that a later version of the program brings has no first count. Its findings are then named as not old. Only `hard-eng pin --write` adds an entry for it, in the request that moves `.he/hard-eng.lock`.
@@ -825,14 +825,16 @@ The others have limits:
 - No job of `check` or `verify` runs `hard-eng pin`, and nothing refuses a request that moves `.he/hard-eng.lock` without it. A workflow must run it.
 - A first count that `pin --write` wrote before the request repaired those findings stays accepted, so it can allow more than the project holds. The tenth of each later request takes it down.
 - `.he/hard-eng.lock` is read in the folder of the project. A lock file in a folder above it is not seen.
-- An older release is refused only when both lock files name releases of GitHub in the form of `release/join.sh`. For another address no version is known.
+- An older release is refused only when the lock file of the base commit names a release of GitHub in the form of `release/join.sh`. For another address no version is known, and only a line says so. A request that names the same program at another address is no move, so an older one can follow it.
+- `pin` refuses a removed lock file. When such a request is merged without `pin`, each later lock file is a first one, also with an older release.
 - A rule can find more than the file allows because nobody cleared the tenth, and not because of the new version. `pin` cannot tell the two apart, because the old program is not there. Such a rule starts again too.
 - A request that moves the program owes nothing, also when it changes other files. `pin` gives the number of those files. A person must see that they are only the repairs of this version.
 - The stored run of the base commit is trusted. When the packages, the list of known faults or the Dart SDK changed since then, run `hard-eng whole` again in a checkout of that commit.
 - The job `packages` counts the known faults of the list on each machine. Two machines with lists of other days can give other counts for it, and an SDK of another version can do that for `dart-analyze`.
 - A `js-types` finding cannot be split by line. It stays for `hard-eng setup` and for a repair by hand.
 - A new finding of the request is seen only by its count for each rule. A repair of an old one and a new one of the same rule give the same number. `check` judges the added lines.
-- The request that renames the project folder cannot move the program too. The base commit then has no lock file in that folder.
+- The request that renames the project folder cannot move the program too. `pin` takes a lock file that the request takes away as that of the old folder, so a request that deletes one project and adds another with a different program is refused as well. Two requests pass.
+- `pub get` does not get the settings `PUB_CACHE` and `PUB_HOSTED_URL` of the shell. A project that needs a private host of packages cannot be resolved on the base commit.
 - `pin` names the run before it starts, and not each job of it. In a large project it takes minutes.
 - `tests/bun_forms.rs` shows the forms that it holds and no others. Another change of Bun is not seen.
 
@@ -1023,7 +1025,7 @@ The others have limits:
 - The cause is what the caller says. The program does not ask the provider or the runner.
 - The approved providers are one list in the program with one name, `claude`. No setting can change it. The setting has to come from the base commit when it exists.
 - One record holds one stop for each job whose runner stopped, and one for each provider. A new stop for other files, or with another base commit and another word, replaces the record, so a branch has the stops of one base only.
-- One record keeps one word for its base. After two stops with two names of one commit, the later name counts for both. A word such as `HEAD~1` names another commit after the next commit of the branch, and a pass over that one ends the stop.
+- One record keeps one word for its base. After two stops with two names of one commit, the later name counts for both. A word such as `HEAD~1` names another commit after the next commit of the branch, and a pass over that one ends the stop. A word that follows the branch itself, such as `HEAD`, names the commit with the change after it is committed. Nothing differs from it then, and the stop ends with no pass.
 - A pass counts only while it is the last run of that job for these files. When `main` moves again, or the job runs over another base, before `hard-eng blocked` was called, the stop is told until the job passes again.
 - A record that an earlier build wrote has no word, so only a pass over its base commit ends it.
 - The key of each job names every file of the repository. After a change of one file, no job of an old record still holds. After a move of the base branch, jobs can still hold.
@@ -1072,7 +1074,7 @@ The others have limits:
 - The newest version is what the registry says. A release that its owner marked as deprecated is still offered, and nothing says if a new version works with the code of the project. The types and the tests have to show that.
 - Known faults are looked up for the versions in use and for the 10 newest releases of each package. An older release is never offered as a repair of a fault. With no stored list of faults, or an old one, the lines say that the faults are not read.
 - The limit for the memory of Bun needs `/proc` with the list of the children of a thread, so there is none on a Mac. The question that finds the registry has 10 seconds, and `hard-eng packages refresh` has no such limits yet.
-- A registry that hangs for each name costs 60 seconds for every 8 names of `refresh`. In `versions move` a hanging install costs 300 seconds, for all packages together and then for each one alone.
+- A registry that hangs for each name costs 60 seconds for every 8 names of `refresh`. In `versions move` a hanging install costs 300 seconds.
 - For two locks that hold the same package, `refresh` asks with the Bun settings of the first folder.
 - The time of a release is what the registry or the host says. A host with more than 1,000 releases of one repository is refused by name.
 - The releases of actions and tools were tested with a stand-in for GitHub whose answers follow its documentation. An action on another host, a pin on a tag, a pin without a comment and a comment with a tag of one or two numbers are named as `not a full pin`.
@@ -1087,5 +1089,6 @@ The others have limits:
 - The release age of a lock is read from the `bunfig.toml` in its own folder, as Bun reads it. The one at the project root does not count for a lock in another folder, and a setting of the user is not read.
 - When all packages together fail, each one is tried alone. Two that can move only together then stay, and the lines name both. Set them by hand.
 - Bun also takes new releases, at least as old as the release age, of the packages that a moved package needs. They are in the difference of `bun.lock`.
-- A `versions move` that is killed, or that is interrupted while no Bun runs, can leave changed files. The tree was clean before, so `git status` shows them all.
+- What a person writes into `bun.lock` during a `versions move`, or into a package file in the same moment in which the program writes it, can be lost.
+- A `versions move` that is killed with a signal that no program can catch can leave changed files. The tree was clean before, so `git status` shows them all.
 - The new version was not installed, so `versions move` does not show that it works. The job `packages` judges its faults and its age, as for each change.

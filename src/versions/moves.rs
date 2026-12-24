@@ -1,10 +1,13 @@
 //! Moves the due versions in the files of the working tree, and leaves the commit to its caller.
 use super::age::Ages;
+use super::move_packages::folder_of_lock;
 use super::rule::{Known, Verdict};
 use super::tell::{Said, stays, stored};
 use super::tree::{Found, From, Held, Kind, Tree};
 use super::{Asked, holds, move_actions, move_packages, now};
+use crate::booking::Hold;
 use crate::git::{self, GitError, shell_word};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -86,6 +89,8 @@ pub(super) type Why = Vec<String>;
 pub(super) struct Before<'a> {
     root: &'a Path,
     texts: BTreeMap<String, String>,
+    /// The last text of each file that this program wrote.
+    written: RefCell<BTreeMap<String, String>>,
     dirty: BTreeMap<String, Option<Vec<u8>>>,
 }
 
@@ -110,6 +115,7 @@ impl<'a> Before<'a> {
         Ok(Before {
             root,
             texts: files.into_iter().map(text).collect::<Result<_, _>>()?,
+            written: RefCell::default(),
             dirty: dirty(root)?,
         })
     }
@@ -118,26 +124,81 @@ impl<'a> Before<'a> {
         self.texts.get(file).map_or("", String::as_str)
     }
 
+    /// If the file holds neither its first text nor the last one of this program, so a person
+    /// changed it during the move. Bun writes a lock by itself, so of a lock it is not known.
+    fn is_of_another(&self, file: &str) -> bool {
+        if folder_of_lock(file).is_some() {
+            return false;
+        }
+        let Ok(now) = std::fs::read(self.root.join(file)) else {
+            return false;
+        };
+        let written = self.written.borrow();
+        let known = [self.texts.get(file), written.get(file)];
+        known.iter().flatten().all(|text| text.as_bytes() != now)
+    }
+
     pub(super) fn write(&self, file: &str, text: &str) -> Result<(), String> {
+        if self.is_of_another(file) {
+            return Err(format!(
+                "{file} was changed by another program during the move"
+            ));
+        }
         std::fs::write(self.root.join(file), text)
-            .map_err(|error| format!("{file} cannot be written: {}", error.kind()))
+            .map_err(|error| format!("{file} cannot be written: {}", error.kind()))?;
+        let mut written = self.written.borrow_mut();
+        written.insert(file.to_owned(), text.to_owned());
+        Ok(())
+    }
+
+    /// Runs the change. When it fails or a signal comes, each file gets its bytes back. The outer
+    /// error ends the command: a signal came, or the tree is not as before.
+    pub(super) fn or_restore<E>(
+        &self,
+        change: impl FnOnce() -> Result<(), E>,
+    ) -> Result<Result<(), E>, String> {
+        let begin = || Hold::begin().map_err(|error| format!("signal setup: {}", error.kind()));
+        let mut hold = begin()?;
+        let changed = change();
+        let mut has_signal = hold.has_signal();
+        if changed.is_ok() && !has_signal {
+            has_signal = hold.end();
+            if !has_signal {
+                return Ok(changed);
+            }
+            hold = begin()?;
+        }
+        let restored = self.restore();
+        match (hold.end() || has_signal, restored) {
+            (true, Ok(())) => Err("interrupted. This step has its old bytes back, and git status shows what moved before it".into()),
+            (true, Err(why)) => Err(format!("interrupted, and {why}")),
+            (false, Err(why)) => Err(why),
+            (false, Ok(())) => Ok(changed),
+        }
     }
 
     /// Gives each file its bytes back. An error means that the tree is not as before.
-    pub(super) fn restore(&self) -> Result<(), String> {
+    fn restore(&self) -> Result<(), String> {
         const REPAIR: &str = "Next step: look at git status, and take back what is not yours";
         let is_same = |file: &str, text: &str| {
             std::fs::read(self.root.join(file)).is_ok_and(|bytes| bytes == text.as_bytes())
         };
-        let changed = self
+        let (others, own): (Vec<_>, Vec<_>) = self
             .texts
             .iter()
-            .filter(|(file, text)| !is_same(file, text));
-        let failed: Vec<String> = changed
+            .filter(|(file, text)| !is_same(file, text))
+            .partition(|(file, _)| self.is_of_another(file));
+        let failed: Vec<String> = own
+            .into_iter()
             .filter_map(|(file, text)| self.write(file, text).err())
             .collect();
         if let Some(why) = failed.first() {
             return Err(format!("a move failed, and {why}. {REPAIR}"));
+        }
+        if let Some((file, _)) = others.first() {
+            return Err(format!(
+                "a move failed, and another program changed {file} during it, so that file keeps its text of now. {REPAIR}"
+            ));
         }
         let now = dirty(self.root)?;
         let mut all = now.keys().chain(self.dirty.keys());
@@ -178,6 +239,8 @@ struct Plan<'a> {
     lines: Vec<String>,
     /// Actions that are due while packages move.
     others: usize,
+    /// If a version in use can have a known fault, and it is not known what repairs it.
+    is_open: bool,
 }
 
 fn plan<'a>(
@@ -199,15 +262,17 @@ fn plan<'a>(
     let mut steps: BTreeMap<(&str, &str, String), Step<'a>> = BTreeMap::new();
     let mut lines = BTreeSet::new();
     let mut others = BTreeSet::new();
+    let mut is_open = false;
     for held in &here.held {
         let is_named = order.names.contains(&held.name);
+        let is_asked = held.kind == order.kind && (is_named || order.names.is_empty());
         let known = match names.get(&held.key()) {
             Some(Ok(known)) => known,
-            Some(Err(why)) if is_named && held.kind == order.kind => {
+            Some(Err(why)) if is_asked => {
                 lines.insert(format!("not known {}: {why}", held.key()));
                 continue;
             }
-            None if is_named && held.kind == order.kind => {
+            None if is_asked => {
                 let repair = order.asked.repair();
                 lines.insert(format!(
                     "not known {}: the last refresh did not ask for it. {repair}",
@@ -221,7 +286,9 @@ fn plan<'a>(
         let to = match &verdict {
             Verdict::Due { to, .. } | Verdict::Fault { to, .. } => to.clone(),
             _ => {
-                if is_named && held.kind == order.kind {
+                let is_unknown = matches!(verdict, Verdict::NotKnown(_));
+                is_open |= is_asked && is_unknown && known.faults.contains_key(&held.version);
+                if is_asked && (is_named || is_unknown) {
                     lines.insert(stays(held, (verdict, hold), known));
                 }
                 continue;
@@ -262,6 +329,7 @@ fn plan<'a>(
         steps: steps.into_values().collect(),
         lines: lines.into_iter().collect(),
         others: others.len(),
+        is_open,
     })
 }
 
@@ -279,6 +347,7 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
         steps,
         mut lines,
         others,
+        is_open,
     } = plan(
         order,
         &here,
@@ -291,9 +360,14 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
     };
     let word = order.kind.word();
     if steps.is_empty() {
-        lines.push(format!("hard-eng versions move: no {word} is due"));
+        let beside = if lines.is_empty() {
+            ""
+        } else {
+            " of those that are known"
+        };
+        lines.push(format!("hard-eng versions move: no {word}{beside} is due"));
     }
-    let mut is_late = false;
+    let mut is_late = is_open;
     let mut files = BTreeSet::new();
     for (step, why) in steps.iter().zip(done) {
         match why {
@@ -342,9 +416,7 @@ fn steps_of_git(order: &Order, branch: &str, files: &BTreeSet<String>) -> Vec<St
         .collect();
     let mut lines = vec!["Nothing is committed. Next steps:".to_owned()];
     if order.kind == Kind::Package {
-        let folders = files
-            .iter()
-            .filter_map(|file| move_packages::folder_of_lock(file));
+        let folders = files.iter().filter_map(|file| folder_of_lock(file));
         for folder in folders {
             let folder = order.asked.root.join(folder);
             let place = if folder.as_path() == Path::new(".") || folder.as_os_str().is_empty() {

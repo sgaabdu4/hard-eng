@@ -56,6 +56,8 @@ pub(super) fn run(root: &Path, steps: &[Step<'_>]) -> Result<Vec<Option<Why>>, S
         Some(why) => Ok(Some(vec![why])),
         None if is_done => Ok(None),
         None if is_alone => Ok(failed.take()),
+        // Each one alone would wait as long again.
+        None if bun::is_out_of_time() => Ok(failed.clone()),
         None => attempt(root, &bun, &[step]),
     };
     steps.iter().map(one).collect()
@@ -70,16 +72,8 @@ fn attempt(root: &Path, bun: &Path, steps: &[&Step<'_>]) -> Result<Option<Why>, 
             .flat_map(|step| step.held.iter().map(|one| one.file.clone())),
     );
     let before = Before::read(root, files)?;
-    match change(root, bun, steps, &before) {
-        Ok(()) => Ok(None),
-        Err(why) => {
-            before.restore()?;
-            if bun::is_interrupted() {
-                return Err("interrupted. This step has its old bytes back, and git status shows what moved before it".into());
-            }
-            Ok(Some(why))
-        }
-    }
+    let changed = before.or_restore(|| change(root, bun, steps, &before))?;
+    Ok(changed.err())
 }
 
 fn change(root: &Path, bun: &Path, steps: &[&Step<'_>], before: &Before<'_>) -> Result<(), Why> {

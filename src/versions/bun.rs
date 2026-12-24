@@ -39,6 +39,13 @@ pub(super) fn is_interrupted() -> bool {
     INTERRUPTED.load(Ordering::Relaxed)
 }
 
+static OUT_OF_TIME: AtomicBool = AtomicBool::new(false);
+
+/// An install was stopped by its time.
+pub(super) fn is_out_of_time() -> bool {
+    OUT_OF_TIME.load(Ordering::Relaxed)
+}
+
 pub(super) fn run(command: Command, limits: Limits) -> Result<Output, String> {
     if is_interrupted() {
         return Err("it was interrupted".into());
@@ -123,6 +130,7 @@ fn within(mut command: Command, limits: Limits) -> Result<Output, Stop> {
         let passed = begun.elapsed();
         if passed >= limits.time {
             let seconds = limits.time.as_secs();
+            OUT_OF_TIME.store(true, Ordering::Relaxed);
             return Err(Stop::Limit(format!(
                 "Bun gave no answer in {seconds} seconds"
             )));

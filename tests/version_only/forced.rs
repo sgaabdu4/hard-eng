@@ -65,6 +65,13 @@ const SELECTED: &str =
 const PARENT: &str =
     r#""catalog": { "delta": "^1.0.0" }, "overrides": { "mid@^1": { "delta": "*" } }"#;
 const FROM_CATALOG: &str = r#""catalog": { "delta": "*" }, "overrides": { "delta": "catalog:" }"#;
+const BY_DEFAULT: &str =
+    r#""catalog": { "delta": "*" }, "overrides": { "delta": "catalog:default" }"#;
+const IN_DEFAULT: &str =
+    r#""catalogs": { "default": { "delta": "*" } }, "overrides": { "delta": "catalog:" }"#;
+const SPACED: &str =
+    r#""catalog": { "delta": "*" }, "overrides": { "delta": " catalog: default " }"#;
+const LOST: &str = r#""catalog": { "delta": "*" }, "overrides": { "absent": "catalog:gone" }"#;
 const ABSENT: &str =
     r#""catalog": { "delta": "1.4.0" }, "overrides": { "absent": "*", "mid": { "no": "*" } }"#;
 
@@ -118,6 +125,55 @@ fn a_moved_override_or_catalog_is_followed_by_each_package_that_it_holds_for() {
             minor,
             (OLD, OLD),
             Err("bun.lock has delta@1.4.0, which is not in the range 1.6.0 of the workspace ."),
+        ),
+        row(
+            "an override from default by its name",
+            BY_DEFAULT,
+            major,
+            (OLD, NEXT),
+            Ok(()),
+        ),
+        row(
+            "an override from default by its name that no package follows",
+            BY_DEFAULT,
+            minor,
+            (OLD, OLD),
+            Err("bun.lock has delta@1.4.0, which is not in the range 1.6.0 of gam"),
+        ),
+        row(
+            "an override from the table default",
+            IN_DEFAULT,
+            major,
+            (OLD, NEXT),
+            Ok(()),
+        ),
+        row(
+            "an override from the table default that no package follows",
+            IN_DEFAULT,
+            minor,
+            (OLD, OLD),
+            Err("bun.lock has delta@1.4.0, which is not in the range 1.6.0 of gam"),
+        ),
+        row(
+            "an override from a name with spaces",
+            SPACED,
+            major,
+            (OLD, NEXT),
+            Ok(()),
+        ),
+        row(
+            "an override from a name with spaces that no package follows",
+            SPACED,
+            minor,
+            (OLD, OLD),
+            Err("bun.lock has delta@1.4.0, which is not in the range 1.6.0 of gam"),
+        ),
+        row(
+            "an override from a catalog that is not there",
+            LOST,
+            minor,
+            (OLD, HIGHER),
+            Err("bun.lock moves a catalog, and it has none that gives the catalog:gone of absent"),
         ),
         row(
             "an override from a catalog",
@@ -331,4 +387,31 @@ fn an_optional_peer_of_a_package_file_stands_in_the_lock() {
     }
     let why = "bun.lock does not hold the peerDependencies of the workspace .";
     assert_eq!(judged(""), Err(why.into()));
+}
+
+#[test]
+fn an_install_script_stays_with_its_package_and_a_new_one_is_a_no() {
+    let judged = |was: &str, now: &str| {
+        let script = r#""hasInstallScript": true"#;
+        let with = |version: &str, facts: &str| {
+            let facts = if facts.is_empty() { "" } else { script };
+            catalog_lock(version).replace("{},", &format!("{{ {facts} }},"))
+        };
+        let spaces =
+            |version: &str| format!(r#"{{ "packages": [], "catalog": {{ "a": "{version}" }} }}"#);
+        let (before, after) = (spaces("1.0.0"), spaces("1.1.0"));
+        said(judge(&[
+            file(
+                "package.json",
+                &with_catalogs(&before, ""),
+                &with_catalogs(&after, ""),
+            ),
+            file("bun.lock", &with("1.0.0", was), &with("1.1.0", now)),
+        ]))
+    };
+    let moves = ["package.json", "bun.lock"].map(|file| format!("{file}: a 1.0.0 -> 1.1.0"));
+    assert_eq!(judged("script", "script"), Ok(moves.to_vec()));
+    assert_eq!(judged("script", ""), Ok(moves.to_vec()));
+    let why = "bun.lock brings a@1.1.0 with an install script, and no version of it had one";
+    assert_eq!(judged("", "script"), Err(why.to_owned()));
 }

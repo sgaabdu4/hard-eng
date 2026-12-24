@@ -117,7 +117,7 @@ fn verdict(
     for held in &here.held {
         let key = held.key();
         let mut add = |word: Word, detail: String| {
-            is_late |= matches!(word, Word::Fault | Word::Overdue);
+            is_late |= matches!(word, Word::Fault | Word::Overdue) && !program::is_own(held);
             let places = rows.entry((word, key.clone(), detail)).or_default();
             places.push(held.place());
         };

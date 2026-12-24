@@ -7,6 +7,7 @@ pub(crate) use stored::{Stored, is_documents_since, stored};
 
 use part::{MOST_SHOWN, Part, part};
 use stored::{Elsewhere, Held};
+pub(crate) use written::between as written_by_install;
 use written::{without, written};
 
 use crate::blocked_write;

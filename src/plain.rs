@@ -18,7 +18,12 @@ pub(crate) fn is_inside(relative: &Path) -> bool {
 }
 
 pub(crate) fn one_line(text: &str) -> String {
-    text.replace(char::is_control, " ")
+    text.replace(|sign: char| sign.is_control() || turns(sign), " ")
+}
+
+/// A sign that shows the text after it in another order.
+fn turns(sign: char) -> bool {
+    matches!(sign, '\u{61c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 pub(crate) fn object(text: &str) -> Result<Object, String> {
@@ -130,7 +135,7 @@ pub(crate) fn wrong_path(folder: &str, value: &str) -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_inside, object, wrong_path};
+    use super::{is_inside, object, one_line, wrong_path};
     use serde_json::json;
     use std::path::Path;
 
@@ -146,6 +151,14 @@ mod tests {
                 "Name": {},
                 "name": {"inner": {"name": []}},
             }))
+        );
+    }
+
+    #[test]
+    fn a_line_holds_no_sign_that_ends_it_or_turns_it() {
+        assert_eq!(
+            one_line("a\nb\u{1b}c\u{202e}d\u{2066}e\u{61c}é"),
+            "a b c d e é"
         );
     }
 

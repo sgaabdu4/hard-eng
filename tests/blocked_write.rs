@@ -50,11 +50,31 @@ impl Said {
         }
     }
 
+    /// One line starts so and names these jobs. Later jobs may stand there too.
+    fn lists(&self, start: &str, jobs: &[&str]) {
+        let line = self.out.lines().find_map(|line| line.strip_prefix(start));
+        let named: Vec<&str> = line.unwrap_or_default().split(", ").collect();
+        for job in jobs {
+            assert!(named.contains(job), "{start}{job} is not in {self:?}");
+        }
+    }
+
     fn lacks(&self, part: &str) {
         let is_there = self.out.contains(part) || self.err.contains(part);
         assert!(!is_there, "{part:?} is in {self:?}");
     }
 }
+
+/// Jobs that `check` runs in the workspace of packages, and those that only `verify` runs.
+const QUICK: [&str; 6] = [
+    "js-format",
+    "js-lint",
+    "switch-offs-added",
+    "own-rules",
+    "js-types",
+    "secrets",
+];
+const SLOW: [&str; 2] = ["js-test", "changed-lines-covered"];
 
 struct Lab {
     repo: Repo,
@@ -345,12 +365,12 @@ fn a_stopped_runner_holds_back_its_job_and_what_needs_it_until_it_passes() -> Te
         0,
         &[
             "blocked: js-test: its runner stopped\n",
-            "done: js-format, js-lint, switch-offs-added, own-rules, js-types, secrets\n",
             "can run now: review\n",
-            "waits: js-test, changed-lines-covered\n",
             "next: a person starts the runner\n",
         ],
     );
+    written.lists("done: ", &QUICK);
+    written.lists("waits: ", &SLOW);
     written.holds(0, &[&format!("`hard-eng review --base {base}`")]);
     lab.stop("review", "sign-in", Some("claude"))?;
     assert_eq!(
@@ -358,23 +378,26 @@ fn a_stopped_runner_holds_back_its_job_and_what_needs_it_until_it_passes() -> Te
         2,
         "both stops hold for one tree"
     );
-    lab.blocked(&[])?.holds(
+    let told = lab.blocked(&[])?;
+    told.holds(
         1,
         &[
             "blocked: js-test: its runner stopped\nblocked: review: provider claude is not signed in\n",
-            "waits: js-test, changed-lines-covered, review\n",
             "next: a person starts the runner\nnext: a person signs in to provider claude\n",
         ],
     );
+    told.lists("waits: ", &["js-test", "changed-lines-covered", "review"]);
     let verified = lab.start(&["verify", "--base", "main"])?;
     assert_eq!(verified.code, Some(0), "{verified:?}");
     let told = lab.blocked(&[])?;
-    told.holds(1, &["js-test, changed-lines-covered\n", "waits: review\n"]);
+    told.holds(1, &["waits: review\n"]);
+    told.lists("done: ", &SLOW);
     told.lacks("its runner stopped");
     let records = lab.data.join("hard-eng/records").join(lab.record()?.tree);
     fs::remove_dir_all(records.join("js-test.coverage"))?;
     let told = lab.blocked(&[])?;
-    told.holds(1, &["js-test\n", "can run now: changed-lines-covered\n"]);
+    told.holds(1, &["can run now: changed-lines-covered"]);
+    told.lists("done: ", &["js-test"]);
     Ok(())
 }
 
@@ -414,13 +437,8 @@ fn a_stopped_runner_is_told_until_its_own_job_passes_whatever_stopped_after_it()
     lab.stop("js-lint", "runner-stopped", None)?;
     lab.passes("check")?;
     let told = lab.blocked(&[])?;
-    told.holds(
-        1,
-        &[
-            "blocked: js-test: its runner stopped\n",
-            "waits: js-test, changed-lines-covered\n",
-        ],
-    );
+    told.holds(1, &["blocked: js-test: its runner stopped\n"]);
+    told.lists("waits: ", &SLOW);
     told.lacks("blocked: js-lint");
     let verified = lab.start(&["verify", "--base", "main"])?;
     assert_eq!(verified.code, Some(0), "{verified:?}");
@@ -552,6 +570,17 @@ fn a_new_stop_joins_that_of_the_same_word_and_drops_a_cause_that_passed() -> Tes
     next.lacks("runner stopped");
     assert_eq!(lab.record()?.causes.len(), 1);
     lab.blocked(&[])?.holds(1, &["gave no answer"]);
+    Ok(())
+}
+
+#[test]
+fn a_stop_of_other_files_does_not_join() -> Tested {
+    let lab = Lab::new("blocked-other-files")?;
+    lab.stop("secrets", "runner-stopped", None)?;
+    fs::write(lab.root.join("other.txt"), "one more\n")?;
+    let next = lab.stop("review", "quota", Some("claude"))?;
+    next.lacks("runner stopped");
+    assert_eq!(lab.record()?.causes.len(), 1);
     Ok(())
 }
 
@@ -816,7 +845,9 @@ fn a_record_of_other_files_is_told_as_old_with_what_still_holds() -> Tested {
     assert_eq!(verified.code, Some(0), "{verified:?}");
     lab.stop("review", "quota", Some("claude"))?;
     let facts = lab.record()?;
-    assert_eq!(facts.done.len(), 8, "{facts:?}");
+    for job in QUICK.iter().chain(&SLOW) {
+        assert!(facts.done.iter().any(|done| done.job == *job), "{facts:?}");
+    }
     let tree = facts.tree;
     let moved = ["commit-tree", "main^{tree}", "-p", "main", "-m", "moved"];
     let moved = git(&lab.root, &moved)?;
@@ -826,19 +857,19 @@ fn a_record_of_other_files_is_told_as_old_with_what_still_holds() -> Tested {
         2,
         &[
             "old: review: provider claude has no quota left\n",
-            "still holds: js-format, js-lint, switch-offs-added, own-rules, js-types, secrets, js-test, changed-lines-covered\n",
             "run again: review\n",
         ],
     );
+    told.lists("still holds: ", &QUICK);
+    told.lists("still holds: ", &SLOW);
     let records = lab.data.join("hard-eng/records").join(&tree);
     fs::remove_file(records.join("js-test.json"))?;
     let told = lab.blocked(&["--base", &moved])?;
-    told.holds(
-        2,
-        &[
-            "js-types, secrets\n",
-            "run again: js-test, changed-lines-covered, review\n",
-        ],
+    told.holds(2, &[]);
+    told.lists("still holds: ", &QUICK);
+    told.lists(
+        "run again: ",
+        &["js-test", "changed-lines-covered", "review"],
     );
     write(&lab.root, "note.txt", "new\n")?;
     let told = lab.blocked(&[])?;
@@ -847,9 +878,13 @@ fn a_record_of_other_files_is_told_as_old_with_what_still_holds() -> Tested {
         &[
             "old: review: provider claude has no quota left\n",
             &format!("for the tree {tree} "),
-            "run again: js-format, js-lint, switch-offs-added, own-rules, js-types, secrets, js-test, changed-lines-covered, review\n",
             "next: run `hard-eng check --base ",
         ],
+    );
+    told.lists("run again: ", &QUICK);
+    told.lists(
+        "run again: ",
+        &["js-test", "changed-lines-covered", "review"],
     );
     told.lacks("blocked: ");
     told.lacks("still holds: ");

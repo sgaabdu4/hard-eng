@@ -949,6 +949,24 @@ pub(crate) fn links_at(root: &Path, rev: &str) -> Result<Vec<String>, GitError> 
     Ok(found.collect())
 }
 
+/// By path, the object of each file at a commit.
+pub(crate) fn objects_at(root: &Path, rev: &str) -> Result<BTreeMap<String, String>, GitError> {
+    let out = git(root, &["ls-tree", "-r", "-z", "--full-tree", rev], None)?;
+    split_nul(&out)?
+        .into_iter()
+        .map(|record| {
+            let read = record.split_once('\t').and_then(|(meta, path)| {
+                Some((path.to_owned(), meta.rsplit(' ').next()?.to_owned()))
+            });
+            read.ok_or_else(|| {
+                GitError(format!(
+                    "git ls-tree printed a record that cannot be read: {record}"
+                ))
+            })
+        })
+        .collect()
+}
+
 pub(crate) fn file_at(root: &Path, rev: &str, path: &str) -> Result<Option<Vec<u8>>, GitError> {
     if !files_at(root, rev, path)?.iter().any(|found| found == path) {
         return Ok(None);

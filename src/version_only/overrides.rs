@@ -9,7 +9,7 @@ use serde_json::Value;
 pub(super) struct Rule<'a> {
     /// The package whose own needs it is for, or empty for all.
     parent: &'a str,
-    name: &'a str,
+    pub name: &'a str,
     pub value: &'a str,
     is_sure: bool,
 }
@@ -21,15 +21,31 @@ pub(super) struct Wants<'a> {
     pub maybe: Vec<Rule<'a>>,
 }
 
+/// The catalog that a range names, as Bun reads it.
+fn catalog(range: &str) -> Option<&str> {
+    range.trim().strip_prefix("catalog:").map(str::trim)
+}
+
+/// If a range that `resolved` gave still names a catalog, because none has the package.
+pub(super) fn is_unread(range: &str) -> bool {
+    catalog(range).is_some()
+}
+
 /// The range that a value of the form `catalog:` or `catalog:<name>` stands for. One that is not
-/// there stays as it is, and no version is in that range.
+/// there stays as it is. For Bun `catalog` and `catalogs.default` are one table.
 fn resolved<'a>(file: &'a Object, name: &str, range: &'a str) -> &'a str {
-    let table = match range.strip_prefix("catalog:") {
-        None => return range,
-        Some("") => file.get("catalog"),
-        Some(which) => file.get("catalogs").and_then(|all| all.get(which)),
+    let Some(which) = catalog(range) else {
+        return range;
     };
-    let found = table.and_then(|table| table.get(name)?.as_str());
+    let of_name = |which: &str| file.get("catalogs").and_then(|all| all.get(which));
+    let found = if matches!(which, "" | "default") {
+        let mut tables = [file.get("catalog"), of_name("default")]
+            .into_iter()
+            .flatten();
+        tables.find_map(|table| table.get(name)?.as_str())
+    } else {
+        of_name(which).and_then(|table| table.get(name)?.as_str())
+    };
     found.unwrap_or(range)
 }
 

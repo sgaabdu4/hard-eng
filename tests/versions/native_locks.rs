@@ -95,6 +95,22 @@ fn a_lock_file_of_a_mac_that_changed_too_is_not_named() -> Fine {
 }
 
 #[test]
+fn the_command_for_an_app_at_the_top_enters_no_folder() -> Fine {
+    let (ground, base) = apps("top", &[""], &["ios/Podfile.lock", "ios/Pods/Podfile.lock"])?;
+    // Another SDK alone moves no package.
+    let sdk = lock("10.7.0", 'a').replace(">=3.5.0", ">=3.6.0");
+    ground.write("pubspec.lock", &sdk)?;
+    let (lines, _) = told(&ground, &["version-only", "--base", &base])?;
+    assert_eq!(lines, [""; 0]);
+    moved(&ground, "")?;
+    let wanted = "ios/Podfile.lock did not change with pubspec.lock. If a moved package has code for iOS, run this on a Mac and commit the file: flutter pub get && flutter build ios --config-only --no-codesign && cd ios && pod install";
+    for words in ["version-only", "versions"] {
+        assert_eq!(told(&ground, &[words, "--base", &base])?.0, [wanted]);
+    }
+    Ok(())
+}
+
+#[test]
 fn only_the_files_of_the_app_whose_lock_moved_are_named() -> Fine {
     let folders = ["apps/one/", "apps/two/", "apps/two/ios/tool/"];
     let (ground, base) = apps("two", &folders, &["ios/Podfile.lock"])?;

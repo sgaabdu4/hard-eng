@@ -869,6 +869,58 @@ fn a_removed_project_gives_no_first_counts_to_one_that_moved_from_elsewhere() ->
 }
 
 #[test]
+fn files_that_two_projects_share_do_not_choose_the_project_that_moved() -> Fine {
+    let top = plain("old-moved-shared")?;
+    for (place, count) in [("apps/shop", 10), ("apps/big", 50)] {
+        shop(&top, place, count)?;
+        first_of(&top, place, u64::try_from(count)?)?;
+        for number in 0..12 {
+            let text = format!("shared = {number}\n");
+            put(&top, &format!("{place}/conf/{number}.toml"), &text)?;
+        }
+    }
+    let base = commit(&top)?;
+    let holds = |place: &str, from: &str, count: u64| -> Fine {
+        let one = inside(&top, place);
+        whole(&one)?;
+        let said = old(&one, &["--base", &base, "--kind", "small"])?;
+        let moved = format!("apps/{from}/hard-eng.old.json moved here, so its first counts hold");
+        assert!(said.has(&moved), "{}", said.text);
+        assert!(
+            said.has(&row(
+                WAITS,
+                [count, 0, count, count - count / 10, count / 10]
+            )),
+            "{}",
+            said.text
+        );
+        Ok(())
+    };
+    git(&top.root, &["mv", "apps/shop", "apps/a-store"])?;
+    git(&top.root, &["mv", "apps/big", "apps/z-large"])?;
+    holds("apps/a-store", "shop", 10)?;
+    holds("apps/z-large", "big", 50)?;
+    gone(&top, "apps/z-large")?;
+    holds("apps/a-store", "shop", 10)?;
+
+    // Only shared files are left, so nothing tells which project it was.
+    for part in ["src", "tests", FILE] {
+        let path = top.root.join("apps/a-store").join(part);
+        if path.is_dir() {
+            fs::remove_dir_all(path)?;
+        } else {
+            fs::remove_file(path)?;
+        }
+    }
+    let one = inside(&top, "apps/a-store");
+    let said = old(&one, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let why = "none gave more than half: apps/big/, apps/shop/. Next step: move each project folder in a request of its own";
+    assert!(said.holds(why), "{}", said.text);
+    Ok(())
+}
+
+#[test]
 fn a_project_that_did_not_move_takes_no_first_counts_of_a_removed_one() -> Fine {
     let top = plain("old-not-moved")?;
     shop(&top, "apps/shop", 10)?;

@@ -2,6 +2,7 @@ use super::fake_host::{Reply, Seen, serve};
 use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, ground, said, stamp, text};
 use serde_json::json;
 use std::error::Error;
+use std::fs;
 use std::process::Output;
 
 fn release(version: &str, age: u64) -> serde_json::Value {
@@ -71,6 +72,7 @@ overdue tool hard-eng in .he/hard-eng.lock: 1.1.0 -> 1.2.0, due since 2026-12-18
 hard-eng versions: by the copy of 2026-12-24: 1 overdue
 ";
     assert_eq!(text(&out.stdout), wanted, "{}", said(&out));
+    assert_eq!(out.status.code(), Some(0), "the age stops nothing");
 
     ground.write(".he/hard-eng.lock", &of("1.2.0"))?;
     let out = ground.run(&[], READ)?;
@@ -80,6 +82,28 @@ hard-eng versions: by the copy of 2026-12-24: 1 newest
 ";
     assert_eq!(text(&out.stdout), wanted, "{}", said(&out));
     assert_eq!(out.status.code(), Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_latest_release_that_is_older_or_unreadable_is_not_called_the_newest() -> Fine {
+    fn odd(seen: &Seen, _: u16) -> Reply {
+        match seen.target.as_str() {
+            "/repos/o/he/releases/latest" => Reply::json(&release("1.3.0 \u{1b}[31m", 9)),
+            _ => two(seen, 0),
+        }
+    }
+    for (name, host, version) in [
+        ("program-older", two as fn(&Seen, u16) -> Reply, "1.4.0"),
+        ("program-odd", odd, "1.1.0"),
+    ] {
+        let ground = ground(name)?;
+        ground.write(".he/hard-eng.lock", &of(version))?;
+        let (_, out) = told(&ground, host)?;
+        let said = said(&out);
+        assert!(!said.contains("the newest release is"), "{said}");
+        assert!(!said.contains('\u{1b}'), "{said}");
+    }
     Ok(())
 }
 
@@ -125,6 +149,10 @@ fn a_lock_that_names_no_single_release_is_named_and_not_read() -> Fine {
             "the program comes from https://far.test/hard-eng-1.0.0-linux-x64.gz, and no list of its releases is known",
         ),
         (
+            of("1.0.0").replace(".gz", ".zip"),
+            "the program comes from https://github.com/o/he/releases/download/hard-eng-1.0.0/hard-eng-1.0.0-darwin-arm64.zip, and no list of its releases is known",
+        ),
+        (
             "hard-eng-lock 2\n".to_owned(),
             "the first line is not 'hard-eng-lock 1'",
         ),
@@ -134,5 +162,10 @@ fn a_lock_that_names_no_single_release_is_named_and_not_read() -> Fine {
         let line = format!("not read .he/hard-eng.lock: {why}\n");
         assert!(text(&out.stdout).contains(&line), "{line}{}", said(&out));
     }
+    fs::remove_file(ground.root.join(".he/hard-eng.lock"))?;
+    ground.write("node_modules/a/.he/hard-eng.lock", "other\n")?;
+    ground.git(&["add", "-f", "node_modules/a/.he/hard-eng.lock"])?;
+    let out = ground.run(&[], READ)?;
+    assert!(!said(&out).contains("hard-eng.lock"), "{}", said(&out));
     Ok(())
 }

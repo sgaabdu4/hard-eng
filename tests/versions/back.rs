@@ -70,3 +70,54 @@ fn a_file_that_did_not_change_is_not_written_again() -> Fine {
     assert_eq!(fs::metadata(&file)?.modified()?, before);
     Ok(())
 }
+
+#[test]
+fn what_a_person_writes_during_a_move_stays_and_is_named() -> Fine {
+    let root = one(r#""a": "^1.0.0""#);
+    for number in [1, 2] {
+        let shop = shop(&format!("back-person-{number}"), &[("package.json", &root)])?;
+        shop.refreshed()?;
+        shop.before_bun(&format!(
+            "if [ \"$1\" = install ]; then echo >> \"$here/starts\"; if [ $(wc -l < \"$here/starts\") = {number} ]; then sed -i '1s/{{/{{ \"description\": \"my work\",/' package.json; fi; fi"
+        ))?;
+        let out = shop.run(&["move"])?;
+        let all = said(&out);
+        assert_eq!(out.status.code(), Some(2), "{all}");
+        let why =
+            "another program changed package.json during it, so that file keeps its text of now";
+        assert!(all.contains(why), "{number}: {all}");
+        assert!(shop.read("package.json")?.contains("my work"), "{all}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_signal_after_the_last_start_of_bun_leaves_no_change_without_a_word() -> Fine {
+    let root = one(r#""a": "^1.0.0""#);
+    let mut files: Vec<(String, &str)> = (0..1500)
+        .map(|number| (format!("src/{number}.txt"), "text\n"))
+        .collect();
+    files.push(("package.json".to_owned(), &root));
+    let files: Vec<(&str, &str)> = files.iter().map(|(file, text)| (&**file, *text)).collect();
+    let shop = shop("back-late-signal", &files)?;
+    shop.refreshed()?;
+    shop.before_bun(
+        "if [ \"$1\" = install ]; then echo >> \"$here/starts\"; if [ $(wc -l < \"$here/starts\") = 2 ]; then \"$here/real/bun\" \"$@\"; code=$?; setsid sh -c \"sleep $(cat \"$here/delay\"); kill -TERM $PPID\" >/dev/null 2>&1 & exit $code; fi; fi",
+    )?;
+    let mut count = 0;
+    for delay in ["0.005", "0.015", "0.03"] {
+        fs::write(shop.ground.tools.join("delay"), delay)?;
+        let starts = shop.ground.tools.join("starts");
+        if starts.exists() {
+            fs::remove_file(starts)?;
+        }
+        let out = shop.run(&["move"])?;
+        let all = said(&out);
+        let is_moved = all.contains("moved package a");
+        assert_eq!(is_moved, !shop.changed()?.is_empty(), "{delay}: {all}");
+        count += usize::from(all.contains("interrupted"));
+        shop.ground.git(&["checkout", "-q", "--", "."])?;
+    }
+    assert!(count > 0, "no signal came in time");
+    Ok(())
+}

@@ -239,7 +239,7 @@ impl Present {
             .or_else(|error| refuse(error, "name the project folder with --root."))?;
         let tree = || TreeHasher::new(&root).hash().or_else(|e| refuse(e, REPAIR));
         let first = tree()?;
-        let git::Compared { asked, from } = git::compared(&root, base).or_else(|error| {
+        let git::Compared { asked, from, .. } = git::compared(&root, base).or_else(|error| {
             let next = "give a commit of the base branch as --base.";
             let word = shell_word(Path::new(base));
             if base != git::EMPTY_TREE && git::resolve(&root, base).is_err() {
