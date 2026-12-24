@@ -35,7 +35,7 @@ const BOTH: &str = "{push: {branches: [develop]}, pull_request: {}}";
 
 #[test]
 fn a_release_request_gets_no_second_deploy_to_the_same_place() {
-    let rows: [(&str, &str, &[&str]); 11] = [
+    let rows: [(&str, &str, &[&str]); 12] = [
         (BOTH, "", &[AGAIN]),
         (
             "{push: {branches: [develop, main]}, pull_request: {branches: [main]}}",
@@ -64,6 +64,12 @@ fn a_release_request_gets_no_second_deploy_to_the_same_place() {
         // The request is the only run that deploys there.
         ("{pull_request: {}}", "", &[]),
         ("{push: {branches: [develop]}}", "", &[]),
+        // The push can have been about other files.
+        (
+            "{push: {branches: [develop], paths: ['api/**']}, pull_request: {paths: ['web/**']}}",
+            "",
+            &[MAYBE],
+        ),
     ];
     for (triggers, condition, wanted) in rows {
         let text = ship(triggers, condition);
@@ -98,7 +104,10 @@ fn two_files_and_a_called_workflow_are_one_flow() {
         ];
         said(&files, Some("develop"))
     };
-    assert_eq!(ask("staging"), [AGAIN]);
+    assert_eq!(ask("staging"), [MAYBE]);
+    let both = caller("staging").replace("on: pull_request", &format!("on: {BOTH}"));
+    let files = [(OTHER, &*both), (".github/workflows/ship.yml", called)];
+    assert_eq!(said(&files, Some("develop")), [AGAIN]);
     assert_eq!(ask("qa"), [""; 0]);
     assert_eq!(ask("preview-staging"), [""; 0]);
 }
@@ -120,4 +129,20 @@ fn a_gitlab_pipeline_is_read_the_same_way() {
     assert_eq!(ask(other), [""; 0]);
     let hidden = "    - if: $CI_PIPELINE_SOURCE == \"merge_request_event\" && $AGAIN == \"yes\"\n";
     assert_eq!(ask(hidden), [MAYBE]);
+}
+
+#[test]
+fn a_request_that_brings_something_else_is_not_refused() {
+    let jobs = |api: &str, web: &str| {
+        let text = format!(
+            "on: {BOTH}\njobs:\n  api:\n    if: github.event_name == 'push'\n    environment: staging\n    steps: [{{run: {api}}}]\n  web:\n    if: github.event_name == 'pull_request'\n    environment: staging\n    steps: [{{run: {web}}}]\n"
+        );
+        said(&[(WORKFLOW, &text)], Some("develop"))
+    };
+    assert_eq!(jobs("./deploy.sh api", "./deploy.sh web"), [MAYBE]);
+    assert_eq!(jobs("./deploy.sh api", "./deploy.sh api"), [AGAIN]);
+    let tests = "on: {push: {branches: [develop]}, pull_request: {branches: [main, develop]}}\njobs: {e2e: {environment: staging, steps: [{run: npm test}]}}\n";
+    assert_eq!(said(&[(WORKFLOW, tests)], Some("develop")), [MAYBE]);
+    let gitlab = "e2e:\n  script: npm test\n  environment: staging\n  rules:\n    - if: $CI_COMMIT_BRANCH == \"develop\"\n    - if: $CI_PIPELINE_SOURCE == \"merge_request_event\"\n";
+    assert_eq!(said(&[(GITLAB, gitlab)], Some("develop")), [MAYBE]);
 }

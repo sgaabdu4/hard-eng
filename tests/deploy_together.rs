@@ -31,11 +31,13 @@ fn chain(triggers: &str, head: &str, job: &str, place: &str) -> String {
     )
 }
 
+const MAYBE_STOPS: &str = "? a newer run stops a deploy to `staging`";
+
 const DEVELOP: &str = "{push: {branches: [develop]}}";
 
 #[test]
 fn a_shared_place_needs_one_group_for_the_whole_run() {
-    let rows: [(&str, &str, &str, &[&str]); 18] = [
+    let rows: [(&str, &str, &str, &[&str]); 22] = [
         (DEVELOP, "", "", &[MIX]),
         (DEVELOP, "concurrency: staging\n", "", &[]),
         (
@@ -120,6 +122,26 @@ fn a_shared_place_needs_one_group_for_the_whole_run() {
         ),
         ("workflow_dispatch", "", "", &[MIX]),
         (DEVELOP, "", "    if: false\n", &[]),
+        // What the files do not tell gives a line.
+        (DEVELOP, "", "    if: vars.DEPLOY\n", &[MAYBE]),
+        (
+            DEVELOP,
+            "concurrency: {group: a, cancel-in-progress: true}\n",
+            "    if: vars.DEPLOY\n",
+            &[MAYBE_STOPS],
+        ),
+        (
+            DEVELOP,
+            "concurrency: {group: a, cancel-in-progress: \"${{ vars.STOP == 'yes' }}\"}\n",
+            "",
+            &[MAYBE_STOPS],
+        ),
+        (
+            "{push: {tags: ['v*']}}",
+            "concurrency: \"${{ github.ref }}\"\n",
+            "",
+            &[MIX],
+        ),
     ];
     for (triggers, head, job, wanted) in rows {
         let text = chain(triggers, head, job, "staging");
@@ -134,6 +156,7 @@ fn only_a_place_that_all_changes_share_counts() {
         "staging",
         "production",
         "web-qa",
+        "app-develop",
         "{name: Staging}",
         "\"${{ 'dev' }}\"",
     ] {
@@ -172,4 +195,51 @@ fn a_group_of_the_job_a_caller_or_a_called_workflow_counts() {
     assert_eq!(ask(&own, &caller("", "")), [""; 0]);
     let more = caller("", "  smoke: {needs: go}\n");
     assert_eq!(ask(&own, &more), [MAYBE]);
+}
+
+#[test]
+fn a_job_that_shows_no_deploy_is_not_refused() {
+    let ask = |triggers: &str, head: &str, job: &str| {
+        let text =
+            format!("on: {triggers}\n{head}jobs:\n  checks:\n    environment: staging\n{job}");
+        said(&[(WORKFLOW, &text)], None)
+    };
+    let usual = "concurrency: {group: \"ci-${{ github.ref }}\", cancel-in-progress: true}\n";
+    let tests = "    steps: [{run: npm test}]\n";
+    assert_eq!(ask("pull_request", "", tests), [MAYBE]);
+    assert_eq!(ask("pull_request", usual, tests), [MAYBE_STOPS, MAYBE]);
+    assert_eq!(
+        ask(DEVELOP, "", "    steps: [{run: terraform plan}]\n"),
+        [MAYBE]
+    );
+    assert_eq!(
+        ask(DEVELOP, "", "    steps: [{uses: acme/deploy@v1}]\n"),
+        [MIX]
+    );
+    assert_eq!(ask(DEVELOP, "", "    name: Deploy\n"), [MIX]);
+    let secrets = |steps: &str| {
+        let text = format!(
+            "on: {DEVELOP}\njobs:\n  checks:\n    environment: {{name: staging, deployment: false}}\n    steps: [{{run: {steps}}}]\n"
+        );
+        said(&[(WORKFLOW, &text)], None)
+    };
+    assert_eq!(secrets("npm test"), [""; 0]);
+    assert_eq!(secrets("./deploy.sh"), [MIX]);
+}
+
+#[test]
+fn a_step_that_deploys_counts_in_the_runs_that_reach_it() {
+    let text = "on: {push: {branches: [develop]}, pull_request: {}}\nconcurrency: {group: \"${{ github.event_name }}\", cancel-in-progress: \"${{ github.event_name == 'pull_request' }}\"}\njobs:\n  checks:\n    environment: staging\n    steps: [{run: npm test}, {run: ./deploy.sh, if: \"github.event_name == 'push'\"}]\n";
+    assert_eq!(said(&[(WORKFLOW, text)], None), [""; 0]);
+    let hidden = text.replace("github.event_name == 'push'", "vars.DEPLOY");
+    assert_eq!(said(&[(WORKFLOW, &hidden)], None), [MAYBE_STOPS, MAYBE]);
+}
+
+#[test]
+fn a_group_that_holds_with_one_default_branch_only_gives_a_line() {
+    let group = "concurrency: \"${{ github.ref_name == github.event.repository.default_branch && 'a' || github.run_id }}\"\n";
+    let text = chain(DEVELOP, group, "", "staging");
+    let ask = |base: &str| said(&[(WORKFLOW, &text)], Some(base));
+    assert_eq!(ask("develop"), [MAYBE]);
+    assert_eq!(ask("main"), [MIX]);
 }
