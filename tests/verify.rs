@@ -992,7 +992,7 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
     let mut repo = ready("verify-writes")?;
     repo.append(
         ".gitignore",
-        "\nout/\n*.pyc\n.env.local\nlocal.ts\nlocal/\n.env.test\n",
+        "\nout/\n*.pyc\n.env.local\nlocal.ts\nlocal/\n.env.test\nvendor/\n/gen\n",
     )?;
     let body = "import { expect, test } from \"bun:test\";\nimport { mkdirSync, writeFileSync } from \"node:fs\";\n\ntest(\"writes\", () => {\n  mkdirSync(\"PLACE\", { recursive: true });\n  writeFileSync(\"PLACE/NAME\", `TEXT`);\n  expect(1).toBe(1);\n});\n";
     let file = "packages/shared/src/writes.test.ts";
@@ -1025,6 +1025,8 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
         "../../local/settings",
         repo.root.join("packages/shared/.env.test"),
     )?;
+    put(&repo.root, "vendor/p/data.json", "{}")?;
+    std::os::unix::fs::symlink("../vendor/p", repo.root.join("node_modules/linked-p"))?;
     put(
         &repo.root,
         "local/tsconfig.json",
@@ -1047,12 +1049,22 @@ fn ignored_files_that_the_tests_write_leave_the_result_and_store_nothing()
         ("packages/shared", "plain.txt", "packages/shared/plain.txt"),
         ("local", "settings", "local/settings"),
         ("local", "base.json", "local/base.json"),
+        ("vendor/p", "data.json", "vendor/p/data.json"),
     ] {
         let (code, said) = run(&repo, place, name, "${Date.now()}")?;
         assert_eq!(code, Some(1), "{place}: {said}");
         let line = format!("{first} changed during the run, and verify reads it");
         assert!(said.contains(&line), "{place}: {said}");
     }
+    put(&repo.root, "local/a/v.txt", "a")?;
+    put(&repo.root, "local/b/v.txt", "b")?;
+    std::os::unix::fs::symlink("local/a", repo.root.join("gen"))?;
+    let turn = "import { expect, test } from \"bun:test\";\nimport { symlinkSync, unlinkSync } from \"node:fs\";\n\ntest(\"turns a link\", () => {\n  unlinkSync(\"gen\");\n  symlinkSync(\"local/b\", \"gen\");\n  expect(1).toBe(1);\n});\n";
+    put(&repo.root, file, turn)?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains("gen changed during the run"), "{said}");
     Ok(())
 }
 
