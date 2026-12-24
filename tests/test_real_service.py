@@ -609,7 +609,7 @@ def test_an_odd_row_does_not_hide_a_good_call(tmp_path: Path) -> None:
     root, _ = project(tmp_path, LINES[0])
     odd = [use("call-9"), result("call-9")]
     odd[0]["message"] = {"content": [{"type": "tool_use", "id": ["a"], "name": SQL}]}
-    odd[1]["message"] = {"content": [{"type": "tool_result", "tool_use_id": {}}]}
+    odd[1]["message"] = {"content": [{"type": "tool_result", "tool_use_id": ["a"]}]}
     good = [use("call-1"), result("call-1")]
     done = mcp_record(root, [*odd, *good])
     assert done.returncode == 0, done.stderr
