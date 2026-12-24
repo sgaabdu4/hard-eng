@@ -58,7 +58,7 @@ fn pipelines(root: &Path) -> Vec<String> {
         Some(format!("{WORKFLOWS}/{}", name.to_str()?))
     });
     workflows
-        .chain([deploy_start::GITLAB_FILE.to_owned()])
+        .chain([deploy_start::GITLAB_FILE, deploy_start::STORE_FILE].map(str::to_owned))
         .filter(|path| is_pipeline(path))
         .collect()
 }

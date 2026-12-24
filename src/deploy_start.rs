@@ -1,5 +1,6 @@
 //! Which kinds of run can start a production deploy, read from the CI files of the two hosts.
 
+mod codemagic;
 mod expr;
 mod github;
 mod gitlab;
@@ -18,6 +19,7 @@ pub const BY_BRANCH: &str = "production-deploy-by-branch";
 pub const MIXED: &str = "deploy-runs-mix";
 pub const REPEATED: &str = "deploy-repeats";
 pub(crate) const GITLAB_FILE: &str = ".gitlab-ci.yml";
+pub(crate) const STORE_FILE: &str = "codemagic.yaml";
 const WORKFLOWS: &str = ".github/workflows/";
 const LARGEST: usize = 1 << 20;
 
@@ -70,7 +72,7 @@ pub fn is_pipeline(path: &str) -> bool {
                 .iter()
                 .any(|end| name.ends_with(end) && name.len() > end.len())
     });
-    is_workflow || path == GITLAB_FILE
+    is_workflow || [GITLAB_FILE, STORE_FILE].contains(&path)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -269,17 +271,24 @@ fn names_production(text: &str) -> Can {
 }
 
 /// The line that holds the key of a job. Only the place of a finding depends on it.
-fn line_of(text: &str, job: &str, is_below_jobs: bool) -> u32 {
+fn line_of(text: &str, job: &str, file: &str) -> u32 {
+    let top = if file == STORE_FILE {
+        "workflows"
+    } else {
+        "jobs"
+    };
     let is_start = |line: &str| {
-        ["jobs", "'jobs'", "\"jobs\""].iter().any(|key| {
-            line.strip_prefix(key)
-                .is_some_and(|it| it.trim_start().starts_with(':'))
-        })
+        [top.to_owned(), format!("'{top}'"), format!("\"{top}\"")]
+            .iter()
+            .any(|key| {
+                line.strip_prefix(key)
+                    .is_some_and(|it| it.trim_start().starts_with(':'))
+            })
     };
     let skipped = text
         .lines()
         .position(is_start)
-        .filter(|_| is_below_jobs)
+        .filter(|_| file != GITLAB_FILE)
         .unwrap_or(0);
     let is_key = |line: &str| {
         let line = line.trim_start_matches(|c: char| c.is_whitespace() || "{,".contains(c));
@@ -310,10 +319,15 @@ fn yaml(text: &str) -> Result<yaml_serde::Value, String> {
 
 /// The files of the project that a CI file takes in.
 pub(crate) fn includes(path: &str, text: &str) -> Vec<String> {
-    if path.starts_with(WORKFLOWS) {
+    if path.starts_with(WORKFLOWS) || path == STORE_FILE {
         return Vec::new();
     }
     yaml(text).map_or_else(|_| Vec::new(), |text| gitlab::includes(&text))
+}
+
+fn holds_workflows(path: &str, file: &yaml_serde::Value) -> bool {
+    let workflows = file.get("workflows");
+    path != STORE_FILE || workflows.is_none_or(yaml_serde::Value::is_mapping)
 }
 
 pub fn judge(project: &Project<'_>) -> Judged {
@@ -321,7 +335,7 @@ pub fn judge(project: &Project<'_>) -> Judged {
     let mut read = BTreeMap::new();
     for (path, text) in project.texts.iter().filter(|(path, _)| is_pipeline(path)) {
         match yaml(text) {
-            Ok(value) if value.is_mapping() => {
+            Ok(value) if value.is_mapping() && holds_workflows(path, &value) => {
                 read.insert(path.clone(), value);
             }
             Ok(_) => {
@@ -336,6 +350,9 @@ pub fn judge(project: &Project<'_>) -> Judged {
     let mut deploys = vec![github::deploys(project, &read)];
     if let Some(pipeline) = read.get(GITLAB_FILE) {
         deploys.push(gitlab::deploys(project, pipeline));
+    }
+    if let Some(file) = read.get(STORE_FILE) {
+        deploys.push(codemagic::deploys(project, file));
     }
     for mut deploys in deploys {
         if let Some(flow) = Flow::of(project) {
@@ -353,7 +370,7 @@ impl Judged {
         for (file, one) in deploys.mixed {
             let text = project.texts.get(&file).map_or("", String::as_str);
             let found = Found {
-                line: line_of(text, &one.job, file != GITLAB_FILE),
+                line: line_of(text, &one.job, &file),
                 by: one.by,
                 job: one.job,
                 rule: one.rule,
@@ -390,7 +407,7 @@ impl Judged {
             let is_each = cans.len() >= worlds && cans.values().all(|can| can.yes);
             let text = project.texts.get(&file).map_or("", String::as_str);
             let found = Found {
-                line: line_of(text, &job, file != GITLAB_FILE),
+                line: line_of(text, &job, &file),
                 by: start.shown(),
                 file,
                 job,
