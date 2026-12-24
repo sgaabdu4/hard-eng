@@ -403,6 +403,17 @@ pub fn job(
     dir: &Path,
     source: &Source,
 ) -> Result<(Job, BTreeSet<String>), CheckError> {
+    let (job, required, _) = job_and_lines(loaded, bun, dir, source)?;
+    Ok((job, required))
+}
+
+/// The job, the files that a test must load, and the changed lines, so the test rules do not read them again.
+pub(crate) fn job_and_lines(
+    loaded: &Loaded,
+    bun: &work::Tool,
+    dir: &Path,
+    source: &Source,
+) -> Result<(Job, BTreeSet<String>, Vec<Changed>), CheckError> {
     booking::run(
         &loaded.root,
         jobs::COVERED,
@@ -417,7 +428,7 @@ fn judge(
     dir: &Path,
     source: &Source,
     lease: &Booking<'_>,
-) -> Result<(Job, BTreeSet<String>), CheckError> {
+) -> Result<(Job, BTreeSet<String>, Vec<Changed>), CheckError> {
     let added = owed_added(loaded)?;
     let mut changed = from_added(loaded, &added)?;
     let files: Vec<String> = changed.iter().map(|item| item.file.clone()).collect();
@@ -435,6 +446,7 @@ fn judge(
                 inputs,
             },
             required,
+            changed,
         ));
     }
     let listed = match source {
@@ -479,6 +491,7 @@ fn judge(
             inputs,
         },
         required,
+        changed,
     ))
 }
 
