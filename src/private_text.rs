@@ -6,20 +6,29 @@ const PATH: &str =
 const SESSION: &str = "hard-eng.session-id, the ID of an agent session: leave it out";
 
 /// Names that stand for anyone, and the accounts of images and build machines, in the form of `plain`.
-const ANYONE: [&str; 86] = [
+const ANYONE: [&str; 141] = [
+    "abc",
+    "actionsrunner",
     "admin",
     "administrator",
     "airflow",
     "alice",
+    "anonymous",
+    "anybody",
+    "anyone",
+    "api",
     "app",
     "appuser",
+    "astro",
     "azureuser",
+    "backend",
     "bar",
     "bob",
     "builder",
     "buildkite",
     "bun",
     "carol",
+    "chromium",
     "circleci",
     "claude",
     "codebuild",
@@ -27,27 +36,44 @@ const ANYONE: [&str; 86] = [
     "codespace",
     "containeradministrator",
     "containeruser",
+    "daemon",
     "default",
     "demo",
+    "deno",
     "deploy",
     "dev",
     "developer",
+    "directus",
     "distiller",
+    "django",
     "doe",
+    "dummy",
     "ec2user",
+    "elasticsearch",
     "elixir",
     "example",
     "exampleuser",
+    "expo",
+    "fake",
+    "firstlast",
+    "firstname",
+    "firstnamelastname",
+    "flutter",
     "foo",
     "foobar",
+    "frontend",
     "git",
+    "gitlabrunner",
     "gitpod",
     "gradle",
+    "grafana",
     "guest",
+    "hasura",
     "homeuser",
     "jane",
     "janedoe",
     "janesmith",
+    "jboss",
     "jdoe",
     "jenkins",
     "john",
@@ -55,32 +81,59 @@ const ANYONE: [&str; 86] = [
     "johnsmith",
     "jovyan",
     "jsmith",
+    "keycloak",
+    "laravel",
+    "lastname",
     "linuxbrew",
     "me",
+    "mongodb",
     "myname",
+    "mysql",
     "myuser",
+    "n8n",
     "name",
+    "nestjs",
+    "nextjs",
     "nginx",
+    "nobody",
     "node",
     "nodeuser",
     "nonroot",
+    "nuxt",
     "opc",
+    "php",
     "pi",
+    "placeholder",
+    "playwright",
     "postgres",
+    "pptruser",
+    "prometheus",
     "public",
+    "puppeteer",
     "pwuser",
+    "python",
+    "rabbitmq",
+    "rails",
+    "redis",
+    "remix",
     "root",
+    "ruby",
     "runner",
     "runneradmin",
+    "rust",
     "sample",
     "seluser",
+    "server",
+    "service",
     "shared",
     "somebody",
     "someone",
     "someuser",
+    "strapi",
     "test",
     "tester",
     "testuser",
+    "tomcat",
     "travis",
     "ubuntu",
     "user",
@@ -88,10 +141,12 @@ const ANYONE: [&str; 86] = [
     "vagrant",
     "vscode",
     "vsts",
+    "web",
+    "webapp",
     "whoever",
     "work",
+    "worker",
     "wwwdata",
-    "xxx",
     "you",
 ];
 /// Words behind the folder of the users in an address of an app.
@@ -119,9 +174,19 @@ const OWN_FOLDERS: [&str; 16] = [
     "work",
     "workspace",
 ];
-/// An ID of this form starts with its version.
+/// An ID of this form starts with its version. A ULID or a TypeID, which a product can give its own
+/// sessions, starts with the same digits, but its letters are all large or all small.
 const SESSIONS: [&str; 2] = ["session_01", "cse_01"];
 const SESSION_LENGTH: usize = 20;
+/// What a ULID and a TypeID have behind the `01`.
+const PRODUCT_LENGTH: usize = 24;
+/// The tags around a text on a page. `<root>` and `<name>` stand for a folder, and are none.
+const TEXT_TAGS: [&str; 24] = [
+    "a", "b", "br", "code", "dd", "div", "dt", "em", "h1", "h2", "h3", "h4", "i", "kbd", "li", "p",
+    "pre", "q", "samp", "small", "span", "strong", "td", "th",
+];
+/// The flags of a compiler with a folder directly behind.
+const FLAGS: [&str; 5] = ["-I", "-L", "-F", "-B", "-isystem"];
 
 /// The rules that this line breaks.
 pub(crate) fn found(line: &str, reads_paths: bool) -> impl Iterator<Item = &'static str> {
@@ -131,7 +196,8 @@ pub(crate) fn found(line: &str, reads_paths: bool) -> impl Iterator<Item = &'sta
 }
 
 fn names_a_machine(line: &str) -> bool {
-    let plain = line.replace("\\\\", "/").replace('\\', "/");
+    let plain = line.replace("\\/", "/").replace("\\\\", "/");
+    let plain = plain.replace('\\', "/");
     let after = |start: &'static str| {
         plain
             .match_indices(start)
@@ -158,6 +224,7 @@ fn home(rest: &str) -> Option<&str> {
     let is_someone = name.len() > 2
         && name.starts_with(|one: char| one.is_ascii_alphabetic())
         && !known.starts_with("your")
+        && !known.bytes().all(|byte| byte == b'x')
         && !ANYONE.contains(&known.as_str())
         && !PAGES.contains(&known.as_str());
     rest.get(name.len()..)?
@@ -182,7 +249,17 @@ pub(crate) fn makes_a_machine(path: &str) -> bool {
     let is_yaml = name.ends_with(".yml") || name.ends_with(".yaml");
     let is_text = name.ends_with(".md") || name.ends_with(".txt");
     let is_named = |start: &str| name == start || name.starts_with(&format!("{start}."));
-    let is_container = is_named("dockerfile") || is_named("containerfile");
+    let is_kind = |start: &str| {
+        name.strip_prefix(start)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-', '_']))
+    };
+    let is_container = is_kind("dockerfile") || is_kind("containerfile");
+    let is_start = name.rsplit_once('.').map_or(
+        name,
+        |(stem, ending)| {
+            if ending == "sh" { stem } else { "" }
+        },
+    );
     let folders: Vec<&str> = parts.collect();
     is_container && !is_text
         || name.ends_with(".dockerfile")
@@ -190,8 +267,21 @@ pub(crate) fn makes_a_machine(path: &str) -> bool {
         || is_yaml && (is_named("compose") || name.starts_with("docker-compose"))
         || is_yaml && name.starts_with(".gitlab-ci")
         || is_yaml && folders.starts_with(&["workflows", ".github"])
+        || is_yaml && (is_kind("azure-pipelines") || name.starts_with("bitbucket-pipelines"))
+        || is_yaml && is_named("action")
+        || is_start.ends_with("entrypoint")
+        || name == ".devcontainer.json"
         || folders.contains(&".circleci")
         || folders.contains(&".devcontainer")
+}
+
+/// A file of Kubernetes names the folders in its containers. It can lie anywhere, so its content says it.
+pub(crate) fn is_kubernetes(path: &str, text: &[u8]) -> bool {
+    let has = |start: &str| {
+        text.split(|byte| *byte == b'\n')
+            .any(|line| line.starts_with(start.as_bytes()))
+    };
+    (path.ends_with(".yml") || path.ends_with(".yaml")) && has("apiVersion:") && has("kind:")
 }
 
 fn word(text: &str) -> &str {
@@ -208,7 +298,28 @@ fn is_own_folder(folder: &str) -> bool {
 /// The path starts at the root of the file system and not inside an address or another path.
 fn starts_a_path(front: &str) -> bool {
     front.ends_with("file://")
+        || front.strip_suffix('>').is_some_and(ends_a_tag_or_writes)
+        || FLAGS.iter().any(|flag| {
+            front.strip_suffix(flag).is_some_and(|front| {
+                !front.ends_with(|one: char| one.is_alphanumeric() || "}-_)".contains(one))
+            })
+        })
         || !front.ends_with(|one: char| one.is_alphanumeric() || "/._-~$})>*@%".contains(one))
+}
+
+/// `<code>/a`, `<br/>/a` and `make 2>/a`: the sign in front of the path is no part of it.
+fn ends_a_tag_or_writes(front: &str) -> bool {
+    let command = front.trim_end_matches(['>', '&']);
+    let command = command.trim_end_matches(|one: char| one.is_ascii_digit());
+    let is_written = command.is_empty() || command.ends_with(char::is_whitespace);
+    let tag = front.rsplit_once('<').map_or("", |(_, tag)| tag);
+    let tag = tag.trim_start_matches('/');
+    let name = tag.split(|one: char| !one.is_ascii_alphanumeric()).next();
+    let behind = name
+        .and_then(|name| tag.get(name.len()..))
+        .unwrap_or_default();
+    let is_tag = behind.is_empty() || behind.starts_with([' ', '/']);
+    is_written || is_tag && name.is_some_and(|name| TEXT_TAGS.contains(&name))
 }
 
 fn is_drive(front: &str) -> bool {
@@ -227,7 +338,13 @@ fn names_a_session(line: &str) -> bool {
                 .bytes()
                 .take_while(|byte| byte.is_ascii_alphanumeric())
                 .count();
-            length >= SESSION_LENGTH && !front.ends_with(|one: char| one.is_alphanumeric())
+            let id = rest.get(..length).unwrap_or_default();
+            let has = |is: fn(&u8) -> bool| id.as_bytes().iter().any(is);
+            let is_of_a_product = length == PRODUCT_LENGTH
+                && !(has(u8::is_ascii_lowercase) && has(u8::is_ascii_uppercase));
+            length >= SESSION_LENGTH
+                && !is_of_a_product
+                && !front.ends_with(|one: char| one.is_alphanumeric())
         })
     })
 }
