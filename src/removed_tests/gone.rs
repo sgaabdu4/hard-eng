@@ -110,11 +110,11 @@ pub(super) fn shim(old: &str, new: &str, source: Option<&str>) -> Option<String>
     })
 }
 
-/// The path and the clause of an import that loads values.
+/// The path of an import that loads something, and its clause when it binds names.
 fn value_import<'a, 'tree>(
     source: &'a str,
     statement: Node<'tree>,
-) -> Option<(&'a str, Node<'tree>)> {
+) -> Option<(&'a str, Option<Node<'tree>>)> {
     if statement.kind() != "import_statement" {
         return None;
     }
@@ -128,7 +128,7 @@ fn value_import<'a, 'tree>(
         }
     }
     let spec = literal(statement.child_by_field_name("source")?, source)?;
-    Some((spec, clause?))
+    Some((spec, clause))
 }
 
 /// The clauses of an import that stay, and the local names that are gone.
@@ -252,7 +252,9 @@ pub(super) fn without_gone_imports(
         let is_gone = |name: &str| {
             targets.is_empty() || exports.as_ref().is_some_and(|known| !known.contains(name))
         };
-        let (kept, lost) = bindings(source, clause, &is_gone, targets.is_empty());
+        let (kept, lost) = clause.map_or_else(Default::default, |clause| {
+            bindings(source, clause, &is_gone, targets.is_empty())
+        });
         if lost.is_empty() && !targets.is_empty() {
             continue;
         }
