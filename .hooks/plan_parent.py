@@ -587,6 +587,20 @@ def changed_parents(root: Path, changed: set[str]) -> set[str]:
     return set()
 
 
+def above_a_changed_plan(changed: set[str]) -> set[str]:
+    """The changed plans with another changed plan below their folder: a step that was deleted, moved or cut loose names no parent now, and its old parent may hold only the tick."""
+    folders = {
+        name: name.rpartition("/")[0]
+        for name in changed
+        if name.rpartition("/")[2].lower() == "plan.md"
+    }
+    return {
+        name
+        for name, folder in folders.items()
+        if any(below.startswith(f"{folder}/") for below in folders.values())
+    }
+
+
 def close_problem(root: Path, path: Path) -> None:
     from plans import header_status
 
