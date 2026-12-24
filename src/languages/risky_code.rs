@@ -4,10 +4,11 @@ use crate::report::Location;
 use crate::store::Lookup;
 use crate::tools::sha256_hex;
 use crate::verify::is_test_file;
-use crate::work::{CheckError, path_args};
+use crate::work::{CheckError, io, path_args};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::Path;
 
 const SCANNER: &str = "opengrep";
@@ -20,24 +21,32 @@ const GROUPS: [Group; 5] = [
     Group {
         has: |_, path| ending(path) == "py",
         rules: &["python"],
+        has_own: false,
     },
     Group {
         has: |_, path| SCRIPTS.contains(&ending(path)),
         rules: &["javascript", "typescript", "problem-based-packs"],
+        has_own: true,
     },
     Group {
         has: |_, path| is_docker(path),
         rules: &["dockerfile"],
+        has_own: false,
     },
     Group {
         has: |_, path| ending(path) == "tf",
         rules: &["terraform"],
+        has_own: false,
     },
     Group {
         has: is_kubernetes,
         rules: &["yaml"],
+        has_own: false,
     },
 ];
+/// The pinned packs know `child_process` only by its older name, and they follow no request into a database command that is built apart.
+const OWN: &str = include_str!("risky-code.yaml");
+const OWN_FILE: &str = "risky-code-own.yaml";
 /// They share a file with a rule of a pack and are in no pack.
 const LEFT_OUT: [&str; 3] = [".avoid-pickle", ".avoid-cPickle", ".avoid-dill"];
 /// Two rules of one name in one folder. The scanner drops one of them and goes on.
@@ -50,6 +59,7 @@ const TIME_LIMIT: &str = "--timeout=60";
 struct Group {
     has: fn(&Path, &str) -> bool,
     rules: &'static [&'static str],
+    has_own: bool,
 }
 
 /// `Dockerfile`, `Dockerfile.dev` and `web.dockerfile`.
@@ -112,6 +122,9 @@ struct Start {
 #[derive(Deserialize)]
 struct Extra {
     message: String,
+    /// The code of the finding.
+    #[serde(default)]
+    lines: String,
     /// A comment in the code asks to hide it. It is a finding, and the exit code leaves it out.
     #[serde(default)]
     is_ignored: bool,
@@ -270,7 +283,7 @@ pub(super) fn judge(
         if own.is_empty() {
             continue;
         }
-        match scan(run.root, &own, group.rules, tools)? {
+        match scan(run, &own, group, tools)? {
             Ok(found) => new.extend(found),
             Err(why) => return Ok(Told::fault(why)),
         }
@@ -293,8 +306,24 @@ pub(super) fn judge(
 
 /// The name of a rule with its folder. In front of it stands the place of the installed rules.
 fn rule_name(told: &str, version: &str) -> String {
-    let own = told.rsplit_once(&format!("{version}."));
-    own.map_or(told, |(_, name)| name).to_owned()
+    let installed = told.rsplit_once(&format!("{version}."));
+    let own = || told.rsplit_once('.');
+    installed
+        .or_else(own)
+        .map_or(told, |(_, name)| name)
+        .to_owned()
+}
+
+/// The code says that a checksum is not for security, or it gives a file to its owner alone. The packs know neither.
+fn is_right(rule: &str, one: &Extra) -> bool {
+    let is_owner_only = || {
+        let mode = one.message.split("`0o").nth(1)?.split('`').next()?;
+        let mode = u32::from_str_radix(&mode.replace('_', ""), 8).ok()?;
+        Some(mode & 0o077 == 0)
+    };
+    let code: String = one.lines.split_whitespace().collect();
+    rule.contains(".insecure-hash-") && code.contains("usedforsecurity=False")
+        || rule.ends_with(".insecure-file-permissions") && is_owner_only() == Some(true)
 }
 
 fn left_a_rule_out(said: &str) -> Option<String> {
@@ -304,15 +333,15 @@ fn left_a_rule_out(said: &str) -> Option<String> {
 
 /// One answer for each file.
 fn scan(
-    root: &Path,
+    run: &Run<'_>,
     files: &[String],
-    folders: &[&str],
+    group: &Group,
     tools: &Tools<'_, '_>,
 ) -> Result<Result<BTreeMap<String, Answer>, String>, CheckError> {
     let rules = tools.program(RULES)?.with_file_name("");
     let version = rules.file_name().and_then(|name| name.to_str());
     let version = version.unwrap_or_default();
-    let mut command = tools.command(SCANNER, root)?;
+    let mut command = tools.command(SCANNER, run.root)?;
     command
         .args(["scan", "--json", "--error", "--strict"])
         .args([
@@ -323,8 +352,13 @@ fn scan(
         .args(["--no-exclude-minified-files", "--max-target-bytes=0"])
         .args([TIME_LIMIT, "--timeout-threshold=1"])
         .arg(format!("--jobs={}", tools.lease.workers));
-    for name in folders {
+    for name in group.rules {
         command.arg("--config").arg(rules.join(name));
+    }
+    if group.has_own {
+        let own = run.dir.join(OWN_FILE);
+        fs::write(&own, OWN).map_err(io)?;
+        command.arg("--config").arg(own);
     }
     command.args(path_args(files));
     let output = tools.output(SCANNER, command)?;
@@ -363,7 +397,7 @@ fn scan(
     }
     for one in found.results {
         let rule = rule_name(&one.check_id, version);
-        if LEFT_OUT.iter().any(|name| rule.ends_with(name)) {
+        if LEFT_OUT.iter().any(|name| rule.ends_with(name)) || is_right(&rule, &one.extra) {
             continue;
         }
         let place = (one.start.line, rule, short(&one.extra.message));
