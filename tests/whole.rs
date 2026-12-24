@@ -111,8 +111,7 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
     commit(&repo)?;
     let told = whole(&repo)?;
     assert_eq!(told.code, Some(0), "{}", told.said);
-    let numbers =
-        "hard-eng whole: 0 findings in 36 files. Not judged in full: 1 file and 6 rules. ";
+    let numbers = "hard-eng whole: 0 findings. 36 files: 32 judged in full, 1 in part, 3 read by no job. 6 rules not judged. ";
     assert!(
         told.said.lines().any(|line| line.starts_with(numbers)),
         "{}",
@@ -216,5 +215,136 @@ fn a_dart_app_is_judged_by_the_analyzer_and_by_the_rules() -> Fine {
     let is_analyzed =
         |line: &str| line.contains("dart-analyze") && line.contains("undefined_function");
     assert!(told.said.lines().any(is_analyzed), "{}", told.said);
+    Ok(())
+}
+
+fn put(repo: &Repo, files: &[(&str, &str)]) -> Fine {
+    for (file, content) in files {
+        let path = repo.root.join(file);
+        fs::create_dir_all(path.parent().ok_or("no folder")?)?;
+        fs::write(path, content)?;
+    }
+    commit(repo)
+}
+
+#[test]
+fn a_file_that_no_job_reads_or_that_a_job_leaves_out_is_named_and_counted() -> Fine {
+    let repo = ready("whole-unread")?;
+    let dropped = "<script>\nexport async function load(url) {\n  const reply = await fetch(url);\n  if (!reply.ok) return null;\n}\n</script>\n";
+    put(
+        &repo,
+        &[
+            ("packages/shared/src/App.vue", dropped),
+            (
+                "packages/shared/src/brand.ts",
+                "// @generated\nexport const  brand=1\n",
+            ),
+            (
+                "packages/shared/vite.config.ts",
+                "export default { root: \"src\" };\n",
+            ),
+            ("tools/m.go", "package main\n"),
+            ("tools/a.sql", "select 1;\n"),
+            ("tools/run", "#!/bin/sh\nexit 0\n"),
+            ("vendor/node_modules/x/i.js", "export const x=1\n"),
+            ("scripts/bad.ts", "export const wrong: string = 8;\n"),
+            ("apps/m/pubspec.yaml", "name: m\n"),
+            ("apps/m/lib/a.dart", "void main() => undefinedCall();\n"),
+        ],
+    )?;
+    git(&repo.root, &["add", "-f", "vendor"])?;
+    let head = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let link = format!("160000,{head},packages/module");
+    git(&repo.root, &["update-index", "--add", "--cacheinfo", &link])?;
+    fs::create_dir(repo.root.join("packages/module"))?;
+    git(&repo.root, &["commit", "-q", "-m", "module"])?;
+    let told = whole(&repo)?;
+    let by_no_job = &told.report["files_read_by_no_job"];
+    for file in [
+        "packages/module",
+        "packages/shared/src/App.vue",
+        "tools/a.sql",
+        "tools/m.go",
+        "tools/run",
+        "vendor/node_modules/x/i.js",
+    ] {
+        let is_listed = by_no_job
+            .as_array()
+            .is_some_and(|all| all.iter().any(|one| one == file));
+        assert!(is_listed, "{file}: {}", told.said);
+    }
+    for note in [
+        "not judged: 1 file read by no job: .vue, packages/shared/src/App.vue",
+        "not judged: 1 file read by no job: .go, tools/m.go",
+        "not judged: 1 file with no types job, no package owns it: scripts/bad.ts",
+        "not judged: 1 file with no types job, a setting that a tool reads: packages/shared/vite.config.ts",
+        "not judged: 1 file with no analyzer, it is in no app at the root: apps/m/lib/a.dart",
+        "not judged: 1 file with no format, written by a tool or marked: packages/shared/src/brand.ts",
+    ] {
+        assert!(told.has(note), "{note}: {}", told.said);
+    }
+    let part = &told.report["files_not_judged_in_full"];
+    let none = by_no_job.as_array().map_or(0, Vec::len);
+    let files = told.report["files"].as_u64().unwrap_or(0);
+    let full = &told.report["files_judged_in_full"];
+    assert_eq!(part, 4, "{}", told.said);
+    let sum = full.as_u64().unwrap_or(0) + 4 + u64::try_from(none)?;
+    assert_eq!(files, sum, "{}", told.said);
+    let numbers =
+        format!("{files} files: {full} judged in full, 4 in part, {none} read by no job.");
+    assert!(told.said.contains(&numbers), "{numbers}: {}", told.said);
+    Ok(())
+}
+
+#[test]
+fn a_package_with_refused_type_settings_hides_no_type_error_of_another_one() -> Fine {
+    let repo = ready("whole-refused-types")?;
+    repo.edit("packages/app-one/tsconfig.json", |text| {
+        text.replacen('{', "{\n  \"compilerOptions\": { \"checkJs\": false },", 1)
+    })?;
+    let wrong = "export const one: string = 8;\n\nexport const two: number = \"a\";\n";
+    put(&repo, &[("packages/shared/src/bad.ts", wrong)])?;
+    let told = whole(&repo)?;
+    assert_eq!(told.code, Some(1), "{}", told.said);
+    for line in [1, 3] {
+        let place = format!("packages/shared/src/bad.ts:{line} js-types TS2322");
+        assert!(
+            told.said.lines().any(|said| said.starts_with(&place)),
+            "{}",
+            told.said
+        );
+    }
+    let settings = "packages/app-one/tsconfig.json js-types checkJs is not on";
+    assert!(told.has(settings), "{}", told.said);
+    let note = "with no types job, the type settings of its package are refused: packages/app-one/";
+    assert!(told.said.contains(note), "{}", told.said);
+    Ok(())
+}
+
+#[test]
+fn a_records_folder_in_the_project_is_refused_unless_git_ignores_it() -> Fine {
+    let mut repo = ready("whole-records")?;
+    repo.records = repo.root.join("records");
+    let out = ws::program()?
+        .args(["whole", "--records", "records"])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .current_dir(&repo.root)
+        .output()?;
+    let said = text(&out.stderr);
+    assert!(
+        said.contains(
+            "the records folder records/whole is in the project, and Git does not ignore it"
+        ),
+        "{said}"
+    );
+    assert!(!repo.records.exists(), "{said}");
+    repo.append(".gitignore", "/records\n")?;
+    commit(&repo)?;
+    let told = whole(&repo)?;
+    assert!(
+        !told.said.contains("changed during the run"),
+        "{}",
+        told.said
+    );
     Ok(())
 }
