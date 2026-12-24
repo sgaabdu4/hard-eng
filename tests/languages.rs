@@ -347,3 +347,174 @@ fn files_of_an_agent_pack_and_generated_files_are_named_and_not_judged() -> Test
     );
     Ok(())
 }
+
+const TYPED: &str = "def double(size: int) -> int:\n    return size * 2\n";
+
+#[test]
+fn a_type_fault_of_python_is_a_finding_in_each_file_that_the_change_breaks() -> Tested {
+    let user = "from shop.sizes import double\n\nWIDE: int = double(4)\n";
+    let files = [
+        ("src/shop/__init__.py", ""),
+        ("src/shop/sizes.py", TYPED),
+        ("src/shop/user.py", user),
+        (
+            ".tools/run.py",
+            "from shop.sizes import double\n\nprint(double(2))\n",
+        ),
+    ];
+    let repo = project("types-python", &files)?;
+    write(&repo.root, "src/shop/sizes.py", &TYPED.replace("2", "3"))?;
+    let heard = said(&repo, "check", 0)?;
+    has(
+        &heard,
+        &["not judged by tests: Python, 1 changed file, first src/shop/sizes.py"],
+    );
+    let other = "def double(size: str) -> str:\n    return size * 2\n";
+    write(&repo.root, "src/shop/sizes.py", other)?;
+    let heard = said(&repo, "check", 1)?;
+    has(
+        &heard,
+        &[
+            "src/shop/user.py:3 bad-assignment",
+            ".tools/run.py:3 bad-argument-type",
+            "(py-types)",
+        ],
+    );
+    fs::remove_file(repo.root.join("src/shop/sizes.py"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["src/shop/user.py:1 missing-import"],
+    );
+    Ok(())
+}
+
+#[test]
+fn neither_a_comment_nor_a_setting_of_the_project_hides_a_type_fault() -> Tested {
+    let loose = "[tool.pyrefly]\npreset = \"off\"\nproject-excludes = [\"**\"]\n[tool.pyrefly.errors]\nbad-assignment = false\n";
+    let files = [
+        ("pyproject.toml", loose),
+        ("old.py", "SIZE: int = \"\"  # type: ignore\n"),
+    ];
+    let repo = project("types-loose", &files)?;
+    write(&repo.root, "app.py", "A: int = \"\"  # pyrefly: ignore\n")?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["app.py:1 bad-assignment", "old.py:1 bad-assignment"],
+    );
+    Ok(())
+}
+
+fn install(repo: &Repo, folder: &str) -> Tested {
+    let environment = format!("{folder}.venv");
+    write(
+        &repo.root,
+        &format!("{environment}/pyvenv.cfg"),
+        "version_info = 3.12\n",
+    )?;
+    let packages = format!("{environment}/lib/python3.12/site-packages");
+    write(
+        &repo.root,
+        &format!("{packages}/paint/__init__.py"),
+        "def mix(one: int) -> int: ...\n",
+    )?;
+    write(&repo.root, &format!("{packages}/paint/py.typed"), "")
+}
+
+#[test]
+fn the_installed_packages_give_the_types_and_a_project_without_them_gets_no_pass() -> Tested {
+    let files = [
+        (".gitignore", ".venv\n"),
+        (
+            "pyproject.toml",
+            "[project]\nname = \"a\"\nversion = \"1\"\ndependencies = [\"paint\"]\n",
+        ),
+        ("uv.lock", "version = 1\n"),
+    ];
+    let repo = project("types-installed", &files)?;
+    write(
+        &repo.root,
+        "app.py",
+        "from paint import mix\n\nprint(mix(1))\n",
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["the Python packages of . are not installed. Next step: run uv sync"],
+    );
+    install(&repo, "")?;
+    said(&repo, "check", 0)?;
+    write(
+        &repo.root,
+        "app.py",
+        "from paint import mix\n\nprint(mix(\"red\"))\n",
+    )?;
+    has(&said(&repo, "check", 1)?, &["app.py:3 bad-argument-type"]);
+    Ok(())
+}
+
+#[test]
+fn a_change_in_one_member_of_a_workspace_is_judged_in_the_others() -> Tested {
+    let member = |name: &str| format!("[project]\nname = \"{name}\"\nversion = \"1\"\n");
+    let (one, two) = (member("one"), member("two"));
+    let files = [
+        (".gitignore", ".venv\n"),
+        (
+            "pyproject.toml",
+            "[tool.uv.workspace]\nmembers = [\"libs/*\"]\n",
+        ),
+        ("uv.lock", "version = 1\n"),
+        ("libs/one/pyproject.toml", one.as_str()),
+        ("libs/one/src/one/__init__.py", TYPED),
+        ("libs/two/pyproject.toml", two.as_str()),
+        (
+            "libs/two/src/two/__init__.py",
+            "from one import double\n\nWIDE: int = double(4)\n",
+        ),
+    ];
+    let repo = project("types-workspace", &files)?;
+    install(&repo, "")?;
+    let link = repo.root.join("libs/one/src");
+    let link = hard_eng::git::path_text(&link)?;
+    write(
+        &repo.root,
+        ".venv/lib/python3.12/site-packages/_one.pth",
+        &format!("{link}\n"),
+    )?;
+    let file = "libs/one/src/one/__init__.py";
+    write(&repo.root, file, &TYPED.replace("2", "3"))?;
+    said(&repo, "check", 0)?;
+    write(
+        &repo.root,
+        file,
+        "def double(size: str) -> str:\n    return size * 2\n",
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["libs/two/src/two/__init__.py:3 bad-argument-type"],
+    );
+    Ok(())
+}
+
+#[test]
+fn the_types_are_those_of_the_lowest_python_of_the_project() -> Tested {
+    let settings = |version: &str| {
+        format!("[project]\nname = \"a\"\nversion = \"1\"\nrequires-python = \"{version}\"\n")
+    };
+    let repo = project(
+        "types-version",
+        &[("pyproject.toml", &settings(">=3.11,<4"))],
+    )?;
+    write(
+        &repo.root,
+        "app.py",
+        "from typing import override\n\nprint(override)\n",
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["app.py:1 missing-module-attribute"],
+    );
+    write(&repo.root, "pyproject.toml", &settings("==3.12.*"))?;
+    said(&repo, "check", 0)?;
+    write(&repo.root, "pyproject.toml", &settings("2.7"))?;
+    has(&said(&repo, "check", 1)?, &["names no lowest version"]);
+    Ok(())
+}
