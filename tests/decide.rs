@@ -2381,6 +2381,16 @@ fn a_renamed_or_removed_test_names_the_landed_plan_that_still_asks_for_it()
         assert!(told.contains("holds no test of this name"), "{told}");
     }
 
+    let spaced = landed_plans("decide-stale-plan-spaced", |repo| {
+        rename(repo)?;
+        fs::remove_file(repo.root.join("features/older/criteria.json"))?;
+        let value: Value = serde_json::from_str(&fs::read_to_string(repo.root.join(CRITERIA))?)?;
+        write_all(repo, &[(CRITERIA, &serde_json::to_string_pretty(&value)?)])
+    })?;
+    let answer = judged(&spaced)?;
+    let line = answer.line("proof-failed: ")?;
+    assert!(line.contains(CRITERIA), "{line}");
+
     let gone = landed_plans("decide-stale-plan-gone", |repo| {
         fs::remove_file(repo.root.join("features/older/criteria.json"))?;
         Ok(fs::remove_file(repo.root.join(LANDED_TEST))?)
