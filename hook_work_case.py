@@ -561,12 +561,28 @@ def save_record(path: Path, record: Record) -> None:
     }
     with contextlib.suppress(OSError):
         path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_suffix(f".{os.getpid()}")
-        partial.write_text(json.dumps({**record._asdict(), "opened": opened}))
-        partial.replace(path)
+        write_record(path, {**record._asdict(), "opened": opened})
         held = sorted(path.parent.glob("*.json"), key=os.path.getmtime, reverse=True)
         for old in held[KEPT_RECORDS:]:
             old.unlink(missing_ok=True)
+
+
+def write_record(path: Path, held: dict[str, object]) -> None:
+    partial = path.with_suffix(f".{os.getpid()}")
+    partial.write_text(json.dumps(held))
+    partial.replace(path)
+
+
+def stored_seconds(path: Path) -> float | None:
+    """The seconds of the last run that got a timing with this record, or None."""
+    with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
+        return float(json.loads(path.read_text())["seconds"])
+    return None
+
+
+def note_seconds(path: Path, seconds: float) -> None:
+    with contextlib.suppress(OSError, ValueError, TypeError):
+        write_record(path, {**json.loads(path.read_text()), "seconds": seconds})
 
 
 def outside_names(opened: OpenCounts, source: Path) -> set[OpenPath]:

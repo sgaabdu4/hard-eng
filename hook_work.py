@@ -36,6 +36,7 @@ from hook_work_case import (
     grouped_open_name,
     link_submodules,
     load_record,
+    note_seconds,
     open_groups,
     open_lines,
     open_name,
@@ -49,6 +50,7 @@ from hook_work_case import (
     standard_case,
     stops_exit,
     stops_wait,
+    stored_seconds,
 )
 
 INSTALLED = (".hooks", SKILLS)
@@ -446,6 +448,7 @@ class Measured(NamedTuple):
     linked: "Measured | None" = None
     stored: bool = False
     recount: str = ""
+    elapsed: str = ""
 
 
 def turn(turns: int) -> tuple[str, ...]:
@@ -755,6 +758,8 @@ def count_lines(name: str, measured: Measured, source: Path) -> list[str]:
         lines.insert(1, "  base and control counts: stored by an earlier run")
     if measured.recount:
         lines.insert(1, f"  stored counts not used: {measured.recount}")
+    if measured.elapsed:
+        lines.insert(1, f"  {name}: {measured.elapsed}")
     for count in COUNTS:
         low = lows(counted, count)
         lines.append(
@@ -878,10 +883,12 @@ def measure_entry(
     clones: dict[str, Clone],
     args: argparse.Namespace,
     record: Callable[[Path, list[str]], Path],
+    began: float,
 ) -> Measured:
     """The entry in the plain clones and, for the entries that agents run in worktrees, the counts in linked ones too."""
     samples = timed_samples(args.samples, name)
     kept = record(clones["base"].path, [name, "plain", str(args.count_runs)])
+    expected = stored_seconds(kept)
     source = args.source.resolve()
     done = measure(clones, samples, args.runs, args.count_runs, kept, source)
     if name in LINKED and done.timing:
@@ -895,7 +902,25 @@ def measure_entry(
         if linked_in_doubt(done.counted, linked, ENTRIES[name].gates):
             linked = linked_form(max(args.count_runs, LINKED_DOUBT_RUNS))
         done = done._replace(linked=linked)
-    return done
+    took = time.monotonic() - began
+    if done.timing:
+        note_seconds(kept, took)
+    elapsed = f"elapsed {took:.1f} s"
+    if expected is not None:
+        elapsed += f", expected {expected:.1f} s"
+    return done._replace(elapsed=elapsed)
+
+
+def print_counts(
+    measured: dict[str, Measured], unmeasured: set[str], source: Path
+) -> None:
+    for name, done in measured.items():
+        print("\n".join(count_lines(name, done, source)))
+        linked = done.linked
+        if linked and differs(done.counted, linked, ENTRIES[name].gates):
+            print("\n".join(count_lines(f"{name}-linked", linked, source)))
+        if name in unmeasured:
+            print(UPDATE_NOT_MEASURED)
 
 
 @stops_exit()
@@ -928,6 +953,7 @@ def main(argv: list[str]) -> int:
             roots = open_roots(source)
             built: dict[tuple[bool, bool], dict[str, Path]] = {}
             for name in names:
+                began = time.monotonic()
                 clones = prepare(
                     name, case, scratch, branch, case_base, case_head, built, roots
                 )
@@ -936,20 +962,14 @@ def main(argv: list[str]) -> int:
                     and not (clones["base"].path / SOURCE_MARKER).exists()
                 ):
                     unmeasured.add(name)
-                measured[name] = measure_entry(name, case, clones, args, record)
+                measured[name] = measure_entry(name, case, clones, args, record, began)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"Hard Eng: {error}", file=sys.stderr)
         return 1
     print(
         f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, case {case.name} ({case_base[:7]} to {case_head[:7]}); counts after one unmeasured run, CPU best of {', '.join(f'{timed_samples(args.samples, name)} for {name}' for name in names)} in {args.runs} runs, sides in turns"
     )
-    for name in names:
-        print("\n".join(count_lines(name, measured[name], source)))
-        linked = measured[name].linked
-        if linked and differs(measured[name].counted, linked, ENTRIES[name].gates):
-            print("\n".join(count_lines(f"{name}-linked", linked, source)))
-        if name in unmeasured:
-            print(UPDATE_NOT_MEASURED)
+    print_counts(measured, unmeasured, source)
     print(
         "CPU ms, one line for each run (counts above judge the work; CPU judges the time)"
     )
