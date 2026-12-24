@@ -813,5 +813,19 @@ fn a_launcher_that_git_holds_without_its_execute_bit_is_named_with_the_command()
     assert_eq!(project.installed()?, "hard-eng install: unchanged\n");
     let (_, told) = checked(&project)?;
     assert!(!told.contains(STRANGE), "{told}");
+
+    project.git(&["commit", "-q", "-m", "installed"])?;
+    project.git(&["config", "core.fileMode", "true"])?;
+    let launcher = project.root.join(LAUNCHER);
+    fs::set_permissions(&launcher, fs::Permissions::from_mode(0o644))?;
+    let (code, told) = checked(&project)?;
+    assert_eq!(code, Some(1), "the index still holds the bit: {told}");
+    assert!(told.contains(&format!("{LAUNCHER}:1 {STRANGE}")), "{told}");
+    assert_eq!(
+        project.installed()?.lines().next(),
+        Some("hard-eng install: wrote .he/hard-eng")
+    );
+    let (_, told) = checked(&project)?;
+    assert!(!told.contains(STRANGE), "{told}");
     Ok(())
 }

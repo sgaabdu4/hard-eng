@@ -672,7 +672,7 @@ fn a_new_settings_file_keeps_the_root_settings_that_bun_reads() -> Fine {
     )?;
     fs::remove_file(repo.root.join(SHARED))?;
     support::write(&repo.root, "util/two.ts", "export const two = 2;\n")?;
-    let above = "{ \"compilerOptions\": { \"strict\": true, \"checkJs\": true, \"allowJs\": true, \"noEmit\": true, \"module\": \"ESNext\", \"moduleResolution\": \"bundler\", \"target\": \"ES2022\", \"types\": [], \"composite\": true, \"rootDir\": \"util\", \"jsx\": \"react\", \"paths\": { \"#util/*\": [\"./util/*\"] } }, \"files\": [\"util/two.ts\"], \"exclude\": [\"packages\"] }\n";
+    let above = "{ \"compilerOptions\": { \"strict\": true, \"noEmit\": true, \"module\": \"ESNext\", \"moduleResolution\": \"bundler\", \"target\": \"ES2022\", \"types\": [], \"composite\": true, \"rootDir\": \"util\", \"declaration\": true, \"isolatedDeclarations\": true, \"noImplicitAny\": false, \"jsx\": \"react\", \"paths\": { \"#util/*\": [\"./util/*\"], \"#own/*\": [\"./packages/shared/own/*\"] } }, \"files\": [\"util/two.ts\"], \"exclude\": [\"packages\"] }\n";
     support::write(&repo.root, "tsconfig.json", above)?;
     commit(&mut repo)?;
     let lock = hard_eng::tools::embedded_lock()?;
@@ -689,8 +689,14 @@ fn a_new_settings_file_keeps_the_root_settings_that_bun_reads() -> Fine {
     assert_eq!(code, Some(0), "{said}");
     assert_eq!(run()?, "4\n");
     let new = parsed(&repo, "tsconfig.json")?;
-    assert_eq!(new["extends"], "../../tsconfig.json");
-    assert!(new["compilerOptions"].get("jsx").is_none(), "{new}");
+    assert!(new.get("extends").is_none(), "{new}");
+    let options = &new["compilerOptions"];
+    assert_eq!(options["jsx"], "react");
+    assert_eq!(
+        options["paths"],
+        serde_json::json!({ "#util/*": ["../../util/*"], "#own/*": ["./own/*"] })
+    );
+    assert!(options.get("isolatedDeclarations").is_none(), "{new}");
     second_run_changes_nothing(&mut repo)
 }
 
