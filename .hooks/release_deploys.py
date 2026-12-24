@@ -870,25 +870,6 @@ def shipping_base(gates: str) -> str:
     return base if isinstance(base, str) else ""
 
 
-def move_steps(where: str, release: str) -> str:
-    return (
-        f"{where} deploys to production, and `shipping.base` is `{release}`, so each merge releases. "
-        "Move to the release flow: "
-        "merge a waiting Hard Eng update PR first, if one is open, and run this check again; "
-        f"1. create the branch `develop` from `{release}` "
-        "on the forge, on its web page or with its API, as a local push runs this check; "
-        f"2. on a branch `hotfix/release-flow` from `{release}`, which may owe a cut of the recorded "
-        "findings in hard-eng.debt.json (HE-DEBT-SHRINK-ONLY; after the change, "
-        f"`python3 .hooks/hard-eng.py check --base origin/{release}` on that branch prints the exact number), "
-        f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
-        "make every check named in `shipping.checks` run on `develop` pushes "
-        "(workflow push branches and job conditions), "
-        f"add the PR check on `{release}` (.agents/skills/he/references/integrations.md, Release flow), "
-        f"and merge it into `{release}`; 3. join `{release}` into `develop` with a PR, then merge work into `develop` "
-        f"and release with a PR from `develop` into `{release}`, merged with `ship --stage merge`"
-    )
-
-
 def with_default(text: str, default: str) -> str:
     if default == "develop":
         return text.replace("$CI_DEFAULT_BRANCH", '"develop"').replace(
@@ -1004,6 +985,8 @@ def release_findings(
             staged_hits += staging_hits(name, source, loaded, release, default, done)
             documents += [] if loaded is None else [(name, source, loaded)]
     if first and base == release:
+        from store_release import move_steps
+
         hits.append(move_steps(first, release))
     owners: list[str] = []
     why: list[str] = []

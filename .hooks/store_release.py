@@ -13,6 +13,25 @@ STORES = ("app_store_connect", "google_play")
 GUARD = 'env.CM_BRANCH == "{}"'
 
 
+def move_steps(where: str, release: str) -> str:
+    return (
+        f"{where} deploys to production, and `shipping.base` is `{release}`, so each merge releases. "
+        "Move to the release flow: "
+        "merge a waiting Hard Eng update PR first, if one is open, and run this check again; "
+        f"1. create the branch `develop` from `{release}` "
+        "on the forge, on its web page or with its API, as a local push runs this check; "
+        f"2. on a branch `hotfix/release-flow` from `{release}`, which may owe a cut of the recorded "
+        "findings in hard-eng.debt.json (HE-DEBT-SHRINK-ONLY; after the change, "
+        f"`python3 .hooks/hard-eng.py check --base origin/{release}` on that branch prints the exact number), "
+        f"set `shipping.base` to `develop` in hard-eng.gates.json, gate each production job on `{release}`, "
+        "make every check named in `shipping.checks` run on `develop` pushes "
+        "(workflow push branches and job conditions), "
+        f"add the PR check on `{release}` (.agents/skills/he/references/integrations.md, Release flow), "
+        f"and merge it into `{release}`; 3. join `{release}` into `develop` with a PR, then merge work into `develop` "
+        f"and release with a PR from `develop` into `{release}`, merged with `ship --stage merge`"
+    )
+
+
 def release_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str]]]:
     """The production and staging findings, and the staging owner findings, under their headers; nothing loads for a project with no production job and no store publishing."""
     ci = {
@@ -164,7 +183,7 @@ def codemagic_hits(root: Path, text: str, gates: str, moved: bool) -> list[str]:
     if not isinstance(workflows, dict):
         return []
     from forge import release_branch
-    from release_deploys import move_steps, shipping_base
+    from release_deploys import shipping_base
 
     default = release_branch(root)
     release = "main" if default in ("", "develop") else default
