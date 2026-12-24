@@ -184,7 +184,8 @@ fn went_with_its_code(
     let stays: BTreeSet<String> = files
         .iter()
         .filter(|file| {
-            loaded.listed.contains(*file)
+            // A file that Git now ignores is still there.
+            loaded.root.join(file).symlink_metadata().is_ok()
                 && work::is_own_source(&loaded.root, file)
                 && !is_test_file(file)
         })
