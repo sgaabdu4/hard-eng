@@ -196,3 +196,80 @@ def test_a_stale_reference_and_a_missing_tick_are_printed_together(
         error.value
     )
     assert UNTICKED.format(line) in str(error.value)
+
+
+def surface(tail: str) -> tuple[list[str], str | None]:
+    from ui_plan_owner import section_routes
+
+    return section_routes(f"Surface: Existing — {tail}\n")
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "/courses/[slug], for example /courses/intro, rendered by the course page",
+        "/courses/[slug], rendered by the course page, for example /courses/intro",
+    ],
+)
+def test_an_example_of_a_read_route_says_how_to_write_it(tail: str) -> None:
+    hint = (
+        "; `/courses/intro` fits the read route `/courses/[slug]`: when it is one "
+        "example of that route, write it without the first `/`, as `courses/intro`; "
+        "when it is a page of its own, list it as a route"
+    )
+    assert str(surface(tail)[1]).endswith(hint)
+    written = tail.replace("example /courses/intro", "example courses/intro")
+    assert surface(written) == (["/courses/[slug]"], None)
+    assert "fits the read route" not in str(surface("/a, for /b, rendered by X")[1])
+
+
+@pytest.mark.parametrize(
+    ("tail", "read"),
+    [
+        ("/a, opens with /a?tab=b, rendered by X", True),
+        ("/a (also at /a#top), rendered by X", True),
+        ("/a, rendered by X at /a/?tab=b", True),
+        ("/a, opens with /a?next=/b, rendered by X", True),
+        ("/a, opens with /b?tab=a, rendered by X", False),
+        ("/a, opens with /ab?tab=b, rendered by X", False),
+        ("/a, opens with /a/b?tab=b, rendered by X", False),
+        ("/a, opens with /a#/view, rendered by X", False),
+        ("/a, opens with /a?x=1#/view, rendered by X", False),
+        ("/a, opens with /a%3Ftab, rendered by X", False),
+        ("/a, opens with /a2#top, rendered by X", False),
+        ("/a, opens with /A?tab=b, rendered by X", False),
+        ("/a, opens with /b#/a, rendered by X", False),
+        ("/a, opens with /?tab=a, rendered by X", False),
+    ],
+)
+def test_a_query_or_fragment_of_a_read_page_is_read(tail: str, read: bool) -> None:
+    assert (surface(tail)[1] is None) is read
+
+
+def brace_problem(written: str, files: list[str]) -> str:
+    from ui_plan_owner import plans_reference_problem
+
+    na = "## ux_reference\n\nN/A — no screen change.\n"
+    plans = {
+        "features/a/PLAN.md": f"{na}\nOwners: {written}\n",
+        "features/b/PLAN.md": f"{na}\nOwners: src/api.py\n",
+    }
+    return str(plans_reference_problem(plans, files))
+
+
+def test_a_mixed_brace_form_names_the_missed_file() -> None:
+    files = ["src/components/Button.tsx", "src/components/icons/star.tsx"]
+    problem = brace_problem("src/components/{Button.tsx,icons}", files)
+    assert (
+        "the brace form `src/components/{Button.tsx,icons}` on a scope line in "
+        "features/a/PLAN.md does not name the changed file "
+        "`src/components/icons/star.tsx`; write each path in full, a file with its "
+        "ending and a folder with `/` at its end"
+    ) in problem
+
+
+def test_a_brace_word_that_starts_with_a_group_is_refused() -> None:
+    files = ["src/components/Button.tsx"]
+    problem = brace_problem("{x}:src/components/", files)
+    assert "`{x}:src/components/`" in problem and "names no changed file" in problem
+    assert "brace form" not in brace_problem("{x}:src/other/", files)
