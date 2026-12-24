@@ -2,7 +2,7 @@
 
 import posixpath
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import PurePosixPath
 
 from project_files import name_path
@@ -200,19 +200,19 @@ def _module_specs(text: str) -> list[str]:
     return specs
 
 
-def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
-    """The held scripts that only image code imports, one import away, worked out once for each scan. Every import form counts: `import`, `export ... from`, `import()` and `require`, in a script or an Astro file, by a relative path or by a `@/` or `~/` alias, which names any held script whose path ends with the rest; a test that imports one does not count."""
-    scripts = [name for name in texts if name.endswith(SCRIPT_SUFFIXES)]
-    images = {name for name in scripts if image_code(texts[name])}
-    if not images:
-        return frozenset()
+def importers(
+    texts: Mapping[str, str], held: Iterable[str] | None = None
+) -> dict[str, set[str]]:
+    """The files that import each held file, one import away. Every import form counts: `import`, `export ... from`, `import()` and `require`, in a script or an Astro file, by a relative path or by a `@/` or `~/` alias, which names any held file whose path ends with the rest; a test that imports one does not count. Only scripts are held by an alias unless `held` names the files."""
     from plans import _is_test
 
+    if held is None:
+        held = [name for name in texts if name.endswith(SCRIPT_SUFFIXES)]
     by_last: dict[str, list[tuple[str, str]]] = {}
-    for name in scripts:
+    for name in held:
         stem = module_stem(name)
         by_last.setdefault(stem.rpartition("/")[2], []).append((stem, name))
-    importers: dict[str, set[str]] = {}
+    found: dict[str, set[str]] = {}
     for name in texts:
         if not name.endswith(IMPORTER_SUFFIXES) or _is_test(PurePosixPath(name)):
             continue
@@ -224,15 +224,27 @@ def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
             else:
                 rest = module_stem(module[2:])
                 targets = {
-                    held
-                    for stem, held in by_last.get(rest.rpartition("/")[2], [])
+                    kept
+                    for stem, kept in by_last.get(rest.rpartition("/")[2], [])
                     if stem == rest or stem.endswith(f"/{rest}")
                 }
             for target in targets:
-                importers.setdefault(target, set()).add(name)
+                found.setdefault(target, set()).add(name)
+    return found
+
+
+def image_parts(texts: Mapping[str, str]) -> frozenset[str]:
+    """The held scripts that only image code imports, one import away, worked out once for each scan."""
+    images = {
+        name
+        for name in texts
+        if name.endswith(SCRIPT_SUFFIXES) and image_code(texts[name])
+    }
+    if not images:
+        return frozenset()
     return frozenset(
         target
-        for target, names in importers.items()
+        for target, names in importers(texts).items()
         if target not in images and names <= images
     )
 
