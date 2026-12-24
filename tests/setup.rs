@@ -742,3 +742,71 @@ fn with_two_references_as_near_setup_changes_nothing_and_names_the_files() -> Fi
     }
     Ok(())
 }
+
+fn pinned_bun() -> Result<String, Box<dyn Error>> {
+    let lock = hard_eng::tools::embedded_lock()?;
+    Ok(lock.tools.get("bun").ok_or("no bun")?.version.clone())
+}
+
+/// The old project with these fields in the root manifest and this `.bun-version`, committed.
+fn pinning(name: &str, fields: &str, file: &str) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = old_project(name)?;
+    let at = "\"type\": \"module\",\n";
+    repo.edit("package.json", |text| {
+        text.replace(at, &format!("{at}  {fields},\n"))
+    })?;
+    fs::write(repo.root.join(".bun-version"), file)?;
+    commit(&mut repo)?;
+    Ok(repo)
+}
+
+#[test]
+fn a_pin_of_another_bun_gets_the_bun_of_hard_eng_in_the_setup_commit() -> Fine {
+    let bun = pinned_bun()?;
+    let fields = "\"packageManager\": \"bun@0.0.1+sha512.abc\",\n  \"engines\": { \"node\": \">=20\", \"bun\": \"0.0.1\" }";
+    let mut repo = pinning("setup-pin", fields, "v0.0.1\n")?;
+    let before = fs::read_to_string(repo.root.join("package.json"))?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(made(&repo)?, "1");
+    assert_eq!(
+        fs::read_to_string(repo.root.join("package.json"))?,
+        before
+            .replace("bun@0.0.1+sha512.abc", &format!("bun@{bun}"))
+            .replace("\"bun\": \"0.0.1\"", &format!("\"bun\": \"{bun}\""))
+    );
+    let file = fs::read_to_string(repo.root.join(".bun-version"))?;
+    assert_eq!(file, format!("v{bun}\n"));
+    for told in [
+        format!("package.json: packageManager is bun@{bun}"),
+        format!("package.json: engines.bun is {bun}"),
+        format!(".bun-version is {bun}"),
+        "Use that version in CI too".to_owned(),
+    ] {
+        assert!(said.contains(&told), "{told}: {said}");
+    }
+    second_run_changes_nothing(&mut repo)
+}
+
+#[test]
+fn a_pin_of_this_bun_a_range_and_another_manager_stay_as_they_are() -> Fine {
+    let bun = pinned_bun()?;
+    let same = format!("\"packageManager\": \"bun@{bun}+sha512.abc\"");
+    let other = "\"packageManager\": \"pnpm@0.0.1\",\n  \"engines\": { \"bun\": \">=0.0.1\" }";
+    for (at, (fields, file)) in [
+        (same.as_str(), format!("{bun}\n")),
+        (other, "latest\n".into()),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let repo = pinning(&format!("setup-pin-kept-{at}"), fields, &file)?;
+        let before = fs::read_to_string(repo.root.join("package.json"))?;
+        let (code, said) = setup(&repo)?;
+        assert_eq!(code, Some(0), "{said}");
+        assert_eq!(fs::read_to_string(repo.root.join("package.json"))?, before);
+        assert_eq!(fs::read_to_string(repo.root.join(".bun-version"))?, file);
+        assert!(!said.contains("CI"), "{said}");
+    }
+    Ok(())
+}
