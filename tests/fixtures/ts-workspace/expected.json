@@ -21,7 +21,8 @@
     "own-rules",
     "risky-code",
     "secrets",
-    "switch-offs-added"
+    "switch-offs-added",
+    "test-rules"
   ],
   "tests": [
     "packages/app-one/src/invoice.test.ts",

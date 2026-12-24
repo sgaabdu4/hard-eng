@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 use ws::{FIXTURE, Repo, git, hard_eng, ready, repo, text};
 
-const JOBS: [&str; 2] = ["js-test", "changed-lines-covered"];
+const JOBS: [&str; 3] = ["js-test", "changed-lines-covered", "test-rules"];
 
 #[derive(Deserialize)]
 struct Expected {
@@ -98,7 +98,7 @@ fn the_stated_change_runs_exactly_the_expected_test_files_and_writes_one_record(
     assert!(line.starts_with("hard-eng verify: ran"), "{line}");
 
     let records = repo.records(&JOBS)?;
-    assert_eq!(records.len(), 2, "{records:?}");
+    assert_eq!(records.len(), 3, "{records:?}");
     let mut paths = expected.change.edited.clone();
     paths.sort();
     for (job, record) in &records {
@@ -318,7 +318,7 @@ fn changed_test_files_and_non_source_files_are_left_out() -> Result<(), Box<dyn 
         text(&out.stderr)
     );
     let found = outcomes(&repo)?;
-    assert_eq!(found.len(), 2, "{found:?}");
+    assert_eq!(found.len(), 3, "{found:?}");
     assert_eq!(found.get("js-test"), Some(&Outcome::Success), "{found:?}");
     assert_eq!(
         found.get("changed-lines-covered"),
@@ -936,7 +936,7 @@ fn a_package_with_its_own_bunfig_runs_with_its_own_settings_and_the_coverage_nam
         text(&out.stderr)
     );
     let found = repo.records(&JOBS)?;
-    assert_eq!(found.len(), 2, "one record for each job");
+    assert_eq!(found.len(), 3, "one record for each job");
     let tree = ws::single_entry(&repo.records)?.ok_or("no records folder")?;
     let lcov = fs::read_to_string(tree.join("js-test.1.coverage/lcov.info"))?;
     assert!(lcov.contains("SF:setup.ts"), "{lcov}");
@@ -1352,7 +1352,9 @@ fn a_relative_records_folder_is_made_absolute_before_a_start_in_a_package_folder
         .root
         .parent()
         .ok_or("the repository has no parent folder")?;
+    ws::link_verify_tools(&repo.xdg)?;
     let out = ws::program()?
+        .env("XDG_DATA_HOME", &repo.xdg)
         .args(["verify", "--base", &repo.base, "--root", "ws", "--records"])
         .arg("records")
         .current_dir(top)

@@ -110,6 +110,11 @@ pub fn single_entry(dir: &Path) -> Result<Option<PathBuf>, Box<dyn Error>> {
     Ok(first.map(|entry| entry.path()))
 }
 
+/// The installed tools that `check` and `verify` start, linked into a data folder of a test.
+pub fn link_verify_tools(xdg: &Path) -> Result<(), Box<dyn Error>> {
+    Ok(command::link_tools(&xdg.join("hard-eng/tools"))?)
+}
+
 impl Repo {
     pub fn edit(
         &self,
@@ -146,7 +151,7 @@ impl Repo {
         ]);
         if matches!(command, "verify" | "check") {
             if !self.xdg.exists() && !env.iter().any(|(key, _)| *key == "XDG_DATA_HOME") {
-                command::link_tools(&self.xdg.join("hard-eng/tools"))?;
+                link_verify_tools(&self.xdg)?;
             }
             program.env("XDG_DATA_HOME", &self.xdg);
         }

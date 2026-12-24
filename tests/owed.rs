@@ -35,6 +35,7 @@ const RUN: [&str; 9] = [
     jobs::RISKY_CODE,
     jobs::TEST,
     jobs::COVERED,
+    jobs::TEST_RULES,
 ];
 const CHECK: &str = "hard-eng check --base def456";
 const VERIFY: &str = "hard-eng verify --base def456";
@@ -431,6 +432,7 @@ fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
         (jobs::COVERED, Some(jobs::TEST)),
         (jobs::PY_TEST, None),
         (jobs::PY_COVERED, Some(jobs::PY_TEST)),
+        (jobs::TEST_RULES, Some(jobs::TEST)),
         (jobs::ANALYZE, None),
         (jobs::DART_FORMAT, None),
         (jobs::DART_TEST, None),
@@ -470,7 +472,7 @@ fn commands_match_binary_usage_and_include_the_given_base() -> Result<(), Box<dy
             ][..],
             "check",
         ),
-        (&[jobs::TEST, jobs::COVERED][..], "verify"),
+        (&[jobs::TEST, jobs::COVERED, jobs::TEST_RULES][..], "verify"),
     ] {
         let form = forms
             .split(" | ")
@@ -523,7 +525,7 @@ fn last(out: &std::process::Output, code: i32, ready: bool) -> String {
 
 fn verify_debt(run: &str) -> String {
     format!(
-        "7 passed here, 0 failed, 2 owed: js-test (no-key), changed-lines-covered (needs-job js-test) run {run}"
+        "6 passed here, 0 failed, 3 owed: js-test (no-key), changed-lines-covered (needs-job js-test), test-rules (needs-job js-test) run {run}"
     )
 }
 
@@ -602,14 +604,14 @@ fn verify_alone_prints_four_working_check_commands() -> Fine {
     assert_eq!(
         debt,
         format!(
-            "2 passed here, 0 failed, 7 owed: {} run {command}",
+            "3 passed here, 0 failed, 6 owed: {} run {command}",
             jobs.join(", ")
         )
     );
     for printed in debt.split(" run ").skip(1) {
         let replay = printed.split(", ").next().ok_or("no command")?;
         let out = shell(&repo, &repo.root, &path, replay)?;
-        assert!(last(&out, 0, false).starts_with("7 passed here, 0 failed, 2 owed: js-test "));
+        assert!(last(&out, 0, false).starts_with("6 passed here, 0 failed, 3 owed: js-test "));
     }
     Ok(())
 }
@@ -625,7 +627,7 @@ fn a_failed_test_keeps_exit_one_and_names_the_failure() -> Fine {
     let repo = ws::ready("owed-test")?;
     break_test(&repo)?;
     let line = last(&repo.run("verify")?, 1, false);
-    assert!(line.contains(", 1 failed: js-test, 6 owed:"), "{line}");
+    assert!(line.contains(", 1 failed: js-test, 7 owed:"), "{line}");
     assert!(
         line.contains(", js-types (no-record), secrets (no-record) run hard-eng check "),
         "{line}"
@@ -644,7 +646,9 @@ fn coverage_waits_for_a_failed_or_owed_test() -> Fine {
     for (out, code) in [(verify, 1), (check, 0)] {
         let line = last(&out, code, false);
         assert!(
-            line.contains("changed-lines-covered (needs-job js-test) run hard-eng verify "),
+            line.contains(
+                "changed-lines-covered (needs-job js-test), test-rules (needs-job js-test) run hard-eng verify "
+            ),
             "{line}"
         );
     }
@@ -944,10 +948,10 @@ fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
     for (kind, total) in [
         ("both", 9),
         ("source", 9),
-        ("test", 7),
-        ("no-tests", 8),
-        ("notes", 4),
-        ("settings", 5),
+        ("test", 8),
+        ("no-tests", 7),
+        ("notes", 5),
+        ("settings", 6),
     ] {
         for host in ["check", "verify"] {
             let mut repo = ws::ready(&format!("owed-{kind}-{host}"))?;
@@ -1484,7 +1488,7 @@ fn runs_again(case: &str, step: &str) -> Fine {
     let fault = format!("result store: not used ({why}. {step})");
     let debt = last(&repo.run("check")?, 0, false);
     assert!(
-        debt.starts_with("7 passed here, 0 failed, 2 owed: js-test"),
+        debt.starts_with("6 passed here, 0 failed, 3 owed: js-test"),
         "{case}: {debt}"
     );
     let first = verify(&repo, &fault, true)?;
@@ -1545,7 +1549,7 @@ fn refusal(part: &str, case: &str, repair: &str) -> Fine {
     };
     let expected: Vec<_> = RUN
         .into_iter()
-        .filter(|name| case != "no-tests-folder" || *name != jobs::TEST)
+        .filter(|name| case != "no-tests-folder" || ![jobs::TEST, jobs::TEST_RULES].contains(name))
         .collect();
     let wanted = |host: &str| {
         let failed = failing(case, host);
@@ -1669,7 +1673,7 @@ fn do_the_step(repo: &mut ws::Repo, case: &str, records: &Path) -> Fine {
         "env-folder" | "no-tests-folder" => make_regular(&root.join(".env"), b"TAG=1\n")?,
         "source" => fs::write(
             root.join("packages/consumer/src/added.test.ts"),
-            "import { expect, test } from \"bun:test\";\nimport { summarize } from \"./summary\";\n\ntest(\"is a function\", () => {\n  expect(typeof summarize).toBe(\"function\");\n});\n",
+            "import { expect, test } from \"bun:test\";\nimport { summarize } from \"./summary\";\n\ntest(\"counts no line\", () => {\n  expect(summarize([])).toContain(\"lines: 0\");\n});\n",
         )?,
         "linked-source" => {
             let source = shared.join("src/tag.ts");
@@ -1719,9 +1723,15 @@ fn settles(cases: &[&str]) -> Fine {
         for order in [["check", "verify"], ["verify", "check"]] {
             let mut repo = ws::ready(&format!("owed-settles-{case}-{}", order[0]))?;
             settings_input(&mut repo, case)?;
-            let mut tools = vec![jobs::FORMAT, jobs::LINT, jobs::TYPES, jobs::TEST];
+            let mut tools = vec![
+                jobs::FORMAT,
+                jobs::LINT,
+                jobs::TYPES,
+                jobs::TEST,
+                jobs::TEST_RULES,
+            ];
             if case == "no-tests" {
-                tools.pop();
+                tools.truncate(3);
             }
             let total = tools.len() + 5;
             let mut line = String::new();
@@ -1963,7 +1973,7 @@ fn the_type_job_and_the_key_share_one_chain_limit() -> Fine {
     chain_of(&mut repo, 63)?;
     let line = last(&repo.run("check")?, 0, false);
     assert!(
-        line.starts_with("7 passed here, 0 failed, 2 owed: "),
+        line.starts_with("6 passed here, 0 failed, 3 owed: "),
         "{line}"
     );
     assert_eq!(last(&repo.run("verify")?, 0, true), ALL);
@@ -2900,7 +2910,7 @@ fn check_recovers_the_plan_if_its_first_tree_hash_fails() -> Fine {
 fn a_stop_keeps_a_failure_even_when_the_next_hash_fails() -> Fine {
     for (host, failed, count) in [
         ("check", jobs::FORMAT, 8),
-        ("verify", jobs::TEST, 6),
+        ("verify", jobs::TEST, 7),
         ("verify", jobs::COVERED, 8),
     ] {
         let repo = ws::ready(&format!("owed-stop-{failed}"))?;
