@@ -7,8 +7,7 @@ pub(crate) fn is_local(line: &str, start: u32, end: u32) -> Option<bool> {
     is_local_at(line, offset(line, start)?, offset(line, end)?)
 }
 
-/// Whether the line holds the address of a database on another host with a password. A value
-/// with no digit is the word of an example, and one such as `${NAME}` is filled in later.
+/// Whether the line holds the address of a database on another host with a password.
 pub(crate) fn opens_database(line: &str) -> bool {
     line.match_indices("://").any(|(at, mark)| {
         let start = at + mark.len();
@@ -21,20 +20,51 @@ pub(crate) fn opens_database(line: &str) -> bool {
         let ends = |one: char| one.is_whitespace() || "/?#\"'`\\".contains(one);
         let password = rest.split(ends).next().and_then(|host| {
             let (login, _) = host.rsplit_once('@')?;
-            Some(login.split_once(':')?.1)
+            login.split_once(':')
         });
         DATABASES
             .iter()
             .any(|name| scheme.eq_ignore_ascii_case(name))
-            && password.is_some_and(|password| {
+            && password.is_some_and(|(user, password)| {
                 let first = start + rest.find(':').unwrap_or_default() + 1;
-                password.contains(|one: char| one.is_ascii_digit())
-                    && !password.contains(['{', '<'])
-                    && !password.starts_with('$')
-                    && !password.starts_with("%(")
+                !is_example(user, password)
+                    && !is_filled_in(password)
                     && is_local_at(line, first, first + password.len()) != Some(true)
             })
     })
+}
+
+const EXAMPLES: [&str; 14] = [
+    "changeme",
+    "changethis",
+    "dbpassword",
+    "example",
+    "mypassword",
+    "pass",
+    "passwd",
+    "password",
+    "placeholder",
+    "pw",
+    "pwd",
+    "redacted",
+    "secret",
+    "yourpassword",
+];
+
+fn is_example(user: &str, password: &str) -> bool {
+    let letters = password.chars().filter(|one| one.is_alphanumeric());
+    let word = letters.collect::<String>().to_lowercase();
+    password == user
+        || EXAMPLES.contains(&word.as_str())
+        || password.chars().all(|one| "xX*.".contains(one))
+}
+
+/// A value such as `${NAME}`, `<name>` or `%s`. In an address, `%` and two hex digits are one character.
+fn is_filled_in(password: &str) -> bool {
+    let format = password.strip_prefix('%').unwrap_or("00");
+    password.contains(['{', '<'])
+        || password.starts_with('$')
+        || !format.starts_with(|one: char| one.is_ascii_hexdigit())
 }
 
 const DATABASES: [&str; 4] = ["postgres", "postgresql", "mysql", "mongodb"];
