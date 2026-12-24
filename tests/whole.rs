@@ -288,7 +288,7 @@ fn a_file_that_no_job_reads_or_that_a_job_leaves_out_is_named_and_counted() -> F
             ),
             ("tools/m.go", "package main\n"),
             ("tools/a.sql", "select 1;\n"),
-            ("tools/run", "#!/bin/sh\nexit 0\n"),
+            ("tools/run", "#!/usr/bin/env ruby\nexit 0\n"),
             ("vendor/node_modules/x/i.js", "export const x=1\n"),
             ("scripts/bad.ts", "export const wrong: string = 8;\n"),
             ("apps/m/pubspec.yaml", "name: m\n"),
