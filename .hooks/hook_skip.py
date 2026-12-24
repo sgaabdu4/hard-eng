@@ -7,11 +7,15 @@ from command_guard import (
     CONFIG_SECTION_REMOVALS,
     CONFIG_UNSETS,
     GIT_VALUE_OPTIONS,
+    UNQUOTE,
+    may_skip_hooks,
 )
 from merge_guard import (
     SHELLS,
+    SUBSTITUTION_MARKS,
     _code_end,
     _substitution,
+    bash_view,
     command_segments,
     effective_command,
 )
@@ -55,6 +59,12 @@ CONFIG_STEP = (
 SHELL_MARKS = frozenset("$~'\"`")
 COMPOUND_MARKS = frozenset(";&|`()<>#\\\n")
 CONFIG_SCOPES = (["--local"], ["--worktree"])
+SCRIPT_DEPTH = 25
+NO_MARKS = str.maketrans("", "", "".join(SUBSTITUTION_MARKS))
+UNREAD_REASON = (
+    "a script text in this command cannot be read, and its words can skip a Git hook. "
+    f"{STEP}"
+)
 
 
 def _overrides(setting: str) -> bool:
@@ -242,8 +252,9 @@ def _config_problem(arguments: list[str], text: str, cwd: str | None) -> str | N
 
 
 def segment_problem(
-    segments: list[list[str]], text: str, cwd: str | None
+    segments: list[list[str]], text: str, cwd: str | None, scripts: list[str]
 ) -> str | None:
+    """The reason one of the commands skips a hook; the code that a shell runs is added to `scripts`."""
     from_environment = any(
         word.startswith("git_config_") and HOOKS_PATH in word
         for segment in segments
@@ -252,11 +263,7 @@ def segment_problem(
     for segment in segments:
         name, rest = effective_command(segment, "git")
         if name in SHELLS:
-            for code in rest[1:]:
-                if not code.startswith("-") and (
-                    problem := hook_skip_problem(code, None)
-                ):
-                    return problem
+            scripts += [code for code in rest[1:] if not code.startswith("-")]
             continue
         if name != "git":
             continue
@@ -277,10 +284,13 @@ def segment_problem(
     return None
 
 
-def hook_skip_problem(command: str, cwd: str | None) -> str | None:
-    """The reason a command skips a Git hook, or None; each command is read as bash splits it and again with its command substitutions as single words. With no folder, as for code a shell runs, no saved core.hooksPath change passes."""
+def _text_problem(command: str, cwd: str | None, scripts: list[str]) -> str | None:
+    """The reason a command itself skips a Git hook, read as bash splits it, again with its command substitutions as single words, and with each backtick text as a command; the code that its shells run is added to `scripts`."""
     views = list[tuple[str, list[list[str]]]]()
-    for view in (lambda: command, lambda: flattened(command)):
+    readings = [lambda: command, lambda: flattened(command)]
+    if "`" in command:
+        readings.append(lambda: bash_view(command, mark=True).translate(NO_MARKS))
+    for view in readings:
         try:
             text = view()
             if all(text != seen for seen, _ in views):
@@ -293,9 +303,41 @@ def hook_skip_problem(command: str, cwd: str | None) -> str | None:
             for text, segments in views
             if (
                 problem := segment_problem(
-                    segments, text, cwd if text == command else None
+                    segments, text, cwd if text == command else None, scripts
                 )
             )
         ),
         None,
     )
+
+
+def _reads_inputs(command: str, scripts: list[str]) -> bool:
+    """Add the texts that the shells of a command read from a redirect to `scripts`; False when the command cannot be read."""
+    if "<<" not in command:
+        return True
+    from given_text import UNREAD, shell_inputs
+
+    try:
+        scripts += shell_inputs(command)
+    except UNREAD:
+        return False
+    return True
+
+
+def hook_skip_problem(command: str, cwd: str | None) -> str | None:
+    """The reason a command, or a script text that one of its shells runs, skips a Git hook, or None. Each text is read one time. With no folder, as for code a shell runs, no saved core.hooksPath change passes."""
+    waiting, seen, unread = [(command, cwd)], set[str](), list[str]()
+    for _ in range(SCRIPT_DEPTH):
+        scripts = list[str]()
+        for text, folder in waiting:
+            if problem := _text_problem(text, folder, scripts):
+                return problem
+            if not _reads_inputs(text, scripts):
+                unread.append(text)
+        waiting = [(text, None) for text in dict.fromkeys(scripts) if text not in seen]
+        seen.update(scripts)
+    unread += [text for text, _ in waiting]
+    for text in unread:
+        if may_skip_hooks(text, text.replace("\\\n", "").translate(UNQUOTE).lower()):
+            return UNREAD_REASON
+    return None
