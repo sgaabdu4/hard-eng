@@ -276,6 +276,30 @@ fn a_list_of_known_faults_that_is_too_old_is_told_and_stops_no_name() -> Fine {
 }
 
 #[test]
+fn the_cause_is_the_error_and_not_a_warning_before_it() -> Fine {
+    let ground = project(
+        "cause",
+        &[("busy", "1.0.0"), ("good", "1.0.0"), ("odd", "1.0.0")],
+    )?;
+    ground.answers("good", "1.0.0", &[("1.0.0", MIDNIGHT - 90 * DAY)])?;
+    // The words of the pinned Bun 1.5.0 for a registry that answers 429 with `Retry-After`.
+    let wait = "warn: registry asked to wait 1s before retrying\n".repeat(5);
+    ground.fails(
+        "busy",
+        &format!("{wait}\n429 Too Many Requests: https://me:planted@npm.test/busy\n"),
+    )?;
+    ground.fails("odd", &wait)?;
+    let all = said(&ground.refresh()?);
+    for line in [
+        "not known: package busy: the registry gave no answer: 429 Too Many Requests: https://npm.test/busy",
+        "not known: package odd: the registry gave no answer: warn: registry asked to wait 1s before retrying",
+    ] {
+        assert!(all.lines().any(|own| own == line), "{line}: {all}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_name_that_starts_like_a_flag_is_not_given_to_bun() -> Fine {
     let ground = project("flag", &[("-g", "1.0.0"), ("good", "1.0.0")])?;
     for name in ["-g", "good"] {
