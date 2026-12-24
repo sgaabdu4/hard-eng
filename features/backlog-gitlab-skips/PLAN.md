@@ -11,8 +11,8 @@ Journeys: N/A — no person uses a screen here.
 
 ## Sources + coverage
 
-Sources: issues #1779, #1784, #1675, #1478 (with its comment), #1561 and #1620, each with its batch note, read in full; the builder rules of the coordinator thread, read in full
-Reviewer: Pending — this builder may start no second agent; the coordinator thread reviews the branch before it lands
+Sources: issue #1779 with its batch note, read in full; issue #1784 with its batch note, read in full; issue #1675 with its batch note, read in full; issue #1478 with its comment and batch note, read in full; issue #1561 with its batch note, read in full; issue #1620 with its batch note, read in full; the builder rules of the coordinator thread, read in full
+Reviewer: Owed, not run here — the builder rules say "Start no subagent", so no second reader read this plan; the coordinator runs one in its review of the branch.
 Deliverables: None
 
 - #1779 "give the skip rule and the regression proof one owner for the name comparison": In scope — Logic: each skipped Bun, Dart or Swift test that a plan names in a form that the proof accepts fails the check
@@ -25,13 +25,13 @@ Deliverables: None
 - #1675 "a proof is asked for only when the install and lockfile gates of its own group passed in this run": In scope — Logic: with suites left to CI and a failed lockfile gate, only a proof whose own install passed runs
 - #1675 "each other result equals the base branch for every input with no failed gate": In scope — Logic: with no failed lockfile gate the CI-owned proofs take the same path as before
 - #1675 "one generated table": In scope — Logic: with suites left to CI and a failed lockfile gate, only a proof whose own install passed runs
-- #1478 "the dead-code gate reports the missing input with that reason, not a switch-off": In scope — Logic: a coverage file that a tests gate of the group writes, but not in this run, has its own words
+- #1478 "the dead-code gate reports the missing input with that reason, not a switch-off": In scope — Regression: a coverage file that a tests gate of the group writes, but not in this run, has its own words
 - #1478 comment "a gate whose input is written by a gate that this run skipped is skipped with it": In scope — Logic: a script gate that reads the coverage of a tests gate that is left to CI is left with it, by name
-- #1478 "The Sentry notice of an update run reads the update branch head": In scope — Logic: no Sentry notice when the update branch that holds this commit has the DSN
+- #1478 "The Sentry notice of an update run reads the update branch head": In scope — Regression: no Sentry notice when the update branch that holds this commit has the DSN
 - #1561 "Decide what a GitLab job may keep": Later — coordinator — Authority: "Failing check → Hard Eng is strict: fix the project, never offer to weaken it." (AGENTS.md); builder rules, 23 Dec 2026. See the Decision for #1561: nothing new.
 - #1561 "Each option needs a machine check that fails closed": Later — coordinator — Authority: "Failing check → Hard Eng is strict: fix the project, never offer to weaken it." (AGENTS.md); builder rules, 23 Dec 2026. No option is added.
 - #1561 "For `flutter drive`, keep the tool's machine-readable report and the server log": Later — coordinator — Authority: "Failing check → Hard Eng is strict: fix the project, never offer to weaken it." (AGENTS.md); builder rules, 23 Dec 2026. The report and the log can hold a token as written.
-- #1620 "The launcher runs an installed program ... at the pinned version and uses uvx only when that program is absent": In scope — Logic: the Appwrite start script runs an installed server of the pinned version and else uvx
+- #1620 "The launcher runs an installed program ... at the pinned version and uses uvx only when that program is absent": In scope — Regression: the Appwrite start script runs an installed server of the pinned version and else uvx
 - #1620 "the update step moves projects that have the old launcher": In scope — Logic: an update gives an existing generated start script the new lines and leaves an edited one
 - #1620 "the MCP setup check": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); builder rules, 23 Dec 2026. That check only reads the old `uvx` settings form; Hard Eng writes the launcher path into settings, so no setting changes.
 - #1620 "the skill's launcher text": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); builder rules, 23 Dec 2026. The text is in the skill's own repository.
@@ -66,7 +66,7 @@ Decision (#1620): measured with uv 0.14.0 and a private cache: while `uvx --from
 - [x] Regression: a coverage file that a tests gate of the group writes, but not in this run, has its own words → `tests/test_left_coverage_reader.py::test_each_coverage_refusal_names_its_own_cause`; fixed files `.hooks/fallow_resolved.py`, `.hooks/resolved_settings.py`, `.hooks/fallow_settings.py` and `.hooks/reports.py`
 - [x] Logic: a script gate that reads the coverage of a tests gate that is left to CI is left with it, by name → `tests/test_left_coverage_reader.py::test_a_script_reader_of_coverage_is_left_to_ci_with_its_tests_gate`
 - [x] Regression: no Sentry notice when the update branch that holds this commit has the DSN → `tests/test_sentry_update_branch.py::test_the_notice_reads_the_update_branch_head`; fixed files `.hooks/local_stack_setup.py`
-- [x] Regression: the Appwrite start script runs an installed server of the pinned version and else uvx → `tests/test_appwrite_mcp_installed.py::test_the_start_script_runs_an_installed_server_of_the_pin`; fixed files `.hooks/local_stack_setup.py`
+- [x] Regression: the Appwrite start script runs an installed server of the pinned version and else uvx → `tests/test_appwrite_mcp_installed.py::test_the_start_script_runs_an_installed_server_of_the_pin`; fixed files `.hooks/mcp_start.py`
 - [x] Logic: an update gives an existing generated start script the new lines and leaves an edited one → `tests/test_appwrite_mcp_installed.py::test_an_update_gives_an_old_start_script_the_new_lines`
 
 ## Baseline + execution
@@ -96,4 +96,10 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
+Result: Passed
+Evidence: the focused test files passed; the static, quick and rest runs of the check are reported by the builder to the coordinator.
+E2E: N/A — no user journey; the tests run the check and the start script on temporary repositories.
+Real service: N/A — the change calls no outside service.
+AI calls: N/A — no AI or paid call is added.
+Retro: None — two faults that the checks of this branch found were repaired before the report; no new check is needed.
+Delivery: Pending — required remote proof.
