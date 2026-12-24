@@ -89,7 +89,7 @@ fn after_tool(name: &str) -> &'static [AfterTool] {
     }
 }
 
-fn place_after_tool((event, read): AfterTool, groups: &CstArray) {
+fn place_after_tool((event, read): AfterTool, command: &str, groups: &CstArray) {
     let open: Vec<&str> = read
         .iter()
         .copied()
@@ -100,7 +100,7 @@ fn place_after_tool((event, read): AfterTool, groups: &CstArray) {
         return;
     }
     let matcher = open.join("|");
-    let group = json!({ "matcher": (matcher), "hooks": [(handler(SHORT.to_string()))] });
+    let group = json!({ "matcher": (matcher), "hooks": [(handler(command, SHORT.to_string()))] });
     put_own(groups, group);
 }
 
@@ -154,7 +154,7 @@ pub(super) fn place(
         let groups = hooks
             .array_value_or_create(event)
             .ok_or_else(|| shape(name, &format!("hooks.{event}")))?;
-        place_after_tool((event, read), &groups);
+        place_after_tool((event, read), &command, &groups);
     }
     Ok(root.to_string())
 }

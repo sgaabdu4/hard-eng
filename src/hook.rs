@@ -134,7 +134,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             answer,
         } => {
             let root = project(&event).ok()?;
-            let base = || base_commit(&root).ok();
+            let base = || base_commit(&root).ok().map(|base| base.merge_base);
             let line = service_call::heard(&root, &base, tool, input, answer.as_ref())?;
             let name = match answer {
                 Some(_) => "PostToolUse",
