@@ -441,10 +441,10 @@ def noise(counted: Counted, name: str) -> int:
     """What two copies of the base do not agree on: the spread of each and the gap between them."""
     spreads = [
         max(values(counted, side, name)) - min(values(counted, side, name))
-        for side in ("base", "control")
+        for side in BASES
     ]
-    low = lows(counted, name)
-    return max(*spreads, abs(low["control"] - low["base"]))
+    base, control = (min(values(counted, side, name)) for side in BASES)
+    return max(*spreads, abs(control - base))
 
 
 def outcomes(counted: Counted, side: str) -> str:
@@ -582,6 +582,19 @@ def stored_holds(
     )
 
 
+SAMPLED = ("sampler reads", "sampler scans")
+
+
+def base_moved(held: Record, work: dict[str, int]) -> bool:
+    """This machine no longer counts in the unmeasured base run what it counted before the record was stored: calls may move by the noise and the share, the sampler counts, which follow the run time, by their noise, and no other count at all."""
+    allowed = {name: noise(held.counted, name) for name in ("calls", *SAMPLED)}
+    allowed["calls"] += held.unmeasured["calls"] // CALL_SHARE
+    return any(
+        abs(work[name] - held.unmeasured[name]) > allowed.get(name, 0)
+        for name in COUNTS
+    )
+
+
 def count_form(
     clones: dict[str, Clone],
     count_runs: int,
@@ -589,9 +602,15 @@ def count_form(
     source: Path = SOURCE,
 ) -> Measured:
     """One unmeasured run of each side of one form of checkout, then its counted runs; no timing. A stored record of the base and control takes the place of their counted runs, unless in doubt."""
-    warm = {side: clones[side].once(count=False).ending for side in SIDES}
+    warm = {
+        side: clones[side].once(count=side == "base" and record is not None)
+        for side in SIDES
+    }
     held = load_record(record, count_runs, (*COUNTS, "ending")) if record else None
-    if held and any(warm[side] != held.counted[side][0]["ending"] for side in BASES):
+    if held and (
+        any(warm[side].ending != held.counted[side][0]["ending"] for side in BASES)
+        or base_moved(held, warm["base"].work)
+    ):
         held = None
     if held:
         counted, last_lines, opened = counted_runs(clones, count_runs, ("head",))
@@ -614,6 +633,7 @@ def count_form(
             kept = Record(
                 {side: counted[side] for side in BASES},
                 {side: opened[side] for side in BASES},
+                warm["base"].work,
             )
             save_record(record, kept)
     return Measured(counted, None, last_lines, opened)
