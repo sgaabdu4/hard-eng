@@ -20,6 +20,7 @@ from test_taken_plans import (
     SPOKEN,
     STEP,
     TAKEN,
+    from_another_checkout,
     plan,
     project,
     started,
@@ -76,11 +77,12 @@ def branch(root: Path, tree: str) -> None:
     project(root, RULES | (JAVASCRIPT if javascript else {}))
     if tree == "a session from the base branch":
         started(root)
-    git(root, "switch", "-qc", "parent")
-    write(root, NOTES | HIDDEN)
-    commit(root, "the parent work")
-    git(root, "switch", "-qc", "helper")
-    if tree != "a session from the base branch":
+        from_another_checkout(root, NOTES | HIDDEN)
+    else:
+        git(root, "switch", "-qc", "parent")
+        write(root, NOTES | HIDDEN)
+        commit(root, "the parent work")
+        git(root, "switch", "-qc", "helper")
         started(root)
     if tree == "two sessions":
         started(root, "two")

@@ -9,7 +9,18 @@ from conftest import commit, git, init
 from project_files import keeping
 from test_plan_parent import with_parent
 from test_swift import write
-from test_taken_plans import EPIC, NOTES, OTHER, OWN, STEP, TAKEN, Files, made, plan
+from test_taken_plans import (
+    EPIC,
+    NOTES,
+    OTHER,
+    OWN,
+    STEP,
+    TAKEN,
+    Files,
+    made,
+    moves_so_far,
+    plan,
+)
 
 from taken_plans import taken_plans
 
@@ -25,6 +36,7 @@ def found(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[set[str], int]:
     """The names, and the count of Git starts; the first one lists the plans, which a Stop has done already."""
     real: Callable[..., None] = subprocess.Popen.__init__
     starts: list[list[str]] = []
+    since = moves_so_far(root)
 
     def start(process: object, command: list[str], **named: object) -> None:
         starts.append(command)
@@ -32,7 +44,7 @@ def found(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[set[str], int]:
 
     with keeping("listings"), monkeypatch.context() as patched:
         patched.setattr(subprocess.Popen, "__init__", start)
-        names = taken_plans(root)
+        names = taken_plans(root, since)
     assert "ls-files" in starts[0]
     return names, len(starts) - 1
 

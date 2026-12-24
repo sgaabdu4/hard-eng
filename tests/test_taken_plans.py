@@ -93,9 +93,34 @@ def helper(root: Path, parent: dict[str, str]) -> JsonObject:
     return started(root)
 
 
+def from_another_checkout(root: Path, parent: dict[str, str]) -> None:
+    """The `helper` branch, made from a `parent` branch that another checkout of the project committed."""
+    other = root.parent / "parent"
+    git(root, "worktree", "add", "-q", "-b", "parent", str(other))
+    write(other, parent)
+    commit(other, "the parent work")
+    git(root, "switch", "-qc", "helper", "parent")
+
+
+def moves_so_far(root: Path) -> int:
+    """How many moves the log of this checkout holds, so that no commit in it counts as one of the session."""
+    folder = Path(git(root, "rev-parse", "--absolute-git-dir"))
+    return len((folder / "logs/HEAD").read_text().splitlines())
+
+
+ALSO = "the turn is also refused without the plans that this branch took unchanged"
+
+
 class Answer(NamedTuple):
     verdict: str
     words: str
+
+
+def same_answer(shown: Answer, without: Answer) -> bool:
+    """Whether a Stop answers as without the taken plans. A turn that both looks refuse shows the first refusal and all that Stop says without the taken plans."""
+    found = without.words.partition("\n\nVerification failed;")[0]
+    both = shown.verdict == without.verdict == "blocks" and found in shown.words
+    return shown == without or both
 
 
 def stop(root: Path, payload: JsonObject, agent: str = "claude") -> Answer:
@@ -251,7 +276,7 @@ def test_a_taken_step_does_not_carry_an_own_draft_parent(
 ) -> None:
     work = BIG | {EPIC: undrawn(), OTHER: DONE}
     shown, without = answers(tmp_path, Tree(CARRIED[row], work, {}))
-    assert shown == without
+    assert same_answer(shown, without)
     assert shown.verdict == "blocks"
     assert f"Planning incomplete — {EPIC}: ux_reference: " in shown.words
 
@@ -277,7 +302,7 @@ def test_a_taken_step_proves_no_tick_of_an_own_parent(tmp_path: Path) -> None:
     work = BIG | {EPIC: open_parent("x"), OWN_STEP: with_parent(DONE, EPIC)}
     base = {EPIC: open_parent(" ")} | APP_TEST
     shown, without = answers(tmp_path, Tree(taken, work, base))
-    assert shown == without
+    assert same_answer(shown, without)
     assert shown.verdict == "blocks"
     assert f"{EPIC}: Verification: plan needs one 'E2E:' field, found 0" in shown.words
 
@@ -377,11 +402,12 @@ def test_no_line_of_a_taken_plan_speaks_for_the_change_or_against_it(
     for name, first in (("with", SPOKEN[row]), ("without", "")):
         root = project(tmp_path / name / "project", {TEST_FILE: tests})
         payload = started(root)
-        helper(root, {TAKEN: plan("Ready", first=first)} if first else {})
+        taken = {TAKEN: plan("Ready", first=first)} if first else {}
+        from_another_checkout(root, NOTES | taken)
         cut = tests.partition("def test_2")[0]
         write(root, {OWN: DONE, TEST_FILE: cut})
         shown.append(stop(root, payload))
-    assert shown[0] == shown[1]
+    assert same_answer(*shown)
 
 
 RECORD = """# 0001. Pages keep their notes
@@ -578,7 +604,9 @@ def two_packages(
 
 
 @pytest.mark.parametrize("row", GATE_RUNS)
-def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
+def test_no_gate_runs_two_times_in_one_stop(
+    tmp_path: Path, row: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     base, taken, work, runs = GATE_RUNS[row]
     seen = tmp_path / "runs.txt"
     note = f"import os; open({str(seen)!r}, 'a').write(os.path.basename(os.getcwd()) + ' ')"
@@ -590,6 +618,7 @@ def test_no_gate_runs_two_times_in_one_stop(tmp_path: Path, row: str) -> None:
     assert shown == ("passes", QUICK)
     assert Counter(seen.read_text().split()) == runs
     if row == "a picture that no package reads":
+        monkeypatch.setenv("HARD_ENG_STOP_FROM", str(moves_so_far(root)))
         again = quick_check(root, "--quick", "--stop-look", "passed")
         assert "Hard Eng: gates run in this look: 1;" in again.stdout
         assert "Checking every package: " in again.stdout
@@ -754,19 +783,21 @@ def test_a_second_look_that_fails_gives_the_first_answer(
     assert project_files.left_out() == []
 
 
-def test_a_passed_second_look_is_remembered_until_a_file_changes(
+def test_a_passed_second_look_is_not_remembered(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Its answer holds for one branch, and `parent` has the same files at the same commit."""
     root = project(tmp_path / "project", {})
     payload = helper(root, READY)
     write(root, SMALL)
     runs = counted_checks(monkeypatch)
     assert stop(root, payload) == ("passes", QUICK)
-    assert stop(root, payload) == ("passes", agent_hooks.UNCHANGED_PASS)
-    assert len(runs) == 2
-    write(root, {"a.py": "value = 3\n"})
     assert stop(root, payload) == ("passes", QUICK)
     assert len(runs) == 4
+    git(root, "switch", "-q", "parent")
+    shown = stop(root, payload)
+    assert shown.verdict == "blocks"
+    assert f"Hard Eng: {WORDS}" in shown.words
 
 
 def test_a_printed_rerun_command_does_not_hold_the_stop_option(
