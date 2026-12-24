@@ -52,7 +52,7 @@ Single source: code block lines are decided in one function of `.hooks/plan_pare
 Blockers: None
 Handoff: Approval
 Authority: Autonomous — the owner gave full authority for this backlog on 23 Dec 2026; commits on this branch only, the coordinator owns review, push and delivery.
-Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case for the rule text is owed; the coordinator thread runs it.
+Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". Judged Claude case, 24 Dec 2026, one run each: a new agent answered from the new text, another from the old text, and a third graded both without knowing which was which: 5 of 5 points with the new text, 1 of 5 with the old. The tasks were answered on paper, not in a project, and this is not the run of `tests/agent_checks.py --judge`.
 
 Rule table of the screen-job rule (#1382), for a plan that the branch adds or changes, in a full check:
 
