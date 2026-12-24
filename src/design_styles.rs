@@ -607,7 +607,11 @@ pub(crate) fn judge(
         && changes.iter().any(|change| change.deleted)
         && !new.is_empty()
     {
-        for (path, (_, before)) in git::renamed(root, base, now, &new)? {
+        for (path, (old, before)) in git::renamed(root, base, now, &new)? {
+            // The library may style its parts, so what leaves it is new outside.
+            if is_under(library, &old) {
+                continue;
+            }
             let Some((before, text)) = before.zip((tree.read)(&path)) else {
                 continue;
             };

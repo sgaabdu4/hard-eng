@@ -13,7 +13,6 @@
 20 test_rules
 21 hook
 25 design_yes
-18 hook
 17 settled
 17 verify
 15 foreign_files

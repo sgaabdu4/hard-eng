@@ -18,8 +18,15 @@ pub(crate) struct Part {
     pub use_line: String,
     /// Whether this file declares the part, and does not only hand it on.
     pub is_declared: bool,
-    /// The file or package that a part with no declaration here comes from.
-    pub from: Option<String>,
+    /// Where a part with no declaration here comes from.
+    pub from: Option<Origin>,
+}
+
+/// The file or package of an import, and the name there: `default`, or `*` for all of it.
+#[derive(Clone)]
+pub(crate) struct Origin {
+    pub spec: String,
+    pub name: String,
 }
 
 /// The variants of each list of one file, by the name of the constant that holds the list, with the line of the call.
@@ -32,6 +39,8 @@ pub(crate) struct Read {
     pub unread: Option<&'static str>,
     /// The sources of the `export * from` lines.
     pub stars: Vec<String>,
+    /// Whether the default export of the file is a part.
+    pub has_default: bool,
     /// Each `group=key` of the variants that `cva` and `tv` get in this file.
     pub variants: Lists,
 }
@@ -126,6 +135,16 @@ fn is_mixed(name: &str) -> bool {
     is_capital(name) && name.contains(|c: char| c.is_lowercase())
 }
 
+/// The language of the parts of a file, by its ending.
+pub(crate) fn lang_of(path: &str) -> Option<Lang> {
+    match ending(path) {
+        "dart" => Some(Lang::Dart),
+        "swift" => Some(Lang::Swift),
+        "vue" | "svelte" | "astro" => Some(Lang::Web),
+        _ => script(path).map(|_| Lang::Web),
+    }
+}
+
 /// The parts of one file of a library folder, and nothing for a file that is no code.
 pub(crate) fn read(path: &str, source: &str) -> Option<Read> {
     if is_aside(path) {
@@ -147,6 +166,7 @@ pub(crate) fn read(path: &str, source: &str) -> Option<Read> {
         });
         Read {
             parts: parts.into_iter().collect(),
+            has_default: true,
             ..Read::default()
         }
     };
@@ -219,7 +239,7 @@ struct Local {
     use_line: String,
     value: Value,
     is_imported: bool,
-    from: Option<String>,
+    from: Option<Origin>,
 }
 
 /// A wrapper that makes a component, also in a file that holds no markup.
@@ -283,7 +303,12 @@ fn value_of(source: &str, node: Node<'_>, is_plain: bool) -> Value {
             let callee = callee.map_or("", |callee| text(source, callee));
             let is_context = callee.ends_with("createContext");
             let owner = callee.split('.').next().unwrap_or(callee);
-            let is_value = callee != owner && NO_PARTS.contains(&owner);
+            let first = node.child_by_field_name("arguments");
+            let first = first.and_then(|all| all.named_child(0)).map(unwrapped);
+            // `Object.assign(Root, { Body })` gives the root its pieces.
+            let is_joined = callee == "Object.assign"
+                && first.is_some_and(|first| value_of(source, first, false) != Value::Other);
+            let is_value = callee != owner && NO_PARTS.contains(&owner) && !is_joined;
             if is_wrapper(callee) {
                 Value::Makes
             } else if is_plain || is_context || is_value {
@@ -409,11 +434,26 @@ fn default_of<'a>(source: &'a str, node: Node<'_>) -> Default<'a> {
     }
 }
 
+/// The name that an import has in its own file.
+fn imported_name(source: &str, name: Node<'_>) -> String {
+    let holder = name.parent();
+    match holder.map(|holder| holder.kind()) {
+        Some("import_specifier") => holder
+            .and_then(|holder| holder.child_by_field_name("name"))
+            .map_or("", |own| text(source, own))
+            .to_owned(),
+        Some("namespace_import") => "*".to_owned(),
+        _ => "default".to_owned(),
+    }
+}
+
 struct Script<'a> {
     source: &'a str,
     path: &'a str,
     /// A file that holds no markup, where only a wrapper makes a component.
     is_plain: bool,
+    /// The statement at hand is the default export.
+    is_default: bool,
     locals: BTreeMap<&'a str, Local>,
     read: Read,
 }
@@ -429,8 +469,9 @@ impl<'a> Script<'a> {
         line: u32,
         use_line: String,
         is_declared: bool,
-        from: Option<String>,
+        from: Option<Origin>,
     ) {
+        self.read.has_default |= self.is_default;
         if self.read.parts.iter().any(|part| part.name == name) {
             return;
         }
@@ -475,7 +516,10 @@ impl<'a> Script<'a> {
                     use_line: String::new(),
                     value: Value::Names,
                     is_imported: true,
-                    from: from.clone(),
+                    from: from.clone().map(|spec| Origin {
+                        spec,
+                        name: imported_name(source, name),
+                    }),
                 };
                 self.locals.insert(text(source, name), local);
             }
@@ -515,12 +559,18 @@ impl<'a> Script<'a> {
             let shown = alias.unwrap_or(name);
             if handed.is_some() {
                 if is_mixed(shown) && !shown.ends_with("Props") {
-                    self.add_from(shown, line(one), String::new(), false, handed.clone());
+                    let from = handed.clone().map(|spec| Origin {
+                        spec,
+                        name: name.to_owned(),
+                    });
+                    self.add_from(shown, line(one), String::new(), false, from);
                 }
             } else if shown == "default" {
                 let holds = self.locals.get(name);
                 if holds.is_some_and(|local| local.is_imported || is_part(name, local.value)) {
+                    self.is_default = true;
                     self.add_local(name, name, line(one));
+                    self.is_default = false;
                 }
             } else if !shown.ends_with("Props") {
                 self.add_local(name, shown, line(one));
@@ -534,6 +584,7 @@ impl<'a> Script<'a> {
             return;
         }
         let is_default = has_word(statement, "default");
+        self.is_default = is_default;
         let at = line(statement);
         let doc = comment_above(source, statement);
         let mut cursor = statement.walk();
@@ -649,6 +700,7 @@ fn web(path: &str, source: &str, grammar: &tree_sitter::Language) -> Read {
         source,
         path,
         is_plain: matches!(ending(path), "ts" | "mts" | "cts"),
+        is_default: false,
         locals: BTreeMap::new(),
         read: Read::default(),
     };

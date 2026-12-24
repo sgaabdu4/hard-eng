@@ -79,6 +79,39 @@ fn beside(file: &str, spec: &str) -> Option<Vec<String>> {
     Some(found)
 }
 
+/// What a file of the library hands out.
+struct Given {
+    names: BTreeSet<String>,
+    has_default: bool,
+    stars: Vec<String>,
+}
+
+const MOST_STEPS: u8 = 8;
+
+/// Whether the file that an import of `file` names gives a part under this name.
+fn gives(all: &BTreeMap<&str, Given>, file: &str, spec: &str, name: &str, steps: u8) -> bool {
+    if !spec.starts_with('.') || steps > MOST_STEPS {
+        return false;
+    }
+    let named = beside(file, spec).unwrap_or_default();
+    let found = named
+        .iter()
+        .find_map(|one| Some((one, all.get(one.as_str())?)));
+    found.is_some_and(|(at, given)| {
+        let is_own = match name {
+            "default" => given.has_default,
+            "*" => !given.names.is_empty(),
+            name => given.names.contains(name),
+        };
+        is_own
+            || name != "default"
+                && given
+                    .stars
+                    .iter()
+                    .any(|star| gives(all, at, star, name, steps + 1))
+    })
+}
+
 impl Library {
     fn add(&mut self, file: &str, part: parts::Part) {
         let key = (part.lang, part.name);
@@ -105,13 +138,8 @@ impl Library {
         other: &dyn Fn(&str) -> Option<String>,
     ) -> Library {
         let mut library = Library::default();
-        let known: BTreeSet<&str> = files.iter().map(|(file, _)| file.as_str()).collect();
-        // A name for a part that another file of the library declares is no part of its own.
-        let is_other_name = |file: &str, part: &parts::Part| {
-            let from = part.from.as_deref().filter(|from| from.starts_with('.'));
-            let found = from.and_then(|from| beside(file, from));
-            found.is_some_and(|all| all.iter().any(|one| known.contains(one.as_str())))
-        };
+        let mut reads = Vec::new();
+        let mut handed = BTreeMap::new();
         for (file, text) in files {
             let Some(text) = text else {
                 if parts::read(file, "").is_some() {
@@ -124,6 +152,20 @@ impl Library {
             let Some(read) = parts::read(file, text) else {
                 continue;
             };
+            let given = Given {
+                names: read.parts.iter().map(|part| part.name.clone()).collect(),
+                has_default: read.has_default,
+                stars: read.stars.clone(),
+            };
+            handed.insert(file.as_str(), given);
+            reads.push((file, text, read));
+        }
+        // A name for a part that another file of the library gives is no part of its own.
+        let is_other_name = |file: &str, part: &parts::Part| {
+            let from = part.from.as_ref();
+            from.is_some_and(|from| gives(&handed, file, &from.spec, &from.name, 0))
+        };
+        for (file, text, read) in reads {
             if let Some(why) = read.unread {
                 library.unread.insert(file.clone(), why);
             }
@@ -237,6 +279,8 @@ pub(crate) struct Item {
     pub file: String,
     /// The files that declare a part of this name after the change.
     pub now_in: BTreeSet<String>,
+    /// The library folder of the file.
+    pub folder: String,
 }
 
 /// One change of the library that needs the person's yes.
@@ -359,6 +403,7 @@ fn folder_delta(what: What, folder: &str) -> Delta {
             name: folder.to_owned(),
             file: folder.to_owned(),
             now_in: BTreeSet::new(),
+            folder: folder.to_owned(),
         }],
         place: folder.to_owned(),
         file: folder.to_owned(),
@@ -398,6 +443,7 @@ pub(crate) fn deltas(base: &Screens, head: &Screens, old: &Library, new: &Librar
                 name: key.1.clone(),
                 file: file.clone(),
                 now_in: now_in.clone(),
+                folder: folder_of(&head.library, file),
             };
             added.push((key, item));
         }
@@ -411,13 +457,14 @@ pub(crate) fn deltas(base: &Screens, head: &Screens, old: &Library, new: &Librar
         }
         let item = |file: String| Item {
             name: key.1.clone(),
+            folder: folder_of(&base.library, &file),
             file,
             now_in: BTreeSet::new(),
         };
         removed.extend(entry.files().into_iter().map(|file| (key, item(file))));
     }
     found.extend(components(What::Removed, &base.library, removed, old, new));
-    found.extend(new_variants(old, new));
+    found.extend(new_variants(&head.library, old, new));
     found
 }
 
@@ -463,7 +510,7 @@ fn components(
 }
 
 /// The variants that a list gains over the base. A list that moved or got another name is found again.
-fn new_variants(old: &Library, new: &Library) -> Vec<Delta> {
+fn new_variants(folders: &[String], old: &Library, new: &Library) -> Vec<Delta> {
     let gone = |key: &(String, String)| !new.variants.contains_key(key);
     let gained = new.variants.iter().filter_map(|(key, (now, line))| {
         let (file, name) = key;
@@ -492,6 +539,7 @@ fn new_variants(old: &Library, new: &Library) -> Vec<Delta> {
             name: name.clone(),
             file: own.clone(),
             now_in: BTreeSet::from([own.clone()]),
+            folder: folder_of(folders, &own),
         });
         let before: Vec<&str> = before.0.iter().map(String::as_str).collect();
         Some(Delta {
