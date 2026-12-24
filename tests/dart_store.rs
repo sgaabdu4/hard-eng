@@ -643,6 +643,44 @@ fn a_listed_package_inside_the_app_uses_the_list_of_the_app() -> Fine {
     project.refused(&["nested package"])
 }
 
+/// The report that the stand-in for Dart gives.
+struct Report<'a> {
+    project: &'a Project,
+    found: Vec<serde_json::Value>,
+}
+
+impl<'a> Report<'a> {
+    fn new(project: &'a Project) -> Self {
+        Self {
+            project,
+            found: Vec::new(),
+        }
+    }
+
+    /// One more finding, at the first place of `word` in the file.
+    fn add(&mut self, file: &str, code: &str, word: &str) -> Fine {
+        let path = self.project.app.join(file);
+        let text = fs::read_to_string(&path)?;
+        let (before, _) = text.split_once(word).ok_or("no word")?;
+        let start = before.encode_utf16().count();
+        self.found.push(serde_json::json!({
+            "code": code,
+            "location": {
+                "file": shown(&path),
+                "range": {
+                    "start": {"offset": start, "line": before.matches('\n').count() + 1},
+                    "end": {"offset": start + word.encode_utf16().count()}
+                }
+            }
+        }));
+        write(
+            &self.project.home,
+            "answer",
+            &serde_json::json!({"version": 1, "diagnostics": self.found}).to_string(),
+        )
+    }
+}
+
 #[test]
 fn missing_generated_files_give_one_line_and_the_command() -> Fine {
     let project = Project::new("dart-store-generated")?;
@@ -653,24 +691,7 @@ fn missing_generated_files_give_one_line_and_the_command() -> Fine {
         "name: app\ndev_dependencies:\n  build_runner: any\n",
     )?;
     write(app, ".gitignore", "*.g.dart\n*.freezed.dart\n")?;
-    let mut found = Vec::new();
-    let mut finding = |file: &str, code: &str, word: &str| -> Fine {
-        let text = fs::read_to_string(app.join(file))?;
-        let (before, _) = text.split_once(word).ok_or("no word")?;
-        let start = before.encode_utf16().count();
-        found.push(serde_json::json!({
-            "code": code,
-            "location": {
-                "file": shown(&app.join(file)),
-                "range": {"start": {"offset": start, "line": 1}, "end": {"offset": start + word.encode_utf16().count()}}
-            }
-        }));
-        write(
-            &project.home,
-            "answer",
-            &serde_json::json!({"version": 1, "diagnostics": found}).to_string(),
-        )
-    };
+    let mut report = Report::new(&project);
     write(
         app,
         "lib/a.dart",
@@ -681,24 +702,23 @@ fn missing_generated_files_give_one_line_and_the_command() -> Fine {
         "lib/b.dart",
         "import 'package:app/a.freezed.dart'; part 'b.gr.dart';\n",
     )?;
-    finding("lib/a.dart", "uri_has_not_been_generated", "'a.g.dart'")?;
-    finding("lib/a.dart", "uri_does_not_exist", "'a.freezed.dart'")?;
-    finding(
+    report.add("lib/a.dart", "uri_has_not_been_generated", "'a.g.dart'")?;
+    report.add("lib/a.dart", "uri_does_not_exist", "'a.freezed.dart'")?;
+    report.add(
         "lib/b.dart",
         "uri_does_not_exist",
         "'package:app/a.freezed.dart'",
     )?;
-    finding("lib/b.dart", "undefined_class", "import")?;
-    let line = "2 generated files that Git ignores are missing, the first is app/lib/a.freezed.dart. Run `dart run build_runner build` in app, then check again.";
+    report.add("lib/b.dart", "undefined_class", "import")?;
+    let line = "2 generated files that Git ignores are missing, the first is app/lib/a.freezed.dart, named by app/lib/a.dart:1. Run `dart run build_runner build` in app. Then check again, or remove the reference. 4 findings that follow from it are not listed";
     let (said, passed, _) = project.check()?;
     assert!(!passed && said.contains(line), "{said}");
     assert!(
         !said.contains("undefined_class") && !said.contains("uri_"),
         "{said}"
     );
-    assert!(said.contains("4 findings"), "{said}");
 
-    finding("lib/b.dart", "uri_does_not_exist", "'b.gr.dart'")?;
+    report.add("lib/b.dart", "uri_does_not_exist", "'b.gr.dart'")?;
     let (said, passed, _) = project.check()?;
     assert!(
         !passed && said.contains(line) && said.contains("lib/b.dart:1 uri_does_not_exist"),
@@ -709,7 +729,7 @@ fn missing_generated_files_give_one_line_and_the_command() -> Fine {
     write(app, "pubspec.yaml", "name: app\n")?;
     let (said, _, _) = project.check()?;
     assert!(
-        said.contains("app/pubspec.yaml names no build_runner") && !said.contains("dart run"),
+        said.contains("No build_runner in app/pubspec.yaml") && !said.contains("dart run"),
         "{said}"
     );
 
@@ -727,5 +747,105 @@ fn missing_generated_files_give_one_line_and_the_command() -> Fine {
         !passed && said.contains("undefined_class") && !said.contains("that Git ignores"),
         "{said}"
     );
+    Ok(())
+}
+
+#[test]
+fn only_undefined_names_that_can_come_from_a_missing_generated_file_are_left_out() -> Fine {
+    let project = Project::new("dart-store-follows")?;
+    let app = &project.app;
+    write(app, ".gitignore", "*.g.dart\nbuild/\n")?;
+    write(app, "lib/a.dart", "part 'a.g.dart';\nint a = _made();\n")?;
+    write(app, "lib/b.dart", "export 'a.dart';\n")?;
+    write(
+        app,
+        "lib/c.dart",
+        "import 'package:app/b.dart';\nint c = made;\nint bad = 'x';\n",
+    )?;
+    write(
+        app,
+        "lib/d.dart",
+        "import 'nohere.dart';\nimport 'package:gone/x.g.dart';\nimport '../build/vendor.lib.dart';\nint d = typo;\n",
+    )?;
+    write(app, OPTIONS, "include: package:lost/all.yaml\n")?;
+    let mut report = Report::new(&project);
+    report.add("lib/a.dart", "uri_has_not_been_generated", "'a.g.dart'")?;
+    let one = "1 finding that follows from it is not listed";
+    let (said, _, _) = project.check()?;
+    assert!(said.contains(one), "{said}");
+    report.add("lib/a.dart", "undefined_function", "_made")?;
+    report.add("lib/c.dart", "undefined_identifier", "made")?;
+    let kept = [
+        ("lib/c.dart", "invalid_assignment", "'x'", 3),
+        ("lib/a.dart", "expected_token", ";", 1),
+        ("lib/d.dart", "uri_does_not_exist", "'nohere.dart'", 1),
+        (
+            "lib/d.dart",
+            "uri_does_not_exist",
+            "'package:gone/x.g.dart'",
+            2,
+        ),
+        (
+            "lib/d.dart",
+            "uri_does_not_exist",
+            "'../build/vendor.lib.dart'",
+            3,
+        ),
+        ("lib/d.dart", "undefined_identifier", "typo", 4),
+        (OPTIONS, "include_file_not_found", "package:lost", 1),
+        (OPTIONS, "undefined_lint", "all", 1),
+    ];
+    for (file, code, word, _) in kept {
+        report.add(file, code, word)?;
+    }
+    let (said, passed, _) = project.check()?;
+    assert!(!passed, "{said}");
+    for (file, code, _, line) in kept {
+        let place = format!("app/{file}:{line} {code} (dart-analyze)");
+        assert!(said.contains(&place), "{place}: {said}");
+    }
+    for words in [
+        "1 generated file that Git ignores is missing, the first is app/lib/a.g.dart, named by app/lib/a.dart:1.",
+        "3 findings that follow from it are not listed",
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
+    assert!(
+        !said.contains("undefined_function") && !said.contains("c.dart:2 "),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn each_package_with_a_missing_generated_file_is_named_with_its_command() -> Fine {
+    let project = Project::new("dart-store-generators")?;
+    let (app, root) = (&project.app, &project.root);
+    let runner = "dev_dependencies: {build_runner: any}\n";
+    write(root, ".gitignore", "*.g.dart\n")?;
+    write(app, "pubspec.yaml", &format!("name: app\n{runner}"))?;
+    write(root, "two/pubspec.yaml", &format!("name: two\n{runner}"))?;
+    write(root, "zz/pubspec.yaml", "name: zz\n")?;
+    write(
+        app,
+        "lib/a.dart",
+        "part 'a.g.dart';\nimport '../../two/lib/t.g.dart';\nimport '../../zz/lib/z.g.dart';\n",
+    )?;
+    let mut report = Report::new(&project);
+    for word in [
+        "'a.g.dart'",
+        "'../../two/lib/t.g.dart'",
+        "'../../zz/lib/z.g.dart'",
+    ] {
+        report.add("lib/a.dart", "uri_has_not_been_generated", word)?;
+    }
+    let (said, _, _) = project.check()?;
+    for words in [
+        "3 generated files that Git ignores are missing",
+        "Run `dart run build_runner build` in app, two.",
+        "No build_runner in zz/pubspec.yaml: run the generator that the project uses.",
+    ] {
+        assert!(said.contains(words), "{words}: {said}");
+    }
     Ok(())
 }
