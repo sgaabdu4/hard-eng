@@ -269,13 +269,23 @@ fn widen(
             .ok_or_else(|| cannot("it is no regular file of the project".into()))?,
     };
     let text = String::from_utf8(held).map_err(|_| cannot("it is no UTF-8 text".into()))?;
+    let types = missing_types(compiler.root(), package, files, &layers);
     let new = in_object(&text, |object| {
         append(object, "include", &include)?;
-        append(object, "files", &listed)
+        append(object, "files", &listed)?;
+        if types.is_empty() {
+            return Ok(());
+        }
+        let options = object.object_value_or_create("compilerOptions");
+        append(
+            &options.ok_or("its compilerOptions is no object")?,
+            "types",
+            &types,
+        )
     })
     .map_err(cannot)?
     .into_bytes();
-    let gained: Vec<String> = [("include", &include), ("files", &listed)]
+    let gained: Vec<String> = [("include", &include), ("files", &listed), ("types", &types)]
         .into_iter()
         .filter(|(_, added)| !added.is_empty())
         .map(|(key, added)| format!("{key} gained {}", named(added)))
@@ -325,6 +335,43 @@ fn installed_types(root: &Path, package: &str) -> Vec<&'static str> {
             .any(|folder| folder.join("node_modules/@types").join(name).is_dir())
     };
     TYPES.into_iter().filter(is_there).collect()
+}
+
+/// The types of Bun, when an added file needs them, they are installed and the settings do not name them.
+fn missing_types(
+    root: &Path,
+    package: &Package,
+    files: &[&String],
+    layers: &[tsc::Layer],
+) -> Vec<String> {
+    const BUN: &str = "bun";
+    let starts = |quote: char| [format!("{quote}bun:"), format!("{quote}bun{quote}")];
+    let words = [starts('"'), starts('\'')].concat();
+    let needs_bun = |file: &&String| {
+        let bytes = git::read_project_file(root, file);
+        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        text.is_some_and(|text| words.iter().any(|word| text.contains(word)))
+    };
+    let set = layers.iter().enumerate().find_map(|(at, (_, layer))| {
+        let list = layer.get("compilerOptions")?.get("types")?.as_array()?;
+        let names = list.iter().filter_map(Value::as_str).map(str::to_owned);
+        Some((at, names.collect::<Vec<_>>()))
+    });
+    let (at, mut names) = set.unwrap_or_default();
+    if names
+        .iter()
+        .any(|name| [BUN, "*", "bun-types"].contains(&name.as_str()))
+        || !installed_types(root, &package.name).contains(&BUN)
+        || !files.iter().any(needs_bun)
+    {
+        return Vec::new();
+    }
+    // An own list hides the inherited one, so its names come along.
+    if at == 0 {
+        names.clear();
+    }
+    names.push(BUN.to_owned());
+    names
 }
 
 /// Why setup writes no settings file for this package, when it must not.

@@ -593,6 +593,18 @@ fn file_summary(line: &str) -> bool {
             .all(|n| n.parse::<usize>().is_ok_and(|v| v > 0))
 }
 
+/// Bun writes one of these above the summary when an error names something of Bun. Beside each stands the repair.
+const NO_BUN_TYPES: [(&str, &str); 2] = [
+    (
+        "note: Bun's type definitions (console, fetch, Bun, bun:test) are not installed. Run: bun add -d @types/bun",
+        "Run `bun add -d @types/bun` in this package, and name bun in the types of its settings file.",
+    ),
+    (
+        "note: Bun's type definitions (console, fetch, Bun, bun:test) are installed, but tsconfig.json does not include them. Add to compilerOptions: \"types\": [\"bun\"]",
+        "Add bun to the types in compilerOptions of the settings file of this package.",
+    ),
+];
+
 fn parse_check(text: &str) -> Result<Parsed, String> {
     let mut parsed = Parsed {
         count: 0,
@@ -618,6 +630,16 @@ fn parse_check(text: &str) -> Result<Parsed, String> {
             has_breakdown = errors > 1;
             errors = 0;
             complete = true;
+        } else if errors > 0
+            && let Some((_, step)) = NO_BUN_TYPES.iter().find(|(note, _)| *note == line)
+        {
+            for place in &mut parsed.locations {
+                let of_bun = |said: &String| said.starts_with("Cannot find module 'bun");
+                if let Some(said) = place.message.as_mut().filter(|said| of_bun(said)) {
+                    said.push(' ');
+                    said.push_str(step);
+                }
+            }
         } else {
             return Err(format!("unknown line in the report: {line}"));
         }
