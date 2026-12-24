@@ -205,3 +205,18 @@ fn a_part_behind_a_pattern_in_the_exports_of_a_package_is_a_part() -> Fine {
     );
     Ok(())
 }
+
+#[test]
+fn a_sheet_that_leaves_the_library_brings_new_styles() -> Fine {
+    let kept = format!("{UI}/more.css");
+    let sheet = ".btn {\n  color: blue;\n}\n.lonely {\n  margin: 0;\n}\n";
+    let mut files = base_files();
+    files.push((&kept, sheet));
+    let repo = based("design-style-left", &folders(), &files)?;
+    let moved = format!("{APP}/more.css");
+    std::fs::rename(repo.root.join(&kept), repo.root.join(&moved))?;
+    let ran = check(&repo)?;
+    let wanted = [format!("{moved}:2 part-style")];
+    assert_eq!(ran.found(), wanted, "{}", ran.said);
+    Ok(())
+}

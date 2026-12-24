@@ -224,6 +224,9 @@ fn a_question_with_a_sentence_of_the_agent_gives_no_yes() -> Fine {
             .to_owned()
             + " Nothing changes.",
         words(&printed).to_owned() + " Nothing changes.",
+        words(&printed).replace(&file, "(a file of a test only, no screen shows it)"),
+        words(&printed).replace(&file, &format!("({UI}/a file of a test.tsx)")),
+        words(&printed).replace(&file, "(packages/other/promo.tsx)"),
     ];
     for text in texts {
         let mut other = printed.clone();
@@ -312,12 +315,98 @@ fn an_answer_without_a_branch_is_for_these_files_and_goes_with_them() -> Fine {
 }
 
 #[test]
+fn free_words_in_the_place_of_a_removal_or_a_variant_give_no_yes() -> Fine {
+    let pill = format!("{UI}/pill.tsx");
+    let list = |more: &str| {
+        let list = format!("{{ variants: {{ size: {{ sm: \"a\"{more} }} }} }}");
+        format!(
+            "import {{ cva }} from \"./cva\";\nconst pillVariants = cva(\"\", {list});\n{}",
+            part("Pill")
+        )
+    };
+    let repo = tasks("yes-place", &[(&pill, &list(""))])?;
+    let refused = |act: &str| -> Fine {
+        let mut record = question(&check(&repo)?)?;
+        let told = words(&record).replace(&format!("({pill})"), "(a copy, nothing is lost)");
+        assert_ne!(told, words(&record));
+        record["question"] = json!(told);
+        answer(&repo, &record, 1)?;
+        let ran = check(&repo)?;
+        assert_eq!(acts(&ran), [act], "{}", ran.said);
+        Ok(())
+    };
+    put(&repo, &pill, &list(", lg: \"b\""))?;
+    refused("design-part:Pill size=lg")?;
+    fs::remove_file(repo.root.join(&pill))?;
+    refused("design-part:Pill")
+}
+
+#[test]
+fn a_yes_for_one_language_is_none_for_another() -> Fine {
+    let repo = tasks("yes-language", &[])?;
+    let widget = "class Promo extends StatelessWidget {\n  const Promo({super.key});\n}\n";
+    put(&repo, &format!("{UI}/promo.dart"), widget)?;
+    answer(&repo, &question(&check(&repo)?)?, 1)?;
+    passes(&check(&repo)?);
+    put(&repo, &format!("{UI}/promo.tsx"), &part("Promo"))?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran), ["design-part:Promo"], "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_name_of_an_index_is_dropped_only_when_its_file_gives_the_part() -> Fine {
+    let repo = tasks("yes-index", &[])?;
+    let given = [
+        (
+            "one.ts",
+            "export default styled.div`color: red;`;\n",
+            "default",
+        ),
+        (
+            "two.tsx",
+            "export function two() {\n  return null;\n}\n",
+            "two",
+        ),
+        ("three.figma.tsx", &part("Three"), "Three"),
+        ("four.tsx", "export default memo(() => null);\n", "default"),
+        (
+            "five.tsx",
+            "const Five = () => null;\nexport { Five as default };\n",
+            "default",
+        ),
+        ("six/index.ts", "export * from \"./six\";\n", "Six"),
+        ("six/six.tsx", &part("Six"), ""),
+    ];
+    let mut index = String::from("import * as Four from \"./four\";\nexport { Four as Fourth };\n");
+    for (file, body, name) in given {
+        put(&repo, &format!("{UI}/kit/{file}"), body)?;
+        let (from, _) = file.rsplit_once('.').ok_or("no ending")?;
+        let from = from.trim_end_matches("/index");
+        if !name.is_empty() {
+            let shown = format!("My{}", from.get(..2).ok_or("no name")?);
+            index += &format!("export {{ {name} as {shown} }} from \"./{from}\";\n");
+        }
+    }
+    put(&repo, &format!("{UI}/kit/index.ts"), &index)?;
+    let asked = question(&check(&repo)?)?;
+    let named = words(&asked);
+    for name in ["Myon", "Mytw", "Myth", "Four", "Five", "Six"] {
+        assert!(named.contains(name), "{name}: {named}");
+    }
+    for name in ["Myfo", "Myfi", "Mysi", "Fourth"] {
+        assert!(!named.contains(name), "{name}: {named}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_object_of_parts_is_a_part_and_a_value_or_a_helper_is_none() -> Fine {
     let repo = tasks("yes-object", &[])?;
     let tile =
         "function Root() {\n  return null;\n}\nexport const Tile = { Root, Body: () => null };\n";
     put(&repo, &format!("{UI}/tile.tsx"), tile)?;
-    let values = "export const CARD_SIZES = Object.keys({ sm: 1 });\nexport const CardSchema = z.object({});\nexport const Sizes = { Small: 1, Large: \"b\" };\nexport const LIST = make();\n";
+    let values = "export const CARD_SIZES = Object.keys({ sm: 1 });\nexport const CardSchema = z.object({});\nexport const Sizes = { Small: 1, Large: \"b\" };\nexport const LIST = make();\nexport const Preset = Object.assign({}, { Small: 1 });\n";
     put(&repo, &format!("{UI}/values.tsx"), values)?;
     let helpers = [
         "button.cy.tsx",
@@ -334,6 +423,14 @@ fn an_object_of_parts_is_a_part_and_a_value_or_a_helper_is_none() -> Fine {
     }
     let ran = check(&repo)?;
     assert_eq!(acts(&ran), ["design-part:Tile"], "{}", ran.said);
+    for tile in [
+        "const Root = forwardRef(() => null);\nexport const Tile = Object.assign(Root, { Body });\n",
+        "export const Tile = Object.assign(() => null, { Body: () => null });\n",
+    ] {
+        put(&repo, &format!("{UI}/tile.tsx"), tile)?;
+        let ran = check(&repo)?;
+        assert_eq!(acts(&ran), ["design-part:Tile"], "{tile} {}", ran.said);
+    }
     Ok(())
 }
 
