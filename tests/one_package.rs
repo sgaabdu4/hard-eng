@@ -16,11 +16,12 @@ type Tested = Result<(), Box<dyn Error>>;
 
 const MANIFEST: &str =
     "{\"private\": true, \"type\": \"module\", \"devDependencies\": {\"@types/bun\": \"1.4.5\"}}\n";
-const JOBS: [&str; 6] = [
+const JOBS: [&str; 7] = [
     "js-format",
     "js-lint",
     "js-types",
     "switch-offs-added",
+    "own-rules",
     "js-test",
     "changed-lines-covered",
 ];
@@ -115,6 +116,12 @@ fn each_job_refuses_its_planted_fault_in_the_one_package() -> Tested {
             "tools/run.ts",
             "export const run = 1;\n".to_owned(),
             "tools/run.ts",
+        ),
+        (
+            "check",
+            "src/flags.ts",
+            "export const size = 8;\nexport const seen = new Array(size).fill(false);\n".to_owned(),
+            "src/flags.ts:2 hot-path-bool-array (own-rules)",
         ),
         ("verify", "src/money.ts", format!("{clean}{COVERED}"), "src/money.ts:20"),
         (
