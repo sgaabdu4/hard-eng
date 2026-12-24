@@ -9,7 +9,7 @@ Journeys: N/A — Hard Eng has no app screens; the change is inside one check.
 
 ## Sources + coverage
 
-Sources: issue #1810, read in full; it has no comment
+Sources: issue #1810, read in full
 Reviewer: N/A — one short source.
 Deliverables: None
 
@@ -17,8 +17,8 @@ Deliverables: None
 - Case 2, a landed Regression row of a renamed test: In scope — a join passes for a landed row whose test the default branch renamed
 - Case 3, the mock of a landed plan: In scope — a ticked row of a landed plan asks no records for its landed mock
 - Case 4, a join in the other direction: In scope — a join that starts from the default branch passes
-- "A join passes in cases 1 to 4, in the push hook and in the full check": In scope — each case has a row, and each test runs both checks
-- "Own late work in the same joins still fails": In scope — own late work still fails beside each landed plan
+- "A join passes in cases 1 to 4, in the push hook and in the full check": In scope — a join passes for a landed Pin row whose file the default branch moved
+- "Own late work in the same joins still fails": In scope — own late work beside a landed Pin row of a moved file still fails
 - "An ordinary branch starts no more Git processes than before": In scope — an ordinary branch asks Git nothing about the default branch
 
 ## Repository context
@@ -40,10 +40,10 @@ Authority: Autonomous — the maintainer ordered the open issues of this reposit
 
 ## Acceptance + steps
 
-- [ ] Regression: a join failed for a landed Pin row of a moved file; `.hooks/plan_order_full.py` → `tests/test_plan_order_join.py::test_a_join_does_not_judge_a_landed_pin_row_whose_file_the_default_branch_moved`
-- [ ] Regression: a join failed for a landed row of a renamed test; `.hooks/plan_order_full.py` → `tests/test_plan_order_join.py::test_a_join_does_not_judge_a_landed_row_whose_test_the_default_branch_renamed`
-- [ ] Regression: a ticked row asked for the records of a landed mock; `.hooks/plan_order.py` → `tests/test_plan_order_join.py::test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock`
-- [ ] Regression: a join that starts from the default branch was judged on landed commits; `.hooks/plan_order.py` → `tests/test_plan_order_join.py::test_a_join_that_starts_from_the_default_branch_does_not_judge_its_history`
+- [ ] Regression: a join passes for a landed Pin row whose file the default branch moved; `.hooks/plan_order_full.py` → `tests/test_plan_order_join.py::test_a_join_does_not_judge_a_landed_pin_row_whose_file_the_default_branch_moved`
+- [ ] Regression: a join passes for a landed row whose test the default branch renamed; `.hooks/plan_order_full.py` → `tests/test_plan_order_join.py::test_a_join_does_not_judge_a_landed_row_whose_test_the_default_branch_renamed`
+- [ ] Regression: a ticked row of a landed plan asks no records for its landed mock; `.hooks/plan_order.py` → `tests/test_plan_order_join.py::test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock`
+- [ ] Regression: a join that starts from the default branch passes; `.hooks/plan_order.py` → `tests/test_plan_order_join.py::test_a_join_that_starts_from_the_default_branch_does_not_judge_its_history`
 - [ ] Logic: own late work beside a landed Pin row of a moved file still fails, and so does own work against such a row: an own move of the file, and an own refactor before its pin → `tests/test_plan_order_join.py::test_own_late_work_beside_a_landed_pin_row_of_a_moved_file_is_still_judged`, `tests/test_plan_order_join.py::test_own_work_against_a_landed_pin_row_is_still_judged`
 - [ ] Logic: an own late test with the old name of a landed row still fails, and so does an own rename of that test → `tests/test_plan_order_join.py::test_an_own_late_test_with_the_old_name_of_a_landed_row_is_still_judged`, `tests/test_plan_order_join.py::test_an_own_rename_of_the_test_of_a_landed_row_is_still_judged`
 - [ ] Logic: an own new image in a landed plan still needs its records → `tests/test_plan_order_join.py::test_a_ticked_row_of_a_landed_plan_asks_no_records_for_its_landed_mock`
@@ -68,6 +68,15 @@ Execution: one builder. Order: this plan, the failing tests, the move of `_lande
 ## ux_reference
 
 N/A — no screen changes.
+
+## Verification
+
+Result: Pending
+Evidence: Pending
+E2E: N/A — a check with no user journey.
+Real service: N/A — no outside service is called.
+AI calls: N/A — none.
+Retro: Pending
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
