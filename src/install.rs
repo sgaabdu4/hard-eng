@@ -23,6 +23,29 @@ const CLAUDE_POINTERS: [(&str, &[&str]); 3] = [
     ("CLAUDE.local.md", &["@AGENTS.md", "@./AGENTS.md"]),
 ];
 
+/// The files that install writes, from the project folder.
+pub(crate) const FILES: [&str; 5] = [
+    "AGENTS.md",
+    "AGENTS.override.md",
+    hooks::CLAUDE,
+    hooks::CODEX,
+    hooks::ANTIGRAVITY,
+];
+
+/// What install makes of the text of one of its files, or none for a file that it leaves out or refuses.
+pub(crate) fn text_of(name: &str, existing: Option<&str>) -> Option<String> {
+    made(name, existing).ok().flatten()
+}
+
+fn made(name: &str, text: Option<&str>) -> Result<Option<String>, InstallError> {
+    Ok(Some(match name {
+        "AGENTS.md" => place(name, &marked_block(), text)?,
+        "AGENTS.override.md" if text.is_none() => return Ok(None),
+        "AGENTS.override.md" => place(name, &wrap(OVERRIDE_BODY), text)?,
+        _ => hooks::place(name, text)?,
+    }))
+}
+
 pub fn marked_block() -> String {
     wrap(BODY)
 }
@@ -114,22 +137,11 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         claude_pointer(root, name, pointer)?;
     }
     let mut files = Vec::new();
-    for name in [
-        "AGENTS.md",
-        "AGENTS.override.md",
-        hooks::CLAUDE,
-        hooks::CODEX,
-        hooks::ANTIGRAVITY,
-    ] {
+    for name in FILES {
         let path = root.join(name);
         let old = read(&path, name)?;
         let text = old.as_ref().map(|old| old.text.as_str());
-        let new = match name {
-            "AGENTS.md" => Some(place(name, &marked_block(), text)?),
-            "AGENTS.override.md" if text.is_none() => None,
-            "AGENTS.override.md" => Some(place(name, &wrap(OVERRIDE_BODY), text)?),
-            _ => Some(hooks::place(name, text)?),
-        };
+        let new = made(name, text)?;
         let mode = old.as_ref().map(|old| old.permissions.clone());
         let new = new
             .filter(|new| text != Some(new.as_str()))

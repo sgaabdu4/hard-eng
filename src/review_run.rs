@@ -1,11 +1,13 @@
 mod form;
 mod part;
 mod stored;
+mod written;
 
 pub(crate) use stored::{Stored, is_documents_since, stored};
 
 use part::{MOST_SHOWN, Part, part};
 use stored::{Elsewhere, Held};
+use written::{without, written};
 
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
@@ -625,7 +627,8 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 }
                 _ => {}
             }
-            let text = brief(&change, &objects, life.as_ref(), ended, &left_out)?;
+            let own = written(&change, args)?;
+            let text = brief(&change, &objects, life.as_ref(), ended, &left_out, &own)?;
             Ok((text, true))
         }
         Act::Reply(file) => {
@@ -1000,6 +1003,7 @@ fn brief(
     life: Option<&Life>,
     ended: Option<String>,
     left_out: &str,
+    own: &[String],
 ) -> Result<String, Refusal> {
     let Change {
         top,
@@ -1049,7 +1053,9 @@ Write a file name from the top folder as in the list of changed files. In a name
     }
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {
-        let note = if binaries.contains(&path) {
+        let note = if own.contains(&path) {
+            " (written by the install step of Hard Eng, each byte as this program writes it: not shown)"
+        } else if binaries.contains(&path) {
             " (binary: the diff does not show its content)"
         } else {
             ""
@@ -1068,8 +1074,9 @@ Write a file name from the top folder as in the list of changed files. In a name
             objects.patch(start, head)?,
         ),
     };
+    let shown = without(shown, own);
     if shown.len() > MOST_SHOWN {
-        told_large(&mut out, change, shown.len())?;
+        told_large(&mut out, change, shown.len(), own)?;
     } else {
         let _ = write!(
             out,
@@ -1089,14 +1096,21 @@ Write a file name from the top folder as in the list of changed files. In a name
 }
 
 /// A reviewer reads a large change file by file, so that no client cuts it.
-fn told_large(out: &mut String, change: &Change, bytes: usize) -> Result<(), Refusal> {
+fn told_large(
+    out: &mut String,
+    change: &Change,
+    bytes: usize,
+    own: &[String],
+) -> Result<(), Refusal> {
     let Change { start, head, .. } = change;
     let _ = write!(
         out,
         "\nThe whole diff, {}, has {bytes} bytes and is too large for one brief, so it does not stand here. Read each file with its command, from the top folder of the repository, and do not leave one out. When Git shows no lines of a file, as for one that it takes as binary, read the file itself.\n\n",
         change.diff()
     );
-    for path in git::paths_between(&change.top, start, head)? {
+    let mut paths = git::paths_between(&change.top, start, head)?;
+    paths.retain(|path| !own.contains(path));
+    for path in paths {
         let Some(name) = git::name_of(&path) else {
             line(
                 out,

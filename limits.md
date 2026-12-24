@@ -378,6 +378,7 @@ The others have limits:
 - A small round after a rebase shows the lines that HEAD has over Git's own merge of the read change with the new base. That the new base changed the meaning of a read line is not told, as for a clean review that holds after a rebase.
 - The review does not check that a file or a line of a reply exists.
 - A review brief with a diff of more than 150,000 bytes gives one Git command for each file in place of the diff. Nothing shows that the reviewer ran them all, and a file with a `-diff` attribute shows no lines there, so the brief says to read such a file itself. A small round with more new lines than that becomes a round of the whole diff.
+- A file of `hard-eng install` that another version of the program wrote stands in the brief like each other file. The executable bit of a new one is not told.
 - The end mark of a brief shows that the reviewer got the end of the brief, not that they read all of it. It is worked out from the diff text, so a reviewer who knows the rule could write it without the brief.
 - The program does not know which model read a change. A reply could state a name, but nothing would prove it, so the brief asks for none.
 - A commit of documents only after a clean round needs no new round while the base is the same. After a rebase with such a commit, a small round is needed. A commit of a criteria file always needs a round.

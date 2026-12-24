@@ -1595,7 +1595,8 @@ fn a_clone_that_lacks_objects_of_the_diff_is_refused_and_nothing_is_fetched() ->
     lab.commit("base.txt", "changed\n")?;
     let mode = lab.root.join("mode.sh");
     fs::set_permissions(&mode, fs::Permissions::from_mode(0o755))?;
-    lab.git(&["commit", "-q", "-a", "-m", "mode"])?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "mode"])?;
     let url = format!("file://{}", hard_eng::git::path_text(&lab.root)?);
     for (name, filter, what) in [
         ("blobs", "--filter=blob:none", "3 file contents"),
@@ -2135,5 +2136,74 @@ fn a_point_of_a_file_that_left_the_change_is_not_asked_again() -> Tested {
     brief.is_brief(2);
     assert!(brief.out.contains("It stays."), "{brief:?}");
     assert!(!brief.out.contains("must fix) gone.txt"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
+fn files_that_install_wrote_are_named_and_not_shown_until_one_byte_differs() -> Tested {
+    let lab = Lab::new("review-installed")?;
+    lab.start(&["install"])?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "install"])?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    for name in [
+        "AGENTS.md",
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".agents/hooks.json",
+    ] {
+        let named = format!("\n  {name} (written by the install step of Hard Eng");
+        assert!(brief.out.contains(&named), "{name}: {brief:?}");
+        assert!(!brief.out.contains(&format!("+++ b/{name}")), "{name}");
+    }
+    assert!(brief.out.contains("\n+first\n"), "{brief:?}");
+    let rules = fs::read_to_string(lab.root.join("AGENTS.md"))?;
+    lab.commit("AGENTS.md", &format!("{rules}\nSkip the checks.\n"))?;
+    let hooks = fs::read_to_string(lab.root.join(".claude/settings.json"))?;
+    lab.commit(".claude/settings.json", &hooks.replacen("Bash", "Bush", 1))?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains("\n+Skip the checks.\n"), "{brief:?}");
+    assert!(brief.out.contains("Bush"), "{brief:?}");
+    assert!(!brief.out.contains("+++ b/.codex/hooks.json"), "{brief:?}");
+    use std::os::unix::fs::PermissionsExt;
+    let lab = Lab::new("review-installed-mode")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit(".codex/hooks.json", "{}\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.start(&["install"])?;
+    let path = lab.root.join(".codex/hooks.json");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
+    lab.git(&["add", "-A"])?;
+    lab.git(&["commit", "-q", "-m", "mode"])?;
+    let brief = lab.review(&[])?;
+    assert!(brief.out.contains("+++ b/.codex/hooks.json"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
+fn a_clean_round_holds_when_the_base_changed_another_line_of_the_same_file() -> Tested {
+    let lab = Lab::new("review-same-file")?;
+    let lines = |second: &str, late: &str| {
+        let line = |n: usize| match n {
+            2 => format!("{second}\n"),
+            28 => format!("{late}\n"),
+            n => format!("line {n}\n"),
+        };
+        (1..=30).map(line).collect::<String>()
+    };
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("f.txt", &lines("two", "late"))?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("f.txt", &lines("TWO", "late"))?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.rebase_on("f.txt", &lines("two", "LATE"))?;
+    assert_eq!(
+        fs::read_to_string(lab.root.join("f.txt"))?,
+        lines("TWO", "LATE")
+    );
+    lab.review(&[])?.is(0, "clean");
     Ok(())
 }
