@@ -60,3 +60,45 @@ impl Prepared {
         &self.root
     }
 }
+
+const SOURCES: [&str; 10] = [
+    "cjs", "cts", "dart", "js", "json", "jsx", "mjs", "mts", "ts", "tsx",
+];
+
+/// More files than this are a build or a cache, and not the input of a test.
+const MOST_COPIES: usize = 2_000;
+
+/// The source files of the project that Git ignores, as a generator wrote them. A new checkout has none of them.
+pub(crate) fn ignored_sources(root: &Path) -> Result<Vec<String>, CheckError> {
+    let mut found = git::ignored_files(root)?;
+    found.retain(|file| {
+        let is_source = file
+            .rsplit_once('.')
+            .is_some_and(|(_, end)| SOURCES.contains(&end));
+        let is_hidden = file.split('/').any(|part| part.starts_with('.'));
+        is_source
+            && !is_hidden
+            && !work::has_modules_folder(file)
+            && git::is_project_file(root, file)
+    });
+    found.sort();
+    if found.len() > MOST_COPIES {
+        found.clear();
+    }
+    Ok(found)
+}
+
+/// A file of the commit stays as it is.
+pub(crate) fn copy_into(root: &Path, checkout: &Path, files: &[String]) -> Result<(), CheckError> {
+    for file in files {
+        let place = checkout.join(file);
+        if std::fs::symlink_metadata(&place).is_ok() {
+            continue;
+        }
+        if let Some(folder) = place.parent() {
+            std::fs::create_dir_all(folder).map_err(work::io)?;
+        }
+        std::fs::copy(root.join(file), place).map_err(work::io)?;
+    }
+    Ok(())
+}

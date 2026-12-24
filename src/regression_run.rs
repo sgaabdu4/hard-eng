@@ -2,7 +2,7 @@ use crate::booking::{self, Booking};
 use crate::git;
 use crate::graph;
 use crate::jobs;
-use crate::prepared::Prepared;
+use crate::prepared::{self, Prepared};
 use crate::regression::{BaseFacts, CommitFacts, Run, Runs, State, prove};
 use crate::report::{self, CaseEnd, GroupedCase};
 use crate::test_calls::{self, Calls};
@@ -242,7 +242,7 @@ pub(crate) fn run(
     if stopped.is_empty() {
         return Ok(answers);
     }
-    let copies = ignored_sources(root)?;
+    let copies = prepared::ignored_sources(root)?;
     if copies.is_empty() {
         return Ok(answers);
     }
@@ -263,44 +263,6 @@ pub(crate) fn run(
 
 fn did_not_start(answer: &Answer) -> bool {
     matches!(&answer.state, State::Failed(wrong) if wrong.iter().any(|(_, run)| *run == Run::DidNotStart))
-}
-
-const SOURCES: [&str; 10] = [
-    "cjs", "cts", "dart", "js", "json", "jsx", "mjs", "mts", "ts", "tsx",
-];
-
-/// More files than this are a build or a cache, and not the input of a test.
-const MOST_COPIES: usize = 2_000;
-
-fn ignored_sources(root: &Path) -> Result<Vec<String>, CheckError> {
-    let mut found = git::ignored_files(root)?;
-    found.retain(|file| {
-        let is_source = file
-            .rsplit_once('.')
-            .is_some_and(|(_, end)| SOURCES.contains(&end));
-        let is_hidden = file.split('/').any(|part| part.starts_with('.'));
-        is_source && !is_hidden && !has_modules_folder(file) && git::is_project_file(root, file)
-    });
-    found.sort();
-    if found.len() > MOST_COPIES {
-        found.clear();
-    }
-    Ok(found)
-}
-
-/// A file of the commit stays as it is.
-fn copy_into(root: &Path, checkout: &Path, files: &[String]) -> Result<(), CheckError> {
-    for file in files {
-        let place = checkout.join(file);
-        if fs::symlink_metadata(&place).is_ok() {
-            continue;
-        }
-        if let Some(folder) = place.parent() {
-            fs::create_dir_all(folder).map_err(work::io)?;
-        }
-        fs::copy(root.join(file), place).map_err(work::io)?;
-    }
-    Ok(())
 }
 
 fn attempt(
@@ -328,7 +290,7 @@ fn attempt(
             let start = |command| lease.output(command);
             let seen = match Prepared::new(root, commit, &program, start) {
                 Ok(prepared) => {
-                    copy_into(root, prepared.root(), copies)?;
+                    prepared::copy_into(root, prepared.root(), copies)?;
                     run_files(prepared.root(), commit, bun, lease, &files)?
                 }
                 Err(error) => files

@@ -9,11 +9,11 @@ use crate::git;
 use crate::host::{Host, is_repo_name};
 use crate::host_write::WriteHost;
 use crate::jobs;
-use crate::prepared::Prepared;
+use crate::prepared::{self, Prepared};
 use crate::record::{Outcome, Record, Writer, decimal};
 use crate::verify;
 use crate::work::{CheckError, TempFolder, Tool};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -72,6 +72,7 @@ pub fn run(
         batch,
         checks,
         without_tests: BTreeSet::new(),
+        copies: BTreeMap::new(),
     }
     .answer()
 }
@@ -211,6 +212,8 @@ struct Judging<'a> {
     batch: Batch,
     checks: Checks<'a>,
     without_tests: BTreeSet<String>,
+    /// The ignored files that the checkout of a tree got as a copy.
+    copies: BTreeMap<String, Vec<String>>,
 }
 
 impl Judging<'_> {
@@ -301,6 +304,7 @@ impl Judging<'_> {
         if seen.without_tests {
             self.without_tests.insert(tree.to_owned());
         }
+        self.copies.insert(tree.to_owned(), seen.copies);
         self.batch.checked(tree, seen.checked.clone());
         Ok(seen.checked)
     }
@@ -320,6 +324,18 @@ impl Judging<'_> {
         ));
         if self.without_tests.contains(tree) {
             lines.push("no-test: no package of the joined tree has a test file, so js-test ran no test and only js-types judged the tree.".to_owned());
+        }
+        if let Some(files) = self.copies.get(tree)
+            && let Some(first) = files.first()
+        {
+            let first = git::plain_path(first.as_bytes());
+            let which = match files.len() {
+                1 => format!("1 file that Git ignores, {first}, as it is"),
+                many => format!("{many} files that Git ignores, the first {first}, as they are"),
+            };
+            lines.push(format!(
+                "copied: {which} now in this working tree. The joined tree fails without."
+            ));
         }
         lines.push(format!(
             "Next step: run git commit-tree {tree} -p {base}{parents} -m 'Join pull requests {names}' in this repository. It prints a commit. Push it with git push <remote> <commit>:refs/heads/<new branch>, open one pull request for that branch, and let its checks run."
@@ -368,6 +384,7 @@ fn listed(members: &[String], base: bool) -> Vec<String> {
 struct Seen {
     checked: Checked,
     without_tests: bool,
+    copies: Vec<String>,
 }
 
 /// Whole-tree checks. Their base is a commit with no file and the parent of the judged commit, so
@@ -402,7 +419,21 @@ impl Checks<'_> {
         })
     }
 
+    /// A tree that fails can need a generated file that Git ignores, and a new checkout has none. It is judged
+    /// again with a copy of these files, so that no member is blamed for their absence.
     fn run(&mut self, tree: &str) -> Result<Seen, String> {
+        let seen = self.attempt(tree, &[])?;
+        if seen.checked == Checked::Passed {
+            return Ok(seen);
+        }
+        let copies = prepared::ignored_sources(self.root).map_err(|error| error.0)?;
+        if copies.is_empty() {
+            return Ok(seen);
+        }
+        self.attempt(tree, &copies)
+    }
+
+    fn attempt(&mut self, tree: &str, copies: &[String]) -> Result<Seen, String> {
         let base = self.options.base.clone();
         let commit =
             git::unnamed_commit(self.root, tree, Some(&base)).map_err(|_| not_written())?;
@@ -414,6 +445,8 @@ impl Checks<'_> {
         let prepared = self
             .prepared(&commit)
             .map_err(|_| no_answer("the checkout or the install of its packages failed"))?;
+        prepared::copy_into(self.root, prepared.root(), copies)
+            .map_err(|_| no_answer("the copy of the files that Git ignores failed"))?;
         let records = TempFolder::create("hard-eng-batch")
             .map_err(|_| no_answer("the program cannot make its temporary folder"))?;
         self.options.root = prepared.root().to_owned();
@@ -445,6 +478,7 @@ impl Checks<'_> {
         Ok(Seen {
             checked,
             without_tests,
+            copies: copies.to_vec(),
         })
     }
 
