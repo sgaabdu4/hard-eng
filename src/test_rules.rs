@@ -1,10 +1,567 @@
 //! The job `test-rules`: the floor of line cover of a changed package, the risk score of the changed
 //! functions and the test files that are too slow.
 
-use crate::report::Location;
+use crate::booking;
+use crate::covered::{self, project_path};
+use crate::git;
+use crate::graph;
+use crate::jobs;
+use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::risk::{self, Cover};
+use crate::rules;
+use crate::store::{Lookup, Store};
+use crate::supply;
+use crate::test_calls;
+use crate::tools::{self, sha256_hex};
+use crate::verify;
+use crate::work::{CheckError, Job, Loaded, identity, io};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+use tree_sitter::{Node, Tree};
+
+const EVIDENCE: &str = "test-rules.evidence.json";
+const TOOL: &str = "fallow";
+/// The least part of the lines of a package that its tests run, in percent.
+const FLOOR: usize = 70;
+const SLOW_SECONDS: u64 = 60;
+const NANOS: u64 = 1_000_000_000;
+const NAMED_FILES: usize = 3;
+
+const FUNCTIONS: [&str; 7] = [
+    "function_declaration",
+    "generator_function_declaration",
+    "function_expression",
+    "generator_function",
+    "arrow_function",
+    "method_definition",
+    "class_static_block",
+];
+const TYPES_ONLY: [&str; 4] = [
+    "interface_declaration",
+    "type_alias_declaration",
+    "ambient_declaration",
+    "function_signature",
+];
+
+/// One start of the tests: its folder, its `JUnit` report and its LCOV report.
+pub(crate) struct Start {
+    pub(crate) folder: String,
+    pub(crate) junit: PathBuf,
+    pub(crate) lcov: PathBuf,
+}
+
+pub(crate) struct Inputs<'a> {
+    pub(crate) loaded: &'a Loaded,
+    pub(crate) dir: &'a Path,
+    pub(crate) tests: &'a BTreeSet<String>,
+    pub(crate) starts: &'a [Start],
+    pub(crate) test_key: Option<&'a str>,
+    pub(crate) store: Option<&'a Store>,
+    /// The test reports come from the store.
+    pub(crate) is_stored: bool,
+}
+
+pub(crate) enum Answer {
+    Done {
+        job: Job,
+        /// No tool started.
+        hit: bool,
+    },
+    Owed {
+        said: String,
+        command: String,
+    },
+}
+
+/// The inputs that the record names. A stage run can work them out from the coverage reports alone.
+pub(crate) fn key(
+    loaded: &Loaded,
+    test_key: &str,
+    reports: &[(String, PathBuf)],
+) -> Result<String, CheckError> {
+    let failed = |error: tools::ToolsError| CheckError(error.to_string());
+    let lock = tools::embedded_lock().map_err(failed)?;
+    let platform =
+        tools::platform().ok_or_else(|| CheckError("this platform has no pinned tools".into()))?;
+    let pin = tools::pin(&lock, TOOL, platform).map_err(failed)?;
+    let mut parts = vec![
+        "hard-eng test-rules 1".to_owned(),
+        test_key.to_owned(),
+        loaded.base.clone(),
+        loaded.diff_identity.clone(),
+        env!("PROGRAM_BUILD").to_owned(),
+        pin.version,
+        pin.content_sha256,
+    ];
+    for (folder, report) in reports {
+        parts.push(folder.clone());
+        parts.push(digest(report)?);
+    }
+    Ok(sha256_hex(format!("{parts:?}").as_bytes()))
+}
+
+fn digest(report: &Path) -> Result<String, CheckError> {
+    match fs::read(report) {
+        Ok(bytes) => Ok(sha256_hex(&bytes)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok("absent".to_owned()),
+        Err(error) => Err(io(error)),
+    }
+}
+
+pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
+    let Inputs {
+        loaded,
+        dir,
+        starts,
+        ..
+    } = *inputs;
+    let reports: Vec<(String, PathBuf)> = starts
+        .iter()
+        .map(|start| (start.folder.clone(), start.lcov.clone()))
+        .collect();
+    let record_key = inputs
+        .test_key
+        .map(|test| key(loaded, test, &reports))
+        .transpose()?;
+    let evidence = dir.join(EVIDENCE);
+    let inputs_of = |files: &[String]| {
+        record_key
+            .clone()
+            .unwrap_or_else(|| identity(&loaded.root, jobs::TEST_RULES, &[], files))
+    };
+    // The times of the test cases are no part of the key, so they are judged again. That needs no tool.
+    if inputs.is_stored
+        && let (Some(store), Some(name)) = (inputs.store, &record_key)
+        && let Lookup::Report(bytes) = store.lookup(name)
+        && slow_files(starts).is_ok_and(|slow| slow.is_empty())
+    {
+        fs::write(&evidence, bytes).map_err(io)?;
+        let outcome = read_evidence(&evidence);
+        if outcome == Outcome::Pass {
+            let job = Job {
+                name: jobs::TEST_RULES,
+                outcome,
+                skipped: false,
+                evidence,
+                inputs: inputs_of(&[]),
+            };
+            return Ok(Answer::Done { job, hit: true });
+        }
+    }
+    let (outcome, files) = match judge(inputs, &reports)? {
+        Judgement::Owed { said, command } => return Ok(Answer::Owed { said, command }),
+        Judgement::NotProven(why) => {
+            fs::write(&evidence, format!("{why}\n")).map_err(io)?;
+            (Outcome::Invalid(why), Vec::new())
+        }
+        Judgement::Judged {
+            packages,
+            findings,
+            files,
+        } => {
+            let findings: Vec<Value> = findings
+                .into_iter()
+                .map(|place| {
+                    json!({
+                        "file": place.file,
+                        "line": place.line.unwrap_or(1),
+                        "rule": place.rule,
+                        "message": place.message.unwrap_or_default(),
+                    })
+                })
+                .collect();
+            let body = json!({ "judged_packages": packages, "findings": findings });
+            fs::write(&evidence, body.to_string()).map_err(io)?;
+            (read_evidence(&evidence), files)
+        }
+    };
+    let job = Job {
+        name: jobs::TEST_RULES,
+        outcome,
+        skipped: false,
+        evidence,
+        inputs: inputs_of(&files),
+    };
+    Ok(Answer::Done { job, hit: false })
+}
+
+fn slow_files(starts: &[Start]) -> Result<Vec<Location>, String> {
+    let mut slow = Vec::new();
+    for start in starts {
+        let text = fs::read_to_string(&start.junit)
+            .map_err(|error| format!("a JUnit report cannot be read: {error}"))?;
+        slow.extend(slow_tests(&start.folder, &text)?);
+    }
+    Ok(slow)
+}
+
+fn read_evidence(evidence: &Path) -> Outcome {
+    let spec = Format::Json(JsonSpec {
+        required: vec![("judged_packages".into(), JsonType::Number)],
+        findings: "findings".into(),
+        places: Some(JsonPlaces {
+            file: "file".into(),
+            line: "line".into(),
+            rule: Some("rule".into()),
+        }),
+    });
+    report::read(&spec, Some(0), evidence)
+}
+
+enum Judgement {
+    Judged {
+        packages: usize,
+        findings: Vec<Location>,
+        files: Vec<String>,
+    },
+    NotProven(String),
+    Owed {
+        said: String,
+        command: String,
+    },
+}
+
+/// The changed lines of a file, or `None` when each line of it counts as changed.
+type Touched = BTreeMap<String, Option<BTreeSet<u32>>>;
+
+fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement, CheckError> {
+    let loaded = inputs.loaded;
+    let packages = changed_packages(loaded, inputs.tests);
+    let production = production_files(loaded, &packages)?;
+    let touched = touched_files(loaded)?;
+    let mut wanted: BTreeSet<String> = production.values().flatten().cloned().collect();
+    wanted.extend(touched.keys().cloned());
+    let mut cover: Cover = match covered::listed_lines(&loaded.root, reports, &wanted) {
+        Ok(cover) => cover,
+        Err(why) => return Ok(Judgement::NotProven(why)),
+    };
+    let mut findings = Vec::new();
+    for (package, files) in &production {
+        findings.extend(below_floor(loaded, package, files, &cover)?);
+    }
+    let judged = with_changed_functions(loaded, &touched);
+    if !judged.is_empty() {
+        let program = match supply::installed(TOOL) {
+            Ok(program) => program,
+            Err(said) => {
+                let command = format!("hard-eng tools install {TOOL}");
+                return Ok(Judgement::Owed { said, command });
+            }
+        };
+        // A judged file that no test loaded has no tested line.
+        for file in &judged {
+            cover.entry(file.clone()).or_default();
+        }
+        let keep = |file: &str, first: u32, last: u32| match touched.get(file) {
+            Some(Some(lines)) => lines.range(first..=last).next().is_some(),
+            Some(None) => true,
+            None => false,
+        };
+        let units = loaded.pick.packages();
+        let scored = booking::run(&loaded.root, jobs::TEST_RULES, units, |lease| {
+            risk::run(&program, &loaded.root, &judged, &cover, keep, |command| {
+                lease.output(command)
+            })
+        })?;
+        match scored {
+            Outcome::Pass => {}
+            Outcome::Findings { locations, .. } => findings.extend(locations),
+            Outcome::Invalid(why) => return Ok(Judgement::NotProven(why)),
+        }
+    }
+    match slow_files(inputs.starts) {
+        Ok(slow) => findings.extend(slow),
+        Err(why) => return Ok(Judgement::NotProven(why)),
+    }
+    Ok(Judgement::Judged {
+        packages: packages.len(),
+        findings,
+        files: wanted.into_iter().collect(),
+    })
+}
+
+/// The packages that own a changed, added or deleted file and have tests.
+fn changed_packages<'a>(loaded: &'a Loaded, tests: &BTreeSet<String>) -> BTreeSet<&'a str> {
+    let owner = |file: &str| graph::owner(loaded.head_packages.iter(), file);
+    let tested: BTreeSet<&String> = tests.iter().filter_map(|test| owner(test)).collect();
+    loaded
+        .changes
+        .iter()
+        .filter_map(|change| owner(&change.path))
+        .filter(|package| tested.contains(package))
+        .map(String::as_str)
+        .collect()
+}
+
+/// The bytes of a file of the project that a person writes, and `None` for any other file.
+fn written(root: &Path, file: &str) -> Option<Vec<u8>> {
+    let bytes = git::read_project_file(root, file)?;
+    let is_generated = str::from_utf8(&bytes).is_ok_and(|text| rules::is_generated(file, text));
+    (!is_generated).then_some(bytes)
+}
+
+fn production_files<'a>(
+    loaded: &Loaded,
+    packages: &BTreeSet<&'a str>,
+) -> Result<BTreeMap<&'a str, Vec<String>>, CheckError> {
+    let settings = covered::unnamed_configs(
+        &loaded.root,
+        packages,
+        &loaded.head_packages,
+        loaded.listed.iter().map(String::as_str),
+        &loaded.listed,
+    );
+    let mut found = BTreeMap::new();
+    for package in packages {
+        let one = BTreeSet::from([*package]);
+        let files = loaded
+            .listed
+            .iter()
+            .filter(|file| {
+                verify::owns(&loaded.head_packages, package, file)
+                    && covered::counted(&one, file)
+                    && !settings.contains(*file)
+                    && written(&loaded.root, file).is_some()
+            })
+            .cloned()
+            .collect();
+        found.insert(*package, files);
+    }
+    Ok(found)
+}
+
+/// The production files that the change touched.
+fn touched_files(loaded: &Loaded) -> Result<Touched, CheckError> {
+    let changed = covered::changed_source(loaded)?;
+    Ok(changed
+        .into_iter()
+        .filter(|item| written(&loaded.root, &item.file).is_some())
+        .map(|item| {
+            let is_all = item.unknown || item.repair.is_some();
+            let lines = (!is_all).then(|| item.lines.into_iter().collect());
+            (item.file, lines)
+        })
+        .collect())
+}
+
+fn below_floor(
+    loaded: &Loaded,
+    package: &str,
+    files: &[String],
+    cover: &Cover,
+) -> Result<Option<Location>, CheckError> {
+    let (mut hit, mut total) = (0, 0);
+    let mut unloaded: Vec<(usize, &str)> = Vec::new();
+    for file in files {
+        if let Some(lines) = cover.get(file) {
+            total += lines.len();
+            hit += lines.values().filter(|hits| **hits > 0).count();
+            continue;
+        }
+        let Some(bytes) = written(&loaded.root, file) else {
+            return Err(CheckError(format!("{file} changed during the run")));
+        };
+        let count = statement_lines(file, &bytes);
+        total += count;
+        if count > 0 {
+            let inside = file.strip_prefix(package).unwrap_or(file);
+            unloaded.push((count, inside.trim_start_matches('/')));
+        }
+    }
+    if hit * 100 >= total * FLOOR {
+        return Ok(None);
+    }
+    let missing = (total * FLOOR).div_ceil(100) - hit;
+    let word = if missing == 1 { "line" } else { "lines" };
+    let mut message = format!(
+        "the tests run {hit} of {total} production lines ({}%), and at least {FLOOR}% is needed: {missing} more {word}",
+        hit * 100 / total
+    );
+    unloaded.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(b.1)));
+    if !unloaded.is_empty() {
+        let named: Vec<&str> = unloaded.iter().take(NAMED_FILES).map(|one| one.1).collect();
+        message.push_str(&format!(". No test loads: {}", named.join(", ")));
+    }
+    Ok(Some(Location {
+        file: graph::join(package, "package.json"),
+        line: Some(1),
+        rule: Some("cover-floor".to_owned()),
+        message: Some(message),
+    }))
+}
+
+fn has_child(node: Node<'_>, kind: &str) -> bool {
+    node.children(&mut node.walk())
+        .any(|child| child.kind() == kind)
+}
+
+/// Whether an import or export brings no code: `type` stands before it or before each of its names.
+fn is_type_only(node: Node<'_>) -> bool {
+    if has_child(node, "type") {
+        return true;
+    }
+    if let Some(declaration) = node.child_by_field_name("declaration") {
+        return TYPES_ONLY.contains(&declaration.kind());
+    }
+    let mut waiting = vec![node];
+    let (mut names, mut typed) = (0, 0);
+    while let Some(node) = waiting.pop() {
+        match node.kind() {
+            "import_specifier" | "export_specifier" => {
+                names += 1;
+                typed += usize::from(has_child(node, "type"));
+            }
+            "namespace_import" | "namespace_export" | "identifier" | "*" => return false,
+            "import_clause" | "named_imports" | "export_clause" | "import_statement"
+            | "export_statement" => waiting.extend(node.children(&mut node.walk())),
+            _ => {}
+        }
+    }
+    let is_empty_export = node.kind() == "export_statement"
+        && node.child_by_field_name("value").is_none()
+        && has_child(node, "export_clause")
+        && names == 0;
+    is_empty_export || names > 0 && names == typed
+}
+
+fn tree_of(file: &str, source: &[u8]) -> Option<Tree> {
+    let text = str::from_utf8(source).ok()?;
+    test_calls::parsed(file, text).ok()
+}
+
+/// The number of lines on which a statement starts that is still there when the types are gone. A
+/// file that cannot be parsed counts each line with text.
+fn statement_lines(file: &str, source: &[u8]) -> usize {
+    if [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|end| file.ends_with(end))
+    {
+        return 0;
+    }
+    let Some(tree) = tree_of(file, source) else {
+        let lines = source.split(|byte| *byte == b'\n');
+        return lines.filter(|line| !line.trim_ascii().is_empty()).count();
+    };
+    let (mut code, mut imports) = (BTreeSet::new(), BTreeSet::new());
+    let mut waiting = vec![tree.root_node()];
+    while let Some(node) = waiting.pop() {
+        let kind = node.kind();
+        let is_import = kind == "import_statement";
+        if TYPES_ONLY.contains(&kind)
+            || (is_import || kind == "export_statement") && is_type_only(node)
+        {
+            continue;
+        }
+        let row = node.start_position().row;
+        if is_import && has_child(node, "import_clause") {
+            // A file with nothing but types drops the imports that serve them.
+            imports.insert(row);
+        } else if (kind.ends_with("_statement") || kind.ends_with("_declaration"))
+            && !matches!(kind, "statement_block" | "empty_statement")
+            || kind == "import_alias"
+        {
+            code.insert(row);
+        }
+        waiting.extend(node.named_children(&mut node.walk()));
+    }
+    if code.is_empty() {
+        return 0;
+    }
+    code.union(&imports).count()
+}
+
+fn holds_changed_function(file: &str, source: &[u8], lines: Option<&BTreeSet<u32>>) -> bool {
+    let Some(tree) = tree_of(file, source) else {
+        return true;
+    };
+    let mut waiting = vec![tree.root_node()];
+    while let Some(node) = waiting.pop() {
+        if FUNCTIONS.contains(&node.kind()) {
+            let row = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
+            let span = row(node.start_position().row)..=row(node.end_position().row);
+            if lines.is_none_or(|lines| lines.range(span).next().is_some()) {
+                return true;
+            }
+        }
+        waiting.extend(node.named_children(&mut node.walk()));
+    }
+    false
+}
+
+/// The touched files in which a changed line lies in a function.
+fn with_changed_functions(loaded: &Loaded, touched: &Touched) -> BTreeSet<String> {
+    let holds = |(file, lines): &(&String, &Option<BTreeSet<u32>>)| {
+        written(&loaded.root, file)
+            .is_some_and(|bytes| holds_changed_function(file, &bytes, lines.as_ref()))
+    };
+    touched
+        .iter()
+        .filter(holds)
+        .map(|(file, _)| file.clone())
+        .collect()
+}
+
+/// The nanoseconds of a time as a `JUnit` report writes it: seconds as a plain decimal number.
+fn nanos(text: &str) -> Option<u64> {
+    let (whole, part) = text.split_once('.').unwrap_or((text, "0"));
+    let is_digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    if !is_digits(whole) || !is_digits(part) {
+        return None;
+    }
+    let part: String = part.chars().chain(std::iter::repeat('0')).take(9).collect();
+    let whole = whole.parse::<u64>().ok()?.checked_mul(NANOS)?;
+    whole.checked_add(part.parse().ok()?)
+}
 
 /// The test files of one start whose cases, or whose whole run with its hooks, took more than the
 /// limit. `folder` is the folder of the start.
-pub fn slow_tests(_folder: &str, _report: &str) -> Result<Vec<Location>, String> {
-    Ok(Vec::new())
+pub fn slow_tests(folder: &str, report: &str) -> Result<Vec<Location>, String> {
+    let time = |file: &str, text: Option<&str>| {
+        text.and_then(nanos).ok_or_else(|| {
+            let said =
+                text.map_or_else(|| "no time".to_owned(), |text| format!("the time {text:?}"));
+            format!("the JUnit report gives {file} {said}, and a time is a number of seconds")
+        })
+    };
+    let times = report::junit_times(report)?;
+    let mut cases: BTreeMap<&str, u64> = BTreeMap::new();
+    for (file, text) in &times.cases {
+        let sum = cases.entry(file).or_default();
+        *sum = sum.saturating_add(time(file, text.as_deref())?);
+    }
+    for (file, text) in &times.suites {
+        let whole = time(file, text.as_deref())?;
+        let most = cases.entry(file).or_default();
+        *most = whole.max(*most);
+    }
+    let mut slow = Vec::new();
+    for (file, most) in cases {
+        if most <= SLOW_SECONDS * NANOS {
+            continue;
+        }
+        let file = project_path(folder, file)
+            .ok_or_else(|| format!("the JUnit report names {file}, which is not in the project"))?;
+        let tenths = most.div_ceil(NANOS / 10);
+        slow.push(Location {
+            file,
+            line: Some(1),
+            rule: Some("slow-test".to_owned()),
+            message: Some(format!(
+                "its tests take {}.{} s, and one test file may take {SLOW_SECONDS} s. Make its tests faster, or split the file",
+                tenths / 10,
+                tenths % 10
+            )),
+        });
+    }
+    Ok(slow)
+}
+
+pub(crate) fn not_run(said: &str, command: &str) -> String {
+    format!(
+        "{}: not run, {said}. Next step: run {command}",
+        jobs::TEST_RULES
+    )
 }

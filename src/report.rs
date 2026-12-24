@@ -659,6 +659,7 @@ struct Case {
     skipped: bool,
     kind: Option<String>,
     said: Option<String>,
+    time: Option<String>,
 }
 
 fn attributes(start: &BytesStart<'_>) -> Result<BTreeMap<String, String>, String> {
@@ -691,6 +692,8 @@ struct JunitState {
     suites: Vec<Suite>,
     case: Option<Case>,
     cases: Vec<Case>,
+    /// The file and the time of each suite that names a file.
+    timed: Vec<(String, Option<String>)>,
     root_seen: bool,
 }
 
@@ -715,6 +718,9 @@ impl JunitState {
                 let declared = count_attribute(&attrs, "tests")?;
                 if declared.is_none() && !root {
                     return Err("a suite has no tests count".into());
+                }
+                if let Some(file) = attrs.get("file") {
+                    self.timed.push((file.clone(), attrs.get("time").cloned()));
                 }
                 self.suites.push(Suite {
                     root,
@@ -741,6 +747,7 @@ impl JunitState {
                         .get("line")
                         .map(|text| text.parse().map_err(|_| "invalid test line"))
                         .transpose()?,
+                    time: attrs.get("time").cloned(),
                     ..Case::default()
                 });
             }
@@ -842,13 +849,43 @@ pub fn junit_cases(text: &str) -> Result<Vec<(String, CaseEnd)>, String> {
     Ok(read_junit(text)?.into_iter().map(named).collect())
 }
 
+/// The times of a report as it writes them, each with its file.
+pub(crate) struct JunitTimes {
+    pub(crate) cases: Vec<(String, Option<String>)>,
+    pub(crate) suites: Vec<(String, Option<String>)>,
+}
+
+pub(crate) fn junit_times(text: &str) -> Result<JunitTimes, String> {
+    let state = junit_state(text)?;
+    let cases = state
+        .cases
+        .into_iter()
+        .map(|case| {
+            let name = case.name;
+            let file = case
+                .file
+                .ok_or_else(|| format!("the JUnit report names no file for the case {name}"))?;
+            Ok((file, case.time))
+        })
+        .collect::<Result<_, String>>()?;
+    Ok(JunitTimes {
+        cases,
+        suites: state.timed,
+    })
+}
+
 fn read_junit(text: &str) -> Result<Vec<Case>, String> {
+    Ok(junit_state(text)?.cases)
+}
+
+fn junit_state(text: &str) -> Result<JunitState, String> {
     let mut reader = Reader::from_str(text);
     let mut state = JunitState {
         open: Vec::new(),
         suites: Vec::new(),
         case: None,
         cases: Vec::new(),
+        timed: Vec::new(),
         root_seen: false,
     };
     loop {
@@ -875,7 +912,7 @@ fn read_junit(text: &str) -> Result<Vec<Case>, String> {
     if state.cases.is_empty() {
         return Err("the report holds no test case".into());
     }
-    Ok(state.cases)
+    Ok(state)
 }
 
 fn parse_junit(cases: &[Case], folder: &str, needed: &BTreeSet<String>) -> Result<Parsed, String> {

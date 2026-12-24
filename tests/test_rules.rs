@@ -297,6 +297,36 @@ fn with_no_fallow_the_job_is_owed_only_when_a_function_changed() -> Fine {
 }
 
 #[test]
+fn a_change_of_each_form_of_function_needs_fallow() -> Fine {
+    let xdg = data::data_with("rules-forms-data", &["bun"])?;
+    let env = [("XDG_DATA_HOME", hard_eng::git::path_text(&xdg)?)];
+    let source = "export const word = \"one\";\n\nexport const arrow = () =>\n  word;\n\nexport const value = function () {\n  return word;\n};\n\nexport const held = {\n  method() {\n    return word;\n  },\n};\n\nexport function* many() {\n  yield word;\n}\n";
+    let calls = "toBeDefined();\n  all.arrow();\n  all.value();\n  all.held.method();\n  all.many().next();";
+    let forms = [
+        ("  word;", "  `${word}`;"),
+        ("  return word;\n};", "  return `${word}`;\n};"),
+        ("    return word;", "    return `${word}`;"),
+        ("yield word;", "yield `${word}`;"),
+    ];
+    for (number, (old, new)) in forms.into_iter().enumerate() {
+        let repo = app_two(
+            &format!("rules-forms-{number}"),
+            &[
+                ("name.ts", source.to_owned()),
+                (
+                    "name.test.ts",
+                    test_of("name").replace("toBeDefined();", calls),
+                ),
+            ],
+        )?;
+        repo.edit(NAME, |text| text.replace(old, new))?;
+        let out = repo.run_with_env("verify", &env)?;
+        assert!(said(&out).contains(NEXT), "{old}: {}", said(&out));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_second_run_answers_from_the_store_and_starts_no_tool() -> Fine {
     let xdg = data::data_with("rules-store-data", &["bun", "fallow"])?;
     let env = [

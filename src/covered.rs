@@ -48,11 +48,11 @@ pub fn project_path(folder: &str, file: &str) -> Option<String> {
     Some(parts.join("/"))
 }
 
-struct Changed {
-    file: String,
-    lines: Vec<u32>,
-    unknown: bool,
-    repair: Option<String>,
+pub(crate) struct Changed {
+    pub(crate) file: String,
+    pub(crate) lines: Vec<u32>,
+    pub(crate) unknown: bool,
+    pub(crate) repair: Option<String>,
 }
 
 fn separator(bytes: &[u8]) -> Option<String> {
@@ -201,7 +201,7 @@ fn owed_added(loaded: &Loaded) -> Result<git::Added, CheckError> {
     )?)
 }
 
-fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
+pub(crate) fn changed_source(loaded: &Loaded) -> Result<Vec<Changed>, CheckError> {
     from_added(loaded, &owed_added(loaded)?)
 }
 
@@ -296,7 +296,7 @@ pub(crate) fn has_added_source(loaded: &Loaded, added: &git::Added) -> Result<bo
     Ok(!from_added(loaded, added)?.is_empty())
 }
 
-fn listed_lines(
+pub(crate) fn listed_lines(
     root: &Path,
     parts: &[(String, PathBuf)],
     expected: &BTreeSet<String>,
