@@ -2,6 +2,7 @@
 
 from collections import Counter
 from pathlib import Path
+from typing import cast
 
 from debt import (
     AFTER_RUN,
@@ -24,7 +25,8 @@ def start_recording(root: Path, updating: bool) -> None:
     if not AFTER_RUN:
         BLOCKED.clear()
     kept = KEPT.get("references", {})
-    if updating and not kept.get(("freshness base",), (root, ""))[1]:
+    named = cast("tuple[Path, str] | None", kept.get(("freshness base",)))
+    if updating and not (named and named[1]):
         kept[("freshness base",)] = (root, "")
 
 
@@ -72,9 +74,7 @@ def report_blocked(ran: list[Group], updating: bool) -> None:
         if not updating:
             lacks = f"Its findings are missing from {DEBT_FILE}."
         elif found is None or UNREADABLE in found:
-            lacks = (
-                f"Its new findings are missing from {DEBT_FILE}. Its recorded lines stay."
-            )
+            lacks = f"Its new findings are missing from {DEBT_FILE}. Its recorded lines stay."
         else:
             lacks = f"Only its findings that need no coverage count. Its new complexity findings are missing from {DEBT_FILE}."
         print(f"{key} was blocked because {tests} failed. {lacks}")
