@@ -16,10 +16,11 @@ const TOOL_LOCK: &str = "tools.lock.json";
 const WALK: usize = 1000;
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
-const KNOWN: [&str; 7] = [
+const KNOWN: [&str; 8] = [
     jobs::FORMAT,
     jobs::LINT,
     jobs::SWITCH_OFFS,
+    jobs::OWN_RULES,
     jobs::TYPES,
     jobs::ANALYZE,
     jobs::TEST,
@@ -369,7 +370,7 @@ fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
 fn class_of(job: &str) -> Option<Class> {
     match job {
         jobs::FORMAT | jobs::LINT | jobs::TYPES | jobs::ANALYZE => Some(Class::Tree),
-        jobs::SWITCH_OFFS | jobs::TEST | jobs::COVERED => Some(Class::Diff),
+        jobs::SWITCH_OFFS | jobs::OWN_RULES | jobs::TEST | jobs::COVERED => Some(Class::Diff),
         _ => None,
     }
 }
