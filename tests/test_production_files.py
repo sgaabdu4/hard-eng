@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import release_deploys
 from release_fixture import WORKFLOW, released_root
 from test_production_conditions import (
     DEV_PUSH,
@@ -304,6 +305,48 @@ FILES: dict[str, tuple[str, str, list[str]]] = {
         ),
         [ANY],
     ),
+    "preview-pick-in-brackets": (
+        WORKFLOW,
+        workflow(
+            MAIN + REQUEST,
+            picked(
+                "(github.event_name == 'pull_request' && 'preview') || 'production'"
+            ),
+        ),
+        [],
+    ),
+    "payload-not-null-arm": (
+        WORKFLOW,
+        workflow(BOTH, gated(f"{MAIN_REF} || github.event.release != null")),
+        [],
+    ),
+    "payload-not-empty-arm": (
+        WORKFLOW,
+        workflow(BOTH, gated(f"{MAIN_REF} || github.event.release != ''")),
+        [],
+    ),
+    "comment-pick-on-comment": (
+        WORKFLOW,
+        workflow(
+            REQUEST + "  issue_comment:\n",
+            picked("github.event.comment && 'production' || 'staging'"),
+        ),
+        [PULL],
+    ),
+    "tags-only-by-null": (
+        GITLAB,
+        pipeline(
+            f"    - if: $CI_COMMIT_TAG == null\n      when: never\n    - if: {LAB_PUSH}\n"
+        ),
+        [],
+    ),
+    "tags-only-by-pattern": (
+        GITLAB,
+        pipeline(
+            f"    - if: $CI_COMMIT_TAG !~ /^v/\n      when: never\n    - if: {LAB_PUSH}\n"
+        ),
+        [],
+    ),
 }
 
 
@@ -311,3 +354,7 @@ FILES: dict[str, tuple[str, str, list[str]]] = {
 def test_a_realistic_file_gets_its_written_verdict(released: Path, label: str) -> None:
     name, text, found = FILES[label]
     assert ways(released, (name, text)) == found, text
+
+
+def test_a_bracket_that_does_not_close_loses_no_character() -> None:
+    assert release_deploys.unwrapped("((a)") == "((a)"
