@@ -366,12 +366,16 @@ def ui_evidence(
         return None
     head, base_branch, patterns, changed, visible, candidates = context
     active = _active_plan_texts(root, base, changed)
-    if problem := plans_reference_problem(active, visible):
-        return problem
-    if problem := guideline_problem(
-        root, [name for name in visible if (root / name).is_file()]
-    ):
-        return problem
+    present = [name for name in visible if (root / name).is_file()]
+    if problems := [
+        problem
+        for problem in (
+            plans_reference_problem(active, visible),
+            guideline_problem(root, present),
+        )
+        if problem
+    ]:
+        return "\n".join(problems)
     evidence = evidence_root(root)
     edits = _dirty_ui_edits(root, patterns, visible)
     unchanged, plan_routes, plan_problems = _plan_state(

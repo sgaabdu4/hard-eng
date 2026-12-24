@@ -6,7 +6,7 @@ import re
 from collections.abc import Mapping
 
 from plans import CHECKBOX_LABEL
-from ui_proof import reference_problem, reference_section
+from ui_proof import Problem, problem_text, reference_problem, reference_section
 
 PLAN_PATH_TOKEN = re.compile(
     r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.*-]+)+/?|[A-Za-z0-9_.-]+/"
@@ -136,7 +136,8 @@ def plans_reference_problem(
     body: str = "",
     unchanged_note: bool = False,
 ) -> str | None:
-    """The reference problem of the changed plans (path to text) on a visible change: with several plans, each plan that names a visible file is judged on those files, and otherwise one plan that fits all of them is enough. The problem names the plan that it judged and says why that plan answers for the files. A brace form that names no changed file is refused when the plan does not fit a file that it may mean."""
+    """The reference problem of the changed plans (path to text) on a visible change: with several plans, each plan that names a visible file is judged on those files, and otherwise one plan that fits all of them is enough. The problem names the plan that it judged and says why that plan answers for the files. A brace form that names no changed file is refused when the plan does not fit a file that it may mean. Every plan that must change is named; when no plan names the files, one that fits is enough, so only the first is."""
+    found: list[Problem] = []
     for plan, text in plans.items():
         if len(plans) == 1:
             owned, why = visible, f" in {plan}, {ONE_PLAN}"
@@ -146,9 +147,12 @@ def plans_reference_problem(
             unnamed = [name for name in visible if name not in lines]
             word, meant = _unread_brace(text, unnamed)
             if word and reference_problem(text, meant, body, unchanged_note):
-                return (
-                    f"the brace form `{word}` on a scope line in {plan} names no changed file; "
-                    "write each path in full, a file with its ending and a folder with `/` at its end"
+                found.append(
+                    Problem(
+                        "",
+                        f"the brace form `{word}` on a scope line in {plan} names no changed file; "
+                        "write each path in full, a file with its ending and a folder with `/` at its end",
+                    )
                 )
             named = " and ".join(f"`{line}`" for line in dict.fromkeys(lines.values()))
             why = f" in {plan}, {OWNER_PLAN.format(lines=named)}"
@@ -157,7 +161,9 @@ def plans_reference_problem(
                 text, owned or visible, body, unchanged_note, why
             )
         ):
-            return problem
+            found.append(Problem("", problem))
+    if found:
+        return problem_text("the plans", found)
     problems = [
         reference_problem(text, visible, body, unchanged_note, f" in {plan} {NO_OWNER}")
         for plan, text in plans.items()
