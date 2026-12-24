@@ -115,9 +115,11 @@ pub(super) fn judge(
         let (arguments, _) = scan(words, REVIEW, false);
         let has = |names: [&str; 2]| {
             let mut arguments = arguments.iter();
-            arguments.any(
-                |argument| matches!(argument, Argument::Flag(name) if names.contains(&&**name)),
-            )
+            arguments.any(|argument| match argument {
+                Argument::Flag(name) => names.contains(&&**name),
+                Argument::Value(name, value) => names.contains(&&**name) && value.text == "true",
+                _ => false,
+            })
         };
         let approves = program == "glab" || has(["--approve", "-a"]);
         let option = if program == "gh" { " --approve" } else { "" };

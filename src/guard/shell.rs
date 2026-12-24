@@ -41,6 +41,32 @@ impl Word {
         }
     }
 
+    /// True when the word takes text from this variable.
+    pub(super) fn holds(&self, variable: &str) -> bool {
+        let holds = |part: &Part| matches!(part, Part::Variable { name, .. } if name == variable);
+        self.parts.iter().any(holds)
+    }
+
+    /// The word with a value in the place of this variable.
+    pub(super) fn filled(&self, variable: &str, value: &str) -> Word {
+        if !self.holds(variable) {
+            return self.clone();
+        }
+        let mut word = self.with(String::new());
+        for part in &self.parts {
+            let mut one = match part {
+                Part::Text(text) => Word::plain(text),
+                Part::Variable { name, .. } if name == variable => Word::plain(value),
+                Part::Variable { .. } => Word::plain(RUN_TEXT),
+            };
+            if one.text == RUN_TEXT {
+                one.parts.push(part.clone());
+            }
+            word.add(one);
+        }
+        word
+    }
+
     fn add(&mut self, other: Word) {
         self.text.push_str(&other.text);
         if other.parts.is_empty() {
@@ -64,6 +90,8 @@ pub(super) struct Call {
     pub assignments: Vec<Word>,
     pub words: Vec<Word>,
     pub input: Vec<Word>,
+    /// What `echo` or `printf` gives it through a pipe.
+    pub piped: Vec<Word>,
     pub at: usize,
     /// How long `timeout` lets it run.
     pub limit: Option<Word>,
@@ -75,20 +103,26 @@ pub(super) struct Loop {
     pub rounds: Rounds,
 }
 
-/// A variable that the text compares with a most or a least number.
+/// A variable, or the clock, that the text compares with a number.
 #[derive(Debug)]
 pub(super) struct Compared {
     pub at: usize,
     pub name: String,
-    pub to: Word,
+    pub sign: String,
+    pub to: String,
+}
+
+/// The variable that Bash counts the seconds in.
+pub(super) const CLOCK: &str = "SECONDS";
+
+pub(super) fn is_clock(source: &str) -> bool {
+    source.contains(CLOCK) || source.contains("date +%s")
 }
 
 #[derive(Debug)]
 pub(super) enum Rounds {
-    /// One for each word of the list.
-    Listed(Vec<Word>),
-    /// From one number up to another.
-    Counted(Option<f64>),
+    /// One for each word of the list that this variable takes.
+    Listed(String, Vec<Word>),
     Open,
 }
 
@@ -129,6 +163,21 @@ impl Reading {
     pub(super) fn function(&self, at: usize) -> Option<&(Range<usize>, String)> {
         let mut functions = self.functions.iter();
         functions.rfind(|(range, _)| range.contains(&at))
+    }
+
+    /// The words that `echo` or `printf` gives the program at a place through a pipe.
+    pub(super) fn piped(&self, at: usize) -> Vec<Word> {
+        let mut found = Vec::new();
+        for (before, _) in self.pipes.iter().filter(|(_, part)| part.contains(&at)) {
+            for call in self.calls.iter().filter(|call| before.contains(&call.at)) {
+                if let Some((first, words)) = call.words.split_first()
+                    && ["echo", "printf"].contains(&&*first.text)
+                {
+                    found.extend(words.iter().cloned());
+                }
+            }
+        }
+        found
     }
 
     pub(super) fn is_function(&self, name: &str) -> bool {
@@ -280,9 +329,10 @@ impl Reader<'_> {
                 let listed = values
                     .clone()
                     .unwrap_or_else(|| vec![Word::plain(RUN_TEXT)]);
+                let name = node.child(1).map(|name| self.word(name).text);
                 self.reading.loops.push(Loop {
                     range: node.byte_range(),
-                    rounds: Rounds::Listed(listed),
+                    rounds: Rounds::Listed(name.unwrap_or_default(), listed),
                 });
                 self.assign(node.child(1), node.child(1), values);
             }
@@ -292,7 +342,7 @@ impl Reader<'_> {
                     first = list.child(0);
                 }
                 let rounds = if first.is_some_and(|first| self.named(first) == "read") {
-                    Rounds::Listed(vec![Word::plain(RUN_TEXT)])
+                    Rounds::Listed(String::new(), vec![Word::plain(RUN_TEXT)])
                 } else {
                     Rounds::Open
                 };
@@ -303,7 +353,7 @@ impl Reader<'_> {
             }
             "c_style_for_statement" => self.reading.loops.push(Loop {
                 range: node.byte_range(),
-                rounds: Rounds::Counted(self.counted(node)),
+                rounds: Rounds::Open,
             }),
             "expansion" | "binary_expression" | "unary_expression" | "postfix_expression" => {
                 let sets = |sign: &Node<'_>| {
@@ -316,7 +366,9 @@ impl Reader<'_> {
                 let is_name =
                     |name: &Node<'_>| ["variable_name", "word", "subscript"].contains(&name.kind());
                 if parts.iter().any(sets) {
-                    self.assign(name.filter(is_name), None, None);
+                    let name = name.filter(is_name);
+                    self.assign(name, None, None);
+                    self.counted(name, node);
                 }
                 if let [left, sign, right] = &*parts {
                     self.compare(*left, *sign, *right);
@@ -600,35 +652,41 @@ impl Reader<'_> {
     }
 
     fn compare(&mut self, left: Node<'_>, sign: Node<'_>, right: Node<'_>) {
-        let orders = ["-lt", "-le", "-gt", "-ge", "<", "<=", ">", ">="];
+        let signs = [
+            "-lt", "-le", "-gt", "-ge", "-eq", "-ne", "<", "<=", ">", ">=", "==", "!=",
+        ];
+        let sign = self.slice(sign.start_byte(), sign.end_byte());
         let left = self.slice(left.start_byte(), left.end_byte());
-        let name = left.trim_matches(['"', '$', '{', '}', '+']);
+        let name = left.trim_matches(['"', '$', '{', '}', '(', ')', '+', '-', ' ']);
+        let name = if is_clock(left) { CLOCK } else { name };
         let is_name = name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
-        if is_name && orders.contains(&self.slice(sign.start_byte(), sign.end_byte())) {
+        if is_name && !name.is_empty() && signs.contains(&sign) {
             self.reading.compared.push(Compared {
                 at: right.start_byte(),
                 name: name.to_owned(),
-                to: self.word(right),
+                sign: sign.to_owned(),
+                to: self.slice(right.start_byte(), right.end_byte()).to_owned(),
             });
         }
     }
 
-    /// The rounds of `((i = <number>; i < <number>; i++))`.
-    fn counted(&self, node: Node<'_>) -> Option<f64> {
-        let last = |field: &str| {
-            let part = node.child_by_field_name(field)?;
-            let parts = children(part);
-            let number = parts.last()?;
-            let number = self.slice(number.start_byte(), number.end_byte());
-            let sign = parts.get(1)?.kind();
-            Some((sign, number.parse::<f64>().ok()?))
+    /// Notes what arithmetic such as `((n++))` or `((n = 5))` does with a variable.
+    fn counted(&mut self, name: Option<Node<'_>>, node: Node<'_>) {
+        let source = self.slice(node.start_byte(), node.end_byte());
+        let Some(name) = name.map(|name| self.word(name).text) else {
+            return;
         };
-        let (_, from) = last("initializer")?;
-        match last("condition")? {
-            ("<", to) => Some(to - from),
-            ("<=", to) => Some(to - from + 1.0),
-            _ => None,
-        }
+        let given = source
+            .split_once('=')
+            .map(|(set, given)| (set.trim(), given.trim()));
+        let given = given.filter(|(set, given)| *set == name && given.parse::<f64>().is_ok());
+        let value = given.map_or_else(|| format!("$(({source}))"), |(_, given)| given.to_owned());
+        self.reading.assigned.push(Assigned {
+            name,
+            at: node.start_byte(),
+            holds: 0..0,
+            values: vec![Word::plain(&value)],
+        });
     }
 
     fn named(&self, node: Node<'_>) -> String {

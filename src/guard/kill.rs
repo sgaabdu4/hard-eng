@@ -29,6 +29,15 @@ const PICK: Form = Form {
     short_forms: true,
 };
 
+const LIST: Form = Form {
+    values: "CGgkOopqstUu",
+    attached: "",
+    long: &[
+        "format", "group", "pid", "ppid", "sid", "sort", "tty", "user",
+    ],
+    short_forms: false,
+};
+
 /// The options that pick by a number the agent has.
 const BY_NUMBER: [&str; 10] = [
     "-P",
@@ -78,7 +87,7 @@ pub(super) fn judge(reading: &Reading, call: &Call) -> Option<Refusal> {
     };
     is_refused.then(|| {
         Refusal::Named(format!(
-            "This `{name}` picks processes by their name, so it can stop a program of another agent. Stop the program that you started by its PID: `<command> & pid=$!`, then `kill \"$pid\"`."
+            "This `{name}` picks processes by their name, so it can stop a program of another agent. Stop the program that you started by its PID: `<command> & echo $!`, then `kill <that number>`."
         ))
     })
 }
@@ -143,11 +152,27 @@ fn is_search<'c>(calls: impl Iterator<Item = &'c Call>) -> bool {
         let Some((first, words)) = call.words.split_first() else {
             continue;
         };
-        let has = |start: &str| words.iter().any(|word| word.text.starts_with(start));
         match program(&first.text) {
             "pidof" => return true,
             "pgrep" if !is_by_number(words) => return true,
-            "ps" => lists |= !["-p", "--pid", "--ppid", "-g", "-s"].into_iter().any(has),
+            "ps" => {
+                let (arguments, _) = scan(words, LIST, false);
+                let has = |options: &[&str]| {
+                    let mut arguments = arguments.iter();
+                    arguments.any(|argument| {
+                        matches!(argument, Argument::Value(name, _) if options.contains(&&**name))
+                    })
+                };
+                if has(&["-C"]) {
+                    return true;
+                }
+                let is_number = |argument: &Argument| {
+                    matches!(argument, Argument::Operand(word)
+                        if word.text.chars().all(|c| c.is_ascii_digit() || c == RUN_TIME))
+                };
+                lists |= !has(&["-p", "--pid", "--ppid", "-g", "-s"])
+                    && !arguments.iter().any(is_number);
+            }
             "grep" | "egrep" | "fgrep" | "rg" => picks = true,
             "awk" | "gawk" => picks |= words.iter().any(|word| word.text.contains('/')),
             _ => {}
