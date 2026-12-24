@@ -6,11 +6,12 @@ use crate::reformatted::{Texts, formatted};
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{CheckError, Summary, TempFolder, io};
-use crate::{analyzer, jobs, tsc, work};
-use jsonc_parser::cst::{CstInputValue, CstRootNode};
+use crate::{analyzer, jobs, tsc, unlisted, work};
+use jsonc_parser::cst::{CstInputValue, CstObject, CstRootNode};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::io::{ErrorKind, Write};
+use std::path::{Path, PathBuf};
 
 const MESSAGE: &str = "Hard Eng setup: format all files and set the type settings";
 const NAMED: usize = 20;
@@ -18,10 +19,10 @@ const DART: &str = "hard-eng setup: there is nothing for setup to do in a Dart a
 
 type Places = BTreeSet<(String, String)>;
 
-/// The text of a file before and after setup.
-struct Change {
-    old: Vec<u8>,
-    new: Vec<u8>,
+/// The text of a file before and after setup. A file that setup writes first has no old text.
+pub(crate) struct Change {
+    pub old: Option<Vec<u8>>,
+    pub new: Vec<u8>,
 }
 
 /// Formats every file and corrects the type settings in one commit, so that a first change is judged on its own work.
@@ -50,7 +51,15 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
             .map(|(key, on)| format!("{key}: {on}"))
             .collect();
         lines.push(format!("{file}: {}", keys.join(", ")));
+        let old = Some(old);
         changes.insert(file, Change { old, new });
+    }
+    if before
+        .iter()
+        .flatten()
+        .any(|(_, why)| unlisted::can_repair(why))
+    {
+        unlisted::repair(options, &mut changes, &mut lines)?;
     }
     let sources: Vec<String> = git::tree_files(&root, "")?
         .into_iter()
@@ -69,11 +78,12 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     lines.append(&mut heard);
     lines.extend(note);
     let pairs = texts.into_iter().zip(tidy);
-    changes.extend(
-        pairs
-            .filter(|((_, old), (_, new))| old != new)
-            .map(|((file, old), (_, new))| (file, Change { old, new })),
-    );
+    changes.extend(pairs.filter(|((_, old), (_, new))| old != new).map(
+        |((file, old), (_, new))| {
+            let old = Some(old);
+            (file, Change { old, new })
+        },
+    ));
     if before.is_none() {
         lines.push("hard-eng setup: no type job applies to this project.".into());
     }
@@ -159,37 +169,51 @@ fn put(root: &Path, changes: &BTreeMap<String, Change>) -> Result<(), CheckError
     // A signal waits until the files are in a commit or as they were.
     let _hold = Hashing::begin().map_err(io)?;
     ready_for_commit(root)?;
-    let now = |file: &str| git::read_project_file(root, file);
     if let Some((file, _)) = changes
         .iter()
-        .find(|(file, change)| now(file).as_ref() != Some(&change.old))
+        .find(|(file, change)| !holds(root, file, change.old.as_deref()))
     {
         return Err(CheckError(format!(
             "{file} changed during the run, so setup wrote nothing. Next step: commit your work, then run hard-eng setup again."
         )));
     }
     let folder = TempFolder::create("hard-eng-setup")?;
-    let list = folder.path().join("files");
-    let names: String = changes.keys().map(|file| format!("{file}\0")).collect();
-    fs::write(&list, names).map_err(io)?;
+    let list =
+        |name: &str, is_wanted: fn(&Change) -> bool| -> Result<Option<PathBuf>, CheckError> {
+            let wanted = changes.iter().filter(|(_, change)| is_wanted(change));
+            let names: String = wanted.map(|(file, _)| format!("{file}\0")).collect();
+            let path = folder.path().join(name);
+            fs::write(&path, &names).map_err(io)?;
+            Ok((!names.is_empty()).then_some(path))
+        };
+    let changed = list("changed", |change| change.old.is_some())?;
+    let added = list("added", |change| change.old.is_none())?;
     let written = changes
         .iter()
-        .try_for_each(|(file, change)| fs::write(root.join(file), &change.new))
+        .try_for_each(|(file, change)| write(&root.join(file), change))
         .map_err(|error| error.to_string())
-        .and_then(|()| git::commit_files(root, MESSAGE, &list).map_err(|error| error.to_string()));
+        .and_then(|()| {
+            git::commit_files(root, MESSAGE, changed.as_deref(), added.as_deref())
+                .map_err(|error| error.to_string())
+        });
     let Err(why) = written else {
         return Ok(());
     };
     let mut kept: Vec<&str> = Vec::new();
     for (file, change) in changes {
-        let held = now(file);
-        let is_back = held.as_ref() == Some(&change.old)
-            || held.as_ref() == Some(&change.new)
-                && fs::write(root.join(file), &change.old).is_ok();
+        let is_back = holds(root, file, change.old.as_deref())
+            || holds(root, file, Some(&change.new))
+                && match &change.old {
+                    Some(old) => fs::write(root.join(file), old).is_ok(),
+                    None => fs::remove_file(root.join(file)).is_ok(),
+                };
         if !is_back {
             kept.push(file);
         }
     }
+    let list = folder.path().join("files");
+    let names: String = changes.keys().map(|file| format!("{file}\0")).collect();
+    fs::write(&list, names).map_err(io)?;
     let state = match (git::take_from_index(root, &list), kept.is_empty()) {
         (Err(error), _) => format!("The files are still in the index: {error}."),
         (Ok(()), true) => "Each file is as it was before.".to_owned(),
@@ -199,6 +223,23 @@ fn put(root: &Path, changes: &BTreeMap<String, Change>) -> Result<(), CheckError
         ),
     };
     Err(CheckError(format!("setup made no commit: {why}. {state}")))
+}
+
+/// Whether the file has this text now, or with no text whether nothing is at its place.
+fn holds(root: &Path, file: &str, text: Option<&[u8]>) -> bool {
+    match text {
+        Some(text) => git::read_project_file(root, file).is_some_and(|held| held == text),
+        None => fs::symlink_metadata(root.join(file))
+            .is_err_and(|error| error.kind() == ErrorKind::NotFound),
+    }
+}
+
+fn write(path: &Path, change: &Change) -> std::io::Result<()> {
+    if change.old.is_some() {
+        return fs::write(path, &change.new);
+    }
+    let mut file = fs::File::create_new(path)?;
+    file.write_all(&change.new)
 }
 
 /// The state of Git in which a commit holds nothing but the files that setup adds to it.
@@ -277,6 +318,14 @@ fn wanted(found: &Places) -> BTreeMap<String, Vec<(&'static str, bool)>> {
 
 /// The own value of a file wins over each file that it extends, so only this file changes.
 fn with_settings(text: &str, keys: &[(&'static str, bool)]) -> Result<String, String> {
+    in_object(text, |object| set_flags(object, keys))
+}
+
+/// Changes a JSON file in place, so that its comments and layout stay.
+pub(crate) fn in_object(
+    text: &str,
+    change: impl FnOnce(&CstObject) -> Result<(), String>,
+) -> Result<String, String> {
     const MARK: &str = "\u{feff}";
     let (mark, text) = match text.strip_prefix(MARK) {
         Some(rest) => (MARK, rest),
@@ -284,6 +333,11 @@ fn with_settings(text: &str, keys: &[(&'static str, bool)]) -> Result<String, St
     };
     let root = CstRootNode::parse(text, &Default::default()).map_err(|error| error.to_string())?;
     let object = root.object_value().ok_or("it holds no object")?;
+    change(&object)?;
+    Ok(format!("{mark}{root}"))
+}
+
+fn set_flags(object: &CstObject, keys: &[(&'static str, bool)]) -> Result<(), String> {
     let compiler = object
         .object_value_or_create("compilerOptions")
         .ok_or("its compilerOptions is no object")?;
@@ -295,7 +349,7 @@ fn with_settings(text: &str, keys: &[(&'static str, bool)]) -> Result<String, St
             }
         }
     }
-    Ok(format!("{mark}{root}"))
+    Ok(())
 }
 
 #[test]
@@ -324,7 +378,7 @@ fn the_commit_holds_only_the_files_of_setup_when_other_work_is_open() -> Result<
         fs::write(root.join(file), "mine\n").map_err(io)?;
     }
     let change = Change {
-        old: b"old\n".to_vec(),
+        old: Some(b"old\n".to_vec()),
         new: b"new\n".to_vec(),
     };
     put(&root, &BTreeMap::from([("a.ts".to_owned(), change)]))?;

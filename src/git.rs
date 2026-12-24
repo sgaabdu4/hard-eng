@@ -2108,8 +2108,18 @@ fn with_list(root: &Path, args: &[&str], list: &Path) -> Result<(), GitError> {
 }
 
 /// One commit of the files that `list` names, as the person makes it. A hook can add to the index.
-pub(crate) fn commit_files(root: &Path, message: &str, list: &Path) -> Result<(), GitError> {
-    with_list(root, &["add", "--update"], list)?;
+pub(crate) fn commit_files(
+    root: &Path,
+    message: &str,
+    changed: Option<&Path>,
+    added: Option<&Path>,
+) -> Result<(), GitError> {
+    if let Some(list) = changed {
+        with_list(root, &["add", "--update"], list)?;
+    }
+    if let Some(list) = added {
+        with_list(root, &["add"], list)?;
+    }
     finished(own_git(root)?, &["commit", "--quiet", "--message", message]).map(drop)
 }
 
