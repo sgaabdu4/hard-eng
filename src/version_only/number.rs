@@ -67,6 +67,20 @@ impl Version {
     }
 }
 
+/// Refuses each version of a lock that is not higher. A build number after `+` has no order.
+pub(super) fn climbs(old: &str, new: &str) -> Result<(), String> {
+    let read = |text: &str| {
+        let (version, build) = text.split_once('+').unwrap_or((text, "0"));
+        Version::read(version)
+            .filter(|_| build.split('.').all(is_word))
+            .ok_or_else(|| format!("has the version {text}, which has no three numbers"))
+    };
+    if read(new)? <= read(old)? {
+        return Err(format!("does not move to a higher version, {old} to {new}"));
+    }
+    Ok(())
+}
+
 /// The sign in front of a version, and the version.
 fn split<'a>(text: &'a str, signs: &[&'a str]) -> (&'a str, &'a str) {
     let found = signs.iter().find_map(|sign| {

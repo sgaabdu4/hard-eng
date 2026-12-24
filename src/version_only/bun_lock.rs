@@ -1,6 +1,6 @@
 use super::number::{Version, fits};
 use super::package_json::{self, SECTIONS};
-use super::tables::{Moved, fields};
+use super::tables::{Moved, fields, versions};
 use crate::plain::Object;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -407,15 +407,27 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
         rest.remove("workspaces");
         rest
     };
-    let tables = ["overrides", "catalog", "catalogs"];
-    fields("", &outer(old), &outer(new), &tables, &mut in_ranges)?;
+    let tables: &[&str] = &["overrides", "catalog", "catalogs"];
+    fields(
+        "",
+        &outer(old),
+        &outer(new),
+        (tables, versions),
+        &mut in_ranges,
+    )?;
     let folders: BTreeSet<&String> = was.folders().chain(is.folders()).collect();
     for folder in folders {
         let place = space_place(folder);
         let (Some(was), Some(is)) = (was.space(folder), is.space(folder)) else {
             return Err(format!("adds or removes {place}, or its form is unknown"));
         };
-        fields(&format!("{place} "), was, is, &SECTIONS, &mut in_ranges)?;
+        fields(
+            &format!("{place} "),
+            was,
+            is,
+            (&SECTIONS, versions),
+            &mut in_ranges,
+        )?;
     }
     judge_entries(&was, &is)?;
     let ((before, _), (after, seen)) = (reached(&was)?, reached(&is)?);
