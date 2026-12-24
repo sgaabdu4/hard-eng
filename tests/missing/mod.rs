@@ -184,6 +184,34 @@ fn a_test_that_a_command_can_run_is_not_named() -> Fine {
 }
 
 #[test]
+fn a_plain_word_or_a_test_with_the_same_start_of_its_name_starts_no_test() -> Fine {
+    let files = [
+        ("tests/login.bats", "exit 0\n"),
+        ("tests/logout.bats", "exit 0\n"),
+        ("src/a.ts", "export const login = 1;\n"),
+        ("tests/test_a.sh", "exit 0\n"),
+        ("tests/test_a.py", PYTHON_TEST),
+        ("tests/one_test.sh", "exit 0\n"),
+        (
+            "tests/test_shell.py",
+            "def test_one():\n    run(['sh', 'tests/one_test.sh'])\n",
+        ),
+        (
+            "Makefile",
+            "test:\n\tsh tests/test_a.sh\n\ttests/logout.bats\n\tpython3 tests/test_shell.py\n",
+        ),
+    ];
+    assert_eq!(
+        missing("missing-same-name", &files)?,
+        [
+            "tests/login.bats missing test-not-run",
+            "tests/test_a.py missing test-not-run",
+        ]
+    );
+    Ok(())
+}
+
+#[test]
 fn a_file_that_holds_no_test_of_the_project_is_not_named() -> Fine {
     let found = missing(
         "missing-no-test",

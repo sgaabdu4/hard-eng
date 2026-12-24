@@ -114,8 +114,23 @@ pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
         let found = text.split(|one: char| !in_word(one));
         words.extend(found.filter(|word| !tests.contains(path) || *word != stem(path)));
     }
+    let python_tests: Vec<String> = tests
+        .iter()
+        .filter(|path| path.ends_with(".py") && tests.iter().any(|test| !test.ends_with(".py")))
+        .filter_map(|path| read(path))
+        .collect();
     let is_named = |test: &str| {
         let stem = stem(test);
+        let (_, name) = split(test);
+        let others = tests.iter().filter(|other| self::stem(other) == stem);
+        let is_shell = !test.ends_with(".py");
+        if is_shell && python_tests.iter().any(|text| has_word(text, name)) {
+            return true;
+        }
+        if test.ends_with(".bats") || others.count() > 1 {
+            let files = commands.iter().filter(|(path, _)| *path != test);
+            return files.into_iter().any(|(_, text)| has_word(text, name));
+        }
         words.contains(stem)
             || (!stem.chars().all(in_word)
                 && commands
@@ -128,7 +143,7 @@ pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
             .any(|(path, text)| finds_tests(path, text, finders))
     };
     let (python, shell) = (is_found(&FINDERS), is_found(&SHELL_FINDERS));
-    let unrun = tests.into_iter().filter(|test| {
+    let unrun = tests.iter().copied().filter(|test| {
         let has_finder = if test.ends_with(".py") { python } else { shell };
         !has_finder && !is_named(test)
     });
@@ -222,7 +237,11 @@ fn finds_tests(path: &str, text: &str, finders: &[&str]) -> bool {
         || ends(&[".mk", ".sh", ".yaml", ".yml"])
         || (name == "pyproject.toml" && TASKS.iter().any(|task| text.contains(task)));
     if is_command {
-        return finders.iter().any(|finder| has_word(text, finder));
+        let no_names = text.replace(".bats", "");
+        return finders.iter().any(|finder| {
+            let is_program = *finder == "bats";
+            has_word(if is_program { &no_names } else { text }, finder)
+        });
     }
     name != "setup.py" && ends(&[".js", ".mjs", ".py", ".rb", ".ts"]) && starts_one(text, finders)
 }
