@@ -1,6 +1,6 @@
 # Name the files an update deletes and test Bun patterns
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -14,7 +14,7 @@ Reviewer: A second reader, who built nothing here, read the sources first and th
 Deliverables: None
 
 - #1396, "the updater searches the project's tracked files, outside Hard Eng's own paths, for each path it removes": In scope — Project lines that name a deleted path are searched outside the shipped files
-- #1396, "It prints each match with file and line, so the agent fixes the project file in the same update PR": In scope — each match is printed with file and line by the update and by `update-pr` before it pushes; at most 20 lines and a count
+- #1396, "It prints each match with file and line, so the agent fixes the project file in the same update PR": In scope — each match is printed with file and line by `update-pr` before it pushes
 - #1396 brief, "one `git grep -n -F` with the removed paths, only when paths are removed; it warns and blocks nothing": In scope — An update that deletes nothing starts no search and prints no note
 - #1717 brief, "One Bun fixture project (hoisted module mock, fake timers, snapshot) that the canary tests with the pinned Bun": In scope — The canary runs the fixture with the pinned Bun
 - #1717 brief, "keep the added time below about 10 seconds, no network beyond what the canary already does": In scope — The fixture run adds less than 10 seconds and installs nothing
@@ -64,12 +64,12 @@ Rule B, the fixture run (#1717): the Bun on `PATH` is the pin and each pattern p
 ## Baseline + execution
 
 Result: Passed
-Evidence: Base e983fbaba. The tests that also fail on this machine without the change are named in Verification.
+Evidence: Base 1c160c923. The tests that also fail on this machine without the change are named in Verification.
 Execution: One builder: #1396, then #1717, each a failing test commit and a fix commit, so each can be taken out alone.
 
 ## Risks + recovery
 
-The note only adds text; a failed search never stops an update. Existing tests that call the changed functions: the update and `update-pr` test files. Shared reach: `maybe_installed` keeps its answer; only its list of folders got a name. Cost: an update or an `update-pr` run that deletes files starts up to three Git processes, one of them limited to 10 seconds; an `update-pr` run that deletes none starts one; a session start and a Stop change nothing. The fixture adds about a second to one canary job. Boundary: the note prints a file name, a line number and the deleted path, not the line's text. Limits: a path that code builds from parts is not found; a project's own file inside Hard Eng's folders, such as its own skill, is not searched; the background update shows the note only through `update-pr` or its result file; a repair at the same release names lines only in `update-pr`.
+The note only adds text; a failed search never stops an update. Existing tests that call the changed functions: the update and `update-pr` test files. Shared reach: `maybe_installed` keeps its answer; only its list of folders got a name. Cost: an update or an `update-pr` run that deletes files starts up to three Git processes, one of them limited to 10 seconds; an `update-pr` run whose recorded update result holds no such note reads that one file and starts none; a session start and a Stop change nothing. The fixture adds about a second to one canary job. Boundary: the note prints a file name, a line number and the deleted path, not the line's text. Limits: a path that code builds from parts is not found; a project's own file inside Hard Eng's folders, such as its own skill, is not searched; the background update shows the note only through `update-pr` or its result file; a repair at the same release names no lines; a later update run that writes another result ends the note in `update-pr`.
 
 ## ux_reference
 
@@ -77,12 +77,12 @@ N/A — command text and a CI step; no visual design.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On the code of this branch over `1c160c923`. The eight test files of the changed modules gave 169 passed and 13 failed; all 13 are rows of `tests/test_update_run_cost.py`. Each compares two numbers. The first, the count of Git calls, showed one extra call in `update-pr`; after its repair every row gives the expected count. The second, the count of all started programs, differs on this cloud machine on the base alone too, because its Python starter differs; GitHub CI judges it. After the repair that file and the two files of the note and of `update-pr` gave 61 passed and the same 13. Red replay as CI runs it: the new test fails on the old code, nothing out of order. `hook_work.py` against the base: session start and the command guard make no more calls, with the CPU inside the control band. The fixture run with the pinned Bun passed and installed nothing. The repair of the extra call had no second reader. Not run here: the whole suite, which GitHub CI runs.
 E2E: N/A — command output and a CI step; the update tests run a real update and `update-pr` in temporary repositories.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no AI or paid-media call.
-Retro: Pending
+Retro: Escaped bug on the base branch: an update left project lines that name a deleted file → `tests/test_update_drops_note.py::test_an_update_names_the_project_lines_that_still_name_a_deleted_file`. The note first cost every `update-pr` run one Git call, found before delivery → `tests/test_update_run_cost.py::test_a_run_that_refuses_nothing_costs_what_it_cost_before`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
