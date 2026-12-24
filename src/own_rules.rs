@@ -675,7 +675,7 @@ fn read(
         let known = text.as_deref().unwrap_or_default();
         if outgrows(path, known) {
             judged.skip(path, OVERGROWN);
-        } else if rules::is_generated(path, known) {
+        } else if crate::tool_output::is_generated(path, known) {
             judged.skip(path, GENERATED);
         } else if let Some(text) = text {
             texts.insert(path.to_owned(), text);

@@ -926,6 +926,16 @@ fn present(root: &Path, paths: impl Iterator<Item = String>) -> Vec<String> {
     paths
 }
 
+/// The files that Git leaves out by a rule and whose name fits `pattern`.
+pub(crate) fn ignored_paths(root: &Path, pattern: &str) -> Result<Vec<String>, GitError> {
+    let out = git(
+        root,
+        &["ls-files", "-oi", "--exclude-standard", "-z", "--", pattern],
+        None,
+    )?;
+    Ok(present(root, split_nul(&out)?.into_iter()))
+}
+
 pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
     Ok(tree_paths(root, under)?
         .into_iter()

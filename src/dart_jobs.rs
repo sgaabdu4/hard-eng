@@ -83,6 +83,7 @@ pub(crate) struct Scope {
     outside: Arc<OnceLock<String>>,
     /// The changed files that name the packages.
     manifests: BTreeSet<String>,
+    pub(crate) lints: crate::dart_lints::Judged,
 }
 
 /// The project files that the scope is read from.
@@ -91,6 +92,7 @@ pub(crate) struct Files<'a> {
     pub(crate) listed: &'a BTreeSet<String>,
     pub(crate) base: &'a [String],
     pub(crate) changes: &'a [Change],
+    pub(crate) commit: &'a str,
 }
 
 fn folder(file: &str) -> &str {
@@ -114,7 +116,9 @@ fn is_test_folder(dir: &str) -> bool {
 }
 
 /// The package folders, and those that hold data of a test.
-fn folders<'a>(files: impl Iterator<Item = &'a String>) -> (BTreeSet<String>, BTreeSet<String>) {
+pub(crate) fn folders<'a>(
+    files: impl Iterator<Item = &'a String>,
+) -> (BTreeSet<String>, BTreeSet<String>) {
     files
         .filter(|file| {
             name(file) == PUBSPEC && !has_modules_folder(file) && !has_dot_folder("", file)
@@ -156,7 +160,10 @@ fn read_manifest(root: &Path, dir: &str) -> Result<Value, CheckError> {
 }
 
 /// The names that a manifest gives to its package and to those it needs.
-fn manifest(root: &Path, dir: &str) -> Result<(Option<String>, BTreeSet<String>), CheckError> {
+pub(crate) fn manifest(
+    root: &Path,
+    dir: &str,
+) -> Result<(Option<String>, BTreeSet<String>), CheckError> {
     let spec = read_manifest(root, dir)?;
     let local = git::read_project_file(root, &graph::join(dir, OVERRIDES))
         .and_then(|bytes| yaml_serde::from_slice::<Value>(&bytes).ok());
@@ -197,7 +204,7 @@ fn broken(files: &Files<'_>, packages: &BTreeSet<String>) -> BTreeSet<String> {
     found
 }
 
-fn outermost(packages: &BTreeSet<String>) -> impl Iterator<Item = &String> {
+pub(crate) fn outermost(packages: &BTreeSet<String>) -> impl Iterator<Item = &String> {
     packages.iter().filter(|dir| {
         !packages
             .iter()
@@ -266,6 +273,7 @@ impl Scope {
         };
         let mut scope = Scope {
             picked: picked(files, &packages, &before, &data, &manifests),
+            lints: crate::dart_lints::judged(files.root, files.commit, &packages, files.changes)?,
             packages,
             data,
             broken,
@@ -287,7 +295,7 @@ impl Scope {
                 continue;
             }
             let text = text(file).unwrap_or_default();
-            if crate::rules::is_generated(file, &text) {
+            if crate::tool_output::is_generated(file, &text) {
                 scope.generated.insert(file.clone());
                 continue;
             }

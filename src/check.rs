@@ -1,7 +1,7 @@
 use crate::booking::{self, Booking};
 use crate::conflict_markers;
 use crate::covered;
-use crate::dead_code;
+use crate::dead_code::{self, Language};
 use crate::design;
 use crate::foreign;
 use crate::git::{self, AddedLine, Change, TreeHasher};
@@ -16,7 +16,6 @@ use crate::react_use;
 use crate::record::{Evidence, Writer};
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
-use crate::rules;
 use crate::store::{Lookup, Store};
 use crate::supply::Answer;
 use crate::tools;
@@ -98,19 +97,22 @@ fn names_failing(text: &str) -> bool {
     is_member || is_key || is_taken_out
 }
 
-/// The rules that the settings of the Dart analyzer switch off under `errors`. None when the text is no YAML.
+/// The rules that the settings of the Dart analyzer switch off, its own under `errors` and those of a plugin. None when the text is no YAML.
 fn ignored_rules(text: &[u8]) -> Option<BTreeSet<String>> {
     let settings: yaml_serde::Value = yaml_serde::from_slice(text).ok()?;
     let errors = settings.get("analyzer").and_then(|one| one.get("errors"));
-    let entries = errors.and_then(yaml_serde::Value::as_mapping);
+    let plugins = settings.get("plugins").and_then(|one| one.as_mapping());
+    let plugins = plugins.into_iter().flatten();
+    let plugins = plugins.filter_map(|(_, plugin)| plugin.get("diagnostics"));
     let is_off = |value: &yaml_serde::Value| {
         let is_word =
             |text: &str| text.eq_ignore_ascii_case("ignore") || text.eq_ignore_ascii_case("false");
         value.as_str().is_some_and(is_word) || value.as_bool() == Some(false)
     };
+    let sections = errors.into_iter().chain(plugins);
     Some(
-        entries
-            .into_iter()
+        sections
+            .filter_map(yaml_serde::Value::as_mapping)
             .flatten()
             .filter(|(_, value)| is_off(value))
             .filter_map(|(rule, _)| rule.as_str().map(str::to_owned))
@@ -609,27 +611,57 @@ fn attempt(
         first_rules_key = own_rules_key(&context);
         refusal = refusal.or_else(|| context.fault());
     }
-    let mut dead_key = (!is_first)
-        .then(|| own_key(&context, jobs::DEAD_CODE))
-        .flatten();
-    let is_dead_code_due = expected.iter().any(|item| item.job == jobs::DEAD_CODE);
-    let beside = dead_code::Beside::start(is_dead_code_due.then(|| {
-        dead_code::Run {
+    let dead_key = |context: &Context<'_>, language: Language| {
+        let key = own_key(context, language.job())?;
+        match language {
+            Language::Script => Some(key),
+            Language::Dart | Language::DartRules => dart_outside(context, &dart, &key),
+        }
+    };
+    let is_due = |language: &Language| expected.iter().any(|item| item.job == language.job());
+    let mut dead_keys: Vec<(Language, Option<String>)> =
+        [Language::Script, Language::Dart, Language::DartRules]
+            .into_iter()
+            .filter(is_due)
+            .map(|language| (language, None))
+            .collect();
+    if !is_first {
+        for (language, key) in &mut dead_keys {
+            *key = dead_key(&context, *language);
+        }
+    }
+    let besides = |(language, key): &(Language, Option<String>)| {
+        let digest = (!is_first)
+            .then(|| context.disk().as_ref().ok().map(key::Disk::digest))
+            .flatten();
+        let (packages, installed) = match language {
+            Language::Script => (&context.head_packages, digest.map(str::to_owned)),
+            Language::Dart | Language::DartRules => (
+                &dart.packages,
+                digest.and_then(|digest| dart_outside(&context, &dart, digest)),
+            ),
+        };
+        dead_code::Beside::start(dead_code::Run {
+            language: *language,
             root: context.root.clone(),
             dir: context.dir.clone(),
             base: context.base.clone(),
             tree: context.tree.clone(),
             changes: context.changes.clone(),
-            packages: context.head_packages.clone(),
+            packages: packages.clone(),
+            lints: dart.lints.clone(),
+            sdk: (*language == Language::DartRules)
+                .then(|| crate::analyzer::dart_sdk(&context.root, context.store).ok())
+                .flatten()
+                .map(|sdk| sdk.folder().to_owned()),
             listed: context.listed.clone(),
-            base_files,
+            base_files: base_files.clone(),
             store: store.cloned(),
-            key: dead_key.clone(),
-            installed: (!is_first)
-                .then(|| Some(context.disk().as_ref().ok()?.digest().to_owned()))
-                .flatten(),
-        }
-    }));
+            key: key.clone(),
+            installed,
+        })
+    };
+    let beside: Vec<dead_code::Beside> = dead_keys.iter().map(besides).collect();
     for name in [
         jobs::FORMAT,
         jobs::LINT,
@@ -829,18 +861,22 @@ fn attempt(
         context.name(&mut finished, &mut refusal);
         first_rules_key = own_rules_key(&context);
         secrets_key = own_key(&context, jobs::SECRETS);
-        dead_key = own_key(&context, jobs::DEAD_CODE);
+        for (language, key) in &mut dead_keys {
+            *key = dead_key(&context, *language);
+        }
     }
     if (answers.is_err() || others.is_err()) && refusal.is_none() {
         context.save_finished(&finished);
     }
-    let dead_code = beside.answer();
+    let dead_code: Result<Vec<Option<Answer>>, CheckError> =
+        beside.into_iter().map(dead_code::Beside::answer).collect();
     if dead_code.is_err() && refusal.is_none() {
         context.save_finished(&finished);
     }
     let (mut others, kept) = others?;
     languages::without_format_only(&mut others, &context.reformatted)?;
-    for answer in answers?.into_iter().chain(others).chain(dead_code?) {
+    let dead_code = dead_code?.into_iter().flatten();
+    for answer in answers?.into_iter().chain(others).chain(dead_code) {
         is_tree_checked = false;
         match answer {
             Answer::Done { job, hit, note } => {
@@ -910,7 +946,15 @@ fn attempt(
         first_rules_key.filter(|key| own_key(&context, jobs::OWN_RULES).as_ref() == Some(key));
     let secrets_key =
         secrets_key.filter(|key| own_key(&context, jobs::SECRETS).as_ref() == Some(key));
-    let dead_key = dead_key.filter(|key| own_key(&context, jobs::DEAD_CODE).as_ref() == Some(key));
+    let dead_keys: Vec<(Language, Option<String>)> = dead_keys
+        .into_iter()
+        .map(|(language, key)| {
+            (
+                language,
+                key.filter(|key| dead_key(&context, language).as_ref() == Some(key)),
+            )
+        })
+        .collect();
     if rules_key.is_none()
         && finished
             .iter()
@@ -925,12 +969,14 @@ fn attempt(
     {
         return Ok(changed(jobs::SECRETS, ledger));
     }
-    if dead_key.is_none()
-        && finished
+    for (language, _) in dead_keys.iter().filter(|(_, key)| key.is_none()) {
+        let name = language.job();
+        if finished
             .iter()
-            .any(|(job, hit, _)| *hit && job.name == jobs::DEAD_CODE)
-    {
-        return Ok(changed(jobs::DEAD_CODE, ledger));
+            .any(|(job, hit, _)| *hit && job.name == name)
+        {
+            return Ok(changed(name, ledger));
+        }
     }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
     let mut reason = store.and(refusal).map(key::Unnamed::store_note);
@@ -955,7 +1001,7 @@ fn attempt(
                 (&diff_identity, &commits),
                 disk,
             );
-            if jobs::is_dart(job.name) {
+            if jobs::needs_sdk(job.name) {
                 job.inputs = dart_key(&job.inputs, &context.root, &dart, context.store)?;
             }
             if job.name == jobs::PACKAGES {
@@ -978,8 +1024,10 @@ fn attempt(
             let own = match job.name {
                 jobs::OWN_RULES => &rules_key,
                 jobs::SECRETS => &stored_secrets,
-                jobs::DEAD_CODE => &dead_key,
-                _ => &None,
+                name => dead_keys
+                    .iter()
+                    .find(|(language, _)| language.job() == name)
+                    .map_or(&None, |(_, key)| key),
             };
             if let (Some(store), Some(key), None) = (keeping, own, refusal)
                 && !matches!(job.outcome, Outcome::Invalid(_))
@@ -1423,6 +1471,24 @@ pub(crate) fn no_sdk(
         .collect()
 }
 
+/// A key that also covers the Dart packages and the SDK outside the project, or none when they cannot be named.
+fn dart_outside(
+    context: &Context<'_>,
+    dart: &crate::dart_jobs::Scope,
+    key: &str,
+) -> Option<String> {
+    let store = context.store?;
+    let sdk = crate::analyzer::dart_sdk(&context.root, Some(store)).ok()?;
+    let mut parts = vec![key.to_owned()];
+    for folder in &dart.packages {
+        let package = context.root.join(folder);
+        parts.extend(
+            crate::analyzer::outside(&package, &sdk, Some(store), &context.dir, false).ok()?,
+        );
+    }
+    Some(tools::sha256_hex(format!("{parts:?}").as_bytes()))
+}
+
 /// A job of the Dart tools, whether it is answered from the store, and its lines, or none when a file changed while it ran.
 type DartJob = (Job, bool, Option<Vec<String>>);
 
@@ -1841,11 +1907,17 @@ impl Owner<'_> {
         let others = languages::wanted(&self.loaded.root, changes);
         let has_dead_code = self.loaded.has_package && dead_code::reads(changes);
         let dead_code = has_dead_code.then_some(jobs::DEAD_CODE);
+        let has_dart = dead_code::reads_dart(changes, &self.loaded.dart.packages);
+        let dart_dead_code = has_dart.then_some(jobs::DART_DEAD_CODE);
+        let has_rules = crate::dart_lints::reads(changes, &self.loaded.dart.lints);
+        let dart_rules = has_rules.then_some(jobs::DART_LINT);
         secrets
             .into_iter()
             .chain(packages)
             .chain(others)
             .chain(dead_code)
+            .chain(dart_dead_code)
+            .chain(dart_rules)
     }
 
     fn job_key(
@@ -2082,7 +2154,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     let is_written_by_a_tool = |path: &&str| {
         let bytes = git::read_project_file(&context.root, path);
         let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
-        text.is_some_and(|text| rules::is_generated(path, &text))
+        text.is_some_and(|text| crate::tool_output::is_generated(path, &text))
     };
     let generated: BTreeSet<&str> = paths
         .into_iter()

@@ -117,17 +117,24 @@ impl Project {
         if records.exists() {
             fs::remove_dir_all(&records)?;
         }
-        Ok(command::program()?
+        Ok(self
+            .command()?
             .args(["check", "--base", &self.base, "--records"])
             .arg(&records)
+            .output()?)
+    }
+
+    fn command(&self) -> Result<std::process::Command, Box<dyn Error>> {
+        let mut program = command::program()?;
+        program
             .current_dir(&self.app)
             .env(
                 "PATH",
                 format!("{}:/usr/bin:/bin", shown(&self.home.join("flutter/bin"))),
             )
             .env("HOME", &self.home)
-            .env("XDG_DATA_HOME", self.root.with_file_name("xdg"))
-            .output()?)
+            .env("XDG_DATA_HOME", self.root.with_file_name("xdg"));
+        Ok(program)
     }
 
     fn check(&self) -> Result<(String, bool, bool), Box<dyn Error>> {
@@ -478,7 +485,12 @@ fn the_package_list_of_a_workspace_counts_for_its_member() -> Fine {
     let project = Project::new("dart-store-workspace")?;
     let (app, root) = (&project.app, &project.root);
     fs::remove_dir_all(app.join(".dart_tool"))?;
-    project.refused(&[CONFIG, "dart pub get"])?;
+    let started = project.starts()?;
+    let out = project.start()?;
+    let said = say(&out)?;
+    let step = "dart-analyze: the result cannot be trusted: the project root has no resolved packages. Next step: run dart pub get";
+    assert!(said.contains(step) && !out.status.success(), "{said}");
+    assert_eq!(project.starts()?, started, "{said}");
     project.list(root, "../app")?;
     write(
         app,
@@ -899,6 +911,61 @@ fn the_analyzer_keeps_what_it_worked_out_for_one_sdk_and_a_broken_folder_is_repl
     write(&sdk, "version", "3.14.4")?;
     run("int a = 6;\n")?;
     assert!(!folder.exists());
+    Ok(())
+}
+
+#[test]
+fn a_session_start_lets_the_analyzer_work_beside_it_once_for_each_set_of_packages() -> Fine {
+    let project = Project::new("dart-store-session")?;
+    let sdk = project.home.join("flutter/bin/cache/dart-sdk");
+    dart_sdk::dart(&sdk.join("bin/dart"), KEEPS)?;
+    write(
+        &project.root,
+        "AGENTS.md",
+        &hard_eng::install::marked_block(),
+    )?;
+    let session = || -> Fine {
+        let input = serde_json::json!({
+            "session_id": "one", "transcript_path": "/t.jsonl", "cwd": shown(&project.root),
+            "hook_event_name": "SessionStart", "source": "startup",
+        });
+        let mut hook = project.command()?;
+        hook.arg("hook").stdin(std::process::Stdio::piped());
+        let mut hook = hook.stdout(std::process::Stdio::piped()).spawn()?;
+        let mut pipe = hook.stdin.take().ok_or("no input")?;
+        std::io::Write::write_all(&mut pipe, input.to_string().as_bytes())?;
+        drop(pipe);
+        assert!(hook.wait()?.success());
+        Ok(())
+    };
+    let caches = || fs::read_to_string(project.home.join("caches")).unwrap_or_default();
+    let knows = || {
+        let all = caches();
+        let folder = all.lines().last().unwrap_or_default().trim();
+        let mut inside = fs::read_dir(folder).into_iter().flatten().flatten();
+        inside.any(|entry| entry.file_name().as_encoded_bytes().starts_with(b"knows-"))
+    };
+    let pause = || std::thread::sleep(std::time::Duration::from_millis(50));
+    session()?;
+    for _ in 0..400 {
+        if knows() {
+            break;
+        }
+        pause();
+    }
+    assert_eq!(caches().lines().count(), 1, "{}", caches());
+    session()?;
+    (0..20).for_each(|_| pause());
+    assert_eq!(caches().lines().count(), 1, "{}", caches());
+    let said = say(&project.start()?)?;
+    assert!(
+        caches()
+            .lines()
+            .nth(1)
+            .is_some_and(|line| line.starts_with("known ")),
+        "{} {said}",
+        caches()
+    );
     Ok(())
 }
 

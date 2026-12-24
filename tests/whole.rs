@@ -236,6 +236,9 @@ fn a_dart_app_is_judged_by_the_analyzer_and_by_the_rules() -> Fine {
     let dropped = "Future<void> load() async {\n  final reply = await get(url);\n  if (reply.statusCode >= 400) return;\n}\n";
     fs::write(repo.root.join("lib/load.dart"), dropped)?;
     commit(&repo)?;
+    let list =
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#;
+    put(&repo, &[(".dart_tool/package_config.json", list)])?;
     let sdk = repo.root.with_file_name("sdk");
     let answer = "echo '{\"version\":1,\"diagnostics\":[{\"code\":\"undefined_function\",\"location\":{\"file\":\"lib/load.dart\",\"range\":{\"start\":{\"line\":2}}}}]}'\nexit 3\n";
     dart_sdk::dart(&sdk.join("bin/dart"), answer)?;
@@ -259,6 +262,7 @@ fn a_dart_app_is_judged_by_the_analyzer_and_by_the_rules() -> Fine {
             "dart-format",
             "dart-analyze",
             "secrets",
+            "dart-dead-code",
             "missing"
         ])
     );

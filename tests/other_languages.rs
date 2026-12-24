@@ -292,6 +292,7 @@ fn a_dart_app_may_become_a_package_when_no_dart_file_stays_and_may_live_beside_o
     fs::remove_file(both.root.join("package.json"))?;
     let wanted = names([
         "dart-analyze",
+        "dart-dead-code",
         "dart-format",
         "dart-lines-covered",
         "own-rules",

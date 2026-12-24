@@ -36,6 +36,8 @@
 6 rule_variants
 5 blocked
 5 dart_jobs
+5 dart_dead_code
+5 dart_lint
 5 dart_store
 5 languages
 5 language_faults

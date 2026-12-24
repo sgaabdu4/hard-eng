@@ -1,5 +1,5 @@
 use crate::git::{self, GitError};
-use crate::{jobs, rules};
+use crate::jobs;
 use std::path::Path;
 
 const MARKS: [&str; 2] = ["linguist-generated", "linguist-vendored"];
@@ -21,7 +21,7 @@ impl Split {
                 || marked.contains(file)
                 || git::read_project_file(root, file)
                     .and_then(|bytes| String::from_utf8(bytes).ok())
-                    .is_some_and(|text| rules::is_generated(file, &text))
+                    .is_some_and(|text| crate::tool_output::is_generated(file, &text))
         };
         let (left, judged) = files.iter().cloned().partition(is_left);
         Ok(Split { judged, left })

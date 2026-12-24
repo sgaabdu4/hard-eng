@@ -622,6 +622,19 @@ The others have limits:
 - A link to a file of the project is judged only for its use. Its text is judged at its target.
 - A finding has no place that stays the same when the file changes: `fallow/unused-file` has no line, and `fallow/high-complexity` and the risk score have only the line of the start of the function. So the comparison with the base goes by the file, the name and the text, not by the line.
 
+## Limits of dead code in Dart
+
+- A file that only tests use counts as used.
+- A program in `lib/` counts as a start when a line at the left edge holds `main(`.
+- The file count is compared, not the names of the files, because the report of Dart Decimate has no list of them.
+- The texts that hide a finding are findings in a string too, not only in a comment.
+- A name that only native code or generated code outside the project uses can be named as unused.
+- When a generated Dart file that Git ignores is not on the disk, a file that only it imports is named as unused.
+- Of the layers of a project, `boundary_calls` is not read, and `preset` only in the settings at the root. A file with another `preset`, or one that cannot be parsed, is named as not read.
+- An unused package in `pubspec.yaml` is not named. Plugins with native code, code generators, commands and rule sets are needed though no Dart file imports them, and the tool cannot tell them apart.
+- In a package without `publish_to: none`, a public member that nothing uses is not named. A class whose supertype cannot be read is left out as a whole.
+- Copied or complex code that moves to another file counts as new there, as in `dead-code`.
+
 ## Limits of the test rules
 
 - The floor is for the whole package. A package that is far below 70% fails on each change of one of its files, also a change of a file that is no source, until enough tests are there.

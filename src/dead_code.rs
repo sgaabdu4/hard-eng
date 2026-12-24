@@ -1,10 +1,13 @@
 //! The job `dead-code` of `check`: unused code, copies and complexity that the base does not have.
 
 use crate::booking;
+use crate::dart_decimate;
+use crate::dart_layers;
+use crate::dart_lints;
 use crate::fallow::{self, Marked, Place};
 use crate::git::{self, Change, DetachedCheckout};
 use crate::jobs;
-use crate::layers::{self, Layers};
+use crate::layers;
 use crate::owed::Why;
 use crate::own_format::Split;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
@@ -21,23 +24,51 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::thread::JoinHandle;
 
-const TOOL: &str = "fallow";
-const EVIDENCE: &str = "dead-code.evidence.json";
+/// The languages, each with its own tool and its own job.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Language {
+    Script,
+    Dart,
+    DartRules,
+}
+
+impl Language {
+    pub(crate) fn job(self) -> &'static str {
+        match self {
+            Self::Script => jobs::DEAD_CODE,
+            Self::Dart => jobs::DART_DEAD_CODE,
+            Self::DartRules => jobs::DART_LINT,
+        }
+    }
+
+    fn tool(self) -> &'static str {
+        match self {
+            Self::Script => "fallow",
+            Self::Dart => "dart-decimate",
+            Self::DartRules => dart_lints::TOOL,
+        }
+    }
+}
+
 /// The settings files whose layers the change also changes.
 const LAYERS: &str = "changed_layers";
-/// The settings files whose layers cannot be read.
+/// The settings files whose layers are not read.
 const UNREAD_LAYERS: &str = "unread_layers";
 const MODULES: &str = "node_modules";
 /// Files that Fallow does not read.
 const UNREAD: [&str; 7] = [".dart", ".go", ".md", ".py", ".rs", ".sql", ".txt"];
 
 pub(crate) struct Run {
+    pub(crate) language: Language,
     pub(crate) root: PathBuf,
     pub(crate) dir: PathBuf,
     pub(crate) base: String,
     pub(crate) tree: String,
     pub(crate) changes: Vec<Change>,
     pub(crate) packages: BTreeSet<String>,
+    pub(crate) lints: dart_lints::Judged,
+    /// The folder of the Dart SDK, for the rules alone.
+    pub(crate) sdk: Option<PathBuf>,
     pub(crate) listed: BTreeSet<String>,
     pub(crate) base_files: Vec<String>,
     pub(crate) store: Option<Store>,
@@ -51,12 +82,12 @@ pub(crate) struct Run {
 pub(crate) struct Beside(Option<JoinHandle<Result<Answer, CheckError>>>);
 
 impl Beside {
-    pub(crate) fn start(due: Option<Run>) -> Beside {
-        Beside(due.map(|due| std::thread::spawn(move || run(&due))))
+    pub(crate) fn start(due: Run) -> Beside {
+        Beside(Some(std::thread::spawn(move || run(&due))))
     }
 
     pub(crate) fn answer(mut self) -> Result<Option<Answer>, CheckError> {
-        let failed = |_| CheckError(format!("{}: the job stopped", jobs::DEAD_CODE));
+        let failed = |_| CheckError("the job for dead code stopped".to_owned());
         let job = self.0.take();
         job.map(|job| job.join().map_err(failed)?).transpose()
     }
@@ -77,13 +108,24 @@ pub(crate) fn reads(changes: &[Change]) -> bool {
     })
 }
 
+pub(crate) fn reads_dart(changes: &[Change], packages: &BTreeSet<String>) -> bool {
+    !packages.is_empty()
+        && changes.iter().any(|change| {
+            let path = change.path.as_str();
+            path.ends_with(".dart")
+                || path.rsplit('/').next() == Some("pubspec.yaml")
+                || dart_layers::is_settings(path)
+        })
+}
+
 fn run(run: &Run) -> Result<Answer, CheckError> {
+    let (name, tool) = (run.language.job(), run.language.tool());
     if let (Some(store), Some(key)) = (&run.store, &run.key)
         && let Lookup::Report(report) = store.lookup(key)
     {
         let job = placed(run, &report)?;
         if !matches!(job.outcome, Outcome::Invalid(_)) {
-            let note = note_of(&report);
+            let note = note_of(name, &report);
             return Ok(Answer::Done {
                 job,
                 hit: true,
@@ -91,83 +133,131 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             });
         }
     }
-    let program = match supply::program(TOOL) {
+    let program = match supply::program(tool) {
         Ok(program) => program,
         Err(said) => {
             return Ok(Answer::Owed {
-                name: jobs::DEAD_CODE,
+                name,
                 why: Why::NoTool,
                 said,
-                command: format!("hard-eng tools install {TOOL}"),
+                command: format!("hard-eng tools install {tool}"),
             });
         }
     };
+    let unlisted = match run.language {
+        Language::Dart => {
+            let packages = crate::dart_jobs::folders(run.listed.iter()).0;
+            dart_decimate::Unlisted::of(&run.root, &packages)?
+        }
+        Language::Script | Language::DartRules => dart_decimate::Unlisted::default(),
+    };
     // The base is judged by the present layers too, so a new rule stops no old import.
-    let layers = Layers::read(&run.root, &run.listed);
-    let judged = booking::run(
-        &run.root,
-        jobs::DEAD_CODE,
-        BTreeSet::<&str>::new(),
-        |lease| {
-            let start = |root: &Path, files: &BTreeSet<String>| {
-                let sources: BTreeSet<String> = files
-                    .iter()
-                    .filter(|file| tsc::is_source(file) && !has_modules_folder(file))
-                    .filter(|file| git::is_project_file(root, file))
-                    .cloned()
-                    .collect();
-                let all: Vec<String> = sources.iter().cloned().collect();
-                let generated = Split::of(root, &all)?.left.into_iter().collect();
-                fallow::marked(&program, root, (&sources, &generated), &layers, |command| {
-                    lease.output(command)
-                })
+    let none = BTreeSet::new();
+    let of = |language| {
+        if run.language == language {
+            &run.listed
+        } else {
+            &none
+        }
+    };
+    let layers = layers::Layers::read(&run.root, of(Language::Script));
+    let dart_layers = dart_layers::Layers::read(&run.root, of(Language::Dart));
+    let stated = [layers.setting(), dart_layers.setting()];
+    let stated: String = stated
+        .iter()
+        .flatten()
+        .map(|layers| format!(" {layers}"))
+        .collect();
+    let judged = booking::run(&run.root, name, BTreeSet::<&str>::new(), |lease| {
+        let start = |root: &Path, files: &BTreeSet<String>| {
+            let is_source = |file: &str| match run.language {
+                Language::Script => tsc::is_source(file) && !has_modules_folder(file),
+                Language::Dart | Language::DartRules => file.ends_with(".dart"),
             };
-            let now = match start(&run.root, &run.listed)? {
-                Ok(now) => now,
-                Err(why) => return Ok(Err(why)),
-            };
-            // With no finding there is nothing to compare, so the base needs no checkout.
-            if now.is_empty() || run.base_files.is_empty() {
-                let fresh = now.keys().cloned().collect();
-                return Ok(Ok((now, fresh, true)));
-            }
-            let Ok(before) = at_base(run, &layers, start)? else {
-                // A repair of a base that Fallow cannot read must be able to pass.
-                let changed: BTreeSet<&str> = run
-                    .changes
-                    .iter()
-                    .map(|change| change.path.as_str())
-                    .collect();
-                let fresh = now.keys().filter(|place| changed.contains(&*place.0));
-                let fresh = fresh.cloned().collect();
-                return Ok(Ok((now, fresh, false)));
-            };
-            let files: BTreeSet<&str> = now.keys().map(|place| place.0.as_str()).collect();
-            let moved = if run.changes.iter().any(|change| change.deleted) {
-                git::renamed(&run.root, &run.base, &run.tree, &files)?
-            } else {
-                BTreeMap::new()
-            };
-            let from = |file: &str| moved.get(file).map_or(file, |(from, _)| from).to_owned();
-            let mut texts: BTreeMap<String, [String; 2]> = BTreeMap::new();
-            let more = |file: &str, copy: &str| {
-                if !texts.contains_key(file) {
-                    let old = git::file_at(&run.root, &run.base, &from(file))?;
-                    let both = [old, git::read_project_file(&run.root, file)];
-                    texts.insert(file.to_owned(), both.map(plain));
+            let sources: BTreeSet<String> = files
+                .iter()
+                .filter(|file| is_source(file))
+                .filter(|file| git::is_project_file(root, file))
+                .cloned()
+                .collect();
+            let all: Vec<String> = sources.iter().cloned().collect();
+            let generated = Split::of(root, &all)?.left.into_iter().collect();
+            let output = |command| lease.output(command);
+            match run.language {
+                Language::Script => {
+                    fallow::marked(&program, root, (&sources, &generated), &layers, output)
                 }
-                let [old, new] = &texts[file];
-                let count = |text: &str| text.matches(copy).count();
-                Ok(match count(new) {
-                    // Fallow shows it in another form, so nothing proves that it is old.
-                    0 => usize::MAX,
-                    now => now.saturating_sub(count(old)),
-                })
-            };
-            let fresh = fallow::fresh(&now, &before, from, more)?;
-            Ok(Ok((now, fresh, true)))
-        },
-    )?;
+                Language::Dart => {
+                    let packages = crate::dart_jobs::folders(files.iter()).0;
+                    let is_link = |file: &&String| {
+                        file.ends_with(".dart")
+                            && !sources.contains(*file)
+                            && root.join(file).is_file()
+                    };
+                    let links = files.iter().filter(is_link).cloned().collect();
+                    let sources = dart_decimate::Sources {
+                        packages: &packages,
+                        files: &sources,
+                        generated: &generated,
+                        links: &links,
+                        unlisted: &unlisted,
+                        layers: &dart_layers,
+                    };
+                    dart_decimate::marked(&program, root, &sources, output)
+                }
+                Language::DartRules => {
+                    let sdk = run.sdk.as_deref().unwrap_or(Path::new(""));
+                    dart_lints::marked(
+                        &program, root, sdk, &run.lints, &sources, &generated, output,
+                    )
+                }
+            }
+        };
+        let now = match start(&run.root, &run.listed)? {
+            Ok(now) => now,
+            Err(why) => return Ok(Err(why)),
+        };
+        // With no finding there is nothing to compare, so the base needs no checkout.
+        if now.is_empty() || run.base_files.is_empty() {
+            let fresh = now.keys().cloned().collect();
+            return Ok(Ok((now, fresh, true)));
+        }
+        let Ok(before) = at_base(run, &stated, start)? else {
+            // A repair of a base that Fallow cannot read must be able to pass.
+            let changed: BTreeSet<&str> = run
+                .changes
+                .iter()
+                .map(|change| change.path.as_str())
+                .collect();
+            let fresh = now.keys().filter(|place| changed.contains(&*place.0));
+            let fresh = fresh.cloned().collect();
+            return Ok(Ok((now, fresh, false)));
+        };
+        let files: BTreeSet<&str> = now.keys().map(|place| place.0.as_str()).collect();
+        let moved = if run.changes.iter().any(|change| change.deleted) {
+            git::renamed(&run.root, &run.base, &run.tree, &files)?
+        } else {
+            BTreeMap::new()
+        };
+        let from = |file: &str| moved.get(file).map_or(file, |(from, _)| from).to_owned();
+        let mut texts: BTreeMap<String, [String; 2]> = BTreeMap::new();
+        let more = |file: &str, copy: &str| {
+            if !texts.contains_key(file) {
+                let old = git::file_at(&run.root, &run.base, &from(file))?;
+                let both = [old, git::read_project_file(&run.root, file)];
+                texts.insert(file.to_owned(), both.map(plain));
+            }
+            let [old, new] = &texts[file];
+            let count = |text: &str| text.matches(copy).count();
+            Ok(match count(new) {
+                // The tool shows it in another form, so nothing proves that it is old.
+                0 => usize::MAX,
+                now => now.saturating_sub(count(old)),
+            })
+        };
+        let fresh = fallow::fresh(&now, &before, from, more)?;
+        Ok(Ok((now, fresh, true)))
+    })?;
     let (now, fresh, is_base_read) = match judged {
         Ok(judged) => judged,
         Err(why) => return refused(run, why),
@@ -178,12 +268,18 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .filter(|place| !fresh.contains(*place))
         .map(|place| shown(&now, place))
         .collect();
-    let body = json!({ "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers::changed(&run.root, &run.base, &run.changes)?, UNREAD_LAYERS: layers.unread });
+    let layers_changed = match run.language {
+        Language::Script => layers::changed(&run.root, &run.base, &run.changes)?,
+        Language::Dart => dart_layers::changed(&run.root, &run.base, &run.changes)?,
+        Language::DartRules => Vec::new(),
+    };
+    let unread = [layers.unread, dart_layers.unread].concat();
+    let body = json!({ "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
         hit: false,
-        note: note_of(report.as_bytes()),
+        note: note_of(name, report.as_bytes()),
     })
 }
 
@@ -206,7 +302,7 @@ fn shown(all: &Marked, place: &Place) -> Value {
     })
 }
 
-fn note_of(report: &[u8]) -> Option<String> {
+fn note_of(name: &str, report: &[u8]) -> Option<String> {
     let body: Value = serde_json::from_slice(report).ok()?;
     let of_files = |key: &str, words: &str| {
         let files = body.get(key).and_then(Value::as_array);
@@ -215,7 +311,7 @@ fn note_of(report: &[u8]) -> Option<String> {
             .flatten()
             .filter_map(Value::as_str)
             .collect();
-        (!files.is_empty()).then(|| format!("{}: {words}: {}", jobs::DEAD_CODE, files.join(", ")))
+        (!files.is_empty()).then(|| format!("{name}: {words}: {}", files.join(", ")))
     };
     let changed = of_files(
         LAYERS,
@@ -225,7 +321,7 @@ fn note_of(report: &[u8]) -> Option<String> {
         UNREAD_LAYERS,
         "the layers of this file cannot be read, so no import is judged by them",
     );
-    let notes: Vec<String> = old_note(&body)
+    let notes: Vec<String> = old_note(name, &body)
         .into_iter()
         .chain(changed)
         .chain(unread)
@@ -233,41 +329,33 @@ fn note_of(report: &[u8]) -> Option<String> {
     (!notes.is_empty()).then(|| notes.join("\n"))
 }
 
-fn old_note(body: &Value) -> Option<String> {
+fn old_note(name: &str, body: &Value) -> Option<String> {
     let old = body.get("old")?.as_u64()?;
     if old > 0 && body.get("is_base_read") == Some(&Value::Bool(false)) {
         return Some(format!(
-            "{}: the base could not be read, so it is not known if findings in files that did not change are old: {old}",
-            jobs::DEAD_CODE
+            "{name}: the base could not be read, so it is not known if findings in files that did not change are old: {old}"
         ));
     }
     match old {
         0 => None,
-        1 => Some(format!(
-            "{}: 1 old finding, the base has it too",
-            jobs::DEAD_CODE
-        )),
-        old => Some(format!(
-            "{}: {old} old findings, the base has them too",
-            jobs::DEAD_CODE
-        )),
+        1 => Some(format!("{name}: 1 old finding, the base has it too")),
+        old => Some(format!("{name}: {old} old findings, the base has them too")),
     }
 }
 
 /// The findings of the base, from the store when they were asked for before.
 fn at_base(
     run: &Run,
-    layers: &Layers,
+    layers: &str,
     start: impl Fn(&Path, &BTreeSet<String>) -> Result<Result<Marked, String>, CheckError>,
 ) -> Result<Result<Marked, String>, CheckError> {
     let key = run.installed.as_ref().map(|installed| {
         let build = env!("PROGRAM_BUILD");
-        let layers = layers
-            .setting()
-            .map_or_else(String::new, |one| format!(" {one}"));
+        let name = run.language.job();
+        let lints = &run.lints;
         sha256_hex(
             format!(
-                "dead code of a base 1 {build} {} {installed}{layers}",
+                "{name} of a base 2 {build} {} {installed} {lints:?}{layers}",
                 run.base
             )
             .as_bytes(),
@@ -285,8 +373,16 @@ fn at_base(
     for package in run.packages.iter().map(String::as_str).chain([""]) {
         let (from, to) = (run.root.join(package), root.join(package));
         if to.is_dir() {
-            link_modules(&from.join(MODULES), &to.join(MODULES))?;
+            match run.language {
+                Language::Script => link_modules(&from.join(MODULES), &to.join(MODULES))?,
+                Language::Dart | Language::DartRules => {
+                    dart_decimate::link_packages(&run.root, &root, package)?;
+                }
+            }
         }
+    }
+    if run.language == Language::DartRules {
+        dart_lints::copy_unlisted(&run.root, &root, &run.lints)?;
     }
     let files = run.base_files.iter().cloned().collect();
     let before = match start(&root, &files)? {
@@ -329,7 +425,8 @@ fn link_modules(from: &Path, to: &Path) -> Result<(), CheckError> {
 }
 
 fn placed(run: &Run, report: &[u8]) -> Result<Job, CheckError> {
-    let evidence = run.dir.join(EVIDENCE);
+    let name = run.language.job();
+    let evidence = run.dir.join(format!("{name}.evidence.json"));
     fs::write(&evidence, report).map_err(io)?;
     let spec = Format::Json(JsonSpec {
         required: vec![
@@ -344,21 +441,22 @@ fn placed(run: &Run, report: &[u8]) -> Result<Job, CheckError> {
         }),
     });
     Ok(Job {
-        name: jobs::DEAD_CODE,
+        name,
         outcome: report::read(&spec, Some(0), &evidence),
         skipped: false,
-        inputs: identity(&run.root, jobs::DEAD_CODE, &[sha256_hex(report)], &[]),
+        inputs: identity(&run.root, name, &[sha256_hex(report)], &[]),
         evidence,
     })
 }
 
 /// A job with no answer that can be trusted.
 fn refused(run: &Run, why: String) -> Result<Answer, CheckError> {
-    let evidence = run.dir.join(EVIDENCE);
+    let name = run.language.job();
+    let evidence = run.dir.join(format!("{name}.evidence.json"));
     fs::write(&evidence, json!({ "refused": why }).to_string()).map_err(io)?;
     let job = Job {
-        name: jobs::DEAD_CODE,
-        inputs: identity(&run.root, jobs::DEAD_CODE, std::slice::from_ref(&why), &[]),
+        name,
+        inputs: identity(&run.root, name, std::slice::from_ref(&why), &[]),
         outcome: Outcome::Invalid(why),
         skipped: false,
         evidence,

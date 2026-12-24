@@ -32,10 +32,14 @@ mod cli;
 mod criteria;
 #[path = "../dart_cover.rs"]
 mod dart_cover;
+#[path = "../dart_dead_code.rs"]
+mod dart_dead_code;
 #[path = "../dart_format.rs"]
 mod dart_format;
 #[path = "../dart_jobs.rs"]
 mod dart_jobs;
+#[path = "../dart_lint.rs"]
+mod dart_lint;
 #[path = "../dart_report.rs"]
 mod dart_report;
 #[path = "../dart_run.rs"]
