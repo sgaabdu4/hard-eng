@@ -1003,6 +1003,19 @@ pub fn describe(job: &Job) -> Vec<String> {
 /// The findings of the jobs that have ended, for a caller that can stop a run.
 pub(crate) type Found = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
 
+/// The record of a job in the folder of a tree, or none when no run wrote one.
+pub(crate) fn read_record(dir: &Path, name: &str) -> Option<Result<Record, String>> {
+    let path = dir.join(format!("{name}.json"));
+    Some(match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return None,
+        Err(e) => Err(e.to_string()),
+        Ok(m) if !m.is_file() => Err("not a regular record".into()),
+        Ok(_) => fs::read_to_string(path)
+            .map_err(|e| e.to_string())
+            .and_then(|text| Record::from_json(&text).map_err(|e| e.to_string())),
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct RunLedger {
     found: Found,
@@ -1131,16 +1144,9 @@ impl RunLedger {
 
     pub(crate) fn prior(&mut self, dir: &Path, name: &str, key: String) {
         self.keys.insert(name.into(), Some(key));
-        let path = dir.join(format!("{name}.json"));
-        let record = match fs::symlink_metadata(&path) {
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
-            Err(e) => Err(e.to_string()),
-            Ok(m) if !m.is_file() => Err("not a regular record".into()),
-            Ok(_) => fs::read_to_string(path)
-                .map_err(|e| e.to_string())
-                .and_then(|text| Record::from_json(&text).map_err(|e| e.to_string())),
-        };
-        self.records.insert(name.into(), record);
+        if let Some(record) = read_record(dir, name) {
+            self.records.insert(name.into(), record);
+        }
     }
 
     fn folders(options: &crate::check::Options) -> (Option<&Path>, Option<&Path>) {
