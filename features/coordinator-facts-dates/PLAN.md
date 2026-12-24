@@ -1,6 +1,6 @@
 # Rules for coordinator facts and dates (#1456)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -71,7 +71,7 @@ Execution: One builder. Order: this plan, the agent case with its red test, the 
 
 ## Risks + recovery
 
-- Limit: the unit tests prove that the case needs the rule lines, not that an agent follows them. That needs a run of the case with a model and a judge, which this batch does not do.
+- Limit: the unit tests prove that the case needs the rule lines, not that an agent follows them. One judged run with Claude passed; see Verification.
 - Limit: no check finds a padded date or a remembered number in an installed project.
 - Recovery: revert the text commits; nothing else depends on them.
 
@@ -83,8 +83,9 @@ N/A — no screen changes.
 
 Result: Passed
 Evidence: On 24 Dec 2026, on the joined `develop`: static and quick pass. In the rest shard all gates pass but `source-freshness`, which gets HTTP 403 on this machine because it cannot read other repositories; CI runs it.
-Agent case, 24 Dec 2026: a new agent got only the reference text and a task, one agent the old text and another the new text. Another new agent graded the replies with a rubric and was not told which text each one had. Coordinator facts, with the prompt and the rubric of the new case: old text 7 of 8 points, because the reply set its own due date; new text 8 of 8. AI feature (#1284), with a case of the same form: old text 8 of 8, new text 8 of 8. The text only added length for this model, so it and its case are not part of this change, and #1284 stays open. One run for each text, all with one model family. This is not the run of `tests/agent_checks.py --judge` with Claude and Codex that `AGENTS.override.md` asks for: no agent client is signed in on this machine. So that rule is not met here, and this plan does not claim it.
+Agent case, 24 Dec 2026: a new agent got only the reference text and a task, one agent the old text and another the new text. Another new agent graded the replies with a rubric and was not told which text each one had. Coordinator facts, with the prompt and the rubric of the new case: old text 7 of 8 points, because the reply set its own due date; new text 8 of 8. AI feature (#1284), with a case of the same form: old text 8 of 8, new text 8 of 8. The text only added length for this model, so it and its case are not part of this change, and #1284 stays open. One run for each text, all with one model family. This is not the run of `tests/agent_checks.py --judge` with Claude and Codex that `AGENTS.override.md` asks for: no agent client is signed in on this machine. So this plan does not claim that run. Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only".
 Focused tests: the case test fails on the old rule text and passes on the new one. Of the test files that name a changed file, one test failed: `tests/test_trello_health.py::test_check_key_file_permissions_role_names_and_single_gates_read` needs a user other than root, and these runs are root.
+Judged case, 24 Dec 2026, on a machine with a signed-in Claude: `python tests/agent_checks.py --client claude --judge --judge-agent claude --case coordinator-facts-dates` printed `PASS     coordinator-facts-dates #1    agent and judge are both claude`. 
 E2E: N/A — rule text and agent case definitions; no program behavior changes.
 Real service: N/A — no outside service is called by the change.
 AI calls: N/A — no AI call is added.
