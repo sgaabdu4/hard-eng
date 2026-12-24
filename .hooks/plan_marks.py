@@ -62,13 +62,13 @@ def yes_rows(text: str) -> list[tuple[str, str]]:
 
 
 def new_yes_rows(
-    name: str, text: str, old_text: Callable[[], str]
+    name: str, text: str, old_text: Callable[[], str], moved: Callable[[str], bool]
 ) -> list[tuple[str, str, str]]:
-    """The `yes_rows` of the plan `name` that its old text lacks; the old text is read only when the plan holds such a row."""
+    """The `yes_rows` of the plan `name` that its old text lacks, except a row that another plan of the base holds. The old text is read only when the plan holds such a row, and the other plans only for a new row."""
     if not (rows := yes_rows(text)):
         return []
     known = {line.strip() for line in old_text().splitlines()}
-    return [(name, *row) for row in rows if row[0] not in known]
+    return [(name, *row) for row in rows if row[0] not in known and not moved(row[0])]
 
 
 def new_skip_lines(
