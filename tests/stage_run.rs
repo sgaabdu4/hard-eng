@@ -4849,17 +4849,11 @@ fn stage_program(
         json!({"before": repo.before, "after": repo.pushed}).to_string(),
     )?;
     command
-        .current_dir(dir)
+        .current_dir(&repo.root)
         .args(["stage", "--root"])
-        .arg(project)
-        .args([
-            "--base",
-            &repo.before,
-            "--base-branch",
-            BRANCH,
-            "--keep",
-            keep,
-        ])
+        .arg(project.strip_prefix(&repo.root).unwrap_or(project))
+        .args(["--base", &repo.before, "--base-branch", BRANCH, "--keep"])
+        .arg(dir.join(keep))
         .env("GITHUB_EVENT_PATH", &event)
         .env("GITHUB_OUTPUT", output_of(dir, keep));
     for (name, value) in [
