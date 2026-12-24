@@ -15,6 +15,8 @@ const INSTRUCTIONS: &str = "agent.md agents.local.md agents.md agents.override.m
     crush.md design.md gemini.md qwen.md skill.md warp.md";
 /// Claude and Gemini take in the file after `@`, and Cursor also the one after `mdc:`.
 const NAMED_AFTER: [&str; 2] = ["@", "mdc:"];
+/// A link can point below itself. Linux follows as many links of one name.
+const LINK_STEPS: usize = 40;
 const INSTRUCTION_FOLDERS: &str = "agents commands instructions prompts rules skills steering text";
 /// A path with one of these words between its signs or capitals is a test.
 const TEST_WORDS: &str = "acceptance conftest cy cypress e2e fixtures integration mocks playwright snap \
@@ -115,9 +117,10 @@ fn taken_in(top: &Path, head: &str) -> Result<BTreeSet<String>, GitError> {
         let names = texts.entry(path.to_lowercase()).or_default();
         names.extend(named(&line));
     }
-    let links = git::links_at(top, head)?.into_iter();
+    let lower = |path: &[u8]| git::plain_path(path).to_lowercase();
+    let links = git::link_targets(top, head)?.into_iter();
     let links: BTreeMap<String, String> = links
-        .map(|link| (git::plain_path(link.as_bytes()).to_lowercase(), link))
+        .map(|(link, target)| (lower(link.as_bytes()), lower(&target)))
         .collect();
     // Each file with instructions, and the folder that its names start from.
     let is_read = |path: &&String| is_protected(path);
@@ -127,23 +130,21 @@ fn taken_in(top: &Path, head: &str) -> Result<BTreeSet<String>, GitError> {
         .map(|path| (path.clone(), folder_of(path)))
         .collect();
     let instructed = links.keys().filter(|link| is_instruction(link));
-    let mut found: Vec<(String, String)> = instructed
-        .map(|link| (link.clone(), folder_of(link)))
+    let mut found: Vec<(String, String, usize)> = instructed
+        .map(|link| (link.clone(), folder_of(link), 0))
         .collect();
     let (mut taken, mut seen) = (BTreeSet::new(), BTreeSet::new());
     loop {
-        while let Some((name, folder)) = found.pop() {
+        while let Some((name, folder, steps)) = found.pop() {
             if !seen.insert((name.clone(), folder.clone())) {
                 continue;
             }
             // Each folder of the name can be a link too.
             let place = links.iter().find(|(link, _)| is_at_or_below(&name, link));
-            if let Some((link, path)) = place {
-                let target = git::file_at(top, head, path)?.unwrap_or_default();
-                let target = git::plain_path(&target).to_lowercase();
+            if let Some((link, target)) = place.filter(|_| steps < LINK_STEPS) {
                 let rest = name.get(link.len()..).unwrap_or_default();
                 if let Some(real) = joined(&folder_of(link), &format!("{target}{rest}")) {
-                    found.push((real, folder.clone()));
+                    found.push((real, folder.clone(), steps + 1));
                 }
             }
             for path in texts.keys().filter(|path| is_at_or_below(path, &name)) {
@@ -161,7 +162,7 @@ fn taken_in(top: &Path, head: &str) -> Result<BTreeSet<String>, GitError> {
         for name in texts.get(&path).into_iter().flatten() {
             let places = [folder.as_str(), ""].into_iter();
             let names = places.filter_map(|from| joined(from, name));
-            found.extend(names.map(|name| (name, folder.clone())));
+            found.extend(names.map(|name| (name, folder.clone(), 0)));
         }
     }
     // A name without a path is the top itself.

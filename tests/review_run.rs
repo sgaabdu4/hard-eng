@@ -328,6 +328,27 @@ fn a_must_fix_point_blocks_and_a_second_one_in_the_same_file_changes_the_approac
     Ok(())
 }
 
+/// Points that move to another file each time never change the approach, and the rounds go on without an end.
+#[test]
+fn the_third_round_with_a_must_fix_point_asks_the_person_how_to_go_on() -> Tested {
+    let lab = Lab::new("review-third")?;
+    let ask = "3 rounds found a must-fix point. Start no new round before the person has chosen";
+    let files = ["a.txt", "b.txt", "c.txt"];
+    for file in files {
+        lab.commit(file, "one\n")?;
+    }
+    for file in files {
+        let said = lab.reply(&must_fix(file))?;
+        said.is(1, "repair");
+        assert_eq!(said.out.contains(ask), file == "c.txt", "{said:?}");
+        lab.commit(file, "two\n")?;
+    }
+    let said = lab.reply(NONE)?;
+    said.is(0, "clean");
+    assert!(!said.out.contains("must-fix point. Start"), "{said:?}");
+    Ok(())
+}
+
 #[test]
 fn a_later_brief_lists_the_repaired_points_and_no_declined_one() -> Tested {
     let lab = Lab::new("review-repaired")?;
@@ -2474,6 +2495,7 @@ fn markdown_that_a_package_or_an_instruction_file_takes_in_is_no_document() -> T
         ),
         ("next", "AGENTS.md", "docs/text.md", "docs/next.md", false),
         ("people", "docs/latest", "v2", "docs/v2/a.md", true),
+        ("below", ".claude/skills", "skills/x", "docs/a.md", true),
     ] {
         let lab = Lab::new(&format!("review-documents-link-{name}"))?;
         lab.commit("docs/text.md", "See @docs/next.md.\n")?;

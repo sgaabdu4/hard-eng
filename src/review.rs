@@ -552,6 +552,12 @@ impl History {
         })
     }
 
+    /// How many rounds have a must-fix point that no reason declined.
+    pub(crate) fn blocked_rounds(&self) -> usize {
+        let blocked = |round: &&[Numbered]| self.points(round).iter().any(Point::blocks);
+        self.rounds().filter(blocked).count()
+    }
+
     fn given(&self) -> u32 {
         let numbers = self.rounds().flatten().map(|held| held.number.get());
         numbers.max().unwrap_or(0)
