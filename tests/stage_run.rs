@@ -687,6 +687,33 @@ fn repo(name: &str) -> Result<Repo, Box<dyn Error>> {
     })
 }
 
+/// The second release of a project: `before` is the merge of the first one, which the base branch does not hold.
+fn released(name: &str, changed_after: bool) -> Result<Repo, Box<dyn Error>> {
+    let first = repo(name)?;
+    let root = &first.root;
+    let empty = git(root, &["commit-tree", &first.tree, "-m", "start"])?;
+    let mut tree = git(root, &["rev-parse", &format!("{}^{{tree}}", first.before)])?;
+    if changed_after {
+        git(root, &["checkout", "-q", "--detach", &first.before])?;
+        let fix = commit(root, &[("proj/fix.txt", "fix\n")], "fix")?;
+        tree = git(root, &["rev-parse", &format!("{fix}^{{tree}}")])?;
+        git(root, &["checkout", "-q", BRANCH])?;
+    }
+    let merge = |tree: &str, one: &str, two: &str| {
+        git(
+            root,
+            &["commit-tree", tree, "-p", one, "-p", two, "-m", "release"],
+        )
+    };
+    let before = merge(&tree, &empty, &first.before)?;
+    let pushed = merge(&first.tree, &before, &first.head)?;
+    Ok(Repo {
+        before,
+        pushed,
+        ..first
+    })
+}
+
 fn push_of(repo: &Repo, after: &str, before: Option<&str>) -> Result<Push, Box<dyn Error>> {
     let vars = push_vars(after);
     let file = ends(before.unwrap_or(Z40), after);
@@ -5319,6 +5346,30 @@ fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothi
     )?;
     assert_eq!(parts, Parts::default(), "a forced push");
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn a_release_merge_is_covered_by_its_request_when_the_last_release_brought_no_change_of_its_own()
+-> Result<(), Box<dyn Error>> {
+    for (name, changed_after, want) in [
+        ("stage-run-release", false, "check covered, verify covered"),
+        ("stage-run-release-fix", true, "check run, verify run"),
+    ] {
+        let repo = released(name, changed_after)?;
+        let mut world = all_jobs_world(&repo, &[])?;
+        let shared = git(&repo.root, &["merge-base", &repo.before, &repo.head])?;
+        world.compare = Some(json!({
+            "status": "diverged",
+            "behind_by": 1,
+            "base_commit": {"sha": repo.before},
+            "merge_base_commit": {"sha": shared}
+        }));
+        let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+        let listed = Some(PROJECT_JOBS.to_vec());
+        let (lines, _, parts) = told_in(&repo, world, &push, listed, &repo.root)?;
+        assert_eq!(parts.to_string(), want, "{name}: {lines:#?}");
+    }
     Ok(())
 }
 
