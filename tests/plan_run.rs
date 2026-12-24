@@ -1342,6 +1342,10 @@ fn a_personal_setting_of_bun_does_not_reach_the_install_of_a_commit() -> Tested 
     let home = project.top.with_file_name("home");
     fs::create_dir_all(&home)?;
     fs::write(home.join(".bunfig.toml"), "[install]\ndev = false\n")?;
+    fs::write(
+        home.join(".npmrc"),
+        "omit=dev\n; the registry\nregistry=https://registry.npmjs.org/\n",
+    )?;
     let app = "packages/app/package.json";
     let manifest = "{\"name\":\"@t/app\",\"version\":\"1.0.0\",\"devDependencies\":{\"@t/sum\":\"workspace:*\"}}\n";
     project.commit(&[
