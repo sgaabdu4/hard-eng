@@ -436,7 +436,10 @@ def run_gate_command(
         )
     environment.update(ROLE_ENVIRONMENT.get(str(role), {}))
     command = with_pinned_bun(role, command, directory, environment)
-    with tempfile.TemporaryDirectory(prefix="hard-eng-gate-") as temporary:
+    from temp_budget import capped_command, gate_parent, killed_line, run_measured
+
+    parent = gate_parent(role, command, environment)
+    with tempfile.TemporaryDirectory(prefix="hard-eng-gate-", dir=parent) as temporary:
         if role == "ci-security":
             from update import github_token
 
@@ -450,8 +453,6 @@ def run_gate_command(
         if role == "deployment":
             copy_scan_tree(directory, Path(temporary))
             command = [temporary if value == "." else value for value in command]
-        from temp_budget import capped_command, run_measured
-
         command = capped_command(role, command, environment, directory)
         result = subprocess.CompletedProcess(
             command,
@@ -472,6 +473,7 @@ def run_gate_command(
                 stderr,
             ),
         )
+    stderr.write(killed_line(role, command, result.returncode))
     if role == "ci-security" and result.returncode == 3:
         from gate_config import has_workflows, repository_files
 
