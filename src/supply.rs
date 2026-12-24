@@ -371,7 +371,8 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
     let mut judged = Judged::default();
     let mut hit = true;
     let state = list_state();
-    let needs_list = text != base_text || matches!(state, Stored::Fresh(_));
+    let brings_new = !head.published.is_subset(&base.published) || head.elsewhere != base.elsewhere;
+    let needs_list = brings_new || matches!(state, Stored::Fresh(_));
     if !head.published.is_empty() && needs_list {
         let list = match state {
             Stored::Fresh(list) => list,
