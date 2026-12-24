@@ -19,42 +19,25 @@ def published_branches(root: Path) -> list[str]:
     return [*base, release_branch(root) or "main"]
 
 
-def reached(rows: dict[str, list[str]], tips: list[str]) -> set[str]:
-    """The `tips` and each of their parents among `rows`."""
-    found: set[str] = set()
-    while tips:
-        if (commit := tips.pop()) in rows and commit not in found:
-            found.add(commit)
-            tips += rows[commit]
-    return found
+def unpublished(root: Path, point: str) -> list[str]:
+    """The commits of HEAD that neither `point` nor a published branch holds. It runs only before a refusal, so a clean message costs no second Git process."""
+    import plans
+    from shipping import ShippingError
 
-
-def read_log(
-    log: str, published: set[str]
-) -> tuple[list[tuple[list[str], str]], set[str], set[str]]:
-    """The commits of the one log read: each with its text, then those that HEAD reaches and those that a `published` branch reaches."""
-    entries: list[tuple[list[str], str]] = []
-    rows: dict[str, list[str]] = {}
-    heads: list[str] = []
-    public: list[str] = []
-    for entry in filter(None, log.split("\x1e")):
-        header, _, text = entry.partition("\n")
-        *fields, parents, names = header.split("\x1f")
-        commit = fields[-1]
-        entries.append((fields, text))
-        rows[commit] = parents.split()
-        decorations = names.split(", ")
-        if "HEAD" in decorations:
-            heads.append(commit)
-        if not published.isdisjoint(decorations):
-            public.append(commit)
-    return entries, reached(rows, heads), reached(rows, public)
+    old = [] if ALL_ZERO_OBJECT_ID.fullmatch(point) else [point]
+    try:
+        names = [f"origin/{name}" for name in published_branches(root)]
+    except ShippingError:
+        names = []
+    listed = plans._git_output(
+        root, "rev-list", "--ignore-missing", "HEAD", "--not", *old, *names
+    )
+    return listed.split()
 
 
 def validate_attribution(root: Path, base: str | None = None) -> None:
     import plans
     from agent_hooks import attribution_off, reject_attribution
-    from shipping import ShippingError
     from source_scan import text_home_paths
 
     if (
@@ -68,40 +51,30 @@ def validate_attribution(root: Path, base: str | None = None) -> None:
     ):
         return
     point = base or plans.default_branch_point(root) or "HEAD"
-    since = [] if ALL_ZERO_OBJECT_ID.fullmatch(point) else [f"^{point}"]
-    published: list[str]
+    span = "HEAD" if ALL_ZERO_OBJECT_ID.fullmatch(point) else f"{point}..HEAD"
     try:
-        published = [f"origin/{name}" for name in published_branches(root)]
-    except ShippingError:
-        published = []
-    try:
-        log = plans._git_output(
-            root,
-            "log",
-            "--format=%x1e%h%x1f%ae%x1f%ce%x1f%H%x1f%P%x1f%D%n%B",
-            "--decorate=short",
-            "--decorate-refs=HEAD",
-            "--decorate-refs=refs/remotes/origin/",
-            "HEAD",
-            *since,
-            "--ignore-missing",
-            *published,
-        )
+        log = plans._git_output(root, "log", "--format=%x1e%h%x1f%ae%x1f%ce%n%B", span)
     except subprocess.CalledProcessError as error:
         raise ValueError(
             "Cannot verify commit attribution; fetch or supply a valid Git --base"
         ) from error
-    entries, branch, old = read_log(log, set(published))
-    paths: list[str] = []
-    for (revision, author, committer, commit), text in entries:
-        if commit not in branch:
-            continue
-        if any(CLAUDE_EMAIL.fullmatch(email) for email in (author, committer)):
+    paths: dict[str, list[str]] = {}
+    for entry in filter(None, log.split("\x1e")):
+        header, _, text = entry.partition("\n")
+        revision, *emails = header.split("\x1f")
+        if any(CLAUDE_EMAIL.fullmatch(email) for email in emails):
             raise ValueError(f"Commit {revision} has a Claude author or committer")
         reject_attribution(root, "commit", text, f"Commit {revision}")
-        if commit not in old:
-            paths += text_home_paths(f"Commit {revision} message", text, True)
-    if paths:
-        raise ValueError(
-            "\n".join(f"{path}; reword the commit to fix it" for path in paths)
-        )
+        if found := text_home_paths(f"Commit {revision} message", text, True):
+            paths[revision] = found
+    if not paths:
+        return
+    new = unpublished(root, point)
+    refusals = [
+        f"{path}; reword the commit to fix it"
+        for revision, found in paths.items()
+        if any(commit.startswith(revision) for commit in new)
+        for path in found
+    ]
+    if refusals:
+        raise ValueError("\n".join(refusals))
