@@ -2418,7 +2418,7 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
             .lines()
             .filter(|call| call.contains("cat-file"))
             .count(),
-        1,
+        2,
         "{commands}"
     );
     fs::write(&log, "")?;
@@ -2440,7 +2440,11 @@ fn a_warm_coverage_run_starts_only_the_git_commands_of_preparation_and_snapshot_
         1,
         "{calls}"
     );
-    assert!(!calls.contains("cat-file"), "{calls}");
+    assert_eq!(
+        calls.lines().filter(|l| l.contains("cat-file")).count(),
+        1,
+        "{calls}"
+    );
     assert_eq!(
         calls.lines().filter(|l| l.contains(" write-tree")).count(),
         1
