@@ -1,27 +1,23 @@
-# Skipped plan tests, Dart rows, owed proofs, update messages, GitLab recordings and the Appwrite MCP start (#1779, #1784, #1675, #1478, #1561, #1620)
+# Skipped plan tests, owed proofs, update messages, GitLab recordings and the Appwrite MCP start (#1779, #1675, #1478, #1561, #1620)
 
 Status: Complete
 Delivery target: Merge
 
 ## Outcome + scope
 
-Six separate faults, each with its own commits. A skipped plan test fails the Complete check under each name form that the proof accepts. A quick check says that a Dart Regression row is not proved at the fix. With suites left to CI, a failed lockfile gate owes only the proofs that need its install. A local run does not report a switch-off for a coverage file that it did not make, and an update run does not ask for a Sentry setup that its update branch holds. The Appwrite start script runs an installed server of the pinned version. #1561 stays open.
+Five separate faults, each with its own commits. A skipped plan test fails the Complete check under each name form that the proof accepts. With suites left to CI, a failed lockfile gate owes only the proofs that need its install. A local run does not report a switch-off for a coverage file that it did not make, and an update run does not ask for a Sentry setup that its update branch holds. The Appwrite start script runs an installed server of the pinned version. #1561 stays open.
 Non-goals: a proof at the fix for any language (#1634), a report artifact in a job that reads a token, the launcher text of the Appwrite skill.
 Journeys: N/A — no person uses a screen here.
 
 ## Sources + coverage
 
-Sources: issue #1779 with its batch note, read in full; issue #1784 with its batch note, read in full; issue #1675 with its batch note, read in full; issue #1478 with its comment and batch note, read in full; issue #1561 with its batch note, read in full; issue #1620 with its batch note, read in full; the builder rules of the coordinator thread, read in full
-Reviewer: No reader read only the sources and the first plan before the build. After the build, a second agent that did not build the change read the six issues, this plan and the code, and ran them. It found four faults, all repaired below: a proof of a Node package counted although the install of a package folder above it had failed; a proof counted although a dependency was not in the run; a script gate whose settings name another coverage file, or cannot be read, was left to CI; a failed lockfile gate no longer said that the other checks do not run.
+Sources: issue #1779 with its batch note, read in full; issue #1675 with its batch note, read in full; issue #1478 with its comment and batch note, read in full; issue #1561 with its batch note, read in full; issue #1620 with its batch note, read in full; the builder rules of the coordinator thread, read in full
+Reviewer: No reader read only the sources and the first plan before the build. After the build, a second agent that did not build the change read the issues, this plan and the code, and ran them. It found four faults, all repaired below: a proof of a Node package counted although the install of a package folder above it had failed; a proof counted although a dependency was not in the run; a script gate whose settings name another coverage file, or cannot be read, was left to CI; a failed lockfile gate no longer said that the other checks do not run.
 Deliverables: None
 
 - #1779 "give the skip rule and the regression proof one owner for the name comparison": In scope — Logic: each skipped Bun, Dart or Swift test that a plan names in a form that the proof accepts fails the check
 - #1779 "One row for each name form in the table above": In scope — Logic: each skipped Bun, Dart or Swift test that a plan names in a form that the proof accepts fails the check
 - #1779 "A report that gives only a count of skips needs its own ruling": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); builder rules, 23 Dec 2026. An Xcode summary names no skipped test, so no name can be compared.
-- #1784 "A wrong Dart row is refused at the Stop": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); builder rules, 23 Dec 2026. No proof at the fix is in this tree for any language (#1634).
-- #1784 builder task "print one honest line that the row is not proved at the fix": In scope — Logic: a quick check prints one line for each Dart Regression row whose fix is in the branch
-- #1784 "A Stop after an edit of a Dart file that is not a file of the row starts 0 test runs": In scope — Logic: a quick check prints one line for each Dart Regression row whose fix is in the branch
-- #1784 "Measure first", "its own, smaller input list", "The measured times", "A record that the quick run wrote never lets the default check leave out a proof", "The default check gives the same class as before": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); builder rules, 23 Dec 2026. Each needs the proof at the fix, which this change does not build.
 - #1675 "a proof is asked for only when the install and lockfile gates of its own group passed in this run": In scope — Logic: with suites left to CI and a failed lockfile gate, only a proof whose own install passed runs
 - #1675 "each other result equals the base branch for every input with no failed gate": In scope — Logic: with no failed lockfile gate the CI-owned proofs take the same path as before
 - #1675 "one generated table": In scope — Logic: with suites left to CI and a failed lockfile gate, only a proof whose own install passed runs
@@ -38,7 +34,7 @@ Deliverables: None
 
 ## Repository context
 
-Owners: `.hooks/change_size.py` `plan_skips` and `.hooks/regression_reports.py` (name matchers); `.hooks/plan_order_full.py` (Regression candidates); `.hooks/proof_owner.py` `check_regressions`; `.hooks/fallow_resolved.py` `proved_hits`, `.hooks/fallow_settings.py` and `.hooks/reports.py` `quick_groups`; `.hooks/local_stack_setup.py` `plan_local_stack`
+Owners: `.hooks/change_size.py` `plan_skips` and `.hooks/skipped_names.py` (its matchers are those of `.hooks/regression_reports.py`); `.hooks/proof_owner.py` `check_regressions`; `.hooks/fallow_resolved.py` `proved_hits`, `.hooks/fallow_settings.py` and `.hooks/reports.py` `quick_groups`; `.hooks/local_stack_setup.py` `plan_local_stack`
 Same cause: #1779 compares names as text where the proof uses matchers. #1675 is the rule of #1674 missing on the CI-owned path. #1478 judges a run or a tree as if it were the whole project. #1620 starts a long-lived process through `uvx`.
 Single source: skipped plan tests are matched by the proof's matchers in `regression_reports.py`; the failed installs by `dependency_graph.failed_locks`; the server pin by `tool_setup.TOOL_VERSIONS`. Paths searched: `.hooks`, `tests`, `.agents`.
 
@@ -48,7 +44,6 @@ Blockers: None
 Handoff: Approval
 Authority: Autonomous — the owner gave full authority for this backlog on 23 Dec 2026 (builder rules of the coordinator thread).
 Decision (#1779): today's comparison of equal names stays. The matchers only add failures, so no skip that failed before passes now. Python keeps today's rule, which holds its forms.
-Decision (#1784): slice 1 of #1634, the proof at the fix, is not in this tree. The quick check reads the Regression candidates that it already builds, so the line costs no read and no process.
 Decision (#1675), table. Facts: a lockfile gate failed; the test has one owner gate of a supported language; no lockfile gate that its group uses failed; each of those lockfile gates passed in this run; no install or code generation of its group or of a group that it depends on failed, and each that has such a gate passed. A dependency that this run does not hold counts as not passed. A JavaScript test also needs the install of each JavaScript or Deno package, and each package with no language, in a folder above it, because Node looks for packages there. No lockfile failed: the path of before. A lockfile gate that the group uses and that this run does not hold counts as not passed. A lockfile failed and each other fact holds: the proof runs. Any other case: owed with the lockfile reason, as before. The checks that do not run are told in one line.
 Decision (#1478 coverage), table. Facts: the gate runs Fallow and has no Fallow report type; its settings or flag name a coverage file; a tests gate of its group writes coverage and is left to CI in this run. All hold: the gate is left to CI and named. A flag or settings that name another file, or settings that cannot be read here: the gate runs, as before. Words of a refusal: no tests gate of the group writes the file: the words of before. One writes it but did not run: "not made in this run". Git tracks it: "is tracked by Git".
 Decision (#1478 Sentry): the notice is left out only when `refs/heads/hard-eng/update` holds `HEAD` and its environment files have each DSN. Any other case prints it.
@@ -57,9 +52,8 @@ Decision (#1620): measured with uv 0.14.0 and a private cache: while `uvx --from
 
 ## Acceptance + steps
 
-- [x] Regression: a skipped test that a plan names by group path, full title, leaf in a group or without `()` fails the check → `tests/test_skipped_plan_names.py::test_a_skipped_plan_test_fails_in_each_name_form`; fixed files `.hooks/change_size.py` and `.hooks/regression_reports.py`
+- [x] Regression: a skipped test that a plan names by group path, full title, leaf in a group or without `()` fails the check → `tests/test_skipped_plan_names.py::test_a_skipped_plan_test_fails_in_each_name_form`; fixed files `.hooks/change_size.py` and `.hooks/skipped_names.py`
 - [x] Logic: each skipped Bun, Dart or Swift test that a plan names in a form that the proof accepts fails the check, and a near name, another file or a passed test does not → `tests/test_skipped_plan_names.py::test_a_skipped_plan_test_fails_in_each_name_form`
-- [x] Logic: a quick check prints one line for each Dart Regression row whose fix is in the branch, and starts no test run → `tests/test_dart_row_note.py::test_a_quick_check_says_that_a_dart_row_is_not_proved_at_the_fix`
 - [x] Regression: with suites left to CI, a failed lockfile gate of one group does not owe the proof of a group with a sound install → `tests/test_ci_owned_lock_proofs.py::test_only_a_proof_with_its_own_passed_install_runs`; fixed files `.hooks/proof_owner.py`
 - [x] Logic: with suites left to CI and a failed lockfile gate, only a proof whose own install passed runs → `tests/test_ci_owned_lock_proofs.py::test_only_a_proof_with_its_own_passed_install_runs`
 - [x] Logic: a proof that can read the install of a Node package above it, or of a dependency, that did not pass in this run is owed → `tests/test_ci_owned_lock_proofs.py::test_a_proof_that_can_read_an_unproved_install_is_owed`
@@ -74,8 +68,8 @@ Decision (#1620): measured with uv 0.14.0 and a private cache: while `uvx --from
 ## Baseline + execution
 
 Result: Passed
-Evidence: `origin/develop` is `e983fbaba`. On the builder rules' record the rest shard gives 21 of 22 there; `source-freshness` fails with HTTP 403 on this cloud machine.
-Execution: One builder. This plan first. For each fault a red test commit and then the fix commit, in the order #1779, #1784, #1675, #1478, #1620.
+Evidence: Built on `e983fbaba` and moved to the develop of 24 Dec 2026. On the builder rules' record the rest shard gives 21 of 22 there; `source-freshness` fails with HTTP 403 on this cloud machine.
+Execution: One builder. This plan first. For each fault a red test commit and then the fix commit, in the order #1779, #1675, #1478, #1620.
 
 ## Risks + recovery
 
