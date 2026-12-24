@@ -927,6 +927,28 @@ fn a_new_project_takes_no_first_counts_of_a_removed_or_a_copied_one() -> Fine {
 }
 
 #[test]
+fn a_folder_that_the_base_has_did_not_move_also_when_most_files_came_from_another() -> Fine {
+    let top = plain("old-filled")?;
+    put(&top, "apps/shop/note.py", "size = 1\n")?;
+    shop(&top, "apps/big", 50)?;
+    first_of(&top, "apps/big", 50)?;
+    let base = commit(&top)?;
+    let filled = inside(&top, "apps/shop");
+    whole(&filled)?;
+    for part in ["src", "tests", FILE] {
+        let from = format!("apps/big/{part}");
+        git(&top.root, &["mv", &from, &format!("apps/shop/{part}")])?;
+    }
+    whole(&filled)?;
+    let said = old(&filled, &["--base", &base])?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    let line = format!("{WAITS}: the first count is 50, and the base commit holds 0");
+    assert!(said.has(&line), "{}", said.text);
+    assert!(!said.holds("moved here"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
 fn a_part_of_a_project_that_moves_out_takes_no_first_counts_along() -> Fine {
     let top = plain("old-split")?;
     shop(&top, "apps/shop", 10)?;

@@ -441,6 +441,9 @@ fn another_base_never_ends_a_stop() -> Tested {
         .holds(2, &["old: secrets: its runner stopped\n"]);
     lab.blocked(&[])?
         .holds(1, &["blocked: secrets: its runner stopped\n"]);
+    let no_change = lab.blocked(&["--base", "work"])?;
+    no_change.holds(2, &["old: secrets: its runner stopped\n"]);
+    no_change.lacks("--job secrets");
     Ok(())
 }
 
@@ -606,6 +609,25 @@ fn a_stop_of_a_job_that_the_files_have_no_more_is_over() -> Tested {
     git(&lab.root, &["branch", "-f", "main", "work"])?;
     lab.blocked(&[])?.holds(0, &[NONE]);
     assert_eq!(lab.stored()?, None);
+    Ok(())
+}
+
+#[test]
+fn a_job_that_only_the_base_commit_of_the_record_lacks_is_not_over() -> Tested {
+    let lab = Lab::packages("blocked-main-back")?;
+    let first = lab.base()?;
+    git(&lab.root, &["branch", "-f", "main", "work"])?;
+    lab.repo.append(LIST, "\nexport const more = 2;\n")?;
+    lab.commit("note.txt", "a note\n")?;
+    lab.stop("js-lint", "runner-stopped", None)?
+        .holds(0, &["written"]);
+    git(&lab.root, &["checkout", "-q", "main", "--", LIST])?;
+    lab.commit("note.txt", "another note\n")?;
+    git(&lab.root, &["branch", "-f", "main", &first])?;
+    lab.blocked(&[])?
+        .holds(2, &["old: js-lint: its runner stopped\n"]);
+    git(&lab.root, &["branch", "-f", "main", "work~1"])?;
+    lab.blocked(&[])?.holds(0, &[NONE]);
     Ok(())
 }
 
