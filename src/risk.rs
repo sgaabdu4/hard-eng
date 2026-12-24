@@ -2,6 +2,7 @@ use crate::fallow::{self, Diagnostic, VERSION};
 use crate::report::Outcome;
 use crate::work::{CheckError, TempFolder, io};
 use serde::Deserialize;
+use serde::de::IgnoredAny;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -40,6 +41,9 @@ struct Summary {
 #[derive(Deserialize)]
 struct Function {
     path: String,
+    name: String,
+    /// Only the sum of an Angular component has it. Its functions stand in the list too.
+    component_rollup: Option<IgnoredAny>,
     line: u32,
     col: u32,
     line_count: u32,
@@ -80,10 +84,15 @@ fn scored(
     }
     fallow::all_read(&report.workspace_diagnostics)?;
     let listed = fallow::listed(answers.listed, report.summary.files_analyzed)?;
-    if report.findings.len() != report.summary.functions_analyzed {
+    let functions: Vec<&Function> = report
+        .findings
+        .iter()
+        .filter(|one| one.component_rollup.is_none())
+        .collect();
+    if functions.len() != report.summary.functions_analyzed {
         return Err(format!(
             "Fallow names {} of the {} functions that it read. Next step: remove each fallow-ignore comment, then run the check again.",
-            report.findings.len(),
+            functions.len(),
             report.summary.functions_analyzed
         ));
     }
@@ -92,8 +101,9 @@ fn scored(
     }
     let mut places = fallow::not_read(judged, &listed);
     let mut files: BTreeMap<&str, Vec<&Function>> = BTreeMap::new();
-    for function in &report.findings {
-        if judged.contains(&function.path) {
+    for function in functions {
+        // No test calls a template that stands as text in a source file.
+        if function.name != "<template>" && judged.contains(&function.path) {
             files.entry(&function.path).or_default().push(function);
         }
     }

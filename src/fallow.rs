@@ -18,6 +18,10 @@ const SETTINGS: &str = r#"{
   "keepExportTags": [],
   "failOnParseError": true,
   "ignorePatterns": ["!**/build/**", "!**/dist/**", "!**/coverage/**", "!**/*.min.js"],
+  "duplicates": {
+    "ignoreDefaults": false,
+    "ignore": ["**/*.test.*", "**/*.spec.*", "**/__tests__/**", "**/__mocks__/**"]
+  },
   "health": { "maxCrap": 1000000000, "inlineThresholdOverrides": false }
 }
 "#;
