@@ -36,7 +36,13 @@ impl Staging {
     }
 
     /// Takes the calls in the order of the text, each with the call that it was made from.
-    pub(super) fn see(&mut self, reading: &Reading, from: &Call, made: &Call, by: Starter) {
+    pub(super) fn see(
+        &mut self,
+        reading: &Reading,
+        (from, made): (&Call, &Call),
+        by: Starter,
+        is_whole: &dyn Fn(&str) -> bool,
+    ) {
         let mut call = made.clone();
         unwrap(&mut call, &mut Vec::new());
         // The shell moves only by a `cd` of its own, not by one that a program starts.
@@ -80,7 +86,7 @@ impl Staging {
                         && rest.first().is_some_and(|word| word.text == "add");
                 self.is_own |= makes && by == Starter::Shell;
                 if !(self.is_temporary || is_elsewhere || is_apart) && self.found.is_none() {
-                    self.found = everything(subcommand, rest);
+                    self.found = everything(subcommand, rest, is_whole);
                 }
             }
             _ => {}
@@ -106,7 +112,11 @@ fn is_temporary(folder: &Word) -> bool {
             .any(|start| folder.text.starts_with(start) || source.starts_with(start))
 }
 
-fn everything(subcommand: &str, words: &[Word]) -> Option<Refusal> {
+fn everything(
+    subcommand: &str,
+    words: &[Word],
+    is_whole: &dyn Fn(&str) -> bool,
+) -> Option<Refusal> {
     let first = words.first().map_or("", |word| &*word.text);
     let words = match (subcommand, first) {
         ("add" | "commit", _) => words,
@@ -161,7 +171,7 @@ fn everything(subcommand: &str, words: &[Word]) -> Option<Refusal> {
             takes = Some(name);
         }
     }
-    let every = paths.iter().find(|path| is_everything(path));
+    let every = paths.iter().find(|path| is_everything(path, is_whole));
     let every = every.map(|path| {
         if path.is_known() {
             &*path.text
@@ -187,12 +197,14 @@ fn everything(subcommand: &str, words: &[Word]) -> Option<Refusal> {
 }
 
 /// A path that names the whole folder or the whole repository.
-fn is_everything(path: &Word) -> bool {
-    let source = path.source.trim_matches('"');
+fn is_everything(path: &Word, is_whole: &dyn Fn(&str) -> bool) -> bool {
+    let source = path.source.replace('"', "");
+    let source = source.trim_end_matches(['/', '.']);
     if [
         "$PWD",
         "${PWD}",
         "$(pwd)",
+        "`pwd`",
         "$(git rev-parse --show-toplevel)",
     ]
     .contains(&source)
@@ -204,8 +216,9 @@ fn is_everything(path: &Word) -> bool {
         .strip_prefix(":(top)")
         .or_else(|| path.strip_prefix(':'))
         .map_or(path, |rest| rest.trim_start_matches('/'));
-    !path.starts_with('/')
-        && path
-            .split('/')
-            .all(|part| ["", ".", "..", "*", "**"].contains(&part))
+    if path.starts_with('/') {
+        return is_whole(path);
+    }
+    path.split('/')
+        .all(|part| ["", ".", "..", "*", "**"].contains(&part))
 }

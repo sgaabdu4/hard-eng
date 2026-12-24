@@ -74,6 +74,7 @@ enum Pick {
     Name,
     /// The children of process 1 and of the kernel: whatever lost its own parent.
     Orphans,
+    Everything,
 }
 
 /// Refuses to stop processes that are picked by their name, or as those that have no parent of their own.
@@ -88,6 +89,7 @@ pub(super) fn judge(reading: &Reading, call: &Call) -> Option<Refusal> {
     let pick = match name {
         "pkill" => picked(words),
         "killall" => Some(Pick::Name),
+        _ if names_everything(words) => Some(Pick::Everything),
         _ => {
             let mut found = words.iter();
             let found = found.find_map(|word| found_by(reading, word, call.at));
@@ -97,10 +99,18 @@ pub(super) fn judge(reading: &Reading, call: &Call) -> Option<Refusal> {
     let why = match pick {
         Pick::Name => "picks processes by their name",
         Pick::Orphans => "picks the processes of every agent whose parent has ended",
+        Pick::Everything => "picks every process of this user",
     };
     Some(Refusal::Named(format!(
         "This `{name}` {why}, so it can stop a program of another agent. Stop the program that you started by its PID: `<command> & echo $!`, then `kill <that number>`."
     )))
+}
+
+/// Whether `kill` gets the number -1 as a process, and not as its signal.
+fn names_everything(words: &[Word]) -> bool {
+    let has_signal = words.first().is_some_and(|word| word.text.starts_with('-'));
+    let mut targets = words.iter().skip(usize::from(has_signal));
+    targets.any(|word| word.text == "-1")
 }
 
 /// How `pkill` and `pgrep` pick, or none when the words give a number that only the agent has.

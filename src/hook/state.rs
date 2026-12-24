@@ -49,6 +49,11 @@ impl Slot {
         Slot::of("turn-narrowed", session.as_bytes())
     }
 
+    /// Whether one session was told that the default branch names another base branch.
+    pub(super) fn other_base(session: &str) -> Slot {
+        Slot::of("turn-other-base", session.as_bytes())
+    }
+
     /// The tree at the start of one session, and the commit after a space.
     pub(super) fn start(session: &str) -> Slot {
         Slot::of("turn-starts", session.as_bytes())

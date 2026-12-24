@@ -84,7 +84,7 @@ pub(super) fn judge(
     program: &'static str,
     words: &[Word],
     input: &[Word],
-    base: &dyn Fn() -> Option<String>,
+    base: &dyn Fn() -> Vec<String>,
 ) -> Option<Refusal> {
     let (_, at) = scan(words, BEFORE, true);
     let first = words.get(at)?;
@@ -102,11 +102,14 @@ pub(super) fn judge(
     if first.text == "repo" {
         return sync(rest, base);
     }
-    if first.text != group {
+    if first.text != group && (program, &*first.text) != ("gh", "workflow") {
         return None;
     }
     let (_, at) = scan(rest, BEFORE, true);
     let second = rest.get(at)?;
+    if first.text != group {
+        return (second.text == "disable").then(disable_refusal);
+    }
     if !second.is_known() {
         return Some(Refusal::Hidden(group_name(program)));
     }
@@ -143,7 +146,7 @@ pub(super) fn judge(
     ))
 }
 
-fn sync(words: &[Word], base: &dyn Fn() -> Option<String>) -> Option<Refusal> {
+fn sync(words: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
     let (_, at) = scan(words, BEFORE, true);
     let subcommand = words.get(at)?;
     let (arguments, _) = scan(words.get(at + 1..).unwrap_or_default(), SYNC, false);
@@ -209,6 +212,13 @@ fn rule_refusal() -> Refusal {
     )
 }
 
+fn disable_refusal() -> Refusal {
+    Refusal::Named(
+        "This turns a workflow of the host off, and its checks with it. Leave that to the person: say which workflow and why."
+            .to_owned(),
+    )
+}
+
 /// The reference or branch that the path of a write names.
 fn reference(path: &str) -> Option<String> {
     let names = segments(path);
@@ -236,7 +246,7 @@ fn api(
     program: &str,
     words: &[Word],
     input: &[Word],
-    base: &dyn Fn() -> Option<String>,
+    base: &dyn Fn() -> Vec<String>,
 ) -> Option<Refusal> {
     let (arguments, _) = scan(words, API, false);
     let mut method: Option<&str> = None;
@@ -327,6 +337,17 @@ fn api(
     if is_approval {
         let what = format!("{program} api {}", shown(&path.text));
         return Some(approve_refusal(program, &what));
+    }
+    let is_result = matches!(parts, [.., "statuses", _])
+        || matches!(parts, [.., "check-runs"] | [.., "check-runs", _]);
+    if is_result {
+        return Some(Refusal::Named(
+            "This writes the result of a check on the host by hand. Let the workflow run write it: `gh run rerun <run id>` starts it again."
+                .to_owned(),
+        ));
+    }
+    if matches!(parts, [.., "workflows", _, "disable"]) {
+        return Some(disable_refusal());
     }
     let rules = parts.contains(&"rulesets")
         || parts.contains(&"protected_branches")

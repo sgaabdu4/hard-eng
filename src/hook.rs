@@ -63,7 +63,23 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             in_background,
         } => {
             let place = guard::Place {
-                base: &|| base_branch(&project(&event).ok()?).ok().flatten(),
+                base: &|| {
+                    let Ok(root) = project(&event) else {
+                        return Vec::new();
+                    };
+                    let named = base_branch(&root).ok().flatten();
+                    let other = named.as_ref().and_then(|named| other_base(&root, named));
+                    named
+                        .into_iter()
+                        .chain(other.map(|(_, name)| name))
+                        .collect()
+                },
+                is_whole: &|path| {
+                    let holds = |root: PathBuf| {
+                        fs::canonicalize(path).is_ok_and(|path| root.starts_with(path))
+                    };
+                    project(&event).is_ok_and(holds)
+                },
                 is_project: &|| {
                     let is_in = |found| !matches!(found, Err(NoProject::Outside(_)));
                     is_in(project(&event))
@@ -260,6 +276,21 @@ fn base_branch(root: &Path) -> Result<Option<String>, String> {
     }
 }
 
+/// The default branch of the host with the base branch that it names, when hard-eng.json here names
+/// another one: a change can name its own branch, and then nothing is left to judge.
+fn other_base(root: &Path, named: &str) -> Option<(String, String)> {
+    if Project::base_branch(root) != Ok(Some(named.to_owned())) {
+        return None;
+    }
+    let default = git::origin_default(root).ok()??;
+    let rev = format!("refs/remotes/origin/{default}");
+    let file = git::file_at(root, &rev, crate::project::FILE).ok()?;
+    let text = file.and_then(|file| String::from_utf8(file).ok());
+    let there = text.and_then(|text| crate::project::named_base(&text));
+    let there = there.unwrap_or_else(|| default.clone());
+    (there != named).then_some((default, there))
+}
+
 /// Why the base commit is not known.
 enum NoBase {
     NoOrigin,
@@ -340,11 +371,11 @@ fn started_at(root: &Path, start: &str, base: &str, head: &str) -> Option<String
 
 /// The merge base before the session pushed to the base branch, which moved it onto the own commits.
 fn before_push(root: &Path, start: &str, since: Option<u64>, base: &Base) -> Option<String> {
+    // Then no push moved the base, and Git is not asked.
     if start == base.merge_base {
         return None;
     }
-    let before = git::before_push(root, &base.branch, since?, start)?;
-    git::merge_base(root, &before, &base.head).ok()
+    git::before_push(root, &base.branch, since?, start)
 }
 
 /// A digest of what failed, without the parts that vary from run to run.
@@ -525,6 +556,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         Ok(summary) if summary.passed => {
             let mut lines = state::unheard(&event.session, &summary.lines);
             lines.extend(whole.and_then(|whole| narrowed(&event.session, &whole)));
+            lines.extend(based(&event.session, &root, &found.branch));
             let told = Slot::owed(&event.session);
             match subject.owed(&summary.lines) {
                 None => told.forget(),
@@ -577,6 +609,18 @@ fn narrowed(session: &str, whole: &str) -> Option<String> {
     let told = Slot::narrowed(session);
     (told.read().is_none() && told.keep("told")).then(|| {
         format!("Hard Eng judged only what changed since the start of this session, not the commits that the branch held then. Next step: `hard-eng check --base {whole}` judges the whole branch.")
+    })
+}
+
+/// Said once, so that a change that names its own base is not read as judged whole.
+fn based(session: &str, root: &Path, named: &str) -> Option<String> {
+    let told = Slot::other_base(session);
+    if told.read().is_some() {
+        return None;
+    }
+    let (default, there) = other_base(root, named)?;
+    told.keep("told").then(|| {
+        format!("`base_branch` in hard-eng.json is `{named}`, and at `origin/{default}` it is `{there}`. This turn end judged only what differs from `{named}`. Next step: `hard-eng check --base origin/{there}` judges the rest too.")
     })
 }
 

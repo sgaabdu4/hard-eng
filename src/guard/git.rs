@@ -87,7 +87,7 @@ pub(super) fn carries_hooks_path(assignment: &Word) -> bool {
 pub(super) fn judge(
     words: &[Word],
     overridden: bool,
-    base: &dyn Fn() -> Option<String>,
+    base: &dyn Fn() -> Vec<String>,
 ) -> Option<Refusal> {
     let (options, at) = scan(words, GLOBAL, true);
     let subcommand = words.get(at)?;
@@ -244,7 +244,7 @@ fn hook_skip(subcommand: &str, words: &[Word]) -> Option<Refusal> {
     skip_refusal(subcommand, &arguments)
 }
 
-fn push(words: &[Word], base: &dyn Fn() -> Option<String>) -> Option<Refusal> {
+fn push(words: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
     let (arguments, _) = scan(words, form("push")?, false);
     if let Some(refusal) = skip_refusal("push", &arguments) {
         return Some(refusal);
@@ -335,7 +335,7 @@ fn unnamed(what: &str, delete: bool) -> Refusal {
 pub(super) fn destination(
     to: &str,
     removes: bool,
-    base: &dyn Fn() -> Option<String>,
+    base: &dyn Fn() -> Vec<String>,
 ) -> Option<Refusal> {
     if to.starts_with("refs/tags/") || to.starts_with("tags/") {
         return None;
@@ -349,7 +349,7 @@ pub(super) fn destination(
     if unclear {
         return Some(unnamed("This command", removes));
     }
-    if !matches!(branch, "main" | "master") && base().as_deref() != Some(branch) {
+    if !matches!(branch, "main" | "master") && !base().iter().any(|one| one == branch) {
         return None;
     }
     Some(Refusal::Named(if removes {
