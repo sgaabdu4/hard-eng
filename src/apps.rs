@@ -8,7 +8,7 @@ use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, TempFolder, Tool, io};
 use std::collections::BTreeMap;
 use std::fs::{self, File};
-use std::net::{Ipv4Addr, TcpListener, TcpStream, UdpSocket};
+use std::net::{Ipv4Addr, TcpStream, UdpSocket};
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{Path, PathBuf};
@@ -632,10 +632,9 @@ impl Port {
         let start = usize::try_from(work::unique() % 1_000_003).unwrap_or_default();
         for number in Self::RANGE.cycle().skip(start % count).take(count) {
             let at = (Ipv4Addr::LOCALHOST, number);
-            // On macOS a program that listens on all addresses does not stop the bind, but it answers.
+            // A listener of our own could live on in a program that starts at this moment, so only ask.
             if let Ok(claim) = UdpSocket::bind(at)
                 && TcpStream::connect(at).is_err()
-                && TcpListener::bind(at).is_ok()
             {
                 return Ok(Port {
                     number,
@@ -837,19 +836,34 @@ fn copy(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::TcpListener;
 
     #[test]
     fn a_claimed_port_goes_to_no_other_run_before_its_app_listens() -> Result<(), CheckError> {
-        let claims = (0..200)
-            .map(|_| Port::claim())
-            .collect::<Result<Vec<_>, _>>()?;
-        let numbers: std::collections::BTreeSet<u16> =
-            claims.iter().map(|port| port.number).collect();
-        assert_eq!(numbers.len(), claims.len());
-        for number in numbers {
-            assert!(Port::RANGE.contains(&number));
-            TcpListener::bind((Ipv4Addr::LOCALHOST, number)).map_err(io)?;
-        }
-        Ok(())
+        let is_done = std::sync::atomic::AtomicBool::new(false);
+        let order = std::sync::atomic::Ordering::Relaxed;
+        std::thread::scope(|scope| {
+            // A program that starts at the moment of a claim takes a copy of each open socket.
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    while !is_done.load(order) {
+                        Command::new("true").status().ok();
+                    }
+                });
+            }
+            let bound = (0..200).try_fold(Vec::new(), |mut claims, _| {
+                let port = Port::claim()?;
+                assert!(Port::RANGE.contains(&port.number));
+                TcpListener::bind((Ipv4Addr::LOCALHOST, port.number)).map_err(io)?;
+                claims.push(port);
+                Ok(claims)
+            });
+            is_done.store(true, order);
+            let numbers = |ports: &Vec<Port>| {
+                let numbers = ports.iter().map(|port| port.number);
+                numbers.collect::<std::collections::BTreeSet<u16>>().len()
+            };
+            bound.map(|ports| assert_eq!(numbers(&ports), 200))
+        })
     }
 }
