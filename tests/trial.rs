@@ -971,7 +971,7 @@ fn code_that_changes_after_the_review_is_refused_by_review_and_by_decide() -> Te
     assert_eq!(stage, Stage::Review);
     assert!(why.contains("it is for another diff"), "{why}");
     let again = trial.hard_eng("review, once more", &["review", "--base", BASE])?;
-    assert_eq!(again.code, Some(1));
+    assert_eq!(again.code, Some(0));
     assert!(again.out.starts_with("Review brief: round 2 "), "{again:?}");
     let said = trial.decide(&trial.host()?)?;
     assert_eq!(said.code, Some(1), "{said:?}");

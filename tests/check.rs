@@ -930,7 +930,7 @@ fn an_if_call_on_application_code_is_not_a_switch_off_and_a_conditional_run_form
 const PLANTED: &str = "\n// @ts-ignore\nexport const planted = 1;\n";
 
 fn assert_switch_off_at(errors: &str, file: &str, line: usize) {
-    let wanted = format!("{file}:{line} switch-off");
+    let wanted = format!("{}:{line} switch-off: ", file.replace('\t', "\\t"));
     assert!(errors.contains(&wanted), "{errors}");
 }
 
