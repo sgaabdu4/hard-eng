@@ -95,6 +95,7 @@ All else is as on the base.
 - [x] Logic: the PASS and FAIL lines say that the limit is for the gate → `tests/test_time_signal.py::test_a_gate_result_line_names_its_limit`
 - [x] Logic: the named test passes with no network, an empty uv cache and a `python3` with no PyYAML → `tests/test_debt_change.py::test_an_update_scan_that_cannot_reach_github_records_only_with_the_parents_answer`
 - [x] Logic: the note of a stopped gate prints its recent passing times, as on the base → `tests/test_gate_timeouts.py::test_a_gate_that_stops_at_its_limit_names_its_recent_passes_and_its_command`
+- [x] Regression: a run that a busy machine held back takes nothing from the runs after it, and its line names whole seconds (#1436, second reader) → `tests/test_busy_machine.py::test_a_run_that_a_busy_machine_held_back_leaves_the_rest_its_time`, `tests/test_busy_machine.py::test_a_project_after_one_that_a_busy_machine_held_back_starts`, `tests/test_busy_machine.py::test_a_gate_that_a_busy_machine_holds_back_goes_on_and_passes`; fix in `.hooks/gate_times.py`
 
 ## Baseline + execution
 

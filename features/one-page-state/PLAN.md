@@ -63,6 +63,7 @@ Authority: Autonomous — the coordinator's brief for builder "e" (the compariso
 - [x] Logic: a page with a clock, a carousel or a ticker keeps its record → `tests/test_ui_one_state_browser.py::test_ordinary_movement_keeps_its_record`
 - [x] Logic: a loaded page that still shows the held loading view ends the capture with no record → `tests/test_ui_one_state_browser.py::test_a_loaded_page_that_still_shows_the_held_loading_view_keeps_no_record`
 - [x] Logic: a loaded page that sends no data request or changed its text keeps its record → `tests/test_ui_one_state_browser.py::test_a_loaded_page_that_only_looks_like_the_held_page_keeps_its_record`
+- [x] Regression: a finished page with a painted box or a goal bar and an open live channel keeps its record (second reader) → `tests/test_ui_one_state_browser.py::test_a_finished_page_with_a_live_channel_keeps_its_record`; fix in `.hooks/ui_load_frames.py`
 - [x] the late image and font check runs after the comparison → N/A — the diff shows the order: `take` returns before `shoot_page` calls the check
 - [x] Repository context says whether the held open can make the loaded open show an error view → N/A — a finding of a fixture run, not behavior
 - [x] the guide names the way out for a page that never stays still → N/A — guide text in the browser reference of the e2e skill, not behavior
@@ -81,7 +82,7 @@ Execution: One builder. Order: this plan, the failing tests, the change, the gui
 - A poll that replaces most of the page's text with a spinner or skeleton counts as a loading view while it shows. When all 3 takes meet it, the record is refused; this depends on timing.
 - A change that comes and goes between two reads is not seen.
 - A shift that happens only after the first measure is not reported.
-- A finished page whose text equals the held page's, with a moving dot or a painted box with no text, and a data request that stays open (a long poll) is refused. A `fetch` reply that streams and has sent its headers is not an open request.
+- A finished page whose text equals the held page's, with a moving dot and a data request that stays open (a long poll) is refused. With only a painted box or a bar with a value it keeps its record and prints a note, so a still skeleton that waits for ever is kept too. A `fetch` reply that streams and has sent its headers is not an open request.
 - A loading view whose requests have all ended, such as an app between two tries, is kept as a record.
 - A loaded page with a slow poll that is open after the settle costs about 4 s more at that width.
 - A page that keeps changing is taken three times, so its capture is slower.
@@ -94,10 +95,10 @@ N/A — no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: TESTS
+Evidence: On 24 Dec 2026, on the code with the second reader's repair: the 2 cases of the live channel and the 3 cases of a loaded page in or like the held view pass. The test files that name a changed module gave 1,286 passed in the second reader's copy; one failed there and on the base, because that machine has an old Git. CI runs the whole suite.
 Time: one capture of 3 widths of a local page with 120 cards, three runs on each side on a shared machine: a still page 19.6 to 20.1 s without this change and 18.8 to 20.0 s with it; a page whose words change every 50 ms 19.7 to 21.3 s without and 26.0 to 27.5 s with it, about 6 s more for 2 more takes at each width.
 Normal pages tried: an unlike-slides carousel, typing dots, a toast every 4 s and a poll with a 0.5 s spinner with 1, 50, 120 and 400 cards each keep their record; so do static, clock, countdown, marquee, busy region, load-more line, email and frame, slow poll, data rows, retry and streamed-reply pages in a capture.
-`hook_work.py`: HOOKWORK
+`hook_work.py`: not run for this plan.
 E2E: N/A — no user journey changes; the tests drive a real browser on local pages.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
