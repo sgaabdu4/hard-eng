@@ -166,7 +166,7 @@ def tool_blocks(data: bytes, mark: bytes) -> Iterator[tuple[JsonObject, JsonObje
             continue
         try:
             entry = json.loads(raw.decode(errors="replace"))
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         message = entry.get("message") if isinstance(entry, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
@@ -182,21 +182,23 @@ def _moved_to_background(block: JsonObject) -> bool:
         content = next((b.get("text") for b in content if isinstance(b, dict)), "")
     head = str(content).partition("\n")[0]
     return head.startswith('MCP tool "') and (
-        " the background as task " in head or '" started server-side task ' in head
+        " the background as task " in head
+        or '" started server-side task ' in head
+        or '" started a task, but it was not moved to the background' in head
     )
 
 
 def last_call(data: bytes, tool: str) -> tuple[str, str, str] | None:
     """The tool's last call in a Claude Code log that has a result: when it started, when the result was written, and why that result is no reply of the tool, empty when it is one. None when no call has a result. Only the harness's call and result blocks count, never text."""
-    started: dict[object, str] = {}
+    started: dict[str, str] = {}
     found = None
     for entry, block in tool_blocks(data, tool.encode()):
         kind = (entry.get("type"), block.get("type"))
         if kind == ("assistant", "tool_use") and block.get("name") == tool:
-            started[block.get("id")] = str(entry.get("timestamp", ""))
+            started[str(block.get("id"))] = str(entry.get("timestamp", ""))
         elif (
             kind == ("user", "tool_result")
-            and (at := started.get(block.get("tool_use_id"))) is not None
+            and (at := started.get(str(block.get("tool_use_id")))) is not None
         ):
             fault = ""
             if block.get("is_error") not in (None, False):
@@ -222,6 +224,10 @@ def _model_name(name: str) -> str:
     return "".join(
         c if c.isascii() and (c.isalnum() or c == "_") else "_" for c in name
     )
+
+
+# The first millisecond of the year 9999; a later start is no time.
+LATEST_MS = 253_370_764_800_000
 
 
 def _codex_call(entry: JsonObject, tool: str) -> tuple[str, str, str] | None:
@@ -252,9 +258,9 @@ def _codex_call(entry: JsonObject, tool: str) -> tuple[str, str, str] | None:
     if not isinstance(began, int) and isinstance(took, dict):
         secs, nanos = took.get("secs"), took.get("nanos")
         if isinstance(secs, int) and isinstance(nanos, int):
-            began = int((seconds(returned) - secs - nanos / 1e9) * 1000)
+            began = int(seconds(returned) * 1000) - secs * 1000 - nanos // 1_000_000
     at = ""
-    if isinstance(began, int) and began > 0:
+    if isinstance(began, int) and 0 < began < LATEST_MS:
         at = datetime.fromtimestamp(began / 1000, UTC).isoformat(
             timespec="milliseconds"
         )
@@ -269,7 +275,7 @@ def last_codex_call(data: bytes, tool: str) -> tuple[str, str, str] | None:
             continue
         try:
             entry = json.loads(raw.decode(errors="replace"))
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict) and (call := _codex_call(entry, tool)):
             found = call
@@ -293,16 +299,18 @@ def person_in(log: Callable[[], bytes | None]) -> str | None:
 
 
 def _session_files(payload: JsonObject, session: str) -> Iterator[Path]:
-    """The transcript files of the session on this machine: any project folder beside the hook's own transcript first, then every Claude Code config folder and the Codex sessions folder."""
+    """The transcript files of the session on this machine: any project folder beside the hook's own transcript first, then every Claude Code config folder, the one of `CLAUDE_CONFIG_DIR` too, and the Codex sessions folder."""
     if len(session) != 36 or not session.replace("-", "").isalnum():
         return
     own = payload.get("transcript_path")
     here = Path(own).parent.parent if isinstance(own, str) and own else None
     home = Path.home()
+    claude = os.environ.get("CLAUDE_CONFIG_DIR")
     codex = Path(os.environ.get("CODEX_HOME") or home / ".codex") / "sessions"
     for place in (
         *((here.glob(f"*/*{session}.jsonl"),) if here else ()),
         home.glob(f".claude*/projects/*/{session}.jsonl"),
+        *((Path(claude).glob(f"projects/*/{session}.jsonl"),) if claude else ()),
         codex.rglob(f"*{session}.jsonl"),
     ):
         yield from place
