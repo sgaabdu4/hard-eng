@@ -19,7 +19,15 @@ use std::io::{self as sys, ErrorKind};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+static HAS_WAITED: AtomicBool = AtomicBool::new(false);
+
+/// Whether a job of this process had to wait for memory that other runs hold.
+pub(crate) fn has_waited() -> bool {
+    HAS_WAITED.load(Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy)]
 struct Facts {
@@ -261,6 +269,7 @@ impl Scheduler {
                 });
             }
             waiting = true;
+            HAS_WAITED.store(true, Ordering::Relaxed);
             std::thread::sleep(Duration::from_millis(100));
         }
     }
