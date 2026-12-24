@@ -1,4 +1,4 @@
-use hard_eng::deploy_start::{self, BY_BRANCH, BY_REQUEST, Judged, Project};
+use hard_eng::deploy_start::{self, BY_BRANCH, BY_REQUEST, Judged, MIXED, Project};
 use std::collections::BTreeMap;
 
 const WORKFLOW: &str = ".github/workflows/deploy.yml";
@@ -9,10 +9,14 @@ fn judged_in(files: &[(&str, &str)], base_branch: Option<&str>) -> Judged {
         .iter()
         .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
         .collect();
-    deploy_start::judge(&Project {
+    let mut judged = deploy_start::judge(&Project {
         texts: &texts,
         base_branch,
-    })
+    });
+    // tests/deploy_together.rs holds this rule.
+    judged.refused.retain(|it| it.rule != MIXED);
+    judged.unknown.retain(|it| it.rule != MIXED);
+    judged
 }
 
 /// The kinds of run that are refused, and those that are not known with a `?` before them.
