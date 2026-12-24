@@ -524,5 +524,8 @@ fn ten_places_are_named_and_the_rest_is_counted() -> Tested {
     let places = lab.brief()?.places;
     assert_eq!(places.len(), 11);
     assert_eq!(places.last().map(String::as_str), Some("and 3 more"));
+    let on_one_line = ROW.replace('\n', " ").repeat(3);
+    lab.commit(&[("src/many of [id]/ü.ts", ""), ("src/one.ts", &on_one_line)])?;
+    assert_eq!(lab.brief()?.places, ["src/one.ts:1"]);
     Ok(())
 }
