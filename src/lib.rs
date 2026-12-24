@@ -35,6 +35,7 @@ mod plain;
 pub mod plan_run;
 mod plan_text;
 mod prepared;
+mod private;
 pub mod project;
 pub mod record;
 pub mod regression;
