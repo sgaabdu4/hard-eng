@@ -7,6 +7,7 @@ import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
@@ -263,7 +264,7 @@ def test_only_the_complete_check_and_ship_ready_read_the_records(
     policy = cast(ShippingPolicy, {"delivery": [], "base": "develop"})
 
     def fetch() -> _PullRequest:
-        return cast(_PullRequest, None)
+        return cast(_PullRequest, SimpleNamespace(merged=False))
 
     ship_scope.resolve_scope(root, root / PLAN, policy, fetch, False)
     with pytest.raises(ShippingError, match="no record of this run"):

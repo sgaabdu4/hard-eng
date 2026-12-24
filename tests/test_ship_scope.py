@@ -130,3 +130,73 @@ def test_merge_checks_delivery_with_the_plan_ready_found(
         shipment.pr_url,
         "delivered",
     )
+
+
+@pytest.mark.parametrize(
+    ("delivery", "target", "fits"),
+    [
+        (False, "PR", "Merge"),
+        (True, "PR", "Deploy"),
+        (False, "Merge", ""),
+        (True, "Deploy", ""),
+        (None, "PR", ""),
+    ],
+    ids=["pr-merge", "pr-deploy", "merge", "deploy", "no-shipping-settings"],
+)
+def test_the_ready_check_prints_a_target_that_stops_before_the_merge(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    delivery: bool | None,
+    target: str,
+    fits: str,
+) -> None:
+    from change_size import deferred_stage
+
+    check: dict[str, object] = {"name": "live", "command": ["true"]}
+    root = _fixture(tmp_path, target=target, delivery=[check] if delivery else []).root
+    if delivery is None:
+        (root / "hard-eng.gates.json").write_text(
+            json.dumps({"version": 1, "packages": [], "shared": []})
+        )
+    plan = root / "PLAN.md"
+    plan.write_text(plan.read_text().replace("Verify fixture", "Check fixture"))
+    commit(root, "the task plan")
+    monkeypatch.setattr("change_size.judged_stage", Mock(return_value="Ready"))
+    assert deferred_stage(root, "main", "Ready", False, True) == ("Ready", [])
+    line = (
+        "PLAN.md: the delivery target is PR, and the shipping settings of this "
+        f"repository deliver with {fits}. ship --stage merge refuses PR. If the person "
+        f"asked for the merge, write `Delivery target: {fits}` before the review.\n"
+    )
+    assert capsys.readouterr().out == (line if fits else "")
+    for stage, quick in (("Ready", True), ("Draft", False)):
+        deferred_stage(root, "main", stage, quick, True)
+        assert capsys.readouterr().out == ""
+    git(root, "branch", "-f", "main", "HEAD")
+    deferred_stage(root, "main", "Ready", False, True)
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("stage", "named"), [("ready", False), ("merge", True), ("delivered", True)]
+)
+def test_ship_names_the_place_of_later_delivery_facts(
+    delivered_worktree: tuple[Path, shipping.Shipment],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stage: str,
+    named: bool,
+) -> None:
+    root, shipment = delivered_worktree
+    monkeypatch.setattr(ship_actions, "verify", Mock(return_value=shipment))
+    monkeypatch.setattr(ship_actions, "gh", Mock(return_value="Merged"))
+    method = "rebase" if stage == "merge" else None
+    ship_actions.run(
+        root, "PLAN.md", shipment.pr_url, stage, str(shipment.root), method
+    )
+    line = (
+        "Put later delivery facts, such as a deploy ID, a phone check or a store "
+        "review, in a comment on the merged PR. Do not change the merged plan for them."
+    )
+    assert (line in capsys.readouterr().out.splitlines()) is named
