@@ -2489,3 +2489,44 @@ fn types_job(
         evidence,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{proves, secrets_key};
+    use crate::git::Passed;
+    use crate::jobs;
+
+    fn passed(path: &str, before: &str, after: &str, commit: &str) -> Passed {
+        Passed {
+            path: path.to_owned(),
+            commit: commit.to_owned(),
+            before: vec![before.to_owned()],
+            after: after.to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_pass_of_the_secrets_holds_for_the_same_replaced_texts_and_for_none() {
+        let tree = "a".repeat(64);
+        let key = |all: &[Passed]| secrets_key(&tree, all);
+        let one = || passed("a.txt", "1", "2", "first");
+        let two = || passed("b.txt", "3", "4", "first");
+        let held = key(&[one(), two()]);
+        let is_proved = |all: &[Passed]| proves(jobs::SECRETS, &held, &key(all));
+        assert!(is_proved(&[one(), two()]));
+        assert!(is_proved(&[two(), passed("a.txt", "1", "2", "other")]));
+        assert!(is_proved(&[]));
+        for other in [
+            passed("c.txt", "1", "2", "first"),
+            passed("a.txt", "0", "2", "first"),
+            passed("a.txt", "1", "0", "first"),
+        ] {
+            assert!(!is_proved(&[other, two()]));
+        }
+        assert!(!is_proved(&[one()]));
+        assert!(!proves(jobs::SECRETS, &key(&[]), &held));
+        assert!(!proves(jobs::PACKAGES, &held, &key(&[])));
+        let elsewhere = secrets_key(&"b".repeat(64), &[]);
+        assert!(!proves(jobs::SECRETS, &held, &elsewhere));
+    }
+}
