@@ -141,9 +141,14 @@ fn is_woken(transcript: Option<&Path>) -> bool {
 
 fn session_start(event: &Event, is_new: bool) -> Option<String> {
     let root = project(event).ok()?;
-    let tree = git::TreeHasher::new(&root).hash().ok();
+    let (tree, commit) = std::thread::scope(|scope| {
+        let commit = is_new.then(|| scope.spawn(|| git::resolve(&root, "HEAD").ok()));
+        let tree = git::TreeHasher::new(&root).hash().ok();
+        (tree, commit.and_then(|commit| commit.join().ok().flatten()))
+    });
     if is_new && let Some(tree) = &tree {
-        Slot::start(&event.session).keep(tree);
+        let commit = commit.map(|commit| format!(" {commit}"));
+        Slot::start(&event.session).keep(&format!("{tree}{}", commit.unwrap_or_default()));
     }
     let base = match base_branch(&root).ok().flatten() {
         Some(branch) => format!("is `{branch}`"),
@@ -298,7 +303,8 @@ fn fetch_step(branch: &str) -> String {
     }
 }
 
-fn base_commit(root: &Path) -> Result<String, NoBase> {
+/// The merge base of the branch, and HEAD.
+fn base_commit(root: &Path) -> Result<(String, String), NoBase> {
     let fault = |error: GitError| stepped(&error.0);
     let branch = base_branch(root)?;
     let remote = branch
@@ -326,12 +332,20 @@ fn base_commit(root: &Path) -> Result<String, NoBase> {
     let head = git::resolve(root, "HEAD")
         .map_err(|error| format!("HEAD names no commit: {error}. Next step: make a commit."))?;
     let base = git::shell_word(Path::new(&format!("origin/{branch}")));
-    Ok(git::merge_base(root, &head, &remote).map_err(|error| match error {
+    let merge_base = git::merge_base(root, &head, &remote).map_err(|error| match error {
         git::MergeBaseError::Several => format!("HEAD and `origin/{branch}` have more than one merge base. Next step: commit your changes, then run `git rebase {base}`."),
         git::MergeBaseError::Git(error) => stepped(&error.0),
         _ if git::is_shallow(root) => format!("HEAD and `origin/{branch}` share no commit in this shallow clone. Next step: run `git fetch --unshallow origin`."),
         _ => format!("HEAD and `origin/{branch}` share no commit. Next step: start your branch from the base with `git switch -c <your branch> {base}`, and bring your changes to it."),
-    })?)
+    })?;
+    Ok((merge_base, head))
+}
+
+/// The commit at which the session started, when the branch held commits of its own then and HEAD still has it.
+fn started_at(root: &Path, start: &str, base: &str, head: &str) -> Option<String> {
+    let follows = |a: &str, b: &str| git::merge_base(root, a, b).is_ok_and(|found| found == a);
+    let is_held = start != base && (start == head || follows(start, head) && follows(base, start));
+    is_held.then(|| start.to_owned())
 }
 
 /// A digest of what failed, without the parts that vary from run to run.
@@ -427,7 +441,12 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     };
     progress.note(&root, None);
     let tree = git::TreeHasher::new(&root).hash().ok();
-    if tree.is_some() && Slot::start(&event.session).read() == tree {
+    let began = Slot::start(&event.session).read().unwrap_or_default();
+    let (began_tree, began_commit) = match began.split_once(' ') {
+        Some((tree, commit)) => (tree, Some(commit)),
+        None => (began.as_str(), None),
+    };
+    if tree.as_deref() == Some(began_tree) {
         return unchanged(&event.session, &root);
     }
     if let Some(work) = git::half_done(&root) {
@@ -441,8 +460,8 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         });
     }
     let tree = tree.unwrap_or_else(|| "no tree".into());
-    let base = match base_commit(&root) {
-        Ok(base) => base,
+    let (merge_base, head) = match base_commit(&root) {
+        Ok(found) => found,
         Err(NoBase::NoOrigin) => {
             return Some(Failure {
                 state: "no origin".into(),
@@ -460,6 +479,9 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
             });
         }
     };
+    let began = began_commit.and_then(|start| started_at(&root, start, &merge_base, &head));
+    let whole = began.is_some().then(|| merge_base.clone());
+    let base = began.unwrap_or(merge_base);
     progress.note(&root, Some(&base));
     let subject = Subject {
         root: &root,
@@ -490,6 +512,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     let (lines, kind) = match judged {
         Ok(summary) if summary.passed => {
             let mut lines = state::unheard(&event.session, &summary.lines);
+            lines.extend(whole.and_then(|whole| narrowed(&event.session, &whole)));
             let told = Slot::owed(&event.session);
             match subject.owed(&summary.lines) {
                 None => told.forget(),
@@ -535,6 +558,14 @@ fn unfinished(what: &str, unknown: &str, found: &[String], command: &str) -> Str
     };
     let gap = if found.is_empty() { " " } else { "" };
     format!("hard-eng check {what}{had}{gap}Next step: run `{command}`.")
+}
+
+/// Said once, so that a pass is not read as one of the whole branch.
+fn narrowed(session: &str, whole: &str) -> Option<String> {
+    let told = Slot::narrowed(session);
+    (told.read().is_none() && told.keep("told")).then(|| {
+        format!("Hard Eng judged only what changed since the start of this session, not the commits that the branch held then. Next step: `hard-eng check --base {whole}` judges the whole branch.")
+    })
 }
 
 /// Said once, so that work in another folder is not taken as checked.
