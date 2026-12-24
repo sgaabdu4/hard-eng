@@ -568,10 +568,8 @@ fn judge(
                 rule: Some(format!("test {word}: {}", case.name)),
             });
         }
-        if !end.hidden {
-            for group in &entry.test.group_ids {
-                *ran.entry(*group).or_default() += 1;
-            }
+        for group in &entry.test.group_ids {
+            *ran.entry(*group).or_default() += 1;
         }
         seen.insert(suite.clone());
         list.push(case);
