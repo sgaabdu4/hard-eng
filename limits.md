@@ -1005,3 +1005,23 @@ The others have limits:
 - A branch with a new name does not see the stop of the old name. A record of a deleted branch stays in the data folder. An open review of a branch that was amended or rebased is not told.
 - The stops are files of one user. Another program of this user can write them, and the digest shows damage only.
 - `hard-eng blocked <record file>` reads only that file. It does not compare the record with the files of now, so an old record is told as if it still holds, and a cause or a step to sign in can name a provider that is approved no longer.
+
+## Limits of a change of versions only
+
+- The review is left out only for `package.json` and the `bun.lock` at the top of the project. A new entry in a lock is new code of other people, and the job `packages` judges faults and age for that lock alone. For the other formats the answer gives only the kind for old findings, and the review stays.
+- A yes says nothing about the code of the new version. A major version is a yes too. The types and the tests of the project have to show that it still works.
+- These files are not read, and a change of one is a no: `bun.lockb`, `package-lock.json`, `yarn.lock`, `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `poetry.lock`, `Pipfile.lock` and each other file that the README does not name. A `package.json` with the field `pnpm` is read, but a change in that field is a no.
+- What an entry of a lock says about its package, such as its dependencies, its programs and its hash, is not compared with the registry. The program reads no network. The package manager refuses a wrong hash when it installs. So a new version in `bun.lock` with the hash of the old one is a yes, and the install then fails.
+- Only `bun.lock` and `deno.lock` are compared with their package files. For `pubspec.yaml`, `pyproject.toml` and `Cargo.toml` the program does not check that the lock holds what the file asks for, nor that a version of the lock is in the range. The package manager does that when it installs with a locked file.
+- A package file whose lock is of another package manager, or that has no lock, is judged alone.
+- `pubspec.lock` does not say which package needs which one. So the program cannot know why a package comes or goes, and answers no.
+- A change of `sdks` or `environment` of a Dart package, of `requires-python` or of a Rust edition is a no.
+- Known lock versions are 1 to 3 for `bun.lock`, 3 and 4 for `Cargo.lock`, 1 for `uv.lock` and 5 for `deno.lock`. A change of the lock version is a no.
+- A version of two or four numbers in a package file is a no when it changes. In a lock file a version of one or two numbers has zeros behind it. A build number after `+` has no order, so a move of the build number alone is a no.
+- A requirement of Python with an epoch or a pre-release in the form `1.0rc1` cannot be ordered, and a change of one is a no.
+- The dependency lists of `pyproject.toml` are compared in their order. A list in another order is a no when the names at one place differ.
+- In `requirements*.txt` only `==` can move, and the lines are compared in their order. Another file name, such as `constraints.txt`, is not read.
+- In the Deno settings only `imports` can move. A `scopes` entry or an import from `https:` must stay. A version that stands in source code is a change of source code.
+- `deno.lock` can hold a package of npm two times with one version and other peers. The program then answers no.
+- A comment that moves to another line, with the same text and in the same order, is not seen.
+- When `decide` cannot order or understand one value, the review stays. A no is never a finding of `check`.
