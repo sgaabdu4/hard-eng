@@ -1902,3 +1902,84 @@ int plainSwitch(Object o) { //!d-
       return 2; //!d-
   }
 }
+=== silent | $parsed('x');;await $waited();;$left(1, 2);;$out(1);;$call(null, 'a');;$arms(1, null, 5);;$picked(false);;$looped([1]);;$spun(true);;$argd(null)
+bool parsed(String text) { //!d-
+  try { //!d-
+    int.parse(text); //!d-
+    return true; //!d-
+  } on FormatException { //!d-
+    return false; //!d-
+  }
+}
+Future<bool> waited() async { //!d-
+  try { //!d-
+    await Future<void>.error('no'); //!d-
+    return true; //!d-
+  } catch (_) { //!d-
+    return false; //!d-
+  }
+}
+int left(int a, int v) { //!d-
+  if (a == 1) { //!d-
+    return 1; //!d-
+  }
+  final w = v; //!d-
+  var x = 1; //!d-
+  x = 2; //!d-
+  const limit = 3; //!d-
+  final list = const [1]; //!d-
+  return w; //!d-
+}
+void out(int a) { //!d-
+  if (a == 1) { //!d-
+    return; //!d-
+  }
+  return; //!d-
+}
+String? call(String? a, String b) => a?.replaceAll( //!d-
+  'a', //!d-
+  'b', //!d-
+);
+String? argd(String? a) => a?.replaceAll( //!d-
+  one, //!d-
+  two, //!d-
+);
+const one = 'a';
+const two = 'b';
+List<int> arms(int a, int? b, int? d) => [ //!d-
+  a == 1 //!d-
+      ? 2 //!d-
+      : 3, //!d-
+  b ?? //!d-
+      4, //!d-
+  a == 1 //!d-
+      ? 2 //!d-
+      : a, //!d-
+  a == 2 //!d-
+      ? a //!d-
+      : 3, //!d-
+  d ?? //!d-
+      a, //!d-
+];
+List<int> picked(bool on) => [ //!d-
+  if (on) //!d-
+    1, //!dd
+  if (on) //!d-
+    one.length //!dd
+  else //!d-
+    2, //!d-
+];
+int looped(List<int> l) { //!d-
+  for (final x in l) { //!d-
+    return x; //!d-
+  }
+  return 0; //!d-
+}
+void spun(bool on) { //!d-
+  while (true) { //!d-
+    if (on) { //!d-
+      break; //!d-
+    }
+    continue; //!d-
+  }
+}
