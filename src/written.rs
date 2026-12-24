@@ -1,6 +1,7 @@
 use crate::key::{Disk, Unnamed};
 use crate::work::has_modules_folder;
 use crate::{git, plain, tsc};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// What changed on the disk while the tests ran.
@@ -37,9 +38,10 @@ const TOOL_CACHES: [&str; 3] = [".cache", ".vite", ".vite-temp"];
 fn is_input(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     let name = path.rsplit('/').next().unwrap_or(&path);
-    let is_setting = [".env", "tsconfig", "jsconfig"]
-        .iter()
-        .any(|start| name.starts_with(start))
+    let is_setting = !name.ends_with(".tsbuildinfo")
+        && [".env", "tsconfig", "jsconfig"]
+            .iter()
+            .any(|start| name.starts_with(start))
         || ["package.json", "bunfig.toml", ".npmrc"].contains(&name);
     let mut parts = path.split('/').skip_while(|part| *part != "node_modules");
     let is_cache = parts.nth(1).is_some_and(|part| TOOL_CACHES.contains(&part));
@@ -50,9 +52,28 @@ pub(crate) fn judge(top: &Path, before: &Disk, after: &Disk, may_be_output: bool
     let changed = before.differences(after);
     let ignored = git::ignored(top, &changed);
     let mut read: Vec<PathBuf> = Vec::new();
+    let mut linked: BTreeSet<&str> = BTreeSet::new();
+    let mut installed: BTreeSet<(String, bool)> = BTreeSet::new();
     for disk in [before, after] {
         let (settings, links) = disk.named();
-        let links = links.filter(|link| is_input(link) || settings.contains(*link));
+        let links: Vec<&str> = links.collect();
+        linked.extend(&links);
+        for link in links.iter().filter(|link| has_modules_folder(link)) {
+            let target = top.join(link).canonicalize().ok();
+            let inside = target
+                .as_deref()
+                .and_then(|full| full.strip_prefix(top).ok());
+            let below = |folder: &str| {
+                let folder = format!("{folder}/");
+                changed.iter().any(|(path, _)| path.starts_with(&folder))
+            };
+            if let Some(folder) = inside.and_then(Path::to_str).filter(|folder| below(folder)) {
+                installed.insert((folder.to_owned(), true));
+            }
+        }
+        let links = links
+            .into_iter()
+            .filter(|link| is_input(link) || settings.contains(*link));
         for path in settings.iter().map(String::as_str).chain(links) {
             read.push(top.join(path));
             read.extend(top.join(path).canonicalize());
@@ -60,7 +81,15 @@ pub(crate) fn judge(top: &Path, before: &Disk, after: &Disk, may_be_output: bool
     }
     read.sort();
     read.dedup();
-    let is_read = |path: &str| read.binary_search(&top.join(path)).is_ok();
+    let installed: Vec<(String, bool)> = installed.into_iter().collect();
+    let installed = git::ignored(top, &installed);
+    let is_read = |path: &str| {
+        linked.contains(path)
+            || read.binary_search(&top.join(path)).is_ok()
+            || installed
+                .iter()
+                .any(|folder| Path::new(path).starts_with(folder))
+    };
     let is_output = |path: &str, is_folder: bool| {
         if is_input(path) || is_read(path) {
             return false;

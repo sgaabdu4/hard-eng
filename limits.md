@@ -448,3 +448,4 @@
 - A folder with its own `package.json` below a root that is no package is not found as a project. Its changed files are named. Run the program with `--root <folder>` for it.
 - A standalone Dart app gets only the analyzer.
 - Code that the type job judged leaves it when its lines go into a JavaScript file that another package held before, or when the settings go in one change and the code moves in a later one. The line `not judged by types` still names that package.
+- `verify` counts a test file whose name or ending has upper case letters, such as `a.test.TS`, because Bun runs it. No job of `check` judges such a file yet: a type fault or a skipped test in it is not found there. `verify` does refuse the skipped test.
