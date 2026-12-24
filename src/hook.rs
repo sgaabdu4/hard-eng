@@ -11,7 +11,7 @@ use crate::project::Project;
 use crate::tools::sha256_hex;
 use crate::work::{Found, Summary};
 use event::{Client, Event, Kind, Reply, Said, Words};
-use state::{Last, Slot, Subject};
+use state::{Last, Run, Slot, Subject};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -379,13 +379,22 @@ struct Failure {
     state: String,
     /// The state names the files.
     same_files: bool,
-    blocks: bool,
+    answer: Answer,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Answer {
+    Block,
+    TellOnce,
+    /// A check that is not a pass and was not run, so silence would read as one.
+    TellEachTime,
 }
 
 /// What a running check has told so far, for the words on a stopped one.
 #[derive(Clone, Default)]
 struct Progress {
     seen: Arc<Mutex<(Option<PathBuf>, Option<String>)>>,
+    run: Arc<Mutex<Option<Run>>>,
     found: Found,
 }
 
@@ -412,7 +421,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
                 state: format!("no project {why}"),
                 lines: vec![format!("Nothing was checked. {why}")],
                 same_files: false,
-                blocks: true,
+                answer: Answer::Block,
             });
         }
     };
@@ -428,7 +437,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
                 "Hard Eng checked nothing at this turn end: the project is in the middle of {work}. The first turn end after it is checked."
             )],
             same_files: false,
-            blocks: false,
+            answer: Answer::TellOnce,
         });
     }
     let tree = tree.unwrap_or_else(|| "no tree".into());
@@ -439,7 +448,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
                 state: "no origin".into(),
                 lines: vec![format!("Nothing was checked. {NO_ORIGIN}")],
                 same_files: false,
-                blocks: true,
+                answer: Answer::Block,
             });
         }
         Err(NoBase::Because(why)) => {
@@ -447,7 +456,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
                 state: format!("no base {tree} {why}"),
                 lines: vec![format!("Nothing was checked. {why}")],
                 same_files: true,
-                blocks: true,
+                answer: Answer::Block,
             });
         }
     };
@@ -457,7 +466,27 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         base: &base,
         tree: &tree,
     };
-    let judged = subject.judged(|| check(root.clone(), base.clone(), progress.found.clone()));
+    let mut earlier = None;
+    let judged = subject.judged(|run| {
+        earlier = run.as_ref().and_then(Run::stopped);
+        if earlier.is_some() {
+            return Err(String::new());
+        }
+        *progress.run.lock().unwrap_or_else(PoisonError::into_inner) = run;
+        check(root.clone(), base.clone(), progress.found.clone())
+    });
+    if let Some(found) = earlier {
+        let what = format!(
+            "did not finish in {} seconds at an earlier turn end with these files, so it was not started again",
+            LIMIT.as_secs()
+        );
+        return Some(Failure {
+            lines: vec![unfinished(&what, "", &found, &progress.command())],
+            state: format!("out of time {base} {tree}"),
+            same_files: false,
+            answer: Answer::TellEachTime,
+        });
+    }
     let (lines, kind) = match judged {
         Ok(summary) if summary.passed => {
             let mut lines = state::unheard(&event.session, &summary.lines);
@@ -476,7 +505,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
                 state: format!("told {}", lines.join("\n")),
                 lines,
                 same_files: false,
-                blocks: false,
+                answer: Answer::TellOnce,
             });
         }
         Ok(summary) => {
@@ -491,20 +520,21 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         lines,
         state: format!("{kind} {base} {tree} {found}"),
         same_files: true,
-        blocks: true,
+        answer: Answer::Block,
     })
 }
 
-fn unfinished(what: &str, found: &[String], command: &str) -> String {
-    if found.is_empty() {
-        return format!(
-            "hard-eng check {what}, so nothing is known about this turn end. This is not a pass. Next step: run `{command}`."
-        );
-    }
-    format!(
-        "hard-eng check {what}. This is not a pass. It had these findings by then:\n{}\nNext step: run `{command}`.",
-        found.join("\n")
-    )
+/// `unknown` ends the first sentence when no finding came in.
+fn unfinished(what: &str, unknown: &str, found: &[String], command: &str) -> String {
+    let had = match found {
+        [] => format!("{unknown}. This is not a pass."),
+        found => format!(
+            ". This is not a pass. It had these findings by then:\n{}\n",
+            found.join("\n")
+        ),
+    };
+    let gap = if found.is_empty() { " " } else { "" };
+    format!("hard-eng check {what}{had}{gap}Next step: run `{command}`.")
 }
 
 /// Said once, so that work in another folder is not taken as checked.
@@ -520,7 +550,7 @@ fn unchanged(session: &str, root: &Path) -> Option<Failure> {
             git::shown(root)
         )],
         same_files: false,
-        blocks: false,
+        answer: Answer::TellOnce,
     })
 }
 
@@ -544,25 +574,35 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
+            let is_out_of_time = fault == RecvTimeoutError::Timeout && !booking::has_waited();
             booking::stop_tools(|| worker.is_finished());
+            let run = progress.run.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(run) = run.as_ref().filter(|_| is_out_of_time) {
+                run.keep_stopped(&found);
+            }
             let what = match fault {
                 RecvTimeoutError::Timeout => {
                     format!("did not finish in {} seconds", LIMIT.as_secs())
                 }
                 RecvTimeoutError::Disconnected => "ended with a fault of its own".into(),
             };
-            return Some(Reply::Tell(unfinished(&what, &found, &progress.command())));
+            let unknown = ", so nothing is known about this turn end";
+            let line = unfinished(&what, unknown, &found, &progress.command());
+            return Some(Reply::Tell(line));
         }
     };
     let first = failure.lines.first().map_or("", String::as_str);
-    if has_helper && failure.blocks {
+    if failure.answer == Answer::TellEachTime {
+        return Some(Reply::Tell(failure.lines.join("\n")));
+    }
+    if has_helper && failure.answer == Answer::Block {
         return Some(Reply::Tell(format!(
             "hard-eng check fails while a helper of this session still works, so the turn end is not blocked: {first}"
         )));
     }
     let repeated = blocks.read().as_ref() == Some(&failure.state);
     let kept = repeated || blocks.keep(&failure.state);
-    if !failure.blocks {
+    if failure.answer == Answer::TellOnce {
         return (!repeated).then(|| Reply::Tell(failure.lines.join("\n")));
     }
     if repeated || !kept && is_continued {

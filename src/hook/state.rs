@@ -11,7 +11,7 @@ use crate::work::{self, KEPT_ENV};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
@@ -52,6 +52,11 @@ impl Slot {
     /// The result of the last turn end of one project, in any session.
     fn result(root: &Path) -> Slot {
         Slot::of("turn-results", root.as_os_str().as_encoded_bytes())
+    }
+
+    /// The last check of one project that was out of time, in any session.
+    fn stopped(root: &Path) -> Slot {
+        Slot::of("turn-stopped", root.as_os_str().as_encoded_bytes())
     }
 
     pub(super) fn read(&self) -> Option<String> {
@@ -126,6 +131,52 @@ impl Last {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct Stopped {
+    key: String,
+    finished: Option<SystemTime>,
+    found: Vec<String>,
+}
+
+/// A check with inputs that can all be named.
+#[derive(Clone)]
+pub(super) struct Run {
+    root: PathBuf,
+    tree: String,
+    key: String,
+}
+
+impl Run {
+    /// When a run of these files last wrote a record, such as a check by hand.
+    fn finished(&self) -> Option<SystemTime> {
+        let records = data_dir_from_env().ok()?.join("records").join(&self.tree);
+        let written = JOBS.iter().filter_map(|job| {
+            let record = fs::metadata(records.join(format!("{job}.json"))).ok()?;
+            record.modified().ok()
+        });
+        written.max()
+    }
+
+    pub(super) fn keep_stopped(&self, found: &[String]) {
+        let stopped = Stopped {
+            key: self.key.clone(),
+            finished: self.finished(),
+            found: found.to_vec(),
+        };
+        if let Ok(text) = serde_json::to_string(&stopped) {
+            Slot::stopped(&self.root).keep(&text);
+        }
+    }
+
+    /// The findings of an earlier check of these inputs that was out of time, with no run finished since.
+    pub(super) fn stopped(&self) -> Option<Vec<String>> {
+        let text = Slot::stopped(&self.root).read()?;
+        let stopped: Stopped = serde_json::from_str(&text).ok()?;
+        let is_same = stopped.key == self.key && stopped.finished == self.finished();
+        is_same.then_some(stopped.found)
+    }
+}
+
 /// What a check of one project reads.
 pub(super) struct Subject<'a> {
     pub root: &'a Path,
@@ -183,7 +234,7 @@ impl Subject<'_> {
     /// The result of the last turn end when its inputs were the same, and else that of `check`.
     pub(super) fn judged<E>(
         &self,
-        check: impl FnOnce() -> Result<work::Summary, E>,
+        check: impl FnOnce(Option<Run>) -> Result<work::Summary, E>,
     ) -> Result<work::Summary, E> {
         let key = self.key(false);
         if let Some(last) = Last::of(self.root)
@@ -194,7 +245,12 @@ impl Subject<'_> {
                 lines: last.lines,
             });
         }
-        let summary = check()?;
+        let run = key.clone().map(|key| Run {
+            root: self.root.to_owned(),
+            tree: self.tree.to_owned(),
+            key,
+        });
+        let summary = check(run)?;
         let findings = if summary.passed {
             Some(0)
         } else {
