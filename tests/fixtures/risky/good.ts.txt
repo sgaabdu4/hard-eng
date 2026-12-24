@@ -1,0 +1,45 @@
+import { exec } from "child_process";
+export async function a(req, db) {
+  const { name, ids } = req.query;
+  exec(`ls ${quote(name)}`);
+  exec(`ls ${+name}`);
+  exec(`ls ${FOLDERS[name]}`);
+  db.query(`SELECT a FROM t WHERE a IN (${ids.map(() => "?").join(",")})`, ids);
+  db.query(`SELECT a FROM t WHERE a IN (${ids.map((_, i) => `$${i + 1}`).join(",")})`, ids);
+  db.query(`SELECT a FROM t WHERE a IN (${Array(ids.length).fill("?")})`, ids);
+  db.query(`SELECT a FROM t WHERE a = ${+name}`);
+  db.query(`SELECT a FROM t WHERE a = ${db.escape(name)}`);
+  console.log(`select one from ${name} please`);
+  throw new Error(`select one from ${name} please`);
+}
+app.get('/', async (req, res) => {
+  const id = req.query.id;
+  await fetch(`https://api.example.com/x/${id}`);
+  await fetch(`${API_URL}/x/${id}`);
+  await fetch(`${process.env.API}/x/${id}`);
+  await fetch('/x/' + id);
+  await fetch(ADDRESS[id]);
+  await fetch(new URL('/a', req.url));
+  await fetch(API, { body: JSON.stringify(req.body) });
+  const url = req.query.url;
+  if (!ALLOWED.includes(new URL(url).hostname)) return res.status(400).json({});
+  await fetch(url);
+});
+app.get('/b', async (req, res) => {
+  const url = new URL(req.query.url);
+  if (url.hostname !== 'a.example') { return; }
+  await fetch(url);
+  const order = await find(req.params.id); res.send(order);
+  res.send({ name: req.query.name });
+  res.send(req.body);
+  res.status(200).send('ok');
+  res.json(req.query.a);
+});
+app.get('/z', async (req, res) => {
+  const url = req.query.url;
+  if (!isAllowedUrl(url)) { return; }
+  await fetch(`${url}/a`);
+  const answer = await fetch(API, { body: req.body });
+  const next = await answer.json();
+  await fetch(next.link);
+});

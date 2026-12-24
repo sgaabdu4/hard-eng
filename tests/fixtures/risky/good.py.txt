@@ -1,0 +1,26 @@
+import asyncio, subprocess
+from flask import Flask, redirect, request, url_for
+from fastapi import Depends, FastAPI
+from fastapi.responses import HTMLResponse, RedirectResponse
+app = FastAPI()
+@app.get("/go")
+def go(to: str, n: int, user: str = Depends(x)):
+    subprocess.run(["ping", to], check=True)
+    subprocess.run(["bash", "-c", f"ping {n}"], check=True)
+    subprocess.run(["bash", "-c", f"ping {user}"], check=True)
+    if not is_safe(to):
+        raise ValueError
+    return RedirectResponse(to)
+@app.get("/a")
+def a(to: str):
+    if to not in ALLOWED:
+        raise ValueError
+    HTMLResponse(render(to))
+    return RedirectResponse(to)
+@app.get("/b")
+def b(to: str):
+    return RedirectResponse(f"/users/{to}")
+@app.get("/c")
+def c(to: str):
+    redirect(url_for(to))
+    return RedirectResponse(PLACES[to])

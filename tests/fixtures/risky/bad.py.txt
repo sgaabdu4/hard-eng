@@ -1,0 +1,19 @@
+import asyncio, subprocess
+from flask import Flask, redirect, request, url_for
+from fastapi import Depends, FastAPI
+from fastapi.responses import HTMLResponse, RedirectResponse
+app = FastAPI()
+@app.get("/go")
+def go(to: str):
+    subprocess.run(["bash", "-c", f"ping {to}"], check=True)  # request-in-shell
+    return RedirectResponse(to)  # request-in-redirect
+@app.get("/a")
+async def a(to: str | None = None):
+    if not to:
+        raise ValueError
+    HTMLResponse(f"<b>{to}</b>")  # request-in-page
+    return RedirectResponse(url=to)  # request-in-redirect
+@app.get("/b")
+def b():
+    asyncio.create_subprocess_shell(f"x {request.args['h']}")  # request-in-shell
+    return redirect(request.args.get("next"))  # request-in-redirect

@@ -55,6 +55,14 @@ fn settings(lowest: Option<u32>) -> String {
     SETTINGS.replacen("[tool.ruff]\n", &format!("[tool.ruff]\n{target}"), 1)
 }
 
+/// Each file that can hold the settings of pytest beside `pyproject.toml`, with the name of its part.
+const TEST_SETTINGS: [(&str, &str); 4] = [
+    ("pytest.ini", "pytest"),
+    (".pytest.ini", "pytest"),
+    ("tox.ini", "pytest"),
+    (OLDER_MANIFEST, "tool:pytest"),
+];
+
 fn at<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> {
     let (last, folders) = path.split_last()?;
     let mut inner = table;
@@ -103,9 +111,13 @@ fn named_in(root: &Path, folder: &str) -> Result<Option<Option<u32>>, String> {
     Ok(None)
 }
 
-fn of_older_manifest(root: &Path, folder: &str) -> Result<Option<String>, String> {
-    let file = crate::graph::join(folder, OLDER_MANIFEST);
-    let Some(text) = text_of(root, &file) else {
+/// One value of a file with `[section]` lines.
+fn of_sections(
+    root: &Path,
+    file: &str,
+    (section, name): (&str, &str),
+) -> Result<Option<String>, String> {
+    let Some(text) = text_of(root, file) else {
         return Ok(None);
     };
     let mut settings = configparser::ini::Ini::new();
@@ -113,7 +125,33 @@ fn of_older_manifest(root: &Path, folder: &str) -> Result<Option<String>, String
     settings
         .read(text)
         .map_err(|error| format!("{file} cannot be read: {error}"))?;
-    let asked = settings.get("options", "python_requires");
+    Ok(settings.get(section, name))
+}
+
+/// The folders and files in which the settings of pytest say that the tests are.
+pub(super) fn test_paths(root: &Path, folder: &str) -> Option<Vec<String>> {
+    let table = manifest(root, folder).ok().flatten().unwrap_or_default();
+    let named = at(&table, &["tool", "pytest", "ini_options", "testpaths"])
+        .or_else(|| at(&table, &["tool", "pytest", "testpaths"]));
+    if let Some(list) = named.and_then(toml::Value::as_array) {
+        let paths = list.iter().filter_map(toml::Value::as_str);
+        return Some(paths.map(str::to_owned).collect());
+    }
+    let text = named.and_then(toml::Value::as_str).map(str::to_owned);
+    let text = text.or_else(|| {
+        TEST_SETTINGS.iter().find_map(|(file, section)| {
+            let file = crate::graph::join(folder, file);
+            of_sections(root, &file, (section, "testpaths"))
+                .ok()
+                .flatten()
+        })
+    });
+    Some(text?.split_whitespace().map(str::to_owned).collect())
+}
+
+fn of_older_manifest(root: &Path, folder: &str) -> Result<Option<String>, String> {
+    let file = crate::graph::join(folder, OLDER_MANIFEST);
+    let asked = of_sections(root, &file, ("options", "python_requires"))?;
     Ok(asked.filter(|asked| !asked.trim().is_empty()))
 }
 
