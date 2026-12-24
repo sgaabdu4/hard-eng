@@ -1,0 +1,138 @@
+use super::fake_host::{Reply, Seen, serve};
+use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, ground, said, stamp, text};
+use serde_json::json;
+use std::error::Error;
+use std::process::Output;
+
+fn release(version: &str, age: u64) -> serde_json::Value {
+    json!({ "tag_name": format!("hard-eng-{version}"), "draft": false, "prerelease": false, "published_at": stamp(MIDNIGHT - age * DAY) })
+}
+
+fn two(seen: &Seen, _: u16) -> Reply {
+    match seen.target.as_str() {
+        "/repos/o/he/releases/latest" => Reply::json(&release("1.2.0", 9)),
+        "/repos/o/he/releases?per_page=100&page=1" => {
+            Reply::json(&json!([release("1.2.0", 9), release("1.1.0", 40)]))
+        }
+        _ => Reply::missing(),
+    }
+}
+
+/// As the host answers for a repository with a draft alone.
+fn none(seen: &Seen, _: u16) -> Reply {
+    match seen.target.as_str() {
+        "/repos/o/he/releases?per_page=100&page=1" => {
+            let mut draft = release("1.0.0", 1);
+            draft["draft"] = json!(true);
+            Reply::json(&json!([draft]))
+        }
+        _ => Reply::missing(),
+    }
+}
+
+fn lock(linux: &str, mac: &str) -> String {
+    let digest = "a".repeat(64);
+    format!(
+        "hard-eng-lock 1\nlinux-x64 {digest} {digest} {linux}\ndarwin-arm64 {digest} {digest} {mac}\n"
+    )
+}
+
+fn of(version: &str) -> String {
+    let at = |platform: &str| {
+        format!(
+            "https://github.com/o/he/releases/download/hard-eng-{version}/hard-eng-{version}-{platform}.gz"
+        )
+    };
+    lock(&at("linux-x64"), &at("darwin-arm64"))
+}
+
+fn told(
+    ground: &Ground,
+    host: fn(&Seen, u16) -> Reply,
+) -> Result<(Output, Output), Box<dyn Error>> {
+    let host = serve(host)?;
+    let refreshed = ground
+        .command(&["refresh"], READ)?
+        .env("GITHUB_ACTIONS", "true")
+        .env("GITHUB_API_URL", host.address())
+        .env("GITHUB_TOKEN", "test-token")
+        .output()?;
+    Ok((refreshed, ground.run(&[], READ)?))
+}
+
+#[test]
+fn the_program_of_the_lock_is_judged_like_any_other_version() -> Fine {
+    let ground = ground("program")?;
+    ground.write("hard-eng.lock", &of("1.1.0"))?;
+    let (_, out) = told(&ground, two)?;
+    let wanted = "\
+overdue tool hard-eng in hard-eng.lock: 1.1.0 -> 1.2.0, due since 2026-12-18
+hard-eng.lock names hard-eng 1.1.0 of 2026-11-14, and the newest release is 1.2.0 of 2026-12-15
+hard-eng versions: by the copy of 2026-12-24: 1 overdue
+";
+    assert_eq!(text(&out.stdout), wanted, "{}", said(&out));
+
+    ground.write("hard-eng.lock", &of("1.2.0"))?;
+    let out = ground.run(&[], READ)?;
+    let wanted = "\
+hard-eng.lock names hard-eng 1.2.0 of 2026-12-15, and the newest release is 1.2.0 of 2026-12-15
+hard-eng versions: by the copy of 2026-12-24: 1 newest
+";
+    assert_eq!(text(&out.stdout), wanted, "{}", said(&out));
+    assert_eq!(out.status.code(), Some(0));
+    Ok(())
+}
+
+#[test]
+fn a_program_with_no_published_release_is_not_known_and_stops_nothing() -> Fine {
+    let ground = ground("program-none")?;
+    ground.write("hard-eng.lock", &of("1.0.0"))?;
+    // One name that is known, so that a copy is stored.
+    ground.holds(&[("a", "1.0.0")])?;
+    ground.answers("a", "1.0.0", &[("1.0.0", MIDNIGHT - 90 * DAY)])?;
+    let (refreshed, out) = told(&ground, none)?;
+    assert!(
+        said(&refreshed).contains("not known: tool hard-eng: no release is known"),
+        "{}",
+        said(&refreshed)
+    );
+    assert!(
+        said(&out).contains("not known tool hard-eng in hard-eng.lock: no release is known\n"),
+        "{}",
+        said(&out)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_lock_that_names_no_single_release_is_named_and_not_read() -> Fine {
+    let ground = ground("program-unread")?;
+    ground.holds(&[("a", "1.0.0")])?;
+    ground.answers("a", "1.0.0", &[("1.0.0", MIDNIGHT - 90 * DAY)])?;
+    told(&ground, none)?;
+    let (one, other) = (of("1.0.0"), of("1.1.0"));
+    let line = |text: &str, number: usize| text.lines().nth(number).map(str::to_owned);
+    let mixed = [line(&one, 0), line(&one, 1), line(&other, 2)]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join("\n");
+    let far = "https://far.test/hard-eng-1.0.0-linux-x64.gz";
+    for (content, why) in [
+        (mixed, "its lines name more than one release"),
+        (
+            lock(far, far),
+            "the program comes from https://far.test/hard-eng-1.0.0-linux-x64.gz, and no list of its releases is known",
+        ),
+        (
+            "hard-eng-lock 2\n".to_owned(),
+            "hard-eng.lock is refused: the first line is not 'hard-eng-lock 1'",
+        ),
+    ] {
+        ground.write("hard-eng.lock", &content)?;
+        let out = ground.run(&[], READ)?;
+        let line = format!("not read hard-eng.lock: {why}\n");
+        assert!(text(&out.stdout).contains(&line), "{line}{}", said(&out));
+    }
+    Ok(())
+}

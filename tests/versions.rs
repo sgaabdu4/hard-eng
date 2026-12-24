@@ -19,6 +19,8 @@ mod limits;
 mod move_actions;
 #[path = "versions/moves.rs"]
 mod moves;
+#[path = "versions/program.rs"]
+mod program;
 #[path = "versions/refresh.rs"]
 mod refresh;
 #[path = "versions/registry.rs"]
