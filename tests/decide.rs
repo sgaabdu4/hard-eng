@@ -2284,7 +2284,8 @@ fn a_stored_pass_that_cannot_be_removed_counts_no_more() -> Result<(), Box<dyn E
     let kept = fs::read(&code)?;
     let proofs = data.join("hard-eng/proofs");
     fs::create_dir_all(&proofs)?;
-    fs::set_permissions(&proofs, fs::Permissions::from_mode(0o555))?;
+    // As on a read-only disk, the removal is refused although no file is there.
+    fs::set_permissions(&proofs, fs::Permissions::from_mode(0o000))?;
     fs::write(&code, "changed")?;
     let failed = verify();
     fs::write(&code, &kept)?;
