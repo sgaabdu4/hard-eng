@@ -255,13 +255,15 @@ def refused_registries(output: str) -> list[str]:
 
     failed = [line for line in output.splitlines() if line.startswith("FAIL ")]
     reached = [REFUSED.match(line) for line in failed]
-    items = output.rpartition(BLOCK)[2].splitlines()[1:]
-    listed = [line[2:] for line in items if line.startswith("  ")]
+    heading, _, after = output.rpartition(BLOCK)[2].partition(":\n")
+    count = heading.strip(" ()")
+    items = after.splitlines()[: int(count) if count.isdecimal() else 0]
+    listed = [line.removeprefix("  ") for line in items]
     if not all(line.startswith(GATE) for line in listed):
         return []
     names = {found[1] for found in reached if found}
     gates = {line.removeprefix(GATE).rpartition("/")[2] for line in listed}
-    if BLOCK not in output or None in reached or gates != names:
+    if None in reached or gates != names:
         return []
     return sorted(names)
 
