@@ -706,6 +706,14 @@ fn a_value_that_the_matrix_excludes_is_no_deploy() {
         ),
         (
             "        exclude:\n          - env: production\n            os: a\n",
+            vec![DEVELOP],
+        ),
+        (
+            "        exclude:\n          - env: production\n            os: a\n          - env: production\n            os: b\n",
+            vec![],
+        ),
+        (
+            "        node: ${{ fromJSON(vars.X) }}\n        exclude:\n          - env: production\n            os: a\n",
             vec![MAYBE_DEVELOP],
         ),
         (
