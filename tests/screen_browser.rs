@@ -85,6 +85,14 @@ fn answer(mut stream: TcpStream, pages: &Pages) -> Result<(), std::io::Error> {
         line.clear();
     }
     let path = first.split(' ').nth(1).unwrap_or_default();
+    // Longer than the time for which a page counts as quiet.
+    let wait = match path.split('?').next().unwrap_or_default() {
+        "/slower.txt" => 2500,
+        "/held.txt" => 60_000,
+        _ if path.starts_with("/slow") => 800,
+        _ => 0,
+    };
+    std::thread::sleep(std::time::Duration::from_millis(wait));
     let kind = match path.rsplit_once('.') {
         Some((_, "js")) => "text/javascript",
         Some((_, "txt")) => "text/plain",
@@ -794,6 +802,9 @@ fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
     copy_tree(&data_home()?.join(name), &data.join("hard-eng").join(name))?;
     let near = folder.path().join("near");
     let start = browser_in(&near)?;
+    let home = folder.path().join("home");
+    let fonts = home.join(".config/fontconfig");
+    fs::create_dir_all(&fonts)?;
     let part = near.join("part");
     fs::write(&part, "one part")?;
     let time = fs::metadata(&part)?.modified()?;
@@ -802,6 +813,7 @@ fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
     let told = || -> Result<String, Box<dyn std::error::Error>> {
         let out = program()?
             .env("XDG_DATA_HOME", &data)
+            .env("HOME", &home)
             .args(["screen", "--base", &base, "--head", &head, "--width", "390"])
             .args(["--route", "/a", "--browser"])
             .arg(&start)
@@ -830,6 +842,12 @@ fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
                 .open(&part)?
                 .set_modified(time)?;
         }
+        let text = told()?;
+        assert!(text.contains(wanted), "{text}");
+    }
+    // #1529: another font makes each text wider, so a capture of before is no base for one of now.
+    fs::write(fonts.join("fonts.conf"), "<fontconfig></fontconfig>\n")?;
+    for wanted in [measured, stored] {
         let text = told()?;
         assert!(text.contains(wanted), "{text}");
     }
@@ -1133,6 +1151,90 @@ fn a_sign_in_counts_for_each_place_that_keeps_it_and_when_a_new_opening_still_sh
         let plan = plan(&base, &head, &[&sign_in[..], &used].concat())?;
         run(&plan, &tool()?, None).map_err(|why| format!("{kept} {why:?}"))?;
     }
+    Ok(())
+}
+
+/// #1413: each script is added by the one before it, and the last one adds the fault.
+#[test]
+fn a_page_whose_scripts_load_one_after_another_is_judged_after_the_last_one() -> Fine {
+    let next = |after: &str| {
+        Page::Shown(format!(
+            "{{{{const s=document.createElement('script');s.src='{after}';document.head.append(s)}}}}"
+        ))
+    };
+    let last = "const wide=document.createElement('div');wide.className='wide';wide.textContent='late';document.body.append(wide)";
+    let pages = |last: &str| {
+        BTreeMap::from([
+            ("/a", html("<script src='/slow1.js'></script>")),
+            ("/slow1.js", next("/slow2.js")),
+            ("/slow2.js", next("/slow3.js")),
+            ("/slow3.js", next("/slow4.js")),
+            ("/slow4.js", Page::Shown(last.to_owned())),
+        ])
+    };
+    let (base, head) = (serve(pages("1"))?, serve(pages(last))?);
+    let told = run(&plan(&base, &head, &["--route", "/a"])?, &tool()?, None);
+    let told = told.map_err(|why| format!("{why:?}"))?;
+    let lines = told.new_lines();
+    assert!(
+        matches!(lines.as_slice(), [line] if line.contains("210 px")),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
+/// A page that shows its loading view is no pass, and one whose app holds a request open needs a named element.
+#[test]
+fn a_page_is_judged_after_the_answer_that_it_waits_for() -> Fine {
+    let page = |address: &str, class: &str| {
+        html(&format!(
+            "<p id=done>ready</p><script>const end=new AbortController();fetch('/held.txt?left',{{signal:end.signal}}).catch(()=>{{}});setTimeout(()=>end.abort(),300);
+            fetch('{address}').then(()=>new Promise((next)=>setTimeout(next,200))).then(()=>fetch('/slow.txt')).then(()=>{{const wide=document.createElement('div');wide.className='{class}';wide.textContent='late';document.body.append(wide)}})</script>"
+        ))
+    };
+    let pages = |class: &str| {
+        BTreeMap::from([
+            ("/answer", page("/slower.txt", class)),
+            ("/held", page("/held.txt", class)),
+            ("/slower.txt", Page::Shown("a".into())),
+            ("/slow.txt", Page::Shown("a".into())),
+            ("/held.txt", Page::Shown("a".into())),
+        ])
+    };
+    let (base, head) = (serve(pages("a"))?, serve(pages("wide"))?);
+    let told = |words: &[&str]| -> Result<_, Box<dyn std::error::Error>> {
+        Ok(run(&plan(&base, &head, words)?, &tool()?, None))
+    };
+    let lines = told(&["--route", "/answer"])?.map(|told| told.new_lines());
+    assert!(
+        matches!(&lines, Ok(all) if matches!(all.as_slice(), [line] if line.contains("210 px"))),
+        "{lines:?}"
+    );
+    let missed = match told(&["--route", "/held"])? {
+        Err(Stopped::NotMeasured(missed)) => missed.into_iter().map(|one| one.why).collect(),
+        _ => Vec::new(),
+    };
+    let waits = Why::Unread(Unread::PageIsWaiting);
+    assert_eq!(missed, [waits.clone(), waits]);
+    let named = told(&["--route", "/held", "--see", "#done"])?;
+    assert_eq!(named.map(|told| told.new_lines()), Ok(Vec::new()));
+    Ok(())
+}
+
+/// #1347: the name of an element comes from its text, so a new title gives an old fault a new name.
+#[test]
+fn an_old_fault_stays_old_when_its_title_gets_other_words_and_a_second_one_is_new() -> Fine {
+    let card = |title: &str| format!("<section class=wide><h2>{title}</h2></section>");
+    let rows = [("/a", card("Video"), card("Full video"))];
+    let told = compared(&rows)?;
+    assert_eq!(told.new_lines(), Vec::<String>::new());
+    assert_eq!(told.judged.old_findings().len(), 1);
+    let rows = [("/a", card("Video"), card("Full video") + &card("Second"))];
+    let told = compared(&rows)?;
+    assert_eq!(
+        (told.new_lines().len(), told.judged.old_findings().len()),
+        (1, 1)
+    );
     Ok(())
 }
 

@@ -1205,6 +1205,57 @@ fn each_rare_way_to_load_a_file_owes_its_page() -> Fine {
     Ok(())
 }
 
+/// #1414: an update branch can give many files the form of a new formatter.
+#[test]
+fn a_script_that_only_gets_another_form_owes_no_picture() -> Fine {
+    let before = "import { a } from './a';\n\
+        type Kind =\n  | 'one'\n  | 'two';\n\
+        const pair = (k: Kind) => [a, k]\n\
+        // a note\n\
+        export default function Page() {\n  return <main title='x'>\n    some words <b>{pair('one')}</b>\n  </main>;\n}\n";
+    let repo = Repo::new(&[
+        ("package.json", NEXT),
+        ("app/a.ts", "export const a = 1;\n"),
+        ("app/page.tsx", before),
+    ])?;
+    let formed = "import { a } from \"./a\";\n\
+        type Kind = 'one' | 'two';\n\
+        const pair = (k: Kind) => [\n  a,\n  k,\n];\n\
+        export default function Page() {\n  return (\n    <main title=\"x\">\n      some words{\" \"}\n      <b>{pair(\"one\")}</b>\n    </main>\n  );\n}\n"
+        .replace("words{\" \"}\n      <b>", "words <b>");
+    let now = |text: &str| repo.after("", "app/page.tsx", text);
+    assert!(now(&formed)?.is_empty());
+    for (old, new) in [
+        ("words", "word"),
+        ("words <b>", "words<b>"),
+        ("words <b>", "words\n<b>"),
+        ("title=\"x\"", "title=\"y\""),
+        ("[\n  a,", "[\n  , a,"),
+        ("return (\n    <main", "return\n    (<main"),
+        ("export default", "// b note\nexport default"),
+        ("export default", "/* @jsx h */ export default"),
+        ("import { a }", "/* webpackIgnore: true */ import { a }"),
+        ("  k,\n", "  `k`,\n"),
+    ] {
+        let text = formed.replace(old, new);
+        let owed = if new.starts_with("// b note") {
+            &[][..]
+        } else {
+            &["/"]
+        };
+        assert_ne!(text, formed, "{new}");
+        assert_eq!(now(&text)?, owed, "{new}");
+    }
+    let template = formed.replace("  k,\n", "  `k  ${k}`,\n");
+    repo.reset()?;
+    repo.write("app/page.tsx", &template)?;
+    repo.git(&["commit", "--quiet", "--all", "--message", "a template"])?;
+    let base = repo.git(&["rev-parse", "HEAD"])?.trim().to_owned();
+    repo.write("app/page.tsx", &template.replace("k  $", "k $"))?;
+    assert_eq!(routes(&owed(repo.folder.path(), &base, "")?), ["/"]);
+    Ok(())
+}
+
 #[test]
 fn a_server_that_starts_through_more_steps_owes_each_page_and_a_followed_one_does_not() -> Fine {
     let scripts = r#"{"main":"server.ts","scripts":{"dev":"bun run --parallel \"dev:*\"","dev:web":"bun server.ts","shell":"sh start.sh","one":"concurrently \"bun:dev:web\"","build":"bun build src/api.ts --outdir dist","start":"bun dist/api.js","all":"make web"}}"#;

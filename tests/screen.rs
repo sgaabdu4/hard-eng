@@ -200,6 +200,43 @@ fn only_more_harm_than_the_base_is_new() {
     }
 }
 
+/// The name that the page script gives to an element: its tag and a digest of its own words.
+fn named(tag: &str, letter: char) -> String {
+    format!("{tag}-{}", letter.to_string().repeat(16))
+}
+
+/// #1347: other words in an element give it another name.
+#[test]
+fn a_finding_of_an_element_that_only_got_another_name_is_old_one_time_for_each_that_is_gone() {
+    let shown = |elements: &[&str], findings: &[(&str, Fault)]| {
+        let mut capture = capture("/a", findings);
+        capture.measured.insert("main".into(), part(elements));
+        capture
+    };
+    let (old, new) = (named("section", 'a'), named("section", 'b'));
+    let (third, other) = (named("section", 'c'), named("div", 'b'));
+    let base = shown(&[&old], &[("main", overflow(&old, 9))]);
+    let now = |elements: &[&str], findings: &[(&str, Fault)]| {
+        causes(&[shown(elements, findings)], from_ref(&base), &[])
+    };
+    let none = Ok(vec![]);
+    let one = Ok(vec![Cause::NotAtBase]);
+    assert_eq!(now(&[&new], &[("main", overflow(&new, 9))]), none);
+    // The base has one such element, so a second one is new.
+    let two = [("main", overflow(&new, 9)), ("main", overflow(&third, 9))];
+    assert_eq!(now(&[&new, &third], &two), one);
+    // The old one is still there.
+    assert_eq!(now(&[&old, &new], &[("main", overflow(&new, 9))]), one);
+    for fault in [overflow(&new, 10), overflow(&other, 9), touch(&new, 9)] {
+        assert_eq!(now(&[&new, &other], &[("main", fault)]), one);
+    }
+    let dialog = in_state("open", shown(&[&new], &[("main", overflow(&new, 9))]));
+    assert_eq!(causes(&[dialog], from_ref(&base), &[]), one);
+    let mut moved = shown(&[], &[("form", overflow(&new, 9))]);
+    moved.measured.insert("form".into(), part(&[&new]));
+    assert_eq!(causes(&[moved], from_ref(&base), &[]), one);
+}
+
 #[test]
 fn a_finding_of_another_element_part_kind_or_message_does_not_make_it_old() {
     let base = [capture(
