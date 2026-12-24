@@ -520,3 +520,10 @@
 - The workflow starts each build from its file. The download from an address is tested with a stand-in and was tried by hand on Linux only.
 - Two builds of one commit were not compared byte for byte.
 - The version is still `0.0.0` in each build, so only the SHA-256 tells two builds apart.
+- A project with no JavaScript package gets only the rules of this program, and the answer is never a pass.
+- The job `missing` names two things that a project lacks. No change is refused for them, because `check` does not run this job.
+  - `starter-readme`: one of the first five lines with text in a `README.md` is the text of a starter. The list has the starters of Flutter, Next.js, Create React App, Angular and Vite. Only the readme of the project and of a folder with a package file is read.
+  - `test-not-run`: a Python or shell test that no command file names. A workflow, a package script, a Makefile and a script are such files; a text for people is not. When one of them holds a program that finds tests itself, such as `pytest`, or a pattern such as `test_*`, no test is named, also when that command reads another folder. A test that people run by hand is named. `verify` runs the tests of JavaScript and Dart for a change, so this rule does not read them.
+- Counted on 29 real projects in December 2026, two more rules were not written:
+  - A deploy to production at each merge. Eight of the projects have no second branch and deploy from `main` on purpose, and the rule would refuse all of them. It needs a choice for each project first.
+  - A missing value in the settings of an environment. Nine projects have such files, and no value is missing in one. The other 20 have none, and nothing here asks for them.

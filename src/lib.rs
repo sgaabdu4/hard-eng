@@ -31,6 +31,7 @@ pub mod key;
 pub mod last_message;
 pub mod limits;
 pub mod merge;
+mod missing;
 pub mod origin;
 pub mod owed;
 mod own_format;

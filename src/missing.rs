@@ -1,0 +1,202 @@
+use crate::git::{self, Change};
+use crate::report::{Location, Outcome};
+use std::collections::BTreeMap;
+use std::path::Path;
+
+pub(crate) const JOB: &str = "missing";
+const README: &str = "starter-readme";
+const TEST: &str = "test-not-run";
+
+/// The start of the line in which a starter describes itself. A whole line ends with a line end here.
+const STARTERS: [&str; 9] = [
+    "A new Flutter project.\n",
+    "A new Flutter plugin project.\n",
+    "This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`]",
+    "This is a [Next.js](https://nextjs.org/) project bootstrapped with [`create-next-app`]",
+    "This project was bootstrapped with [Create React App]",
+    "This project was generated using [Angular CLI]",
+    "This project was generated with [Angular CLI]",
+    "This template provides a minimal setup to get React working in Vite",
+    "This template should help get you started developing with",
+];
+/// Only the first lines describe the project. Further down, such a line can be a word of thanks.
+const FIRST_LINES: usize = 5;
+const MANIFESTS: [&str; 5] = [
+    "Cargo.toml",
+    "deno.json",
+    "package.json",
+    "pubspec.yaml",
+    "pyproject.toml",
+];
+
+const OTHERS: [&str; 6] = [
+    "__fixtures__",
+    "fixtures",
+    "node_modules",
+    "testdata",
+    "third_party",
+    "vendor",
+];
+const AGENTS: [&str; 4] = [".agents/", ".claude/", ".codex/", ".hooks/"];
+/// Words that show a program which finds the test files itself, or a pattern of their names.
+const FINDERS: [&str; 7] = [
+    "bats", "nox", "pytest", "tox", "unittest", "test_*", "*_test",
+];
+const COMMANDS: [&str; 12] = [
+    ".gitlab-ci.yml",
+    "composer.json",
+    "deno.json",
+    "deno.jsonc",
+    "hard-eng.gates.json",
+    "noxfile.py",
+    "package.json",
+    "project.json",
+    "tasks.json",
+    "tox.ini",
+    "turbo.json",
+    "mise.toml",
+];
+/// In these parts of a `pyproject.toml` stand commands. Elsewhere `pytest` is a setting or a package.
+const TASKS: [&str; 5] = [
+    "[tool.hatch.env",
+    "[tool.pdm.scripts",
+    "[tool.poe.",
+    "[tool.taskipy.",
+    "[tool.tox",
+];
+
+/// Names what a project lacks: a readme of its own, and a command for a test.
+pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
+    let files: Vec<&str> = changes
+        .iter()
+        .filter(|change| !change.deleted && is_own(&change.path))
+        .map(|change| change.path.as_str())
+        .collect();
+    let read = |path: &str| {
+        let bytes = git::read_project_file(root, path)?;
+        String::from_utf8(bytes).ok()
+    };
+    let mut locations: Vec<Location> = files
+        .iter()
+        .filter(|path| is_main_readme(path, &files))
+        .filter_map(|path| Some(place(path, Some(starter_line(&read(path)?)?), README)))
+        .collect();
+    let tests: Vec<&str> = files
+        .iter()
+        .copied()
+        .filter(|path| is_test_name(path))
+        .filter(|path| !path.ends_with(".py") || read(path).is_some_and(|text| holds_test(&text)))
+        .collect();
+    if !tests.is_empty() {
+        let commands: BTreeMap<&str, String> = files
+            .iter()
+            .filter(|path| !is_test_name(path) && can_name_a_test(path))
+            .filter_map(|path| Some((*path, read(path)?)))
+            .collect();
+        if !commands.iter().any(|(path, text)| finds_tests(path, text)) {
+            let is_named = |test: &str| commands.values().any(|text| has_word(text, stem(test)));
+            let unrun = tests.into_iter().filter(|test| !is_named(test));
+            locations.extend(unrun.map(|test| place(test, None, TEST)));
+        }
+    }
+    if locations.is_empty() {
+        return Outcome::Pass;
+    }
+    Outcome::Findings {
+        count: locations.len(),
+        locations,
+    }
+}
+
+fn place(file: &str, line: Option<u32>, rule: &str) -> Location {
+    Location {
+        file: file.to_owned(),
+        line,
+        rule: Some(rule.to_owned()),
+    }
+}
+
+fn is_own(path: &str) -> bool {
+    !AGENTS.iter().any(|folder| path.starts_with(folder))
+        && !path.split('/').any(|part| OTHERS.contains(&part))
+}
+
+fn split(path: &str) -> (&str, &str) {
+    path.rsplit_once('/').unwrap_or(("", path))
+}
+
+fn stem(path: &str) -> &str {
+    let (_, name) = split(path);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
+
+/// The readme of the project or of one package of it.
+fn is_main_readme(path: &str, files: &[&str]) -> bool {
+    let (folder, name) = split(path);
+    name.eq_ignore_ascii_case("readme.md")
+        && (folder.is_empty()
+            || files.iter().any(|file| {
+                let (beside, name) = split(file);
+                beside == folder && MANIFESTS.contains(&name)
+            }))
+}
+
+fn starter_line(text: &str) -> Option<u32> {
+    let lines = (1..).zip(text.lines());
+    lines
+        .filter(|(_, line)| !line.trim().is_empty())
+        .take(FIRST_LINES)
+        .find(|(_, line)| {
+            let line = format!("{}\n", line.trim());
+            STARTERS.iter().any(|starter| line.starts_with(starter))
+        })
+        .map(|(number, _)| number)
+}
+
+fn is_test_name(path: &str) -> bool {
+    let (_, name) = split(path);
+    name.ends_with(".bats")
+        || [".py", ".sh"].iter().any(|ending| {
+            name.strip_suffix(ending)
+                .is_some_and(|stem| stem.starts_with("test_") || stem.ends_with("_test"))
+        })
+}
+
+fn holds_test(text: &str) -> bool {
+    text.lines().any(|line| {
+        let line = line.trim_start();
+        let line = line.strip_prefix("async ").unwrap_or(line);
+        line.starts_with("def test") || line.starts_with("class Test")
+    })
+}
+
+fn can_name_a_test(path: &str) -> bool {
+    let (_, name) = split(path);
+    let endings = [
+        ".cfg", ".js", ".mjs", ".py", ".rb", ".sh", ".toml", ".ts", ".yaml", ".yml",
+    ];
+    COMMANDS.contains(&name) || !name.contains('.') || endings.iter().any(|one| name.ends_with(one))
+}
+
+/// Whether the file can hold a command that finds test files with no name of one.
+fn finds_tests(path: &str, text: &str) -> bool {
+    let (_, name) = split(path);
+    let is_command = COMMANDS.contains(&name)
+        || !name.contains('.')
+        || [".sh", ".yaml", ".yml"]
+            .iter()
+            .any(|one| name.ends_with(one))
+        || (name == "pyproject.toml" && TASKS.iter().any(|task| text.contains(task)));
+    is_command && FINDERS.iter().any(|finder| has_word(text, finder))
+}
+
+fn has_word(text: &str, word: &str) -> bool {
+    let in_word = |one: char| one.is_ascii_alphanumeric() || one == '_';
+    text.match_indices(word).any(|(at, _)| {
+        let before = text.get(..at).and_then(|front| front.chars().next_back());
+        let after = text
+            .get(at + word.len()..)
+            .and_then(|rest| rest.chars().next());
+        !before.is_some_and(in_word) && !after.is_some_and(in_word)
+    })
+}

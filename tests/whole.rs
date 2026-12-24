@@ -135,6 +135,7 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
         "js-types",
         "secrets",
         "packages",
+        "missing",
     ];
     assert_eq!(told.report["jobs"], serde_json::json!(jobs));
     assert!(told.has("not judged: rule ui-typed-values: the project names no screen folders"));

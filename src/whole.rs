@@ -4,7 +4,7 @@ use crate::own_rules;
 use crate::report::{Location, Outcome};
 use crate::unread::Unread;
 use crate::work::{self, CheckError, RunLedger, Summary, io};
-use crate::{jobs, origin};
+use crate::{jobs, missing, origin};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -58,6 +58,8 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
             Err(error) => seen.stopped.push(format!("{}: {error}", jobs::OWN_RULES)),
         }
     }
+    let lacks = missing::job(&root, &changes);
+    ledger.outcomes.push((missing::JOB, lacks));
     for (job, outcome) in &ledger.outcomes {
         seen.add(job, outcome, &dir);
     }
