@@ -202,25 +202,15 @@ pub(super) struct Subject<'a> {
 
 impl Subject<'_> {
     /// The key of the inputs, or none when they cannot all be named. `is_strict` also judges the settings and the sources.
-    fn key(&self, is_strict: bool) -> Option<String> {
-        if origin::in_ci(&origin::current().ok()?, std::env::var_os("CI")) {
-            return None;
-        }
+    fn key(&self, dart: &[String], is_strict: bool) -> Option<String> {
         let data = data_dir_from_env().ok()?;
         let store = Store::new(store::results(&data));
-        let records = data.join("records").join(self.tree);
-        let mut dart = Vec::new();
-        for dir in crate::dart_jobs::roots(self.root).ok()? {
-            let (base, tree) = (self.base, self.tree);
-            let root = if dir.is_empty() {
-                self.root.to_owned()
-            } else {
-                self.root.join(dir)
-            };
-            let key =
-                analyzer::failure_key(self.root, &root, base, tree, &store, &records, is_strict);
-            dart.push(key?);
+        // Before the first check there is no earlier result to find, and that check reads the files beside its jobs.
+        let top = crate::git::repository(self.root).ok()?;
+        if !is_strict && Disk::is_first(&top, &store) {
+            return None;
         }
+        let records = data.join("records").join(self.tree);
         let disk = Disk::read(self.root, false, Some(&store), &[records]).ok()?;
         if is_strict {
             let loaded = work::load(self.root, self.base).ok()?;
@@ -228,11 +218,36 @@ impl Subject<'_> {
                 return None;
             }
         }
+        Some(self.named(disk.digest(), dart))
+    }
+
+    /// What the analyzer reads for each Dart package, or none when it cannot all be named or in CI.
+    fn dart(&self, is_strict: bool) -> Option<Vec<String>> {
+        if origin::in_ci(&origin::current().ok()?, std::env::var_os("CI")) {
+            return None;
+        }
+        let data = data_dir_from_env().ok()?;
+        let store = Store::new(store::results(&data));
+        let records = data.join("records").join(self.tree);
+        let (base, tree) = (self.base, self.tree);
+        let key = |dir: String| {
+            let root = if dir.is_empty() {
+                self.root.to_owned()
+            } else {
+                self.root.join(dir)
+            };
+            analyzer::failure_key(self.root, &root, base, tree, &store, &records, is_strict)
+        };
+        let roots = crate::dart_jobs::roots(self.root).ok()?;
+        roots.into_iter().map(key).collect()
+    }
+
+    fn named(&self, digest: &str, dart: &[String]) -> String {
         let kept = KEPT_ENV.map(std::env::var_os);
         let build = env!("PROGRAM_BUILD");
         let list = crate::supply::list_word();
-        let parts = (build, self.base, self.tree, disk.digest(), kept, list, dart);
-        Some(sha256_hex(format!("{parts:?}").as_bytes()))
+        let parts = (build, self.base, self.tree, digest, kept, list, dart);
+        sha256_hex(format!("{parts:?}").as_bytes())
     }
 
     /// The names of the test jobs that have no passed record for these files and this base, and the line for the person.
@@ -265,7 +280,9 @@ impl Subject<'_> {
         &self,
         check: impl FnOnce(Option<Run>) -> Result<work::Summary, E>,
     ) -> Result<work::Summary, E> {
-        let key = self.key(false);
+        // Read before the jobs also on a first run: a tool that changes later answers for no result of this one.
+        let dart = self.dart(false);
+        let key = dart.as_ref().and_then(|dart| self.key(dart, false));
         if let Some(last) = Last::of(self.root)
             && key.as_ref() == Some(&last.key)
         {
@@ -280,6 +297,9 @@ impl Subject<'_> {
             key,
         });
         let summary = check(run)?;
+        let first = || Some(self.named(Disk::first_digest(self.root)?, dart.as_ref()?));
+        let key = key.or_else(first);
+        let after = || self.key(&self.dart(true)?, true);
         let findings = if summary.passed {
             Some(0)
         } else {
@@ -287,7 +307,7 @@ impl Subject<'_> {
         };
         let slot = Slot::result(self.root);
         if let (Some(key), Some(findings)) = (key, findings)
-            && self.key(true).as_ref() == Some(&key)
+            && after().as_ref() == Some(&key)
             && let Ok(text) = serde_json::to_string(&Last {
                 key,
                 passed: summary.passed,

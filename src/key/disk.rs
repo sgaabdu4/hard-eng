@@ -15,6 +15,9 @@ pub(crate) use settings::{Packages, Verdicts, refuses_all};
 const FILE_BATCH: usize = 256;
 const READS: usize = 20;
 
+/// The checkout that `Disk::start` read, and its digest.
+static FIRST: std::sync::OnceLock<(PathBuf, String)> = std::sync::OnceLock::new();
+
 /// Says of a link that leaves the folder if its text and target path are all that counts.
 type Unread<'a> = &'a (dyn Fn(&Path) -> bool + Sync);
 
@@ -118,6 +121,46 @@ impl Index {
             prefix,
             ..Self::default()
         }
+    }
+
+    /// Every path, with the metadata of each file when there are workers.
+    fn list(
+        &mut self,
+        place: &Scope<'_>,
+        workers: usize,
+        mut validate: impl FnMut(&Path, bool) -> Result<(), Unnamed>,
+    ) -> Result<(), Unnamed> {
+        walk(place, "", &mut self.entries, workers)?;
+        for entry in &self.entries {
+            validate(Path::new(&entry.path), entry.value.starts_with("link "))?;
+        }
+        if workers > 0 && self.entries.iter().any(Entry::needs_stat) {
+            in_parallel(&mut self.entries, |entry, _| {
+                if entry.needs_stat() {
+                    entry.stat = Some(Stat::read(&place.root.join(&entry.path))?);
+                }
+                Ok(())
+            })?;
+        }
+        self.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        Ok(())
+    }
+
+    fn hash(&mut self, root: &Path, prior: &Index) -> Result<(), Unnamed> {
+        in_parallel(&mut self.entries, |entry, i| {
+            entry.hash(root, prior, i).map(|_| ())
+        })?;
+        let mut body = format!("project {:?}\n", self.prefix);
+        for entry in &self.entries {
+            body.push_str(&format!(
+                "{:?} {:?} {:?}\n",
+                entry.path,
+                entry.mode(),
+                entry.value
+            ));
+        }
+        self.digest = sha256_hex(body.as_bytes());
+        Ok(())
     }
 
     fn load(path: &Path) -> Option<Self> {
@@ -273,6 +316,88 @@ impl Disk {
         store: Option<&Store>,
         exclude: &[std::path::PathBuf],
     ) -> Result<Self, Unnamed> {
+        let place = Place::of(project, has_package, store, exclude)?;
+        Self::tree(&place.scope(), store)
+    }
+
+    /// True when `start` would read each installed file and no stored result needs that reading.
+    pub(crate) fn is_first(root: &Path, store: &Store) -> bool {
+        store.is_empty() && !store.stats(root).is_file()
+    }
+
+    /// The digest of the first reading of this process.
+    pub(crate) fn first_digest(project: &Path) -> Option<&'static str> {
+        let root = git::repository(project).ok()?;
+        let (first, digest) = FIRST.get()?;
+        (*first == root).then_some(digest)
+    }
+
+    /// The first reading of a checkout, which can take seconds, beside other work. None when it is
+    /// not the first, or when something stops it: `read` then tells what.
+    pub(crate) fn start(
+        project: &Path,
+        has_package: bool,
+        store: &Store,
+        exclude: &[std::path::PathBuf],
+    ) -> Option<std::thread::JoinHandle<Result<Self, Unnamed>>> {
+        let place = Place::of(project, has_package, Some(store), exclude).ok()?;
+        let path = store.stats(&place.root);
+        if !Self::is_first(&place.root, store) {
+            return None;
+        }
+        let started = std::time::Instant::now();
+        let mut current = Index::start(text_of(&place.prefix).ok()?.to_owned());
+        current
+            .list(&place.scope(), parallelism(), |_, _| Ok(()))
+            .ok()?;
+        // The times of a file prove later that it did not change, except for one that is new just now.
+        let (written, none) = (current.written, Index::default());
+        let root = place.root.clone();
+        in_parallel(&mut current.entries, |entry, i| {
+            let is_new = entry
+                .stat
+                .as_ref()
+                .is_some_and(|stat| !stat.stable(written));
+            if is_new {
+                entry.hash(&root, &none, i)?;
+            }
+            Ok(())
+        })
+        .ok()?;
+        Some(std::thread::spawn(move || {
+            current.hash(&place.root, &none)?;
+            current.save(&path);
+            let _ = FIRST.set((place.root.clone(), current.digest.clone()));
+            Self::of(current, None, started).with_verdicts(&place.scope())
+        }))
+    }
+}
+
+/// Where a project stands on this machine.
+struct Place {
+    root: PathBuf,
+    prefix: PathBuf,
+    checkouts: PathBuf,
+    /// A link that a tool of the project makes again by itself.
+    unread: Box<dyn Fn(&Path) -> bool + Send + Sync>,
+}
+
+impl Place {
+    fn scope(&self) -> Scope<'_> {
+        Scope {
+            root: &self.root,
+            prefix: &self.prefix,
+            checkouts: Some(self.checkouts.clone()),
+            unread: &self.unread,
+        }
+    }
+
+    fn of(
+        project: &Path,
+        has_package: bool,
+        store: Option<&Store>,
+        exclude: &[std::path::PathBuf],
+    ) -> Result<Self, Unnamed> {
         let root = git::repository(project).map_err(|e| unnamed(e.0))?;
         if exclude.iter().any(|p| p.starts_with(&root))
             || store.is_some_and(|s| s.stats(&root).starts_with(&root))
@@ -282,26 +407,47 @@ impl Disk {
         above_root(&root)?;
         let prefix = project
             .strip_prefix(&root)
-            .map_err(|_| Repair::Repository.refuse("project is outside the repository"))?;
+            .map_err(|_| Repair::Repository.refuse("project is outside the repository"))?
+            .to_owned();
         if has_package && !installed(project, &root) {
             return Err(Repair::Install.refuse("nothing is installed"));
         }
         let common = git::common_dir(project).map_err(|e| unnamed(e.0))?;
-        let place = Scope {
-            root: &root,
+        let checkouts = common.canonicalize().unwrap_or(common).join("worktrees");
+        let links = root.clone();
+        Ok(Self {
+            root,
             prefix,
-            checkouts: Some(common.canonicalize().unwrap_or(common).join("worktrees")),
-            unread: &|link| is_dart_link(&root, link),
-        };
-        Self::tree(&place, store)
+            checkouts,
+            unread: Box::new(move |link| is_dart_link(&links, link)),
+        })
+    }
+}
+
+impl Disk {
+    pub(super) fn tree(place: &Scope<'_>, store: Option<&Store>) -> Result<Self, Unnamed> {
+        Self::scan(place, store, |_, _| Ok(()))?.with_verdicts(place)
     }
 
-    pub(super) fn tree(place: &Scope<'_>, store: Option<&Store>) -> Result<Self, Unnamed> {
-        let (mut disk, entries) = Self::scan(place, store, |_, _| Ok(()))?;
-        disk.prefix = text_of(place.prefix)?.to_owned();
-        (disk.verdicts, disk.settings) = settings::verdicts(place.root, &disk.prefix, &entries)?;
-        disk.entries = entries;
-        Ok(disk)
+    fn with_verdicts(mut self, place: &Scope<'_>) -> Result<Self, Unnamed> {
+        self.prefix = text_of(place.prefix)?.to_owned();
+        (self.verdicts, self.settings) =
+            settings::verdicts(place.root, &self.prefix, &self.entries)?;
+        Ok(self)
+    }
+
+    fn of(index: Index, changed: Option<String>, started: std::time::Instant) -> Self {
+        let files = index.entries.iter().filter(|e| e.stat.is_some()).count();
+        work::stat(&format!("disk walk: {} us", started.elapsed().as_micros()));
+        Self {
+            digest: index.digest,
+            files,
+            changed,
+            prefix: String::new(),
+            verdicts: Verdicts::new(),
+            entries: index.entries,
+            settings: BTreeSet::new(),
+        }
     }
 
     /// The paths that differ, sorted, each with whether it is a folder.
@@ -381,14 +527,14 @@ impl Disk {
             unread,
             ..Scope::plain(root)
         };
-        Self::scan(&place, store, validate).map(|(disk, _)| disk.digest)
+        Self::scan(&place, store, validate).map(|disk| disk.digest)
     }
 
     fn scan(
         place: &Scope<'_>,
         store: Option<&Store>,
-        mut validate: impl FnMut(&Path, bool) -> Result<(), Unnamed>,
-    ) -> Result<(Self, Vec<Entry>), Unnamed> {
+        validate: impl FnMut(&Path, bool) -> Result<(), Unnamed>,
+    ) -> Result<Self, Unnamed> {
         let Scope { root, prefix, .. } = *place;
         let started = std::time::Instant::now();
         let path = store.map(|s| s.stats(root));
@@ -400,19 +546,7 @@ impl Disk {
             } else {
                 0
             };
-            walk(place, "", &mut current.entries, workers)?;
-            for entry in &current.entries {
-                validate(Path::new(&entry.path), entry.value.starts_with("link "))?;
-            }
-            if workers > 0 && current.entries.iter().any(Entry::needs_stat) {
-                in_parallel(&mut current.entries, |entry, _| {
-                    if entry.needs_stat() {
-                        entry.stat = Some(Stat::read(&root.join(&entry.path))?);
-                    }
-                    Ok(())
-                })?;
-            }
-            current.entries.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+            current.list(place, workers, validate)?;
             match index {
                 Some(task) => task
                     .join()
@@ -426,36 +560,13 @@ impl Disk {
         } else {
             let empty = Index::default();
             let prior = old.as_ref().unwrap_or(&empty);
-            in_parallel(&mut current.entries, |entry, i| {
-                entry.hash(root, prior, i).map(|_| ())
-            })?;
+            current.hash(root, prior)?;
             changed = old.as_ref().and_then(|last| current.changed(last));
-            let mut body = format!("project {:?}\n", current.prefix);
-            for entry in &current.entries {
-                body.push_str(&format!(
-                    "{:?} {:?} {:?}\n",
-                    entry.path,
-                    entry.mode(),
-                    entry.value
-                ));
-            }
-            current.digest = sha256_hex(body.as_bytes());
             if let Some(path) = path {
                 current.save(&path);
             }
         }
-        let files = current.entries.iter().filter(|e| e.stat.is_some()).count();
-        work::stat(&format!("disk walk: {} us", started.elapsed().as_micros()));
-        let disk = Self {
-            digest: current.digest,
-            files,
-            changed,
-            prefix: String::new(),
-            verdicts: Verdicts::new(),
-            entries: Vec::new(),
-            settings: BTreeSet::new(),
-        };
-        Ok((disk, current.entries))
+        Ok(Self::of(current, changed, started))
     }
 }
 
@@ -754,8 +865,9 @@ mod tests {
             fs::write(part(file), "{}")?;
         }
         fs::write(part("tsconfig.json"), r#"{"extends":"./base.json"}"#)?;
-        let (_, entries) = super::Disk::scan(&super::Scope::plain(&root), None, |_, _| Ok(()))
-            .map_err(|error| error.0)?;
+        let entries = super::Disk::scan(&super::Scope::plain(&root), None, |_, _| Ok(()))
+            .map_err(|error| error.0)?
+            .entries;
         let judge = || super::settings::verdicts(&root, "", &entries).err();
         assert_eq!(judge(), None);
         for file in files {
@@ -766,6 +878,46 @@ mod tests {
             fs::write(part(file), before)?;
         }
         assert_eq!(judge(), None);
+        Ok(())
+    }
+
+    #[test]
+    fn a_file_that_changes_during_the_first_reading_gets_no_digest_of_its_new_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("disk-first")?;
+        let top = folder.path().canonicalize()?;
+        let root = top.join("project");
+        fs::create_dir_all(root.join("node_modules"))?;
+        let made = crate::work::tool_command(std::path::Path::new("git"), &root)
+            .args(["init", "-q"])
+            .status()?;
+        assert!(made.success());
+        let file = |at: usize| root.join(format!("node_modules/{at}.js"));
+        for at in 0..400 {
+            fs::write(file(at), vec![b'a'; 200_000])?;
+        }
+        let whole = |store: Option<&crate::store::Store>| {
+            super::Disk::read(&root, true, store, &[]).map_err(|error| error.0)
+        };
+        let before = whole(None)?.digest;
+        // The first reading takes a file that is older than a second by its times.
+        std::thread::sleep(std::time::Duration::from_millis(2_200));
+        for turn in 0..8 {
+            let store = crate::store::Store::new(top.join(format!("data-{turn}")).join("store"));
+            let first = super::Disk::start(&root, true, &store, &[]).ok_or("no first reading")?;
+            for at in 0..400 {
+                fs::write(file(at), vec![b'b'; 200_000])?;
+            }
+            if let Ok(first) = first.join().map_err(|_| "the reading failed")? {
+                assert_eq!(first.digest, before, "turn {turn}");
+            }
+            for at in 0..400 {
+                fs::write(file(at), vec![b'a'; 200_000])?;
+            }
+            fs::create_dir_all(top.join(format!("data-{turn}/store/one")))?;
+            assert!(super::Disk::start(&root, true, &store, &[]).is_none());
+            assert_eq!(whole(Some(&store))?.digest, before);
+        }
         Ok(())
     }
 
@@ -1063,7 +1215,7 @@ mod tests {
                 cache,
                 |_, _| Ok(()),
             )
-            .map(|(disk, _)| disk.digest)
+            .map(|disk| disk.digest)
             .map_err(|e| e.0)
         };
         let first = digest("one", Some(&store))?;

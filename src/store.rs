@@ -106,6 +106,11 @@ impl Store {
             .join(sha256_hex(&place))
     }
 
+    /// True when no result is stored, so that no lookup can find one.
+    pub(crate) fn is_empty(&self) -> bool {
+        fs::read_dir(&self.dir).map_or(true, |mut entries| entries.next().is_none())
+    }
+
     pub(crate) fn save_stats(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
