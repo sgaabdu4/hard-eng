@@ -23,6 +23,21 @@ fn copies() -> std::io::Result<Vec<String>> {
 
 #[test]
 fn each_hash_releases_its_index_before_the_next_job() -> Result<(), Box<dyn Error>> {
+    if std::env::var_os("HASH_LIFETIME").is_none() {
+        let out = std::process::Command::new(std::env::current_exe()?)
+            .args([
+                "--exact",
+                &own::name(
+                    module_path!(),
+                    "each_hash_releases_its_index_before_the_next_job",
+                ),
+            ])
+            .env("HASH_LIFETIME", "1")
+            .output()?;
+        let told = String::from_utf8(out.stdout)?;
+        assert!(out.status.success() && told.contains("1 passed"), "{told}");
+        return Ok(());
+    }
     let root = scratch::scratch("hash-lifetime")?;
     let git = |args: &[&str]| {
         hard_eng::work::tool_command(Path::new("git"), &root)
