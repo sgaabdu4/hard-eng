@@ -1290,9 +1290,12 @@ fn a_test_that_cannot_load_gets_the_ignored_source_files_on_both_sides() -> Test
     let project = Project::new("plan-generated")?;
     let table = "packages/sum/generated/table.ts";
     let code = |body: &str| format!("import {{ zero }} from \"./generated/table\";\n{body}");
+    let held = "packages/sum/generated/held.ts";
+    project.commit(&[(held, "export const held = 1;\n")])?;
     project.commit(&[(".gitignore", "node_modules\ngenerated/\n.env\n")])?;
     let base = project.commit(&[(FIX, &code(&BROKEN.replace("- b", "- b + zero")))])?;
     project.commit(&[(CRITERIA, &criteria(&[total_row()])), (TEST, &plain_test())])?;
+    git(&project.top, &["rm", "-q", "--cached", held])?;
     project.commit(&[(FIX, &code(&FIXED.replace("+ b", "+ b + zero")))])?;
     let told = project.plan_from(&base, "verify")?;
     told.says(

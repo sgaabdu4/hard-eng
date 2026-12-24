@@ -9,6 +9,7 @@ use crate::test_calls::{self, Calls};
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::verify::is_test_file;
 use crate::work::{CheckError, Summary, TempFolder, Tool};
+use nix::unistd::{AccessFlags, access};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -54,7 +55,11 @@ impl Proof {
     }
 
     /// The lines of the run that proved it, while a run would get the same copies of ignored files.
+    /// A pass that a failed run cannot take away counts for nothing.
     fn stored(&self, root: &Path) -> Option<Vec<String>> {
+        if !self.can_be_taken_away() {
+            return None;
+        }
         let mut record: Value = serde_json::from_slice(&fs::read(&self.place).ok()?).ok()?;
         if record["key"] != self.key {
             return None;
@@ -64,6 +69,26 @@ impl Proof {
             return None;
         }
         serde_json::from_value(record["lines"].take()).ok()
+    }
+
+    fn can_be_taken_away(&self) -> bool {
+        let folder = self.place.parent().unwrap_or(&self.place);
+        [folder, &self.place]
+            .iter()
+            .any(|place| access(*place, AccessFlags::W_OK).is_ok())
+    }
+
+    fn take_away(&self) -> std::io::Result<()> {
+        match fs::remove_file(&self.place) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                fs::OpenOptions::new()
+                    .write(true)
+                    .truncate(true)
+                    .open(&self.place)?;
+                Ok(())
+            }
+            _ => Ok(()),
+        }
     }
 
     fn keep(&self, lines: &[String], copied: &Copied) -> std::io::Result<()> {
@@ -112,7 +137,11 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
                 }
             }
             _ => {
-                fs::remove_file(&proof.place).ok();
+                if let Err(error) = proof.take_away() {
+                    eprintln!(
+                        "hard-eng plan: the earlier pass of these files cannot be removed: {error}. It counts for nothing while the data folder is read-only. Next step: make the data folder writable, then run the same command again."
+                    );
+                }
             }
         }
     }
