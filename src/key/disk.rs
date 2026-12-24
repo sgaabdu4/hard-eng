@@ -3,6 +3,7 @@ use super::{
     unnamed, work,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ pub(crate) struct Disk {
     pub(super) changed: Option<String>,
     prefix: String,
     verdicts: Verdicts,
+    entries: Vec<Entry>,
 }
 
 #[derive(Serialize, Deserialize, PartialEq, Eq, Debug)]
@@ -293,7 +295,29 @@ impl Disk {
         let (mut disk, entries) = Self::scan(place, store, |_| Ok(()))?;
         disk.prefix = text_of(place.prefix)?.to_owned();
         disk.verdicts = settings::verdicts(place.root, &disk.prefix, &entries)?;
+        disk.entries = entries;
         Ok(disk)
+    }
+
+    /// The paths that differ, sorted.
+    pub(crate) fn differences(&self, other: &Self) -> Vec<String> {
+        let of = |disk: &Self| -> BTreeMap<String, String> {
+            let one = |entry: &Entry| {
+                (
+                    entry.path.clone(),
+                    format!("{:?} {}", entry.mode(), entry.value),
+                )
+            };
+            disk.entries.iter().map(one).collect()
+        };
+        let (before, after) = (of(self), of(other));
+        let paths: BTreeSet<&String> = before.keys().chain(after.keys()).collect();
+        let is_moved = |path: &&&String| before.get(**path) != after.get(**path);
+        paths
+            .iter()
+            .filter(is_moved)
+            .map(|path| (*path).clone())
+            .collect()
     }
 
     pub(super) fn fault(&self) -> Option<&Unnamed> {
@@ -384,6 +408,7 @@ impl Disk {
             changed,
             prefix: String::new(),
             verdicts: Verdicts::new(),
+            entries: Vec::new(),
         };
         Ok((disk, current.entries))
     }

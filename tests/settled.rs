@@ -1156,7 +1156,7 @@ fn an_edit_of_a_settings_file_during_the_test_job_gives_no_result() -> Fine {
         let out = repo.run("verify")?;
         let said = said(&out);
         assert_eq!(out.status.code(), Some(1), "{name}: {said}");
-        let why = "a file that verify reads changed during the run, so nothing was stored";
+        let why = "extra/tsconfig.json changed during the run, and verify reads it";
         assert!(said.contains(why), "{name}: {said}");
     }
     Ok(())
