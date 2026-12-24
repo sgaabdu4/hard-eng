@@ -1,0 +1,216 @@
+//! What no type job and no test job judges. A check that passes names it, so that no part of a change passes in silence.
+
+use crate::git::{self, Change};
+use crate::graph::{self, Pick};
+use crate::own_rules;
+use crate::plain;
+use crate::work::{has_modules_folder, is_own_source};
+use serde_json::Value;
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+
+pub(crate) const START: &str = "not judged by ";
+pub(crate) const UNREAD: &str = "not read: ";
+const NO_TYPES_OR_TESTS: &str = "types or tests";
+const NO_JOB: &str = "any job";
+const TYPED: [&str; 4] = ["ts", "tsx", "mts", "cts"];
+
+const LANGUAGES: [(&str, &[&str]); 16] = [
+    ("Astro", &["astro"]),
+    ("C and C++", &["c", "h", "cc", "cpp", "cxx", "hh", "hpp"]),
+    ("C#", &["cs"]),
+    ("Dart", &["dart"]),
+    ("Elixir", &["ex", "exs"]),
+    ("Go", &["go"]),
+    ("Java", &["java"]),
+    ("Kotlin", &["kt", "kts"]),
+    ("PHP", &["php"]),
+    ("Python", &["py", "pyi"]),
+    ("Ruby", &["rb"]),
+    ("Rust", &["rs"]),
+    ("Shell", &["bash", "sh", "zsh"]),
+    ("Svelte", &["svelte"]),
+    ("Swift", &["swift"]),
+    ("Vue", &["vue"]),
+];
+
+/// A picked package that holds only JavaScript and no compiler settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Untyped {
+    pub(crate) package: String,
+    files: Vec<String>,
+}
+
+/// A line that tells something and is no finding.
+pub(crate) fn is_line(line: &str) -> bool {
+    line.starts_with(START) || line.starts_with(UNREAD)
+}
+
+fn is_missing(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_err_and(|error| error.kind() == ErrorKind::NotFound)
+}
+
+fn ending(path: &str) -> &str {
+    path.rsplit_once('.').map_or("", |(_, end)| end)
+}
+
+/// Settings of an editor that ask for types in JavaScript, or that cannot tell.
+fn asks_for_types(root: &Path, file: &str) -> bool {
+    if is_missing(&root.join(file)) {
+        return false;
+    }
+    let bytes = git::read_project_file(root, file);
+    let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+        return true;
+    };
+    match plain::object(&text) {
+        Ok(fields) => {
+            let own = fields.get("compilerOptions");
+            fields.contains_key("extends")
+                || own.and_then(|own| own.get("checkJs")) == Some(&Value::Bool(true))
+        }
+        Err(_) => text.contains("checkJs") || text.contains("extends"),
+    }
+}
+
+fn is_settings(file: &str) -> bool {
+    let name = file.rsplit('/').next().unwrap_or(file);
+    name == "jsconfig.json"
+        || name.starts_with("tsconfig") && name.ends_with(".json") && !has_modules_folder(file)
+}
+
+/// The settings that a tool or an editor finds for a file of the package.
+fn has_settings_for_types(root: &Path, package: &str, listed: &BTreeSet<String>) -> bool {
+    let is_inside = |file: &str| {
+        package.is_empty()
+            || file
+                .strip_prefix(package)
+                .is_some_and(|rest| rest.starts_with('/'))
+    };
+    let above = Path::new(package).ancestors().filter_map(Path::to_str);
+    listed
+        .iter()
+        .filter(|file| is_settings(file) && is_inside(file))
+        .cloned()
+        .chain(
+            above.flat_map(|dir| {
+                ["jsconfig.json", "tsconfig.json"].map(|name| graph::join(dir, name))
+            }),
+        )
+        .any(|file| asks_for_types(root, &file))
+}
+
+pub(crate) struct Project<'a> {
+    pub(crate) root: &'a Path,
+    pub(crate) pick: &'a Pick,
+    pub(crate) packages: &'a BTreeSet<String>,
+    pub(crate) listed: &'a BTreeSet<String>,
+    pub(crate) base_files: &'a [String],
+    pub(crate) changes: &'a [Change],
+}
+
+/// A package that lost settings in this change, or got files while another one did, stays out. So a delete or a move frees nothing.
+pub(crate) fn untyped(project: &Project<'_>) -> Vec<Untyped> {
+    let root = project.root;
+    let on_disk = project
+        .base_files
+        .iter()
+        .filter(|file| is_own_source(file) && !is_missing(&root.join(file)));
+    let all: BTreeSet<&String> = project
+        .listed
+        .iter()
+        .filter(|file| is_own_source(file))
+        .chain(on_disk)
+        .collect();
+    let before: BTreeSet<&String> = project.base_files.iter().collect();
+    let lost: Vec<&str> = project
+        .changes
+        .iter()
+        .filter(|change| change.deleted && is_settings(&change.path))
+        .map(|change| change.path.as_str())
+        .collect();
+    let mut found = Vec::new();
+    for package in project.pick.packages() {
+        if !is_missing(&root.join(graph::join(package, "tsconfig.json"))) {
+            continue;
+        }
+        let owns = |file: &str| {
+            graph::owner(project.packages.iter(), file).is_some_and(|owner| owner == package)
+        };
+        let files: Vec<String> = all
+            .iter()
+            .filter(|file| owns(file))
+            .map(|file| (*file).clone())
+            .collect();
+        let is_typed = files.iter().any(|file| TYPED.contains(&ending(file)));
+        let is_new = files.iter().any(|file| !before.contains(file));
+        if is_typed
+            || !lost.is_empty() && is_new
+            || lost.iter().any(|file| owns(file))
+            || has_settings_for_types(root, package, project.listed)
+        {
+            continue;
+        }
+        found.push(Untyped {
+            package: package.to_owned(),
+            files,
+        });
+    }
+    found
+}
+
+fn places(kind: &str, files: &[&str]) -> Option<String> {
+    let first = files.first()?;
+    let word = if files.len() == 1 { "file" } else { "files" };
+    Some(format!("{} {kind} {word}, first {first}", files.len()))
+}
+
+/// One line for each language and each package. The text before the first comma stays the same while the cause does.
+pub(crate) fn lines(
+    changes: &[Change],
+    packages: &BTreeSet<String>,
+    untyped: &[Untyped],
+    is_dart_app: bool,
+) -> Vec<String> {
+    let changed = |is_one: &dyn Fn(&str) -> bool| -> Vec<&str> {
+        changes
+            .iter()
+            .map(|change| change.path.as_str())
+            .filter(|path| !has_modules_folder(path) && is_one(path))
+            .collect()
+    };
+    let mut lines = Vec::new();
+    let judged = |files: &[&str]| {
+        let is_ruled = !is_dart_app && files.iter().any(|path| own_rules::is_ruled(path));
+        if is_ruled { NO_TYPES_OR_TESTS } else { NO_JOB }
+    };
+    for (name, endings) in LANGUAGES {
+        if is_dart_app && name == "Dart" {
+            continue;
+        }
+        let files = changed(&|path| endings.contains(&ending(path)));
+        let what = judged(&files);
+        let shown = places("changed", &files);
+        lines.extend(shown.map(|shown| format!("{START}{what}: {name}, {shown}")));
+    }
+    let is_unowned =
+        |path: &str| is_own_source(path) && graph::owner(packages.iter(), path).is_none();
+    let files = changed(&is_unowned);
+    let what = judged(&files);
+    let shown = places("changed", &files);
+    lines.extend(
+        shown.map(|shown| {
+            format!("{START}{what}: JavaScript and TypeScript in no package, {shown}")
+        }),
+    );
+    for one in untyped {
+        let files: Vec<&str> = one.files.iter().map(String::as_str).collect();
+        let package = graph::shown(&one.package);
+        lines.extend(places("JavaScript", &files).map(|shown| {
+            format!("{START}types: {package} has no tsconfig.json and no TypeScript file, {shown}")
+        }));
+    }
+    lines
+}

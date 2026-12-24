@@ -2439,13 +2439,15 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         let lower = line.to_lowercase();
         let needs_modules = lower.contains("with installed packages");
         let needs_map = lower.contains("with a deploy map");
-        let needs_tsconfig = lower.contains("a tsconfig.json in each package");
+        let needs_tsconfig = lower.contains("a tsconfig.json in each typescript package");
         assert!(lower.contains("in a workspace"), "{line}");
         for kind in &kinds {
-            let expected = kind.workspace
-                && (kind.modules || !needs_modules)
-                && (kind.map || !needs_map)
-                && (kind.tsconfig || !needs_tsconfig);
+            let is_other = kind.name == "plain" && !needs_map;
+            let expected = is_other
+                || kind.workspace
+                    && (kind.modules || !needs_modules)
+                    && (kind.map || !needs_map)
+                    && (kind.tsconfig || !needs_tsconfig);
             let out = run_line(kind, command)?;
             let said = ws::text(&out.stderr);
             assert_eq!(
@@ -2454,7 +2456,7 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
                 "{command} in {}: {line}\n{said}",
                 kind.name
             );
-            if !expected && !kind.workspace {
+            if !expected && kind.name == "empty-workspace" {
                 assert!(
                     said.contains("no package was found"),
                     "{command} in {}: {said}",
@@ -2471,7 +2473,7 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         .lines()
         .find(|line| line.contains("`hard-eng check "))
         .ok_or("check line")?;
-    assert!(check_line.contains("format, lint, types and added switch-offs"));
+    assert!(check_line.contains("format, lint, types, switch-offs, rules"));
     let records = workspace.records(&["js-format", "js-lint", "js-types", "switch-offs-added"])?;
     assert_eq!(records.len(), 4, "{:?}", records.keys());
     assert_eq!(any_repository.len(), 1, "{any_repository:?}");

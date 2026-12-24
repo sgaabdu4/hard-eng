@@ -5,7 +5,7 @@ use crate::report::{self, Format, Outcome};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Job, Stamp, Summary, io};
-use crate::{booking, jobs, tools};
+use crate::{booking, jobs, tools, unjudged};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -358,6 +358,7 @@ pub(crate) fn run(
             ],
         });
     }
+    work::refuse_replaced_package(&root, &base)?;
     ledger.plan(
         &base,
         vec![jobs::Expected {
@@ -468,6 +469,7 @@ pub(crate) fn run(
         if passed { "pass" } else { "fail" },
         git::shown(&dir)
     ));
+    lines.extend(unjudged::lines(&changes, &BTreeSet::new(), &[], true));
     lines.push(ledger.finish(options, &tree).1);
     Ok(Summary { passed, lines })
 }

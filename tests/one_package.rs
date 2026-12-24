@@ -156,11 +156,10 @@ fn a_root_with_no_source_file_is_no_package() -> Tested {
     write(&repo.root, "main.py", "print(1)\n")?;
     commit(&mut repo)?;
     write(&repo.root, "main.py", "print(2)\n")?;
-    for command in ["check", "verify"] {
-        assert!(said(&repo, command, 1)?.contains("no package was found"));
-    }
+    assert!(said(&repo, "check", 0)?.contains("0 packages"));
+    assert!(said(&repo, "verify", 0)?.contains("no JavaScript package"));
     write(&repo.root, "tool.js", "export const tool = 1;\n")?;
-    assert!(!said(&repo, "check", 0)?.contains("no package was found"));
+    assert!(said(&repo, "check", 0)?.contains("1 packages"));
     commit(&mut repo)?;
     write(&repo.root, "tool.test.js", "export {};\n")?;
     commit(&mut repo)?;

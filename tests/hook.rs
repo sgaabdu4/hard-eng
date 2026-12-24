@@ -972,40 +972,47 @@ fn the_same_findings_against_another_base_block_again() -> Tested {
     Ok(())
 }
 
+const BAD_PYTHON: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
+
 #[test]
-fn a_project_that_no_check_knows_is_told_so_once_for_each_state() -> Tested {
-    let kinds: [(&str, &[(&str, &str)]); 3] = [
-        ("rust", &[("Cargo.toml", "[package]\nname = \"a\"\n")]),
-        ("python", &[("pyproject.toml", "[project]\nname = \"a\"\n")]),
-        ("tools", &[("package.json", "{\"name\": \"a\"}")]),
+fn a_passed_check_tells_once_what_it_did_not_judge() -> Tested {
+    let kinds: [(&str, &str, &str); 3] = [
+        ("rust", "Cargo.toml", "src/main.rs"),
+        ("python", "pyproject.toml", "app.py"),
+        ("tools", "package.json", "main.go"),
     ];
-    for (name, files) in kinds {
+    for (name, manifest, source) in kinds {
         let top = scratch(&format!("hook-kind-{name}"))?;
         let root = top.join("project");
         write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
-        for (file, content) in files {
-            write(&root, file, content)?;
-        }
+        write(&root, manifest, "{}\n")?;
         git(&root, &["init", "-q", "-b", "work"])?;
-        for has_base in [false, true] {
-            if has_base {
-                git(&root, &["add", "-A"])?;
-                git(&root, &["commit", "-q", "-m", "base"])?;
-                name_the_base(&root)?;
-            }
-            for client in CLIENTS {
-                let mut session = Session::new(client, &root, &top.join("data"));
-                session.id = format!("{client:?} {has_base}");
-                for change in ["one", "two"] {
-                    write(&root, "notes.txt", change)?;
-                    let told = session.told()?;
-                    assert_eq!(
-                        told,
-                        "Hard Eng has no check for a project of this kind yet, so nothing was checked. Nothing has to be changed.",
-                        "{name}"
-                    );
-                    assert_eq!(session.turn_end()?, Value::Null, "{name}");
-                }
+        git(&root, &["remote", "add", "origin", "../remote.git"])?;
+        git(&root, &["add", "-A"])?;
+        git(&root, &["commit", "-q", "-m", "base"])?;
+        name_the_base(&root)?;
+        for client in CLIENTS {
+            let session = Session::new(client, &root, &top.join("data"));
+            assert_eq!(session.turn_end()?, Value::Null, "{name}");
+            write(&root, source, "SIZE = 1\n")?;
+            let told = session.told()?;
+            assert!(told.starts_with("not judged by "), "{name}: {told}");
+            assert!(told.contains(source) && !told.contains('\n'), "{told}");
+            write(&root, &format!("more/{source}"), "SIZE = 1\n")?;
+            assert_eq!(session.turn_end()?, Value::Null, "{name}");
+            write(&root, "tool.rb", "")?;
+            let told = session.told()?;
+            assert!(told.contains("Ruby") && !told.contains(source), "{told}");
+            fs::remove_file(root.join("tool.rb"))?;
+            assert_eq!(session.turn_end()?, Value::Null, "{name}");
+            write(&root, "bad.py", BAD_PYTHON)?;
+            assert!(session.blocked()?.contains("bad.py:4"), "{name}");
+            fs::remove_file(root.join("bad.py"))?;
+            write(&root, "tool.rb", "")?;
+            assert_eq!(session.turn_end()?, Value::Null, "{name}");
+            for file in [source, "more", "tool.rb"] {
+                fs::remove_file(root.join(file))
+                    .or_else(|_| fs::remove_dir_all(root.join(file)))?;
             }
         }
     }
@@ -1022,46 +1029,33 @@ fn a_project_of_one_package_is_checked_and_its_loss_is_told() -> Tested {
     name_the_base(&root)?;
     write(&root, "index.ts", "let   b = 1;\n")?;
     let reason = Session::new(Client::Claude, &root, &data).blocked()?;
-    assert!(!reason.contains("no check"), "{reason}");
+    assert!(reason.contains("js-format"), "{reason}");
     write(&root, "package.json", "{")?;
     Session::new(Client::Codex, &root, &data).blocked()?;
     fs::remove_file(root.join("package.json"))?;
     let reason = Session::new(Client::Claude, &root, &data).blocked()?;
-    assert!(reason.contains("no longer of a kind"), "{reason}");
+    assert!(reason.contains("no package was found"), "{reason}");
     Ok(())
 }
 
 #[test]
-fn a_change_that_takes_the_check_away_blocks_once_in_a_session_and_says_so() -> Tested {
-    let tools = "{\"devDependencies\": {\"husky\": \"9.0.0\"}}";
-    let gone = "With this change the project is no longer of a kind that Hard Eng checks, so nothing was checked.";
-    for (name, file, content) in [
-        ("dart", "pubspec.yaml", "name: app\n"),
-        ("workspace", "package.json", "{\"workspaces\": [\"a\"]}"),
-    ] {
-        let (root, data) = plain(&format!("hook-gone-{name}"))?;
-        fs::remove_file(root.join("package.json"))?;
-        write(&root, file, content)?;
-        git(&root, &["add", "-A"])?;
-        git(&root, &["commit", "-q", "-m", "kind"])?;
-        name_the_base(&root)?;
-        write(&root, "package.json", tools)?;
-        for client in CLIENTS {
-            let session = Session::new(client, &root, &data);
-            let reason = session.blocked()?;
-            assert!(reason.starts_with(gone), "{name}: {reason}");
-            for change in ["one", "two"] {
-                write(&root, "note.txt", change)?;
-                assert_eq!(session.told()?, gone, "{name}");
-            }
-            fs::remove_file(root.join("note.txt"))?;
-        }
-        git(&root, &["add", "-A"])?;
-        git(&root, &["commit", "-q", "-m", "tools"])?;
-        name_the_base(&root)?;
-        write(&root, "note.txt", "after")?;
-        let told = Session::new(Client::Codex, &root, &data).told()?;
-        assert!(told.starts_with("Hard Eng has no check"), "{name}: {told}");
+fn a_dart_app_that_gets_a_package_json_of_tools_blocks() -> Tested {
+    let (root, data) = plain("hook-gone-dart")?;
+    fs::remove_file(root.join("package.json"))?;
+    write(&root, "pubspec.yaml", "name: app\n")?;
+    write(&root, "lib/main.dart", "void main() {}\n")?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "app"])?;
+    name_the_base(&root)?;
+    write(&root, "package.json", "{\"private\": true}")?;
+    for client in CLIENTS {
+        let session = Session::new(client, &root, &data);
+        let reason = session.blocked()?;
+        assert!(
+            reason.contains("the root is no Dart app any more"),
+            "{reason}"
+        );
+        assert!(reason.contains("Next step: "), "{reason}");
     }
     Ok(())
 }
@@ -1078,12 +1072,17 @@ fn a_broken_workspace_still_blocks() -> Tested {
         ("a list", Some("[]")),
         ("no match", Some("{\"workspaces\": [\"none/*\"]}")),
         ("empty", Some("{\"workspaces\": []}")),
-        ("the field is gone", Some("{\"name\": \"root\"}")),
         ("the file is gone", None),
     ] {
         match content {
             Some(content) => write(&root, "package.json", content)?,
-            None => fs::remove_file(root.join("package.json"))?,
+            None => {
+                write(&root, "a/index.js", "export const a = 1;\n")?;
+                git(&root, &["add", "-A"])?;
+                git(&root, &["commit", "-q", "-m", "source"])?;
+                name_the_base(&root)?;
+                fs::remove_file(root.join("package.json"))?;
+            }
         }
         session.id = name.into();
         let reply = session.turn_end()?;
@@ -1108,7 +1107,7 @@ fn a_broken_workspace_still_blocks() -> Tested {
     git(&root, &["commit", "-q", "-a", "-m", "empty"])?;
     name_the_base(&root)?;
     let session = Session::new(Client::Codex, &root, &data);
-    session.told()?;
+    assert_eq!(session.turn_end()?, Value::Null);
     write(&root, "pubspec.yaml", "name: app\n")?;
     write(&root, "lib/main.dart", "void main() {}\n")?;
     let reply = session.turn_end()?;

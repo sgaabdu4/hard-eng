@@ -1,0 +1,447 @@
+//! A project with no JavaScript package, and a package with no compiler settings. What no job judges is named.
+
+mod scratch;
+mod support;
+mod ws;
+
+use hard_eng::record::Outcome;
+use std::collections::BTreeSet;
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use support::write;
+use ws::{Repo, git, text};
+
+type Tested = Result<(), Box<dyn Error>>;
+
+fn project(name: &str, files: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
+    let top = scratch::scratch(name)?;
+    let mut repo = Repo {
+        root: top.join("project"),
+        records: top.join("records"),
+        xdg: top.join("xdg"),
+        base: String::new(),
+    };
+    fs::create_dir_all(&repo.root)?;
+    git(&repo.root, &["init", "-q"])?;
+    for (file, content) in files {
+        write(&repo.root, file, content)?;
+    }
+    commit(&mut repo)?;
+    Ok(repo)
+}
+
+fn commit(repo: &mut Repo) -> Tested {
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "--allow-empty", "-m", "base"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(())
+}
+
+fn said(repo: &Repo, command: &str, code: i32) -> Result<String, Box<dyn Error>> {
+    let out = repo.run(command)?;
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(code), "{command}: {said}");
+    Ok(said)
+}
+
+fn jobs(repo: &Repo) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let out = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
+    let value: serde_json::Value = serde_json::from_slice(&out.stdout)?;
+    let all = value["jobs"].as_array().ok_or("jobs")?;
+    let names = all.iter().filter_map(|item| item["job"].as_str());
+    Ok(names.map(str::to_owned).collect())
+}
+
+fn join(dir: &str, file: &str) -> String {
+    format!("{dir}/{file}")
+}
+
+fn names<const N: usize>(all: [&str; N]) -> BTreeSet<String> {
+    all.map(str::to_owned).into()
+}
+
+const BAD: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
+const GOOD: &str = "def valid(text):\n    return bool(text)\n";
+
+#[test]
+fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tested {
+    let repo = project("other-python", &[("pyproject.toml", "[project]\n")])?;
+    write(&repo.root, "app.py", BAD)?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(
+        heard.contains("app.py:4 hot-path-regex-in-function"),
+        "{heard}"
+    );
+    assert!(
+        heard.contains("not judged by types or tests: Python, 1 changed file, first app.py"),
+        "{heard}"
+    );
+    write(&repo.root, "app.py", GOOD)?;
+    write(&repo.root, "lib/more.py", GOOD)?;
+    write(&repo.root, "src/main.rs", "fn main() {}\n")?;
+    write(&repo.root, "Sources/App.swift", "let size = 1\n")?;
+    write(&repo.root, "main.go", "package main\n")?;
+    write(&repo.root, "node_modules/a/a.rb", "")?;
+    let owed = said(&repo, "verify", 0)?;
+    assert!(owed.contains("no test ran, because the project has no JavaScript package"));
+    assert!(
+        owed.contains("own-rules (no-record) run hard-eng check"),
+        "{owed}"
+    );
+    let heard = said(&repo, "check", 0)?;
+    for line in [
+        "types or tests: Python, 2 changed files, first app.py",
+        "types or tests: Rust, 1 changed file, first src/main.rs",
+        "types or tests: Swift, 1 changed file, first Sources/App.swift",
+        "any job: Go, 1 changed file, first main.go",
+    ] {
+        assert!(
+            heard.contains(&format!("\nnot judged by {line}\n")),
+            "{heard}"
+        );
+    }
+    assert!(!heard.contains("Ruby") && !heard.contains("JavaScript"));
+    let owed = said(&repo, "verify", 0)?;
+    assert!(
+        owed.contains("\n2 passed here, 0 failed, 0 owed\n"),
+        "{owed}"
+    );
+    assert_eq!(jobs(&repo)?, names(["own-rules", "switch-offs-added"]));
+    fs::remove_dir_all(&repo.records)?;
+    said(&repo, "check", 0)?;
+    let records = repo.records(&["own-rules", "js-types", "js-test"])?;
+    let kept: Vec<_> = records
+        .iter()
+        .map(|(job, one)| (job, &one.result))
+        .collect();
+    assert_eq!(kept, [(&"own-rules".to_owned(), &Outcome::Success)]);
+
+    write(
+        &repo.root,
+        "hard-eng.json",
+        "{\"schema_version\": 1, \"deploy_units\": [{\"name\": \"api\", \"path\": \"api\"}]}",
+    )?;
+    let units = ws::hard_eng(&repo.root, &["units", "--base", &repo.base])?;
+    assert!(text(&units.stdout).contains("\"api\""), "{units:?}");
+    Ok(())
+}
+
+#[test]
+fn a_deleted_file_is_named_too() -> Tested {
+    let repo = project("other-deleted", &[("test_app.py", GOOD)])?;
+    fs::remove_file(repo.root.join("test_app.py"))?;
+    let heard = said(&repo, "check", 0)?;
+    assert!(
+        heard.contains("Python, 1 changed file, first test_app.py"),
+        "{heard}"
+    );
+    Ok(())
+}
+
+#[test]
+fn script_with_no_package_gets_format_and_lint_and_is_named() -> Tested {
+    let repo = project(
+        "other-script",
+        &[
+            ("web/package.json", "{}\n"),
+            ("web/bunfig.toml", "[test]\n"),
+        ],
+    )?;
+    write(&repo.root, "web/app.js", "export const   a = 1;\n")?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(heard.contains("web/app.js format"), "{heard}");
+    write(&repo.root, "web/app.js", "export const a = 1;\n")?;
+    let heard = said(&repo, "check", 0)?;
+    assert!(
+        heard.contains("not judged by types or tests: JavaScript and TypeScript in no package, 1 changed file, first web/app.js"),
+        "{heard}"
+    );
+    assert!(
+        heard.contains("\nnot read: web/bunfig.toml, 0 more, because a bunfig.toml counts only")
+    );
+    let wanted = names(["js-format", "js-lint", "own-rules", "switch-offs-added"]);
+    assert_eq!(jobs(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
+fn a_package_that_goes_away_leaves_no_source_behind() -> Tested {
+    let start = [
+        ("package.json", "{\"name\": \"a\"}\n"),
+        ("src/a.js", "export const a = 1;\n"),
+        ("src/a.test.js", "export {};\n"),
+        ("main.py", GOOD),
+    ];
+    let repo = project("other-gone", &start)?;
+    fs::remove_file(repo.root.join("package.json"))?;
+    for command in ["check", "verify"] {
+        assert!(said(&repo, command, 1)?.contains("no package was found"));
+    }
+    write(&repo.root, ".gitignore", "src\n")?;
+    git(&repo.root, &["rm", "-r", "-q", "--cached", "src"])?;
+    assert!(said(&repo, "check", 1)?.contains("no package was found"));
+    fs::remove_dir_all(repo.root.join("src"))?;
+    assert!(said(&repo, "check", 0)?.contains("0 packages"));
+    said(&repo, "verify", 0)?;
+
+    let broken = project(
+        "other-broken",
+        &[("package.json", "{\"workspaces\": [\"none/*\"]}\n")],
+    )?;
+    write(&broken.root, "main.py", GOOD)?;
+    assert!(said(&broken, "check", 1)?.contains("no package was found"));
+    Ok(())
+}
+
+const LOST_APP: &str = "the root is no Dart app any more";
+
+fn dart_app(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let app = [
+        ("pubspec.yaml", "name: a\n"),
+        ("lib/a.dart", "void a() {}\n"),
+    ];
+    project(name, &app)
+}
+
+fn check_with_dart(repo: &Repo, code: i32) -> Result<String, Box<dyn Error>> {
+    let sdk = repo.root.with_file_name("sdk");
+    write(&sdk, "version", "3.14.1")?;
+    let dart = "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n";
+    write(&sdk, "bin/dart", dart)?;
+    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}/bin:/usr/bin:/bin", hard_eng::git::path_text(&sdk)?);
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
+    assert_eq!(out.status.code(), Some(code), "{said}");
+    Ok(said)
+}
+
+#[test]
+fn a_dart_app_does_not_lose_its_analyzer() -> Tested {
+    let repo = dart_app("other-dart")?;
+    write(&repo.root, "package.json", "{\"private\": true}\n")?;
+    assert!(said(&repo, "check", 1)?.contains(LOST_APP));
+    write(&repo.root, "tool.js", "export const a = 1;\n")?;
+    assert!(said(&repo, "check", 1)?.contains(LOST_APP));
+    fs::remove_file(repo.root.join("tool.js"))?;
+    fs::remove_file(repo.root.join("package.json"))?;
+    fs::remove_file(repo.root.join("pubspec.yaml"))?;
+    assert!(said(&repo, "check", 1)?.contains(LOST_APP));
+    fs::remove_dir_all(repo.root.join("lib"))?;
+    write(&repo.root, "main.py", GOOD)?;
+    let heard = said(&repo, "check", 0)?;
+    assert!(
+        heard.contains("Dart, 1 changed file, first lib/a.dart"),
+        "{heard}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_healthy_dart_app_names_the_languages_that_its_analyzer_does_not_read() -> Tested {
+    let repo = dart_app("other-dart-names")?;
+    write(&repo.root, "lib/a.dart", "void b() {}\n")?;
+    assert!(!check_with_dart(&repo, 0)?.contains("not judged"));
+    write(&repo.root, "tool/a.py", GOOD)?;
+    write(&repo.root, "web/a.js", "export const a = 1;\n")?;
+    let heard = check_with_dart(&repo, 0)?;
+    for line in [
+        "Python, 1 changed file, first tool/a.py",
+        "JavaScript and TypeScript in no package, 1 changed file, first web/a.js",
+    ] {
+        assert!(
+            heard.contains(&format!("\nnot judged by any job: {line}\n")),
+            "{heard}"
+        );
+    }
+    assert!(!heard.contains(": Dart"), "{heard}");
+    let heard = said(&repo, "verify", 1)?;
+    assert!(
+        heard.contains("a standalone Dart app") && !heard.contains(LOST_APP),
+        "{heard}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_package_that_turns_into_a_dart_app_must_take_its_source_with_it() -> Tested {
+    let start = [
+        ("package.json", "{\"name\": \"a\"}\n"),
+        ("src/a.js", "export const a = 1;\n"),
+    ];
+    let repo = project("other-swapped", &start)?;
+    fs::remove_file(repo.root.join("package.json"))?;
+    write(&repo.root, "pubspec.yaml", "name: a\n")?;
+    write(&repo.root, "lib/a.dart", "void a() {}\n")?;
+    assert!(check_with_dart(&repo, 1)?.contains("no package was found"));
+    let listed = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
+    assert!(text(&listed.stderr).contains("no package was found"));
+    fs::remove_dir_all(repo.root.join("src"))?;
+    check_with_dart(&repo, 0)?;
+    assert_eq!(jobs(&repo)?, names(["dart-analyze"]));
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_that_no_package_of_a_workspace_owns_is_named() -> Tested {
+    let repo = ws::ready("other-unowned")?;
+    write(&repo.root, "tools/one.js", "export const one = 1;\n")?;
+    write(&repo.root, "app/main.dart", "void main() {}\n")?;
+    let heard = said(&repo, "check", 0)?;
+    for line in [
+        "types or tests: JavaScript and TypeScript in no package, 1 changed file, first tools/one.js",
+        "types or tests: Dart, 1 changed file, first app/main.dart",
+    ] {
+        assert!(
+            heard.contains(&format!("\nnot judged by {line}\n")),
+            "{heard}"
+        );
+    }
+    Ok(())
+}
+
+const A_TEST: &str = "import { expect, test } from \"bun:test\";\nimport { a } from \"./a\";\n\ntest(\"a\", () => {\n  expect(a).toBe(1);\n});\n";
+const UNTYPED: &str = "has no tsconfig.json and no TypeScript file";
+
+#[test]
+fn a_package_of_javascript_with_no_compiler_settings_is_named_and_the_others_are_typed() -> Tested {
+    let mut repo = ws::ready("other-untyped")?;
+    let old = "packages/shared";
+    let dir = "packages/app-two";
+    for file in git(&repo.root, &["ls-files", dir])?.lines() {
+        if !file.ends_with("package.json") {
+            fs::remove_file(repo.root.join(file))?;
+        }
+    }
+    commit(&mut repo)?;
+    write(&repo.root, &join(dir, "a.js"), "export const a = 1;\n")?;
+    write(&repo.root, &join(dir, "a.test.js"), A_TEST)?;
+    write(&repo.root, &join(dir, "b.js"), "export const b = 1;\n")?;
+    let named =
+        format!("not judged by types: {dir} {UNTYPED}, 3 JavaScript files, first {dir}/a.js");
+    assert!(said(&repo, "check", 0)?.contains(&named));
+    assert!(!jobs(&repo)?.contains("js-types"));
+    assert!(said(&repo, "verify", 1)?.contains(&format!("{dir}/b.js")));
+
+    repo.append(
+        &join(old, "src/list.ts"),
+        "\nexport const wrong: number = \"\";\n",
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(
+        heard.contains(&named) && heard.contains("TS2322"),
+        "{heard}"
+    );
+    repo.edit(&join(old, "src/list.ts"), |text| text.replace("\"\"", "1"))?;
+    for _ in 0..2 {
+        assert!(said(&repo, "check", 0)?.contains(&named));
+    }
+    assert!(jobs(&repo)?.contains("js-types"));
+
+    let fault = format!("{dir}/tsconfig.json this package has no tsconfig.json");
+    for (file, content, code) in [
+        ("c.ts", "export const c = 1;\n", 1),
+        (
+            "jsconfig.json",
+            "{\"compilerOptions\": {\"checkJs\": true}}\n",
+            1,
+        ),
+        ("jsconfig.json", "{\"extends\": \"../base.json\"}\n", 1),
+        (
+            "jsconfig.json",
+            "{ // editor\n\"compilerOptions\": {\"checkJs\": true}}\n",
+            1,
+        ),
+        (
+            "jsconfig.json",
+            "{\"compilerOptions\": {\"checkJs\": false}}\n",
+            0,
+        ),
+    ] {
+        let file = join(dir, file);
+        write(&repo.root, &file, content)?;
+        assert_eq!(
+            said(&repo, "check", code)?.contains(&fault),
+            code == 1,
+            "{file}"
+        );
+        fs::remove_file(repo.root.join(file))?;
+    }
+    write(
+        &repo.root,
+        &join(dir, "tsconfig.json"),
+        "{\"compilerOptions\": {\"allowJs\": true}}\n",
+    )?;
+    commit(&mut repo)?;
+    fs::remove_file(repo.root.join(dir).join("tsconfig.json"))?;
+    assert!(said(&repo, "check", 1)?.contains(&fault));
+    Ok(())
+}
+
+const CHECK_JS: &str = "{\"compilerOptions\": {\"allowJs\": true, \"checkJs\": true}}\n";
+
+#[test]
+fn a_package_with_checked_javascript_cannot_leave_the_type_job_by_a_move() -> Tested {
+    let mut repo = ws::ready("other-moved")?;
+    let old = "packages/app-two";
+    for file in git(&repo.root, &["ls-files", old])?.lines() {
+        if !file.ends_with("package.json") {
+            fs::remove_file(repo.root.join(file))?;
+        }
+    }
+    write(&repo.root, &join(old, "a.js"), "export const a = 1;\n")?;
+    write(&repo.root, &join(old, "a.test.js"), A_TEST)?;
+    write(&repo.root, &join(old, "tsconfig.json"), CHECK_JS)?;
+    commit(&mut repo)?;
+    let new = "packages/app-new";
+    fs::rename(repo.root.join(old), repo.root.join(new))?;
+    fs::remove_file(repo.root.join(new).join("tsconfig.json"))?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(!heard.contains(UNTYPED), "{heard}");
+    Ok(())
+}
+
+#[test]
+fn settings_above_a_package_that_check_javascript_keep_its_type_job() -> Tested {
+    let mut repo = ws::ready("other-above")?;
+    let dir = "packages/app-two";
+    for file in git(&repo.root, &["ls-files", dir])?.lines() {
+        if !file.ends_with("package.json") {
+            fs::remove_file(repo.root.join(file))?;
+        }
+    }
+    write(&repo.root, &join(dir, "a.js"), "export const a = 1;\n")?;
+    write(&repo.root, &join(dir, "a.test.js"), A_TEST)?;
+    commit(&mut repo)?;
+    write(
+        &repo.root,
+        &join(dir, "a.js"),
+        "export const a = 1;\nexport const b = 1;\n",
+    )?;
+    let named = format!("not judged by types: {dir} {UNTYPED}");
+    assert!(said(&repo, "check", 0)?.contains(&named));
+    let kept = fs::read_to_string(repo.root.join("tsconfig.json")).ok();
+    for place in ["tsconfig.json", "packages/app-two/deep/tsconfig.json"] {
+        write(&repo.root, place, CHECK_JS)?;
+        let heard = said(&repo, "check", 1)?;
+        assert!(
+            heard.contains(&format!(
+                "{dir}/tsconfig.json this package has no tsconfig.json"
+            )),
+            "{place}: {heard}"
+        );
+        match &kept {
+            Some(kept) if place == "tsconfig.json" => write(&repo.root, place, kept)?,
+            _ => fs::remove_file(repo.root.join(place))?,
+        }
+    }
+    write(
+        &repo.root,
+        &join(dir, "tsconfig.json"),
+        "{\"compilerOptions\": {\"checkJs\": \"wrong\"}}\n",
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(!heard.contains(UNTYPED), "{heard}");
+    Ok(())
+}

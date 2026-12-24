@@ -89,6 +89,9 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         tests: BTreeSet::new(),
         vanished: Vec::new(),
     };
+    if !loaded.has_package {
+        return Ok(found);
+    }
     let is_emptied = loaded.is_emptied();
     for package in loaded.pick.packages() {
         let now: Vec<String> = loaded
@@ -169,9 +172,59 @@ pub fn run_as(
         });
     }
     let mut ledger = work::RunLedger::default();
-    verify_changed(options, writer, ci, &loaded, &mut ledger).or_else(|error| {
+    let ran = if loaded.has_package {
+        verify_changed(options, writer, ci, &loaded, &mut ledger)
+    } else {
+        no_package(options, &writer, &loaded, &mut ledger)
+    };
+    ran.or_else(|error| {
         ledger.plan_if_missing(&loaded);
         ledger.stopped(options, error)
+    })
+}
+
+/// No job of `verify` applies. The end line still names what `check` owes.
+fn no_package(
+    options: &Options,
+    writer: &Writer,
+    loaded: &work::Loaded,
+    ledger: &mut work::RunLedger,
+) -> Result<Summary, CheckError> {
+    ledger.plan(&loaded.base, jobs::expected(loaded)?);
+    let tree = TreeHasher::new(&loaded.root).hash()?;
+    let records = work::absolute(&options.records)?;
+    let dir = records.join(&tree);
+    fs::create_dir_all(&dir).map_err(io)?;
+    let dir = fs::canonicalize(dir).map_err(io)?;
+    let stamp = Stamp {
+        writer,
+        dir: &dir,
+        tree: &tree,
+        base: &loaded.base,
+        changes: &loaded.changes,
+    };
+    let lintable = work::lintable(&loaded.root, &loaded.changes);
+    let read =
+        key::Disk::read(&loaded.root, false, None, &left_out(options, &records)).map(|disk| {
+            let judged = key::judge(&loaded.root, &loaded.pick, &disk);
+            (disk, judged)
+        });
+    let refusal = read
+        .and_then(|read| {
+            crate::check::prior(ledger, loaded, &stamp, &read, &options.tools.bun, &lintable)
+        })
+        .err();
+    let (_, end) = match &refusal {
+        Some(cause) => ledger.refused(cause),
+        None => ledger.finish(options, &tree),
+    };
+    let mut lines =
+        vec!["hard-eng verify: no test ran, because the project has no JavaScript package".into()];
+    lines.extend(loaded.unjudged());
+    lines.push(end);
+    Ok(Summary {
+        passed: true,
+        lines,
     })
 }
 
@@ -242,6 +295,7 @@ fn verify_changed(
         !lintable.is_empty(),
         !tested.skipped,
         !covered.skipped,
+        loaded.has_types(),
         &loaded.changes,
     );
     ledger.plan(&loaded.base, expected);
@@ -534,7 +588,8 @@ impl Reuse {
                     .map_err(CheckError::from)
             };
             if naming.plans.is_empty() {
-                let disk = key::Disk::read(&naming.loaded.root, store.as_ref(), &naming.left_out);
+                let disk =
+                    key::Disk::read(&naming.loaded.root, true, store.as_ref(), &naming.left_out);
                 return Ok::<_, CheckError>((tree()?, disk, None));
             }
             let snapshot = naming.snapshot(store.as_ref());

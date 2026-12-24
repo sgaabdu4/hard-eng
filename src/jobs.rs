@@ -42,6 +42,7 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
         has_lintable,
         has_tests,
         has_changed_source,
+        loaded.has_types(),
         &loaded.changes,
     ))
 }
@@ -50,6 +51,7 @@ pub(crate) fn planned(
     has_lintable: bool,
     has_tests: bool,
     has_changed_source: bool,
+    has_types: bool,
     changes: &[Change],
 ) -> Vec<Expected> {
     let wanted = [
@@ -57,7 +59,7 @@ pub(crate) fn planned(
         (LINT, has_lintable),
         (SWITCH_OFFS, true),
         (OWN_RULES, own_rules::reads(changes)),
-        (TYPES, true),
+        (TYPES, has_types),
         (TEST, has_tests),
         (COVERED, has_changed_source),
     ];
@@ -78,6 +80,7 @@ pub(crate) fn at(root: &std::path::Path, base: &str) -> Result<Vec<Expected>, Ch
         if crate::git::changes(root, &base)?.is_empty() {
             return Ok(Vec::new());
         }
+        work::refuse_replaced_package(root, &base)?;
         return Ok(vec![Expected {
             workflow: WORKFLOW.to_owned(),
             job: ANALYZE.to_owned(),

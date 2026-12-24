@@ -416,8 +416,14 @@ impl Checks<'_> {
         verify::run_as(&self.options, writer(), None)
             .and_then(|_| check::run_as(&self.options, writer(), None))
             .map_err(|_| no_answer("the run of its checks stopped"))?;
+        let due = jobs::at(prepared.root(), &base)
+            .map_err(|_| no_answer("the jobs of the tree are not known"))?;
+        let has_types = due.iter().any(|item| item.job == jobs::TYPES);
         let (mut failed, mut without_tests) = (Vec::new(), false);
         for job in WHOLE_TREE {
+            if job == jobs::TYPES && !has_types && !without_tests {
+                continue;
+            }
             match result_of(&records.path().join(tree), job) {
                 Some(Outcome::Success) => {}
                 Some(Outcome::Failure) => failed.push(job.to_owned()),

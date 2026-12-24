@@ -230,8 +230,10 @@ impl Disk {
         Ok(current.digest)
     }
 
+    /// `has_package` is false for a project that has nothing to install.
     pub(crate) fn read(
         project: &Path,
+        has_package: bool,
         store: Option<&Store>,
         exclude: &[std::path::PathBuf],
     ) -> Result<Self, Unnamed> {
@@ -245,7 +247,7 @@ impl Disk {
         let prefix = project
             .strip_prefix(&root)
             .map_err(|_| Repair::Repository.refuse("project is outside the repository"))?;
-        if !installed(project, &root) {
+        if has_package && !installed(project, &root) {
             return Err(Repair::Install.refuse("nothing is installed"));
         }
         Self::tree(&root, prefix, store)
@@ -532,7 +534,7 @@ mod tests {
                 .status()?
                 .success()
         );
-        let read = |project: &std::path::Path| super::Disk::read(project, None, &[]).err();
+        let read = |project: &std::path::Path| super::Disk::read(project, true, None, &[]).err();
         let install = read(&root);
         fs::create_dir(root.join("node_modules"))?;
         assert!(read(&root).is_none());

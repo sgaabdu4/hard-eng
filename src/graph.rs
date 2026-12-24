@@ -69,6 +69,8 @@ pub enum Cause {
     },
     /// The project changed between one package and workspaces, so an owner at the base says nothing about the head.
     OtherShape,
+    /// The project root is no JavaScript package, so no package owns a file.
+    NoPackage,
     UnsupportedPreload {
         file: String,
         place: String,
@@ -347,7 +349,7 @@ fn load(root: &Path, real_root: &Path, side: Side, lock: Option<&Lock>) -> State
         edges: BTreeMap::new(),
         problems: Vec::new(),
     };
-    let Some(manifest) = read_json(root, "package.json") else {
+    let Some(manifest) = read_json(root, "package.json").filter(Value::is_object) else {
         state.problems.push(unreadable(side, "package.json"));
         return state;
     };
