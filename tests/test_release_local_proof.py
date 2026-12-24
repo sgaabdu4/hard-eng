@@ -8,6 +8,7 @@ import pytest
 from conftest import commit, default_policy, git
 from local_ui_proof import local_ui_proof_problem
 from plan_order import order_problem
+from plans import default_branch_point
 from project_files import keeping
 from real_service import record_problems
 from test_plan_order import GRANTED, PLAN, PROPOSED, SCREEN, plan, write
@@ -38,12 +39,12 @@ def merged(repository: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repository
 
 
-def missing(root: Path, base: str) -> list[str]:
+def missing(root: Path, base: str | None) -> list[str]:
     """The kinds of local plan proof that the full check asks for."""
     found = []
     with keeping("references", "listings", "records"):
         try:
-            order_problem(root, base)
+            order_problem(root, base or default_branch_point(root))
         except ValueError as error:
             assert "is not on this machine" in str(error)
             found.append("picture")
@@ -74,6 +75,29 @@ def ordinary_work(root: Path) -> str:
     git(root, "switch", "-qc", "feat/more")
     write(root, SCREEN, "export const Page = () => <main>More</main>;\n")
     commit(root, "a screen that no pull request showed")
+    return "origin/main"
+
+
+def release_branch(root: Path) -> str:
+    git(root, "switch", "-qc", "release/1", "origin/main")
+    git(root, "merge", "-q", "--no-ff", "-m", "release 1", "origin/develop")
+    return "origin/main"
+
+
+def release_notes(root: Path) -> str:
+    release_branch(root)
+    write(root, "CHANGELOG.md", "1.0\n")
+    commit(root, "release 1.0 notes")
+    return "origin/main"
+
+
+def moved_policy(root: Path) -> str:
+    git(root, "switch", "-qc", "feat/x")
+    moved = {"shipping": {**POLICY, "base": "feat/x"}}
+    write(root, "hard-eng.gates.json", json.dumps(moved))
+    write(root, SCREEN, "export const Page = () => <main>More</main>;\n")
+    head = commit(root, "a screen and another shipping base")
+    git(root, "update-ref", "refs/remotes/origin/feat/x", head)
     return "origin/main"
 
 
@@ -115,6 +139,8 @@ def shipping_base(root: Path) -> str:
     "head",
     [
         ordinary_work,
+        release_notes,
+        moved_policy,
         unmerged_develop,
         uncommitted_edit,
         new_file,
@@ -129,3 +155,47 @@ def test_other_heads_still_need_the_local_plan_proof(
 ) -> None:
     assert missing(merged, head(merged)) == ALL
     assert REASON not in capsys.readouterr().err
+
+
+def test_a_release_branch_with_no_own_work_needs_no_local_plan_proof(
+    merged: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = release_branch(merged)
+    assert missing(merged, base) == []
+    said = capsys.readouterr().err
+    assert said.count(REASON) == 1 and len(said.splitlines()) == 1
+    assert "has the same files as origin/develop" in said
+
+
+def test_a_moved_shipping_base_keeps_the_proof_measured_from_develop(
+    merged: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    moved_policy(merged)
+    assert missing(merged, "origin/develop") == ["captures"]
+    assert REASON not in capsys.readouterr().err
+
+
+def test_another_judged_head_keeps_its_mock_proof(merged: Path) -> None:
+    ordinary_work(merged)
+    feature = git(merged, "rev-parse", "HEAD")
+    git(merged, "switch", "-q", "develop")
+    refused = pytest.raises(ValueError, match="is not on this machine")
+    with keeping("references", "listings", "records"), refused:
+        order_problem(merged, "origin/main", feature)
+
+
+@pytest.mark.parametrize("head", [None, release_branch])
+def test_a_release_head_with_no_base_argument_changes_nothing(
+    merged: Path,
+    capsys: pytest.CaptureFixture[str],
+    head: Callable[[Path], str] | None,
+) -> None:
+    if head:
+        head(merged)
+    assert missing(merged, None) == []
+    assert REASON not in capsys.readouterr().err
+
+
+def test_new_work_with_no_base_argument_still_needs_the_proof(merged: Path) -> None:
+    ordinary_work(merged)
+    assert missing(merged, None) == ["captures"]
