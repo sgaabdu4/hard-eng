@@ -793,20 +793,20 @@ impl Taker<'_> {
             .kept
             .as_ref()
             .filter(|_| is_plain || self.plan.is_data_kept);
-        if let Some(capture) = kept.and_then(|kept| kept.read(shown)) {
+        let is_proved = self.app == App::Head;
+        if let Some(capture) = kept.and_then(|kept| kept.read(shown, is_proved)) {
             self.taken.stored += 1;
             return Ok(capture);
         }
         let is_compared =
             kept.is_some() || self.plan.digests.is_some() && (is_plain || self.plan.is_data_kept);
-        let is_proved = self.app == App::Head;
         let measure = || self.browser.measure(self.origin, shown, is_proved);
         let capture = measure()?;
         if is_compared && measure()? != capture {
             return Err(vec![Why::Unstable]);
         }
         if let Some(kept) = kept {
-            kept.save(shown, &capture);
+            kept.save(shown, is_proved, &capture);
         }
         self.taken.measured += 1;
         Ok(capture)
@@ -861,7 +861,7 @@ fn fault_text(fault: &Fault) -> String {
                 RequestKind::Data => "a request for data",
             };
             let result = match status {
-                0 => "is blocked or gets no answer".to_owned(),
+                0 => "is blocked, cannot be used or gets no answer".to_owned(),
                 200..=299 => "gets a page in place of the file".to_owned(),
                 status => format!("gets status {status}"),
             };

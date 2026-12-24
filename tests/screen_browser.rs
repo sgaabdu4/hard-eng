@@ -308,7 +308,7 @@ fn planted() -> Vec<(&'static str, String, Vec<&'static str>)> {
         (
             "/policy",
             "<script>const m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"script-src 'none'\";document.head.append(m)</script><script src=/none.js></script>".into(),
-            vec!["a script is blocked or gets no answer"],
+            vec!["a script is blocked, cannot be used or gets no answer"],
         ),
         (
             "/inline",
@@ -343,7 +343,7 @@ fn planted() -> Vec<(&'static str, String, Vec<&'static str>)> {
         (
             "/blocked",
             "<script src=http://127.0.0.1:9/none.js></script>".into(),
-            vec!["a script is blocked or gets no answer"],
+            vec!["a script is blocked, cannot be used or gets no answer"],
         ),
     ]
 }

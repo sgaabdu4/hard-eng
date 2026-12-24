@@ -138,7 +138,7 @@ impl Tool {
         let host = if name.starts_with("4100") { BASE } else { HEAD };
         let page = serde_json::json!({
             "status": status, "origin": host.trim_end_matches('/'), "path": format!("/{path}"), "width": 390, "isBlank": false, "look": look.repeat(64),
-            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow, "objects": [],
+            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow, "objects": [], "refused": [],
         });
         for (call, data) in [
             (

@@ -551,7 +551,7 @@ The generated comparison uses `git diff -U0 --no-renames` against a test-only st
 
 `hard-eng screen --base <address> --head <address> --route <path> --width <pixels>` opens each route of two running apps in a real browser and compares them. The caller starts both apps, on this machine and on two ports. No other check starts this command.
 
-- A new fault is a part that is too wide or cut off, a text with too little contrast, a touch target that is too small, an error of a script, or a script, stylesheet, image or other request that fails.
+- A new fault is a part that is too wide or cut off, a text with too little contrast, a touch target that is too small, an error of a script, a script, stylesheet, image or other request that fails, or a script, style or image that the page gets and refuses.
 - A fault that the base has in the same place is old. It is counted and does not block. The answer gives the reason for each new fault and the way to its element.
 - A page that cannot be measured is never a pass. The command then names the page and the reason, and judges nothing.
 - `--state <name>` after a route adds a screen that needs steps: `--click`, `--hover`, `--press` and `--fill`. The steps must change the page by more than a pointer on the element does. The page must look the same each time it opens, because a clock or a random text would look like the work of a dead button.
