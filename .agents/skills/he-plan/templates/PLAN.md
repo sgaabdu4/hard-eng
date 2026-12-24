@@ -61,7 +61,7 @@ Rules:
 Result: Pending
 Evidence: [TODO: Actual commands/results + limits before Complete]
 E2E: Required — [TODO: Journey + E2E test + expected proof; Complete needs Passed evidence (a local result, or a CI run: `Passed — CI <run URL> on <40-character commit>: <journey and result>`, added after the push, see plan checks) or N/A — reason; deployment-only proof uses Delivery plus configured Deploy verifier]
-Real service: Required — [TODO: <name of the service>: the changed calls that will run one time against the real service, per HE-REAL-SERVICE-RUN; Complete needs Passed — <service>: what ran + what it returned; no outside service called → N/A — reason; no approved test account → keep Required, set the plan to Draft + ask the user; only the user can approve a skip: N/A — user, this session: <reason>, "<the user's own sentence that decides the skip, from this session>"]
+Real service: Required — [TODO: <name of the service>: the changed calls that will run one time against the real service, per HE-REAL-SERVICE-RUN; Complete needs Passed — <service>: what ran + what it returned; no outside service called → N/A — reason; run in the project's own test or staging project; none + no approved test account → keep Required, set the plan to Draft + ask the user; only the user can approve a skip: N/A — user, this session: <reason>, "<the user's own sentence that decides the skip, from this session>"]
 AI calls: [TODO: Each AI or paid-media call — why code cannot decide, deterministic path first, structured output schema, spend/cache proof per .agents/skills/he/references/ai-calls.md; none → N/A — reason]
 Retro: [TODO: Required on Complete plans; write it at task end per HE Learn's Retro section, before setting Status: Complete]
 
