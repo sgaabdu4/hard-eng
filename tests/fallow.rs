@@ -407,3 +407,26 @@ fn a_report_that_does_not_prove_the_run_is_no_pass() -> Fine {
     }
     Ok(())
 }
+
+#[test]
+fn a_copy_in_a_folder_with_the_name_of_an_output_is_named() -> Fine {
+    let index = fs::read_to_string(format!("{FIXTURE}/packages/shared/src/index.ts"))?;
+    let used = "export { one } from \"./out/one\";\nexport { two } from \"./build/two\";\n";
+    let copies = [
+        "packages/shared/src/build/two.ts",
+        "packages/shared/src/out/one.ts",
+    ];
+    let project = Project::new(&[
+        (copies[0], &long("two")),
+        (copies[1], &long("one")),
+        ("packages/shared/src/index.ts", &format!("{index}{used}")),
+    ])?;
+    let found = project.named()?;
+    let named: Vec<&str> = found
+        .iter()
+        .filter(|one| one.2 == "fallow/code-duplication")
+        .map(|one| one.0.as_str())
+        .collect();
+    assert_eq!(named, copies);
+    Ok(())
+}

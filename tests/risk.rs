@@ -161,8 +161,7 @@ struct Made {
 }
 
 fn made(complexity: u32, hits: &[(u32, u64)]) -> Made {
-    let function =
-        json!({ "path": SOURCE, "line": 1, "col": 0, "line_count": 11, "cyclomatic": complexity });
+    let function = json!({ "path": SOURCE, "name": "pick", "line": 1, "col": 0, "line_count": 11, "cyclomatic": complexity });
     Made {
         listed: json!({ "files": [SOURCE] }),
         code: Some(1),
@@ -187,6 +186,20 @@ impl Made {
         };
         read(&answers, &judged(), &self.cover)
     }
+}
+
+#[test]
+fn a_component_with_a_template_counts_as_its_functions_only() -> Fine {
+    let start = "const Component = (one: { template: string }) => (made: unknown): unknown => (one.template ? made : null);\n@Component({\n  template: \"@if (a) { <p>x</p> }\",\n})\n";
+    let source = format!(
+        "{start}export class All {{\n  a = true;\n  pick(a: number): string {{\n{}}}\n",
+        body("  }")
+    );
+    let calls = all_calls("pick").replace("all.pick", "new all.All().pick");
+    assert_eq!(places(&source, &calls)?, []);
+    let none = "hard-eng.risk (complexity 6, tests run 0 of its 12 lines)";
+    assert_eq!(places(&source, "")?, [(Some(7), none.to_owned())]);
+    Ok(())
 }
 
 #[test]
