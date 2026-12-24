@@ -49,12 +49,12 @@ The name is declared at the start of a line of the same file with `function`, `c
 
 ## Acceptance + steps
 
-- [ ] Regression: A part in one of the two export forms is in the list of parts → `tests/test_ui_export_forms.py::test_a_part_in_an_export_form_is_listed`, fixed in `.hooks/ui_library.py`
-- [ ] Logic: A form that is no part or a limit is in no list → `tests/test_ui_export_forms.py::test_a_form_that_is_no_part_is_not_listed`
-- [ ] Logic: A new part in one of the two export forms fails with no yes → `tests/test_ui_export_forms.py::test_a_new_part_in_an_export_form_needs_a_yes`
-- [ ] Logic: Each export that was a part is still one, in the same place of the list → `tests/test_ui_export_forms.py::test_the_older_forms_keep_their_place`
-- [ ] Logic: Two parts of one file each keep their own renders → `tests/test_ui_export_forms.py::test_a_part_that_builds_on_another_in_its_file_is_no_second_one`
-- [ ] Logic: The rules file tells the forms → N/A — rule text in `.agents/skills/he/references/ui-source.md`; read the diff.
+- [x] Regression: A part in one of the two export forms is in the list of parts → `tests/test_ui_export_forms.py::test_a_part_in_an_export_form_is_listed`, fixed in `.hooks/ui_library.py`
+- [x] Logic: A form that is no part or a limit is in no list → `tests/test_ui_export_forms.py::test_a_form_that_is_no_part_is_not_listed`
+- [x] Logic: A new part in one of the two export forms fails with no yes → `tests/test_ui_export_forms.py::test_a_new_part_in_an_export_form_needs_a_yes`
+- [x] Logic: Each export that was a part is still one, in the same place of the list → `tests/test_ui_export_forms.py::test_the_older_forms_keep_their_place`
+- [x] Logic: Two parts of one file each keep their own renders → `tests/test_ui_export_forms.py::test_a_part_that_builds_on_another_in_its_file_is_no_second_one`
+- [x] Logic: The rules file tells the forms → N/A — rule text in `.agents/skills/he/references/ui-source.md`; read the diff.
 
 ## Baseline + execution
 
@@ -65,6 +65,7 @@ Execution: One builder. The tests first, then the fix, then the rule text.
 ## Risks + recovery
 
 - An installed project whose library uses these forms gets a missing row in `UI-LIBRARY.md` for each part. `ui-library --write` adds the rows, and a person or agent writes the use lines. It can also get a finding for two parts of one role or one name. `adopt` of the update records the old ones.
+- Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
 - Recovery: revert the commit of the fix. No data and no setting changes.
 
 ## ux_reference
@@ -74,7 +75,9 @@ N/A — no visual interface changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending — the tests and the checks at the end of the build.
+Evidence: On 24 Dec 2026, `tests/test_ui_export_forms.py` gives 72 passed. The final checks are owed.
+Red first: 55 of 72 rows failed before the fix. The other 17 hold the forms that are no part.
+Real tool: for the 661 `.tsx`, `.jsx` and `.js` files of ten public projects, the reader and the TypeScript 5 parser give the same exported parts in 660. In the last file, the older inline form matches a line inside a text; this change does not touch that form.
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
