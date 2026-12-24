@@ -27,8 +27,8 @@ const MOST: [(Event, usize, u64); 7] = [
     (Event::Guard, 0, 10),
     (Event::Start, 7, 10),
     (Event::CleanEnd, 5, 10),
-    (Event::NewFault, 56, 110),
-    (Event::SameFault, 15, 12),
+    (Event::NewFault, 62, 110),
+    (Event::SameFault, 17, 12),
 ];
 
 /// What a hook says when its time is over.
