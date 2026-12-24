@@ -90,6 +90,13 @@ def group(root: Path, script: str, coverage: bool = True, **reader: object) -> G
         ("echo fallow", {"health": {"coverage": MAP}}, True, False),
         ("fallow dead-code && eslint .", {"health": {"coverage": MAP}}, True, False),
         ("vite build", None, True, False),
+        ("fallow dead-code", {"extends": "plain.json"}, True, False),
+        (
+            "fallow dead-code --config plain.json",
+            {"health": {"coverage": MAP}},
+            True,
+            False,
+        ),
     ],
 )
 def test_a_script_reader_of_coverage_is_left_to_ci_with_its_tests_gate(
@@ -102,6 +109,7 @@ def test_a_script_reader_of_coverage_is_left_to_ci_with_its_tests_gate(
 ) -> None:
     from reports import quick_groups
 
+    (tmp_path / "plain.json").write_text("{}")
     if settings is not None:
         (tmp_path / ".fallowrc.json").write_text(json.dumps(settings))
     groups = [group(tmp_path, script, coverage)]
