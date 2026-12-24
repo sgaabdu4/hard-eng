@@ -335,6 +335,34 @@ What this stops, and what it does not. With one login for the person and the age
 - After the merge it reads the tree of the merged commit. If that tree is not the judged one, it says that the merge happened and that the base branch holds a tree that no check judged.
 
 The token in `GITHUB_TOKEN` needs the rights `contents: write`, `pull-requests: read` and `actions: read`. When the command stops, its lines go to the error stream and the exit is 1. A wrong command line gives exit 2 and asks the host nothing.
+
+A refusal names a cause only when the host proves it, and `merge` never uses an administrator's bypass:
+
+- `prototype`: the head branch is `proto/<name>`. `decide`, `merge` and `batch` refuse it; build the change again on a task branch. A name that only holds the word, such as `fix/proto-x`, is judged as every branch.
+- `stack`: the pull request is in a stack whose base is another branch than its own, so the rules of that branch apply to it. The line gives the step that takes it out of the stack.
+- `review-only-owner`: a rule of the base branch asks for an approving review, and the author is the only account that can write to the repository.
+- `blocked`: the host says that a rule is not met, and the program does not know which. It does not ask for the merge, because a token with a right to bypass would pass the rule.
+- `not-computed`: the host has not yet worked out if the pull request can be merged. Run the command again.
+- Each other refusal of the host is printed with its words, and the line says that the cause is not proved.
+
+A read of the host that gets a status from 500 to 599 is asked one more time after half a second. The merge is never sent twice.
+
+A merge ends with the exact `hard-eng delivered` command, because the run of the base branch is still to come.
+
+## After the merge
+
+`hard-eng delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]` answers one question: did the base branch pass with this merged pull request in it? It changes nothing on the host. It exits 0 only on a pass. Else it exits 1 and names the state: `waiting`, `failed` or `cancelled`.
+
+- A pull request that is not merged is refused with the next step.
+- Only a run of `.github/workflows/ci.yml` with the event `push`, on the base branch of the pull request, counts, and the newest attempt of the newest such run. A run of another pull request or event on the same commit is neither proof nor failure. A release pull request into the default branch is judged the same way, by the push runs of that branch.
+- A run passes when it succeeded and its host jobs `check` and `verify` succeeded. A skipped host job passes only when the job `stage` of the same run succeeded, because the workflow skips it only when `stage` said `covered` or `nothing`. A Dart app needs no `verify`. The line says what the pass rests on.
+- No run, a queued run and a running run are `waiting`, never a failure.
+- A cancelled or failed run of the merged commit is told at once. Then the later commits of the base branch that hold the merged commit are judged in order, and the first one that passed stands for it. A failed later commit is printed and does not end the search.
+- A later commit where each path of the pull request is back to its content before the merge does not count (`reverted`). Paths that are partly back are named (`partly-back`).
+- A later commit must be in the checkout. Else the line gives the `git fetch` to run. The command fetches nothing.
+- `--wait <seconds>` asks again every 10 seconds. It prints one line at the start and one when the reason changes. It does not wait when no run can change the answer, such as a cancelled run with no newer run.
+
+The token in `GITHUB_TOKEN` needs the rights `pull-requests: read` and `actions: read`.
 ## Review
 
 `hard-eng review --base <commit> [--root <dir>]` runs the review loop of a branch. The program starts no model and makes no network call: the session that wrote the change hands the printed brief to a separate reviewer session and brings back its reply.
