@@ -100,6 +100,7 @@ fn change(root: &Path, bun: &Path, steps: &[&Step<'_>], before: &Before<'_>) -> 
             .iter()
             .flat_map(|step| step.held.iter().map(|one| one.file.as_str()))
             .collect();
+        let age = steps.iter().map(|step| step.age).max().unwrap_or(AGE);
         let young: Vec<&str> = steps
             .iter()
             .filter(|step| step.is_young)
@@ -112,7 +113,7 @@ fn change(root: &Path, bun: &Path, steps: &[&Step<'_>], before: &Before<'_>) -> 
                 let text = moved(before.text(file), &to, form).map_err(line)?;
                 before.write(file, &text).map_err(line)?;
             }
-            install(bun, &root.join(folder), &young)?;
+            install(bun, &root.join(folder), (age, &young))?;
         }
     }
     stays_behind(root, steps).map_err(line)?;
@@ -143,8 +144,8 @@ fn no_scanner(root: &Path, folder: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn install(program: &Path, folder: &Path, young: &[&str]) -> Result<(), Why> {
-    let age = format!("--minimum-release-age={AGE}");
+fn install(program: &Path, folder: &Path, (age, young): (u64, &[&str])) -> Result<(), Why> {
+    let age = format!("--minimum-release-age={age}");
     let mut words = os(&["install", "--lockfile-only", "--ignore-scripts", &age]);
     words.extend(
         young

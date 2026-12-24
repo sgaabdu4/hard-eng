@@ -1,5 +1,6 @@
 //! Moves the due versions in the files of the working tree, and leaves the commit to its caller.
-use super::rule::{AGE, Known, Verdict};
+use super::age::Ages;
+use super::rule::{Known, Verdict};
 use super::tell::{Said, stays, stored};
 use super::tree::{Found, From, Held, Kind, Tree};
 use super::{Asked, holds, move_actions, move_packages, now};
@@ -47,7 +48,9 @@ pub(super) struct Step<'a> {
     pub(super) to: String,
     /// The commit of the new tag of an action.
     pub(super) commit: Option<&'a str>,
-    /// The release is younger than the age that Bun is told, because it repairs a known fault.
+    /// In seconds, the age that Bun is told for the whole lock.
+    pub(super) age: u64,
+    /// The release is younger than that age: it repairs a known fault, or the project excludes it.
     pub(super) is_young: bool,
     pub(super) held: Vec<&'a Held>,
 }
@@ -181,7 +184,7 @@ fn plan<'a>(
     order: &Order,
     here: &'a Found,
     names: &'a BTreeMap<String, Result<Known, String>>,
-    (holds, read): (&holds::Holds, u64),
+    (holds, ages, read): (&holds::Holds, &Ages<'_>, u64),
 ) -> Result<Plan<'a>, String> {
     let word = order.kind.word();
     let is_there = |name: &String| {
@@ -214,7 +217,7 @@ fn plan<'a>(
             }
             _ => continue,
         };
-        let holds::Judged { verdict, hold, .. } = holds.judge(held, known, read);
+        let holds::Judged { verdict, hold, .. } = holds.judge(held, known, (ages, read));
         let to = match &verdict {
             Verdict::Due { to, .. } | Verdict::Fault { to, .. } => to.clone(),
             _ => {
@@ -238,7 +241,8 @@ fn plan<'a>(
             From::Host { .. } | From::Tool(_) => "",
         };
         let released = known.releases.get(&to).copied().flatten();
-        let is_young = released.is_none_or(|released| released.saturating_add(AGE) > now);
+        let age = ages.whole(held);
+        let is_young = released.is_none_or(|released| released.saturating_add(age) > now);
         let commit = known.commits.get(&to).map(String::as_str);
         steps
             .entry((folder, &held.name, to.clone()))
@@ -247,6 +251,7 @@ fn plan<'a>(
                 name: &held.name,
                 to,
                 commit,
+                age,
                 is_young,
                 held: Vec::new(),
             })
@@ -274,7 +279,12 @@ pub(super) fn run(order: &Order) -> Result<Said, String> {
         steps,
         mut lines,
         others,
-    } = plan(order, &here, &copy.names, (&holds, copy.read))?;
+    } = plan(
+        order,
+        &here,
+        &copy.names,
+        (&holds, &Ages::read(&root, &here), copy.read),
+    )?;
     let done = match order.kind {
         Kind::Action => move_actions::run(&root, &steps)?,
         Kind::Package | Kind::Tool => move_packages::run(&root, &steps)?,
