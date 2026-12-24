@@ -355,6 +355,10 @@ def _plan_state(
         problems += _unchanged_plans_problem(
             root, evidence, unchanged, head, base_branch, edits, visible
         )
+        from ui_screens import screens_problem
+
+        others = [route for found in plan_routes.values() for route in found]
+        problems += screens_problem(root, evidence, unchanged, active, visible, others)
     return unchanged, plan_routes, problems
 
 

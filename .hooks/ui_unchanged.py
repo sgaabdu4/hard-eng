@@ -5,7 +5,7 @@ import re
 import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from ui_proof import (
     CAPTURE_NAME,
@@ -19,6 +19,28 @@ from ui_proof import (
 
 if TYPE_CHECKING:
     from capture_fresh import Edits
+
+
+PAIR = re.compile(
+    r"!\[[^\]]*\]\(([^)\s]+)\) !\[[^\]]*\]\(([^)\s]+)\) — (\S.*?)(?=[;,. ]*!\[[^\]]*\]\([^)\s]+\) !\[|$)"
+)
+
+
+class Pair(NamedTuple):
+    before: str
+    after: str
+    text: str
+    route: str
+
+
+def unchanged_pairs(reference: str) -> list[Pair]:
+    """Each Before and After pair of the plan's unchanged line, with the text after its dash and the route that this text names."""
+    from local_ui_proof import named_route
+
+    return [
+        Pair(found[1], found[2], found[3], named_route(found[3]))
+        for found in PAIR.finditer(reference.partition("\n")[0])
+    ]
 
 
 def _before_recovery(
@@ -185,12 +207,12 @@ def _unchanged_findings_problem(
     return None
 
 
-def pair_stems(source: Path, found: re.Match[str]) -> tuple[list[str], str]:
-    """The capture names of the plan's unchanged pair, or none and the links that name no capture in `.hard-eng/browser`."""
+def pair_stems(source: Path, pair: Pair) -> tuple[list[str], str]:
+    """The capture names of an unchanged pair of the plan, or none and the links that name no capture in `.hard-eng/browser`."""
     folder = (source / ".hard-eng/browser").resolve()
     stems: list[str] = []
     wrong: list[str] = []
-    for link in (found[1], found[2]):
+    for link in (pair.before, pair.after):
         path = (source / link).resolve()
         name = CAPTURE_NAME.fullmatch(path.name)
         if path.parent != folder or name is None:
@@ -425,21 +447,52 @@ def unchanged_problem(
     evidence: Path | None = None,
     visible: Sequence[str] = (),
 ) -> str | None:
-    """The plan's `N/A — unchanged:` pair: in a native project, two tracked pictures (see _tracked_pair_problem); else equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_fresh.capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
+    """The problems of each pair of the plan's `N/A — unchanged:` line: in a native project, two tracked pictures (see _tracked_pair_problem); else equal captures at every width, the Before at the base and the After at the head (or at an earlier commit that counts, see capture_fresh.capture_current), each from a clean checkout. `root` is the checkout that holds the head; the records are in `evidence` when it is another folder."""
+    if UNCHANGED_LINE.match(reference) is None:
+        return None
+    pairs = unchanged_pairs(reference)
+    problems = []
+    for number, pair in enumerate(pairs, start=1):
+        own = routes if len(pairs) == 1 else [pair.route] if pair.route else []
+        problem = _pair_problem(
+            root,
+            pair,
+            head,
+            base,
+            routes=own,
+            allow_dirty_after=allow_dirty_after,
+            edits=edits,
+            source=evidence or root,
+            visible=visible,
+        )
+        if problem and len(pairs) > 1:
+            problem = f"pair {number} ({pair.after}): {problem}"
+        problems.append(problem)
+    return "\n".join(filter(None, problems)) or None
+
+
+def _pair_problem(
+    root: Path,
+    pair: Pair,
+    head: str,
+    base: str,
+    *,
+    routes: Sequence[str],
+    allow_dirty_after: bool,
+    edits: "Edits | None",
+    source: Path,
+    visible: Sequence[str],
+) -> str | None:
     from browser import WIDTHS
 
-    found = UNCHANGED_LINE.match(reference)
-    if found is None:
-        return None
-    source = evidence or root
-    stems, wrong = pair_stems(source, found)
+    stems, wrong = pair_stems(source, pair)
     if not wrong and stems[0] == stems[1]:
         return "the unchanged pair needs separate Before and After captures"
     if wrong and not base and _native_project(root, visible, (head,)):
         return "the unchanged pair cannot be compared: the merge base of this branch is missing here, as in a shallow clone; run `git fetch --unshallow`, then check again"
     if wrong and _native_project(root, visible, (base, head)):
         return _tracked_pair_problem(
-            root, found[1], found[2], head, base, dirty=allow_dirty_after
+            root, pair.before, pair.after, head, base, dirty=allow_dirty_after
         )
     if wrong:
         return (
