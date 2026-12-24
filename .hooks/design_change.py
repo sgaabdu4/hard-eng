@@ -306,9 +306,19 @@ EDIT_REFUSAL = (
 )
 
 
-def edit_refusals(root: Path, changed: set[str]) -> list[str]:
-    """The refusal of a change to DESIGN.md in a project whose token rules read it (one that lists `ui_paths`), unless a judged plan of the branch records the person's yes (see `changed_plans`); a push judges the range since the last push, so the plans are read over the whole branch."""
+def design_yes(root: Path, point: str | None, names: set[str]) -> bool:
+    """Whether a judged plan that changed since `point` records a person's yes to the DESIGN.md change (see `changed_plans`)."""
     from plan_coverage import records_yes
+
+    texts = list(changed_plans(root, point, names).values())
+    return "DESIGN.md" in asked_names(texts, design_question, "change") or any(
+        records_yes(_parse_sections(text, allow_placeholders=True)[0], "DESIGN.md")
+        for text in texts
+    )
+
+
+def edit_refusals(root: Path, changed: set[str], base: str) -> list[str]:
+    """The refusal of a change to DESIGN.md since `base` in a project whose token rules read it (one that lists `ui_paths`), unless a plan of the branch records the person's yes; a push judges the range since the last push, so the plans are read over the whole branch. A branch that leaves DESIGN.md as the shipping base holds it, such as a release, brings a landed change, so a yes in the plans since `base` counts too (#1891)."""
     from shipping import ShippingError, load_policy
 
     try:
@@ -318,14 +328,12 @@ def edit_refusals(root: Path, changed: set[str]) -> list[str]:
     if policy is None or not policy["ui_paths"]:
         return []
     point = default_branch_point(root)
-    names = changed | ((point and changed_files(root, point)) or set())
+    own = changed_files(root, point) if point else None
+    landed = own is not None and "DESIGN.md" not in own
     try:
-        texts = list(changed_plans(root, point, names).values())
+        agreed = design_yes(root, point, changed | (own or set())) or (
+            landed and design_yes(root, base, changed)
+        )
     except ValueError:
-        return [EDIT_REFUSAL]
-    if "DESIGN.md" in asked_names(texts, design_question, "change") or any(
-        records_yes(_parse_sections(text, allow_placeholders=True)[0], "DESIGN.md")
-        for text in texts
-    ):
-        return []
-    return [EDIT_REFUSAL]
+        agreed = False
+    return [] if agreed else [EDIT_REFUSAL]
