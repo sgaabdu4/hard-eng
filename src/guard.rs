@@ -12,11 +12,12 @@ mod staging;
 mod values;
 mod wait;
 
-pub use live::Script;
 use live::{Ask, Live};
+pub use live::{Packed, Script};
 use options::{Argument, Form};
+pub(crate) use shell::RUN_TIME;
 pub(crate) use shell::is_pair;
-use shell::{Call, RUN_TIME, Word};
+use shell::{Call, Word};
 use staging::{Staging, Starter};
 use std::cell::OnceCell;
 use std::collections::HashSet;
@@ -50,8 +51,8 @@ pub struct Place<'p> {
     pub is_project: &'p dyn Fn() -> bool,
     /// The client does not wait for the command, or does not say.
     pub in_background: bool,
-    /// The text of a script of the package in a folder.
-    pub packaged: &'p dyn Fn(&str, &str) -> Option<String>,
+    /// The folder and the text of each script of a package that a name can mean.
+    pub packaged: &'p dyn Fn(&Packed) -> Vec<(String, String)>,
     /// If a folder holds a file.
     pub has: &'p dyn Fn(&str, &str) -> bool,
     /// Why a script is not the one of the base branch.

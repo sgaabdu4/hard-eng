@@ -102,7 +102,7 @@ fn a_production_job_that_a_request_or_a_work_branch_starts_is_refused() {
             (
                 CLOSED,
                 "github.event_name == 'push' || github.event.action == 'closed'",
-                &[REQUEST],
+                &["a closed pull request"],
             ),
             (
                 MAIN_AND_REQUEST,

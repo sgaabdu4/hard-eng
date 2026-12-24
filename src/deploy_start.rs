@@ -167,7 +167,8 @@ impl Start {
         match self {
             Start::Push(branch) => place("a push to", branch),
             Start::Merged(branch) => place("a merge into", branch),
-            Start::Request(_) | Start::Closed(_) => "a pull request".to_owned(),
+            Start::Request(_) => "a pull request".to_owned(),
+            Start::Closed(_) => "a closed pull request".to_owned(),
             Start::Queue(_) => "a merge queue".to_owned(),
             Start::OnPurpose => "a start on purpose".to_owned(),
             Start::Event(name) => format!("the event `{name}`"),
@@ -270,6 +271,11 @@ fn names_production(text: &str) -> Can {
     }
 }
 
+/// The name of a workflow, a script or a job that deploys.
+pub(crate) fn is_deploy_name(name: &str) -> bool {
+    signs::is_script_name(name)
+}
+
 /// The line that holds the key of a job. Only the place of a finding depends on it.
 fn line_of(text: &str, job: &str, file: &str) -> u32 {
     let top = if file == STORE_FILE {
@@ -308,6 +314,7 @@ fn line_of(text: &str, job: &str, file: &str) -> u32 {
 }
 
 fn yaml(text: &str) -> Result<yaml_serde::Value, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.len() > LARGEST {
         return Err("it is larger than 1 MB".to_owned());
     }
