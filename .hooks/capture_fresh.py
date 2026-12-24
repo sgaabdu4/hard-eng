@@ -440,7 +440,7 @@ class Edits(NamedTuple):
 def predates_edit(
     root: Path, record: Mapping[str, object], path: Path, edits: Edits | None
 ) -> str | None:
-    """None when the record, kept at `path`, shows the edited checkout or the checkout has no screen edit; else the words that name the files that it does not show. A record with hashes is judged by the bytes of each edited file and each file of its `dirty_files`, else by the file time of the record."""
+    """None when the record, kept at `path`, shows the edited checkout or the checkout has no screen edit; else the words that name the files that it does not show. A record with hashes is judged by the bytes of each edited file and each `ui_paths` file of its `dirty_files`, since a screen file can be put back, else by the file time of the record."""
     from update import COMMIT_ID
 
     if edits is None:
@@ -452,7 +452,13 @@ def predates_edit(
         and isinstance(commit, str)
         and COMMIT_ID.fullmatch(commit)
     ):
-        names = sorted({*edits.names, *map(str, shown)})
+        patterns = ui_patterns(root)
+        screens = {
+            name
+            for name in map(str, shown)
+            if any(fnmatch.fnmatchcase(name, item) for item in patterns)
+        }
+        names = sorted({*edits.names, *screens})
         now = keep(
             "records",
             ("disk_hashes", str(root), *names),
