@@ -68,5 +68,6 @@ a glob in the folder part is judged for each folder it matches (a copy's `pubspe
 a copy that differs is refused with the first file that differs;
 a catch-all, any other folder pattern, a bare file name or any other suffix exempts nothing.
 The folders Hard Eng installs, `.hooks/`, `.agents/` and `.claude/`, are exempt, and there is no allow-list.
+`hard-eng.debt.json` is not read while it holds the debt record alone, because its lines only repeat tool output; a field or value that the record does not keep, or a key that comes twice, has the whole file read.
 A file that a tool writes passes when `.gitattributes` marks it `linguist-generated` in one of the forms above.
 Fix the code or tool setting at its cause; never suppress.
