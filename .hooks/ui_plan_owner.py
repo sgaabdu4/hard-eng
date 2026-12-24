@@ -115,6 +115,8 @@ def _unread_brace(text: str, unnamed: list[str]) -> tuple[str, list[str]]:
     for line in _scope_lines(text):
         for word, paths in _written_out(line)[1]:
             folders = FOLDER.findall(BRACE.split(word, maxsplit=1)[0])
+            if not folders and not paths:  # The word starts with a group.
+                folders = FOLDER.findall(BRACE_GROUP.sub(" ", word))
             if folders and paths:
                 bare = [path.strip("()[]\"'.,:;") for path in paths]
                 folders = [path + end for path in bare for end in "/."]
@@ -147,10 +149,13 @@ def plans_reference_problem(
             unnamed = [name for name in visible if name not in lines]
             word, meant = _unread_brace(text, unnamed)
             if word and reference_problem(text, meant, body, unchanged_note):
+                partly = set(visible).intersection(_written_out(word)[1][0][1])
+                missed = f"does not name the changed file `{meant[0]}`"
                 found.append(
                     Problem(
                         "",
-                        f"the brace form `{word}` on a scope line in {plan} names no changed file; "
+                        f"the brace form `{word}` on a scope line in {plan} "
+                        f"{missed if partly else 'names no changed file'}; "
                         "write each path in full, a file with its ending and a folder with `/` at its end",
                     )
                 )
@@ -283,6 +288,7 @@ def _unread_problem(texts: list[tuple[str, bool]], routes: list[str], line: str)
                 f"the plan's Surface line names {unread} after a `rendered by` part, where it is not read: `{line}`; "
                 f"{SURFACE_FORM}, "
                 "or start its own part with `; `, as in `/a, rendered by A; /b, rendered by B`"
+                f"{_example_hint(unread, routes)}"
             )
     return ""
 
@@ -301,6 +307,7 @@ def _first_problem(items: list[str], routes: list[str], line: str) -> str:
                     f"the plan's Surface line names {unread} where it is not read: `{line}`; {SURFACE_FORM}; "
                     "a page that is only a destination follows one of "
                     f"{', '.join(DESTINATION_VERBS)} and then `to`, as in `redirects to /login`"
+                    f"{_example_hint(unread, routes)}"
                 )
     return ""
 
@@ -316,9 +323,30 @@ def _is_destination(before: list[str]) -> bool:
     )
 
 
+def _page(route: str) -> str:
+    """The page of a route: without a query, a fragment or a `/` at the end; a `#/` route keeps all of it."""
+    if "#/" not in route:
+        route = route.split("?", 1)[0].split("#", 1)[0]
+    return route.rstrip("/") or "/"
+
+
 def _is_read(word: str, routes: list[str]) -> bool:
-    """Whether `word` is a route of `routes`; a `/` at the end of either makes no difference."""
-    return any((word.rstrip("/") or "/") == (r.rstrip("/") or "/") for r in routes)
+    """Whether `word` is a page of `routes`."""
+    return any(_page(word) == _page(route) for route in routes)
+
+
+def _example_hint(word: str, routes: list[str]) -> str:
+    """What to write when an unread route fits a read route with a `[name]` segment."""
+    from decision_lines import exact_route
+
+    for route in routes:
+        if "[" in route and exact_route(word, route):
+            return (
+                f"; `{word}` fits the read route `{route}`: when it is one example of "
+                "that route, write it without the first `/`, as "
+                f"`{word[1:]}`; when it is a page of its own, list it as a route"
+            )
+    return ""
 
 
 def _unread_route(text: str, routes: list[str], own: bool) -> str:
