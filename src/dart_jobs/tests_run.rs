@@ -239,6 +239,19 @@ impl Ran<'_> {
         })
     }
 
+    /// The one part of a run that starts no test.
+    fn unread(&self, why: &str) -> Result<Part, CheckError> {
+        let evidence = self.dir.join("dart-test.evidence.txt");
+        fs::write(&evidence, format!("{why}\n")).map_err(io)?;
+        Ok(Part {
+            folder: String::new(),
+            outcome: Outcome::Invalid(why.to_owned()),
+            lcov: None,
+            evidence,
+            is_hit: false,
+        })
+    }
+
     fn tested(&self, parts: &[Part]) -> Result<Job, CheckError> {
         let mut outcome = merged(parts.iter().map(|part| part.outcome.clone()));
         let lost = self.scope.vanished.iter().map(|dir| Location {
@@ -345,10 +358,15 @@ pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
     let mut parts = Vec::new();
     if !ran.scope.tests.is_empty() {
         let sdk = analyzer::dart_sdk(ran.root, ran.store)?;
-        for (number, unit) in units(&ran.scope.tests, &ran.scope.narrowed)
-            .iter()
-            .enumerate()
-        {
+        let stale = ran.scope.stale(ran.root, &sdk)?;
+        let units = match &stale {
+            Some(why) => {
+                parts.push(ran.unread(why)?);
+                Vec::new()
+            }
+            None => units(&ran.scope.tests, &ran.scope.narrowed),
+        };
+        for (number, unit) in units.iter().enumerate() {
             parts.push(ran.part(&sdk, number, unit)?);
         }
     }

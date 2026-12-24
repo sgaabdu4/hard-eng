@@ -1430,6 +1430,30 @@ fn dart_checks(
     notes: &mut Vec<String>,
 ) -> Result<Vec<DartJob>, CheckError> {
     let mut done = Vec::new();
+    if !dart.needs_sdk_for_check() {
+        return Ok(done);
+    }
+    let sdk = crate::analyzer::dart_sdk(&context.root, context.store)?;
+    if let Some(why) = dart.stale(&context.root, &sdk)? {
+        let names = [
+            (!dart.format.is_empty()).then_some(jobs::DART_FORMAT),
+            (!dart.roots.is_empty()).then_some(jobs::ANALYZE),
+        ];
+        for name in names.into_iter().flatten() {
+            let evidence = context.dir.join(format!("{name}.txt"));
+            fs::write(&evidence, format!("{why}\n")).map_err(io)?;
+            let job = Job {
+                name,
+                outcome: Outcome::Invalid(why.clone()),
+                skipped: false,
+                evidence,
+                inputs: String::new(),
+            };
+            let lines = describe(&job);
+            done.push((job, false, Some(lines)));
+        }
+        return Ok(done);
+    }
     if !dart.format.is_empty() {
         let job = dart_format_job(context, &dart.format)?;
         let lines = describe(&job);

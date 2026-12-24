@@ -31,7 +31,7 @@ pub(super) struct List {
     dir: PathBuf,
     /// Each package folder as the list names it, with its real folder.
     roots: BTreeMap<PathBuf, PathBuf>,
-    folders: BTreeMap<String, PathBuf>,
+    pub(super) folders: BTreeMap<String, PathBuf>,
     libraries: BTreeMap<String, Url>,
     /// The folder of the list, which is the workspace root for Dart.
     holder: PathBuf,

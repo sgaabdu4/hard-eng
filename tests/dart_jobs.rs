@@ -422,6 +422,56 @@ fn a_dart_package_with_no_resolved_packages_is_told_the_step() -> Fine {
 }
 
 #[test]
+fn resolved_packages_that_do_not_fit_the_manifest_or_the_lock_stop_each_dart_job() -> Fine {
+    let project = Project::new("dart-jobs-stale", APP, &[("lib/a.dart", CODE)])?;
+    let root = &project.root;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let stops = |why: &str| -> Fine {
+        for (command, jobs) in [
+            ("check", ["dart-analyze", "dart-format"]),
+            ("verify", ["dart-test", "dart-lines-covered"]),
+        ] {
+            let said = project.run(command, 1)?;
+            for job in jobs {
+                let of_job = |line: &str| line.contains(job) && line.contains(why);
+                assert!(said.lines().any(of_job), "{job}: {said}");
+            }
+            assert!(said.contains("Next step: run dart pub get"), "{said}");
+        }
+        assert!(project.starts()?.is_empty(), "no tool judges other code");
+        Ok(())
+    };
+    let passes = || -> Fine {
+        project.run("check", 0)?;
+        project.run("verify", 0)?;
+        project.starts().map(drop)
+    };
+    let refused = project.home().join("pub");
+    fs::write(&refused, "Unable to satisfy.\n")?;
+    passes()?;
+    let manifest = "name: own\ndependencies:\n  dep: any\n";
+    write(root, "pubspec.yaml", manifest)?;
+    stops("Unable to satisfy.")?;
+    fs::remove_file(&refused)?;
+    passes()?;
+    let lock = |version: &str| {
+        format!(
+            "packages:\n  dep:\n    description: {{name: dep}}\n    source: hosted\n    version: \"{version}\"\n"
+        )
+    };
+    fs::create_dir_all(root.with_file_name("cache").join("dep-1.0.0/lib"))?;
+    let dep = r#"{"name":"dep","rootUri":"../../cache/dep-1.0.0","packageUri":"lib/"}"#;
+    let list = CONFIG.replace("}]", &format!("}},{dep}]"));
+    write(root, ".dart_tool/package_config.json", &list)?;
+    write(root, "pubspec.lock", &lock("1.0.0"))?;
+    passes()?;
+    write(root, "pubspec.lock", &lock("2.0.0"))?;
+    stops("pubspec.lock names dep 2.0.0, which is not resolved")?;
+    write(root, "pubspec.lock", "packages: {}\n")?;
+    stops("dep is resolved, but pubspec.lock does not name it")
+}
+
+#[test]
 fn hard_eng_format_writes_dart_files_too() -> Fine {
     let project = Project::new("dart-jobs-format", APP, &[("lib/a.dart", "int a = 1 ;\n")])?;
     let said = project.run("format", 0)?;
