@@ -44,6 +44,20 @@ struct Rule {
 }
 type Tree = AstGrep<View>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reading {
+    Syntax,
+    Settings,
+}
+
+pub fn reading(path: &str) -> Option<Reading> {
+    if language(path).is_some() {
+        return Some(Reading::Syntax);
+    }
+    let name = path.rsplit('/').next();
+    matches!(name, Some("shellcheckrc" | ".shellcheckrc")).then_some(Reading::Settings)
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Bad {
@@ -729,7 +743,7 @@ fn production(path: &str) -> bool {
 }
 
 fn language(path: &str) -> Option<Language> {
-    match std::path::Path::new(path).extension()?.to_str()? {
+    match path.rsplit('/').next()?.rsplit_once('.')?.1 {
         "ts" | "mts" | "cts" => Some(Language::TypeScript),
         "tsx" => Some(Language::Tsx),
         "js" | "jsx" | "mjs" | "cjs" => Some(Language::JavaScript),

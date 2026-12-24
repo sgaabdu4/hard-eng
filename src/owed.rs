@@ -99,6 +99,7 @@ pub fn ledger(
     root: Option<&Path>,
     records_dir: Option<&Path>,
 ) -> Vec<Line> {
+    let expected = &with_keyed_rules(expected, keys);
     let verdict = |job: &str| {
         let key = keys.get(job).and_then(Option::as_deref);
         judge(job, records.get(job), key, tree, base)
@@ -128,6 +129,26 @@ pub fn ledger(
             state: state(&item.job),
         })
         .collect()
+}
+
+// verify.rs knows the rules job only from its JavaScript files; for another file the key of check::prior adds it
+fn with_keyed_rules(
+    expected: &[jobs::Expected],
+    keys: &BTreeMap<String, Option<String>>,
+) -> Vec<jobs::Expected> {
+    let mut all = expected.to_vec();
+    let listed = all.iter().any(|item| item.job == jobs::OWN_RULES);
+    if !listed
+        && keys.contains_key(jobs::OWN_RULES)
+        && let Some(place) = all.iter().position(|item| item.job == jobs::SWITCH_OFFS)
+    {
+        let rules = jobs::Expected {
+            workflow: jobs::WORKFLOW.to_owned(),
+            job: jobs::OWN_RULES.to_owned(),
+        };
+        all.insert(place + 1, rules);
+    }
+    all
 }
 
 pub fn end_line(lines: &[Line]) -> String {

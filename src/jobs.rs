@@ -1,4 +1,6 @@
 use crate::covered;
+use crate::git::Change;
+use crate::own_rules;
 use crate::verify;
 use crate::work::{self, CheckError, Loaded};
 
@@ -13,6 +15,7 @@ pub const ANALYZE: &str = "dart-analyze";
 pub const FORMAT: &str = "js-format";
 pub const LINT: &str = "js-lint";
 pub const SWITCH_OFFS: &str = "switch-offs-added";
+pub const OWN_RULES: &str = "own-rules";
 pub const TYPES: &str = "js-types";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
@@ -22,7 +25,7 @@ pub const VERIFY_HOST: &str = "verify";
 
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
-        FORMAT | LINT | SWITCH_OFFS | TYPES | ANALYZE => Some(CHECK_HOST),
+        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | ANALYZE => Some(CHECK_HOST),
         TEST | COVERED => Some(VERIFY_HOST),
         _ => None,
     }
@@ -35,11 +38,36 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     let has_lintable = !work::lintable(&loaded.root, &loaded.changes).is_empty();
     let has_tests = verify::scope(loaded)?.runs();
     let has_changed_source = covered::has_changed_source(loaded)?;
-    Ok(selected(has_lintable, has_tests, has_changed_source))
+    Ok(planned(
+        has_lintable,
+        has_tests,
+        has_changed_source,
+        &loaded.changes,
+    ))
 }
 
+// The engine reads every file that the lint job reads. A rules job for another file comes from its key, see owed.rs.
 pub(crate) fn selected(
     has_lintable: bool,
+    has_tests: bool,
+    has_changed_source: bool,
+) -> Vec<Expected> {
+    listed(has_lintable, has_lintable, has_tests, has_changed_source)
+}
+
+pub(crate) fn planned(
+    has_lintable: bool,
+    has_tests: bool,
+    has_changed_source: bool,
+    changes: &[Change],
+) -> Vec<Expected> {
+    let ruled = own_rules::reads(changes);
+    listed(has_lintable, ruled, has_tests, has_changed_source)
+}
+
+fn listed(
+    has_lintable: bool,
+    has_ruled: bool,
     has_tests: bool,
     has_changed_source: bool,
 ) -> Vec<Expected> {
@@ -47,6 +75,7 @@ pub(crate) fn selected(
         (FORMAT, has_lintable),
         (LINT, has_lintable),
         (SWITCH_OFFS, true),
+        (OWN_RULES, has_ruled),
         (TYPES, true),
         (TEST, has_tests),
         (COVERED, has_changed_source),
