@@ -31,10 +31,7 @@ fn project(name: &str) -> Result<std::path::PathBuf, Box<dyn Error>> {
 /// The output of `hard-eng parts`, and its exit code.
 fn parts(root: &Path, words: &[&str]) -> Result<(String, Option<i32>), Box<dyn Error>> {
     let args = [&["parts"], words].concat();
-    let out = command::program()?
-        .args(args)
-        .current_dir(root)
-        .output()?;
+    let out = command::program()?.args(args).current_dir(root).output()?;
     let said = [out.stdout, out.stderr].concat();
     Ok((String::from_utf8(said)?, out.status.code()))
 }
@@ -59,19 +56,41 @@ fn a_job_in_plain_words_gets_the_fitting_parts_first_and_then_the_templates() ->
         format!("/** {about} */\nexport function {name}() {{\n  return null;\n}}\n")
     };
     for (path, name, about) in [
-        ("ui/delete-row.tsx", "DeleteRow", "A row that can be deleted."),
-        ("ui/dialog.tsx", "Dialog", "Asks before a step that cannot be undone."),
+        (
+            "ui/delete-row.tsx",
+            "DeleteRow",
+            "A row that can be deleted.",
+        ),
+        (
+            "ui/dialog.tsx",
+            "Dialog",
+            "Asks before a step that cannot be undone.",
+        ),
         ("ui/avatar.tsx", "Avatar", "The picture of a person."),
-        ("ui/text-field.tsx", "TextField", "One line of text that the person types."),
-        ("ui/templates/page-frame.tsx", "PageFrame", "The frame of each page."),
+        (
+            "ui/text-field.tsx",
+            "TextField",
+            "One line of text that the person types.",
+        ),
+        (
+            "ui/templates/page-frame.tsx",
+            "PageFrame",
+            "The frame of each page.",
+        ),
     ] {
         put(&root, path, &part(name, about))?;
     }
     let (said, code) = parts(&root, &["confirm a delete"])?;
     assert_eq!(code, Some(0), "{said}");
-    assert_eq!(listed(&said), ["Dialog", "DeleteRow", "PageFrame"], "{said}");
+    assert_eq!(
+        listed(&said),
+        ["Dialog", "DeleteRow", "PageFrame"],
+        "{said}"
+    );
     assert!(
-        said.contains("1. Dialog — Asks before a step that cannot be undone.\n   File: ui/dialog.tsx"),
+        said.contains(
+            "1. Dialog — Asks before a step that cannot be undone.\n   File: ui/dialog.tsx"
+        ),
         "{said}"
     );
 
