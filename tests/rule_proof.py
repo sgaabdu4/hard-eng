@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -77,15 +78,46 @@ def reference_digest():
     return files_digest(ROOT, [ROOT / 'tests/rule_reference.py', ROOT / 'tests/rule_tables.py'])
 
 
+def engine_packages(lock, sources):
+    """The packages that the engine is built from: those that its sources name, and all below them."""
+    found = {}
+    for block in lock.split('[[package]]\n')[1:]:
+        name = re.search(r'^name = "(.+)"$', block, re.M)[1]
+        version = re.search(r'^version = "(.+)"$', block, re.M)[1]
+        below = re.search(r'^dependencies = \[\n(.*?)^\]', block, re.M | re.S)
+        names = re.findall(r'^ "(.+)",$', below[1], re.M) if below else []
+        found.setdefault(name, {})[version] = (block.strip(), names)
+    [(_, own)] = found['hard-eng'].values()
+    waiting = [name for name in own
+               if re.search(rf'\b{name.split()[0].replace("-", "_")}\b', sources)]
+    if not waiting:
+        raise ValueError('no package of the engine in Cargo.lock')
+    used = {}
+    while waiting:
+        name, *version = waiting.pop().split()
+        for number in version[:1] or found[name]:
+            if (name, number) not in used:
+                block, below = found[name][number]
+                used[name, number] = block
+                waiting.extend(below)
+    return [used[key] for key in sorted(used)]
+
+
+def engine_sources():
+    files = [ROOT / 'build.rs', ROOT / 'src/rules.rs', *(ROOT / 'src/rules').rglob('*.rs')]
+    return ''.join(file.read_text() for file in files)
+
+
 def metadata(records, outputs):
-    files = [ROOT / name for name in ('Cargo.lock', 'build.rs', 'src/rules.rs',
+    files = [ROOT / name for name in ('build.rs', 'src/rules.rs',
                                      'tests/rule_variants.rs', 'tests/data/rule_matrix.tsv', 'src/rules/hook_tables.json',
                                      'tests/data/rule_sites.jsonl')]
     for directory, pattern in [('src/rules', '*.rs'), ('tests/rule_variants', '*.rs'), ('rules', '*.yml')]:
         files.extend((ROOT / directory).rglob(pattern))
+    packages = engine_packages((ROOT / 'Cargo.lock').read_text(), engine_sources())
     return {
         'inputs': digest([r[:5] for r in records]),
-        'engine': files_digest(ROOT, files),
+        'engine': digest([files_digest(ROOT, files), packages]),
         'reference': reference_digest(),
         'semgrep': '1.187.0', 'core': CORE, 'pin': PIN, 'hooks': HOOKS,
         'outputs': digest(outputs), 'rows': len(records),
