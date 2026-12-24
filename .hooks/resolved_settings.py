@@ -466,6 +466,11 @@ def validate_resolved(
 ) -> None:
     """Run in the full check after the tools are installed; the Stop hook never runs it. `groups` are judged, `every` names all groups, so a parent knows its children."""
     every = groups if every is None else every
+    if only is None:
+        from python_setup import unread_dot_files_line
+
+        if line := unread_dot_files_line(root, groups, every):
+            print(line)
     defer = defer_gate_judges and only is None
     record: list[Judged] | None = [] if asked == LIMIT_RUN else None
     with ThreadPoolExecutor(max_workers=8) as pool:
