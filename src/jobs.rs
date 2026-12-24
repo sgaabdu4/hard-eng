@@ -4,7 +4,6 @@ use crate::own_rules;
 use crate::supply;
 use crate::verify;
 use crate::work::{self, CheckError, Loaded};
-use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expected {

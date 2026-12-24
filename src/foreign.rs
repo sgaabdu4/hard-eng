@@ -13,7 +13,7 @@ const HOOKS: &str = ".hooks/";
 /// Programs of the older Hard Eng, which stand in `.hooks/` at the root.
 const OLDER: [&str; 4] = ["hard-eng.py", "failures.py", "polling.py", "previews.py"];
 
-fn is_in_skills(path: &str) -> bool {
+pub(crate) fn is_in_skills(path: &str) -> bool {
     let parts: Vec<&str> = path.split('/').collect();
     parts.windows(3).any(
         |three| matches!(three, [agent, folder, _] if AGENTS.contains(agent) && *folder == SKILLS),

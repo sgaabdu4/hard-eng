@@ -77,6 +77,7 @@ struct Context<'a> {
     reformatted: Reformatted<'a>,
     pin: String,
     changes: Vec<Change>,
+    listed: BTreeSet<String>,
     lintable: Vec<String>,
     format: Split,
     pick: Pick,
@@ -148,6 +149,7 @@ fn context<'a>(loaded: work::Loaded, asked: Asked<'a>) -> Result<Context<'a>, Ch
         bun,
         pin: pinned("bun")?,
         changes: loaded.changes,
+        listed: loaded.listed,
         lintable: asked.lintable,
         format: asked.format,
         pick: loaded.pick,
@@ -600,7 +602,7 @@ pub(crate) fn run_checks(
         dir: &context.dir,
         changes: &context.changes,
         added: &added,
-        listed: &loaded.listed,
+        listed: &context.listed,
     });
     if others.is_err() && refusal.is_none() {
         context.save_finished(&finished);
