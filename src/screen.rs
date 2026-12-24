@@ -220,11 +220,9 @@ fn judge_captures(side: Side, captures: &[CaptureFacts], refused: &mut Vec<Refus
         {
             refuse(Field::Whole, Why::Repeated);
         }
-        let mut are_measured_good = true;
         for (at, (name, part)) in facts.measured.iter().enumerate() {
             if !is_name(name) {
                 refuse(Field::MeasuredPart(at), Why::Form);
-                are_measured_good = false;
             }
             if matches!(&part.print, Print::Digest(digest) if !is_digest(digest)) {
                 refuse(Field::MeasuredPrint(at), Why::Form);
@@ -232,21 +230,14 @@ fn judge_captures(side: Side, captures: &[CaptureFacts], refused: &mut Vec<Refus
             for (element, name) in part.elements.iter().enumerate() {
                 if !is_name(name) {
                     refuse(Field::MeasuredElement { part: at, element }, Why::Form);
-                    are_measured_good = false;
                 }
             }
         }
-        judge_findings(side, capture, facts, are_measured_good, refused);
+        judge_findings(side, capture, facts, refused);
     }
 }
 
-fn judge_findings(
-    side: Side,
-    capture: usize,
-    facts: &CaptureFacts,
-    are_measured_good: bool,
-    refused: &mut Vec<Refused>,
-) {
+fn judge_findings(side: Side, capture: usize, facts: &CaptureFacts, refused: &mut Vec<Refused>) {
     let mut seen = BTreeSet::new();
     for (at, finding) in facts.findings.iter().enumerate() {
         let mut refuse = |field, why| {
@@ -288,17 +279,20 @@ fn judge_findings(
             if !seen.insert(finding.key()) {
                 refuse(FindingField::Whole, Why::Repeated);
             }
-            if are_measured_good && !has_measured(facts, finding) {
+            if !has_measured(facts, finding) {
                 refuse(FindingField::Whole, Why::NotMeasured);
             }
         }
     }
 }
 
-/// A page address without a host. A character outside the path form is `%XX`.
+/// A page address without a host, with or without `/` at its end. A character outside the path form is `%XX`.
 pub(crate) fn is_route(text: &str) -> bool {
-    text.strip_prefix('/')
-        .is_some_and(|path| path.is_empty() || is_path(path))
+    text == "/"
+        || text
+            .strip_prefix('/')
+            .map(|path| path.strip_suffix('/').unwrap_or(path))
+            .is_some_and(is_path)
 }
 
 fn has_measured(capture: &CaptureFacts, finding: &Finding) -> bool {
@@ -338,17 +332,17 @@ pub enum Cause {
     WorseThanBase,
     /// No base capture that counts shows the element.
     NotAtBase,
-    /// Only other pages show the element at the base, and they do not agree.
+    /// Only other captures show the element at the base, and they do not agree.
     PagesDisagree,
-    /// Other pages show the fault at the base, but a page of both apps shows the part changed.
+    /// Other captures show the fault at the base, but a page of both apps shows the part changed.
     EditedPart,
-    /// Other pages show the fault at the base, but no page of both apps shows the part.
+    /// Other captures show the fault at the base, but no page of both apps shows the part.
     NoCommonPage,
-    /// Other pages show the fault at the base, but no unchanged page shows the part with this look.
+    /// Other captures show the fault at the base, but no unchanged page shows the part with this look.
     PageLook,
-    /// Other pages show the fault at the base, but the part holds content that no digest covers.
+    /// Other captures show the fault at the base, but the part holds content that no digest covers.
     HiddenContent,
-    /// Other pages show the fault at the base, but in their own content.
+    /// Other captures show the fault at the base, but in their own content.
     OwnContent,
 }
 
@@ -374,29 +368,102 @@ enum Reading {
 }
 
 struct Base<'a> {
-    capture: &'a CaptureFacts,
+    screens: BTreeMap<Screen<'a>, Capture<'a>>,
+    /// All base captures of one width together, by width and part.
+    shared: BTreeMap<(u32, &'a str), Shared<'a>>,
+}
+
+struct Capture<'a> {
+    facts: &'a CaptureFacts,
     harms: BTreeMap<Key<'a>, i64>,
 }
 
+#[derive(Default)]
+struct Shared<'a> {
+    captures: usize,
+    elements: BTreeMap<&'a str, usize>,
+    harms: BTreeMap<Key<'a>, Harms>,
+    doubts: BTreeSet<Cause>,
+    unchanged: BTreeSet<&'a str>,
+}
+
+struct Harms {
+    captures: usize,
+    least: i64,
+    most: i64,
+}
+
 impl<'a> Base<'a> {
-    fn new(capture: &'a CaptureFacts) -> Self {
-        let harms = capture
-            .findings
-            .iter()
-            .map(|finding| (finding.key(), finding.harm()))
-            .collect();
-        Self { capture, harms }
+    fn new(facts: &'a Facts) -> Self {
+        let mut base = Self {
+            screens: BTreeMap::new(),
+            shared: BTreeMap::new(),
+        };
+        for capture in &facts.base {
+            let harms: BTreeMap<_, _> = capture
+                .findings
+                .iter()
+                .map(|finding| (finding.key(), finding.harm()))
+                .collect();
+            for (name, part) in &capture.measured {
+                let shared = base.shared.entry((capture.width, name)).or_default();
+                shared.captures += 1;
+                for element in &part.elements {
+                    *shared.elements.entry(element).or_default() += 1;
+                }
+            }
+            for (key, harm) in &harms {
+                let shared = base.shared.entry((capture.width, key.0)).or_default();
+                let seen = shared.harms.entry(*key).or_insert(Harms {
+                    captures: 0,
+                    least: *harm,
+                    most: *harm,
+                });
+                seen.captures += 1;
+                seen.least = seen.least.min(*harm);
+                seen.most = seen.most.max(*harm);
+            }
+            let facts = capture;
+            base.screens
+                .insert(screen(capture), Capture { facts, harms });
+        }
+        for head in &facts.head {
+            let Some(same) = base.screens.get(&screen(head)) else {
+                continue;
+            };
+            for (name, part) in &head.measured {
+                // A page that only gains or loses the part tells nothing about the part itself.
+                if let Some(old) = same.facts.measured.get(name) {
+                    let shared = base.shared.entry((head.width, name)).or_default();
+                    shared.compare(&part.print, &old.print);
+                }
+            }
+        }
+        base
     }
 
-    fn is_at(&self, head: &CaptureFacts, state: Option<&String>) -> bool {
-        self.capture.route == head.route
-            && self.capture.width == head.width
-            && self.capture.state.as_ref() == state
+    /// The base capture of the same screen. A state that the base does not have is compared with the plain page.
+    fn near(&self, head: &'a CaptureFacts) -> Option<&Capture<'a>> {
+        self.screens
+            .get(&screen(head))
+            .or_else(|| self.screens.get(&(&head.route, None, head.width)))
     }
 
+    fn elsewhere(&self, head: &CaptureFacts, finding: &Finding) -> Option<Cause> {
+        let shared = self.shared.get(&(head.width, finding.part.as_str()));
+        match shared {
+            Some(shared) => shared
+                .cause(finding)
+                .or_else(|| shared.doubt(&head.measured.get(&finding.part)?.print)),
+            None => Some(Cause::NotAtBase),
+        }
+    }
+}
+
+impl Capture<'_> {
     /// How the base shows the element of a head finding, and nothing when it does not show it.
     fn read(&self, finding: &Finding) -> Option<Reading> {
-        has_measured(self.capture, finding).then(|| match self.harms.get(&finding.key()) {
+        has_measured(self.facts, finding).then(|| match self.harms.get(&finding.key()) {
             None => Reading::Clean,
             Some(harm) if *harm < finding.harm() => Reading::Better,
             Some(_) => Reading::Same,
@@ -404,26 +471,85 @@ impl<'a> Base<'a> {
     }
 }
 
+impl<'a> Shared<'a> {
+    fn compare(&mut self, head: &'a Print, base: &'a Print) {
+        match [head, base] {
+            [Print::OwnContent, _] | [_, Print::OwnContent] => {
+                self.doubts.insert(Cause::OwnContent);
+            }
+            [Print::Hidden, _] | [_, Print::Hidden] => {
+                self.doubts.insert(Cause::HiddenContent);
+            }
+            [Print::Digest(head), Print::Digest(base)] if head == base => {
+                self.unchanged.insert(head);
+            }
+            [Print::Digest(_), Print::Digest(_)] => {
+                self.doubts.insert(Cause::EditedPart);
+            }
+        }
+    }
+
+    /// Nothing when each capture that shows the element has the fault, and none has less harm.
+    fn cause(&self, finding: &Finding) -> Option<Cause> {
+        let key = finding.key();
+        let shows = match key.2 {
+            Kind::ConsoleError => self.captures,
+            _ => self.elements.get(key.1).copied().unwrap_or_default(),
+        };
+        if shows == 0 {
+            return Some(Cause::NotAtBase);
+        }
+        let Some(harms) = self.harms.get(&key) else {
+            return Some(Cause::CleanAtBase);
+        };
+        let harm = finding.harm();
+        if harms.captures == shows && harms.least >= harm {
+            None
+        } else if harms.captures == shows && harms.most < harm {
+            Some(Cause::WorseThanBase)
+        } else {
+            Some(Cause::PagesDisagree)
+        }
+    }
+
+    /// Why the change can have made a fault of this part, and nothing when each page of both apps shows
+    /// the part unchanged and one of them shows it with the same look.
+    fn doubt(&self, shown: &Print) -> Option<Cause> {
+        let look = match shown {
+            Print::OwnContent => return Some(Cause::OwnContent),
+            Print::Hidden => return Some(Cause::HiddenContent),
+            Print::Digest(look) => look,
+        };
+        if let Some(doubt) = self.doubts.first() {
+            Some(*doubt)
+        } else if self.unchanged.is_empty() {
+            Some(Cause::NoCommonPage)
+        } else {
+            (!self.unchanged.contains(look.as_str())).then_some(Cause::PageLook)
+        }
+    }
+}
+
+type Screen<'a> = (&'a str, Option<&'a str>, u32);
+
+fn screen(capture: &CaptureFacts) -> Screen<'_> {
+    (&capture.route, capture.state.as_deref(), capture.width)
+}
+
 /// Every finding at the head is in exactly one list.
 pub fn judge(screens: &Screens) -> Judged {
     let facts = &screens.0;
-    let base: Vec<Base<'_>> = facts.base.iter().map(Base::new).collect();
-    let pairs = pairs(facts);
+    let base = Base::new(facts);
     let mut judged = Judged {
         new: Vec::new(),
         old: Vec::new(),
     };
     for capture in &facts.head {
-        let near = near(&base, capture);
-        let others: Vec<&Base<'_>> = base
-            .iter()
-            .filter(|one| one.capture.width == capture.width)
-            .collect();
+        let near = base.near(capture);
         for finding in &capture.findings {
             let cause = match near.and_then(|one| one.read(finding)) {
                 Some(reading) => cause_of(reading),
-                None => cause_elsewhere(&others, finding)
-                    .or_else(|| doubt(&pairs, capture, &finding.part)),
+                None => base.elsewhere(capture, finding),
             };
             let seen = Seen {
                 route: capture.route.clone(),
@@ -442,82 +568,10 @@ pub fn judge(screens: &Screens) -> Judged {
     judged
 }
 
-/// The base capture of the same screen. A state that the base does not have is compared with the plain page.
-fn near<'a, 'b>(base: &'b [Base<'a>], head: &CaptureFacts) -> Option<&'b Base<'a>> {
-    let at = |state| base.iter().find(|one| one.is_at(head, state));
-    at(head.state.as_ref()).or_else(|| at(None))
-}
-
 fn cause_of(reading: Reading) -> Option<Cause> {
     match reading {
         Reading::Clean => Some(Cause::CleanAtBase),
         Reading::Better => Some(Cause::WorseThanBase),
         Reading::Same => None,
-    }
-}
-
-fn cause_elsewhere(others: &[&Base<'_>], finding: &Finding) -> Option<Cause> {
-    let mut readings = others.iter().filter_map(|one| one.read(finding));
-    let Some(first) = readings.next() else {
-        return Some(Cause::NotAtBase);
-    };
-    if readings.any(|reading| reading != first) {
-        Some(Cause::PagesDisagree)
-    } else {
-        cause_of(first)
-    }
-}
-
-/// Each screen that both apps have: the head capture and the base capture.
-fn pairs(facts: &Facts) -> Vec<[&CaptureFacts; 2]> {
-    let base: BTreeMap<_, _> = facts.base.iter().map(|one| (screen(one), one)).collect();
-    facts
-        .head
-        .iter()
-        .filter_map(|head| base.get(&screen(head)).map(|base| [head, *base]))
-        .collect()
-}
-
-fn screen(capture: &CaptureFacts) -> (&str, Option<&str>, u32) {
-    (&capture.route, capture.state.as_deref(), capture.width)
-}
-
-/// Why the change can have made a fault of this part, and nothing when each page of both apps shows
-/// the part unchanged and one of them shows it with the same look.
-fn doubt(pairs: &[[&CaptureFacts; 2]], shown: &CaptureFacts, part: &str) -> Option<Cause> {
-    let look = match &shown.measured.get(part)?.print {
-        Print::OwnContent => return Some(Cause::OwnContent),
-        Print::Hidden => return Some(Cause::HiddenContent),
-        Print::Digest(look) => look,
-    };
-    let width = shown.width;
-    let mut unchanged = BTreeSet::new();
-    let mut doubts = BTreeSet::new();
-    for pair in pairs.iter().filter(|[head, _]| head.width == width) {
-        // A page that only gains or loses the part tells nothing about the part itself.
-        let [Some(head), Some(base)] = pair.map(|one| one.measured.get(part)) else {
-            continue;
-        };
-        match [&head.print, &base.print] {
-            [Print::OwnContent, _] | [_, Print::OwnContent] => {
-                doubts.insert(Cause::OwnContent);
-            }
-            [Print::Hidden, _] | [_, Print::Hidden] => {
-                doubts.insert(Cause::HiddenContent);
-            }
-            [Print::Digest(head), Print::Digest(base)] if head == base => {
-                unchanged.insert(head);
-            }
-            [Print::Digest(_), Print::Digest(_)] => {
-                doubts.insert(Cause::EditedPart);
-            }
-        }
-    }
-    if let Some(doubt) = doubts.pop_first() {
-        Some(doubt)
-    } else if unchanged.is_empty() {
-        Some(Cause::NoCommonPage)
-    } else {
-        (!unchanged.contains(look)).then_some(Cause::PageLook)
     }
 }
