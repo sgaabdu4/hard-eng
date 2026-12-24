@@ -18,12 +18,13 @@ keep=
 # Reads each file as one line, because an attribute can stand on several.
 switch_offs='
     function judge() {
-        if (match(text, /#!?\[ *(allow|expect|ignore|rustfmt::skip)|cfg_attr\([^]]*[ (,](allow|expect|ignore)[] (,=)]/))
+        gap = "([ \n]|/[*]([^*]|[*]+[^*/])*[*]+/|//[^\n]*\n)*"
+        if (match(text, "#" gap "!?" gap "[[]" gap "(allow|expect|ignore|rustfmt::skip)|cfg_attr" gap "[(][^]]*[] \n(,/](allow|expect|ignore)[] \n(,=)/]"))
             print name ": " substr(text, RSTART, RLENGTH)
         text = ""
     }
     FNR == 1 { judge(); name = FILENAME }
-    { text = text " " $0 }
+    { text = text "\n" $0 }
     END { judge() }'
 
 lint() {
