@@ -1,10 +1,10 @@
-# Backlog batch 85: motion that keeps moving, placeholders and remounts below `main`, and spinners beside a shared skeleton part (#1024, #1022, #1201)
+# Backlog batch 85: motion that keeps moving, placeholders and remounts below `main`, and the name of the shared skeleton part (#1024, #1022, #1201)
 
 Status: Complete
 
 ## Outcome + scope
 
-`browser measure` finds movement that keeps on under reduced motion, a side bar, tab list or tab panel that is made again, and a placeholder in one section or tab panel; the loading rule names the project's shared skeleton part and finds a spinner beside it. Non-goals: the interaction and long-frame timing of #1023, realistic table data, and new rule text.
+`browser measure` finds movement that keeps on under reduced motion, a side bar, tab list or tab panel that is made again, and a placeholder in one section or tab panel; the loading rule names the project's shared skeleton part. Non-goals: a spinner as a finding of its own, the interaction and long-frame timing of #1023, realistic table data, and new rule text.
 Journeys: N/A — check code of Hard Eng changes; no app screen or message flow changes.
 
 ## Sources + coverage
@@ -33,8 +33,7 @@ Deliverables: None
 - #1022, "Report \"not checked\" for tab lists with no ARIA roles.": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - #1201, a finding on a skeleton "names it as a skeleton and gives the fix": In scope — an endless finding on a skeleton says that it is a skeleton and gives the fix
 - #1201, which element is a skeleton: Proposal — an element with no text, not in an SVG, inside a `skeleton` or `shimmer` class or slot, or at least 32 px wide with `animate-pulse` or a skeleton animation name; yes — user, handover prompt of 23 Dec 2026, section 2: "Decide design questions yourself."
-- #1201, "A spinner animation in UI source of a project with a shared skeleton part is a finding": In scope — a spinner, in a project with a shared skeleton part, is a loading finding, except as in the Proposal row
-- #1201, which spinner counts: Proposal — a spinner that the source shows in a button, a motion button or a menu item is the state of an action and is quiet; so is a file whose name ends in `button`, `sonner`, `toaster` or `toast`, or is `spinner` or `loader`; a `…Loader` part counts where it is used only when the project defines it with a spinner; a spinner in a stylesheet alone is not read; the drag rule keeps its spinner exemption, because it only asks for a video; yes — user, handover prompt of 23 Dec 2026, section 2: "Decide design questions yourself."
+- #1201, "A spinner animation in UI source of a project with a shared skeleton part is a finding": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); `features/no-spinner-finding` takes the finding out again
 - #1201, "The loading rule's refusal names the project's shared skeleton part by its file and name.": In scope — the loading refusal names the shared skeleton part by its name and file
 - #1201 recorded loading findings: Proposal — the added words go in the header of the findings, so recorded findings stay old; yes — user, handover prompt of 23 Dec 2026, section 2: "Decide design questions yourself."
 - #1201 source rules, loading, empty and error states, and the early shell: In scope — the parts of #1201 that the base already has stay as before
@@ -72,10 +71,6 @@ Decision: #1023 is left out. The issue's comment asks for a fixed CPU slowdown, 
 - [x] Regression: a placeholder in a section on a path seen before is a `page-loading`, and on the first visit it is quiet → `tests/test_ui_flash_guards.py::test_a_section_placeholder_on_a_path_seen_before_is_a_page_loading`; fixed file `.hooks/ui_flash.py`
 - [x] Logic: a tab panel that is made again on the way back is a `frame-remount`; a first visit, a panel kept hidden, a panel kept alive and put back, a fade-in and one shared panel are quiet; a new route part is quiet on its first visit, and an in-page tab is not → `tests/test_ui_flash_guards.py::test_a_tab_panel_is_judged_on_its_own_and_kept_on_the_way_back`
 - [x] Regression: an endless finding on a skeleton says that it is a skeleton and gives the fix; a small dot, a pulse with text and a spinner get no such words → `tests/test_ui_motion_browser.py::test_an_endless_finding_on_a_skeleton_names_it_and_gives_the_fix`; fixed file `.hooks/ui_motion.py`
-- [x] Regression: a spinner, in a project with a shared skeleton part, is a loading finding, except as in the Proposal row → `tests/test_ui_spinners.py::test_a_spinner_is_found_outside_a_button_where_a_shared_skeleton_part_exists`; fixed file `.hooks/ui_loading.py`
-- [x] Regression: only a file named `spinner` or `loader` is a spinner's own part, so a page loader is found in its file and where it is used → `tests/test_ui_spinners.py::test_only_a_spinner_part_owns_its_file_and_a_page_loader_is_found_where_used`; fixed file `.hooks/ui_loading.py`
-- [x] Logic: a spinner icon that the source shows only in a button, a motion button or a menu item is quiet → `tests/test_ui_spinners.py::test_a_spinner_that_the_source_shows_inside_an_action_is_quiet`
-- [x] Logic: a project with no shared skeleton part gets no spinner finding → `tests/test_ui_spinners.py::test_a_spinner_is_not_found_in_a_project_with_no_shared_skeleton_part`
 - [x] Regression: the loading refusal names the shared skeleton part by its name and file → `tests/test_ui_spinners.py::test_the_loading_refusal_names_the_shared_skeleton_part_and_its_file`; fixed files `.hooks/ui_loading.py`, `.hooks/ui_whole.py` and `.hooks/whole_project.py`
 - [x] Logic: recorded loading findings stay old when a shared skeleton part appears → `tests/test_ui_spinners.py::test_recorded_loading_findings_stay_old_when_a_shared_skeleton_part_appears`
 - [x] Logic: the parts of #1024 that the base already has stay as before → `tests/test_ui_motion_browser.py::test_a_keyframe_animation_of_a_layout_property_is_found` and `tests/test_ui_motion_browser.py::test_an_overlay_that_appears_with_no_motion_is_found` (both exist, no change)
@@ -97,7 +92,6 @@ Execution: One builder; all failing tests first, then #1024, #1022 and #1201. Th
 - Limit: a section or tab panel placeholder counts only when it starts within 1 second of the press, so a press handler that blocks longer hides it.
 - Limit: the used control must be inside the section, article or tab panel.
 - Limit: a placeholder that shows a new word, such as a skeleton below a new title, is not found. An accordion that shows the next answer after a gap can still read as a placeholder.
-- Limit: a spinner icon that the source passes on in another way, such as through a function, is reported in a button too. A spinner from a stylesheet alone or from a package with another name, and a `…Loader` from a package, is not read.
 - Limit: "not checked" for script motion reads inline values and Web Animations. A canvas, a changed attribute or a script that moves `left` or `top` is not seen.
 - Recovery: revert the commits of this branch.
 
