@@ -1,4 +1,4 @@
-"""What an added plan line must not hold: a temp-folder path, an agent ID or a commit ID that a rebase replaced; a pull request body must not hold the first two."""
+"""What an added plan line must not hold: a temp-folder path, an agent ID or a commit ID that only the branch holds; a pull request body must not hold the first two."""
 
 import os
 import re
@@ -9,7 +9,7 @@ from pathlib import Path
 PRIVATE_MARKS = (
     (
         re.compile(
-            r"(?<![\w.~-])(?:/private)?(?:(?:/var)?/tmp|/var/folders)/[A-Za-z0-9_]"
+            r"(?<![\w.~}-])(?:/private)?(?:(?:/var)?/tmp|/var/folders)/[A-Za-z0-9_]"
         ),
         "holds a temp-folder path; write the path relative to the project, or as `$TMPDIR/…`",
     ),
@@ -37,22 +37,35 @@ def marked_lines(name: str, lines: Iterable[tuple[int, str]]) -> list[str]:
     ]
 
 
+def pushed_to(branches: list[str]) -> bool:
+    """A CI run of a push to one of `branches`, whose commits are published by then."""
+    env = os.environ
+    return (
+        env.get("GITHUB_EVENT_NAME") == "push"
+        and env.get("GITHUB_REF", "").removeprefix("refs/heads/") in branches
+    ) or (
+        env.get("CI_PIPELINE_SOURCE") == "push"
+        and env.get("CI_COMMIT_BRANCH") in branches
+    )
+
+
 def unreached(root: Path, words: list[str], point: str) -> list[str]:
-    """The commits that Git finds from `words` and that HEAD, the base and the release branch of a `shipping` block do not reach; empty when Git cannot resolve one of these. It asks Git not to fetch a missing object."""
-    from shipping import ShippingError, load_policy
+    """The commits that Git finds from `words` and that no base branch, release branch or tag holds. Empty on a push to one of these branches in CI, and when Git cannot resolve the base of the check or of the `shipping` block. It asks Git not to fetch a missing object."""
+    from commit_attribution import published_branches
+    from shipping import ShippingError
 
     try:
-        policy = load_policy(root, required=False, nightly=False)
+        branches = published_branches(root)
     except ShippingError:
         return []
-    known = ["HEAD", point]
-    optional: list[str] = []
-    if policy:
-        known.append(f"origin/{policy['base']}")
-        optional.append(policy["base"])
+    if pushed_to(branches):
+        return []
+    *bases, release = branches
+    known = [point, *(f"origin/{base}" for base in bases)]
+    optional = [*bases, f"origin/{release}"]
     listed = subprocess.run(
         ["git", "rev-list", "--not", *known, "--ignore-missing", *optional]
-        + ["--not", *words, "--"],
+        + ["--tags", "--not", *words, "--"],
         cwd=root,
         env={**os.environ, "GIT_NO_LAZY_FETCH": "1"},
         capture_output=True,
@@ -62,13 +75,22 @@ def unreached(root: Path, words: list[str], point: str) -> list[str]:
     return [] if listed.returncode else listed.stdout.split()
 
 
+def cited_words(line: str) -> list[str]:
+    """The hex words of a plan line, without the commit of a cited CI run, which `ci_run_errors` proves."""
+    if "/actions/runs/" in line:
+        from plan_ci_run import CITE
+
+        line = CITE.sub("", line)
+    return COMMIT_WORD_RE.findall(line)
+
+
 def replaced_commits(root: Path, plans: Plans, point: str) -> list[str]:
     """The refusal of each plan word that names a commit of `unreached`; one Git call, and none without a hex word."""
     cited = [
         (name, number, word)
         for name, lines in plans.items()
         for number, line in lines
-        for word in COMMIT_WORD_RE.findall(line)
+        for word in cited_words(line)
     ]
     if not cited:
         return []
@@ -76,7 +98,7 @@ def replaced_commits(root: Path, plans: Plans, point: str) -> list[str]:
     listed = unreached(root, words, point)
     lost = {word for word in words if any(c.startswith(word) for c in listed)}
     return [
-        f"{name}:{number} names commit {word}, which HEAD and the base do not reach; "
+        f"{name}:{number} names commit {word}, which no base branch, release branch or tag holds; "
         "cite a commit that one of them holds, or name the change in words"
         for name, number, word in cited
         if word in lost

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import Counter
 from collections.abc import Iterable
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote, urlsplit
@@ -382,39 +383,73 @@ def one_piece_keys(
 
 HOME_PATH_RE: re.Pattern[str] | None = None
 PLACEHOLDER_ACCOUNTS = frozenset({"user", "username", "you", "yourname", "name"})
+SHARED_ACCOUNTS = frozenset({"linuxbrew", "node", "runner", "Shared", "Public"})
+LINK_OR_VARIABLE = (
+    r"(?:\]\(<?|^\s{0,3}\[[^\]]+\]:\s*<?|\b(?:href|src)=[\"']"
+    r"|\{[^{}]*\}\}?|\$\([^()]*\)|%\w+%)$"
+)
 DOCUMENT_SUFFIXES = (".md", ".markdown", ".mdx")
 
 
+def passing_home(line: str, found: re.Match[str], document: bool) -> bool:
+    """A home-folder match that is no private path. `found[1]` is `/home/` or `/Users/`; it is empty for the drive forms, which plans and PR bodies took for Public before."""
+    account = found[2].rstrip(".")
+    if not document:
+        return account == "Public" and not found[1]
+    return (
+        account in PLACEHOLDER_ACCOUNTS
+        or account in SHARED_ACCOUNTS
+        or bool(found[1] and re.search(LINK_OR_VARIABLE, line[: found.start()]))
+    )
+
+
 def home_paths(
-    name: str, lines: Iterable[tuple[int, str]], placeholders: bool = False
+    name: str, lines: Iterable[tuple[int, str]], document: bool = False
 ) -> list[str]:
-    """The refusal of each line that holds a home-folder path; `placeholders` passes a path whose account is a placeholder name."""
+    """The refusal of each line that holds a home-folder path; a `document` (Markdown or a commit message) passes placeholder and shared accounts, link targets and a path after a variable."""
     global HOME_PATH_RE
     if HOME_PATH_RE is None:
         from source_scan import HOME_ROOTS
 
         roots = "|".join(map(re.escape, HOME_ROOTS[:2]))
+        mount = r"(?<![\w.~-])(?:/mnt)?/[A-Za-z]/Users/"
         windows = r"(?<![A-Za-z0-9_])[A-Za-z]:\\{1,2}Users\\{1,2}"
         HOME_PATH_RE = re.compile(
-            rf"(?:(?<![\w.~-])(?:{roots})|{windows})([A-Za-z0-9_][A-Za-z0-9._-]*)"
+            rf"(?:(?<![\w.~-])({roots})|{mount}|{windows})([A-Za-z0-9_][A-Za-z0-9._-]*)"
         )
+    forms = "`~/…` or `/home/user/…`" if document else "`~/…`"
     return [
-        f"{name}:{number} holds a home-folder path; write the path relative to the project, or as `~/…`"
+        f"{name}:{number} holds a home-folder path; write the path relative to the project, or as {forms}"
         for number, line in lines
         if any(
-            not (placeholders and found[1].rstrip(".") in PLACEHOLDER_ACCOUNTS)
+            not passing_home(line, found, document)
             for found in HOME_PATH_RE.finditer(line)
         )
     ]
 
 
+def moved_places(
+    added: dict[str, list[tuple[int, str]]], removed: dict[str, list[tuple[int, str]]]
+) -> tuple[str, ...]:
+    """The `name:number ` start of each added line that the same change removes somewhere; each removed line covers one added line of the same text."""
+    gone = Counter(line for lines in removed.values() for _, line in lines)
+    places: list[str] = []
+    for name, lines in sorted(added.items()):
+        for number, line in lines:
+            if gone[line]:
+                gone[line] -= 1
+                places.append(f"{name}:{number} ")
+    return tuple(places)
+
+
 def private_text(
     root: Path,
     added: dict[str, list[tuple[int, str]]],
+    removed: dict[str, list[tuple[int, str]]],
     candidates: set[str],
     point: str,
 ) -> list[str]:
-    """The refusals of added lines that hold what a tracked plan or Markdown document must not publish; `candidates` are the files with a home root on an added line."""
+    """The refusals of added lines that hold what a tracked plan or Markdown document must not publish; `candidates` are the files with a home root on an added line. A moved line is an old line."""
     from plans import is_plan_path
     from project_files import UNOWNED
 
@@ -435,4 +470,12 @@ def private_text(
         from plan_private import plan_refusals
 
         problems += plan_refusals(root, plans, point)
+    if problems:
+        judged = {
+            name: lines
+            for name, lines in added.items()
+            if any(problem.startswith(f"{name}:") for problem in problems)
+        }
+        moved = moved_places(judged, removed)
+        problems = [problem for problem in problems if not problem.startswith(moved)]
     return problems

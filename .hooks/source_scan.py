@@ -563,12 +563,12 @@ def has_home_root(text: str) -> bool:
     return HOME_ROOTS[0] in text or HOME_ROOTS[1] in text or HOME_ROOTS[2] in text
 
 
-def text_home_paths(name: str, text: str, placeholders: bool = False) -> list[str]:
+def text_home_paths(name: str, text: str, document: bool = False) -> list[str]:
     if not has_home_root(text):
         return []
     from secret_text import home_paths
 
-    return home_paths(name, enumerate(text.splitlines(), 1), placeholders)
+    return home_paths(name, enumerate(text.splitlines(), 1), document)
 
 
 def private_body_text(body: str) -> list[str]:
