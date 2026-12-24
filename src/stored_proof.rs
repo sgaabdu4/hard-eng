@@ -1,6 +1,7 @@
 use crate::criteria::Moment;
 use crate::forms;
 use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
+use crate::named_commits;
 use crate::plan_run;
 use crate::prepared::Copied;
 use crate::regression_run;
@@ -42,7 +43,7 @@ impl Proof {
         let (base, head) = (git::resolve(root, base)?, git::resolve(root, head)?);
         let text = git::file_at(root, &head, &git::name_of(file).unwrap_or_default())?;
         let text = text.and_then(|text| String::from_utf8(text).ok());
-        let lost = plan_run::lost_commits(root, &base, &head, &text.unwrap_or_default());
+        let named = named_commits::read(root, &base, &head, file, &text.unwrap_or_default());
         let key = serde_json::json!({
             "format": 6,
             "program": env!("PROGRAM_BUILD"),
@@ -50,8 +51,8 @@ impl Proof {
             "file": file,
             "base": base,
             "tree": git::tree_of(root, &head)?,
-            // The files stay the same when a commit that the file names goes.
-            "lost": lost,
+            // The files stay the same when a commit that the file names goes or lands.
+            "commits": [named.lost, named.own],
         });
         let data = data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
         let common = git::common_dir(root)?;
@@ -171,12 +172,26 @@ pub(crate) fn judge(
     start: &str,
     head: &str,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
+    judge_in(root, None, base, start, head)
+}
+
+/// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
+fn judge_in(
+    root: &Path,
+    place: Option<&Path>,
+    base: &str,
+    start: &str,
+    head: &str,
+) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
     let changed = regression_run::changed(root, start, head)?;
     let mut judged = Vec::new();
     for (file, body) in plans_with_a_gone_test(root, start, head, &changed)? {
         judged.push((file, Some(Fault::TestGone(body))));
     }
     let mut folder = None;
+    let inner = |checkout: &DetachedCheckout| -> Result<PathBuf, CheckError> {
+        Ok(checkout.path().join(git::prefix(root)?))
+    };
     let mut checkout = None;
     for file in changed {
         if !file.ends_with(".json") {
@@ -198,19 +213,17 @@ pub(crate) fn judge(
             judged.push((file, None));
             continue;
         }
-        let checkout = match &mut checkout {
-            Some(checkout) => checkout,
-            none => {
+        let folder = match (place, &mut checkout) {
+            (Some(place), _) => place.to_owned(),
+            (None, Some(checkout)) => inner(checkout)?,
+            (None, none) => {
                 let made = folder.insert(TempFolder::create("hard-eng-proof")?);
-                none.insert(DetachedCheckout::new(
-                    root,
-                    &made.path().join("tree"),
-                    head,
-                )?)
+                let tree = made.path().join("tree");
+                inner(none.insert(DetachedCheckout::new(root, &tree, head)?))?
             }
         };
         let config = plan_run::Config {
-            root: checkout.path().join(git::prefix(root)?),
+            root: folder,
             disk: root.to_path_buf(),
             base: base.to_owned(),
             file: file.clone(),
@@ -311,41 +324,47 @@ fn plans_with_a_gone_test(
 }
 
 /// What the push hook tells of the changed criteria files that a merge would refuse. `bases` are the commits that a
-/// pull request can be compared with: one stored proof for any of them is enough. No test starts here.
+/// pull request can be compared with: the first one judges, and a stored proof for any of them is enough. No test and
+/// no checkout starts here, so nothing is told while the files on the disk are not the ones of `head`.
 pub(crate) fn owed_at_push(
     root: &Path,
     bases: &[String],
     head: &str,
 ) -> Result<Vec<String>, CheckError> {
-    let mut open: Option<BTreeMap<String, String>> = None;
-    for base in bases {
-        let Ok(start) = git::merge_base(root, base, head) else {
-            continue;
-        };
-        let mut found = BTreeMap::new();
-        for (file, fault) in judge(root, base, &start, head)? {
-            let next = format!("Next step: run `{}`.", words(base, &file));
-            let line = match fault {
-                None => continue,
-                Some(Fault::NotRun) => format!(
-                    "no stored run proves the regression rows of {file}. A merge needs it. {next}"
-                ),
-                Some(Fault::Fails(why) | Fault::TestGone(why)) => {
-                    let why = why.split(". Next step: ").next().unwrap_or_default();
-                    format!("{file} does not hold: {why}. {next}")
-                }
-            };
-            found.insert(file, format!("not proved yet: {line}"));
-        }
-        if found.is_empty() {
-            return Ok(Vec::new());
-        }
-        match &mut open {
-            Some(open) => open.retain(|file, _| found.contains_key(file)),
-            none => *none = Some(found),
-        }
+    let Some((base, others)) = bases.split_first() else {
+        return Ok(Vec::new());
+    };
+    let start = git::merge_base(root, base, head)
+        .map_err(|_| CheckError(format!("{base} and {head} have not one shared commit")))?;
+    let changed = regression_run::changed(root, &start, head)?;
+    let is_asked = |file: &String| file.ends_with(".json") || is_test_file(file);
+    if !changed.iter().any(is_asked) || git::resolve(root, "HEAD")? != head || !is_at_head(root) {
+        return Ok(Vec::new());
     }
-    Ok(open.unwrap_or_default().into_values().collect())
+    let mut lines = Vec::new();
+    for (file, fault) in judge_in(root, Some(root), base, &start, head)? {
+        let next = format!("Next step: run `{}`.", words(base, &file));
+        let line = match fault {
+            None => continue,
+            Some(Fault::TestGone(why)) => format!("{file} does not hold: {why}. {next}"),
+            Some(_) if is_stored_for_one(root, others, head, &file) => continue,
+            Some(Fault::NotRun) => format!(
+                "no stored run proves the regression rows of {file}. A merge needs it. {next}"
+            ),
+            Some(Fault::Fails(why)) => {
+                let why = why.split(". Next step: ").next().unwrap_or_default();
+                format!("{file} does not hold: {why}. {next}")
+            }
+        };
+        lines.push(format!("not proved yet: {line}"));
+    }
+    Ok(lines)
+}
+
+fn is_stored_for_one(root: &Path, bases: &[String], head: &str, file: &str) -> bool {
+    bases.iter().any(|base| {
+        Proof::of(root, base, head, file).is_ok_and(|proof| proof.stored(root).is_some())
+    })
 }
 
 /// The words of `hard-eng plan` for one file, without the root.

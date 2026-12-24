@@ -3,6 +3,7 @@ use crate::criteria::{self, Moment, NamedTest, Proof, Reading, Row, RowResult, V
 use crate::forms;
 use crate::git::{self, TreeHasher};
 use crate::graph;
+use crate::named_commits::{self, Named};
 use crate::own_rules;
 use crate::plan_text;
 use crate::prepared::Copied;
@@ -67,7 +68,14 @@ pub(crate) fn run_and_name_copies(
     for commit in landed_elsewhere(&root, &base)? {
         landings.push(trees.landing(&root, &commit, &config.file)?);
     }
-    let lost = lost_commits(&root, &base, "HEAD", &text);
+    let asked = git::resolve(&root, &config.base)?;
+    let named = named_commits::read(
+        &root,
+        &asked,
+        &git::resolve(&root, "HEAD")?,
+        &config.file,
+        &text,
+    );
     for landing in &landings {
         trees.add_gone(landing.rows.values().flat_map(|row| &row.fixes));
     }
@@ -79,7 +87,7 @@ pub(crate) fn run_and_name_copies(
         text: &text,
         trees: &trees,
         landings: &landings,
-        lost: &lost,
+        named: &named,
     };
     match config.moment {
         Moment::Plan => Ok((verifying.plan()?, Copied::default())),
@@ -236,41 +244,6 @@ fn fixes_named(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The commits that a text of the file names, as it writes them, and that this clone knows although neither `head`
-/// nor `base` holds them, as after a rebase, a squash or an amend.
-pub(crate) fn lost_commits(root: &Path, base: &str, head: &str, text: &str) -> Vec<String> {
-    let mut texts = vec![serde_json::from_str(text).unwrap_or_default()];
-    let mut named = BTreeSet::new();
-    while let Some(value) = texts.pop() {
-        match value {
-            serde_json::Value::String(text) => {
-                let words = text.split(|c: char| !c.is_ascii_alphanumeric());
-                named.extend(words.filter(|word| is_commit_name(word)).map(str::to_owned));
-            }
-            serde_json::Value::Array(more) => texts.extend(more),
-            serde_json::Value::Object(more) => texts.extend(more.into_iter().map(|(_, one)| one)),
-            _ => {}
-        }
-    }
-    let is_lost = |name: &String| {
-        git::resolve(root, name).is_ok_and(|commit| {
-            ![head, base].iter().any(|tip| {
-                git::resolve(root, tip).is_ok_and(|tip| {
-                    git::merge_base(root, &commit, &tip).is_ok_and(|shared| shared == commit)
-                })
-            })
-        })
-    };
-    named.into_iter().filter(is_lost).collect()
-}
-
-/// At least the seven digits that Git shows, with a letter: a plain number is a count or a date.
-fn is_commit_name(word: &str) -> bool {
-    (7..=64).contains(&word.len())
-        && word.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && word.bytes().any(|byte| byte.is_ascii_alphabetic())
-}
-
 fn row_name(row: usize, result: &RowResult) -> String {
     match result {
         RowResult::Ready(ready) => format!("row {} ({})", row + 1, ready.id()),
@@ -302,8 +275,7 @@ struct Verifying<'a> {
     trees: &'a Trees,
     /// The base is the first.
     landings: &'a [Landing],
-    /// The commits that the text names and that neither HEAD nor the base holds.
-    lost: &'a [String],
+    named: &'a Named,
 }
 
 struct Judged {
@@ -320,15 +292,24 @@ pub(crate) enum Kept {
 }
 
 impl Verifying<'_> {
+    fn own_commits(&self) -> impl Iterator<Item = String> {
+        let own = self.named.own.iter();
+        own.map(|name| plan_text::own_commit(name))
+    }
+
     fn faults(&self, reading: &Reading) -> Vec<String> {
-        let lost = self.lost.iter().map(|name| plan_text::lost_commit(name));
+        let lost = self
+            .named
+            .lost
+            .iter()
+            .map(|name| plan_text::lost_commit(name));
         criteria_faults(reading).into_iter().chain(lost).collect()
     }
 
     fn plan(&self) -> Result<Summary, CheckError> {
         let reading = criteria::judge(self.text, Moment::Plan, &self.trees.facts()?);
         let mut lines = self.faults(&reading);
-        let mut is_blocked = reading.verdict() == Verdict::Blocked || !self.lost.is_empty();
+        let mut is_blocked = reading.verdict() == Verdict::Blocked || !self.named.lost.is_empty();
         let mut waiting = 0;
         for (at, row) in reading.rows().iter().enumerate() {
             let name = row_name(at, row);
@@ -359,6 +340,7 @@ impl Verifying<'_> {
             lines.extend(faults.iter().map(|fault| format!("{name}: {fault}")));
             lines.extend(waits.iter().map(|wait| format!("{name}: waiting: {wait}")));
         }
+        lines.extend(self.own_commits());
         let rows = reading.rows().len();
         lines.push(if is_blocked {
             "hard-eng plan: the criteria file has faults. Fix the lines above, then run the same command again.".into()
@@ -416,6 +398,7 @@ impl Verifying<'_> {
             ", but not the rows that are told as not run"
         };
         lines.extend(not_run);
+        lines.extend(self.own_commits());
         lines.push(if passed {
             format!(
                 "hard-eng plan: verified {} rows of {} at the commit {head}. A row of another kind than regression and service names a test or a rule that is there; hard-eng verify and hard-eng check run them{but}.",

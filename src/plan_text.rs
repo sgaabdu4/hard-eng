@@ -199,6 +199,12 @@ pub(crate) fn lost_commit(name: &str) -> String {
     )
 }
 
+pub(crate) fn own_commit(name: &str) -> String {
+    format!(
+        "the file names the commit {name}, which only this branch holds. A squash or a rebase gives it another ID. Next step: say in words what it did, unless this branch lands with a merge commit."
+    )
+}
+
 pub(crate) fn not_run(file: &str) -> String {
     format!(
         "not run: Playwright runs {file}, and no command of hard-eng starts it. Next step: run it yourself, and tell the reviewer the result."
