@@ -1,11 +1,16 @@
 //! If a change only moves versions, from the content of its files.
 
 mod bun_lock;
+mod cargo;
 mod dart;
+mod graph_lock;
 pub mod number;
 mod package_json;
+mod python;
 mod requirements;
+mod sets;
 mod tables;
+mod toml_file;
 mod yaml;
 
 use crate::git::{self, Edit, TreeHasher};
@@ -63,6 +68,10 @@ enum Format {
     Pubspec,
     PubLock,
     Requirements,
+    CargoSpec,
+    CargoLock,
+    Pyproject,
+    UvLock,
 }
 
 fn split(path: &str) -> (&str, &str) {
@@ -78,6 +87,10 @@ fn format_of(path: &str) -> Option<Format> {
         LOCK => Some(Format::BunLock),
         "pubspec.yaml" => Some(Format::Pubspec),
         "pubspec.lock" => Some(Format::PubLock),
+        "Cargo.toml" => Some(Format::CargoSpec),
+        "Cargo.lock" => Some(Format::CargoLock),
+        "pyproject.toml" => Some(Format::Pyproject),
+        "uv.lock" => Some(Format::UvLock),
         name if name.starts_with("requirements") && name.ends_with(".txt") => {
             Some(Format::Requirements)
         }
@@ -181,6 +194,10 @@ impl Format {
             Format::BunLock => judge(json, bun_lock::moves),
             Format::Pubspec => judge(yaml::read, dart::spec),
             Format::PubLock => judge(yaml::read, dart::lock),
+            Format::CargoSpec => judge(toml_file::read, cargo::spec),
+            Format::CargoLock => judge(toml_file::read, cargo::lock),
+            Format::Pyproject => judge(toml_file::read, python::spec),
+            Format::UvLock => judge(toml_file::read, python::lock),
             Format::Requirements => requirements::moves(before, after),
         }
     }

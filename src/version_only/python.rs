@@ -1,0 +1,182 @@
+use super::graph_lock::{self, Edge, Node};
+use super::number::rises;
+use super::requirements::is_package;
+use super::tables::{Moved, fields, objects};
+use crate::plain::Object;
+use serde_json::Value;
+use std::collections::BTreeSet;
+
+const SIGNS: [&str; 3] = ["==", ">=", "~="];
+
+type Done = Result<(), String>;
+
+/// The package, the versions and the marker of one requirement, without the space between them.
+fn requirement(value: &Value) -> Option<(String, String, String)> {
+    let text = value.as_str()?;
+    let (text, marker) = text.split_once(';').unwrap_or((text, ""));
+    let at = text.find(['=', '<', '>', '!', '~'])?;
+    let package = text.get(..at)?.trim();
+    let versions = text.get(at..)?.split_whitespace().collect();
+    is_package(package).then(|| (package.to_owned(), versions, marker.trim().to_owned()))
+}
+
+fn list(place: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Done {
+    let unread = || format!("{place} has a form that the program does not understand");
+    let (old, new) = old.as_array().zip(new.as_array()).ok_or_else(unread)?;
+    if old.len() != new.len() {
+        return Err(format!("a package is added to {place} or removed from it"));
+    }
+    for (was, is) in old.iter().zip(new).filter(|(was, is)| was != is) {
+        let (was, is) = requirement(was).zip(requirement(is)).ok_or_else(unread)?;
+        let ((name, from, marker), (other, to, now)) = (was, is);
+        if name != other || marker != now {
+            return Err(format!("{place} changes more than the version of {name}"));
+        }
+        if from == to {
+            continue;
+        }
+        rises(&from, &to, &SIGNS).map_err(|why| format!("{name} in {place} {why}"))?;
+        moved.push((name, from, to));
+    }
+    Ok(())
+}
+
+fn lists(place: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Done {
+    let (was, is) = objects(place, old, new)?;
+    let names: Vec<&str> = was.keys().map(String::as_str).collect();
+    fields(&format!("{place} "), was, is, (&names, list), moved)
+}
+
+fn table(place: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Done {
+    if place != "project" {
+        return lists(place, old, new, moved);
+    }
+    let (was, is) = objects(place, old, new)?;
+    let read = |place: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>| {
+        if old.is_array() {
+            list(place, old, new, moved)
+        } else {
+            lists(place, old, new, moved)
+        }
+    };
+    let tables: &[&str] = &["dependencies", "optional-dependencies"];
+    fields("project ", was, is, (tables, read), moved)
+}
+
+pub(super) fn spec(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
+    let mut moved = Vec::new();
+    let tables: &[&str] = &["project", "dependency-groups"];
+    fields("", old, new, (tables, table), &mut moved)?;
+    Ok(moved)
+}
+
+fn edges(label: &str, list: &Value, found: &mut Vec<Edge>) -> Option<()> {
+    for need in list.as_array()? {
+        let need = need.as_object()?;
+        let text = |name: &str| need.get(name).and_then(Value::as_str).map(str::to_owned);
+        let details = ["extra", "marker"].map(|name| need.get(name).map(Value::to_string));
+        found.push(Edge {
+            label: format!("{label} {details:?}"),
+            name: text("name")?,
+            version: text("version"),
+        });
+    }
+    Some(())
+}
+
+/// The start of an address up to its folder: the scheme and the host.
+fn host(file: &Value) -> Option<String> {
+    let address = file.get("url")?.as_str()?;
+    let (host, _) = address.strip_prefix("https://")?.split_once('/')?;
+    Some(host.to_owned())
+}
+
+fn node(value: &Value) -> Option<Node> {
+    let mut rest = value.as_object()?.clone();
+    let mut text = |name: &str| rest.remove(name)?.as_str().map(str::to_owned);
+    let (name, version) = (text("name")?, text("version")?);
+    let source = rest.remove("source")?;
+    let of_source = source.as_object()?;
+    let is_published = of_source.len() == 1 && of_source.contains_key("registry");
+    let mut needs = Vec::new();
+    if let Some(list) = rest.remove("dependencies") {
+        edges("", &list, &mut needs)?;
+    }
+    for kind in ["optional-dependencies", "dev-dependencies"] {
+        for (group, list) in rest
+            .remove(kind)
+            .iter()
+            .flat_map(Value::as_object)
+            .flatten()
+        {
+            edges(&format!("{kind} {group}"), list, &mut needs)?;
+        }
+    }
+    let wheels = rest.get("wheels").and_then(Value::as_array);
+    let files: Vec<&Value> = rest
+        .get("sdist")
+        .into_iter()
+        .chain(wheels.into_iter().flatten())
+        .collect();
+    let hashes = files
+        .iter()
+        .map(|file| file.get("hash")?.as_str().map(str::to_owned));
+    let hashes: Option<Vec<String>> = hashes.collect();
+    let hosts: Option<BTreeSet<String>> = files.iter().map(|file| host(file)).collect();
+    let has_known = rest.keys().all(|name| name == "sdist" || name == "wheels");
+    Some(Node {
+        name,
+        version,
+        source: source.to_string(),
+        is_published,
+        is_known: has_known && !files.is_empty() && hashes.is_some() && hosts.is_some(),
+        hashes: hashes.unwrap_or_default(),
+        hosts: hosts.unwrap_or_default(),
+        rest,
+        edges: needs,
+    })
+}
+
+/// What the project says about its needs: only a version behind `specifier` is another one.
+fn is_moved(field: &str, old: &Value, new: &Value) -> bool {
+    fn same(name: &str, old: &Value, new: &Value) -> bool {
+        match (old, new) {
+            _ if old == new => true,
+            (Value::Object(old), Value::Object(new)) => {
+                old.len() == new.len()
+                    && old
+                        .iter()
+                        .all(|(name, was)| new.get(name).is_some_and(|is| same(name, was, is)))
+            }
+            (Value::Array(old), Value::Array(new)) => {
+                old.len() == new.len() && old.iter().zip(new).all(|(was, is)| same("", was, is))
+            }
+            (Value::String(old), Value::String(new)) => {
+                name == "specifier" && rises(old, new, &SIGNS).is_ok()
+            }
+            _ => false,
+        }
+    }
+    field == "metadata" && same("", old, new)
+}
+
+fn packages(_: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Done {
+    let nodes = |value: &Value| -> Result<Vec<Node>, String> {
+        let all = value
+            .as_array()
+            .and_then(|all| all.iter().map(node).collect());
+        all.ok_or_else(|| "has a package in an unknown form".into())
+    };
+    moved.extend(graph_lock::moves(&nodes(old)?, &nodes(new)?, is_moved)?);
+    Ok(())
+}
+
+pub(super) fn lock(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
+    let is_known = |file: &Object| file.get("version") == Some(&Value::from(1));
+    if !(is_known(old) && is_known(new)) {
+        return Err("has a lock version that the program does not know".into());
+    }
+    let mut moved = Vec::new();
+    fields("", old, new, (&["package"], packages), &mut moved)?;
+    Ok(moved)
+}

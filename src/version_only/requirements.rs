@@ -38,7 +38,7 @@ fn is_name(text: &str) -> bool {
     !text.is_empty() && !text.starts_with('-') && text.bytes().all(is_sign)
 }
 
-fn is_package(text: &str) -> bool {
+pub(super) fn is_package(text: &str) -> bool {
     match text.split_once('[') {
         None => is_name(text),
         Some((name, extras)) => {

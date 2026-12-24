@@ -67,13 +67,29 @@ impl Version {
     }
 }
 
-/// Refuses each version of a lock that is not higher. A build number after `+` has no order.
+/// A version of a lock file. A build number after `+` has no order, and a version of one or two
+/// numbers has zeros behind them.
+pub(super) fn locked(text: &str) -> Option<Version> {
+    let (version, build) = text.split_once('+').unwrap_or((text, "0"));
+    if !build.split('.').all(is_word) {
+        return None;
+    }
+    Version::read(version).or_else(|| {
+        let mut core = version.split('.').map(number).collect::<Option<Vec<_>>>()?;
+        core.resize(core.len().max(3), 0);
+        let core = core.try_into().ok()?;
+        Some(Version {
+            core,
+            pre: Vec::new(),
+        })
+    })
+}
+
+/// Refuses each version of a lock that is not higher.
 pub(super) fn climbs(old: &str, new: &str) -> Result<(), String> {
     let read = |text: &str| {
-        let (version, build) = text.split_once('+').unwrap_or((text, "0"));
-        Version::read(version)
-            .filter(|_| build.split('.').all(is_word))
-            .ok_or_else(|| format!("has the version {text}, which has no three numbers"))
+        locked(text)
+            .ok_or_else(|| format!("has the version {text}, which the program cannot order"))
     };
     if read(new)? <= read(old)? {
         return Err(format!("does not move to a higher version, {old} to {new}"));
