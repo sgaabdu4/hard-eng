@@ -153,7 +153,10 @@ impl Project {
 #[test]
 fn a_lock_names_published_packages_own_code_and_other_sources() -> Result<(), Box<dyn Error>> {
     let project = Project::new("packages-lock")?;
-    fs::create_dir_all(project.root.join("local"))?;
+    let root = project.root.join("app");
+    fs::create_dir_all(root.join("local"))?;
+    fs::create_dir_all(project.root.join("away"))?;
+    fs::write(root.join("packed.tgz"), "")?;
     let text = lock_of(&[
         entry("a", "@scope/a", "1.0.0"),
         entry("alias", "real", "2.0.0-rc.1"),
@@ -161,17 +164,19 @@ fn a_lock_names_published_packages_own_code_and_other_sources() -> Result<(), Bo
         "\"top\": [\"top@root:\", {}],".to_owned(),
         "\"local\": [\"local@file:local\", {}],".to_owned(),
         "\"away\": [\"away@file:../away\", {}],".to_owned(),
+        "\"gone\": [\"gone@file:gone\", {}],".to_owned(),
+        "\"packed\": [\"packed@file:packed.tgz\", {}],".to_owned(),
         "\"tar\": [\"tar@./vendor/tar-1.0.0.tgz\", {}, \"sha512-x\"],".to_owned(),
         "\"web\": [\"web@https://example.invalid/web.tgz\", {}, \"sha512-x\"],".to_owned(),
         "\"git\": [\"git@github:owner/git#abc1234\", {}, \"owner-git-abc1234\"],".to_owned(),
     ]);
-    let read = lock(&project.root, &text)?;
+    let read = lock(&root, &text)?;
     assert_eq!(
         read.published,
         BTreeSet::from([package("@scope/a", "1.0.0"), package("real", "2.0.0-rc.1")])
     );
     let other: Vec<&str> = read.other.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(other, ["away", "git", "tar", "web"]);
+    assert_eq!(other, ["away", "git", "gone", "packed", "tar", "web"]);
     Ok(())
 }
 
@@ -193,6 +198,10 @@ fn a_lock_that_the_program_does_not_understand_is_refused() -> Result<(), Box<dy
         ),
         (
             r#"{"lockfileVersion": 2, "packages": {"a": ["a"]}}"#,
+            "the entry a",
+        ),
+        (
+            r#"{"lockfileVersion": 2, "packages": {"a": ["--a@1.0.0", "", {}, "sha512-a"]}}"#,
             "the entry a",
         ),
     ] {
@@ -273,6 +282,12 @@ fn a_report_that_does_not_cover_the_lock_is_no_pass() -> Result<(), Box<dyn Erro
     other["results"][0]["packages"][3]["package"]["version"] = json!("1.0.2");
     says(
         &read_advisories(&other.to_string(), Some(0), &lock),
+        "wrappy@1.0.1",
+    );
+    let mut elsewhere = clean()?;
+    elsewhere["results"][0]["packages"][3]["package"]["ecosystem"] = json!("PyPI");
+    says(
+        &read_advisories(&elsewhere.to_string(), Some(0), &lock),
         "wrappy@1.0.1",
     );
     says(
@@ -410,6 +425,9 @@ fn a_download_that_does_not_prove_its_list_keeps_the_old_one() -> Result<(), Box
     refused("does not name the known bad package");
     project.write(".fake/elsewhere.json", NO_LIST)?;
     project.write(".fake/elsewhere.exit", "127")?;
+    refused("does not name the known bad package");
+    project.write(".fake/elsewhere.json", FOUND)?;
+    project.write(".fake/elsewhere.exit", "0")?;
     refused("does not name the known bad package");
     project.serve("the new list")?;
     fs::remove_file(project.root.join(".fake/all.zip"))?;
@@ -955,15 +973,18 @@ fn a_young_version_passes_only_when_each_version_that_it_replaces_was_faulty()
     let fault = report_of(&mut serde_json::from_str(FOUND)?, "minimist")
         .ok_or("no minimist")?
         .clone();
-    let side = |versions: &[(&str, bool)]| {
+    let parts = |id: &'static str| id.split_once('@').unwrap_or_default();
+    let side = |versions: &[(&'static str, bool)]| {
         let entries: Vec<String> = versions
             .iter()
-            .map(|(version, _)| entry(version, "minimist", version))
+            .map(|(id, _)| entry(id, parts(id).0, parts(id).1))
             .collect();
         let packages: Vec<Value> = versions
             .iter()
-            .map(|(version, is_faulty)| {
+            .map(|(id, is_faulty)| {
+                let (name, version) = parts(id);
                 let mut one = fault.clone();
+                one["package"]["name"] = json!(name);
                 one["package"]["version"] = json!(version);
                 if !is_faulty {
                     forget(&mut one);
@@ -975,13 +996,13 @@ fn a_young_version_passes_only_when_each_version_that_it_replaces_was_faulty()
         let report = json!({ "results": [{ "packages": packages }] });
         (lock_of(&entries), report.to_string(), u8::from(is_faulty))
     };
-    let young = |base: &[(&str, bool)], head: &[(&str, bool)]| {
+    let young = |base: &[(&'static str, bool)], head: &[(&'static str, bool)]| {
         let (base, report, exit) = side(base);
         project.write(".fake/elsewhere.json", &report)?;
         project.write(".fake/elsewhere.exit", &exit.to_string())?;
-        for (version, _) in head {
-            let published = info("minimist", version, PUBLISHED);
-            project.write(&format!(".fake/minimist@{version}.json"), &published)?;
+        for (id, _) in head {
+            let published = info(parts(id).0, parts(id).1, PUBLISHED);
+            project.write(&format!(".fake/{id}.json"), &published)?;
         }
         let (head, report, exit) = side(head);
         project.write("bun.lock", &head)?;
@@ -989,29 +1010,60 @@ fn a_young_version_passes_only_when_each_version_that_it_replaces_was_faulty()
         project.write(".fake/report.exit", &exit.to_string())?;
         let checked = project.young(Some(&base), after(DAY));
         assert!(checked.unproved.is_empty(), "{checked:?}");
-        let found = checked.found.into_iter().map(|one| one.version);
+        let found = checked.found.into_iter();
+        let found = found.map(|one| format!("{}@{}", one.package, one.version));
         Ok::<Vec<String>, Box<dyn Error>>(found.collect())
     };
-    let (faulty, clean) = (("1.2.0", true), ("1.2.8", false));
+    let (faulty, clean) = (("minimist@1.2.0", true), ("minimist@1.2.8", false));
     let none: [&str; 0] = [];
-    assert_eq!(young(&[faulty], &[("1.9.0", false)])?, none);
-    assert_eq!(young(&[faulty, clean], &[("1.9.0", false)])?, ["1.9.0"]);
-    assert_eq!(young(&[faulty, clean], &[clean, ("1.9.0", false)])?, none);
+    assert_eq!(young(&[faulty], &[("minimist@1.9.0", false)])?, none);
     assert_eq!(
-        young(&[faulty, ("0.2.0", true)], &[("1.9.0", false)])?,
+        young(&[faulty, clean], &[("minimist@1.9.0", false)])?,
+        ["minimist@1.9.0"]
+    );
+    assert_eq!(
+        young(&[faulty, clean], &[clean, ("minimist@1.9.0", false)])?,
         none
     );
     assert_eq!(
-        young(&[faulty], &[("1.9.0", false), ("9.9.9", false)])?,
-        ["1.9.0", "9.9.9"],
+        young(
+            &[faulty, ("minimist@0.2.0", true)],
+            &[("minimist@1.9.0", false)]
+        )?,
+        none
+    );
+    assert_eq!(
+        young(
+            &[faulty],
+            &[("minimist@1.9.0", false), ("minimist@9.9.9", false)]
+        )?,
+        ["minimist@1.9.0", "minimist@9.9.9"],
         "one fault does not free two versions"
     );
     assert_eq!(
         young(
-            &[faulty, ("0.2.0", true)],
-            &[("0.2.4", false), ("1.9.0", false)]
+            &[faulty, ("minimist@0.2.0", true)],
+            &[("minimist@0.2.4", false), ("minimist@1.9.0", false)]
         )?,
         none
+    );
+    let kept = ("wrappy@1.2.0", false);
+    let new = ("minimist@1.9.0", false);
+    assert_eq!(
+        young(&[faulty, clean], &[faulty, new])?,
+        ["minimist@1.9.0"],
+        "the fault of a version that stays does not count"
+    );
+    assert_eq!(
+        young(&[faulty, kept], &[faulty, ("wrappy@1.9.0", false)])?,
+        ["wrappy@1.9.0"],
+        "the fault of another package with the same version does not count"
+    );
+    assert_eq!(young(&[faulty, kept], &[kept, new])?, none);
+    assert_eq!(
+        young(&[faulty], &[new, ("fresh@1.0.0", false)])?,
+        ["fresh@1.0.0"],
+        "a package that replaces nothing stays young"
     );
     Ok(())
 }
@@ -1063,20 +1115,24 @@ fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Er
         );
     }
 
-    let project = update(
-        "packages-no-fix-other",
-        "flatmap-stream",
-        "flatmap-stream",
-        "0.1.2",
-    )?;
-    let mut unbounded: Value = serde_json::from_str(FOUND)?;
-    let flatmap = report_of(&mut unbounded, "flatmap-stream").ok_or("no flatmap-stream")?;
-    flatmap["vulnerabilities"]
-        .as_array_mut()
-        .ok_or("no advisories")?
-        .retain(|one| one["id"] == "GHSA-mh6f-8j2x-4483");
-    project.base_report(&unbounded)?;
-    stays_young(&project, "the fix is for another package");
+    for package in [
+        json!({ "name": "minimist-other", "ecosystem": "npm" }),
+        json!({ "name": "minimist", "ecosystem": "PyPI" }),
+    ] {
+        let mut elsewhere: Value = serde_json::from_str(FOUND)?;
+        let advisories = &mut report_of(&mut elsewhere, "minimist").ok_or("no minimist")?;
+        for advisory in advisories["vulnerabilities"]
+            .as_array_mut()
+            .into_iter()
+            .flatten()
+        {
+            for affected in advisory["affected"].as_array_mut().into_iter().flatten() {
+                affected["package"] = package.clone();
+            }
+        }
+        project.base_report(&elsewhere)?;
+        stays_young(&project, &format!("the fix is for {package}"));
+    }
 
     let project = update("packages-no-fix-kept", "wrappy", "wrappy", "1.0.2")?;
     stays_young(&project, "the old version had no fault");
