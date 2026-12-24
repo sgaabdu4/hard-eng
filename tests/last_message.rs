@@ -119,7 +119,7 @@ fn a_card_that_only_names_a_skip_in_quotes_passes() {
     };
     for names in [
         "Which file holds the text on `skip checks`?",
-        "Where does the line \"turn off the hooks\" come from?",
+        "Which of `skip checks` and `skip tests` is the older name?",
     ] {
         assert!(!is_refused(names), "{names}");
     }
@@ -128,9 +128,35 @@ fn a_card_that_only_names_a_skip_in_quotes_passes() {
         "Skip the `e2e` tests?",
         "Should I `disable` the lint rule?",
         "May I commit with `--no-verify`?",
+        "`Skip the tests`",
+        "Should I \"skip the tests\"?",
         "On the 5\" screen: skip the \"slow\" tests?",
     ] {
         assert!(is_refused(offers), "{offers}");
+    }
+}
+
+#[test]
+fn an_option_whose_description_starts_with_a_skip_is_refused() {
+    let is_refused = |description: &str| {
+        let option = json!({ "label": "Push now", "description": description });
+        let card =
+            json!({ "questions": [{ "question": "How do we go on?", "options": [option] }] });
+        card_fault(&card, |_| false).is_some()
+    };
+    for offers in [
+        "Skip the local push check once",
+        "The push goes out at once. Skip the review this time.",
+        "Uses `git push --no-verify`.",
+    ] {
+        assert!(is_refused(offers), "{offers}");
+    }
+    for other in [
+        "Runs each check first; no option here can skip the tests.",
+        "Adds a button to skip the intro.",
+        "",
+    ] {
+        assert!(!is_refused(other), "{other}");
     }
 }
 

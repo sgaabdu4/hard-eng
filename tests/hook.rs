@@ -2123,6 +2123,29 @@ fn a_turn_end_reads_the_code_blocks_of_the_last_message_as_markdown_does() -> Te
 }
 
 #[test]
+fn a_question_card_of_a_helper_is_refused_with_the_step_to_report() -> Tested {
+    let (root, data) = plain("hook-card-helper")?;
+    let session = Session::new(Client::Claude, &root, &data);
+    let mut card = json!({
+        "hook_event_name": "PreToolUse",
+        "session_id": session.id,
+        "cwd": root,
+        "tool_name": "AskUserQuestion",
+        "tool_input": { "questions": [{ "question": "Which layout?", "options": [] }] },
+    });
+    assert_eq!(session.reply(&card)?, Value::Null);
+    card["agent_id"] = json!("helper-1");
+    let reply = session.reply(&card)?;
+    let output = &reply["hookSpecificOutput"];
+    assert_eq!(output["permissionDecision"], "deny", "{reply}");
+    let reason = output["permissionDecisionReason"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(reason.contains("Next step: report"), "{reply}");
+    Ok(())
+}
+
+#[test]
 fn a_question_card_that_offers_a_skip_is_refused_unless_the_question_is_stored() -> Tested {
     let (root, data) = plain("hook-card")?;
     let session = Session::new(Client::Claude, &root, &data);
