@@ -653,3 +653,56 @@ fn a_yes_given_in_a_task_counts_in_the_release_that_holds_the_landed_change() ->
     assert_eq!(acts(&ran), [whole], "{}", ran.said);
     Ok(())
 }
+
+#[test]
+fn a_redesign_asks_one_question_for_its_parts_and_another_for_the_rules() -> Fine {
+    let mut files = base_files();
+    files.push(("DESIGN.md", "# Design\n"));
+    let repo = based("design-many", &library(), &files)?;
+    let part = |number: usize| -> Fine {
+        let source = SPINNER.replace("Spinner", &format!("Promo{number}"));
+        put(&repo, &format!("{UI}/promo{number}.tsx"), &source)
+    };
+    for number in 0..8 {
+        part(number)?;
+    }
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran).len(), 8, "{}", ran.said);
+
+    part(8)?;
+    fs::remove_file(repo.root.join(UI).join("spinner.tsx"))?;
+    put(&repo, "DESIGN.md", "# Design\n\n- One action.\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found().len(), 2, "{}", ran.said);
+    let asked = records(&ran);
+    assert_eq!(asked.len(), 2, "{}", ran.said);
+    let many = asked
+        .iter()
+        .find(|one| one["act"] == "design-library")
+        .ok_or("no question for all")?;
+    let question = many["question"].as_str().unwrap_or_default();
+    assert!(
+        question.contains("9 new parts") && question.contains("1 removed"),
+        "{question}"
+    );
+    answer(&repo, many, 2)?;
+    let ran = check(&repo)?;
+    assert!(ran.told().contains("said no"), "{}", ran.said);
+    let left = records(&ran);
+    assert_eq!(left.len(), 1, "{}", ran.said);
+    let mut other = many.clone();
+    other["question"] = json!("Go on with the task?");
+    answer(&repo, &other, 1)?;
+    let ran = check(&repo)?;
+    assert_eq!(records(&ran).len(), 2, "{}", ran.said);
+
+    // The yes holds for a later part of the branch, and not for the rules or another branch.
+    answer(&repo, many, 1)?;
+    part(9)?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
+    git(&repo.root, &["checkout", "-q", "-b", "task/other"])?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found().len(), 2, "{}", ran.said);
+    Ok(())
+}
