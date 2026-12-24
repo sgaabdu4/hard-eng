@@ -143,6 +143,7 @@ mod unread;
 mod unwritable;
 pub mod verify;
 pub mod version_only;
+pub mod versions;
 mod whole;
 pub mod work;
 mod written;
