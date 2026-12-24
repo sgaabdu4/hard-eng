@@ -1,5 +1,6 @@
 """An Apple gate does not start while Xcode still waits for its first-launch step (#1404). A fake `xcodebuild` stands in for Xcode."""
 
+import json
 import os
 import shutil
 from collections.abc import Callable
@@ -129,4 +130,116 @@ def test_a_machine_with_no_xcode_keeps_the_error_of_the_gate(
     assert runner.check(timeout=120) == 1
     shown = capsys.readouterr()
     assert "xcodebuild" in shown.out
+    assert STEP not in shown.out + shown.err
+
+
+GROUP_PATH = "."
+XCODE_MISSING = (
+    "echo \"xcode-select: error: tool 'xcodebuild' requires Xcode, but active "
+    "developer directory '/Library/Developer/CommandLineTools' is a command line "
+    'tools instance" >&2; exit 1'
+)
+
+
+def asked(root: Path, command: list[str]) -> bool:
+    try:
+        swift_setup.require_first_launch(
+            [{"path": GROUP_PATH, "checks": [{"name": "t", "command": command}]}], root
+        )
+    except ValueError:
+        return True
+    return False
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["sh", "-c", "! grep -rn xcodebuild src"],
+        ["python3", "-c", "print('ok')", "docs/xcodebuild-notes.md"],
+        ["sh", "-c", "echo bunx xcodebuildmcp --version"],
+        ["sh", "-c", "touch lint # no simctl"],
+        ["sh", "-c", "echo 'xcodebuild test'"],
+        ["sh", "-c", "command -v xcodebuild || true"],
+        ["bunx", "xcodebuildmcp"],
+        ["xcrun", "swift-format", "lint"],
+    ],
+)
+def test_a_gate_that_only_names_xcode_does_not_ask_it(
+    tmp_path: Path, fake_xcode: Xcode, command: list[str]
+) -> None:
+    calls = fake_xcode("exit 69")
+    assert not asked(tmp_path, command)
+    assert calls.read_text() == ""
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["xcodebuild", "test"],
+        ["/usr/bin/xcodebuild", "test"],
+        ["xcrun", "--sdk", "iphonesimulator", "xcodebuild", "build"],
+        ["bash", "-c", "set -o pipefail && xcodebuild test | tee log"],
+        ["sh", "-ec", "cd ios\nCI=1 xcrun simctl list"],
+        ["sh", "-c", "if true; then timeout 600 xcodebuild test; fi"],
+        ["env", "NSUnbufferedIO=YES", "nice", "-n", "5", "xcodebuild", "test"],
+        ["sh", "-c", "echo $(xcrun simctl list)"],
+        ["mise", "exec", "--", "xcodebuild", "test"],
+        ["caffeinate", "-i", "xcodebuild", "test"],
+        ["arch", "-arm64", "xcodebuild", "test"],
+    ],
+)
+def test_a_gate_that_starts_an_apple_program_asks_xcode(
+    tmp_path: Path, fake_xcode: Xcode, command: list[str]
+) -> None:
+    fake_xcode("exit 69")
+    assert asked(tmp_path, command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["bun", "run", "test:ios"],
+        ["bun", "test:ios"],
+        ["npm", "test"],
+        ["sh", "-c", "bun run test:ios"],
+        ["bun", "--cwd=app", "run", "test:ios"],
+        ["bun", "run", "--silent", "test:ios"],
+        ["npm", "run", "-s", "test:ios"],
+    ],
+)
+def test_the_apple_program_behind_a_package_script_asks_xcode(
+    tmp_path: Path, fake_xcode: Xcode, command: list[str]
+) -> None:
+    fake_xcode("exit 69")
+    scripts = {"test:ios": "cd ios && xcodebuild test", "test": "xcrun simctl list"}
+    for folder in (tmp_path, tmp_path / "app"):
+        folder.mkdir(exist_ok=True)
+        (folder / "package.json").write_text(json.dumps({"scripts": scripts}))
+    assert asked(tmp_path, command)
+
+
+def test_a_run_finds_the_package_script_in_the_folder_of_the_run(
+    runner: ModuleType, tmp_path: Path, fake_xcode: Xcode
+) -> None:
+    fake_xcode("exit 69")
+    scripts = {"test:ios": "xcodebuild test"}
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": scripts}))
+    command = ["bun", "run", "test:ios"]
+    gates(tmp_path, command)
+    group = {"path": ".", "checks": [{"name": "a", "command": command}]}
+    with pytest.raises(ValueError, match=STEP):
+        runner.run_gates([group], 120, None)
+
+
+def test_an_xcode_that_is_missing_leaves_each_gate_to_its_own_error(
+    runner: ModuleType,
+    tmp_path: Path,
+    fake_xcode: Xcode,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    fake_xcode(XCODE_MISSING)
+    gates(tmp_path, PLAIN, APPLE)
+    assert runner.check(timeout=120) == 0
+    assert (tmp_path / "ran").exists()
+    shown = capsys.readouterr()
     assert STEP not in shown.out + shown.err
