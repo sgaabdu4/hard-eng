@@ -669,6 +669,7 @@ fn a_start_that_cannot_be_read_names_the_job_as_not_judged() -> Tested {
     )?;
     project.write("scripts/calls.mjs", "execSync(\"bun run db\");\n")?;
     project.write("tools/Makefile", "e2e:\n\tbun run db\n")?;
+    project.write("scripts/db", "#!/bin/sh\nsupabase start\n")?;
     project.write("scripts/broken.mjs", "spawn(\"supabase\", [\"start\"\n")?;
     for run in [
         "bash \"$SCRIPT\"",
@@ -679,6 +680,8 @@ fn a_start_that_cannot_be_read_names_the_job_as_not_judged() -> Tested {
         "sh -c \"$CMD\"",
         "supabase \"$VERB\"",
         "bun run ${{ matrix.script }}",
+        "${{ inputs.command }}",
+        "\"$SCRIPT_DIR/db\"",
         "bash ./made-by-the-build.sh",
         "bash ../outside.sh",
         "python scripts/multi.py",
@@ -837,12 +840,16 @@ fn a_command_that_names_nothing_unread_is_still_judged() -> Tested {
         "import { one } from \"@/lib/one\";\n",
     )?;
     project.write("src/lib/one.ts", "export const one = 1;\n")?;
+    project.write("android/gradlew", "#!/bin/sh\nexec \"$JAVACMD\" \"$@\"\n")?;
     for run in [
         "node -p \"require('./package.json').version\"",
         "node --test src/lib/*.test.mjs",
         "${{ github.workspace }}/e2e/setup.mjs",
         "echo \"PATH=$HOME/bin:$PATH\" >> \"$GITHUB_PATH\"\ncurl -fsSL https://example.invalid/install.sh | sh",
         "if [[ \"${{ matrix.os }}\" == ubuntu* ]]; then sudo apt-get update; fi",
+        "cd android && ./gradlew assembleRelease",
+        ". \"$NVM_DIR/nvm.sh\"\n\"$ANDROID_HOME/platform-tools/adb\" devices\n\"$FLUTTER_ROOT/bin/flutter\" test",
+        "\"$RUNNER_TOOL_CACHE/some/bin/tool\" --version\nbash -c \"cd $RUNNER_TEMP && ls\"",
     ] {
         project.write(WORKFLOW, &step(run))?;
         let ran = project.check()?;
