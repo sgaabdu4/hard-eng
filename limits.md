@@ -283,11 +283,10 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - A click that does nothing passes when a later step changes the page by itself, for example a key that the whole page hears, or a field that shows a list on focus.
 - `crypto.randomUUID`, `crypto.getRandomValues` and the clock keep their real values, because an app can need them for a sign-in. `Math.random` gives the same values at each opening, so an app that makes the id of a new entry with it sends the same id each time. A page that shows one of them is refused as not the same each time, and only when two captures of it are compared.
 - The browser tool names ten elements for each fault rule, and `hard-eng screen` asks for the next ones after the last. No question reaches into a frame or a shadow tree, so a page that has more than ten elements with one fault inside of one frame or shadow tree is refused and not judged.
-- A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start, for which the check waits up to two seconds. A picture from a `blob:` address counts by its size only.
 - With `--see`, a request that is still open after 3 seconds is not waited for, so a part of the page that needs its answer is measured without it.
 - An image, a frame or a socket that waits for its answer is not part of the wait for requests. An image is waited for by its element.
 - Two elements of one kind with the same fault, one that leaves the page and another one that comes, are taken for one element with other words.
-- A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start.
+- A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start, for which the check waits up to two seconds. A picture from a `blob:` address counts by its size only.
 - An error text or object that holds a time, an id or a port is new in each run.
 - The browser tool keeps only the last messages. An error with more than about 1,000 messages after it is lost.
 - Of an object in an error, the first 2,000 parts and 10,000 characters count.
@@ -956,7 +955,6 @@ The others have limits:
 - The note that names the judged tree and base is written by the request's own run, and so is the base that the tests compared with. The equal tree of the head, the passed run and the merged request come from the host, which also shows that the head holds that base.
 - A changed runner image between the request and the push is not seen, because the parts do not run. The next request runs them on the new image.
 - A cache is found by its key. A request that changes only the cached paths in the workflow, and no lock file, finds the old key, so change the key with the paths.
-- A push of several requests at once, or of a commit with no request, runs both parts.
 
 ## Limits of the free mockup
 
@@ -1127,7 +1125,6 @@ The others have limits:
 - `pin and comment differ` does not change the exit code.
 - The day on which a hold was added is the date in its commit, and the author of a commit can write any date. In a clone with a part of the history it is the oldest commit that is there. A release that was held once and is held again a month later has no days left. An entry that is not committed counts from the day of the copy.
 - The version of the program is read from an address in the form that `release/join.sh` writes for GitHub. Another address, or lines of two releases, get a line `not read`. The releases were tested with a stand-in, because none is published yet.
-- The day on which a hold was added is the date in its commit, and the author of a commit can write any date. In a clone with a part of the history it is the oldest commit that is there. An entry that is not committed counts from the day of the copy.
 - `versions move` judges the default branch by `origin/HEAD`. Without it only `main` and `master` count as the default branch.
 - `versions move` moves only what `version-only` can answer with yes. So an alias (`npm:<name>@<range>`), a range such as `1.x`, a package of a private registry, a tool and the program of `.he/hard-eng.lock` cannot move, and the lines say why for the first three. A `bun.lock` with no `configVersion` cannot move either, because Bun adds that field. Run `bun install` in a change of its own first.
 - A `bunfig.toml` that names a security scanner stops the move of its folder, because Bun runs that scanner at each install, also with `--ignore-scripts`. A scanner in the settings of the user is not seen.
