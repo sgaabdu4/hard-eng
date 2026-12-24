@@ -257,6 +257,18 @@ fn a_changed_line_of_the_body_of_such_a_request_counts() -> Tested {
 }
 
 #[test]
+fn a_changed_body_beside_a_parsed_address_counts() -> Tested {
+    let file = "import 'package:http/http.dart' as http;\n\nFuture<http.Response> ask(String text) => http.post(\n  Uri.parse('https://openrouter.ai/api/v1/chat/completions'),\n  body: jsonEncode({'model': 'm', 'input': text}),\n);\n";
+    let lab = Lab::new("model-parsed", &[("lib/a.dart", file)])?;
+    lab.commit(&[("lib/a.dart", &file.replace("'m'", "'n'"))])?;
+    assert_eq!(
+        lab.places()?,
+        [format!("lib/a.dart:5 (model address), {NO_EVAL}")]
+    );
+    Ok(())
+}
+
+#[test]
 fn code_that_only_looks_like_a_model_call_is_not_asked_about() -> Tested {
     stays_silent(
         "model-near",
@@ -273,6 +285,11 @@ fn code_that_only_looks_like_a_model_call_is_not_asked_about() -> Tested {
                 "src/type-call.ts",
                 "import type OpenAI from \"openai\";\nexport const a = (x: OpenAI) => x.models.list();\n",
             ),
+            (
+                "src/again.ts",
+                "import { embed } from \"ai\";\nexport const a = () => regenerateText({ model });\n",
+            ),
+            ("src/api.gen.ts", &format!("// @generated\n{CHAT}")),
             (
                 "src/embed.ts",
                 "import { embed } from \"ai\";\nexport const a = () => embed({ model, value });\n",
