@@ -5634,8 +5634,18 @@ fn a_part_that_says_nothing_is_one_whose_real_command_passes_with_no_job()
     for test in ["counter", "words"] {
         std::fs::remove_file(untested.join(format!("packages/app-two/src/{test}.test.ts")))?;
     }
+    let bare = scratch::scratch("stage-run-nothing-bare")?;
+    copy_tree(&untested, &bare)?;
+    std::fs::remove_dir_all(bare.join("node_modules"))?;
     let none = "pass, no file changed";
     let rows = [
+        (
+            "stage-run-nothing-not-installed",
+            bare.as_path(),
+            ("ws/packages/app-two/notes.md", "new\n"),
+            "",
+            vec![],
+        ),
         (
             "stage-run-nothing-outside",
             packages,
@@ -5667,7 +5677,7 @@ fn a_part_that_says_nothing_is_one_whose_real_command_passes_with_no_job()
             let wanted = commands.iter().find(|(named, _)| *named == part);
             if let Some((_, words)) = wanted {
                 assert!(passed && said.contains(words), "{name}, {part}: {said}");
-            } else if project == app {
+            } else if project == app || project == bare {
                 assert!(!passed, "{name}, {part}: {said}");
             }
         }
