@@ -24,15 +24,15 @@ const LOCK: &str = r#"{
     "npm:in-code@2.0.0": "2.0.0"
   },
   "jsr": {
-    "@std/assert@1.0.19": { "integrity": "a1", "dependencies": ["jsr:@std/internal"] },
-    "@std/internal@1.0.14": { "integrity": "a2" },
-    "@std/path@1.0.0": { "integrity": "a3" }
+    "@std/assert@1.0.19": { "integrity": "«a1»", "dependencies": ["jsr:@std/internal"] },
+    "@std/internal@1.0.14": { "integrity": "«a2»" },
+    "@std/path@1.0.0": { "integrity": "«a3»" }
   },
   "npm": {
-    "dom@18.2.0_react@18.2.0": { "integrity": "sha512-d1", "dependencies": ["envify", "react"], "bin": true },
-    "envify@1.4.0": { "integrity": "sha512-e1" },
-    "in-code@2.0.0": { "integrity": "sha512-i1", "dependencies": ["react@18.2.0"] },
-    "react@18.2.0": { "integrity": "sha512-r1", "optionalDependencies": ["envify-old@npm:envify@1.4.0"] }
+    "dom@18.2.0_react@18.2.0": { "integrity": "sha512-‹d1›", "dependencies": ["envify", "react"], "bin": true },
+    "envify@1.4.0": { "integrity": "sha512-‹e1›" },
+    "in-code@2.0.0": { "integrity": "sha512-‹i1›", "dependencies": ["react@18.2.0"] },
+    "react@18.2.0": { "integrity": "sha512-‹r1›", "optionalDependencies": ["envify-old@npm:envify@1.4.0"] }
   },
   "workspace": {
     "dependencies": ["jsr:@std/assert@1", "jsr:@std/path@1.0.0", "npm:dom@18.2.0"],
@@ -80,12 +80,12 @@ fn a_move_of_versions_of_deno_imports_is_a_yes() {
                 (LOCKED, "\"jsr:@std/internal@^1.0.12\": \"1.0.14\",", ""),
                 (
                     LOCKED,
-                    "@std/assert@1.0.19\": { \"integrity\": \"a1\", \"dependencies\": [\"jsr:@std/internal\"] }",
-                    "@std/assert@1.2.3\": { \"integrity\": \"a9\" }",
+                    "@std/assert@1.0.19\": { \"integrity\": \"«a1»\", \"dependencies\": [\"jsr:@std/internal\"] }",
+                    "@std/assert@1.2.3\": { \"integrity\": \"«a9»\" }",
                 ),
                 (
                     LOCKED,
-                    "\"@std/internal@1.0.14\": { \"integrity\": \"a2\" },",
+                    "\"@std/internal@1.0.14\": { \"integrity\": \"«a2»\" },",
                     "",
                 ),
                 (LOCKED, "jsr:@std/assert@1\"", "jsr:@std/assert@^1.2.0\""),
@@ -116,13 +116,13 @@ fn a_move_of_versions_of_deno_imports_is_a_yes() {
                 ),
                 (
                     LOCKED,
-                    "dom@18.2.0_react@18.2.0\": { \"integrity\": \"sha512-d1\", \"dependencies\": [\"envify\"",
-                    "dom@18.3.1_react@18.2.0\": { \"integrity\": \"sha512-d2\", \"dependencies\": [\"more\"",
+                    "dom@18.2.0_react@18.2.0\": { \"integrity\": \"sha512-‹d1›\", \"dependencies\": [\"envify\"",
+                    "dom@18.3.1_react@18.2.0\": { \"integrity\": \"sha512-‹d2›\", \"dependencies\": [\"more\"",
                 ),
                 (
                     LOCKED,
                     "\"react@18.2.0\": {",
-                    "\"more@0.1.0\": { \"integrity\": \"sha512-m1\" },\n    \"react@18.2.0\": {",
+                    "\"more@0.1.0\": { \"integrity\": \"sha512-‹m1›\" },\n    \"react@18.2.0\": {",
                 ),
                 (LOCKED, "npm:dom@18.2.0", "npm:dom@18.3.1"),
             ],
@@ -212,11 +212,11 @@ fn another_change_of_deno_settings_is_a_no() {
 fn another_change_of_a_deno_lock_is_a_no() {
     let with = |more: (&'static str, &'static str, &'static str)| [&PATH[..], &[more]].concat();
     let rows = vec![
-        no("a hash alone", &with((LOCKED, "sha512-e1", "sha512-e2")), "deno.lock changes npm:envify@1.4.0, and its version stays"),
+        no("a hash alone", &with((LOCKED, "sha512-‹e1›", "sha512-‹e2›")), "deno.lock changes npm:envify@1.4.0, and its version stays"),
         no("a version whose hash stays", &[&PATH[..3], &PATH[4..]].concat(), "deno.lock has the hash of another version for jsr:@std/path@1.1.0"),
         no(
             "a package that nothing needs",
-            &with((LOCKED, "\"react@18.2.0\": {", "\"evil@1.0.0\": { \"integrity\": \"sha512-x\" }, \"react@18.2.0\": {")),
+            &with((LOCKED, "\"react@18.2.0\": {", "\"evil@1.0.0\": { \"integrity\": \"sha512-‹x›\" }, \"react@18.2.0\": {")),
             "deno.lock has npm:evil@1.0.0, which no package needs",
         ),
         no(
@@ -236,20 +236,20 @@ fn another_change_of_a_deno_lock_is_a_no() {
         ),
         no(
             "an entry that is needed and gone",
-            &with((LOCKED, "\"@std/internal@1.0.14\": { \"integrity\": \"a2\" },", "")),
+            &with((LOCKED, "\"@std/internal@1.0.14\": { \"integrity\": \"«a2»\" },", "")),
             "deno.lock has not one jsr:@std/internal@1.0.14 that the specifier jsr:@std/internal@^1.0.12 can need",
         ),
         no(
             "a tarball of its own",
             &[&PATH[..], &[
-                (LOCKED, "\"envify@1.4.0\": { \"integrity\": \"sha512-e1\"", "\"envify@1.4.1\": { \"integrity\": \"sha512-e2\", \"tarball\": \"https://example.invalid/e.tgz\""),
+                (LOCKED, "\"envify@1.4.0\": { \"integrity\": \"sha512-‹e1›\"", "\"envify@1.4.1\": { \"integrity\": \"sha512-‹e2›\", \"tarball\": \"https://example.invalid/e.tgz\""),
                 (LOCKED, "npm:envify@1.4.0", "npm:envify@1.4.1"),
             ]].concat(),
             "deno.lock has no known form of npm:envify@1.4.1",
         ),
         no(
             "a field that is not known",
-            &with((LOCKED, "\"integrity\": \"a4\"", "\"integrity\": \"a4\", \"tarball\": \"x\"")),
+            &with((LOCKED, "\"integrity\": \"«a4»\"", "\"integrity\": \"«a4»\", \"tarball\": \"x\"")),
             "deno.lock has no known form of jsr:@std/path@1.1.0",
         ),
         no(

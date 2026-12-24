@@ -33,7 +33,7 @@ version = 4
 name = "alpha"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa"
+checksum = "«aa»"
 dependencies = [
  "delta",
 ]
@@ -42,7 +42,7 @@ dependencies = [
 name = "delta"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd"
+checksum = "«dd»"
 
 [[package]]
 name = "forged"
@@ -60,13 +60,13 @@ dependencies = [
 name = "shared"
 version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "s1"
+checksum = "«s1»"
 
 [[package]]
 name = "shared"
 version = "2.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "s2"
+checksum = "«s2»"
 
 [[package]]
 name = "top"
@@ -86,13 +86,13 @@ const DELTA: &str = r#"[[package]]
 name = "delta"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd"
+checksum = "«dd»"
 "#;
 const NEW: &str = r#"[[package]]
 name = "eta"
 version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ee"
+checksum = "«ee»"
 "#;
 
 #[test]
@@ -115,7 +115,7 @@ fn a_move_of_versions_of_crates_is_a_yes() {
             "a crate that moves, one that goes and one that comes",
             &[
                 (LOCKED, "0.8.23", "0.9.12+spec-1.1.0"),
-                (LOCKED, r#""aa""#, r#""ab""#),
+                (LOCKED, r#""«aa»""#, r#""«ab»""#),
                 (LOCKED, " \"delta\"", " \"eta\""),
                 (LOCKED, DELTA, NEW),
             ],
@@ -130,7 +130,7 @@ fn a_move_of_versions_of_crates_is_a_yes() {
             &[
                 (LOCKED, "shared 2.4.0", "shared 2.10.0"),
                 (LOCKED, "version = \"2.4.0\"", "version = \"2.10.0\""),
-                (LOCKED, r#""s2""#, r#""s3""#),
+                (LOCKED, r#""«s2»""#, r#""«s3»""#),
             ],
             &["Cargo.lock: shared 2.4.0 -> 2.10.0"],
         ),
@@ -220,7 +220,10 @@ fn another_change_of_a_crate_file_is_a_no() {
 
 #[test]
 fn another_change_of_a_crate_lock_is_a_no() {
-    let good = [(LOCKED, "0.8.23", "0.8.24"), (LOCKED, "\"aa\"", "\"ab\"")];
+    let good = [
+        (LOCKED, "0.8.23", "0.8.24"),
+        (LOCKED, "\"«aa»\"", "\"«ab»\""),
+    ];
     let with = |more: (&'static str, &'static str, &'static str)| [&good[..], &[more]].concat();
     let rows = vec![
         yes(
@@ -230,7 +233,7 @@ fn another_change_of_a_crate_lock_is_a_no() {
         ),
         no(
             "a checksum alone",
-            &with((LOCKED, "\"dd\"", "\"de\"")),
+            &with((LOCKED, "\"«dd»\"", "\"«de»\"")),
             "Cargo.lock changes delta@1.0.0, and its version stays",
         ),
         no(
@@ -240,15 +243,15 @@ fn another_change_of_a_crate_lock_is_a_no() {
         ),
         no(
             "a crate with no checksum",
-            &[good[0], (LOCKED, "checksum = \"aa\"\n", "")],
+            &[good[0], (LOCKED, "checksum = \"«aa»\"\n", "")],
             "Cargo.lock has no known form of alpha@0.8.24",
         ),
         no(
             "another registry",
             &[(
                 LOCKED,
-                "version = \"0.8.23\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"aa\"",
-                "version = \"0.8.24\"\nsource = \"registry+https://example.invalid/index\"\nchecksum = \"ab\"",
+                "version = \"0.8.23\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"«aa»\"",
+                "version = \"0.8.24\"\nsource = \"registry+https://example.invalid/index\"\nchecksum = \"«ab»\"",
             )],
             "Cargo.lock takes alpha@0.8.24 from another source than before",
         ),
@@ -257,7 +260,7 @@ fn another_change_of_a_crate_lock_is_a_no() {
             &with((
                 LOCKED,
                 DELTA,
-                "[[package]]\nname = \"delta\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"dd\"\n\n[[package]]\nname = \"evil\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"ff\"\n",
+                "[[package]]\nname = \"delta\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"«dd»\"\n\n[[package]]\nname = \"evil\"\nversion = \"1.0.0\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\nchecksum = \"«ff»\"\n",
             )),
             "Cargo.lock has evil@1.0.0, which no package needs",
         ),
@@ -307,8 +310,8 @@ fn another_change_of_a_crate_lock_is_a_no() {
             "an unknown field",
             &with((
                 LOCKED,
-                "checksum = \"ab\"",
-                "checksum = \"ab\"\nreplace = \"x\"",
+                "checksum = \"«ab»\"",
+                "checksum = \"«ab»\"\nreplace = \"x\"",
             )),
             "Cargo.lock has no known form of alpha@0.8.24",
         ),

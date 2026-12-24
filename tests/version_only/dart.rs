@@ -21,8 +21,10 @@ dependency_overrides:
   meta: 1.15.0
 "#;
 
-/// Three hashes: one that YAML needs in quotes, and two that it does not.
+/// The hashes: one that YAML needs in quotes, and two that it does not.
 const DIGIT: &str = "\"6ee3c11111111111111111111111111111111111111111111111111111111111\"";
+/// A hash that no entry has, in quotes.
+const FRESH: &str = "\"7ee3c11111111111111111111111111111111111111111111111111111111111\"";
 const LETTER: &str = "e992b00000000000000000000000000000000000000000000000000000000000";
 const OTHER: &str = "f113c22222222222222222222222222222222222222222222222222222222222";
 
@@ -68,7 +70,7 @@ fn a_move_of_versions_of_dart_packages_is_a_yes() {
             &[
                 (PUBSPEC, "^10.7.0", "^10.10.0"),
                 sentry,
-                (LOCKED, LETTER, DIGIT),
+                (LOCKED, LETTER, FRESH),
             ],
             &["app/pubspec.yaml: sentry ^10.7.0 -> ^10.10.0", line],
         ),
@@ -192,7 +194,7 @@ fn another_change_of_a_dart_package_file_is_a_no() {
 
 #[test]
 fn another_change_of_a_dart_lock_is_a_no() {
-    let (version, hash) = ((LOCKED, "10.7.0", "10.10.0"), (LOCKED, LETTER, DIGIT));
+    let (version, hash) = ((LOCKED, "10.7.0", "10.10.0"), (LOCKED, LETTER, FRESH));
     let stays = "app/pubspec.lock changes the hash of sentry, and its version stays";
     let rows = vec![
         no("a hash alone", &[(LOCKED, LETTER, OTHER)], stays),
@@ -201,6 +203,16 @@ fn another_change_of_a_dart_lock_is_a_no() {
             "a version alone",
             &[version],
             "app/pubspec.lock moves the version of sentry, and its hash stays",
+        ),
+        no(
+            "the hash of another package",
+            &[version, (LOCKED, LETTER, DIGIT)],
+            "app/pubspec.lock gives sentry the hash of another package",
+        ),
+        no(
+            "its own old hash in capitals",
+            &[version, (LOCKED, "sha256: e992b", "sha256: E992B")],
+            "app/pubspec.lock changes sentry, which is no hosted package in the known form",
         ),
         no(
             "a build number alone",

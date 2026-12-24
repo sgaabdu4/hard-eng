@@ -8,6 +8,10 @@ mod dart;
 #[path = "version_only/deno.rs"]
 mod deno;
 mod faults;
+#[path = "version_only/forced.rs"]
+mod forced;
+#[path = "version_only/hashes.rs"]
+mod hashes;
 #[path = "version_only/requirements.rs"]
 mod requirements;
 #[path = "version_only/run.rs"]
@@ -60,6 +64,30 @@ pub fn file(path: &str, before: &str, after: &str) -> File {
     }
 }
 
+/// Writes a short sign out as a digest: `«a1»` in hex for SHA-256, `‹a1›` in base64 for SHA-512.
+pub fn full(text: &str) -> String {
+    let mut found = String::new();
+    let mut rest = text;
+    while let Some((before, open, tail)) = ['«', '‹']
+        .iter()
+        .filter_map(|sign| rest.split_once(*sign).map(|(one, two)| (one, *sign, two)))
+        .min_by_key(|(before, _, _)| before.len())
+    {
+        let close = if open == '«' { '»' } else { '›' };
+        let (sign, after) = tail.split_once(close).unwrap_or((tail, ""));
+        found.push_str(before);
+        if open == '«' {
+            let hex: String = sign.bytes().map(|byte| format!("{byte:02x}")).collect();
+            found.extend(hex.chars().cycle().take(64));
+        } else {
+            found.extend(sign.chars().cycle().take(85));
+            found.push_str("A==");
+        }
+        rest = after;
+    }
+    found + rest
+}
+
 fn said(answer: Answer) -> Result<Vec<String>, String> {
     match answer {
         Answer::Yes(moves) => Ok(moves.iter().map(ToString::to_string).collect()),
@@ -81,6 +109,8 @@ pub fn judge_rows(project: &[(&str, &str)], always: &[&str], rows: Vec<Row>) {
                 after = after.replacen(old, new, 1);
                 used += 1;
             }
+            let before = &full(before);
+            let after = full(&after);
             if after != *before || always.contains(path) {
                 files.push(file(path, before, &after));
             }
