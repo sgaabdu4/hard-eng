@@ -11,23 +11,31 @@ use std::process::{Command, Output};
 
 pub const VERSION: &str = "3.59.1";
 /// With these settings no file of the project gives Fallow other ones. The risk score needs the
-/// cover of the tests, so its limit is out of reach here.
+/// cover of the tests, so its limit is out of reach here. The patterns make Fallow read the
+/// folders that it leaves out by their name alone.
 const SETTINGS: &str = r#"{
   "sealed": true,
   "keepExportTags": [],
   "failOnParseError": true,
-  "health": { "maxCrap": 1000000000 }
+  "ignorePatterns": ["!**/build/**", "!**/dist/**", "!**/coverage/**", "!**/*.min.js"],
+  "health": { "maxCrap": 1000000000, "inlineThresholdOverrides": false }
 }
 "#;
 /// What to change first, made from the other findings.
 const ADVICE: &str = "fallow/refactoring-target";
 const COPY: &str = "fallow/code-duplication";
-const COMMENT: &str = "fallow-ignore";
+const UNUSED_FILE: &str = "fallow/unused-file";
+/// Each of these texts takes a finding away, and no setting stops that.
+const MARKS: [&str; 2] = ["fallow-ignore", "@expected-unused"];
 const PLUGIN_START: &str = "fallow-plugin-";
 const PLUGIN_FOLDER: &str = ".fallow/plugins";
 const IGNORE_FILE: &str = ".ignore";
 /// These parts read the history of Git, and no finding comes from them.
-const HISTORY: [&str; 2] = ["hotspots-skipped", "change-coupling-skipped"];
+const HISTORY: [&str; 3] = [
+    "hotspots-skipped",
+    "change-coupling-skipped",
+    "shallow-clone",
+];
 
 type Places = BTreeSet<(String, Option<u32>, String)>;
 
@@ -87,10 +95,11 @@ struct Region {
 
 #[derive(Deserialize)]
 struct Facts {
+    kind: String,
+    version: String,
     check: Dead,
     dupes: Copies,
     health: Health,
-    #[serde(default)]
     workspace_diagnostics: Vec<Diagnostic>,
 }
 
@@ -112,7 +121,6 @@ struct CopyCount {
 #[derive(Deserialize)]
 struct Health {
     summary: Summary,
-    #[serde(default)]
     findings: Vec<IgnoredAny>,
 }
 
@@ -127,6 +135,7 @@ struct Diagnostic {
     kind: String,
     #[serde(default)]
     degrades_analysis: bool,
+    message: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -143,13 +152,14 @@ pub struct Answers<'a> {
 }
 
 /// The findings of Fallow in every file of the project. `sources` are the JavaScript and
-/// TypeScript files that must be read, and a copy in a `generated` one is no finding.
+/// TypeScript files that must be read. A `generated` one has only the finding that nothing uses it.
 pub fn read(
     answers: &Answers<'_>,
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
 ) -> Outcome {
-    judged(answers, sources, generated).map_or_else(Outcome::Invalid, |(places, _)| outcome(places))
+    judged(answers, sources, generated)
+        .map_or_else(Outcome::Invalid, |(places, ..)| outcome(places))
 }
 
 fn outcome(places: Places) -> Outcome {
@@ -173,22 +183,30 @@ fn judged(
     answers: &Answers<'_>,
     sources: &BTreeSet<String>,
     generated: &BTreeSet<String>,
-) -> Result<(Places, BTreeSet<String>), String> {
+) -> Result<(Places, BTreeSet<String>, BTreeSet<String>), String> {
     let code = answers.code.ok_or("Fallow ended with no exit code")?;
     if code != 0 && code != 1 {
         return Err(format!("Fallow failed with exit code {code}"));
     }
     let facts: Facts = form(answers.facts)?;
+    if facts.kind != "combined" || facts.version != VERSION {
+        return Err(format!(
+            "the facts are not of a whole run of Fallow {VERSION}"
+        ));
+    }
     let unsure: Vec<String> = facts
         .workspace_diagnostics
         .iter()
         .filter(|one| one.degrades_analysis || one.kind.starts_with("source-"))
         .filter(|one| !HISTORY.contains(&one.kind.as_str()))
-        .map(|one| format!("{} ({})", one.path, one.kind))
+        .map(|one| {
+            let why = one.message.as_deref().unwrap_or("no reason is given");
+            format!("{} ({}: {why})", one.path, one.kind)
+        })
         .collect();
     if !unsure.is_empty() {
         return Err(format!(
-            "Fallow could not read all that it needs: {}. Next step: install the packages of the project, repair each named file, then run the check again.",
+            "Fallow could not read all that it needs: {}. Next step: when the packages of the project are not installed, install them. Repair each other named cause, then run the check again.",
             unsure.join(", ")
         ));
     }
@@ -204,10 +222,14 @@ fn judged(
         ));
     }
     let mut places = findings(answers.findings, &facts, &listed.files, generated)?;
-    let unread: BTreeSet<String> = sources.difference(&listed.files).cloned().collect();
+    let unread = sources.difference(&listed.files);
+    let unread: BTreeSet<String> = unread
+        .filter(|file| !generated.contains(*file))
+        .cloned()
+        .collect();
     let named = unread.iter().cloned();
     places.extend(named.map(|file| (file, None, "fallow/not-read".to_owned())));
-    Ok((places, unread))
+    Ok((places, unread, listed.files))
 }
 
 fn form<'a, T: Deserialize<'a>>(text: &'a str) -> Result<T, String> {
@@ -247,7 +269,7 @@ fn findings(
                     // Fallow writes only these two characters of a path in another form.
                     file = file.replace("%5B", "[").replace("%5D", "]");
                 }
-                if finding.rule_id != COPY || !generated.contains(&file) {
+                if finding.rule_id == UNUSED_FILE || !generated.contains(&file) {
                     let line = place.region.and_then(|region| region.start_line);
                     places.insert((file, line, finding.rule_id.clone()));
                 }
@@ -262,21 +284,23 @@ fn findings(
     Ok(places)
 }
 
-/// What a project can still use to hide a finding from Fallow: a comment in a source file, a
+/// What a project can still use to hide a finding from Fallow: a comment in a file that it reads, a
 /// plugin that names each file as a start of the program, and an ignore file.
 fn hiding(
     root: &Path,
-    sources: &BTreeSet<String>,
+    read: &BTreeSet<&String>,
     unread: &BTreeSet<String>,
 ) -> Result<Places, CheckError> {
     let mut places = Places::new();
-    for file in sources {
+    for file in read {
         let bytes = git::read_project_file(root, file)
             .ok_or_else(|| CheckError(format!("{file} is not a regular file of the project")))?;
         for (number, line) in (1..).zip(bytes.split(|byte| *byte == b'\n')) {
-            let mut parts = line.windows(COMMENT.len());
-            if parts.any(|part| part == COMMENT.as_bytes()) {
-                places.insert((file.clone(), Some(number), COMMENT.to_owned()));
+            for mark in MARKS {
+                let mut parts = line.windows(mark.len());
+                if parts.any(|part| part == mark.as_bytes()) {
+                    places.insert(((*file).clone(), Some(number), mark.to_owned()));
+                }
             }
         }
     }
@@ -320,7 +344,7 @@ pub fn run(
 ) -> Result<Outcome, CheckError> {
     let sources: BTreeSet<String> = sources
         .iter()
-        .filter(|file| tsc::is_source(file))
+        .filter(|file| tsc::is_source(file) && !root.join(file).is_symlink())
         .cloned()
         .collect();
     if sources.is_empty() {
@@ -334,7 +358,10 @@ pub fn run(
     fs::write(&settings, SETTINGS).map_err(io)?;
     let command = || {
         let mut command = work::tool_command(fallow, root);
+        // The Git settings of the person can name files that Fallow then leaves out.
         command
+            .env("HOME", own.path())
+            .env("XDG_CONFIG_HOME", own.path())
             .env("FALLOW_TELEMETRY_DISABLED", "1")
             .env("FALLOW_UPDATE_CHECK", "off")
             .args([
@@ -370,8 +397,12 @@ pub fn run(
         facts: &fs::read_to_string(&facts).unwrap_or_default(),
     };
     Ok(match judged(&answers, &sources, generated) {
-        Ok((mut places, unread)) => {
-            places.extend(hiding(root, &sources, &unread)?);
+        Ok((mut places, unread, listed)) => {
+            let read = sources.union(&listed);
+            let read = read
+                .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
+                .collect();
+            places.extend(hiding(root, &read, &unread)?);
             outcome(places)
         }
         Err(why) => Outcome::Invalid(why),
