@@ -15,14 +15,19 @@ SERVICE_FIRST = re.compile(r"[^:]*\S: \S")
 USER_SKIP = re.compile(r"(?i)user, (?:[^:]|:(?=\S))*?\S: \S")
 PERSON_QUOTE = re.compile(r"\"([^\"\n]{3,})\"|“([^”\n]{3,})”")
 E2E_LINE = re.compile(r"(?:[\W_]|\[[ x]\])*e2e\b", re.IGNORECASE)
+OWN_TEST_PROJECT = (
+    "the project's own test or staging project: one that `environments/`, the "
+    "project's rules or its documents on the base branch name for tests. A name "
+    "that your own change adds is no approval."
+)
 SKIPS = {
     "Real service": (
         "the line",
         "Real service: N/A — user, this session: <reason>, ",
         (
             "Set the line to `Real service: Required — <service>: <the calls that "
-            "will run>`, and do the run with a test account that the person "
-            "approved. With no such account, ask the person for one."
+            f"will run>`, and do the run in {OWN_TEST_PROJECT} Only when none of "
+            "these names one, ask the person for a test account."
         ),
     ),
     "E2E": (
@@ -86,7 +91,7 @@ REAL_HELP = (
     "the service returned>` (first run the calls through `python3 .hooks/hard-eng.py "
     "real-service --plan <plan> --target <test project> -- <command>`, which records "
     "the run), or `Real service: N/A — <reason that the change calls "
-    "no outside service>`. With no approved test account, keep Required, set the "
+    f"no outside service>`. Do the run in {OWN_TEST_PROJECT} With no approved test account, keep Required, set the "
     "plan to Draft and ask the user for one. If the user decides to skip the run, write "
     "`Real service: N/A — user, this session: <reason>, \"<the person's "
     'own sentence from this session that decides the skip>"`, or with that sentence '
