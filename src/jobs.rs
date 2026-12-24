@@ -1,6 +1,5 @@
 use crate::covered;
 use crate::design;
-use crate::git::Change;
 use crate::languages;
 use crate::own_rules;
 use crate::supply;
@@ -40,8 +39,8 @@ pub const STAGE_HOST: &str = "stage";
 
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
-        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE
-        | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => Some(CHECK_HOST),
+        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE | DESIGN
+        | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => Some(CHECK_HOST),
         TEST | COVERED | DART_TEST | DART_COVERED => Some(VERIFY_HOST),
         _ => None,
     }
