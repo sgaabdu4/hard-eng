@@ -9,6 +9,7 @@ import debt
 import gate_config
 import pytest
 import update
+from comments import validate_suppressions
 from conftest import commit, git
 from debt import Record
 from gate_config import DEBT_FILE, SOURCE_FILE, Gate, GateConfig
@@ -16,8 +17,10 @@ from gate_schedule import STATIC_RUN
 from reports import quick_groups
 from script_reports import refresh_scanner_gates
 from test_basic_mode import no_provisioning
+from test_comments import switch_root
 from test_debt_schedule import made_up_release
 from test_debt_update import answers
+from test_key_literals import KEY as PROVIDER_KEY
 from test_native_reports import FIXTURES, fake_tool
 from test_setup import repository
 from update_runner import UPDATE_BRANCH
@@ -229,3 +232,66 @@ def test_static_runs_a_scripted_gate_as_one_fallow_command(tmp_path: Path) -> No
     finally:
         STATIC_RUN.clear()
     assert group["checks"] == [{**gate, "command": [*SCRIPT.split(), *FLAGS]}]
+
+
+HINT = "To suppress: // fallow-" + "ignore-next-line unused-type"
+# Other lines a tool can print that the switch-off forms also match.
+PRINTED = [HINT, "set " + "FALLOW_" + "CONFIG=ci.toml to change it"]
+RECORD = Record({KEY: Counter(dict.fromkeys(PRINTED, 1))}, {}).text()
+
+
+@pytest.mark.parametrize("full", [False, True], ids=["changed-lines", "whole-project"])
+def test_the_debt_record_may_quote_a_suppression_hint(
+    tmp_path: Path, full: bool
+) -> None:
+    """The record only repeats tool output, so a hint that Fallow prints is no switch-off there."""
+    root = switch_root(tmp_path, "notes.txt", "")
+    (root / DEBT_FILE).write_text(RECORD)
+    if full:
+        commit(root, "record")
+    validate_suppressions(root, "HEAD", full=full)
+
+
+def with_field(name: str, value: object) -> str:
+    return json.dumps({**json.loads(RECORD), name: value}, indent=2)
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (DEBT_FILE, with_field("ignore", HINT)),
+        (DEBT_FILE, with_field("schedules", [{"total": 1, "prs": 0, "why": HINT}])),
+        (DEBT_FILE, RECORD.replace('"rules": {}', f'"rules": "{HINT}", "rules": {{}}')),
+        (f"web/{DEBT_FILE}", RECORD),
+        (f"{DEBT_FILE}.json", RECORD),
+    ],
+    ids=["field", "schedule-field", "key-twice", "folder", "other-name"],
+)
+@pytest.mark.parametrize("full", [False, True], ids=["changed-lines", "whole-project"])
+def test_a_debt_file_that_holds_more_than_the_record_is_read(
+    tmp_path: Path, name: str, text: str, full: bool
+) -> None:
+    """Only the record itself is left out; a suppression in any other file of that kind is refused."""
+    root = switch_root(tmp_path, "notes.txt", "")
+    (root / name).parent.mkdir(exist_ok=True)
+    (root / name).write_text(text)
+    if full:
+        commit(root, "record")
+    verb = "holds" if full else "adds"
+    with pytest.raises(ValueError, match=f"{name}:[0-9]+ {verb} 'fallow-"):
+        validate_suppressions(root, "HEAD", full=full)
+
+
+def test_a_debt_file_that_is_no_record_is_read(tmp_path: Path) -> None:
+    root = switch_root(tmp_path, "notes.txt", "")
+    (root / DEBT_FILE).write_text(f"// {HINT}\n{RECORD}")
+    with pytest.raises(ValueError, match=f"{DEBT_FILE}:1 adds 'fallow-"):
+        validate_suppressions(root, "HEAD")
+
+
+def test_the_secret_rule_still_reads_the_debt_record(tmp_path: Path) -> None:
+    root = switch_root(tmp_path, "notes.txt", "")
+    record = Record({KEY: Counter({PROVIDER_KEY: 1})}, {})
+    (root / DEBT_FILE).write_text(record.text())
+    with pytest.raises(ValueError, match=f"{DEBT_FILE}:[0-9]+ adds a secret value"):
+        validate_suppressions(root, "HEAD")
