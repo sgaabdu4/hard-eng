@@ -5,9 +5,10 @@ mod support;
 mod ws;
 
 use hard_eng::record::Outcome;
+use hard_eng::verify::Reports;
 use std::error::Error;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use support::write;
 use ws::{Repo, git, text};
 
@@ -403,5 +404,43 @@ fn a_change_of_a_text_starts_no_python_test_and_a_deleted_source_starts_them() -
     has(&verify(&repo, 0)?, &["(1 jobs)"]);
     fs::remove_file(repo.root.join("money.py"))?;
     has(&verify(&repo, 1)?, &["test_money.py test-failed: "]);
+    Ok(())
+}
+
+#[test]
+fn a_push_finds_the_stored_pass_of_the_python_tests_and_of_the_covered_lines() -> Tested {
+    let repo = project("py-keys", &[])?;
+    let more = "\n\ndef test_subtract() -> None:\n    assert subtract(3, 2) == 1\n";
+    repo.append("money.py", SUBTRACT)?;
+    let test = format!(
+        "{}{more}",
+        TEST.replace("import add", "import add, subtract")
+    );
+    write(&repo.root, "test_money.py", &test)?;
+    verify(&repo, 0)?;
+    let options = || hard_eng::work::Options {
+        root: repo.root.clone(),
+        base: repo.base.clone(),
+        records: repo.records.clone(),
+        tools: hard_eng::check::Tools {
+            bun: PathBuf::from("/absent/bun").into(),
+            store: None,
+            is_turn_end: false,
+        },
+    };
+    let names = ["py-test", "py-covered"];
+    let written = repo.records(&names)?;
+    let now = hard_eng::verify::keys(&options(), &Reports::new())?.jobs;
+    assert_eq!(now.len(), names.len(), "{now:?}");
+    for (name, key) in now {
+        assert_eq!(key, Ok(written[&name].inputs.clone()), "{name}");
+    }
+    write(
+        &repo.root,
+        "money.py",
+        &format!("{MONEY}{SUBTRACT}# more\n"),
+    )?;
+    let now = hard_eng::verify::keys(&options(), &Reports::new())?.jobs;
+    assert_ne!(now["py-test"], Ok(written["py-test"].inputs.clone()));
     Ok(())
 }
