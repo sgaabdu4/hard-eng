@@ -1,5 +1,13 @@
-#!/bin/sh
+#!/bin/bash
 # Stands in for the package registry behind bun info: a version from 9 up was published now, each other one in 2018.
+# A question about no version is the one that finds the registry: it goes to the proxy, as from Bun.
+case "$2" in registry | @*/registry)
+    at=${HTTPS_PROXY#http://}
+    exec 3<> "/dev/tcp/${at%:*}/${at#*:}"
+    printf 'CONNECT registry.npmjs.org:443 HTTP/1.1\r\n\r\n' >&3
+    exit 1
+    ;;
+esac
 id=$2
 version=${id##*@}
 name=${id%@*}
