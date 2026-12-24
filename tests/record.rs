@@ -1,7 +1,9 @@
 mod archives;
 
 use archives::{Entry, at_limit, broken, counted, padded, patched, written};
-use hard_eng::record::{Evidence, Kind, Outcome, Record, Subject, Unread, Writer, read_archive};
+use hard_eng::record::{
+    Evidence, Kind, Outcome, Record, Report, Subject, Unread, Writer, read_archive,
+};
 use serde_json::{Value, json};
 use std::error::Error;
 use std::io::{Cursor, Write};
@@ -804,6 +806,97 @@ fn the_zip_library_reads_the_zip64_field_of_an_entry_and_a_short_or_cut_field_is
                 _ => false,
             };
             (!right).then(|| format!("{fact}: got {got:?}, want {want:?}"))
+        })
+        .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_coverage_report_is_read_by_its_exact_name_and_any_other_entry_is_only_counted()
+-> Result<(), Box<dyn Error>> {
+    let tree = "a".repeat(40);
+    let long = "b".repeat(64);
+    let named = |name: &str| format!("{tree}/{name}");
+    let report = |tree: &str, start: usize, bytes: &[u8]| Report {
+        tree: tree.to_owned(),
+        start,
+        bytes: bytes.to_vec(),
+    };
+    let kept = [
+        (
+            named("js-test.coverage/lcov.info"),
+            report(&tree, 0, b"first"),
+        ),
+        (
+            named("js-test.1.coverage/lcov.info"),
+            report(&tree, 1, b"\xff"),
+        ),
+        (
+            named("js-test.12.coverage/lcov.info"),
+            report(&tree, 12, b""),
+        ),
+        (
+            format!("{long}/js-test.coverage/lcov.info"),
+            report(&long, 0, b"other"),
+        ),
+    ];
+    let counted = [
+        named("js-test.0.coverage/lcov.info"),
+        named("js-test.01.coverage/lcov.info"),
+        named("js-test.+1.coverage/lcov.info"),
+        named("js-test..coverage/lcov.info"),
+        named("js-test.99999999999999999999.coverage/lcov.info"),
+        named("js-test.coverage/lcov.info.txt"),
+        named("js-test.coverage/x/lcov.info"),
+        named("js-tests.coverage/lcov.info"),
+        named("other.coverage/lcov.info"),
+        named("lcov.info"),
+        named("js-test.coverage//lcov.info"),
+        format!("x/{tree}/js-test.coverage/lcov.info"),
+        "records/js-test.coverage/lcov.info".to_owned(),
+        "js-test.coverage/lcov.info".to_owned(),
+        "lcov.info".to_owned(),
+    ];
+    let record = named("js-test.json");
+    let mut entries = vec![(record.as_str(), FIRST, Stored)];
+    entries.extend(
+        kept.iter()
+            .map(|(name, report)| (name.as_str(), report.bytes.as_slice(), Deflated)),
+    );
+    entries.extend(
+        counted
+            .iter()
+            .map(|name| (name.as_str(), &b"left"[..], Stored)),
+    );
+    let archive = read_archive(&written(&entries)?).map_err(Unread::word)?;
+    assert_eq!(archive.files, entries.len());
+    assert_eq!(
+        archive.records,
+        [(record, String::from_utf8(FIRST.into())?)]
+    );
+    let want: Vec<Report> = kept.iter().map(|(_, report)| report.clone()).collect();
+    assert_eq!(archive.reports, want);
+
+    let first = &kept.first().ok_or("one kept report")?.0;
+    let large = vec![b'x'; MAX_RECORD + 1];
+    let one = |body: &[u8]| written(&[(first.as_str(), body, Stored)]);
+    let rows = [
+        ("a link", linked(one(b"text")?)?, Ok(0)),
+        ("over 8 MiB", one(&large)?, Ok(1)),
+        (
+            "a wrong check sum",
+            patched(one(b"text")?, 14, 16, |sum| sum ^ 1)?,
+            Err(BROKEN),
+        ),
+    ];
+    let wrong: Vec<String> = rows
+        .iter()
+        .filter_map(|(fact, bytes, want)| {
+            let got = read_archive(bytes)
+                .map(|archive| archive.reports.len())
+                .map_err(Unread::word);
+            (got != *want).then(|| format!("{fact}: got {got:?}, want {want:?}"))
         })
         .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
