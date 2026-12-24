@@ -142,7 +142,7 @@ fn holders_at(root: &Path, rev: &str, names: &BTreeSet<&str>) -> Result<Holders,
     if names.is_empty() {
         return Ok(holders);
     }
-    for file in git::files_holding(root, rev, words(names))? {
+    for file in git::files_holding(root, rev, words(names), ".")? {
         add_holder(root, rev, names, &file, &mut holders)?;
     }
     Ok(holders)
@@ -167,7 +167,7 @@ fn holders_after(
     if tests.is_empty() || names.is_empty() {
         return Ok(holders);
     }
-    let held: BTreeSet<String> = git::files_holding(root, rev, words(names))?
+    let held: BTreeSet<String> = git::files_holding(root, rev, words(names), ".")?
         .into_iter()
         .collect();
     for file in tests.iter().filter(|file| held.contains(*file)) {

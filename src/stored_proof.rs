@@ -2,7 +2,7 @@ use crate::criteria::Moment;
 use crate::forms;
 use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
 use crate::plan_run;
-use crate::prepared::{self, Digests};
+use crate::prepared::Copied;
 use crate::regression_run;
 use crate::store::Store;
 use crate::test_calls::{self, Calls};
@@ -37,7 +37,7 @@ impl Proof {
     fn of(root: &Path, base: &str, head: &str, file: &str) -> Result<Proof, CheckError> {
         let (base, head) = (git::resolve(root, base)?, git::resolve(root, head)?);
         let key = serde_json::json!({
-            "format": 4,
+            "format": 5,
             "program": env!("PROGRAM_BUILD"),
             "project": git::prefix(root)?,
             "file": file,
@@ -53,21 +53,21 @@ impl Proof {
         Ok(Proof { place, key })
     }
 
-    /// The lines of the run that proved it, while each ignored file that the run had is still the same.
+    /// The lines of the run that proved it, while a run would get the same copies of ignored files.
     fn stored(&self, root: &Path) -> Option<Vec<String>> {
         let mut record: Value = serde_json::from_slice(&fs::read(&self.place).ok()?).ok()?;
         if record["key"] != self.key {
             return None;
         }
-        let copies = serde_json::from_value(record["copies"].take()).ok()?;
-        if !prepared::are_unchanged(root, &copies) {
+        let copied: Copied = serde_json::from_value(record["copied"].take()).ok()?;
+        if !copied.is_current(root) {
             return None;
         }
         serde_json::from_value(record["lines"].take()).ok()
     }
 
-    fn keep(&self, lines: &[String], copies: &Digests) -> std::io::Result<()> {
-        let record = serde_json::json!({ "key": self.key, "lines": lines, "copies": copies });
+    fn keep(&self, lines: &[String], copied: &Copied) -> std::io::Result<()> {
+        let record = serde_json::json!({ "key": self.key, "lines": lines, "copied": copied });
         Store::save_stats(&self.place, record.to_string().as_bytes())
     }
 }
@@ -102,9 +102,9 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     let told = plan_run::run_and_name_copies(&config, bun);
     if let Some(proof) = proof() {
         match &told {
-            Ok((summary, copies)) if summary.passed => {
+            Ok((summary, copied)) if summary.passed => {
                 if before.as_ref() == Some(&proof)
-                    && let Err(error) = proof.keep(&summary.lines, copies)
+                    && let Err(error) = proof.keep(&summary.lines, copied)
                 {
                     eprintln!(
                         "hard-eng plan: the result is not stored, so hard-eng decide does not see it: {error}. Next step: make the data folder writable, then run the same command again."
@@ -219,11 +219,10 @@ fn plans_with_a_gone_test(
         })
     };
     let mut sources = BTreeMap::new();
-    for name in git::files_holding(root, head, tests.iter().copied())? {
+    // JSON can spell a path or a key in another way only with a backslash.
+    let words = tests.iter().copied().chain(["\\"]);
+    for name in git::files_holding(root, head, words, "*.json")? {
         let plan = git::plain_path(name.as_bytes());
-        if !plan.ends_with(".json") {
-            continue;
-        }
         let Some(text) = source(head, &plan)?.filter(|text| is_criteria(&plan, text.as_bytes()))
         else {
             continue;

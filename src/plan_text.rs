@@ -113,7 +113,7 @@ pub(crate) fn test_as_fix(file: &str) -> String {
 
 pub(crate) const OWN_FAULT: &str = "no file of proof.fixes differs between the base and the head, so the fault came and went in this branch. Next step: use the kind test for this row, or give the right base.";
 
-pub(crate) const OLD_TEST_STANDS: &str = "the base holds this row with another test, and that test still stands, so no run shows that this one catches the fault. Next step: name the test of the base again, or give this row the kind test.";
+pub(crate) const OLD_TEST_STANDS: &str = "the base holds this row with another test name or file, and a test of that name still stands there, so no run shows that this one catches the fault. Next step: name the test of the base again, or give this row the kind test.";
 pub(crate) const OTHER_TEST: &str = "the base holds this row with another test, and the two tests have different texts, so no run shows that this one catches the fault. Next step: give the test the text that it has at the base, or give this row the kind test.";
 
 pub(crate) fn not_utf8(file: &str) -> String {
@@ -130,17 +130,30 @@ pub(crate) fn not_pinned(file: &str) -> String {
     )
 }
 
+/// The count of the files, and the first one.
+fn counted(files: &Digests) -> Option<(String, String)> {
+    let first = crate::git::plain_path(files.keys().next()?.as_bytes());
+    Some(match files.len() {
+        1 => ("1 file that Git ignores".into(), first),
+        many => (
+            format!("{many} files that Git ignores"),
+            format!("the first {first}"),
+        ),
+    })
+}
+
 pub(crate) fn copies(files: &Digests) -> String {
-    let Some(first) = files.keys().next() else {
-        return String::new();
-    };
-    let first = crate::git::plain_path(first.as_bytes());
-    match files.len() {
-        1 => format!(". Both runs had a copy of 1 file that Git ignores: {first}"),
-        many => {
-            format!(". Both runs had a copy of {many} files that Git ignores, the first {first}")
-        }
-    }
+    counted(files).map_or_else(String::new, |(count, first)| {
+        format!(". Both runs had a copy of {count}: {first}")
+    })
+}
+
+fn checkout(files: &Digests) -> String {
+    let ignored = counted(files).map_or_else(
+        || "no ignored file".into(),
+        |(count, first)| format!("a copy of {count} ({first})"),
+    );
+    format!("in a clean checkout with {ignored}, no submodule and no install script")
 }
 
 pub(crate) fn settled(kept: &Kept) -> &'static str {
@@ -203,7 +216,7 @@ pub(crate) fn regression_fault(fault: &regression::Fault, landed: bool) -> Strin
     }
 }
 
-pub(crate) fn run_lines(state: &State, commit: &str) -> Vec<String> {
+pub(crate) fn run_lines(state: &State, commit: &str, copies: &Digests) -> Vec<String> {
     let sides = match state {
         State::Proved => return Vec::new(),
         State::Failed(wrong) => wrong.clone(),
@@ -213,7 +226,7 @@ pub(crate) fn run_lines(state: &State, commit: &str) -> Vec<String> {
         .iter()
         .map(|(side, run)| match side {
             Side::Replay => format!("on the old code (commit {commit}) {}", replayed(*run)),
-            Side::Head => format!("on the head {}", now(*run)),
+            Side::Head => format!("on the head {}", now(*run, copies)),
         })
         .collect()
 }
@@ -237,13 +250,13 @@ fn replayed(run: Run) -> &'static str {
     }
 }
 
-fn now(run: Run) -> &'static str {
+fn now(run: Run, copies: &Digests) -> String {
     match run {
         Run::FailedByTest => {
-            "the test fails, in a clean checkout with no ignored file, no submodule and no install script. Next step: finish the fix, or take what the test needs into the commit."
+            return format!("the test fails, {}. Next step: finish the fix, or take what the test needs into the commit.", checkout(copies));
         }
         Run::DidNotStart => {
-            "the test stops on an error before its check ends, in a clean checkout with no ignored file, no submodule and no install script. Next step: run the file with bun test in such a checkout to see the error, then fix it."
+            return format!("the test stops on an error before its check ends, {}. Next step: run the file with bun test in such a checkout to see the error, then fix it.", checkout(copies));
         }
         Run::Skipped => "the test is skipped. Next step: let it run.",
         Run::NotListed => {
@@ -252,4 +265,5 @@ fn now(run: Run) -> &'static str {
         Run::TimedOut => "the test runs out of time. Next step: make it end in its time limit.",
         Run::Passed | Run::NotRun => "the test has no result.",
     }
+    .to_owned()
 }
