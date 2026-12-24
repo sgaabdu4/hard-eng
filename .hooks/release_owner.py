@@ -5,7 +5,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 
-from release_deploys import cut_points, environment_words
+from release_deploys import environment_words
+from release_expressions import cut_points
 from release_staging import (
     Document,
     Unread,
