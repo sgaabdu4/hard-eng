@@ -4,9 +4,9 @@ use super::rule::{Known, Verdict, judge_by};
 use super::tell::date;
 use super::tree::{Held, Kind};
 use crate::git;
+use crate::own_git;
 use crate::packages::unix_seconds;
 use crate::plain;
-use crate::work::tool_command;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -199,33 +199,16 @@ impl Past {
 
 /// The commits of all branches in the history that changed the file, each with its day.
 fn commits(root: &Path) -> Result<Vec<(String, u64)>, String> {
-    // It refuses a Git that stands in the project folder, so the name alone is safe below.
-    let top = git::repository(root).map_err(|error| error.0)?;
-    let mut safe = std::ffi::OsString::from("safe.directory=");
-    safe.push(&top);
-    let out = tool_command(Path::new("git"), root)
-        .env("GIT_CONFIG_NOSYSTEM", "1")
-        .env("GIT_CONFIG_GLOBAL", "/dev/null")
-        .env("GIT_NO_REPLACE_OBJECTS", "1")
-        .env("GIT_NO_LAZY_FETCH", "1")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GIT_OPTIONAL_LOCKS", "0")
-        .arg("-c")
-        .arg(safe)
-        .args([
-            "log",
-            "--full-history",
-            "--no-show-signature",
-            "--format=%H %ct",
-            "--",
-            FILE,
-        ])
-        .output()
-        .map_err(|error| format!("git cannot start: {}", error.kind()))?;
-    if !out.status.success() {
-        return Err("git log failed".into());
-    }
-    let text = String::from_utf8(out.stdout).unwrap_or_default();
+    let args = [
+        "log",
+        "--full-history",
+        "--no-show-signature",
+        "--format=%H %ct",
+        "--",
+        FILE,
+    ];
+    let out = own_git::told(root, &args)?;
+    let text = String::from_utf8(out).unwrap_or_default();
     let read = |line: &str| {
         let (commit, at) = line.split_once(' ')?;
         Some((commit.to_owned(), at.parse::<u64>().ok()? / DAY))
