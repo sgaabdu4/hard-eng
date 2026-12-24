@@ -284,6 +284,10 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - `crypto.randomUUID`, `crypto.getRandomValues` and the clock keep their real values, because an app can need them for a sign-in. `Math.random` gives the same values at each opening, so an app that makes the id of a new entry with it sends the same id each time. A page that shows one of them is refused as not the same each time, and only when two captures of it are compared.
 - The browser tool names ten elements for each fault rule, and `hard-eng screen` asks for the next ones after the last. No question reaches into a frame or a shadow tree, so a page that has more than ten elements with one fault inside of one frame or shadow tree is refused and not judged.
 - A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start, for which the check waits up to two seconds. A picture from a `blob:` address counts by its size only.
+- With `--see`, a request that is still open after 3 seconds is not waited for, so a part of the page that needs its answer is measured without it.
+- An image, a frame or a socket that waits for its answer is not part of the wait for requests. An image is waited for by its element.
+- Two elements of one kind with the same fault, one that leaves the page and another one that comes, are taken for one element with other words.
+- A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start.
 - An error text or object that holds a time, an id or a port is new in each run.
 - The browser tool keeps only the last messages. An error with more than about 1,000 messages after it is lost.
 - Of an object in an error, the first 2,000 parts and 10,000 characters count.
@@ -306,6 +310,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 
 - A server file, such as a route handler, an API or a server action, counts only when a page or the file of `--start` reaches it by import, or has an import that can mean it. A route handler of Next or SvelteKit is told as not judged.
 - A file that a script reads with the file system or `fetch` is seen only when its path is written in full in one quote: from the folder of the file that holds it, with a `.` in front, or, in a plain `.html` app, also from the folder of a page or of the app. A path that code puts together is not seen. So is a public file whose address one page writes in full and another builds.
+- A stylesheet, a page in markup or a data file that only gets another form counts as changed. So does a script in which a formatter takes away the quotes of a key.
 - A computed name of an `import` or a `require`, such as `../messages/${locale}.json`, counts each file that fits its written start and end. With no ending written, only a kind that a page loads counts.
 - Only Next, Astro, SvelteKit and plain `.html` pages are read. For Nuxt, Remix, React Router and each other router that the program knows, no page is named, and so for a setting that moves the pages, such as `basePath`. A router that an app writes itself is not seen: a single-page app then has `/` only.
 - The words of `--start` and `--build` are read as text. A server that a followed file starts by a name that it puts together is not seen.

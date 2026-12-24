@@ -482,6 +482,35 @@ impl<'a> Base<'a> {
     }
 }
 
+/// The faults at the base of elements that the head does not show: part, tag, kind and harm.
+type Gone<'a> = Vec<(&'a str, &'a str, Kind, i64)>;
+
+/// The tag in the name of an element. The rest of the name is a digest of its words.
+fn tag(element: &str) -> Option<&str> {
+    let starts = element.match_indices('-').map(|(at, _)| at);
+    let is_name = |at: &usize| {
+        let digest = element.as_bytes().get(at + 1..at + 17);
+        digest.is_some_and(|digest| digest.iter().all(u8::is_ascii_hexdigit))
+    };
+    starts
+        .into_iter()
+        .find(is_name)
+        .and_then(|at| element.get(..at))
+}
+
+impl<'a> Capture<'a> {
+    fn gone(&self, head: &CaptureFacts) -> Gone<'a> {
+        let faults = self.facts.findings.iter();
+        let gone = faults.filter(|finding| !has_measured(head, finding));
+        gone.filter_map(renamed).collect()
+    }
+}
+
+fn renamed(finding: &Finding) -> Option<(&str, &str, Kind, i64)> {
+    let (part, element, kind) = finding.key();
+    Some((part, tag(element)?, kind, finding.harm()))
+}
+
 impl Capture<'_> {
     /// How the base shows the element of a head finding, and nothing when it does not show it.
     fn read(&self, finding: &Finding) -> Option<Reading> {
@@ -568,10 +597,16 @@ pub fn judge(screens: &Screens) -> Judged {
     };
     for capture in &facts.head {
         let near = base.near(capture);
+        let mut gone = near
+            .filter(|one| one.facts.state == capture.state)
+            .map(|one| one.gone(capture))
+            .unwrap_or_default();
         for finding in &capture.findings {
             let cause = match near.and_then(|one| one.read(finding)) {
                 Some(reading) => cause_of(reading),
-                None => base.elsewhere(capture, finding),
+                None => base
+                    .elsewhere(capture, finding)
+                    .filter(|_| !is_renamed(&mut gone, finding)),
             };
             let seen = Seen {
                 route: capture.route.clone(),
@@ -588,6 +623,13 @@ pub fn judge(screens: &Screens) -> Judged {
     judged.new.sort_unstable();
     judged.old.sort_unstable();
     judged
+}
+
+/// An element with other words has another name. It has an old fault when one element of its tag is gone with the same fault, and each one that is gone counts one time.
+fn is_renamed(gone: &mut Gone<'_>, finding: &Finding) -> bool {
+    let now = renamed(finding);
+    let at = gone.iter().position(|one| Some(*one) == now);
+    at.map(|at| gone.swap_remove(at)).is_some()
 }
 
 fn cause_of(reading: Reading) -> Option<Cause> {

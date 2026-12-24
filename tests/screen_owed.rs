@@ -1252,7 +1252,7 @@ fn a_script_that_only_gets_another_form_owes_no_picture() -> Fine {
     repo.git(&["commit", "--quiet", "--all", "--message", "a template"])?;
     let base = repo.git(&["rev-parse", "HEAD"])?.trim().to_owned();
     repo.write("app/page.tsx", &template.replace("k  $", "k $"))?;
-    assert_eq!(routes(&owed(repo.folder.path(), &base, "")?), ["/"]);
+    assert_eq!(routes(&owed(repo.folder.path(), &base, "", &[])?), ["/"]);
     Ok(())
 }
 

@@ -1,3 +1,4 @@
+mod format;
 mod names;
 mod native;
 
@@ -1260,7 +1261,21 @@ pub(crate) fn owed_since(
             owed.not_judged.push(format!("{}: {NATIVE}", change.path));
         }
     }
-    let changed: Paths = changes.iter().map(|change| change.path.clone()).collect();
+    let mut changed = Paths::new();
+    for change in &changes {
+        let path = &change.path;
+        let is_script = SCRIPTS
+            .split(' ')
+            .any(|end| path.rsplit_once('.').is_some_and(|(_, own)| own == end));
+        if is_script
+            && let Some(before) = git::file_at(&root, &from, path)?
+            && let Some(now) = git::read_project_file(&root, path)
+            && format::is_same_code(path, &before, &now)
+        {
+            continue;
+        }
+        changed.insert(path.clone());
+    }
     let data = changed.iter().filter(|path| gives_data(app, path));
     owed.not_judged
         .extend(data.map(|path| format!("{path}: {DATA}")));
