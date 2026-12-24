@@ -1078,3 +1078,26 @@ fn a_broken_workspace_still_blocks() -> Tested {
     session.blocked()?;
     Ok(())
 }
+
+#[test]
+fn two_refusals_that_differ_in_a_number_are_no_repeat() -> Tested {
+    let (root, data) = plain("hook-two-refusals")?;
+    let session = Session::new(Client::Codex, &root, &data);
+    let bin = root.with_file_name("bin");
+    let path = std::env::var("PATH")?;
+    for name in ["part1", "part2"] {
+        stub(
+            &bin,
+            "git",
+            &format!(
+                "#!/bin/sh\nPATH='{path}'\ncase \" $* \" in *' ls-files '*) echo 'cannot read {name}' >&2; exit 128 ;; esac\nexec git \"$@\"\n"
+            ),
+        )?;
+        let mut session = Session::new(session.client, &root, &data);
+        session.env = vec![("PATH", bin.clone())];
+        let reason = session.blocked()?;
+        assert!(reason.contains(name), "{reason}");
+        session.told()?;
+    }
+    Ok(())
+}

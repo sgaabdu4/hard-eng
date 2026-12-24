@@ -236,10 +236,10 @@ fn digest(lines: &[String], is_report: bool) -> String {
         .take_while(|line| !line.starts_with("Next step: "))
         .map(|line| {
             let words = line.split_whitespace().map(|word| {
-                if is_report && !word.contains(&temp) && !is_time(word) {
-                    word.to_owned()
-                } else {
+                if word.contains(&temp) || is_time(word) || !is_report && varies(word) {
                     word.replace(|c: char| c.is_ascii_digit(), "")
+                } else {
+                    word.to_owned()
                 }
             });
             words.collect::<Vec<_>>().join(" ")
@@ -253,6 +253,18 @@ fn is_time(word: &str) -> bool {
     let word = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
     let number = word.strip_suffix("ms").or_else(|| word.strip_suffix('s'));
     number.is_some_and(|number| number.parse::<f64>().is_ok())
+}
+
+/// A plain number, such as a size, or a word with the number of a process or a time in it.
+fn varies(word: &str) -> bool {
+    const LONG: usize = 6;
+    let plain = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
+    plain
+        .chars()
+        .all(|c| c.is_ascii_digit() || !c.is_alphanumeric())
+        || word
+            .split(|c: char| !c.is_ascii_digit())
+            .any(|digits| digits.len() >= LONG)
 }
 
 /// A manifest that `check` picks packages from, or a broken one. Without workspaces the root is the one package, if the project holds source.
@@ -459,6 +471,8 @@ mod tests {
         assert_eq!(of("failed [1.20ms]", true), of("failed [13.4ms]", true));
         assert_eq!(of("failed after 2s", true), of("failed after 3s", true));
         assert_eq!(of("used 5 KiB", false), of("used 71 KiB", false));
+        assert_eq!(of("x-1234567.txt", false), of("x-7654321.txt", false));
+        assert_ne!(of("no file a1", false), of("no file a2", false));
         assert_eq!(
             digest(&["a".into(), "b".into()], true),
             digest(&["b".into(), "a".into()], true)
