@@ -429,13 +429,16 @@ pub(crate) fn run(
         outcome
     };
     let passed = outcome == Outcome::Pass;
-    let reason = match (&key, store, hit) {
-        (_, None, _) => "off".to_owned(),
-        (Err(why), _, _) => format!("not used ({why})"),
-        (_, _, true) => "hit".into(),
-        _ if passed => "miss, stored".into(),
-        _ => "miss".into(),
+    let unused = match (&key, store) {
+        (Err(why), Some(_)) => format!(", result store: not used ({why})"),
+        _ => String::new(),
     };
+    work::stat(match (store, hit) {
+        (None, _) => "result store: off",
+        (_, true) => "result store: hit",
+        _ if unused.is_empty() && passed => "result store: miss, stored",
+        _ => "result store: miss",
+    });
     let job = Job {
         name: jobs::ANALYZE,
         inputs: key.unwrap_or_else(|_| work::identity(&root, jobs::ANALYZE, &[], &[])),
@@ -465,7 +468,7 @@ pub(crate) fn run(
     ledger.ran(&job, record);
     let mut lines = work::describe(&job);
     lines.push(format!(
-        "hard-eng check: {} (dart-analyze, result store: {reason}). Records: {}",
+        "hard-eng check: {} (dart-analyze{unused}). Records: {}",
         if passed { "pass" } else { "fail" },
         git::shown(&dir)
     ));

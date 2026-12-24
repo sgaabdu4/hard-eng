@@ -89,7 +89,12 @@ fn a_finding_line_is_cut_at_its_limit_and_never_in_its_place() {
 fn each_own_rule_has_words_that_fit_on_a_line() -> Fine {
     let ids = hard_eng::rules::Engine::embedded()?.ids();
     assert!(ids.len() > 30);
-    for id in ids.iter().map(String::as_str).chain(["switch-off"]) {
+    for id in ids.iter().map(String::as_str).chain([
+        "switch-off",
+        "unread-file",
+        "unread-syntax",
+        "unknown-changes",
+    ]) {
         let words = rule_words::of(id).ok_or_else(|| format!("{id} has no words"))?;
         assert!(words.contains(". ") && words.len() < 150, "{id}: {words}");
     }
