@@ -25,6 +25,7 @@ from ui_whole import IMPORT_CLAUSE, inside
 NEXT_SUFFIXES = (".tsx", ".jsx", ".js", ".ts")
 NEXT_CONFIGS = tuple(name for name in ROUTER_CONFIGS if name.startswith("next."))
 NO_NEXT_PAGE = frozenset(("404", "500"))
+NO_ASTRO_PAGE = ("pages/404.astro", "pages/500.astro")
 OTHER_IMPORT = re.compile(
     r"""^[ \t]*import(\s+type\b[^'";]+?\bfrom)?\s*['"]([^'"]+)['"]""", re.MULTILINE
 )
@@ -540,7 +541,7 @@ def page_layouts(project: Project, root: Path, name: str) -> list[str] | None:
         ]
     if name.endswith(".astro"):
         hidden = any(part.startswith("_") for part in name.split("/"))
-        return None if hidden else []
+        return None if hidden or name.endswith(NO_ASTRO_PAGE) else []
     return next_layouts(project, name) if name.endswith(NEXT_SUFFIXES) else None
 
 

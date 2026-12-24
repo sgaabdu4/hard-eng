@@ -80,6 +80,7 @@ Result: Passed
 Evidence: On 24 Dec 2026, `tests/test_ui_export_forms.py` gives 74 passed. `check --static` and `check --quick` passed.
 Parts of the base: 12 changes of a base part ran through the rule. Eight ask for no yes, one was the repaired fault, and three are the rare changes in the risks.
 Red first: 55 of 72 rows failed before the fix. The other 17 hold the forms that are no part. The row for Windows line ends is a Logic row, because the fault was made on this branch and was never on `develop`. It failed in its own commit before the repair.
+Repair after the group review: `HoverCard` and `BreadcrumbPage` of shadcn/ui filled a layout role by their last word. They fill none now, and the files of its three style sets give no layout finding.
 Real tool: for the 661 `.tsx`, `.jsx` and `.js` files of ten public projects, the reader and the TypeScript 5 parser give the same exported parts in 660. In the last file, the older inline form matches a line inside a text; this change does not touch that form.
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.

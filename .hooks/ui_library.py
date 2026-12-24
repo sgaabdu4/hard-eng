@@ -42,6 +42,8 @@ LAYOUT_ROLES = {
     "detail dialog": ("DetailDialog", "DetailModal"),
 }
 FIXED_ROLES = {**CONTROL_ROLES, **LAYOUT_ROLES}
+# The parts of shadcn/ui whose last word looks like a layout role: a pop-over, and the text of the current crumb.
+NO_LAYOUT_ROLE = ("HoverCard", "BreadcrumbPage")
 COMPONENT_EXPORT = re.compile(
     r"^export\s+(?:default\s+)?(?:async\s+)?(?:function|const|class)\s+([A-Z]\w*)",
     re.MULTILINE,
@@ -193,6 +195,8 @@ def part_findings(files: dict[str, str]) -> list[str]:
 
 
 def _layout_role_of(part: str) -> str | None:
+    if part.endswith(NO_LAYOUT_ROLE):
+        return None
     best: tuple[int, str] | None = None
     for role, words in LAYOUT_ROLES.items():
         for word in words:
