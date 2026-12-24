@@ -1017,7 +1017,7 @@ The others have limits:
 
 ## Limits of the comparison of server lists
 
-- A project with one list is not asked for another. A server of the type `sse` or `ws`, which not every client knows, and a server that is switched off are not compared.
+- A project with one list is not asked for another. A list that is there and empty counts as a list, so each server of another one is missing in it. A server of the type `sse` or `ws`, which not every client knows, and a server that is switched off are not compared.
 - Only the address and a package with a version, such as `name@1.2.3` or `name==1.2.3`, are compared. Another command, other arguments and other variables pass, because the clients name a folder in different ways. An address with a variable in it passes.
 - The own settings of a person, a plugin of Antigravity and an entry that only the join of two files of Codex breaks are not read.
 

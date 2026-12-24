@@ -11,6 +11,8 @@ use toml::de::{DeTable, DeValue};
 const CLAUDE: &str = ".mcp.json";
 const CODEX: &str = ".codex/config.toml";
 const ANTIGRAVITY: &str = ".agents/mcp_config.json";
+/// Its key `disabledMcpjsonServers` names servers of the list that Claude Code leaves out.
+const CLAUDE_SETTINGS: &str = ".claude/settings.json";
 const LISTS: [&str; 3] = [CLAUDE, CODEX, ANTIGRAVITY];
 const BROKEN: &str = "server-list-broken";
 const DIFFER: &str = "server-lists-differ";
@@ -66,6 +68,8 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
     let text = |bytes: Option<Vec<u8>>| {
         bytes.map(|bytes| String::from_utf8(bytes).unwrap_or_else(|_| "\0".to_owned()))
     };
+    let off_now = switched_off(git::read_project_file(root, CLAUDE_SETTINGS));
+    let off_before = switched_off(git::file_at(root, base, CLAUDE_SETTINGS)?);
     let mut now = BTreeMap::new();
     let mut before = BTreeMap::new();
     for list in LISTS {
@@ -78,12 +82,12 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
         now.extend(present.map(|text| (list, text)));
         before.extend(old.map(|text| (list, text)));
     }
-    let old = judged(&before);
+    let old = judged(&before, &off_before);
     let is_old = |found: &Found| {
         let mut all = old.iter();
         all.any(|one| (&one.file, &one.why) == (&found.file, &found.why))
     };
-    let (kept, new) = judged(&now)
+    let (kept, new) = judged(&now, &off_now)
         .into_iter()
         .partition::<Vec<_>, _>(|found| is_old(found));
     Ok(Weighed {
@@ -92,7 +96,22 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
     })
 }
 
-fn judged(texts: &BTreeMap<&'static str, String>) -> BTreeSet<Found> {
+fn switched_off(settings: Option<Vec<u8>>) -> BTreeSet<String> {
+    let settings = settings.and_then(|bytes| String::from_utf8(bytes).ok());
+    let settings = settings.and_then(|text| crate::plain::object(&text).ok());
+    let names = settings
+        .as_ref()
+        .and_then(|top| top.get("disabledMcpjsonServers"));
+    let names = names
+        .and_then(|names| names.as_array())
+        .into_iter()
+        .flatten();
+    names
+        .filter_map(|name| Some(name.as_str()?.to_owned()))
+        .collect()
+}
+
+fn judged(texts: &BTreeMap<&'static str, String>, off: &BTreeSet<String>) -> BTreeSet<Found> {
     let mut found = BTreeSet::new();
     let mut lists: Vec<(&str, List)> = Vec::new();
     for list in LISTS {
@@ -105,7 +124,12 @@ fn judged(texts: &BTreeMap<&'static str, String>) -> BTreeSet<Found> {
             of_json(text)
         };
         match read {
-            Some(Some(servers)) => lists.push((list, servers)),
+            Some(Some(mut servers)) => {
+                for (name, server) in &mut servers {
+                    server.is_off |= list == CLAUDE && off.contains(name);
+                }
+                lists.push((list, servers));
+            }
             Some(None) => {}
             None => {
                 found.insert(Found {
@@ -187,7 +211,7 @@ fn difference(server: &Server, model: &Server, first: &str) -> Option<String> {
         })
 }
 
-/// A package and its version in one word.
+/// A package and its version in one word. A tag has no dot, and the last part of an address has.
 fn pin(word: &str) -> Option<(&str, &str)> {
     let (package, version) = match word.split_once("==") {
         Some(both) => both,
@@ -197,6 +221,7 @@ fn pin(word: &str) -> Option<(&str, &str)> {
     let is_pin = !package.is_empty()
         && package.chars().all(is_name)
         && !version.is_empty()
+        && (version.starts_with(|c: char| c.is_ascii_digit()) || !version.contains('.'))
         && !version.contains(['/', ':', '$']);
     is_pin.then_some((package, version))
 }
