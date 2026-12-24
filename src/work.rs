@@ -696,18 +696,28 @@ fn test_setup_causes(
     Ok(causes)
 }
 
-fn literal_components(value: &str) -> Option<Vec<&str>> {
-    let rest = value.strip_prefix("./")?;
+fn literal_components(value: &str) -> Option<(usize, Vec<&str>)> {
+    let mut rest = value;
+    let mut ups = 0;
+    while let Some(inner) = rest.strip_prefix("../") {
+        rest = inner;
+        ups += 1;
+    }
+    if ups == 0 {
+        rest = value.strip_prefix("./")?;
+    }
     let parts: Vec<&str> = rest.split('/').collect();
     parts
         .iter()
         .all(|part| !part.is_empty() && *part != "." && *part != ".." && !part.contains('\\'))
-        .then_some(parts)
+        .then_some((ups, parts))
 }
 
+/// A preload may leave its package, but not the project.
 pub fn preload_target(root: &Path, dir: &str, value: &str) -> Option<String> {
-    let parts = literal_components(value)?;
+    let (ups, parts) = literal_components(value)?;
     let mut names: Vec<&str> = dir.split('/').filter(|part| !part.is_empty()).collect();
+    names.truncate(names.len().checked_sub(ups)?);
     names.extend(parts);
     let target = names.join("/");
     git::is_project_file(root, &target).then_some(target)

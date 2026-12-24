@@ -33,13 +33,14 @@ const KEPT: [&str; 11] = [
 ];
 
 /// Bun prefers most of these to the flags of the program, so the program leaves them out.
-const LEFT_OUT: [&str; 10] = [
+const LEFT_OUT: [&str; 11] = [
     "coverage",
     "coverageDir",
     "coverageIgnoreSourcemaps",
     "coveragePathIgnorePatterns",
     "coverageReporter",
     "coverageSkipTestFiles",
+    "coverageThreshold",
     "onlyFailures",
     "pathIgnorePatterns",
     "reporter",

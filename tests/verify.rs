@@ -935,6 +935,54 @@ fn a_package_with_its_own_bunfig_runs_with_its_own_settings_and_the_coverage_nam
 }
 
 #[test]
+fn a_preload_may_leave_its_package_but_not_the_project() -> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-preload-above")?;
+    own_settings_package(&repo)?;
+    let settings = "packages/app-two/bunfig.toml";
+    let from = repo.root.join("packages/app-two/setup.ts");
+    put(&repo.root, "tools/setup.ts", &fs::read_to_string(&from)?)?;
+    fs::remove_file(from)?;
+    put(
+        &repo.root,
+        settings,
+        "[test]\npreload = [\"../../tools/setup.ts\"]\n",
+    )?;
+    let verify = |repo: &Repo, code: i32| -> Result<String, Box<dyn Error>> {
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{said}");
+        Ok(said)
+    };
+    assert!(verify(&repo, 0)?.contains("result store: miss, stored"));
+    fs::remove_dir_all(&repo.records)?;
+    assert!(verify(&repo, 0)?.contains("result store: hit"));
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "settings"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo.root, "tools/setup.ts", "export {};\n")?;
+    assert!(verify(&repo, 1)?.contains("needs.test.ts"));
+
+    fs::write(repo.root.with_file_name("outside.ts"), "export {};\n")?;
+    for value in ["../../../outside.ts", "../../tools/../tools/setup.ts"] {
+        put(
+            &repo.root,
+            settings,
+            &format!("[test]\npreload = [\"{value}\"]\n"),
+        )?;
+        let out = repo.run("check")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        assert!(
+            said.contains(&format!(
+                "the preload \"{value}\" in {settings} is not a plain path"
+            )),
+            "{said}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_focused_test_in_a_package_with_its_own_bunfig_is_still_refused() -> Result<(), Box<dyn Error>>
 {
     let repo = ready("verify-own-settings-focused")?;

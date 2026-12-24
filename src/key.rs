@@ -111,7 +111,7 @@ impl Repair {
             Self::Graph => "Fix the workspace package names and dependencies.",
             Self::Text => "Save the settings file as UTF-8 text.",
             Self::Bunfig => "Fix the TOML in the Bun settings file.",
-            Self::Preload => "Use a plain ./ path to a project file for the preload.",
+            Self::Preload => "Use a plain ./ or ../ path to a project file for the preload.",
             Self::Source => "Add a test file to the package of the changed source file.",
             Self::Tool => "Make the pinned Bun executable readable.",
         }
