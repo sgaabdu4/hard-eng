@@ -415,7 +415,9 @@ The others have limits:
 - A handler in a part of a file that the grammar cannot read gives no question. Neither does a file that is not UTF-8 or that has a NUL byte. The brief does not say so.
 - The questions about calls to an AI model come for known kits and known addresses only. An own wrapper, an agent framework, embeddings, an address that is read from a setting, and a model that runs on the device give none.
 - A prompt counts only in the file that holds the call. A prompt in a file of its own, in Markdown or in a database gives no question, and neither does one that is joined from short texts. A long message for a log or a person in a file with a call counts as a prompt.
-- A changed line in the body of a request counts when the address stands in the same call. When the address stands in a constant, only a change of the constant or of a prompt counts.
+- A changed line in the body of a request counts when the address stands in the same call. When the address stands in a constant, only a change of the constant or of a prompt counts, or a value that the same call uses beside a part of the address.
+- A value outside of the call counts when the call uses its plain name and the same file writes the value out. A value of another file, of a field such as `this.model` or `prompts.short`, or one that a function gives, such as `buildMessages()`, gives no question. Neither do short texts that `.join` puts together.
+- An address in a text that is only shown or listed, such as a help link, counts as a request. So does a call of another library that has the name of a known call and names a `model`. A long list of class names or an SQL text in a file with a call counts as a prompt.
 - `hard-eng review` takes the answer of `git status` with the settings of the repository, the person and the machine. A new file that an ignore file or `status.showUntrackedFiles` hides there, and a submodule change that an `ignore` setting hides there, does not stop the brief, and the reviewer does not see it.
 
 ## Agent hooks
