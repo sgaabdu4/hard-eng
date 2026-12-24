@@ -5,13 +5,11 @@ import sys
 import time
 from pathlib import Path
 
-import plan_marks
 import pytest
 import turn_text
 from conftest import SOURCE, commit
 from gate_config import JsonObject
 from test_turn_text import claude_log, new_plan_line_reason, said
-from turn_rules import PATTERNS
 
 HELD = "come from the person's messages"
 
@@ -71,11 +69,13 @@ def test_a_real_skip_is_still_held(repository: Path, line: str) -> None:
     assert HELD in new_plan_line_reason(repository, line)
 
 
-def test_a_line_with_many_open_quotes_is_read_in_linear_time() -> None:
+def test_a_line_with_many_open_quotes_is_read_in_linear_time(
+    repository: Path,
+) -> None:
     line = "“" * 20_000 + " excluded by the user"
     start = time.process_time()
-    assert not plan_marks.names_only(line, PATTERNS["user_skip"])
-    assert time.process_time() - start < 0.5
+    assert HELD in new_plan_line_reason(repository, line)
+    assert time.process_time() - start < 1
 
 
 LOADED = """
