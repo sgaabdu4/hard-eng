@@ -95,6 +95,7 @@ impl World {
             .env("PATH", std::env::join_paths(dirs)?)
             .env("CALLS", &calls)
             .env("TESTS", self.dir.join("tests"))
+            .env_remove("GITHUB_ACTIONS")
             .envs(more.iter().copied())
             .output()?;
         Ok(Ran {
@@ -294,6 +295,61 @@ fn the_lint_part_refuses_a_switch_off_in_any_file() -> Tested {
 }
 
 #[test]
+fn the_lint_part_refuses_a_test_file_that_a_list_lacks_and_a_name_with_no_file() -> Tested {
+    let world = World::new("gate-lists", &["one::works"])?;
+    let root = world.dir.join("project");
+    fs::create_dir_all(root.join("tests/all"))?;
+    let own = Path::new(env!("CARGO_MANIFEST_DIR"));
+    fs::copy(own.join("gate.sh"), root.join("gate.sh"))?;
+    let git = hard_eng::work::tool_command(Path::new("git"), &root)
+        .args(["init", "-q"])
+        .status()?;
+    assert!(git.success());
+    let program = "#[path = \"../one.rs\"]\nmod one;\n";
+    let two = "#[path = \"../two.rs\"]\nmod two;\n";
+    for (file, listed, times, list) in [
+        ("one.rs", program.to_owned(), "3 one\n", ""),
+        (
+            "one.rs",
+            format!("{program}{two}"),
+            "3 one\n",
+            "tests/all/main.rs",
+        ),
+        (
+            "one.rs",
+            program.to_owned(),
+            "3 one\n1 two\n",
+            "tests/seconds.txt",
+        ),
+        (
+            "two.rs",
+            program.to_owned(),
+            "3 one\n1 two\n",
+            "tests/all/main.rs",
+        ),
+        (
+            "two.rs",
+            format!("{program}{two}"),
+            "3 one\n",
+            "tests/seconds.txt",
+        ),
+        ("two.rs", format!("{program}{two}"), "3 one\n1 two\n", ""),
+    ] {
+        fs::write(root.join("tests").join(file), "")?;
+        fs::write(root.join("tests/all/main.rs"), &listed)?;
+        fs::write(root.join("tests/seconds.txt"), times)?;
+        let ran = world.gate_in(&root, &["lint"], &[])?;
+        assert_eq!(
+            ran.code,
+            Some(i32::from(!list.is_empty())),
+            "{listed} {times}"
+        );
+        assert!(ran.err.contains(list), "{}", ran.err);
+    }
+    Ok(())
+}
+
+#[test]
 fn the_lint_part_runs_no_test_and_the_whole_gate_runs_both() -> Tested {
     let world = World::new("gate-lint", &["one::works"])?;
     let lint = [
@@ -412,7 +468,7 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
             for bad in ["failure", "cancelled", "skipped", ""] {
                 let mut results = good;
                 results[place] = bad;
-                let wanted = event == "push" && place > 2;
+                let wanted = event == "push" && place > 2 && bad == "skipped";
                 assert_eq!(asked(event, "", results)?, wanted, "{event} {results:?}");
             }
         }
@@ -498,6 +554,10 @@ esac
         .map(|entry| entry.map(|entry| entry.path()))
         .collect::<Result<_, _>>()?;
     assert_eq!(left, [live], "a passed and a dead run leave nothing");
+    let host = [("CARGO_TARGET_DIR", target), ("GITHUB_ACTIONS", "true")];
+    let ran = world.part("1/1", &host)?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(Path::new(&ran.calls[0]).exists(), "the host removes it");
     Ok(())
 }
 
