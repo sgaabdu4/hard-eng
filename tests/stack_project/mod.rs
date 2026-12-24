@@ -197,7 +197,7 @@ impl Project {
             .arg("stack")
             .args(words)
             .current_dir(&self.root)
-            .env("PATH", format!("{}:{path}", self.bin.display()))
+            .env("PATH", format!("{}:{path}", utf8(&self.bin)?))
             .env("STATE", &self.state)
             .env_remove("HARD_ENG_APPWRITE_KEY")
             .stdin(Stdio::null());
@@ -222,12 +222,16 @@ impl Project {
     }
 }
 
+pub fn utf8(path: &Path) -> Result<&str, Box<dyn Error>> {
+    Ok(path.to_str().ok_or("a test path is not UTF-8")?)
+}
+
 pub fn told(mut command: Command) -> Result<Told, Box<dyn Error>> {
     let out = command.output()?;
     Ok(Told {
         code: out.status.code(),
-        out: String::from_utf8_lossy(&out.stdout).into_owned(),
-        err: String::from_utf8_lossy(&out.stderr).into_owned(),
+        out: String::from_utf8(out.stdout)?,
+        err: String::from_utf8(out.stderr)?,
     })
 }
 
@@ -298,7 +302,7 @@ fn answer(mut stream: TcpStream, seen: &Mutex<Seen>) -> Tested {
     let mut seen = seen.lock().unwrap_or_else(PoisonError::into_inner);
     seen.requests.push(format!(
         "{call} cookie={cookie} {}",
-        String::from_utf8_lossy(&body)
+        str::from_utf8(&body).unwrap_or("a body that is not UTF-8")
     ));
     let asked = format!("{call} ");
     let held = seen

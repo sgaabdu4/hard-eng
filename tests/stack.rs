@@ -2,7 +2,9 @@ mod command;
 mod scratch;
 mod stack_project;
 
-use stack_project::{APPWRITE_FILES, COMPOSE, PROGRAM, Project, SUPABASE_FILES, Server, Tested};
+use stack_project::{
+    APPWRITE_FILES, COMPOSE, PROGRAM, Project, SUPABASE_FILES, Server, Tested, utf8,
+};
 use std::fs;
 use std::os::unix::process::ExitStatusExt;
 use std::time::{Duration, Instant};
@@ -60,7 +62,7 @@ fn a_stack_that_runs_for_this_checkout_is_used_and_left_running() -> Tested {
     project.mark("running", "")?;
     project.mark(
         "containers",
-        &format!("{}\n\n", project.root.canonicalize()?.display()),
+        &format!("{}\n\n", utf8(&project.root.canonicalize()?)?),
     )?;
     project.stack(&PROGRAM)?.says(7, &[]);
     let log = project.log();

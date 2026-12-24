@@ -103,8 +103,8 @@ impl Project {
             .arg(&self.records)
             .current_dir(&self.root)
             .output()?;
-        let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
-        said.push_str(&String::from_utf8_lossy(&out.stderr));
+        let mut said = String::from_utf8(out.stdout)?;
+        said.push_str(&String::from_utf8(out.stderr)?);
         assert!(self.records.exists(), "check judged nothing:\n{said}");
         Ok(Ran { said })
     }
