@@ -29,9 +29,9 @@ Deliverables: None
 
 ## Repository context
 
-`hook_work.py` and `hook_work_case.py` hold 980 and 1,000 lines after this change, so the next addition to the second needs a module of its own. `stops_exit` in `hook_work_case.py` is used by `hook_work.py` and `project_compare.py`. No shipped hook file changes.
+`hook_work_case.py` would be full after this change, so the handlers move to a small module, `run_stops.py`. Its `stops_exit` is used by `hook_work.py` and `project_compare.py`. No shipped hook file changes.
 Same cause: the handler of `stops_exit` raises in the frame that the signal finds. Python drops an exception that leaves a `__del__`, a weakref callback or a gc callback, and prints "Exception ignored in". A handler also runs only between Python steps, so a signal that lands just before a wait is handled when the wait ends. `join_merge.py` holds the same kind of handler in a hook file; its restore runs in a `finally`, so a dropped stop does not skip it, and it is left as it is.
-Single source: the handlers stay in `hook_work_case.py`; the installed tree is read in `extract_tree`, which writes it; records stay in `load_record` and `save_record`.
+Single source: the handlers live in `run_stops.py`; the installed tree is read in `extract_tree`, which writes it; records stay in `load_record` and `save_record`.
 
 ## Decisions + authorization
 
