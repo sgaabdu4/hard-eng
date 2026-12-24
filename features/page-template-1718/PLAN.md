@@ -1,6 +1,6 @@
 # Design system: each page uses a template (#1718, part 4, first point)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — a local check reads source files. No screen or message flow.
 ## Sources + coverage
 
 Sources: issue #1718 with its three comments, read in full; the coordinator's batch note, read in full; the shared builder rules of the coordinator, read in full; the coordinator's task message of 24 Dec 2026, read in full; the plan and the code of slice 2 on its own branch, read in full
-Reviewer: The builder may start no agent, so no second reader has read this plan. The coordinator owes that read before the merge.
+Reviewer: On 24 Dec 2026 a second agent, which did not build this branch, read the issue, the batch note and this plan, and then ran inputs of its own against the code. It found four faults of the rule: a page inside another layout of the library, a default import from another package, a name that two files of another package hold, and a template in a markup comment. Each is repaired here. The count on installed private projects is still owed.
 Deliverables: None
 
 - Part 4, "Each route root renders exactly one library part of the layer `template`, directly or through its layout.", the page with no template: In scope — A page that uses no template gives one finding that names the page and the template
@@ -75,11 +75,12 @@ The reader starts at the page and at each layout of Table 1. It follows each imp
 | The files that it reaches | The page draws | Result |
 | --- | --- | --- |
 | name a template of the library in any place but its own declaration, or reach a library file in a `templates` folder or with the file name of a page frame | any | pass |
+| reach a library part whose name ends in `Layout`, `Shell` or `Template`, or a library file in a `layouts` folder | any | pass: the page has a frame of the library, and the layer that is derived from its name is `atom` |
 | name none, and one step cannot be read | any | pass, the reader cannot tell |
 | name none, and each step is read | nothing: a redirect, a not-found call, no element, or only parts of an outside package | pass |
 | name none, and each step is read | an element or a part that draws one | finding |
 
-A step cannot be read when: the path of an import is found in no file of the package and in no dependency; a path is built from a value; `import.meta.glob` or `require.context` is used; the import is an `.mdx` or `.md` file; a file of the package can stand behind the name of an outside package; a tag has no import, no declaration and no library part; or a file of another package of the repository is not clearly the holder of the name.
+A step cannot be read when: the path of an import is found in no file of the package and in no dependency; a path is built from a value; `import.meta.glob` or `require.context` is used; the import is an `.mdx` or `.md` file; a file of the package can stand behind the name of an outside package; a tag has no import, no declaration and no library part; or no file of another package of the repository is found to hold the name. For another package, the reader takes each file that the path of the import fits and each file that holds the name. A default export has no name, so only the path counts for it. A `<!-- -->` comment of a `.svelte`, `.astro` or `.vue` file counts as nothing.
 
 ### Table 3, which template the finding names
 
@@ -97,6 +98,10 @@ A page can use a template in its own package, in a package above it, or in a pac
 - [x] Regression: A use of a template that is hard to see gives no finding → `tests/test_ui_page_template.py::test_a_use_that_is_hard_to_see_gives_no_finding`, fixed in `.hooks/ui_page_template.py`
 - [x] Regression: A part that is no frame for each page is not named → `tests/test_ui_page_template.py::test_a_part_that_is_no_frame_for_each_page_is_not_named`, fixed in `.hooks/ui_page_template.py`
 - [x] Regression: A template of another framework is not named → `tests/test_ui_page_template.py::test_a_template_of_another_framework_is_not_named`, fixed in `.hooks/ui_page_template.py`
+- [x] Regression: A page in another layout of the library passes → `tests/test_ui_page_template.py::test_a_page_in_another_layout_of_the_library_passes`, fixed in `.hooks/ui_page_template.py`
+- [x] Logic: A part that is near a layout hides no missing template → `tests/test_ui_page_template.py::test_a_part_that_is_near_a_layout_hides_no_missing_template`
+- [x] Regression: The path of an import shows the file of another package → `tests/test_ui_page_template.py::test_the_path_of_an_import_shows_the_file_of_another_package`, fixed in `.hooks/ui_page_template.py`
+- [x] Regression: A template in a markup comment is no use → `tests/test_ui_page_template.py::test_a_template_in_a_markup_comment_is_no_use`, fixed in `.hooks/ui_page_template.py`
 - [x] Logic: A long chain of files is read to its end → `tests/test_ui_page_template.py::test_a_long_chain_of_files_is_read_to_its_end`
 - [x] Logic: A call that never closes is read fast → `tests/test_ui_page_template.py::test_a_call_that_never_closes_is_read_fast`
 - [x] Logic: A plain import hides no missing template → `tests/test_ui_page_template.py::test_a_plain_import_hides_no_missing_template`
@@ -116,7 +121,8 @@ Execution: One builder. The tests first, then the rule, then the rule text.
 
 - An installed project can get one finding for each page with no template. `adopt` of the update records them. A page that a later change adds is refused.
 - A renamed or removed template changes the words of each recorded page finding. The change that renames it must then move those pages to a template.
-- Missed on purpose: a page that imports a file which names a template for another reason, and each step in Table 2 that cannot be read.
+- Missed on purpose: a page that imports a file which names a template for another reason, and each step in Table 2 that cannot be read. Also a page that imports a template and names it only in a branch that never draws, in plain text, in a type or in a part that nothing uses.
+- A false finding that stays: a page that only redirects and declares a type parameter with a small first letter, such as `<t,>`, reads as a page that draws. No such page was seen in a project.
 - Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
 - Recovery: revert the commit of the rule. No data and no setting changes.
 
@@ -126,17 +132,18 @@ N/A — no visual interface changes.
 
 ## Verification
 
-Result: Pending
-Evidence: On 24 Dec 2026, `tests/test_ui_page_template.py` gives 106 passed. The final checks and the count on installed private projects are owed.
+Result: Passed
+Evidence: On 24 Dec 2026, `tests/test_ui_page_template.py` gives 126 passed. `check --static` and `check --quick` passed. The count on installed private projects is owed.
+Second attack: 75 realistic Next, SvelteKit and Astro projects whose pages use a template, or draw nothing. Seven gave a false finding before the repair, and one does now. Of 15 projects with a page that uses none, 8 gave no finding before and 6 give none now; each of the 6 names the template in code or text, and the risks hold them. Ten near misses of the layout names each keep their finding.
 Red first: 28 of 81 rows failed before the rule. The attack on it gave 19 more failing rows of 104: each is a page that uses its template in a form that is hard to see, or a part that is no page frame. Two more rows failed before the reader worked from a list: a chain of 1,500 files ended the check with an error, and a call that never closes took 80 s.
 Near misses: 68 inputs that ran against the rule, 11 with a finding that is right and 57 with none. All 68 give the wanted answer. The forms that failed first are rows of `test_a_use_that_is_hard_to_see_gives_no_finding`.
 Count on this repository and its two submodules: 0 findings, because none of the three holds a page (4,154, 78 and 111 files read), with `ui`, `components` and `templates` folders taken as the library.
 Real tool: Next 16.5.3 built four small apps from 67 files. The reader and Next agree on 57: which file is a page, and which layouts stand above it. In the other 10 the reader judges no page: `not-found`, a slot, a `(..)` folder, a page below `app/api` and a `pages` file whose name starts with `_`. No file was judged that Next does not serve. No real SvelteKit or Astro build ran.
 Public projects: seven were read with one part of each taken as the template, 96 pages in all; none stopped the reader. One by one, each library part of nine public projects was taken as the template. Where a text search says that a page can reach the part and the rule gave a finding, a sample was read by hand: the page takes another part from the same list of exports.
-Time: 1,000 pages over a library of 300 parts that import each other take 1.6 s.
+Time: 1,000 pages over a library of 300 parts that import each other take 1.6 s. 3,000 pages with a list of 300 exports take 5.0 s, and 3,000 pages over a library in another package take 0.7 s.
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
 
 Delivery target: Merge
-Delivery: Pending — the review, the pull request run and the merge.
+Delivery: Pending — the pull request run and the merge.

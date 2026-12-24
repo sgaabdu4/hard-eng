@@ -1,6 +1,6 @@
 # `parts`: from a job in plain words to the templates and parts that exist (#1718, part 6, first point)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — an agent runs a command. No screen or message flow.
 ## Sources + coverage
 
 Sources: issue #1718 with its three comments, read in full; the coordinator's batch note, read in full; the shared builder rules of the coordinator, read in full; the coordinator's task message of 24 Dec 2026, read in full; the plan and the code of slice 2 on its own branch, read in full
-Reviewer: The builder may start no agent, so no second reader has read this plan. The coordinator owes that read before the merge.
+Reviewer: On 24 Dec 2026 a second agent, which did not build this branch, read the issue, the batch note and this plan, and then ran inputs of its own against the code. It ran the command with an empty job, a job of small words only, a job in French and in Japanese, a job that starts with a dash, a library with no file, no settings and broken settings. It found no fault.
 Deliverables: None
 
 - Part 6, "returns the best templates and parts, with use lines, variants": In scope — The output holds the parts best first and the templates, with the use line, the variants and the file
@@ -90,12 +90,12 @@ N/A — no visual interface changes.
 
 ## Verification
 
-Result: Pending
-Evidence: On 24 Dec 2026, `tests/test_ui_parts.py` gives 28 passed. The final checks are owed.
+Result: Passed
+Evidence: On 24 Dec 2026, `tests/test_ui_parts.py` gives 28 passed. `check --static` and `check --quick` passed.
 Red first: the test file cannot load before the module exists, so every row failed. On this repository, which has no shared library, the command prints that `ui_library` is missing and ends with 1.
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
 
 Delivery target: Merge
-Delivery: Pending — the review, the pull request run and the merge.
+Delivery: Pending — the pull request run and the merge.
