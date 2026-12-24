@@ -44,12 +44,16 @@ fn collect(node: Node<'_>, source: &str, words: &mut Vec<String>) -> Option<()> 
         }
         // The first `|` of a type on more lines makes a group of one.
         "parenthesized_expression" | "union_type" | "intersection_type"
-            if node.named_child_count() == 1 =>
+            if node.named_child_count() == 1 && !ends_a_chain(node, text) =>
         {
             return collect(node.named_child(0)?, source, words);
         }
         _ if node.child_count() == 0 => {
-            let last = node.prev_sibling().map(|last| last.kind());
+            let mut last = node.prev_sibling();
+            while let Some(note) = last.filter(|last| last.kind() == "comment") {
+                last = note.prev_sibling();
+            }
+            let last = last.map(|last| last.kind());
             let is_form = match node.kind() {
                 ";" => true,
                 // `[, a]` and `[a, , b]` have a hole.
@@ -71,12 +75,34 @@ fn collect(node: Node<'_>, source: &str, words: &mut Vec<String>) -> Option<()> 
     Some(())
 }
 
-/// JSX leaves out each line end with the spaces around it.
+/// `(a?.b).c` fails when `a` is missing, and `a?.b.c` gives nothing.
+fn ends_a_chain(group: Node<'_>, text: &str) -> bool {
+    let steps = [
+        "call_expression",
+        "member_expression",
+        "non_null_expression",
+        "subscript_expression",
+    ];
+    let above = group.parent();
+    let is_step = above.is_some_and(|above| steps.contains(&above.kind()));
+    is_step && text.contains("?.")
+}
+
+/// JSX leaves out each line end with the spaces and tabs around it. A hard space stays.
 fn shown(text: &str) -> Option<String> {
+    const SPACES: [char; 3] = [' ', '\t', '\r'];
     let last = text.split('\n').count() - 1;
     let lines = text.split('\n').enumerate().map(|(at, line)| {
-        let line = if at > 0 { line.trim_start() } else { line };
-        if at < last { line.trim_end() } else { line }
+        let line = if at > 0 {
+            line.trim_start_matches(SPACES)
+        } else {
+            line
+        };
+        if at < last {
+            line.trim_end_matches(SPACES)
+        } else {
+            line
+        }
     });
     let lines: Vec<&str> = lines.filter(|line| !line.is_empty()).collect();
     (!lines.is_empty()).then(|| lines.join(" "))
