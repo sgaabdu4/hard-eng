@@ -554,7 +554,7 @@ pub fn content_hash(dir: &Path) -> Result<String, ToolsError> {
     content_hash_with(dir, None)
 }
 
-fn content_hash_with(
+pub(crate) fn content_hash_with(
     dir: &Path,
     store: Option<&crate::store::Store>,
 ) -> Result<String, ToolsError> {
