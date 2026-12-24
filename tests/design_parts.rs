@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
 use std::process::Stdio;
 use ws::{Repo, git, text};
 
@@ -326,5 +327,65 @@ fn a_dart_widget_and_a_swift_view_are_parts_and_an_unread_language_is_named() ->
         ran.said
     );
     assert!(ran.told().contains("Tag.kt"), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_screen_field_that_cannot_be_read_is_refused_by_name() -> Fine {
+    let folders = serde_json::json!({ "library": ["packages/shared/src/ui"] });
+    let repo = screens::based("design-field", &folders, &[])?;
+    let bad = serde_json::json!({ "library": "packages/shared/src/ui" });
+    screens::put(&repo, "hard-eng.json", &screens::project(&bad))?;
+    let out = repo.run("check")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert!(!out.status.success(), "{said}");
+    assert!(said.contains("screens"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_dart_app_counts_the_job_in_its_answer_and_in_the_jobs_it_needs() -> Fine {
+    let mut repo = ws::repo("design-dart-app", false)?;
+    let sdk = repo.root.with_file_name("sdk");
+    screens::put(&repo, "../sdk/version", "3.14.1")?;
+    screens::put(
+        &repo,
+        "../sdk/bin/dart",
+        "#!/bin/sh\necho '{\"version\":1,\"diagnostics\":[]}'\n",
+    )?;
+    fs::set_permissions(sdk.join("bin/dart"), fs::Permissions::from_mode(0o755))?;
+    let path = format!("{}:/usr/bin:/bin", sdk.join("bin").display());
+    repo.root = repo.root.join("app");
+    let button = "class PrimaryButton extends StatelessWidget {}\n";
+    screens::put(&repo, "pubspec.yaml", "name: app\n")?;
+    screens::put(
+        &repo,
+        "hard-eng.json",
+        "{\"schema_version\":1,\"screens\":{\"library\":[\"lib/ui\"]}}\n",
+    )?;
+    screens::put(&repo, "lib/ui/button.dart", button)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "app"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let more = format!("{button}class PromoButton extends StatelessWidget {{}}\n");
+    screens::put(&repo, "lib/ui/button.dart", &more)?;
+
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    let said = text(&out.stderr) + &text(&out.stdout);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains("lib/ui/button.dart:2 design-part: new part PromoButton"),
+        "{said}"
+    );
+    assert!(
+        said.contains("1 passed here, 1 failed: design, 0 owed"),
+        "{said}"
+    );
+    assert!(!said.contains("hard-eng check: pass"), "{said}");
+    assert!(repo.records(&["design"])?.contains_key("design"), "{said}");
+
+    let out = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
+    let needed = text(&out.stdout);
+    assert!(needed.contains("design"), "{needed}{}", text(&out.stderr));
     Ok(())
 }
