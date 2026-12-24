@@ -813,6 +813,8 @@ pub(crate) fn run_checks(
             lines.insert(0, cause.unsettled("check"));
             passed = false;
         }
+        // The end of a turn judges only what it ran, because the tests run later.
+        passed &= label != work::FAILED || options.tools.is_turn_end;
     } else {
         lines.extend(notes);
         lines.extend(unjudged);

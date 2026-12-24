@@ -1030,6 +1030,9 @@ pub(crate) struct RunLedger {
     pub(crate) not_run: std::collections::BTreeSet<&'static str>,
 }
 
+/// The answer of a command whose own jobs pass on a tree where a job of another command failed.
+pub(crate) const FAILED: &str = "a job of another command failed";
+
 impl RunLedger {
     pub(crate) fn telling(found: Found) -> RunLedger {
         RunLedger {
@@ -1192,6 +1195,11 @@ impl RunLedger {
             }
         }
         let label = if lines
+            .iter()
+            .any(|line| line.state == crate::owed::State::Failed)
+        {
+            FAILED
+        } else if lines
             .iter()
             .all(|line| line.state == crate::owed::State::Passed)
         {
