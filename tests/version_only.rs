@@ -5,6 +5,8 @@ mod bun;
 mod cargo;
 #[path = "version_only/dart.rs"]
 mod dart;
+#[path = "version_only/deno.rs"]
+mod deno;
 mod faults;
 #[path = "version_only/requirements.rs"]
 mod requirements;
