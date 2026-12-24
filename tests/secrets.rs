@@ -18,6 +18,7 @@ use zip::write::SimpleFileOptions;
 
 const FOUND: &str = include_str!("fixtures/supply-chain/secrets-found.sarif");
 const PARTS: &str = include_str!("fixtures/supply-chain/secrets-parts.sarif");
+const ADDRESSES: &str = include_str!("fixtures/supply-chain/secrets-addresses.sarif");
 const PASSWORD: &str = include_str!("fixtures/supply-chain/secrets-password.sarif");
 /// The rules that the scanner had for this report.
 const PASSWORD_RULES: &str = "82135425bae2616e4722a6d00ea864835b40c6ff7b0d6a43bb4a21e9f1d033f0";
@@ -672,6 +673,75 @@ fn common_passwords_on_changed_lines_are_found_by_the_programs_own_rule()
         PASSWORD_RULES,
         "the recorded report is of other rules: record it again"
     );
+    Ok(())
+}
+
+const LOCAL: [&str; 13] = [
+    "DATABASE_URL=postgres://postgres:{p}@localhost:5432/app",
+    r#"url: "postgresql://user:{p}@db:5432/app""#,
+    "postgresql://postgres:{p}@127.0.0.1:54322/postgres",
+    "redis://:{p}@localhost:6379",
+    "http://admin:{p}@LOCALHOST:3000",
+    "http://u:{p}@127.9.8.7",
+    "http://u:{p}@[::1]:3000/",
+    "postgresql://USER:{p}@HOST:5432/DATABASE",
+    "amqp://u:{p}@my_queue-1;",
+    "é中😀 postgres://u:{p}@db/x",
+    "[local](http://u:{p}@localhost:3000)",
+    r#""postgres://u:{p}@db\n""#,
+    "<http://u:{p}@localhost:3000>",
+];
+// Another host, a second address on the line, or an address that cannot be read.
+const NOT_LOCAL: [&str; 15] = [
+    "postgresql://USER:{p}@db.HOST.test:5432/DATABASE",
+    "http://u:{p}@10.0.0.7:3000/",
+    "http://u:{p}@[fd00::1]:3000/",
+    "http://u:{p}@localhost.prod.test/",
+    "postgres://u:{p}@167772167/x",
+    "postgres://localhost:80?{p}@db.prod.test/x",
+    r#"["postgres://u:{p}@localhost/x", "postgres://u:{p}@db.prod.test/x"]"#,
+    r#"["postgres://u:{p}@db.prod.test/x", "postgres://u:{p}@localhost/x"]"#,
+    "redis://:{p}@localhost:6379/0,redis://:{p}@db.prod.test:6379/0",
+    "mongodb://u:{p}@localhost:27017,db.prod.test:27017/x",
+    "mongodb://u:{p}@mongo1,mongo2/x",
+    "postgres://u:{p}@localhost/x?host=/cloudsql/a:b:c",
+    "mysql://u:{p}@localhost/x?socket=/cloudsql/a:b:c",
+    r#""postgres://u:{p}@prod-" + region + ".test/x""#,
+    "postgres://u:{p}@db{{stage}}.prod.test/x",
+];
+
+fn addresses() -> String {
+    let lines = LOCAL.iter().chain(&NOT_LOCAL);
+    let lines = lines.map(|line| format!("{}\n", line.replace("{p}", "p4sswQz")));
+    lines.collect()
+}
+
+#[test]
+fn a_password_in_an_address_counts_unless_the_host_is_this_machine_or_has_no_dot()
+-> Result<(), Box<dyn Error>> {
+    let rule = "betterleaks.generic-credential-uri";
+    let project = Project::new("secrets-addresses")?;
+    project.write("compose.yml", addresses().as_bytes())?;
+    project.answer("report.json", ADDRESSES)?;
+    project.answer("report.exit", "200")?;
+    let last_local = u32::try_from(LOCAL.len())?;
+    let last = last_local + u32::try_from(NOT_LOCAL.len())?;
+    let from = |first| {
+        let lines = (first..=last).map(|line| at("compose.yml", Some(line), rule));
+        found(lines.collect())
+    };
+    let changed: Vec<_> = (1..=last).map(|line| ("compose.yml", line)).collect();
+    let change = added(&changed, &[]);
+    assert_eq!(project.scan(&change), from(last_local + 1));
+
+    let mut no_columns: Value = serde_json::from_str(ADDRESSES)?;
+    let results = no_columns["runs"][0]["results"].as_array_mut();
+    for result in results.ok_or("no results")? {
+        let region = &mut result["locations"][0]["physicalLocation"]["region"];
+        *region = json!({ "startLine": region["startLine"], "endLine": region["endLine"] });
+    }
+    project.answer("report.json", &no_columns.to_string())?;
+    assert_eq!(project.scan(&change), from(1));
     Ok(())
 }
 
