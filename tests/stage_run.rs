@@ -4069,8 +4069,11 @@ fn base_workflow() -> Value {
         json!({"uses": CHECKOUT, "with": {"fetch-depth": 0, "persist-credentials": false}});
     let toolchain =
         json!({"name": "Install the pinned toolchain", "run": "rustup toolchain install"});
-    let tools =
-        json!({"name": "Install the pinned tools", "run": "cargo run --locked -- tools install"});
+    let tools = json!({
+        "name": "Install the pinned tools",
+        "env": {"COMMAND": "${{ github.job }}"},
+        "run": "if [ \"$COMMAND\" = check ]; then cargo run --locked -- tools install; else for tool in bun agent-browser fallow; do cargo run --locked -- tools install \"$tool\"; done; fi"
+    });
     let bun = json!({
         "name": "Install the tools that the tests start",
         "run": "for tool in bun agent-browser fallow; do cargo run --locked -- tools install \"$tool\"; done"
@@ -4414,6 +4417,13 @@ fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep
             },
             toolchain,
             cache,
+            {
+                "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+                "with": {
+                    "path": "~/.local/share/hard-eng/secret-rules",
+                    "key": "secret-rules-${{ runner.os }}-${{ hashFiles('tools.lock.json', 'src/secret-rules.yml') }}"
+                }
+            },
             tools,
             {
                 "name": "Install the project's locked packages without lifecycle scripts",
@@ -4430,13 +4440,6 @@ fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep
                 "with": {
                     "path": "~/.local/share/hard-eng/advisories",
                     "key": "advisories-${{ runner.os }}-${{ steps.day.outputs.day }}"
-                }
-            },
-            {
-                "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
-                "with": {
-                    "path": "~/.local/share/hard-eng/secret-rules",
-                    "key": "secret-rules-${{ runner.os }}-${{ hashFiles('tools.lock.json', 'src/secret-rules.yml') }}"
                 }
             },
             {
