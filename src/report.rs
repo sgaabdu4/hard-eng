@@ -402,7 +402,13 @@ fn json_location(item: &Value, places: &JsonPlaces) -> Result<Location, String> 
 
 fn parse_lint(text: &str, expected: usize) -> Result<Parsed, String> {
     let value: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
-    if expected == 0 || value["number_of_files"] != expected || value["number_of_rules"] != 137 {
+    let pinned: Value = serde_json::from_str(crate::check::LINT_SETTINGS)
+        .map_err(|error| format!("the pinned lint rules are not JSON: {error}"))?;
+    let rules = pinned["rules"].as_object().map(serde_json::Map::len);
+    if expected == 0
+        || value["number_of_files"] != expected
+        || value["number_of_rules"].as_u64() != rules.and_then(|count| u64::try_from(count).ok())
+    {
         return Err("bun lint did not check every file with the pinned rules".into());
     }
     let mut locations = Vec::new();

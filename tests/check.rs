@@ -70,7 +70,9 @@ fn bun_alone_checks_files_without_project_scripts_plugins_or_inline_overrides()
         return Err("missing lint evidence".into());
     };
     let report: serde_json::Value = serde_json::from_slice(&fs::read(path)?)?;
-    assert_eq!(report["number_of_rules"], 137);
+    let pinned: serde_json::Value = serde_json::from_str(hard_eng::check::LINT_SETTINGS)?;
+    let rules = pinned["rules"].as_object().ok_or("no rules")?.len();
+    assert_eq!(report["number_of_rules"], rules);
     Ok(())
 }
 
