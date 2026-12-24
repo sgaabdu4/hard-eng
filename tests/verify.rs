@@ -963,7 +963,11 @@ fn a_preload_may_leave_its_package_but_not_the_project() -> Result<(), Box<dyn E
     assert!(verify(&repo, 1)?.contains("needs.test.ts"));
 
     fs::write(repo.root.with_file_name("outside.ts"), "export {};\n")?;
-    for value in ["../../../outside.ts", "../../tools/../tools/setup.ts"] {
+    for value in [
+        "../../../outside.ts",
+        "../../../tools/setup.ts",
+        "../../tools/../tools/setup.ts",
+    ] {
         put(
             &repo.root,
             settings,

@@ -423,6 +423,14 @@ fn the_interpreter_of_a_virtual_environment_is_in_the_key_and_no_other_link_out_
     link("../../../outside/python3", "tool")?;
     refused(&repo, "tool")?;
     fs::remove_file(bin.join("tool"))?;
+    std::os::unix::fs::symlink("../../outside/python3", repo.root.join(".venv/python3"))?;
+    let out = repo.run("verify")?;
+    assert!(
+        say(&out).contains("the link .venv/python3 points outside"),
+        "{}",
+        say(&out)
+    );
+    fs::remove_file(repo.root.join(".venv/python3"))?;
     link("../../../outside", "python-folder")?;
     let out = repo.run("verify")?;
     assert_eq!(out.status.code(), Some(1), "{}", say(&out));
