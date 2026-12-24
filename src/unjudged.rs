@@ -210,6 +210,14 @@ fn is_older_hard_eng(changes: &[Change], path: &str) -> bool {
     path.starts_with(".hooks/") && changes.iter().any(is_one)
 }
 
+pub(crate) fn played(files: &BTreeSet<String>) -> Option<String> {
+    let files: Vec<&str> = files.iter().map(String::as_str).collect();
+    let shown = places("test", &files)?;
+    Some(format!(
+        "{START}tests: Playwright runs these files and no job starts it, {shown}"
+    ))
+}
+
 /// One line for each language and each package. The text before the first comma stays the same while the cause does.
 pub(crate) fn lines(
     changes: &[Change],

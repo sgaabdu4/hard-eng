@@ -1164,6 +1164,120 @@ fn a_package_in_a_dot_folder_that_is_one_no_longer_does_not_lose_its_tests()
 }
 
 #[test]
+fn a_playwright_test_is_named_and_not_run_by_bun_and_every_other_test_still_runs()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-playwright")?;
+    own_settings_package(&repo)?;
+    let browser = "import { test } from \"FROM\";\n\nthrow new Error(`${test} ran in Bun`);\n";
+    let package = "node_modules/@playwright/test";
+    put(
+        &repo.root,
+        &format!("{package}/package.json"),
+        "{\"name\": \"@playwright/test\", \"main\": \"index.js\"}\n",
+    )?;
+    put(
+        &repo.root,
+        &format!("{package}/index.js"),
+        "exports.test = () => {};\n",
+    )?;
+    let helper = "import { test as base } from \"@playwright/test\";\nexport const test = base;\n";
+    put(&repo.root, "packages/shared/e2e/own.ts", helper)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "a helper"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let shared = "packages/shared/e2e/[id]/@(a) {b,c}!.spec.ts";
+    let own = "packages/app-two/e2e/two.spec.ts";
+    put(&repo.root, shared, &browser.replace("FROM", "../own"))?;
+    put(
+        &repo.root,
+        own,
+        &browser.replace("FROM", "@playwright/test"),
+    )?;
+    let run = |code: i32, wanted: &str| -> Result<(), Box<dyn Error>> {
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{said}");
+        assert!(said.contains(wanted), "{wanted}: {said}");
+        Ok(())
+    };
+    run(1, own)?;
+    let settings = "packages/shared/package.json";
+    let before = fs::read_to_string(repo.root.join(settings))?;
+    let named = before.replacen(
+        '{',
+        "{\n  \"devDependencies\": { \"@playwright/test\": \"1.61.0\" },",
+        1,
+    );
+    put(&repo.root, settings, &named)?;
+    locks::write_matching_lock(&repo)?;
+    let line = format!(
+        "not judged by tests: Playwright runs these files and no job starts it, 2 test files, first {own}"
+    );
+    run(0, &line)?;
+    let failing = "import { test } from \"bun:test\";\n\ntest(\"fails\", () => {\n  throw new Error(\"no\");\n});\n";
+    put(&repo.root, "packages/shared/e2e/b.spec.ts", failing)?;
+    run(1, "packages/shared/e2e/b.spec.ts")?;
+    fs::remove_file(repo.root.join("packages/shared/e2e/b.spec.ts"))?;
+    let product =
+        "import * as pw from \"@playwright/test\";\n\nexport const charge = () => pw.test;\n";
+    put(&repo.root, "packages/shared/src/charge.ts", product)?;
+    run(1, "packages/shared/src/charge.ts:1 no test loads this file")
+}
+
+#[test]
+fn a_package_whose_tests_all_go_to_playwright_has_lost_them_and_one_that_had_no_other_has_not()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-only-playwright")?;
+    let browser = "import { test } from \"@playwright/test\";\n\ntest(\"opens\", () => {});\n";
+    let settings = "packages/shared/package.json";
+    let before = fs::read_to_string(repo.root.join(settings))?;
+    let named = before.replacen(
+        '{',
+        "{\n  \"devDependencies\": { \"@playwright/test\": \"1.61.0\" },",
+        1,
+    );
+    let site = "packages/site";
+    put(
+        &repo.root,
+        &format!("{site}/package.json"),
+        "{\"name\": \"@fixture/site\", \"version\": \"1.0.0\", \"private\": true}\n",
+    )?;
+    let old = format!("{site}/e2e/a.spec.ts");
+    put(&repo.root, &old, browser)?;
+    let unit = format!("{site}/src/a.test.ts");
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "a site"])?;
+    locks::commit_matching_lock(&mut repo)?;
+    put(&repo.root, settings, &named)?;
+    locks::write_matching_lock(&repo)?;
+    put(
+        &repo.root,
+        &old,
+        &format!("{browser}\ntest(\"closes\", () => {{}});\n"),
+    )?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    put(
+        &repo.root,
+        &unit,
+        "import { expect, test } from \"bun:test\";\n\ntest(\"adds\", () => {\n  expect(1).toBe(1);\n});\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "a unit test"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo.root, &unit, browser)?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(
+        said.contains(&format!("{site} this package had test files")),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_focused_test_in_a_package_with_its_own_bunfig_is_still_refused() -> Result<(), Box<dyn Error>>
 {
     let repo = ready("verify-own-settings-focused")?;

@@ -47,6 +47,35 @@ pub(super) fn local(dir: &Path, spec: &str) -> Option<String> {
     target.into_os_string().into_string().ok()
 }
 
+/// The files that a relative import can mean.
+pub(super) fn relative(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
+    if !spec.starts_with('.') {
+        return None;
+    }
+    let path = local(Path::new(file).parent()?, spec)?;
+    let stem = path.strip_suffix(".js").unwrap_or(&path);
+    let mut matches = Paths::new();
+    if files.contains(&path) {
+        matches.insert(path.clone());
+    }
+    for ext in ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json"] {
+        for candidate in [format!("{stem}.{ext}"), format!("{path}/index.{ext}")] {
+            if files.contains(&candidate) {
+                matches.insert(candidate);
+            }
+        }
+    }
+    Some(matches)
+}
+
+pub(super) fn script_grammar(file: &str) -> tree_sitter::Language {
+    if file.ends_with("sx") {
+        tree_sitter_typescript::LANGUAGE_TSX.into()
+    } else {
+        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+    }
+}
+
 struct Resolver<'a> {
     files: &'a Paths,
     external: BTreeMap<String, Paths>,
@@ -109,19 +138,7 @@ impl<'a> Resolver<'a> {
                 })
                 .then_some(());
         }
-        let path = local(Path::new(file).parent()?, spec)?;
-        let stem = path.strip_suffix(".js").unwrap_or(&path);
-        let mut matches = Paths::new();
-        if self.files.contains(&path) {
-            matches.insert(path.clone());
-        }
-        for ext in ["ts", "tsx", "js", "jsx", "mts", "cts", "mjs", "cjs", "json"] {
-            for candidate in [format!("{stem}.{ext}"), format!("{path}/index.{ext}")] {
-                if self.files.contains(&candidate) {
-                    matches.insert(candidate);
-                }
-            }
-        }
+        let matches = relative(self.files, file, spec)?;
         if matches.is_empty() {
             return None;
         }
@@ -226,14 +243,6 @@ impl<'a> Resolver<'a> {
     }
 }
 
-fn script_grammar(file: &str) -> tree_sitter::Language {
-    if file.ends_with("sx") {
-        tree_sitter_typescript::LANGUAGE_TSX.into()
-    } else {
-        tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
-    }
-}
-
 /// The name that a JavaScript or TypeScript node imports. The outer `None`: an import of which the
 /// text does not show the name.
 fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<&'a str>> {
@@ -295,7 +304,7 @@ pub(crate) fn dart_uris(source: &str) -> Option<Vec<&str>> {
     Some(uris)
 }
 
-fn visit(
+pub(super) fn visit(
     source: &str,
     grammar: tree_sitter::Language,
     mut read: impl FnMut(Node<'_>) -> Option<()>,

@@ -184,7 +184,8 @@ pub(crate) fn run_checks(
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let is_emptied = loaded.is_emptied();
     let has_types = loaded.has_types();
-    let unjudged = loaded.unjudged();
+    let mut unjudged = loaded.unjudged();
+    unjudged.extend(scope.unjudged());
     let work::Loaded {
         root,
         asked_base,

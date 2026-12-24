@@ -130,8 +130,16 @@ const RULES: &[(&str, &str)] = &[
         "a failed run uploads files that can hold a secret. Upload only named report files",
     ),
     (
+        "starter-readme",
+        "this readme still starts with the text of a starter. Say what the project is and how to run it",
+    ),
+    (
         "switch-off",
         "this line switches a check off. Remove it and repair what the check reports",
+    ),
+    (
+        "test-not-run",
+        "no command names or finds this test. Add it to a command that a check runs, or remove it",
     ),
     (
         "unread-file",

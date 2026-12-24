@@ -341,7 +341,13 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
     let lock = embedded_lock()?;
     assert_eq!(
         lock.tools.keys().collect::<Vec<_>>(),
-        ["agent-browser", "bun", "fallow", "kingfisher", "osv-scanner"]
+        [
+            "agent-browser",
+            "bun",
+            "fallow",
+            "kingfisher",
+            "osv-scanner"
+        ]
     );
     for (name, scope, platform, package, binary) in [
         (
