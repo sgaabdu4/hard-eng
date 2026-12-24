@@ -4,7 +4,7 @@ mod scratch;
 mod tidy_world;
 
 use std::fs::{self, File};
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::process::{Command, Stdio};
 use tidy_world::{Tested, World, set_age};
 
@@ -717,5 +717,118 @@ fn a_file_that_comes_after_the_checks_keeps_the_worktree() -> Tested {
     let out = world.tidy()?;
     out.kept(&done, "late.txt")?;
     assert!(late.exists() && world.has_branch("done")?);
+    Ok(())
+}
+
+#[test]
+fn a_folder_that_is_no_longer_the_worktree_that_git_lists_stays() -> Tested {
+    let world = World::new("tidy-replaced")?;
+    let replaced = world.merged("replaced")?;
+    let nested = world.main.join("trees/nested");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "nested",
+            World::text(&nested)?,
+            "origin/main",
+        ],
+    )?;
+    set_age(&world, &nested, 2)?;
+    world.fetch()?;
+    fs::remove_file(replaced.join(".git"))?;
+    world.git(&replaced, &["init", "-q"])?;
+    world.commit(&replaced, "own.txt", "only here\n")?;
+    fs::remove_file(nested.join(".git"))?;
+    let out = world.tidy()?;
+    out.kept(&replaced, "not the worktree that Git lists")?;
+    let line = format!("hard-eng tidy: kept {}: ", World::shown(&nested));
+    assert!(out.out.contains(&line), "{}", out.all);
+    assert!(replaced.join("own.txt").exists() && nested.join("README.md").exists());
+    Ok(())
+}
+
+#[test]
+fn a_worktree_that_changes_while_its_containers_go_stays() -> Tested {
+    let world = World::new("tidy-changes")?;
+    let committed = world.merged("committed")?;
+    let locked = world.merged("locked")?;
+    world.fetch()?;
+    world.git(&committed, &["checkout", "-q", "--detach"])?;
+    world.containers(&[
+        ("c1", "sha256:one", "first", &committed, &[]),
+        ("c2", "sha256:one", "second", &locked, &[]),
+    ])?;
+    fs::write(
+        world.docker.join("on-stop"),
+        format!(
+            "case \"$last\" in\nc1) git -C '{}' -c user.name=late -c user.email=late@example.invalid commit -q --allow-empty -m late ;;\nc2) git -C '{}' worktree lock '{}' ;;\nesac\n",
+            World::text(&committed)?,
+            World::text(&world.main)?,
+            World::text(&locked)?,
+        ),
+    )?;
+    let out = world.tidy()?;
+    out.kept(&committed, "changed while")?;
+    out.kept(&locked, "locked")?;
+    let late = world.git(&committed, &["log", "-1", "--format=%s"])?;
+    assert_eq!(late, "late");
+    Ok(())
+}
+
+#[test]
+fn a_folder_that_this_account_cannot_empty_keeps_the_whole_worktree() -> Tested {
+    let world = World::new("tidy-rights")?;
+    let shut = world.merged("shut")?;
+    let unread = world.merged("unread")?;
+    world.fetch()?;
+    world.write(&shut, "node_modules/made/file", "made\n")?;
+    world.write(&unread, "kept/file", "only here\n")?;
+    let modes = [
+        (shut.join("node_modules/made"), 0o500),
+        (unread.join("kept"), 0o000),
+    ];
+    for (folder, mode) in &modes {
+        fs::set_permissions(folder, fs::Permissions::from_mode(*mode))?;
+    }
+    let out = world.tidy();
+    for (folder, _) in &modes {
+        let _ = fs::set_permissions(folder, fs::Permissions::from_mode(0o755));
+    }
+    let out = out?;
+    out.kept(&shut, "node_modules/made")?;
+    out.kept(&unread, "kept")?;
+    assert!(shut.join("README.md").exists() && unread.join("README.md").exists());
+    Ok(())
+}
+
+#[test]
+fn a_branch_that_another_worktree_rebases_stays() -> Tested {
+    let world = World::new("tidy-rebasing")?;
+    let done = world.merged("done")?;
+    let other = world.path("other");
+    world.git(
+        &world.main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--force",
+            World::text(&other)?,
+            "done",
+        ],
+    )?;
+    world.fetch()?;
+    let stopped = world.git(&other, &["rebase", "--exec", "false", "HEAD~1"]);
+    assert!(stopped.is_err(), "the case needs a rebase that stops");
+    let out = world.tidy()?;
+    out.gone(&done)?;
+    out.kept(&other, "a rebase")?;
+    assert!(world.has_branch("done")?, "{}", out.all);
+    assert!(!out.all.contains("with its branch done"), "{}", out.all);
+    assert_eq!(out.code, Some(0), "{}", out.all);
     Ok(())
 }
