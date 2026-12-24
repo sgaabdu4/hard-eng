@@ -1,6 +1,6 @@
 # Capture sessions and dialogs, and tests that do not depend on machine speed
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — agents run these commands; no app screen or message flow chang
 ## Sources + coverage
 
 Sources: the brief of this batch, read in full; the shared builder rules, read in full; issue #1435, read in full; issue #1043 with its comment, read in full; issue #1328 with its comment, read in full; issue #1560, read in full; issue #1736, read in full; issue #1781, read in full; the triage of batch 93, read in full; the triage of batch 98, read in full; the coordinator's rulings for the repair round, read in full.
-Reviewer: A second reader, who built nothing here, read only the sources and this plan for this check, after the first build and before the repairs; the rulings did not exist yet. It found two asks of #1781 and #1043 with no row (no test skipped or marked as flaky; time 20 captures), two fixes for the narrow case of #1435 with no row, suggestions 1 to 4 of #1043 put off although 47cf30bbd did them, words of the brief labelled as a ruling, a wrong count of click tests in #1736, and sentences that claimed more than their tests or sources: the same tool calls as on the base, that fewer dialogs prove a loss, which captures close their session, and the settle limits. Each one is repaired in this plan.
+Reviewer: A second reader, who built nothing here, read only the sources and this plan for this check, after the first build and before the repairs; the rulings did not exist yet. It found two asks of #1781 and #1043 with no row (no test skipped or marked as flaky; time 20 captures), two fixes for the narrow case of #1435 with no row, suggestions 1 to 4 of #1043 put off although 47cf30bbd did them, words of the brief labelled as a ruling, a wrong count of click tests in #1736, and sentences that claimed more than their tests or sources: the same tool calls as on the base, that fewer dialogs prove a loss, which captures close their session, and the settle limits. Each one is repaired in this plan. A last reader read the joined branch. It found that a banner of the page and a missing title were taken for a lost dialog, and then that the repair missed a lost dialog beside a banner of the wide page and under a text of the list. Each of these is a case of the dialog tests.
 Deliverables: None
 
 - #1435 choice 1, "A states capture refuses a session that holds route scripts, and names `AGENT_BROWSER_INIT_SCRIPTS`": In scope — a states capture of a session with route start scripts is refused before anything opens or closes, and the message names `AGENT_BROWSER_INIT_SCRIPTS`
@@ -75,7 +75,7 @@ Refusal of a capture, all else exactly as on the base:
 | yes | `--again` | none | as on the base |
 | yes | URL | none | as on the base |
 
-Open means: visible, on the screen from left to right, on the screen or reached by a scroll from top to bottom, and not inside `[aria-hidden=true]` or `[inert]`. The kept lines are the text lines of each dialog that is open in the first picture, outside its buttons and links. Shown text is text that is visible in the same way; `aria-hidden` and `inert` do not hide it.
+Open means: visible, on the screen from left to right, on the screen or reached by a scroll from top to bottom, and not inside `[aria-hidden=true]` or `[inert]`. The kept lines are the text lines of each dialog that is open in the first picture, outside its buttons, links and title. A dialog that was open before the first click step at the same width does not count: it is the same element, whatever its text is now, or it has the same whole text on a page that a step loaded or drew again. Both reads hide emails and phone numbers as the picture does. A dialog with no text outside its title and two or more links is judged by the texts of its links alone. For each other dialog, the title counts too when the first picture shows each text line of the dialog also outside its dialogs, or when it has no text. Shown text is text that is visible in the same way; `aria-hidden` and `inert` do not hide it.
 
 Dialog check of a page with click steps, all else exactly as on the base. The last column names the case of the real browser test:
 
@@ -91,6 +91,14 @@ Dialog check of a page with click steps, all else exactly as on the base. The la
 | one or more | fewer: moved off the screen, or swapped for a drawer off the screen | one is not in the shown text | refused | `moved-off-screen`, `swapped-for-a-drawer-off-screen` |
 | one or more | fewer: it fades out while the steps end | one is not in the shown text | refused | `fades-out-at-the-later-width` |
 | one or more | fewer | a dialog has none | refused | `no-line-of-its-own` |
+| only one that was open before the steps, also with an email, a phone number, a text that the step changes, or on a page that the step loads | none | none | as on the base | `a-phone-banner-open-before-the-steps`, `a-phone-banner-and-no-dialog-of-the-steps`, `a-phone-banner-with-an-email`, `a-phone-banner-with-a-phone-number`, `a-phone-banner-whose-text-the-step-changes`, `a-phone-banner-on-the-page-that-the-step-loads` |
+| one or more, beside one that was open before the steps at the same width, also with another text or another element when wide | fewer: lost | one is not in the shown text | refused | `beside-a-phone-banner`, `beside-a-banner-with-another-text-when-wide`, `beside-another-banner-when-wide`, `beside-a-wide-banner-with-an-email`, `beside-a-wide-banner-with-a-phone-number` |
+| one with a title and text | fewer | the text is shown, the title is not | as on the base | `a-title-that-is-not-in-place` |
+| one with a title and no text | fewer | the title is not shown | refused | `a-title-and-a-button` |
+| one with a title, and text that the first picture shows outside it too, also as a part of a word | fewer | the title is not shown | refused | `a-title-over-a-text-of-the-page`, `a-title-over-a-part-of-a-word-of-the-page` |
+| one that names itself or a parent as its title | fewer | the text is shown, the title is not | as on the base | `a-dialog-that-names-itself-as-its-title`, `a-dialog-that-names-a-parent-as-its-title` |
+| one with two or more links and no text outside its title | fewer | the links are shown, the title is not | as on the base | `links-of-a-drawer-in-place`, `links-of-a-titled-drawer-in-place`, `links-of-a-titled-drawer-that-the-phone-page-shows-too`, `links-in-the-headings-of-a-drawer-in-place` |
+| one with two or more links and no text outside its title | fewer | a link is not shown | refused | `links-of-a-titled-drawer-that-are-nowhere` |
 
 ## Acceptance + steps
 
@@ -111,6 +119,9 @@ Dialog check of a page with click steps, all else exactly as on the base. The la
 - [x] Logic: a page without click steps gets no added browser call, and a page with click steps gets one at the first width and one at a later width only after an open dialog (brief) → `tests/test_browser_capture_dialogs.py::test_the_dialog_check_adds_only_the_calls_it_needs`
 - [x] The dialog check adds no retry and no wait → N/A — the diff shows it
 - [x] Logic: the base already fails an error page, a blank page and a sign-in page, waits for late images and marks a page that is still busy (commit 47cf30bbd) → `tests/test_browser_capture_pages.py::test_a_capture_of_an_error_page_fails_with_its_status`, `tests/test_browser_capture_pages.py::test_a_capture_of_a_blank_page_fails`, `tests/test_browser_capture_pages.py::test_a_capture_with_a_saved_sign_in_that_lands_on_the_sign_in_page_fails`, `tests/test_browser_capture_pages.py::test_a_capture_waits_for_an_image_that_the_page_adds_after_its_load` and `tests/test_browser_capture_pages.py::test_a_page_still_busy_at_the_settle_limit_is_marked_in_its_record`
+- [x] Logic: the ready value keeps the start scripts that the environment already names → `tests/test_browser_init_scripts.py::test_the_ready_start_script_value_keeps_the_scripts_of_the_environment`
+- [x] Logic: a drawer of links that a wide screen shows in place is not lost → `tests/test_browser_capture_dialogs.py::test_a_page_with_no_lost_dialog_passes`
+- [x] Logic: a dialog that was open before the steps, or whose title only is not on the wide page, is not lost → `tests/test_browser_capture_dialogs.py::test_a_page_with_no_lost_dialog_passes`
 - [x] Logic: an old fix plan that a branch only repoints to a renamed test is not judged, for a new test name, a new test file and both, on the full and on the push path (#1328) → `tests/test_plan_order_rename.py::test_an_old_fix_plan_that_only_follows_a_renamed_test_is_not_judged`
 - [x] Logic: a new fix plan with no `Regression:` row is refused after the same rename (#1328) → `tests/test_plan_order_rename.py::test_an_old_fix_plan_that_only_follows_a_renamed_test_is_not_judged`
 - [x] Logic: `&` and `|` directly after a flag value each have a row that fails without its character (#1560) → `tests/test_e2e_recording.py::test_the_trace_check_reads_each_shell_form_of_the_suite_run`
@@ -127,20 +138,23 @@ Dialog check of a page with click steps, all else exactly as on the base. The la
 
 Result: Passed
 Evidence: On `01826fbf1`, `tests/test_browser_capture_states.py` and `tests/test_browser_init_scripts.py`: 101 passed.
-Execution: One builder, one second reader, then one builder for the repairs. Order: this plan, the two failing tests, the two fixes, the test faults, then a failing test and a fix for each repair of a hook. The coordinator runs the static scan, the `rest` shard, the hook cost comparison and the review on the joined head.
+Execution: One builder, one second reader, then one builder for the repairs. Order: this plan, the two failing tests, the two fixes, the test faults, then a failing test and a fix for each repair of a hook. The code review runs through `challenge` on the joined head.
 
 ## Risks + recovery
 
 - Existing tests: `run_capture` is reached by `tests/test_browser_capture_states.py`, `tests/test_browser_capture_errors.py`, `tests/test_browser_capture_retry.py` and `tests/test_ui_loading_browser.py`; `capture_stepped_page` by the states tests; `shoot_page` and `capture_page` by every test that takes a picture. No expected value of the base changes.
 - Shared reach: `run_capture` and `capture_stepped_page` serve only `browser capture`; `shoot_page` also serves `browser measure`, which passes no dialog check.
-- Cost: a capture that closes its session early opens one small file more. The dialog check adds one `eval` per click page, and one more for each later width when a dialog was open. Only a refused capture imports `shlex`. No process start or regex compile is added to a hook run.
-- Boundary: the dialog script returns the dialog lines and the shown text of the page to the command. It runs after the emails and phones are hidden. The command keeps the lines in memory for the next widths, and prints and writes none of them.
+- Cost: a capture that closes its session early opens one small file more. The dialog check adds two `eval` calls per click page, and two more for each later width when the steps opened a dialog. Only a refused capture imports `shlex`. No process start or regex compile is added to a hook run.
+- Boundary: the dialog script returns the dialog lines and the shown text of the page to the command. It hides emails and phone numbers in what it returns. The read before the steps keeps the open dialog elements in a hidden set of the page, which holds no data and changes nothing on the screen. The command keeps the lines in memory for the next widths, and prints and writes none of them.
 - Narrow case of #1435: a close returns 0 and the list read after it fails, so the script list stays. A capture with more than one page or with steps is refused when it starts with such a list, also when the session is closed. What stays: the next plain `open` of that session name runs the old scripts again when the next list read fails too.
-- Limit: a URL capture still loses route scripts when it closes the session itself, which is after a "no reply" error of the tool or with `--state`. The issue speaks of states captures only.
-- New fault for a later issue: the reopen of a sign-in page (`reopen` in `.hooks/browser_signin.py`) does not count IndexedDB work, so it can judge a slow page still while its read runs.
+- Limit: a URL capture still loses route scripts when it closes the session itself after a "no reply" error of the tool. With a saved state that holds a database copy it is refused (features/small-fixes-open-parts), and with another saved state the scripts run at every width.
+- The reopen of a sign-in page did not count IndexedDB work, so it could judge a slow page still while its read ran: repaired in features/signin-late-write (#1820).
 - Limit: a dialog in a shadow root or a frame is not read, and a dialog that is replaced by another one is not seen. Both pass as on the base.
 - Limit: a line that the page also shows in another place counts as shown, so that loss passes as on the base.
-- Limit: a dialog with only buttons, links or pictures, or with a line that changes from load to load, is refused when a wide screen shows it in place.
+- Limit: a banner that the page shows by itself only after the read before the steps, such as one that slides in after a delay, cannot be told from a dialog that the steps opened. When only the phone page has it, the capture is refused.
+- Limit: a step that writes a new dialog into an element that already stood open as a dialog opens nothing for this check, so that loss passes as on the base.
+- Limit: when the phone page shows each text line of a sheet outside it too, the wide page must also show its title. A wide page with the text and no title is then refused.
+- Limit: a dialog with only buttons, pictures or one link, or with a line that changes from load to load, is refused when a wide screen shows it in place.
 - Recovery: revert the fix commits; no stored state changes.
 
 ## ux_reference
@@ -149,7 +163,7 @@ N/A — no screen changes; the change is a command message and tests.
 
 ## Verification
 
-Result: Pending
+Result: Passed
 Evidence: Local runs on Linux with 4 processors, first by the builder and then by the builder of the repairs:
 Red: before the first fixes 8 cases failed. The route script cases gave exit 0 and a close in place of a refusal; the dialog cases gave no message. Before the repairs, 5 cases of the route script tests and 7 cases of the dialog tests failed. The red replay of both `Regression:` tests ends `bad: 0`.
 Green: after the repairs, the test files that reach the changed functions, with all sign-in and IndexedDB files, gave 713 passed and 1 failed (see #1781). The dialog file then got two more cases and gave 24 passed. With the dialog check moved behind the fold probe by hand, `closed-by-the-taps-of-the-fold-probe` failed.
@@ -159,11 +173,12 @@ Green: after the repairs, the test files that reach the changed functions, with 
 #1781: with about 100 busy processes, `test_signin_refuses_unsupported_indexeddb[blob]` failed as in the issue. No tool step failed; `auth login` took about 10 s of its 25 s waits. A second run with the limits cut to a quarter printed that the settle limit ended on the sign-in page. With the two settle limits cut to 5 ms and 1 ms and 32 busy processes, 3 of 9 tests failed before the change and 9 of 9 passed after it. In the run after the repairs, `test_cookie_signin_at_login_address_with_empty_database[hash-route]` failed one time with the wait limit message. It then passed in 17 more runs, 9 of them with 14 busy processes. Its cause is not known.
 Known failure, also on the branch point: `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` counts 22 Git starts here, on the branch point and on this branch. The other tests of that file, `tests/test_gitlab_ci.py` and the two hook text tests pass.
 Checks: `check --quick --plan-stage Ready` passes, and so do format, lint, complexity, annotations, types, dead-code, duplicates, declarations and hot-paths.
-Not checked: the other nine tests of #1781 were not seen to fail in the same way one by one; macOS; the static security scan, the `rest` shard, the hook cost comparison and the independent review, which the coordinator runs.
+Not checked: the other nine tests of #1781 were not seen to fail in the same way one by one; macOS.
+Joined run: this part was first checked together with three other parts, then moved onto the newest `develop`. The checks of this branch are in its pull request.
 E2E: N/A — no user journey; real browser runs are in the named tests.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending — written when the coordinator sets the plan Complete.
+Retro: Escaped bugs on the base branch: a capture closed a session and lost its start scripts → `tests/test_browser_init_scripts.py::test_a_capture_that_closes_its_session_refuses_route_start_scripts`; a lost dialog gave a picture → `tests/test_browser_capture_dialogs.py::test_a_dialog_that_is_lost_at_a_later_width_fails_the_capture`. The second reader found that the first dialog rule refused good pages → `tests/test_browser_capture_dialogs.py::test_a_page_with_no_lost_dialog_passes`. The last reader found that the next rule let a lost dialog pass → `tests/test_browser_capture_dialogs.py::test_a_dialog_that_is_lost_at_a_later_width_fails_the_capture`. A fresh reader found that a banner with an email or a phone number was not known again, and that a titled drawer of links was refused; the check now knows a banner by its element and not only by its text → the same two tests. The dialog check first imported a module that a base test forbids → None — the existing test caught it. The late IndexedDB write of a sign-in page → issue #1820.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
