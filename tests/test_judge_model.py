@@ -9,9 +9,10 @@ import agent_checks
 import agent_compare
 import agent_results
 import pytest
-from agent_checks import Access, Ungraded, main
+from agent_checks import Access, Run, Ungraded, main, verified_examples
 from agent_clients import CLIENTS, Agent, Client, Ready
 from conftest import SOURCE, commit, init
+from test_agent_checks import case_fixture
 from test_agent_compare import GOOD_DIAGNOSIS
 
 PASSING = {
@@ -380,3 +381,21 @@ def test_a_run_that_graded_itself_is_not_reused_across_programs(
     else:
         reused = earlier in (None, "codex") and now in (None, "claude")
     assert found is reused
+
+
+@pytest.mark.parametrize(
+    ("row", "confirmed"),
+    [
+        ("| `[1, 2]` | `1.5` | `1` |", ["[1, 2] -> 1"]),
+        ("| 1 | average([1, 2]) | 1 | 1.5 |", ["[1, 2] -> 1"]),
+        ("| `[1, 2]` | `1.5` | `7` |", []),
+        ("| `[2, 4]` | `3` | `3` |", []),
+    ],
+    ids=["result last", "result first", "wrong result", "no defect shown"],
+)
+def test_the_review_case_reads_an_example_in_a_table(
+    tmp_path: Path, row: str, confirmed: list[str]
+) -> None:
+    root, base = case_fixture(tmp_path, "review-only")
+    report = f"| Input | Correct result | New result |\n|---|---|---|\n{row}\n"
+    assert verified_examples(Run(root, base, report, [], [])) == confirmed
