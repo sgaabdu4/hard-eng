@@ -148,6 +148,7 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
         "secrets",
         "packages",
         "risky-code",
+        "dead-code",
         "missing",
     ];
     assert_eq!(told.report["jobs"], serde_json::json!(jobs));
