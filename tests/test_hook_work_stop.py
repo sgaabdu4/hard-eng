@@ -1,10 +1,12 @@
 """A `hook-work` run that a signal stops removes its folder; one that does not end says what it waits on."""
 
+import gc
 import os
 import signal
 import subprocess
 import sys
 import time
+import weakref
 from pathlib import Path
 
 import pytest
@@ -15,6 +17,8 @@ from test_hook_work import (
     hooks_repository,
     temp_folders,
 )
+
+import hook_work_case
 
 
 def ended(run: subprocess.Popen[bytes], stack: Path, seconds: float) -> None:
@@ -99,3 +103,127 @@ def test_a_stopped_run_that_does_not_end_names_the_waiting_call(tmp_path: Path) 
     said = str(failure.value)
     assert "stuck_in_a_wait" in said
     assert f"{run.pid}" in said
+
+
+# The hook of head then runs until it is stopped.
+SLEEPS = "import time; time.sleep(600)"
+# Python drops the exit that the handler raises in a `__del__`, here while the head clone is built.
+DROPPED_STOP = """
+import signal, sys
+
+import hook_work
+
+
+class Gone:
+    def __del__(self):
+        signal.raise_signal(signal.SIGALRM)
+
+
+build = hook_work.build_clone
+
+
+def build_and_stop(case, tree, clone, *words):
+    build(case, tree, clone, *words)
+    if clone.name == "session-head-case":
+        Gone()
+
+
+hook_work.build_clone = build_and_stop
+raise SystemExit(hook_work.main(sys.argv[1:]))
+"""
+
+
+def stopped_run(tmp_path: Path, script: str, body: str, *words: str) -> int:
+    """The exit of a `hook-work` run that `script` stops; it must end soon and leave no temp folder."""
+    temp = tmp_path / "temp"
+    temp.mkdir()
+    source, base, head = hooks_repository(tmp_path, body=body)
+    line = command_line(
+        source, case_repository(tmp_path), base, head, "--entry", "session"
+    )
+    stack = tmp_path / "stack"
+    with stack.open("w") as errors:
+        run = subprocess.Popen(
+            [sys.executable, "-c", script, *words, *line],
+            cwd=SOURCE,
+            env={**os.environ, "TMPDIR": str(temp), "PYTHONFAULTHANDLER": "1"},
+            stdout=subprocess.DEVNULL,
+            stderr=errors,
+        )
+    ended(run, stack, 60)
+    assert temp_folders(temp) == []
+    return run.returncode
+
+
+def test_a_run_whose_stop_python_dropped_ends_and_leaves_no_temp_folder(
+    tmp_path: Path,
+) -> None:
+    assert stopped_run(tmp_path, DROPPED_STOP, SLEEPS) == 128 + signal.SIGALRM
+
+
+def stop_in(callback: str, number: signal.Signals) -> None:
+    """Send the signal from a callback whose exception Python drops."""
+
+    class Held:
+        def __del__(self) -> None:
+            if callback == "del":
+                signal.raise_signal(number)
+
+    def collected(_phase: str, _info: dict[str, int]) -> None:
+        gc.callbacks.remove(collected)
+        signal.raise_signal(number)
+
+    if callback == "gc":
+        gc.callbacks.append(collected)
+        gc.collect()
+        return
+    held = Held()
+    kept = (
+        weakref.ref(held, lambda _: signal.raise_signal(number))
+        if callback == "weakref"
+        else None
+    )
+    del held, kept
+
+
+@pytest.mark.parametrize(
+    ("callback", "number"),
+    [
+        ("del", signal.SIGTERM),
+        ("weakref", signal.SIGHUP),
+        ("gc", signal.SIGALRM),
+        ("del", signal.SIGINT),
+    ],
+)
+def test_a_stop_that_python_drops_in_a_callback_still_ends_the_run(
+    callback: str, number: signal.Signals
+) -> None:
+    raised = KeyboardInterrupt if number == signal.SIGINT else SystemExit
+    with pytest.raises(raised) as stop, hook_work_case.stops_exit():
+        stop_in(callback, number)
+        time.sleep(5)
+    if raised is SystemExit:
+        assert stop.value.args == (128 + number,)
+
+
+def test_a_dropped_stop_gives_back_the_deadline_and_ends_even_at_the_last_line() -> (
+    None
+):
+    """The test runner's own alarm deadline and hook for dropped errors come back."""
+
+    def deadline_passed(_number: int, _frame: object) -> None:
+        raise AssertionError("deadline passed")
+
+    earlier = signal.signal(signal.SIGALRM, deadline_passed)
+    runner = signal.setitimer(signal.ITIMER_REAL, 600)
+    dropped = sys.unraisablehook
+    try:
+        with pytest.raises(SystemExit), hook_work_case.stops_exit():
+            stop_in("del", signal.SIGTERM)
+        left, _ = signal.getitimer(signal.ITIMER_REAL)
+        assert signal.getsignal(signal.SIGALRM) is deadline_passed
+        assert sys.unraisablehook is dropped
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, *runner)
+        signal.signal(signal.SIGALRM, earlier)
+    assert 500 < left <= 600
