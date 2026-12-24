@@ -187,6 +187,6 @@ def parts_command(root: Path, job: str) -> int:
     policy = load_policy(root, required=False)
     library = policy["ui_library"] if policy else []
     texts = owned_texts(root, text_files(root)) if library else {}
-    text, code = parts_text(texts, library, re.sub(r"\s+", " ", job).strip())
+    text, code = parts_text(texts, library, " ".join(job.split()))
     print(text)
     return code

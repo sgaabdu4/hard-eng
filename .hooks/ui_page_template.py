@@ -9,15 +9,13 @@ from pathlib import Path, PurePosixPath
 from plan_features import ROUTER_CONFIGS, feature
 from ui_atomic import TEMPLATE_ROLES, part_layer
 from ui_exempt import TAG, USED_NAME, code_of, module_files, module_stem
+from ui_exports import EXPORT_LIST, listed_exports, named_items
 from ui_library import (
-    EXPORT_LIST,
     FILE_PARTS,
     LAYOUT_ROLES,
     _layout_role_of,
     component_files,
     library_entry,
-    listed_exports,
-    named_items,
     parts_by_language,
     row_value,
 )
@@ -62,6 +60,7 @@ ALWAYS_OUTSIDE = frozenset(
 OUTSIDE_SCHEMES = ("node:", "astro:")
 LOCAL_VERSIONS = ("workspace:", "file:", "link:", "portal:")
 SVELTE_LAYOUT = re.compile(r"\+layout(?:@.*)?\.svelte")
+NAME_BREAK = re.compile(r"[-_.]")
 TEXT_PAGES = (".mdx", ".md")
 FRAME_WORDS = tuple(word for word in LAYOUT_ROLES["page frame"] if word != "Page")
 DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies")
@@ -121,7 +120,7 @@ def read_imports(module: Module, code: str) -> str:
     code = OTHER_IMPORT.sub("", code)
     code = RE_EXPORT.sub(handed, code)
     module.listed = {own: local for local, own in listed_exports(code)}
-    return re.sub(EXPORT_LIST, "", code)
+    return EXPORT_LIST.sub("", code)
 
 
 def read_module(text: str) -> Module:
@@ -297,7 +296,7 @@ def in_template_folder(name: str) -> bool:
 def template_file(name: str) -> bool:
     """Whether the path alone shows a template, so that a part in a form that the list of parts does not read still counts as one."""
     stem = module_stem(name).rpartition("/")[2]
-    pascal = "".join(word[:1].upper() + word[1:] for word in re.split(r"[-_.]", stem))
+    pascal = "".join(word[:1].upper() + word[1:] for word in NAME_BREAK.split(stem))
     return in_template_folder(name) or _layout_role_of(pascal) in TEMPLATE_ROLES
 
 
