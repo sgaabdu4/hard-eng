@@ -4,6 +4,7 @@ use crate::git::{Added, Change};
 use crate::jobs;
 use crate::owed::Why;
 use crate::packages::{self, Advisory, Lock, Package, Scanner, Stored};
+use crate::reformatted::Reformatted;
 use crate::registry;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::secrets;
@@ -170,8 +171,10 @@ pub(crate) fn is_due(root: &Path, store: Option<&Store>) -> bool {
         && program(PACKAGES_TOOL).is_ok()
 }
 
-pub(crate) fn run(run: &Run<'_>) -> Result<Vec<Answer>, CheckError> {
-    let answer = |name: &'static str, start: fn(&Run<'_>) -> Result<Result<Answer, Owed>, _>| {
+type Start<'a> = &'a (dyn Fn(&Run<'_>) -> Result<Result<Answer, Owed>, CheckError> + 'a);
+
+pub(crate) fn run(run: &Run<'_>, reformatted: &Reformatted<'_>) -> Result<Vec<Answer>, CheckError> {
+    let answer = |name: &'static str, start: Start<'_>| {
         let is_expected = run.expected.iter().any(|item| item.job == name);
         is_expected.then(|| {
             let answer: Result<_, CheckError> = start(run);
@@ -186,15 +189,18 @@ pub(crate) fn run(run: &Run<'_>) -> Result<Vec<Answer>, CheckError> {
         })
     };
     let (secrets, packages) = std::thread::scope(|scope| {
-        let packages = scope.spawn(|| answer(jobs::PACKAGES, packages_job));
-        let secrets = answer(jobs::SECRETS, secrets_job);
+        let packages = scope.spawn(|| answer(jobs::PACKAGES, &packages_job));
+        let secrets = answer(jobs::SECRETS, &|run| secrets_job(run, reformatted));
         let stopped = |_| Some(Err(CheckError("the check of the packages stopped".into())));
         (secrets, packages.join().unwrap_or_else(stopped))
     });
     secrets.into_iter().chain(packages).collect()
 }
 
-fn secrets_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
+fn secrets_job(
+    run: &Run<'_>,
+    reformatted: &Reformatted<'_>,
+) -> Result<Result<Answer, Owed>, CheckError> {
     let name = jobs::SECRETS;
     if let (Some(store), Some(key)) = (run.store, &run.key)
         && let Lookup::Report(report) = store.lookup(key)
@@ -219,22 +225,35 @@ fn secrets_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
         }));
     }
     let stopped = RefCell::new(None);
-    let (outcome, files) = booking::run(run.root, name, BTreeSet::<&str>::new(), |lease| {
-        let output = |command| {
-            let done = lease.output(command);
-            done.map_err(|error| not_run(&stopped, SECRETS_TOOL, error))
-        };
-        Ok(secrets::scan_by(
-            run.root,
-            run.added,
-            || first_scan::rules(&program, Some(&rules), output),
-            |folder, args| {
-                let mut command = work::tool_command(&program, folder);
-                command.args(args).arg(secrets::rules_flag(&rules));
-                Ok(output(command)?.status.code())
-            },
-        ))
-    })?;
+    let scan = |added: &Added| {
+        booking::run(run.root, name, BTreeSet::<&str>::new(), |lease| {
+            let output = |command| {
+                let done = lease.output(command);
+                done.map_err(|error| not_run(&stopped, SECRETS_TOOL, error))
+            };
+            Ok(secrets::scan_by(
+                run.root,
+                added,
+                || first_scan::rules(&program, Some(&rules), output),
+                |folder, args| {
+                    let mut command = work::tool_command(&program, folder);
+                    command.args(args).arg(secrets::rules_flag(&rules));
+                    Ok(output(command)?.status.code())
+                },
+            ))
+        })
+    };
+    let (mut outcome, mut files) = scan(run.added)?;
+    // A line that only the format changed brings no secret, so those files are read once more.
+    if let Outcome::Findings { locations, .. } = &outcome {
+        let placed = locations.iter().filter(|place| place.line.is_some());
+        let named = placed.map(|place| place.file.as_str()).collect();
+        if let Some(narrowed) = reformatted.narrowed(run.added, &named)?
+            && narrowed.added != *run.added
+        {
+            (outcome, files) = scan(&narrowed.added)?;
+        }
+    }
     if let Some(error) = stopped.into_inner() {
         return Err(error);
     }
