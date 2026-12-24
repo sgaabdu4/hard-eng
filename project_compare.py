@@ -18,7 +18,8 @@ from typing import NamedTuple, TypedDict
 
 SOURCE = Path(__file__).resolve().parent
 sys.path[:0] = [str(SOURCE / ".hooks")]
-from hook_work_case import DEAD_PORT, PROXIES, stops_exit
+from hook_work_case import DEAD_PORT, PROXIES
+from run_stops import stops_exit
 
 DEFAULT_TIMEOUT = 3600.0
 ROWS = ("not run", "new failure", "new pass", "text only", "same")

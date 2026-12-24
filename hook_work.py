@@ -48,10 +48,9 @@ from hook_work_case import (
     save_record,
     share_tool_store,
     standard_case,
-    stops_exit,
-    stops_wait,
     stored_seconds,
 )
+from run_stops import stops_exit, stops_wait
 
 INSTALLED = (".hooks", SKILLS)
 UPDATE_NOT_MEASURED = (
