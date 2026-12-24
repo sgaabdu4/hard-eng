@@ -87,7 +87,7 @@ def last_result(root: Path) -> str:
 
 
 @contextmanager
-def source_reader(root: Path) -> Generator[Callable[[str], str | None]]:
+def source_reader(root: Path) -> Generator[Callable[..., str | None]]:
     """One Git process gives the source revision at each ref when it is asked."""
     git = subprocess.Popen(
         ["git", "cat-file", "--batch"],
@@ -97,16 +97,17 @@ def source_reader(root: Path) -> Generator[Callable[[str], str | None]]:
     )
     stdin, stdout = git.stdin, git.stdout
 
-    def read(ref: str) -> str | None:
+    def read(ref: str, path: str = f":{SOURCE_FILE}") -> str | None:
         if stdin is None or stdout is None:
             return None
-        name = f"{ref}:{SOURCE_FILE}\n".encode()
+        name = f"{ref}{path}\n".encode()
         with suppress(OSError, ValueError, AttributeError):
             stdin.write(name)
             stdin.flush()
             fields = stdout.readline().split()
             if len(fields) == 3 and fields[2].isdigit():
-                revision = json.loads(stdout.read(int(fields[2]) + 1)).get("revision")
+                body = stdout.read(int(fields[2]) + 1)
+                revision = json.loads(body).get("revision") if path else ref
                 return revision if isinstance(revision, str) else None
         return None
 
@@ -137,12 +138,12 @@ def waiting_note(root: Path) -> str | None:
         waiting = read(f"refs/heads/{UPDATE_BRANCH}")
         if waiting is None or waiting == installed_revision(root):
             return None
-        named = shipping_base(root)
-        order = (named,) if named else ("HEAD", "main")
+        order = (named,) if (named := shipping_base(root)) else ("HEAD", "main")
         found = ((name, read(f"refs/remotes/origin/{name}")) for name in order)
         base, landed = next((pair for pair in found if pair[1]), ("main", None))
-        # The base is clear when it is the named one; with no name, when an old `origin/HEAD` or a left over `main` does not hold another release.
-        clear = base == named if named else next(found, ("", None))[1] in (None, landed)
+        # The base is clear when it is the named one; with no name, when `origin/main` agrees with `origin/HEAD`, or this clone has no `origin/HEAD`.
+        head = read("refs/remotes/origin/HEAD", "") if base == "main" else None
+        clear = base == named if named else next(found, ("", head))[1] in (None, landed)
         ready = clear and moved_from(read, waiting, landed)
     if not clear or landed != waiting:
         return ready_message(waiting) if ready else WAITING.format(waiting)
@@ -777,7 +778,7 @@ def existing_update(
     unrecorded = (
         generated
         and worktree is not None
-        and not primary
+        and (not primary or update_worktree_dirty(worktree))
         and unrecorded_update(root, tip, commits)
         and not landed_on_default(root, default)
     )
