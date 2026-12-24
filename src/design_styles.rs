@@ -584,6 +584,7 @@ impl Judge<'_, '_> {
 pub(crate) fn judge(
     root: &Path,
     base: &str,
+    now: Option<&str>,
     changes: &[Change],
     library: &[String],
     tree: &Tree<'_>,
@@ -599,6 +600,21 @@ pub(crate) fn judge(
     let mut lines: BTreeMap<String, BTreeSet<u32>> = BTreeMap::new();
     for one in added.lines {
         lines.entry(one.path).or_default().insert(one.line);
+    }
+    // A file that only got another path has no new line.
+    let new: BTreeSet<&str> = lines.keys().map(String::as_str).collect();
+    if let Some(now) = now
+        && changes.iter().any(|change| change.deleted)
+        && !new.is_empty()
+    {
+        for (path, (_, before)) in git::renamed(root, base, now, &new)? {
+            let Some((before, text)) = before.zip((tree.read)(&path)) else {
+                continue;
+            };
+            let added = git::inserted(&before, &text).into_iter();
+            lines.insert(path, added.map(|(line, _)| line).collect());
+        }
+        lines.retain(|_, added| !added.is_empty());
     }
     let mut judge = Judge {
         tree,

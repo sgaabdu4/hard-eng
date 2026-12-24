@@ -938,6 +938,11 @@ pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitE
     split_nul(&out)
 }
 
+pub(crate) fn is_link_at(root: &Path, rev: &str, path: &str) -> Result<bool, GitError> {
+    let out = git(root, &["ls-tree", rev, "--", path], None)?;
+    Ok(out.starts_with(SYMLINK.as_bytes()))
+}
+
 /// The links under the project folder at a commit.
 pub(crate) fn links_at(root: &Path, rev: &str) -> Result<Vec<String>, GitError> {
     let listing = git(root, &["ls-tree", "-r", "-z", rev], None)?;
@@ -1279,7 +1284,8 @@ fn text_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
+/// The lines that the head has and the base has not, with their number.
+pub(crate) fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
     let base: Vec<_> = base.split_inclusive('\n').collect();
     let head: Vec<_> = head.split_inclusive('\n').collect();
     similar::TextDiff::from_slices(&base, &head)

@@ -234,8 +234,10 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 **The yes of the person**
 
 - A yes lies in the data folder of the person's machine. A CI runner holds none, so its job names the changes of the library and passes them. `hard-eng decide` and `hard-eng merge` then judge them and refuse with `design-yes-missing`. A merge by the button of the host, or by another tool, is not stopped by this. `hard-eng batch` does not judge it.
-- The yes is for one part on one branch name. A later branch with the same name keeps it. The one yes to more than 8 parts holds for each part of the branch, also for one that the person never saw by name, and each later release takes it for each part that landed, from any branch, because it names no parts.
+- The yes is for one component on one branch name. A later branch with the same name keeps it, and the branch can move the part to another file. A question names at most 300 signs of the pieces of a component and holds the others by a digest, so one more piece of such a component asks for all of them again. The one yes to more than 8 parts holds for each part of the branch, also for one that the person never saw by name, and each later release takes it for each part that landed, from any branch, because it names no parts.
 - A new dialog or page frame outside the library passes when the same change takes an old one out of another file of that language. A dialog that is drawn by a part of another package, such as `<motion.div role="dialog">`, or whose role is a condition, is not known.
+- Two new parts that share a file get one question, also when they have nothing to do with each other.
+- `DESIGN.md` is followed when it is a link to a file of the project. A link that leads out of it is not read, so no change of those rules is seen.
 - A part is found by its name and language. A part that changes its shape or its looks and keeps its name owes nothing.
 
 **What counts as a part**
@@ -261,8 +263,8 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - Not judged: utility classes such as those of Tailwind, `styled(Part)` and other styles in scripts, a `style` that is not written out (named), the `sx` and theme settings of a UI kit, `<style>` blocks of Vue, Svelte and Astro, SCSS and Less (named), rules for a tag such as `button`, a theme of Flutter or SwiftUI, and React Native packages.
 - Width, height, margin and position pass, because a page sets them to place a part. Parts made to place others, such as `Box`, `Stack` and `Grid`, take any style.
 - A class that the project also puts on an element of its own is named and not judged.
-- A release finds the yes of a task only when `base_branch` in the `hard-eng.json` of the release's base, or the default branch without it, is the branch that the tasks land on, and when `origin` holds that branch here. When two tasks change `DESIGN.md` side by side, the joined text is one that nobody saw, so the release asks for it. It also asks again for a list of new variants of more than 200 characters.
-- A release does not see that a part landed past Hard Eng when some branch holds a yes to a part with the same name, or that `DESIGN.md` once landed with no yes when a later text of it has one.
+- A release finds the yes of a task only when `base_branch` in the `hard-eng.json` of the release's base, or the default branch without it, is the branch that the tasks land on, and when `origin` holds that branch here. When two tasks change `DESIGN.md` side by side, the joined text is one that nobody saw, so the release asks for it. 
+- A release does not see that a part landed past Hard Eng when some branch holds a yes to a part with the same name and file, or that `DESIGN.md` once landed with no yes when a yes covers the whole way from the old text to the new one.
 - `composes` in a module sheet is not followed, so the paint of a class that comes in this way is not seen.
 - Inside the library folders no style is judged.
 - Two rules of the issue are not built. "One part, one look" needs the project to say what its looks are, and no setting does. "No layer of paint as a method" cannot be told from a dark theme by the text of the rules: both are many rules under one switch at the root. A new paint rule outside the library for a class of a part is a finding under either one.
