@@ -1,0 +1,406 @@
+//! Puts each source file that no type compile reads into a settings file of its package.
+
+use crate::check::{self, Compiler, NO_SETTINGS, Package, UNLISTED};
+use crate::setup::{Change, in_object};
+use crate::work::{CheckError, TempFolder, io};
+use crate::{covered, git, graph, tsc};
+use jsonc_parser::cst::{CstInputValue, CstObject};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+const SETTINGS: &str = "tsconfig.json";
+const SIBLING: &str = "jsconfig.json";
+const EVERY: &str = "**/*";
+const TYPES: [&str; 2] = ["bun", "node"];
+const NAMED: usize = 20;
+
+type Changes = BTreeMap<String, Change>;
+
+/// Whether a finding of the types job can mean that a settings file leaves a source out.
+pub(crate) fn can_repair(why: &str) -> bool {
+    why == UNLISTED || why == NO_SETTINGS || tsc::repair(why).is_some()
+}
+
+pub(crate) fn repair(
+    options: &check::Options,
+    changes: &mut Changes,
+    lines: &mut Vec<String>,
+) -> Result<(), CheckError> {
+    check::with_compiler(options, |compiler, packages| {
+        for package in packages.iter().filter(|package| !package.left.is_empty()) {
+            if package.has_settings {
+                into_settings(compiler, package, changes, lines)?;
+            } else {
+                new_settings(compiler, package, changes, lines)?;
+            }
+        }
+        Ok(())
+    })
+    .map(drop)
+}
+
+fn folder_of(file: &str) -> &str {
+    file.rsplit_once('/').map_or("", |(folder, _)| folder)
+}
+
+/// The rest of `file` below `folder`, or none when it does not lie there.
+fn below<'a>(folder: &str, file: &'a str) -> Option<&'a str> {
+    match folder {
+        "" => Some(file),
+        _ => file.strip_prefix(folder)?.strip_prefix('/'),
+    }
+}
+
+fn from_folder(folder: &str, file: &str) -> String {
+    let mut up: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
+    let mut down: Vec<&str> = file.split('/').collect();
+    while !up.is_empty() && down.len() > 1 && up.first() == down.first() {
+        up.remove(0);
+        down.remove(0);
+    }
+    let mut parts = vec![".."; up.len()];
+    parts.extend(down);
+    parts.join("/")
+}
+
+fn named(files: &[String]) -> String {
+    let shown: Vec<&str> = files.iter().take(NAMED).map(String::as_str).collect();
+    match files.len().saturating_sub(NAMED) {
+        0 => shown.join(", "),
+        more => format!("{} and {more} more", shown.join(", ")),
+    }
+}
+
+/// The files that a settings file of these contents reads, wherever it lies.
+fn probe(compiler: &Compiler<'_>, config: &Value) -> Result<Option<BTreeSet<String>>, CheckError> {
+    let folder = TempFolder::create("hard-eng-settings")?;
+    let file = folder.path().join(SETTINGS);
+    fs::write(&file, config.to_string()).map_err(io)?;
+    compiler.reads(&file, &[])
+}
+
+fn absolute(compiler: &Compiler<'_>, path: &str) -> Result<String, CheckError> {
+    Ok(git::path_text(&compiler.root().join(path))?.to_owned())
+}
+
+/// The settings file that takes a left out file, or none when two are as near or none is near.
+fn target<'a>(package: &'a Package, own: &'a str, file: &str) -> Option<&'a str> {
+    if !package.is_referenced {
+        return Some(own);
+    }
+    let holders = package
+        .settings
+        .iter()
+        .filter(|settings| below(folder_of(settings), file).is_some());
+    let depth = |settings: &&String| folder_of(settings).len();
+    let nearest = holders.clone().map(|settings| depth(&settings)).max()?;
+    let mut tied = holders.filter(|settings| depth(settings) == nearest);
+    let first = tied.next()?;
+    match tied.next() {
+        None => Some(first),
+        Some(_) => package.settings.iter().any(|one| one == own).then_some(own),
+    }
+}
+
+fn into_settings(
+    compiler: &Compiler<'_>,
+    package: &Package,
+    changes: &mut Changes,
+    lines: &mut Vec<String>,
+) -> Result<(), CheckError> {
+    let own = graph::join(&package.name, SETTINGS);
+    let mut wanted: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    let mut unsure = Vec::new();
+    for file in &package.left {
+        match target(package, &own, file) {
+            Some(settings) => wanted.entry(settings).or_default().push(file),
+            None => unsure.push(file.clone()),
+        }
+    }
+    if !unsure.is_empty() {
+        lines.push(format!(
+            "setup cannot tell which settings file of {own} should read these files, so it changed none for them: {}. Next step: add each one to the files of one referenced settings file.",
+            named(&unsure)
+        ));
+    }
+    for (settings, files) in wanted {
+        widen(compiler, package, settings, &files, changes, lines)?;
+    }
+    Ok(())
+}
+
+/// The top folders of the package that include can name as a whole, and the files that each one holds.
+fn whole_folders<'a>(
+    compiler: &Compiler<'_>,
+    package: &Package,
+    settings: &str,
+    files: &[&'a String],
+) -> Result<BTreeMap<String, Vec<&'a String>>, CheckError> {
+    let mut folders: BTreeMap<String, Vec<&String>> = BTreeMap::new();
+    for file in files {
+        if let Some((top, _)) = below(&package.name, file).and_then(|rest| rest.split_once('/')) {
+            folders.entry(top.to_owned()).or_default().push(file);
+        }
+    }
+    let extended = absolute(compiler, settings)?;
+    let mut whole = BTreeMap::new();
+    for (top, held) in folders {
+        let folder = graph::join(&package.name, &top);
+        let all = package
+            .sources
+            .iter()
+            .filter(|source| below(&folder, source).is_some())
+            .count();
+        if held.len() < 2 || held.len() != all || top.contains(['*', '?']) {
+            continue;
+        }
+        let config = json!({
+            "extends": extended,
+            "compilerOptions": { "allowJs": true, "types": [] },
+            "files": [],
+            "include": [absolute(compiler, &folder)?],
+        });
+        let Some(read) = probe(compiler, &config)? else {
+            continue;
+        };
+        let inside = read.iter().filter(|file| below(&folder, file).is_some());
+        if inside.eq(held.iter().copied()) {
+            whole.insert(top, held);
+        }
+    }
+    Ok(whole)
+}
+
+fn widen(
+    compiler: &Compiler<'_>,
+    package: &Package,
+    settings: &str,
+    files: &[&String],
+    changes: &mut Changes,
+    lines: &mut Vec<String>,
+) -> Result<(), CheckError> {
+    let cannot = |why: String| CheckError(format!("{settings} cannot be changed: {why}"));
+    let layers = tsc::layers(compiler.root(), settings).map_err(cannot)?;
+    let Some((_, own)) = layers.first() else {
+        return Err(cannot("it cannot be read".into()));
+    };
+    let folder = folder_of(settings);
+    let is_set = |key: &str| layers.iter().any(|(_, layer)| layer.contains_key(key));
+    let whole = match own.get("include") {
+        Some(Value::Array(_)) if folder == package.name => {
+            whole_folders(compiler, package, settings, files)?
+        }
+        _ => BTreeMap::new(),
+    };
+    let in_folder: BTreeSet<&String> = whole.values().flatten().copied().collect();
+    let mut listed: Vec<String> = files
+        .iter()
+        .filter(|file| !in_folder.contains(*file))
+        .map(|file| from_folder(folder, file))
+        .collect();
+    let mut include: Vec<String> = whole.into_keys().collect();
+    if !listed.is_empty() && !own.contains_key("files") {
+        let inherited = layers.iter().find_map(|(file, layer)| {
+            let entries = layer.get("files")?.as_array()?;
+            Some((folder_of(file), entries))
+        });
+        if let Some((base, entries)) = inherited {
+            let entries = entries.iter().filter_map(Value::as_str);
+            let carried = entries.filter_map(|entry| covered::project_path(base, entry));
+            listed.extend(carried.map(|file| from_folder(folder, &file)));
+        }
+        if !is_set("include") && !is_set("files") {
+            include.push(EVERY.to_owned());
+        }
+    }
+    listed.sort();
+    listed.dedup();
+    if include.is_empty() && listed.is_empty() {
+        return Ok(());
+    }
+    let held = match changes.get(settings) {
+        Some(change) => change.new.clone(),
+        None => git::read_project_file(compiler.root(), settings)
+            .ok_or_else(|| cannot("it is no regular file of the project".into()))?,
+    };
+    let text = String::from_utf8(held).map_err(|_| cannot("it is no UTF-8 text".into()))?;
+    let new = in_object(&text, |object| {
+        append(object, "include", &include)?;
+        append(object, "files", &listed)
+    })
+    .map_err(cannot)?
+    .into_bytes();
+    let gained: Vec<String> = [("include", &include), ("files", &listed)]
+        .into_iter()
+        .filter(|(_, added)| !added.is_empty())
+        .map(|(key, added)| format!("{key} gained {}", named(added)))
+        .collect();
+    lines.push(format!("{settings}: {}", gained.join("; ")));
+    changes
+        .entry(settings.to_owned())
+        .or_insert_with(|| Change {
+            old: Some(text.into_bytes()),
+            new: Vec::new(),
+        })
+        .new = new;
+    Ok(())
+}
+
+fn append(object: &CstObject, key: &str, entries: &[String]) -> Result<(), String> {
+    if entries.is_empty() {
+        return Ok(());
+    }
+    let values = entries.iter().cloned().map(CstInputValue::String);
+    match object.get(key) {
+        Some(held) => {
+            let list = held.array_value();
+            let list = list.ok_or_else(|| format!("its {key} is no list"))?;
+            for value in values {
+                list.append(value);
+            }
+        }
+        None => {
+            object.append(key, CstInputValue::Array(values.collect()));
+        }
+    }
+    Ok(())
+}
+
+/// The type packages that the compiler finds from the folder of the package.
+fn installed_types(root: &Path, package: &str) -> Vec<&'static str> {
+    let top = git::repository(root).unwrap_or_else(|_| root.to_owned());
+    let folder = root.join(package);
+    let is_there = |name: &&str| {
+        folder
+            .ancestors()
+            .take_while(|folder| folder.starts_with(&top))
+            .any(|folder| folder.join("node_modules/@types").join(name).is_dir())
+    };
+    TYPES.into_iter().filter(is_there).collect()
+}
+
+/// Why setup writes no settings file for this package, when it must not.
+fn held_back(compiler: &Compiler<'_>, package: &Package) -> Result<Option<String>, CheckError> {
+    let root = compiler.root();
+    let own = graph::join(&package.name, SETTINGS);
+    if fs::symlink_metadata(root.join(&own)).is_ok() {
+        return Ok(Some(format!("{own} is no regular file of the project")));
+    }
+    let sibling = graph::join(&package.name, SIBLING);
+    if git::is_project_file(root, &sibling) {
+        return Ok(Some(format!(
+            "{sibling} holds settings that a new file would hide"
+        )));
+    }
+    let mut above = package.name.as_str();
+    while !above.is_empty() {
+        above = folder_of(above);
+        for name in [SETTINGS, SIBLING] {
+            let settings = graph::join(above, name);
+            if !git::is_project_file(root, &settings) {
+                continue;
+            }
+            match reads_with_references(compiler, &settings)? {
+                None => {
+                    return Ok(Some(format!(
+                        "the compiler cannot tell which files {settings} above reads"
+                    )));
+                }
+                Some(read) if package.sources.iter().any(|file| read.contains(file)) => {
+                    return Ok(Some(format!("{settings} above already reads its files")));
+                }
+                Some(_) => {}
+            }
+        }
+    }
+    if git::is_ignored(root, Path::new(&own))? {
+        return Ok(Some(format!("Git ignores {own}")));
+    }
+    Ok(None)
+}
+
+fn reads_with_references(
+    compiler: &Compiler<'_>,
+    settings: &str,
+) -> Result<Option<BTreeSet<String>>, CheckError> {
+    let Ok(shown) = tsc::settings(compiler.root(), settings) else {
+        return Ok(None);
+    };
+    let mut files = vec![settings.to_owned()];
+    for reference in tsc::references(&shown) {
+        let Some(path) = covered::project_path(folder_of(settings), &reference) else {
+            return Ok(None);
+        };
+        files.push(if compiler.root().join(&path).is_dir() {
+            graph::join(&path, SETTINGS)
+        } else {
+            path
+        });
+    }
+    let mut read = BTreeSet::new();
+    for file in files {
+        if !tsc::settings(compiler.root(), &file).is_ok_and(|shown| tsc::has_inputs(&shown)) {
+            continue;
+        }
+        let Some(files) = compiler.reads(file.as_ref(), &[])? else {
+            return Ok(None);
+        };
+        read.extend(files);
+    }
+    Ok(Some(read))
+}
+
+fn new_settings(
+    compiler: &Compiler<'_>,
+    package: &Package,
+    changes: &mut Changes,
+    lines: &mut Vec<String>,
+) -> Result<(), CheckError> {
+    let own = graph::join(&package.name, SETTINGS);
+    if let Some(why) = held_back(compiler, package)? {
+        lines.push(format!("setup writes no {own}, because {why}."));
+        return Ok(());
+    }
+    let types = installed_types(compiler.root(), &package.name);
+    let types = json!(types).to_string();
+    let mut text = format!(
+        r#"{{
+  "compilerOptions": {{
+    "strict": true,
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "module": "Preserve",
+    "moduleResolution": "bundler",
+    "target": "ESNext",
+    "skipLibCheck": true,
+    "types": {types}
+  }},
+  "include": ["{EVERY}"]
+}}
+"#
+    );
+    let every = absolute(compiler, &package.name)?;
+    let config = json!({
+        "compilerOptions": { "allowJs": true, "noEmit": true, "types": [] },
+        "include": [format!("{}/{EVERY}", every.trim_end_matches('/'))],
+    });
+    if let Some(read) = probe(compiler, &config)? {
+        let listed: Vec<String> = package
+            .left
+            .iter()
+            .filter(|file| !read.contains(*file))
+            .map(|file| from_folder(&package.name, file))
+            .collect();
+        text = in_object(&text, |object| append(object, "files", &listed))
+            .map_err(|why| CheckError(format!("{own} cannot be written: {why}")))?;
+    }
+    lines.push(format!(
+        "{own}: new, for the source files that no settings file read"
+    ));
+    let new = text.into_bytes();
+    changes.insert(own, Change { old: None, new });
+    Ok(())
+}

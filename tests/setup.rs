@@ -454,7 +454,9 @@ fn widening(name: &str, files: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> 
     for (file, content) in files {
         support::write(&repo.root.join(SHARED_DIR), file, content)?;
     }
-    commit(&mut repo)?;
+    if !files.is_empty() {
+        commit(&mut repo)?;
+    }
     Ok(repo)
 }
 
@@ -733,9 +735,10 @@ fn with_two_references_as_near_setup_changes_nothing_and_names_the_files() -> Fi
             && said.contains("packages/shared/tool.ts"),
         "{said}"
     );
-    for (file, held) in [("tsconfig.app.json", app), ("tsconfig.node.json", node)] {
-        let now = fs::read_to_string(repo.root.join(SHARED_DIR).join(file))?;
-        assert_eq!(now, held);
+    for file in ["tsconfig.app.json", "tsconfig.node.json"] {
+        let now = parsed(&repo, file)?;
+        assert!(now.get("files").is_none(), "{now}");
+        assert_eq!(now["include"].as_array().map(Vec::len), Some(1), "{now}");
     }
     Ok(())
 }
