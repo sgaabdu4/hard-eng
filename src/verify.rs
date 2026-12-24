@@ -83,8 +83,8 @@ impl Scope {
     }
 }
 
-fn is_counted_test(file: &str) -> bool {
-    is_test_file(file) && !has_modules_folder(file)
+fn is_counted_test(package: &str, file: &str) -> bool {
+    is_test_file(file) && !has_modules_folder(file) && !work::has_dot_folder(package, file)
 }
 
 pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
@@ -101,16 +101,15 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             .listed
             .iter()
             .filter(|file| {
-                is_counted_test(file)
+                is_counted_test(package, file)
                     && owns(&loaded.head_packages, package, file)
                     && git::is_project_file(&loaded.root, file)
             })
             .cloned()
             .collect();
-        let had = loaded
-            .base_files
-            .iter()
-            .any(|file| is_counted_test(file) && owns(&loaded.base_packages, package, file));
+        let had = loaded.base_files.iter().any(|file| {
+            is_counted_test(package, file) && owns(&loaded.base_packages, package, file)
+        });
         let is_gone = package == graph::ONE_PACKAGE && is_emptied;
         if now.is_empty() && had && !is_gone {
             found.vanished.push(package.to_owned());
@@ -135,15 +134,18 @@ fn lost_with_the_shape(loaded: &work::Loaded) -> Vec<String> {
     }
     let mut folders = loaded.known_packages();
     folders.insert(graph::ONE_PACKAGE.to_owned());
-    let has_test = loaded.listed.iter().any(|file| is_counted_test(file));
+    let has_test = loaded.listed.iter().any(|file| {
+        let owner = graph::owner(folders.iter(), file);
+        owner.is_some_and(|dir| is_counted_test(dir, file))
+    });
     let is_lost = |dir: &&String| {
         let mut had = loaded.base_files.iter();
         let mut now = loaded
             .listed
             .iter()
             .filter(|file| owns(&folders, dir, file));
-        had.any(|file| is_counted_test(file) && owns(&folders, dir, file))
-            && !now.clone().any(|file| is_counted_test(file))
+        had.any(|file| is_counted_test(dir, file) && owns(&folders, dir, file))
+            && !now.clone().any(|file| is_counted_test(dir, file))
             && (!has_test
                 || !dir.is_empty() && loaded.head_packages.contains(*dir)
                 || now.any(|file| work::is_own_source(file) && !work::is_root_settings(file)))

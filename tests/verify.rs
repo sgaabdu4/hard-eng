@@ -1104,6 +1104,30 @@ fn a_test_file_with_a_module_ending_runs_and_needs_no_covered_line() -> Result<(
 }
 
 #[test]
+fn a_test_file_in_a_dot_folder_is_named_and_not_expected_as_bun_skips_it()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("verify-dot-folder")?;
+    let fails = "import { test } from \"bun:test\";\n\ntest(\"fails\", () => {\n  throw new Error(\"no\");\n});\n";
+    let skill = "packages/shared/.skills/one/a.test.mjs";
+    put(&repo.root, skill, fails)?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{said}");
+    let out = repo.run("check")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    let line = format!(
+        "not judged by tests: Bun looks for tests in no folder that starts with a dot, 1 changed file, first {skill}"
+    );
+    assert!(said.contains(&line), "{said}");
+    put(&repo.root, "packages/shared/src/.one.test.mjs", fails)?;
+    let out = repo.run("verify")?;
+    let said = text(&out.stdout) + &text(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "{said}");
+    assert!(said.contains(".one.test.mjs"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_focused_test_in_a_package_with_its_own_bunfig_is_still_refused() -> Result<(), Box<dyn Error>>
 {
     let repo = ready("verify-own-settings-focused")?;
