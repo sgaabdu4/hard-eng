@@ -2,6 +2,7 @@ use super::deploy::started;
 use super::options::{Argument, Form, scan};
 use super::shell::{Call, RUN_TIME, Reading, Word};
 use super::{Refusal, programs, unwrap};
+use std::collections::BTreeSet;
 
 const LOADERS: [&str; 4] = ["dotenv", "dotenv-cli", "dotenvx", "env-cmd"];
 const MANAGERS: [&str; 4] = ["npm", "pnpm", "yarn", "bun"];
@@ -435,14 +436,17 @@ impl Live {
             let found = names.into_iter().find(|name| (ask.has)(folder, name))?;
             Some(found.to_owned())
         };
-        let file = self.file.or_else(of_mode)?;
+        let mut file = self.file.clone().or_else(of_mode);
         let mut scripts = self.scripts;
         for (folder, name) in self.packaged {
-            if starts_script(&folder, &name, ask, 0) {
+            let found = packaged(&folder, &name, ask, &mut BTreeSet::new());
+            if found.is_script {
+                file = file.or(found.file);
                 let path = "package.json".to_owned();
                 scripts.push(Script::File { folder, path });
             }
         }
+        let file = file?;
         let why = scripts.iter().find_map(ask.unmerged)?;
         Some(Refusal::Merge(format!(
             "This run uses the production values of `{file}`, and {why}. A script that can change live data runs only from the merged base branch, with nothing else in the folder. Merge the script first, then run it in a clean checkout of the base branch. Compare the rows before and after with `hard-eng rows`. To try the script, give it local or test values."
@@ -450,20 +454,40 @@ impl Live {
     }
 }
 
-fn starts_script(folder: &str, name: &str, ask: &Ask, depth: usize) -> bool {
+/// What a script of the package does: it starts a script, and names a file with production values.
+#[derive(Default)]
+struct Packaged {
+    is_script: bool,
+    file: Option<String>,
+}
+
+fn packaged(folder: &str, name: &str, ask: &Ask, seen: &mut BTreeSet<String>) -> Packaged {
+    let mut found = Packaged::default();
+    if !seen.insert(name.to_owned()) {
+        return found;
+    }
     let Some(text) = (ask.packaged)(folder, name) else {
-        return false;
+        return found;
     };
-    programs(&text).iter().any(|words| {
+    let mut inner = Live::default();
+    if let Ok(reading) = super::shell::read(&text) {
+        inner.keep(&reading);
+    }
+    for words in programs(&text) {
         let words: Vec<Word> = words.iter().map(|word| Word::plain(word)).collect();
-        let mut inner = Live::default();
+        if words.first().is_some_and(|word| word.text.contains('=')) {
+            inner.look(&words);
+        }
         inner.start(&Call::default(), &words);
-        !inner.scripts.is_empty()
-            || inner
-                .packaged
-                .iter()
-                .any(|(_, next)| depth > 8 || starts_script(folder, next, ask, depth + 1))
-    })
+    }
+    found.is_script = !inner.scripts.is_empty();
+    found.file = inner.file;
+    for (_, next) in inner.packaged {
+        let next = packaged(folder, &next, ask, seen);
+        found.is_script |= next.is_script;
+        found.file = found.file.or(next.file);
+    }
+    found
 }
 
 /// If a text for a database holds a word that writes, or calls a function with such a name.
