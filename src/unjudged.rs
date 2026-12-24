@@ -3,6 +3,7 @@
 use crate::foreign::{self, is_foreign};
 use crate::git::{self, Change, GitError};
 use crate::graph::{self, Pick};
+use crate::languages;
 use crate::own_rules;
 use crate::plain;
 use crate::verify::is_test_file;
@@ -244,6 +245,11 @@ pub(crate) fn lines(
             continue;
         }
         let files = changed(&|path| endings.contains(&ending(path)));
+        let (typed, files): (Vec<_>, Vec<_>) = files
+            .into_iter()
+            .partition(|path| !is_dart_app && languages::is_typed(path));
+        let shown = places("changed", &typed);
+        lines.extend(shown.map(|shown| format!("{START}tests: {name}, {shown}")));
         let what = judged(&files);
         let shown = places("changed", &files);
         lines.extend(shown.map(|shown| format!("{START}{what}: {name}, {shown}")));

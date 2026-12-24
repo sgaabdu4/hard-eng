@@ -23,6 +23,7 @@ pub const SECRETS: &str = "secrets";
 pub const PACKAGES: &str = "packages";
 pub const PY_FORMAT: &str = "py-format";
 pub const PY_LINT: &str = "py-lint";
+pub const PY_TYPES: &str = "py-types";
 pub const WORKFLOWS: &str = "workflows";
 pub const SHELL: &str = "shell";
 pub const TEST: &str = "js-test";
@@ -35,7 +36,7 @@ pub const STAGE_HOST: &str = "stage";
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE
-        | PY_FORMAT | PY_LINT | WORKFLOWS | SHELL => Some(CHECK_HOST),
+        | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL => Some(CHECK_HOST),
         TEST | COVERED => Some(VERIFY_HOST),
         _ => None,
     }
@@ -76,6 +77,7 @@ pub(crate) fn planned(
         (PACKAGES, supply::has_package_file(changes)),
         (PY_FORMAT, others.contains(&PY_FORMAT)),
         (PY_LINT, others.contains(&PY_LINT)),
+        (PY_TYPES, others.contains(&PY_TYPES)),
         (WORKFLOWS, others.contains(&WORKFLOWS)),
         (SHELL, others.contains(&SHELL)),
         (TEST, has_tests),

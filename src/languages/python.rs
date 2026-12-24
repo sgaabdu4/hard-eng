@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 
 pub(super) const TOOL: &str = "ruff";
 const SETTINGS: &str = include_str!("python-settings.toml");
-const MANIFEST: &str = "pyproject.toml";
-const PINNED: &str = ".python-version";
+pub(super) const MANIFEST: &str = "pyproject.toml";
+pub(super) const PINNED: &str = ".python-version";
 pub(super) const IMPORT_ORDER: &str = "I001";
 const SORT_IMPORTS: [&str; 4] = ["check", "--fix-only", "--ignore-noqa", "--select=I001"];
 
@@ -22,9 +22,9 @@ pub(super) fn is_source(path: &str) -> bool {
 
 /// The lowest Python that a folder names, as the lines of a `pyproject.toml` that Ruff reads.
 #[derive(Default)]
-struct Lowest {
-    project: Option<String>,
-    ruff: Option<String>,
+pub(super) struct Lowest {
+    pub(super) project: Option<String>,
+    pub(super) ruff: Option<String>,
 }
 
 impl Lowest {
@@ -91,7 +91,7 @@ fn pinned_in(root: &Path, folder: &str) -> Option<Lowest> {
 }
 
 /// A `pyproject.toml` on the way up wins over each `.python-version`, which names the version of one machine.
-fn lowest(root: &Path, folder: &str) -> Result<Lowest, String> {
+pub(super) fn lowest(root: &Path, folder: &str) -> Result<Lowest, String> {
     for folder in above(folder) {
         if let Some(found) = named_in(root, folder)? {
             return Ok(found);
@@ -106,7 +106,7 @@ fn above(folder: &str) -> impl Iterator<Item = &str> {
 }
 
 /// The files of each Python project: the nearest folder that names a Python, or the root.
-fn projects(root: &Path, files: &[String]) -> BTreeMap<String, Vec<String>> {
+pub(super) fn projects(root: &Path, files: &[String]) -> BTreeMap<String, Vec<String>> {
     let mut found: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for file in files {
         let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
