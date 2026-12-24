@@ -485,6 +485,125 @@ def test_a_plain_import_hides_no_missing_template(tmp_path: Path, head: str) -> 
     assert found(tmp_path / "app", files) == [SAYS.format(PAGE, "PageFrame")]
 
 
+AUTH = part("AuthLayout", "<main />")
+USE_AUTH = 'import { AuthLayout } from "@/components/ui/AuthLayout";\n'
+OTHER_FRAMES = {
+    "a-part-that-is-a-layout": {
+        PAGE: page("<AuthLayout><p>Two</p></AuthLayout>", USE_AUTH),
+        f"{UI}AuthLayout.tsx": AUTH,
+    },
+    "a-shell-in-the-layout-of-the-app": {
+        PAGE: page("<p>Two</p>"),
+        "app/layout.tsx": page(
+            "<AppShell />", 'import { AppShell } from "@/components/ui/AppShell";\n'
+        ),
+        f"{UI}AppShell.tsx": part("AppShell", "<main />"),
+    },
+    "a-part-in-a-layouts-folder": {
+        PAGE: page(
+            "<Centered />",
+            'import { Centered } from "@/components/ui/layouts/Centered";\n',
+        ),
+        f"{UI}layouts/Centered.tsx": part("Centered", "<main />"),
+    },
+}
+
+
+@pytest.mark.parametrize("files", OTHER_FRAMES.values(), ids=OTHER_FRAMES.keys())
+def test_a_page_in_another_layout_of_the_library_passes(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    """The list of parts gives `AuthLayout` the layer `atom`, so the layer alone would refuse a page that has its frame."""
+    assert found(tmp_path / "app", files) == []
+
+
+NEAR_LAYOUT = {
+    "a-word-at-the-start": page(
+        "<LayoutGrid />", 'import { LayoutGrid } from "@/components/ui/LayoutGrid";\n'
+    ),
+    "an-icon-of-a-shell": page(
+        "<ShellIcon />", 'import { ShellIcon } from "@/components/ui/ShellIcon";\n'
+    ),
+    "a-card-of-a-template": page(
+        "<TemplateCard />",
+        'import { TemplateCard } from "@/components/ui/TemplateCard";\n',
+    ),
+    "a-header-in-a-layout-folder": page(
+        "<Header />", 'import { Header } from "@/components/ui/layout/Header";\n'
+    ),
+    "a-layout-that-is-only-imported": page("<p>Two</p>", USE_AUTH),
+    "a-layout-in-a-comment": page("<p>{/* <AuthLayout> */}</p>"),
+    "a-layout-in-a-line-comment": "// AuthLayout\n" + page("<p>Two</p>"),
+    "a-type-of-a-layout": page(
+        "<p>Two</p>", 'import type { AuthLayout } from "@/components/ui/AuthLayout";\n'
+    ),
+    "a-local-part-with-that-name": "const AuthLayout = () => <main />;\n"
+    "export default AuthLayout;\n",
+    "a-layout-of-the-app": page(
+        "<ShopLayout />", 'import { ShopLayout } from "@/lib/ShopLayout";\n'
+    ),
+}
+
+
+@pytest.mark.parametrize("text", NEAR_LAYOUT.values(), ids=NEAR_LAYOUT.keys())
+def test_a_part_that_is_near_a_layout_hides_no_missing_template(
+    tmp_path: Path, text: str
+) -> None:
+    names = ("LayoutGrid", "ShellIcon", "TemplateCard", "layout/Header")
+    files = {f"{UI}{name}.tsx": part(name.rpartition("/")[2]) for name in names}
+    files |= {
+        f"{UI}AuthLayout.tsx": AUTH,
+        "lib/ShopLayout.tsx": part("ShopLayout", "<main />"),
+    }
+    assert found(tmp_path / "app", files | {PAGE: text}) == [
+        SAYS.format(PAGE, "PageFrame")
+    ]
+
+
+SHOP = "apps/shop/app/page.tsx"
+PACKAGES = {
+    "package.json": '{"name": "all"}',
+    FRAME: "",
+    "apps/shop/package.json": NEXT.replace('"swr"', '"@acme/kit"'),
+    "packages/kit/package.json": '{"name": "@acme/kit"}',
+    "packages/kit/src/page-frame.tsx": "export default function PageFrame() {\n  return <main />;\n}\n",
+    "packages/kit/src/row/index.ts": 'export { default } from "./Row";\n',
+    "packages/kit/src/row/Row.tsx": "export default function Row() {\n  return <p />;\n}\n",
+    "packages/kit/src/other.tsx": part("View"),
+    "packages/kit/src/bill.tsx": 'import PageFrame from "./page-frame";\n'
+    "export const { View } = make(() => <PageFrame />);\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("line", "right"),
+    [
+        ('import View from "@acme/kit/page-frame";', True),
+        ('import { View } from "@acme/kit/bill";', True),
+        ('import View from "@acme/kit";', True),
+        ('import View from "@acme/kit/row";', False),
+        ('import { View } from "@acme/kit/other";', False),
+    ],
+)
+def test_the_path_of_an_import_shows_the_file_of_another_package(
+    tmp_path: Path, line: str, right: bool
+) -> None:
+    """One `export { default }` in a package was read as the default export of each of its files."""
+    files = PACKAGES | {SHOP: page("<div><View /></div>", f"{line}\n")}
+    says = [] if right else [SAYS.format(SHOP, "PageFrame")]
+    assert found(tmp_path / "app", files, ["packages/kit/*"]) == says
+
+
+@pytest.mark.parametrize("mark", ["<!-- <PageFrame> comes later -->", "<!-- a -->"])
+def test_a_template_in_a_markup_comment_is_no_use(tmp_path: Path, mark: str) -> None:
+    name = "src/routes/billing/+page.svelte"
+    head = f"<script>\n  {IMPORT_FRAME}</script>\n{mark}\n"
+    bare = {name: f"{head}<p>Two</p>\n<!-- PageFrame -->\n"}
+    assert found(tmp_path / "a", bare) == [SAYS.format(name, "PageFrame")]
+    uses = {name: f"{head}<PageFrame />\n<!-- never closed\n"}
+    assert found(tmp_path / "b", uses) == []
+
+
 def test_a_long_chain_of_files_is_read_to_its_end(tmp_path: Path) -> None:
     """A chain of 1,500 imports is longer than Python's limit for recursion."""
     chain = {

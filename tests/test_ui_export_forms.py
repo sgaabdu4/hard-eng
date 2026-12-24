@@ -111,3 +111,16 @@ def test_a_new_part_in_an_export_form_needs_a_yes(tmp_path: Path, export: str) -
     said = findings(root)
     assert [line for line in said if "Button" in line] == []
     assert any(line.startswith(SPINNER) and "PromoSpinner" in line for line in said)
+
+
+@pytest.mark.parametrize(
+    "export", ["export { PromoSpinner }\n", "export default PromoSpinner\n"]
+)
+def test_a_part_of_the_base_with_windows_line_ends_is_no_new_part(
+    tmp_path: Path, export: str
+) -> None:
+    """Git gives the base with its own line ends, and the file on disk is read without them."""
+    root = project(tmp_path, {SPINNER: (SPIN + export).replace("\n", "\r\n")})
+    write(root, {SPINNER: SPIN.replace("<i", "<b") + export})
+    commit(root, "part")
+    assert findings(root) == []
