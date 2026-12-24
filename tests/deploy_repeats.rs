@@ -67,7 +67,11 @@ fn a_release_request_gets_no_second_deploy_to_the_same_place() {
     ];
     for (triggers, condition, wanted) in rows {
         let text = ship(triggers, condition);
-        assert_eq!(said(&[(WORKFLOW, &text)], Some("develop")), wanted, "{text}");
+        assert_eq!(
+            said(&[(WORKFLOW, &text)], Some("develop")),
+            wanted,
+            "{text}"
+        );
         assert_eq!(said(&[(WORKFLOW, &text)], Some("main")), [""; 0], "{text}");
         assert_eq!(said(&[(WORKFLOW, &text)], None), [""; 0], "{text}");
     }

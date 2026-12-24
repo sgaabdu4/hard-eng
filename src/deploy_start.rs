@@ -4,15 +4,18 @@ mod expr;
 mod github;
 mod gitlab;
 mod names;
+mod repeats;
 mod together;
 
 use expr::{Can, UNKNOWN, Value};
+use repeats::{Flow, Goes};
 use std::collections::{BTreeMap, BTreeSet};
 use together::Mixed;
 
 pub const BY_REQUEST: &str = "production-deploy-by-request";
 pub const BY_BRANCH: &str = "production-deploy-by-branch";
 pub const MIXED: &str = "deploy-runs-mix";
+pub const REPEATED: &str = "deploy-repeats";
 pub(crate) const GITLAB_FILE: &str = ".gitlab-ci.yml";
 const WORKFLOWS: &str = ".github/workflows/";
 const LARGEST: usize = 1 << 20;
@@ -217,6 +220,7 @@ struct Deploys {
     defaults: usize,
     /// Runs of a file that are in the way of each other.
     mixed: Vec<(String, Mixed)>,
+    goes: Vec<Goes>,
     apart: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -322,9 +326,16 @@ pub fn judge(project: &Project<'_>) -> Judged {
             }
         }
     }
-    judged.weigh(project, github::deploys(project, &read));
+    let mut deploys = vec![github::deploys(project, &read)];
     if let Some(pipeline) = read.get(GITLAB_FILE) {
-        judged.weigh(project, gitlab::deploys(project, pipeline));
+        deploys.push(gitlab::deploys(project, pipeline));
+    }
+    for mut deploys in deploys {
+        if let Some(flow) = Flow::of(project) {
+            let goes = std::mem::take(&mut deploys.goes);
+            deploys.mixed.extend(flow.found(goes));
+        }
+        judged.weigh(project, deploys);
     }
     judged
 }
@@ -335,10 +346,10 @@ impl Judged {
         for (file, one) in deploys.mixed {
             let text = project.texts.get(&file).map_or("", String::as_str);
             let found = Found {
-                line: line_of(text, &one.job, true),
+                line: line_of(text, &one.job, file != GITLAB_FILE),
                 by: one.by,
                 job: one.job,
-                rule: MIXED,
+                rule: one.rule,
                 file,
             };
             if one.is_sure {
@@ -418,6 +429,11 @@ fn narrow(found: &mut BTreeSet<Found>) {
 }
 
 impl Found {
+    /// If `by` holds the whole sentence.
+    pub(crate) fn is_told(&self) -> bool {
+        [MIXED, REPEATED].contains(&self.rule)
+    }
+
     fn is_push(&self) -> bool {
         self.by.starts_with("a push to ")
     }

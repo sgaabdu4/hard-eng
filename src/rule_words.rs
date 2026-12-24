@@ -10,6 +10,10 @@ const RULES: &[(&str, &str)] = &[
         "the journey writes through the backend. Do this step in the page, or move it to the setup",
     ),
     (
+        "deploy-repeats",
+        "the push of this commit already deployed there. Leave the job out for a request that comes from the work branch, for example with `github.head_ref != 'develop'`",
+    ),
+    (
         "deploy-runs-mix",
         "two runs of this workflow are in the way of each other, so a test can read the deploy of another run. Give the whole workflow one `concurrency` group for all runs that deploy here, with `cancel-in-progress: false`",
     ),

@@ -170,7 +170,7 @@ impl Before {
 impl Weighed {
     pub(crate) fn notes(&self) -> Vec<String> {
         let refused = self.new.iter().map(|one| {
-            if one.rule == deploy_start::MIXED {
+            if one.is_told() {
                 return format!("{}: job `{}`: {}", one.file, one.job, one.by);
             }
             format!(
@@ -179,7 +179,7 @@ impl Weighed {
             )
         });
         let unknown = self.unknown.iter().map(|one| {
-            if one.rule == deploy_start::MIXED {
+            if one.is_told() {
                 let (file, job, by) = (&one.file, &one.job, &one.by);
                 return format!("{file}: not known for job `{job}` if {by}");
             }
