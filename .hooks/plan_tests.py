@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import cast
 
-from plan_parent import PlanFaults, outside_code, read_plan, without_code
+from plan_parent import PlanFaults, read_plan, without_code
 from plans import (
     CHECKBOX_REST,
     TEST_REFERENCE,
@@ -45,9 +45,10 @@ def acceptance_rows(content: str) -> list[tuple[int, list[tuple[str, str]]]]:
     ]
 
 
-ROW_MARKS = tuple(
-    f"{bullet} [{tick}]" for bullet in "-*+" for tick in ("", " ", "x", "X")
+SECOND_MARK = re.compile(
+    r"(?:[-*+]|(?<![\w.])\d{1,9}[.)])[ \t\xa0]+\[[ \t\xa0]*[xX~]?[ \t\xa0]*\]"
 )
+BLOCK_START = re.compile(r"\s*(?:[-*+]\s|\d{1,9}[.)]\s|#|\|)")
 
 
 def _outside_spans(text: str) -> str:
@@ -65,14 +66,19 @@ def _outside_spans(text: str) -> str:
 
 
 def joined_row_errors(content: str) -> list[str]:
-    """A checkbox row whose own text holds a second row mark: the readers see one row there, so the second is never judged."""
-    return [
-        f"line {number} holds a second row mark inside a row, so that row is not "
-        f"judged; put each row on its own line: {line.strip()[:80]}"
-        for number, line in outside_code(content)
-        if (row := CHECKBOX_REST.match(line))
-        and any(mark in _outside_spans(row[1]) for mark in ROW_MARKS)
-    ]
+    """A checkbox row, or a line that wraps from it, that holds a second row mark: the readers see one row there, so the second is never judged. Lines in code blocks count, as the row readers read them."""
+    errors = []
+    in_row = False
+    for number, line in enumerate(content.split("\n"), 1):
+        row = CHECKBOX_REST.match(line)
+        in_row = bool(row or (in_row and line.strip() and not BLOCK_START.match(line)))
+        if in_row and SECOND_MARK.search(_outside_spans(row[1] if row else line)):
+            errors.append(
+                f"line {number} holds a second row mark inside a row, so that row is "
+                "not judged; put each row on its own line (a mark that is only text "
+                f"goes in backticks): {line.strip()[:80]}"
+            )
+    return errors
 
 
 def repo_paths(root: Path, text: str) -> set[str]:
