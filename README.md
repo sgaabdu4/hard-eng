@@ -464,7 +464,7 @@ A tool can put files for coding agents into a project, such as the scripts of a 
 
 The format, lint, type, switch-off and rule jobs do not judge them, `verify` owes no test and no covered line for them, `setup` does not write them, and the search for dead code and the risk score leave them out. The secret scan and the package check still read them. They are not left out in silence: `check` and `verify` name the changed ones in one line with their count and the first name, and `whole` counts them as judged in part.
 
-A source of the project that imports such a file still compiles. A project whose only JavaScript files are such files has no JavaScript package. When a change takes a source of the project away and brings such files, they still count as code where the program asks whether code is left, so a move into these folders loses no test in silence.
+A source of the project that imports such a file still compiles. A project whose only JavaScript files are such files has no JavaScript package. When a change takes a source of the project away and brings new such files, they still count as code where the program asks whether code is left, so a move into these folders loses no test in silence.
 
 ## Test settings of a project
 

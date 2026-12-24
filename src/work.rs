@@ -229,7 +229,7 @@ impl Loaded {
 
     /// The project is one package and its last source file is gone, also from the disk, where Git can ignore it.
     pub(crate) fn is_emptied(&self) -> bool {
-        let moved = foreign::moved(&self.root, &self.changes);
+        let moved = foreign::moved(&self.root, &self.changes, &self.base_files);
         let is_left = |file: &str| is_own_source(&self.root, file) || moved.contains(file);
         self.head_packages.contains(graph::ONE_PACKAGE)
             && !self.listed.iter().any(|file| is_left(file))
@@ -281,7 +281,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         });
     }
     refuse_unsure(&pick)?;
-    refuse_orphans(&root, &head_packages, &base_packages, &changes)?;
+    let moved = foreign::moved(&root, &changes, &base_files);
+    refuse_orphans(&root, &head_packages, &base_packages, &moved)?;
     let untyped = unjudged::untyped(&unjudged::Project {
         root: &root,
         pick: &pick,
@@ -494,7 +495,7 @@ fn holds_package(
     base_files: &[String],
     changes: &[Change],
 ) -> Result<bool, CheckError> {
-    let moved = foreign::moved(root, changes);
+    let moved = foreign::moved(root, changes, base_files);
     let is_code = |file: &str| is_own_source(root, file) || moved.contains(file);
     let had = |file: &str| base_files.iter().any(|one| one == file);
     let has_dart = is_left(root, listed, base_files, is_dart);
@@ -558,9 +559,8 @@ fn refuse_orphans(
     root: &Path,
     head: &BTreeSet<String>,
     base: &BTreeSet<String>,
-    changes: &[Change],
+    moved: &BTreeSet<&str>,
 ) -> Result<(), CheckError> {
-    let moved = foreign::moved(root, changes);
     for dir in base.difference(head) {
         if dir == graph::ONE_PACKAGE {
             let left = git::tree_files(root, dir)?.into_iter().find(|file| {

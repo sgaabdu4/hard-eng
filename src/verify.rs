@@ -212,7 +212,7 @@ fn lost_with_the_shape(
         let owner = graph::owner(folders.iter(), file);
         !played.contains(file) && owner.is_some_and(|dir| is_counted_test(&loaded.root, dir, file))
     });
-    let moved = foreign::moved(&loaded.root, &loaded.changes);
+    let moved = foreign::moved(&loaded.root, &loaded.changes, &loaded.base_files);
     let is_counted = |dir: &str, file: &str| is_counted_test(&loaded.root, dir, file);
     let is_code = |file: &str| work::is_own_source(&loaded.root, file) || moved.contains(file);
     let is_lost = |dir: &&String| {
