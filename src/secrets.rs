@@ -1,4 +1,5 @@
 use crate::address;
+use crate::first_scan;
 use crate::git::{self, Added};
 use crate::plain;
 use crate::private::PrivateFolder;
@@ -12,7 +13,7 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus, Stdio};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 use zip::ZipArchive;
 
@@ -45,7 +46,7 @@ const RULES_FILE: &str = "rules.yml";
 const ADDRESS: &str = "betterleaks.generic-credential-uri";
 const KEY_STORE: &str = "hard-eng.pkcs12-file";
 const DATABASE: &str = "hard-eng.database-address";
-const FLAGS: [&str; 14] = [
+const FLAGS: [&str; 12] = [
     "scan",
     "--no-validate",
     "--no-update-check",
@@ -58,9 +59,9 @@ const FLAGS: [&str; 14] = [
     "--confidence=low",
     "--redact",
     "--format=sarif",
-    "--output=report.sarif",
-    "--rules-path=rules.yml",
 ];
+const ALL_RULES: [&str; 1] = ["--output=report.sarif"];
+const OWN_RULES: &str = "--rules-path=rules.yml";
 
 // Each rule that looks for a second part some lines away, with that number of lines. The scanner
 // names only the line of the first part, and the part that it does not name can be the secret.
@@ -242,6 +243,30 @@ fn outcome(places: Places) -> Outcome {
 }
 
 fn judged(text: &str, exit: Option<i32>, files: &[File], copies: &Path) -> Result<Places, String> {
+    let results = results(text, exit, files)?;
+    places(&results, files, copies, window)
+}
+
+/// Whether the first scan names a candidate that the rules with their filters must judge.
+fn has_candidate(
+    text: &str,
+    exit: Option<i32>,
+    files: &[File],
+    copies: &Path,
+) -> Result<bool, String> {
+    let results = results(text, exit, files)?;
+    if results
+        .iter()
+        .any(|finding| finding.rule_id != first_scan::GENERIC)
+    {
+        return Ok(true);
+    }
+    let near = places(&results, files, copies, |_| first_scan::GENERIC_LINES)?;
+    Ok(!near.is_empty())
+}
+
+/// What the scanner found, when its report proves that it read each copy.
+fn results(text: &str, exit: Option<i32>, files: &[File]) -> Result<Vec<Finding>, String> {
     let code = exit.ok_or("the secret scanner ended with no exit code")?;
     if code != 0 && code != FOUND_EXIT {
         return Err(format!("the secret scanner failed with exit code {code}"));
@@ -252,9 +277,8 @@ fn judged(text: &str, exit: Option<i32>, files: &[File], copies: &Path) -> Resul
     if report.version != "2.1.0" {
         return Err("the secret scanner report has an unknown SARIF version".into());
     }
-    let [run] = report.runs.as_slice() else {
-        return Err("the secret scanner report does not hold one run".into());
-    };
+    let [run] = <[Run; 1]>::try_from(report.runs)
+        .map_err(|_| "the secret scanner report does not hold one run".to_owned())?;
     if run.tool.driver.semantic_version != VERSION {
         return Err(format!(
             "the secret scanner is not version {VERSION}, whose rules the program knows"
@@ -264,7 +288,13 @@ fn judged(text: &str, exit: Option<i32>, files: &[File], copies: &Path) -> Resul
         return Err("the exit code of the secret scanner and its report disagree".into());
     }
     proved(&run.properties.repository_audit, &run.results, files)?;
-    places(&run.results, files, copies)
+    Ok(run.results)
+}
+
+/// How far from its line a rule looks for the second part of a secret.
+fn window(rule: &str) -> u32 {
+    let window = WINDOWS.iter().find(|(name, _)| *name == rule);
+    window.map_or(0, |(_, lines)| *lines)
 }
 
 fn proved(audit: &Audit, results: &[Finding], files: &[File]) -> Result<(), String> {
@@ -369,7 +399,12 @@ fn addresses<'a>(results: &'a [Finding], copies: &Path) -> BTreeMap<(&'a str, u3
     lines
 }
 
-fn places(results: &[Finding], files: &[File], copies: &Path) -> Result<Places, String> {
+fn places(
+    results: &[Finding],
+    files: &[File],
+    copies: &Path,
+    window: impl Fn(&str) -> u32,
+) -> Result<Places, String> {
     let addresses = addresses(results, copies);
     let is_local = |place: &Place| {
         let region = &place.physical_location.region;
@@ -404,8 +439,7 @@ fn places(results: &[Finding], files: &[File], copies: &Path) -> Result<Places, 
         let line = match &file.added {
             // The scanner gives line 0 where it counts no lines.
             Some(added) if start > 0 => {
-                let window = WINDOWS.iter().find(|(name, _)| *name == rule);
-                let window = window.map_or(0, |(_, lines)| *lines);
+                let window = window(rule);
                 let near = start.saturating_sub(window)..=end.saturating_add(window);
                 if let Some(line) = added.range(start..=end).next() {
                     Some(*line)
@@ -431,11 +465,23 @@ pub fn rules_hash() -> String {
 pub const TIME_LIMIT: Duration = Duration::from_secs(300);
 
 pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outcome {
-    scan_by(root, added, |folder, args| {
-        let mut command = work::tool_command(scanner, folder);
-        within(command.args(args), limit).map(|status| status.code())
-    })
+    scan_by(
+        root,
+        added,
+        || first_scan::rules(scanner, None, output),
+        |folder, args| {
+            let mut command = work::tool_command(scanner, folder);
+            within(command.args(args), limit).map(|status| status.code())
+        },
+    )
     .0
+}
+
+fn output(mut command: Command) -> Result<Output, String> {
+    command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|error| format!("the secret scanner cannot start: {}", error.kind()))
 }
 
 /// The folder of the compiled rules. They belong to one set of rules and one scanner program.
@@ -466,16 +512,22 @@ pub(crate) fn rules_flag(folder: &Path) -> OsString {
 pub(crate) fn compile_rules(scanner: &Path) -> Result<(), String> {
     let data = crate::tools::data_dir_from_env().map_err(|error| error.to_string())?;
     let folder = rules_folder(&data, scanner);
+    let first = first_scan::rules(scanner, Some(&folder), output)?;
     if has_rules(&folder) {
         return Ok(());
     }
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-rules")
         .map_err(|error| format!("there is no folder for the rules: {error}"))?;
     write(temp.path(), RULES_FILE, RULES.as_bytes())?;
+    write(temp.path(), first_scan::RULES_FILE, &first)?;
     write(temp.path(), "n/0", b"a\n")?;
-    let mut command = work::tool_command(scanner, temp.path());
-    command.args(FLAGS).arg("./n").arg(rules_flag(&folder));
-    within(&mut command, TIME_LIMIT)?;
+    // Both scans use the same compiled patterns. The second start is short, and it compiles them
+    // too if a scanner ever tells the two sets apart.
+    for own in [&ALL_RULES[..], &first_scan::FLAGS] {
+        let mut command = work::tool_command(scanner, temp.path());
+        command.args(FLAGS).args(own).arg(OWN_RULES);
+        within(command.arg("./n").arg(rules_flag(&folder)), TIME_LIMIT)?;
+    }
     if has_rules(&folder) {
         return Ok(());
     }
@@ -485,14 +537,15 @@ pub(crate) fn compile_rules(scanner: &Path) -> Result<(), String> {
     ))
 }
 
-/// `start` starts the scanner in the folder with the arguments and gives its exit code. The second
-/// value is the number of copies that it read.
+/// `first` gives the rules of the first scan. `start` starts the scanner in the folder with the
+/// arguments and gives its exit code. The second value is the number of copies that it read.
 pub(crate) fn scan_by(
     root: &Path,
     added: &Added,
-    start: impl FnOnce(&Path, &[OsString]) -> Result<Option<i32>, String>,
+    first: impl FnOnce() -> Result<Vec<u8>, String>,
+    start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> (Outcome, usize) {
-    match scanned(root, added, start) {
+    match scanned(root, added, first, start) {
         Ok((places, count)) => (outcome(places), count),
         Err(why) => (Outcome::Invalid(why), 0),
     }
@@ -502,7 +555,8 @@ pub(crate) fn scan_by(
 fn scanned(
     root: &Path,
     added: &Added,
-    start: impl FnOnce(&Path, &[OsString]) -> Result<Option<i32>, String>,
+    first: impl FnOnce() -> Result<Vec<u8>, String>,
+    mut start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> Result<(Places, usize), String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
@@ -511,16 +565,28 @@ fn scanned(
         return Ok((Places::new(), 0));
     }
     write(temp.path(), RULES_FILE, RULES.as_bytes())?;
-    let mut args = work::os(&FLAGS);
-    args.push(OsString::from("./n"));
-    for name in ["p", "m", "q"] {
-        if temp.path().join(name).is_dir() {
-            args.push(OsString::from(format!("./{name}")));
+    write(temp.path(), first_scan::RULES_FILE, &first()?)?;
+    let mut scan = |own: &[&str], report: &str| {
+        let mut args = work::os(&FLAGS);
+        args.extend(work::os(own));
+        args.push(OsString::from(OWN_RULES));
+        args.push(OsString::from("./n"));
+        for name in ["p", "m", "q"] {
+            if temp.path().join(name).is_dir() {
+                args.push(OsString::from(format!("./{name}")));
+            }
         }
-    }
-    let code = start(temp.path(), &args)?;
-    let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
-    let mut places = judged(&report, code, &files, temp.path())?;
+        let code = start(temp.path(), &args)?;
+        let report = fs::read_to_string(temp.path().join(report)).unwrap_or_default();
+        Ok::<_, String>((report, code))
+    };
+    let (report, code) = scan(&first_scan::FLAGS, first_scan::REPORT)?;
+    let mut places = if has_candidate(&report, code, &files, temp.path())? {
+        let (report, code) = scan(&ALL_RULES, REPORT)?;
+        judged(&report, code, &files, temp.path())?
+    } else {
+        Places::new()
+    };
     for (file, line, rule) in own {
         // The scanner names most of these addresses too, by a rule of its own.
         let is_named = places.iter().any(|one| one.0 == file && one.1 == line);
