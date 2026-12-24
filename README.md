@@ -610,6 +610,18 @@ The generated comparison uses `git diff -U0 --no-renames` against a test-only st
 - With `--browser` and a digest of each app, the captures are kept for the next run. A changed byte in the folder of the browser, in the tool, in this program or in an app makes them void. A browser file that only starts a browser in another folder does not tell when that browser changes.
 - The browser starts with empty settings, so the user's own agent-browser settings do not count.
 
+## Dead code, copies and complexity
+
+`fallow::run` and `fallow::read` find unused files, exports and packages, copied code and functions that are too complex. The tool is [Fallow](https://github.com/fallow-rs/fallow) 3.59.1, pinned in `tools.lock.json`. No check starts it yet.
+
+It judges the whole project and needs no test result. The program gives it settings of its own, so no Fallow settings of the project count. It also switches off the reports that Fallow sends and its search for updates. The report counts only when all of this is true:
+
+- Each JavaScript and TypeScript file was read. A file that Fallow leaves out is the finding `fallow/not-read`.
+- The two reports of the same run hold the same findings.
+- Fallow names no file that it could not read and no part that it had to guess. If it does, the check is not proved, and the answer names the file and the next step.
+
+Three things of a project can still hide a finding from Fallow, so each is a finding itself: a `fallow-ignore` comment, a plugin (`fallow-plugin-*` in the root, or a file in `.fallow/plugins`) and an `.ignore` file that hides a source file. A copy inside a generated file is no finding. The caller says which files are generated.
+
 ## Dart tests, coverage and format
 
 No command calls these parts yet. They are readers and process starts for the Dart form of `verify` and `check`. Each start gives `--suppress-analytics`, because Dart otherwise writes a client id and four more files to `~/.dart-tool`.

@@ -39,6 +39,25 @@
         }
       }
     },
+    "fallow": {
+      "version": "3.59.1",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://registry.npmjs.org/@fallow-cli/linux-x64-gnu/-/linux-x64-gnu-3.59.1.tgz",
+          "sha256": "8f3e5d976fd05ca49a21481822552fe5c28a3f6f33ff348be25ec7de309968b5",
+          "root": "package/",
+          "binary": "fallow",
+          "content_sha256": "9e204575d836df337bfba15d8cb30d67e9b9e154e526c2107db801abc93ea049"
+        },
+        "darwin-arm64": {
+          "url": "https://registry.npmjs.org/@fallow-cli/darwin-arm64/-/darwin-arm64-3.59.1.tgz",
+          "sha256": "031338184e4e10e0cc1948215d9a0161dea9b3dc5ddb7dc24616f5b42614ed2d",
+          "root": "package/",
+          "binary": "fallow",
+          "content_sha256": "82d4792f0f39b61a5ba12ce8fc1fd911cf4596299fbdd84d839390d0323d2863"
+        }
+      }
+    },
     "kingfisher": {
       "version": "2.23.0",
       "platforms": {
