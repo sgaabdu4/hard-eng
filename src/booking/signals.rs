@@ -108,6 +108,13 @@ fn listen() -> io::Result<()> {
         .copied()
 }
 
+pub(super) fn kill_groups() {
+    for (&group, sent) in &mut active().groups {
+        let _ = killpg(Pid::from_raw(group), Signal::SIGKILL);
+        *sent = true;
+    }
+}
+
 pub(crate) struct Hashing(());
 
 impl Hashing {

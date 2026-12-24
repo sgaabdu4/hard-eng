@@ -170,9 +170,10 @@ fn tree(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
     Ok(found)
 }
 
+/// The two hook files with one form.
 const HOOK_FILES: [&str; 2] = [".claude/settings.json", ".codex/hooks.json"];
 
-/// The tree without the two hook files, and without a folder that holds only its hook file.
+/// The tree without the hook files, and without a folder that holds only its hook file.
 fn tree_beside_hooks(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
     let mut found = tree(root)?;
     for name in HOOK_FILES {
@@ -357,7 +358,7 @@ fn a_second_install_writes_nothing() -> Tested {
 }
 
 #[test]
-fn install_changes_no_file_but_the_two_rule_files_and_the_two_hook_files() -> Tested {
+fn install_changes_no_file_but_the_two_rule_files_and_the_hook_files() -> Tested {
     let root = scratch::scratch("install-nothing-else")?;
     for (name, text) in [
         ("AGENTS.md", "own line\n"),
@@ -1678,7 +1679,7 @@ const NEW_HOOKS: &str = r#"{
           {
             "type": "command",
             "command": "hard-eng hook",
-            "timeout": 600
+            "timeout": 20
           }
         ]
       }
@@ -1727,7 +1728,7 @@ const OWN_STOP: &str = r#"            {
                     {
                         "type": "command",
                         "command": "hard-eng hook",
-                        "timeout": 600
+                        "timeout": 20
                     }
                 ]
             }"#;
@@ -1746,7 +1747,7 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
     let other = r#"            {"hooks": [{"type": "command", "command": "echo hard-eng hook"}]}"#;
     let path = r#"            {"matcher": "Bash", "hooks": [{"type": "command", "command": "/opt/tools/hard-eng hook"}]}"#;
     let quoted = r#"            {"matcher": "*", "hooks": [{"type": "command", "command": "\"hard-eng\" hook"}]}"#;
-    let old = r#"            {"hooks": [{"type": "command", "command": "hard-eng hook", "timeout": 60}]}"#;
+    let old = r#"            {"hooks": [{"type": "command", "command": "hard-eng hook", "timeout": 600}]}"#;
     let spaced = r#"            {"hooks": [{"type": "command", "command": "\"/opt/my tools/hard-eng\" hook"}]}"#;
     let single = r#"            {"hooks": [{"type": "command", "command": "'/opt/my tools/hard-eng' 'hook'"}]}"#;
     let built =
@@ -1939,8 +1940,8 @@ fn a_hook_of_the_person_in_a_hooks_folder_is_not_the_older_program() -> Tested {
         installed(&root)?;
         let kept: serde_json::Value = serde_json::from_str(&read(&root, ".claude/settings.json")?)?;
         assert_eq!(
-            kept.pointer("/hooks/SessionStart"),
-            text.pointer("/hooks/SessionStart")
+            kept.pointer("/hooks/SessionStart/0"),
+            text.pointer("/hooks/SessionStart/0")
         );
     }
     Ok(())

@@ -2,6 +2,7 @@ mod event;
 mod state;
 
 use crate::analyzer;
+use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::START;
@@ -15,6 +16,12 @@ use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+/// How long a turn end waits for its check.
+pub(crate) const LIMIT: Duration = Duration::from_secs(10);
 
 type Check = fn(PathBuf, String) -> Result<Summary, String>;
 
@@ -279,7 +286,26 @@ struct Failure {
     blocks: bool,
 }
 
-fn failure(event: &Event, check: Check) -> Option<Failure> {
+/// The project and the base of a running check, for the words on a stopped one.
+#[derive(Clone, Default)]
+struct Progress(Arc<Mutex<(Option<PathBuf>, Option<String>)>>);
+
+impl Progress {
+    fn note(&self, root: &Path, base: Option<&str>) {
+        let mut seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        *seen = (Some(root.to_owned()), base.map(str::to_owned));
+    }
+
+    fn command(&self) -> String {
+        let seen = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let base = seen.1.as_deref().unwrap_or("<commit>");
+        let root = seen.0.as_ref().map(|root| git::shell_word(root));
+        let root = root.map(|root| format!(" --root {root}"));
+        format!("hard-eng check --base {base}{}", root.unwrap_or_default())
+    }
+}
+
+fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> {
     let root = match project(event) {
         Ok(root) => root,
         Err(why) => {
@@ -291,6 +317,7 @@ fn failure(event: &Event, check: Check) -> Option<Failure> {
             });
         }
     };
+    progress.note(&root, None);
     let tree = git::TreeHasher::new(&root).hash().ok();
     if let Some(work) = git::half_done(&root) {
         return Some(Failure {
@@ -341,6 +368,7 @@ fn failure(event: &Event, check: Check) -> Option<Failure> {
             });
         }
     };
+    progress.note(&root, Some(&base));
     let subject = Subject {
         root: &root,
         base: &base,
@@ -367,9 +395,30 @@ fn failure(event: &Event, check: Check) -> Option<Failure> {
 
 fn turn_end(event: Event, check: Check) -> Option<Reply> {
     let blocks = Slot::block(&event.session);
-    let Some(failure) = failure(&event, check) else {
-        blocks.forget();
-        return None;
+    let is_continued = event.is_continued;
+    let progress = Progress::default();
+    let (done, result) = mpsc::channel();
+    let seen = progress.clone();
+    let worker = std::thread::spawn(move || done.send(failure(&event, check, &seen)));
+    let failure = match result.recv_timeout(LIMIT) {
+        Ok(Some(failure)) => failure,
+        Ok(None) => {
+            blocks.forget();
+            return None;
+        }
+        Err(fault) => {
+            booking::stop_tools(|| worker.is_finished());
+            let what = match fault {
+                RecvTimeoutError::Timeout => {
+                    format!("did not finish in {} seconds", LIMIT.as_secs())
+                }
+                RecvTimeoutError::Disconnected => "ended with a fault of its own".into(),
+            };
+            return Some(Reply::Tell(format!(
+                "hard-eng check {what}, so nothing is known about this turn end. This is not a pass. Next step: run `{}`.",
+                progress.command()
+            )));
+        }
     };
     let first = failure.lines.first().map_or("", String::as_str);
     let repeated = blocks.read().as_ref() == Some(&failure.state);
@@ -377,7 +426,7 @@ fn turn_end(event: Event, check: Check) -> Option<Reply> {
     if !failure.blocks {
         return (!repeated).then(|| Reply::Tell(failure.lines.join("\n")));
     }
-    if repeated || !kept && event.is_continued {
+    if repeated || !kept && is_continued {
         if first == GONE {
             return Some(Reply::Tell(GONE.into()));
         }

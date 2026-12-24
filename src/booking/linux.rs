@@ -234,21 +234,37 @@ fn rss(pid: u32) -> u64 {
         .unwrap_or_default()
 }
 
+fn children(pid: u32) -> Vec<u32> {
+    let tasks = fs::read_dir(format!("/proc/{pid}/task"));
+    let lists = tasks
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|task| fs::read_to_string(task.path().join("children")).ok());
+    lists
+        .flat_map(|list| {
+            list.split_whitespace()
+                .filter_map(|pid| pid.parse().ok())
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
 pub(super) fn tree(pid: u32) -> u64 {
-    let mut sum = rss(pid);
-    if let Ok(tasks) = fs::read_dir(format!("/proc/{pid}/task")) {
-        for task in tasks.flatten() {
-            if let Ok(list) = fs::read_to_string(task.path().join("children")) {
-                for child in list
-                    .split_whitespace()
-                    .filter_map(|s| s.parse::<u32>().ok())
-                {
-                    sum += tree(child);
-                }
-            }
-        }
+    rss(pid) + children(pid).into_iter().map(tree).sum::<u64>()
+}
+
+pub(super) fn kill_children() {
+    let mut found = children(std::process::id());
+    let mut at = 0;
+    while let Some(&pid) = found.get(at) {
+        found.extend(children(pid));
+        at += 1;
     }
-    sum
+    for pid in found.into_iter().filter_map(|pid| i32::try_from(pid).ok()) {
+        let pid = nix::unistd::Pid::from_raw(pid);
+        let _ = nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL);
+    }
 }
 
 pub(super) fn sample() -> (u64, u64) {
