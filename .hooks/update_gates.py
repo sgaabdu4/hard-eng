@@ -525,7 +525,7 @@ def migrate_biome_configs(root: Path, configs: set[str], version: str) -> None:
 def biome_root_keys(text: str) -> int:
     import json
 
-    from project_files import JSONC, TRAILING_COMMA
+    from json_layout import JSONC, TRAILING_COMMA
 
     stripped = JSONC.sub(lambda match: match[1] or "", text)
     pairs = json.loads(TRAILING_COMMA.sub(r"\1", stripped), object_pairs_hook=list)

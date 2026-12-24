@@ -23,10 +23,8 @@ from project_files import (
     GIT_LISTING,
     KEPT,
     SOURCE_FILE,
-    biome_formatters,
     gate_input_names,
     group_locks,
-    json_text,
     keep,
     kept_text,
     parse_project_text,
@@ -49,19 +47,9 @@ BASE_FIRST = "A fix in tracked files goes on the base branch as its own commit, 
 WAITING_ASK = f"HE-DEBT-SHRINK-ONLY: the Hard Eng update marked {DEBT_FILE} as waiting; run `python3 .hooks/hard-eng.py adopt` and commit the file, which records the old findings and owes nothing in this PR"
 
 
-def json_layout(root: Path) -> tuple[str, int, int]:
-    """Read the root Biome config's JSON formatting, else use Prettier's defaults."""
-    for name in ("biome.json", "biome.jsonc"):
-        if (root / name).is_file():
-            formatter, own = biome_formatters(root / name, set())
-            options = {**formatter, **own}
-            tab = int(options.get("indentWidth", 2))
-            unit = "\t" if options.get("indentStyle", "tab") == "tab" else " " * tab
-            return unit, tab, int(options.get("lineWidth", 80))
-    return "  ", 2, 80
-
-
 def json_file(root: Path, value: object) -> str:
+    from json_layout import json_layout, json_text
+
     return json_text(value, json_layout(root)) + "\n"
 
 
