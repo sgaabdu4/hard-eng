@@ -1,13 +1,13 @@
 use super::shell::{self, CLOCK, Call, Loop, RUN_TIME, Reading, Rounds, Word, is_clock};
 use super::values;
-use super::{Refusal, SHELLS, program, shell_text, unwrap};
+use super::{Refusal, SHELLS, fed, program, shell_text, unwrap};
 
 /// The seconds from which one `sleep` is long, and those that a loop may wait.
 const LONG: f64 = 30.0;
 const LONG_LOOP: f64 = 60.0;
 /// The rounds of a list, and the seconds of a wait, that the text does not give.
-const UNKNOWN_ROUNDS: f64 = 30.0;
-const UNKNOWN_SECONDS: f64 = 5.0;
+pub(super) const UNKNOWN_ROUNDS: f64 = 30.0;
+pub(super) const UNKNOWN_SECONDS: f64 = 5.0;
 
 /// Refuses a wait that holds the turn of the agent.
 pub(super) fn refusal(command: &str) -> Option<Refusal> {
@@ -38,6 +38,13 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
                         continue;
                     }
                     inner.extend(started(&made));
+                    let mut waits = fed::waits(&made).into_iter();
+                    if let Some(refusal) = waits.find_map(|wait| {
+                        let rounds = wait.rounds * listed * times(wait.seconds);
+                        long_program(rounds, rounds * wait.seconds)
+                    }) {
+                        return Some(refusal);
+                    }
                     let inner = inner.into_iter();
                     texts.extend(inner.map(|text| (text, times(UNKNOWN_SECONDS))));
                     if let Some(slept) = slept(&reading, &made) {
@@ -61,6 +68,20 @@ pub(super) fn refusal(command: &str) -> Option<Refusal> {
         }
     }
     None
+}
+
+fn long_program(rounds: f64, total: f64) -> Option<Refusal> {
+    let what = "A wait in this program";
+    if rounds == 1.0 && total >= LONG {
+        return Some(long(what, "30 seconds or more", ""));
+    }
+    (rounds != 1.0 && total > LONG_LOOP).then(|| {
+        long(
+            what,
+            "more than 60 seconds",
+            ", or give it an end: `timeout 25 <command>`",
+        )
+    })
 }
 
 fn long(what: &str, time: &str, end: &str) -> Refusal {

@@ -27,7 +27,8 @@ impl Staging {
     }
 
     /// Takes the calls in the order of the text, each with the call that it was made from.
-    pub(super) fn see(&mut self, reading: &Reading, from: &Call, made: &Call) {
+    /// One that another program carries never shows that the text makes the repository.
+    pub(super) fn see(&mut self, reading: &Reading, from: &Call, made: &Call, is_carried: bool) {
         let mut call = made.clone();
         unwrap(&mut call, &mut Vec::new());
         let Some((first, words)) = call.words.split_first() else {
@@ -60,9 +61,10 @@ impl Staging {
                     subcommand
                 };
                 let rest = words.get(at + 1..).unwrap_or_default();
-                self.is_own |= matches!(subcommand, "init" | "clone")
+                let makes = matches!(subcommand, "init" | "clone")
                     || subcommand == "worktree"
                         && rest.first().is_some_and(|word| word.text == "add");
+                self.is_own |= makes && !is_carried;
                 if !(self.is_temporary || is_elsewhere || is_apart) && self.found.is_none() {
                     self.found = everything(subcommand, rest);
                 }
