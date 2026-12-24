@@ -145,16 +145,18 @@ fn is_woken(transcript: Option<&Path>) -> bool {
 
 fn session_start(event: &Event, is_new: bool) -> Option<String> {
     let root = project(event).ok()?;
-    let (tree, commit) = std::thread::scope(|scope| {
+    let (tree, commit, branch) = std::thread::scope(|scope| {
+        let branch = scope.spawn(|| base_branch(&root).ok().flatten());
         let commit = is_new.then(|| scope.spawn(|| git::resolve(&root, "HEAD").ok()));
         let tree = git::TreeHasher::new(&root).hash().ok();
-        (tree, commit.and_then(|commit| commit.join().ok().flatten()))
+        let commit = commit.and_then(|commit| commit.join().ok().flatten());
+        (tree, commit, branch.join().ok().flatten())
     });
     if is_new && let Some(tree) = &tree {
         let commit = commit.map(|commit| format!(" {commit}"));
         Slot::start(&event.session).keep(&format!("{tree}{}", commit.unwrap_or_default()));
     }
-    let base = match base_branch(&root).ok().flatten() {
+    let base = match branch {
         Some(branch) => format!("is `{branch}`"),
         None => "is not known".into(),
     };
