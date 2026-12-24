@@ -23,7 +23,7 @@ const TOOL: &str = "fallow";
 const EVIDENCE: &str = "dead-code.evidence.json";
 const MODULES: &str = "node_modules";
 /// Files that Fallow does not read.
-const WORDS: [&str; 2] = [".md", ".txt"];
+const UNREAD: [&str; 7] = [".dart", ".go", ".md", ".py", ".rs", ".sql", ".txt"];
 
 pub(crate) struct Run<'a> {
     pub(crate) root: &'a Path,
@@ -44,7 +44,7 @@ pub(crate) struct Run<'a> {
 /// A new export has a finding far from the change, so each file that Fallow can read counts.
 pub(crate) fn reads(changes: &[Change]) -> bool {
     changes.iter().any(|change| {
-        !has_modules_folder(&change.path) && !WORDS.iter().any(|end| change.path.ends_with(end))
+        !has_modules_folder(&change.path) && !UNREAD.iter().any(|end| change.path.ends_with(end))
     })
 }
 
@@ -100,9 +100,16 @@ pub(crate) fn run(run: &Run<'_>) -> Result<Answer, CheckError> {
                 let fresh = now.keys().cloned().collect();
                 return Ok(Ok((now, fresh)));
             }
-            let before = match at_base(run, start)? {
-                Ok(before) => before,
-                Err(why) => return Ok(Err(format!("the base cannot be judged: {why}"))),
+            let Ok(before) = at_base(run, start)? else {
+                // A repair of a base that Fallow cannot read must be able to pass.
+                let changed: BTreeSet<&str> = run
+                    .changes
+                    .iter()
+                    .map(|change| change.path.as_str())
+                    .collect();
+                let fresh = now.keys().filter(|place| changed.contains(&*place.0));
+                let fresh = fresh.cloned().collect();
+                return Ok(Ok((now, fresh)));
             };
             let files: BTreeSet<&str> = now.keys().map(|place| place.0.as_str()).collect();
             let moved = if run.changes.iter().any(|change| change.deleted) {
@@ -242,12 +249,11 @@ fn placed(run: &Run<'_>, report: &[u8]) -> Result<Job, CheckError> {
             rule: Some("rule".into()),
         }),
     });
-    let text = String::from_utf8_lossy(report).into_owned();
     Ok(Job {
         name: jobs::DEAD_CODE,
         outcome: report::read(&spec, Some(0), &evidence),
         skipped: false,
-        inputs: identity(run.root, jobs::DEAD_CODE, &[text], &[]),
+        inputs: identity(run.root, jobs::DEAD_CODE, &[sha256_hex(report)], &[]),
         evidence,
     })
 }

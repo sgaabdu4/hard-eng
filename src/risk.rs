@@ -72,7 +72,7 @@ type Named = BTreeSet<(String, Option<u32>, String, Option<String>)>;
 /// files, of the packages whose tests all ran, and `cover` is what these runs said. A judged file
 /// that `cover` does not hold was loaded by no test.
 pub fn read(answers: &Answers<'_>, judged: &BTreeSet<String>, cover: &Cover) -> Outcome {
-    scored(answers, judged, cover, |_, _, _| true).map_or_else(Outcome::Invalid, outcome)
+    scored(answers, judged, cover, |_, _, _| true, false).map_or_else(Outcome::Invalid, outcome)
 }
 
 fn outcome(places: Named) -> Outcome {
@@ -98,15 +98,19 @@ fn scored(
     judged: &BTreeSet<String>,
     cover: &Cover,
     keep: impl Fn(&str, u32, u32) -> bool,
+    installs_nothing: bool,
 ) -> Result<Named, String> {
     if !matches!(answers.code, Some(0 | 1)) {
         return Err("Fallow could not list the functions of the project".into());
     }
-    let report: Report = fallow::form(answers.functions)?;
+    let mut report: Report = fallow::form(answers.functions)?;
     if report.kind != "health" || report.version != VERSION {
         return Err(format!("the list of functions is not of Fallow {VERSION}"));
     }
-    fallow::all_read(&report.workspace_diagnostics)?;
+    // A judged file in such a folder is read, and the others change no function of it.
+    let others = |one: &Diagnostic| one.kind != fallow::HIDDEN_FOLDER;
+    report.workspace_diagnostics.retain(others);
+    fallow::all_read(&report.workspace_diagnostics, installs_nothing)?;
     let listed = fallow::listed(answers.listed, report.summary.files_analyzed)?;
     let functions: Vec<&Function> = report
         .findings
@@ -239,7 +243,8 @@ pub fn run(
     }
     let own = TempFolder::create("hard-eng-risk")?;
     let settings = own.path().join("fallow.json");
-    fs::write(&settings, foreign::unread_by_fallow(root, SETTINGS)?).map_err(io)?;
+    let read = fallow::settings(SETTINGS, &judged)?;
+    fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
     let listed = output(fallow::list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
         return Ok(Outcome::Invalid(fallow::NO_LIST.into()));
@@ -252,5 +257,12 @@ pub fn run(
         code: done.status.code(),
         functions: str::from_utf8(&done.stdout).unwrap_or_default(),
     };
-    Ok(scored(&answers, &judged, cover, keep).map_or_else(Outcome::Invalid, outcome))
+    Ok(scored(
+        &answers,
+        &judged,
+        cover,
+        keep,
+        fallow::installs_nothing(root),
+    )
+    .map_or_else(Outcome::Invalid, outcome))
 }
