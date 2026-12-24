@@ -1,8 +1,8 @@
 mod scratch;
 
 use hard_eng::tools::{
-    Artifact, Fetch, Hop, Lock, Tool, ToolsError, binary_path, content_hash, data_dir,
-    embedded_lock, follow, install, install_all, parse_lock, sha256_hex,
+    Artifact, Fetch, Hop, Lock, Refused, Tool, ToolsError, binary_path, content_hash, data_dir,
+    embedded_lock, follow, install, install_all, parse_lock, sha256_hex, tried,
 };
 use scratch::scratch;
 use std::cell::Cell;
@@ -11,6 +11,7 @@ use std::error::Error;
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 const PLATFORM: &str = "linux-x64";
 const MEMBER: &str = "pack/tool-bin";
@@ -1097,4 +1098,58 @@ fn file_boundaries_cannot_shift_in_the_content_hash() -> Result<(), Box<dyn Erro
         content_of(&[("y", b"2"), ("x", b"1")])?
     );
     Ok(())
+}
+
+fn refused(status: u16, is_passing: bool, wait: Option<u64>) -> Result<Vec<u8>, Refused> {
+    Err(Refused {
+        error: ToolsError::Fetch {
+            url: "https://a.example/file".into(),
+            reason: format!("the server answered {status}"),
+        },
+        is_passing,
+        wait: wait.map(Duration::from_secs),
+    })
+}
+
+fn waits_of(
+    answers: Vec<Result<Vec<u8>, Refused>>,
+) -> (Result<Vec<u8>, ToolsError>, Vec<u64>, usize) {
+    let mut answers = answers.into_iter();
+    let (mut waits, mut tries) = (Vec::new(), 0);
+    let result = tried(
+        &mut |wait| waits.push(wait.as_millis().try_into().unwrap_or(u64::MAX)),
+        &mut || {
+            tries += 1;
+            answers.next().unwrap_or_else(|| refused(429, true, None))
+        },
+    );
+    (result, waits, tries)
+}
+
+#[test]
+fn a_refusal_that_can_pass_is_tried_again_and_the_last_one_is_the_answer() {
+    let (result, waits, tries) = waits_of(vec![
+        refused(429, true, None),
+        refused(503, true, Some(7)),
+        Ok(b"data".to_vec()),
+    ]);
+    assert_eq!(result, Ok(b"data".to_vec()));
+    assert_eq!((waits, tries), (vec![500, 7000], 3));
+    // A server cannot hold the install for an hour.
+    let (_, waits, _) = waits_of(vec![refused(429, true, Some(3600)), Ok(Vec::new())]);
+    assert_eq!(waits, [60_000]);
+    let (result, waits, tries) = waits_of(Vec::new());
+    assert!(
+        matches!(&result, Err(ToolsError::Fetch { reason, .. }) if reason.ends_with("429")),
+        "{result:?}"
+    );
+    assert_eq!(waits, [500, 1000, 2000, 4000, 8000]);
+    assert_eq!(tries, 6);
+}
+
+#[test]
+fn a_refusal_for_good_is_not_tried_again() {
+    let (result, waits, tries) = waits_of(vec![refused(404, false, None)]);
+    assert!(result.is_err());
+    assert_eq!((waits, tries), (Vec::new(), 1));
 }
