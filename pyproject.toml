@@ -44,5 +44,5 @@ search-path = [".hooks", "tests", ".agents/skills/trello-coordinator/scripts", "
 extend_exclude = ['^\.agents/skill-sources/']
 
 [tool.ruff.lint.isort]
-known-first-party = ["action_pins", "canary_bun", "candidate", "debt_blocked", "debt_schedule", "debt_unmatched", "design_change", "hook_work_probes", "hook_work_replay", "hook_work_rules", "plan_private", "proof_owner", "release_expressions", "reuse_rules", "taken_plans", "ui_part_style"]
+known-first-party = ["action_pins", "appwrite_mcp_start", "canary_bun", "candidate", "debt_blocked", "debt_schedule", "debt_unmatched", "design_change", "hook_work_probes", "hook_work_replay", "hook_work_rules", "plan_private", "proof_owner", "release_expressions", "reuse_rules", "taken_plans", "ui_part_style"]
 known-third-party = ["coverage"]
