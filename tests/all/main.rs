@@ -234,5 +234,7 @@ mod trial;
 mod tsc;
 #[path = "../verify.rs"]
 mod verify;
+#[path = "../version_only.rs"]
+mod version_only;
 #[path = "../whole.rs"]
 mod whole;

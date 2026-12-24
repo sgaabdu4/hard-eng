@@ -1,0 +1,559 @@
+use super::{judge_rows, no, yes};
+
+const ROOT: &str = r#"{
+  "name": "top",
+  "workspaces": {
+    "packages": ["packages/*"],
+    "catalog": { "kappa": "1.0.0" },
+    "catalogs": { "old": { "kappa": "0.9.0" } }
+  },
+  "scripts": { "build": "bun build.ts" },
+  "dependencies": { "alpha": "1.9.0", "beta": "^2.0.0" },
+  "devDependencies": { "own": "workspace:*", "zeta": "1.0.0 || 2.0.0", "tau": "1.0.0-rc.1" },
+  "overrides": { "delta": "1.4.0", "beta": { "epsilon": "3.0.0" } },
+  "trustedDependencies": ["alpha"]
+}"#;
+
+const APP: &str = r#"{
+  "name": "app",
+  "version": "1.0.0",
+  "dependencies": { "alpha": "1.8.0", "gamma": "~1.2.0", "kappa": "catalog:" },
+  "peerDependencies": { "beta": ">=2.0.0" }
+}"#;
+
+const LOCK: &str = r#"{
+  "lockfileVersion": 3,
+  "configVersion": 1,
+  "workspaces": {
+    "": {
+      "name": "top",
+      "dependencies": { "alpha": "1.9.0", "beta": "^2.0.0" },
+      "devDependencies": { "own": "workspace:*", "tau": "1.0.0-rc.1", "zeta": "1.0.0 || 2.0.0" },
+    },
+    "packages/app": {
+      "name": "app",
+      "version": "1.0.0",
+      "dependencies": { "alpha": "1.8.0", "gamma": "~1.2.0", "kappa": "catalog:" },
+      "peerDependencies": { "beta": ">=2.0.0" },
+    },
+    "packages/own": { "name": "own" },
+  },
+  "trustedDependencies": ["alpha"],
+  "overrides": { "beta": { "epsilon": "3.0.0" }, "delta": "1.4.0" },
+  "catalog": { "kappa": "1.0.0" },
+  "catalogs": { "old": { "kappa": "0.9.0" } },
+  "packages": {
+    "alpha": ["alpha@1.9.0", "", { "dependencies": { "delta": "^1.0.0" } }, "sha512-alpha190"],
+    "app": ["app@workspace:packages/app"],
+    "beta": ["beta@2.0.0", "", { "dependencies": { "epsilon": "*" }, "bin": { "beta": "b.js" } }, "sha512-beta200"],
+    "delta": ["delta@1.4.0", "", {}, "sha512-delta140"],
+    "epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"],
+    "forge": ["forge@github:a/b#1234567", {}, "a-b-1234567", "sha512-forge"],
+    "gamma": ["gamma@1.2.0", "", { "peerDependencies": { "absent": "^1.0.0" }, "dependencies": { "forge": "a/b" } }, "sha512-gamma120"],
+    "kappa": ["kappa@1.0.0", "", {}, "sha512-kappa100"],
+    "own": ["own@workspace:packages/own"],
+    "tau": ["tau@1.0.0-rc.1", "", {}, "sha512-tau100rc1"],
+    "zeta": ["zeta@1.0.0", "", {}, "sha512-zeta100"],
+    "app/alpha": ["alpha@1.8.0", "", { "dependencies": { "delta": "^1.0.0" } }, "sha512-alpha180"],
+  }
+}"#;
+
+const TOP: &str = "package.json";
+const INNER: &str = "packages/app/package.json";
+const LOCKED: &str = "bun.lock";
+
+const PROJECT: [(&str, &str); 3] = [(TOP, ROOT), (INNER, APP), (LOCKED, LOCK)];
+/// Swaps the whole entry of beta for one of version 2.1.0, with these facts.
+macro_rules! beta {
+    ($facts:literal) => {
+        [
+            (LOCKED, "beta@2.0.0", "beta@2.1.0"),
+            (
+                LOCKED,
+                r#"{ "dependencies": { "epsilon": "*" }, "bin": { "beta": "b.js" } }, "sha512-beta200""#,
+                concat!($facts, r#", "sha512-beta210""#),
+            ),
+        ]
+    };
+}
+
+#[test]
+fn a_move_of_versions_of_bun_packages_is_a_yes() {
+    let gamma = [
+        (INNER, "~1.2.0", "~1.3.1"),
+        (LOCKED, "~1.2.0", "~1.3.1"),
+        (LOCKED, "gamma@1.2.0", "gamma@1.3.1"),
+        (LOCKED, "sha512-gamma120", "sha512-gamma131"),
+    ];
+    let delta = [
+        (TOP, r#""delta": "1.4.0""#, r#""delta": "1.10.0""#),
+        (LOCKED, r#""delta": "1.4.0""#, r#""delta": "1.10.0""#),
+        (LOCKED, "delta@1.4.0", "delta@1.10.0"),
+        (LOCKED, "sha512-delta140", "sha512-delta1100"),
+    ];
+    let rows = vec![
+        yes(
+            "one version, from 1.9.0 to 1.10.0",
+            &[
+                (TOP, "1.9.0", "1.10.0"),
+                (LOCKED, "1.9.0", "1.10.0"),
+                (LOCKED, "alpha@1.9.0", "alpha@1.10.0"),
+                (LOCKED, "sha512-alpha190", "sha512-alpha1100"),
+            ],
+            &[
+                "package.json: alpha 1.9.0 -> 1.10.0",
+                "bun.lock: alpha 1.9.0 -> 1.10.0",
+            ],
+        ),
+        yes(
+            "a major version, a sign that stays and the last pre-release",
+            &[
+                (TOP, "^2.0.0", "^3.0.0"),
+                (LOCKED, "^2.0.0", "^3.0.0"),
+                (LOCKED, "beta@2.0.0", "beta@3.0.0"),
+                (LOCKED, "sha512-beta200", "sha512-beta300"),
+                (TOP, "1.0.0-rc.1", "1.0.0"),
+                (LOCKED, "1.0.0-rc.1", "1.0.0"),
+                (LOCKED, "tau@1.0.0-rc.1", "tau@1.0.0"),
+                (LOCKED, "sha512-tau100rc1", "sha512-tau100"),
+            ],
+            &[
+                "package.json: beta ^2.0.0 -> ^3.0.0",
+                "package.json: tau 1.0.0-rc.1 -> 1.0.0",
+                "bun.lock: beta 2.0.0 -> 3.0.0",
+                "bun.lock: tau 1.0.0-rc.1 -> 1.0.0",
+            ],
+        ),
+        yes(
+            "one workspace",
+            &gamma,
+            &[
+                "packages/app/package.json: gamma ~1.2.0 -> ~1.3.1",
+                "bun.lock: gamma 1.2.0 -> 1.3.1",
+            ],
+        ),
+        yes(
+            "two workspaces and an override",
+            &[&gamma[..], &delta].concat(),
+            &[
+                "package.json: delta 1.4.0 -> 1.10.0",
+                "packages/app/package.json: gamma ~1.2.0 -> ~1.3.1",
+                "bun.lock: delta 1.4.0 -> 1.10.0",
+                "bun.lock: gamma 1.2.0 -> 1.3.1",
+            ],
+        ),
+        yes(
+            "a nested override",
+            &[
+                (TOP, "3.0.0", "3.0.1"),
+                (LOCKED, "3.0.0", "3.0.1"),
+                (LOCKED, "epsilon@3.0.0", "epsilon@3.0.1"),
+                (LOCKED, "sha512-epsilon300", "sha512-epsilon301"),
+            ],
+            &[
+                "package.json: epsilon 3.0.0 -> 3.0.1",
+                "bun.lock: epsilon 3.0.0 -> 3.0.1",
+            ],
+        ),
+        yes(
+            "a catalog",
+            &[
+                (TOP, r#""kappa": "1.0.0""#, r#""kappa": "1.0.2""#),
+                (LOCKED, r#""kappa": "1.0.0""#, r#""kappa": "1.0.2""#),
+                (LOCKED, "kappa@1.0.0", "kappa@1.0.2"),
+                (LOCKED, "sha512-kappa100", "sha512-kappa102"),
+            ],
+            &[
+                "package.json: kappa 1.0.0 -> 1.0.2",
+                "bun.lock: kappa 1.0.0 -> 1.0.2",
+            ],
+        ),
+        yes(
+            "only the lock, in a range that stands, and a transitive package goes",
+            &[
+                &beta!(r#"{}"#)[..],
+                &[(
+                    LOCKED,
+                    r#""epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"],"#,
+                    "",
+                )],
+            ]
+            .concat(),
+            &["bun.lock: beta 2.0.0 -> 2.1.0", "bun.lock: epsilon 3.0.0 is gone"],
+        ),
+        yes(
+            "a transitive package comes, one of them nested, and one that is not there is no need",
+            &[
+                &beta!(r#"{ "dependencies": { "epsilon": "*", "theta": "^1.0.0", "zeta": "2.x" }, "optionalPeers": ["x"], "peerDependencies": { "x": "1" } }"#)[..],
+                &[(
+                    LOCKED,
+                    r#""zeta": ["#,
+                    r#""theta": ["theta@1.0.0", "", {}, "sha512-theta100"], "beta/zeta": ["zeta@2.0.0", "", {}, "sha512-zeta200"], "zeta": ["#,
+                )],
+            ]
+            .concat(),
+            &[
+                "bun.lock: beta 2.0.0 -> 2.1.0",
+                "bun.lock: theta 1.0.0 is new",
+                "bun.lock: zeta 2.0.0 is new",
+            ],
+        ),
+        yes(
+            "another order and other space",
+            &[
+                &gamma[..],
+                &[(
+                    INNER,
+                    r#""name": "app",
+  "version": "1.0.0","#,
+                    r#""version":"1.0.0","name":"\u0061pp","#,
+                )],
+            ]
+            .concat(),
+            &[
+                "packages/app/package.json: gamma ~1.2.0 -> ~1.3.1",
+                "bun.lock: gamma 1.2.0 -> 1.3.1",
+            ],
+        ),
+    ];
+    judge_rows(&PROJECT, &[LOCKED], rows);
+}
+
+#[test]
+fn a_package_file_with_another_change_is_a_no() {
+    let moved = (TOP, "1.9.0", "1.10.0");
+    let with = |more: (&'static str, &'static str, &'static str)| [moved, more];
+    let rows = vec![
+        no(
+            "an added package",
+            &with((TOP, r#""alpha": "#, r#""new": "1.0.0", "alpha": "#)),
+            "package.json new is added to dependencies",
+        ),
+        no(
+            "a removed package",
+            &with((TOP, r#""own": "workspace:*", "#, "")),
+            "package.json own is removed from devDependencies",
+        ),
+        no(
+            "a renamed key",
+            &with((TOP, r#""beta": "^2"#, r#""betas": "^2"#)),
+            "package.json beta is removed from dependencies",
+        ),
+        no(
+            "an added override",
+            &with((TOP, r#""delta": "#, r#""alpha": "1.10.0", "delta": "#)),
+            "package.json alpha is added to overrides",
+        ),
+        no(
+            "an added nested override",
+            &with((
+                TOP,
+                r#"{ "epsilon": "3.0.0" }"#,
+                r#"{ "epsilon": "3.0.0", "a": "1.0.0" }"#,
+            )),
+            "package.json a is added to overrides beta",
+        ),
+        no(
+            "an override of another form",
+            &with((TOP, r#""delta": "1.4.0""#, r#""delta": { ".": "1.4.0" }"#)),
+            "package.json overrides delta changes its form",
+        ),
+        no(
+            "a script",
+            &with((TOP, "bun build.ts", "bun other.ts")),
+            "package.json scripts changes, and it is no table of versions",
+        ),
+        no(
+            "a trusted package",
+            &with((TOP, r#"["alpha"]"#, r#"["alpha", "beta"]"#)),
+            "package.json trustedDependencies changes, and it is no table of versions",
+        ),
+        no(
+            "a new field",
+            &with((
+                TOP,
+                r#""name": "top","#,
+                r#""name": "top", "packageManager": "bun@1.5.0","#,
+            )),
+            "package.json packageManager is added",
+        ),
+        no(
+            "a workspace folder",
+            &with((TOP, "packages/*", "apps/*")),
+            "package.json workspaces packages changes, and it is no table of versions",
+        ),
+        no(
+            "the version of the package itself",
+            &[(INNER, r#""version": "1.0.0""#, r#""version": "1.0.1""#)],
+            "packages/app/package.json version changes, and it is no table of versions",
+        ),
+        no(
+            "a lower version",
+            &[(TOP, "1.9.0", "1.8.10")],
+            "package.json alpha in dependencies does not move to a higher version, 1.9.0 to 1.8.10",
+        ),
+        no(
+            "a sign that comes",
+            &[(TOP, "1.9.0", "^1.10.0")],
+            "package.json alpha in dependencies changes the sign of the version, 1.9.0 to ^1.10.0",
+        ),
+        no(
+            "a star",
+            &[(TOP, "^2.0.0", "*")],
+            "package.json beta in dependencies changes the value *, which is no plain version of three numbers",
+        ),
+        no(
+            "a pre-release",
+            &[(TOP, "1.9.0", "2.0.0-rc.1")],
+            "package.json alpha in dependencies moves to a pre-release, 1.9.0 to 2.0.0-rc.1",
+        ),
+        no(
+            "a range of two parts",
+            &[(TOP, "1.0.0 || 2.0.0", "1.0.0 || 2.0.1")],
+            "package.json zeta in devDependencies changes the value 1.0.0 || 2.0.0, which is no plain version of three numbers",
+        ),
+        no(
+            "a workspace that becomes a version",
+            &[(TOP, "workspace:*", "1.0.0")],
+            "package.json own in devDependencies changes the value workspace:*, which is no plain version of three numbers",
+        ),
+        no(
+            "a catalog that becomes a version",
+            &[(INNER, "catalog:", "1.0.1")],
+            "packages/app/package.json kappa in dependencies changes the value catalog:, which is no plain version of three numbers",
+        ),
+        no(
+            "another package under the same name",
+            &[(TOP, "1.9.0", "npm:other@1.10.0")],
+            "package.json alpha in dependencies changes the value npm:other@1.10.0, which is no plain version of three numbers",
+        ),
+        no(
+            "a Git address",
+            &[(TOP, "1.9.0", "git+https://example.invalid/a.git#1.10.0")],
+            "package.json alpha in dependencies changes the value git+https://example.invalid/a.git#1.10.0, which is no plain version of three numbers",
+        ),
+        no(
+            "a name that stands two times",
+            &with((TOP, r#""name": "top","#, r#""name": "top", "name": "top","#)),
+            "package.json cannot be read: the name name stands two times in one object",
+        ),
+        no(
+            "a comment",
+            &with((TOP, r#""name": "top","#, "\"name\": \"top\", // free\n")),
+            "package.json changes a comment",
+        ),
+        no(
+            "only space",
+            &[(TOP, r#""name": "top""#, r#""name":"top""#)],
+            "package.json moves no version",
+        ),
+        no(
+            "the lock stays behind",
+            &[moved],
+            "bun.lock does not hold the dependencies of the workspace .",
+        ),
+        no(
+            "the lock stays behind an override",
+            &[(TOP, r#""delta": "1.4.0""#, r#""delta": "1.5.0""#)],
+            "bun.lock does not hold the overrides of the workspace .",
+        ),
+    ];
+    judge_rows(&PROJECT, &[LOCKED], rows);
+}
+
+#[test]
+fn a_lock_with_another_change_is_a_no() {
+    const EPSILON: &str = r#""epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"],"#;
+    let good = beta!(r#"{ "dependencies": { "epsilon": "*" }, "bin": { "beta": "b.js" } }"#);
+    let with = |more: (&'static str, &'static str, &'static str)| [&good[..], &[more]].concat();
+    let form = "which is no package of the standard registry in the known form";
+    let form = |key: &str| -> &'static str {
+        Box::leak(format!("bun.lock changes the entry {key}, {form}").into_boxed_str())
+    };
+    let rows = vec![
+        yes("the good case", &good, &["bun.lock: beta 2.0.0 -> 2.1.0"]),
+        no(
+            "another registry",
+            &[
+                &good[..1],
+                &[
+                    (
+                        LOCKED,
+                        r#"beta@2.1.0", """#,
+                        r#"beta@2.1.0", "https://example.invalid/b.tgz""#,
+                    ),
+                    good[1],
+                ],
+            ]
+            .concat(),
+            form("beta"),
+        ),
+        no(
+            "a Git address",
+            &with((LOCKED, "a/b#1234567", "a/b#7654321")),
+            form("forge"),
+        ),
+        no(
+            "an entry with a fact that is not known",
+            &beta!(r#"{ "dependencies": { "epsilon": "*" }, "hooks": 1 }"#),
+            form("beta"),
+        ),
+        no(
+            "an entry of three parts",
+            &with((
+                LOCKED,
+                r#", {}, "sha512-kappa100""#,
+                r#", "sha512-kappa100""#,
+            )),
+            "bun.lock changes the entry of kappa@1.0.0, and its version stays",
+        ),
+        no(
+            "an integrity that changes alone",
+            &with((LOCKED, "sha512-epsilon300", "sha512-other")),
+            "bun.lock changes the entry of epsilon@3.0.0, and its version stays",
+        ),
+        no(
+            "a new entry with the version of another one and other bytes",
+            &with((
+                LOCKED,
+                EPSILON,
+                r#""epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"], "beta/epsilon": ["epsilon@3.0.0", "", {}, "sha512-other"],"#,
+            )),
+            "bun.lock changes the entry of epsilon@3.0.0, and its version stays",
+        ),
+        no(
+            "an entry that no package needs",
+            &with((
+                LOCKED,
+                EPSILON,
+                r#""epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"], "evil": ["evil@1.0.0", "", {}, "sha512-evil"],"#,
+            )),
+            "bun.lock has the entry evil, which no package needs",
+        ),
+        no(
+            "a package under the name of another one",
+            &with((
+                LOCKED,
+                r#"["epsilon@3.0.0", "", {}, "sha512-epsilon300"]"#,
+                r#"["evil@3.0.0", "", {}, "sha512-evil"]"#,
+            )),
+            "bun.lock changes the entry epsilon, which is evil under another name",
+        ),
+        no(
+            "an entry that is needed and gone",
+            &with((LOCKED, EPSILON, "")),
+            "bun.lock has no entry of epsilon, which beta needs",
+        ),
+        no(
+            "a version outside the range that stands",
+            &[
+                (LOCKED, "beta@2.0.0", "beta@3.0.0"),
+                (LOCKED, "sha512-beta200", "sha512-beta300"),
+            ],
+            "bun.lock has beta@3.0.0, which is not in the range ^2.0.0 of the workspace .",
+        ),
+        no(
+            "a lower transitive version",
+            &with((
+                LOCKED,
+                r#"["epsilon@3.0.0", "", {}, "sha512-epsilon300"]"#,
+                r#"["epsilon@2.0.0", "", {}, "sha512-epsilon200"]"#,
+            )),
+            "bun.lock moves epsilon to a lower version",
+        ),
+        no(
+            "a range in the lock alone",
+            &[
+                (LOCKED, "^2.0.0", "^2.0.1"),
+                (LOCKED, "beta@2.0.0", "beta@2.1.0"),
+                (LOCKED, "sha512-beta200", "sha512-beta210"),
+            ],
+            "bun.lock changes a range of package.json, and that file does not change",
+        ),
+        no(
+            "a trusted package",
+            &with((
+                LOCKED,
+                r#""trustedDependencies": ["alpha"]"#,
+                r#""trustedDependencies": ["alpha", "beta"]"#,
+            )),
+            "bun.lock trustedDependencies changes, and it is no table of versions",
+        ),
+        no(
+            "a patched package",
+            &with((
+                LOCKED,
+                r#""configVersion": 1,"#,
+                r#""configVersion": 1, "patchedDependencies": { "alpha@1.9.0": "a.patch" },"#,
+            )),
+            "bun.lock patchedDependencies is added",
+        ),
+        no(
+            "an added override",
+            &with((
+                LOCKED,
+                r#""delta": "1.4.0""#,
+                r#""delta": "1.4.0", "alpha": "1.9.0""#,
+            )),
+            "bun.lock alpha is added to overrides",
+        ),
+        no(
+            "an added workspace",
+            &with((
+                LOCKED,
+                r#""packages/own": { "name": "own" },"#,
+                r#""packages/own": { "name": "own" }, "packages/new": { "name": "new" },"#,
+            )),
+            "bun.lock adds or removes the workspace packages/new, or its form is unknown",
+        ),
+        no(
+            "another name of a workspace",
+            &with((LOCKED, r#"{ "name": "own" }"#, r#"{ "name": "mine" }"#)),
+            "bun.lock the workspace packages/own name changes, and it is no table of versions",
+        ),
+        no(
+            "an unknown lock version",
+            &with((LOCKED, r#""lockfileVersion": 3"#, r#""lockfileVersion": 4"#)),
+            "bun.lock has a lock version that the program does not know",
+        ),
+        no(
+            "a known lock version that changes",
+            &with((LOCKED, r#""lockfileVersion": 3"#, r#""lockfileVersion": 2"#)),
+            "bun.lock lockfileVersion changes, and it is no table of versions",
+        ),
+        no(
+            "two entries with one key",
+            &with((
+                LOCKED,
+                EPSILON,
+                r#""epsilon": ["epsilon@3.0.0", "", {}, "sha512-epsilon300"], "epsilon": ["evil@3.0.0", "", {}, "sha512-epsilon300"],"#,
+            )),
+            "bun.lock cannot be read: the name epsilon stands two times in one object",
+        ),
+    ];
+    judge_rows(&PROJECT, &[LOCKED], rows);
+}
+
+#[test]
+fn a_direct_package_that_gets_a_lower_version_is_a_no() {
+    let nested = r#""beta/zeta": ["zeta@1.0.0", "", {}, "sha512-zeta100"], "#;
+    let lock = LOCK
+        .replace("zeta@1.0.0", "zeta@2.0.0")
+        .replace("sha512-zeta100", "sha512-zeta200")
+        .replace(r#""epsilon": "*" }"#, r#""epsilon": "*", "zeta": "*" }"#)
+        .replace(r#""zeta": ["#, &format!(r#"{nested}"zeta": ["#));
+    let project = [(TOP, ROOT), (LOCKED, lock.as_str())];
+    let rows = vec![no(
+        "the two versions change their places",
+        &[
+            (LOCKED, "zeta@1.0.0", "zeta@0.0.0"),
+            (LOCKED, "sha512-zeta100", "sha512-other"),
+            (LOCKED, "zeta@2.0.0", "zeta@1.0.0"),
+            (LOCKED, "sha512-zeta200", "sha512-zeta100"),
+            (LOCKED, "zeta@0.0.0", "zeta@2.0.0"),
+            (LOCKED, "sha512-other", "sha512-zeta200"),
+        ],
+        "bun.lock moves zeta of the workspace . to a lower version",
+    )];
+    judge_rows(&project, &[LOCKED], rows);
+}
