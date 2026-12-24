@@ -1,5 +1,6 @@
 """Claude Code PreToolUse hook: note real-app previews on Artifact pages, and check the person's words on a redesign mockup (HE-REAL-APP-PREVIEW)."""
 
+import json
 import re
 from pathlib import Path
 
@@ -7,7 +8,10 @@ from gate_config import JsonObject
 
 PAGE_ACTIONS = {"publish", "quickstart"}
 QUOTE = re.compile(r'<!--\s*redesign:\s*"(.*?)"\s*-->', re.DOTALL)
-YES = re.compile(r"yes\b")
+YES = re.compile(
+    r"yes\b|(?:yeah|yep|sure|ok(?:ay)?|please do|go ahead)\b(?!.*\b(?:no|not|don't|nope)\b)"
+)
+COMMAND = re.compile(r"\s*<command-.*?<command-args>(.*)</command-args>", re.DOTALL)
 MIN_WORDS = 3
 SPACELESS = re.compile(
     "[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff]"
@@ -61,6 +65,25 @@ def plain(text: str) -> str:
     return folded(normalize("NFC", unescape(text)).translate(SIGNS))
 
 
+def command_words(data: bytes) -> list[str]:
+    """What the person typed after each slash command, which the session log keeps in `<command-args>`."""
+    from person_words import person_messages
+
+    said: list[bytes] = []
+    for line in data.splitlines():
+        if b"<command-args>" not in line:
+            continue
+        try:
+            entry = json.loads(line)
+            content = entry["message"]["content"]
+        except (ValueError, KeyError, TypeError):
+            continue
+        if isinstance(content, str) and (found := COMMAND.match(content)):
+            entry["message"]["content"] = found[1]
+            said.append(json.dumps(entry).encode())
+    return list(person_messages(b"\n".join(said)))
+
+
 def person_typed(quote: str, data: bytes) -> bool:
     """True when one message or dialog answer of the person holds the quote, or when the quote is the yes to QUESTION."""
     from person_words import person_messages
@@ -75,6 +98,7 @@ def person_typed(quote: str, data: bytes) -> bool:
     if len(words.split()) < MIN_WORDS and len(SPACELESS.findall(words)) < MIN_SIGNS:
         return False
     said = [plain(message) for message in person_messages(data)]
+    said += [plain(message) for message in command_words(data)]
     said += [plain(answer) for _, answer in asked_answers(data)]
     return any(words in text for text in said)
 
