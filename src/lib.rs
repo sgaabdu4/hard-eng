@@ -1,5 +1,6 @@
 mod address;
 mod analyzer;
+pub mod approval;
 mod apps;
 pub mod batch;
 pub mod batch_git;

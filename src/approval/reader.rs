@@ -1,0 +1,171 @@
+use super::question::{Kind, Question};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs::File;
+use std::io::{BufRead, BufReader};
+use std::path::Path;
+
+/// What the words of an answer mean for one question.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Verdict {
+    Option(usize),
+    Refusal,
+    Unclear,
+}
+
+const AGREE: [&str; 25] = [
+    "yes",
+    "y",
+    "yep",
+    "yeah",
+    "yes please",
+    "yes do it",
+    "yes go ahead",
+    "yes proceed",
+    "yes approved",
+    "yes i approve",
+    "yes i agree",
+    "ok",
+    "okay",
+    "ok go ahead",
+    "ok do it",
+    "go ahead",
+    "please go ahead",
+    "do it",
+    "please do",
+    "proceed",
+    "approved",
+    "approve",
+    "i approve",
+    "agreed",
+    "i agree",
+];
+
+const REFUSE: [&str; 20] = [
+    "no",
+    "n",
+    "nope",
+    "no thanks",
+    "no thank you",
+    "no do not",
+    "no don't",
+    "do not",
+    "don't",
+    "do not do it",
+    "don't do it",
+    "no don't do it",
+    "no do not do it",
+    "not approved",
+    "i do not approve",
+    "i don't approve",
+    "declined",
+    "decline",
+    "rejected",
+    "reject",
+];
+
+/// The words without case, commas, a closing sign and the kind of quote.
+pub(super) fn plain(words: &str) -> String {
+    let words = words
+        .to_lowercase()
+        .replace('\u{2019}', "'")
+        .replace(',', " ");
+    let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    words.trim_end_matches(['.', '!']).trim_end().to_owned()
+}
+
+/// The number that stands alone, such as `2`, `2)` or `option 2`.
+pub(super) fn number(plain: &str) -> Option<usize> {
+    let text = plain.strip_prefix("option ").unwrap_or(plain);
+    let text = text.strip_suffix(')').unwrap_or(text);
+    let is_number = !text.is_empty() && text.chars().all(|c| c.is_ascii_digit());
+    is_number.then(|| text.parse().ok()).flatten()
+}
+
+pub(super) fn read(question: &Question, words: &str) -> Verdict {
+    let words = plain(words);
+    let mut options = question.options.iter();
+    if let Some(at) = options.position(|option| plain(&option.label) == words) {
+        return Verdict::Option(at + 1);
+    }
+    if let Some(number) = number(&words) {
+        return match question.option(number) {
+            Some(_) => Verdict::Option(number),
+            None => Verdict::Unclear,
+        };
+    }
+    if AGREE.contains(&&*words) {
+        return Verdict::Option(match question.kind {
+            Kind::Act => 1,
+            Kind::Choice => question.recommended,
+        });
+    }
+    if REFUSE.contains(&&*words) {
+        return Verdict::Refusal;
+    }
+    Verdict::Unclear
+}
+
+/// The id of a question at the start of the words, with the words after it.
+pub(super) fn named(words: &str) -> Option<(String, &str)> {
+    let words = words.trim();
+    let (first, rest) = words.split_once(char::is_whitespace).unwrap_or((words, ""));
+    let id = first.trim_matches(['`', ':', ',']).to_lowercase();
+    let is_id = id.len() == 8 && id.chars().all(|c| c.is_ascii_hexdigit());
+    is_id.then_some((id, rest.trim().trim_end_matches('`')))
+}
+
+const NOTICES: [&str; 7] = [
+    "another claude session sent a message",
+    "a message from another claude session",
+    "this is from another claude session",
+    "a peer session sent a message",
+    "the coordinator sent a message",
+    "activity was observed in the bound conversation",
+    "activity in the bound conversation",
+];
+
+/// Words that a client wrote around a message of another agent, a task or a tool.
+pub(super) fn is_notice(words: &str) -> bool {
+    let words = words.trim_start().to_lowercase();
+    let mut rest = words.as_str();
+    if let Some((mark, after)) = words
+        .strip_prefix('[')
+        .and_then(|text| text.split_once(']'))
+    {
+        if ["not the user", "sent this message", "sent to claude"]
+            .iter()
+            .any(|sign| mark.contains(sign))
+        {
+            return true;
+        }
+        rest = after.trim_start();
+    }
+    let mut start = rest.chars();
+    start.next() == Some('<') && start.next().is_some_and(char::is_alphabetic)
+        || NOTICES.iter().any(|notice| words.starts_with(notice))
+}
+
+/// Whether a tool call of this session gave the same words as a prompt, such as a scheduled task.
+pub(super) fn is_scheduled(transcript: &Path, words: &str) -> bool {
+    let Ok(file) = File::open(transcript) else {
+        return false;
+    };
+    let is_same = |line: &[u8]| {
+        let Ok(text) = std::str::from_utf8(line) else {
+            return false;
+        };
+        if !(text.contains("\"tool_use\"") && text.contains("\"prompt\"")) {
+            return false;
+        }
+        let entry: Value = serde_json::from_str(text).unwrap_or_default();
+        let parts = entry.pointer("/message/content").and_then(Value::as_array);
+        parts.into_iter().flatten().any(|part| {
+            let prompt = part.pointer("/input/prompt").and_then(Value::as_str);
+            part["type"] == "tool_use" && prompt.is_some_and(|own| own.trim() == words.trim())
+        })
+    };
+    let lines = BufReader::new(file).split(b'\n');
+    lines.map_while(Result::ok).any(|line| is_same(&line))
+}

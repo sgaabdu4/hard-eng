@@ -2,6 +2,7 @@ mod event;
 mod state;
 
 use crate::analyzer;
+use crate::approval::Heard;
 use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
@@ -9,7 +10,7 @@ use crate::install::START;
 use crate::project::Project;
 use crate::tools::sha256_hex;
 use crate::work::{self, Summary};
-use event::{Client, Event, Kind, Reply};
+use event::{Client, Event, Kind, Reply, Words};
 use serde_json::Value;
 use state::{Last, Slot, Subject};
 use std::fs;
@@ -75,7 +76,26 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             };
             guard::refusal(command, &place).map(Reply::Deny)
         }
-        Kind::Start { is_new } => session_start(&event, *is_new).map(Reply::Context),
+        Kind::Start { is_new } => {
+            session_start(&event, *is_new).map(|line| Reply::Context("SessionStart", line))
+        }
+        Kind::Heard {
+            words,
+            host,
+            transcript,
+        } => {
+            let heard = Heard {
+                cwd: &event.cwd,
+                host,
+                session: &event.session,
+                transcript: transcript.as_ref(),
+            };
+            let (name, line) = match words {
+                Words::Message(words) => ("UserPromptSubmit", heard.message(words)),
+                Words::Chosen(answers) => ("PostToolUse", heard.chosen(answers)),
+            };
+            line.map(|line| Reply::Context(name, line))
+        }
         Kind::TurnEnd { has_helper } => {
             let has_helper = *has_helper;
             turn_end(event, has_helper, check)
