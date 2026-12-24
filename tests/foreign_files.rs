@@ -279,6 +279,7 @@ fn a_project_that_becomes_workspaces_owes_no_package_for_a_file_of_a_skill() -> 
             ("bun.lock", &lock),
         ],
     )?;
+    repo.append(SCRIPT, MORE)?;
     let listed = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
     assert!(listed.status.success(), "{}", text(&listed.stderr));
 
