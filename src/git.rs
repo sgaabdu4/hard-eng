@@ -1833,19 +1833,46 @@ impl Drop for IndexCopy {
 
 /// The branch that `origin/HEAD` names in the clone.
 pub fn origin_default(root: &Path) -> Result<Option<String>, GitError> {
-    let args = ["symbolic-ref", "--quiet", "refs/remotes/origin/HEAD"];
+    remote_default(root, "origin")
+}
+
+/// The branch that `refs/remotes/<remote>/HEAD` names.
+pub(crate) fn remote_default(root: &Path, remote: &str) -> Result<Option<String>, GitError> {
+    let head = format!("refs/remotes/{remote}/HEAD");
+    let args = ["symbolic-ref", "--quiet", &head];
     let output = git_output(root, &args, None)?;
     if output.status.code() == Some(1) {
         return Ok(None);
     }
     let named = succeeded(&args, output)?;
-    let branch = utf8(&named)?.trim().strip_prefix("refs/remotes/origin/");
+    let branch = utf8(&named)?
+        .trim()
+        .strip_prefix(&format!("refs/remotes/{remote}/"));
     Ok(branch.map(str::to_owned))
 }
 
-pub(crate) fn has_origin(root: &Path) -> Result<bool, GitError> {
+pub(crate) fn has_remote(root: &Path, remote: &str) -> Result<bool, GitError> {
     let names = git(root, &["remote"], None)?;
-    Ok(utf8(&names)?.lines().any(|name| name == "origin"))
+    Ok(utf8(&names)?.lines().any(|name| name == remote))
+}
+
+pub(crate) fn has_origin(root: &Path) -> Result<bool, GitError> {
+    has_remote(root, "origin")
+}
+
+/// Whether a branch of the remote is known here.
+pub(crate) fn has_remote_branches(root: &Path, remote: &str) -> Result<bool, GitError> {
+    let under = format!("refs/remotes/{remote}/");
+    let out = git(root, &["for-each-ref", "--count=1", &under], None)?;
+    Ok(!out.is_empty())
+}
+
+/// The names of the variables with which Git points a child at a repository.
+pub(crate) fn local_vars(root: &Path) -> Result<Vec<String>, GitError> {
+    let mut command = person_git(&trusted_git(root)?, root);
+    command.args(["rev-parse", "--local-env-vars"]);
+    let out = finished(command, &[])?;
+    Ok(utf8(&out)?.lines().map(str::to_owned).collect())
 }
 
 pub(crate) fn is_shallow(root: &Path) -> bool {
@@ -2230,6 +2257,49 @@ fn paths_of(entries: Vec<(Entry, String)>) -> Vec<String> {
     entries.into_iter().map(|(entry, _)| entry.path).collect()
 }
 
+/// A regular file that `to` adds or changes, with the lines that `from` lacks, or none when they
+/// are not known. The name starts at the top of the repository.
+pub(crate) struct Written {
+    pub(crate) path: String,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) lines: Option<Vec<(u32, String)>>,
+}
+
+pub(crate) fn written_between(root: &Path, from: &str, to: &str) -> Result<Vec<Written>, GitError> {
+    let is_file = |mode: &str| mode.starts_with("100");
+    let entries: Vec<(Entry, String)> = entries_between(root, from, to)?
+        .into_iter()
+        .filter(|(entry, _)| is_file(&entry.dst_mode))
+        .collect();
+    let had_file = |entry: &Entry| entry.status != 'A' && is_file(&entry.src_mode);
+    let ids: Vec<&str> = entries
+        .iter()
+        .flat_map(|(entry, now)| {
+            let before = had_file(entry).then_some(entry.src_sha.as_str());
+            before.into_iter().chain([now.as_str()])
+        })
+        .collect();
+    let mut found = blobs(root, &ids)?.into_iter();
+    let gone = || GitError("git cat-file gave too few blobs".into());
+    entries
+        .iter()
+        .map(|(entry, _)| {
+            let before = if had_file(entry) {
+                String::from_utf8(found.next().ok_or_else(gone)?).ok()
+            } else {
+                Some(String::new())
+            };
+            let bytes = found.next().ok_or_else(gone)?;
+            let lines = before
+                .zip(String::from_utf8(bytes.clone()).ok())
+                .and_then(|(before, now)| source_lines(&Source::Changed(before, now)));
+            let path = name_of(&entry.path)
+                .ok_or_else(|| GitError(format!("{} is not a UTF-8 name", entry.path)))?;
+            Ok(Written { path, bytes, lines })
+        })
+        .collect()
+}
+
 fn entries_between(root: &Path, from: &str, to: &str) -> Result<Vec<(Entry, String)>, GitError> {
     if !forms::is_object_id(from) || !forms::is_object_id(to) {
         return Err(GitError(
@@ -2276,20 +2346,27 @@ pub(crate) fn history(
     base: &str,
     head: &str,
 ) -> Result<Vec<(String, Vec<String>)>, GitError> {
-    let out = git(
-        root,
-        &[
-            "rev-list",
-            "--topo-order",
-            "--reverse",
-            "--parents",
-            "--end-of-options",
-            head,
-            &format!("^{base}"),
-            "--",
-        ],
-        None,
-    )?;
+    commits(root, Some(base), head)
+}
+
+/// As `history`, and with no base each commit that `head` has.
+pub(crate) fn commits(
+    root: &Path,
+    base: Option<&str>,
+    head: &str,
+) -> Result<Vec<(String, Vec<String>)>, GitError> {
+    let hidden = base.map(|base| format!("^{base}"));
+    let mut args = vec![
+        "rev-list",
+        "--topo-order",
+        "--reverse",
+        "--parents",
+        "--end-of-options",
+        head,
+    ];
+    args.extend(hidden.as_deref());
+    args.push("--");
+    let out = git(root, &args, None)?;
     let commit = |line: &str| {
         let mut ids = line.split(' ').map(str::to_owned);
         ids.next().map(|id| (id, ids.collect()))
