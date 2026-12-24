@@ -84,6 +84,8 @@ mod plan_run;
 mod private_names;
 #[path = "../proved.rs"]
 mod proved;
+#[path = "../push.rs"]
+mod push;
 #[path = "../reached.rs"]
 mod reached;
 #[path = "../record.rs"]
