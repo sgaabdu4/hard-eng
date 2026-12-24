@@ -13,6 +13,7 @@ pub mod bunfig;
 pub mod check;
 mod clean_run;
 pub mod cli;
+mod conflict_markers;
 pub mod covered;
 pub mod criteria;
 pub mod dart_cover;

@@ -154,6 +154,10 @@ const RULES: &[(&str, &str)] = &[
         "this readme still starts with the text of a starter. Say what the project is and how to run it",
     ),
     (
+        "left-over-conflict-marker",
+        "a merge conflict marker is left here. Solve the conflict and remove the marker",
+    ),
+    (
         "switch-off",
         "this line switches a check off. Remove it and repair what the check reports",
     ),
