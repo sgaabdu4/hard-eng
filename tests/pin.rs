@@ -510,7 +510,20 @@ fn a_project_below_the_top_starts_its_own_program_and_gets_no_workflow() -> Test
         codex.contains("--show-toplevel)/apps/one/.he/hard-eng"),
         "{codex}"
     );
+    let hook = project.read(".git/hooks/pre-push")?;
+    assert!(hook.contains("hard_eng=apps/one/.he/hard-eng; "), "{hook}");
     assert!(!project.root.join(WORKFLOW).exists());
+    Ok(())
+}
+
+#[test]
+fn settings_of_the_project_stay_as_they_are() -> Tested {
+    let project = Project::new("pin-own-settings")?;
+    let own = "{ \"schema_version\": 1 }\n";
+    write(&project.root, "hard-eng.json", own)?;
+    project.installed()?;
+    assert_eq!(project.read("hard-eng.json")?, own);
+    assert!(project.read(WORKFLOW)?.contains("branches: [\"develop\"]"));
     Ok(())
 }
 
