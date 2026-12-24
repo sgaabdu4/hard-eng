@@ -3203,13 +3203,13 @@ pub(crate) fn commits_with(
     Ok(ids.map(str::to_owned).collect())
 }
 
-/// The lines with this word in the Markdown at `rev`, a commit ID, each with the plain path of its file from the top.
-pub(crate) fn markdown_lines_with(
+/// The lines with one of these words in the texts for people and agents at `rev`, a commit ID, each with the plain path of its file from the top.
+pub(crate) fn text_lines_with(
     top: &Path,
     rev: &str,
-    word: &str,
+    words: &[&str],
 ) -> Result<Vec<(String, String)>, GitError> {
-    let args = [
+    let mut args = vec![
         "grep",
         "-z",
         "-a",
@@ -3218,12 +3218,18 @@ pub(crate) fn markdown_lines_with(
         "--no-color",
         "--no-line-number",
         "--no-column",
-        "-e",
-        word,
+    ];
+    args.extend(words.iter().flat_map(|word| ["-e", word]));
+    args.extend([
         rev,
         "--",
         ":(icase)*.md",
-    ];
+        ":(icase)*.mdc",
+        // `.cursorrules` and its like.
+        ":(icase)*rules",
+        ":(icase).gemini/*",
+        ":(icase)*/.gemini/*",
+    ]);
     let output = git_output(top, &args, None)?;
     if output.status.code() == Some(1) && output.stdout.is_empty() {
         return Ok(Vec::new());
