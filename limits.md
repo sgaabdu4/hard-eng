@@ -588,7 +588,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart package. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away blocks once in a session.
 - A test counts the Git programs that each hook starts, in a clone and in a linked worktree. It does not count opened files or the time, and no command measures a hook of two versions against each other.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
-- The count of the work of a hook sees the start of Git and the processor time of the program itself. It does not count another started program, an opened file or the time of a tool, and it runs on Linux only.
+- The count of the work of a hook sees the start of Git and the processor time of the program itself. It does not count another started program, a Git that is started by its full path, an opened file, a wait or the time of a tool, and it runs on Linux only. Up to 100 ms more processor time passes, at a turn end with a new fault up to about 400 ms. The person's message, an answered question and the push hook are not measured.
 
 ## Questions and answers
 
