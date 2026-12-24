@@ -345,6 +345,30 @@ def test_a_restart_from_the_cache_starts_uv_once(tmp_path: Path, index: Index) -
     assert start.startswith("run --offline ")
 
 
+def test_an_offline_start_is_tried_again_once_the_index_answer_is_new(
+    tmp_path: Path, index: Index
+) -> None:
+    machine = Machine(tmp_path, index.url, "UV_CACHE_DIR")
+    index.publish("99.0")
+    assert machine.start() == "99.0"
+    cache = Path(machine.environment["UV_CACHE_DIR"])
+    for answers in cache.glob("simple-v*"):
+        answers.rename(answers.with_name("simple-v1"))
+    assert machine.start() == "99.0"
+    index.stop()
+
+    assert machine.start() == "99.0"
+
+
+def test_a_settings_file_that_cannot_be_read_stops_no_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import bun_reach
+
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/" + "x" * 5000)
+    assert bun_reach.offline_guess("pyyaml==99.0", ())
+
+
 def test_the_restarted_program_keeps_an_inherited_file_descriptor(
     tmp_path: Path, index: Index
 ) -> None:
@@ -376,7 +400,7 @@ def test_the_restarted_program_keeps_an_inherited_file_descriptor(
     assert done.stdout.split() == ["99.0", "b'kept'"], done.stderr
 
 
-@pytest.mark.parametrize("name", ["SIGTERM", "SIGQUIT", "SIGUSR1"])
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGQUIT", "SIGUSR1", "SIGUSR2"])
 def test_a_signal_to_the_first_start_reaches_the_restarted_program(
     tmp_path: Path, index: Index, name: str
 ) -> None:
