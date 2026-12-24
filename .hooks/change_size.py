@@ -7,7 +7,13 @@ from pathlib import Path, PurePosixPath
 
 from dependency_graph import owner_language
 from gate_config import DEBT_FILE, SOURCE_FILE, Group, changed_files, parse_config
-from plan_parent import changed_parents, history_jobs, judge_plans
+from plan_parent import (
+    UnreadablePlan,
+    changed_parents,
+    history_jobs,
+    judge_plans,
+    read_plan,
+)
 from plan_tests import (
     plan_text_unchanged,
     plan_words,
@@ -694,13 +700,13 @@ def moved_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
         if held
         and is_plan_path(Path(name))
         and (root / name).is_file()
-        and (root / name).read_text() in held
+        and read_plan(root / name) in held
     }
     return moved
 
 
 def fails_todays_rules(root: Path, path: Path) -> bool:
-    if plan_status(path.read_text()) != "Complete":
+    if plan_status(read_plan(path)) != "Complete":
         return False
     age = lazy_age(path)
     try:
@@ -736,7 +742,7 @@ def reformatted_plans(root: Path, base: str | None, changed: set[str]) -> set[st
         name
         for name in failing
         if all(
-            held_words(root, reference, name) == plan_words((root / name).read_text())
+            held_words(root, reference, name) == plan_words(read_plan(root / name))
             for reference in references
         )
         or verified_test_ref_repair(root, references, name, changed)
@@ -758,7 +764,7 @@ def unedited_plans(root: Path, base: str | None, changed: set[str]) -> set[str]:
         for name in names
         if all(
             plan_text_unchanged(
-                held_text(root, reference, name), (root / name).read_text()
+                held_text(root, reference, name), read_plan(root / name)
             )
             for reference in references
         )
@@ -798,7 +804,7 @@ def judged_plans(
         or [
             path
             for path in paths
-            if changed and plan_status(path.read_text()) not in {None, "Complete"}
+            if changed and plan_status(read_plan(path)) not in {None, "Complete"}
         ],
     )
 
@@ -885,7 +891,12 @@ def plan_references(
 
     found = set[tuple[str, str]]()
     for path in applicable:
-        content = path.read_text()
+        try:
+            content = read_plan(path)
+        except UnreadablePlan:
+            if late:  # The deferred plan faults already name it.
+                continue
+            raise
         if plan_status(content) in {"Ready", "Complete"}:
             if late:
                 sections, _ = _parse_sections(content, allow_placeholders=True)
