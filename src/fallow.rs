@@ -671,6 +671,8 @@ pub(crate) fn command(fallow: &Path, root: &Path, settings: &Path) -> Command {
     command
         .env("FALLOW_TELEMETRY_DISABLED", "1")
         .env("FALLOW_UPDATE_CHECK", "off")
+        // Without a commit it takes the time of day, and calls its own result unsure.
+        .env("FALLOW_CLOCK_EPOCH", "1")
         .args(["--root", ".", "--quiet", "--no-cache"])
         .args(["--max-file-size", "0"])
         .arg("--config")
