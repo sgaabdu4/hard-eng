@@ -1673,13 +1673,14 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
 }
 
 const BOTH: [&str; 2] = ["js-lint", "js-test"];
-const PROJECT_JOBS: [&str; 9] = [
+const PROJECT_JOBS: [&str; 10] = [
     "js-format",
     "js-lint",
     "switch-offs-added",
     "own-rules",
     "js-types",
     "secrets",
+    "dead-code",
     "js-test",
     "changed-lines-covered",
     "test-rules",
@@ -2467,6 +2468,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         hard_eng::check::keys(project, before, &bun).map_err(|error| error.0)
     };
     let jobs = [
+        "dead-code",
         "js-format",
         "js-lint",
         "js-types",
@@ -2503,6 +2505,7 @@ fn the_inputs_that_a_real_check_run_writes_are_the_owner_keys_of_the_pushed_tree
         (
             None,
             vec![
+                ("dead-code", true),
                 ("js-format", false),
                 ("js-lint", false),
                 ("js-types", false),
@@ -2714,6 +2717,7 @@ fn a_job_whose_answer_depends_on_the_base_is_a_diff_job_and_every_other_known_jo
         ("js-types", Class::Tree),
         ("secrets", Class::Diff),
         ("packages", Class::Diff),
+        ("dead-code", Class::Diff),
         ("dart-analyze", Class::Tree),
         ("js-test", Class::Diff),
         ("changed-lines-covered", Class::Diff),
@@ -5262,7 +5266,7 @@ const PROOF: &str = "though the merged request was up to date, changed the proje
 fn a_part_with_jobs_is_covered_only_when_each_is_and_a_part_with_none_says_nothing()
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-parts")?;
-    let (check, verify) = PROJECT_JOBS.split_at(6);
+    let (check, verify) = PROJECT_JOBS.split_at(7);
     let whole = || all_jobs_world(&repo, &[]);
     let mut rows: Vec<PartRow> = vec![
         (
