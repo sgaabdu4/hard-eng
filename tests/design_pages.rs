@@ -229,3 +229,57 @@ fn only_the_file_that_next_takes_as_a_page_is_judged_as_one() -> Fine {
     assert!(told.contains("pageExtensions"), "{}", ran.said);
     Ok(())
 }
+
+#[test]
+fn a_template_that_is_only_imported_or_has_another_name_in_its_file() -> Fine {
+    let mut files = base_files();
+    files.push((
+        "packages/shared/src/ui/templates/frame-again.tsx",
+        "import { PageFrame } from \"./page-frame\";\nexport { PageFrame as Shell };\n",
+    ));
+    let repo = based("design-page-names", &folders(), &files)?;
+    let unused = format!(
+        "import {{ PageFrame }} from \"../../../../shared/src/ui/templates/page-frame\";\n{DRAWN}"
+    );
+    put(&repo, &page("unused"), &unused)?;
+    let renamed = FRAMED
+        .replace("templates/page-frame", "templates/frame-again")
+        .replace("{ PageFrame }", "{ Shell as Outer }")
+        .replace("PageFrame>", "Outer>");
+    put(&repo, &page("renamed"), &renamed)?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{} page-template", page("unused"))],
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_of_the_pages_folder_that_shows_no_page_of_its_own_needs_no_template() -> Fine {
+    let mut files = base_files();
+    files.push((
+        "packages/shared/web/next.config.mjs",
+        "export default {};\n",
+    ));
+    let places = json!({ "pages": ["packages/shared/web/pages"], "library": [UI] });
+    let repo = based("design-page-router", &places, &files)?;
+    let at = |name: &str| format!("packages/shared/web/pages/{name}.tsx");
+    for name in [
+        "_app",
+        "_document",
+        "_error",
+        "404",
+        "500",
+        "api/one",
+        "about",
+    ] {
+        put(&repo, &at(name), DRAWN)?;
+    }
+    let ran = check(&repo)?;
+    let about = format!("{} page-template", at("about"));
+    assert_eq!(ran.found(), [about], "{}", ran.said);
+    Ok(())
+}

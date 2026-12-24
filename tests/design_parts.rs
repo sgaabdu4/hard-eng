@@ -230,6 +230,15 @@ fn a_change_of_the_design_rules_needs_a_yes_to_that_text() -> Fine {
     )?;
     let ran = check(&repo)?;
     assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
+    // #1416: the person is asked last.
+    let told = ran.told();
+    let ways = [
+        "take the change of DESIGN.md back",
+        "use a value that it already holds",
+        "ask the person",
+    ];
+    let places: Vec<_> = ways.iter().filter_map(|way| told.find(way)).collect();
+    assert!(places.len() == 3 && places.is_sorted(), "{}", ran.said);
     answer(&repo, records(&ran).first().ok_or("no record")?, 1)?;
     let ran = check(&repo)?;
     assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
