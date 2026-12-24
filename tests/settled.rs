@@ -683,8 +683,15 @@ fn run_refused(row: &Refused) -> Fine {
         };
         let said = said(&repo.run(command)?);
         let end = said.lines().last().unwrap_or_default();
+        let lock = fs::read_to_string(repo.root.join("bun.lock"))?;
+        let is_judged = host == "check" && row.changed == Some("removed");
+        let failed = if is_judged && lock.contains(['\u{2028}', '\u{2029}']) {
+            "1 failed: packages"
+        } else {
+            "0 failed"
+        };
         assert!(
-            end.starts_with("0 passed here, 0 failed, "),
+            end.starts_with(&format!("0 passed here, {failed}, ")),
             "{name} {host}: {said}"
         );
         assert!(
