@@ -281,7 +281,15 @@ fn a_broken_part_with_an_added_line_blocks_and_an_older_broken_part_is_only_name
     repo.edit(path, |_| broken.to_owned())?;
     assert_own(&repo, &[at(path, 4, "unread-syntax")], false)?;
 
+    let format = "      - run: docker inspect -f '{{.State}}' app\n";
+    repo.edit(path, |_| broken.to_owned() + format)?;
+    assert_own(&repo, &[at(path, 4, "unread-syntax")], false)?;
+
     repo.edit(path, |_| good.to_owned())?;
+    put(&repo, "action.yml", "name: ${{ inputs.name }}\nruns: [\n")?;
+    assert_own(&repo, &[at("action.yml", 1, "unread-syntax")], false)?;
+    fs::remove_file(repo.root.join("action.yml"))?;
+
     repo.append("web/old.css", ".c {\n  left: 0;\n}\n")?;
     let ran = check(&repo)?;
     let own = ran.own();
@@ -567,8 +575,8 @@ fn a_valid_file_that_the_grammar_cannot_read_is_named_in_one_line_and_does_not_b
     let chart = "a:\n  {{- include \"x\" . | nindent 2 }}\nb: {{ .Values.b }}\n";
     put(&repo, "charts/app/templates/web.yaml", chart)?;
     let wanted = [
-        "own-rules: 1 file not judged, templates and not plain YAML: charts/app/templates/web.yaml",
-        "own-rules: 2 files not judged, with SCSS or Less forms that the CSS grammar cannot read: web/brand.scss and others",
+        "own-rules: 1 file not judged in full, a template and not plain YAML: charts/app/templates/web.yaml",
+        "own-rules: 2 files not judged in full, with SCSS or Less forms that the CSS grammar cannot read: web/brand.scss and others",
         "own-rules: ios/one.swift not fully read (line 1)",
         "own-rules: tools/base.sh not fully read (line 1)",
         "own-rules: tools/title.py not fully read (line 2)",
@@ -621,13 +629,15 @@ fn a_yaml_file_that_outgrows_the_grammar_is_named_and_does_not_block_or_stop_the
     put(&repo, "data/names.yaml", &long)?;
     commit(&mut repo)?;
     repo.append("data/names.yaml", "  - last\n")?;
-    put(&repo, "data/deep.yaml", deep)?;
+    put(&repo, "data/deep.yaml", format!("# @generated\n{deep}"))?;
+    let dashes = format!("# @generated\n{}a\n", "- ".repeat(300));
+    put(&repo, "data/dashes.yaml", dashes)?;
     put(&repo, "data/nested.yaml", nested)?;
     put(&repo, "data/broken.yaml", "a: [\n")?;
     assert_own(
         &repo,
         &[
-            "own-rules: 3 files not judged, larger or deeper than the YAML grammar can read: data/deep.yaml and others".to_owned(),
+            "own-rules: 4 files not judged, larger or deeper than the YAML grammar can read: data/dashes.yaml and others".to_owned(),
             at("data/broken.yaml", 1, "unread-syntax"),
         ],
         false,
@@ -661,7 +671,7 @@ fn the_output_stays_short_when_many_files_are_not_fully_read() -> Fine {
         "own-rules: 20 more such files, listed in own-rules.evidence.json"
     );
     assert!(
-        own[11].starts_with("own-rules: 30 files not judged, "),
+        own[11].starts_with("own-rules: 30 files not judged in full, "),
         "{}",
         own[11]
     );
@@ -678,26 +688,111 @@ fn the_output_stays_short_when_many_files_are_not_fully_read() -> Fine {
 }
 
 #[test]
-fn a_file_that_a_rule_cannot_finish_is_named_and_the_other_files_are_judged() -> Fine {
+fn a_file_that_gives_an_error_is_named_as_not_judged_and_the_other_files_are_judged() -> Fine {
     let repo = ready("own-rule-error")?;
-    let long = format!("{{\"a\": \"{}\"}}\n", "x --y ".repeat(200_000));
-    put(&repo, "data/long.json", long)?;
+    let word = "x --y ".repeat(200_000);
+    put(&repo, "data/long.json", format!("{{\"a\": \"{word}\"}}\n"))?;
+    put(&repo, "data/long.yaml", format!("a: \"{word}\"\n"))?;
+    put(&repo, "odd\\dir/.shellcheckrc", "disable=SC2086\n")?;
     put(&repo, PLANTED[1].path, PLANTED[1].bad)?;
     assert_own(
         &repo,
         &[
             PLANTED[1].finding.to_owned(),
-            "own-rules: data/long.json not fully read (line 1)".to_owned(),
+            "own-rules: 3 files not judged, the engine gave an error: data/long.json and others"
+                .to_owned(),
         ],
         false,
     )?;
     let evidence = evidence(&repo)?;
-    assert!(
-        evidence["unread"][0]["why"]
-            .as_str()
-            .is_some_and(|why| why.contains("backtracking")),
-        "{evidence}"
-    );
+    let whys: Vec<(&str, &str)> = evidence["unread"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|one| Some((one["file"].as_str()?, one["why"].as_str()?)))
+        .collect();
+    let wanted = [
+        ("data/long.json", "backtracking"),
+        ("data/long.yaml", "backtracking"),
+        ("odd\\dir/.shellcheckrc", "project-relative path"),
+    ];
+    assert_eq!(whys.len(), wanted.len(), "{evidence}");
+    for ((file, why), (path, part)) in whys.into_iter().zip(wanted) {
+        assert!(file == path && why.contains(part), "{evidence}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_that_is_no_longer_marked_as_written_by_a_tool_keeps_its_old_findings() -> Fine {
+    let mut repo = ready("own-generated-before")?;
+    put(&repo, "client/api.py", format!("# @generated\n{VALID}"))?;
+    commit(&mut repo)?;
+    let owned = VALID.replace("import re\n", "import re\n\nLIMIT = 1\n");
+    put(&repo, "client/api.py", owned)?;
+    assert_own(&repo, &[old_line(1)], true)
+}
+
+/// Counts the Git processes of one check with a `git` that writes a line and starts the real one.
+fn git_runs(repo: &Repo) -> Result<(usize, Ran), Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let top = repo.root.parent().ok_or("no parent")?;
+    let (bin, log) = (top.join("counted-git"), top.join("git.log"));
+    fs::create_dir_all(&bin)?;
+    let old = std::env::var("PATH")?;
+    let wrapper = bin.join("git");
+    let log_path = hard_eng::git::path_text(&log)?;
+    fs::write(
+        &wrapper,
+        format!("#!/bin/sh\necho \"$*\" >> '{log_path}'\nPATH='{old}' exec git \"$@\"\n"),
+    )?;
+    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o755))?;
+    fs::write(&log, "")?;
+    if repo.records.exists() {
+        fs::remove_dir_all(&repo.records)?;
+    }
+    let path = format!("{}:{old}", hard_eng::git::path_text(&bin)?);
+    let out = repo.run_with_env("check", &[("PATH", &path)])?;
+    let ran = Ran {
+        passed: out.status.success(),
+        said: text(&out.stdout) + &text(&out.stderr),
+        result: None,
+    };
+    Ok((fs::read_to_string(&log)?.lines().count(), ran))
+}
+
+#[test]
+fn base_files_take_one_git_process_and_a_second_check_of_the_same_state_takes_none() -> Fine {
+    let mut counts = BTreeMap::new();
+    for (files, end) in [(1, "txt"), (1, "py"), (30, "txt"), (30, "py")] {
+        let mut repo = ready(&format!("own-git-runs-{files}-{end}"))?;
+        let name = |folder: &str, number: usize| format!("{folder}/m{number}.{end}");
+        for number in 0..files {
+            put(&repo, &name("tools", number), VALID)?;
+            let moved = VALID.replace("valid", &format!("moved_{number}"));
+            put(&repo, &name("before", number), moved)?;
+        }
+        commit(&mut repo)?;
+        git(&repo.root, &["mv", "before", "after"])?;
+        for number in 0..files {
+            repo.append(&name("tools", number), "\nLIMIT = 1\n")?;
+        }
+        let (first, ran) = git_runs(&repo)?;
+        let old: &[String] = if end == "py" {
+            &[old_line(2 * files)]
+        } else {
+            &[]
+        };
+        assert_eq!(ran.own(), old, "{}", ran.said);
+        let (again, second) = git_runs(&repo)?;
+        assert_eq!(second.own(), old, "{}", second.said);
+        assert!(first > 0 && again > 0);
+        counts.insert((end, files), (first, again));
+    }
+    let (few, many) = (counts[&("py", 1)], counts[&("py", 30)]);
+    assert_eq!(few, many, "{counts:?}");
+    assert_eq!(many.0, counts[&("txt", 30)].0 + 2, "{counts:?}");
+    assert_eq!(many.1, counts[&("txt", 30)].1, "{counts:?}");
     Ok(())
 }
 
