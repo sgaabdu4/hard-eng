@@ -3,6 +3,7 @@ use crate::decision::Reason;
 use crate::git::{self, shell_word, shown};
 use crate::review_run::{Stored, stored};
 use crate::small_change::small;
+use crate::stored_proof::{self, Fault};
 use crate::work::CheckError;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -10,12 +11,13 @@ use std::path::{Path, PathBuf};
 /// The act of a yes that stands in for a review. Its scope is the tree of the head commit.
 const WITHOUT_REVIEW: &str = "merge-without-review";
 
-/// What the review of one head says, in a sentence for the person.
+/// What the review and the proofs of one head say, in sentences for the person.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Settled {
     pub unsettled: Vec<Reason>,
     pub is_read: bool,
     pub review: String,
+    pub proof: String,
 }
 
 pub(crate) fn settle(root: &Path, base: &str, head: &str) -> Result<Settled, CheckError> {
@@ -33,6 +35,29 @@ pub(crate) fn settle(root: &Path, base: &str, head: &str) -> Result<Settled, Che
     match place.standing(&start, &found)? {
         Some(review) => settled.review = format!("Review: {review}."),
         None => settled.unsettled.extend(place.refusal(found)?),
+    }
+    let judged = stored_proof::judge(root, base, &start, head)?;
+    settled.proof = match judged.len() {
+        0 => "Proof: this change has no criteria file.".into(),
+        1 => "Proof: 1 criteria file of this change is verified.".into(),
+        many => format!("Proof: {many} criteria files of this change are verified."),
+    };
+    for (file, fault) in judged {
+        let Some(fault) = fault else { continue };
+        let words = stored_proof::words(base, &file);
+        settled.unsettled.push(match fault {
+            Fault::NotRun => {
+                let next = format!("{}.", place.at_head(None, &words)?);
+                Reason::ProofMissing { file, next }
+            }
+            Fault::Fails(why) => {
+                let why = why.split(". Next step: ").next().unwrap_or_default();
+                let next = place.at_head(None, &words)?;
+                let why =
+                    format!("{why}. Next step: {next}, and repair what it prints in a new commit.");
+                Reason::ProofFailed { file, why }
+            }
+        });
     }
     Ok(settled)
 }

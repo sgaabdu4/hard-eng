@@ -31,7 +31,7 @@ pub fn run(args: &[String]) -> ExitCode {
         ["check", rest @ ..] => run_job_command("check", rest, true, bun_tools, check::run),
         ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),
         ["format", rest @ ..] => run_job_command("format", rest, false, bun_tools, check::format),
-        ["plan", rest @ ..] => crate::plan_run::command(rest, pinned_bun),
+        ["plan", rest @ ..] => crate::stored_proof::command(rest, pinned_bun),
         ["jobs", rest @ ..] => run_plan(rest, plan_jobs),
         ["units", rest @ ..] => run_plan(rest, plan_units),
         ["impact", rest @ ..] => run_plan(rest, crate::graph::impact),
@@ -403,13 +403,14 @@ fn run_decide(words: &[&str]) -> ExitCode {
         Ok(outcome) => match outcome.decision {
             Decision::Allow => {
                 println!(
-                    "hard-eng decide: allow pull request {} of {} at {} ({} jobs: {}). {}",
+                    "hard-eng decide: allow pull request {} of {} at {} ({} jobs: {}). {} {}",
                     config.pull,
                     config.repo,
                     outcome.head,
                     outcome.jobs.len(),
                     outcome.jobs.join(", "),
-                    outcome.settled.review
+                    outcome.settled.review,
+                    outcome.settled.proof
                 );
                 ExitCode::SUCCESS
             }
