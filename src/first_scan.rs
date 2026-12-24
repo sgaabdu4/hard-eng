@@ -70,18 +70,23 @@ pub(crate) fn rules(
         .and_then(|list| without_filters(&list.stdout))
         .ok_or("the secret scanner gave no list of its rules in the expected form")?;
     if let Some(stored) = stored {
-        let text = [sha256_hex(&rules).as_bytes(), b"\n", &rules].concat();
+        let text = [seal(&rules).as_bytes(), b"\n", &rules].concat();
         let _ = Store::save_stats(&stored, &text);
     }
     Ok(rules)
 }
 
-/// A file that was cut or changed would make the scan miss a secret, so its hash stands before it.
+/// A file that was cut, or that another build made in another way, would make the scan miss a
+/// secret. So a hash of the build and the rules stands before them.
+fn seal(rules: &[u8]) -> String {
+    sha256_hex(&[env!("PROGRAM_BUILD").as_bytes(), b"\n", rules].concat())
+}
+
 fn kept(stored: &Path) -> Option<Vec<u8>> {
     let text = fs::read(stored).ok()?;
     let end = text.iter().position(|byte| *byte == b'\n')?;
     let (hash, rules) = (text.get(..end)?, text.get(end + 1..)?);
-    (sha256_hex(rules).as_bytes() == hash).then(|| rules.to_vec())
+    (seal(rules).as_bytes() == hash).then(|| rules.to_vec())
 }
 
 fn without_filters(list: &[u8]) -> Option<Vec<u8>> {
