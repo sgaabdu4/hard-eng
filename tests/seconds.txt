@@ -18,7 +18,6 @@
 11 review_run
 11 self_start
 11 trial
-10 design_styles
 10 own_rules
 10 plan_run
 10 setup

@@ -70,8 +70,19 @@ const RUN: Form = Form {
     short_forms: false,
 };
 
+/// Words of a field that names the place of a deploy.
+const PLACE_KEYS: [&str; 7] = [
+    "deploy",
+    "env",
+    "environment",
+    "place",
+    "stage",
+    "target",
+    "to",
+];
+
 /// Words of a place that is not production.
-const OTHER_PLACES: [&str; 9] = [
+const OTHER_PLACES: [&str; 10] = [
     "dev",
     "development",
     "preview",
@@ -79,6 +90,7 @@ const OTHER_PLACES: [&str; 9] = [
     "sandbox",
     "stage",
     "staging",
+    "stg",
     "test",
     "uat",
 ];
@@ -203,8 +215,13 @@ fn start_refusal(
 ) -> Option<Refusal> {
     let name = branch.strip_prefix("refs/heads/").unwrap_or(branch);
     let is_version = |name: &str| {
-        let mut letters = name.strip_prefix('v').unwrap_or(name).chars();
-        letters.next().is_some_and(|c| c.is_ascii_digit())
+        let name = name.strip_prefix('v').unwrap_or(name);
+        let end = name.find(|c: char| !c.is_ascii_digit() && c != '.');
+        let end = end.unwrap_or(name.len());
+        let number = name.get(..end).unwrap_or_default();
+        let rest = name.get(end..).unwrap_or_default();
+        !number.is_empty()
+            && (rest.is_empty() || number.contains('.') && rest.starts_with(['-', '+']))
     };
     if name.starts_with("refs/tags/")
         || is_version(name)
@@ -213,19 +230,31 @@ fn start_refusal(
     {
         return None;
     }
-    // The last word is the value, in `environment=production` and in JSON.
-    let values: Vec<String> = given
+    let words = |text: &str| -> Vec<String> {
+        let words = text.split(|c: char| !c.is_ascii_alphabetic());
+        let words = words.filter(|word| !word.is_empty());
+        words.map(str::to_ascii_lowercase).collect()
+    };
+    let has = |words: &[String], names: &[&str]| words.iter().any(|w| names.contains(&&**w));
+    let is_other = |words: &[String]| has(words, &OTHER_PLACES);
+    // `environment=production`, `inputs[environment]=production`, and the same in JSON.
+    let fields: Vec<(Vec<String>, Vec<String>)> = given
         .iter()
         .filter(|text| !text.starts_with("ref="))
         .flat_map(|text| text.split([',', '{', '}']))
-        .filter_map(|text| Some(text.rsplit_once(['=', ':'])?.1.to_ascii_lowercase()))
+        .filter_map(|text| text.split_once(['=', ':']))
+        .map(|(key, value)| (words(key), words(value)))
         .collect();
-    let is_other = |text: &String| {
-        let mut words = text.split(|c: char| !c.is_ascii_alphabetic());
-        words.any(|word| OTHER_PLACES.contains(&word))
-    };
-    let is_production = values.iter().any(|value| names_production(value))
-        || is_deploy_name(workflow) && !values.iter().any(is_other);
+    let is_on = |value: &[String]| matches!(value, [only] if ["true", "yes"].contains(&&**only));
+    let is_production = fields.iter().any(|(key, value)| {
+        has(key, &PLACE_KEYS) && names_production(&value.join(" "))
+            || is_on(value) && names_production(&key.join(" "))
+    });
+    let is_elsewhere = is_other(&words(workflow))
+        || fields.iter().any(|(key, value)| {
+            is_other(value) || is_on(value) && key.iter().any(|word| word == "dry")
+        });
+    let is_production = is_production || is_deploy_name(workflow) && !is_elsewhere;
     is_production.then(|| {
         Refusal::Named(
             "This starts a deploy of work that is not merged. Merge the change first, and start the deploy on the base branch or a tag. When the person asked for this very run, they start it themselves."

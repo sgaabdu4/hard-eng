@@ -25,6 +25,16 @@ const STEPS: [&str; 5] = ["run", "run-script", "exec", "dlx", "x"];
 /// With one of these the run changes nothing in the shared place.
 const LOCAL: [&str; 4] = ["--dry-run", "--dryrun", "--local", "--help"];
 const HERE: [&str; 2] = ["localhost", "127.0.0.1"];
+/// Options that name the address of the place.
+const TO: [&str; 7] = [
+    "--api-server",
+    "--db-url",
+    "--endpoint-url",
+    "--host",
+    "--registry",
+    "--server",
+    "--url",
+];
 /// Programs that copy files to another machine.
 const COPIES: [&str; 4] = ["lftp", "rsync", "scp", "sftp"];
 /// Programs with the words that make them deploy.
@@ -162,16 +172,14 @@ fn is_command(words: &[String]) -> bool {
     let name = |path: &str| path.rsplit('/').next().unwrap_or(path).to_owned();
     let program = name(first);
     // Such a run changes nothing in the shared place.
-    if rest
-        .iter()
-        .any(|word| LOCAL.contains(&&**word) || HERE.iter().any(|here| word.contains(here)))
-    {
+    if rest.iter().any(|word| LOCAL.contains(&&**word)) {
         return false;
     }
     if COPIES.contains(&&*program) {
-        return !is_download(rest, |word| {
-            word.contains(':') && !word.contains("://") && !word.starts_with(['/', '.'])
-        });
+        return !goes_here(rest)
+            && !is_download(rest, |word| {
+                word.contains(':') && !word.contains("://") && !word.starts_with(['/', '.'])
+            });
     }
     let operands: Vec<&String> = rest.iter().filter(|word| !word.starts_with('-')).collect();
     let pair = PAIRS.iter().find(|(own, _)| *own == program);
@@ -181,12 +189,13 @@ fn is_command(words: &[String]) -> bool {
         let is_copy = |word: &&String| ["cp", "sync", "rsync"].contains(&&***word);
         let is_copied = ["aws", "gsutil"].contains(&&*program) && operands.iter().any(is_copy);
         if is_copied {
-            return !is_download(rest, |word| {
-                word.starts_with("s3://") || word.starts_with("gs://")
-            });
+            return !goes_here(rest)
+                && !is_download(rest, |word| {
+                    word.starts_with("s3://") || word.starts_with("gs://")
+                });
         }
         if !is_script {
-            return true;
+            return !goes_here(rest);
         }
     }
     if !STARTERS.contains(&&*program) {
@@ -204,6 +213,24 @@ fn is_command(words: &[String]) -> bool {
         || started
             .first()
             .is_some_and(|word| is_script_name(&name(word)))
+}
+
+/// If an operand or an option for the address names this machine.
+fn goes_here(words: &[String]) -> bool {
+    let is_here = |place: &str| {
+        let host = place.split_once("://").map_or(place, |(_, rest)| rest);
+        let host = host.split('/').next().unwrap_or_default();
+        let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
+        HERE.contains(&host.split(':').next().unwrap_or_default())
+    };
+    let before = std::iter::once("").chain(words.iter().map(String::as_str));
+    words.iter().zip(before).any(|(word, before)| {
+        let (option, place) = match word.split_once('=') {
+            Some((option, place)) if word.starts_with('-') => (option, place),
+            _ => (before, word.as_str()),
+        };
+        (!option.starts_with('-') || TO.contains(&option)) && is_here(place)
+    })
 }
 
 /// If a copy goes from the one remote place to this machine, so the word after that place is no option.
@@ -273,6 +300,10 @@ fn a_deploy_is_told_from_the_usual_words_of_a_test() {
         "gsutil -m rsync -r dist gs://site",
         "scp -i key app.tar host:/srv",
         "rsync -a out/ ${{ secrets.HOST }}",
+        "./deploy.sh --health http://localhost:3000",
+        "npm run deploy -- --check=http://127.0.0.1:3000",
+        "docker push ghcr.io/o/localhost-tools",
+        "wrangler deploy --var HOOK:http://localhost:1",
     ] {
         assert!(is_script(text), "{text}");
     }
@@ -301,6 +332,10 @@ fn a_deploy_is_told_from_the_usual_words_of_a_test() {
         "supabase db push --db-url postgresql://postgres:postgres@localhost:5432/postgres",
         "docker push localhost:5000/app",
         "docker push 127.0.0.1:5000/app",
+        "npm publish --registry http://localhost:4873",
+        "kubectl apply --server=https://127.0.0.1:6443 -f k8s",
+        "aws s3 sync dist s3://site --endpoint-url http://localhost:4566",
+        "rsync -a out/ user@localhost:/srv",
     ] {
         assert!(!is_script(text), "{text}");
     }
