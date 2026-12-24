@@ -51,6 +51,7 @@ Authority: Autonomous — the maintainer's handover of 23 Dec 2026 asks for all 
 - Decision: the second run is its own item of the split, so a wrong stored time costs each of two jobs one time. No stored time can be right for a file that the branch just made slower.
 - Decision: the join warns and does not fail. Runner speed differs up to 1.6 times for the same tests, so a limit on job time would stop good branches, and a red join costs the full round that this work wants to save.
 - Decision: the join compares each file with the other files of its job, so a slow runner alone gives no warning. It names a file when the extra time is more than 15% of the mean job, the target of #1711.
+- Decision: with fewer than three other files in its job, a file is named only when it took more than 1.6 times what the split expects. The job then gives no measure of its runner, and 1.6 is the known spread of runner speed.
 - Decision: the join prints the lines to store and no download step. The stored number is scaled to the other stored times.
 - Decision: only the shared test helper skips the wait of the browser tool, and only for a test page that has nothing that can load, run or move. The tool keeps its full wait.
 
@@ -69,6 +70,7 @@ Authority: Autonomous — the maintainer's handover of 23 Dec 2026 asks for all 
 - [x] Logic: a slow runner, a small difference and a project with no stored times give no line → `tests/test_shard_second_run.py::test_the_join_is_silent_when_the_stored_times_hold`
 - [x] Regression: an update replaces a job limit that is exactly the old generated number, in the one-job, the split and the Apple form; fixed in `.hooks/ci_setup.py` and `.hooks/gate_times.py` → `tests/test_shard_workflow.py::test_an_update_replaces_only_the_old_generated_job_limit`
 - [x] Logic: an update keeps every other number, and the join job keeps 5 → `tests/test_shard_workflow.py::test_an_update_replaces_only_the_old_generated_job_limit`
+- [x] Logic: an update keeps the limit of a job that the project added itself, also when it is named `checks` or `apple` → `tests/test_shard_workflow.py::test_an_update_keeps_the_limit_of_a_job_that_the_project_added`
 - [x] Logic: a test page that breaks 400 ms after its load is still found broken → `tests/test_ui_capture_sharing.py::test_a_page_that_breaks_after_its_load_still_gets_the_full_quiet_time`
 - [x] Logic: a page with image-set, marquee and background gets the full wait, and a still page skips it → `tests/test_ui_capture_sharing.py::test_the_helper_knows_each_page_form_that_can_change`
 - [x] Logic: `shard-times` says when it got one run only → `tests/test_shard_split_safe.py::test_shard_times_names_each_file_with_no_recorded_time`
