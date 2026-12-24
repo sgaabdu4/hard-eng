@@ -85,6 +85,6 @@ pub(super) fn judge(
     Ok(Told {
         findings,
         reports: vec![raw],
-        fault: None,
+        ..Told::default()
     })
 }

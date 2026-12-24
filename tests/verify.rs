@@ -2357,7 +2357,7 @@ fn a_branch_that_is_behind_is_checked_only_on_its_own_changes() -> Fine {
     assert_eq!(record[job].subject.base, repo.base);
     assert_eq!(record[job].subject.paths, [OWN]);
     let end = both(&repo.run("verify")?);
-    assert!(end.contains("8 passed here, 0 failed, 0 owed"), "{end}");
+    assert!(end.contains("9 passed here, 0 failed, 0 owed"), "{end}");
     Ok(())
 }
 

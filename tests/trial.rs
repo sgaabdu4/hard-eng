@@ -24,13 +24,14 @@ const BASE: &str = "origin/main";
 const PUSH: &str = "git push origin task";
 
 /// What the change of the shared package must reach, stated before any command runs. `app-one` uses the package, `consumer` uses `app-one`, and `app-two` uses neither.
-const JOBS: [&str; 8] = [
+const JOBS: [&str; 9] = [
     "js-format",
     "js-lint",
     "switch-offs-added",
     "own-rules",
     "js-types",
     "secrets",
+    "risky-code",
     "js-test",
     "changed-lines-covered",
 ];
@@ -894,6 +895,7 @@ fn one_change_goes_from_the_first_edit_to_the_base_branch() -> Tested {
         "own-rules",
         "js-types",
         "secrets",
+        "risky-code",
     ] {
         let line = format!("\nkey {job}: key equal: yes\n");
         assert!(stage.contains(&line), "{line} is not in {stage}");

@@ -1,0 +1,374 @@
+use super::{Files, NAMED, Run, Told, Tools, agrees, report, text_of};
+use crate::git;
+use crate::report::Location;
+use crate::store::Lookup;
+use crate::tools::sha256_hex;
+use crate::verify::is_test_file;
+use crate::work::{CheckError, path_args};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+const SCANNER: &str = "opengrep";
+const RULES: &str = "semgrep-rules";
+pub(super) const TOOLS: [&str; 2] = [SCANNER, RULES];
+const SCRIPTS: [&str; 8] = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"];
+const DOCKER: [&str; 2] = ["dockerfile", "containerfile"];
+/// The files that one start of the scanner reads, with the folders of their rules.
+const GROUPS: [Group; 5] = [
+    Group {
+        has: |_, path| ending(path) == "py",
+        rules: &["python"],
+    },
+    Group {
+        has: |_, path| SCRIPTS.contains(&ending(path)),
+        rules: &["javascript", "typescript", "problem-based-packs"],
+    },
+    Group {
+        has: |_, path| is_docker(path),
+        rules: &["dockerfile"],
+    },
+    Group {
+        has: |_, path| ending(path) == "tf",
+        rules: &["terraform"],
+    },
+    Group {
+        has: is_kubernetes,
+        rules: &["yaml"],
+    },
+];
+/// They share a file with a rule of a pack and are in no pack.
+const LEFT_OUT: [&str; 3] = [".avoid-pickle", ".avoid-cPickle", ".avoid-dill"];
+/// Two rules of one name in one folder. The scanner drops one of them and goes on.
+const DROPPED: &str = "Duplicated rule id";
+const TEST_FOLDERS: [&str; 3] = ["test", "tests", "__tests__"];
+const LONGEST: usize = 300;
+/// For one rule and one file, in seconds.
+const TIME_LIMIT: &str = "--timeout=60";
+
+struct Group {
+    has: fn(&Path, &str) -> bool,
+    rules: &'static [&'static str],
+}
+
+/// `Dockerfile`, `Dockerfile.dev` and `web.dockerfile`.
+fn is_docker(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    DOCKER.iter().any(|word| {
+        let rest = name.strip_prefix(word);
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(['.', '-']))
+            || name
+                .strip_suffix(word)
+                .is_some_and(|rest| rest.ends_with('.'))
+    })
+}
+
+/// Each object of Kubernetes names its version and its kind.
+fn is_kubernetes(root: &Path, path: &str) -> bool {
+    let has = |text: &str, word: &str| text.lines().any(|line| line.starts_with(word));
+    ["yaml", "yml"].contains(&ending(path))
+        && text_of(root, path).is_some_and(|text| has(&text, "apiVersion:") && has(&text, "kind:"))
+}
+
+fn ending(path: &str) -> &str {
+    path.rsplit_once('.').map_or("", |(_, ending)| ending)
+}
+
+/// Made-up faults are the work of a test.
+fn is_test(path: &str) -> bool {
+    let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
+    is_test_file(path)
+        || name == "conftest.py"
+        || name.starts_with("test_")
+        || name.ends_with("_test.py")
+        || folders.split('/').any(|one| TEST_FOLDERS.contains(&one))
+}
+
+pub(super) fn is_judged(root: &Path, path: &str) -> bool {
+    !is_test(path) && GROUPS.iter().any(|group| (group.has)(root, path))
+}
+
+#[derive(Deserialize)]
+struct Report {
+    results: Vec<Found>,
+    errors: Vec<Fault>,
+    paths: Paths,
+}
+
+#[derive(Deserialize)]
+struct Found {
+    check_id: String,
+    path: String,
+    start: Start,
+    extra: Extra,
+}
+
+#[derive(Deserialize)]
+struct Start {
+    line: u32,
+}
+
+#[derive(Deserialize)]
+struct Extra {
+    message: String,
+    /// A comment in the code asks to hide it. It is a finding, and the exit code leaves it out.
+    #[serde(default)]
+    is_ignored: bool,
+}
+
+#[derive(Deserialize)]
+struct Paths {
+    scanned: BTreeSet<String>,
+}
+
+#[derive(Deserialize)]
+struct Fault {
+    /// A word, or a list that starts with it.
+    #[serde(rename = "type")]
+    kind: Value,
+    path: Option<String>,
+    rule_id: Option<String>,
+    message: String,
+}
+
+impl Fault {
+    /// The places that the scanner could not read, or the first line for a whole file. Its reader
+    /// does not know each new form of a language, and the lint and types jobs find a broken file.
+    fn unread(&self) -> Option<Vec<(String, u64)>> {
+        if self.kind == "Syntax error" {
+            return Some(vec![(self.path.clone()?, 1)]);
+        }
+        let [kind, places] = self.kind.as_array()?.as_slice() else {
+            return None;
+        };
+        if kind != "PartialParsing" {
+            return None;
+        }
+        let place = |one: &Value| {
+            let line = one.pointer("/start/line")?.as_u64()?;
+            Some((one.get("path")?.as_str()?.to_owned(), line))
+        };
+        places.as_array()?.iter().map(place).collect()
+    }
+
+    fn said(&self) -> String {
+        let kind = self.kind.as_str().or_else(|| self.kind.get(0)?.as_str());
+        if kind == Some("Timeout")
+            && let (Some(path), Some(rule)) = (&self.path, &self.rule_id)
+        {
+            return format!(
+                "the rule {rule} did not end in time for {path}, so this file is not judged. Next step: run the same command again when the machine has less to do"
+            );
+        }
+        let message = self.message.split_whitespace().collect::<Vec<_>>();
+        format!("{SCANNER} said: {}", message.join(" "))
+    }
+}
+
+/// The text of a rule in one line, up to the end of a sentence.
+fn short(message: &str) -> String {
+    let text = message.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut kept = String::new();
+    for sentence in text.split_inclusive(". ") {
+        if !kept.is_empty() && kept.len() + sentence.len() > LONGEST {
+            break;
+        }
+        kept.push_str(sentence);
+    }
+    kept.trim_end().to_owned()
+}
+
+/// What the scanner said about one file. It follows no value into another file, so the content of
+/// the file, its path and the program with its pinned rules are all that counts.
+#[derive(Default, Serialize, Deserialize)]
+struct Answer {
+    /// Line, rule and text.
+    found: BTreeSet<(u32, String, String)>,
+    /// The lines that could not be read.
+    unread: BTreeSet<u64>,
+}
+
+fn key(root: &Path, path: &str) -> Option<String> {
+    let content = sha256_hex(&git::read_project_file(root, path)?);
+    let build = env!("PROGRAM_BUILD");
+    Some(sha256_hex(
+        format!("risky code 1\n{build}\n{content}\n{path}").as_bytes(),
+    ))
+}
+
+fn stored(run: &Run<'_>, path: &str) -> Option<Answer> {
+    match run.store?.lookup(&key(run.root, path)?) {
+        Lookup::Report(report) => serde_json::from_slice(&report).ok(),
+        _ => None,
+    }
+}
+
+pub(super) fn known(run: &Run<'_>, files: &Files) -> Option<Told> {
+    let answers = files.judged.iter();
+    let answers = answers.map(|path| Some((path.clone(), stored(run, path)?)));
+    answers
+        .collect::<Option<BTreeMap<_, _>>>()
+        .map(|answers| told(&answers))
+}
+
+fn told(answers: &BTreeMap<String, Answer>) -> Told {
+    let findings = answers.iter().flat_map(|(file, answer)| {
+        answer.found.iter().map(|(line, rule, said)| Location {
+            file: file.clone(),
+            line: Some(*line),
+            rule: Some(rule.clone()),
+            message: Some(said.clone()),
+        })
+    });
+    let unread = answers.iter().flat_map(|(file, answer)| {
+        answer
+            .unread
+            .iter()
+            .map(move |line| format!("{file}:{line}"))
+    });
+    let unread: Vec<String> = unread.collect();
+    let note = (!unread.is_empty()).then(|| {
+        let named: Vec<&str> = unread.iter().take(NAMED).map(String::as_str).collect();
+        let more = match unread.len().saturating_sub(NAMED) {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        format!(
+            "{SCANNER} could not read the code at {}{more}",
+            named.join(", ")
+        )
+    });
+    Told {
+        findings: findings.collect(),
+        reports: vec![json!({ "unread": unread })],
+        note,
+        ..Told::default()
+    }
+}
+
+pub(super) fn judge(
+    run: &Run<'_>,
+    files: &Files,
+    tools: &mut Tools<'_, '_>,
+) -> Result<Told, CheckError> {
+    let mut answers = BTreeMap::new();
+    let mut left = Vec::new();
+    for path in &files.judged {
+        match stored(run, path) {
+            Some(answer) => {
+                answers.insert(path.clone(), answer);
+            }
+            None => left.push(path.clone()),
+        }
+    }
+    let keys: Vec<Option<String>> = left.iter().map(|path| key(run.root, path)).collect();
+    let mut new = BTreeMap::new();
+    for group in &GROUPS {
+        let own = left.iter().filter(|path| (group.has)(run.root, path));
+        let own: Vec<String> = own.cloned().collect();
+        if own.is_empty() {
+            continue;
+        }
+        match scan(run.root, &own, group.rules, tools)? {
+            Ok(found) => new.extend(found),
+            Err(why) => return Ok(Told::fault(why)),
+        }
+    }
+    let mut kept = Vec::new();
+    for (path, key) in left.iter().zip(keys) {
+        let Some(answer) = new.remove(path) else {
+            return Ok(Told::fault(format!("{path} changed during the run")));
+        };
+        if let (Some(before), Ok(report)) = (&key, serde_json::to_vec(&answer))
+            && self::key(run.root, path) == key
+        {
+            kept.push((before.clone(), report));
+        }
+        answers.insert(path.clone(), answer);
+    }
+    Ok(Told {
+        kept,
+        ..told(&answers)
+    })
+}
+
+/// The name of a rule with its folder. In front of it stands the place of the installed rules.
+fn rule_name(told: &str, version: &str) -> String {
+    let own = told.rsplit_once(&format!("{version}."));
+    own.map_or(told, |(_, name)| name).to_owned()
+}
+
+/// One answer for each file.
+fn scan(
+    root: &Path,
+    files: &[String],
+    folders: &[&str],
+    tools: &Tools<'_, '_>,
+) -> Result<Result<BTreeMap<String, Answer>, String>, CheckError> {
+    let rules = tools.program(RULES)?.with_file_name("");
+    let version = rules.file_name().and_then(|name| name.to_str());
+    let version = version.unwrap_or_default();
+    let mut command = tools.command(SCANNER, root)?;
+    command
+        .args(["scan", "--json", "--error", "--strict"])
+        .args([
+            "--disable-nosem",
+            "--no-git-ignore",
+            "--scan-unknown-extensions",
+        ])
+        .args(["--no-exclude-minified-files", "--max-target-bytes=0"])
+        .args([TIME_LIMIT, "--timeout-threshold=1"])
+        .arg(format!("--jobs={}", tools.lease.workers));
+    for name in folders {
+        command.arg("--config").arg(rules.join(name));
+    }
+    command.args(path_args(files));
+    let output = tools.output(SCANNER, command)?;
+    let said = crate::check::escaped_output(&output.stderr);
+    if let Some(line) = said.lines().find(|line| line.contains(DROPPED)) {
+        return Ok(Err(format!("{SCANNER} said: {line}")));
+    }
+    let (found, _) = match report::<Report>(SCANNER, &output, &[0, 1, 2, 3]) {
+        Ok(read) => read,
+        Err(why) => return Ok(Err(why)),
+    };
+    let mut answers: BTreeMap<String, Answer> = files
+        .iter()
+        .map(|path| (path.clone(), Answer::default()))
+        .collect();
+    let unknown = |path: &str| format!("{SCANNER} named {path}, which it was not given");
+    for fault in &found.errors {
+        let Some(places) = fault.unread() else {
+            return Ok(Err(fault.said()));
+        };
+        for (path, line) in places {
+            match answers.get_mut(path.as_str()) {
+                Some(answer) => answer.unread.insert(line),
+                None => return Ok(Err(unknown(&path))),
+            };
+        }
+    }
+    let is_missing = |path: &&String| !found.paths.scanned.contains(*path);
+    if let Some(path) = files.iter().find(is_missing) {
+        return Ok(Err(format!("{SCANNER} did not read {path}")));
+    }
+    let counted = found.results.iter().filter(|one| !one.extra.is_ignored);
+    if found.errors.is_empty()
+        && let Err(why) = agrees(SCANNER, &output, counted.count())
+    {
+        return Ok(Err(why));
+    }
+    for one in found.results {
+        let rule = rule_name(&one.check_id, version);
+        if LEFT_OUT.iter().any(|name| rule.ends_with(name)) {
+            continue;
+        }
+        let place = (one.start.line, rule, short(&one.extra.message));
+        match answers.get_mut(one.path.as_str()) {
+            Some(answer) => answer.found.insert(place),
+            None => return Ok(Err(unknown(&one.path))),
+        };
+    }
+    Ok(Ok(answers))
+}

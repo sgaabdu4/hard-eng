@@ -761,3 +761,113 @@ fn a_shell_switch_off_is_seen_behind_another_word_and_inside_a_workflow_step() -
     said(&repo, "check", 0)?;
     Ok(())
 }
+
+const SERVER: &str = "import express from \"express\";\n\nexport const app = express();\napp.get(\"/go\", (request, response) => {\n  response.redirect(request.query.to);\n});\n";
+const FLASK: &str = "from flask import Flask, request\n\napp = Flask(__name__)\n\n\n@app.route(\"/go\")\ndef go() -> str:\n    name = request.args[\"name\"]\n    return \"<b>\" + name + \"</b>\"\n";
+
+#[test]
+fn input_that_reaches_a_risky_place_is_a_finding_and_nothing_in_the_project_hides_it() -> Tested {
+    let repo = project("lang-risky", &[])?;
+    write(&repo.root, "app.py", FLASK)?;
+    let heard = said(&repo, "check", 1)?;
+    has(
+        &heard,
+        &[
+            "app.py:9 python.flask.security.injection.raw-html-format",
+            "(risky-code)",
+        ],
+    );
+    let heard = said(&repo, "check", 1)?;
+    has(
+        &heard,
+        &["app.py:9 python.flask.security.injection.raw-html-format"],
+    );
+    fs::remove_file(repo.root.join("app.py"))?;
+    let wanted = "server/[id]/a b.ts:5 javascript.express.security.audit.express-open-redirect";
+    write(&repo.root, "server/[id]/a b.ts", SERVER)?;
+    has(&said(&repo, "check", 1)?, &[wanted]);
+    for (file, text) in [
+        (".semgrepignore", "server/\n*.ts\n"),
+        (".opengrepignore", "server/\n*.ts\n"),
+        (".semgrep.yml", "rules: []\n"),
+    ] {
+        write(&repo.root, file, text)?;
+        has(&said(&repo, "check", 1)?, &[wanted]);
+        fs::remove_file(repo.root.join(file))?;
+    }
+    let hidden = SERVER.replace("query.to);", "query.to); // nosemgrep");
+    write(&repo.root, "server/[id]/a b.ts", &hidden)?;
+    has(&said(&repo, "check", 1)?, &[wanted]);
+    let safe = SERVER.replace("request.query.to", "\"/home\"");
+    write(&repo.root, "server/[id]/a b.ts", &safe)?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn a_test_can_hold_risky_code_and_code_that_the_scanner_cannot_read_is_named() -> Tested {
+    let repo = project("lang-risky-part", &[])?;
+    write(&repo.root, "tests/helper.py", FLASK)?;
+    let heard = said(&repo, "check", 1)?;
+    assert!(!heard.contains("raw-html-format"), "{heard}");
+    fs::remove_dir_all(repo.root.join("tests"))?;
+    let newer = "from collections.abc import Iterator\n\n\ndef pairs(rest: list[int]) -> Iterator[tuple[int, ...]]:\n    yield 1, *rest\n";
+    write(&repo.root, "app.py", newer)?;
+    has(
+        &said(&repo, "check", 0)?,
+        &["risky-code: opengrep could not read the code at app.py:5\n"],
+    );
+    write(&repo.root, "app.py", &format!("{newer}\n\n{FLASK}"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["app.py:16 python.flask.security.injection.raw-html-format"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_that_the_scanner_knows_is_not_read_again_and_one_with_a_change_is() -> Tested {
+    let repo = project("lang-risky-stored", &[])?;
+    write(&repo.root, "server.ts", SERVER)?;
+    write(&repo.root, "copy.ts", SERVER)?;
+    let wanted = [
+        "copy.ts:5 javascript.express.security.audit.express-open-redirect",
+        "server.ts:5 javascript.express.security.audit.express-open-redirect",
+    ];
+    has(&said(&repo, "check", 1)?, &wanted);
+    let tool = repo.data.join("hard-eng/tools/opengrep");
+    let away = repo.data.join("away");
+    fs::rename(&tool, &away)?;
+    has(&said(&repo, "check", 1)?, &wanted);
+    write(&repo.root, "copy.ts", &format!("\n{SERVER}"))?;
+    let missing = "risky-code (no-tool) run hard-eng tools install opengrep";
+    has(&said(&repo, "check", 1)?, &[missing]);
+    fs::rename(&away, &tool)?;
+    let moved = [
+        "copy.ts:6 javascript.express.security.audit.express-open-redirect",
+        wanted[1],
+    ];
+    has(&said(&repo, "check", 1)?, &moved);
+    Ok(())
+}
+
+#[test]
+fn rules_of_one_name_all_run_and_another_file_of_the_change_takes_none_away() -> Tested {
+    let repo = project("lang-risky-names", &[])?;
+    let page = "import express, { type Request, type Response } from \"express\";\n\nconst app = express();\napp.get(\"/\", (request: Request, response: Response) => {\n  response.send(\"<b>\" + request.query.name + \"</b>\");\n});\n";
+    write(&repo.root, "server.ts", page)?;
+    let html = "server.ts:5 javascript.express.security.injection.raw-html-format";
+    has(&said(&repo, "check", 1)?, &[html]);
+    let shop = "import hashlib\nimport sqlite3\n\nfrom flask import Flask, request\n\napp = Flask(__name__)\n\n\n@app.route(\"/\")\ndef find() -> str:\n    name = request.args.get(\"name\", \"\")\n    sqlite3.connect(\"shop\").execute(\"SELECT * FROM shop WHERE name = '\" + name + \"'\")\n    return hashlib.md5(name.encode()).hexdigest()\n";
+    write(&repo.root, "shop.py", shop)?;
+    write(&repo.root, "server.ts", &format!("\n{page}"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &[
+            "server.ts:6 javascript.express.security.injection.raw-html-format",
+            "shop.py:12 python.flask.security.injection.tainted-sql-string",
+            "shop.py:13 python.lang.security.insecure-hash-algorithm-md5",
+        ],
+    );
+    Ok(())
+}

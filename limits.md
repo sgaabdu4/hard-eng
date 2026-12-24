@@ -604,8 +604,12 @@ The others have limits:
 - `verify` counts a test file whose name or ending has upper case letters, such as `a.test.TS`, because Bun runs it. No job of `check` judges such a file yet: a type fault or a skipped test in it is not found there. `verify` does refuse the skipped test.
 - When an installed package is a link to an ignored folder and a file in that folder is a link again, a change of the last target during the tests is not noticed by `verify`, unless its name makes it an input.
 
-## Limits for Python, shell scripts and workflow files
+## Limits for Python, shell scripts, workflow files and risky code
 
+- `risky-code` follows no value from one file into another one. Code in Dart, Swift, Go, Rust, SQL, Vue, Svelte and Astro, a Dockerfile and Terraform get no such check.
+- `risky-code` does not know a cleaner of the project. HTML that an own function made safe is still a finding at `dangerouslySetInnerHTML`; it needs the cleaner of a library, such as `DOMPurify.sanitize`, at that place.
+- `risky-code` names an old finding of a changed file too, as the lint jobs do.
+- Opengrep cannot read some files that hold mostly complex types of TypeScript. The whole file is then named as not read, with line 1.
 - No job looks for known faults in Python packages.
 - `py-test` has no stored result yet, so each `verify` runs the tests of a reached Python project again. It runs all tests of that project, not only those that read the change.
 - A test in a file with another name, for example `tests/checks.py`, is not run, also when a setting of the project names such files. In a file that has other tests, a function that `python_functions` leaves out is not seen. The tests of a doctest or a notebook are not run.

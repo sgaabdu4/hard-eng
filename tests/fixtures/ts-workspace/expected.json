@@ -19,6 +19,7 @@
     "js-test",
     "js-types",
     "own-rules",
+    "risky-code",
     "secrets",
     "switch-offs-added"
   ],
