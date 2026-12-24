@@ -35,6 +35,10 @@ TEXT_RECORD = {
 }
 
 
+def no_manifests(*_: object) -> set[object]:
+    return set()
+
+
 def installed_gate(installer: ModuleType, root: Path) -> Gate:
     """The gate as setup and update leave it in a project whose script runs Fallow."""
     repository(root)
@@ -70,7 +74,7 @@ def test_an_update_moves_a_script_gate_text_record_to_the_report_lines(
         json.dumps({"scripts": {"lint:boundaries": SCRIPT}})
     )
     # One gate stands for the project, so no package group is asked of its manifest.
-    monkeypatch.setattr(gate_config, "package_manifests", lambda *_: set[object]())
+    monkeypatch.setattr(gate_config, "package_manifests", no_manifests)
     before = Record({KEY: Counter(TEXT_RECORD)}, {})
     record = record_after_update(runner, tmp_path, monkeypatch, GATE, [updated], before)
     assert record.gates == {KEY: Counter({FOUND: 1})}
