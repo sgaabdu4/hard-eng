@@ -195,10 +195,9 @@ fn above(path: &str, is_lock: impl Fn(&str) -> bool) -> Option<(String, &str)> {
 }
 
 fn joined(folder: &str, name: &str) -> String {
-    if folder.is_empty() {
-        name.to_owned()
-    } else {
-        format!("{folder}/{name}")
+    match (folder, name) {
+        ("", only) | (only, "") => only.to_owned(),
+        _ => format!("{folder}/{name}"),
     }
 }
 
@@ -286,6 +285,36 @@ pub(crate) fn between(
         });
     }
     Ok(judge(&files))
+}
+
+/// If the job `packages` of this project judges each package that the files can bring: it reads
+/// the lock at the top of the project, and each package file belongs to that lock.
+pub(crate) fn is_judged_by_packages(
+    root: &Path,
+    edits: &[Edit],
+    to: &str,
+) -> Result<bool, CheckError> {
+    let is_named = |edit: &Edit| matches!(split(&edit.path).1, MANIFEST | LOCK);
+    if !edits.iter().all(is_named) {
+        return Ok(false);
+    }
+    let own = format!("{}{LOCK}", git::prefix(root)?);
+    let there: BTreeSet<String> = git::files_at(&git::repository(root)?, to, ".")?
+        .into_iter()
+        .collect();
+    let has_manifest = there.contains(&joined(split(&own).0, MANIFEST));
+    let is_judged = |edit: &Edit| {
+        let lock = above(&edit.path, |lock| there.contains(lock));
+        edit.path == own
+            || split(&edit.path).1 == MANIFEST && lock.is_some_and(|(lock, _)| lock == own)
+    };
+    Ok(has_manifest && there.contains(&own) && edits.iter().all(is_judged))
+}
+
+/// The packages that the locks did not hold before.
+pub(crate) fn brought(moves: &[Move]) -> u64 {
+    let of_lock = moves.iter().filter(|one| split(&one.file).1 == LOCK);
+    of_lock.filter(|one| one.to.is_some()).map(|_| 1).sum()
 }
 
 /// The answer for the present files against the commit that the branch started from.
