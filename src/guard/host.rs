@@ -47,6 +47,13 @@ const MERGE: Form = Form {
     short_forms: false,
 };
 
+const REVIEW: Form = Form {
+    values: "bFRs",
+    attached: "",
+    long: &["body", "body-file", "repo", "sha"],
+    short_forms: false,
+};
+
 const SYNC: Form = Form {
     values: "bs",
     attached: "",
@@ -61,6 +68,8 @@ const MERGE_MUTATIONS: [&str; 5] = [
     "mergeBranch",
     "mergeRequestAccept",
 ];
+
+const REVIEW_MUTATIONS: [&str; 2] = ["addPullRequestReview", "submitPullRequestReview"];
 
 const RULE_MUTATIONS: [&str; 6] = [
     "createRepositoryRuleset",
@@ -101,10 +110,24 @@ pub(super) fn judge(
     if !second.is_known() {
         return Some(Refusal::Hidden(group_name(program)));
     }
+    let words = rest.get(at + 1..).unwrap_or_default();
+    if [("gh", "review"), ("glab", "approve")].contains(&(program, &second.text)) {
+        let (arguments, _) = scan(words, REVIEW, false);
+        let has = |names: [&str; 2]| {
+            let mut arguments = arguments.iter();
+            arguments.any(
+                |argument| matches!(argument, Argument::Flag(name) if names.contains(&&**name)),
+            )
+        };
+        let approves = program == "glab" || has(["--approve", "-a"]);
+        let option = if program == "gh" { " --approve" } else { "" };
+        let what = format!("{program} {group} {}{option}", second.text);
+        return (approves && !has(["--help", "-h"])).then(|| approve_refusal(program, &what));
+    }
     if !merges.contains(&&*second.text) {
         return None;
     }
-    let (arguments, _) = scan(rest.get(at + 1..).unwrap_or_default(), MERGE, false);
+    let (arguments, _) = scan(words, MERGE, false);
     let harmless = |argument: &Argument| {
         matches!(argument, Argument::Flag(name)
             if matches!(&**name, "--help" | "-h") || name == "--disable-auto" && program == "gh")
@@ -154,6 +177,27 @@ fn merge_refusal(program: &str, what: &str) -> Refusal {
         "Leave the merge to the person."
     };
     Refusal::Merge(format!("`{what}` merges directly. {step}"))
+}
+
+fn approve_refusal(program: &str, what: &str) -> Refusal {
+    let step = if program == "gh" {
+        "gh pr review <number> --comment --body-file <file>"
+    } else {
+        "glab mr note <number> --message <text>"
+    };
+    Refusal::Named(format!(
+        "`{what}` approves in the name of the person, and only they can give that. Leave a comment: `{step}`."
+    ))
+}
+
+/// A field, or a body in JSON, with the event that approves.
+fn approves(word: &Word) -> bool {
+    let is_event = |text: &str| text == "event=APPROVE";
+    is_event(&word.text)
+        || serde_json::from_str::<serde_json::Value>(&word.text).map_or_else(
+            |_| word.text.starts_with('{') && word.text.contains("\"APPROVE\""),
+            |body| body.get("event") == Some(&"APPROVE".into()),
+        )
 }
 
 fn rule_refusal() -> Refusal {
@@ -225,7 +269,8 @@ fn api(
     let parts: Vec<&str> = segments.iter().map(String::as_str).collect();
     if parts == ["graphql"] {
         let given = input.iter().filter(|_| from_input);
-        return graphql(program, fields.into_iter().chain(given));
+        let texts: Vec<&Word> = fields.into_iter().chain(given).collect();
+        return graphql(program, &texts);
     }
     let writes = match method {
         Some(method) => !["GET", "HEAD"].contains(&&*method.to_ascii_uppercase()),
@@ -237,17 +282,13 @@ fn api(
     if path.is_all_run_time() {
         return Some(Refusal::Hidden("the path of this write to the host"));
     }
+    let given: Vec<&Word> = input.iter().filter(|_| from_input).collect();
     if let Some(name) = reference(&path.text) {
         let removes = method.is_some_and(|method| {
             method.eq_ignore_ascii_case("DELETE") || method.contains(RUN_TIME)
         });
-        let given = input.iter().filter(|_| from_input);
-        if removes
-            || fields
-                .into_iter()
-                .chain(given)
-                .any(|word| sets_force(&word.text))
-        {
+        let mut texts = fields.iter().chain(&given);
+        if removes || texts.any(|word| sets_force(&word.text)) {
             return destination(&name, removes, base);
         }
     }
@@ -278,6 +319,12 @@ fn api(
             program,
             &format!("{program} api {}", shown(&path.text)),
         ));
+    }
+    let is_approval = pair("merge_requests", "approve")
+        || pair("pulls", "reviews") && fields.iter().chain(&given).any(|word| approves(word));
+    if is_approval {
+        let what = format!("{program} api {}", shown(&path.text));
+        return Some(approve_refusal(program, &what));
     }
     let rules = parts.contains(&"rulesets")
         || parts.contains(&"protected_branches")
@@ -362,7 +409,8 @@ fn without_strings(text: &str) -> String {
 }
 
 /// Reads the text as it stands in the command, with the here-documents inside it.
-fn graphql<'w>(program: &str, texts: impl Iterator<Item = &'w Word>) -> Option<Refusal> {
+fn graphql(program: &str, texts: &[&Word]) -> Option<Refusal> {
+    let event = texts.iter().any(|word| approves(word));
     for word in texts {
         let query = query(word);
         let names: Vec<&str> = query
@@ -383,6 +431,12 @@ fn graphql<'w>(program: &str, texts: impl Iterator<Item = &'w Word>) -> Option<R
             .find(calls)
         {
             return Some(merge_refusal(program, name));
+        }
+        let mut reviews = REVIEW_MUTATIONS.iter().filter(|name| names.contains(name));
+        if (event || names.contains(&"APPROVE"))
+            && let Some(name) = reviews.find(calls)
+        {
+            return Some(approve_refusal(program, name));
         }
         if RULE_MUTATIONS
             .iter()
