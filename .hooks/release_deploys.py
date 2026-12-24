@@ -631,8 +631,10 @@ def names_production(name: str) -> bool | None:
     return not PRODUCTION_NAMES.isdisjoint(words)
 
 
-def picked(test: str, release: str) -> list[str] | None:
-    """The limit that the tests of a production alternative set. The words after the last `||` decide when they set none or a part is negated; else a bracket group is read clause by clause."""
+def picked(test: str, release: str, event: str) -> list[str] | None:
+    """The limit that the tests of a production alternative set. With a known event, each `||` alternative is judged for that event. Else the words after the last `||` decide when they set none or a part is negated; else a bracket group is read clause by clause."""
+    if event and len(split_top(test, "||")) > 1:
+        return judged(test, release, event)
     last = judged(test.rpartition("||")[2], release)
     if last is None or negates(test):
         return last
@@ -665,7 +667,7 @@ def chosen(
         if production_name:
             if not limits:
                 skips = picked_before(earlier, not test, release, event)
-            limits.append(picked(test, release) if test else None)
+            limits.append(picked(test, release, event) if test else None)
             reachable = reachable or truth(test or "true", event) is not False
         elif production_name is None and event not in ("", "push"):
             if truth(whole_arm, event) is True:
