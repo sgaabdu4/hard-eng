@@ -144,3 +144,18 @@ def test_a_quote_does_not_move_to_one_item_of_two() -> None:
     one = "Craft: Fail — image-1.png: Cancel link [judgement] looks odd Fix: a."
     kept = look_answer.settled_quotes([one], [one], None, [("Craft", both)])
     assert kept == [one]
+
+
+def test_the_offered_note_joins_only_the_line_that_holds_the_quote() -> None:
+    lines = [
+        "Craft: Fail — image-1.png: Save [judgement] is 14px Fix: a.",
+        'Alignment: Fail — "Chips are 24px high": image-1.png: chip [judgement] low Fix: b.',
+    ]
+    cited = {"image-2.png": lambda quote: quote == "Chips are 24px high"}
+    refusal = look_answer.rule_refusal(
+        lines,
+        ["image-1.png", "image-2.png"],
+        cited=cited,
+        design="Chips are 24px high",
+    )
+    assert refusal and refusal.endswith(lines[0])
