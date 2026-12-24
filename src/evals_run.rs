@@ -1,5 +1,5 @@
 use crate::evals::{self, Eval, Fault, Marks, Measured, Record, Side, Verdict, Word};
-use crate::git::{self, shell_word};
+use crate::git::{self, GitError, shell_word};
 use crate::work::{CheckError, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -211,6 +211,21 @@ pub(crate) fn judge(root: &Path, start: &str, head: &str) -> Result<Judged, Chec
         }
     }
     Ok(Judged { faults, lines })
+}
+
+/// Each file that an eval at `head` lists, from the top of the repository, with the name of the feature.
+pub(crate) fn listed(root: &Path, head: &str) -> Result<BTreeMap<String, String>, GitError> {
+    let prefix = git::plain_path(git::prefix(root)?.as_bytes());
+    let blobs = git::blobs_at(root, head)?;
+    let mut files = BTreeMap::new();
+    for (_, blob) in blobs.iter().filter(|(path, _)| is_eval(path)) {
+        if let Ok(eval) = Eval::read(&git::blob(root, blob)?) {
+            for file in eval.files {
+                files.insert(format!("{prefix}{file}"), eval.feature.clone());
+            }
+        }
+    }
+    Ok(files)
 }
 
 enum Asked<'a> {
