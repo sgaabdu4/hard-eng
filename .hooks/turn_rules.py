@@ -480,7 +480,8 @@ def plan_problems(
             from plan_marks import new_yes_rows
 
             old_text = partial(text_at, root, texts, f"{since}:{name}")
-            agreed += new_yes_rows(name, text, old_text)
+            moved = partial(row_at, root, since)
+            agreed += new_yes_rows(name, text, old_text, moved)
         if name not in names or not skips.search(text):
             continue
         from plan_marks import new_skip_lines
@@ -534,6 +535,19 @@ def text_at(root: Path, texts: dict[str, str], blob: str) -> str:
         )
         texts[blob] = shown.stdout if shown.returncode == 0 else ""
     return texts[blob]
+
+
+def row_at(root: Path, revision: str, row: str) -> bool:
+    """True when a plan of `revision` holds this row, so the change only moves it."""
+    found = subprocess.run(
+        ["git", "grep", "-hF", "-e", row, revision, "--", ":(icase)*plan.md"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
+    return row in {line.strip() for line in found.stdout.splitlines()}
 
 
 def cited_session(line: str) -> str:
@@ -663,7 +677,8 @@ def yes_problems(
             continue
         if not answers:
             fault = (
-                "it quotes none of the person's words, so the yes cannot be compared."
+                "it holds no words in double quotes on this line, so the yes cannot "
+                "be compared."
             )
         elif found is None:
             fault = (
@@ -672,8 +687,11 @@ def yes_problems(
             )
         else:
             fault = (
-                "it quotes words that the person did not give in this session or in "
-                "a session that it cites."
+                "a text that it holds in double quotes does not stand, word for "
+                "word, in a message that the person typed in this session or in a "
+                "session that the row cites, or is not the whole answer to the "
+                "question that the row quotes after `asked`. A shortened quote "
+                "does not match."
             )
         problems.append(
             f"{name}: the row `{row[:80]}` holds a yes of the user, but {fault}"
