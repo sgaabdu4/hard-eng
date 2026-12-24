@@ -725,10 +725,11 @@ impl Verifying<'_> {
             if answer.state == State::Proved {
                 proved += 1;
                 lines.push(format!(
-                    "{name}: proved; the test of {} fails on the old code (commit {}) and passes on the head{}",
+                    "{name}: proved; the test of {} fails on the old code (commit {}) and passes on the head{}{}",
                     ask.head_file,
                     ask.commit,
-                    plan_text::copies(&answer.copies)
+                    plan_text::copies(&answer.copies),
+                    plan_text::builds(&answer.built)
                 ));
                 if !answer.copies.is_empty() {
                     copied.files.extend(answer.copies);
