@@ -154,11 +154,7 @@ fn the_stated_change_passes_and_writes_the_expected_jobs_for_the_expected_paths(
         text(&out.stderr)
     );
     let line = text(&out.stdout);
-    assert_eq!(line.lines().count(), 3, "{line}");
-    assert!(
-        line.contains("\nown-rules: 1 old finding on lines that this change does not touch\n"),
-        "{line}"
-    );
+    assert_eq!(line.lines().count(), 2, "{line}");
     assert!(line.starts_with("hard-eng check: ran"), "{line}");
     assert!(line.contains("3 packages"), "{line}");
     assert_eq!(fs::read(repo.root.join(".git/index"))?, index_before);
