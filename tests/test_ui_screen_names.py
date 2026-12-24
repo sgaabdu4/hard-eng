@@ -292,3 +292,43 @@ def test_a_script_file_that_draws_a_screen_is_still_asked_for(
     problem = judged(tmp_path, monkeypatch, files, (pair,))
     assert problem is not None
     assert "src/views/Panel.js: its route cannot be read" in problem
+
+
+@pytest.mark.parametrize(
+    ("files", "pairs", "lacking"),
+    [
+        (
+            {
+                ORDERS_PAGE: page(),
+                INVOICES_PAGE: 'import { jsPDF } from "jspdf";\nconst save = () => new jsPDF().save("a.pdf");\n'
+                + page(),
+            },
+            (("o", "/orders", "/orders"),),
+            INVOICES_PAGE,
+        ),
+        (
+            {
+                "app/emails/page.tsx": page('import { List } from "./EmailList";\n'),
+                "app/emails/EmailList.tsx": CARD,
+                ORDERS_PAGE: page(),
+            },
+            (("o", "/orders", "/orders"),),
+            "app/emails/EmailList.tsx",
+        ),
+        (
+            pages("app/page.tsx", ORDERS_PAGE),
+            (("h", "/", "/"), ("o", "/", f"/, shows {ORDERS_PAGE}")),
+            ORDERS_PAGE,
+        ),
+    ],
+    ids=["a-page-that-saves-a-pdf", "a-part-of-a-mail-page", "a-second-home-picture"],
+)
+def test_a_screen_that_no_pair_shows_is_named(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    files: dict[str, str],
+    pairs: tuple[Named, ...],
+    lacking: str,
+) -> None:
+    problem = judged(tmp_path, monkeypatch, files, pairs)
+    assert problem is not None and f"{lacking}: no pair shows" in problem

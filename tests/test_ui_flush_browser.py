@@ -107,6 +107,20 @@ FLUSH = {
         ),
         [("right", "Pay rent")],
     ),
+    "a-drawn-button-beside-a-text-in-a-plain-row": (
+        frame(
+            "padding:16px 0",
+            f"<div style='padding:0 16px'>{TEXT}</div><div style='display:flex;align-items:center;gap:12px;margin:12px 0'>{button()}<p>12 due</p></div><p style='padding:0 16px'>Due on Monday</p>",
+        ),
+        [("left", "Pay rent")],
+    ),
+    "a-drawn-button-after-a-title": (
+        frame(
+            "padding:16px 0",
+            f"<div style='display:flex;align-items:center;justify-content:space-between'><p style='padding-left:16px'>Unit</p>{button()}</div><p style='padding:0 16px'>Due on Monday</p>",
+        ),
+        [("right", "Pay rent")],
+    ),
 }
 NEAR = {
     "a-padded-frame": frame(PAD, TEXT + button()),
