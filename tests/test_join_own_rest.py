@@ -50,7 +50,7 @@ def test_a_join_in_another_written_form_is_judged_as_on_one_plain_line(
     tmp_path: Path, written: str
 ) -> None:
     plain = refusals(tmp_path, GITHUB, UNSAFE, POLICY)
-    assert "job `join` can end green" in plain[0]
+    assert "job `join` does not prove" in plain[0]
     lines = written.replace("\n", "\n          ")
     text = UNSAFE.replace(MERGE, lines)
     assert text != UNSAFE
@@ -72,7 +72,7 @@ def test_a_merge_that_the_check_does_not_count_is_still_a_join(
     """A whole check makes the project complete, so nothing else refuses this merge."""
     text = UNSAFE.replace(REST, CHECK)
     plain = refusals(tmp_path, GITHUB, text, POLICY)
-    assert "job `join` can end green" in plain[0]
+    assert "job `join` does not prove" in plain[0]
     assert refusals(tmp_path, GITHUB, text.replace(MERGE, written), POLICY) == plain
 
 
@@ -192,7 +192,7 @@ def test_no_printed_edit_makes_a_job_need_itself(tmp_path: Path, name: str) -> N
     ] == []
 
 
-GREEN = "can end green without a successful `check --shard rest` of the same run: "
+UNPROVEN = "does not prove that it ends green only after a successful `check --shard rest` of the same run: "
 OWN = "runs `check --shard rest` itself, but not in the form that Hard Eng can prove: "
 FIRST = "move `check --shard rest` to a step before the `check --shard merge` step of job `join`"
 LINE_FIRST = "move `check --shard rest` to a `script` line before the `check --shard merge` line of job `join`"
@@ -210,7 +210,7 @@ GITLAB_OWN = SAFE_OWN._replace(job="needs-tests")
         (
             GITHUB,
             SAFE_OWN._replace(job="skipped"),
-            f"{GREEN}{RUNS}",
+            f"{UNPROVEN}{RUNS}",
             {"job": "any-result"},
         ),
         (
@@ -228,13 +228,13 @@ GITLAB_OWN = SAFE_OWN._replace(job="needs-tests")
         (
             GITHUB,
             SAFE_OWN._replace(rest="unpaired"),
-            f"{GREEN}{NO_DOCS_IF}",
+            f"{UNPROVEN}{NO_DOCS_IF}",
             {"rest": "covers"},
         ),
         (
             GITHUB,
             SAFE_OWN._replace(rest="unpaired", between="any-result", job="skipped"),
-            GREEN + numbered(NO_DOCS_IF, NO_IF, RUNS),
+            UNPROVEN + numbered(NO_DOCS_IF, NO_IF, RUNS),
             {"rest": "covers", "between": "plain", "job": "any-result"},
         ),
         (

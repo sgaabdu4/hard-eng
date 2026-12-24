@@ -210,7 +210,7 @@ def test_a_workflow_that_was_refused_before_keeps_its_first_line(
     assert first in refusals(tmp_path, name, text_of(name, cell), entry)[0]
 
 
-CAN_PASS = "job `join` can end green without a successful `check --shard rest` of the same run: "
+UNPROVEN = "job `join` does not prove that it ends green only after a successful `check --shard rest` of the same run: "
 RUNS_LATE = "job `join` can end green without a successful `check --shard rest` of the same pipeline"
 EACH_CHANGE = ", so make each of these changes: "
 NOT_NAMED = "job `join` does not name job `checks` of the same pipeline in `needs`, so Hard Eng cannot prove that job `join` ends green only after a successful `check --shard rest` in job `checks`: "
@@ -319,7 +319,7 @@ def test_each_new_refusal_names_every_edit_and_the_edits_give_a_pass(
     for cell in changed:
         text = text_of(name, cell)
         edits = gitlab_edits(cell) if name == GITLAB else github_edits(cell)
-        first = CAN_PASS if name == GITHUB else NOT_NAMED
+        first = UNPROVEN if name == GITHUB else NOT_NAMED
         if name == GITLAB and cell.condition in AFTER_A_FAILURE:
             first = RUNS_LATE + (EACH_CHANGE if len(edits) > 1 else ": ")
         line = first + numbered(*(words for words, _, _ in edits))
@@ -339,35 +339,35 @@ ADD_GUARD = f"add this as the first step of job `join`: `{GUARD_LINE}`"
 SET_NEEDS = "set `needs: [parts, checks]` in job `join`"
 ONLY_AFTER_SUCCESS = "set `when: on_success` in job `join`, so that it does not run when job `checks` fails"
 FORMS = {
-    "github-no-wait": (GITHUB, SAFE_GITHUB._replace(wait="none"), CAN_PASS, SET_NEEDS),
+    "github-no-wait": (GITHUB, SAFE_GITHUB._replace(wait="none"), UNPROVEN, SET_NEEDS),
     "github-no-guard": (
         GITHUB,
         SAFE_GITHUB._replace(guard="absent"),
-        CAN_PASS,
+        UNPROVEN,
         ADD_GUARD,
     ),
     "github-no-wait-no-guard": (
         GITHUB,
         SAFE_GITHUB._replace(wait="none", guard="absent"),
-        CAN_PASS,
+        UNPROVEN,
         numbered(SET_NEEDS, ADD_GUARD),
     ),
     "github-skipped-join": (
         GITHUB,
         SAFE_GITHUB._replace(condition="none", guard="absent"),
-        CAN_PASS,
+        UNPROVEN,
         numbered(SET_CONDITION, ADD_GUARD),
     ),
     "github-through-another-job": (
         GITHUB,
         SAFE_GITHUB._replace(wait="through-any-result"),
-        CAN_PASS,
+        UNPROVEN,
         "set `needs: [parts, middle, checks]` in job `join`",
     ),
     "github-no-rest": (
         GITHUB,
         SAFE_GITHUB._replace(condition="none", rest="absent"),
-        CAN_PASS,
+        UNPROVEN,
         numbered(
             f"{ADD_REST}`- run: {CHECK} --shard rest`",
             "set `needs: [parts, checks, rest]` in job `join`",
@@ -378,7 +378,7 @@ FORMS = {
     "github-rest-with-no-fallback": (
         GITHUB,
         SAFE_GITHUB._replace(rest="unpaired"),
-        CAN_PASS,
+        UNPROVEN,
         "remove the condition `if: steps.impact.outputs.docs_only != 'true'` from the `check --shard rest` step of job `checks`",
     ),
     "gitlab-no-wait": (
@@ -524,7 +524,7 @@ def test_the_join_must_name_each_job_that_runs_the_rest_gates(
             "set `needs: [parts, checks, apple]` in job `join`",
             f"add this as the first step of job `join`: `{APPLE_GUARD}`",
         )
-    first = CAN_PASS if name == GITHUB else NOT_NAMED
+    first = UNPROVEN if name == GITHUB else NOT_NAMED
     if name == GITLAB and "\nwhole:" in text:
         first = first.replace("`checks`", "`whole`").replace(" --shard rest", "")
     line = f"{name}:1 {first}{edits}"
@@ -570,7 +570,7 @@ def test_the_scan_of_a_change_reads_the_config_for_an_unsafe_join(
     assert security_switch_offs(tmp_path, added) == []
     (tmp_path / GATES).write_text(gates("local", "github"))
     assert security_switch_offs(tmp_path, added) == [
-        f"{GITHUB}:1 {CAN_PASS}{ADD_GUARD}"
+        f"{GITHUB}:1 {UNPROVEN}{ADD_GUARD}"
     ]
 
 
