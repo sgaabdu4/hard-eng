@@ -476,7 +476,29 @@ fn split_nul(bytes: &[u8]) -> Result<Vec<String>, GitError> {
 pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
 pub fn resolve(root: &Path, rev: &str) -> Result<String, GitError> {
-    peeled(git_command(root)?, rev, "commit")
+    let spec = format!("{rev}^{{commit}}");
+    let args = ["rev-parse", "--verify", "--end-of-options", &spec];
+    let output = git_output(root, &args, None)?;
+    if !output.status.success() && output.stderr.ends_with(b"Needed a single revision\n") {
+        return Err(GitError(no_commit(rev)));
+    }
+    Ok(utf8(&succeeded(&args, output)?)?.trim().to_owned())
+}
+
+fn no_commit(rev: &str) -> String {
+    let is_id = rev.len() == 40 && rev.bytes().all(|byte| byte.is_ascii_hexdigit());
+    if is_id && rev.bytes().all(|byte| byte == b'0') {
+        format!(
+            "{rev} stands for no commit: it is what Git gives for a branch that did not exist before. Next step: name the commit that the work started from, such as the answer of git merge-base HEAD origin/HEAD"
+        )
+    } else if is_id {
+        format!("this clone does not have the commit {rev}. Next step: git fetch origin {rev}")
+    } else {
+        format!(
+            "{} names no commit in this clone. Next step: correct the name, or fetch it with git fetch origin",
+            shown(Path::new(rev))
+        )
+    }
 }
 
 /// The commits below `commit` along first parents, the nearest first, at most `count`.
