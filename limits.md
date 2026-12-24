@@ -623,6 +623,7 @@ The others have limits:
 - `risky-code` names an old finding of a changed file too, as the lint jobs do.
 - Opengrep cannot read some files that hold mostly complex types of TypeScript. The whole file is then named as not read, with line 1.
 - No job looks for known faults in Python packages.
+- A list of packages with another name than `uv.lock`, `poetry.lock`, `requirements.txt` or `pyproject.toml` is not seen. When a test of such a project needs a package that is missing, `py-test` names the failed import.
 - `py-test` has no stored result yet, so each `verify` runs the tests of a reached Python project again. It runs all tests of that project, not only those that read the change.
 - A test in a file with another name, for example `tests/checks.py`, is not run, also when a setting of the project names such files. In a file that has other tests, a function that `python_functions` leaves out is not seen. The tests of a doctest or a notebook are not run.
 - A test file is started in a process with some of the other files, not with all. A test that needs another file to run before it fails.

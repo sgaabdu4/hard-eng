@@ -337,7 +337,7 @@ fn a_python_project_that_loses_its_last_test_is_a_finding() -> Tested {
 
 #[test]
 fn a_python_project_that_cannot_run_its_tests_gets_the_command_that_repairs_it() -> Tested {
-    let repo = project("py-missing", &[("requirements.txt", "pytest\n")])?;
+    let repo = project("py-missing", &[("requirements.txt", "pytest\ncoverage\n")])?;
     repo.append("money.py", SUBTRACT)?;
     fs::remove_dir_all(repo.root.join(".venv"))?;
     has(
@@ -472,6 +472,75 @@ fn a_setting_that_stops_at_the_first_fault_hides_no_second_one() -> Tested {
     has(
         &verify(&repo, 1)?,
         &["test_fails.py:1 test-failed", "test_fails.py:5 test-failed"],
+    );
+    Ok(())
+}
+
+const TOOL: &str = "def add(one: int, two: int) -> int:\n    return one + two\n";
+const UNIT: &str = "import subprocess\nimport sys\nimport unittest\n\nfrom tool import add\n\n\nclass Adds(unittest.TestCase):\n    def test_adds(self) -> None:\n        self.assertEqual(add(1, 2), 3)\n\n    def test_starts(self) -> None:\n        subprocess.run([sys.executable, \"scripts/start.py\"], check=True)\n";
+
+/// A project with scripts and no Python package of its own.
+fn bare(name: &str, files: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = project(name, files)?;
+    fs::remove_dir_all(repo.root.join(".venv"))?;
+    for file in ["pyproject.toml", "money.py", "test_money.py"] {
+        fs::remove_file(repo.root.join(file))?;
+    }
+    commit(&mut repo)?;
+    Ok(repo)
+}
+
+#[test]
+fn a_project_with_no_package_runs_its_python_tests_with_the_pinned_pytest() -> Tested {
+    let files = [("scripts/tool.py", TOOL), ("scripts/test_tool.py", UNIT)];
+    let repo = bare("py-bare", &files)?;
+    write(&repo.root, "scripts/start.py", "SIZE = 1\nprint(SIZE)\n")?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    repo.append("scripts/tool.py", SUBTRACT)?;
+    let wanted = "scripts/tool.py:6 not-covered: no test reaches this line";
+    has(&verify(&repo, 1)?, &[wanted]);
+    write(&repo.root, "scripts/tool.py", &TOOL.replace("+", "-"))?;
+    has(&verify(&repo, 1)?, &["scripts/test_tool.py:9 test-failed"]);
+    write(&repo.root, "scripts/tool.py", TOOL)?;
+    write(&repo.root, ".python-version", "3.8\n")?;
+    let wanted = "need Python 3.8, the lowest that it names, and this machine has none";
+    has(&verify(&repo, 1)?, &[wanted]);
+    Ok(())
+}
+
+#[test]
+fn a_folder_of_scripts_with_its_own_list_gets_its_packages_and_the_pinned_pytest() -> Tested {
+    let test = "import unittest\n\nimport paint\n\n\nclass Mixes(unittest.TestCase):\n    def test_mixes(self) -> None:\n        self.assertEqual(paint.mix(1), 2)\n";
+    let files = [
+        ("scripts/requirements.txt", "paint==1\n"),
+        ("scripts/tool.py", TOOL),
+        ("scripts/test_paint.py", test),
+        (".gitignore", ".venv\n"),
+    ];
+    let repo = bare("py-scripts", &files)?;
+    write(&repo.root, "scripts/tool.py", &format!("# Adds.\n{TOOL}"))?;
+    let wanted = "the Python packages of scripts are not installed. Next step: run python3 -m venv .venv && .venv/bin/pip install -r requirements.txt in scripts";
+    has(&verify(&repo, 1)?, &[wanted]);
+    let place = repo.root.join("scripts");
+    let made = std::process::Command::new("python3")
+        .args(["-m", "venv", "--without-pip", ".venv"])
+        .current_dir(&place)
+        .status()?;
+    assert!(made.success());
+    let library = fs::read_dir(place.join(".venv/lib"))?
+        .next()
+        .ok_or("no library")??;
+    let paint = library.path().join("site-packages/paint");
+    fs::create_dir_all(&paint)?;
+    fs::write(
+        paint.join("__init__.py"),
+        "def mix(one: int) -> int:\n    return one + 1\n",
+    )?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    write(&repo.root, "scripts/requirements.txt", "paint==1\npytest\n")?;
+    has(
+        &verify(&repo, 1)?,
+        &["pytest is not installed for scripts. Next step: run python3 -m venv"],
     );
     Ok(())
 }

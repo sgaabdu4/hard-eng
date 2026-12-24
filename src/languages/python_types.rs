@@ -134,8 +134,20 @@ pub(super) fn install_step(root: &Path, owner: &str) -> String {
     }
 }
 
+/// A list of the packages of the project has this name.
+pub(super) fn lists(root: &Path, owner: &str, package: &str) -> bool {
+    let above = Path::new(owner).ancestors().filter_map(Path::to_str);
+    let mut texts = above
+        .flat_map(|folder| {
+            [MANIFEST, INSTALLS[0].0, INSTALLS[1].0, INSTALLS[2].0].map(|list| join(folder, list))
+        })
+        .filter_map(|list| text_of(root, &list));
+    let is_part = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '.');
+    texts.any(|text| text.split(|c| !is_part(c)).any(|word| word == package))
+}
+
 /// Why the types of a project cannot be judged, when it needs packages and none are installed.
-fn needs_packages(root: &Path, owner: &str) -> Option<String> {
+pub(super) fn needs_packages(root: &Path, owner: &str) -> Option<String> {
     let (place, _) = listed(root, owner)?;
     Some(format!(
         "the Python packages of {place} are not installed. Next step: {}",

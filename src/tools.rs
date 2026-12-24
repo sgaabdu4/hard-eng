@@ -896,13 +896,14 @@ enum Kind {
 }
 
 fn archive_kind(url: &str) -> Result<Kind, ToolsError> {
-    if url.ends_with(".zip") {
+    // A wheel of Python is a zip archive.
+    if url.ends_with(".zip") || url.ends_with(".whl") {
         Ok(Kind::Zip)
     } else if url.ends_with(".tar.gz") || url.ends_with(".tgz") {
         Ok(Kind::TarGz)
     } else {
         Err(ToolsError::BadLock(format!(
-            "the address {url} ends in .zip, .tar.gz or .tgz in no case, so the archive kind is not known. An address of the program itself needs \"bare\": true"
+            "the address {url} ends in .zip, .whl, .tar.gz or .tgz in no case, so the archive kind is not known. An address of the program itself needs \"bare\": true"
         )))
     }
 }

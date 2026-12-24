@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 pub(super) const TOOL: &str = "ruff";
 const SETTINGS: &str = include_str!("python-settings.toml");
 pub(super) const MANIFEST: &str = "pyproject.toml";
+const PACKAGES: &str = "requirements.txt";
 pub(super) const PINNED: &str = ".python-version";
 pub(super) const IMPORT_ORDER: &str = "I001";
 /// Tools whose settings belong to a project: they install it, build it or say where its imports start.
@@ -105,7 +106,33 @@ fn is_project(root: &Path, folder: &str) -> bool {
             || OWNERS.iter().any(of_tool)
             || at(&table, &["tool", "ruff", "target-version"]).is_some()
     });
-    has_owner || git::is_project_file(root, &crate::graph::join(folder, PINNED))
+    has_owner
+        || git::is_project_file(root, &crate::graph::join(folder, PINNED))
+        || has_own_packages(root, folder)
+}
+
+/// A folder of programs with its own list of packages, in a repository that names no Python project above it.
+fn has_own_packages(root: &Path, folder: &str) -> bool {
+    let holds =
+        |folder: &str, name: &str| git::is_project_file(root, &crate::graph::join(folder, name));
+    let is_named = |folder: &str| {
+        [MANIFEST, PINNED, PACKAGES]
+            .iter()
+            .any(|name| holds(folder, name))
+    };
+    let is_program = |name: &str| {
+        name.ends_with(".py") && !name.starts_with("test_") && !name.ends_with("_test.py")
+    };
+    let entries = || {
+        fs::read_dir(root.join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+    };
+    !folder.is_empty()
+        && holds(folder, PACKAGES)
+        && !above(folder).skip(1).any(is_named)
+        && entries().any(|entry| entry.file_name().to_str().is_some_and(is_program))
 }
 
 fn above(folder: &str) -> impl Iterator<Item = &str> {
