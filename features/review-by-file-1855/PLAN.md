@@ -1,6 +1,6 @@
 # Independent reviews: a second session on another machine can do one (#1855)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -39,13 +39,16 @@ Decision: a session reports its own mark, as inside one checkout. A digest finds
 
 ## Acceptance + steps
 
-- [ ] Regression: a session in a second clone does the review, and the asking checkout records it → `tests/test_challenge_away.py::test_a_session_in_a_second_clone_does_the_review`; fixed files `.hooks/challenge_away.py`, `.hooks/challenge_host.py` and `.hooks/deliver.py`
-- [ ] Logic: the asking session writes its open request to a file, and only when it has one → `tests/test_challenge_away.py::test_only_an_open_request_of_this_session_is_sent`
-- [ ] Logic: a second clone gets the same review text as a session in the asking checkout, also in a later round → `tests/test_challenge_away.py::test_a_later_round_carries_the_earlier_review`
-- [ ] Logic: the task is refused to the asking session, to a session with no mark, in a changed checkout, at another commit and with another branch point → `tests/test_challenge_away.py::test_the_task_is_refused`
-- [ ] Logic: the answer goes to a file, and is refused when the reviewing checkout changed or the text has no exact verdict line → `tests/test_challenge_away.py::test_the_reviewing_checkout_hands_in_no_answer`
-- [ ] Logic: an answer is recorded one time, for the asking session's own open request, and refused when a file or the asking checkout was changed → `tests/test_challenge_away.py::test_the_answer_is_refused`
-- [ ] Logic: the tests of the way inside one checkout pass with no edit → `tests/test_challenge_host.py::test_a_host_session_takes_the_task_and_its_answer_is_the_record`
+- [x] Regression: a session in a second clone does the review, and the asking checkout records it → `tests/test_challenge_away.py::test_a_session_in_a_second_clone_does_the_review`; fixed files `.hooks/challenge_away.py`, `.hooks/challenge_host.py` and `.hooks/deliver.py`
+- [x] Logic: the asking session writes its open request to a file, and only when it has one → `tests/test_challenge_away.py::test_only_an_open_request_of_this_session_is_sent`
+- [x] Logic: a second clone gets the same review text as a session in the asking checkout, also in a later round → `tests/test_challenge_away.py::test_a_later_round_carries_the_earlier_review`
+- [x] Logic: the task is refused to the asking session, to a session with no mark, in a changed checkout, at another commit and with another branch point → `tests/test_challenge_away.py::test_the_task_is_refused`
+- [x] Logic: the answer goes to a file, and is refused when the reviewing checkout changed or the text has no exact verdict line → `tests/test_challenge_away.py::test_the_reviewing_checkout_hands_in_no_answer`
+- [x] Logic: an answer is recorded one time, for the asking session's own open request, and refused when a file or the asking checkout was changed → `tests/test_challenge_away.py::test_the_answer_is_refused`
+- [x] Logic: an answer file inside the asking checkout is refused before the request closes, and the printed steps name a folder outside it → `tests/test_challenge_away.py::test_an_answer_inside_the_asking_checkout_can_be_moved_out_and_received`
+- [x] Logic: a cut diff is read in the clone before its answer travels, and needs the commit of the last review there → `tests/test_challenge_away.py::test_a_cut_diff_is_read_in_the_clone_before_its_answer_travels`
+- [x] Logic: a change of the new module ends a carried review → `tests/test_challenge_away.py::test_a_change_of_any_review_module_ends_a_carried_review`
+- [x] Logic: the tests of the way inside one checkout pass with no edit → `tests/test_challenge_host.py::test_a_host_session_takes_the_task_and_its_answer_is_the_record`
 
 ## Baseline + execution
 
@@ -59,6 +62,7 @@ Execution: One builder. Order: this plan, the red tests, the fix, the record of 
 - Cost: no hook loads the new module.
 - Privacy: the request holds the review text, which quotes the change. Move the file only to a place that may hold the code.
 - Limit: the asking session and its checkout must stay as they are until the answer is recorded, as for a review inside one checkout.
+- Limit: when the diff of a later round is too long for the review text, the clone needs the commit of the last review. `--take` names it when it is missing.
 - Limit: the command prints how to use the two files; the rule text in `challenge.md` does not name them yet.
 - Recovery: revert the fix commit. An open request of the new way is then an open request of the old one.
 
@@ -68,11 +72,15 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On the branch over `3519891d8`. The 37 tests of the two clones pass, and the Regression test fails on the tree before the fix (`red_proof.py`: `bad: 0`). The test files that name a changed module: 28 files, 999 passed and 7 failed; those 7 need a user that is not root, `ssh-keygen` or another Git or tool set-up, and fail on this cloud machine without this change too. `check --static` and `check --quick` passed. Cost: `hook_work.py --base 3519891d8`: for stop, pre-push, session, guard and guard-sibling no count is above the base and the CPU time is inside the control band.
+Reader: a reader with no context tried to get a false review accepted and ran each try. None got through: the same session on both sides, an answer used twice or after an amend, an answer to an older request, a base request, a mix with the way inside one checkout, a shared Git folder, a clone in another state, and odd file names. It found six other points, all repaired: the new module was missing from the files whose change ends a carried review; a cut diff could leave a later round stuck; `--receive` did not show what blocks; a cut diff can need a commit that the clone does not have; an answer could overwrite another file; and one check was not needed. No reader has read these repairs.
+Review: the independent review through `challenge` found that an answer file put inside the asking checkout ended the review. It is refused now before the request closes, and both printed steps say where the file goes.
+Not checked: a run on two real machines, and the full test suite, which runs in CI.
 E2E: N/A — no user journey; the tests run the command's own functions in two clones.
 Real service: N/A — no outside service is called.
 AI calls: N/A — the product calls no model.
+Retro: The new module was missing from the list of the files whose change ends a carried review. Prevention: `tests/test_challenge_away.py::test_a_change_of_any_review_module_ends_a_carried_review` reads each module of that name.
 
 Delivery target: Merge
 Delivery: Pending — the CI run of the pull request.
