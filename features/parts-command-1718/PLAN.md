@@ -10,7 +10,7 @@ Journeys: N/A — an agent runs a command. No screen or message flow.
 ## Sources + coverage
 
 Sources: issue #1718 with its three comments, read in full; the coordinator's batch note, read in full; the shared builder rules of the coordinator, read in full; the coordinator's task message of 24 Dec 2026, read in full; the plan and the code of slice 2 on its own branch, read in full
-Reviewer: N/A — the coordinator sends a second reader after the build.
+Reviewer: The builder may start no agent, so no second reader has read this plan. The coordinator owes that read before the merge.
 Deliverables: None
 
 - Part 6, "returns the best templates and parts, with use lines, variants": In scope — The output holds the parts best first and the templates, with the use line, the variants and the file
@@ -69,7 +69,7 @@ The templates are always printed, because each page needs one. The one that fits
 - [x] Logic: A part that the list does not hold yet is found → `tests/test_ui_parts.py::test_a_part_that_the_list_does_not_hold_yet_is_found`
 - [x] Logic: Small words and endings change nothing → `tests/test_ui_parts.py::test_small_words_and_endings_change_nothing`
 - [x] Logic: The command runs with no network and no model → `tests/test_ui_parts.py::test_the_command_runs_from_the_command_line`
-- [x] Logic: The planning skill names the command → N/A — rule text in `.agents/skills/he-plan/references/ux.md`, the row of any control; read the diff. `SKILL.md` has a size limit and 2 characters left.
+- [x] Logic: The planning skill names the command → N/A — rule text in `.agents/skills/he-plan/references/ux.md`, the item Shared part first; read the diff. `SKILL.md` has a size limit and 2 characters left.
 
 ## Baseline + execution
 

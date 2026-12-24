@@ -10,7 +10,7 @@ Journeys: N/A — a local check reads source files. No screen or message flow.
 ## Sources + coverage
 
 Sources: issue #1718 with its three comments, read in full; the coordinator's batch note, read in full; the shared builder rules of the coordinator, read in full; the coordinator's task message of 24 Dec 2026, read in full; the plan and the code of slice 2 on its own branch, read in full
-Reviewer: N/A — the coordinator sends a second reader after the build.
+Reviewer: The builder may start no agent, so no second reader has read this plan. The coordinator owes that read before the merge.
 Deliverables: None
 
 - First comment, "A part exported by `export { Name }` or `export default Name` is not read.": In scope — A part in one of the two export forms is in the list of parts
@@ -23,7 +23,7 @@ Deliverables: None
 
 Owners: `.hooks/ui_library.py` (`_declared`, `library_parts`): the one reader of parts for the list, the duplicate rule, the role rule and the yes of slice 1.
 Same cause: #1035 added Swift and Kotlin parts, and #1737 adds Dart and Kotlin forms on its own branch (both help). The same cause is a pattern that knows too few forms. The web pattern is fixed here, the others there.
-Single source: the pattern of an export list was in `.hooks/ui_whole.py` with its own split of the names. Both move to `.hooks/ui_library.py`, and `.hooks/ui_whole.py` and `.hooks/ui_page_template.py` use them.
+Single source: the pattern of an export list was in `.hooks/ui_whole.py` with its own split of the names. Both move to the new module `.hooks/ui_exports.py`, which `.hooks/ui_library.py` loads only for a script of the library, so a hook with no such file loads nothing more. `.hooks/ui_whole.py` and `.hooks/ui_page_template.py` use them.
 
 ## Decisions + authorization
 
