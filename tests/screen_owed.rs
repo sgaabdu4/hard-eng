@@ -1206,6 +1206,11 @@ fn each_rare_way_to_load_a_file_owes_its_page() -> Fine {
 }
 
 /// #1414: an update branch can give many files the form of a new formatter.
+fn owed_since(repo: &Repo, base: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let owed = owed(repo.folder.path(), base, "", &[])?;
+    Ok(routes(&owed))
+}
+
 #[test]
 fn a_script_that_only_gets_another_form_owes_no_picture() -> Fine {
     let before = "import { a } from './a';\n\
@@ -1246,13 +1251,37 @@ fn a_script_that_only_gets_another_form_owes_no_picture() -> Fine {
         assert_ne!(text, formed, "{new}");
         assert_eq!(now(&text)?, owed, "{new}");
     }
-    let template = formed.replace("  k,\n", "  `k  ${k}`,\n");
-    repo.reset()?;
-    repo.write("app/page.tsx", &template)?;
-    repo.git(&["commit", "--quiet", "--all", "--message", "a template"])?;
-    let base = repo.git(&["rev-parse", "HEAD"])?.trim().to_owned();
-    repo.write("app/page.tsx", &template.replace("k  $", "k $"))?;
-    assert_eq!(routes(&owed(repo.folder.path(), &base, "", &[])?), ["/"]);
+    for (was, old, new, owed) in [
+        ("`k  ${k}`", "k  $", "k $", &["/"][..]),
+        ("(k?.b).c", "(k?.b)", "k?.b", &["/"]),
+        ("(k?.b)()", "(k?.b)", "k?.b", &["/"]),
+        ("(k?.b)![0]", "(k?.b)", "k?.b", &["/"]),
+        ("(k.b).c", "(k.b)", "k.b", &[]),
+        ("(k?.b)", "(k?.b)", "k?.b", &[]),
+        ("[/* c */, k]", "/* c */, k", "k", &["/"]),
+        ("[k, , a]", "k, , a", "k, a", &["/"]),
+        ("[k, /* c */]", "k, /* c */", "k", &[]),
+        ("<a>\n\u{a0}b</a>", "\u{a0}", "", &["/"]),
+        ("<a>b\u{a0}\n</a>", "\u{a0}", "", &["/"]),
+        ("<a>\n\tb \n</a>", "\n\tb \n", "b", &[]),
+        (
+            "a /* turbopackIgnore: true */",
+            " /* turbopackIgnore: true */",
+            "",
+            &["/"],
+        ),
+    ] {
+        repo.reset()?;
+        let text = formed.replace("  k,\n", &format!("  {was},\n"));
+        repo.write("app/page.tsx", &text)?;
+        repo.git(&["commit", "--quiet", "--all", "--message", "another base"])?;
+        let base = repo.git(&["rev-parse", "HEAD"])?.trim().to_owned();
+        let changed = text.replace(old, new);
+        assert_ne!(changed, text, "{was}");
+        repo.write("app/page.tsx", &changed)?;
+        let found = owed_since(&repo, &base)?;
+        assert_eq!(found, owed, "{was}");
+    }
     Ok(())
 }
 
