@@ -224,6 +224,9 @@ const JOBS: [&str; 5] = [
 
 /// The count of the findings, or none when a line says something else, such as a report that cannot be trusted.
 fn count(lines: &[String]) -> Option<usize> {
+    if lines.first()?.starts_with("hard-eng check: fail, ") {
+        return None;
+    }
     let ends = ["Next step: ", "hard-eng check: "];
     lines
         .iter()
@@ -265,5 +268,9 @@ mod tests {
         let moved = "js-lint: a file changed during the run, so no record was written";
         assert_eq!(of(&[moved, end]), None);
         assert_eq!(of(&["hard-eng: no space left"]), None);
+        let named = "not judged by any job: Go, 1 changed file, first a.go";
+        assert_eq!(of(&["b.ts format (js-format)", named, end]), Some(1));
+        let unsettled = "hard-eng check: fail, the jobs ran and found nothing";
+        assert_eq!(of(&[unsettled, named]), None);
     }
 }
