@@ -118,3 +118,4 @@
 1 design_project
 30 design_parts
 20 design_pages
+2 design_find
