@@ -262,6 +262,7 @@
 - `SubagentStop` is not wired: only the end of the main turn is checked. Claude Code starts no `PreToolUse` for a command that a skill puts into its own text.
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart app. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away, such as a root `package.json` without `workspaces` in a Dart app, blocks once in a session.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
+
 ## Dart tests, coverage and format
 
 - No Flutter run has been made. The report reader, the start flags, the branch lines of its coverage, the absolute test file paths, the place of a `testWidgets` test and the relative coverage paths follow the JSON reporter protocol and the `flutter_tools` source. The Dart cases are recorded from Dart 3.14.5 with test 1.34.0.
@@ -281,3 +282,21 @@
 - Flutter prints its report on standard output. It prints each line of a test with `Shell: ` before it (read from its source), so the output of a test cannot damage an event.
 - With `--suppress-analytics`, `dart format` writes nothing to an empty home folder. `dart test` still writes one file there when it is asked for coverage, and this program always asks for it: `~/.local/state/Dart/dtd/<process id>`, with a local service address and the full path of the package. The file stays after the run, and the next run replaces it. `dart analyze` still writes `~/.dartServer/.instrumentation/uuid.txt` there.
 - `dart format` applies the formatter settings of the project and obeys `// dart format off`. No part refuses that comment.
+
+## Limits of the two apps
+
+- `--closed` is the word of the caller. An app that reads a database, another host, the clock, a random value or its own commit ID can show another page under the same digest. Leave the flag out for such an app.
+- The digest does not cover the content of a submodule, which is not in the checkout, a program outside the project such as `/usr/bin/git`, or the version of the operating system.
+- Any change in the commit gives a new digest, also one that no page shows.
+- Both apps get the same settings, so they share a database that a setting names. A change of its tables by one app can break the other.
+- The port is free when it is picked, and another program can take it before the app does. An app that then moves to another port by itself is not seen to have moved: the program would speak to the other one.
+- The program waits for `/` only. A page that is still being built is the matter of the program that reads it.
+- An app that puts itself into a session of its own is not stopped. When the program itself is killed with no chance to act, a process that the app started can live on, and both checkouts stay in the temporary folder. Remove them with `git worktree remove --force <folder>`.
+- A second interrupt within a few milliseconds of the first can stop Git while it removes a checkout. `git worktree prune` removes the entry that stays.
+- A script that itself names another settings file of Bun, starts Bun without the variables that it got, installs packages or fetches a program is not seen. Leave `--closed` out for such an app.
+- A setting that the app prints in another spelling, for example escaped, is not hidden in the last lines. A value that comes from a `--data` file is not hidden at all.
+- The install and the build are booked in memory. The two running apps and the program are not, because the program can make a booking of its own and would then wait for its own caller.
+- The build and the program have no time limit. An interrupt while the command waits for free memory takes effect when the wait is over.
+- A process that a build leaves behind is stopped with the build.
+- The packages come from the package cache of the person as they are there. A package that was changed in the cache by hand is not seen.
+- `PATH` of an app holds the pinned Bun and the folders of the system only. A tool from another folder must be a package of the project.
