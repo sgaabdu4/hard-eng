@@ -68,9 +68,14 @@ ELEMENT = re.compile(r"<(/?)([A-Za-z_$][\w$.:-]*)")
 NO_COMBINATOR = re.compile(r",\s*|\[[^\[\]]*\]|:nth-[\w-]+\([^()]*\)")
 COMBINATOR = re.compile(r"[\s>+~]")
 PASSED_ON = re.compile(
-    r"\b(?:asChild|Slot|Slottable|createElement|cloneElement|styled|dangerouslySetInnerHTML|innerHTML|useRender|render(?:Props?)?)\b"
+    r"\b(?:asChild|Slot|Slottable|createElement|cloneElement|styled|dangerouslySetInnerHTML|innerHTML|useRender|render\w*)\b"
     r"|\bchildren\s*\(|\bexport\s*(?:\*|\{[^{}]*\})\s*from\b"
-    r"|\b(?:const|let)\s+[A-Z]\w*(?:\s*:[^=;\n]*|\s*)=\s*(?:[\w.]+\(\s*)?[A-Z](?=\w*[a-z])[\w.]*[ \t]*[,);\n]"
+    r"|\b(?:const|let)\s+[A-Z]\w*(?:\s*:[^=;\n]{0,200}|\s*)=\s*(?:[\w.]+\(\s*)?[A-Z](?=\w*[a-z])[\w.]*[ \t]*[,);\n]"
+)
+HANDED_ON = re.compile(
+    r"(?:\b(?:const|let)\s+[A-Z]\w*(?:\s*:[^=;\n]{0,200}|\s*)=|\bexport\s+default\b)"
+    r"\s*(?:[\w.]+(?:<[^<>()]{0,200}>)?\(\s*){0,3}([A-Z]\w*)\b(?!\s*[(<.])"
+    r"|\bexport\s*\{([^{}]*)\}"
 )
 CARRIES = re.compile(r"class|\{\s*\.\.\.", re.IGNORECASE)
 PART_STEP = (
@@ -173,25 +178,32 @@ def drawn_tags(name: str, text: str) -> frozenset[str] | None:
     imported = {
         word for hit in IMPORT_CLAUSE.finditer(code) for word in NAME.findall(hit[1])
     }
+    if any(
+        imported & set(NAME.findall(f"{hit[1]} {hit[2]}"))
+        for hit in HANDED_ON.finditer(code)
+    ):
+        return None
     tags: set[str] = set()
     depth = 0
     for hit in ELEMENT.finditer(code):
         closing, tag = hit[1], hit[2]
+        head = "" if closing else _toggle_span(code, hit.end())[0]
         before = code[hit.start() - 1 : hit.start()]
         if not closing and (before.isalnum() or before in {"_", "$", ".", ")", "]"}):
+            in_text = depth and tag[0].isupper() and f"</{tag}" in code
+            if in_text or head.endswith("/>"):
+                return None
             continue
-        if "." in tag or ":" in tag:
+        if "." in tag or ":" in tag or code[hit.end() : hit.end() + 1] == "<":
             return None
         if closing:
             depth -= tag[0].islower()
+        elif not head.endswith(">"):
+            return None
         elif tag[0].islower():
             tags.add(tag.lower())
-            depth += not _toggle_span(code, hit.end())[0].endswith("/>")
-        elif (
-            not depth
-            or tag not in imported
-            or CARRIES.search(_toggle_span(code, hit.end())[0])
-        ):
+            depth += not head.endswith("/>")
+        elif not depth or tag not in imported or CARRIES.search(head):
             return None
     return frozenset(tags) if tags and not depth else None
 
