@@ -10,7 +10,7 @@ use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Tool, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// For each test name, the files that hold a test of it.
 type Holders = BTreeMap<String, BTreeSet<String>>;
@@ -317,7 +317,9 @@ fn run_files<'a>(
             ),
             None => (loaded.root.clone(), name.as_str()),
         };
-        seen.insert(*file, run_file(&folder, inner, bun, lease)?);
+        let package = own_settings.map_or("", String::as_str);
+        let settings = |place| work::test_settings_file(&loaded, package, place);
+        seen.insert(*file, run_file(&folder, inner, bun, lease, settings)?);
     }
     Ok(seen)
 }
@@ -327,14 +329,20 @@ fn run_file(
     file: &str,
     bun: &Tool,
     lease: &Booking<'_>,
+    settings: impl FnOnce(PathBuf) -> Result<Option<PathBuf>, CheckError>,
 ) -> Result<Seen, CheckError> {
     let out = work::TempFolder::create("hard-eng-replay")?;
     let report = out.path().join("junit.xml");
+    let settings = match settings(out.path().join("bunfig.json"))? {
+        Some(file) => Some(format!("--config={}", git::path_text(&file)?)),
+        None => None,
+    };
     let mut command = work::tool_command(&bun.fresh_path()?, folder);
     command
         .envs(work::TEST_ENV)
         .args(["test", "--no-install", "--reporter=junit"])
         .arg(format!("--reporter-outfile={}", git::path_text(&report)?))
+        .args(settings)
         .args(work::path_args(&[format!("./{file}")]));
     lease.output(command).map_err(work::bun_error)?;
     let text = match fs::read_to_string(&report) {

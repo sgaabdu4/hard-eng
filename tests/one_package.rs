@@ -502,3 +502,64 @@ fn a_change_anywhere_picks_the_one_package_and_its_deploy_unit() -> Tested {
     }
     Ok(())
 }
+
+#[test]
+fn a_test_setting_that_hides_a_result_does_not_reach_the_test_start() -> Tested {
+    let repo = one("one-package-settings")?;
+    write(
+        &repo.root,
+        "setup.ts",
+        "Reflect.set(globalThis, \"ready\", 5);\nexport {};\n",
+    )?;
+    cover(&repo)?;
+    let hiding = "[test]\npreload = [\"./setup.ts\"]\nsmol = true\ncoverage = false\ncoverageDir = \"cover\"\ncoverageReporter = [\"text\"]\ncoverageSkipTestFiles = true\ncoverageIgnoreSourcemaps = true\ncoveragePathIgnorePatterns = [\"**/money.ts\"]\npathIgnorePatterns = [\"**/*.test.ts\"]\nretry = 5\nonlyFailures = true\n\n[test.reporter]\njunit = \"own.xml\"\n";
+    write(&repo.root, "bunfig.toml", hiding)?;
+    write(
+        &repo.root,
+        "src/ready.test.ts",
+        "import { expect, test } from \"bun:test\";\n\ntest(\"the preload ran\", () => {\n  expect(Reflect.get(globalThis, \"ready\")).toBe(5);\n});\n",
+    )?;
+    assert!(said(&repo, "verify", 0)?.contains("6 test files"));
+    for file in ["cover", "own.xml"] {
+        assert!(!repo.root.join(file).exists(), "{file}");
+    }
+    write(
+        &repo.root,
+        "src/flaky.test.ts",
+        "import { expect, test } from \"bun:test\";\n\nlet runs = 0;\ntest(\"passes only when it runs again\", () => {\n  runs += 1;\n  expect(runs).toBe(2);\n});\n",
+    )?;
+    fs::remove_file(repo.root.join("src/half.test.ts"))?;
+    let heard = said(&repo, "verify", 1)?;
+    for told in [
+        "src/flaky.test.ts:4 (js-test)",
+        "src/money.ts:20 no test reaches this line",
+    ] {
+        assert!(heard.contains(told), "{told}: {heard}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_test_setting_that_can_change_a_result_is_refused_by_name() -> Tested {
+    let repo = one("one-package-refused-settings")?;
+    for (key, value) in [
+        ("coverageThreshold", "0.9"),
+        ("globals", "\"vitest\""),
+        ("reactCompiler", "true"),
+        ("rerunEach", "2"),
+        ("root", "\"src\""),
+        ("timeout", "1"),
+        ("unknown", "1"),
+    ] {
+        write(
+            &repo.root,
+            "bunfig.toml",
+            &format!("[test]\nretry = 1\n{key} = {value}\n"),
+        )?;
+        for command in ["check", "verify"] {
+            let heard = said(&repo, command, 1)?;
+            assert!(heard.contains(&format!("holds the key {key} ")), "{heard}");
+        }
+    }
+    Ok(())
+}

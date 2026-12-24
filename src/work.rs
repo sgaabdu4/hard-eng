@@ -5,7 +5,7 @@ use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer}
 use crate::report::Outcome;
 use crate::tools::sha256_hex;
 use crate::tsc;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
 use std::fs;
@@ -150,6 +150,7 @@ pub struct Loaded {
     pub base_packages: BTreeSet<String>,
     pub(crate) base_files: Vec<String>,
     pub bunfigs: Vec<String>,
+    test_settings: BTreeMap<String, String>,
 }
 
 impl Loaded {
@@ -178,7 +179,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let listed = working.listed.into_iter().collect();
     let bunfigs = counted_bunfigs(&root, &head_packages, &listed)?;
     refuse_nested_settings(&head_packages, &bunfigs)?;
-    refuse_unsupported_settings(&root, &bunfigs)?;
+    let test_settings = supported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
     refuse_unsure(&pick)?;
@@ -196,6 +197,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         base_packages,
         base_files,
         bunfigs,
+        test_settings,
     })
 }
 
@@ -208,7 +210,12 @@ fn read_settings(root: &Path, file: &str) -> Result<String, CheckError> {
     })
 }
 
-fn refuse_unsupported_settings(root: &Path, bunfigs: &[String]) -> Result<(), CheckError> {
+/// For each file that holds a key that the test start leaves out, the settings without it.
+fn supported_settings(
+    root: &Path,
+    bunfigs: &[String],
+) -> Result<BTreeMap<String, String>, CheckError> {
+    let mut kept = BTreeMap::new();
     for file in bunfigs {
         let text = read_settings(root, file)?;
         let issue = bunfig::test_table_issue(&text).map_err(|why| {
@@ -217,16 +224,17 @@ fn refuse_unsupported_settings(root: &Path, bunfigs: &[String]) -> Result<(), Ch
             ))
         })?;
         let key = bunfig::TEST_KEY;
+        let known = bunfig::test_keys();
         match issue {
             None => {}
             Some(bunfig::TestIssue::Key(name)) => {
                 return Err(CheckError(format!(
-                    "{file} holds the key {name} in its [test] table. The program owns the test and coverage reports, so the [test] table of a counted bunfig.toml may hold only the key {key}. Next step: remove {name} from {file}."
+                    "{file} holds the key {name} in its [test] table. The program owns the test and coverage reports, so the [test] table of a counted bunfig.toml may hold only these keys: {known}. Next step: remove {name} from {file}."
                 )));
             }
             Some(bunfig::TestIssue::IgnoredTimeout) => {
                 return Err(CheckError(format!(
-                    "{file} holds the key timeout in its [test] table. The pinned Bun ignores that key, and the [test] table of a counted bunfig.toml may hold only the key {key}. Next step: remove timeout from {file}."
+                    "{file} holds the key timeout in its [test] table. The pinned Bun ignores that key, and the [test] table of a counted bunfig.toml may hold only these keys: {known}. Next step: remove timeout from {file}."
                 )));
             }
             Some(bunfig::TestIssue::PreloadValue(what)) => {
@@ -236,8 +244,11 @@ fn refuse_unsupported_settings(root: &Path, bunfigs: &[String]) -> Result<(), Ch
             }
         }
         refuse_fixed_env_defines(file, &text)?;
+        let settings = bunfig::for_tests(&text)
+            .map_err(|why| CheckError(format!("{file} cannot be read: {why}")))?;
+        kept.extend(settings.map(|settings| (file.clone(), settings)));
     }
-    Ok(())
+    Ok(kept)
 }
 
 fn refuse_fixed_env_defines(file: &str, text: &str) -> Result<(), CheckError> {
@@ -289,6 +300,19 @@ fn named(packages: &BTreeSet<String>) -> impl Iterator<Item = &String> {
     packages
         .iter()
         .filter(|package| package.as_str() != graph::ONE_PACKAGE)
+}
+
+/// Writes the settings of a test start in `folder` to `place`, when the project has some that the start leaves out.
+pub fn test_settings_file(
+    loaded: &Loaded,
+    folder: &str,
+    place: PathBuf,
+) -> Result<Option<PathBuf>, CheckError> {
+    let Some(settings) = loaded.test_settings.get(&graph::join(folder, BUNFIG)) else {
+        return Ok(None);
+    };
+    fs::write(&place, settings).map_err(io)?;
+    Ok(Some(place))
 }
 
 fn counted_bunfigs(

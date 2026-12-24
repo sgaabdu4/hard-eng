@@ -754,10 +754,13 @@ fn start_bun(
     } else {
         loaded.root.join(folder)
     };
+    let own = dir.join(format!("js-test.{number}.bunfig.json"));
+    let settings = work::test_settings_file(loaded, folder, own)?;
     let mut command = work::tool_command(&options.tools.bun.fresh_path()?, &cwd);
     command
         .envs(work::TEST_ENV)
         .args(BUN_FLAGS)
+        .args(settings.map(|file| flag("--config=", &file)))
         .arg(format!("--parallel={}", lease.workers))
         .arg(flag("--reporter-outfile=", &junit))
         .arg(flag("--coverage-dir=", &coverage))
