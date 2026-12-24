@@ -313,6 +313,42 @@ fn a_server_that_one_client_gets_and_another_does_not_blocks() -> Fine {
 }
 
 #[test]
+fn a_server_that_claude_is_told_to_leave_out_passes_and_an_address_is_no_package() -> Fine {
+    let mut repo = ready("server-lists-off")?;
+    let of_claude = "{ \"mcpServers\": {\n  \"docs\": { \"command\": \"npx\", \"args\": [\"me@one.test\", \"docs@latest\"] }\n} }\n";
+    let of_codex =
+        "[mcp_servers.docs]\ncommand = \"npx\"\nargs = [\"me@two.test\", \"docs@latest\"]\n";
+    put(&repo, CLAUDE_LIST, of_claude)?;
+    put(&repo, CODEX_LIST, of_codex)?;
+    commit(&mut repo)?;
+    let sent = "\n[mcp_servers.helper]\ncommand = \"helper\"\n";
+    repo.append(CODEX_LIST, sent)?;
+    let found = format!(".codex/config.toml:5 {DIFFER} (own-rules)");
+    let told = "own-rules: .codex/config.toml: the server `helper` is missing in .mcp.json";
+    assert_said(&repo, &[&found, told], Outcome::Failure)?;
+    let both = of_claude.replace(
+        "\n} }",
+        ",\n  \"helper\": { \"command\": \"helper\", \"args\": [\"x@1.0.0\"] }\n} }",
+    );
+    put(&repo, CLAUDE_LIST, &both)?;
+    put(
+        &repo,
+        CODEX_LIST,
+        &format!("{of_codex}{sent}args = [\"x@2.0.0\"]\n"),
+    )?;
+    let found = format!(".codex/config.toml:5 {DIFFER} (own-rules)");
+    let told =
+        "own-rules: .codex/config.toml: the server `helper` has x@2.0.0, and .mcp.json has x@1.0.0";
+    assert_said(&repo, &[&found, told], Outcome::Failure)?;
+    put(
+        &repo,
+        ".claude/settings.json",
+        "{ \"disabledMcpjsonServers\": [\"helper\"] }\n",
+    )?;
+    assert_said(&repo, &[], Outcome::Success)
+}
+
+#[test]
 fn a_server_that_only_one_client_can_use_and_a_project_with_one_list_pass() -> Fine {
     let mut repo = ready("server-lists-alone")?;
     put(
