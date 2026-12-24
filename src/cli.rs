@@ -162,9 +162,7 @@ fn tools_install(only: Option<&str>) -> ExitCode {
             },
             crate::git::shown(&done.path)
         );
-        if only.is_some()
-            && let Err(why) = crate::supply::prepare(&name, &done.path)
-        {
+        if let Err(why) = crate::supply::prepare(&name, &done.path) {
             eprintln!("hard-eng: {name}: {why}");
             is_ready = false;
         }

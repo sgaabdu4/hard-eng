@@ -268,8 +268,15 @@ jobs:
             ~/.cargo/registry
             /home/runner/target
           key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/hard-eng/secret-rules
+          key: secret-rules-${{ runner.os }}-${{ hashFiles('tools.lock.json', 'src/secret-rules.yml') }}
       - name: Install the pinned tools
-        run: cargo run --locked -- tools install
+        # An install with no name also compiles the rules of the secret scanner, which only check reads.
+        env:
+          COMMAND: ${{ github.job }}
+        run: if [ "$COMMAND" = check ]; then cargo run --locked -- tools install; else for tool in bun agent-browser fallow; do cargo run --locked -- tools install "$tool"; done; fi
       - name: Install the project's locked packages without lifecycle scripts
         working-directory: tests/fixtures/ts-workspace
         run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
@@ -280,10 +287,6 @@ jobs:
         with:
           path: ~/.local/share/hard-eng/advisories
           key: advisories-${{ runner.os }}-${{ steps.day.outputs.day }}
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.local/share/hard-eng/secret-rules
-          key: secret-rules-${{ runner.os }}-${{ hashFiles('tools.lock.json', 'src/secret-rules.yml') }}
       - name: Fetch the fault list and release times that check needs
         env:
           COMMAND: ${{ github.job }}
