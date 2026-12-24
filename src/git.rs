@@ -2577,13 +2577,94 @@ fn objects(root: &Path, commit: &str) -> Result<BTreeMap<String, String>, GitErr
     Ok(split_nul(&out)?.iter().filter_map(object).collect())
 }
 
+/// Branches that several people build on, by their usual names.
+const SHARED: [&str; 11] = [
+    "dev",
+    "develop",
+    "development",
+    "main",
+    "master",
+    "next",
+    "prod",
+    "production",
+    "stage",
+    "staging",
+    "trunk",
+];
+
+/// The shared branches of the remote, each as a side that `git log` leaves out. `named` is the one
+/// that the project names.
+fn shared_branches(root: &Path, named: Option<&str>) -> Result<Vec<String>, GitError> {
+    let args = ["for-each-ref", "--format=%(refname)", "refs/remotes/"];
+    let is_shared = |name: &&str| {
+        let branch = name.strip_prefix("refs/remotes/");
+        let branch = branch.and_then(|name| Some(name.split_once('/')?.1));
+        branch.is_some_and(|branch| SHARED.contains(&branch) || named == Some(branch))
+    };
+    let out = git(root, &args, None)?;
+    let names = utf8(&out)?.lines().filter(is_shared);
+    Ok(names.map(|name| format!("^{name}")).collect())
+}
+
+/// A clone with a part of the history can lack a commit of the branch, and nothing would say so. A
+/// commit at its edge is fine when each of its parents is a commit that the range leaves out.
+fn refuse_cut(root: &Path, base: &str, range: &[String]) -> Result<(), GitError> {
+    if !is_shallow(root) {
+        return Ok(());
+    }
+    let listed = |range: &[String], extra: &[&str]| -> Result<BTreeSet<String>, GitError> {
+        let mut args = vec!["rev-list"];
+        args.extend(extra);
+        args.push("--end-of-options");
+        args.extend(range.iter().map(String::as_str));
+        args.push("--");
+        let out = git(root, &args, None)?;
+        Ok(utf8(&out)?.lines().map(str::to_owned).collect())
+    };
+    let edge = listed(range, &["--max-parents=0"])?;
+    if edge.is_empty() {
+        return Ok(());
+    }
+    let mut outside = vec![base.to_owned()];
+    outside.extend(
+        range
+            .iter()
+            .filter_map(|one| Some(one.strip_prefix('^')?.to_owned())),
+    );
+    let known = listed(&outside, &[])?;
+    for commit in &edge {
+        let text = git(root, &["cat-file", "commit", commit], None)?;
+        let mut head = text
+            .split(|byte| *byte == b'\n')
+            .take_while(|line| !line.is_empty());
+        let lost = head.find(|line| {
+            let parent = line.strip_prefix(b"parent ");
+            parent.is_some_and(|parent| !str::from_utf8(parent).is_ok_and(|id| known.contains(id)))
+        });
+        if lost.is_some() {
+            return Err(GitError(format!(
+                "this clone lacks a commit before {commit}, so what the branch wrote there is not read. Next step: run `git fetch --unshallow`, then the same command again."
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// What the commits after `base` wrote and a later one changed again: a push sends it too, and no
 /// comparison of two trees shows it. The oldest commit names a state that several hold. A merge
-/// counts for the files that it made itself.
-pub(crate) fn passed(root: &Path, base: &str) -> Result<Vec<Passed>, GitError> {
-    let range = format!("{base}..HEAD");
-    let args = [
+/// counts for the files that it made itself. What a shared branch of the remote holds is left out:
+/// nobody may write it again.
+pub(crate) fn passed(
+    root: &Path,
+    base: &str,
+    named: Option<&str>,
+) -> Result<Vec<Passed>, GitError> {
+    let mut range = vec![format!("{base}..HEAD")];
+    range.extend(shared_branches(root, named)?);
+    refuse_cut(root, base, &range)?;
+    let mut args = vec![
         "log",
+        "--no-show-signature",
         "-z",
         "-c",
         "--raw",
@@ -2593,9 +2674,9 @@ pub(crate) fn passed(root: &Path, base: &str) -> Result<Vec<Passed>, GitError> {
         "--no-abbrev",
         "--format=%H",
         "--end-of-options",
-        &range,
-        "--",
     ];
+    args.extend(range.iter().map(String::as_str));
+    args.push("--");
     let mut found = passed_rows(&split_nul(&git(root, &args, None)?)?)?;
     if found.is_empty() {
         return Ok(found);
@@ -2667,10 +2748,11 @@ pub(crate) fn earlier(
         return Ok(Vec::new());
     }
     let sides = [objects(root, base)?, objects(root, "HEAD")?];
-    // What the base holds is sent already.
+    // What the base holds is sent already, also under another name.
+    let sent: BTreeSet<&str> = sides[0].values().map(String::as_str).collect();
     let new: Vec<&Passed> = passed
         .iter()
-        .filter(|one| sides[0].get(&one.path) != Some(&one.after))
+        .filter(|one| !sent.contains(one.after.as_str()))
         .collect();
     let mut ids = BTreeSet::new();
     for one in &new {

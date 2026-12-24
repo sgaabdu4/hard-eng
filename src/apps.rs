@@ -396,12 +396,14 @@ impl Config {
         let (status, log) = booking::run(root, jobs::TEST, no_unit, |lease| {
             lease.partial();
             let (mut build, log) = logged(ground, command)?;
-            loop {
-                if let Some(status) = build.poll().map_err(stopped)? {
-                    return Ok((status, log));
+            lease.counted(build.id(), || {
+                loop {
+                    if let Some(status) = build.poll().map_err(stopped)? {
+                        return Ok((status, log));
+                    }
+                    std::thread::sleep(STEP);
                 }
-                std::thread::sleep(STEP);
-            }
+            })
         })?;
         if status.success() {
             return Ok(());

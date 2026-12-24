@@ -88,35 +88,26 @@ impl Range {
         let last = self.events.iter().take_while(is_past).last();
         last.is_some_and(|(_, kind, _)| *kind == Event::Introduced)
     }
-
-    fn end(&self, version: &Version) -> Option<(Version, String)> {
-        let mut later = self.events.iter().filter(|(at, ..)| at > version);
-        let (at, _, text) = later.find(|(_, kind, _)| *kind == Event::Fixed)?;
-        Some((at.clone(), text.clone()))
-    }
 }
 
-/// The first release after the installed one that no range holds. `None` when a range that holds a
-/// version on the way names no release that ends it, or when a range or a version cannot be read:
-/// a wrong release would send the reader to a faulty one.
-pub(crate) fn release(installed: &str, ranges: &[&Events]) -> Option<String> {
+/// The first `fixed` release after the installed one that no range holds and that the advisory does
+/// not list as faulty. `None` also when a range or a version cannot be read: a wrong release would
+/// send the reader to a faulty one.
+pub(crate) fn release(installed: &str, ranges: &[&Events], faulty: &[&str]) -> Option<String> {
     let ranges: Vec<Range> = ranges
         .iter()
         .map(|events| Range::read(events))
         .collect::<Option<_>>()?;
-    let mut at = Version::read(installed)?;
-    let mut found = None;
-    loop {
-        let mut ends = Vec::new();
-        for range in ranges.iter().filter(|range| range.holds(&at)) {
-            ends.push(range.end(&at)?);
-        }
-        let Some((next, text)) = ends.into_iter().max() else {
-            return found;
-        };
-        at = next;
-        found = Some(text);
+    let installed = Version::read(installed)?;
+    let is_held = |version: &Version| ranges.iter().any(|range| range.holds(version));
+    if !is_held(&installed) {
+        return None;
     }
+    let events = ranges.iter().flat_map(|range| &range.events);
+    let fixed = events.filter(|(at, kind, text)| {
+        *kind == Event::Fixed && *at > installed && !is_held(at) && !faulty.contains(&text.as_str())
+    });
+    fixed.min().map(|(_, _, text)| text.clone())
 }
 
 #[cfg(test)]
@@ -129,6 +120,15 @@ mod tests {
             BTreeMap::from([(kind.to_owned(), Value::from(at))])
         };
         events.split(", ").map(event).collect()
+    }
+
+    #[test]
+    fn a_release_that_the_advisory_lists_as_faulty_is_not_named() {
+        let events = range("introduced 0, fixed 1.5.0, introduced 1.5.1, fixed 1.6.0");
+        let release = |faulty: &[&str]| release("1.0.0", &[&events], faulty);
+        assert_eq!(release(&["1.0.0"]).as_deref(), Some("1.5.0"));
+        assert_eq!(release(&["1.5.0"]).as_deref(), Some("1.6.0"));
+        assert_eq!(release(&["1.5.0", "1.6.0"]), None);
     }
 
     #[test]
@@ -195,7 +195,7 @@ mod tests {
                     "introduced 0, last_affected 1.3.0",
                     "introduced 0, fixed 1.5.0",
                 ],
-                None,
+                Some("1.5.0"),
             ),
             (
                 "1.4.0",
@@ -233,7 +233,7 @@ mod tests {
             let all: Vec<_> = ranges.iter().map(|events| range(events)).collect();
             let all: Vec<&Events> = all.iter().map(Vec::as_slice).collect();
             assert_eq!(
-                release(installed, &all).as_deref(),
+                release(installed, &all, &[]).as_deref(),
                 wanted,
                 "{installed} {ranges:?}"
             );
