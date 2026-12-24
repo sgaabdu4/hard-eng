@@ -296,10 +296,10 @@ pub(crate) fn passes_names_on(file: &str, source: &str) -> bool {
             "import_statement" => has(node, "import_clause"),
             "expression_statement" => is_directive(source, node),
             "export_statement" => {
-                exports = true;
-                node.child_by_field_name("source").is_some()
-                    || has(node, "export_clause")
-                    || node.child_by_field_name("declaration").is_some_and(is_type)
+                let passes =
+                    node.child_by_field_name("source").is_some() || has(node, "export_clause");
+                exports |= passes;
+                passes || node.child_by_field_name("declaration").is_some_and(is_type)
             }
             _ => false,
         });
