@@ -87,7 +87,7 @@ const onward = (el) => el.getAnimations().filter((a) => a instanceof CSSAnimatio
 const stillRuns = (el) => [...runsOf(getComputedStyle(el)).filter(({ name, ms, count, paused }) => !paused && declared.has("animations " + name) && (count === "infinite" || ms > MO.max_ms)), ...onward(el).map((t) => ({ ms: t.duration }))].map(({ ms }) => ({ rule: "motion-limits", at: gist(el), why: "reduced-motion", ms }));
 const probeStart = performance.now();
 const reduced = { scheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
-  runs: () => new Promise((done) => requestAnimationFrame(() => setTimeout(() => done(JSON.stringify([...document.querySelectorAll("*")].filter((el) => (shown(el) || (info.has(el) && el.checkVisibility({ visibilityProperty: true }))) && !frameBox(el) && !inBusy(el)).flatMap(stillRuns)))))),
+  runs: () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => done(JSON.stringify([...document.querySelectorAll("*")].filter((el) => (shown(el) || (info.has(el) && el.checkVisibility({ visibilityProperty: true }))) && !frameBox(el) && !inBusy(el)).flatMap(stillRuns))))))),
   end: () => new Promise((done) => {
     busyNow().forEach((a) => a.finish());
     requestAnimationFrame(() => setTimeout(() => { (window.__heProbes ||= []).push([probeStart, performance.now()]); done(); }));
