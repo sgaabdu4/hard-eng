@@ -724,7 +724,7 @@ fn concurrent_temp_folders_with_one_prefix_have_independent_lifetimes() -> Resul
     Ok(())
 }
 
-fn base_name(path: &str) -> &str {
+pub(crate) fn base_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 

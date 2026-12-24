@@ -73,13 +73,21 @@ impl Project {
                 if entry.file_name() == ".git" {
                     continue;
                 }
-                if entry.file_type()?.is_dir() {
+                let kind = entry.file_type()?;
+                if kind.is_dir() {
                     waiting.push(entry.path());
-                } else {
-                    let name = entry.path().strip_prefix(&self.root)?.to_owned();
-                    let name = name.to_str().ok_or("a name that is not text")?.to_owned();
-                    files.insert(name, fs::read(entry.path())?);
+                    continue;
                 }
+                let name = entry.path().strip_prefix(&self.root)?.to_owned();
+                let name = name.to_str().ok_or("a name that is not text")?.to_owned();
+                let held = if kind.is_symlink() {
+                    fs::read_link(entry.path())?
+                        .into_os_string()
+                        .into_encoded_bytes()
+                } else {
+                    fs::read(entry.path())?
+                };
+                files.insert(name, held);
             }
         }
         let listed = git(&self.root, &["worktree", "list", "--porcelain"])?;

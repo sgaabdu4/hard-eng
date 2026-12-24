@@ -3,7 +3,8 @@ use crate::graph::{self, Edges};
 use crate::test_calls::{literal, parsed};
 use crate::verify::is_test_file;
 use crate::work;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
+use std::path::Path;
 use tree_sitter::Node;
 
 type Paths = BTreeSet<String>;
@@ -36,13 +37,34 @@ fn is_named_as_helper(file: &str) -> bool {
             .any(|word| WORDS.contains(&word))
 }
 
+/// The packages that a manifest named at the base and none names now. `old` is a checkout of the base.
+pub(super) fn dropped(old: &Path, packages: &Names, loaded: &work::Loaded) -> Names {
+    let named = |root: &Path, packages: &Names| -> Names {
+        let all = packages.iter().map(String::as_str).chain([""]);
+        all.flat_map(|package| graph::dependencies(root, package))
+            .collect()
+    };
+    let now = named(&loaded.root, &loaded.head_packages);
+    let before = named(old, packages);
+    before.difference(&now).cloned().collect()
+}
+
+/// The source holds one of the packages in quotes, alone or with a path in it.
+pub(super) fn names(source: &str, packages: &Names) -> bool {
+    packages.iter().any(|package| {
+        source.match_indices(package.as_str()).any(|(at, _)| {
+            let is_quote = |letter: char| matches!(letter, '"' | '\'' | '`');
+            let rest = source.get(at + package.len()..).unwrap_or_default();
+            source
+                .get(..at)
+                .is_some_and(|start| start.ends_with(is_quote))
+                && (rest.starts_with(is_quote) || rest.starts_with('/'))
+        })
+    })
+}
+
 /// A module that only its tests import yet is code, so one that stays also needs a helper's name.
-pub(super) fn support(
-    loaded: &work::Loaded,
-    now: &BTreeSet<String>,
-    moved: &BTreeMap<String, String>,
-    base: &Edges,
-) -> Paths {
+pub(super) fn support(loaded: &work::Loaded, now: &BTreeSet<String>, base: &Edges) -> Paths {
     let mut found = Paths::new();
     let changed: BTreeSet<&str> = loaded
         .changes
@@ -55,7 +77,6 @@ pub(super) fn support(
         .filter(|file| {
             is_code(file)
                 && changed.contains(file.as_str())
-                && !moved.contains_key(*file)
                 && (!now.contains(*file) || is_named_as_helper(file))
         })
         .collect();
@@ -112,14 +133,9 @@ fn value_import<'a, 'tree>(
         return None;
     }
     let mut cursor = statement.walk();
-    let mut clause = None;
-    for child in statement.children(&mut cursor) {
-        match child.kind() {
-            "type" => return None,
-            "import_clause" => clause = Some(child),
-            _ => {}
-        }
-    }
+    let clause = statement
+        .children(&mut cursor)
+        .find(|child| child.kind() == "import_clause");
     let spec = literal(statement.child_by_field_name("source")?, source)?;
     Some((spec, clause))
 }
