@@ -13,22 +13,31 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Event {
+    /// A command that the guard lets through.
     Guard,
+    Refusal,
+    /// A command that the guard lets through after it asked Git for the base branch.
+    GuardWithGit,
     Start,
     CleanEnd,
     NewFault,
     SameFault,
 }
 
-/// For each event the Git starts, and the processor time of the program itself in ticks of 10 ms.
+/// For each event the exact count of Git starts, and the most the processor time of the program itself in ticks of 10 ms.
 /// A higher number makes every session slower, so it needs a reason.
-const MOST: [(Event, usize, u64); 5] = [
-    (Event::Guard, 0, 25),
-    (Event::Start, 6, 25),
-    (Event::CleanEnd, 5, 25),
-    (Event::NewFault, 46, 90),
-    (Event::SameFault, 11, 25),
+const MOST: [(Event, usize, u64); 7] = [
+    (Event::Refusal, 0, 10),
+    (Event::GuardWithGit, 2, 10),
+    (Event::Guard, 0, 10),
+    (Event::Start, 6, 10),
+    (Event::CleanEnd, 5, 10),
+    (Event::NewFault, 46, 80),
+    (Event::SameFault, 11, 10),
 ];
+
+/// What a hook says when its time is over.
+const LATE: &str = "did not finish";
 
 #[derive(Debug)]
 struct Work {
@@ -88,7 +97,7 @@ impl Watched {
     fn count_git(&self, first: &str) -> Tested {
         let log = self.folder.join("log");
         let body = format!(
-            "echo \"$*\" >> '{}'\n{first}\nexec '{}' \"$@\"",
+            "echo \"$*\" >> '{}' || exit 1\n{first}\nexec '{}' \"$@\"",
             shown(&log),
             shown(&real_git()?)
         );
@@ -102,12 +111,17 @@ impl Watched {
             "transcript_path": "/transcripts/abc123.jsonl",
             "cwd": self.repo.root,
         });
-        let own = match event {
-            Event::Guard => json!({
+        let command = |command: &str| {
+            json!({
                 "hook_event_name": "PreToolUse",
                 "tool_name": "Bash",
-                "tool_input": { "command": "git status --short" },
-            }),
+                "tool_input": { "command": command },
+            })
+        };
+        let own = match event {
+            Event::Guard => command("git status --short"),
+            Event::Refusal => command("git push --force origin main"),
+            Event::GuardWithGit => command("git push --force origin topic"),
             Event::Start => json!({ "hook_event_name": "SessionStart", "source": "startup" }),
             Event::CleanEnd | Event::NewFault | Event::SameFault => json!({
                 "hook_event_name": "Stop",
@@ -135,6 +149,7 @@ impl Watched {
             .current_dir(&self.repo.root)
             .env("PATH", std::env::join_paths(folders)?)
             .env("XDG_DATA_HOME", &self.repo.xdg)
+            .env_remove("CLAUDE_PROJECT_DIR")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()?;
@@ -165,7 +180,13 @@ impl Watched {
         let work = self.work(event, hook)?;
         let reply = work.reply.to_string();
         let did = match event {
-            Event::Guard => work.reply == Value::Null,
+            // The guard says nothing here, and a hook that does nothing says the same. So it must also refuse.
+            Event::Guard => {
+                let refusal = self.work(Event::Refusal, program()?)?;
+                work.reply == Value::Null && refusal.reply.to_string().contains("deny")
+            }
+            Event::Refusal => reply.contains("deny") && reply.contains("push"),
+            Event::GuardWithGit => work.reply == Value::Null && !work.git.is_empty(),
             Event::CleanEnd => {
                 work.reply == Value::Null && work.git.iter().any(|one| one.ends_with("write-tree"))
             }
@@ -202,6 +223,12 @@ fn own_ticks(process: u32) -> Result<u64, Box<dyn Error>> {
 
 fn slower(event: Event, work: &Work) -> Option<String> {
     let (_, git, ticks) = MOST.into_iter().find(|(of, ..)| *of == event)?;
+    if work.git.len() < git {
+        return Some(format!(
+            "{event:?} starts Git only {} times now. Write this number in MOST instead of {git}, so that it stays",
+            work.git.len()
+        ));
+    }
     if work.git.len() > git {
         return Some(format!(
             "{event:?} starts Git {} times, and {git} is the most:\n{}",
@@ -219,7 +246,7 @@ fn slower(event: Event, work: &Work) -> Option<String> {
 }
 
 #[test]
-fn no_hook_event_does_more_work_than_its_limit_and_equal_runs_count_the_same() -> Tested {
+fn each_hook_event_does_the_work_of_its_limit_and_equal_runs_count_the_same() -> Tested {
     let watched = Watched::new("hook-work")?;
     for (event, ..) in MOST {
         let again = |turn: usize| {
@@ -227,7 +254,16 @@ fn no_hook_event_does_more_work_than_its_limit_and_equal_runs_count_the_same() -
                 let line = format!("\nexport const   dirty{turn} = 1;\n");
                 watched.repo.append(LIST, &line)?;
             }
-            watched.proved(event, program()?)
+            let work = watched.proved(event, program()?);
+            // The hook ends a turn end by the clock. On a busy machine one more new state gets its own ten seconds.
+            match work {
+                Err(error) if event == Event::NewFault && error.to_string().contains(LATE) => {
+                    let line = format!("\nexport const   late{turn} = 1;\n");
+                    watched.repo.append(LIST, &line)?;
+                    watched.proved(event, program()?)
+                }
+                work => work,
+            }
         };
         let (first, second) = (again(1)?, again(2)?);
         assert_eq!(slower(event, &first), None);
@@ -236,8 +272,8 @@ fn no_hook_event_does_more_work_than_its_limit_and_equal_runs_count_the_same() -
     Ok(())
 }
 
-/// Half a second of processor time and more, by the shell itself.
-const BUSY: &str = "at=0; while [ $at -lt 1500000 ]; do at=$((at+1)); done;";
+/// About a third of a second of processor time, by the shell itself.
+const BUSY: &str = "at=0; while [ $at -lt 300000 ]; do at=$((at+1)); done;";
 
 #[test]
 fn one_more_git_start_or_slow_code_in_a_hook_is_refused_by_name() -> Tested {
@@ -283,4 +319,28 @@ fn a_hook_that_stopped_early_gives_no_count() -> Tested {
         .unwrap_or_default();
     assert!(said.contains("did not reach its work"), "{said}");
     Ok(())
+}
+
+#[test]
+fn a_guard_that_ends_at_once_gives_no_count() -> Tested {
+    let watched = Watched::new("hook-work-silent")?;
+    let silent = watched.proved(
+        Event::Refusal,
+        watched.hook_after("cat >/dev/null; exit 0")?,
+    );
+    let said = silent.err().map(|error| error.to_string());
+    let said = said.unwrap_or_default();
+    assert!(said.contains("Refusal did not reach its work"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_hook_that_starts_git_less_often_asks_for_the_lower_number() {
+    let work = Work {
+        git: Vec::new(),
+        ticks: 0,
+        reply: Value::Null,
+    };
+    let said = slower(Event::Start, &work).unwrap_or_default();
+    assert!(said.contains("only 0 times now"), "{said}");
 }
