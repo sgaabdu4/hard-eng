@@ -6,7 +6,9 @@ use crate::project::{self, Project};
 use crate::tools::{platform, sha256_hex};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::Path;
+use std::process::{Command, ExitCode};
 
 const FOLDER: &str = ".he";
 pub(crate) const LOCK: &str = ".he/hard-eng.lock";
@@ -20,8 +22,58 @@ const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
 const PACKAGES: &str = r#"      - name: Install the project's locked packages without lifecycle scripts
         run: '"$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
 "#;
+const UV: &str = "0.11.32";
+const BUN_ON_PATH: &str = r#"PATH="$(dirname "$(.he/hard-eng tools path bun)"):$PATH""#;
 const HOSTED: &str = "linux-x64";
 const GITLAB: &str = ".gitlab-ci.yml";
+
+/// These commands are about the pin itself, or run in no project.
+const FREE: [&str; 4] = ["--version", "install", "pin", "versions"];
+
+/// How a printed command starts the program of this project.
+pub(crate) fn program(root: &Path) -> String {
+    if fs::symlink_metadata(root.join(PROGRAM)).is_err() {
+        return "hard-eng".into();
+    }
+    shell_word(&root.strip_prefix(".").unwrap_or(root).join(PROGRAM))
+}
+
+/// Gives the command to the program that the lock file of the project names, when another one was started.
+/// `None` where this program is the right one.
+pub(crate) fn start_pinned(words: &[&str]) -> Option<ExitCode> {
+    if words.first().is_none_or(|word| FREE.contains(word)) {
+        return None;
+    }
+    let named = words
+        .windows(2)
+        .find(|pair| pair.first() == Some(&"--root"));
+    let root = Path::new(named.and_then(|pair| pair.get(1)).unwrap_or(&"."));
+    let lock = fs::read_to_string(root.join(LOCK)).ok()?;
+    let builds = builds(&lock).ok()?;
+    let pinned = builds.get(platform()?)?.program.as_str();
+    let own = std::env::current_exe().ok()?;
+    let is_in = |folder: &Path| folder.file_name().is_some_and(|name| name == pinned);
+    if own.parent().is_some_and(is_in) || sha256_hex(&fs::read(&own).ok()?) == pinned {
+        return None;
+    }
+    let data = crate::tools::data_dir_from_env().ok()?;
+    let program = data.join("programs").join(pinned).join("hard-eng");
+    let is_whole = |found: &fs::Metadata| found.is_file() && found.len() > 0;
+    let mut why = "it is not on this machine yet".to_owned();
+    if fs::metadata(&program).is_ok_and(|found| is_whole(&found)) {
+        why = Command::new(&program).args(words).exec().to_string();
+    }
+    let asked: Vec<String> = words
+        .iter()
+        .map(|word| shell_word(Path::new(word)))
+        .collect();
+    eprintln!(
+        "hard-eng: {LOCK} names another version of the program than this one, and that one does not start: {why}. Next step: run `{} {}`, which fetches it.",
+        self::program(root),
+        asked.join(" ")
+    );
+    Some(ExitCode::FAILURE)
+}
 
 /// What a project with a lock file gets beside the files of each project.
 pub(super) struct Pin {
@@ -179,7 +231,23 @@ fn workflow(root: &Path, builds: &Builds) -> Result<Result<Vec<Target>, String>,
             base
         }
     };
-    files.push(owned_workflow(root, &base, is_there("package.json"))?);
+    let mut steps = String::new();
+    if is_there("package.json") {
+        steps.push_str(PACKAGES);
+    }
+    let python = crate::languages::hosted_installs(root);
+    if !python.is_empty() {
+        let first = [format!("pipx install uv=={UV}")];
+        let lines = first.into_iter().chain(python);
+        steps.push_str(&step("Install the Python packages of the project", lines));
+    }
+    let own = Project::prepare(root)
+        .map_err(|why| InstallError::new(format!("{why}."), format!("repair {}", project::FILE)))?;
+    if !own.is_empty() {
+        let lines = std::iter::once(BUN_ON_PATH.to_owned()).chain(own);
+        steps.push_str(&step("Prepare the project", lines));
+    }
+    files.push(owned_workflow(root, &base, &steps)?);
     Ok(Ok(files))
 }
 
@@ -188,16 +256,25 @@ fn settings(base: &str) -> String {
     format!("{{\n  \"schema_version\": 1,\n  \"base_branch\": {base}\n}}\n")
 }
 
-fn owned_workflow(root: &Path, base: &str, has_packages: bool) -> Result<Target, InstallError> {
+/// One step of the workflow. A line that fails ends it.
+fn step(name: &str, lines: impl Iterator<Item = String>) -> String {
+    let lines = lines.map(|line| format!("          {line}\n"));
+    format!(
+        "      - name: {name}\n        run: |\n{}",
+        lines.collect::<String>()
+    )
+}
+
+fn owned_workflow(root: &Path, base: &str, steps: &str) -> Result<Target, InstallError> {
     let folders = [".github", ".github/workflows"];
     for folder in folders {
         refuse_no_folder(root, folder)?;
     }
-    let packages = if has_packages { PACKAGES } else { "" };
     let body = WORKFLOW_TEXT
         .replace("@BASE@", &serde_json::Value::from(base).to_string())
-        .replace("@PACKAGES@", packages);
-    let text = format!("{}\n{body}", stamp(&body));
+        .replace("@PACKAGES@", steps);
+    let first_line = stamp(&body);
+    let text = format!("{first_line}\n{body}");
     let path = root.join(WORKFLOW);
     let old = read(&path, WORKFLOW)?;
     if let Some(old) = &old {
@@ -208,7 +285,8 @@ fn owned_workflow(root: &Path, base: &str, has_packages: bool) -> Result<Target,
                     "{WORKFLOW} is not the file that install wrote, or it was changed after that. The program trusts only a run of this file, so it holds the jobs of Hard Eng alone."
                 ),
                 format!(
-                    "move your own jobs to another file, such as with `git mv {WORKFLOW} {}`",
+                    "name the commands that the project needs before the checks in `prepare` of {}, and move your own jobs to another file, such as with `git mv {WORKFLOW} {}`",
+                    project::FILE,
                     shell_word(Path::new(".github/workflows/project.yml"))
                 ),
             ));
@@ -216,7 +294,7 @@ fn owned_workflow(root: &Path, base: &str, has_packages: bool) -> Result<Target,
     }
     let new = old
         .as_ref()
-        .is_none_or(|old| lines_digest(&old.text) != lines_digest(&text))
+        .is_none_or(|old| old.text.lines().next().map(str::trim_end) != Some(&first_line))
         .then(|| (text, old.as_ref().map(|old| old.permissions.clone())));
     Ok(Target {
         name: WORKFLOW.to_owned(),
@@ -226,18 +304,13 @@ fn owned_workflow(root: &Path, base: &str, has_packages: bool) -> Result<Target,
     })
 }
 
-/// A formatter may add or remove blank lines. Each other change can give the workflow another meaning.
-fn lines_digest(text: &str) -> String {
-    let lines: Vec<&str> = text.lines().filter(|line| !line.is_empty()).collect();
-    let digest = sha256_hex(lines.join("\n").as_bytes());
-    digest.get(..16).unwrap_or(&digest).to_owned()
-}
-
+/// The first line, with a digest of what the YAML says, so a formatter may change blank lines, quotes, indents and comments.
 fn stamp(body: &str) -> String {
-    format!(
-        "# Written by `hard-eng install`, sha256:{}. Keep your own jobs in another file.",
-        lines_digest(body)
-    )
+    let value = yaml_serde::from_str::<serde_json::Value>(body);
+    let said = value.map_or_else(|_| body.to_owned(), |value| value.to_string());
+    let digest = sha256_hex(said.as_bytes());
+    let digest = digest.get(..16).unwrap_or(&digest);
+    format!("# Written by `hard-eng install`, sha256:{digest}. Keep your own jobs in another file.")
 }
 
 /// The word that starts the pinned program from any folder of the project, with links and worktrees followed.

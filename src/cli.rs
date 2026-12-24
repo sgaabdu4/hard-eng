@@ -32,6 +32,9 @@ pub fn run(args: &[String]) -> ExitCode {
 fn command(args: &[String]) -> ExitCode {
     crate::git::temp_dir();
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    if let Some(ended) = install::pin::start_pinned(&words) {
+        return ended;
+    }
     match words.as_slice() {
         ["--version"] => {
             println!("hard-eng {}", env!("CARGO_PKG_VERSION"));

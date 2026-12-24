@@ -95,4 +95,5 @@ actual=$(sha256 "$work/hard-eng")
 [ "$actual" = "$program_sha256" ] ||
     refuse "the program in the archive has SHA-256 $actual, not $program_sha256. Nothing was installed."
 chmod 755 "$work/hard-eng"
+sync
 mv -f -- "$work/hard-eng" "$program"

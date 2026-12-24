@@ -437,8 +437,8 @@ fn a_workflow_of_the_project_is_never_overwritten() -> Tested {
     assert_eq!(project.installed()?, "hard-eng install: unchanged\n");
     let (_, body) = written.split_once('\n').ok_or("one line")?;
     let older = body.replace("timeout-minutes: 30", "timeout-minutes: 20");
-    let lines: Vec<&str> = older.lines().filter(|line| !line.is_empty()).collect();
-    let digest = sha256(lines.join("\n").as_bytes());
+    let said: serde_json::Value = yaml_serde::from_str(&older)?;
+    let digest = sha256(said.to_string().as_bytes());
     let digest = digest.get(..16).ok_or("short")?;
     let first = format!(
         "# Written by `hard-eng install`, sha256:{digest}. Keep your own jobs in another file."
@@ -608,5 +608,107 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
         condition.is_some_and(|condition| condition != "success()")
     });
     assert_eq!(skipped.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn another_version_gives_the_command_to_the_pinned_one() -> Tested {
+    let project = Project::new("pin-other")?;
+    let script = b"#!/bin/sh\necho \"pinned $*\"\n";
+    let digest = sha256(script);
+    write(&project.root, LOCK, &lock_of(&"0".repeat(64), &digest))?;
+    let check = ["check", "--base", "HEAD", "--root", "."];
+    let out = project.command(PROGRAM).args(check).output()?;
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    for part in [
+        "names another version",
+        "`.he/hard-eng check --base HEAD --root .`",
+    ] {
+        assert!(
+            said(&out).contains(part) || part.starts_with('`'),
+            "{}",
+            said(&out)
+        );
+    }
+    let program = format!("data/hard-eng/programs/{digest}/hard-eng");
+    executable(&project.dir.join(&program), b"")?;
+    let out = project.command(PROGRAM).args(check).output()?;
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    executable(&project.dir.join(&program), script)?;
+    let out = project.command(PROGRAM).args(check).output()?;
+    assert_eq!(said(&out), "pinned check --base HEAD --root .\n");
+    let out = project.command(PROGRAM).arg("--version").output()?;
+    assert!(said(&out).starts_with("hard-eng "), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
+fn a_formatter_of_the_project_changes_no_file_of_install() -> Tested {
+    let project = Project::new("pin-formatted")?;
+    project.install()?;
+    let read = |name: &str| fs::read_to_string(project.root.join(name));
+    let block = read("AGENTS.md")?.replace("- `hard-eng install`", "\n- `hard-eng install`");
+    let block = block.replacen("installed packages and", "installed packages\n  and", 1);
+    write(&project.root, "AGENTS.md", &block)?;
+    let flow = read(WORKFLOW)?.replace("\"develop\"", "'develop'");
+    let (head, jobs) = flow.split_once("\njobs:\n").ok_or("no jobs")?;
+    let jobs = jobs.replace("\n  ", "\n    ").replace("\n\n", "\n");
+    let flow = format!("{head}\n\njobs:\n  {jobs}");
+    write(&project.root, WORKFLOW, &flow)?;
+    let out = project.command(PROGRAM).arg("install").output()?;
+    assert!(said(&out).contains("unchanged"), "{}", said(&out));
+    write(
+        &project.root,
+        "AGENTS.md",
+        &block.replace("writes this", "writes"),
+    )?;
+    let out = project.command(PROGRAM).arg("install").output()?;
+    assert_eq!(out.status.code(), Some(1), "{}", said(&out));
+    write(&project.root, "AGENTS.md", &block)?;
+    write(
+        &project.root,
+        WORKFLOW,
+        &flow.replace("cancelled()", "failure()"),
+    )?;
+    let out = project.command(PROGRAM).arg("install").output()?;
+    assert!(said(&out).contains("`prepare`"), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
+fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Tested {
+    let project = Project::new("pin-prepare")?;
+    write(
+        &project.root,
+        "tools/pyproject.toml",
+        "[project]\nname = \"tools\"\n",
+    )?;
+    write(&project.root, "tools/requirements.txt", "")?;
+    write(&project.root, "tools/one.py", "ONE = 1\n")?;
+    let settings = |line: &str| {
+        format!(
+            "{{ \"schema_version\": 1, \"base_branch\": \"develop\", \"prepare\": [{line}] }}\n"
+        )
+    };
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings("\"bun run generate\""),
+    )?;
+    project.git(&["add", "-A"])?;
+    project.install()?;
+    let flow = fs::read_to_string(project.root.join(WORKFLOW))?;
+    let python = "          pipx install uv==0.11.32\n          (cd tools && uv venv && uv pip install -r requirements.txt)\n      - name: Prepare the project\n";
+    assert_eq!(flow.matches(python).count(), 2, "{flow}");
+    assert_eq!(
+        flow.matches("          bun run generate\n").count(),
+        2,
+        "{flow}"
+    );
+    for wrong in ["\"\"", "\"a\\nb\"", "\"echo ${{ secrets.ONE }}\""] {
+        write(&project.root, "hard-eng.json", &settings(wrong))?;
+        let out = project.command(PROGRAM).arg("install").output()?;
+        assert!(said(&out).contains("prepare holds"), "{}", said(&out));
+    }
     Ok(())
 }

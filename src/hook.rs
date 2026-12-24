@@ -477,9 +477,10 @@ impl Progress {
     fn command(&self) -> String {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let base = seen.1.as_deref().unwrap_or("<commit>");
+        let program = crate::install::pin::program(seen.0.as_deref().unwrap_or(Path::new(".")));
         let root = seen.0.as_ref().map(|root| git::shell_word(root));
         let root = root.map(|root| format!(" --root {root}"));
-        format!("hard-eng check --base {base}{}", root.unwrap_or_default())
+        format!("{program} check --base {base}{}", root.unwrap_or_default())
     }
 }
 

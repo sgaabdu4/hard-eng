@@ -1039,7 +1039,17 @@ Commit what it wrote. With the lock file in place, install also writes:
 - `hard-eng.json` with the default branch of `origin` as `base_branch`, when there is no such file.
 - `.github/workflows/ci.yml` with the jobs `stage`, `check` and `verify` for each pull request and each push to the base branch. The base is `base_branch` of `hard-eng.json`, or the default branch of `origin`. Its job `tools` runs only on that push. It keeps the pinned program and tools in the cache of the base branch, because GitHub lets a new request read no cache of another request, and an install took 71 to 114 seconds in each of `check` and `verify`. A fault of this job makes no run red.
 
-The program trusts the records of this workflow file only, so the file holds the jobs of Hard Eng alone, and the project keeps its own jobs in other files. The first line of the file holds a digest of its lines. Install replaces the file while that digest fits, also after a formatter changed blank lines, and refuses any other `ci.yml` with the command that moves it. Install writes no workflow, and says why each time, in a project below the top of its repository, on GitLab, with only Dart, with no known base branch, or with a lock file that has no `linux-x64` line.
+The program trusts the records of this workflow file only, so the file holds the jobs of Hard Eng alone, and the project keeps its own jobs in other files. The first line of the file holds a digest of what its YAML says. Install replaces the file while that digest fits, also after a formatter changed blank lines, quotes or indents, and refuses any other `ci.yml` with the command that moves it.
+
+Before the checks, the workflow gets the project ready:
+
+- With a `package.json` in the root it installs the packages with the pinned Bun.
+- For each Python project it installs uv, and then the packages from `uv.lock`, `requirements.txt`, `poetry.lock` or `pyproject.toml`.
+- `"prepare": ["bun run generate"]` in `hard-eng.json` names more commands, such as a code generator. They run in order after the packages, in the top folder, with the pinned Bun on the `PATH`, and the first that fails ends the job. Each entry is one line, with no `${{`. Run `.he/hard-eng install` after a change of this field.
+
+A `hard-eng` of another version, such as an older one on the `PATH`, gives each command to the pinned program when that one is on the machine. If not, it stops and names the command that fetches it. `install`, `pin`, `versions` and `--version` stay with the program that was started. The commands that Hard Eng prints start with `.he/hard-eng`.
+
+A formatter may also change the blank lines and line ends of the block in `AGENTS.md`. Install writes no workflow, and says why each time, in a project below the top of its repository, on GitLab, with only Dart, with no known base branch, or with a lock file that has no `linux-x64` line.
 
 Install refuses a lock file that names another program than the one that runs, so the written files always fit the pin. A new version is: the new lock file in place of the old one, then `.he/hard-eng install`. Without a lock file, install does what it did before, and the hooks take `hard-eng` from the `PATH`.
 

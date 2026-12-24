@@ -3,6 +3,7 @@
 mod python;
 mod python_tests;
 mod python_types;
+pub(crate) use python_types::hosted_installs;
 mod python_version;
 mod risky_code;
 mod shell;
