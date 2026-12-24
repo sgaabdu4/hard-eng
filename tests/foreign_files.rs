@@ -422,3 +422,14 @@ fn a_changed_file_of_a_skill_that_a_test_imports_gives_no_stored_pass() -> Fine 
     assert!(told.contains("src/two.test.ts"), "{told}");
     Ok(())
 }
+
+#[test]
+fn a_file_that_moves_out_of_a_skill_folder_has_no_old_findings() -> Fine {
+    let script = "export async function load(url) {\n  const reply = await fetch(url);\n  if (!reply.ok) return null;\n  return reply.status;\n}\n";
+    let installed = "docs/.codex/skills/one/a.mjs";
+    let repo = lone("foreign-moved-out", &[(installed, script)])?;
+    git(&repo.root, &["mv", installed, "src/load.mjs"])?;
+    let told = said(&repo, "check", 1)?;
+    assert!(told.contains("src/load.mjs:3 silent-drops"), "{told}");
+    Ok(())
+}
