@@ -2205,3 +2205,53 @@ fn a_head_with_no_common_commit_is_refused_and_the_answer_says_why() -> Result<(
     assert!(!answer.out.contains("allow"), "{}", answer.out);
     Ok(())
 }
+
+#[test]
+fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = repo("decide-design", false)?;
+    let file = repo.root.join("hard-eng.json");
+    let mut project: Value = serde_json::from_str(&fs::read_to_string(&file)?)?;
+    project["screens"] = json!({"library": ["packages/shared/src/ui"]});
+    fs::write(&file, project.to_string())?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "screens"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let case = case_from(repo, "", |repo| {
+        let folder = repo.root.join("packages/shared/src/ui");
+        fs::create_dir_all(&folder)?;
+        let part = "export function Promo() {\n  return null;\n}\n";
+        Ok(fs::write(folder.join("promo.tsx"), part)?)
+    })?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    let owed = judged(&case)?;
+    let line = owed.line("design-yes-missing: ")?;
+    assert!(line.contains("new part Promo"), "{line}");
+
+    let question = json!({
+        "act": "design-part:Promo",
+        "scope": "branch task/promo",
+        "question": "Add the new part Promo to the design library?",
+        "options": [
+            {"label": "Yes", "consequence": "It stays."},
+            {"label": "No", "consequence": "It goes."},
+        ],
+        "recommended": 2,
+        "kind": "act",
+    });
+    answered(&case, &question, "yes")?;
+    judged(&case)?.line("design-yes-missing: ")?;
+    let mut world = standard(&case)?;
+    world.pulls[0]["head"]["ref"] = json!("task/promo");
+    let answer = ask(&case, &start(world)?, &[])?;
+    assert!(
+        !answer.err.contains("design-yes-missing"),
+        "{}{}",
+        answer.out,
+        answer.err
+    );
+    Ok(())
+}
