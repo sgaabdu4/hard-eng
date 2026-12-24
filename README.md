@@ -16,7 +16,7 @@ The command tests use a private `XDG_DATA_HOME` for each test. They take only th
 
 ## Commands
 
-`hard-eng check --base <commit>` is the turn-end check: format, lint, types and added switch-offs. It never runs a test.
+`hard-eng check --base <commit>` is the turn-end check: format, lint, types, added switch-offs and the program's own rules. It never runs a test.
 
 `hard-eng format --base <commit>` writes the format of the files that the format job of `check` judges for that base, with the pinned `bun fmt` and the program's own settings, and prints the count of files that it changed. It uses the same file list, the same file rule and the same tool start as the job, and it starts no other tool. It never follows a symbolic link; a hard link that was made before the command is not seen (see the limit on a changing path). On a failure, the program prints the formatter's own text and the exit is 1. It claims nothing else: no count and no advice. `--base` is required, as for `check`.
 
@@ -190,6 +190,9 @@ At 50,000 files the eight-worker median was 10.28% lower than with digest reuse 
 
 - A change in a standalone Dart app requires `dart-analyze` from the `check` host job. The other rules below apply to TypeScript projects.
 - `switch-offs-added` and `js-types` are expected for every change of a TypeScript project that has a file.
+- A change in a standalone Dart app requires `dart-analyze` from the `check` host job. The other rules below apply to TypeScript workspaces.
+- `switch-offs-added` and `js-types` are expected for every TypeScript workspace change that has a file.
+- `own-rules` is expected when a changed file still exists, lies outside `node_modules` and has a name that the rule engine reads.
 - `js-format` and `js-lint` are expected when a source file is added or edited. A `js-format` finding names the file only, with no line, because the formatter lists files and not places. A `js-lint` finding names the file, the line and the rule.
 - `js-test` is expected when a picked package has a test file at the base or at the head, so a change that deletes the tests cannot remove it.
 - `changed-lines-covered` is expected when a source line of a picked package is added or edited.
@@ -202,6 +205,17 @@ Use `hard-eng impact --base <commit>` for inspection only. A package that reads 
 The `file_level` lists tests reached through imports and unresolved inputs. The graph follows consumers in both revisions and includes the old target of a removed import. A changed source with no importer selects everything unless it is a test. No other source entry is named by these jobs. This catches unimported workers and preloads. The top level lists the combined packages, removed packages, deploy units and every test in the selected packages. When `all` is true, `files` includes both trees. Otherwise it lists the changed files and graph results. This command runs no project code. It leaves the full package jobs and their store keys unchanged.
 
 The graph parses TypeScript, TSX, JavaScript, Python and Dart with Tree-sitter. It follows local paths, simple workspace exports and Python package initializers. A parse error, a missing local target, a computed import, an unsupported export or a non-source edit such as a manifest change widens the pick. Deleting a file that an unchanged importer still needs leaves a missing target. Python packages and Dart libraries in this trial use the same workspace ownership map. Arbitrary runtime reads, generated imports and custom module loaders are outside the trial. The graph does not authorize a partial test result for the store.
+
+## Own rules in check
+
+The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the changed files of a workspace project. It reads all languages of the engine and the changed `shellcheckrc` files. It starts no tool.
+
+- A finding blocks when its line is an added line, or when the base file holds fewer findings with the same rule and the same trimmed line. When no added line explains the greater number, each finding of that group is printed.
+- Every other finding is old. The job prints one line with their count and does not block.
+- The base file of a renamed file is the one that Git names for the base and the tree of the run, from 50% equal content.
+- An added line in a part that the engine cannot read blocks as `unread-syntax`. In a JavaScript or TypeScript file the format, lint and type jobs judge the syntax, so the part is only printed. A part with no added line is only printed too, with its range.
+- A changed file that is no UTF-8 text or no regular file blocks as `unread-file`.
+- The evidence file `own-rules.evidence.json` holds the count of the files and of the old findings, the findings, the unread parts and the rules that were not read.
 
 ## The merge decision
 
@@ -421,7 +435,7 @@ Time for the other events, on a machine of the same kind that also ran other wor
 
 `.github/workflows/ci.yml` runs on a pull request into `rebuild/**`. The jobs `lint` and `tests` run this repository's own gate in parts. The job `gate` always runs after them and fails when one part failed, was cancelled or was skipped, so it is the one check to require. The built packages of the lock file come from a cache; the program and its tests are built in each job. The two host jobs `check` and `verify` run the command of that name once each. The project is `tests/fixtures/ts-workspace`. Each job checks out the pull request's head commit, installs the pinned tools, installs the project's locked packages with the pinned Bun and `--ignore-scripts`, runs the command, and keeps all its records as the artifact `records-check-<attempt>` or `records-verify-<attempt>`.
 
-The program's rules own the map from an expected job to the host job that makes its record, in `jobs::host_job`: `js-format`, `js-lint`, `switch-offs-added` and `js-types` come from `check`; `js-test` and `changed-lines-covered` come from `verify`. The decision reads this map. An expected job passes only when the host gives `success` for its host job in the newest attempt and the record of the expected job is in that host job's artifact, with the right writer, tree and base. A record of one host job found in the other's artifact does not count. A skipped or failed host job refuses every expected job that it makes.
+The program's rules own the map from an expected job to the host job that makes its record, in `jobs::host_job`: `js-format`, `js-lint`, `switch-offs-added`, `own-rules` and `js-types` come from `check`; `js-test` and `changed-lines-covered` come from `verify`. The decision reads this map. An expected job passes only when the host gives `success` for its host job in the newest attempt and the record of the expected job is in that host job's artifact, with the right writer, tree and base. A record of one host job found in the other's artifact does not count. A skipped or failed host job refuses every expected job that it makes.
 
 The decision runs from a workflow with the event `pull_request_target`. GitHub's documents say that this event always uses the workflow file and the commit of the default branch, whatever the pull request's base branch is (the events page, and the changelog entry of 7 Nov 2025 that took effect on 8 Dec 2025). So a decide workflow runs only when it is on the default branch of the repository. This repository's default branch is `main`, and the rebuild's base is `rebuild/from-scratch`, so no decide workflow is shipped on this branch. A draft is kept outside the repository.
 
