@@ -128,7 +128,7 @@ N/A — no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: The results of the affected test files and of the static and quick checks stand below.
+Evidence: 14 of the 19 test files that name a changed module ran on 24 Dec 2026 and passed; `test_look_branch_reads`, `test_look_ends`, `test_shard_join_rules`, `test_pr_text_local` and `test_challenge_host` did not run after the review. `check --static` and `check --quick` with `--plan-stage Complete` gave exit 0. Each `Regression:` test fails on the commit before its fix, and the tests of the review fail on the code before the review. The rest shard ran before the review: only `source-freshness` failed, because the host refused its requests.
 The promise rule read each paragraph of the Markdown files of this repository and its two skill submodules as a last message: 39,207 paragraphs, none held. Claude Code 2.1.357 ran on this machine against a local stand-in for the model and gave 5 Stop inputs; the rule held the 2 with both lists empty and passed the one with a background command and the 2 with a wake-up. A count on installed private projects is owed.
 Attack on #1472: 20 made-up plan lines ran through the reader. One real skip passed: a checkbox row whose only proof was a quoted mark. It is held now. A mark in a code span inside a table row still passes, because the plan check reads no table row.
 Attack on #1392: 58 made-up last messages ran through the rule. Four near misses, a habit and a reported text, were held; they pass now.
