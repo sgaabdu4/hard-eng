@@ -1,6 +1,6 @@
 # Backlog batch 71: the commit order rules judge repairs, moved tests and release requests right (#1614, #1586, #1549, #1735)
 
-Status: Complete
+Status: Ready
 
 ## Outcome + scope
 
@@ -9,8 +9,8 @@ Journeys: N/A — no person uses a screen or a message here; agents and CI run a
 
 ## Sources + coverage
 
-Sources: issue #1614, read in full; issue #1586, read in full; issue #1549, read in full; issue #1735, read in full; the coordinator's brief for this batch (`builder-brief.md`), read in full; the batch plan part (`batch-plan-part.md`), read in full; the shared builder rules (`shared-rules.md`), read in full; the coordinator's rulings after the second read (`rulings-2.md`), read in full
-Reviewer: a second reader read the sources, this plan and the code. It found two faults in the code. The repair rule made a replay for a row that a base already holds, and a copied test counted as moved. Both got red tests and a fix. It also found gaps here, all repaired: one forge missing in a coverage row, `fold` with no decision or owner, two results of a moved test with no source, a condition missing in the acceptance words, and old sentences on the base and the code.
+Sources: issue #1614, read in full; issue #1586, read in full; issue #1549, read in full; issue #1735, read in full; the coordinator's brief for this batch (`builder-brief.md`), read in full; the batch plan part (`batch-plan-part.md`), read in full; the shared builder rules (`shared-rules.md`), read in full; the coordinator's rulings after the second read (`rulings-2.md`), read in full; the coordinator's rulings after the third read (`rulings-3.md`), read in full
+Reviewer: a second reader read the sources, this plan and the code. It found two faults in the code. The repair rule made a replay for a row that a base already holds, and a copied test counted as moved. Both got red tests and a fix. It also found gaps here, all repaired: one forge missing in a coverage row, `fold` with no decision or owner, two results of a moved test with no source, a condition missing in the acceptance words, and old sentences on the base and the code. A third reader proved five more faults with runs on the base and on the head: four in the moved-test rule and one in the push path. It also found three sentences of the rule text that read in two ways. Each fault got a red test and a fix, and each sentence is clear now. The points that stay are Limits.
 Deliverables: None
 
 - #1614, "Judge a `Regression:` row against the first commit that changes a file of the row **after the test was added**, when the row itself was added to the plan after an earlier fix commit": In scope — a Regression row that came after the first change of its files, into a plan that was there at that change, is judged against the first change after its test, and is replayed on the parent of that commit
@@ -44,6 +44,14 @@ Deliverables: None
 - Rulings, ruling 2, the old file in a language with titles: In scope — a JavaScript test that the old file keeps is a new test
 - Rulings, ruling 4, "the test leaves the old file, and the row keeps its fixed files": In scope — the rule text of Regression first says the new rule, and a Reader reads it
 - Rulings, ruling 5, the result of the judged agent case: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the ruling says that the coordinator adds it
+- Rulings 3, point 1, "Match the full title (`node`), not the name cut at `[`, for JS, TS and Dart.": In scope — a JavaScript, TypeScript or Dart test with a square bracket in its title that the old file keeps is a new test
+- Rulings 3, point 2, "Start at the call.": In scope — a JavaScript, TypeScript or Dart test whose call changes on the line before its title is a new test
+- Rulings 3, point 3, "end the body at the closing parenthesis of the call": In scope — a JavaScript, TypeScript or Dart test that moves without the comment, helper or hook after it is no new test
+- Rulings 3, point 3, "When the call's end cannot be found, the test counts as new.": In scope — a JavaScript, TypeScript or Dart test whose call has no end that the check can find is a new test
+- Rulings 3, point 4, "Apply `all()` only to rows that are late under the full rule": In scope — the push path passes a repair that the full check passes, also beside a row in order or a row whose test the branch does not add
+- Rulings 3, point 5, "a name defined twice in the new or old file is no move": In scope — a Python test whose name the old or the new file binds twice is a new test
+- Rulings 3, point 6, "repair it so all are proved": In scope — static, quick, the rest shard, the gate commands that `check` skips and the red proof give the results that the report lists
+- Rulings 3, point 7, the three sentences that read in two ways: In scope — the rule text of Regression first says the new rule, and a Reader reads it
 - Shared rules, "No hook gets slower": In scope — a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base
 - Shared rules, changed rule text gets one Reader read: In scope — the rule text of Regression first says the new rule, and a Reader reads it
 - Shared rules, the judged agent case "cannot run on this machine; list it as owed": Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md); the shared rules list it as owed
@@ -65,7 +73,8 @@ Decision: a repair needs a plan that was there at the first change of the row's 
 Decision: `fold` keeps two changes of a row's files apart: the first one, and the first one after its test. A run showed that `fold` joined the fix of a repair row with a neighbour and then refused its own result.
 Decision: an own commit is one that both the default branch and the shipping base lack. Invariant: for each row whose test landed, verdict and replay candidates equal the base's. So the rules of the base run first and unchanged. A repair or a moved test only clears a refusal that is left after them, and only when an own commit adds the test. A moved test in order also loses its replay under that condition.
 Decision: a moved test counts as a test that the base holds, as it does at its old path. This also ends the late refusal and the refusal of #1611 for it. The brief names only the replay. Without this, a branch that only moves the test of a ticked row is still refused; a run on the base showed that.
-Decision: the test body is compared in Python by its syntax tree with decorators, and in JavaScript, TypeScript and Dart by its text up to the next test. In all other languages a moved test stays a new test, as on the base.
+Decision: the test body is compared in Python by its syntax tree with decorators, and in JavaScript, TypeScript and Dart by the text of its call, from the test word to the closing parenthesis. A call with no end that the scan finds, and a name that a file binds twice, make a new test. In all other languages a moved test stays a new test, as on the base.
+Decision: the Regression rows of the repair and of the commit ID also name `.hooks/test_boundaries.py`. The proof in CI copies each file whose name starts with `test_` from the head to the old tree, unless the row names it. The head's copy imports a name that the old `.hooks/py_test_boundaries.py` lacks, so no test file loaded there.
 Decision: plan first and mock first judge again only the own commits. The rows and the mock lines still come from the whole range. Rows that already landed would be invisible in the filtered range, and that would refuse good commits.
 
 ### Closed tables
@@ -86,7 +95,7 @@ Moved test (#1586), for a Regression row whose test an own commit adds at the pa
 | The plan at the branch point names the test at another path, the old path, in a Regression row | new test, as on the base | no new test: no replay, no order refusal |
 | The old path held the test at the branch point | new test, as on the base | the same |
 | The body at the head equals the old body, in a language that is compared | new test, as on the base | the same |
-| The old path at the head no longer holds the test | new test, as on the base | the same |
+| The old path at the head no longer holds the test, by its full title or name | new test, as on the base | the same |
 | No acceptance row of the head's plan names the test at the old path | new test, as on the base | the same |
 | The row names the same fixed files as the old row | new test, as on the base | the same |
 
@@ -112,7 +121,7 @@ All else is exactly as on the base.
 
 ## Acceptance + steps
 
-- [x] Regression: a Regression row that came after the first change of its files, into a plan that was there at that change, is judged against the first change after its test, and is replayed on the parent of that commit (#1614) → `tests/test_plan_order_repairs.py::test_a_repair_row_is_judged_against_the_first_change_after_its_test`; fixed files `.hooks/plan_order_full.py` and `.hooks/plan_order.py`
+- [x] Regression: a Regression row that came after the first change of its files, into a plan that was there at that change, is judged against the first change after its test, and is replayed on the parent of that commit (#1614) → `tests/test_plan_order_repairs.py::test_a_repair_row_is_judged_against_the_first_change_after_its_test`; fixed files `.hooks/plan_order_full.py`, `.hooks/plan_order.py` and `.hooks/test_boundaries.py`
 - [x] Logic: a late row with no later change of its files is refused with the same words as on the base (brief, #1614) → `tests/test_plan_order_repairs.py::test_a_late_row_that_is_no_repair_is_refused_as_before`
 - [x] Logic: a row that the plan held at or before the first change keeps the rule of the base, also when the row is ticked, edited, or removed and added again (brief, #1614) → `tests/test_plan_order_repairs.py::test_a_late_row_that_is_no_repair_is_refused_as_before`
 - [x] Logic: the replay refuses a fix, then a test with its row, then a trivial touch of the file (brief, #1614) → `tests/test_plan_order_repairs.py::test_the_replay_refuses_a_fix_that_came_before_its_repair_row`
@@ -128,8 +137,14 @@ All else is exactly as on the base.
 - [x] Regression: a release request on GitHub is not refused for a test or a screen change that the shipping base holds, in both order paths (#1549) → `tests/test_plan_order_release.py::test_a_release_request_does_not_judge_again_a_landed_test_or_screen`; fixed files `.hooks/plan_order.py` and `.hooks/plan_order_full.py`
 - [x] Regression: a release request on GitLab is not refused for a test or a screen change that the shipping base holds, in both order paths (#1549) → `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_does_not_judge_again_a_landed_test_or_screen`; fixed files `.hooks/plan_order.py` and `.hooks/plan_order_full.py`
 - [x] Logic: on each forge, a late test or a screen change that the shipping base lacks is still refused (brief, #1549) → `tests/test_plan_order_release.py::test_a_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks` and `tests/test_plan_order_gitlab_release.py::test_a_gitlab_release_request_still_judges_a_test_or_screen_that_the_shipping_base_lacks`
-- [x] Regression: a word of 7 to 40 hex digits that names no repository file is no file of a Regression row; every other word stays as on the base (brief, #1735) → `tests/test_plan_order_repairs.py::test_a_commit_id_on_a_regression_row_is_no_file`; fixed file `.hooks/plan_order_full.py`
+- [x] Regression: a word of 7 to 40 hex digits that names no repository file is no file of a Regression row; every other word stays as on the base (brief, #1735) → `tests/test_plan_order_repairs.py::test_a_commit_id_on_a_regression_row_is_no_file`; fixed files `.hooks/plan_order_full.py` and `.hooks/test_boundaries.py`
 - [x] Regression: `fold` keeps the fix of a repair row apart, so a branch with a repair still folds (found in this batch, #1614) → `tests/test_fold.py::test_a_fold_keeps_the_fix_of_a_repair_row_apart`; fixed file `.hooks/fold.py`
+- [ ] Regression: a JavaScript, TypeScript or Dart test with a square bracket in its title that the old file keeps is a new test (rulings 3, point 1) → `tests/test_plan_order_repairs.py::test_a_test_with_a_bracket_in_its_title_that_the_old_file_keeps_is_a_new_test`; fixed files `.hooks/plan_order_full.py` and `.hooks/test_boundaries.py`
+- [ ] Regression: a JavaScript, TypeScript or Dart test whose call changes on the line before its title is a new test (rulings 3, point 2) → `tests/test_plan_order_repairs.py::test_a_test_whose_call_changes_before_its_title_is_a_new_test`; fixed file `.hooks/test_boundaries.py`
+- [ ] Regression: a JavaScript, TypeScript or Dart test that moves without the comment, helper or hook after it is no new test (rulings 3, point 3) → `tests/test_plan_order_repairs.py::test_a_test_that_moves_without_the_code_after_it_is_no_new_test`; fixed file `.hooks/test_boundaries.py`
+- [ ] Logic: a JavaScript, TypeScript or Dart test whose call has no end that the check can find is a new test (rulings 3, point 3) → `tests/test_plan_order_repairs.py::test_a_test_whose_call_has_no_clear_end_is_a_new_test`
+- [ ] Regression: the push path passes a repair that the full check passes, also beside a row in order or a row whose test the branch does not add (rulings 3, point 4) → `tests/test_plan_order_repairs.py::test_the_push_path_judges_only_the_late_rows_of_a_repaired_test`; fixed file `.hooks/plan_order_full.py`
+- [ ] Regression: a Python test whose name the old or the new file binds twice is a new test (rulings 3, point 5) → `tests/test_plan_order_repairs.py::test_a_python_test_that_a_file_defines_twice_is_a_new_test`; fixed file `.hooks/py_test_boundaries.py`
 - [x] Compare: the order rule gives the same verdict on each tracked plan before and after, and the report gives the count → N/A — one comparison run of two trees; its count is in Verification
 - [x] new rule code goes in `.hooks/plan_order_full.py`, `.hooks/plan_order.py` gets the range helpers and the calls, and no file passes 1,000 lines → N/A — a line count and the file length check show it
 - [x] Cost: a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base → N/A — `hook_work.py --base origin/develop` measures it
@@ -139,7 +154,7 @@ All else is exactly as on the base.
 ## Baseline + execution
 
 Result: Passed
-Evidence: On the first base of this branch, `d9f225779`, a scratch run of `order_problem` in fixture projects shows #1614 in both paths, #1586 as a replay candidate and as a refusal of #1611, and the ID `3a9b1c2` as a file of a row. The branch is now rebased on `origin/develop` `4707ee6db`, and the red proof on that base is in Verification. The two faults of the second read have red tests on the code before their fix.
+Evidence: On the first base of this branch, `d9f225779`, a scratch run of `order_problem` in fixture projects shows #1614 in both paths, #1586 as a replay candidate and as a refusal of #1611, and the ID `3a9b1c2` as a file of a row. The branch is now rebased on `origin/develop` `6f4e47b32`. The two faults of the second read have red tests on the code before their fix.
 Execution: One builder. Order: this plan, all red tests, then one fix commit for each issue, then the rule text and the record. All red tests come first because the rows name the same files. The two repairs after the second read each add a red test commit and then a fix commit. The coordinator runs the review.
 
 ## Risks + recovery
@@ -151,9 +166,12 @@ Execution: One builder. Order: this plan, all red tests, then one fix commit for
 - Shared reach: the work on #1807 landed first; this branch is rebased on it, and the fix of #1549 was written again on its code.
 - Paths outside the project: none.
 - Limit: when a language has no replay on the machine that checks, the proof of a repair row is "owed", as for each row. The misuse is then caught only where the replay runs.
-- Limit: a moved test is compared by its own body. A changed fixture, helper or module constant does not make it new.
+- Limit: a moved test is compared by its own body. A changed fixture, helper, module constant or group around it does not make it new.
 - Limit: a moved test that landed keeps the replay of the base. So a release request can still refuse it when a later landed commit changes a fixed file of its row.
 - Limit: a file named as a commit ID that the branch adds and also deletes is no file of the row.
+- Limit: a row whose only backticked name is a commit ID still counts as a row with a file in words, so it names no file and is not refused. The base gives the same result, and a change would judge old plans anew.
+- Limit: a release request is still refused for a landed route or screen whose plan a later commit deleted. The base gives the same result; no table row covers the check of new routes.
+- Limit: the push path reads only the last part of a test name. When no row of that name is late under the full rule, it still refuses as on the base.
 
 ## ux_reference
 
