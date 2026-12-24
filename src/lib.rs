@@ -67,6 +67,7 @@ pub mod plan_run;
 mod plan_text;
 mod prepared;
 mod private;
+mod private_text;
 pub mod project;
 mod push;
 pub mod question_card;

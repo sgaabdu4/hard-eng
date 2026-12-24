@@ -3,6 +3,7 @@ use crate::first_scan;
 use crate::git::{self, Added, Earlier};
 use crate::plain;
 use crate::private::PrivateFolder;
+use crate::private_text;
 use crate::report::{Location, Outcome};
 use crate::tools::sha256_hex;
 use crate::work;
@@ -758,6 +759,7 @@ fn copy_changes(
         for bytes in std::iter::once(content).chain(members) {
             let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
             here.extend(database_addresses(path, &text, lines.as_ref()));
+            here.extend(private_texts(path, &text, lines.as_ref()));
             let copy = read_as_is(&text);
             let file = File {
                 path: path.to_owned(),
@@ -816,6 +818,17 @@ fn database_addresses(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) 
                 DATABASE.to_owned(),
             )
         })
+        .collect()
+}
+
+/// Content with no lines, such as a built program, was not written by hand and is not read.
+fn private_texts(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) -> Places {
+    let lines = (1..).zip(text.split(|byte| *byte == b'\n'));
+    lines
+        .filter(|(number, _)| changed.is_some_and(|changed| changed.contains(number)))
+        .filter_map(|(number, line)| Some((number, str::from_utf8(line).ok()?)))
+        .flat_map(|(number, line)| private_text::found(line).map(move |rule| (number, rule)))
+        .map(|(number, rule)| (path.to_owned(), Some(number), rule.to_owned()))
         .collect()
 }
 
