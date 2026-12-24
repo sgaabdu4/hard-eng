@@ -430,3 +430,63 @@ fn an_import_for_its_effect_of_a_deleted_module_does_not_take_the_other_cases() 
     );
     Ok(())
 }
+
+#[test]
+fn a_whole_deleted_package_takes_its_tests_and_no_test_of_another_package() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let by_name = [
+        HEAD,
+        "import { tax } from \"@ws/tax\";\n",
+        "function seen(total: number) {\n  expect(tax(total)).toBe(true);\n}\n",
+        "test(\"shows label 'Paid'\", () => seen(1));\n",
+        "const kind = \"big\";\ntest(`${kind ? 'a' : 'b'} row`, () => seen(9));\n",
+    ]
+    .concat();
+    let by_path = [
+        HEAD,
+        "import { tax } from \"./tax\";\n",
+        "test(\"near tax\", () => expect(tax(0)).toBe(false));\n",
+    ]
+    .concat();
+    let project = Project::new(
+        "removed-package",
+        &[
+            (
+                "package.json",
+                r#"{"name":"one","private":true,"workspaces":["packages/*"]}"#,
+            ),
+            (
+                "packages/price/package.json",
+                r#"{"name":"@ws/price","version":"1.0.0"}"#,
+            ),
+            ("packages/price/src/price.ts", PRICE),
+            ("packages/price/src/price.test.ts", &file(&[BULK, EDGE])),
+            (
+                "packages/tax/package.json",
+                r#"{"name":"@ws/tax","version":"1.0.0","module":"src/tax.ts"}"#,
+            ),
+            ("packages/tax/src/tax.ts", TAX),
+            ("packages/tax/src/name.test.ts", &by_name),
+            ("packages/tax/src/path.test.ts", &by_path),
+        ],
+    )?;
+    for gone in [
+        "package.json",
+        "src/tax.ts",
+        "src/name.test.ts",
+        "src/path.test.ts",
+    ] {
+        project.remove(&format!("packages/tax/{gone}"))?;
+    }
+    assert_eq!(judged(&project)?, []);
+    project.write("packages/price/src/price.test.ts", &file(&[BULK]))?;
+    let message =
+        "edge price: no test that stays catches packages/price/src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("packages/price/src/price.test.ts", 4, message)]
+    );
+    Ok(())
+}
