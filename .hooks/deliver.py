@@ -101,6 +101,15 @@ def add_lookup_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     ).add_argument("paths", nargs="*")
 
 
+def add_reuse_command(add_parser: Callable[..., ArgumentParser]) -> None:
+    if sys.argv[1:2] in (["reuse"], ["-h"], ["--help"]):
+        reusing = add_parser(
+            "reuse",
+            help="Print reused=true when this job did its work on this tree in an earlier run, else reused=false, for a job's first step",
+        )
+        reusing.add_argument("--job", required=True, help="This job's key: $GITHUB_JOB")
+
+
 def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
     add_parser("pre-push", help="Verify the actual commits being pushed")
     add_parser(
@@ -224,12 +233,7 @@ def add_deliver_commands(add_parser: Callable[..., ArgumentParser]) -> None:
             "words", nargs=REMAINDER, help="After --: the command to run"
         )
     add_spec_run_command(add_parser)
-    if sys.argv[1:2] in (["reuse"], ["-h"], ["--help"]):
-        reusing = add_parser(
-            "reuse",
-            help="Print reused=true when this job did its work on this tree in an earlier run, else reused=false, for a job's first step",
-        )
-        reusing.add_argument("--job", required=True, help="This job's key: $GITHUB_JOB")
+    add_reuse_command(add_parser)
     add_candidate_command(add_parser)
     add_parser(
         "gap-issue", help="File a Hard Eng issue for a check it lacks"
