@@ -168,7 +168,8 @@ def independent_tests(
 
         # With suites left to CI no tests gate waits here, and a proof still needs the other installs.
         if kept and (
-            CI_LEAVES.is_set() or any(ordered[i][1].get("role") == "tests" for i in kept)
+            CI_LEAVES.is_set()
+            or any(ordered[i][1].get("role") == "tests" for i in kept)
         ):
             finished.update(set(waiting).difference(kept))
             return kept

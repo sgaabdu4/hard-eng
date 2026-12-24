@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import TypedDict
 
 import gate_config
 import gate_schedule
@@ -13,6 +14,13 @@ from plan_order import RegressionCandidate
 import proof_owner
 
 TESTS = {"one": "one/tests/test_one.py", "two": "two/tests/test_two.py"}
+
+
+class Shape(TypedDict, total=False):
+    language: str
+    depends: bool
+    lockless: bool
+    generated: bool
 
 
 def candidate(path: str) -> RegressionCandidate:
@@ -72,16 +80,16 @@ def run(
         for gate in group["checks"]
         if group["path"] in failed
     ]
-    monkeypatch.setattr(
-        proof_owner,
-        "_full_order_candidates",
-        lambda *_: ([candidate(path) for path in paths], None),
-    )
-    monkeypatch.setattr(
-        proof_owner,
-        "_ci_proofs",
-        lambda _root, cands, *_: reached.extend(c.path for c in cands) or [],
-    )
+
+    def found(*_: object) -> tuple[list[RegressionCandidate], None]:
+        return [candidate(path) for path in paths], None
+
+    def proofs(_root: Path, cands: list[RegressionCandidate], *_: object) -> list[str]:
+        reached.extend(cand.path for cand in cands)
+        return []
+
+    monkeypatch.setattr(proof_owner, "_full_order_candidates", found)
+    monkeypatch.setattr(proof_owner, "_ci_proofs", proofs)
     monkeypatch.setattr(process_group, "INSTALLS", installs)
     monkeypatch.setattr(proof_owner, "INSTALLS", installs)
     monkeypatch.setattr("sys.argv", ["check"])
@@ -143,7 +151,7 @@ def test_only_a_proof_with_its_own_passed_install_runs(
     capsys: pytest.CaptureFixture[str],
     failed: list[str],
     installs: dict[str, bool],
-    shape: dict,
+    shape: Shape,
     reached: list[str],
 ) -> None:
     packages = project(tmp_path, **shape)
@@ -168,7 +176,9 @@ def test_a_lockfile_gate_that_this_run_lacks_owes_the_proof(
     elsewhere = {"name": "lockfiles", "role": "lockfiles", "command": ["root"]}
     granted = proof_owner.service_grants
 
-    def grants(root: Path, group: gate_config.Group) -> dict:
+    def grants(
+        root: Path, group: gate_config.Group
+    ) -> dict[str, list[gate_config.Gate]]:
         own = granted(root, group)
         if group["path"] != "two":
             return own
