@@ -27,3 +27,12 @@ def isolated_runner(
         if thread is not None:
             thread.join(timeout=5)
             assert not thread.is_alive()
+
+
+def with_jobs(plan: str) -> str:
+    """The plan with the role and job table that a plan with a screen change holds."""
+    jobs = (
+        "| Role | Job on the screen | Proof row |\n| --- | --- | --- |\n"
+        "| Visitor | Read the account label | Observe the configured command exit |\n\n"
+    )
+    return plan.replace("## Sources + coverage", jobs + "## Sources + coverage")
