@@ -13,10 +13,18 @@ const LINKED = /url\(\s*["']?(?!data:)/;
 const frame = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 0))));
 const arrived = (work) => Promise.race([work.then(() => true), new Promise((done) => setTimeout(done, WAIT_MS, false))]);
 const decoded = (pictures) => arrived(Promise.all(pictures.map((el) => el.decode().catch(() => null))));
+const free = (el) => String(el.computedStyleMap().get("height")) === "auto";
+const reserve = (el, css) => {
+  const [wide, high] = css.aspectRatio.slice(5).split("/").map(Number), px = (...names) => names.reduce((sum, name) => sum + parseFloat(css[name]), 0);
+  const edges = px("paddingTop", "paddingBottom", "borderTopWidth", "borderBottomWidth");
+  if (css.boxSizing === "border-box" && edges && free(el)) {
+    const inner = parseFloat(css.width) - px("paddingLeft", "paddingRight", "borderLeftWidth", "borderRightWidth");
+    el.style.setProperty("height", `${(inner * high) / wide + edges}px`, "important");
+  } else el.style.setProperty("aspect-ratio", css.aspectRatio.slice(5), "important");
+};
 const wait = (el) => {
-  const styles = el.computedStyleMap(), sized = (name) => String(styles.get(name)) !== "auto";
   el.style.setProperty("aspect-ratio", "100000 / 1", "important");
-  if (sized("width") || !sized("height")) return;
+  if (free(el)) return;
   const before = el.getBoundingClientRect().height;
   el.style.setProperty("aspect-ratio", "1 / 100000", "important");
   if (el.getBoundingClientRect().height > before + 1) el.style.setProperty("aspect-ratio", "100000 / 1", "important");
@@ -40,11 +48,11 @@ const lateImages = async () => {
   const pictures = [...document.images].filter((el) => el.naturalWidth && !/^(data|blob):/.test(el.currentSrc));
   const kept = [], bare = [];
   for (const el of pictures) {
-    const ratio = getComputedStyle(el).aspectRatio, sources = el.parentElement.localName === "picture" ? [...el.parentElement.querySelectorAll("source")] : [];
-    for (const [node, names] of [[el, ["src", "srcset", "style"]], ...sources.map((source) => [source, ["srcset"]])]) kept.push(...names.map((name) => [node, name, node.getAttribute(name)]));
-    if (ratio === "auto") bare.push(el);
-    else if (ratio.startsWith("auto")) el.style.setProperty("aspect-ratio", ratio.slice(5), "important");
-    for (const source of sources) source.removeAttribute("srcset");
+    const css = getComputedStyle(el), ratio = css.aspectRatio, own = el.style.cssText, sources = el.parentElement.localName === "picture" ? [...el.parentElement.querySelectorAll("source")] : [];
+    for (const [node, names] of [[el, ["src", "srcset", "style"]], ...sources.map((source) => [source, ["srcset"]])]) kept.push(...names.map((name) => [node, name, node.getAttribute(name), own]));
+    if (ratio === "auto" || /^auto 0 |[/] 0$/.test(ratio)) bare.push(el);
+    else if (ratio.startsWith("auto")) reserve(el, css);
+    for (const source of sources) if (source.hasAttribute("srcset")) source.srcset = EMPTY;
     el.removeAttribute("srcset");
     el.src = EMPTY;
   }
@@ -52,8 +60,8 @@ const lateImages = async () => {
   bare.forEach(wait);
   const empty = pictures.every((el) => el.naturalWidth === 1);
   await shift();
-  for (const [node, name, value] of kept) {
-    if (name === "style") node.style.cssText = value || "";
+  for (const [node, name, value, own] of kept) {
+    if (name === "style") node.style.cssText = own;
     if (value === null) node.removeAttribute(name);
     else if (node.getAttribute(name) !== value) node.setAttribute(name, value);
   }
@@ -97,11 +105,16 @@ return JSON.stringify(found);
 
 
 def late_findings(tool: str, folder: Path, session: str) -> list[dict[str, object]]:
-    """The pictures and the web fonts that move the open page past the layout shift limit when they arrive late; run after the picture, since it takes them away and puts them back. A shift counts only when a second try shows it too and the page then stays still for `STILL_MS`, so a page that moves by itself gives no finding. Images or fonts that do not come back within `WAIT_MS` are not judged."""
+    """The pictures and the web fonts that move the open page past the layout shift limit when they arrive late; run after the picture, since it takes them away and puts them back. A shift counts only when a second try shows it too and the page then stays still for `STILL_MS`, so a page that moves by itself gives no finding. Images or fonts that do not come back within `WAIT_MS` are not judged, nor a page that moves on during the check."""
     from browser import require, run_tool
 
     script = LATE_JS.replace("LIMIT", str(LIMITS["cls"]))
     for name, limit in (("STILL_MS", STILL_MS), ("WAIT_MS", WAIT_MS)):
         script = script.replace(name, str(limit))
-    reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
+    try:
+        reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
+    except ValueError as error:
+        if "navigated or closed" in str(error):
+            return []
+        raise
     return json.loads(json.loads(reply))
