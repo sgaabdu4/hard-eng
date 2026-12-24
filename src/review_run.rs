@@ -12,6 +12,7 @@ use written::{without, written};
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::hidden_errors;
+use crate::model_calls;
 use crate::record::decimal;
 use crate::review::{
     Answer, Decision, Decline, Entry, Fault as ReplyFault, FileState, Finding, History, Kind, Loop,
@@ -119,6 +120,8 @@ fn parse(words: &[&str]) -> Option<Args> {
 /// The change under review: from `start`, the merge base with the base commit, to `head`.
 #[derive(Clone)]
 struct Change {
+    /// The folder of the project, which can lie below the top.
+    root: PathBuf,
     top: PathBuf,
     branch: String,
     head: String,
@@ -168,6 +171,7 @@ impl Change {
         let (why, next) = match git::merge_base(&top, &base, &head) {
             Ok(start) => {
                 return Ok(Change {
+                    root: root.to_owned(),
                     again: again(args, &fixed(&start)),
                     top,
                     branch,
@@ -1038,6 +1042,7 @@ fn brief(
     own: &[String],
 ) -> Result<String, Refusal> {
     let Change {
+        root,
         top,
         head,
         start,
@@ -1088,6 +1093,7 @@ Write a file name from the top folder as in the list of changed files. In a name
         Part::New { from, .. } => from,
     };
     out.push_str(&hidden_errors::question(top, seen, head)?);
+    out.push_str(&model_calls::questions(root, top, seen, head)?);
     out.push_str("Changed files:\n");
     for path in git::paths_between(top, start, head)? {
         let note = if own.contains(&path) {

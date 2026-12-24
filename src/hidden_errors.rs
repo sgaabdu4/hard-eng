@@ -61,11 +61,11 @@ pub(crate) fn question(root: &Path, from: &str, to: &str) -> Result<String, GitE
     Ok(format!("{QUESTION}\n{shown}{rest}\n"))
 }
 
-fn has(list: &str, name: &str) -> bool {
+pub(crate) fn has(list: &str, name: &str) -> bool {
     list.split(' ').any(|one| one == name)
 }
 
-fn language(path: &str) -> Option<Language> {
+pub(crate) fn language(path: &str) -> Option<Language> {
     Language::from_path(path).filter(|language| {
         matches!(
             language,
@@ -78,7 +78,7 @@ fn language(path: &str) -> Option<Language> {
     })
 }
 
-fn is_read(path: &str) -> bool {
+pub(crate) fn is_read(path: &str) -> bool {
     language(path).is_some() && !has_modules_folder(path) && !is_test(path)
 }
 
@@ -125,13 +125,13 @@ fn hidden(path: &str, text: &str) -> Vec<RangeInclusive<u32>> {
     found
 }
 
-fn children(node: Node<'_>) -> Vec<Node<'_>> {
+pub(crate) fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.named_children(&mut node.walk())
         .filter(|child| !child.kind().contains("comment"))
         .collect()
 }
 
-fn lines(first: Node<'_>, last: Node<'_>) -> RangeInclusive<u32> {
+pub(crate) fn lines(first: Node<'_>, last: Node<'_>) -> RangeInclusive<u32> {
     let line = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
     line(first.start_position().row)..=line(last.end_position().row)
 }
