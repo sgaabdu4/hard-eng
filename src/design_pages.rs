@@ -41,6 +41,53 @@ fn app_of<'p>(tree: &Tree<'_>, path: &'p str) -> Option<(App, &'p str)> {
     })
 }
 
+/// The endings that the settings of a Next app give to its pages. `None`: they cannot be told.
+pub(crate) fn page_endings(tree: &Tree<'_>, folder: &str) -> Option<Vec<String>> {
+    let usual = || Some(PAGE_ENDINGS.map(str::to_owned).to_vec());
+    let Some(start) = join(folder, "next.config.") else {
+        return usual();
+    };
+    let settings = tree.files.range(start.clone()..);
+    let mut found = usual();
+    for file in settings.take_while(|file| file.starts_with(&start)) {
+        let source = (tree.read)(file)?;
+        let read = parts::script(file).and_then(|grammar| parts::parse(&source, &grammar))?;
+        let named = parts::nodes(read.root_node()).into_iter().filter(|node| {
+            node.child_count() == 0
+                && parts::text(&source, *node).trim_matches(['"', '\'']) == "pageExtensions"
+        });
+        let mut is_named = false;
+        let mut listed = None;
+        for name in named {
+            is_named = true;
+            // A string holds its text in a node of its own.
+            let holder = name.parent().filter(|it| it.kind() == "string");
+            let value = holder.unwrap_or(name).parent();
+            let value = value.and_then(|it| it.child_by_field_name("value"));
+            listed = listed.or_else(|| words_of(&source, value.map(parts::unwrapped)?));
+        }
+        if is_named {
+            found = listed;
+        }
+    }
+    found
+}
+
+/// The words of a list that holds nothing but texts.
+fn words_of(source: &str, list: tree_sitter::Node<'_>) -> Option<Vec<String>> {
+    if list.kind() != "array" {
+        return None;
+    }
+    let mut cursor = list.walk();
+    list.named_children(&mut cursor)
+        .filter(|one| one.kind() != "comment")
+        .map(|one| {
+            let word = parts::text(source, one).trim_matches(['"', '\'']);
+            (one.kind() == "string").then(|| word.trim_start_matches('.').to_owned())
+        })
+        .collect()
+}
+
 pub(crate) enum Page {
     No,
     /// A route that the program does not judge, with the reason.
@@ -83,26 +130,51 @@ pub(crate) fn page_of(tree: &Tree<'_>, path: &str) -> Page {
             if is_route { Page::Yes(app) } else { Page::No }
         }
         App::Next if is_script && routes.contains(&"app") => {
-            let is_page = name.split_once('.').is_some_and(|(stem, _)| stem == "page");
-            if !is_page || routes.iter().any(|it| it.starts_with('_')) {
-                Page::No
-            } else if routes
-                .iter()
-                .any(|it| it.starts_with('@') || it.starts_with("(."))
-            {
-                Page::Unjudged("a slot or an intercepting route")
-            } else {
-                Page::Yes(app)
+            let looks = name.split('.').next() == Some("page");
+            if !looks || routes.iter().any(|it| it.starts_with('_')) {
+                return Page::No;
+            }
+            match stem_of(tree, folder, name) {
+                Err(why) => Page::Unjudged(why),
+                Ok(Some("page")) => {
+                    let is_aside = |it: &&str| it.starts_with('@') || it.starts_with("(.");
+                    if routes.iter().any(is_aside) {
+                        Page::Unjudged("a slot or an intercepting route")
+                    } else {
+                        Page::Yes(app)
+                    }
+                }
+                Ok(_) => Page::No,
             }
         }
         App::Next if is_script && parts.first() == Some(&"pages") => {
-            let stem = name.split('.').next().unwrap_or(name);
-            let is_other = matches!(stem, "_app" | "_document" | "_error" | "404" | "500")
-                || parts.get(1) == Some(&"api");
-            if is_other { Page::No } else { Page::Yes(app) }
+            let is_other = |stem| matches!(stem, "_app" | "_document" | "_error" | "404" | "500");
+            if parts.get(1) == Some(&"api") {
+                return Page::No;
+            }
+            match stem_of(tree, folder, name) {
+                Err(why) => Page::Unjudged(why),
+                Ok(Some(stem)) if !is_other(stem) => Page::Yes(app),
+                Ok(_) => Page::No,
+            }
         }
         _ => Page::No,
     }
+}
+
+/// The name of a file without the ending that makes it one of the Next app in this folder.
+fn stem_of<'n>(
+    tree: &Tree<'_>,
+    folder: &str,
+    name: &'n str,
+) -> Result<Option<&'n str>, &'static str> {
+    let endings = tree.page_endings(folder);
+    let endings =
+        endings.ok_or("the program cannot read pageExtensions in the next.config file")?;
+    let stems = endings
+        .iter()
+        .filter_map(|end| name.strip_suffix(end.as_str())?.strip_suffix('.'));
+    Ok(stems.min_by_key(|stem| stem.len()))
 }
 
 /// The layouts that stand around a page.
@@ -112,6 +184,8 @@ fn layouts(tree: &Tree<'_>, app: App, page: &str) -> Vec<String> {
     let within =
         |folder: &&str| app_of(tree, page).is_some_and(|(_, own)| folder.len() >= own.len());
     let inside = folders.into_iter().filter(within);
+    let own = app_of(tree, page).and_then(|(_, own)| tree.page_endings(own));
+    let endings = own.unwrap_or_default();
     match app {
         App::Astro => Vec::new(),
         App::Svelte => inside
@@ -137,7 +211,7 @@ fn layouts(tree: &Tree<'_>, app: App, page: &str) -> Vec<String> {
                 let stems = ["layout", "template", "_app"];
                 let names = stems
                     .iter()
-                    .flat_map(|stem| PAGE_ENDINGS.iter().map(move |end| format!("{stem}.{end}")));
+                    .flat_map(|stem| endings.iter().map(move |end| format!("{stem}.{end}")));
                 let is_app = page.split('/').any(|part| part == "app");
                 names
                     .filter(|name| is_app != name.starts_with("_app"))
