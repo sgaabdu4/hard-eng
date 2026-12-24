@@ -219,7 +219,9 @@ def seconds(stamp: str) -> float:
 
 def _model_name(name: str) -> str:
     """The name as Codex shows it to the model: each character outside letters, digits and `_` becomes `_`."""
-    return "".join(c if c.isascii() and (c.isalnum() or c == "_") else "_" for c in name)
+    return "".join(
+        c if c.isascii() and (c.isalnum() or c == "_") else "_" for c in name
+    )
 
 
 def _codex_call(entry: JsonObject, tool: str) -> tuple[str, str, str] | None:
@@ -248,8 +250,9 @@ def _codex_call(entry: JsonObject, tool: str) -> tuple[str, str, str] | None:
     returned = str(entry.get("timestamp", ""))
     began, took = payload.get("started_at_ms"), payload.get("duration")
     if not isinstance(began, int) and isinstance(took, dict):
-        ran = took.get("secs", 0) + took.get("nanos", 0) / 1e9
-        began = int((seconds(returned) - ran) * 1000)
+        secs, nanos = took.get("secs"), took.get("nanos")
+        if isinstance(secs, int) and isinstance(nanos, int):
+            began = int((seconds(returned) - secs - nanos / 1e9) * 1000)
     at = ""
     if isinstance(began, int) and began > 0:
         at = datetime.fromtimestamp(began / 1000, UTC).isoformat(
