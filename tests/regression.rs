@@ -1985,7 +1985,7 @@ fn every_pair_of_runs_has_one_stated_meaning() {
             );
         }
     }
-    assert_eq!(counts, [1, 45, 3], "proved, failed, owed");
+    assert_eq!(counts, [1, 60, 3], "proved, failed, owed");
 }
 
 #[test]

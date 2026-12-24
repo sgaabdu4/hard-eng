@@ -1764,6 +1764,7 @@ fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Te
     project.commit(&[
         (".github/workflows/deploy.yml", deploy),
         ("tool.py", "print(1)\n"),
+        (".shellcheckrc", "shell=bash\n"),
     ])?;
     for rule in [
         "python-dead-code-ast",
@@ -1771,6 +1772,7 @@ fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Te
         "production-deploy-by-request",
         "deploy-runs-mix",
         "deploy-repeats",
+        "shellcheckrc-guard",
     ] {
         project.commit(&[(CRITERIA, &with(rule))])?;
         project.plan("verify")?.says(0, &["verified 1 rows"]);
