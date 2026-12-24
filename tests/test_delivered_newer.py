@@ -153,3 +153,24 @@ def test_a_newer_pass_that_cannot_prove_the_merge_is_refused(
     _merge_run(fixture, fake, "failed")
     with pytest.raises(shipping.ShippingError, match=wanted):
         _verify(fixture)
+
+
+@pytest.mark.parametrize("revert", [FAILED, _RUNNING], ids=["failed", "running"])
+def test_a_later_revert_refuses_the_newer_pass_before_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    clock: Clock,
+    revert: dict[str, object],
+) -> None:
+    fixture, fake, (_failed, newer) = _world(tmp_path, monkeypatch, FAILED, PASSED)
+    root = fixture.root
+    tip = _commit(root, newer, "Undo", {"source.txt": "fixture\n"})
+    fake.runs[tip], fake.checks[tip] = (
+        [_base_run(9, 13, **revert)],
+        [_build(tip, 13, **revert)],
+    )
+    patch_remote_tip(monkeypatch, tip)
+    _native(root, "update-ref", "refs/remotes/origin/main", tip)
+    with pytest.raises(shipping.ShippingError, match="reverts the merge commit"):
+        _verify(fixture)
+    assert clock.slept == []
