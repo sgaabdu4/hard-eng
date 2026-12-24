@@ -244,6 +244,7 @@ fn host_of(job: &str) -> &'static str {
     let of_verify = [
         "js-test",
         "changed-lines-covered",
+        "test-rules",
         "dart-test",
         "dart-lines-covered",
     ];
@@ -1236,7 +1237,8 @@ fn a_record_of_a_verify_job_found_in_the_check_artifact_is_refused() -> Result<(
     let answer = ask(&case, &fake, &[])?;
     refused(&answer, "no-record", Some("js-test"));
     refused(&answer, "no-record", Some("changed-lines-covered"));
-    assert_eq!(answer.err.matches("no-record").count(), 2, "{}", answer.err);
+    refused(&answer, "no-record", Some("test-rules"));
+    assert_eq!(answer.err.matches("no-record").count(), 3, "{}", answer.err);
     Ok(())
 }
 

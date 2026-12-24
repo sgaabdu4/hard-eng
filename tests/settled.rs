@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 
 type Fine = Result<(), Box<dyn Error>>;
-const ALL: &str = "8 passed here, 0 failed, 0 owed";
+const ALL: &str = "9 passed here, 0 failed, 0 owed";
 const APP: &str = "packages/app-one";
 const USER: &str = "packages/app-two";
 const NAME: &str = "@fixture/shared";

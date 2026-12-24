@@ -269,7 +269,8 @@ fn archive(
 ) -> Result<Vec<u8>, Box<dyn Error>> {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for job in jobs {
-        if ["js-test", "changed-lines-covered"].contains(&job.as_str()) != (host == "verify") {
+        let is_verify = ["js-test", "changed-lines-covered", "test-rules"].contains(&job.as_str());
+        if is_verify != (host == "verify") {
             continue;
         }
         let record = Record {

@@ -1673,7 +1673,7 @@ fn covering_world(repo: &Repo, head: &str, paths: &[&str]) -> Result<World, Box<
 }
 
 const BOTH: [&str; 2] = ["js-lint", "js-test"];
-const PROJECT_JOBS: [&str; 8] = [
+const PROJECT_JOBS: [&str; 9] = [
     "js-format",
     "js-lint",
     "switch-offs-added",
@@ -1682,6 +1682,7 @@ const PROJECT_JOBS: [&str; 8] = [
     "secrets",
     "js-test",
     "changed-lines-covered",
+    "test-rules",
 ];
 const RECORDS_PATHS: [&str; 1] = ["proj/a.txt"];
 
@@ -2228,7 +2229,13 @@ fn no_owner_is_asked_when_no_job_has_a_record_and_each_is_asked_once_for_all_its
 -> Result<(), Box<dyn Error>> {
     let repo = repo("stage-run-key-asked")?;
     let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
-    let jobs = ["js-format", "js-lint", "js-test", "changed-lines-covered"];
+    let jobs = [
+        "js-format",
+        "js-lint",
+        "js-test",
+        "changed-lines-covered",
+        "test-rules",
+    ];
     let mut full = covering_world(&repo, &repo.head, &RECORDS_PATHS)?;
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     for job in jobs {
@@ -2256,7 +2263,7 @@ fn no_owner_is_asked_when_no_job_has_a_record_and_each_is_asked_once_for_all_its
             },
         )?;
         assert_eq!((check.get(), verify.get()), (times, times), "{lines:#?}");
-        assert_eq!(key_lines(&lines).len(), 4, "{lines:#?}");
+        assert_eq!(key_lines(&lines).len(), 5, "{lines:#?}");
     }
     Ok(())
 }
@@ -2686,6 +2693,7 @@ fn only_the_known_jobs_are_named() {
         "dart-analyze",
         "js-test",
         "changed-lines-covered",
+        "test-rules",
     ];
     let names: Vec<String> = known.iter().map(|name| (*name).to_owned()).collect();
     assert_eq!(known_jobs(&names), Some(known.to_vec()));
@@ -2709,6 +2717,7 @@ fn a_job_whose_answer_depends_on_the_base_is_a_diff_job_and_every_other_known_jo
         ("dart-analyze", Class::Tree),
         ("js-test", Class::Diff),
         ("changed-lines-covered", Class::Diff),
+        ("test-rules", Class::Diff),
     ];
     for (job, class) in classes {
         assert_eq!(class_of(job), Some(class), "{job}");

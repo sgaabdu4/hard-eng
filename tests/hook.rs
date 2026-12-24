@@ -1302,7 +1302,7 @@ fn a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once()
     let owed = |jobs: &str| {
         format!("hard-eng check passes. Still owed: {jobs}. Next step: run `{command}`.")
     };
-    let both = owed("js-test, changed-lines-covered");
+    let both = owed("js-test, changed-lines-covered, test-rules");
     assert_eq!(session.told()?, both);
     assert_eq!(session.turn_end()?, Value::Null, "told once in a session");
     let fine = fs::read(repo.root.join(LIST))?;
@@ -1332,13 +1332,15 @@ fn a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once()
         )?)
     };
     record("js-test", &base, "success")?;
-    assert_eq!(session.told()?, owed("changed-lines-covered"));
+    assert_eq!(session.told()?, owed("changed-lines-covered, test-rules"));
     for (at, result) in [(&*base, "failure"), (&*"0".repeat(40), "success")] {
         record("changed-lines-covered", at, result)?;
         session.id = format!("{result} at {at}");
-        assert_eq!(session.told()?, owed("changed-lines-covered"));
+        assert_eq!(session.told()?, owed("changed-lines-covered, test-rules"));
     }
     record("changed-lines-covered", &base, "success")?;
+    assert_eq!(session.told()?, owed("test-rules"));
+    record("test-rules", &base, "success")?;
     assert_eq!(session.turn_end()?, Value::Null, "nothing is owed");
     Ok(())
 }

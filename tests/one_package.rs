@@ -17,7 +17,7 @@ type Tested = Result<(), Box<dyn Error>>;
 
 const MANIFEST: &str =
     "{\"private\": true, \"type\": \"module\", \"devDependencies\": {\"@types/bun\": \"1.4.5\"}}\n";
-const JOBS: [&str; 8] = [
+const JOBS: [&str; 9] = [
     "js-format",
     "js-lint",
     "js-types",
@@ -26,6 +26,7 @@ const JOBS: [&str; 8] = [
     "secrets",
     "js-test",
     "changed-lines-covered",
+    "test-rules",
 ];
 
 fn write(root: &Path, file: &str, content: &str) -> Tested {
