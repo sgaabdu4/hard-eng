@@ -344,6 +344,26 @@ def test_the_answer_is_refused(
     assert after == before
 
 
+def test_an_answer_inside_the_asking_checkout_can_be_moved_out_and_received(
+    two: Two,
+) -> None:
+    path = two.sent()
+    held = challenge_host.requests(two.asking)
+    assert "outside this checkout" in challenge_away.waiting("x", {"path": str(path)})
+    two.taken(path)
+    token = str(challenge_host.requests(two.reviewing)[0][1]["token"])
+    shown = two.run(two.reviewing, "--answer", token, text=CLEAN)[1]
+    assert "outside its checkout" in shown
+    answer = path.with_name(path.name + ".answer")
+    inside = answer.rename(two.asking / "ask.answer")
+    session(two.monkeypatch, ASKER)
+    with pytest.raises(ValueError, match="outside the checkout"):
+        two.run(two.asking, "--receive", str(inside))
+    assert challenge_host.requests(two.asking) == held
+    two.back(inside.rename(answer))
+    assert record_of(two.asking)["outcome"] == "clean"
+
+
 def resealed(path: Path, **values: object) -> None:
     """A changed file with a digest that fits, as a careful forger writes it."""
     from challenge_away import sealed
