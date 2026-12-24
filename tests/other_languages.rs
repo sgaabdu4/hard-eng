@@ -63,7 +63,7 @@ fn names<const N: usize>(all: [&str; N]) -> BTreeSet<String> {
 }
 
 const BAD: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
-const GOOD: &str = "def valid(text):\n    return bool(text)\n";
+const GOOD: &str = "def valid(text: str) -> bool:\n    return bool(text)\n";
 
 #[test]
 fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tested {
@@ -75,7 +75,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
         "{heard}"
     );
     assert!(
-        heard.contains("not judged by types or tests: Python, 1 changed file, first app.py"),
+        heard.contains("not judged by tests: Python, 1 changed file, first app.py"),
         "{heard}"
     );
     write(&repo.root, "app.py", GOOD)?;
@@ -89,12 +89,12 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     let owed = said(&repo, "verify", 0)?;
     assert!(owed.contains("no test ran, because the project has no JavaScript package"));
     assert!(
-        owed.contains("own-rules (no-record), secrets (no-record) run hard-eng check"),
+        owed.contains("secrets (no-record), py-format (no-record), py-lint (no-record), py-types (no-record) run hard-eng check"),
         "{owed}"
     );
     let heard = said(&repo, "check", 0)?;
     for line in [
-        "types or tests: Python, 2 changed files, first app.py",
+        "tests: Python, 2 changed files, first app.py",
         "types or tests: Rust, 1 changed file, first src/main.rs",
         "types or tests: Swift, 1 changed file, first Sources/App.swift",
         "any job: Go, 1 changed file, first main.go",
@@ -108,16 +108,27 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     assert!(!heard.contains("Ruby") && !heard.contains("JavaScript"));
     fs::remove_file(repo.root.join(".hooks/hard-eng.py"))?;
     let heard = said(&repo, "check", 0)?;
-    let line = "types or tests: Python, 3 changed files, first .hooks/own.py";
-    assert!(heard.contains(line), "{heard}");
+    for line in [
+        "tests: Python, 2 changed files, first app.py",
+        "types or tests: Python, 1 changed file, first .hooks/own.py",
+    ] {
+        assert!(heard.contains(line), "{heard}");
+    }
     let owed = said(&repo, "verify", 0)?;
     assert!(
-        owed.contains("\n3 passed here, 0 failed, 0 owed\n"),
+        owed.contains("\n6 passed here, 0 failed, 0 owed\n"),
         "{owed}"
     );
     assert_eq!(
         jobs(&repo)?,
-        names(["own-rules", "secrets", "switch-offs-added"])
+        names([
+            "own-rules",
+            "py-format",
+            "py-lint",
+            "py-types",
+            "secrets",
+            "switch-offs-added"
+        ])
     );
     fs::remove_dir_all(&repo.records)?;
     said(&repo, "check", 0)?;

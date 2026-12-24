@@ -160,10 +160,7 @@ impl Machine {
         let machine = Machine {
             top: top.to_owned(),
         };
-        command::link_tree(
-            &command::bun_dir()?,
-            &machine.data().join("hard-eng/tools/bun"),
-        )?;
+        command::link_tools(&machine.data().join("hard-eng/tools"))?;
         // The compiled rules of the scanner, which `tools install` makes on a real machine.
         let scanner = Path::new(command::SCANNERS.1).join("kingfisher");
         let rules = hard_eng::secrets::rules_folder(&machine.data().join("hard-eng"), &scanner);

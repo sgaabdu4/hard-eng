@@ -277,21 +277,23 @@ A reformat of old code is no change of it. So the commit of `setup` passes `chec
 - A run with no such finding starts no format tool for this. A run with one starts it for the files that a job asks about, and for each file one time.
 ## Python, shell scripts and workflow files in check
 
-`hard-eng check` judges the changed files of these kinds in each project, also in one with no JavaScript package. A job runs only when the change has a file for it. It judges the whole file, as `js-lint` does.
+`hard-eng check` judges the changed files of these kinds in each project, also in one with no JavaScript package. A job runs only when the change has a file for it. `py-format`, `py-lint` and `shell` judge the whole changed file, as `js-lint` does. `py-types` and `workflows` judge all files that belong together, because one file can break another one.
 
 | Job | The fault it stops | Program |
 |---|---|---|
 | `py-format` | a Python file in another format than the one of `hard-eng format` | Ruff 0.17.8 |
 | `py-lint` | a name that does not exist, a missing type annotation, unsafe calls such as `shell=True`, a function that is too long or too complex | Ruff 0.17.8 |
+| `py-types` | a wrong type, a call with wrong arguments, an import that does not exist, in each file of the project | Pyrefly 1.5.3 |
 | `workflows` | a workflow that does not run, a fault in a shell step, an action that is not pinned to a commit, a step that runs text from outside, too many permissions | actionlint 1.7.12, zizmor 1.33.1, ShellCheck 0.12.0 |
 | `shell` | an unquoted variable, a wrong test, a command whose fault is lost | ShellCheck 0.12.0 |
 
 - The rules belong to the program. They are in `src/languages/python-settings.toml`. A settings file of the project, such as `ruff.toml` or `.shellcheckrc`, changes nothing, and neither does an ignore file.
 - One setting of the project counts: the labels of its own runners in `.github/actionlint.yaml`. Everything else in that file is not used.
 - Python is judged by the lowest version that the project names: `requires-python` or the Poetry version of the nearest `pyproject.toml`, then `target-version` of its Ruff settings, then the nearest `.python-version`.
-- A comment that switches a check off, such as `# noqa`, `# type: ignore`, `# fmt: off` or `# shellcheck disable=`, is a finding on an added line. Ruff and zizmor also do not follow such a comment.
+- A comment that switches a check off, such as `# noqa`, `# type: ignore`, `# fmt: off` or `# shellcheck disable=`, is a finding on an added line. Ruff, Pyrefly and zizmor also do not follow such a comment.
 - A shell script is known by the ending `.sh`, `.bash`, `.dash` or `.ksh`, or by its first line when its name has no ending.
-- When a workflow or an `action.yml` changes, all workflows are judged, because one file can break the other.
+- `py-types` judges each Python project of the change: the folder with the nearest `pyproject.toml` or `.python-version`, or the root. In a workspace of uv it judges all members. It also runs for a changed `pyproject.toml`, `pyrefly.toml` or lock file, and it reads folders whose name starts with a dot.
+- `py-types` always uses the strict rules of Pyrefly. Of the Pyrefly settings of the project only `search-path` counts, which names where imports start. It starts no Python. It reads the installed packages from `.venv` or `venv` of the project or of a folder above it. When a lock file or a `requirements.txt` exists and no packages are installed, the job is no pass and names the command that installs them.
 - `hard-eng format` also writes the format and the import order of the changed Python files.
 - A file that a tool wrote and a file in `.agents/`, `.claude/` or `.hooks/` is named and not judged.
 - A program that is not installed is owed (`no-tool`) with the command that installs it, and `check` ends with exit 1. A report that cannot be read is no pass.
@@ -485,6 +487,8 @@ In each project, `check` names what no type job and no test job judges, with a c
 |---|---|
 | `not judged by any job: the older Hard Eng` | `.hooks/` holds a program of the older Hard Eng, and the change holds a file of that folder. See the next section |
 | `not judged by any job: skills of agents` | The change holds a file of a skill of an agent. See the next section |
+| `not judged by types or tests: the older Hard Eng` | The change holds a program of the older Hard Eng in `.hooks/`. All changed files of that folder stand in this one line |
+| `not judged by tests: Python` | A changed Python file, because no job runs Python tests yet |
 | `not judged by types or tests: <language>` | A changed file is in a language that only the rules read, or JavaScript or TypeScript that no package owns |
 | `not judged by any job: <language>` | The rules do not read that language either, such as Go or Ruby |
 | `not judged by types: <package>` | A picked package holds JavaScript, no TypeScript file and no `tsconfig.json`. Format, lint and tests still judge it |
