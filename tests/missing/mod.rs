@@ -208,6 +208,25 @@ fn a_plain_word_or_a_test_with_the_same_start_of_its_name_starts_no_test() -> Fi
             "tests/test_a.py missing test-not-run",
         ]
     );
+    let files = [
+        ("a/test_x.py", PYTHON_TEST),
+        ("b/test_x.py", PYTHON_TEST),
+        ("c/test_x.py", PYTHON_TEST),
+        ("d/login.bats", "exit 0\n"),
+        ("d/logout.bats", "exit 0\n"),
+        ("run.mjs", "spawnSync(\"d/logout.bats\", []);\n"),
+        (
+            "Makefile",
+            "test:\n\tpython3 -m a.test_x\n\tpython3 -m b.test_x\n",
+        ),
+    ];
+    assert_eq!(
+        missing("missing-same-name-module", &files)?,
+        [
+            "c/test_x.py missing test-not-run",
+            "d/login.bats missing test-not-run",
+        ]
+    );
     Ok(())
 }
 

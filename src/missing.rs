@@ -129,7 +129,15 @@ pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
         }
         if test.ends_with(".bats") || others.count() > 1 {
             let files = commands.iter().filter(|(path, _)| *path != test);
-            return files.into_iter().any(|(_, text)| has_word(text, name));
+            let (folder, _) = split(test);
+            let mut forms = vec![name.to_owned()];
+            if !is_shell {
+                forms.push(format!("{}.{stem}", split(folder).1));
+                forms.push(format!("import {stem}"));
+            }
+            return files
+                .into_iter()
+                .any(|(_, text)| forms.iter().any(|form| has_word(text, form)));
         }
         words.contains(stem)
             || (!stem.chars().all(in_word)
@@ -237,11 +245,7 @@ fn finds_tests(path: &str, text: &str, finders: &[&str]) -> bool {
         || ends(&[".mk", ".sh", ".yaml", ".yml"])
         || (name == "pyproject.toml" && TASKS.iter().any(|task| text.contains(task)));
     if is_command {
-        let no_names = text.replace(".bats", "");
-        return finders.iter().any(|finder| {
-            let is_program = *finder == "bats";
-            has_word(if is_program { &no_names } else { text }, finder)
-        });
+        return finders.iter().any(|finder| has_word(text, finder));
     }
     name != "setup.py" && ends(&[".js", ".mjs", ".py", ".rb", ".ts"]) && starts_one(text, finders)
 }
@@ -289,6 +293,9 @@ fn word_places<'a>(text: &'a str, word: &'a str) -> impl Iterator<Item = usize> 
             let after = text
                 .get(*at + word.len()..)
                 .and_then(|rest| rest.chars().next());
-            !(starts_in_word && before.is_some_and(in_word)) && !after.is_some_and(in_word)
+            let is_ending = word == "bats" && before == Some('.');
+            !(starts_in_word && before.is_some_and(in_word))
+                && !after.is_some_and(in_word)
+                && !is_ending
         })
 }
