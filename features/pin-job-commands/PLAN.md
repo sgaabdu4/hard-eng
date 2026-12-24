@@ -1,6 +1,6 @@
 # The pin job lists each command that it ran (#1833)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no person uses a screen; a person or an agent runs a command a
 ## Sources + coverage
 
 Sources: issue #1833 (`1833.md`), read in full
-Reviewer: N/A — one short source.
+Reviewer: N/A — one short source, read by the builder; no second reader checked the coverage.
 Deliverables: None
 
 - #1833, "write `steps` as it is, and add a test that moves two due copies": In scope — two due copies list each command that ran
@@ -29,8 +29,8 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 
 ## Acceptance + steps
 
-- [ ] Regression: two due copies listed a repeated command once → `tests/test_pins_pr.py::test_two_due_copies_list_each_command_that_ran`. The fix changes `official_skills.py`.
-- [ ] Logic: two due copies list each command that ran → `tests/test_pins_pr.py::test_two_due_copies_list_each_command_that_ran`
+- [x] Regression: two due copies listed a repeated command once → `tests/test_pins_pr.py::test_two_due_copies_list_each_command_that_ran`. The fix changes `official_skills.py`.
+- [x] Logic: two due copies list each command that ran → `tests/test_pins_pr.py::test_two_due_copies_list_each_command_that_ran`
 
 ## Baseline + execution
 
@@ -50,12 +50,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: On this branch, `pytest` on the 10 test files of the changed functions: 546 passed, exit 0.
 E2E: N/A — no user journey; the named tests run the command path.
 Real service: N/A — no outside service is called in the tests.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Escaped bug on the base branch: a repeated command was listed once → `tests/test_pins_pr.py::test_two_due_copies_list_each_command_that_ran`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.

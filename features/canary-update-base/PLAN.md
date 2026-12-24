@@ -1,6 +1,6 @@
 # The release canary judges an update against the base of the updater (#1819)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -10,7 +10,7 @@ Journeys: N/A — no person uses a screen; a person or an agent runs a command a
 ## Sources + coverage
 
 Sources: issue #1819 (`1819.md`), read in full
-Reviewer: N/A — one short source.
+Reviewer: N/A — one short source, read by the builder; no second reader checked the coverage.
 Deliverables: None
 
 - #1819, "The trial uses the base that the updater used for this project, from the updater's own function": In scope — the update PR check of a project that updates from another branch judges only the update commit
@@ -30,9 +30,9 @@ Authority: Autonomous — the owner gave full authority for this backlog on 23 D
 
 ## Acceptance + steps
 
-- [ ] Regression: the canary judged an update against the default branch → `tests/test_canary_update_base.py::test_the_update_pr_check_judges_from_the_base_of_the_updater`. The fix changes `release_canary.py`.
-- [ ] Logic: the update PR check of a project that updates from another branch judges only the update commit → `tests/test_canary_update_base.py::test_the_update_pr_check_judges_from_the_base_of_the_updater`
-- [ ] Logic: a project on its default branch or with no update keeps the base of today → `tests/test_canary_update_base.py::test_the_update_pr_check_judges_from_the_base_of_the_updater`
+- [x] Regression: the canary judged an update against the default branch → `tests/test_canary_update_base.py::test_the_update_pr_check_judges_from_the_base_of_the_updater`. The fix changes `release_canary.py`.
+- [x] Logic: the update PR check of a project that updates from another branch judges only the update commit → `tests/test_canary_update_base.py::test_the_update_pr_check_judges_from_the_base_of_the_updater`
+- [x] Logic: a project on its default branch or with no update keeps the base of today → `tests/test_canary_update_base.py::test_the_update_pr_check_judges_from_the_base_of_the_updater`
 
 ## Baseline + execution
 
@@ -53,12 +53,12 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: On this branch, `pytest` on the 10 test files of the changed functions: 546 passed, exit 0.
 E2E: N/A — no user journey; the named tests run the command path.
 Real service: N/A — no outside service is called in the tests.
 AI calls: N/A — none.
-Retro: Pending
+Retro: Escaped bug on the base branch: the canary judged the wrong base → `tests/test_canary_update_base.py::test_the_update_pr_check_judges_from_the_base_of_the_updater`.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
