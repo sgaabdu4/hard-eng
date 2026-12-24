@@ -613,7 +613,7 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
 
 #[test]
 fn another_version_gives_the_command_to_the_pinned_one() -> Tested {
-    let project = Project::new("pin-other")?;
+    let project = Project::new("pin-gives")?;
     let script = b"#!/bin/sh\necho \"pinned $*\"\n";
     let digest = sha256(script);
     write(&project.root, LOCK, &lock_of(&"0".repeat(64), &digest))?;
@@ -693,18 +693,18 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
     write(
         &project.root,
         "hard-eng.json",
-        &settings("\"bun run generate\""),
+        &settings("\"bun run generate\", \"cd a && ls\""),
     )?;
     project.git(&["add", "-A"])?;
     project.install()?;
     let flow = fs::read_to_string(project.root.join(WORKFLOW))?;
     let python = "          pipx install uv==0.11.32\n          (cd tools && uv venv && uv pip install -r requirements.txt)\n      - name: Prepare the project\n";
     assert_eq!(flow.matches(python).count(), 2, "{flow}");
-    assert_eq!(
-        flow.matches("          bun run generate\n").count(),
-        2,
-        "{flow}"
-    );
+    let own = "      - name: Prepare the project\n        shell: bash\n        run: |\n          PATH=\"$(dirname \"$(.he/hard-eng tools path bun)\"):$PATH\"\n          ";
+    for command in ["bun run generate", "cd a && ls"] {
+        let step = format!("{own}{command}\n      - name: ");
+        assert_eq!(flow.matches(&step).count(), 2, "{flow}");
+    }
     for wrong in ["\"\"", "\"a\\nb\"", "\"echo ${{ secrets.ONE }}\""] {
         write(&project.root, "hard-eng.json", &settings(wrong))?;
         let out = project.command(PROGRAM).arg("install").output()?;

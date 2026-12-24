@@ -198,12 +198,20 @@ fn stray(loaded: &work::Loaded, played: &BTreeSet<String>) -> BTreeSet<String> {
     if touched.is_empty() {
         return BTreeSet::new();
     }
+    // Bun cannot run a test of Deno.
+    let is_of_deno = |file: &str| {
+        let text = loaded.text(file).unwrap_or_default();
+        ["Deno.test", "\"jsr:", "\"https://deno.land/"]
+            .iter()
+            .any(|sign| text.contains(sign))
+    };
     let is_left = |file: &&String| {
         is_counted_test(&loaded.root, "", file)
             && is_unowned(file)
             && touched.contains(&top(file))
             && !played.contains(*file)
             && git::is_project_file(&loaded.root, file)
+            && !is_of_deno(file)
     };
     loaded.listed.iter().filter(is_left).cloned().collect()
 }
