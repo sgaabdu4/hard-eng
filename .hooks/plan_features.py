@@ -213,7 +213,7 @@ def unplanned_features(
     texts: dict[str, str],
 ) -> list[str]:
     """The new routes, screens and message flows that the branch's commits add and no row of its plans or their parents names; one that the default branch landed is not new."""
-    from plan_order import _landed, _moved, judged_text
+    from plan_order import _moved, judged_text
 
     root = branch.root
 
@@ -236,7 +236,11 @@ def unplanned_features(
         if name not in moved and not branch.before_update(added[name])
     ]
     problems = unplanned(kept, text, root, routed)
-    unlanded = _landed(branch, texts)[1] if problems else None
+    if not problems:
+        return []
+    from plan_hotfix import landed_work
+
+    unlanded = landed_work(branch, texts)[1]
     if unlanded is None:
         return problems
     own = [name for name in kept if branch.commits[added[name]].sha in unlanded]
