@@ -575,7 +575,6 @@ fn write(args: &Args<'_>, stop: &Stop<'_>, owners: Owners<'_>) -> Result<(String
         let bases = earlier.bases(&now.root);
         earlier.open(&bases, args, owners, &now, &passed)
     });
-    open.retain(|cause| now.has_job(cause_job(cause)));
     open.push(cause);
     let word = earlier.map_or_else(|| word.to_owned(), |earlier| earlier.word_with(&now));
     let facts = now.facts(open, &passed);
@@ -679,8 +678,7 @@ fn told_stop(
         return Ok(None);
     }
     let is_own = bases.iter().any(|base| base.commit == now.base);
-    let is_of_now = before.tree == now.tree && is_own;
-    if is_of_now && open.iter().all(|cause| now.has_job(cause_job(cause))) {
+    if before.tree == now.tree && is_own {
         let facts = now.facts(open, &passed);
         let causes = facts.causes.clone();
         let work = now.resumed(&now.json(facts)?, &passed)?;
