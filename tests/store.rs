@@ -891,6 +891,59 @@ fn a_changed_install_link_is_a_miss() -> Fine {
 }
 
 #[test]
+fn a_stopped_check_keeps_its_finished_jobs_and_not_the_one_that_was_stopped() -> Fine {
+    if isolated::ran_in_child()? {
+        return Ok(());
+    }
+    for edits in [false, true] {
+        let repo = ready(&format!("store-stopped-{edits}"))?;
+        change(&repo)?;
+        let real = text(&hard_eng(&repo.root, &["tools", "path", "bun"])?.stdout);
+        let dir = scratch(&format!("store-stopped-stub-{edits}"))?;
+        let (stub, starts, go) = (dir.join("bun"), dir.join("starts"), dir.join("go"));
+        let edit = if edits {
+            "echo >> node_modules/stopped.js;"
+        } else {
+            ""
+        };
+        fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\necho \"$*\" >> {}\ncase \"$*\" in *tsc*) if [ ! -e {} ]; then {edit} kill -INT $PPID; exec sleep 60; fi;; esac\nexec {} \"$@\"\n",
+                hard_eng::git::shown(&starts),
+                hard_eng::git::shown(&go),
+                real.trim()
+            ),
+        )?;
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755))?;
+        let options = hard_eng::check::Options {
+            root: repo.root.clone(),
+            base: repo.base.clone(),
+            records: repo.records.clone(),
+            tools: hard_eng::check::Tools {
+                bun: stub.into(),
+                store: Some(repo.store()),
+            },
+        };
+        let stopped = hard_eng::check::run_as(&options, Writer::DeveloperMachine {}, None)?;
+        assert!(!stopped.passed, "{stopped:?}");
+        assert!(
+            stopped.lines.join("\n").contains("interrupted"),
+            "{stopped:?}"
+        );
+        fs::write(&go, "")?;
+        fs::remove_file(&starts)?;
+        let next = hard_eng::check::run_as(&options, Writer::DeveloperMachine {}, None)?;
+        assert!(next.passed, "{next:?}");
+        let ran = fs::read_to_string(&starts)?;
+        assert!(ran.contains(" check "), "the stopped job runs: {ran}");
+        assert_eq!(ran.contains(" fmt "), edits, "{ran}");
+        assert_eq!(ran.contains(" lint "), edits, "{ran}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_different_tool_binary_is_a_miss() -> Fine {
     if isolated::ran_in_child()? {
         return Ok(());
