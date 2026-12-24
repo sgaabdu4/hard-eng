@@ -233,5 +233,14 @@ fn a_run_with_other_values_and_a_command_that_runs_no_script_pass() -> Tested {
         "git commit -m 'node --env-file=.env.production scripts/fix.ts'",
         "flutter build apk --dart-define-from-file=environments/production.json",
     ];
-    judge(&root, &commands, None)
+    judge(&root, &commands, None)?;
+    let null = ["source .env.production && psql \"$URL\" < /dev/null"];
+    judge(&root, &null, None)?;
+    // Bun reads that file by itself, and here is none.
+    std::fs::remove_file(root.join(".env.production"))?;
+    let mode = [
+        "NODE_ENV=production bun scripts/fix.ts",
+        "NODE_ENV=production bun test",
+    ];
+    judge(&root, &mode, None)
 }
