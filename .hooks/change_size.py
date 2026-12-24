@@ -9,6 +9,7 @@ from dependency_graph import owner_language
 from gate_config import DEBT_FILE, SOURCE_FILE, Group, changed_files, parse_config
 from plan_parent import (
     UnreadablePlan,
+    above_a_changed_plan,
     changed_parents,
     history_jobs,
     judge_plans,
@@ -791,7 +792,10 @@ def judged_plans(
     skipped: set[str] = keep("references", ("reformatted", str(root)), set)
     changed -= skipped
     with keeping("listings"):
-        if parents := changed_parents(root, changed):
+        parents = changed_parents(root, changed) | {
+            name for name in above_a_changed_plan(changed) if (root / name).is_file()
+        }
+        if parents:
             from plan_progress import required_ticks_only
 
             changed -= required_ticks_only(root, base, parents)
