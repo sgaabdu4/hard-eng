@@ -103,7 +103,7 @@ def test_a_script_reader_of_coverage_is_left_to_ci_with_its_tests_gate(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     script: str,
-    settings: dict | None,
+    settings: dict[str, object] | None,
     coverage: bool,
     left: bool,
 ) -> None:

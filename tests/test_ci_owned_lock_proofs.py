@@ -6,10 +6,11 @@ from pathlib import Path
 import gate_config
 import gate_schedule
 import process_group
-import proof_owner
 import pytest
 from gate_times import gate_key
 from plan_order import RegressionCandidate
+
+import proof_owner
 
 TESTS = {"one": "one/tests/test_one.py", "two": "two/tests/test_two.py"}
 
@@ -42,7 +43,9 @@ def project(
         del packages[1]["checks"][0]
     if generated:
         packages[1]["checks"].insert(1, command("generate", "generated"))
-    (root / "hard-eng.gates.json").write_text(json.dumps({"packages": packages, "shared": []}))
+    (root / "hard-eng.gates.json").write_text(
+        json.dumps({"packages": packages, "shared": []})
+    )
     for test in TESTS.values():
         (root / test).parent.mkdir(parents=True, exist_ok=True)
         (root / test).write_text("def test_x(): ...\n")
