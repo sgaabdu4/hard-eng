@@ -6,8 +6,10 @@ from pathlib import Path
 import pytest
 from gate_config import Gate, Group
 from resolved_settings import validate_resolved
+from tool_setup import TOOL_VERSIONS
 
 LINT = ["uv", "run", "--no-sync", "ruff", "check", "."]
+RUFF = f"ruff@{TOOL_VERSIONS['ruff']}"
 
 
 LOCK = (
@@ -28,12 +30,13 @@ def environment(root: Path, fake: bool, source: str = REGISTRY) -> None:
     if fake:
         script = root / ".venv/bin/ruff"
         script.write_text(
-            '#!/bin/sh\ncase "$*" in *--show-*) exec uvx ruff@latest "$@";; esac\nexit 0\n'
+            f'#!/bin/sh\ncase "$*" in *--show-*) exec uvx {RUFF} "$@";; esac\nexit 0\n'
         )
         script.chmod(0o755)
     else:
         subprocess.run(
-            ["uv", "pip", "install", "-q", "--python", str(root / ".venv"), "ruff"],
+            ["uv", "pip", "install", "-q", "--python", str(root / ".venv")]
+            + [f"ruff=={TOOL_VERSIONS['ruff']}"],
             cwd=root,
             check=True,
         )
