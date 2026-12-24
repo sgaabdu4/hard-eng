@@ -22,7 +22,7 @@ fn report(violations: &[Value], incomplete: &[Value]) -> String {
 
 fn page(change: impl Fn(&mut Value)) -> String {
     let mut page = json!({
-        "status": 200, "path": "/a", "width": 390, "isBlank": false,
+        "status": 200, "path": "/a", "width": 390, "isBlank": false, "look": "d".repeat(64),
         "parts": {
             "page": {"print": "ownContent", "elements": ["body-1"]},
             "footer": {"print": {"digest": "e".repeat(64)}, "elements": ["a-1", "a-2"]},
@@ -53,6 +53,7 @@ fn read(audit: &str, page: &str, console: &str, errors: &str) -> Result<CaptureF
     let asked = Asked {
         origin: ORIGIN,
         route: "/a",
+        state: None,
         width: 390,
     };
     let answers = Answers {
@@ -61,7 +62,7 @@ fn read(audit: &str, page: &str, console: &str, errors: &str) -> Result<CaptureF
         errors,
     };
     let audit = Audit::read(audit).map_err(|why| vec![why])?;
-    capture(&asked, audit, &answers)
+    capture(&asked, audit, &answers).map(|capture| capture.facts)
 }
 
 fn faults(violations: &[Value], incomplete: &[Value]) -> Result<Vec<Fault>, Vec<Unread>> {
@@ -232,6 +233,10 @@ fn a_page_that_is_not_the_asked_page_is_refused() {
         page["width"] = json!(980);
     });
     assert_eq!(moved, Err(vec![Unread::PageMoved, Unread::PageWidth(980)]));
+    assert_eq!(
+        read_page(&|page| page["look"] = json!("d")),
+        Err(vec![Unread::AnswerForm])
+    );
     assert_eq!(
         read_page(&|page| page["isBlank"] = json!(true)),
         Err(vec![Unread::PageBlank])
