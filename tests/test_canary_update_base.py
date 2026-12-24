@@ -51,7 +51,12 @@ def installed_project(
         "pre_push_seconds": 180,
         "delivery": [],
     }
-    gates = {"version": 1, "packages": [], "shared": [], "shipping": policy}
+    gates: dict[str, object] = {
+        "version": 1,
+        "packages": [],
+        "shared": [],
+        "shipping": policy,
+    }
     (project / "hard-eng.gates.json").write_text(json.dumps(gates))
     main = commit(project, "installed")
     git(project, "checkout", "-qb", "develop")
