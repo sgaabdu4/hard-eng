@@ -9,6 +9,8 @@ use super::sealed::{SEALED, own_git};
 /// One test of this file in a new process. Of the variables of the machine, it has only the folders
 /// of the programs and of temporary files. `SEALED_TEST` names the test.
 pub fn child(test: &str) -> Result<Command, Box<dyn Error>> {
+    let file = module_path!().trim_end_matches("::commits");
+    let test = &super::own::name(file, test);
     let mut command = Command::new(std::env::current_exe()?);
     command.args(["--exact", test]).env_clear().envs(SEALED);
     for name in ["PATH", "TMPDIR"] {

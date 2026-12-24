@@ -1,4 +1,5 @@
 mod commits;
+mod own;
 mod scratch;
 mod sealed;
 
@@ -1326,10 +1327,11 @@ fn again(test: &str, set: &[(&str, &str)]) -> Tested {
 
 /// Whether this process is sealed. When it is not, the test ran in a sealed one and is done.
 fn sealed(test: &str) -> Result<bool, Box<dyn Error>> {
+    let name = own::name(module_path!(), test);
     let thread = std::thread::current();
     let own = thread.name().filter(|name| *name != "main");
-    assert!(own.is_none_or(|own| own == test), "{own:?} is not {test}");
-    if std::env::var("SEALED_TEST").is_ok_and(|own| own == test) {
+    assert!(own.is_none_or(|own| own == name), "{own:?} is not {test}");
+    if std::env::var("SEALED_TEST").is_ok_and(|own| own == name) {
         return Ok(true);
     }
     again(test, &[]).map(|()| false)

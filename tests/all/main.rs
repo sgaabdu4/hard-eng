@@ -1,0 +1,154 @@
+#[path = "../approval.rs"]
+mod approval;
+#[path = "../apps.rs"]
+mod apps;
+#[path = "../batch.rs"]
+mod batch;
+#[path = "../batch_git.rs"]
+mod batch_git;
+#[path = "../batch_run.rs"]
+mod batch_run;
+#[path = "../blocked.rs"]
+mod blocked;
+#[path = "../check.rs"]
+mod check;
+#[path = "../clean_run.rs"]
+mod clean_run;
+#[path = "../cli.rs"]
+mod cli;
+#[path = "../criteria.rs"]
+mod criteria;
+#[path = "../dart_cover.rs"]
+mod dart_cover;
+#[path = "../dart_format.rs"]
+mod dart_format;
+#[path = "../dart_report.rs"]
+mod dart_report;
+#[path = "../dart_run.rs"]
+mod dart_run;
+#[path = "../dart_store.rs"]
+mod dart_store;
+#[path = "../debt.rs"]
+mod debt;
+#[path = "../decide.rs"]
+mod decide;
+#[path = "../delicate.rs"]
+mod delicate;
+#[path = "../fallow.rs"]
+mod fallow;
+#[path = "../fixture.rs"]
+mod fixture;
+#[path = "../format_left.rs"]
+mod format_left;
+#[path = "../forms.rs"]
+mod forms;
+#[path = "../gate.rs"]
+mod gate;
+#[path = "../git.rs"]
+mod git;
+#[path = "../git_between.rs"]
+mod git_between;
+#[path = "../graph.rs"]
+mod graph;
+#[path = "../guard.rs"]
+mod guard;
+#[path = "../hook.rs"]
+mod hook;
+#[path = "../index.rs"]
+mod index;
+#[path = "../install.rs"]
+mod install;
+#[path = "../last_message.rs"]
+mod last_message;
+#[path = "../lint_rules.rs"]
+mod lint_rules;
+#[path = "../merge.rs"]
+mod merge;
+#[path = "../one_package.rs"]
+mod one_package;
+#[path = "../origin.rs"]
+mod origin;
+#[path = "../other_languages.rs"]
+mod other_languages;
+#[path = "../owed.rs"]
+mod owed;
+#[path = "../own_rules.rs"]
+mod own_rules;
+#[path = "../packages.rs"]
+mod packages;
+#[path = "../plan.rs"]
+mod plan;
+#[path = "../plan_run.rs"]
+mod plan_run;
+#[path = "../private_names.rs"]
+mod private_names;
+#[path = "../proved.rs"]
+mod proved;
+#[path = "../reached.rs"]
+mod reached;
+#[path = "../record.rs"]
+mod record;
+#[path = "../regression.rs"]
+mod regression;
+#[path = "../release.rs"]
+mod release;
+#[path = "../report.rs"]
+mod report;
+#[path = "../review.rs"]
+mod review;
+#[path = "../review_lines.rs"]
+mod review_lines;
+#[path = "../review_run.rs"]
+mod review_run;
+#[path = "../risk.rs"]
+mod risk;
+#[path = "../routes.rs"]
+mod routes;
+#[path = "../rule_types.rs"]
+mod rule_types;
+#[path = "../rule_variants.rs"]
+mod rule_variants;
+#[path = "../rules.rs"]
+mod rules;
+#[path = "../screen.rs"]
+mod screen;
+#[path = "../screen_browser.rs"]
+mod screen_browser;
+#[path = "../screen_page.rs"]
+mod screen_page;
+#[path = "../screen_run.rs"]
+mod screen_run;
+#[path = "../secrets.rs"]
+mod secrets;
+#[path = "../settled.rs"]
+mod settled;
+#[path = "../setup.rs"]
+mod setup;
+#[path = "../short_output.rs"]
+mod short_output;
+#[path = "../small_change.rs"]
+mod small_change;
+#[path = "../stage.rs"]
+mod stage;
+#[path = "../stage_host.rs"]
+mod stage_host;
+#[path = "../stage_run.rs"]
+mod stage_run;
+#[path = "../store.rs"]
+mod store;
+#[path = "../store_gaps.rs"]
+mod store_gaps;
+#[path = "../supply.rs"]
+mod supply;
+#[path = "../tools.rs"]
+mod tools;
+#[path = "../tools_tls.rs"]
+mod tools_tls;
+#[path = "../trial.rs"]
+mod trial;
+#[path = "../tsc.rs"]
+mod tsc;
+#[path = "../verify.rs"]
+mod verify;
+#[path = "../whole.rs"]
+mod whole;

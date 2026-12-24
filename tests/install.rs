@@ -2887,7 +2887,7 @@ fn end_by_pid(pid: u32) {
 }
 
 fn scratch_path(name: &str) -> PathBuf {
-    PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name)
+    scratch::path(name)
 }
 
 #[test]
