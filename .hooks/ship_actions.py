@@ -38,6 +38,7 @@ from process_group import (
 from project_files import keeping
 from push_text import (
     PUSH_REF,
+    PUSH_REMOTE_REF,
     PUSH_TARGET,
     enforce_push_challenge,
     package_in_submodule,
@@ -678,7 +679,7 @@ def check_pushes(root: Path) -> int:
         if base_environment is None:
             warn_ssh(root)
             base_environment = snapshot_environment(root)
-        environment = base_environment.copy()
+        environment = base_environment | {PUSH_REMOTE_REF: fields[2]}
         scan_only = ci and not package_in_submodule(root, revision)
         with snapshot(
             root, revision, environment, not scan_only, fields[0]
@@ -915,6 +916,21 @@ def start_tidy(task: Path) -> None:
         )
 
 
+def print_next_steps(stage: str) -> None:
+    if stage in {"merge", "delivered"}:
+        print(
+            "Put later delivery facts, such as a deploy ID, a phone check or a store "
+            "review, in a comment on the merged PR. Do not change the merged plan "
+            "for them."
+        )
+    if stage == "merge":
+        print(
+            "Run later steps from the main checkout, because a host app can remove "
+            "the task worktree after the merge. Copy the ignored files you need out "
+            "of the task worktree first."
+        )
+
+
 @keeping("records")
 def run(
     coordinator: Path,
@@ -956,12 +972,7 @@ def run(
             "merge uses admin rights once every other requirement passes."
         )
     print(f"PASS ship {stage}: {pr_url} at {shipment.merged_sha or shipment.head_sha}")
-    if stage == "merge":
-        print(
-            "Run later steps from the main checkout, because a host app can remove "
-            "the task worktree after the merge. Copy the ignored files you need out "
-            "of the task worktree first."
-        )
+    print_next_steps(stage)
     return 0
 
 

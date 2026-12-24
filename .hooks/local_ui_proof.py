@@ -401,6 +401,7 @@ def _active_plan_texts(
 ) -> dict[str, str]:
     from change_size import judged_plans, unedited_plans
     from plan_parent import named_parents
+    from plan_runs import open_run
     from plans import plan_status
 
     _, _, applicable = judged_plans(root, base, changed)
@@ -413,7 +414,7 @@ def _active_plan_texts(
     return {
         name: text
         for name, text in texts.items()
-        if name not in parents and plan_status(text) == "Complete"
+        if name not in parents and (plan_status(text) == "Complete" or open_run(text))
     }
 
 

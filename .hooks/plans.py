@@ -161,13 +161,9 @@ def report_stage(
             "Hard Eng: planning checks passed — ready for build within the authorized scope."
         )
     elif stage == "Complete" and not owed:
-        print(
-            STATIC_PASS
-            if static
-            else QUICK_PASS
-            if quick
-            else "Hard Eng: build checks passed — ready for ship; remote delivery is not verified by this check."
-        )
+        from plan_runs import complete_line
+
+        print(STATIC_PASS if static else QUICK_PASS if quick else complete_line())
     if owed:
         print(f"Hard Eng: no gate failed here; owed to CI: {', '.join(owed)}.")
 
@@ -634,7 +630,7 @@ def _validate_complete_shipping(
 
 
 def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
-    from plan_tests import claimed_tests, missing_tests, untested_requirements
+    from plan_tests import named_test_problem
 
     try:
         edited = str(path.relative_to(root)) in changed
@@ -642,19 +638,7 @@ def plan_stage(root: Path, path: Path, changed: set[str], base: str) -> str:
         status = validate_plan(path, changed=edited, age=age)
         scope_problem(root, path, changed, base)
         if status == "Complete" and edited:
-            sections = plan_sections(path.read_text())
-            references, requirements = acceptance_tests(sections)
-            named = {"acceptance": references, **claimed_tests(sections)}
-            for line, found in named.items():
-                if missing := missing_tests(root, found):
-                    raise ValueError(
-                        f"{line} names tests that do not exist: " + ", ".join(missing)
-                    )
-            if untested := untested_requirements(root, requirements):
-                raise ValueError(
-                    "acceptance names unknown, retired or untested requirements: "
-                    + ", ".join(untested)
-                )
+            named_test_problem(root, plan_sections(path.read_text()))
         if status == "Complete":
             _validate_complete_shipping(root, path, age, edited=edited)
         elif status == "Ready":
@@ -773,6 +757,15 @@ def design_edit_refusals(root: Path, changed: set[str], empty: bool) -> list[str
     from design_change import edit_refusals
 
     return edit_refusals(root, changed)
+
+
+def note_targets(root: Path, base: str | None, stage: str | None, quick: bool) -> None:
+    """The full Ready check names each changed plan whose target stops at the PR."""
+    if stage == "Ready" and not quick:
+        from ship_scope import target_notes
+
+        for note in target_notes(root, base):
+            print(note, flush=True)
 
 
 class ScopeError(ValueError):

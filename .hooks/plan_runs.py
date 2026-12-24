@@ -6,6 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import plans
+from project_files import git_stdout, keep
 
 RUN_LINE = re.compile(r"(Required|Passed|Delivery|N/A) — (\S.*)")
 NO_EVIDENCE = re.compile(r"(?i)^(pending|none|blocked|n/a)\b")
@@ -198,6 +199,153 @@ def staging_skip_check(root: Path, changed: set[str]) -> None:
         for name in sorted(changed)
         if is_plan_path(Path(name)) and (root / name).is_file()
         if (problem := staging_skip_problem(root / name)) is not None
+    ]
+    if problems:
+        raise ValueError("\n".join(problems))
+
+
+def cited_captures(text: str) -> list[str]:
+    """The words in backticks that hold a folder and end in a capture suffix; a web address, a served address that starts with `/` or a pattern is no citation."""
+    return [
+        part
+        for part in text.split("`")[1::2]
+        if Path(part).suffix.lower() in plans.CAPTURES
+        and "/" in part
+        and part.split() == [part]
+        and "://" not in part
+        and part[0] != "/"
+        and not set("*?{}<>") & set(part)
+    ]
+
+
+def cites_look(text: str) -> bool:
+    """`judged in|by|from the look run|record`, with at most one word before `look`; all other words are free text."""
+    words = text.lower().split()
+    for at, word in enumerate(words):
+        said = words[at + 1 : at + 6]
+        if len(said) == 5 and said[2] != "look":
+            del said[2]
+        if (
+            word.lstrip("(`'\"") == "judged"
+            and said[:1] in (["in"], ["by"], ["from"])
+            and said[1:3] == ["the", "look"]
+            and "".join(said[3:4]).rstrip(".,;:)`'\"") in {"run", "record"}
+        ):
+            return True
+    return False
+
+
+def _look_backs(root: Path, name: str, section: str, head: str) -> bool:
+    """Whether a clean look record that counts at `head` names this plan or opened one of its routes."""
+    from local_ui_proof import evidence_root
+    from look_pictures import Pictures
+    from look_records import record_files
+    from ui_plan_owner import section_routes
+    from ui_proof import off_surface
+
+    evidence = evidence_root(root)
+    routes = section_routes(section)[0]
+    known = Pictures.read(evidence)
+    for _, record in record_files(root, head, evidence):
+        images = record.get("images")
+        if record.get("outcome") != "clean" or not isinstance(images, list):
+            continue
+        if record.get("plan") == name:
+            return True
+        if not routes:
+            continue
+        for image in images:
+            shown = known.route(str(image.get("file")), str(image.get("sha256")))
+            if shown and image.get("read") is True and not off_surface(shown, routes):
+                return True
+    return False
+
+
+def _added_lines(root: Path, name: str, lines: list[str]) -> list[str]:
+    """The rule lines that the plan did not hold at the branch point; a plan that is new there is compared with each plan that the branch removed, because a folder can move."""
+    from plan_texts import _blob_text
+
+    if (point := plans.default_branch_point(root)) is None:
+        return lines
+    if (text := _blob_text(root, point, name)) is not None:
+        held = [text]
+    else:
+        gone = changed_plan_names(root, "D", point)
+        held = [_blob_text(root, point, old) or "" for old in gone]
+    old_lines: set[str] = set()
+    for text in held:
+        sections, _ = plans._parse_sections(text, allow_placeholders=True)
+        old_lines.update(plans.rule_lines(sections.get("ux_reference", "")))
+    return [line for line in lines if line not in old_lines]
+
+
+def _capture_was_there(root: Path, folder: Path, cited: str) -> bool:
+    """Whether the cited file exists, or the branch point holds it: a line on a file that the branch replaces names no missing proof."""
+    from os.path import normpath
+
+    places = [root / cited, folder / cited]
+    if any(place.is_file() for place in places):
+        return True
+    point = plans.default_branch_point(root)
+    names = [normpath(place.relative_to(root)) for place in places]
+    return point is not None and any(
+        git_stdout(root, "cat-file", "-t", f"{point}:{name}") == "blob\n"
+        for name in names
+    )
+
+
+def _citation_problems(root: Path, name: str) -> list[str]:
+    path = root / name
+    content = path.read_text()
+    if "\nRules:" not in content or plans.plan_status(content) != "Complete":
+        return []
+    sections, _ = plans._parse_sections(content, allow_placeholders=True)
+    section = sections.get("ux_reference", "")
+    problems: list[str] = []
+    looks: list[str] = []
+    citing = [
+        line
+        for line in plans.rule_lines(section)
+        if cited_captures(line) or cites_look(line)
+    ]
+    for line in _added_lines(root, name, citing) if citing else []:
+        label, verdict, text, _ = plans.split_rule_line(line)
+        if verdict != "Pass":
+            continue
+        problems += [
+            f"{name}: UX Rules: {label} cites `{cited}`, and that file does not exist; "
+            "make the capture, or cite the one that you judged"
+            for cited in cited_captures(text)
+            if label != "No clutter"
+            and not _capture_was_there(root, path.parent, cited)
+        ]
+        if cites_look(text):
+            looks.append(label)
+    if not looks:
+        return problems
+    head = (git_stdout(root, "rev-parse", "--verify", "-q", "HEAD") or "").strip()
+    if not head or not _look_backs(root, name, section, head):
+        judged = head[:12] or "this repository, which has no commit yet"
+        problems += [
+            f"{name}: UX Rules: {label} cites a look record, and no clean look record "
+            f"of this plan's screens backs {judged}; run `python3 "
+            f".hooks/hard-eng.py look --plan {name} <After images>`"
+            for label in looks
+        ]
+    return problems
+
+
+def cited_proof_check(root: Path, changed: set[str]) -> None:
+    """The full check outside CI and a push refuses each changed Complete plan to which the branch adds a Usability Pass line that cites a capture file or a look record that is not there; CI and the copy that a push checks hold no ignored capture."""
+    import os
+
+    if any(map(os.environ.get, ("CI", "GITHUB_ACTIONS", "HARD_ENG_PUSH_REF"))):
+        return
+    problems = [
+        problem
+        for name in sorted(changed)
+        if plans.is_plan_path(Path(name)) and (root / name).is_file()
+        for problem in _citation_problems(root, name)
     ]
     if problems:
         raise ValueError("\n".join(problems))
@@ -582,6 +730,138 @@ def ready_gaps(path: Path, status: str, stage: str) -> str:
     return f". As Ready it also needs: {'; '.join(errors)}" if errors else ""
 
 
+def due_date(verification: str) -> str:
+    """The date that ends an open `Real service: Required` line after `, due `, as YYYY-MM-DD; empty when the line has no such date."""
+    from datetime import date
+
+    try:
+        kind, text = run_line(verification, REAL, "Ready")
+        day = text.rpartition(", due ")[2]
+        real = kind == "Required" and date.fromisoformat(day).isoformat() == day
+    except ValueError:
+        return ""
+    return day if real else ""
+
+
+def changed_plan_names(root: Path, kinds: str, *span: str) -> list[str]:
+    """The plans that a Git diff of these kinds lists; `-z` keeps a name as it is, because Git quotes a letter outside ASCII in a plain listing."""
+    from shipping import git
+
+    kind = f"--diff-filter={kinds}"
+    listing = ("diff", "--name-only", "--no-renames", "-z", kind)
+    names = git(root, *listing, *span, "--", ":(icase)*plan.md")
+    return [n for n in names.split("\0") if n and plans.is_plan_path(Path(n))]
+
+
+def open_run(content: str) -> bool:
+    """Whether a Ready plan leaves its real-service run open with a due date, past or not."""
+    if ", due " not in content or plans.plan_status(content) != "Ready":
+        return False
+    sections, _ = plans._parse_sections(content, allow_placeholders=True)
+    return bool(due_date(sections.get("Verification", "")))
+
+
+def open_runs(root: Path, paths: list[Path]) -> list[str]:
+    """The names of these plans that leave a dated real-service run open; a parent that a Complete step carries does not count."""
+    waiting = [path for path in paths if path.is_file() and open_run(path.read_text())]
+    if not waiting:
+        return []
+    from plan_parent import may_ride_along
+
+    judged = {
+        path: status
+        for path in paths
+        if path.is_file()
+        and (status := plans.plan_status(path.read_text())) in plans.STAGES
+    }
+    return [
+        path.relative_to(root).as_posix()
+        for path in waiting
+        if not may_ride_along(root, path, "Ready", judged, "Complete")
+    ]
+
+
+def dated_run_may_wait(root: Path) -> bool:
+    """Only at a push from this machine to a branch other than the shipping base, and in the CI run of a request into the shipping base that is no merge train. The settings at the remote tip of that branch, when they are known, must agree, so a commit that renames the base opens none."""
+    import os
+
+    from process_group import policy_at
+    from project_files import is_ci_env
+    from push_text import PUSH_REF, PUSH_REMOTE_REF
+    from ship_record import ci_request_target
+    from shipping import load_policy, remote_ref
+
+    branch = "refs/heads/"
+    if ci := is_ci_env():
+        train = os.environ.get("CI_MERGE_REQUEST_EVENT_TYPE") == "merge_train"
+        target = "" if train else ci_request_target()
+    else:
+        remote = os.environ.get(PUSH_REMOTE_REF, "")
+        pushed = bool(os.environ.get(PUSH_REF)) and remote.startswith(branch)
+        target = remote.removeprefix(branch) if pushed else ""
+    if not target or (policy := load_policy(root, required=False)) is None:
+        return False
+    held = policy_at(root, remote_ref(target)) or policy
+    return all((judged["base"] == target) is ci for judged in (policy, held))
+
+
+OPEN_RUNS = ("open runs",)
+
+
+def complete_line() -> str:
+    """The last line of a full check that reached Complete; a dated run that this check let wait keeps the change from being ready for ship."""
+    if waiting := sorted(set(keep("references", OPEN_RUNS, list[str]))):
+        return (
+            f"Hard Eng: build checks passed, and the Real service run of "
+            f"{', '.join(waiting)} is still open. `ship` refuses the merge until that "
+            "run is Passed."
+        )
+    return (
+        "Hard Eng: build checks passed — ready for ship; remote delivery is not "
+        "verified by this check."
+    )
+
+
+def _open_beside_run(root: Path, path: Path) -> tuple[bool, str]:
+    """Whether a dated real-service run is the only open row of a Ready plan with no steps, judged as a Complete plan with that run Passed; else why the date does not help."""
+    from plan_parent import steps
+
+    if steps(root, path):
+        return False, ""
+    content = path.read_text()
+    sections, errors = plans._parse_sections(content)
+    verification = sections.get("Verification", "")
+    required = f"{REAL}: Required — "
+    if required not in verification:
+        return False, ""
+    if not (due := due_date(verification)):
+        return False, "; its open Real service row needs `, due YYYY-MM-DD` at the end"
+    from gate_cache import today
+
+    if due < today():
+        return False, f"; its Real service run was due {due}"
+    sections["Verification"] = verification.replace(
+        required, f"{REAL}: Passed — ", 1
+    ).replace("Result: Pending\n", "Result: Passed\n", 1)
+
+    def finished() -> bool:
+        return True
+
+    errors += active_plan_errors(
+        path, content, sections, "Complete", changed=True, age=finished
+    )
+    if not errors:
+        from plan_tests import named_test_problem
+
+        plans._collect(errors, lambda: named_test_problem(root, sections))
+        plans._collect(
+            errors, lambda: plans._validate_complete_shipping(root, path, finished)
+        )
+    if errors:
+        return False, f"; its Real service run may wait, but not: {'; '.join(errors)}"
+    return True, ""
+
+
 def refuse_stage(
     root: Path,
     path: Path,
@@ -596,13 +876,28 @@ def refuse_stage(
 ) -> None:
     from plan_parent import may_ride_along
 
+    why = ""
+    if stage == "Complete" and not asks_size and dated_run_may_wait(root):
+        waits = {
+            item: _open_beside_run(root, item)
+            for item, held in statuses.items()
+            if held == "Ready"
+        }
+        finished = [item for item, (alone, _) in waits.items() if alone]
+        if path in finished:
+            name = path.relative_to(root).as_posix()
+            keep("references", OPEN_RUNS, list[str]).append(name)
+            return
+        statuses = {**statuses, **dict.fromkeys(finished, stage)}
+        reached = reached or bool(finished)
+        why = waits[path][1] if path in waits else ""
     # A Draft plan claims no implementation, and a Ready parent holds the open steps; both may ride along with finished work.
     if reached and may_ride_along(root, path, status, statuses, stage):
         return
     steps = {"Draft": plans.DRAFT_STEP, "Ready": f". {plans.BUILD_STEP}" * typed}
     step = steps[status] if stage == "Complete" and not explicit_stage else ""
     raise ValueError(
-        f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{ready_gaps(path, status, stage) or step}{plans.OTHER_PLAN * asks_size}"
+        f"{path.relative_to(root)}: plan is {status}; this check requires {stage}{ready_gaps(path, status, stage) or step}{why}{plans.OTHER_PLAN * asks_size}"
     )
 
 

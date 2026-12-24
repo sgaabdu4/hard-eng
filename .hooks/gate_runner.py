@@ -773,9 +773,10 @@ def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> Non
 
             scan_refusal(ROOT, own)
     elif verify_plan:
-        from plan_runs import staging_skip_check
+        from plan_runs import cited_proof_check, staging_skip_check
 
         staging_skip_check(ROOT, changed)
+        cited_proof_check(ROOT, changed)
 
 
 def judge_settings(
