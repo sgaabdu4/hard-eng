@@ -799,6 +799,9 @@ The others have limits:
 
 - `check` does not ask for the old findings yet. `hard-eng old` only tells the numbers, and no gate refuses a request that clears too little.
 - Nothing stops a person who edits `hard-eng.old.json` in a commit of the base branch. `old --base` compares the present file only with that of the base commit.
+- Two branches from one base commit that both run `old count` write the same number, and Git joins them with no conflict. Two requests then count as one.
+- A request that renames the project folder and brings the first counts at the same time is not judged against the old folder. The new folder has no finding on the base commit, so each entry is refused. Bring the first counts before the rename.
+- A request that copies a project into a new folder brings no old findings there: each finding of the copy counts as new.
 - `old count` must be run by the person or the agent of the request. When nobody runs it, the allowed count stays as it is.
 - A rule that a later version of the program brings has no first count. Its findings are then named as not old, and no command adds an entry for it.
 - A new build of the program or another pin of a tool makes each stored run a miss. The base commit and the present files each need a new run of `whole`.
@@ -996,7 +999,7 @@ The others have limits:
 - The program sees no stop by itself. A session has to record it with `hard-eng blocked`. With no record, only a review whose brief was printed and that has no reply is told.
 - The cause is what the caller says. The program does not ask the provider or the runner.
 - The approved providers are one list in the program with one name, `claude`. No setting can change it. The setting has to come from the base commit when it exists.
-- One record holds one stopped runner and one stop for each provider. The job of an earlier stopped runner still waits, but its cause is not told.
+- One record holds one stop for each job whose runner stopped, and one for each provider. A record of another base is replaced by a new stop, so a branch has the stops of one base only.
 - The key of each job names every file of the repository. After a change of one file, no job of an old record still holds. After a move of the base branch, jobs can still hold.
 - Only records in the default data folder count as done. A run with `--records` is not seen.
 - A coverage record counts as done only while the reports of its test run are beside it.

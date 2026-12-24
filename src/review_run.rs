@@ -1154,8 +1154,8 @@ Write a file name from the top folder as in the list of changed files. In a name
     };
     let patch = without(patch, own);
     let last = format!(
-        "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`. When the reviewer stops with no reply, record why with `hard-eng blocked --base {start} --job review --cause <cause> --provider <name>{}`.\n",
-        change.root_flag
+        "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`. When the reviewer stops with no reply, record why with `hard-eng blocked --base {} --job review --cause <cause> --provider <name>{}`.\n",
+        change.base, change.root_flag
     );
     let here = format!(
         "\n{what}, {} bytes. A control character, a hidden character and a byte that is not UTF-8 show as an escape such as \\u{{1b}} or \\xff.\n\n{}",

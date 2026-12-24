@@ -356,27 +356,20 @@ impl Present {
 
     /// The facts of now, with the causes of an earlier stop that still stand and with one more.
     fn facts(&self, before: Option<&Facts>, more: Option<Cause>, passed: &Inputs) -> Facts {
-        let earlier = before.map_or(&[][..], |facts| &facts.causes);
-        let (over, open): (Vec<&Cause>, Vec<&Cause>) = earlier
-            .iter()
-            .partition(|cause| passed.contains_key(cause_job(cause)));
-        let causes = open.into_iter().cloned().chain(more).map(|cause| {
-            let provider = match &cause {
-                Cause::RunnerStopped { .. } => None,
-                Cause::Model { provider, .. } => Some(provider.clone()),
+        let earlier = before.map_or(&[][..], |facts| &facts.causes).iter();
+        let open = earlier.filter(|cause| !passed.contains_key(cause_job(cause)));
+        let causes = open.cloned().chain(more).map(|cause| {
+            let place = match &cause {
+                Cause::RunnerStopped { job } => (None, Some(job.clone())),
+                Cause::Model { provider, .. } => (Some(provider.clone()), None),
             };
-            (provider, cause)
+            (place, cause)
         });
-        // One for each provider in the order of its name, and the runner first.
+        // One for each job whose runner stopped, and then one for each provider, by their names.
         let causes: Vec<Cause> = causes.collect::<BTreeMap<_, _>>().into_values().collect();
         let needs = |job: &str, cause: &Cause| {
             let stopped = cause_job(cause);
             job == stopped || jobs::needs(job) == Some(stopped)
-        };
-        let waited = |job: &str| {
-            let mut left = before.iter().flat_map(|facts| &facts.left);
-            left.any(|left| left.job == job && left.needs_blocked)
-                && !over.iter().any(|cause| needs(job, cause))
         };
         let done = self.jobs.iter().filter_map(|job| {
             Some(Done {
@@ -387,7 +380,7 @@ impl Present {
         let left = self.jobs.iter().filter(|job| !passed.contains_key(*job));
         let left = left.map(|job| Left {
             job: job.clone(),
-            needs_blocked: causes.iter().any(|cause| needs(job, cause)) || waited(job),
+            needs_blocked: causes.iter().any(|cause| needs(job, cause)),
         });
         Facts {
             tree: self.tree.clone(),
@@ -487,7 +480,9 @@ impl Present {
             lines.push(format!("next: run {}", self.commands(&again)));
         }
         let root = self.root_words();
-        lines.extend(causes.iter().map(|cause| {
+        let causes = causes.iter();
+        let open = causes.filter(|cause| !held.contains_key(cause_job(cause)));
+        lines.extend(open.map(|cause| {
             let flags = cause_flags(cause);
             let base = &self.base;
             format!("next: when the stop is still there, run `hard-eng blocked --base {base} {flags}{root}`")
@@ -608,13 +603,19 @@ fn tell(args: &Args<'_>, owners: Owners<'_>) -> Result<(String, u8), String> {
         }
     }
     if let Some(Asked { head, start, at }) = &kept.asked
-        && is_held(root, head)
+        && has_no_answer(root, head, start)
     {
         let command = review_command(start, named);
         out.push_str(&format!(
-            "no answer yet: the review of {head} was asked at {}. The program cannot know if the reviewer still works.\nnext: record the reply with `{command} --reply <file>`, or give the brief of `{command}` to a separate reviewer session\n",
+            "no answer yet: the review of {head} was asked at {}. The program cannot know if the reviewer still works.\n",
             date(*at)
         ));
+        let now = git::resolve(root, "HEAD").map_err(|GitError(why)| why)?;
+        out.push_str(&if now == *head {
+            format!("next: record the reply with `{command} --reply <file>`, or give the brief of `{command}` to a separate reviewer session\n")
+        } else {
+            format!("The branch is at {now} now, so a reply for {head} counts no more.\nnext: give the new brief of `{command}` to a separate reviewer session\n")
+        });
         if code == 0 {
             code = 2;
         }
@@ -627,7 +628,8 @@ fn tell(args: &Args<'_>, owners: Owners<'_>) -> Result<(String, u8), String> {
     Ok((out, code))
 }
 
-/// The lines and the exit code of a stored stop, or none when each stopped job has passed since.
+/// The lines and the exit code of a stored stop, or none when each stopped job has passed since
+/// over the base of that stop. A pass over another base does not end it.
 fn told_stop(
     args: &Args<'_>,
     owners: Owners<'_>,
@@ -641,7 +643,7 @@ fn told_stop(
     let passed = now.passed(&keys, &now.tree, &now.base);
     let open = before.causes.iter();
     let open: Vec<&Cause> = open
-        .filter(|cause| !passed.contains_key(cause_job(cause)))
+        .filter(|cause| before.base != now.base || !passed.contains_key(cause_job(cause)))
         .collect();
     if open.is_empty() {
         return Ok(None);
@@ -665,6 +667,11 @@ fn is_held(root: &Path, commit: &str) -> bool {
     git::commits_outside(root, "HEAD", &[commit]).is_ok_and(|outside| !outside.contains(commit))
 }
 
+/// A clean reply for the same commit on another branch is an answer too.
+fn has_no_answer(root: &Path, head: &str, start: &str) -> bool {
+    is_held(root, head) && stored(root, start, head) != Ok(Stored::Clean)
+}
+
 /// One sentence for the start of a session, or none when nothing is stored for the branch.
 pub(crate) fn start_line(root: &Path) -> Option<String> {
     let kept = match Shelf::known(root)?.read() {
@@ -681,9 +688,11 @@ pub(crate) fn start_line(root: &Path) -> Option<String> {
             root_flag(Some(root))
         ));
     }
-    let Asked { head, start, at } = kept.asked.filter(|asked| is_held(root, &asked.head))?;
+    let Asked { head, start, at } = kept
+        .asked
+        .filter(|asked| has_no_answer(root, &asked.head, &asked.start))?;
     Some(format!(
-        " The review of {head} was asked at {} and has no answer yet. `{}` prints its brief again.",
+        " The review of {head} was asked at {} and has no answer yet. `{}` prints the brief for the commit of now.",
         date(at),
         review_command(&start, Some(root))
     ))

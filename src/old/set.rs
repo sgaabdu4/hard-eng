@@ -133,7 +133,9 @@ impl Set {
             Some(line) => format!("{file}:{line} {rule}"),
             None => format!("{file} {rule}"),
         });
-        placed.chain(lines).collect()
+        // A file name can hold a line feed and an escape character.
+        let told = placed.chain(lines);
+        told.map(|line| crate::plain::one_line(&line)).collect()
     }
 
     fn bytes(&self) -> Result<Vec<u8>, CheckError> {
@@ -169,7 +171,7 @@ impl Set {
 
     /// The newest finished run of a tree counts, because a tool or an install can change with no file.
     pub(crate) fn save(&self, root: &Path, tree: &str) -> Result<(), CheckError> {
-        store()?.replace_report(&key(root, tree)?, &self.bytes()?)
+        store()?.replace_report(&key(&git::prefix(root)?, tree)?, &self.bytes()?)
     }
 }
 
@@ -181,7 +183,12 @@ pub(crate) enum Stored {
 
 /// The findings of the last finished run over this tree.
 pub(crate) fn stored(root: &Path, tree: &str) -> Result<Stored, CheckError> {
-    let read = match store()?.lookup(&key(root, tree)?) {
+    stored_of(&git::prefix(root)?, tree)
+}
+
+/// The same for the project in this folder of the repository, such as `apps/shop/`.
+pub(crate) fn stored_of(place: &str, tree: &str) -> Result<Stored, CheckError> {
+    let read = match store()?.lookup(&key(place, tree)?) {
         Lookup::Miss => return Ok(Stored::None),
         Lookup::Report(bytes) => Set::read(&bytes),
         Lookup::Damaged(why) => Err(why),
@@ -195,7 +202,7 @@ fn store() -> Result<Store, CheckError> {
     Ok(Store::new(crate::store::results(&data)))
 }
 
-fn key(root: &Path, tree: &str) -> Result<String, CheckError> {
+fn key(place: &str, tree: &str) -> Result<String, CheckError> {
     let lock = tools::embedded_lock().map_err(|error| CheckError(error.to_string()))?;
     let platform = tools::platform()
         .ok_or_else(|| CheckError("this platform has no pinned tools".to_owned()))?;
@@ -205,7 +212,7 @@ fn key(root: &Path, tree: &str) -> Result<String, CheckError> {
         env!("PROGRAM_BUILD").to_owned(),
         platform.to_owned(),
         tree.to_owned(),
-        git::prefix(root)?,
+        place.to_owned(),
     ];
     for name in lock.tools.keys() {
         let pin = tools::pin(&lock, name, platform).map(|pin| pin.content_sha256);
