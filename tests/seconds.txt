@@ -21,6 +21,7 @@
 10 stage_run
 10 setup
 10 design_styles
+9 python_tests
 8 batch
 8 pin
 6 rule_variants

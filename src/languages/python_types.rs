@@ -51,8 +51,9 @@ struct Found {
 }
 
 /// The installed packages of a project, and the folders that they link to inside the repository.
-struct Installed {
-    packages: Vec<PathBuf>,
+pub(super) struct Installed {
+    pub(super) environment: PathBuf,
+    pub(super) packages: Vec<PathBuf>,
     linked: Vec<PathBuf>,
 }
 
@@ -84,7 +85,7 @@ fn linked(root: &Path, packages: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn installed(root: &Path, owner: &str) -> Option<Installed> {
+pub(super) fn installed(root: &Path, owner: &str) -> Option<Installed> {
     let places = Path::new(owner).ancestors();
     let environment = places
         .flat_map(|folder| ENVIRONMENTS.map(|name| root.join(folder).join(name)))
@@ -95,13 +96,17 @@ fn installed(root: &Path, owner: &str) -> Option<Installed> {
         .filter(|folder| folder.is_dir())
         .collect();
     let linked = packages.iter().flat_map(|one| linked(root, one)).collect();
-    Some(Installed { packages, linked })
+    Some(Installed {
+        environment,
+        packages,
+        linked,
+    })
 }
 
-/// Why the types of a project cannot be judged, when it needs packages and none are installed.
-fn needs_packages(root: &Path, owner: &str) -> Option<String> {
+/// Where the packages of a project are listed, and the command that installs them there.
+fn listed(root: &Path, owner: &str) -> Option<(String, &'static str)> {
     let above = Path::new(owner).ancestors().filter_map(Path::to_str);
-    let listed = above
+    let list = above
         .flat_map(|folder| INSTALLS.map(|one| (folder, one)))
         .find_map(|(folder, (list, step))| {
             git::is_project_file(root, &join(folder, list)).then_some((folder, step))
@@ -111,10 +116,24 @@ fn needs_packages(root: &Path, owner: &str) -> Option<String> {
         let packages = table.get("project")?.get("dependencies")?.as_array()?;
         (!packages.is_empty()).then_some((owner, INSTALL_OWN))
     };
-    let (folder, step) = listed.or_else(named)?;
+    let (folder, step) = list.or_else(named)?;
     let place = if folder.is_empty() { "." } else { folder };
+    Some((place.to_owned(), step))
+}
+
+pub(super) fn install_step(root: &Path, owner: &str) -> String {
+    match listed(root, owner) {
+        Some((place, step)) => format!("run {step} in {place}"),
+        None => "install its packages into .venv".to_owned(),
+    }
+}
+
+/// Why the types of a project cannot be judged, when it needs packages and none are installed.
+fn needs_packages(root: &Path, owner: &str) -> Option<String> {
+    let (place, _) = listed(root, owner)?;
     Some(format!(
-        "the Python packages of {place} are not installed. Next step: run {step} in {place}"
+        "the Python packages of {place} are not installed. Next step: {}",
+        install_step(root, owner)
     ))
 }
 
@@ -160,11 +179,9 @@ fn settings(root: &Path, owner: &str) -> Result<String, String> {
     let mut search = named_paths(root, owner)?;
     search.push(own.join("src"));
     search.push(own);
-    let packages = packages.unwrap_or(Installed {
-        packages: Vec::new(),
-        linked: Vec::new(),
-    });
-    search.extend(packages.linked);
+    let (packages, linked) =
+        packages.map_or_else(Default::default, |found| (found.packages, found.linked));
+    search.extend(linked);
     let mut seen = BTreeSet::new();
     search.retain(|folder| folder.is_dir() && seen.insert(folder.clone()));
     let version = lowest(root, owner)?;
@@ -177,7 +194,7 @@ fn settings(root: &Path, owner: &str) -> Result<String, String> {
         ("disable-search-path-heuristics", json!(false)),
         ("enable-fallback-search-path", json!(true)),
         ("search-path", json!(search)),
-        ("site-package-path", json!(packages.packages)),
+        ("site-package-path", json!(packages)),
     ];
     let version = version.map(|version| ("python-version", json!(format!("3.{version}"))));
     let lines = settings.into_iter().chain(version);
@@ -186,17 +203,21 @@ fn settings(root: &Path, owner: &str) -> Result<String, String> {
         .collect())
 }
 
+pub(super) fn is_workspace(root: &Path) -> bool {
+    text_of(root, MANIFEST)
+        .and_then(|text| text.parse::<toml::Table>().ok())
+        .is_some_and(|table| {
+            let uv = table.get("tool").and_then(|tool| tool.get("uv"));
+            uv.is_some_and(|uv| uv.get("workspace").is_some())
+        })
+}
+
 /// The projects of the changed files. In a workspace of uv each member can import each other one.
 fn judged(run: &Run<'_>, changed: &[String]) -> Vec<(String, Vec<String>)> {
     let root = run.root;
     let all = run.files(|path| is_source(path) && !has_modules_folder(path) && !is_in_pack(path));
     let reached = projects(root, changed);
-    let is_workspace = text_of(root, MANIFEST)
-        .and_then(|text| text.parse::<toml::Table>().ok())
-        .is_some_and(|table| {
-            let uv = table.get("tool").and_then(|tool| tool.get("uv"));
-            uv.is_some_and(|uv| uv.get("workspace").is_some())
-        });
+    let is_workspace = is_workspace(root);
     let found = projects(root, &all).into_iter();
     found
         .filter(|(owner, _)| is_workspace || reached.contains_key(owner))

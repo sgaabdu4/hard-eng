@@ -51,7 +51,7 @@ fn require_tools() -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn copy_tree(from: &Path, to: &Path, with_modules: bool) -> Result<(), Box<dyn Error>> {
+pub fn copy_tree(from: &Path, to: &Path, with_modules: bool) -> Result<(), Box<dyn Error>> {
     fs::create_dir_all(to)?;
     for entry in fs::read_dir(from)? {
         let entry = entry?;

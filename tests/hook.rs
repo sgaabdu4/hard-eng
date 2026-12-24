@@ -986,7 +986,7 @@ const BAD_PYTHON: &str = "import re\n\ndef valid(text):\n    return re.match(\"a
 fn a_passed_check_tells_once_what_it_did_not_judge() -> Tested {
     let kinds: [(&str, &str, &str); 3] = [
         ("rust", "Cargo.toml", "src/main.rs"),
-        ("python", "pyproject.toml", "app.py"),
+        ("python", "notes.txt", "app.py"),
         ("tools", "package.json", "main.go"),
     ];
     for (name, manifest, source) in kinds {

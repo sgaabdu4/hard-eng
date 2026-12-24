@@ -250,6 +250,7 @@ pub(crate) fn lines(
     packages: &BTreeSet<String>,
     untyped: &[Untyped],
     dart: &crate::dart_jobs::Scope,
+    untested: &BTreeSet<String>,
 ) -> Vec<String> {
     let changed = |is_one: &dyn Fn(&str) -> bool| -> Vec<&str> {
         changes
@@ -268,7 +269,11 @@ pub(crate) fn lines(
         let (typed, files): (Vec<_>, Vec<_>) = files
             .into_iter()
             .partition(|path| languages::is_typed(path));
-        let shown = places("changed", &typed);
+        let left: Vec<&str> = typed
+            .into_iter()
+            .filter(|path| untested.contains(*path))
+            .collect();
+        let shown = places("changed", &left);
         lines.extend(shown.map(|shown| format!("{START}tests: {name}, {shown}")));
         let what = judged(&files);
         let shown = places("changed", &files);

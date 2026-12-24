@@ -67,7 +67,7 @@ const GOOD: &str = "def valid(text: str) -> bool:\n    return bool(text)\n";
 
 #[test]
 fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tested {
-    let repo = project("other-python", &[("pyproject.toml", "[project]\n")])?;
+    let repo = project("other-python", &[])?;
     write(&repo.root, "app.py", BAD)?;
     let heard = said(&repo, "check", 1)?;
     assert!(

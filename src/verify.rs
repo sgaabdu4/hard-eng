@@ -7,6 +7,7 @@ use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::jobs;
 use crate::key::{self, Named, Unnamed};
+use crate::languages;
 use crate::origin;
 use crate::record::{Evidence, Writer, decimal};
 use crate::report::{self, Location, Outcome};
@@ -295,6 +296,10 @@ fn no_package(
         base: &loaded.asked_base,
         changes: &loaded.changes,
     };
+    let others = other_languages(loaded, &dir, ledger)?;
+    if !others.is_empty() && hasher.hash()? != tree {
+        return Ok(moved_by_tests(options, ledger));
+    }
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let read =
         key::Disk::read(&loaded.root, false, store, &left_out(options, &records)).map(|disk| {
@@ -306,6 +311,9 @@ fn no_package(
             crate::check::prior(ledger, loaded, &stamp, &read, &options.tools.bun, &lintable)
         })
         .err();
+    for job in &others {
+        ledger.ran(job, write_record(&stamp, job)?);
+    }
     let dart = Dart {
         options,
         loaded,
@@ -326,19 +334,27 @@ fn no_package(
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &tree),
     };
-    let mut lines: Vec<String> = finished.iter().flat_map(describe).chain(left).collect();
+    let mut lines: Vec<String> = finished
+        .iter()
+        .chain(&others)
+        .flat_map(describe)
+        .chain(left)
+        .collect();
     let passed = lines.is_empty() && refusal.is_none();
     if lines.is_empty() {
         let tests: usize = loaded.dart.tests.values().map(BTreeSet::len).sum();
-        lines.push(if finished.is_empty() {
-            "hard-eng verify: no test ran, because the project has no JavaScript package".into()
+        let jobs = finished.len() + others.len();
+        let what = if finished.is_empty() {
+            format!("{jobs} jobs")
         } else {
-            format!(
-                "hard-eng verify: {label} ({} jobs, {tests} test files, {} packages). Records: {}",
-                finished.len(),
-                loaded.dart.tests.len(),
-                crate::git::shown(&dir)
-            )
+            let packages = loaded.dart.tests.len();
+            format!("{jobs} jobs, {tests} test files, {packages} packages")
+        };
+        lines.push(if jobs == 0 {
+            "hard-eng verify: no test ran, because the project has no JavaScript package and no Python test".into()
+        } else {
+            let records = crate::git::shown(&dir);
+            format!("hard-eng verify: {label} ({what}). Records: {records}")
         });
     } else {
         lines.push(next_step(refusal.is_none(), &dir));
@@ -357,18 +373,6 @@ fn no_package(
         passed: passed && label != work::FAILED,
         lines,
     })
-}
-
-fn next_step(is_settled: bool, dir: &Path) -> String {
-    let retry = if is_settled {
-        ", then run hard-eng verify again"
-    } else {
-        ""
-    };
-    format!(
-        "Next step: fix the findings above{retry}. Evidence is in {}.",
-        crate::git::shown(dir)
-    )
 }
 
 /// Jobs with their records written, and the lines of those that did not run.
@@ -453,6 +457,40 @@ impl Dart<'_> {
         }
         Ok(Ok((done, Vec::new())))
     }
+}
+
+fn other_languages(
+    loaded: &work::Loaded,
+    dir: &Path,
+    ledger: &mut work::RunLedger,
+) -> Result<Vec<Job>, CheckError> {
+    let jobs = languages::verify(loaded, dir)?;
+    for job in &jobs {
+        ledger.note_failure(job);
+    }
+    Ok(jobs)
+}
+
+fn moved_by_tests(options: &Options, ledger: &work::RunLedger) -> Summary {
+    Summary {
+        passed: false,
+        lines: vec![
+            "hard-eng verify: a file changed while the tests of Python ran, so nothing is recorded. Next step: let the tests write only into temporary folders, then run hard-eng verify again.".to_owned(),
+            ledger.stopped_line(options),
+        ],
+    }
+}
+
+fn next_step(is_settled: bool, dir: &Path) -> String {
+    let retry = if is_settled {
+        ", then run hard-eng verify again"
+    } else {
+        ""
+    };
+    format!(
+        "Next step: fix the findings above{retry}. Evidence is in {}.",
+        crate::git::shown(dir)
+    )
 }
 
 fn verify_changed(
@@ -556,6 +594,10 @@ fn verify_changed(
     if let Moved::Output(what) = moved {
         reuse.written = Some(what);
     }
+    let others = other_languages(loaded, &dir, ledger)?;
+    if !others.is_empty() && hasher.hash()? != tree {
+        return Ok(moved_by_tests(options, ledger));
+    }
     let save_coverage = before.is_some()
         && !coverage_hit
         && !covered.skipped
@@ -623,6 +665,9 @@ fn verify_changed(
         };
         ledger.ran(job, record);
     }
+    for job in &others {
+        ledger.ran(job, write_record(&stamp, job)?);
+    }
     let dart = Dart {
         options,
         loaded,
@@ -650,6 +695,7 @@ fn verify_changed(
     let mut lines: Vec<String> = finished
         .iter()
         .filter(|job| !job.skipped)
+        .chain(&others)
         .flat_map(describe)
         .chain(left)
         .collect();
@@ -660,7 +706,7 @@ fn verify_changed(
             passed: refusal.is_none() && label != work::FAILED,
             lines: unsettled.into_iter().chain([format!(
                     "hard-eng verify: {label} ({} jobs, {} test files, {} packages{store}). Records: {}",
-                    finished.len(),
+                    finished.len() + others.len(),
                     scope.tests.len() + loaded.dart.tests.values().map(BTreeSet::len).sum::<usize>(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
