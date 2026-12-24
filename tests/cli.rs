@@ -39,7 +39,8 @@ fn tool_children_cannot_fall_back_to_the_callers_data() -> Result<(), Box<dyn Er
         .env("HARD_ENG_TEST_GUARD", &guard)
         .env("HARD_ENG_TEST_DATA_HOME", guard.join("caller"))
         .output()?;
-    assert!(out.status.success(), "{}", String::from_utf8(out.stdout)?);
+    let told = String::from_utf8(out.stdout)?;
+    assert!(out.status.success() && told.contains("1 passed"), "{told}");
     Ok(())
 }
 
