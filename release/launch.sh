@@ -10,12 +10,16 @@ case "$(uname -s) $(uname -m)" in
 esac
 sha256=none
 if [ -f "$here/hard-eng.lock" ]; then
-    while IFS=' ' read -r name _ program _; do
+    while IFS=' ' read -r name _ program _ || [ -n "$name" ]; do
         if [ "$name" = "$platform" ]; then sha256=$program; fi
     done <"$here/hard-eng.lock"
 fi
-# fetch.sh reads the whole lock file and refuses it with the reason.
 case $sha256 in *[!0-9a-f]* | "") sha256=none ;; esac
+if [ "$sha256" = none ]; then
+    # fetch.sh refuses such a lock file with the reason. The place is one that no program can lie at.
+    sh "$here/fetch.sh" "$here/hard-eng.lock" /dev/null/hard-eng
+    exit 1
+fi
 
 data=${XDG_DATA_HOME:-${HOME:?names no folder for the program}/.local/share}
 program=$data/hard-eng/programs/$sha256/hard-eng
