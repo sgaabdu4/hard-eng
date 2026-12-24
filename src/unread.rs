@@ -74,7 +74,7 @@ impl Unread {
                 && !(is_owned && has_analyzer)
                 && !(is_script && has_script_job)
             {
-                if path == "bun.lock" && answered(jobs::PACKAGES) {
+                if crate::supply::is_lock(path) && answered(jobs::PACKAGES) {
                 } else if answered(jobs::SECRETS) && git::is_project_file(root, path) {
                     found.by_secrets_only.push(path.clone());
                 } else {
