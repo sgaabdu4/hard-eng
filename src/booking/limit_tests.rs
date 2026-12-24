@@ -148,9 +148,12 @@ fn a_process_that_left_the_group_and_holds_the_output_does_not_hold_the_job() ->
 }
 
 #[test]
-fn a_tool_that_the_system_killed_is_told_with_its_memory_its_workers_and_the_failed_tests() -> Test {
+fn a_tool_that_the_system_killed_is_told_with_its_memory_its_workers_and_the_failed_tests() -> Test
+{
     let lease = limited(60, 60, 60);
-    let ended = lease.output(shell("echo '(fail) one > adds'; echo '(pass) two'; kill -9 $$"))?;
+    let ended = lease.output(shell(
+        "echo '(fail) one > adds'; echo '(pass) two'; kill -9 $$",
+    ))?;
     let told = killed("js-test", 4, 3 << 20, &ended).ok_or("not told")?;
     for part in [
         "js-test: signal 9 ended a tool",
