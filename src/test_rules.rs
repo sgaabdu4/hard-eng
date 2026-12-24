@@ -2,7 +2,7 @@
 //! functions and the test files that are too slow.
 
 use crate::booking;
-use crate::covered::{self, project_path};
+use crate::covered::{self, Changed, project_path};
 use crate::git;
 use crate::graph;
 use crate::jobs;
@@ -62,6 +62,8 @@ pub(crate) struct Inputs<'a> {
     pub(crate) store: Option<&'a Store>,
     /// The test reports come from the store.
     pub(crate) is_stored: bool,
+    /// The changed lines, when the job for them already read them.
+    pub(crate) changed: Option<&'a [Changed]>,
 }
 
 pub(crate) enum Answer {
@@ -231,7 +233,15 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
     let loaded = inputs.loaded;
     let packages = changed_packages(loaded, inputs.tests);
     let production = production_files(loaded, &packages)?;
-    let touched = touched_files(loaded)?;
+    let read;
+    let changed = match inputs.changed {
+        Some(changed) => changed,
+        None => {
+            read = covered::changed_source(loaded)?;
+            &read
+        }
+    };
+    let touched = touched_files(loaded, changed);
     let mut wanted: BTreeSet<String> = production.values().flatten().cloned().collect();
     wanted.extend(touched.keys().cloned());
     let mut cover: Cover = match covered::listed_lines(&loaded.root, reports, &wanted) {
@@ -334,17 +344,16 @@ fn production_files<'a>(
 }
 
 /// The production files that the change touched.
-fn touched_files(loaded: &Loaded) -> Result<Touched, CheckError> {
-    let changed = covered::changed_source(loaded)?;
-    Ok(changed
-        .into_iter()
+fn touched_files(loaded: &Loaded, changed: &[Changed]) -> Touched {
+    changed
+        .iter()
         .filter(|item| written(&loaded.root, &item.file).is_some())
         .map(|item| {
             let is_all = item.unknown || item.repair.is_some();
-            let lines = (!is_all).then(|| item.lines.into_iter().collect());
-            (item.file, lines)
+            let lines = (!is_all).then(|| item.lines.iter().copied().collect());
+            (item.file.clone(), lines)
         })
-        .collect())
+        .collect()
 }
 
 fn below_floor(
