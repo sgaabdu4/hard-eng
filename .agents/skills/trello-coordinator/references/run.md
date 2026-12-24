@@ -12,8 +12,8 @@ Load at the start of every run. Commands = [commands](commands.md).
 
 ## Facts + dates
 
-- Stated facts: each number, date and clock time in a post, note or report is copied from a command output or tool result of this run, never from memory. From a worker report → say "worker reported". A new promised time (`promises`) is your own commitment, not a fact. The time of now comes from `date`. A value from `handover.md` or an earlier run → check it again before you post it. No source → get one, or leave the value out.
-- Due date = the date that the owner gave, exactly; never a later "safe" date. The owner gave none → set none. The work will miss it → tell the owner once, in the run that finds it, with the cause; the date stays until the owner gives a new one.
+- Stated facts: each number, date and clock time in a post, note or report is copied from a command output, a tool result of this run or the owner's own message, never from memory. From a worker report → say "worker reported". A new promised time (`promises`) is your own commitment, not a fact. The time of now comes from `date`. A value from `handover.md` or an earlier run → check it again before you post it. No source → get one, or leave the value out.
+- Due date = the date that the owner gave, exactly; never a later "safe" date. The owner gave none → set none. The work will miss it → tell the owner in the run that finds it, with the cause, once per blocker; the date stays until the owner gives a new one.
 
 ## Report lists
 
