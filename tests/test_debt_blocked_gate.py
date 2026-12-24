@@ -132,7 +132,11 @@ class Project:
     def gates(self, command: list[str]) -> None:
         report = {**FALLOW["report"], "stdout": True}
         fallow = {**FALLOW, "command": command, "report": report}
-        web = {"path": "web", "depends_on": [], "checks": [TESTS, fallow]}
+        web: dict[str, object] = {
+            "path": "web",
+            "depends_on": list[str](),
+            "checks": [TESTS, fallow],
+        }
         packages(self.root, self.monkeypatch, web)
 
     def update(self, revision: str) -> str:
@@ -235,7 +239,9 @@ def test_a_record_that_lacks_the_preview_lines_gets_them_from_the_printed_comman
     (tmp_path / DEBT_FILE).unlink()
     project.amend()
     refused = project.refusal(base)
-    assert "lacks 2 it finds; run `python3 .hooks/hard-eng.py adopt --update`" in refused
+    assert (
+        "lacks 2 it finds; run `python3 .hooks/hard-eng.py adopt --update`" in refused
+    )
     (tmp_path / DEBT_FILE).write_text(Record({}, {}, [], "main").text())
     assert project.adopt() == DEAD
     project.amend()
