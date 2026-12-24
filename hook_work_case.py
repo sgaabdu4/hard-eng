@@ -345,7 +345,8 @@ class Stopped(SystemExit):
 
 @contextlib.contextmanager
 def stops_exit() -> Generator[None]:
-    """A timeout, a hang-up or a kill that the process can catch ends the run through its exit path; the caller's handlers and deadline come back after. Python drops an exception that leaves a `__del__` or a callback, so such a stop is raised again until it gets through."""
+    """A timeout, a hang-up or a kill that the process can catch ends the run through its exit path; the caller's handlers and deadline come back after. Python drops an exception that leaves a `__del__` or a callback, so such a stop is raised again until it gets through. After that one, a further stop changes nothing: the run is ending."""
+    asked: list[int] = []
     dropped: list[BaseException] = []
     deadline: list[tuple[float, float, float]] = []
     report = sys.unraisablehook
@@ -353,7 +354,10 @@ def stops_exit() -> Generator[None]:
     def stop(number: int, _frame: object) -> None:
         if dropped:
             raise dropped.pop()
-        raise Stopped(128 + number)
+        if asked:
+            return
+        asked.append(number)
+        raise KeyboardInterrupt if number == signal.SIGINT else Stopped(128 + number)
 
     def keep(unraisable: "sys.UnraisableHookArgs") -> None:
         lost = unraisable.exc_value
@@ -365,10 +369,10 @@ def stops_exit() -> Generator[None]:
         if not deadline:
             deadline.append((*outer, time.monotonic()))
 
-    held = {
-        number: signal.signal(number, stop)
-        for number in (signal.SIGTERM, signal.SIGHUP, signal.SIGALRM)
-    }
+    numbers = [signal.SIGTERM, signal.SIGHUP, signal.SIGALRM]
+    if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+        numbers.append(signal.SIGINT)
+    held = {number: signal.signal(number, stop) for number in numbers}
     sys.unraisablehook = keep
     try:
         yield
@@ -397,8 +401,8 @@ def stops_wait() -> Generator[None]:
     finally:
         for number, handler in held.items():
             signal.signal(number, handler)
-        if asked:
-            signal.raise_signal(asked[0])
+        for number in asked:
+            signal.raise_signal(number)
 
 
 def parser(entries: list[str]) -> argparse.ArgumentParser:
@@ -573,10 +577,16 @@ def write_record(path: Path, held: dict[str, object]) -> None:
     partial.replace(path)
 
 
+# A stored time above a year is damage.
+LONGEST_SECONDS = 366 * 86_400
+
+
 def stored_seconds(path: Path) -> float | None:
     """The seconds of the last run that got a timing with this record, or None."""
     with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
-        return float(json.loads(path.read_text())["seconds"])
+        seconds = json.loads(path.read_text())["seconds"]
+        if type(seconds) in (int, float) and 0 <= seconds < LONGEST_SECONDS:
+            return float(seconds)
     return None
 
 
