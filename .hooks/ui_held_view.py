@@ -1,14 +1,18 @@
 """What a capture reads from the page with its data requests held, and whether a failed or empty state still shows that loading view."""
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
 PAGE_TEXT = "document.body ? document.body.innerText : ''"
 QUIET_MS = 5000
+STAMP = re.compile(r"\d{10,}(\.\d+)?")
 TEXT_AND_REQUESTS = (
-    f"[{PAGE_TEXT}, (window.__heRequests || []).filter((entry) => !entry.prefetch"
-    f" && (!entry.end || performance.now() - entry.start < {QUIET_MS})).length]"
+    f"((sent) => [{PAGE_TEXT}, sent.filter((entry) => !entry.end"
+    f" || performance.now() - entry.start < {QUIET_MS}).length,"
+    f" new Set(sent.map((entry) => entry.key.replace(/{STAMP.pattern}/g, '0'))).size < sent.length])"
+    "((window.__heRequests || []).filter((entry) => !entry.prefetch))"
 )
 REQUESTS = (
     "(window.__heRequests || []).filter((entry) => !entry.prefetch)"
@@ -38,11 +42,12 @@ BONES = (
     "(() => { const clear = (color) => /^rgba\\(.*,\\s*0\\)$|\\/\\s*0\\)$/.test(color);"
     " const painted = (style) => !clear(style.backgroundColor) || style.backgroundImage !== 'none'"
     " || ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(style[`border${side}Width`]) && !clear(style[`border${side}Color`]));"
-    " const box = (el) => !el.shadowRoot && !el.children.length && !el.textContent.trim() && drawn(el) && painted(getComputedStyle(el));"
+    " const control = (el) => el.closest('a[href],button,input,select,textarea,img,[role=button],[role=link],[role=img]');"
+    " const box = (el) => !el.shadowRoot && !el.children.length && !el.textContent.trim() && drawn(el) && big(el) && painted(getComputedStyle(el));"
     " const big = (el) => Math.max(el.getBoundingClientRect().width, el.getBoundingClientRect().height) > 64;"
     " const shapes = (el) => el.localName === 'svg' && !el.parentElement.closest('svg') && shown(el) && big(el)"
     " && el.querySelectorAll('rect').length > 1 && ![...el.querySelectorAll('text')].some((text) => text.textContent.trim());"
-    " return seen.filter((el) => el.getRootNode() === document && (box(el) || shapes(el))).map(name); })()"
+    " return seen.filter((el) => el.getRootNode() === document && !control(el) && (box(el) || shapes(el))).map(name); })()"
 )
 HELD = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks, {BONES}, {REQUESTS}]")
 VIEW = VIEW_SCRIPT.replace("RESULT", f"[{LAYOUT}, marks]")
@@ -55,7 +60,7 @@ Step = Callable[..., str]
 
 @dataclass
 class Held:
-    """The held page: its text, layout, loading marks and skeleton bones, the loaded page's marks (None when unknown), whether it is a loading view, the keys of its data requests and the number that the loaded page sends only after a reply."""
+    """The held page: its text, layout, loading marks and skeleton bones, the loaded page's marks (None when unknown), whether it is a loading view, the keys of its data requests, the number that the loaded page sends only after a reply, the wait selectors that it shows already and the frame parts of the loaded page."""
 
     text: str
     layout: int
@@ -65,13 +70,20 @@ class Held:
     bones: tuple[str, ...] = ()
     keys: tuple[str, ...] = ()
     later: int = 0
+    shown: tuple[str, ...] = ()
+    parts: tuple[str, ...] = ()
+
+
+def unstamped(key: str) -> str:
+    """The request key with each number of 10 digits or longer, such as a timestamp, made the same."""
+    return STAMP.sub("0", key)
 
 
 def read_held(step: Step, blank: bool) -> Held:
     """The open held page, a loading view unless blank until `loading_view` reads it against the loaded page."""
     layout, marks, bones, requests = json.loads(step("eval", HELD))
     text = json.loads(step("eval", PAGE_TEXT))
-    keys = tuple(key for key, _, _ in requests)
+    keys = tuple(unstamped(key) for key, _, _ in requests)
     return Held(text, layout, marks, [], not blank, tuple(bones), keys)
 
 
@@ -81,7 +93,9 @@ def later_requests(requests: list[tuple[str, float, float]], held: Held) -> int:
     if not replies:
         return 0
     first = min(replies)
-    return sum(start >= first and key not in held.keys for key, start, _ in requests)
+    return sum(
+        start >= first and unstamped(key) not in held.keys for key, start, _ in requests
+    )
 
 
 def loading_view(step: Step, held: Held, limited: bool) -> Held:
@@ -99,11 +113,11 @@ def loading_view(step: Step, held: Held, limited: bool) -> Held:
 
 
 def still_held(step: Step, opened: tuple[bool, str] | None, held: Held) -> bool:
-    """Whether the open page still shows the held loading view while a data request is pending or started in the last `QUIET_MS`."""
+    """Whether the open page still shows the held loading view while a data request is pending or started in the last `QUIET_MS`, or after the page sent one request more than once, since such a page retries and may wait longer than that before its next try."""
     if opened is None or not held.loading:
         return False
-    text, requests = json.loads(step("eval", TEXT_AND_REQUESTS))
-    return requests > 0 and in_loading_view(step, held, text)
+    text, recent, repeated = json.loads(step("eval", TEXT_AND_REQUESTS))
+    return bool(recent or repeated) and in_loading_view(step, held, text)
 
 
 def in_loading_view(step: Step, held: Held, text: str) -> bool:

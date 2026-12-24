@@ -705,7 +705,7 @@ def capture_page(
         args.url,
         width,
         args.session,
-        fresh,
+        args.steps,
         args.state,
         check_login,
     )
@@ -839,7 +839,8 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
         pages = load.state_pages(
             step, measure, args.url, places, probe, args.steps, args.state
         )
-        load.add_states(pages, places, (step, args.url, args.state))
+        kept = args.reused and not (args.steps or args.state and args.state.replaced)
+        load.add_states(pages, places, (step, args.url, args.state), kept)
     except BaseException:
         forget(images)
         raise

@@ -212,7 +212,7 @@ def frames_before_code(
     frames: dict[int, Frame] = {}
     for width in WIDTHS:
         fresh = width == WIDTHS[0] or fresh_widths
-        set_viewport(step, width, state if fresh else None, close=fresh)
+        set_viewport(step, width, state if fresh else None, close=fresh_widths)
         if fresh:
             step(*BLOCK_SCRIPTS)
         step("open", url)
@@ -232,23 +232,34 @@ def reread_before_code(
     step: Callable[..., str],
     url: str,
     state: str | None,
-    records: dict[int, Path],
+    records: dict[int, tuple[Path, Held]],
 ) -> None:
-    """Keep a `frame-after-code` finding only when a second blocked read, in a new session, misses the part too: a part that comes and goes between takes is no fault of the page's code."""
-    for width, record in records.items():
+    """Keep a `blank-before-code` or `frame-after-code` finding only when a second blocked read, in a new session, finds it too: a page or part that comes and goes between takes is no fault of the page's code."""
+    for width, (record, held) in records.items():
         payload = json.loads(record.read_text())
-        findings = payload["findings"]
-        if not any(item["rule"] == "frame-after-code" for item in findings):
+        early = {"blank-before-code", "frame-after-code"}
+        findings = [item for item in payload["findings"] if item["rule"] in early]
+        if not findings:
             continue
         set_viewport(step, width, state, close=True)
         step(*BLOCK_SCRIPTS)
         step("open", url)
         step("wait", "--load", "load")
-        parts = cast(dict[str, list[int]], page_frame(step)["parts"])
+        again = page_frame(step)
         step("network", "unroute", "**")
+        parts = cast(dict[str, list[int]], again["parts"])
+        kept = [item for item in findings if item["rule"] == "frame-after-code"]
+        if findings != kept:
+            kept = (
+                findings
+                if again["blank"]
+                else [{"rule": "frame-after-code", "at": at} for at in held.parts]
+            )
         payload["findings"] = [
+            item for item in payload["findings"] if item["rule"] not in early
+        ] + [
             item
-            for item in findings
+            for item in kept
             if item["rule"] != "frame-after-code" or item["at"] not in parts
         ]
         record.write_text(json.dumps(payload, indent=2) + "\n")
@@ -261,8 +272,11 @@ def loaded_findings(
     limited: bool,
 ) -> list[Finding]:
     """With the loaded page open: read the held page against it, then compare the frames before the code, while the data loads and when loaded."""
-    loading_view(step, cast(Held, held), limited)
-    return frame_findings(*early, page_frame(step))
+    view = cast(Held, held)
+    loading_view(step, view, limited)
+    loaded = page_frame(step)
+    view.parts = tuple(cast(dict[str, list[int]], loaded["parts"]))
+    return frame_findings(*early, loaded)
 
 
 def frame_findings(before: Frame, loading: Frame, loaded: Frame) -> list[Finding]:
@@ -419,12 +433,12 @@ def held_page(
     url: str,
     width: int,
     session: str,
-    fresh: bool,
+    wait_steps: Sequence[Sequence[str]],
     state: str | None,
     on_miss: Callable[[str], None],
 ) -> tuple[bool, Frame, list[Finding], Held]:
-    """Open the page with its data requests held; its blank flag, frame parts, findings and held view."""
-    if fresh:
+    """Open the page with its data requests held; its blank flag, frame parts, findings and held view. A page with steps starts from a new session."""
+    if wait_steps:
         fresh_open(step, width, state, url)
     else:
         step("set", "viewport", str(width), "900")
@@ -436,6 +450,11 @@ def held_page(
         )
     loading, found = page_frame(step), measure()
     view = read_held(step, held[0])
+    view.shown = tuple(
+        target
+        for _, target in wait_steps
+        if not target.isdigit() and shows(step, target, 0)
+    )
     loading["empty"] = proven_empty(step, loading)
     return held[0], loading, found, view
 
@@ -483,6 +502,14 @@ def past_held(
     return None if still_held(step, opened, held) else opened
 
 
+def shows(step: Callable[..., str], selector: str, limit: int) -> bool:
+    """Whether an element of `selector` is visible within `limit` ms."""
+    script = WAIT_READY_JS.replace("SEL_JSON", json.dumps(selector)).replace(
+        "WAIT_MS", str(limit)
+    )
+    return bool(json.loads(step("eval", "--stdin", text=script)))
+
+
 def _wait_ready(
     step: Callable[..., str],
     opened: tuple[bool, str] | None,
@@ -499,11 +526,8 @@ def _wait_ready(
                 return None
             step("wait", target)
             continue
-        script = WAIT_READY_JS.replace("SEL_JSON", json.dumps(target)).replace(
-            "WAIT_MS", str(limit)
-        )
         try:
-            ready = bool(json.loads(step("eval", "--stdin", text=script)))
+            ready = shows(step, target, limit)
         except ValueError as error:
             if "navigated" not in str(error):
                 raise
@@ -553,10 +577,12 @@ def state_page(
     opened: tuple[bool, str] | None,
     place: tuple[Sequence[Sequence[str]], Held, str],
 ) -> StatePage | None:
-    """One state open after its setup: a reached wait selector counts as moved past the held page; else the held wait, then the not-shown fault or the measure."""
+    """One state open after its setup: a reached wait selector that the held page did not show counts as moved past that page; else the held wait, then the not-shown fault or the measure."""
     wait_steps, held, landed = place
     ready = _wait_ready(step, opened, wait_steps)
-    if ready is not None and any(not wait[1].isdigit() for wait in wait_steps):
+    if ready is not None and any(
+        not target.isdigit() and target not in held.shown for _, target in wait_steps
+    ):
         return judge(ready)
     page = past_held(step, ready, held)
     return not_shown(step, state, held, page, landed) or judge(page)
@@ -617,9 +643,19 @@ def add_states(
     pages: dict[int, dict[str, StatePage | None]],
     places: Mapping[int, tuple[Path, str, object]],
     reread: tuple[Callable[..., str], str, str | None],
+    in_use: bool,
 ) -> None:
-    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen. A loading state after an earlier reply is named the same way. First, each `frame-after-code` finding is read again."""
-    reread_before_code(*reread, {width: place[0] for width, place in places.items()})
+    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen. A loading state after an earlier reply is named the same way, and so is a session that was in use. First, each finding of the page before its code is read again."""
+    reread_before_code(
+        *reread,
+        {width: (place[0], cast(Held, place[2])) for width, place in places.items()},
+    )
+    if in_use:
+        print(
+            "browser: the session was already open, so the capture kept its cookies, "
+            "storage and settings; each record names it",
+            file=sys.stderr,
+        )
     for width, (record, _, held) in places.items():
         payload = json.loads(record.read_text())
         loaded = [item for item in payload["findings"] if "state" not in item]
@@ -631,6 +667,8 @@ def add_states(
                 payload["findings"] += end_only(state, page[1], loaded)
             else:
                 payload["findings"] += state_extra(state, *page, loaded)
+        if in_use:
+            payload["session_in_use"] = True
         if missed:
             payload["states_not_reached"] = missed
             print(
