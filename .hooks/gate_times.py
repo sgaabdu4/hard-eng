@@ -28,6 +28,15 @@ MEASURED: dict[str, int] = {}
 PART_RUNS: set[str] = set()
 
 
+def print_covered(gate: Gate, started: float) -> None:
+    reason = (
+        ": uv.lock locks no third-party package to scan"
+        if gate.get("role") == "vulnerabilities"
+        else " by selected child checks"
+    )
+    print(f"COVERED {gate['name']}{reason}; elapsed {time.monotonic() - started:.3f}s")
+
+
 def gate_store(root: Path) -> Path:
     """The repository's folder in the kept folder that the runner names in HARD_ENG_GATE_STORE, so a new pull request reads what earlier ones passed; else a folder in the repository's own Git folder. The origin address names the repository, without a scheme or sign-in part."""
     if kept := os.environ.get(STORE_VARIABLE):
