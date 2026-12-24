@@ -98,18 +98,18 @@ Limits: checkbox rows and field lines such as `Blockers:` are still read inside 
 
 - [x] Regression: A plan with a byte that is not UTF-8 gives one finding that names the plan, at Ready and at Complete → `tests/test_plan_readers.py::test_a_plan_with_a_bad_byte_gives_one_finding_that_names_it`; fixes `.hooks/plan_parent.py`, `.hooks/plans.py`, `.hooks/change_size.py`, `.hooks/plan_runs.py`, `.hooks/plan_tests.py`, `.hooks/plan_progress.py`
 - [x] A table of fence forms gives the lines outside code blocks → `tests/test_plan_readers.py::test_each_fence_form_gives_the_lines_outside_code`
-- [x] Regression: Decision, Review declined, Controls and section readers skip the lines of a code block → `tests/test_plan_readers.py::test_every_plan_line_reader_skips_code_blocks`; fixes `.hooks/plan_parent.py`, `.hooks/plans.py`, `.hooks/decision_lines.py`, `.hooks/plan_texts.py`, `.hooks/plan_controls.py`, `.hooks/plan_runs.py`, `.hooks/plan_tests.py`
+- [x] Decision, Review declined, Controls and section readers skip the lines of a code block → `tests/test_plan_readers.py::test_every_plan_line_reader_skips_code_blocks`
 - [x] No other plan reader holds a fence mark of its own → `tests/test_plan_readers.py::test_no_other_plan_reader_holds_a_fence_mark`
-- [x] Regression: A row mark inside another row is refused in a changed plan → `tests/test_plan_readers.py::test_a_row_inside_a_row_is_refused`; fixes `.hooks/plan_tests.py`, `.hooks/plan_runs.py`
-- [x] Regression: A Ready parent is checked when a step that named it at the base is gone or no longer names it → `tests/test_plan_readers.py::test_a_parent_is_checked_when_a_step_leaves_it`; fixes `.hooks/plan_progress.py`
-- [x] Regression: A stale test reference of an unchanged plan and a missing parent tick are both printed in one run → `tests/test_plan_readers.py::test_a_stale_reference_and_a_missing_tick_are_printed_together`; fixes `.hooks/plan_tests.py`
+- [x] A row mark inside another row is refused in a changed plan → `tests/test_plan_readers.py::test_a_row_inside_a_row_is_refused`
+- [x] A Ready parent is checked when a step that named it at the base is gone or no longer names it → `tests/test_plan_readers.py::test_a_parent_is_checked_when_a_step_leaves_it`
+- [x] A stale test reference of an unchanged plan and a missing parent tick are both printed in one run → `tests/test_plan_readers.py::test_a_stale_reference_and_a_missing_tick_are_printed_together`
 - [x] Regression: The refusal of an example of a read route says how to write the example → `tests/test_plan_readers.py::test_an_example_of_a_read_route_says_how_to_write_it`; fixes `.hooks/ui_plan_owner.py`
 - [x] Regression: A read page with a query or a fragment is accepted → `tests/test_plan_readers.py::test_a_query_or_fragment_of_a_read_page_is_read`; fixes `.hooks/ui_plan_owner.py`
 - [x] Regression: A mixed brace form is refused with the file that it misses → `tests/test_plan_readers.py::test_a_mixed_brace_form_names_the_missed_file`; fixes `.hooks/ui_plan_owner.py`
 - [x] Regression: A brace word that starts with a group is refused → `tests/test_plan_readers.py::test_a_brace_word_that_starts_with_a_group_is_refused`; fixes `.hooks/ui_plan_owner.py`
-- [x] Regression: A Draft check prints the problems of the Draft plan and passes → `tests/test_plan_readers.py::test_a_draft_check_prints_the_problems_and_passes`; fixes `.hooks/plan_parent.py`
-- [x] Regression: The Draft notice shows each item of a Blockers list → `tests/test_plan_readers.py::test_the_draft_notice_shows_each_blocker`; fixes `.hooks/plan_parent.py`
-- [x] Regression: A mockup whose newest look verdict has a counted Fail is refused → `tests/test_plan_readers.py::test_a_mockup_with_a_counted_fail_is_not_looked_at`; fixes `.hooks/plan_controls.py`
+- [x] A Draft check prints the problems of the Draft plan and passes → `tests/test_plan_readers.py::test_a_draft_check_prints_the_problems_and_passes`
+- [x] The Draft notice shows each item of a Blockers list → `tests/test_plan_readers.py::test_the_draft_notice_shows_each_blocker`
+- [x] A mockup whose newest look verdict has a counted Fail is refused → `tests/test_plan_readers.py::test_a_mockup_with_a_counted_fail_is_not_looked_at`
 - [x] A look record that a removed worktree wrote still counts → `tests/test_plan_readers.py::test_a_look_record_outlives_its_worktree`
 - [x] Regression: A row that starts Regression: Logic: is a logic row and a regression row → `tests/test_plan_readers.py::test_regression_logic_is_a_logic_row`; fixes `.hooks/plan_e2e.py`
 - [x] A changed Ready plan with a screen change needs the role and job table → `tests/test_plan_readers.py::test_a_screen_plan_needs_each_role_job_and_proof_row`
