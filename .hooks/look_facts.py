@@ -585,6 +585,18 @@ def _centred(element: str, measured: dict[str, object]) -> tuple[bool, str] | No
     return True, f"text-align {held[0].get('align')}, not centred in its parent"
 
 
+def true_centred(element: str, claim: str, measured: dict[str, object]) -> bool:
+    """A centred claim that every measured text of the element confirms. It names no measured fault, so only the reviewer's reading stands behind it."""
+    if claimed_state("align", claim) != "centred":
+        return False
+    held = [
+        row["centred"]
+        for row in _held(measured, "texts", _at, element)
+        if isinstance(row.get("centred"), bool)
+    ]
+    return bool(held) and all(held)
+
+
 def _touch(element: str, measured: dict[str, object]) -> tuple[bool, str] | None:
     """A touch claim is disproved by a measured gap above 0; a measured gap of 0 leaves the item with the reviewer."""
     held = [
