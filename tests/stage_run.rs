@@ -962,6 +962,8 @@ fn a_push_prints_the_request_its_run_its_archives_and_a_line_for_each_job()
             "key js-test: no record, the job of a request run is not read".to_owned(),
             format!("gap {head} js-lint jobs.jobs[].name"),
             format!("gap {head} js-test jobs.jobs[].name"),
+            format!("proof: check is not covered, {PROOF}"),
+            format!("proof: verify is not covered, {PROOF}"),
         ]
     );
     let pushed = &repo.pushed;
@@ -1347,6 +1349,7 @@ fn many_runs_attempts_and_archives_make_two_downloads_and_nine_calls() -> Result
         "job js-lint: run no-prior".to_owned(),
         "key js-lint: no record, the job of a request run is not read".to_owned(),
         format!("gap {head} js-lint jobs.jobs[].name"),
+        format!("proof: check is not covered, {PROOF}"),
     ]);
     assert_eq!(lines, want);
     assert_eq!(
@@ -4778,6 +4781,13 @@ fn six_jobs_world(repo: &Repo, left_out: &[&str]) -> Result<World, Box<dyn Error
     Ok(world)
 }
 
+fn lines_with(lines: &[String], start: &str) -> Vec<String> {
+    let found = lines.iter().filter(|line| line.starts_with(start));
+    found.cloned().collect()
+}
+
+const PROOF: &str = "though the merged request was up to date, changed the project and passed";
+
 #[test]
 fn a_part_is_covered_only_when_its_list_is_not_empty_and_each_of_its_jobs_is_covered()
 -> Result<(), Box<dyn Error>> {
@@ -4872,6 +4882,91 @@ fn a_part_is_covered_only_when_its_list_is_not_empty_and_each_of_its_jobs_is_cov
     let push = push_of(&repo, &repo.forced, Some(&repo.before))?;
     let (_, _, parts) = told_in(&repo, whole()?, &push, Some(SIX.to_vec()), &repo.root)?;
     assert_eq!(parts, Parts::default(), "a forced push");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+#[test]
+fn an_uncovered_part_after_a_fresh_passed_request_that_changed_the_project_prints_its_proof_line()
+-> Result<(), Box<dyn Error>> {
+    let repo = repo("stage-run-proof")?;
+    let push = push_of(&repo, &repo.pushed, Some(&repo.before))?;
+    let said = |part: &str| format!("proof: {part} is not covered, {PROOF}");
+    let lacking = || six_jobs_world(&repo, &["js-lint", "js-test"]);
+    let edited = |edit: fn(&mut World)| -> Result<World, Box<dyn Error>> {
+        let mut world = lacking()?;
+        edit(&mut world);
+        Ok(world)
+    };
+    let six = || Some(SIX.to_vec());
+    let rows = [
+        ("covered", six_jobs_world(&repo, &[])?, six(), vec![]),
+        (
+            "both parts run",
+            lacking()?,
+            six(),
+            vec![said("check"), said("verify")],
+        ),
+        (
+            "one part has no job",
+            lacking()?,
+            Some(vec!["js-lint"]),
+            vec![said("check")],
+        ),
+        (
+            "the project did not change",
+            lacking()?,
+            Some(Vec::new()),
+            vec![],
+        ),
+        ("the list is not read", lacking()?, None, vec![]),
+        (
+            "the request failed",
+            edited(|world| {
+                if let Some(runs) = world.runs.as_mut() {
+                    runs["workflow_runs"][0]["conclusion"] = json!("failure");
+                }
+            })?,
+            six(),
+            vec![],
+        ),
+        (
+            "the request was behind",
+            edited(|world| {
+                if let Some(compare) = world.compare.as_mut() {
+                    compare["behind_by"] = json!(1);
+                }
+            })?,
+            six(),
+            vec![],
+        ),
+        (
+            "the request started from another commit",
+            edited(|world| {
+                if let Some(compare) = world.compare.as_mut() {
+                    compare["merge_base_commit"]["sha"] = json!(A40);
+                }
+            })?,
+            six(),
+            vec![],
+        ),
+        (
+            "no request is merged",
+            edited(|world| world.pulls = Some(json!([])))?,
+            six(),
+            vec![],
+        ),
+    ];
+    let mut wrong = Vec::new();
+    for (case, world, listed, want) in rows {
+        let (lines, _) = reported_in(&repo, world, &push, listed, &repo.root)?;
+        if lines_with(&lines, "proof: ") != want {
+            wrong.push(format!("{case}: got {lines:#?}, want {want:?}"));
+        }
+    }
+    let forced = push_of(&repo, &repo.forced, Some(&repo.before))?;
+    let (lines, _) = reported_in(&repo, lacking()?, &forced, six(), &repo.root)?;
+    assert_eq!(lines_with(&lines, "proof: "), Vec::<String>::new());
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     Ok(())
 }
