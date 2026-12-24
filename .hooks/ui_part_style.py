@@ -50,6 +50,14 @@ TAG_TOKEN = re.compile(
     rf"{QUOTED}|(?P<open>\{{)|(?P<close>\}})|(?<![\w:-])(?P<class>class(?:Name)?)\s*="
 )
 OPEN_BRACE = re.compile(r"\s*\{\s*")
+BRACES = r"\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}"
+PARENS = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
+CLASS_PLACE = re.compile(
+    rf"\bclass(?:Name|List)?\s*=\s*(?:\"[^\"]*\"|'[^']*'|{BRACES}|[\w-]+)"
+    rf"|\b(?:cn|cx|clsx|cva|classNames|classnames|twMerge){PARENS}|\bclass:[\w-]+"
+)
+NAME = re.compile(r"[\w-]+")
+BASE_CLASS = re.compile(r"(?<![\w&)\]-])\.([A-Za-z_][\w-]*)")
 PART_TAG = re.compile(r"<([A-Z]\w*)")
 PART_STEP = (
     "Add a kind to the part in its own file, or use a kind that the part has. "
@@ -72,10 +80,11 @@ class Block:
 
 @dataclass
 class Parts:
-    """The library parts of one package: the classes that each part file holds, and the parts by name and file."""
+    """The library parts of one package: the parts by file, the classes that each part file holds, and those of them in a class attribute or call."""
 
     named: dict[str, str] = field(default_factory=dict)
     classes: dict[str, set[str]] = field(default_factory=dict)
+    placed: dict[str, set[str]] = field(default_factory=dict)
     texts: list[str] = field(default_factory=list)
 
 
@@ -142,6 +151,11 @@ def string_words(text: str) -> set[str]:
     return {word for hit in STRING_TOKEN.finditer(text) for word in words(hit[2])}
 
 
+def class_words(text: str) -> set[str]:
+    """Each word in a class attribute or a class call: also an object key, a string over several lines and a value with no quotes."""
+    return {word for hit in CLASS_PLACE.finditer(text) for word in NAME.findall(hit[0])}
+
+
 def own_classes(head: str) -> frozenset[str]:
     """The literal class names that an opening tag itself carries, not those of a tag inside one of its values."""
     depth = 0
@@ -181,6 +195,7 @@ def package_parts(
             code = without_block_comments(text)
             literal = {w for hit in CLASS_STRING.finditer(code) for w in words(hit[2])}
             parts.classes[name] = literal | (string_words(code) & styled)
+            parts.placed[name] = parts.classes[name] & class_words(code)
     return found
 
 
@@ -261,6 +276,15 @@ def root_switch(outer: list[str], on_root: set[str]) -> str | None:
     return None
 
 
+def class_file(classes: set[str], parts: Parts) -> str | None:
+    """The part file that holds all these classes; one that uses them as classes comes before one that holds the words in another string."""
+    for held in (parts.placed, parts.classes):
+        for file, own in held.items():
+            if classes <= own:
+                return file
+    return None
+
+
 def changed_part(
     classes: set[str],
     parts: Parts,
@@ -272,9 +296,8 @@ def changed_part(
         own = parts.classes.get(file, set())
         if any(classes & tag and classes <= tag | own for tag in tags):
             return part, file
-    for file, own in parts.classes.items():
-        if classes <= own and classes & owned:
-            return parts.named[file], file
+    if classes & owned and (file := class_file(classes, parts)):
+        return parts.named[file], file
     return None
 
 
@@ -316,10 +339,8 @@ def painted_parts(
         classes = classes_of(last)
         if not classes or classes & used or not (label := root_switch(outer, on_root)):
             continue
-        for file, own in parts.classes.items():
-            if classes <= own:
-                found[label] = file
-                break
+        if file := class_file(classes, parts):
+            found[label] = file
     return found
 
 
@@ -354,10 +375,14 @@ def package_findings(
     screens: dict[str, str],
     no_screens: set[str],
     parts: Parts,
-    styled: set[str],
+    based: set[str],
 ) -> list[str]:
-    """The findings of one package. `styled` holds the classes of the library stylesheets, and `no_screens` the files that no page stylesheet reaches."""
-    used = {word for text in screens.values() for word in string_words(text)}
+    """The findings of one package. `based` holds the classes that begin a selector part in a library stylesheet, not a state such as `.active` in `.tab.active`, and `no_screens` the files that no page stylesheet reaches."""
+    used = {
+        word
+        for text in screens.values()
+        for word in string_words(text) | class_words(text)
+    }
     given: dict[tuple[str, str], set[frozenset[str]]] = {}
     for name, text in screens.items():
         if name in no_screens:
@@ -366,7 +391,7 @@ def package_findings(
             given.setdefault(part, set()).update(tags)
     found: list[str] = []
     for name in page_sheets:
-        found += page_findings(name, sheets[name], parts, given, styled - used)
+        found += page_findings(name, sheets[name], parts, given, based - used)
     on_root = root_names([*screens.values(), *parts.texts])
     return found + switch_findings(sheets, on_root, parts, used)
 
@@ -392,6 +417,12 @@ def part_style_findings(
         return []
     plain = {name: texts[name] for name in names if ".module." not in name}
     styled = exposed_layout_classes(plain, library)
+    based = {
+        word
+        for name, text in plain.items()
+        if inside(name, library) and name.endswith(STYLE_SUFFIXES)
+        for word in BASE_CLASS.findall(text)
+    }
     parts_of = package_parts(root, texts, names, library, styled)
     return [
         line
@@ -403,6 +434,6 @@ def part_style_findings(
             screens.get(package, {}),
             exempt_files,
             parts_of[package],
-            styled,
+            based,
         )
     ]
