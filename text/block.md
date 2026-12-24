@@ -2,7 +2,7 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 A workspace is a root package.json whose workspaces field finds a package, or with source and no such field. A Dart app is a root pubspec.yaml without package.json. decide, merge and batch need GITHUB_TOKEN.
 
 - `hard-eng install`: writes this block and hooks.
-- `hard-eng check --base <commit>`: turn-end check. In a workspace with installed packages and a tsconfig.json in each TypeScript package reached: format, lint, types, switch-offs, rules. In a Dart app: dart analyze. Else: rules.
+- `hard-eng check --base <commit>`: turn-end check. In a workspace with installed packages and a tsconfig.json in each TypeScript package reached: format, lint, types, switch-offs, rules, dead code. In a Dart app: dart analyze. Else: rules.
 - `hard-eng verify --base <commit>`: in a workspace with installed packages: tests the reached packages.
 - `hard-eng format --base <commit>`: in a workspace: formats changed JS/TS.
 - `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges a criteria file. Moments: plan, verify (with regression tests).

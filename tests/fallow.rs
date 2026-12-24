@@ -352,6 +352,36 @@ fn a_project_with_nothing_to_install_needs_no_packages_folder() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_class_member_is_unused_only_when_no_file_reads_its_name() -> Fine {
+    let folder = TempFolder::create("fallow-member")?;
+    let root = folder.path();
+    let manifest = r#"{ "name": "alone", "main": "index.js" }"#;
+    write(root, "package.json", manifest)?;
+    let start = "import { Box } from \"./box.js\";\nimport { empty } from \"./empty.js\";\n\nempty(new Box());\n";
+    write(root, "index.js", start)?;
+    let class = "export class Box {\n  drop() {\n    return 1;\n  }\n  dropAll() {\n    return 2;\n  }\n}\n";
+    write(root, "box.js", class)?;
+    let judge = |body: &str| -> Result<Named, Box<dyn Error>> {
+        let empty = format!("export function empty(box) {{\n  {body}\n}}\n");
+        write(root, "empty.js", &empty)?;
+        let files = ["index.js", "box.js", "empty.js"].map(str::to_owned).into();
+        let start = |mut command: Command| command.output();
+        named(run(
+            &tool("fallow")?,
+            root,
+            &files,
+            &BTreeSet::new(),
+            start,
+        )?)
+    };
+    let member = |line| place("box.js", Some(line), "fallow/unused-class-member");
+    assert_eq!(judge("box.drop();\n  box?.dropAll();")?, []);
+    assert_eq!(judge("box.dropAll();")?, [member(2)]);
+    assert_eq!(judge("console.log(box);")?, [member(2), member(5)]);
+    Ok(())
+}
+
 fn reports() -> (Value, Value, Value) {
     let part = |results: Value| json!({ "tool": { "driver": { "name": "fallow", "version": VERSION } }, "results": results });
     let finding = json!({ "ruleId": "fallow/unused-export", "message": { "text": "x" }, "locations": [{ "physicalLocation": {
