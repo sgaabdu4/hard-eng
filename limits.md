@@ -795,6 +795,21 @@ The others have limits:
   - A missing value in the settings of an environment. Nine projects have such files, and no value is missing in one. The other 20 have none, and nothing here asks for them.
 - `verify` runs no Playwright test. It finds one by its import of `test`, directly or by relative paths. A test that gets `test` through a path alias or another workspace package still goes to Bun, which fails on it. A helper of browser tests, such as a page object, still needs covered lines.
 
+## Limits of the old findings
+
+- `check` does not ask for the old findings yet. `hard-eng old` only tells the numbers, and no gate refuses a request that clears too little.
+- Nothing stops a person who edits `hard-eng.old.json` in a commit of the base branch. `old --base` compares the present file only with that of the base commit.
+- `old count` must be run by the person or the agent of the request. When nobody runs it, the allowed count stays as it is.
+- A rule that a later version of the program brings has no first count. Its findings are then named as not old, and no command adds an entry for it.
+- A new build of the program or another pin of a tool makes each stored run a miss. The base commit and the present files each need a new run of `whole`.
+- The stored findings are on one machine. Another machine needs its own runs.
+- The key does not name what Git ignores, such as the installed packages, nor the Dart SDK, the list of known faults and the settings of the machine. The newest finished run of the same files counts. An import that finds no module counts as any other finding, so install the packages first.
+- The count is that of the parts that `whole` judged. A file that a job reads only in part counts with the findings that were told.
+- A finding with no line, such as one of the format, is named by its whole file. Any edit of that file then shows as one finding gone and one new. The count of the rule stays true.
+- `--base` compares with the commit where the branch started. When the base has later commits, a line says so, and their numbers need the branch brought up to date. When the branch and its base share more than one such commit, the named commit itself is taken, and no line says that the branch is behind.
+- A line ends only at a line feed. A tool that counts other characters as line ends can name another line of such a file. The finding still counts once.
+- Nothing removes an old entry from the store.
+
 ## Limits of the setup
 
 - `setup` formats JavaScript and TypeScript files and sets type settings. In a standalone Dart app it does neither.
