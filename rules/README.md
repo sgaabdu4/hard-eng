@@ -240,7 +240,9 @@ with a recorded review count as classified. Proposed and unknown rows
 fail the sweep. A stale row or a changed set of rulings also fails.
 
 The manifest and its adjacent gzip file store the input and tool
-digests and the two ordered outputs. The gate compares the current
+digests and the two ordered outputs. Of `Cargo.lock` only the packages
+count that the engine sources or `build.rs` name, with all packages below them.
+Another package needs no new snapshot. The gate compares the current
 engine with each stored answer, including duplicates and partial
 state, then compares the two sides again. Keep both files together.
 Review the full texts and results before updating the ruling receipt.
