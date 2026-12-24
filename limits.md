@@ -915,7 +915,7 @@ The others have limits:
 - Only the base branch counts. A worktree that is merged into another long branch stays.
 - After a squash or rebase merge, a later commit on the base that changes the same lines can make the join differ or conflict. The worktree then stays.
 - A merge commit or a fast-forward keeps the commits in the history of the base, so such a worktree goes also after a revert. Commits that change nothing together, such as a change and its revert, or an empty commit, count as work that the base holds.
-- A commit that a detached worktree made and then left is on no branch. After the removal no log of the worktree names it.
+- A commit that a worktree made and then left, on a detached HEAD or by `git reset --hard`, is on no branch. After the removal no log of the worktree or of the branch names it.
 - Refs and settings of one worktree, such as `refs/worktree/` and `config.worktree`, go with it.
 - A commit of a submodule counts as on `origin` by the branches of its last fetch. A tag does not count, so a submodule at a commit that only a tag holds keeps the worktree.
 - Only containers with the labels of compose are seen. A local stack of another tool and a container of `docker run` stay. A compose project with no container left keeps its volumes. A Docker host that serves several machines can hold a container of another one with the same folder.
