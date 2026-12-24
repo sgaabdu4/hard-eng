@@ -52,7 +52,7 @@ The name is declared at the start of a line of the same file with `function`, `c
 - [x] Regression: A part in one of the two export forms is in the list of parts → `tests/test_ui_export_forms.py::test_a_part_in_an_export_form_is_listed`, fixed in `.hooks/ui_library.py`
 - [x] Logic: A form that is no part or a limit is in no list → `tests/test_ui_export_forms.py::test_a_form_that_is_no_part_is_not_listed`
 - [x] Logic: A new part in one of the two export forms fails with no yes → `tests/test_ui_export_forms.py::test_a_new_part_in_an_export_form_needs_a_yes`
-- [x] Regression: A part of the base with Windows line ends is no new part → `tests/test_ui_export_forms.py::test_a_part_of_the_base_with_windows_line_ends_is_no_new_part`, fixed in `.hooks/ui_exports.py`
+- [x] Logic: A part of the base with Windows line ends is no new part → `tests/test_ui_export_forms.py::test_a_part_of_the_base_with_windows_line_ends_is_no_new_part`
 - [x] Logic: Each export that was a part is still one, in the same place of the list → `tests/test_ui_export_forms.py::test_the_older_forms_keep_their_place`
 - [x] Logic: Two parts of one file each keep their own renders → `tests/test_ui_export_forms.py::test_a_part_that_builds_on_another_in_its_file_is_no_second_one`
 - [x] Logic: The rules file tells the forms → N/A — rule text in `.agents/skills/he/references/ui-source.md`; read the diff.
@@ -79,7 +79,7 @@ N/A — no visual interface changes.
 Result: Passed
 Evidence: On 24 Dec 2026, `tests/test_ui_export_forms.py` gives 74 passed. `check --static` and `check --quick` passed.
 Parts of the base: 12 changes of a base part ran through the rule. Eight ask for no yes, one was the repaired fault, and three are the rare changes in the risks.
-Red first: 55 of 72 rows failed before the fix. The other 17 hold the forms that are no part.
+Red first: 55 of 72 rows failed before the fix. The other 17 hold the forms that are no part. The row for Windows line ends is a Logic row, because the fault was made on this branch and was never on `develop`. It failed in its own commit before the repair.
 Real tool: for the 661 `.tsx`, `.jsx` and `.js` files of ten public projects, the reader and the TypeScript 5 parser give the same exported parts in 660. In the last file, the older inline form matches a line inside a text; this change does not touch that form.
 E2E: N/A — a local command reads source files, no application journey.
 Real service: N/A — no outside service is called.
