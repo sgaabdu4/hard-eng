@@ -4,7 +4,7 @@ use crate::graph;
 use crate::jobs;
 use crate::prepared::{Copies, Digests, Prepared};
 use crate::regression::{BaseFacts, CommitFacts, Run, Runs, State, prove};
-use crate::report::{self, CaseEnd, GroupedCase};
+use crate::report::{self, CaseEnd, Ended};
 use crate::test_calls::{self, Calls};
 use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Tool, has_modules_folder};
@@ -218,7 +218,7 @@ pub(crate) struct Answer {
     pub(crate) copies: Digests,
 }
 
-type Seen = Result<Vec<GroupedCase>, Stop>;
+type Seen = Result<Vec<Ended>, Stop>;
 
 #[derive(Clone)]
 enum Stop {
@@ -349,13 +349,13 @@ fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
     }
 }
 
-fn run_of(name: &str, cases: &[GroupedCase]) -> Result<Run, String> {
-    let ends_of = |is_named: &dyn Fn(&GroupedCase) -> bool| -> Vec<&CaseEnd> {
+fn run_of(name: &str, cases: &[Ended]) -> Result<Run, String> {
+    let ends_of = |is_named: &dyn Fn(&Ended) -> bool| -> Vec<&CaseEnd> {
         let named = cases.iter().filter(|case| is_named(case));
         named.map(|case| &case.end).collect()
     };
     let ends = ends_of(&|case| {
-        case.title == name || test_calls::in_groups(&case.groups, &case.title) == name
+        case.name == name || test_calls::in_groups(&case.groups, &case.name) == name
     });
     let failed = |end: &CaseEnd| matches!(end, CaseEnd::Failed(_));
     match ends.as_slice() {
@@ -441,5 +441,5 @@ fn run_file(
         }
         Err(error) => return Err(work::io(error)),
     };
-    Ok(report::grouped_cases(&text).map_err(|_| Stop::NoReport))
+    Ok(report::junit_ended(&text).map_err(|_| Stop::NoReport))
 }
