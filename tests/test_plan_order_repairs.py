@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from textwrap import indent
 
 import pytest
 import regression_red
@@ -346,6 +347,188 @@ def test_a_copy_of_a_test_for_another_file_is_a_new_test(
     )
     said = refusal("test_tax", copied, fixed, NEW)
     assert verdicts(repository, base, monkeypatch) == (said, said, [])
+
+
+TITLED = {
+    "typescript": (
+        "tests/a.test.ts",
+        "tests/b.test.ts",
+        'test(\n  "NAME",\n  () => {\n    expect(1).toBe(1);\n  },\n);\n',
+    ),
+    "dart": (
+        "test/a_test.dart",
+        "test/b_test.dart",
+        "void main() {\n  test(\n    'NAME',\n    () {\n      expect(1, 1);\n    },\n  );\n}\n",
+    ),
+}
+
+
+def move_after_fix(
+    root: Path, old: str, new: str, name: str, start: str, left: str, moved: str
+) -> tuple[str, str]:
+    """A base with the test and its row, then the fix, then a commit that writes both test files and the row's new path; the base and the refusal of that late test."""
+    row = {PLAN: fix_plan(moved_row(old, name))}
+    base = steps(root, {FIX: "TOTAL = 0\n", old: start, **row})[0]
+    move = {old: left, new: moved, PLAN: fix_plan(moved_row(new, name))}
+    fixed, late = steps(root, {FIX: "TOTAL = 1\n"}, move)
+    return base, refusal(name, late, fixed, new)
+
+
+@pytest.mark.parametrize("language", list(TITLED))
+def test_a_test_with_a_bracket_in_its_title_that_the_old_file_keeps_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, language: str
+) -> None:
+    old, new, text = TITLED[language]
+    name = "returns [] for no input"
+    body = text.replace("NAME", name)
+    base, said = move_after_fix(repository, old, new, name, body, body, f"{body}\n")
+    full, push, replays = verdicts(repository, base, monkeypatch)
+    # The push check shows a name up to its first bracket.
+    assert (full, push, replays) == (said, said.replace(name, "returns "), [])
+
+
+@pytest.mark.parametrize(
+    ("language", "call"),
+    [
+        ("typescript", "test.failing("),
+        ("typescript", "test.skipIf(true)("),
+        ("typescript", "test.each([1])("),
+        ("dart", "testWidgets("),
+    ],
+)
+def test_a_test_whose_call_changes_before_its_title_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, language: str, call: str
+) -> None:
+    old, new, text = TITLED[language]
+    body = text.replace("NAME", "adds")
+    moved = body.replace("test(", call)
+    base, said = move_after_fix(repository, old, new, "adds", body, "\n", moved)
+    assert verdicts(repository, base, monkeypatch) == (said, said, [])
+
+
+AFTER = {
+    "comment": "// the other sums\n",
+    "helper": "function helper() {\n  return 1;\n}\n",
+    "hook": "afterAll(() => {\n  stop();\n});\n",
+}
+
+
+@pytest.mark.parametrize("after", list(AFTER))
+@pytest.mark.parametrize("language", list(TITLED))
+def test_a_test_that_moves_without_the_code_after_it_is_no_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, language: str, after: str
+) -> None:
+    old, new, text = TITLED[language]
+    body = text.replace("NAME", "adds")
+    end = body.rindex(");") + 3
+    start = body[:end] + AFTER[after] + body[end:]
+    base, _ = move_after_fix(repository, old, new, "adds", start, AFTER[after], body)
+    assert verdicts(repository, base, monkeypatch) == ("", "", [])
+
+
+NO_END = {
+    "a bracket that does not match": ("typescript", "expect(1]"),
+    "a string that ends at no quote": ("typescript", "<p>Don't</p>"),
+    "a raw string that ends at no quote": ("dart", "expect(r'a, 1)"),
+    "a comment with no end": ("dart", "/* expect(1, 1)"),
+}
+
+
+@pytest.mark.parametrize("case", list(NO_END))
+def test_a_test_whose_call_has_no_clear_end_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    language, words = NO_END[case]
+    old, new, text = TITLED[language]
+    body = text.replace("NAME", "adds").replace("expect(1", f"{words};\n expect(1")
+    base, said = move_after_fix(repository, old, new, "adds", body, "\n", body)
+    assert verdicts(repository, base, monkeypatch) == (said, said, [])
+
+
+@pytest.mark.parametrize(
+    ("language", "words"),
+    [
+        (
+            "typescript",
+            "log(`a ) ${b(`c ) ${d}`)} \\` (`, /[)]\\//, ')', \"it's )\"); // )",
+        ),
+        (
+            "dart",
+            "log('a ) ${b('c )')} (', r'\\', \"\"\"it's \" )\"\"\", ')'); /* ) */",
+        ),
+    ],
+)
+def test_a_moved_test_is_compared_to_the_end_of_its_call(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, language: str, words: str
+) -> None:
+    old, new, text = TITLED[language]
+    body = text.replace("NAME", "adds").replace("expect(1", f"{words}\n expect(1")
+    changed = body.replace("expect(1", "expect(2")
+    base, said = move_after_fix(repository, old, new, "adds", body, "\n", body)
+    assert verdicts(repository, base, monkeypatch) == ("", "", [])
+    steps(repository, {new: changed})
+    assert verdicts(repository, base, monkeypatch) == (said, said, [])
+
+
+TWICE = {
+    "in the new file": (TAX, f"{TAX}\n\n{TAX.replace('True', '2 == 2')}"),
+    "in the old file": (f"{TAX}\n\n{TAX.replace('True', '2 == 2')}", TAX),
+    "below an if": (TAX, f"{TAX}\n\nif True:\n    def test_tax(): ...\n"),
+    "by an assignment": (TAX, f"{TAX}\n\ntest_tax = None\n"),
+}
+
+
+@pytest.mark.parametrize("in_class", [False, True])
+@pytest.mark.parametrize("case", list(TWICE))
+def test_a_python_test_that_a_file_defines_twice_is_a_new_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str, in_class: bool
+) -> None:
+    name = "TestTax::test_tax" if in_class else "test_tax"
+    before, after = (
+        "class TestTax:\n" + indent(text, "    ") if in_class else text
+        for text in TWICE[case]
+    )
+    base, said = move_after_fix(repository, OLD, NEW, name, before, "\n", after)
+    push = said.replace(name, "test_tax")
+    assert verdicts(repository, base, monkeypatch) == (said, push, [])
+
+
+@pytest.mark.parametrize("case", ["a row in order", "a row of an old test"])
+def test_the_push_path_judges_only_the_late_rows_of_a_repaired_test(
+    repository: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    tests = "class TestA:\n    def test_two(self):\n        assert True\n"
+    if case == "a row in order":
+        start, node = {FIX: "0\n", FEE: "0\n"}, "test_two"
+        rows = [
+            SECOND.replace(FIX, FEE),
+            SECOND.replace(f"`{FIX}`", f"`{FIX}` `{FEE}`"),
+        ]
+        first, more = fix_plan(), TAX + TWO
+    else:
+        node = "TestB::test_two"
+        held = SECOND.replace("test_two", "TestA::test_two")
+        first = fix_plan(f"{REGRESSION}\n{held}")
+        start = {FIX: "0\n", OLD: tests, PLAN: fix_plan(held.replace(TEST, OLD))}
+        first = first.replace(f"{TEST}::TestA", f"{OLD}::TestA")
+        rows = [
+            held.replace(TEST, OLD),
+            SECOND.replace(f"{TEST}::test_two", f"{OLD}::{node}"),
+        ]
+        more = f"{tests}\n\n{tests.replace('TestA', 'TestB')}"
+    base = steps(repository, start)[0]
+    where = TEST if case == "a row in order" else OLD
+    made = steps(
+        repository,
+        {PLAN: first},
+        {TEST: TAX},
+        {FIX: "1\n"},
+        {PLAN: fix_plan("\n".join([REGRESSION, *rows])), where: more},
+        {FIX: "2\n", FEE: "1\n"},
+    )
+    full, push, replays = verdicts(repository, base, monkeypatch)
+    assert (full, push) == ("", "")
+    assert set(replays) == {("test_tax", made[2]), (node, made[4])}
 
 
 def calc_start(root: Path) -> str:
