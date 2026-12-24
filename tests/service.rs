@@ -726,9 +726,15 @@ fn the_command_refuses_what_it_cannot_run() -> Tested {
     project
         .service("shown")?
         .says(1, &["is not a service row", "Next step:"]);
-    project
-        .service("orders")?
-        .says(1, &[TOOL, "Next step:", "agent client"]);
+    project.service("orders")?.says(
+        1,
+        &[
+            TOOL,
+            "Next step:",
+            "agent client",
+            "the folder that holds this row",
+        ],
+    );
     project.write(&[(LIB, "changed and not committed")])?;
     project.service("pay")?.says(
         1,
@@ -977,5 +983,121 @@ await Bun.write(report, JSON.stringify([{ call: `mode ${mode}`, status: 1, ok: t
     let project = Project::new("service-report-folder", &[script_row("pay")])?;
     project.commit(&[(SCRIPT, script)])?;
     project.service("pay")?.says(0, &["passed", "mode 700"]);
+    Ok(())
+}
+
+/// A script that loads `live/other.cjs` in the given way and reports the value.
+fn loading(load: &str) -> String {
+    format!(
+        "{load}\nawait Bun.write(process.env.HARD_ENG_SERVICE_REPORT!, JSON.stringify([{{ call: `value ${{value}}`, status: 1, ok: true }}]));\n"
+    )
+}
+
+/// A passed run of the script, then another content of `live/other.cjs` in a later commit.
+fn after_a_change_of_the_loaded_file(name: &str, load: &str) -> Result<Told, Box<dyn Error>> {
+    let project = Project::new(name, &[script_row("pay")])?;
+    let script = loading(load);
+    project.commit(&[
+        (SCRIPT, script.as_str()),
+        ("live/other.cjs", "module.exports = { value: 1 };\n"),
+    ])?;
+    project.service("pay")?.says(0, &["passed", "value 1"]);
+    project.verify()?.says(0, &["verified 1 rows"]);
+    project.commit(&[("live/other.cjs", "module.exports = { value: 2 };\n")])?;
+    project.verify()
+}
+
+#[test]
+fn a_file_that_a_script_loads_through_another_form_of_require_makes_the_record_stale() -> Tested {
+    let forms = [
+        (
+            "create",
+            "import { createRequire } from \"node:module\";\nconst load = createRequire(import.meta.url);\nconst { value } = load(\"./other.cjs\");",
+        ),
+        (
+            "namespace",
+            "import * as tools from \"node:module\";\nconst { value } = tools[\"createRequire\"](import.meta.url)(\"./other.cjs\");",
+        ),
+        (
+            "meta",
+            "const { value } = import.meta.require(\"./other.cjs\");",
+        ),
+        (
+            "module",
+            "const { value } = module.require(\"./other.cjs\");",
+        ),
+        (
+            "alias",
+            "const load = require;\nconst { value } = load(\"./other.cjs\");",
+        ),
+        (
+            "taken",
+            "const { require: load } = module;\nconst { value } = load(\"./other.cjs\");",
+        ),
+    ];
+    for (name, load) in forms {
+        let told = after_a_change_of_the_loaded_file(&format!("service-load-{name}"), load)?;
+        told.says(
+            1,
+            &[
+                "is stale",
+                "the imports of live/create-order.ts cannot be followed",
+            ],
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_require_that_loads_nothing_else_is_followed_to_its_file() -> Tested {
+    let load = "declare const require: any;\nconst options = { require: true };\nif (typeof require === \"function\" && require.main === module) String(options.constructor);\nconst where = require.resolve(\"./other.cjs\");\nconst { value } = require(\"./other.cjs\");";
+    let told = after_a_change_of_the_loaded_file("service-load-plain", load)?;
+    told.says(1, &["is stale", "live/other.cjs changed"]);
+
+    let project = Project::new("service-load-unrelated", &[script_row("pay")])?;
+    project.commit(&[
+        (SCRIPT, loading(load).as_str()),
+        ("live/other.cjs", "module.exports = { value: 1 };\n"),
+    ])?;
+    project.service("pay")?.says(0, &["passed"]);
+    project.commit(&[("notes/unrelated.md", "late\n")])?;
+    project.verify()?.says(0, &["verified 1 rows"]);
+    Ok(())
+}
+
+#[test]
+fn a_new_ignored_file_that_an_import_can_mean_makes_the_record_stale() -> Tested {
+    let project = Project::new("service-new-ignored", &[script_row("pay")])?;
+    project.commit(&[(".gitignore", "*.tsx\nnotes/\n")])?;
+    project.service("pay")?.says(0, &["passed"]);
+    project.write(&[("notes/later.ts", "export const n = 1;\n")])?;
+    project.verify()?.says(0, &["verified 1 rows"]);
+
+    let other = "export async function createOrder() { return { call: \"other file\", status: 500, ok: false }; }\n";
+    project.write(&[("live/lib.tsx", other)])?;
+    let stale = project.verify()?;
+    stale.says(1, &["is stale", "live/lib.tsx changed"]);
+    fs::remove_file(project.root.join("live/lib.tsx"))?;
+    project.verify()?.says(0, &["verified 1 rows"]);
+    Ok(())
+}
+
+#[test]
+fn an_import_of_a_folder_follows_the_file_that_its_manifest_names() -> Tested {
+    let project = Project::new("service-folder-main", &[script_row("pay")])?;
+    let script = format!("import {{ cents }} from \"./money\";\nString(cents);\n{RUNS}");
+    project.commit(&[
+        (SCRIPT, script.as_str()),
+        ("live/money/index.ts", "export const cents = 0;\n"),
+        ("live/money/package.json", "{\"main\": \"real.ts\"}\n"),
+        ("live/money/real.ts", "export const cents = 1;\n"),
+    ])?;
+    project.service("pay")?.says(0, &["passed"]);
+    project.commit(&[("notes/unrelated.md", "late\n")])?;
+    project.verify()?.says(0, &["verified 1 rows"]);
+    project.commit(&[("live/money/real.ts", "export const cents = 2;\n")])?;
+    project
+        .verify()?
+        .says(1, &["is stale", "live/money/real.ts changed"]);
     Ok(())
 }
