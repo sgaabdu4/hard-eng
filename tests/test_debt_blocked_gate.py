@@ -163,7 +163,7 @@ class Project:
         (self.root / DEBT_FILE).write_text(mark.text())
         (self.root / SOURCE_FILE).write_text(json.dumps({"revision": revision * 40}))
         self.gates([*FALLOW["command"], CHANGED_FLAG[revision]])
-        commit(self.root, "Update Hard Eng")
+        commit(self.root, "Update Hard Eng to the next release")
         made_up_release(self.monkeypatch, frozenset({"hard-eng.gates.json"}))
         return base
 

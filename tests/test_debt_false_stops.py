@@ -9,12 +9,12 @@ import debt_change
 import plan_hotfix
 import pytest
 import update
-from conftest import commit, git
+from conftest import commit, default_policy, git
 from gate_config import Gate, Group
 from project_files import keeping
 from shipping import ShippingPolicy
 from test_debt import semgrep_gate
-from test_debt_schedule import project, schedules
+from test_debt_schedule import install, project, schedules
 from test_plan_hotfix import (
     FIXED,
     FOLLOW,
@@ -542,3 +542,120 @@ def test_the_debt_rule_reads_the_hotfix_verdict_of_the_plan_check(
         plan_hotfix.hotfix_problem(project, base)
         debt.require_shrink(project, base)
     assert walk.call_count == 1
+
+
+def shipped_from_develop(root: Path, record: bool = True) -> str:
+    """The tip of `main` in a project whose pull requests land in `develop`."""
+    policy = {**default_policy(), "base": "develop"}
+    gates: dict[str, object] = {"packages": [], "shared": [], "shipping": policy}
+    write(root, "hard-eng.gates.json", json.dumps(gates))
+    write(root, "package.json", '{"dependencies": {"left-pad": "1.0.0"}}\n')
+    write(root, FIXED, "x = 0\n")
+    if record:
+        hold(root, {"./lint": TEN})
+    base = commit(root, "app")
+    default_tip(root, base)
+    for name in ("work", "develop"):
+        git(root, "switch", "-qc", name)
+    git(root, "update-ref", "refs/remotes/origin/develop", base)
+    return base
+
+
+def change(root: Path, kind: str) -> None:
+    if kind == "bump":
+        write(root, "package.json", '{"dependencies": {"left-pad": "1.0.1"}}\n')
+        return
+    name, line = {
+        "hotfix": (HOTFIX, plan_hotfix.fields(hotfix(), "Hotfix")[0]),
+        "second hotfix": ("features/second/PLAN.md", '"the second" — chat'),
+    }[kind]
+    named = f"`{FIXED}`, `{debt.DEBT_FILE}`"
+    write(root, name, hotfix(f"Hotfix: {line}").replace(f"`{FIXED}`", named))
+    write(root, FOLLOW, follow_up())
+    write(root, FIXED, f"x = '{kind}'\n")
+
+
+def develop_pr(root: Path, kind: str, left: dict[str, int] = TEN) -> None:
+    """A pull request into `develop` that `adopt` and the check pass, and that counts none."""
+    base = git(root, "rev-parse", "origin/develop")
+    change(root, kind)
+    before = schedules(root)
+    assert adopt(root, LINT, {"./lint": findings(left)}) == 0
+    assert schedules(root) == before
+    commit(root, kind)
+    debt.require_shrink(root, base)
+    git(root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+
+
+def first_record_in_develop(root: Path) -> None:
+    base = git(root, "rev-parse", "HEAD")
+    install(root, "b" * 40)
+    hold(root, {"./lint": TEN})
+    commit(root, "Update Hard Eng")
+    debt.require_shrink(root, base)
+    git(root, "update-ref", "refs/remotes/origin/develop", "HEAD")
+
+
+def ci_run(monkeypatch: pytest.MonkeyPatch, event: str, branch: str) -> None:
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    monkeypatch.setenv("GITHUB_EVENT_NAME", event)
+    name = "GITHUB_REF_NAME" if event == "push" else "GITHUB_BASE_REF"
+    monkeypatch.setenv(name, branch)
+
+
+NINE = dict(list(TEN.items())[1:])
+RELEASES = {
+    "a hotfix that fixes a line, then a bump": (True, ("hotfix", "bump")),
+    "two hotfixes": (True, ("hotfix", "second hotfix")),
+    "a first record, then a hotfix": (False, ("hotfix",)),
+    "a first record, then a bump": (False, ("bump",)),
+}
+
+
+@pytest.mark.parametrize("run", ["local", "pull request", "--no-ff", "--squash"])
+@pytest.mark.parametrize(("record", "kinds"), RELEASES.values(), ids=RELEASES)
+def test_a_release_that_carries_uncounted_changes_counts_no_pr(
+    project: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    record: bool,
+    kinds: tuple[str, ...],
+    run: str,
+) -> None:
+    base = shipped_from_develop(project, record)
+    if not record:
+        first_record_in_develop(project)
+    for kind in kinds:
+        develop_pr(project, kind, NINE if "bump" in kinds else TEN)
+    if run != "local":
+        git(project, "switch", "-q", "main")
+        write(project, "src/main_only.py", "z = 1\n")
+        base = commit(project, "work that only main holds")
+        git(project, "merge", "-q", run if run[0] == "-" else "--no-ff", "develop")
+        if run == "--squash":
+            commit(project, "release")
+        event = "pull_request" if run == "pull request" else "push"
+        ci_run(monkeypatch, event, "main")
+        if event == "push":
+            default_tip(project, git(project, "rev-parse", "HEAD"))
+    for full in (False, True):
+        debt.require_shrink(project, base, full=full)
+
+
+@pytest.mark.parametrize("landing", ["--no-ff", "--squash"])
+def test_the_push_run_of_a_hotfix_that_landed_beside_develop_counts_no_pr(
+    project: Path, monkeypatch: pytest.MonkeyPatch, landing: str
+) -> None:
+    base = shipped_from_develop(project)
+    git(project, "switch", "-q", "work")
+    change(project, "hotfix")
+    commit(project, "hotfix")
+    push_to_main(project, landing)
+    ci_run(monkeypatch, "push", "main")
+    debt.require_shrink(project, base)
+
+
+def test_a_valid_hotfix_that_raises_a_schedule_is_refused(project: Path) -> None:
+    base = hotfix_change(project, "valid")
+    hold(project, {"./lint": TEN}, (20, 0))
+    with pytest.raises(ValueError, match="this PR must bring .* at most 9 lines"):
+        debt.require_shrink(project, base)
