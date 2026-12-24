@@ -5,6 +5,7 @@ use crate::graph::{self, Pick};
 use crate::jobs;
 use crate::key;
 use crate::origin;
+use crate::own_format::Split;
 use crate::own_rules;
 use crate::record::{Evidence, Writer};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
@@ -71,6 +72,7 @@ struct Context<'a> {
     pin: String,
     changes: Vec<Change>,
     lintable: Vec<String>,
+    format: Split,
     pick: Pick,
     head_packages: BTreeSet<String>,
     is_emptied: bool,
@@ -147,6 +149,7 @@ pub(crate) fn run_checks(
         });
     }
     let lintable = work::lintable(&loaded.root, &loaded.changes);
+    let format = Split::of(&loaded.root, &lintable)?;
     let hasher = TreeHasher::new(&loaded.root);
     let tree = hasher
         .hash()
@@ -201,6 +204,7 @@ pub(crate) fn run_checks(
         pin: pinned("bun")?,
         changes,
         lintable,
+        format,
         pick,
         head_packages,
         is_emptied,
@@ -396,6 +400,7 @@ pub(crate) fn run_checks(
             reason.get_or_insert(change);
         }
     }
+    notes.extend(context.format.note());
     let (label, end) = match refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &context.tree),
@@ -574,9 +579,10 @@ impl Context<'_> {
     }
 
     fn reusable(&self, name: &str) -> Option<Result<Reusable, key::Unnamed>> {
+        let files = files_of(name, &self.lintable, &self.format);
         let recipe = recipe(
             name,
-            self.lintable.len(),
+            files.len(),
             &self.pick,
             self.dir.starts_with(&self.root),
         )?;
@@ -595,7 +601,7 @@ impl Context<'_> {
             bun: &hash,
             disk,
             judged: self.judged(disk),
-            files: &self.lintable,
+            files,
         };
         Some(
             key::check(&inputs, name, &recipe.flags, &recipe.rules).map(|named| Reusable {
@@ -727,11 +733,15 @@ fn escaped_output(bytes: &[u8]) -> String {
 
 pub fn format(options: &Options) -> Result<Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
-    let files = work::lintable(&loaded.root, &loaded.changes);
+    let split = Split::of(&loaded.root, &work::lintable(&loaded.root, &loaded.changes))?;
+    let files = &split.judged;
     if files.is_empty() {
+        let mut lines =
+            vec!["hard-eng format: no changed JavaScript or TypeScript file to format".to_owned()];
+        lines.extend(split.note());
         return Ok(Summary {
             passed: true,
-            lines: vec!["hard-eng format: no changed JavaScript or TypeScript file".into()],
+            lines,
         });
     }
     let before: Vec<Option<Vec<u8>>> = files
@@ -739,7 +749,7 @@ pub fn format(options: &Options) -> Result<Summary, CheckError> {
         .map(|file| git::read_project_file(&loaded.root, file))
         .collect();
     let mut command = work::tool_command(&options.tools.bun.path()?, &loaded.root);
-    command.args(format_args("--write", &files));
+    command.args(format_args("--write", files));
     let output = command.output().map_err(|error| {
         CheckError(format!(
             "bun fmt cannot start: {error}. Next step: {INSTALL_STEPS}."
@@ -751,12 +761,14 @@ pub fn format(options: &Options) -> Result<Summary, CheckError> {
         .filter(|(file, before)| git::read_project_file(&loaded.root, file) != **before)
         .count();
     if output.status.success() {
+        let mut lines = vec![format!(
+            "hard-eng format: {changed} files changed ({} files judged)",
+            files.len()
+        )];
+        lines.extend(split.note());
         return Ok(Summary {
             passed: true,
-            lines: vec![format!(
-                "hard-eng format: {changed} files changed ({} files judged)",
-                files.len()
-            )],
+            lines,
         });
     }
     let lines: Vec<String> = [&output.stdout, &output.stderr]
@@ -773,18 +785,30 @@ pub fn format(options: &Options) -> Result<Summary, CheckError> {
 
 fn format_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::FORMAT;
-    let run = exec(context, lease, &format_args(FORMAT_MODE, &context.lintable))?;
+    let files = &context.format.judged;
     let evidence = context.dir.join(FORMAT_REPORT);
+    if files.is_empty() {
+        let why = context.format.note().unwrap_or_default();
+        fs::write(&evidence, format!("{why}\n")).map_err(io)?;
+        return Ok(Job {
+            name: NAME,
+            outcome: Outcome::Pass,
+            skipped: false,
+            inputs: identity(&context.root, NAME, &[why], &context.format.left),
+            evidence,
+        });
+    }
+    let run = exec(context, lease, &format_args(FORMAT_MODE, files))?;
     fs::write(&evidence, [run.stdout, run.stderr].concat()).map_err(io)?;
     Ok(Job {
         name: NAME,
-        outcome: report::read(&Format::BunFmt(context.lintable.len()), run.code, &evidence),
+        outcome: report::read(&Format::BunFmt(files.len()), run.code, &evidence),
         skipped: false,
         inputs: identity(
             &context.root,
             NAME,
             &[FORMAT_ARGS.join(" "), context.pin.clone()],
-            &context.lintable,
+            files,
         ),
         evidence,
     })
@@ -853,6 +877,14 @@ fn recipe(name: &str, count: usize, pick: &Pick, inside: bool) -> Option<Recipe>
 
 const KEYED: [&str; 3] = [jobs::FORMAT, jobs::LINT, jobs::TYPES];
 
+fn files_of<'a>(name: &str, lintable: &'a [String], format: &'a Split) -> &'a [String] {
+    if name == jobs::FORMAT {
+        &format.judged
+    } else {
+        lintable
+    }
+}
+
 struct Owner<'a> {
     loaded: &'a work::Loaded,
     tree: &'a str,
@@ -861,6 +893,7 @@ struct Owner<'a> {
     disk: &'a key::Disk,
     judged: &'a key::Judged,
     files: &'a [String],
+    format: &'a Split,
 }
 
 impl Owner<'_> {
@@ -877,7 +910,8 @@ impl Owner<'_> {
         if name == jobs::TYPES && !self.loaded.has_types() {
             return None;
         }
-        let recipe = recipe(name, self.files.len(), &self.loaded.pick, self.inside)?;
+        let files = files_of(name, self.files, self.format);
+        let recipe = recipe(name, files.len(), &self.loaded.pick, self.inside)?;
         Some(hash.clone().and_then(|hash| {
             let inputs = key::Check {
                 root: &self.loaded.root,
@@ -886,7 +920,7 @@ impl Owner<'_> {
                 bun: &hash,
                 disk: self.disk,
                 judged: self.judged,
-                files: self.files,
+                files,
             };
             key::check(&inputs, name, &recipe.flags, &recipe.rules).map(|named| named.key)
         }))
@@ -906,6 +940,8 @@ pub(crate) fn prior(
     bun: &work::Tool,
     lintable: &[String],
 ) -> Result<(), key::Unnamed> {
+    let format =
+        Split::of(&loaded.root, lintable).map_err(|error| key::Repair::Retry.refuse(error.0))?;
     let owner = Owner {
         loaded,
         tree: stamp.tree,
@@ -914,6 +950,7 @@ pub(crate) fn prior(
         disk,
         judged,
         files: lintable,
+        format: &format,
     };
     ledger.prior(
         stamp.dir,
@@ -965,6 +1002,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     };
     let judged = key::judge(&loaded.root, &loaded.pick, &disk);
     let files = work::lintable(&loaded.root, &loaded.changes);
+    let format = Split::of(&loaded.root, &files)?;
     let owner = Owner {
         loaded: &loaded,
         tree: &tree,
@@ -973,6 +1011,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
         disk: &disk,
         judged: &judged,
         files: &files,
+        format: &format,
     };
     let hash = bun_hash(bun);
     let mut jobs = BTreeMap::new();

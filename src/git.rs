@@ -899,6 +899,47 @@ pub struct Selection {
     pub unknown: Vec<String>,
 }
 
+/// The files that `.gitattributes` gives one of these marks.
+pub(crate) fn marked(
+    root: &Path,
+    files: &[String],
+    marks: &[&str],
+) -> Result<BTreeSet<String>, GitError> {
+    const AT_ONCE: usize = 500;
+    let mut found = BTreeSet::new();
+    // Most projects give no such mark, and then Git need not start.
+    let folders: BTreeSet<&Path> = files
+        .iter()
+        .flat_map(|file| Path::new(file).ancestors().skip(1))
+        .collect();
+    let names_a_mark = |folder: &&Path| {
+        let text = std::fs::read(root.join(folder).join(".gitattributes")).unwrap_or_default();
+        marks
+            .iter()
+            .any(|mark| text.windows(mark.len()).any(|part| part == mark.as_bytes()))
+    };
+    if !folders.iter().any(names_a_mark) {
+        return Ok(found);
+    }
+    for part in files.chunks(AT_ONCE) {
+        let mut args = vec!["check-attr", "-z"];
+        args.extend(marks);
+        args.push("--");
+        args.extend(part.iter().map(String::as_str));
+        let data = git(root, &args, None)?;
+        let values: Vec<_> = utf8(&data)?.split_terminator('\0').collect();
+        for row in values.chunks(3) {
+            let [path, _, value] = row else {
+                return Err(GitError("git check-attr returned a partial record".into()));
+            };
+            if matches!(*value, "set" | "true") {
+                found.insert((*path).to_owned());
+            }
+        }
+    }
+    Ok(found)
+}
+
 fn exact_conversion(root: &Path, path: &str) -> Result<bool, GitError> {
     let data = git(root, &["check-attr", "-z", "--all", "--", path], None)?;
     let values: Vec<_> = utf8(&data)?.split_terminator('\0').collect();

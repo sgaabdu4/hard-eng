@@ -33,6 +33,7 @@ pub mod limits;
 pub mod merge;
 pub mod origin;
 pub mod owed;
+mod own_format;
 mod own_rules;
 pub mod packages;
 mod plain;
