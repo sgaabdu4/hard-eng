@@ -559,25 +559,6 @@ def removed_symbol_hits(
     base: str | None = None,
 ) -> list[str]:
     """Core doc lines naming a CLI flag, exported symbol or config key that this branch removed from all remaining sources; lines of a file that Hard Eng installed or updated since `base` are not the project's."""
-    hits = _symbol_hits(root, listed, texts, docs, removed, renames)
-    for installed in (_listed_by_record, _written_by_update):
-        if not hits or base is None:
-            break
-        origin = {path: (renames or {}).get(path, path) for path in removed}
-        if found := installed(root, base, set(origin.values())):
-            removed = {p: ls for p, ls in removed.items() if origin[p] not in found}
-            hits = _symbol_hits(root, listed, texts, docs, removed, renames)
-    return hits
-
-
-def _symbol_hits(
-    root: Path,
-    listed: list[str],
-    texts: dict[str, str],
-    docs: list[str],
-    removed: dict[str, list[tuple[int, str]]],
-    renames: dict[str, str] | None,
-) -> list[str]:
     from doc_checks import doc_lines
 
     flags, names, scoped = _extract_candidates(removed, renames)
@@ -604,8 +585,16 @@ def _symbol_hits(
             text_files(root, unread), named_flags, set(), set()
         )
         present_flags = named_flags - still_gone
-    return [
+    hits = [
         f"`{item}` was removed by this branch but a core doc still names it at {doc}:{number}"
         for doc, number, item in matches
         if item not in present_flags
     ]
+    if base is None:
+        return hits
+    origin = {path: (renames or {}).get(path, path) for path in removed}
+    for installed in (_listed_by_record, _written_by_update):
+        if hits and (found := installed(root, base, {origin[p] for p in removed})):
+            removed = {p: ls for p, ls in removed.items() if origin[p] not in found}
+            hits = removed_symbol_hits(root, listed, texts, docs, removed, renames)
+    return hits
