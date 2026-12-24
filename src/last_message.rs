@@ -105,9 +105,13 @@ fn first(words: &str, count: usize) -> String {
     format!(" {} ", first.join(" "))
 }
 
-fn skips(words: &str) -> bool {
+fn offers(words: &str) -> bool {
     let near = |rest: &str| has(&first(rest, 5), &CHECKS);
-    has(words, &["--no-verify"]) || after(words, &SKIPS).is_some_and(near)
+    after(words, &SKIPS).is_some_and(near)
+}
+
+fn skips(words: &str) -> bool {
+    has(words, &["--no-verify"]) || offers(words)
 }
 
 /// The column of the first character that is no space. A tab goes to the next fourth column.
@@ -206,12 +210,69 @@ fn own_lines(message: &str) -> Vec<&str> {
     own
 }
 
-/// A line without the words in quotes or backticks.
-fn unquoted(line: &str) -> String {
+/// The text in a code span that starts here, and the text after it.
+fn code_span(text: &str) -> Option<(&str, &str)> {
+    let body = text.trim_start_matches('`');
+    let run = text.len() - body.len();
+    let mut from = 0;
+    while let Some(found) = body.get(from..)?.find('`') {
+        let at = from + found;
+        let after = body.get(at..)?.trim_start_matches('`');
+        let closing = body.len() - at - after.len();
+        if closing == run {
+            return Some((body.get(..at)?, after));
+        }
+        from = at + closing;
+    }
+    None
+}
+
+/// The text in double quotes that start here, and the text after them.
+fn quotation(text: &str) -> Option<(&str, &str)> {
+    let body = text.strip_prefix('"')?;
+    if body.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let (mut rest, mut before) = (body, '"');
+    while let Some(sign) = rest.chars().next() {
+        if sign == '"' && !before.is_whitespace() {
+            return Some((body.get(..body.len() - rest.len())?, rest.get(1..)?));
+        }
+        let after = match code_span(rest) {
+            Some((_, after)) if sign == '`' => after,
+            _ => rest.get(sign.len_utf8()..)?,
+        };
+        (rest, before) = (after, sign);
+    }
+    None
+}
+
+/// The text with `x` for each part in backticks or double quotes that `hides` names. A sign with no partner is text.
+fn unquoted(text: &str, hides: impl Fn(&str) -> bool) -> String {
+    let text = text.replace(['\u{201c}', '\u{201d}'], "\"");
     let mut kept = String::new();
-    let line = line.replace(['\u{201c}', '\u{201d}'], "\"");
-    for (at, part) in line.split(['"', '`']).enumerate() {
-        kept.push_str(if at % 2 == 0 { part } else { " x " });
+    let (mut rest, mut before) = (text.as_str(), ' ');
+    while let Some(sign) = rest.chars().next() {
+        let span = match sign {
+            '`' => code_span(rest),
+            '"' if !before.is_alphanumeric() => quotation(rest),
+            _ => None,
+        };
+        let after = match span {
+            Some((inner, after)) => {
+                kept.push_str(if hides(inner) { " x " } else { inner });
+                after
+            }
+            None => {
+                let ticks = rest.len() - rest.trim_start_matches('`').len();
+                let length = ticks.max(sign.len_utf8());
+                kept.push_str(rest.get(..length).unwrap_or(rest));
+                rest.get(length..).unwrap_or_default()
+            }
+        };
+        let taken = rest.get(..rest.len() - after.len()).unwrap_or_default();
+        before = taken.chars().next_back().unwrap_or(' ');
+        rest = after;
     }
     kept
 }
@@ -243,14 +304,11 @@ fn starts_draft(paragraph: &[&str]) -> bool {
 pub fn promises_check(message: &str) -> bool {
     let lines = own_lines(message);
     let own = lines.split(|line| line.trim().is_empty());
-    let mut own = own
-        .take_while(|paragraph| !starts_draft(paragraph))
-        .flatten();
-    own.any(|line| {
-        let line = unquoted(line);
-        sentences(&line)
-            .into_iter()
-            .any(|sentence| promises(&words(sentence)))
+    let mut own = own.take_while(|paragraph| !starts_draft(paragraph));
+    own.any(|paragraph| {
+        let text = unquoted(&paragraph.join("\n"), |_| true);
+        let mut found = text.lines().flat_map(sentences);
+        found.any(|sentence| promises(&words(sentence)))
     })
 }
 
@@ -282,7 +340,11 @@ pub fn card_fault(input: &Value, is_stored: impl Fn(&str) -> bool) -> Option<&'s
         let text = question["question"].as_str().unwrap_or_default();
         let options = question["options"].as_array().into_iter().flatten();
         let labels = options.filter_map(|option| option["label"].as_str());
-        let mut said = labels.chain([text]).map(words);
+        let names = |quoted: &str| {
+            let said = words(quoted);
+            offers(&said) && !has(&said, &["--no-verify"])
+        };
+        let mut said = labels.chain([text]).map(|one| words(&unquoted(one, names)));
         !is_stored(text) && said.any(|said| skips(&said))
     };
     questions.iter().any(offers_skip).then_some(SKIP)
