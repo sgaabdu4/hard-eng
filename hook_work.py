@@ -48,6 +48,7 @@ from hook_work_case import (
     share_tool_store,
     standard_case,
     stops_exit,
+    stops_wait,
 )
 
 INSTALLED = (".hooks", SKILLS)
@@ -840,11 +841,12 @@ def scratch_folder() -> Generator[Path]:
     try:
         yield folder
     finally:
-        for _ in range(40):
-            shutil.rmtree(folder, ignore_errors=True)
-            if not folder.exists():
-                break
-            time.sleep(0.25)
+        with stops_wait():
+            for _ in range(40):
+                shutil.rmtree(folder, ignore_errors=True)
+                if not folder.exists():
+                    break
+                time.sleep(0.25)
 
 
 def in_worktree(case: Path, clone: Clone) -> Clone:
