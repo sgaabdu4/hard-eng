@@ -8,6 +8,7 @@ pub mod batch_git;
 pub mod batch_run;
 pub mod blocked;
 pub mod blocked_tell;
+mod blocked_write;
 pub mod booking;
 mod bun_pin;
 pub mod bunfig;

@@ -1031,6 +1031,14 @@ pub struct Work {
     pub next: Vec<Next>,
 }
 
+impl Work {
+    /// The jobs that can run now, `again` before `left_free`.
+    pub(crate) fn free(&self) -> Vec<&str> {
+        let free = self.again.iter().chain(&self.left_free);
+        free.map(String::as_str).collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Handoff {
     Resume(Work),

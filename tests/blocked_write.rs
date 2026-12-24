@@ -3,6 +3,7 @@ mod support;
 mod ws;
 
 use hard_eng::blocked::{Blocked, Cause, Kind};
+use hard_eng::record::Outcome;
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::error::Error;
@@ -12,10 +13,11 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use support::write;
 use ws::command::{SCANNERS, link_tools};
-use ws::{git, program, ready, text};
+use ws::{Repo, git, program, ready, text};
 
 type Tested = Result<(), Box<dyn Error>>;
 
+const LIST: &str = "packages/shared/src/list.ts";
 const START: &str = "Hard Eng: the base branch is `main`.";
 const NONE: &str =
     "hard-eng blocked: no record of a stop on the branch `work`. This is no pass of any check.\n";
@@ -54,6 +56,7 @@ impl Said {
 }
 
 struct Lab {
+    repo: Repo,
     root: PathBuf,
     data: PathBuf,
 }
@@ -62,30 +65,40 @@ impl Lab {
     /// `main` with one commit, and the branch `work` with a changed text file.
     fn new(name: &str) -> Result<Lab, Box<dyn Error>> {
         let top = scratch(name)?;
-        let lab = Lab {
-            root: top.join("project"),
-            data: top.join("data"),
-        };
-        write(&lab.root, "note.txt", "one\n")?;
-        git(&lab.root, &["init", "-q", "-b", "main"])?;
-        lab.begin()?;
+        let root = top.join("project");
+        write(&root, "note.txt", "one\n")?;
+        git(&root, &["init", "-q", "-b", "main"])?;
+        let lab = Lab::begin(Repo {
+            root,
+            records: top.join("records"),
+            xdg: top.join("data"),
+            base: "main".into(),
+        })?;
         lab.commit("note.txt", "one\ntwo\n")?;
         Ok(lab)
     }
 
-    /// A workspace with packages, on the branch `work` with no change.
+    /// A workspace with packages, with a new export on the branch `work`.
     fn packages(name: &str) -> Result<Lab, Box<dyn Error>> {
         let repo = ready(name)?;
-        let lab = Lab {
-            root: repo.root,
-            data: repo.xdg,
-        };
-        git(&lab.root, &["branch", "-M", "main"])?;
-        lab.begin()?;
+        git(&repo.root, &["branch", "-M", "main"])?;
+        let lab = Lab::begin(repo)?;
+        lab.repo.append(LIST, "\nexport const extra = 1;\n")?;
+        git(&lab.root, &["commit", "-q", "-a", "-m", "extra"])?;
         Ok(lab)
     }
 
-    fn begin(&self) -> Tested {
+    fn begin(repo: Repo) -> Result<Lab, Box<dyn Error>> {
+        let lab = Lab {
+            root: repo.root.clone(),
+            data: repo.xdg.clone(),
+            repo,
+        };
+        lab.install()?;
+        Ok(lab)
+    }
+
+    fn install(&self) -> Tested {
         write(&self.root, "AGENTS.md", &hard_eng::install::marked_block())?;
         git(&self.root, &["add", "-A"])?;
         git(&self.root, &["commit", "-q", "-m", "install"])?;
@@ -283,9 +296,6 @@ fn each_cause_has_its_own_state_and_step() -> Tested {
 #[test]
 fn a_stopped_runner_holds_back_its_job_and_what_needs_it_until_it_passes() -> Tested {
     let lab = Lab::packages("blocked-runner")?;
-    let file = "packages/shared/src/list.ts";
-    let source = fs::read_to_string(lab.root.join(file))?;
-    lab.commit(file, &format!("{source}\nexport const extra = 1;\n"))?;
     lab.passes("check")?;
     let base = lab.base()?;
     let written = lab.stop("js-test", "runner-stopped", None)?;
@@ -293,7 +303,7 @@ fn a_stopped_runner_holds_back_its_job_and_what_needs_it_until_it_passes() -> Te
         0,
         &[
             "blocked: js-test: its runner stopped\n",
-            "done: js-format, js-lint, switch-offs-added, js-types, secrets\n",
+            "done: js-format, js-lint, switch-offs-added, own-rules, js-types, secrets\n",
             "can run now: review\n",
             "waits: js-test, changed-lines-covered\n",
             "next: a person starts the runner\n",
@@ -404,12 +414,35 @@ fn a_name_that_is_not_known_is_refused_with_the_list_and_stores_nothing() -> Tes
 #[test]
 fn a_record_of_other_files_is_told_as_old_with_what_still_holds() -> Tested {
     let lab = Lab::packages("blocked-old")?;
-    let file = "packages/shared/src/list.ts";
-    let source = fs::read_to_string(lab.root.join(file))?;
-    lab.commit(file, &format!("{source}\nexport const extra = 1;\n"))?;
     lab.passes("check")?;
+    let verified = lab.start(&["verify", "--base", "main"])?;
+    assert_eq!(verified.code, Some(0), "{verified:?}");
     lab.stop("review", "quota", Some("claude"))?;
-    let tree = lab.record()?.tree;
+    let facts = lab.record()?;
+    assert_eq!(facts.done.len(), 8, "{facts:?}");
+    let tree = facts.tree;
+    let moved = ["commit-tree", "main^{tree}", "-p", "main", "-m", "moved"];
+    let moved = git(&lab.root, &moved)?;
+    let told = lab.blocked(&["--base", &moved])?;
+    told.lacks("blocked: ");
+    told.holds(
+        2,
+        &[
+            "old: review: provider claude has no quota left\n",
+            "still holds: js-format, js-lint, switch-offs-added, own-rules, js-types, secrets, js-test, changed-lines-covered\n",
+            "run again: review\n",
+        ],
+    );
+    let records = lab.data.join("hard-eng/records").join(&tree);
+    fs::remove_file(records.join("js-test.json"))?;
+    let told = lab.blocked(&["--base", &moved])?;
+    told.holds(
+        2,
+        &[
+            "js-types, secrets\n",
+            "run again: js-test, changed-lines-covered, review\n",
+        ],
+    );
     write(&lab.root, "note.txt", "new\n")?;
     let told = lab.blocked(&[])?;
     told.holds(
@@ -417,25 +450,12 @@ fn a_record_of_other_files_is_told_as_old_with_what_still_holds() -> Tested {
         &[
             "old: review: provider claude has no quota left\n",
             &format!("for the tree {tree} "),
-            "still holds: js-format, js-lint",
-            "run again: ",
-            "`hard-eng check --base ",
+            "run again: js-format, js-lint, switch-offs-added, own-rules, js-types, secrets, js-test, changed-lines-covered, review\n",
+            "next: run `hard-eng check --base ",
         ],
     );
     told.lacks("blocked: ");
-    let still = told
-        .out
-        .lines()
-        .find(|line| line.starts_with("still holds: "));
-    let still = still.ok_or("no line")?;
-    for gone in ["secrets", "switch-offs-added", "review"] {
-        assert!(!still.contains(gone), "{still}");
-    }
-    let mut format = lab.data.join("hard-eng/records").join(&tree);
-    format.push("js-format.json");
-    fs::remove_file(format)?;
-    let told = lab.blocked(&[])?;
-    told.holds(2, &["still holds: js-lint"]);
+    told.lacks("still holds: ");
     lab.stop("review", "sign-in", Some("claude"))?;
     let facts = lab.record()?;
     assert_ne!(facts.tree, tree);
@@ -589,6 +609,23 @@ fn a_branch_and_a_project_folder_see_only_their_own_stop() -> Tested {
     lab.start_in(&tree, &["blocked"])?.holds(1, &[NO_QUOTA]);
     let root = ["blocked", "--root", name];
     lab.start(&root)?.holds(1, &[NO_QUOTA]);
+    Ok(())
+}
+
+#[test]
+fn a_job_is_done_only_with_a_record_in_the_data_folder_that_passes() -> Tested {
+    let lab = Lab::packages("blocked-records")?;
+    assert_eq!(lab.repo.run("check")?.status.code(), Some(0));
+    let elsewhere = lab.repo.records(&["js-format"])?;
+    assert_eq!(elsewhere["js-format"].result, Outcome::Success);
+    lab.stop("review", "quota", Some("claude"))?.lacks("done: ");
+    lab.passes("check")?;
+    lab.blocked(&[])?.holds(1, &["done: js-format, js-lint,"]);
+    lab.repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+    let failed = lab.start(&["check", "--base", "main"])?;
+    assert_eq!(failed.code, Some(1), "{failed:?}");
+    let written = lab.stop("review", "quota", Some("claude"))?;
+    written.holds(0, &["done: js-lint,", "can run now: js-format,"]);
     Ok(())
 }
 
