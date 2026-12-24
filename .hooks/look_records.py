@@ -577,6 +577,13 @@ def owner_prefixes() -> tuple[str, ...]:
     return tuple(f"{kind}:" for kind in sorted(kinds - {"judgement"}))
 
 
+def plan_options(record: dict[str, object], *more: str) -> str:
+    """The `--plan` options of a `look` run that reads the plans of this record and these further ones, the first plan first."""
+    further = cast(list[str], record.get("plans", []))
+    names = dict.fromkeys([record.get("plan"), *further, *more])
+    return "".join(f" --plan {name}" for name in names if name)
+
+
 def renamed_problem(root: Path, record: dict[str, object]) -> str | None:
     """Why a record with equal pictures cannot be used: a picture whose name held its bytes at the read has no capture of them under that name now, while a capture of those bytes has a name that the record lacks, as after a rename that no look run followed."""
     entries = cast(list[dict[str, object]], record.get("images", []))

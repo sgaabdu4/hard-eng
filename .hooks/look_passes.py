@@ -23,6 +23,7 @@ from look_records import (
     _same,
     branch_records,
     failing_names,
+    plan_options,
     renamed_problem,
 )
 
@@ -682,12 +683,10 @@ def clean_read_problem(
     short = [digest for digest in wanted if not read(digest, point)]
     if not short:
         return None
-    plan = backing.get("plan")
-    scope = f" --plan {plan}" if isinstance(plan, str) and plan else ""
     own = branch_point(root, head)
     again = " --all" if any(read(digest, own) for digest in short) else ""
     return (
         f"Look review: {len(short)} of {len(wanted)} After images lack a clean read on this branch; "
-        f"run `python3 .hooks/hard-eng.py look{scope}{again} <After images>` again, "
+        f"run `python3 .hooks/hard-eng.py look{plan_options(backing)}{again} <After images>` again, "
         "paste its block into the PR body, then run ready again"
     )
