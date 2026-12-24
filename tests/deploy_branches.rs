@@ -1,4 +1,4 @@
-use hard_eng::deploy_start::{self, Judged, Project};
+use hard_eng::deploy_start::{self, Judged, MIXED, Project};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::time::{Duration, Instant};
@@ -16,10 +16,14 @@ fn judged_in(files: &[(&str, &str)], base_branch: Option<&str>) -> Judged {
         .iter()
         .map(|(path, text)| ((*path).to_owned(), (*text).to_owned()))
         .collect();
-    deploy_start::judge(&Project {
+    let mut judged = deploy_start::judge(&Project {
         texts: &texts,
         base_branch,
-    })
+    });
+    // tests/deploy_together.rs holds this rule.
+    judged.refused.retain(|it| it.rule != MIXED);
+    judged.unknown.retain(|it| it.rule != MIXED);
+    judged
 }
 
 fn ways(judged: &Judged) -> Vec<String> {

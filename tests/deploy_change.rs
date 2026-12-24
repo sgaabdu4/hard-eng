@@ -9,8 +9,8 @@ use ws::{Repo, git, ready, text};
 type Fine = Result<(), Box<dyn Error>>;
 
 const WORKFLOW: &str = ".github/workflows/deploy.yml";
-const RELEASE: &str = "on:\n  push:\n    branches: [main]\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: ./deploy.sh\n";
-const BY_REQUEST: &str = ".github/workflows/deploy.yml:6 production-deploy-by-request: a pull request deploys to production before its merge. Let the job run only on a push to the release branch (own-rules)";
+const RELEASE: &str = "on:\n  push:\n    branches: [main]\nconcurrency: deploy\njobs:\n  ship:\n    runs-on: ubuntu-latest\n    environment: production\n    steps:\n      - run: ./deploy.sh\n";
+const BY_REQUEST: &str = ".github/workflows/deploy.yml:7 production-deploy-by-request: a pull request deploys to production before its merge. Let the job run only on a push to the release branch (own-rules)";
 const ON_REQUEST: &str =
     "own-rules: .github/workflows/deploy.yml: job `ship` goes to production on a pull request";
 const OLD: &str = "own-rules: 1 old finding on lines that this change does not touch";
@@ -99,7 +99,7 @@ fn a_new_caller_is_judged_with_the_unchanged_workflow_that_it_calls() -> Fine {
     commit(&mut repo)?;
     let caller = "on:\n  pull_request:\njobs:\n  go:\n    uses: ./.github/workflows/deploy.yml\n";
     put(&repo, ".github/workflows/ci.yml", caller)?;
-    let finding = BY_REQUEST.replace(":6 ", ":4 ");
+    let finding = BY_REQUEST.replace(":7 ", ":5 ");
     assert_said(&repo, &[&finding, ON_REQUEST], Outcome::Failure)
 }
 
