@@ -841,11 +841,12 @@ fn judged(push: &Push, place: &Place, host: &Host, listed: Listed, owners: Owner
     let none = Reports::new();
     let reports = head.as_ref().and_then(|head| gathered.reports.get(head));
     let (check, verify) = (OnceCell::new(), OnceCell::new());
+    let from = gathered.shared.as_deref().unwrap_or(before);
     let key = |job: &str| {
         let keys = if jobs::host_job(job) == Some(jobs::VERIFY_HOST) {
-            verify.get_or_init(|| (owners.verify)(place.project, before, reports.unwrap_or(&none)))
+            verify.get_or_init(|| (owners.verify)(place.project, from, reports.unwrap_or(&none)))
         } else {
-            check.get_or_init(|| (owners.check)(place.project, before))
+            check.get_or_init(|| (owners.check)(place.project, from))
         };
         owner_key(job, keys, tree)
     };
