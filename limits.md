@@ -371,6 +371,7 @@ The others have limits:
 - The base row is read from the same path. When a criteria file moves, its old regression rows are no longer settled and are told as tests that the base already holds.
 - A test file that does not parse, or is not UTF-8 text, counts as a file with no test. The parser does not know `export type * from`, `import defer` and a type parameter with `in out`, so a test in such a file cannot be named.
 - Until its row has landed, a test with a new title is a new test. Rename it before the test must fail. A landed row follows a new title only while the rest of the call stays the same and no other test takes the old title in the old file: the program does not judge whether that one is a new test.
+- A commit ID in a criteria file is refused only when this clone knows the commit. In a clone that never had it, it passes like any other word of seven or more hexadecimal digits. A commit of the branch itself passes too, and a merge that writes new commits replaces it. A number without a letter is not read as a commit.
 - A renamed test is looked for in the last 50 commits that added or removed the old title in the old file. Rows of a clone that lacks the commit of the rename are not settled.
 - The line of a settled row says "the base" also when only the default branch or the base branch of the project holds the row.
 - The default branch and the base branch are read from `refs/remotes/origin/`. A clone that did not fetch them proves the rows again or refuses them, and a person who writes these refs by hand is not stopped.

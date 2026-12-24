@@ -193,6 +193,12 @@ pub(crate) fn settled(kept: &Kept) -> &'static str {
     }
 }
 
+pub(crate) fn lost_commit(name: &str) -> String {
+    format!(
+        "the file names the commit {name}, which neither HEAD nor the base holds, as after a rebase, a squash or an amend, so a later reader does not find it. Next step: name the commit that holds the change now, or say in words what it did."
+    )
+}
+
 pub(crate) fn not_run(file: &str) -> String {
     format!(
         "not run: Playwright runs {file}, and no command of hard-eng starts it. Next step: run it yourself, and tell the reviewer the result."
