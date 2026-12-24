@@ -458,7 +458,7 @@ def plan_problems(
     log: Callable[[], bytes | None],
     widened: tuple[str, list[str]] | None = None,
 ) -> list[str]:
-    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words (a line that only names the mark in a code span or in quotes records no skip, see `plan_marks`), and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`). Skip lines are read against `base` in `names`; Decision lines against the base and in the plans of `widened` when a push widened the scope, else as the skip lines. Each plan text at a base is read once."""
+    """Each plan line that this session adds with `N/A — user` or `excluded by the user` and quotes none of the person's words (a line that only names the mark in a code span or in quotes records no skip, see `plan_marks`), and each Decision line that it adds whose quoted owner words the person did not give (see `decision_problems`), and each `Proposal` row that it adds with a yes of the user whose words are missing or not given (see `yes_problems`). Skip lines are read against `base` in `names`; Decision lines and `Proposal` rows against the base and in the plans of `widened` when a push widened the scope, else as the skip lines. Each plan text at a base is read once."""
     from plan_runs import PERSON_QUOTE, skip_cases, skip_kind
     from plans import is_plan_path
 
@@ -466,6 +466,7 @@ def plan_problems(
     since, decides_in = widened or (base, names)
     added: list[tuple[str, str]] = []
     decided: list[tuple[str, str, str]] = []
+    agreed: list[tuple[str, str, str]] = []
     texts: dict[str, str] = {}
     for name in dict.fromkeys([*names, *decides_in]):
         path = root / name
@@ -474,6 +475,13 @@ def plan_problems(
         text = path.read_text(errors="replace")
         if name in decides_in and DECISION_START.search(text):
             decided.append((name, text, text_at(root, texts, f"{since}:{name}")))
+        if name in decides_in and "; yes — " in text:
+            from plan_marks import yes_rows
+
+            if rows := yes_rows(text):
+                old = text_at(root, texts, f"{since}:{name}")
+                known = {line.strip() for line in old.splitlines()}
+                agreed += [(name, *row) for row in rows if row[0] not in known]
         if name not in names or not skips.search(text):
             continue
         from plan_marks import names_only
@@ -484,14 +492,17 @@ def plan_problems(
             for line in text.splitlines()
             if skips.search(line) and line not in before and not names_only(line, skips)
         ]
-    if not (added or decided) or (data := log()) is None:
+    if not (added or decided or agreed) or (data := log()) is None:
         return []
     from person_words import folded, person_messages, person_words
 
     messages = person_messages(data)
     words = folded(" ".join(messages))
-    problems = decision_problems(decided, messages, data, cited) if decided else []
-
+    problems: list[str] = []
+    if decided or agreed:
+        proof = quote_proof(messages, data, cited)
+        problems = decision_problems(decided, messages, proof)
+        problems += yes_problems(agreed, proof)
     for name, line in added:
         quotes = [
             " ".join((a or b).split()).lower() for a, b in PERSON_QUOTE.findall(line)
@@ -556,18 +567,39 @@ def given(
     )
 
 
+def quote_proof(
+    messages: list[str], data: bytes, cited: Callable[[str], bytes | None]
+) -> Callable[[str, list[str], list[str]], bool | None]:
+    """The check of one line's quoted answers and questions: True when the person gave them, False when not, and None when the line cites a session whose log is not on this machine. A line that cites `(session <id>)` is proven from that session's log instead of this one's; each log is read once."""
+    from decision_lines import normal
+
+    spoken = [f" {normal(text)} " for text in messages]
+    pairs: list[list[tuple[str, str]]] = []
+    logs: dict[str, bytes | None] = {}
+
+    def proof(line: str, answers: list[str], questions: list[str]) -> bool | None:
+        if session := cited_session(line):
+            if session not in logs:
+                logs[session] = cited(session)
+            other = logs[session]
+            if other is None:
+                return None
+            return given(answers, questions, *cited_words(other, questions))
+        if questions and not pairs:
+            pairs.append(cited_words(data, questions)[1])
+        return given(answers, questions, spoken, pairs[0] if questions else [])
+
+    return proof
+
+
 def decision_problems(
     plans: list[tuple[str, str, str]],
     messages: list[str],
-    data: bytes,
-    cited: Callable[[str], bytes | None],
+    proof: Callable[[str, list[str], list[str]], bool | None],
 ) -> list[str]:
-    """Each Decision line of these plans (each as its name, its text and its text at the session base), not among the Decision lines of the base text, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message. A line that cites `(session <id>)` is proven from that session's log instead. A line with no quoted owner words is left as it is."""
-    from decision_lines import normal, owner_quotes, scan_decisions
+    """Each Decision line of these plans (each as its name, its text and its text at the session base), not among the Decision lines of the base text, that quotes owner words the person did not give: a quote of the person's typed words, or, with `asked "<question>"`, the whole question and the whole answer of a question dialog, or of one question in an agent message and the person's next typed message (see `quote_proof`). A line with no quoted owner words is left as it is."""
+    from decision_lines import owner_quotes, scan_decisions
 
-    spoken = [f" {normal(text)} " for text in messages]
-    pairs: list[tuple[str, str]] | None = None
-    logs: dict[str, bytes | None] = {}
     problems: list[str] = []
     for name, text, old in plans:
         before = {line for _, line, _ in scan_decisions(old)}
@@ -577,26 +609,16 @@ def decision_problems(
             answers, questions = owner_quotes(decision.approval)
             if not answers:
                 continue
-            if session := cited_session(line):
-                if session not in logs:
-                    logs[session] = cited(session)
-                other = logs[session]
-                if other is None:
-                    problems.append(
-                        f"{name}:{number}: the Decision line `{line[:80]}` cites "
-                        f"session {session}, but no transcript of that session was "
-                        "found on this machine. Cite a session whose log is on this "
-                        "machine, or remove the quote; the item stays open for your "
-                        "coordinator."
-                    )
-                    continue
-                found = given(answers, questions, *cited_words(other, questions))
-            elif questions:
-                pairs = cited_words(data, questions)[1] if pairs is None else pairs
-                found = given(answers, questions, spoken, pairs)
-            else:
-                found = given(answers, questions, spoken, [])
-            if not found:
+            found = proof(line, answers, questions)
+            if found is None:
+                problems.append(
+                    f"{name}:{number}: the Decision line `{line[:80]}` cites "
+                    f"session {cited_session(line)}, but no transcript of that session was "
+                    "found on this machine. Cite a session whose log is on this "
+                    "machine, or remove the quote; the item stays open for your "
+                    "coordinator."
+                )
+            elif not found:
                 problems.append(
                     f"{name}:{number}: the Decision line `{line[:80]}` quotes words "
                     "that the person did not give in this session or in a session "
@@ -617,6 +639,52 @@ def decision_problems(
                         "stays open for your coordinator."
                     )
                 )
+    return problems
+
+
+def yes_problems(
+    rows: list[tuple[str, str, str]],
+    proof: Callable[[str, list[str], list[str]], bool | None],
+) -> list[str]:
+    """Each new `Proposal` row (its plan, the row and its answer part) whose yes of the user quotes no words, or words that the person did not give."""
+    from decision_lines import owner_quotes
+
+    problems: list[str] = []
+    for name, row, answer in rows:
+        answers, questions = owner_quotes(answer)
+        found = proof(row, answers, questions) if answers else False
+        if found:
+            continue
+        if not answers:
+            fault = (
+                "it quotes none of the person's words, so the yes cannot be compared."
+            )
+        elif found is None:
+            fault = (
+                f"it cites session {cited_session(row)}, and no transcript of that "
+                "session was found on this machine."
+            )
+        else:
+            fault = (
+                "it quotes words that the person did not give in this session or in "
+                "a session that it cites."
+            )
+        problems.append(
+            f"{name}: the row `{row[:80]}` holds a yes of the user, but {fault}"
+            "\n  - The person typed the yes in this session: end the row with "
+            '`; yes — user, <place>, "<the person\'s words>"`. For a short answer, '
+            "or an answer in a question dialog, write `; yes — user, <place>, asked "
+            '"<your whole question>", the user said "<the whole answer>"`.'
+            "\n  - The person typed it in another session on this machine, and you "
+            "have the exact words: write it as above and add `(session <that "
+            "session's ID>)`."
+            "\n  - The person's standing words in `AGENTS.md`, `AGENTS.override.md` "
+            "or `docs/adr/` allow it: name that file as the place."
+            "\n  - None of these: remove the `; yes` part, copy the proposal into "
+            "Blockers as a question, set the plan to Draft with `Handoff: Approval`, "
+            "and ask the person."
+            "\n  Never give words as the person's that the person did not write."
+        )
     return problems
 
 

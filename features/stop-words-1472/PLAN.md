@@ -76,13 +76,13 @@ The closed list: `I will` or `we will` (also `'ll` and `going to`) + a check wor
 | Row | Result |
 | --- | --- |
 | `yes — client, ...` | not judged; the reviewer reads it |
-| `yes — user, ...` that names `AGENTS.md`, `AGENTS.override.md` or `docs/adr/` | not judged; the words are in the repository for the reviewer |
+| `yes — user, ...` whose place, right after the comma, is `AGENTS.md`, `AGENTS.override.md` or `docs/adr/` | not judged; the words are in the repository for the reviewer |
 | `yes — user, ...` with quoted words that the person gave in this session or in the cited one | passes |
 | `yes — user, ...` with quoted words that the person did not give | held |
 | `yes — user, ...` with no quoted words | held |
 | no session log | not judged, as before |
 
-The CI form of a row does not change: existing tests and installed plans hold rows with no quote.
+The CI form of a row does not change: existing tests and installed plans hold rows with no quote. The three messages of `plan_coverage` that give the form of a yes name the quoted words, so that an agent writes them at once.
 
 ## Acceptance + steps
 
