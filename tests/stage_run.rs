@@ -3826,6 +3826,23 @@ fn base_workflow() -> Value {
     let tools =
         json!({"name": "Install the pinned tools", "run": "cargo run --locked -- tools install"});
     let bun = "\"$(cargo run --locked --quiet --manifest-path \"$GITHUB_WORKSPACE/Cargo.toml\" -- tools path bun)\" install --frozen-lockfile --ignore-scripts";
+    let download = json!({
+        "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+        "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
+    });
+    let keep = json!({
+        "name": "Keep only the built packages for the next run",
+        "run": "rm -rf target/debug/build/hard-eng target/debug/incremental target/debug/*hard?eng*"
+    });
+    let cache = |kind: &str| {
+        json!({
+            "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+            "with": {
+                "path": "~/.cargo/registry\ntarget\n",
+                "key": format!("{kind}-${{{{ runner.os }}}}-${{{{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}}}")
+            }
+        })
+    };
     json!({
         "name": "ci",
         "on": {
@@ -3842,14 +3859,27 @@ fn base_workflow() -> Value {
             "group": "ci-${{ github.event.pull_request.number || github.ref }}",
             "cancel-in-progress": true
         },
+        "env": {"CARGO_INCREMENTAL": 0},
         "jobs": {
-            "gate": {
+            "lint": {
                 "runs-on": "ubuntu-24.04",
-                "timeout-minutes": 15,
-                "outputs": {"replay": "${{ steps.cases.outputs.replay }}"},
+                "timeout-minutes": 10,
                 "steps": [
                     checkout.clone(),
                     toolchain.clone(),
+                    cache("lint"),
+                    {"name": "Format, lints and switch-offs", "run": "./gate.sh lint"},
+                    keep.clone()
+                ]
+            },
+            "tests": {
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 15,
+                "strategy": {"fail-fast": false, "matrix": {"part": [1, 2, 3, 4]}},
+                "steps": [
+                    checkout.clone(),
+                    toolchain.clone(),
+                    cache("tests"),
                     tools.clone(),
                     {
                         "name": "Install the fixture's locked packages",
@@ -3857,27 +3887,45 @@ fn base_workflow() -> Value {
                         "run": bun
                     },
                     {
-                        "name": "Gate",
+                        "name": "Tests of this part",
                         "env": {
                             "BASE_SHA": "${{ github.event.pull_request.base.sha || github.event.before || inputs.BASE_SHA }}",
                             "RULE_CHANGES": "${{ runner.temp }}/rule-changes"
                         },
-                        "run": "./gate.sh"
-                    },
-                    {
-                        "name": "List changed reference cases",
-                        "id": "cases",
-                        "run": "cd \"$RUNNER_TEMP/rule-changes\"\nwc -l requests removed\ncat requests removed > replay\nif test -s replay; then echo 'replay=true' >> \"$GITHUB_OUTPUT\"; fi\n"
+                        "run": "./gate.sh tests ${{ matrix.part }}/4"
                     },
                     {
                         "uses": UPLOAD,
-                        "if": "steps.cases.outputs.replay == 'true'",
                         "with": {
                             "name": "rule-cases",
                             "path": "${{ runner.temp }}/rule-changes/",
-                            "if-no-files-found": "error",
+                            "if-no-files-found": "ignore",
                             "retention-days": 1
                         }
+                    },
+                    keep.clone()
+                ]
+            },
+            "gate": {
+                "needs": ["lint", "tests"],
+                "if": "always()",
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 5,
+                "outputs": {"replay": "${{ steps.cases.outputs.replay }}"},
+                "steps": [
+                    {
+                        "name": "Every part passed",
+                        "env": {
+                            "LINT": "${{ needs.lint.result }}",
+                            "TESTS": "${{ needs.tests.result }}"
+                        },
+                        "run": "echo \"lint $LINT, tests $TESTS\"\ntest \"$LINT\" = success && test \"$TESTS\" = success\n"
+                    },
+                    download.clone(),
+                    {
+                        "name": "List changed reference cases",
+                        "id": "cases",
+                        "run": "cd \"$RUNNER_TEMP/rule-changes\"\nwc -l requests removed\nif test -s requests || test -s removed; then echo 'replay=true' >> \"$GITHUB_OUTPUT\"; fi\n"
                     }
                 ]
             },
@@ -3888,13 +3936,10 @@ fn base_workflow() -> Value {
                 "timeout-minutes": 15,
                 "steps": [
                     checkout,
-                    {
-                        "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
-                        "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
-                    },
+                    download,
                     {
                         "name": "Check changed answers against the pinned reference",
-                        "run": "venv=\"$RUNNER_TEMP/reference\"\ncases=\"$RUNNER_TEMP/rule-changes\"\npython3.12 -m venv \"$venv\"\n\"$venv/bin/python\" -m pip install semgrep==1.187.0 pyyaml==6.0.5\ncore=$(find \"$venv/lib\" -name semgrep-core -type f)\n\"$venv/bin/python\" -B tests/rule_reference.py \"$cases/replay\" \"$cases/results\" \"$cases/delta\" \\\n  --semgrep \"$venv/bin/semgrep\" --semgrep-core \"$core\" --check-reference\n"
+                        "run": "venv=\"$RUNNER_TEMP/reference\"\ncases=\"$RUNNER_TEMP/rule-changes\"\ncat \"$cases/requests\" \"$cases/removed\" > \"$cases/replay\"\npython3.12 -m venv \"$venv\"\n\"$venv/bin/python\" -m pip install semgrep==1.187.0 pyyaml==6.0.5\ncore=$(find \"$venv/lib\" -name semgrep-core -type f)\n\"$venv/bin/python\" -B tests/rule_reference.py \"$cases/replay\" \"$cases/results\" \"$cases/delta\" \\\n  --semgrep \"$venv/bin/semgrep\" --semgrep-core \"$core\" --check-reference\n"
                     }
                 ]
             },
@@ -3918,6 +3963,7 @@ fn base_workflow() -> Value {
                         }
                     },
                     toolchain,
+                    cache("tests"),
                     tools,
                     {
                         "name": "Install the project's locked packages without lifecycle scripts",
@@ -3938,7 +3984,8 @@ fn base_workflow() -> Value {
                             "if-no-files-found": "ignore",
                             "retention-days": 14
                         }
-                    }
+                    },
+                    keep
                 ]
             }
         }
