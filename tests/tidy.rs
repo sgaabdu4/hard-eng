@@ -3,8 +3,10 @@ mod command;
 mod scratch;
 mod tidy_world;
 
+use std::error::Error;
 use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use tidy_world::{Tested, World, set_age};
 
@@ -1065,5 +1067,175 @@ fn a_bare_repository_is_refused_with_the_way_to_remove_a_worktree() -> Tested {
         }
     }
     assert!(tree.join(".git").exists());
+    Ok(())
+}
+
+/// A worktree that is merged with these files, and one container that compose started in its top.
+fn stack_of(world: &World, branch: &str, files: &[(&str, &str)]) -> Result<PathBuf, Box<dyn Error>> {
+    let tree = world.add(branch)?;
+    world.commit(&tree, &format!("{branch}.txt"), "work\n")?;
+    for (name, text) in files {
+        world.commit(&tree, name, text)?;
+    }
+    world.squash(branch)?;
+    Ok(tree)
+}
+
+/// Writes the same ignored file in the main checkout and in the worktree, so it is no work.
+fn both(world: &World, tree: &Path, name: &str, text: &str) -> Tested {
+    world.write(&world.main, name, text)?;
+    world.write(tree, name, text)
+}
+
+#[test]
+fn a_name_in_the_compose_files_keeps_the_named_volumes_and_networks() -> Tested {
+    let world = World::new("tidy-docker-files")?;
+    let named = "name: wt-named\nservices: {}\n";
+    let trees = [
+        ("named", vec![("named/compose.yaml", named)]),
+        (
+            "override",
+            vec![("override/more.yaml", "services: {}\n---\nname: x\n")],
+        ),
+        (
+            "merged-in",
+            vec![("merged-in/compose.yaml", "x-a: &a {name: x}\n<<: *a\n")],
+        ),
+        (
+            "used",
+            vec![(
+                "used/compose.yaml",
+                "services:\n  a:\n    image: ${COMPOSE_PROJECT_NAME}\n",
+            )],
+        ),
+        ("broken", vec![("broken/compose.yaml", "services: [\n")]),
+        ("dot-env", vec![("dot-env/compose.yaml", "services: {}\n")]),
+        ("env-file", vec![("env-file/stack.env", "COMPOSE_PROJECT_NAME=x\n")]),
+        ("env-link", vec![("env-link/compose.yaml", "services: {}\n")]),
+        ("gone", vec![]),
+        ("outside", vec![]),
+        ("unlisted", vec![]),
+        // The good twins: a `name:` below the top, and env files with no project name.
+        (
+            "inner-name",
+            vec![(
+                "inner-name/compose.yaml",
+                "services: {}\nvolumes:\n  data:\n    name: x\n",
+            )],
+        ),
+        (
+            "plain-env",
+            vec![
+                ("plain-env/compose.yaml", "services: {}\n"),
+                ("plain-env/stack.env", "A=1\n"),
+            ],
+        ),
+    ];
+    let mut made = Vec::new();
+    for (branch, files) in &trees {
+        made.push((*branch, stack_of(&world, branch, files)?));
+    }
+    world.fetch()?;
+    let tree = |branch: &str| -> Result<PathBuf, Box<dyn Error>> {
+        let found = made.iter().find(|one| one.0 == branch);
+        Ok(found.ok_or("no such worktree")?.1.clone())
+    };
+    both(
+        &world,
+        &tree("dot-env")?,
+        "dot-env/.env",
+        "COMPOSE_PROJECT_NAME=wt-dot-env\n",
+    )?;
+    both(&world, &tree("plain-env")?, "plain-env/.env", "A=1\n")?;
+    world.write(&world.main, "env-link/.env", "A=1\n")?;
+    symlink(
+        world.main.join("env-link/.env"),
+        tree("env-link")?.join("env-link/.env"),
+    )?;
+
+    let projects: Vec<String> = made.iter().map(|one| format!("wt-{}", one.0)).collect();
+    let containers: Vec<(&str, &str, &str, &Path, &[&str])> = made
+        .iter()
+        .zip(&projects)
+        .map(|(one, project)| {
+            let volumes: &[&str] = &[];
+            (one.0, "sha256:one", project.as_str(), one.1.as_path(), volumes)
+        })
+        .collect();
+    world.containers(&containers)?;
+    let files = |branch: &str, names: &[&str]| -> Result<String, Box<dyn Error>> {
+        let tree = tree(branch)?;
+        let all: Vec<String> = names
+            .iter()
+            .map(|name| World::text(&tree.join(name)).map(str::to_owned))
+            .collect::<Result<_, _>>()?;
+        Ok(all.join(","))
+    };
+    for (branch, names) in [
+        ("named", &["named/compose.yaml"][..]),
+        ("override", &["compose.yaml", "override/more.yaml"]),
+        ("merged-in", &["merged-in/compose.yaml"]),
+        ("used", &["used/compose.yaml"]),
+        ("broken", &["broken/compose.yaml"]),
+        ("dot-env", &["dot-env/compose.yaml"]),
+        ("env-link", &["env-link/compose.yaml"]),
+        ("gone", &["compose.yaml", "no-such.yaml"]),
+        ("inner-name", &["inner-name/compose.yaml"]),
+        ("plain-env", &["plain-env/compose.yaml"]),
+    ] {
+        let listed = files(branch, names)?;
+        world.label(branch, "project.config_files", Some(&listed))?;
+    }
+    for branch in ["env-file", "plain-env"] {
+        let listed = files(branch, &[&format!("{branch}/stack.env")])?;
+        world.label(branch, "project.environment_file", Some(&listed))?;
+    }
+    let of_main = world.main.join("compose.yaml");
+    world.label("outside", "project.config_files", Some(World::text(&of_main)?))?;
+    world.label("unlisted", "project.config_files", None)?;
+
+    let names: Vec<(String, String)> = projects
+        .iter()
+        .map(|one| (format!("{one}_data"), format!("{one}_default")))
+        .collect();
+    for (project, (data, network)) in projects.iter().zip(&names) {
+        world.project(project, &[data], &[network])?;
+    }
+    let volumes: Vec<(&str, &str)> = names.iter().map(|one| (one.0.as_str(), NEW)).collect();
+    world.volumes(&volumes)?;
+
+    let out = world.tidy()?;
+    let calls = world.calls();
+    for (branch, tree) in &made {
+        out.gone(tree)?;
+        let (data, network) = (format!("wt-{branch}_data"), format!("wt-{branch}_default"));
+        if ["inner-name", "plain-env"].contains(branch) {
+            for wanted in [format!("volume rm {data}"), format!("network rm {network}")] {
+                let is_there = calls.iter().any(|call| {
+                    let (verb, name) = wanted.rsplit_once(' ').unwrap_or_default();
+                    call.starts_with(verb) && call.split(' ').any(|word| word == name)
+                });
+                assert!(is_there, "{wanted:?} not in {calls:?}\n{}", out.all);
+            }
+        } else {
+            stays(&world, &[&data, &network]);
+            for command in [
+                format!("`docker volume rm {data}`"),
+                format!("`docker network rm {network}`"),
+            ] {
+                assert!(out.out.contains(&command), "{command} not in {}", out.all);
+            }
+        }
+    }
+    for words in [
+        "named/compose.yaml gives the project a name",
+        "dot-env/.env holds COMPOSE_PROJECT_NAME",
+        "env-file/stack.env holds COMPOSE_PROJECT_NAME",
+        "no-such.yaml was not read",
+        "is not in the worktree",
+        "lists no compose file",
+    ] {
+        assert!(out.out.contains(words), "{words:?} not in {}", out.all);
+    }
     Ok(())
 }

@@ -114,6 +114,7 @@ impl World {
         world.git(&world.host, &["checkout", "-q", "-B", "main"])?;
         fs::write(world.host.join(".gitignore"), IGNORED)?;
         world.commit(&world.host, "README.md", "first\n")?;
+        world.commit(&world.host, "compose.yaml", "services: {}\n")?;
         world.push_host()?;
         world.git(&world.top, &["clone", "-q", World::text(&origin)?, "main"])?;
         Ok(world)
@@ -344,6 +345,7 @@ impl World {
     }
 
     /// Containers as `docker inspect` gives them: id, image, compose project, working folder, volumes.
+    /// Compose was started with the `compose.yaml` of the working folder.
     pub fn containers(&self, list: &[(&str, &str, &str, &Path, &[&str])]) -> Tested {
         let mut ids = String::new();
         let mut all = Vec::new();
@@ -358,6 +360,8 @@ impl World {
                 "Config": {"Labels": {
                     "com.docker.compose.project": project,
                     "com.docker.compose.project.working_dir": World::text(folder)?,
+                    "com.docker.compose.project.config_files":
+                        World::text(&folder.join("compose.yaml"))?,
                 }},
             }));
         }
@@ -366,6 +370,22 @@ impl World {
             self.docker.join("containers.json"),
             serde_json::to_vec(&all)?,
         )?)
+    }
+
+    /// Sets one label of one container, or takes it away.
+    pub fn label(&self, id: &str, name: &str, value: Option<&str>) -> Tested {
+        let file = self.docker.join("containers.json");
+        let mut all: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(&file)?)?;
+        let one = all.iter_mut().find(|one| one["Id"] == id);
+        let labels = one
+            .and_then(|one| one["Config"]["Labels"].as_object_mut())
+            .ok_or("no such container")?;
+        let name = format!("com.docker.compose.{name}");
+        match value {
+            Some(value) => labels.insert(name, value.into()),
+            None => labels.remove(&name),
+        };
+        Ok(fs::write(file, serde_json::to_vec(&all)?)?)
     }
 
     /// The volumes and the networks that carry the label of one compose project.
