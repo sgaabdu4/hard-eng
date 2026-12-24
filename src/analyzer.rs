@@ -102,11 +102,24 @@ fn directives(
         packages.nested(&file, app, &[CONFIG, "pubspec.yaml"])?;
         let unknown = || format!("cannot read Dart directives in {}", git::shown(&file));
         let source = fs::read_to_string(&file).map_err(|_| unknown())?;
-        for uri in crate::graph::dart_uris(&source).ok_or_else(unknown)? {
+        let place = packages.source(&file).unwrap_or_else(|| file.clone());
+        let mut uris: Vec<String> = crate::graph::dart_uris(&source)
+            .ok_or_else(unknown)?
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        if packages.in_repository(&file) {
+            for (_, rest) in source.lines().filter_map(|l| l.split_once("@docImport")) {
+                let line = format!("import {rest}");
+                let named = crate::graph::dart_uris(&line).filter(|uris| !uris.is_empty());
+                uris.extend(named.ok_or_else(unknown)?.into_iter().map(str::to_owned));
+            }
+        }
+        for uri in uris {
             if uri.starts_with("dart:") {
                 continue;
             }
-            let target = packages.resolve(&file, uri);
+            let target = packages.resolve(&place, &uri);
             if let Some(target) = &target
                 && seen.contains(target)
             {
@@ -186,13 +199,10 @@ impl Inputs<'_> {
                 inputs.push(git::shown(dir));
             }
             let unread = |link: &Path| dir != self.sdk && packages.tool_link(link, self.root);
-            let digest = Disk::directory(dir, self.store, &unread, |path, _| {
+            let digest = Disk::directory(dir, self.store, &unread, |path, is_link| {
                 if dir == top {
-                    let path = dir.join(path);
-                    scope.judge(&path, &packages)?;
-                    if path.extension().is_some_and(|ext| ext == "dart") && scope.reads(&path) {
-                        inspect(&path, &packages);
-                    }
+                    let mut found = |file: &Path| inspect(file, &packages);
+                    scope.judge(&dir.join(path), is_link, &packages, &mut found)?;
                 }
                 Ok(())
             });
