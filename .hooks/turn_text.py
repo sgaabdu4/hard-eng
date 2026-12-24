@@ -121,3 +121,12 @@ def with_problem(output: JsonObject, text: str) -> JsonObject:
     if output.get("decision") == "block":
         return {**output, "reason": f"{output.get('reason', '')}\n\n{text}"}
     return {**output, "decision": "block", "reason": text}
+
+
+def small_pass(output: str) -> str:
+    """The words after a passed check of a small change: with no gate that ran, nothing passed."""
+    from plans import NO_GATES, QUICK_PASS
+
+    if NO_GATES in output:
+        return "Hard Eng: no quick check applies to this change; the full check runs the tests and the other gates."
+    return QUICK_PASS

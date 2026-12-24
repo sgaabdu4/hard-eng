@@ -23,6 +23,7 @@ SMALL_SIZE = "Size: small ("
 QUICK_PASS = (
     "Hard Eng: quick checks passed; the full check runs the tests and the other gates."
 )
+NO_GATES = "Hard Eng: 0 gates ran"
 STATIC_PASS = (
     "Hard Eng: static checks passed; the quick check runs format, lint and types, "
     "and the full check runs the tests."
@@ -154,7 +155,7 @@ def report_stage(
         print(f"Hard Eng: verification failed{where}; the next stage is blocked.")
         return
     if ran == 0:
-        print("Hard Eng: 0 gates ran; no gate verified this change.")
+        print(f"{NO_GATES}; no gate verified this change.")
     elif stage == "Ready":
         print(
             "Hard Eng: planning checks passed — ready for build within the authorized scope."
