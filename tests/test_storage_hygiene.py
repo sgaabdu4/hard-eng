@@ -475,6 +475,9 @@ def test_tidy_prunes_scanner_uv_cache_and_stale_dart_plugins(
 
     pinned = pinned_uv(shared)
 
+    # A CI machine names tool folders of its own, which hold another uv.
+    for name in ("RUNNER_TEMP", "HARD_ENG_NATIVE_DATA_DIR", "MISE_DATA_DIR"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(tidy_guards, "tidy_run", fake_run)
     tidy_guards.prune_shared_caches(
         shared=shared,
