@@ -571,7 +571,11 @@ The others have limits:
 
 - `setup` formats JavaScript and TypeScript files and sets type settings. In a standalone Dart app it does neither.
 - It sees missing packages only by the absence of each `node_modules` folder. An install that is older than the lock file is not seen.
-- A package with no `tsconfig.json`, and a source file in no compile, are named and not repaired.
+- It changes no settings for a package whose settings the types job refuses or whose files the compiler cannot list. `check` names the reason.
+- A package of only JavaScript with no settings that ask for types has no types job, so it gets no `tsconfig.json`.
+- An entry in `files` covers one file. A file that is added later in a place that `include` leaves out is named again, and a second run of `setup` adds it.
+- A new `tsconfig.json` sets no `jsx`, `lib` or `allowImportingTsExtensions`. Code that needs one of them shows type errors until the project sets it. Its `include: ["**/*"]` also reads files that Git ignores, for example JavaScript in a build output folder, and their errors are named.
+- `packageManager`, `engines.bun` and `.bun-version` are read at the project root only. A range in `engines.bun` or `.bun-version`, also one that does not hold the pinned Bun, is not judged. A Bun version in a workflow file, a container file or `.tool-versions` is not read and not written. Only `verify` stops on another pin; `plan --moment verify`, which runs a regression test, does not.
 - The new type settings can show type errors in old code. They stay for a person or an agent to repair, and they stop the first change in that package.
 - Findings of the lint and of the rules in old code are not repaired. `check` counts those of the rules as old. A lint finding in a file stops the first change of that file.
 - The format tool also rewrites CSS, GraphQL, HTML and Markdown inside tagged templates, such as `css` or `html` before a backtick. This changes the text that the program holds at run time. `setup` writes it like each other format, so read the diff of those templates.
