@@ -1,4 +1,5 @@
 //! Runs `docker` and the CLI of a backend, and tells why one failed with no secret in it.
+use super::redact;
 use crate::booking::Hashing;
 use crate::plain;
 use std::io::ErrorKind;
@@ -14,6 +15,9 @@ const SECRET_FORMS: [&str; 3] = ["sb_secret_", "sb_publishable_", "eyJ"];
 /// The text with each known secret and each word of a secret form taken out, on one line.
 pub(crate) fn hidden(text: &str, secrets: &[&str]) -> String {
     let mut text = text.to_owned();
+    let mut secrets = secrets.to_vec();
+    // The longest first, so that a part of one does not leave the rest of it to be read.
+    secrets.sort_unstable_by_key(|secret| std::cmp::Reverse(secret.len()));
     for secret in secrets.iter().filter(|secret| !secret.is_empty()) {
         text = text.replace(secret, HIDDEN);
     }
@@ -43,6 +47,7 @@ fn last_lines(output: &Output, secrets: &[&str]) -> String {
         (Err(why), _) | (_, Err(why)) => return why.into(),
     };
     let text = format!("{out}\n{problems}");
+    let text = redact::without_quote(&text).unwrap_or(text);
     let lines: Vec<&str> = text
         .lines()
         .filter(|line| !line.trim().is_empty())
@@ -89,7 +94,7 @@ pub(crate) fn passed(command: Command, name: &str, secrets: &[&str]) -> Result<S
 }
 
 /// Runs a command that takes the stack down. It also runs after a signal, so no signal stops it.
-pub(crate) fn cleanup(mut command: Command, name: &str) -> Result<(), String> {
+pub(crate) fn cleanup(mut command: Command, name: &str, secrets: &[&str]) -> Result<(), String> {
     let output = command
         .process_group(0)
         .output()
@@ -100,6 +105,6 @@ pub(crate) fn cleanup(mut command: Command, name: &str) -> Result<(), String> {
     Err(format!(
         "{name} failed ({}), so the stack can still run: {}",
         output.status,
-        last_lines(&output, &[])
+        last_lines(&output, secrets)
     ))
 }
