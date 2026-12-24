@@ -725,6 +725,28 @@ fn a_member_that_fails_alone_is_told_in_every_place_of_the_list() -> Tested {
 }
 
 #[test]
+fn a_member_in_conflict_that_also_fails_alone_stops_no_batch() -> Tested {
+    let project = Project::new("batch-conflict-alone")?;
+    let breaks = project.pull(7, &[(SUM, breaking_sum())])?;
+    let other = "export const sum = (a: number, b: number): number => b + a;\n";
+    let wrong = lone_test("expect(1).toBe(2);");
+    let bad = project.pull(8, &[(SUM, other), (LONE_TEST, &wrong)])?;
+    let harmless = project.pull(9, &[("packages/lone/note.txt", "note\n")])?;
+    let needs = project.pull(10, &[(NEW_TEST, &five())])?;
+    let conflict = "set-aside: pull request 8 conflicts";
+    let told = project.batch(&[breaks.clone(), bad.clone(), harmless])?;
+    told.stays(&["stays: pull requests 7, 9. ", conflict]);
+    let told = project.batch(&[breaks, bad, needs])?;
+    told.stays(&[
+        "stays: pull requests 7. ",
+        conflict,
+        "set-aside: pull request 10 makes js-test fail",
+    ]);
+    told.lacks(&["fails-alone"]);
+    Ok(())
+}
+
+#[test]
 fn a_member_that_breaks_two_jobs_with_one_of_several_is_told_with_both_and_as_possible() -> Tested {
     let project = Project::new("batch-possible")?;
     let first = project.pull(7, &[("packages/lone/note.txt", "note\n")])?;
@@ -756,7 +778,7 @@ fn a_kept_head_that_is_the_base_itself_is_one_parent() -> Tested {
 
 #[test]
 fn a_missing_tool_or_tip_and_a_refusal_from_another_folder_have_a_step_that_helps() -> Tested {
-    let project = Project::new("batch-steps")?;
+    let project = Project::inside("batch-steps", "site one", &[])?;
     let first = project.pull(7, &[(NEW_TEST, &five())])?;
     let mut second = project.pull(8, &[("packages/lone/note.txt", "note\n")])?;
     let empty = scratch::scratch("batch-steps-no-tools")?;
@@ -791,7 +813,7 @@ fn a_missing_tool_or_tip_and_a_refusal_from_another_folder_have_a_step_that_help
     second.conclusion = "failure";
     let fake = start(&project.base, &[first, second])?;
     let root = hard_eng::git::path_text(&project.root)?;
-    let step = format!("hard-eng decide --repo {REPO} --pr 8 --root {root} tells");
+    let step = format!("hard-eng decide --repo {REPO} --pr 8 --root '{root}' tells");
     has(&asked(&fake, &empty, &["--root", root])?, &[&step]);
     Ok(())
 }
