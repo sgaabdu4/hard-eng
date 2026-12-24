@@ -118,7 +118,7 @@ fn run(config: &Config, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Su
         ServiceCall::Script(script) => script,
         ServiceCall::Tool(tool) => {
             return Err(CheckError(format!(
-                "row {} asks for a call of the MCP tool {tool}, and this command runs only a script. Next step: call the tool in the agent client with the input of the row; the hook of Hard Eng writes the record.",
+                "row {} asks for a call of the MCP tool {tool}, and this command runs only a script. Next step: call the tool in the agent client with the input of the row, with the agent working in the folder that holds this row; the hook of Hard Eng writes the record.",
                 config.row
             )));
         }
@@ -139,7 +139,7 @@ fn run(config: &Config, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Su
         ));
     }
     // Read after the run, so that a file that the script writes itself does not make its own record stale.
-    let beside = record::beside(&root, &name)?;
+    let beside = record::beside(&root, &root, &name)?;
     let place = Place::of(&root, &config.file, &row.raw)?;
     let count = ran.calls.len();
     let (calls, failure) = (ran.calls.clone(), ran.failure.clone());

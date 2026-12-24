@@ -4,6 +4,7 @@ mod directives;
 mod forced;
 mod impact;
 mod installed;
+mod loaders;
 mod played;
 pub(crate) use by_path::{ByPath, by_path};
 pub(crate) use closure::{closure, is_script};

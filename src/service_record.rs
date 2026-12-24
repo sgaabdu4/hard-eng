@@ -135,7 +135,7 @@ pub(crate) fn script_name(root: &Path, script: &str) -> Result<Option<String>, C
 /// What the script of a working tree at HEAD reads from the project.
 pub(crate) fn inputs(root: &Path, name: &str) -> Result<Inputs, CheckError> {
     let files: BTreeSet<String> = git::files_at(root, "HEAD", ".")?.into_iter().collect();
-    let found = graph::closure(root, &files, &BTreeSet::new(), name);
+    let found = graph::closure(root, root, &files, &BTreeSet::new(), name);
     let followed = match found.unread {
         Some(unread) => Err(unread),
         None => found
@@ -158,23 +158,36 @@ fn digest(folder: &Path, name: &str) -> Option<(String, String)> {
     Some((git::plain_path(name.as_bytes()), sha256_hex(&bytes)))
 }
 
-/// The files that Git ignores and that the script of a working tree imports by a relative path.
-pub(crate) fn beside(root: &Path, name: &str) -> Result<BTreeMap<String, String>, CheckError> {
+/// The files that Git ignores in `disk` and that the script of the tree of `root` imports by a relative path.
+pub(crate) fn beside(
+    root: &Path,
+    disk: &Path,
+    name: &str,
+) -> Result<BTreeMap<String, String>, CheckError> {
     let files: BTreeSet<String> = git::files_at(root, "HEAD", ".")?.into_iter().collect();
-    let ignored: BTreeSet<String> = git::ignored_files(root)?.into_iter().collect();
-    let found = graph::closure(root, &files, &ignored, name).files;
+    let ignored: BTreeSet<String> = git::ignored_files(disk)?.into_iter().collect();
+    let found = graph::closure(root, disk, &files, &ignored, name).files;
     let read = found.intersection(&ignored);
-    Ok(read.filter_map(|file| digest(root, file)).collect())
+    let read = read.filter(|file| !files.contains(*file));
+    Ok(read.filter_map(|file| digest(disk, file)).collect())
 }
 
-/// The first of those files that `folder` lacks or holds with another content.
-pub(crate) fn changed_beside<'a>(
-    folder: &Path,
-    beside: &'a BTreeMap<String, String>,
-) -> Option<&'a str> {
+/// The first file of `then` that `disk` lacks or holds with another content, or else one that the script
+/// imports there now and `then` does not name.
+pub(crate) fn changed_beside(
+    root: &Path,
+    disk: &Path,
+    script: &str,
+    then: &BTreeMap<String, String>,
+) -> Result<Option<String>, CheckError> {
+    // By its name, so that a file whose ignore rule is gone still counts as there.
     let is_other = |(name, then): &(&String, &String)| {
-        let now = git::name_of(name).and_then(|raw| digest(folder, &raw));
+        let now = git::name_of(name).and_then(|raw| digest(disk, &raw));
         now.is_none_or(|(_, now)| now != **then)
     };
-    beside.iter().find(is_other).map(|(name, _)| name.as_str())
+    if let Some((name, _)) = then.iter().find(is_other) {
+        return Ok(Some(name.clone()));
+    }
+    let mut now = beside(root, disk, script)?.into_keys();
+    Ok(now.find(|name| !then.contains_key(name)))
 }

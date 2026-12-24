@@ -868,7 +868,7 @@ fn a_test_that_loads_a_file_through_another_form_of_require_is_chosen() -> Resul
 
 #[test]
 fn a_require_that_loads_nothing_else_leaves_the_pick_narrow() -> Result<(), Box<dyn Error>> {
-    let load = "declare const require: any;\nconst options = { require: true };\ninterface Loads { require(name: string): void }\nif (typeof require === 'function' && require.main === module) options.constructor;\n";
+    let load = "declare const require: any;\nconst options = { require: true };\ninterface Loads { require(name: string): void }\ntype Asked = { require: boolean };\nclass Rules { require = 1 }\nclass More { require() {} }\nif (typeof require === 'function' && require.main === module) options.constructor;\n";
     assert_eq!(
         tests_after_a_change("loader-none", load)?,
         json!(["units/lib/value.test.ts"])

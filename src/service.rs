@@ -165,14 +165,17 @@ impl Asked<'_> {
                 ))
             }
             ServiceCall::Tool(tool) => Step::Say(format!(
-                "call the tool {tool} in the agent client with the input of the row, so the hook of Hard Eng writes the record. Then run the same command again."
+                "call the tool {tool} in the agent client with the input of the row, with the agent working in the folder that holds this row, so the hook of Hard Eng writes the record; it hears no other working tree. Then run the same command again."
             )),
         };
         let owed = |what: String| Ok(Verdict::Owed(Owed { what, step }));
         let now = match row.call {
             ServiceCall::Tool(_) => None,
             ServiceCall::Script(script) => match record::script_name(self.root, script)? {
-                Some(name) => Some(record::inputs(self.root, &name)?),
+                Some(name) => {
+                    let inputs = record::inputs(self.root, &name)?;
+                    Some((name, inputs))
+                }
                 None => {
                     return Ok(Verdict::Owed(Owed {
                         what: format!(
@@ -202,12 +205,15 @@ impl Asked<'_> {
                         found.commit
                     ));
                 }
-                let ignored = || {
-                    record::changed_beside(self.disk, &found.beside)
-                        .map(|name| format!("{name} changed since"))
+                let what = match &now {
+                    Some((name, now)) => match changed(&found.inputs, now) {
+                        Some(what) => Some(what),
+                        None => record::changed_beside(self.root, self.disk, name, &found.beside)?
+                            .map(|name| format!("{name} changed since")),
+                    },
+                    None => None,
                 };
-                let committed = now.as_ref().and_then(|now| changed(&found.inputs, now));
-                if let Some(what) = committed.or_else(ignored) {
+                if let Some(what) = what {
                     return owed(format!(
                         "the record of the run at the commit {} is stale: {what}",
                         found.commit
@@ -262,7 +268,7 @@ fn changed(then: &Inputs, now: &Inputs) -> Option<String> {
             format!("{} changed since", name.map_or("a file", String::as_str))
         }
         (_, Inputs::Tree { unread, .. }) => format!(
-            "the imports of {unread} cannot be followed, so a record holds only for the files of its run, and they changed since (import a committed file of the project by a relative path, write node: before a module of Node.js, and name each package in a package.json)"
+            "the imports of {unread} cannot be followed, so a record holds only for the files of its run, and they changed since (import a committed file of the project by a relative path, write node: before a module of Node.js, name each package in a package.json, and use require only in a call with a literal name, with no createRequire)"
         ),
         _ => "what the script imports changed since".into(),
     })
