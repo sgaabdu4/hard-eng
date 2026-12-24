@@ -519,9 +519,14 @@ The answer is yes only when each changed file is one of these, and no file is ad
 - A version in a package file moves from `x.y.z` to a higher `x.y.z` with the same sign: none, `^`, `~` or `>=`. Cargo has `=` too, and Python has `==`, `>=` and `~=`. The order is by number, so 1.10.0 is higher than 1.9.0. A pre-release is taken only when the old version was one. Each other value, such as `*`, `latest`, `workspace:`, a Git address or a range of two parts, must stay.
 - No package is added to a package file or removed from it. Each other field, such as a script, stays as it was.
 - In a lock file a package can come or go, because another package needs it or needs it no longer. In `bun.lock`, `uv.lock`, `Cargo.lock` and `deno.lock` each package of the new lock must be needed from the project on. In `pubspec.lock` no package can come or go.
-- A package that moves stays on its registry. A hash that changes while its version stays is a no. In each lock but `bun.lock`, a new version with the hash of an old one is a no too.
+- A package that moves stays on its registry. A hash that changes while its version stays is a no. In each lock file a new version with the hash of any package of the old lock is a no too. In `requirements*.txt` a line that moves is compared with its own old hashes only.
+- The hash of a package that moves or comes has a known word and the length of that word: `sha256` in `Cargo.lock` and `pubspec.lock` and for a `jsr:` package, `sha256`, `sha384` or `sha512` in `uv.lock` and `requirements*.txt`, and one of these or `sha1` for an `npm:` package of `deno.lock`. For `bun.lock` see the limits. A hash that is empty is a no.
+- In `uv.lock` the file name at the end of the address of each new wheel and source file holds the name and the version of its package.
+- A control character in `requirements*.txt` is a no, because pip starts a new line at some of them.
 - `package.json` must say what `bun.lock` says, also when only one of them changes. An import that moves in `deno.json` must stand in `deno.lock`. The lock is the nearest one at or above the file.
 - In `bun.lock` and `deno.lock` a new version must be in the range that asks for it.
+- In `bun.lock` an override counts in place of the range that a package asks for, and one for the needs of a single package counts before one for all. When an override or a catalog value moves, each package that it holds for must follow it in the lock. An override for a package that the lock does not hold can move alone.
+- A `catalog` or `catalogs` in the field `workspaces` hides both at the top of `package.json`, as in Bun 1.5.0.
 
 `hard-eng decide` uses the answer for the review, and `hard-eng old` for the kind of a request. For a file of another package manager than Bun the review stays, because no job judges the faults and the age of each package that its lock brings.
 
