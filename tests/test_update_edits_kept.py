@@ -301,28 +301,42 @@ def test_the_step_for_edits_never_drops_a_commit_of_a_person(
     assert (linked / "project.txt").read_text() == "an edit\n"
 
 
+@pytest.mark.parametrize("checkout", ["linked", "main"])
 def test_edits_beside_an_amended_update_commit_never_drop_it(
-    feature: tuple[Path, Path, Path], monkeypatch: pytest.MonkeyPatch
+    feature: tuple[Path, Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    checkout: str,
 ) -> None:
     """A person amends a fix into the update commit and leaves one more edit; each run keeps the commit on a branch."""
     source, target, _ = feature
     newer_release(source, monkeypatch, "first update")
     assert update_runner.apply_update(target) == 0
-    linked = target.parent / "linked"
-    git(target, "worktree", "add", "-q", str(linked), BRANCH)
-    (linked / "fix.txt").write_text("a fix\n")
-    git(linked, "add", "fix.txt")
-    git(linked, "commit", "-q", "--no-verify", "--amend", "--no-edit")
+    holder = target
+    if checkout == "linked":
+        holder = target.parent / "linked"
+        git(target, "worktree", "add", "-q", str(holder), BRANCH)
+    else:
+        git(target, "switch", "-q", BRANCH)
+    (holder / "fix.txt").write_text("a fix\n")
+    git(holder, "add", "fix.txt")
+    git(holder, "commit", "-q", "--no-verify", "--amend", "--no-edit")
     kept = git(target, "rev-parse", BRANCH)
-    (linked / "project.txt").write_text("an edit\n")
+    (holder / "project.txt").write_text("an edit\n")
     newer_release(source, monkeypatch, "second update")
     assert update_runner.apply_update(target) == 0
     printed = update_result(target)
-    assert f"{linked} holds unfinished work. Preserve its commits" in printed
-    follow(printed.replace("`python3 .hooks/hard-eng.py update`", ""))
-    assert update_runner.apply_update(target) == 0
     assert git(target, "rev-parse", BRANCH) == kept
-    assert (linked / "project.txt").read_text() == "an edit\n"
+    assert f"{holder} holds unfinished work. Preserve its commits" in printed
+    git(target, "branch", "keep", BRANCH)
+    for _ in range(3):
+        follow(printed.replace("`python3 .hooks/hard-eng.py update`", ""))
+        assert update_runner.apply_update(target) == 0
+        printed = update_result(target)
+        if "ready on" in printed:
+            break
+    assert "ready on" in printed
+    assert git(target, "rev-parse", "keep") == kept
+    assert (holder / "project.txt").read_text() == "an edit\n"
 
 
 @pytest.mark.parametrize("text", [FORMATTER_EDITS, WAITING_RECORD])
