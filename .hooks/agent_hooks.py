@@ -846,6 +846,7 @@ def checked_session(
     from plans import planning_feedback, planning_only
     from project_files import background
     from settings_merge import planning_clear, planning_hold
+    from turn_text import pushed_files
 
     state = session_state(root, payload)
     recorded = state is not None and state.exists()
@@ -869,7 +870,8 @@ def checked_session(
             if note := later_notice(state, siblings, names, new):
                 return with_freshness(root, {"systemMessage": note})
         seen.append((base, names, start if recorded else base))
-        notice, unfinished = planning_feedback(root, set(names))
+        pushed = pushed_files(root, seen[-1])
+        notice, unfinished = planning_feedback(root, set(names), pushed)
         if unfinished:
             only = planning_only(root, set(names))
             held = planning_hold(state, notice, (base, current), only)

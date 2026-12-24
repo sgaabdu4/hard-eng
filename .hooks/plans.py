@@ -2,7 +2,7 @@
 
 import re
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from pathlib import Path, PurePosixPath
 
 from gate_config import SOURCE_FILE, TEST_FOLDERS, changed_files, regular_files
@@ -427,14 +427,19 @@ def _draft_errors(content: str) -> tuple[list[str], bool]:
         return fault_entries(error), True
 
 
-def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
-    """The notice of the Draft plans, and whether one holds the turn; a waiting plan that the session did not change is only counted."""
-    paths = plan_files(root)
-    selected = [path for path in paths if str(path.relative_to(root)) in changed]
+def planning_feedback(
+    root: Path, changed: set[str], pushed: Collection[str] = ()
+) -> tuple[str, bool]:
+    """The notice of the Draft plans, and whether one holds the turn; a waiting plan that is not in `changed` or in the session's own `pushed` files is only counted."""
+    paths = {str(path.relative_to(root)): path for path in plan_files(root)}
+    selected = changed.intersection(paths)
     messages: list[str] = []
-    waiting: list[Path] = []
+    waiting: list[str] = []
     unfinished = False
-    for path in selected or paths:
+    for name, path in paths.items():
+        own = name in changed or name in pushed
+        if selected and not own:
+            continue
         content = path.read_text()
         if plan_status(content) != "Draft":
             continue
@@ -445,21 +450,16 @@ def planning_feedback(root: Path, changed: set[str]) -> tuple[str, bool]:
             if held_by_base(root, path):
                 continue
         noted, holds = design_notice(root, path, errors, stuck)
-        if holds or selected:
+        if holds or own:
             unfinished |= holds
-            messages.append(f"{path.relative_to(root)}: {noted}")
+            messages.append(f"{name}: {noted}")
         else:
-            waiting.append(path)
+            waiting.append(name)
     if messages:
         return "Hard Eng: Planning incomplete — " + " | ".join(messages), unfinished
-    if waiting:
-        shown = ", ".join(str(path.relative_to(root)) for path in waiting[:3])
-        more = ", …" if len(waiting) > 3 else ""
-        return (
-            f"Hard Eng: plans that wait for an answer and that this session did not change: {len(waiting)} ({shown}{more})",
-            False,
-        )
-    return "", False
+    shown = ", ".join(waiting[:3]) + (", …" if len(waiting) > 3 else "")
+    text = f"Hard Eng: plans that wait for an answer, outside this session's open changes: {len(waiting)} ({shown})"
+    return text if waiting else "", False
 
 
 def build_in_progress(root: Path, changed: set[str]) -> bool:
