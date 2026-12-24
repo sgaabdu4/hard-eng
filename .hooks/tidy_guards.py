@@ -560,12 +560,17 @@ def locked(copy: Path) -> bool:
 
 
 def left_behind(path: Path) -> bool:
-    """A temporary folder of an ended Hard Eng run: a real folder of this account, unchanged for a day, and no process holds its lock."""
+    """A temporary folder of an ended Hard Eng run: a real folder of this account, unchanged for a day, that is itself no Git checkout (the debt check makes one itself), and no process holds its lock."""
     found = path.lstat()
+    entry = path / ".git"
+    checkout = entry.exists() and not (
+        entry.is_dir() and path.name.startswith("hard-eng-debt-base-")
+    )
     return (
         stat.S_ISDIR(found.st_mode)
         and found.st_uid == os.getuid()
         and idle(found.st_mtime)
+        and not checkout
         and not locked(path)
     )
 

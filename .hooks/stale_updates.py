@@ -48,7 +48,7 @@ from tidy_guards import (
 
 OWNER = re.compile(r"hard-eng-update (\d+)")
 # `hard-eng-live-change-` is missing on purpose: a person undoes a live change from it.
-TEMPORARY_KINDS = " challenge critique dart-parser debt-base decimate dispute entries fallow fold gate gitleaks head join jscpd look look-fix merge mutation pubspec push red rev-update rules scaffold-check seal seal- tidy tidy-code update workflow-check zone "
+TEMPORARY_KINDS = " update push gate gitleaks dart-parser scaffold-check mutation tidy seal seal- look challenge rules | critique debt-base decimate dispute entries fallow fold head join jscpd look-fix merge pubspec red rev-update tidy-code workflow-check zone "
 TEMPORARY = re.compile(r"hard-eng-([a-z-]+|seal-\d+)-[a-z0-9_]{8}")
 WORKTREE = re.compile(r"hard-eng-(?:update-.+/candidate|push-.+/project)")
 BUILD_CACHES: tuple[tuple[str, str, Callable[[Path], bool]], ...] = (
@@ -93,8 +93,13 @@ def sweep_temporary() -> None:
             for path in list(folder.iterdir()):
                 with suppress(OSError):
                     kind = TEMPORARY.fullmatch(path.name)
-                    known = (
-                        kind and f" {kind[1].rstrip('0123456789')} " in TEMPORARY_KINDS
+                    if kind is None:
+                        continue
+                    word = f" {kind[1].rstrip('0123456789')} "
+                    first, _, later = TEMPORARY_KINDS.partition("|")
+                    # A person can also name a folder with one of the later words.
+                    known = word in first or (
+                        word in later and not path.name[-8:].isalpha()
                     )
                     if known and left_behind(path):
                         remove_left_behind(path)

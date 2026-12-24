@@ -175,9 +175,9 @@ def _ruleset_command(owner: str, name: str, base: str, checks: list[str]) -> str
 
 
 def _other_merge_requirement(
-    pull: dict[str, JsonValue], rollup: dict[str, JsonValue]
+    pull: dict[str, JsonValue], rollup: dict[str, JsonValue], bypass: bool = True
 ) -> str | None:
-    """Why something besides the review may block; admin merge would bypass it too."""
+    """Why something besides the review may block; admin merge would bypass it too. A rule that needs the branch up to date counts only for a `bypass`: GitHub gives a branch that is behind its own state, not `blocked`."""
     if pull.get("isMergeQueueEnabled") is not False:
         return "the base branch may require a merge queue"
     base = pull.get("baseRef")
@@ -189,12 +189,13 @@ def _other_merge_requirement(
         value is not False
         for key, value in protection.items()
         if key != "requiredStatusCheckContexts"
+        and (bypass or key != "requiresStrictStatusChecks")
     ):
         return "branch protection has another merge requirement"
     other = {str(node.get("type")) for node in rules} - _BYPASSABLE_RULES
     if other:
         return "a ruleset has another merge requirement: " + ", ".join(sorted(other))
-    if any(
+    if bypass and any(
         rule.get("type") == "REQUIRED_STATUS_CHECKS"
         and not (
             isinstance(rule.get("parameters"), dict)
@@ -401,7 +402,7 @@ def _unmet(
     if outstanding and decision != "REVIEW_REQUIRED":
         return "the block is not an outstanding required review"
     refusal, rollup = _head_check_problem(_head_commit(pull), head_sha)
-    if problem := refusal or _other_merge_requirement(pull, rollup):
+    if problem := refusal or _other_merge_requirement(pull, rollup, bypass=outstanding):
         return problem
     if not outstanding:
         return _NO_KNOWN_CAUSE
