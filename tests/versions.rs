@@ -4,6 +4,8 @@ mod actions;
 mod back;
 #[path = "versions/copy.rs"]
 mod copy;
+#[path = "versions/covered.rs"]
+mod covered;
 mod fake_host;
 #[path = "versions/ground.rs"]
 mod ground;
