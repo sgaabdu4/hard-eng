@@ -1071,7 +1071,11 @@ fn a_bare_repository_is_refused_with_the_way_to_remove_a_worktree() -> Tested {
 }
 
 /// A worktree that is merged with these files, and one container that compose started in its top.
-fn stack_of(world: &World, branch: &str, files: &[(&str, &str)]) -> Result<PathBuf, Box<dyn Error>> {
+fn stack_of(
+    world: &World,
+    branch: &str,
+    files: &[(&str, &str)],
+) -> Result<PathBuf, Box<dyn Error>> {
     let tree = world.add(branch)?;
     world.commit(&tree, &format!("{branch}.txt"), "work\n")?;
     for (name, text) in files {
@@ -1110,8 +1114,14 @@ fn a_name_in_the_compose_files_keeps_the_named_volumes_and_networks() -> Tested 
         ),
         ("broken", vec![("broken/compose.yaml", "services: [\n")]),
         ("dot-env", vec![("dot-env/compose.yaml", "services: {}\n")]),
-        ("env-file", vec![("env-file/stack.env", "COMPOSE_PROJECT_NAME=x\n")]),
-        ("env-link", vec![("env-link/compose.yaml", "services: {}\n")]),
+        (
+            "env-file",
+            vec![("env-file/stack.env", "COMPOSE_PROJECT_NAME=x\n")],
+        ),
+        (
+            "env-link",
+            vec![("env-link/compose.yaml", "services: {}\n")],
+        ),
         ("gone", vec![]),
         ("outside", vec![]),
         ("unlisted", vec![]),
@@ -1159,7 +1169,13 @@ fn a_name_in_the_compose_files_keeps_the_named_volumes_and_networks() -> Tested 
         .zip(&projects)
         .map(|(one, project)| {
             let volumes: &[&str] = &[];
-            (one.0, "sha256:one", project.as_str(), one.1.as_path(), volumes)
+            (
+                one.0,
+                "sha256:one",
+                project.as_str(),
+                one.1.as_path(),
+                volumes,
+            )
         })
         .collect();
     world.containers(&containers)?;
@@ -1191,7 +1207,11 @@ fn a_name_in_the_compose_files_keeps_the_named_volumes_and_networks() -> Tested 
         world.label(branch, "project.environment_file", Some(&listed))?;
     }
     let of_main = world.main.join("compose.yaml");
-    world.label("outside", "project.config_files", Some(World::text(&of_main)?))?;
+    world.label(
+        "outside",
+        "project.config_files",
+        Some(World::text(&of_main)?),
+    )?;
     world.label("unlisted", "project.config_files", None)?;
 
     let names: Vec<(String, String)> = projects
