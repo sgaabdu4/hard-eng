@@ -4332,7 +4332,7 @@ fn only_a_later_run_of_the_same_request_cancels_a_run_and_each_push_has_its_own_
 fn project_job(part: &str, toolchain: &Value, cache: &Value, tools: &Value, keep: &Value) -> Value {
     json!({
         "needs": "stage",
-        "if": format!("${{{{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || needs.stage.outputs.{part} != 'covered') }}}}"),
+        "if": format!("${{{{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.{part} != 'covered' && needs.stage.outputs.{part} != 'nothing')) }}}}"),
         "runs-on": "ubuntu-24.04",
         "timeout-minutes": 30,
         "env": {
@@ -4471,7 +4471,7 @@ fn starts(
 }
 
 #[test]
-fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said_covered()
+fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said_covered_or_nothing()
 -> Result<(), Box<dyn Error>> {
     let file = workflow()?;
     let jobs = &file["jobs"];
@@ -4482,7 +4482,15 @@ fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said
         for event in ["pull_request", "push", "workflow_dispatch", "schedule"] {
             for branch in [base, "refs/heads/other", "refs/pull/7/merge"] {
                 for result in ["success", "failure", "cancelled", "skipped", ""] {
-                    for own in ["covered", "run", "", "covered run", "true"] {
+                    for own in [
+                        "covered",
+                        "nothing",
+                        "run",
+                        "",
+                        "covered run",
+                        "nothing run",
+                        "true",
+                    ] {
                         for others in ["covered", "run"] {
                             let mut facts = BTreeMap::from([
                                 ("github.event_name", event),
@@ -4509,15 +4517,40 @@ fn a_project_job_is_left_out_only_on_a_base_push_whose_stage_job_passed_and_said
                 }
             }
         }
-        assert_eq!(rows, 600);
+        assert_eq!(rows, 840);
         assert_eq!(
             left_out,
             [
                 ["push", base, "success", "covered", "covered"],
                 ["push", base, "success", "covered", "run"],
+                ["push", base, "success", "nothing", "covered"],
+                ["push", base, "success", "nothing", "run"],
             ],
             "{part}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn on_a_push_the_stage_job_and_the_project_jobs_compare_with_the_same_commit()
+-> Result<(), Box<dyn Error>> {
+    let file = workflow()?;
+    let facts = BTreeMap::from([
+        ("github.event.pull_request.base.sha", ""),
+        ("github.event.before", B40),
+        ("inputs.BASE_SHA", ""),
+    ]);
+    let read = |text: &Value| filled(text.as_str().ok_or("no base")?, &facts);
+    let stage = file["jobs"]["stage"]["steps"]
+        .as_array()
+        .ok_or("no stage steps")?
+        .iter()
+        .find(|step| step["id"] == "stage")
+        .ok_or("no stage step")?;
+    assert_eq!(read(&stage["env"]["BEFORE"])?, B40);
+    for part in ["check", "verify"] {
+        assert_eq!(read(&file["jobs"][part]["env"]["BASE_SHA"])?, B40, "{part}");
     }
     Ok(())
 }
