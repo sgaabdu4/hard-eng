@@ -150,7 +150,8 @@ impl Subject<'_> {
         }
         let kept = KEPT_ENV.map(std::env::var_os);
         let build = env!("PROGRAM_BUILD");
-        let parts = (build, self.base, self.tree, disk.digest(), kept);
+        let list = crate::supply::list_word();
+        let parts = (build, self.base, self.tree, disk.digest(), kept, list);
         Some(sha256_hex(format!("{parts:?}").as_bytes()))
     }
 

@@ -431,16 +431,37 @@ pub fn rules_hash() -> String {
 pub const TIME_LIMIT: Duration = Duration::from_secs(300);
 
 pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outcome {
-    scanned(scanner, root, added, limit).map_or_else(Outcome::Invalid, outcome)
+    scan_by(root, added, |folder, args| {
+        let mut command = work::tool_command(scanner, folder);
+        within(command.args(args), limit).map(|status| status.code())
+    })
+    .0
+}
+
+/// `start` starts the scanner in the folder with the arguments and gives its exit code. The second
+/// value is the number of copies that it read.
+pub(crate) fn scan_by(
+    root: &Path,
+    added: &Added,
+    start: impl FnOnce(&Path, &[OsString]) -> Result<Option<i32>, String>,
+) -> (Outcome, usize) {
+    match scanned(root, added, start) {
+        Ok((places, count)) => (outcome(places), count),
+        Err(why) => (Outcome::Invalid(why), 0),
+    }
 }
 
 // The scanner sees only copies: no setting, ignore file or skipped path of the project reaches it.
-fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Result<Places, String> {
+fn scanned(
+    root: &Path,
+    added: &Added,
+    start: impl FnOnce(&Path, &[OsString]) -> Result<Option<i32>, String>,
+) -> Result<(Places, usize), String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
     let (files, own) = copy_changes(root, added, temp.path())?;
     if files.is_empty() {
-        return Ok(Places::new());
+        return Ok((Places::new(), 0));
     }
     write(temp.path(), RULES_FILE, RULES.as_bytes())?;
     let mut args = work::os(&FLAGS);
@@ -450,10 +471,9 @@ fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Resul
             args.push(OsString::from(format!("./{name}")));
         }
     }
-    let mut command = work::tool_command(scanner, temp.path());
-    let status = within(command.args(args), limit)?;
+    let code = start(temp.path(), &args)?;
     let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
-    let mut places = judged(&report, status.code(), &files, temp.path())?;
+    let mut places = judged(&report, code, &files, temp.path())?;
     for (file, line, rule) in own {
         // The scanner names most of these addresses too, by a rule of its own.
         let is_named = places.iter().any(|one| one.0 == file && one.1 == line);
@@ -461,7 +481,7 @@ fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Resul
             places.insert((file, line, rule));
         }
     }
-    Ok(places)
+    Ok((places, files.len()))
 }
 
 // What the scanner prints can hold the secret, so it is never read.

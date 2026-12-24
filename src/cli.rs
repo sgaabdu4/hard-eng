@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
 
 /// Commands for a whole project. The block for agents leaves them out, because no change needs them.
 const WHOLE_USAGE: &str =
@@ -32,6 +32,7 @@ pub fn run(args: &[String]) -> ExitCode {
         }
         ["tools", "install"] => tools_install(None),
         ["tools", "install", name] => tools_install(Some(name)),
+        ["packages", "refresh", rest @ ..] => crate::refresh::command(rest),
         ["tools", "path", name] => finish(tools_path(name)),
         ["check", rest @ ..] => run_job_command("check", rest, true, bun_tools, check::run),
         ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),

@@ -988,6 +988,7 @@ pub(crate) struct RunLedger {
     pub(crate) outcomes: Vec<(&'static str, Outcome)>,
     records: std::collections::BTreeMap<String, Result<Record, String>>,
     keys: std::collections::BTreeMap<String, Option<String>>,
+    steps: std::collections::BTreeMap<&'static str, (crate::owed::Why, String)>,
 }
 
 impl RunLedger {
@@ -1065,6 +1066,11 @@ impl RunLedger {
         )
     }
 
+    /// The job could not run here before the command is run.
+    pub(crate) fn owes(&mut self, job: &'static str, why: crate::owed::Why, command: String) {
+        self.steps.insert(job, (why, command));
+    }
+
     pub(crate) fn ran(&mut self, job: &Job, record: Record) {
         self.keys.insert(job.name.into(), Some(job.inputs.clone()));
         self.records.insert(job.name.into(), Ok(record));
@@ -1098,12 +1104,12 @@ impl RunLedger {
     }
 
     pub(crate) fn finish(
-        &self,
+        &mut self,
         options: &crate::check::Options,
         tree: &str,
     ) -> (&'static str, String) {
         let (root, records) = Self::folders(options);
-        let lines = crate::owed::ledger(
+        let mut lines = crate::owed::ledger(
             &self.expected,
             &self.records,
             &self.keys,
@@ -1112,6 +1118,11 @@ impl RunLedger {
             root,
             records,
         );
+        for line in &mut lines {
+            if let Some((why, command)) = self.steps.remove(line.job.as_str()) {
+                line.state = crate::owed::State::Owed { why, command };
+            }
+        }
         let label = if lines
             .iter()
             .all(|line| line.state == crate::owed::State::Passed)

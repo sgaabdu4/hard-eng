@@ -21,12 +21,14 @@ const WALK: usize = 1000;
 const UNPROVED: &str = "though the merged request was up to date, changed the project and passed";
 const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
-const KNOWN: [&str; 8] = [
+const KNOWN: [&str; 10] = [
     jobs::FORMAT,
     jobs::LINT,
     jobs::SWITCH_OFFS,
     jobs::OWN_RULES,
     jobs::TYPES,
+    jobs::SECRETS,
+    jobs::PACKAGES,
     jobs::ANALYZE,
     jobs::TEST,
     jobs::COVERED,
@@ -375,7 +377,12 @@ fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
 pub fn class_of(job: &str) -> Option<Class> {
     match job {
         jobs::FORMAT | jobs::LINT | jobs::TYPES | jobs::ANALYZE => Some(Class::Tree),
-        jobs::SWITCH_OFFS | jobs::OWN_RULES | jobs::TEST | jobs::COVERED => Some(Class::Diff),
+        jobs::SWITCH_OFFS
+        | jobs::OWN_RULES
+        | jobs::SECRETS
+        | jobs::PACKAGES
+        | jobs::TEST
+        | jobs::COVERED => Some(Class::Diff),
         _ => None,
     }
 }

@@ -1,6 +1,7 @@
 use crate::covered;
 use crate::git::Change;
 use crate::own_rules;
+use crate::supply;
 use crate::verify;
 use crate::work::{self, CheckError, Loaded};
 
@@ -17,6 +18,8 @@ pub const LINT: &str = "js-lint";
 pub const SWITCH_OFFS: &str = "switch-offs-added";
 pub const OWN_RULES: &str = "own-rules";
 pub const TYPES: &str = "js-types";
+pub const SECRETS: &str = "secrets";
+pub const PACKAGES: &str = "packages";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
 
@@ -25,7 +28,9 @@ pub const VERIFY_HOST: &str = "verify";
 
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
-        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | ANALYZE => Some(CHECK_HOST),
+        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE => {
+            Some(CHECK_HOST)
+        }
         TEST | COVERED => Some(VERIFY_HOST),
         _ => None,
     }
@@ -60,6 +65,8 @@ pub(crate) fn planned(
         (SWITCH_OFFS, true),
         (OWN_RULES, own_rules::reads(changes)),
         (TYPES, has_types),
+        (SECRETS, supply::has_new_text(changes)),
+        (PACKAGES, supply::has_package_file(changes)),
         (TEST, has_tests),
         (COVERED, has_changed_source),
     ];

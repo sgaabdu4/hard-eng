@@ -70,9 +70,19 @@ fn lock(repo: &Repo, packages: &[(&str, &str)]) -> Fine {
     })
 }
 
+/// The fixture project with the pinned Bun in its own data folder.
+fn project(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let repo = ready(name)?;
+    ws::link_tree(
+        &ws::command::bun_dir()?,
+        &repo.xdg.join("hard-eng/tools/bun"),
+    )?;
+    Ok(repo)
+}
+
 /// A project whose base has the packages.
 fn based_on(name: &str, packages: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
-    let mut repo = ready(name)?;
+    let mut repo = project(name)?;
     lock(&repo, packages)?;
     git(&repo.root, &["commit", "-qam", "packages"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
@@ -118,7 +128,7 @@ fn count(repo: &Repo, job: &str, field: &str) -> Result<u64, Box<dyn Error>> {
 
 #[test]
 fn a_new_secret_outside_every_package_blocks_and_its_text_is_nowhere() -> Fine {
-    let repo = ready("supply-secret")?;
+    let repo = project("supply-secret")?;
     fs::create_dir_all(repo.root.join("ops"))?;
     fs::write(repo.root.join("ops/notes.txt"), format!("a\n{PLANTED}\n"))?;
     let first = repo.run("check")?;
@@ -156,14 +166,14 @@ fn a_new_secret_outside_every_package_blocks_and_its_text_is_nowhere() -> Fine {
 
 #[test]
 fn an_old_secret_on_a_line_that_the_change_does_not_touch_passes() -> Fine {
-    let mut repo = ready("supply-secret-old")?;
+    let mut repo = project("supply-secret-old")?;
     fs::write(repo.root.join("notes.txt"), format!("{PLANTED}\nb\n"))?;
     git(&repo.root, &["add", "notes.txt"])?;
     git(&repo.root, &["commit", "-qm", "notes"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     repo.append("notes.txt", "c\n")?;
     let out = repo.run("check")?;
-    has(&out, true, &["(4 jobs, 1 changed files"]);
+    has(&out, true, &["3 passed here, 0 failed"]);
     assert_eq!(result_of(&repo, "secrets")?, Some(Outcome::Success));
     assert_eq!(count(&repo, "secrets", "files")?, 1);
     Ok(())
@@ -171,7 +181,7 @@ fn an_old_secret_on_a_line_that_the_change_does_not_touch_passes() -> Fine {
 
 #[test]
 fn a_missing_scanner_is_owed_with_its_step_and_never_a_pass() -> Fine {
-    let repo = ready("supply-no-tool")?;
+    let repo = project("supply-no-tool")?;
     let none = scratch("supply-no-tool-scanners")?;
     lock(&repo, &[("left-pad", "1.3.0")])?;
     store_list(&repo, "a@1.0.0 X CWE-1\n", 0)?;
@@ -191,7 +201,7 @@ fn a_missing_scanner_is_owed_with_its_step_and_never_a_pass() -> Fine {
 
 #[test]
 fn a_change_of_the_lock_without_a_fault_list_is_owed_until_the_refresh() -> Fine {
-    let repo = ready("supply-no-list")?;
+    let repo = project("supply-no-list")?;
     lock(&repo, &[("left-pad", "1.3.0")])?;
     let step = format!("run hard-eng packages refresh --base {}", repo.base);
     let owed = repo.run("check")?;
@@ -222,7 +232,7 @@ fn a_change_of_the_lock_without_a_fault_list_is_owed_until_the_refresh() -> Fine
 
 #[test]
 fn a_change_that_touches_no_lock_file_needs_no_list() -> Fine {
-    let repo = ready("supply-no-lock-change")?;
+    let repo = project("supply-no-lock-change")?;
     repo.append("packages/shared/src/money.ts", "\nexport const more = 1;\n")?;
     let out = repo.run("check")?;
     has(&out, true, &[]);
@@ -282,7 +292,7 @@ fn a_second_faulty_version_of_a_package_is_new() -> Fine {
 
 #[test]
 fn a_young_package_blocks_and_an_unknown_release_time_is_owed() -> Fine {
-    let repo = ready("supply-young")?;
+    let repo = project("supply-young")?;
     store_list(&repo, "a@1.0.0 X CWE-1\n", 0)?;
     lock(&repo, &[("brand-new", "9.0.0")])?;
     let owed = repo.run("check")?;
@@ -317,7 +327,7 @@ fn a_newer_fault_list_starts_the_job_again_and_counts_without_blocking() -> Fine
 
 #[test]
 fn verify_counts_the_jobs_of_check_that_passed_here() -> Fine {
-    let repo = ready("supply-verify")?;
+    let repo = project("supply-verify")?;
     lock(&repo, &[("left-pad", "1.3.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     has(&repo.run("check")?, true, &[]);

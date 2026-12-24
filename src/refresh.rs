@@ -1,0 +1,142 @@
+use crate::git;
+use crate::packages::{self, Lock, Package, Scanner, Stored};
+use crate::supply;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::SystemTime;
+
+const ASKERS: usize = 8;
+const NAMED: usize = 10;
+
+pub(crate) fn command(words: &[&str]) -> ExitCode {
+    let (mut root, mut base) = (None, None);
+    let mut rest = words.iter();
+    while let Some(flag) = rest.next() {
+        let slot = match *flag {
+            "--root" => &mut root,
+            "--base" => &mut base,
+            _ => return usage(),
+        };
+        let Some(value) = rest.next() else {
+            return usage();
+        };
+        if slot.replace(*value).is_some() {
+            return usage();
+        }
+    }
+    let root = PathBuf::from(root.unwrap_or("."));
+    let done = match base {
+        Some(base) => for_change(&root, base),
+        None => new_list(),
+    };
+    match done {
+        Ok(lines) => {
+            for line in lines {
+                println!("hard-eng packages refresh: {line}");
+            }
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("hard-eng packages refresh: {why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn usage() -> ExitCode {
+    eprintln!("usage: hard-eng {}", crate::cli::usage_of("packages"));
+    ExitCode::from(2)
+}
+
+fn new_list() -> Result<Vec<String>, String> {
+    let program = supply::program("osv-scanner")
+        .map_err(|why| format!("{why} Next step: run hard-eng tools install osv-scanner."))?;
+    let scanner = Scanner {
+        program: &program,
+        list: &supply::list_folder()?,
+    };
+    packages::refresh(&scanner, SystemTime::now())?;
+    Ok(vec!["the list of known faults is stored".to_owned()])
+}
+
+/// What `check` of this change needs and does not have.
+fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
+    let failed = |error: git::GitError| error.0;
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("the project folder cannot be read: {error}"))?;
+    let base = git::resolve(&root, base).map_err(failed)?;
+    if !supply::has_package_file(&git::changes(&root, &base).map_err(failed)?) {
+        return Ok(vec![
+            "the change touches no lock file and no package file, so its check needs no fault list"
+                .to_owned(),
+        ]);
+    }
+    let list = supply::list_folder()?;
+    let mut lines = match packages::stored(&list, SystemTime::now()) {
+        Stored::Fresh(_) if packages::usable(&list, SystemTime::now()).is_ok() => {
+            vec!["the stored list of known faults is less than 24 hours old".to_owned()]
+        }
+        _ => new_list()?,
+    };
+    let Some(text) = packages::head_lock(&root)? else {
+        return Ok(lines);
+    };
+    let head = packages::lock(&root, &text)?;
+    let old = packages::base_lock(&root, &base)?
+        .and_then(|text| packages::lock(&root, &text).ok())
+        .unwrap_or_else(Lock::default);
+    let added = head.published.difference(&old.published);
+    let open: Vec<&Package> = added
+        .filter(|package| supply::release_time(&list, package).is_none())
+        .collect();
+    let faults = ask_all(&root, &list, &open)?;
+    if let Some(first) = faults.first() {
+        let shown: Vec<&str> = faults.iter().take(NAMED).map(String::as_str).collect();
+        let more = faults.len().saturating_sub(NAMED);
+        let end = match more {
+            0 => String::new(),
+            more => format!("; and {more} more"),
+        };
+        return Err(match faults.len() {
+            1 => format!("no release time is stored for a new package: {first}"),
+            count => format!(
+                "no release time is stored for {count} new packages: {}{end}",
+                shown.join("; ")
+            ),
+        });
+    }
+    let word = if open.len() == 1 { "time" } else { "times" };
+    lines.push(format!("{} release {word} stored", open.len()));
+    Ok(lines)
+}
+
+fn ask_all(root: &Path, list: &Path, open: &[&Package]) -> Result<Vec<String>, String> {
+    if open.is_empty() {
+        return Ok(Vec::new());
+    }
+    let bun = supply::program("bun")
+        .map_err(|why| format!("{why} Next step: run hard-eng tools install bun."))?;
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut faults = Vec::new();
+        while let Some(package) = open.get(next.fetch_add(1, Ordering::Relaxed)) {
+            let asked = packages::ask(&bun, root, package)
+                .and_then(|time| supply::keep_release_time(list, package, &time));
+            faults.extend(asked.err());
+        }
+        faults
+    };
+    std::thread::scope(|scope| {
+        let askers: Vec<_> = (0..open.len().min(ASKERS))
+            .map(|_| scope.spawn(work))
+            .collect();
+        let mut faults = Vec::new();
+        for asker in askers {
+            faults.extend(asker.join().map_err(|_| "a request stopped")?);
+        }
+        faults.sort();
+        Ok(faults)
+    })
+}
