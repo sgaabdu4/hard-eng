@@ -6,7 +6,7 @@ import re
 import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 from typing import NamedTuple, Protocol
@@ -68,9 +68,16 @@ class Touch:
 
 @dataclass
 class Commit:
+    """`people` holds the author line of the raw commit, then its committer line."""
+
     sha: str
-    date: str
+    people: str
     files: dict[str, Touch]
+
+    def at(self, person: int) -> datetime:
+        """When the author (0) wrote the commit, or the committer (1) committed it."""
+        seconds = self.people.split("\n", 2)[person].split()[-2]
+        return datetime.fromtimestamp(int(seconds), UTC)
 
 
 def _unquote(text: str) -> str:
@@ -79,13 +86,13 @@ def _unquote(text: str) -> str:
     return text
 
 
-def _commit(chunk: str) -> Commit:
-    head, _, body = chunk.partition("\n")
-    sha, _, date = head.partition(" ")
+def _commit(chunk: str, size: int) -> Commit:
+    head, raw, body = chunk.partition("\n:")
+    _, _, people = head.partition("\nauthor ")
     files: dict[str, Touch] = {}
     current: Touch | None = None
     patches = hunk = False
-    for line in body.split("\n"):
+    for line in f"{raw[1:]}{body}".split("\n"):
         if line.startswith("diff --git "):
             current, patches, hunk = None, True, False
         elif not patches:
@@ -106,19 +113,20 @@ def _commit(chunk: str) -> Commit:
                 .removeprefix("a/")
                 .removeprefix("b/")
             )
-    return Commit(sha, date, files)
+    return Commit(head[:size], people, files)
 
 
 def read_history(
     root: Path, point: str, paths: set[str], head: str = "HEAD"
 ) -> list[Commit]:
-    """The branch's commits, oldest first, with what each did to these paths, and each merge that brought such a commit, with no files."""
-    return _path_history(root, f"{point}..{head}", paths, "--show-pulls")
+    """The branch's commits, oldest first, with what each did to these paths, and each merge on the way to them, with no files."""
+    return _path_history(root, f"{point}..{head}", paths, "--sparse")
 
 
 def _path_history(
     root: Path, revision: str, paths: set[str], *options: str
 ) -> list[Commit]:
+    """Only the raw form names each parent of a merge that path limits cut to one parent, so it shows the merges that `--sparse` walks."""
     done = subprocess.run(
         [
             "git",
@@ -129,14 +137,16 @@ def _path_history(
             "--no-renames",
             "--no-color",
             "--no-ext-diff",
-            "--format=%x01%H %aI",
+            "--no-decorate",
+            "--no-show-signature",
+            "--pretty=raw",
             "--raw",
             "-p",
             "-U0",
             *options,
             revision,
             "--",
-            *(f":(literal){name}" for name in sorted(paths)),
+            *[f":(literal){name}" for name in sorted(paths)],
         ],
         cwd=root,
         capture_output=True,
@@ -144,9 +154,17 @@ def _path_history(
         errors="replace",
         check=False,
     )
-    if done.returncode:
+    log = f"\n{done.stdout}".split("\ncommit ")[1:]
+    if done.returncode or not log:
         return []
-    return [_commit(chunk) for chunk in done.stdout.split("\x01")[1:]]
+    size = log[0].index("\n")
+    # A second parent follows "<sha>\ntree <sha>\nparent <sha>\n".
+    second = 3 * size + 15
+    return [
+        _commit(chunk, size)
+        for chunk in log
+        if "\n:" in chunk or chunk[second : second + 7] == "parent "
+    ]
 
 
 def first(
@@ -222,10 +240,7 @@ class Branch:
             ) or _commit_date(self.root, SOURCE_FILE, head=self.head)
             self.updated.append(datetime.fromisoformat(text) if text else None)
         updated = self.updated[0]
-        return (
-            updated is not None
-            and datetime.fromisoformat(self.commits[index].date) < updated
-        )
+        return updated is not None and self.commits[index].at(0) < updated
 
     def unshipped(self) -> "Branch":
         """This range without the commits that the base repository's shipping base holds: each came in through a PR whose own range was judged, and a rebase merge keeps their order. A filtered range marks its scope, so only a run with the same target and ref reuses its pass."""
@@ -727,7 +742,6 @@ def _regression_history(
         root,
         head,
         plans | {RULE_FILE},
-        "--format=%x01%H %aI %cI",
         f"-G(^{CAUSE_FIELD}|{row_pattern})",
     )
     rule = None
@@ -738,7 +752,7 @@ def _regression_history(
             and (hook := change.files.get(RULE_FILE)) is not None
             and any(REGRESSION_ROW in line for line in hook.added)
         ):
-            rule = datetime.fromisoformat(change.date.split()[1])
+            rule = change.at(1)
         for plan in change.files.keys() & plans:
             if (cause := changed_cause(change.files[plan])) is not None:
                 causes[plan] = (change, cause)
@@ -764,7 +778,7 @@ def old_fix_plans(
     return {
         plan
         for plan, (written, cause) in causes.items()
-        if datetime.fromisoformat(written.date.split()[0]) < rule
+        if written.at(0) < rule
         and (written.sha not in on_branch or written.sha == first[plan])
         and cause
         == (
