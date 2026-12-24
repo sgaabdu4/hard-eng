@@ -192,7 +192,11 @@ fn others_in(file: &str, text: &str, pinned: &str) -> Vec<Pin> {
 fn others(root: &Path, pinned: &str) -> Vec<(&'static str, String, Vec<Pin>)> {
     let read = FILES.into_iter().filter_map(|file| {
         let text = text_of(root, file)?;
-        let found = others_in(file, &text, pinned);
+        // One that Git ignores is of a person, and no commit can hold it.
+        let mut found = others_in(file, &text, pinned);
+        if git::is_ignored(root, Path::new(file)).unwrap_or(false) {
+            found.clear();
+        }
         (!found.is_empty()).then_some((file, text, found))
     });
     read.collect()

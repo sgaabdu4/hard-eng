@@ -62,7 +62,8 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
         .into_iter()
         .filter(|list| changes.iter().any(|change| change.path == *list))
         .collect();
-    if changed.is_empty() {
+    let is_settings = |change: &Change| change.path == CLAUDE_SETTINGS;
+    if changed.is_empty() && !changes.iter().any(is_settings) {
         return Ok(Weighed::default());
     }
     let text = |bytes: Option<Vec<u8>>| {
@@ -217,11 +218,12 @@ fn pin(word: &str) -> Option<(&str, &str)> {
         Some(both) => both,
         None => word.rsplit_once('@')?,
     };
+    let number = version.trim_start_matches(['v', '^', '~', '=', '<', '>']);
     let is_name = |c: char| c.is_ascii_alphanumeric() || "@/._-[]".contains(c);
     let is_pin = !package.is_empty()
         && package.chars().all(is_name)
         && !version.is_empty()
-        && (version.starts_with(|c: char| c.is_ascii_digit()) || !version.contains('.'))
+        && (number.starts_with(|c: char| c.is_ascii_digit()) || !version.contains('.'))
         && !version.contains(['/', ':', '$']);
     is_pin.then_some((package, version))
 }

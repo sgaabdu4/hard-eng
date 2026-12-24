@@ -841,7 +841,16 @@ fn a_pin_in_the_file_of_a_version_manager_gets_the_bun_of_hard_eng() -> Fine {
     assert!(manifest.contains(&format!("\"name\": \"bun\", \"version\": \"{bun}\"")));
     let file = fs::read_to_string(repo.root.join(".bun-version"))?;
     assert_eq!(file, format!("bun-v{bun}\n"));
-    second_run_changes_nothing(&mut repo)
+    second_run_changes_nothing(&mut repo)?;
+    fs::write(repo.root.join(".gitignore"), "/mise.toml\n")?;
+    git(&repo.root, &["rm", "-q", "--cached", "mise.toml"])?;
+    commit(&mut repo)?;
+    let own = "[tools]\nbun = \"0.0.1\"\n";
+    fs::write(repo.root.join("mise.toml"), own)?;
+    let (code, said) = setup(&repo)?;
+    assert_eq!(code, Some(0), "{said}");
+    assert_eq!(fs::read_to_string(repo.root.join("mise.toml"))?, own);
+    Ok(())
 }
 
 #[test]
