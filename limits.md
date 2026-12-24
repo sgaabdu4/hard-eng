@@ -573,6 +573,7 @@ The others have limits:
 - It sees missing packages only by the absence of each `node_modules` folder. An install that is older than the lock file is not seen.
 - It changes no settings for a package whose settings the types job refuses or whose files the compiler cannot list. `check` names the reason.
 - A package of only JavaScript with no settings that ask for types has no types job, so it gets no `tsconfig.json`.
+- A settings file that writes output (`outDir`, no `noEmit` and no `rootDir`) is widened like each other one. A build with that file then also writes the added files, and with a compiler before TypeScript 6 the output of the other files can move. Read the diff of such a file.
 - An entry in `files` covers one file. A file that is added later in a place that `include` leaves out is named again, and a second run of `setup` adds it.
 - A new `tsconfig.json` sets no `jsx`, `lib` or `allowImportingTsExtensions`. Code that needs one of them shows type errors until the project sets it. Its `include: ["**/*"]` also reads files that Git ignores, for example JavaScript in a build output folder, and their errors are named.
 - `packageManager`, `engines.bun` and `.bun-version` are read at the project root only. A range in `engines.bun` or `.bun-version`, also one that does not hold the pinned Bun, is not judged. A Bun version in a workflow file, a container file or `.tool-versions` is not read and not written. Only `verify` stops on another pin; `plan --moment verify`, which runs a regression test, does not.
