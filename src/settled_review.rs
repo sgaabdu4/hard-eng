@@ -49,7 +49,9 @@ pub(crate) fn settle(
             .push(Reason::DesignUnapproved { what, next });
     }
     let judged = stored_proof::judge(root, base, &start, head)?;
-    settled.proof = match judged.len() {
+    let is_verified =
+        |(_, fault): &&(String, Option<Fault>)| !matches!(fault, Some(Fault::TestGone(_)));
+    settled.proof = match judged.iter().filter(is_verified).count() {
         0 => "Proof: this change has no criteria file.".into(),
         1 => "Proof: 1 criteria file of this change is verified.".into(),
         many => format!("Proof: {many} criteria files of this change are verified."),
@@ -66,6 +68,11 @@ pub(crate) fn settle(
                 let why = why.split(". Next step: ").next().unwrap_or_default();
                 let next = place.at_head(None, &words)?;
                 let why = format!("{why}. Next step: {next}, and repair what it prints.");
+                Reason::ProofFailed { file, why }
+            }
+            Fault::TestGone(row) => {
+                let next = place.at_head(None, &words)?;
+                let why = format!("{row}. Next step: {next}, and repair what it prints, or remove the criteria file when its work has landed.");
                 Reason::ProofFailed { file, why }
             }
         });

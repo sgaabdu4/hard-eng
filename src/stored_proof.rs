@@ -1,11 +1,15 @@
 use crate::criteria::Moment;
+use crate::forms;
 use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
 use crate::plan_run;
 use crate::regression_run;
 use crate::store::Store;
+use crate::test_calls::{self, Calls};
 use crate::tools::{data_dir_from_env, sha256_hex};
+use crate::verify::is_test_file;
 use crate::work::{CheckError, Summary, TempFolder, Tool};
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,6 +20,8 @@ pub(crate) enum Fault {
     /// A run that proves a row is not stored.
     NotRun,
     Fails(String),
+    /// The change takes away a test that a landed row still names.
+    TestGone(String),
 }
 
 /// The record that every row of one criteria file holds, for the files of one commit and the commit that it is
@@ -121,16 +127,25 @@ pub(crate) fn judge(
     start: &str,
     head: &str,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
+    let changed = regression_run::changed(root, start, head)?;
     let mut judged = Vec::new();
+    for (file, body) in plans_with_a_gone_test(root, start, head, &changed)? {
+        judged.push((file, Some(Fault::TestGone(body))));
+    }
     let mut folder = None;
     let mut checkout = None;
-    for file in regression_run::changed(root, start, head)? {
+    for file in changed {
         if !file.ends_with(".json") {
             continue;
         }
         let name = git::name_of(&file).unwrap_or_default();
-        let body = git::file_at(root, head, &name)?;
-        if !body.is_some_and(|body| is_criteria(&file, &body)) {
+        let Some(body) = git::file_at(root, head, &name)?.filter(|body| is_criteria(&file, body))
+        else {
+            continue;
+        };
+        if let Some(before) = git::file_at(root, start, &name)?
+            && says_the_same(&before, &body)
+        {
             continue;
         }
         if Proof::of(root, base, head, &file)?.stored().is_some() {
@@ -165,6 +180,74 @@ pub(crate) fn judge(
         judged.push((file, fault));
     }
     Ok(judged)
+}
+
+fn says_the_same(before: &[u8], after: &[u8]) -> bool {
+    let read = |bytes| serde_json::from_slice::<Value>(bytes).ok();
+    read(before).is_some_and(|before| Some(before) == read(after))
+}
+
+/// Each criteria file that the change leaves as it is, with its first row whose test was there at `start` and is
+/// gone at `head`. A changed file is judged as a whole.
+fn plans_with_a_gone_test(
+    root: &Path,
+    start: &str,
+    head: &str,
+    changed: &BTreeSet<String>,
+) -> Result<Vec<(String, String)>, CheckError> {
+    let tests: BTreeSet<&str> = changed
+        .iter()
+        .filter(|file| is_test_file(file))
+        .map(String::as_str)
+        .collect();
+    let mut found = Vec::new();
+    if tests.is_empty() {
+        return Ok(found);
+    }
+    let source = |rev: &str, file: &str| -> Result<Option<String>, CheckError> {
+        let bytes = git::file_at(root, rev, &git::name_of(file).unwrap_or_default())?;
+        Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
+    };
+    let holds = |text: &Option<String>, file: &str, name: &str| {
+        text.as_ref().is_some_and(|text| {
+            test_calls::named(file, text, name).is_ok_and(|calls| calls != Calls::None)
+        })
+    };
+    let mut sources = BTreeMap::new();
+    for name in git::files_holding(root, head, tests.iter().copied())? {
+        let plan = git::plain_path(name.as_bytes());
+        if !plan.ends_with(".json") || changed.contains(&plan) {
+            continue;
+        }
+        let Some(text) = source(head, &plan)?.filter(|text| is_criteria(&plan, text.as_bytes()))
+        else {
+            continue;
+        };
+        for (at, row) in plan_run::rows_of(&text).iter().enumerate() {
+            let (Some(file), Some(test)) =
+                (row["proof"]["file"].as_str(), row["proof"]["test"].as_str())
+            else {
+                continue;
+            };
+            if !tests.contains(file) {
+                continue;
+            }
+            if !sources.contains_key(file) {
+                sources.insert(file.to_owned(), (source(start, file)?, source(head, file)?));
+            }
+            let is_gone = sources
+                .get(file)
+                .is_some_and(|(old, new)| holds(old, file, test) && !holds(new, file, test));
+            if is_gone {
+                let id = row["id"].as_str().filter(|id| forms::is_name(id));
+                let id = id.map(|id| format!(" ({id})")).unwrap_or_default();
+                let row = format!("row {}{id}: {file} holds its test no more", at + 1);
+                found.push((plan, row));
+                break;
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The words of `hard-eng plan` for one file, without the root.
