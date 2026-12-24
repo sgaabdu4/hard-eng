@@ -92,10 +92,8 @@ impl Place<'_> {
         }
         let tree = git::tree_of(self.root, self.head)?;
         let answer = approval::find(self.root, WITHOUT_REVIEW, &tree).map_err(CheckError)?;
-        // A choice counts each option as a yes, and a rule can take one with no person. No label of a choice starts with yes.
-        let is_yes = |label: &str| label.to_lowercase().starts_with("yes");
         Ok(match answer {
-            Answer::Yes(given) if given.option.as_deref().is_some_and(is_yes) => Some(format!(
+            Answer::Yes(given) => Some(format!(
                 "none; the person said {:?} to {WITHOUT_REVIEW} for this tree (question {})",
                 given.words, given.id
             )),
