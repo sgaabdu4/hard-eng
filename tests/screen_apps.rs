@@ -317,7 +317,7 @@ fn the_pinned_browser_is_used_when_it_is_there_and_never_when_it_is_damaged() ->
     project.commit(&[("a.html", &styled("changed"))])?;
     let own = project.top.path().join("own");
     for tool in ["tools/bun", "tools/agent-browser"] {
-        link_tree(&data_home()?.join(tool), &own.join("hard-eng").join(tool))?;
+        copy_tree(&data_home()?.join(tool), &own.join("hard-eng").join(tool))?;
     }
     let lock = tools::embedded_lock()?;
     let version = &lock.tools["chrome-headless-shell"].version;
