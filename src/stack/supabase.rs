@@ -113,7 +113,7 @@ impl Supabase {
             let is_own = held.is_ok_and(|held| held == own || held == own.join("supabase"));
             if !is_own {
                 return Err(format!(
-                    "the Supabase stack of project_id {} runs for another folder, {folder}, and two checkouts with one project_id share it. Next step: stop it there, or give this checkout its own project_id and ports in supabase/config.toml.",
+                    "the Supabase stack of project_id {} runs for another folder, {folder}, and two checkouts with one project_id share it. Next step: stop it there or remove its containers, or give this checkout its own project_id and ports in supabase/config.toml.",
                     self.project
                 ));
             }

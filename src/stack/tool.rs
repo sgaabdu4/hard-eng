@@ -64,7 +64,7 @@ fn cannot_start(name: &str, error: &std::io::Error) -> String {
     if error.kind() == ErrorKind::Interrupted {
         "the run was interrupted".into()
     } else {
-        format!("{name} cannot start: {error}")
+        format!("{name} cannot start: {error}. Next step: install the program, or add it to PATH.")
     }
 }
 
