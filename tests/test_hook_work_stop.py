@@ -2,9 +2,11 @@
 
 import gc
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 import weakref
 from pathlib import Path
@@ -18,6 +20,7 @@ from test_hook_work import (
     temp_folders,
 )
 
+import hook_work
 import hook_work_case
 
 
@@ -256,3 +259,25 @@ def test_a_dropped_stop_gives_back_the_deadline_and_ends_even_at_the_last_line()
         signal.setitimer(signal.ITIMER_REAL, *runner)
         signal.signal(signal.SIGALRM, earlier)
     assert 500 < left <= 600
+
+
+@pytest.mark.parametrize("number", [signal.SIGTERM, signal.SIGINT])
+def test_a_stop_during_the_cleanup_ends_the_run_after_the_folder_is_removed(
+    number: signal.Signals, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    remove = shutil.rmtree
+
+    def stop_then_remove(path: Path, ignore_errors: bool) -> None:
+        signal.raise_signal(number)
+        remove(path, ignore_errors=ignore_errors)
+
+    raised = KeyboardInterrupt if number == signal.SIGINT else SystemExit
+    with (
+        pytest.raises(raised),
+        hook_work_case.stops_exit(),
+        hook_work.scratch_folder(),
+    ):
+        monkeypatch.setattr(shutil, "rmtree", stop_then_remove)
+    monkeypatch.undo()
+    assert list(tmp_path.iterdir()) == []
