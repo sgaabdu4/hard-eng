@@ -210,6 +210,9 @@ SETTINGS_ID = re.compile(r"(?<=^/\.semgrep/settings)[a-z0-9_]{8}(?=\.yml$)")
 GATE_TIMES = re.compile(
     r"^(/\.git/hard-eng/gate-cache/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"
 )
+SIDE_FOLDER = re.compile(
+    r"^/hook-work-[0-9]+-[a-z0-9_]{8}/[a-z-]+-(?:base|head|control)-case"
+)
 CACHE_WRITES = (
     (
         re.compile(
@@ -255,6 +258,7 @@ OPEN_GROUPS = {
         (re.compile(r"^(/hard-eng-gate-times\.json\.)[0-9]+(?=\.tmp$)"), r"\g<1><pid>"),
         (re.compile(r"^(/[^/]+\.pyc\.)[0-9]+$"), r"\g<1><id>"),
         (SETTINGS_ID, "<id>"),
+        (SIDE_FOLDER, r"/hook-work-<id>/<side>-case"),
         (re.compile(r"^(/tmp)[a-z0-9_]{8}(?=\.(?:json|yaml|txt)$)"), r"\g<1><id>"),
         (re.compile(r"^(/semgrep-)[a-z0-9_]{8}(?=\.(?:json|yaml)$)"), r"\g<1><id>"),
         (
