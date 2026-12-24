@@ -494,13 +494,8 @@ fn run(asked: &Asked) -> Result<bool, String> {
     if linked.is_empty() {
         println!("hard-eng tidy: this repository has no linked worktree.");
     }
-    let checkouts: Vec<PathBuf> = repository
-        .trees
-        .iter()
-        .filter_map(|tree| tree.path.canonicalize().ok())
-        .collect();
     let mut run = Run {
-        docker: Docker::on_path(&repository.anchor, &checkouts),
+        docker: Docker::on_path(&repository.anchor, &repository.trees),
         silent: None,
         repository,
         is_dry: asked.is_dry,

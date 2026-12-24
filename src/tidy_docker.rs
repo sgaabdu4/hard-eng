@@ -1,7 +1,9 @@
 //! The containers that a compose project started from a worktree, with their volumes and networks.
 use crate::plain::one_line;
+use crate::tidy_git::Tree;
+use crate::tidy_name::Names;
 use serde::Deserialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,7 @@ pub(crate) struct Docker {
     program: PathBuf,
     /// The main checkout, so that no child of the command stands in a worktree.
     folder: PathBuf,
+    names: Names,
 }
 
 #[derive(Default, Deserialize)]
@@ -51,6 +54,13 @@ impl Container {
         self.config.labels.as_ref()?.get(name).map(String::as_str)
     }
 
+    fn started_at(&self, tree: &Path) -> bool {
+        self.label(FOLDER).is_some_and(|folder| {
+            let folder = Path::new(folder);
+            folder == tree || folder.canonicalize().is_ok_and(|real| real == tree)
+        })
+    }
+
     fn is_in(&self, tree: &Path) -> bool {
         self.label(FOLDER).is_some_and(|folder| {
             let folder = Path::new(folder);
@@ -67,6 +77,13 @@ struct Volume {
     created_at: String,
 }
 
+/// What stays of a compose project whose name another checkout can use.
+struct Left {
+    project: String,
+    volumes: Vec<String>,
+    networks: Vec<String>,
+}
+
 /// What goes with one worktree, and what of it stays.
 #[derive(Default)]
 pub(crate) struct Stacks {
@@ -76,6 +93,7 @@ pub(crate) struct Stacks {
     networks: Vec<String>,
     older: Vec<String>,
     shared: Vec<String>,
+    left: Vec<Left>,
     /// Each container that Docker has, with its image.
     pub(crate) images: BTreeMap<String, String>,
 }
@@ -110,6 +128,18 @@ impl Stacks {
                 self.older.join(", ")
             ));
         }
+        for left in &self.left {
+            for (kind, names) in [("volume", &left.volumes), ("network", &left.networks)] {
+                if !names.is_empty() {
+                    told.push(format!(
+                        "these {kind}s stay, because another checkout can use the compose project name {} too: {}. Next step: `docker {kind} rm {}` removes them when no checkout needs them",
+                        left.project,
+                        names.join(", "),
+                        names.join(" "),
+                    ));
+                }
+            }
+        }
         for project in &self.shared {
             told.push(format!(
                 "the compose project {project} stays whole, because a container of it works elsewhere"
@@ -121,7 +151,11 @@ impl Stacks {
 
 impl Docker {
     /// The `docker` on PATH, but none that lies in a checkout, because its files could choose it.
-    pub(crate) fn on_path(folder: &Path, checkouts: &[PathBuf]) -> Option<Docker> {
+    pub(crate) fn on_path(folder: &Path, trees: &[Tree]) -> Option<Docker> {
+        let checkouts: Vec<PathBuf> = trees
+            .iter()
+            .filter_map(|tree| tree.path.canonicalize().ok())
+            .collect();
         let path = std::env::var_os("PATH")?;
         let program = std::env::split_paths(&path)
             .filter_map(|dir| dir.canonicalize().ok())
@@ -139,6 +173,7 @@ impl Docker {
         Some(Docker {
             program,
             folder: folder.to_owned(),
+            names: Names::of(trees),
         })
     }
 
@@ -240,7 +275,9 @@ impl Docker {
                 projects.entry(project).or_default().push(one);
             }
         }
-        let mut volumes = BTreeSet::new();
+        let own = self.names.sole(tree);
+        // Each volume, with the project that keeps it when its name is not sure.
+        let mut volumes: BTreeMap<String, Option<&str>> = BTreeMap::new();
         for (project, containers) in projects {
             if !containers.iter().any(|one| one.is_in(tree)) {
                 continue;
@@ -250,11 +287,23 @@ impl Docker {
                 continue;
             }
             stacks.projects.push(project.to_owned());
+            let is_own = own.as_deref() == Some(project)
+                && containers.iter().all(|one| one.started_at(tree));
+            let keeper = (!is_own).then_some(project);
             let label = format!("label={PROJECT}={project}");
-            volumes.extend(self.lines(&["volume", "ls", "--quiet", "--filter", &label])?);
-            stacks
-                .networks
-                .extend(self.lines(&["network", "ls", "--quiet", "--filter", &label])?);
+            for name in self.lines(&["volume", "ls", "--quiet", "--filter", &label])? {
+                volumes.entry(name).or_insert(keeper);
+            }
+            let networks = self.lines(&["network", "ls", "--quiet", "--filter", &label])?;
+            if is_own {
+                stacks.networks.extend(networks);
+            } else {
+                stacks.left.push(Left {
+                    project: project.to_owned(),
+                    volumes: Vec::new(),
+                    networks,
+                });
+            }
             for one in containers {
                 stacks.containers.push(one.id.clone());
                 let unnamed = |mount: &&Mount| {
@@ -262,24 +311,28 @@ impl Docker {
                         && mount.name.len() == 64
                         && mount.name.bytes().all(|byte| byte.is_ascii_hexdigit())
                 };
-                volumes.extend(
-                    one.mounts
-                        .iter()
-                        .filter(unnamed)
-                        .map(|mount| mount.name.clone()),
-                );
+                // No other checkout can name an unnamed volume of its own container.
+                for mount in one.mounts.iter().filter(unnamed) {
+                    volumes.insert(mount.name.clone(), None);
+                }
             }
         }
-        let volumes: Vec<String> = volumes.into_iter().collect();
-        let found: Vec<Volume> = self.inspect(&["volume", "inspect"], &volumes)?;
-        for name in volumes {
+        let names: Vec<String> = volumes.keys().cloned().collect();
+        let found: Vec<Volume> = self.inspect(&["volume", "inspect"], &names)?;
+        for (name, keeper) in volumes {
             let created = found
                 .iter()
                 .find(|volume| volume.name == name)
                 .and_then(|volume| seconds(&volume.created_at))
                 .ok_or_else(|| format!("docker does not say when the volume {name} was made"))?;
+            let left = stacks
+                .left
+                .iter_mut()
+                .find(|left| Some(left.project.as_str()) == keeper);
             if created < made {
                 stacks.older.push(name);
+            } else if let Some(left) = left {
+                left.volumes.push(name);
             } else {
                 stacks.volumes.push(name);
             }
