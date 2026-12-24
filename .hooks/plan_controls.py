@@ -62,19 +62,36 @@ def look_folders(root: Path) -> list[Path]:
     return [common / "hard-eng/look", *common.glob("worktrees/*/hard-eng/look")]
 
 
-def looked_hashes(root: Path) -> set[str]:
-    """The hashes of the images that a `look` record of any worktree of this repository says were opened."""
+def looked_hashes(root: Path, digest: str) -> bool | None:
+    """Whether a `look` record of any worktree of this repository opened this image and leaves nothing counted against it: the newest record with a verdict decides. None when no record opened it."""
     import json
 
-    found: set[str] = set()
+    opened = False
+    newest: tuple[int, dict[str, object]] | None = None
     for folder in look_folders(root):
-        for record in folder.glob("*.json"):
+        for path in folder.glob("*.json"):
             try:
-                images = json.loads(record.read_text())["images"]
-                found.update(i["sha256"] for i in images if i["read"] is True)
+                record = json.loads(path.read_text())
+                if not any(
+                    i["sha256"] == digest and i["read"] is True
+                    for i in record["images"]
+                ):
+                    continue
+                opened = True
+                if record.get("outcome") in ("clean", "findings"):
+                    at = path.stat().st_mtime_ns
+                    if newest is None or at > newest[0]:
+                        newest = at, record
             except (OSError, ValueError, KeyError, TypeError):
                 continue
-    return found
+    if newest is None:
+        return True if opened else None
+    if newest[1]["outcome"] == "clean":
+        return True
+    from look_records import failing_images
+
+    failing = failing_images(newest[1])
+    return failing is not None and digest not in failing
 
 
 def look_fails(root: Path, digest: str) -> list[str] | None:
@@ -337,8 +354,16 @@ def mockup_problem(
         return f"Controls: the mockup `{mockup}` is ignored by Git; move it to a tracked path or remove the ignore rule"
     if os.environ.get("GITHUB_ACTIONS") or os.environ.get("GITLAB_CI") == "true":
         return None
-    if hashlib.sha256(image.read_bytes()).hexdigest() not in looked_hashes(root):
+    seen = looked_hashes(root, hashlib.sha256(image.read_bytes()).hexdigest())
+    if seen is None:
         return f"Controls: the mockup `{mockup}` has no `look` record; run `python3 .hooks/hard-eng.py look {mockup}`"
+    if not seen:
+        return (
+            f"Controls: the newest `look` record of the mockup `{mockup}` holds a "
+            "counted item against it, or a Fail that names no image; fix the image or "
+            "dispute the item, then run `python3 .hooks/hard-eng.py look "
+            f"{mockup}` again"
+        )
     return None
 
 

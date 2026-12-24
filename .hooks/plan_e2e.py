@@ -38,7 +38,7 @@ def journey_row_errors(
             continue
         found = CHECKBOX_REST.match(lines[number - 1])
         rest = found[1].lstrip() if found else ""
-        if not rest.startswith(LOGIC):
+        if not rest.removeprefix("Regression:").lstrip().startswith(LOGIC):
             errors.append(
                 f"Acceptance + steps line {number} names no E2E test: this app has a local stack and the plan has a user journey, so name a test under `e2e/`, `integration_test/` or `test_driver/` (it runs against environments/local.json), or start a logic-only row with `{LOGIC}`: {rest[:80]}"
             )
