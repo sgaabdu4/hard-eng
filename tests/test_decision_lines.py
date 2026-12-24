@@ -455,4 +455,7 @@ def test_the_decisions_command_prints_the_lines_that_hold_the_words(
     assert (
         found() == f"features/a/PLAN.md:5: {declined}\nfeatures/a/PLAN.md:6: {other}\n"
     )
-    assert found("spinner") == "No Decision line of a plan holds these words.\n"
+    assert (
+        found("spinner")
+        == "No Decision line in the `ux_reference` part of a plan holds these words.\n"
+    )

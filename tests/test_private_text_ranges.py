@@ -316,6 +316,25 @@ def test_a_private_path_in_a_link_target_is_refused(line: str) -> None:
     assert home_paths("m", [(1, line)], True) == [f"m:1 {DOCUMENT}"]
 
 
+@pytest.mark.parametrize(
+    "line",
+    [
+        "src/app/[locale]/home/page.tsx",
+        "app/(tabs)/home/index.tsx",
+        "import Hero from '@/home/hero'",
+        "src/*/home/page.tsx",
+        "src/[team]/tmp/page.tsx",
+    ],
+)
+def test_a_folder_with_a_sign_before_home_is_a_project_path(line: str) -> None:
+    from secret_text import home_paths
+
+    from plan_private import marked_lines
+
+    assert home_paths("m", [(1, line)], True) == []
+    assert marked_lines("m", [(1, line)]) == []
+
+
 @pytest.mark.parametrize("source", ["PLAN.md", "docs/old.md", "notes.txt"])
 def test_a_moved_home_path_in_a_plan_is_still_refused(
     tmp_path: Path, source: str
