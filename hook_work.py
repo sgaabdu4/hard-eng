@@ -85,7 +85,9 @@ def prepare_trees(
     return digests
 
 
-def print_equal_code(commits: dict[str, str], digest: str, names: list[str]) -> None:
+def print_equal_code(
+    commits: dict[str, str], digest: str, names: list[str], began: float
+) -> None:
     """Both sides install the same tree into the same case, so a run of an entry could only show noise."""
     print(
         f"hook-work: base {commits['base'][:7]} head {commits['head'][:7]}, equal installed trees; no case was built and no hook was run"
@@ -94,6 +96,7 @@ def print_equal_code(commits: dict[str, str], digest: str, names: list[str]) -> 
         print(
             f"{name}: equal code: no measure needed (installed tree {digest[:12]}); counts head <= base: yes"
         )
+        print(f"  {name}: elapsed {time.monotonic() - began:.1f} s")
 
 
 FILE_OPENS = "file opens"
@@ -928,6 +931,7 @@ def main(argv: list[str]) -> int:
     args = parser(sorted(ENTRIES)).parse_args(argv)
     source = args.source.resolve()
     names = args.entry or list(ENTRIES)
+    began = time.monotonic()
     try:
         if args.runs < 1:
             raise ValueError("--runs must be at least 1")
@@ -940,7 +944,7 @@ def main(argv: list[str]) -> int:
         with scratch_folder() as scratch:
             trees = prepare_trees(source, commits, scratch, names)
             if trees["base"] == trees["head"]:
-                print_equal_code(commits, trees["head"], names)
+                print_equal_code(commits, trees["head"], names, began)
                 return 0
             sealed = environment(scratch / "case", None, scratch)
             case = args.case.resolve() if args.case else standard_case(scratch, sealed)
