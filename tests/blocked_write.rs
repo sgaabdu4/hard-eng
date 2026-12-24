@@ -325,7 +325,7 @@ fn a_stopped_runner_holds_back_its_job_and_what_needs_it_until_it_passes() -> Te
         &[
             "blocked: js-test: its runner stopped\nblocked: review: provider claude is not signed in\n",
             "waits: js-test, changed-lines-covered, review\n",
-            "next: a person starts the runner\nnext: a person signs in to the provider\n",
+            "next: a person starts the runner\nnext: a person signs in to provider claude\n",
         ],
     );
     let verified = lab.start(&["verify", "--base", "main"])?;

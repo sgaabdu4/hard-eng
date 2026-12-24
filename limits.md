@@ -989,4 +989,4 @@ The others have limits:
 - The session start does not compare the files. It says that a stop is recorded, not that it still holds.
 - A branch with a new name does not see the stop of the old name. A record of a deleted branch stays in the data folder. An open review of a branch that was amended or rebased is not told.
 - The stops are files of one user. Another program of this user can write them, and the digest shows damage only.
-- `hard-eng blocked <record file>` reads only that file. It does not compare the record with the files of now, so an old record is told as if it still holds, and a step can name a provider that is approved no longer.
+- `hard-eng blocked <record file>` reads only that file. It does not compare the record with the files of now, so an old record is told as if it still holds, and a cause or a step to sign in can name a provider that is approved no longer.

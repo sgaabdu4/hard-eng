@@ -1,14 +1,14 @@
 use crate::blocked::{Blocked, Cause, Kind, Left, Next, Saved};
+use std::io::{self, Read as _, Write as _};
 use std::path::Path;
 use std::process::ExitCode;
+
+const LARGEST: u64 = 16 * 1024 * 1024;
 
 /// Exit 1: the run is blocked. Exit 2: nothing is known about it.
 pub(crate) fn command(file: &Path) -> ExitCode {
     match read(file) {
-        Ok(saved) => {
-            print!("{}", tell(&saved));
-            ExitCode::FAILURE
-        }
+        Ok(saved) => said(&tell(&saved), 1),
         Err(problem) => {
             eprintln!("hard-eng: {problem}");
             ExitCode::from(2)
@@ -16,9 +16,29 @@ pub(crate) fn command(file: &Path) -> ExitCode {
     }
 }
 
+/// A text that nobody got is no good answer, so a code of 0 becomes 2.
+pub(crate) fn said(text: &str, code: u8) -> ExitCode {
+    let mut out = io::stdout().lock();
+    let printed = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    ExitCode::from(if printed.is_err() && code == 0 {
+        2
+    } else {
+        code
+    })
+}
+
 fn read(file: &Path) -> Result<Saved, String> {
-    let name = crate::git::shown(file);
-    let text = std::fs::read_to_string(file).map_err(|error| format!("{name}: {error}"))?;
+    let name = crate::plain::one_line(&crate::git::shown(file));
+    let fault = |error: io::Error| format!("{name}: {error}");
+    if !std::fs::metadata(file).map_err(fault)?.is_file() {
+        return Err(format!("{name} is not a regular file"));
+    }
+    let mut text = String::new();
+    let open = std::fs::File::open(file).map_err(fault)?;
+    let size = open.take(LARGEST + 1).read_to_string(&mut text);
+    if u64::try_from(size.map_err(fault)?).is_ok_and(|size| size > LARGEST) {
+        return Err(format!("{name} is larger than 16 MiB"));
+    }
     Blocked::from_json(&text).map_err(|problems| format!("{name}: {problems}"))
 }
 
@@ -54,7 +74,7 @@ pub(crate) fn lines(told: &Told<'_>) -> String {
     lines.extend(told.next.iter().map(|next| {
         let commands = told.commands.filter(|_| *next == Next::DoLeftWork);
         let commands = commands.map_or_else(String::new, |found| format!(": {found}"));
-        format!("next: {}{commands}", step(*next))
+        format!("next: {}{commands}", step(*next, told.causes))
     }));
     lines.into_iter().map(|line| line + "\n").collect()
 }
@@ -91,12 +111,28 @@ fn why(kind: Kind) -> &'static str {
     }
 }
 
-fn step(next: Next) -> &'static str {
+fn step(next: Next, causes: &[Cause]) -> String {
     match next {
-        Next::StartRunner { .. } => "a person starts the runner",
-        Next::SignIn { .. } => "a person signs in to the provider",
-        Next::ApproveProvider { .. } => "a person approves another provider",
-        Next::DoLeftWork => "run the jobs that can run now",
-        Next::WaitOrChoose { .. } => "the agent app waits, or chooses another approved provider",
+        Next::StartRunner { .. } => "a person starts the runner".into(),
+        Next::SignIn { .. } => {
+            let signed_out: Vec<&str> = causes.iter().filter_map(signed_out).collect();
+            format!("a person signs in to provider {}", signed_out.join(", "))
+        }
+        Next::ApproveProvider { .. } => "a person approves another provider".into(),
+        Next::DoLeftWork => "run the jobs that can run now".into(),
+        Next::WaitOrChoose { .. } => {
+            "the agent app waits, or chooses another approved provider".into()
+        }
+    }
+}
+
+fn signed_out(cause: &Cause) -> Option<&str> {
+    match cause {
+        Cause::Model {
+            provider,
+            kind: Kind::SignIn,
+            ..
+        } => Some(provider),
+        Cause::Model { .. } | Cause::RunnerStopped { .. } => None,
     }
 }
