@@ -3299,11 +3299,10 @@ fi
             write(&home, "dep2/lib/dep.dart", source)?;
             let out = check()?;
             assert_eq!(out.status.success(), pass, "{}", say(&out));
-            assert!(
-                say(&out).contains("nested package") && say(&out).contains("tool/bin/t.dart"),
-                "{}",
-                say(&out)
-            );
+            let told = say(&out);
+            let is_named = told.contains("nested package") && told.contains("tool/bin/t.dart");
+            let is_complete = manifest && resolved;
+            assert_eq!(is_named, !is_complete, "{told}");
             assert!(matches!(
                 record_of(&repo, "dart-analyze")?.evidence,
                 Evidence::ToolReport { .. }
