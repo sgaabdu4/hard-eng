@@ -34,7 +34,7 @@ Deliverables: None
 
 Owners: `staging_hits` in `.hooks/release_staging.py` judges the staging jobs; `workflow_kinds` in `.hooks/whole_project.py` calls the release check; `body_problems` in `.hooks/pr_text.py` holds the PR body rules; `measure_line` in `.hooks/text_walls.py` counts words and sentences.
 Same cause: N/A — three new measures, no bug fix of an earlier change.
-Single source: the sentence count stays in `measure_line`, and the limits 20 and 4 live in the new `.hooks/pr_size.py`. The words staging and production stay in `environment_words`. Searched `.hooks/` for `codemagic`: only the list of host configs in `env_config.py` names it.
+Single source: the sentence count stays in `measure_line`, and the limits 20 and 4 live in the new `.hooks/pr_size.py`. The count moved to `.hooks/sentence_measure.py`, which `text_walls.py` and `pr_size.py` both import, so a PR text check loads no plan module. The words staging and production stay in `environment_words`. Searched `.hooks/` for `codemagic`: only the list of host configs in `env_config.py` names it.
 
 ## Decisions + authorization
 
@@ -51,16 +51,16 @@ Authority: Autonomous — "Smallest correct fix." (the coordinator's brief).
 
 ## Acceptance + steps
 
-- [ ] Logic: a GitHub staging deploy with no group that holds from its deploy to its test is a finding → `tests/test_release_staging_owner.py::test_a_github_staging_deploy_that_no_run_owns_is_a_finding`
-- [ ] Logic: a GitLab staging deploy and each job after it share one `resource_group` with no `interruptible: true`, or it is a finding → `tests/test_release_staging_owner.py::test_a_gitlab_staging_deploy_that_no_run_owns_is_a_finding`
-- [ ] Logic: a right set-up of staging ownership gives no finding → `tests/test_release_staging_owner.py::test_a_right_set_up_of_staging_ownership_passes`
-- [ ] The release flow text says that one run owns staging and that the test first compares the served revision with its own commit → N/A — text
-- [ ] Logic: a `codemagic.yaml` store release that a push to another branch than main starts is a finding → `tests/test_store_release.py::test_a_store_release_from_another_branch_is_a_finding`
-- [ ] Logic: a `codemagic.yaml` store release from main with `shipping.base` on main gives the steps to move to `develop` → `tests/test_store_release.py::test_a_store_release_with_the_release_branch_as_base_names_the_move`
-- [ ] Logic: a store test track on `develop` gives no finding → `tests/test_store_release.py::test_a_right_store_set_up_passes`
-- [ ] Logic: a PR body sentence over 20 words or a paragraph over 4 sentences is refused with its line and first words → `tests/test_pr_sentences.py::test_a_long_sentence_or_paragraph_is_refused_with_its_line_and_first_words`
-- [ ] Logic: code, quotes, tables, lists, folded blocks, Mermaid and form lines pass the sentence measure → `tests/test_pr_sentences.py::test_text_that_is_no_prose_and_form_lines_pass`
-- [ ] The new findings are counted on the public workflow files, the test fixtures and the waiting PR bodies → N/A — a count
+- [x] Logic: a GitHub staging deploy with no group that holds from its deploy to its test is a finding → `tests/test_release_staging_owner.py::test_a_github_staging_deploy_that_no_run_owns_is_a_finding`
+- [x] Logic: a GitLab staging deploy and each job after it share one `resource_group` with no `interruptible: true`, or it is a finding → `tests/test_release_staging_owner.py::test_a_gitlab_staging_deploy_that_no_run_owns_is_a_finding`
+- [x] Logic: a right set-up of staging ownership gives no finding → `tests/test_release_staging_owner.py::test_a_right_set_up_of_staging_ownership_passes`
+- [x] The release flow text says that one run owns staging and that the test first compares the served revision with its own commit → N/A — text
+- [x] Logic: a `codemagic.yaml` store release that a push to another branch than main starts is a finding → `tests/test_store_release.py::test_a_store_release_from_another_branch_is_a_finding`
+- [x] Logic: a `codemagic.yaml` store release from main with `shipping.base` on main gives the steps to move to `develop` → `tests/test_store_release.py::test_a_store_release_with_the_release_branch_as_base_names_the_move`
+- [x] Logic: a store test track on `develop` gives no finding → `tests/test_store_release.py::test_a_right_store_set_up_passes`
+- [x] Logic: a PR body sentence over 20 words or a paragraph over 4 sentences is refused with its line and first words → `tests/test_pr_sentences.py::test_a_long_sentence_or_paragraph_is_refused_with_its_line_and_first_words`
+- [x] Logic: code, quotes, tables, lists, folded blocks, Mermaid and form lines pass the sentence measure → `tests/test_pr_sentences.py::test_text_that_is_no_prose_and_form_lines_pass`
+- [x] The new findings are counted on the public workflow files, the test fixtures and the waiting PR bodies → N/A — a count
 
 ## Baseline + execution
 
@@ -84,6 +84,13 @@ N/A — no screen changes.
 ## Verification
 
 Result: Pending
-Evidence: Pending
+Evidence: On the tests commit, 25 of 67 tests of the three new test files failed; after the change all 67 pass. The other 42 expect no finding.
+Test files of the changed functions: 1291 tests passed in one run and 1642 in a second one. Two tests fail there and also fail without the change: `test_a_reftable_clone_still_names_its_default_branch` needs a newer Git, and `test_a_guarded_retry_starts_no_smudge_filter_program` fails alone on the starting commit.
+Changed old tests: the shared `hits` helper drops the staging owner lines, which have their own test file. One old test gives its workflow a group. The long filler text of the PR body tests is now list items.
+Gates: `check --quick` and `check --static` pass each gate; the plan check waits for the second reader.
+Hook work: `hook_work.py` found one more import on pre-push, so the release module now loads only when a CI file or `codemagic.yaml` asks for it. After that, the pre-push counts equal the base. The other entries did not rise.
+New findings: the 5 public workflow files of this repository have no staging job and no `codemagic.yaml` exists, so 0. In the release test files, 202 of 254 staging fixture calls give the new staging finding; those small fixtures set no group. No `codemagic.yaml` fixture gives a finding.
+PR bodies: the sentence measure refuses 2 of 16 waiting bodies, one sentence each, of 27 and 37 words. With list items measured it would refuse 14 of 16.
+Not checked: GitHub, GitLab and Codemagic were not run with these files; the agent case on the rule text; the review through `challenge`; the full test shards.
 E2E: N/A — no user journey changes; the findings come from local files and local text.
 Real service: N/A — no outside service is called.
