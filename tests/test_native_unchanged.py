@@ -518,7 +518,9 @@ def test_a_git_log_that_shows_signatures_keeps_a_good_pair(
 ACCENT = "app/src/main/java/shop/ui/theme/Color.kt"
 MANIFEST = "app/src/main/AndroidManifest.xml"
 SHOT = "app/src/test/snapshots/card.png"
-ANDROID_PAIR = f"N/A — unchanged: ![Before]({SHOT}) ![After]({AFTER}) — the card at rest"
+ANDROID_PAIR = (
+    f"N/A — unchanged: ![Before]({SHOT}) ![After]({AFTER}) — the card at rest"
+)
 
 
 def android_repo(
