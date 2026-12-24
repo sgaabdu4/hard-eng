@@ -309,6 +309,60 @@ def _after_missing(
     return ahead
 
 
+def _after_later(
+    later: _LaterFailed,
+    ahead: list[str],
+    where: tuple[Path, str, str, str],
+    merged: str,
+    deadline: float,
+) -> list[str]:
+    """The newer base commits to judge after a failed later commit; the failure stands when there is none or the time ends."""
+    root, commit, base, remote = where
+    ahead = ahead or _later(root, commit, base, remote)
+    if not ahead or time.monotonic() >= deadline:
+        raise later
+    print(
+        f"Hard Eng: required check {later.check} is not successful on later "
+        f"{base} commit {commit[:12]}; judging the newer {base} commits that "
+        f"contain merge commit {merged[:12]}.",
+        flush=True,
+    )
+    return ahead
+
+
+def _say_waiting(
+    reason: tuple[str, str, str],
+    said: tuple[str, str, str],
+    base: str,
+    remaining: float,
+    limit: float,
+) -> tuple[str, str, str]:
+    """Print what is waited for when it changed; the reason that is now printed."""
+    if reason == said:
+        return said
+    check, commit, state = reason
+    print(
+        f"Hard Eng: waiting for required check {check} on {base} commit "
+        f"{commit[:12]}: {state}; {remaining:.0f} s left of the {limit:g} s "
+        "limit (shipping ci_seconds).",
+        flush=True,
+    )
+    return reason
+
+
+def _ended(
+    pending: PendingCheck | FailedCheck, limit: float, base: str, commit: str
+) -> ShippingError:
+    """The refusal when the time ends: the failure as it is, else what was still waited for."""
+    if isinstance(pending, FailedCheck):
+        return pending
+    return PendingCheck(
+        f"{pending}; the time limit of {limit:g} seconds (shipping ci_seconds) "
+        f"ended first on {base} commit {commit}",
+        pending.check,
+    )
+
+
 def wait_for_delivered_checks(
     root: Path,
     limit: float,
@@ -348,15 +402,8 @@ def wait_for_delivered_checks(
         except PendingCheck as error:
             pending = error
         except _LaterFailed as later:
-            ahead = ahead or _later(root, commit, base, remote)
-            if not ahead or time.monotonic() >= deadline:
-                raise
-            print(
-                f"Hard Eng: required check {later.check} is not successful on later "
-                f"{base} commit {commit[:12]}; judging the newer {base} commits that "
-                f"contain merge commit {merged[:12]}.",
-                flush=True,
-            )
+            where = (root, commit, base, remote)
+            ahead = _after_later(later, ahead, where, merged, deadline)
             passed = "" if searched else _newest_passed(check, ahead, deadline)
             searched = True
             if passed:
@@ -365,20 +412,7 @@ def wait_for_delivered_checks(
             continue
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            if isinstance(pending, FailedCheck):
-                raise pending
-            raise PendingCheck(
-                f"{pending}; the time limit of {limit:g} seconds (shipping ci_seconds) "
-                f"ended first on {base} commit {commit}",
-                pending.check,
-            ) from pending
+            raise _ended(pending, limit, base, commit) from pending
         reason = (pending.check, commit, _state(pending, base))
-        if reason != said:
-            said = reason
-            print(
-                f"Hard Eng: waiting for required check {pending.check} on {base} commit "
-                f"{commit[:12]}: {reason[2]}; {remaining:.0f} s left of the {limit:g} s "
-                "limit (shipping ci_seconds).",
-                flush=True,
-            )
+        said = _say_waiting(reason, said, base, remaining, limit)
         time.sleep(min(CHECK_POLL_SECONDS, remaining))
