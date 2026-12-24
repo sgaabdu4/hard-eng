@@ -1,0 +1,285 @@
+mod scratch;
+
+use std::error::Error;
+use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const PROGRAM: &str = "#!/bin/sh\necho 'hard-eng 1.2.3'\n";
+const ADDRESS: &str = "https://example.invalid/builds";
+const ARCHIVE: &str = "hard-eng-1.2.3-linux-x64.gz";
+
+const CURL: &str = r#"#!/bin/sh
+echo "$*" >> "$CALLS"
+for word in "$@"; do
+    [ "$before" = --output ] && cp "$SERVED" "$word"
+    before=$word
+done
+exit "${CURL_EXIT:-0}"
+"#;
+
+struct World {
+    dir: PathBuf,
+}
+
+struct Ran {
+    code: Option<i32>,
+    err: String,
+}
+
+impl World {
+    /// A packed build, a stand-in for `uname` that always names Linux on x86_64, and one for `curl`.
+    fn new(name: &str) -> Result<World, Box<dyn Error>> {
+        let dir = scratch::scratch(name)?;
+        let bin = dir.join("bin");
+        fs::create_dir(&bin)?;
+        executable(&bin.join("curl"), CURL)?;
+        executable(
+            &bin.join("uname"),
+            "#!/bin/sh\n[ \"$1\" = -s ] && echo \"${SYSTEM:-Linux}\" || echo x86_64\n",
+        )?;
+        executable(&dir.join("built"), PROGRAM)?;
+        let world = World { dir };
+        let packed = world.run("pack.sh", &["built", "linux-x64", ADDRESS, "out"], &[])?;
+        assert_eq!((packed.code, packed.err.as_str()), (Some(0), ""));
+        Ok(world)
+    }
+
+    fn run(
+        &self,
+        script: &str,
+        words: &[&str],
+        more: &[(&str, &str)],
+    ) -> Result<Ran, Box<dyn Error>> {
+        let path = std::env::var_os("PATH").ok_or("missing PATH")?;
+        let dirs = std::iter::once(self.dir.join("bin")).chain(std::env::split_paths(&path));
+        let release = Path::new(env!("CARGO_MANIFEST_DIR")).join("release");
+        let out = Command::new("sh")
+            .arg(release.join(script))
+            .args(words)
+            .current_dir(&self.dir)
+            .env("PATH", std::env::join_paths(dirs)?)
+            .env("CALLS", self.dir.join("calls"))
+            .env("SERVED", self.archive())
+            .envs(more.iter().copied())
+            .output()?;
+        Ok(Ran {
+            code: out.status.code(),
+            err: String::from_utf8(out.stderr)?,
+        })
+    }
+
+    fn archive(&self) -> PathBuf {
+        self.dir.join("out").join(ARCHIVE)
+    }
+
+    fn lock(&self) -> PathBuf {
+        self.dir.join("out/hard-eng-linux-x64.lock")
+    }
+
+    fn fetch(&self) -> Result<Ran, Box<dyn Error>> {
+        self.run(
+            "fetch.sh",
+            &["out/hard-eng-linux-x64.lock", "tools/hard-eng"],
+            &[],
+        )
+    }
+
+    fn installed(&self) -> PathBuf {
+        self.dir.join("tools/hard-eng")
+    }
+
+    fn calls(&self) -> String {
+        fs::read_to_string(self.dir.join("calls")).unwrap_or_default()
+    }
+
+    /// The refusal names its reason, the program that stood there keeps its bytes, and no work folder stays.
+    fn refused(&self, ran: &Ran, reason: &str) -> Tested {
+        assert_eq!(ran.code, Some(1), "{}", ran.err);
+        assert!(ran.err.contains(reason), "{}", ran.err);
+        assert_eq!(fs::read_to_string(self.installed())?, "older");
+        assert_eq!(fs::read_dir(self.dir.join("tools"))?.count(), 1);
+        Ok(())
+    }
+
+    fn older(&self) -> Tested {
+        fs::create_dir_all(self.dir.join("tools"))?;
+        executable(&self.installed(), "older")
+    }
+}
+
+fn executable(path: &Path, text: &str) -> Tested {
+    fs::write(path, text)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o755))?;
+    Ok(())
+}
+
+#[test]
+fn the_packed_program_is_fetched_once_and_then_answered_from_its_place() -> Tested {
+    let world = World::new("release-fetched")?;
+    world.older()?;
+    let first = world.fetch()?;
+    assert_eq!((first.code, first.err.as_str()), (Some(0), ""));
+    assert_eq!(fs::read_to_string(world.installed())?, PROGRAM);
+    assert_eq!(
+        fs::metadata(world.installed())?.permissions().mode() & 0o777,
+        0o755
+    );
+    assert_eq!(fs::read_dir(world.dir.join("tools"))?.count(), 1);
+    let calls = world.calls();
+    assert_eq!(calls.lines().count(), 1);
+    assert!(calls.contains("--proto =https --proto-redir =https"));
+    assert!(calls.trim_end().ends_with(&format!("{ADDRESS}/{ARCHIVE}")));
+    assert_eq!(world.fetch()?.code, Some(0));
+    assert_eq!(world.calls(), calls);
+    Ok(())
+}
+
+#[test]
+fn a_changed_byte_in_the_archive_is_refused() -> Tested {
+    let world = World::new("release-changed-byte")?;
+    world.older()?;
+    let whole = fs::read(world.archive())?;
+    for place in [0, whole.len() / 2, whole.len() - 1] {
+        let mut changed = whole.clone();
+        changed[place] ^= 1;
+        fs::write(world.archive(), &changed)?;
+        world.refused(&world.fetch()?, "the archive has SHA-256")?;
+    }
+    fs::write(world.archive(), &whole[..whole.len() - 1])?;
+    world.refused(&world.fetch()?, "the archive has SHA-256")
+}
+
+#[test]
+fn an_archive_with_another_program_than_the_lock_names_is_refused() -> Tested {
+    let world = World::new("release-other-program")?;
+    world.older()?;
+    let lock = fs::read_to_string(world.lock())?;
+    let program = lock.split(' ').nth(3).ok_or("no program hash")?;
+    fs::write(world.lock(), lock.replace(program, &"0".repeat(64)))?;
+    world.refused(&world.fetch()?, "the program in the archive has SHA-256")
+}
+
+#[test]
+fn a_failed_download_is_refused_even_when_its_bytes_are_right() -> Tested {
+    let world = World::new("release-failed-download")?;
+    world.older()?;
+    let ran = world.run(
+        "fetch.sh",
+        &["out/hard-eng-linux-x64.lock", "tools/hard-eng"],
+        &[("CURL_EXIT", "22")],
+    )?;
+    world.refused(&ran, "the download of https://example.invalid/")
+}
+
+#[test]
+fn a_lock_that_is_not_fully_understood_is_refused_before_any_download() -> Tested {
+    let world = World::new("release-lock")?;
+    world.older()?;
+    let good = fs::read_to_string(world.lock())?;
+    let line = good.lines().nth(1).ok_or("no line")?;
+    let cases = [
+        (String::new(), "the first line"),
+        (
+            good.replace("hard-eng-lock 1", "hard-eng-lock 2"),
+            "the first line",
+        ),
+        (
+            "hard-eng-lock 1\n".to_owned(),
+            "has 0 lines for linux-x64, not one",
+        ),
+        (
+            format!("{good}{line}\n"),
+            "has 2 lines for linux-x64, not one",
+        ),
+        (
+            format!("{good}{line}"),
+            "has 2 lines for linux-x64, not one",
+        ),
+        (good.replace("https://", "http://"), "is not https"),
+        (good.replace("https://", "file://"), "is not https"),
+        (format!("{} more\n", good.trim_end()), "a line of"),
+        (format!("{good}\n"), "a line of"),
+        (good.replace(" https", "0 https"), "a line of"),
+        (good.replace("linux-x64 ", "linux-x64 G"), "a line of"),
+    ];
+    for (text, reason) in cases {
+        fs::write(world.lock(), text)?;
+        world.refused(&world.fetch()?, reason)?;
+    }
+    assert_eq!(world.calls(), "");
+    Ok(())
+}
+
+#[test]
+fn a_system_without_a_build_is_refused_by_name() -> Tested {
+    let world = World::new("release-system")?;
+    world.older()?;
+    let ran = world.run(
+        "fetch.sh",
+        &["out/hard-eng-linux-x64.lock", "tools/hard-eng"],
+        &[("SYSTEM", "FreeBSD")],
+    )?;
+    world.refused(&ran, "there is no build for FreeBSD x86_64")
+}
+
+#[test]
+fn a_link_or_a_folder_in_the_place_of_the_program_is_refused() -> Tested {
+    let world = World::new("release-place")?;
+    fs::create_dir(world.dir.join("tools"))?;
+    symlink(world.dir.join("built"), world.installed())?;
+    let ran = world.fetch()?;
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.contains("is a link or no file"), "{}", ran.err);
+    fs::remove_file(world.installed())?;
+    fs::create_dir(world.installed())?;
+    assert_eq!(world.fetch()?.code, Some(1));
+    assert_eq!(fs::read_dir(world.installed())?.count(), 0);
+    Ok(())
+}
+
+#[test]
+fn a_named_archive_is_checked_the_same_way_and_needs_no_download() -> Tested {
+    let world = World::new("release-named-archive")?;
+    world.older()?;
+    let words = ["out/hard-eng-linux-x64.lock", "tools/hard-eng", "given.gz"];
+    let mut bytes = fs::read(world.archive())?;
+    fs::write(world.dir.join("given.gz"), &bytes)?;
+    bytes[20] ^= 1;
+    fs::write(world.dir.join("bad.gz"), &bytes)?;
+    let bad = world.run("fetch.sh", &[words[0], words[1], "bad.gz"], &[])?;
+    world.refused(&bad, "the archive has SHA-256")?;
+    assert_eq!(world.run("fetch.sh", &words, &[])?.code, Some(0));
+    assert_eq!(fs::read_to_string(world.installed())?, PROGRAM);
+    assert_eq!(world.calls(), "");
+    Ok(())
+}
+
+#[test]
+fn packing_the_same_program_twice_gives_the_same_bytes() -> Tested {
+    let world = World::new("release-same-bytes")?;
+    let first = (fs::read(world.archive())?, fs::read(world.lock())?);
+    executable(&world.dir.join("again"), PROGRAM)?;
+    let ran = world.run("pack.sh", &["again", "linux-x64", ADDRESS, "out"], &[])?;
+    assert_eq!(ran.code, Some(0));
+    assert_eq!(first, (fs::read(world.archive())?, fs::read(world.lock())?));
+    Ok(())
+}
+
+#[test]
+fn a_program_that_does_not_name_its_version_is_not_packed() -> Tested {
+    let world = World::new("release-no-version")?;
+    for said in ["hard-eng", "other 1.2.3", "hard-eng 1.2.3/../x"] {
+        executable(
+            &world.dir.join("odd"),
+            &format!("#!/bin/sh\necho '{said}'\n"),
+        )?;
+        let ran = world.run("pack.sh", &["odd", "linux-x64", ADDRESS, "odd-out"], &[])?;
+        assert_eq!(ran.code, Some(1), "{said}");
+        assert!(!world.dir.join("odd-out").exists());
+    }
+    Ok(())
+}
