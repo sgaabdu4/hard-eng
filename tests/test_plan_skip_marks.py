@@ -91,7 +91,7 @@ names = ["features/demo/PLAN.md"] if sys.argv[3] == "plan" else []
 payload = {"transcript_path": str(log), "last_assistant_message": sys.argv[4],
            "background_tasks": [], "session_crons": []}
 with_turn_problems(payload, {}, root, (base, names, base))
-print(sorted({"plan_marks", "turn_promises", "plan_coverage"} & set(sys.modules)))
+print(sorted({"plan_marks", "plan_coverage"} & set(sys.modules)))
 """
 
 
