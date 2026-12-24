@@ -992,6 +992,7 @@ The others have limits:
 
 ## Limits of the free mockup
 
+- A mockup that the person asked for once can be published again under the same file name and words, with any content and for as long as the data folder stands, also when the person has said later that they want no redesign. Under another file name it needs the words in that session.
 - The rule of the real app is a note for the agent. No code tells a mockup from another page, so a page with no redesign line is published as it is. Only a page that says that the person asked is checked.
 - Code proves that the person typed the words, not that they ask for a redesign. A part of a sentence such as `redesign this page` is found in `do not redesign this page`.
 - Only the tool `Artifact` of Claude Code is judged. Codex and Antigravity have no such tool. A page that is published by another route, such as a tool of an MCP server or a shell command, is not seen.

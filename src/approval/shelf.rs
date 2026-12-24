@@ -220,6 +220,17 @@ impl Shelf {
         write(&self.folder, &name, &serde_json::json!(reply).to_string())
     }
 
+    pub(super) fn mark(&self, name: &str) -> Result<(), String> {
+        if self.is_marked(name) {
+            return Ok(());
+        }
+        write(&self.folder, name, "")
+    }
+
+    pub(super) fn is_marked(&self, name: &str) -> bool {
+        self.names.iter().any(|known| known == name)
+    }
+
     /// Each question, or the fault of its file.
     pub(super) fn all(&self) -> Vec<Result<Asked, String>> {
         let names = self.names.iter();
