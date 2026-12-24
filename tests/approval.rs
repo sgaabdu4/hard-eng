@@ -674,6 +674,9 @@ fn the_question_tool_of_claude_code_answers_the_question_with_the_same_text() ->
     let other = with(choice(), "question", &json!("Which colour?"));
     let foreign = chosen(&desk, &other, &json!({ "Which colour?": "Grid" }), None);
     assert_eq!(desk.event(&foreign)?, "");
+    let mut other_tool = chosen(&desk, &choice(), &json!({ question: "Grid" }), None);
+    other_tool["tool_name"] = json!("mcp__forms__ask");
+    assert_eq!(desk.event(&other_tool)?, "");
     let none = chosen(&desk, &choice(), &json!({}), None);
     assert_eq!(
         desk.event(&none)?,
