@@ -54,6 +54,10 @@ fn pre_release(text: &str) -> Option<Vec<Part>> {
 }
 
 impl Version {
+    pub fn is_release(&self) -> bool {
+        self.pre.is_empty()
+    }
+
     pub fn read(text: &str) -> Option<Self> {
         let (core, pre) = match text.split_once('-') {
             Some((core, pre)) => (core, pre_release(pre)?),

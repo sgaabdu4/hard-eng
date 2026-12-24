@@ -1,7 +1,12 @@
 use super::rule::Known;
+use crate::store::Store;
+use crate::tools::sha256_hex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::path::Path;
+
+const FORMAT: &str = "hard-eng-versions 1";
 
 /// What the last refresh learned, with its time.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,12 +27,41 @@ pub enum Stored {
     Damaged(String),
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Sealed {
+    format: String,
+    sha256: String,
+    copy: Copy,
+}
+
+fn seal(copy: &Copy) -> Result<String, String> {
+    let bytes = serde_json::to_vec(copy).map_err(|error| error.to_string())?;
+    Ok(sha256_hex(&bytes))
+}
+
 pub fn save(file: &Path, copy: &Copy) -> Result<(), String> {
-    let _ = (file, copy);
-    Err("a copy is not stored yet".into())
+    let sealed = Sealed {
+        format: FORMAT.to_owned(),
+        sha256: seal(copy)?,
+        copy: copy.clone(),
+    };
+    let bytes = serde_json::to_vec(&sealed).map_err(|error| error.to_string())?;
+    Store::save_stats(file, &bytes)
+        .map_err(|error| format!("the copy of the versions cannot be stored: {error}"))
 }
 
 pub fn read(file: &Path) -> Stored {
-    let _ = file;
-    Stored::None
+    let bytes = match std::fs::read(file) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == ErrorKind::NotFound => return Stored::None,
+        Err(error) => return Stored::Damaged(error.to_string()),
+    };
+    let Ok(sealed) = serde_json::from_slice::<Sealed>(&bytes) else {
+        return Stored::Damaged("it has not the form that this program writes".into());
+    };
+    if sealed.format != FORMAT || seal(&sealed.copy).as_ref() != Ok(&sealed.sha256) {
+        return Stored::Damaged("its content does not match its seal".into());
+    }
+    Stored::Copy(sealed.copy)
 }
