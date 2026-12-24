@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::channel;
 use std::time::Duration;
 
 /// Linux adds the time of an ended child to its parent. `ps` on a Mac does not tell it.
@@ -64,8 +65,13 @@ fn from_stat(pid: u32, data: &[u8]) -> Option<Row> {
 
 /// Each process of the machine from the system's own `ps`, without that `ps` itself.
 fn listed() -> Option<Vec<Row>> {
-    let child = Command::new("/bin/ps")
-        .args(["-A", "-o", "pid=,ppid=,pgid=,time="])
+    told_by(Command::new("/bin/ps").args(["-A", "-o", "pid=,ppid=,pgid=,time="]))
+}
+
+fn told_by(ps: &mut Command) -> Option<Vec<Row>> {
+    /// A look must end, because the limit for the whole job is read after it.
+    const PATIENCE: Duration = Duration::from_secs(5);
+    let child = ps
         .env_clear()
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
@@ -74,7 +80,15 @@ fn listed() -> Option<Vec<Row>> {
         .spawn()
         .ok()?;
     let own = child.id();
-    let out = child.wait_with_output().ok()?;
+    let (send, answer) = channel();
+    std::thread::Builder::new()
+        .spawn(move || send.send(child.wait_with_output()))
+        .ok()?;
+    let Ok(out) = answer.recv_timeout(PATIENCE) else {
+        end([own]);
+        return None;
+    };
+    let out = out.ok()?;
     let text = std::str::from_utf8(&out.stdout).ok()?;
     if !out.status.success() {
         return None;
@@ -135,9 +149,9 @@ fn members(group: u32) -> Option<Vec<Row>> {
     Some(below(rows()?, |row| row.group == group))
 }
 
-fn end(rows: impl IntoIterator<Item = Row>) {
-    for row in rows {
-        if let Ok(pid) = i32::try_from(row.pid) {
+fn end(pids: impl IntoIterator<Item = u32>) {
+    for pid in pids {
+        if let Ok(pid) = i32::try_from(pid) {
             let _ = kill(Pid::from_raw(pid), Signal::SIGKILL);
         }
     }
@@ -145,13 +159,14 @@ fn end(rows: impl IntoIterator<Item = Row>) {
 
 /// Stops the group and each process below it, also one with a group of its own.
 pub(super) fn stop(group: u32) {
-    end(members(group).unwrap_or_default());
+    end(members(group).unwrap_or_default().iter().map(|row| row.pid));
 }
 
 /// Stops each process below this one.
 pub(super) fn stop_own() {
     let own = std::process::id();
-    end(below(rows().unwrap_or_default(), |row| row.parent == own));
+    let below = below(rows().unwrap_or_default(), |row| row.parent == own);
+    end(below.iter().map(|row| row.pid));
 }
 
 /// What a tool did up to one look.
@@ -226,6 +241,19 @@ mod tests {
         ] {
             assert_eq!(from_ps(line), read, "{line}");
         }
+    }
+
+    #[test]
+    fn a_list_that_never_ends_or_fails_is_no_answer() {
+        let begun = std::time::Instant::now();
+        assert_eq!(told_by(Command::new("sleep").arg("60")), None);
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        assert_eq!(told_by(&mut Command::new("false")), None);
+        let mut line = Command::new("echo");
+        assert_eq!(
+            told_by(line.arg("7 3 42 0:01.50")),
+            Some(vec![row(7, 3, 42, 1500)])
+        );
     }
 
     #[test]
