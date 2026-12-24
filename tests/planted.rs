@@ -1,4 +1,3 @@
-//! The list of faults that can be planted in the changed lines of a JavaScript or TypeScript file.
 use hard_eng::planted::{CAP, Fault, capped, faults};
 use std::collections::BTreeSet;
 use std::error::Error;
@@ -15,7 +14,6 @@ fn listed(file: &str, source: &str) -> Result<Vec<Fault>, Box<dyn Error>> {
     faults(file, source, &every_line(source)).map_err(|error| format!("{error:?}: {source}").into())
 }
 
-/// Each fault of the source as its name and the source with the fault.
 fn planted(file: &str, source: &str) -> Result<Vec<(String, String)>, Box<dyn Error>> {
     listed(file, source)?
         .into_iter()
@@ -33,7 +31,6 @@ fn wanted(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Each source with the faults that it must give, and nothing else.
 fn expect(file: &str, cases: &[(&str, &[(&str, &str)])]) -> Fine {
     for (source, found) in cases {
         assert_eq!(planted(file, source)?, wanted(found), "{source}");

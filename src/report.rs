@@ -834,7 +834,6 @@ pub enum CaseEnd {
     Skipped,
 }
 
-/// One case of a JUnit report.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Ended {
     pub(crate) file: Option<String>,

@@ -1,4 +1,3 @@
-//! The test cases of a file, and those that the change removed.
 use crate::git;
 use crate::graph;
 use crate::test_calls::{MODIFIERS, literal, parsed};
@@ -12,13 +11,10 @@ use tree_sitter::Node;
 pub(super) struct Case {
     pub(super) file: String,
     pub(super) title: String,
-    /// The title, and for a `test.each` also its table.
     key: String,
     body: String,
-    /// The line of the title, which the report of Bun names.
     pub(super) line: u32,
     range: Range<usize>,
-    /// Each name that the case uses.
     pub(super) uses: BTreeSet<String>,
 }
 
@@ -61,7 +57,6 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<Vec<Case>, CheckError> {
     Ok(unmatched(before, &now))
 }
 
-/// The cases of the base that the head has neither in the same file nor moved to another one.
 fn unmatched(mut before: Vec<Case>, now: &[Case]) -> Vec<Case> {
     let mut used = vec![false; now.len()];
     let same_file = |old: &Case, new: &Case| old.file == new.file && old.key == new.key;
@@ -89,8 +84,7 @@ fn unmatched(mut before: Vec<Case>, now: &[Case]) -> Vec<Case> {
     before
 }
 
-/// The `test` and `it` calls of a file. A file that does not parse holds none, because no runner
-/// can start one from it.
+/// A file that does not parse holds no case, because no runner can start one from it.
 fn cases(file: &str, source: &str) -> Vec<Case> {
     let Ok(tree) = parsed(file, source) else {
         return Vec::new();
@@ -145,7 +139,7 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
     })
 }
 
-/// For the callee of a test call, the table of its `each` when it has one. `None`: no test call.
+/// The `each` table of the callee of a test call. `None`: no test call.
 fn table_of<'tree>(source: &str, callee: Node<'tree>) -> Option<Option<Node<'tree>>> {
     let text = |node: Node<'_>| source.get(node.byte_range());
     let mut callee = callee;
@@ -183,7 +177,7 @@ pub(super) fn walk<'tree>(node: Node<'tree>, mut visit: impl FnMut(Node<'tree>))
     }
 }
 
-/// The words of the code, so that a move to another depth changes nothing.
+/// Only the words of the code, so that a move to another depth changes nothing.
 fn tokens(source: &str, node: Node<'_>) -> String {
     let mut leaves = Vec::new();
     walk(node, |inner| {
@@ -199,7 +193,7 @@ fn tokens(source: &str, node: Node<'_>) -> String {
         .collect()
 }
 
-/// Replaces each range and keeps the number of lines, so that each other case stays on its line.
+/// Keeps the number of lines, so that each other case stays on its line.
 pub(super) fn replaced(source: &str, mut edits: Vec<(Range<usize>, String)>) -> String {
     edits.sort_by_key(|(range, _)| std::cmp::Reverse(range.start));
     let mut text = source.to_owned();
@@ -213,7 +207,6 @@ pub(super) fn replaced(source: &str, mut edits: Vec<(Range<usize>, String)>) -> 
     text
 }
 
-/// The source with only the cases that stand on these lines.
 pub(super) fn only(file: &str, source: &str, lines: &BTreeSet<u32>) -> String {
     let cut = cases(file, source)
         .into_iter()

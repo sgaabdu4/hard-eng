@@ -1,4 +1,3 @@
-//! Runs `hard-eng faults` with the pinned Bun on a small project made by the test.
 mod command;
 mod planted_project;
 
@@ -49,7 +48,6 @@ fn faults(project: &Project) -> Result<Command, Box<dyn Error>> {
     Ok(command)
 }
 
-/// The report of a run that must end with 0, and leave the project as it was.
 fn report(project: &Project) -> Result<String, Box<dyn Error>> {
     let before = project.state()?;
     let out = faults(project)?.output()?;
@@ -289,7 +287,6 @@ fn nothing_is_judged_when_a_test_leaves_something_behind_that_fails_the_next_run
     Ok(())
 }
 
-/// A fault can make a loop that never ends and takes more memory with each turn.
 #[test]
 fn a_fault_that_eats_memory_is_stopped_long_before_the_time_limit() -> Fine {
     let source = "export function fill(n: number) {\n  const all: number[][] = [];\n  let i = 0;\n  while (i < n) {\n    all.push(new Array(100000).fill(i));\n    i = i + 1;\n  }\n  return all.length;\n}\n";

@@ -1,4 +1,3 @@
-//! A small Bun project of one package, made by a test.
 use hard_eng::work::tool_command;
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -33,7 +32,6 @@ pub fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
 }
 
 impl Project {
-    /// The base commit holds `files`, and a `package.json` when `files` has none.
     pub fn new(name: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> {
         let root = scratch::scratch(name)?.join("project");
         fs::create_dir_all(&root)?;
@@ -66,7 +64,6 @@ impl Project {
         Ok(fs::remove_file(self.root.join(relative))?)
     }
 
-    /// The bytes of each file outside `.git`, the registered worktrees, and what Git says is changed.
     pub fn state(&self) -> Result<(Files, String), Box<dyn Error>> {
         let mut files = Files::new();
         let mut waiting = vec![self.root.clone()];

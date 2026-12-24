@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use tree_sitter::Node;
 
-/// The most faults that one run plants.
 pub const CAP: usize = 20;
 
 const SWAPS: [(&str, &str); 10] = [
@@ -19,7 +18,6 @@ const SWAPS: [(&str, &str); 10] = [
     ("-", "+"),
 ];
 
-/// Node kinds that hold types or names of modules, so nothing in them can be planted.
 const SKIPPED: [&str; 7] = [
     "literal_type",
     "type_annotation",
@@ -39,7 +37,6 @@ const FUNCTIONS: [&str; 6] = [
     "method_definition",
 ];
 
-/// The order of the kinds of fault at one place.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Kind {
     Swap,
@@ -56,12 +53,11 @@ pub struct Fault {
     pub column: u32,
     pub range: Range<usize>,
     pub replacement: String,
-    /// Where the function around the fault starts, plus 1; 0 for a fault outside each function.
+    /// The start of the function around the fault plus 1, or 0 outside each function.
     pub function: usize,
 }
 
 impl Fault {
-    /// The source with the fault. `None`: the range is not of this source.
     pub fn planted(&self, source: &str) -> Option<String> {
         let before = source.get(..self.range.start)?;
         let after = source.get(self.range.end..)?;
@@ -72,7 +68,6 @@ impl Fault {
 struct Candidate {
     kind: Kind,
     name: String,
-    /// The changed lines that count for the fault.
     touched: (usize, usize),
     at: tree_sitter::Point,
     range: Range<usize>,
@@ -80,7 +75,6 @@ struct Candidate {
     function: usize,
 }
 
-/// The faults that can be planted in the lines `lines` of a source file, ordered by place and kind.
 pub fn faults(file: &str, source: &str, lines: &BTreeSet<u32>) -> Result<Vec<Fault>, NotParsed> {
     if !can_hold_faults(file, source) {
         return Ok(Vec::new());
@@ -209,7 +203,6 @@ fn swapped<'a>(file: &str, source: &str, node: Node<'a>) -> Option<(Node<'a>, &'
     Some((operator, to))
 }
 
-/// Says whether an expression is a number for sure, so that `+` with it joins no text.
 struct Numbers<'a> {
     source: &'a str,
     typed: bool,
@@ -257,7 +250,6 @@ impl Numbers<'_> {
             .get(node.child_by_field_name(field)?.byte_range())
     }
 
-    /// Whether the nearest declaration of the name says that it holds a number.
     fn declared(&self, used: Node<'_>, name: &str, depth: u8) -> bool {
         let mut scope = used.parent();
         while let Some(node) = scope {
@@ -362,7 +354,6 @@ impl Numbers<'_> {
     }
 }
 
-/// The value that a `return`, or an arrow function with no block, gives back.
 fn returned(node: Node<'_>) -> Option<Node<'_>> {
     if node.kind() == "arrow_function" {
         return node
@@ -378,7 +369,6 @@ fn is_nothing(value: &str) -> bool {
     matches!(value, "undefined" | "void 0")
 }
 
-/// A statement that is one call, which loads no module.
 fn lone_call(source: &str, statement: Node<'_>) -> bool {
     let Some(mut call) = statement.named_child(0) else {
         return false;
@@ -396,7 +386,7 @@ fn lone_call(source: &str, statement: Node<'_>) -> bool {
             .is_some_and(|callee| !matches!(callee, "require" | "import"))
 }
 
-/// The condition that a negation can be planted in. A lone `===`, `!==`, `true` or `false` has a fault that does the same.
+/// A lone `===`, `!==`, `true` or `false` has another fault that does the same as a negation.
 fn condition(node: Node<'_>) -> Option<Node<'_>> {
     let mut found = node.child_by_field_name("condition")?;
     if found.kind() == "expression_statement" {
@@ -415,7 +405,6 @@ fn condition(node: Node<'_>) -> Option<Node<'_>> {
     (!same).then_some(found)
 }
 
-/// At most `CAP` faults, taken in turns from each function, and the number that is left out.
 pub fn capped(all: Vec<(String, Fault)>) -> (Vec<(String, Fault)>, usize) {
     let mut groups: BTreeMap<(&str, usize), Vec<usize>> = BTreeMap::new();
     for (index, (file, fault)) in all.iter().enumerate() {
