@@ -23,6 +23,16 @@ CLASSES = {
     "holds",
     "used",
 }
+FALLOW_FIXTURES = Path(__file__).parent / "fixtures" / "fallow"
+
+
+def unclassed(printed: dict[str, object]) -> list[str]:
+    return sorted(
+        key
+        for key in flatten(printed)
+        if key not in FALLOW_KEYS
+        and not any(key.startswith(prefix) for prefix in FALLOW_PREFIXES)
+    )
 
 
 def test_every_class_in_the_tables_is_known() -> None:
@@ -63,12 +73,13 @@ def test_every_setting_that_fallow_prints_has_a_class(tmp_path: Path) -> None:
         text=True,
         check=True,
     )
-    missing = sorted(
-        key
-        for key in flatten(json.loads(done.stdout))
-        if key not in FALLOW_KEYS
-        and not any(key.startswith(prefix) for prefix in FALLOW_PREFIXES)
-    )
+    missing = unclassed(json.loads(done.stdout))
+    assert not missing, f"class these settings: {missing}"
+
+
+def test_every_setting_that_fallow_4_prints_has_a_class() -> None:
+    printed = json.loads((FALLOW_FIXTURES / "config-show-4.0.0.json").read_text())
+    missing = unclassed(printed)
     assert not missing, f"class these settings: {missing}"
 
 
