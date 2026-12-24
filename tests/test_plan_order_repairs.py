@@ -437,11 +437,11 @@ def test_an_own_repair_row_after_landed_work_is_still_a_repair(
         {PLAN: fix_plan(f"{REGRESSION}\n{SECOND}"), TEST: TAX + TWO},
         {FIX: "TOTAL = 3\n"},
     )[-1]
-    kept = [] if where == "join" else [("test_tax", made[2])]
+    replays = [("test_tax", made[2]), ("test_two", repair)]
     assert verdicts(repository, base, monkeypatch) == (
         "",
         "",
-        [*kept, ("test_two", repair)],
+        replays[1:] if where == "join" else replays,
     )
 
 
@@ -450,6 +450,7 @@ def test_a_moved_test_that_landed_keeps_its_replay(
     repository: Path, monkeypatch: pytest.MonkeyPatch, where: str
 ) -> None:
     held = {FIX: "TOTAL = 0\n", OLD: TAX, PLAN: fix_plan(moved_row(OLD))}
+    default = ""
     if where == "join":
         steps(repository, held)
         default, base = develop_beside(repository)
