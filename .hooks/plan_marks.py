@@ -15,8 +15,29 @@ STANDING = re.compile(r"[^,]*,\s*`?(?:AGENTS\.md|AGENTS\.override\.md|docs/adr/)
 
 
 def names_only(line: str, mark: re.Pattern[str]) -> bool:
-    """True when every `mark` of the line stands in a code span or in quotes of any length, so the line names the mark and records no skip. The line of a field that the plan check reads (`Sources:`, `E2E:`, `Real service:`) always records it."""
-    return RECORD.match(line) is None and mark.search(NAMED.sub('""', line)) is None
+    """True when every `mark` of the line stands in a code span or in quotes of any length, so the line names the mark and records no skip. The line of a field that the plan check reads (`Sources:`, `E2E:`, `Real service:`) always records it, and so does a checkbox row whose only proof is the mark."""
+    bare = NAMED.sub('""', line)
+    return (
+        RECORD.match(line) is None
+        and mark.search(bare) is None
+        and not only_proof(line, bare)
+    )
+
+
+def only_proof(line: str, bare: str) -> bool:
+    """True when the plan check takes the quoted `N/A — ` of this checkbox row as its proof: the row names no test and no requirement ID and holds no other `N/A — `."""
+    from plans import CHECKBOX_LABEL, NOT_APPLICABLE_PROOF, TEST_REFERENCE
+
+    if (
+        not CHECKBOX_LABEL.match(line)
+        or not NOT_APPLICABLE_PROOF.search(line)
+        or NOT_APPLICABLE_PROOF.search(bare)
+        or TEST_REFERENCE.search(line)
+    ):
+        return False
+    from requirement_registry import REQUIREMENT_ID
+
+    return REQUIREMENT_ID.search(line) is None
 
 
 def yes_rows(text: str) -> list[tuple[str, str]]:
