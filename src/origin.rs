@@ -23,6 +23,16 @@ pub fn current() -> Result<Writer, CheckError> {
     })
 }
 
+/// The branch whose push started this run on GitHub.
+pub(crate) fn pushed_branch() -> Option<String> {
+    let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|found| found == value);
+    if !is("GITHUB_ACTIONS", "true") || !is("GITHUB_EVENT_NAME", "push") {
+        return None;
+    }
+    let reference = std::env::var("GITHUB_REF").ok()?;
+    reference.strip_prefix("refs/heads/").map(str::to_owned)
+}
+
 pub fn from_lookup(
     get: impl Fn(&str) -> Result<Option<String>, CheckError>,
 ) -> Result<Writer, CheckError> {

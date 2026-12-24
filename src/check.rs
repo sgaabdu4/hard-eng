@@ -799,7 +799,7 @@ fn attempt(
         if let (Some(store), Some(key)) = (store, key)
             && is_same(&key)
         {
-            let _ = store.save_report(&key, report);
+            let _ = store.save_report(&secrets_report(&key, &commits), report);
         }
     };
     let supply = crate::supply::Run {
@@ -808,7 +808,9 @@ fn attempt(
         base: &context.base,
         added: &added,
         store,
-        key: secrets_key.clone(),
+        key: secrets_key
+            .as_deref()
+            .map(|key| secrets_report(key, &commits)),
         changes: &context.changes,
         passed: &commits,
         expected: &expected,
@@ -969,9 +971,12 @@ fn attempt(
             if let (Some(entry), None, None) = (&entry, refusal, &unkept) {
                 context.save(&job, &entry.format, &compiled);
             }
+            let stored_secrets = secrets_key
+                .as_deref()
+                .map(|key| secrets_report(key, &commits));
             let own = match job.name {
                 jobs::OWN_RULES => &rules_key,
-                jobs::SECRETS => &secrets_key,
+                jobs::SECRETS => &stored_secrets,
                 jobs::DEAD_CODE => &dead_key,
                 _ => &None,
             };
@@ -1951,20 +1956,49 @@ pub(crate) fn diff_key(
     (diff, passed): (&str, &[git::Passed]),
     disk: &key::Disk,
 ) -> String {
-    // Two branches can end in one tree, and only this job reads how they came there.
-    let commits = if job == jobs::SECRETS && !passed.is_empty() {
-        format!(" {passed:?}")
-    } else {
-        String::new()
-    };
-    tools::sha256_hex(
+    let key = tools::sha256_hex(
         format!(
-            "{job} {} {tree} {base} {diff} {}{commits}",
+            "{job} {} {tree} {base} {diff} {}",
             env!("PROGRAM_BUILD"),
             disk.digest()
         )
         .as_bytes(),
-    )
+    );
+    if job == jobs::SECRETS {
+        return secrets_key(&key, passed);
+    }
+    key
+}
+
+/// Where the part of the key begins that names the texts which a later commit replaced.
+const REPLACED: usize = 40;
+
+/// Two branches can end in one tree, and only this job reads how they came there.
+fn secrets_key(key: &str, passed: &[git::Passed]) -> String {
+    let mut texts: Vec<String> = passed.iter().map(git::Passed::text).collect();
+    texts.sort();
+    let texts = tools::sha256_hex(texts.join("\n").as_bytes());
+    key.chars()
+        .take(REPLACED)
+        .chain(texts.chars().skip(REPLACED))
+        .collect()
+}
+
+/// The place of the report of the secret scan in the store. A finding names its commit, so the same
+/// texts in other commits have a report of their own.
+fn secrets_report(key: &str, passed: &[git::Passed]) -> String {
+    tools::sha256_hex(format!("{key} {passed:?}").as_bytes())
+}
+
+/// Whether a pass with the key `held` proves the key `wanted`. A scan that also read replaced texts
+/// holds for the same tree with none, as after a squash.
+pub(crate) fn proves(job: &str, held: &str, wanted: &str) -> bool {
+    held == wanted
+        || job == jobs::SECRETS
+            && wanted == secrets_key(wanted, &[])
+            && held
+                .get(..REPLACED)
+                .is_some_and(|whole| wanted.starts_with(whole))
 }
 
 fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckError> {
