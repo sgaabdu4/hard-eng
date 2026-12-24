@@ -2087,6 +2087,70 @@ pub(crate) fn added_between_matching(
     Ok(found)
 }
 
+/// A changed file as text on both sides. A new file has an empty `before`.
+pub(crate) struct ChangedText {
+    /// From the top of the repository, in the plain path form.
+    pub(crate) path: String,
+    pub(crate) text: String,
+    before: String,
+}
+
+impl ChangedText {
+    pub(crate) fn added(&self) -> BTreeSet<u32> {
+        let source = Source::Changed(self.before.clone(), self.text.clone());
+        let lines = source_lines(&source).unwrap_or_default();
+        lines.into_iter().map(|(line, _)| line).collect()
+    }
+}
+
+/// The wanted files of a change that hold text. A file that only moved is not among them.
+pub(crate) fn texts_between(
+    root: &Path,
+    from: &str,
+    to: &str,
+    is_wanted: impl Fn(&str) -> bool,
+) -> Result<Vec<ChangedText>, GitError> {
+    let entries = entries_between(root, from, to)?;
+    let gone: BTreeSet<&str> = entries
+        .iter()
+        .filter(|(entry, _)| entry.status == 'D')
+        .map(|(entry, _)| entry.src_sha.as_str())
+        .collect();
+    let wanted: Vec<_> = entries
+        .iter()
+        .filter(|(entry, object)| {
+            !has_no_lines(entry)
+                && is_wanted(&entry.path)
+                && !(entry.status == 'A' && gone.contains(object.as_str()))
+        })
+        .collect();
+    let ids: Vec<&str> = wanted
+        .iter()
+        .flat_map(|(entry, object)| {
+            let before = (entry.status == 'M').then_some(entry.src_sha.as_str());
+            before.into_iter().chain([object.as_str()])
+        })
+        .collect();
+    let mut texts = blobs(root, &ids)?.into_iter().map(|blob| {
+        String::from_utf8(blob)
+            .ok()
+            .filter(|text| !text.contains('\0'))
+    });
+    let mut found = Vec::new();
+    for (entry, _) in wanted {
+        let before = if entry.status == 'M' {
+            texts.next().flatten()
+        } else {
+            Some(String::new())
+        };
+        if let (Some(before), Some(text)) = (before, texts.next().flatten()) {
+            let path = entry.path.clone();
+            found.push(ChangedText { path, text, before });
+        }
+    }
+    Ok(found)
+}
+
 pub(crate) fn paths_between(root: &Path, from: &str, to: &str) -> Result<Vec<String>, GitError> {
     Ok(paths_of(entries_between(root, from, to)?))
 }

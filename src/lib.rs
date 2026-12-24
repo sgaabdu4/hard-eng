@@ -38,6 +38,7 @@ pub mod forms;
 pub mod git;
 pub mod graph;
 pub mod guard;
+mod hidden_errors;
 pub mod hook;
 pub mod host;
 pub mod host_write;
