@@ -142,7 +142,7 @@ pub(super) fn read(root: &Path, today: u64) -> Holds {
     holds
 }
 
-/// The entries of the file at each commit that changed it, the newest first, with their day.
+/// The entries of the file at each commit that changed it, with their day.
 struct Past(Vec<(u64, Entries)>);
 
 impl Past {
@@ -156,15 +156,17 @@ impl Past {
         Ok(Past(commits.into_iter().map(read).collect()))
     }
 
-    /// The day of the commit that brought the entry, `None` when no commit has it yet.
+    /// The day of the first commit that had a hold of this release, with any date and reason, `None` when no commit has it yet.
     fn added(&self, hold: &Hold) -> Option<u64> {
-        let has = |entries: &Entries| entries.iter().any(|entry| entry.as_ref() == Ok(hold));
-        let same = self.0.iter().take_while(|(_, entries)| has(entries));
-        same.last().map(|(day, _)| *day)
+        let what = |hold: &Hold| (hold.kind, hold.name.clone(), hold.version.clone());
+        let is_same = |entry: &Hold| what(entry) == what(hold);
+        let has = |entries: &Entries| entries.iter().flatten().any(is_same);
+        let days = self.0.iter().filter(|(_, entries)| has(entries));
+        days.map(|(day, _)| *day).min()
     }
 }
 
-/// The commits that changed the file, the newest first, each with its day.
+/// The commits of all branches in the history that changed the file, each with its day.
 fn commits(root: &Path) -> Result<Vec<(String, u64)>, String> {
     // It refuses a Git that stands in the project folder, so the name alone is safe below.
     let top = git::repository(root).map_err(|error| error.0)?;
@@ -179,7 +181,14 @@ fn commits(root: &Path) -> Result<Vec<(String, u64)>, String> {
         .env("GIT_OPTIONAL_LOCKS", "0")
         .arg("-c")
         .arg(safe)
-        .args(["log", "--no-show-signature", "--format=%H %ct", "--", FILE])
+        .args([
+            "log",
+            "--full-history",
+            "--no-show-signature",
+            "--format=%H %ct",
+            "--",
+            FILE,
+        ])
         .output()
         .map_err(|error| format!("git cannot start: {}", error.kind()))?;
     if !out.status.success() {
