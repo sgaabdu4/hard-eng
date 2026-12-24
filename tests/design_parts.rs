@@ -457,7 +457,7 @@ fn a_dart_app_counts_the_job_in_its_answer_and_in_the_jobs_it_needs() -> Fine {
         "{said}"
     );
     assert!(
-        said.contains("5 passed here, 1 failed: design, 1 owed: dart-lines-covered"),
+        said.contains("6 passed here, 1 failed: design, 1 owed: dart-lines-covered"),
         "{said}"
     );
     assert!(!said.contains("hard-eng check: pass"), "{said}");

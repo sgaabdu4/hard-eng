@@ -1,6 +1,6 @@
 use crate::by_tool::ByTool;
 use crate::git::{self, GitError};
-use crate::{jobs, own_rules, rules};
+use crate::{jobs, own_rules, tool_output};
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -22,7 +22,7 @@ impl Split {
         let has_words = |file: &&String| {
             git::read_project_file(root, file)
                 .and_then(|bytes| String::from_utf8(bytes).ok())
-                .is_some_and(|text| rules::is_generated(file, &text))
+                .is_some_and(|text| tool_output::is_generated(file, &text))
         };
         let named: BTreeSet<String> = files.iter().filter(has_words).cloned().collect();
         let by_tool = ByTool::of(root, base, named)?;

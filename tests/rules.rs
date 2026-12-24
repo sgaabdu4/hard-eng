@@ -987,3 +987,22 @@ fn a_secret_is_seen_in_an_expression_whose_text_holds_braces() -> Result<(), Str
     )?);
     Ok(())
 }
+
+#[test]
+fn the_translations_that_flutter_writes_count_as_generated_without_a_header() {
+    use hard_eng::tool_output::is_generated;
+    let top = "import 'dart:async';\n\n// ignore_for_file: type=lint\n\n";
+    let all = "/// Callers can lookup localized strings with an instance of Texts\n";
+    let by = "/// returned by `Texts.of(context)`.\n";
+    let one = "/// The translations for English (`en`).\n";
+    let class = "class TextsEn extends Texts {\n";
+    for (path, text, want) in [
+        ("l10n/texts.dart", [top, all, by], true),
+        ("l10n/texts_en.dart", [top, one, class], true),
+        ("l10n/texts.ts", [top, one, class], false),
+        ("a.dart", [top, all, "class Texts {\n"], false),
+        ("b.dart", [top, one, "const a = 1;\n"], false),
+    ] {
+        assert_eq!(is_generated(path, &text.concat()), want, "{path}");
+    }
+}

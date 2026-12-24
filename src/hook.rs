@@ -20,8 +20,9 @@ use event::{Client, Event, Kind, Reply, Words};
 use state::{Last, Run, Slot, Subject};
 use std::fs;
 use std::io::Read;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -56,6 +57,17 @@ pub fn command(check: Check) -> ExitCode {
                 "hard-eng hook: the input is not the hook JSON of Claude Code, Codex or Antigravity: {why}. An agent client starts this command. Next step: run `hard-eng check --base <commit>` to check by hand."
             );
             ExitCode::from(2)
+        }
+    }
+}
+
+/// What a session start runs beside the session. Nobody reads its answer.
+pub(crate) fn fill() -> ExitCode {
+    match crate::analyzer::fill(Path::new(".")) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::FAILURE
         }
     }
 }
@@ -162,6 +174,7 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
     let is_unknown = !is_new && start.read().is_none();
     let (tree, commit, branch, gap) = std::thread::scope(|scope| {
         let gap = scope.spawn(|| install::push_hook_gap(&root));
+        scope.spawn(|| fill_analyzer(&root));
         let branch = scope.spawn(|| base_branch(&root).ok().flatten());
         let commit =
             (is_new || is_unknown).then(|| scope.spawn(|| git::resolve(&root, "HEAD").ok()));
@@ -203,6 +216,42 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
         gap.unwrap_or_default(),
         blocked_write::start_line(&root).unwrap_or_default()
     ))
+}
+
+/// A look with no Git: a manifest at the top or in the visible folders below it.
+fn has_dart(folder: &Path, levels: usize) -> bool {
+    if folder.join("pubspec.yaml").is_file() {
+        return true;
+    }
+    let is_visible = |name: &std::ffi::OsStr| {
+        let name = name.as_encoded_bytes();
+        !name.starts_with(b".") && name != b"node_modules"
+    };
+    let mut inside = fs::read_dir(folder).into_iter().flatten().flatten();
+    levels > 0
+        && inside.any(|entry| {
+            entry.file_type().is_ok_and(|kind| kind.is_dir())
+                && is_visible(&entry.file_name())
+                && has_dart(&entry.path(), levels - 1)
+        })
+}
+
+/// Starts a run of its own that outlives this hook.
+fn fill_analyzer(root: &Path) {
+    let Ok(program) = std::env::current_exe() else {
+        return;
+    };
+    if has_dart(root, 3) {
+        let _ = Command::new("nice")
+            .arg(program)
+            .args(["hook", "fill-analyzer"])
+            .current_dir(root)
+            .process_group(0)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+    }
 }
 
 fn stepped(why: &str) -> String {

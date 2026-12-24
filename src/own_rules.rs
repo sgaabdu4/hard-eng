@@ -693,7 +693,7 @@ fn read(
             judged.skip(path, OVERGROWN);
             continue;
         }
-        if rules::is_generated(path, known) {
+        if crate::tool_output::is_generated(path, known) {
             marked.insert(path.to_owned());
         }
         match text {
