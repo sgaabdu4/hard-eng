@@ -71,8 +71,8 @@ jobs:
             ~/.cargo/registry
             /home/runner/target
           key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
-      - name: Install the pinned tools
-        run: cargo run --locked -- tools install
+      - name: Install the pinned Bun
+        run: cargo run --locked -- tools install bun
       - name: Install the fixture's locked packages
         working-directory: tests/fixtures/ts-workspace
         run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
@@ -149,7 +149,7 @@ jobs:
           key: tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
       - name: Install the pinned tools
         timeout-minutes: 4
-        run: cargo run --locked -- tools install
+        run: cargo run --locked -- tools install bun
       - name: Install the project's locked packages without lifecycle scripts
         timeout-minutes: 1
         working-directory: tests/fixtures/ts-workspace
@@ -223,6 +223,21 @@ jobs:
       - name: Install the project's locked packages without lifecycle scripts
         working-directory: tests/fixtures/ts-workspace
         run: '"$(cargo run --locked --quiet --manifest-path "$GITHUB_WORKSPACE/Cargo.toml" -- tools path bun)" install --frozen-lockfile --ignore-scripts'
+      - name: Name the day
+        id: day
+        run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/hard-eng/advisories
+          key: advisories-${{ runner.os }}-${{ steps.day.outputs.day }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/kingfisher
+          key: secret-rules-${{ runner.os }}-${{ hashFiles('tools.lock.json', 'src/secret-rules.yml') }}
+      - name: Fetch the fault list and release times that check needs
+        env:
+          COMMAND: ${{ github.job }}
+        run: test "$COMMAND" != check || cargo run --locked --quiet -- packages refresh --base "$BASE_SHA" --root "$PROJECT"
       - name: Run the command
         run: cargo run --locked --quiet -- ${{ github.job }} --base "$BASE_SHA" --root "$PROJECT" --records "$RUNNER_TEMP/records"
       - name: Keep the records
