@@ -6,11 +6,12 @@ const PATH: &str =
 const SESSION: &str = "hard-eng.session-id, the ID of an agent session: leave it out";
 
 /// Names that stand for anyone, and the accounts of images and build machines.
-const ANYONE: [&str; 50] = [
+const ANYONE: [&str; 53] = [
     "admin",
     "administrator",
     "alice",
     "app",
+    "appuser",
     "bar",
     "bob",
     "builder",
@@ -30,6 +31,7 @@ const ANYONE: [&str; 50] = [
     "foo",
     "gitpod",
     "guest",
+    "homeuser",
     "jane",
     "janedoe",
     "jdoe",
@@ -39,6 +41,7 @@ const ANYONE: [&str; 50] = [
     "linuxbrew",
     "name",
     "node",
+    "nonroot",
     "pi",
     "public",
     "root",
@@ -83,8 +86,8 @@ const SESSIONS: [&str; 2] = ["session_01", "cse_01"];
 const SESSION_LENGTH: usize = 20;
 
 /// The rules that this line breaks.
-pub(crate) fn found(line: &str) -> impl Iterator<Item = &'static str> {
-    let path = names_a_machine(line).then_some(PATH);
+pub(crate) fn found(line: &str, reads_paths: bool) -> impl Iterator<Item = &'static str> {
+    let path = (reads_paths && names_a_machine(line)).then_some(PATH);
     path.into_iter()
         .chain(names_a_session(line).then_some(SESSION))
 }
