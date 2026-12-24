@@ -48,23 +48,29 @@ JS_ROUTE_END = re.compile(
     r"\)\s*;?\s*(\}\s*)?,?\s*\)[ \t]*(?:;|\n\s*(?!in\b|instanceof\b)[\w$}])"
 )
 JS_OPEN_HEAD = re.compile(r"\b(?:if|for|while|with|else|do)\b")
+JS_ENDS_A_VALUE = re.compile(
+    r"(?<![\w$.])(?!(?:typeof|void|delete|await|async|new|in|of|instanceof|return|throw|yield|case|default|extends)$)"
+    r"[\w$]+$|[)\]'\"`]$|\.\w+$"
+)
 BARE_NAME = re.compile(
     r"(?<!expect\()(?<![\w$.])([A-Za-z_$][\w$]*)\b(?!\s*\.)(?:\s*=(?![=>])\s*(page\s*\.)?)?"
 )
-OF_THE_PAGE = re.compile(r"\s*(?:await\s+)?page\s*\.")
+OF_THE_PAGE = re.compile(r"\s*(?:await\s+)?(?:\(\s*)?page\s*\.")
 PY_TAKES = frozenset(("self", "page", "context"))
 Route = tuple[int, str]
 
 
 def answered(name: str, code: str, kind: str, positions: set[int]) -> set[int]:
     """The positions of changes through the page of a test that fulfils each request to the address of that kind itself."""
-    read = _python_tests if PurePosixPath(name).suffix == ".py" else _js_tests
+    python = PurePosixPath(name).suffix == ".py"
+    read = _python_tests if python else _js_tests
+    flat = _blank_string_literals(code, ".py" if python else ".ts")
     return {
         at
         for (start, end), routes in read(code)
         for at in positions
         if start <= at < end
-        and (changed := _changed_through_the_page(code, (start, end), kind, at))
+        and (changed := _changed_through_the_page(code, flat, (start, end), kind, at))
         and any(
             before < at
             and (address in EVERY_REQUEST or ADDRESSES[changed].fullmatch(address))
@@ -73,12 +79,14 @@ def answered(name: str, code: str, kind: str, positions: set[int]) -> set[int]:
     }
 
 
-def _changed_through_the_page(code: str, test: Span, kind: str, at: int) -> str | None:
+def _changed_through_the_page(
+    code: str, flat: str, test: Span, kind: str, at: int
+) -> str | None:
     """The key of the addresses that name the change at an offset, when it is an act on `page`, or on a name that the test sets once, from `page`, and does not hand on; a sign-out has its own addresses, by its label."""
     if ACCOUNT_MUTATIONS[kind].match(code, at):
         return None
     if code[at] in "'\"/":
-        label = at if OF_THE_PAGE.match(code, _stmt_left(code, at)) else None
+        label = at if OF_THE_PAGE.match(code, _chain_left(code, flat, at)) else None
     else:
         act = VAR_UI_ACTION.match(code, at)
         named = [
@@ -95,6 +103,29 @@ def _changed_through_the_page(code: str, test: Span, kind: str, at: int) -> str 
     return (
         "sign-out" if kind == "session" and not ENDS_SESSIONS.search(text[0]) else kind
     )
+
+
+def _chain_left(code: str, flat: str, at: int) -> int:
+    """The start of the statement at an offset; a line that starts with a dot goes on with the call chain of the line above."""
+    start = _stmt_left(code, at)
+    while code[start:at].lstrip().startswith("."):
+        above = len(code[:start].rstrip())
+        if flat[above - 1] == ")":
+            above = _opening_paren(flat, above)
+        start, before = _stmt_left(code, above), start
+        if start >= before:
+            break
+    return start
+
+
+def _opening_paren(flat: str, end: int) -> int:
+    """The place of the parenthesis that the last character before the end closes; 0 when none does."""
+    depth = 0
+    for at in range(end - 1, -1, -1):
+        depth += (flat[at] == ")") - (flat[at] == "(")
+        if depth == 0:
+            return at
+    return 0
 
 
 def _js_tests(code: str) -> list[tuple[Span, list[Route]]]:
@@ -122,8 +153,8 @@ def _js_route(code: str, flat: str, body: int, at: int) -> Route | None:
     """The place and address of the route call at an offset when it is a statement of the test body whose handler only fulfils; else None."""
     start = max(flat.rfind(mark, body - 1, at) for mark in ";{}") + 1
     line = flat.rfind("\n", start, at) + 1
-    last = flat[start:line].rstrip()
-    if last.endswith(")") and not JS_OPEN_HEAD.search(last):
+    last = code[start:line].rstrip()
+    if JS_ENDS_A_VALUE.search(last) and not JS_OPEN_HEAD.search(flat[start:line]):
         start = line
     start += len(flat[start:]) - len(flat[start:].lstrip())
     plain = JS_PLAIN_ROUTE.match(code, start)

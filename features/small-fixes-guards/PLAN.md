@@ -96,7 +96,7 @@ Execution: One builder, then one repair round by another builder. Order: this pl
 
 ## Risks + recovery
 
-- False stop that stays: a JavaScript test with a details argument such as `{ tag: '@slow' }`; a route on a new line after a statement that holds `if`, `for` or `while` and has no semicolon.
+- False stop that stays: a JavaScript test with a details argument such as `{ tag: '@slow' }`; a route on a new line after a statement that holds `if`, `for` or `while` and has no semicolon; a route on a new line after a line with no semicolon that ends in an operator, such as `next++`, or in a regular expression.
 - False pass in the account rule: the check cannot see which address a form sends to. It trusts the address that the test fakes when its last part names the change. A test that fakes a page at `/reset-password`, or that sends a request inside a string for `page.evaluate`, has no finding.
 - Existing tests that call the changed functions: `tests/test_e2e_accounts.py`, `tests/test_e2e_cleanup.py`, `tests/test_positional_selectors.py`, `tests/test_real_clock.py`, `tests/test_mcp_sync.py`, `tests/test_mcp_setup.py`, `tests/test_agy_plugins.py`.
 - Shared reach: an installed project can get new findings from #924 and #1469 at its next update; no new-project flow of `release_canary.py` writes such a selector or such an entry.
