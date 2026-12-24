@@ -26,6 +26,8 @@ struct Lab {
     top: PathBuf,
     root: PathBuf,
     base: String,
+    /// The global Git settings of the person.
+    settings: Option<PathBuf>,
 }
 
 struct Said {
@@ -117,6 +119,7 @@ impl Lab {
             top,
             root,
             base: String::new(),
+            settings: None,
         };
         lab.git(&["init", "-q"])?;
         lab.put("src/reply/send.ts", "export const send = 1;\n")?;
@@ -133,7 +136,11 @@ impl Lab {
     }
 
     fn git(&self, args: &[&str]) -> Result<String, Box<dyn Error>> {
-        let out = own_git(&self.top).args(args).output()?;
+        let mut git = own_git(&self.top);
+        if let Some(file) = &self.settings {
+            git.env("GIT_CONFIG_GLOBAL", file);
+        }
+        let out = git.args(args).output()?;
         assert!(out.status.success(), "{args:?} {out:?}");
         Ok(String::from_utf8(out.stdout)?.trim().to_owned())
     }
@@ -146,6 +153,9 @@ impl Lab {
 
     fn eval(&self, words: &[&str]) -> Result<Said, Box<dyn Error>> {
         let mut program = program()?;
+        if let Some(file) = &self.settings {
+            program.env("GIT_CONFIG_GLOBAL", file);
+        }
         let out = program
             .arg("eval")
             .args(words)
@@ -375,7 +385,8 @@ fn a_feature_whose_files_moved_does_not_lose_its_floors() -> Tested {
     let lab = Lab::new("evals-moved")?;
     fs::rename(lab.root.join("src/reply"), lab.root.join("src/answer"))?;
     fs::remove_dir_all(lab.root.join("evals"))?;
-    lab.judged()?.refuses("eval-missing", "src/answer/send.ts");
+    lab.judged()?
+        .refuses("eval-missing", "src/answer/prompt.ts");
     let mut renamed = eval(json!({"test_per_1000": {"least": 0}}));
     renamed["feature"] = json!("answer");
     renamed["files"] = json!(["src/answer/send.ts", "src/answer/prompt.ts"]);
@@ -385,11 +396,24 @@ fn a_feature_whose_files_moved_does_not_lose_its_floors() -> Tested {
     Ok(())
 }
 
+#[test]
+fn a_new_file_with_a_very_short_text_is_no_moved_one() -> Tested {
+    let lab = Lab::new("evals-short")?;
+    fs::remove_dir_all(lab.root.join("src/reply"))?;
+    fs::remove_dir_all(lab.root.join("evals"))?;
+    lab.put("src/new.json", "[]\n")?;
+    lab.judged()?.passes("is gone, with the floors");
+    Ok(())
+}
+
 /// The same text stood at both places before, so nothing moved.
 #[test]
 fn a_file_that_equals_one_of_a_feature_that_is_gone_is_not_that_feature() -> Tested {
     let mut lab = Lab::unmeasured("evals-equal", "")?;
-    lab.put("src/copy.ts", "export const send = 1;\n")?;
+    lab.put(
+        "src/copy.ts",
+        "export const prompt = \"Answer the question.\";\n",
+    )?;
     lab.base = lab.commit("a copy")?;
     fs::remove_dir_all(lab.root.join("src/reply"))?;
     fs::remove_dir_all(lab.root.join("evals"))?;
@@ -640,6 +664,28 @@ fn a_listed_file_with_a_strange_name_or_other_line_ends_on_disk_is_measured() ->
     lab.put(EVAL, &more.to_string())?;
     lab.measure(cases(9, &[]))?;
     lab.judged()?.passes("reply");
+    Ok(())
+}
+
+/// `git add` keeps the line ends of a file that the index already holds with CRLF.
+#[test]
+fn a_file_that_stands_with_crlf_in_the_repository_gets_a_record_that_is_fresh() -> Tested {
+    for (number, setting) in ["true", "input"].iter().enumerate() {
+        let mut lab = Lab::unmeasured(&format!("evals-crlf-{number}"), "")?;
+        lab.put(PROMPT, "export const a = 1;\r\nexport const b = 2;\r\n")?;
+        lab.commit("crlf")?;
+        lab.settings = Some(lab.top.with_file_name("gitconfig"));
+        fs::write(
+            lab.top.with_file_name("gitconfig"),
+            format!("[core]\n\tautocrlf = {setting}\n"),
+        )?;
+        lab.measure(cases(9, &[]))?;
+        lab.judged()?.passes("reply");
+        lab.put(PROMPT, "export const a = 3;\r\nexport const b = 2;\r\n")?;
+        lab.measure(cases(9, &[]))?;
+        lab.judged()?.passes("reply");
+        assert_eq!(lab.git(&["status", "--porcelain"])?, "");
+    }
     Ok(())
 }
 
