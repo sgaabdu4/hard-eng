@@ -46,14 +46,23 @@ fn answer(mut stream: TcpStream, pages: &Pages) -> Result<(), std::io::Error> {
         line.clear();
     }
     let path = first.split(' ').nth(1).unwrap_or_default();
+    let kind = match path.rsplit_once('.') {
+        Some((_, "js")) => "text/javascript",
+        Some((_, "txt")) => "text/plain",
+        _ => "text/html",
+    };
     let (status, more, body) = match pages.get(path) {
+        Some(Page::Shown(body)) if path == "/reported" => {
+            let only = "Content-Security-Policy-Report-Only: script-src 'none'\r\n";
+            ("200 OK", only.to_owned(), body.as_str())
+        }
         Some(Page::Shown(body)) => ("200 OK", String::new(), body.as_str()),
         Some(Page::Moved(to)) => ("302 Found", format!("Location: {to}\r\n"), ""),
         None => ("404 Not Found", String::new(), "none"),
     };
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n{more}\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n{more}\r\n{body}",
         body.len()
     )
 }
@@ -113,8 +122,11 @@ fn plan(base: &str, head: &str, more: &[&str]) -> Result<Plan, String> {
 fn compared(
     rows: &[(&'static str, String, String)],
 ) -> Result<Outcome, Box<dyn std::error::Error>> {
-    let base = serve(rows.iter().map(|row| (row.0, html(&row.1))).collect())?;
-    let head = serve(rows.iter().map(|row| (row.0, html(&row.2))).collect())?;
+    let files = ["/good.js", "/good.txt"].map(|path| (path, Page::Shown("window.good=1".into())));
+    let base = rows.iter().map(|row| (row.0, html(&row.1)));
+    let base = serve(base.chain(files.clone()).collect())?;
+    let head = rows.iter().map(|row| (row.0, html(&row.2)));
+    let head = serve(head.chain(files).collect())?;
     let routes: Vec<&str> = rows.iter().flat_map(|row| ["--route", row.0]).collect();
     let plan = plan(&base, &head, &routes)?;
     Ok(run(&plan, &tool()?, None).map_err(|why| format!("{why:?}"))?)
@@ -299,6 +311,36 @@ fn planted() -> Vec<(&'static str, String, Vec<&'static str>)> {
             vec!["a script is blocked or gets no answer"],
         ),
         (
+            "/inline",
+            "<script>const m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"script-src 'none'\";document.head.append(m)</script><script>window.good=1</script>".into(),
+            vec!["a script is blocked"],
+        ),
+        (
+            "/inline-style",
+            "<script>const m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"style-src 'none'\";document.head.append(m)</script><style>b{color:red}</style>".into(),
+            vec!["a stylesheet is blocked"],
+        ),
+        (
+            "/integrity",
+            "<script src=/good.js integrity='sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='></script>".into(),
+            vec!["a script is blocked"],
+        ),
+        (
+            "/module",
+            "<script type=module src=/good.txt></script>".into(),
+            vec!["a script is blocked"],
+        ),
+        (
+            "/start-picture",
+            "<img alt=x src=/still>".into(),
+            vec!["an image is blocked"],
+        ),
+        (
+            "/wide-object",
+            "<script>console.error(Array.from({length:300000},(_,at)=>at))</script>".into(),
+            vec!["a console error with the digest"],
+        ),
+        (
             "/blocked",
             "<script src=http://127.0.0.1:9/none.js></script>".into(),
             vec!["a script is blocked or gets no answer"],
@@ -341,6 +383,38 @@ fn a_planted_fault_of_each_kind_is_a_new_finding() -> Fine {
         .filter(|line| line.starts_with("/error"))
         .count();
     assert_eq!(errors, 2);
+    Ok(())
+}
+
+#[test]
+fn a_good_script_and_a_refusal_that_is_only_reported_are_no_fault_and_one_more_refusal_is_new()
+-> Fine {
+    let inline = "<script>const m=document.createElement('meta');m.httpEquiv='Content-Security-Policy';m.content=\"script-src 'none'\";document.head.append(m)</script><script>window.a=1</script>";
+    let good = "<script src=/good.js></script><link rel=preload as=script href=/none.js>";
+    let more = format!("{inline}<script>window.b=1</script>");
+    let rows = [
+        ("/good", "<p>old</p>".to_owned(), good.to_owned()),
+        (
+            "/reported",
+            "<p>old</p>".to_owned(),
+            "<script>window.a=1</script>".to_owned(),
+        ),
+        ("/one", inline.to_owned(), inline.to_owned()),
+        ("/two", inline.to_owned(), more),
+    ];
+    let lines = compared(&rows)?.new_lines();
+    let of = |route: &str| lines.iter().filter(|line| line.starts_with(route)).count();
+    assert_eq!(
+        [of("/reported"), of("/one"), of("/two")],
+        [0, 0, 1],
+        "{lines:?}"
+    );
+    assert!(
+        !lines
+            .iter()
+            .any(|line| line.contains("a script is blocked") && line.starts_with("/good")),
+        "{lines:?}"
+    );
     Ok(())
 }
 

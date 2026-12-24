@@ -558,3 +558,19 @@ fn a_request_that_failed_is_a_fault_with_its_kind_and_result() -> Result<(), Vec
     assert_ne!(faults(&[later])?, faults(&[other])?);
     Ok(())
 }
+
+#[test]
+fn a_wide_object_in_an_error_is_read_in_a_short_time() -> Result<(), Vec<Unread>> {
+    let numbers: Vec<String> = (0..60_000).map(|at| format!("{at}:{at}")).collect();
+    let text = format!("{{{}}}", numbers.join(","));
+    let start = std::time::Instant::now();
+    let found = read(
+        &report(&[], &[]),
+        &page(|_| {}),
+        &console(&[("error", &text)]),
+        &errors(&[]),
+    )?;
+    assert_eq!(found.findings.len(), 1);
+    assert!(start.elapsed().as_secs() < 10, "{:?}", start.elapsed());
+    Ok(())
+}
