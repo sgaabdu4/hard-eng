@@ -48,6 +48,7 @@ pub fn run(args: &[String]) -> ExitCode {
             },
         ),
         ["review", rest @ ..] => crate::review_run::command(rest, USAGE),
+        ["ask" | "answers", ..] => crate::approval::command(&words),
         ["hook"] => crate::hook::command(|root, base| {
             let args = JobArgs {
                 root,

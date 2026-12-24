@@ -22,6 +22,17 @@ pub(super) enum Kind {
     TurnEnd {
         has_helper: bool,
     },
+    /// A message to the session, or an answer in the question tool.
+    Heard {
+        words: Words,
+        host: &'static str,
+        transcript: Option<PathBuf>,
+    },
+}
+
+pub(super) enum Words {
+    Message(String),
+    Chosen(Value),
 }
 
 pub(super) struct Event {
@@ -58,6 +69,16 @@ struct Input {
     tool_name: String,
     #[serde(default)]
     tool_input: Value,
+    #[serde(default, deserialize_with = "soft")]
+    tool_response: Value,
+    #[serde(default, deserialize_with = "soft")]
+    prompt: String,
+    #[serde(default, deserialize_with = "soft")]
+    transcript_path: Option<PathBuf>,
+    #[serde(default, deserialize_with = "soft")]
+    agent_id: Option<String>,
+    #[serde(default, deserialize_with = "soft")]
+    turn_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -117,7 +138,20 @@ fn word(value: Option<&Value>, name: &str) -> Result<String, String> {
 }
 
 fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
+    let heard = |words| Kind::Heard {
+        words,
+        host: if input.turn_id.is_some() {
+            "codex"
+        } else {
+            "claude-code"
+        },
+        transcript: input.transcript_path.clone(),
+    };
     let kind = match input.hook_event_name.as_str() {
+        "UserPromptSubmit" if input.agent_id.is_none() => heard(Words::Message(input.prompt)),
+        "PostToolUse" if input.tool_name == "AskUserQuestion" => {
+            heard(Words::Chosen(input.tool_response))
+        }
         "PreToolUse" if input.tool_name == "Bash" => Kind::Guard {
             command: word(input.tool_input.get("command"), "tool_input.command")?,
             in_background: input.tool_input["run_in_background"] == true,
@@ -176,8 +210,8 @@ pub(super) enum Reply {
     Block(String),
     /// Words for the person.
     Tell(String),
-    /// Words for the agent at the start of a session.
-    Context(String),
+    /// Words for the agent, with the name of the event.
+    Context(&'static str, String),
 }
 
 impl Reply {
@@ -192,10 +226,12 @@ impl Reply {
                 json!({ "decision": "block", "reason": reason })
             }
             (Client::ClaudeOrCodex, Reply::Tell(words)) => json!({ "systemMessage": words }),
-            (Client::ClaudeOrCodex, Reply::Context(words)) => json!({ "hookSpecificOutput": {
-                "hookEventName": "SessionStart",
-                "additionalContext": words,
-            }}),
+            (Client::ClaudeOrCodex, Reply::Context(event, words)) => {
+                json!({ "hookSpecificOutput": {
+                    "hookEventName": event,
+                    "additionalContext": words,
+                }})
+            }
             (Client::Antigravity, Reply::Deny(reason)) => {
                 json!({ "decision": "deny", "reason": reason })
             }
@@ -203,7 +239,7 @@ impl Reply {
                 json!({ "decision": "continue", "reason": reason })
             }
             (Client::Antigravity, Reply::Tell(_)) => return None,
-            (Client::Antigravity, Reply::Context(words)) => {
+            (Client::Antigravity, Reply::Context(_, words)) => {
                 json!({ "injectSteps": [{ "systemMessage": { "systemMessage": words } }] })
             }
         })

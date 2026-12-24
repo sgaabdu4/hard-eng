@@ -1,0 +1,979 @@
+mod command;
+mod scratch;
+
+use serde_json::{Value, json};
+use std::error::Error;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output, Stdio};
+
+type Tested = Result<(), Box<dyn Error>>;
+
+fn text(bytes: &[u8]) -> Result<String, Box<dyn Error>> {
+    Ok(String::from_utf8(bytes.to_vec())?)
+}
+
+fn git(root: &Path, args: &[&str]) -> Tested {
+    let out = Command::new("git").current_dir(root).args(args).output()?;
+    assert!(out.status.success(), "{}", text(&out.stderr)?);
+    Ok(())
+}
+
+/// One project, with the sessions that work in it.
+struct Desk {
+    root: PathBuf,
+    data: PathBuf,
+}
+
+fn act() -> Value {
+    json!({
+        "act": "skip:real-service",
+        "scope": "this task",
+        "question": "Skip the run against the real service?",
+        "options": [
+            { "label": "Yes", "consequence": "The change ships without that run." },
+            { "label": "No", "consequence": "The task waits for the service." }
+        ],
+        "recommended": 2,
+        "kind": "act"
+    })
+}
+
+fn choice() -> Value {
+    json!({
+        "act": "layout",
+        "scope": "the start page",
+        "question": "Which layout?",
+        "options": [
+            { "label": "Grid", "consequence": "Four items in a row." },
+            { "label": "List", "consequence": "One item in a row." },
+            { "label": "Later", "consequence": "The page stays as it is." }
+        ],
+        "recommended": 2,
+        "kind": "choice"
+    })
+}
+
+fn with(mut record: Value, key: &str, value: &Value) -> Value {
+    record[key] = value.clone();
+    record
+}
+
+impl Desk {
+    fn new(name: &str) -> Result<Desk, Box<dyn Error>> {
+        let folder = scratch::scratch(&format!("approval-{name}"))?;
+        let root = folder.join("project");
+        fs::create_dir_all(&root)?;
+        git(&root, &["init", "-q"])?;
+        Ok(Desk {
+            root,
+            data: folder.join("data"),
+        })
+    }
+
+    fn run_with(
+        &self,
+        at: &Path,
+        env: &[(&str, &str)],
+        args: &[&str],
+        input: &str,
+    ) -> Result<Output, Box<dyn Error>> {
+        let mut program = command::program()?;
+        program.current_dir(at).args(args);
+        program.env("XDG_DATA_HOME", &self.data);
+        for name in [
+            "CLAUDE_CODE_SESSION_ID",
+            "CODEX_SESSION_ID",
+            "CODEX_THREAD_ID",
+            "CLAUDE_PROJECT_DIR",
+        ] {
+            program.env_remove(name);
+        }
+        program.envs(env.iter().copied());
+        let mut child = program
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stdin = child.stdin.take().ok_or("stdin")?;
+        stdin.write_all(input.as_bytes()).ok();
+        drop(stdin);
+        Ok(child.wait_with_output()?)
+    }
+
+    /// The printed text and whether the command passed.
+    fn run(&self, args: &[&str], input: &str) -> Result<(String, bool), Box<dyn Error>> {
+        let env = [("CLAUDE_CODE_SESSION_ID", "s1")];
+        let out = self.run_with(&self.root, &env, args, input)?;
+        let printed = text(&out.stdout)? + &text(&out.stderr)?;
+        Ok((printed, out.status.success()))
+    }
+
+    /// Asks in the session `s1` and gives the id.
+    fn ask(&self, record: &Value) -> Result<String, Box<dyn Error>> {
+        let (printed, passed) = self.run(&["ask"], &record.to_string())?;
+        assert!(passed && printed.contains(" is open."), "{printed}");
+        let id = printed.split_whitespace().nth(3).ok_or("no id")?;
+        Ok(id.to_owned())
+    }
+
+    fn event(&self, input: &Value) -> Result<String, Box<dyn Error>> {
+        self.event_at(&self.root, input)
+    }
+
+    /// The line that the agent gets for one event, or nothing.
+    fn event_at(&self, at: &Path, input: &Value) -> Result<String, Box<dyn Error>> {
+        let out = self.run_with(at, &[], &["hook"], &input.to_string())?;
+        assert_eq!(out.status.code(), Some(0), "{}", text(&out.stderr)?);
+        if out.stdout.is_empty() {
+            return Ok(String::new());
+        }
+        let reply: Value = serde_json::from_slice(&out.stdout)?;
+        let line = reply["hookSpecificOutput"]["additionalContext"].as_str();
+        let line = line.ok_or("no line")?.to_owned();
+        let expected = json!({ "hookSpecificOutput": {
+            "hookEventName": input["hook_event_name"],
+            "additionalContext": line,
+        }});
+        assert_eq!(reply, expected);
+        Ok(line)
+    }
+
+    fn message(&self, session: &str, words: &str) -> Value {
+        json!({
+            "session_id": session,
+            "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
+            "transcript_path": self.transcript(),
+            "cwd": self.root,
+            "permission_mode": "default",
+            "hook_event_name": "UserPromptSubmit",
+            "prompt": words,
+        })
+    }
+
+    fn transcript(&self) -> PathBuf {
+        self.data.join("transcript.jsonl")
+    }
+
+    fn say(&self, words: &str) -> Result<String, Box<dyn Error>> {
+        self.event(&self.message("s1", words))
+    }
+
+    /// The line of `hard-eng answers --id`, and whether it is a yes.
+    fn state(&self, id: &str) -> Result<(String, bool), Box<dyn Error>> {
+        self.run(&["answers", "--id", id], "")
+    }
+
+    /// Asserts the first word after the id, and that only a yes passes.
+    fn holds(&self, id: &str, word: &str) -> Tested {
+        let (line, passed) = self.state(id)?;
+        assert!(line.starts_with(&format!("{id}: {word}")), "{line}");
+        assert_eq!(passed, word == "yes", "{line}");
+        assert!(line.contains(" Next step: "), "{line}");
+        assert_eq!(line.lines().count(), 1, "{line}");
+        Ok(())
+    }
+
+    fn files(&self) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+        let mut found = Vec::new();
+        let mut open = vec![self.data.join("hard-eng/answers")];
+        while let Some(folder) = open.pop() {
+            for entry in fs::read_dir(folder)? {
+                let path = entry?.path();
+                if path.is_dir() {
+                    open.push(path);
+                } else {
+                    found.push(path);
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    fn file(&self, end: &str) -> Result<PathBuf, Box<dyn Error>> {
+        let files = self.files()?;
+        let found = files
+            .into_iter()
+            .find(|path| path.extension().is_some_and(|name| name == end));
+        Ok(found.ok_or("no such file")?)
+    }
+}
+
+#[test]
+fn a_question_is_printed_with_numbers_and_the_mark_of_the_program() -> Tested {
+    let desk = Desk::new("text")?;
+    let (printed, passed) = desk.run(&["ask"], &choice().to_string())?;
+    assert!(passed, "{printed}");
+    let id = printed.split_whitespace().nth(3).ok_or("no id")?;
+    let (head, person) = printed.split_once("\n\n").ok_or("no text")?;
+    assert!(
+        head.contains(&format!("`hard-eng answers --id {id}`")),
+        "{head}"
+    );
+    assert_eq!(
+        person,
+        format!(
+            "Which layout? (question {id})\n1. Grid: Four items in a row.\n2. List (recommended): One item in a row.\n3. Later: The page stays as it is.\nIt covers: layout, for the start page.\nAnswer with the number of an option, or with `{id} <number>`.\n"
+        )
+    );
+    desk.holds(id, "open")?;
+    let (again, _) = desk.run(&["ask", "--id", id], "")?;
+    assert_eq!(again, printed, "the step of an open question works");
+    let file = desk.root.join("question.json");
+    fs::write(&file, choice().to_string())?;
+    let (from_file, _) = desk.run(&["ask", "question.json"], "")?;
+    assert_eq!(from_file, printed);
+    Ok(())
+}
+
+#[test]
+fn a_record_that_is_no_question_is_refused_and_the_printed_record_works() -> Tested {
+    let desk = Desk::new("form")?;
+    let option = |label: &str| json!({ "label": label, "consequence": "c" });
+    let rows = [
+        (json!("words"), "not a record"),
+        (with(act(), "answer", &json!("yes")), "unknown field"),
+        (with(act(), "act", &json!("")), "`act` is empty"),
+        (
+            with(act(), "act", &json!("standing:recommended")),
+            "is kept for",
+        ),
+        (with(act(), "scope", &json!("a\nb")), "a line end"),
+        (with(act(), "question", &json!("a\u{1b}[2Jb")), "not seen"),
+        (with(act(), "question", &json!("a\u{202e}b")), "not seen"),
+        (
+            with(act(), "question", &json!("a".repeat(1001))),
+            "more than 1000",
+        ),
+        (
+            with(act(), "question", &json!("a".repeat(20_000))),
+            "more than 16384 bytes",
+        ),
+        (
+            with(act(), "recommended", &json!(0)),
+            "not the number of an option",
+        ),
+        (
+            with(act(), "recommended", &json!(3)),
+            "not the number of an option",
+        ),
+        (with(act(), "options", &json!([option("Yes")])), "2 to 4"),
+        (
+            with(
+                act(),
+                "options",
+                &json!([
+                    option("Yes"),
+                    option("a"),
+                    option("b"),
+                    option("c"),
+                    option("d")
+                ]),
+            ),
+            "2 to 4",
+        ),
+        (
+            with(act(), "options", &json!([option("No"), option("Yes")])),
+            "yes in option 1 only",
+        ),
+        (
+            with(
+                act(),
+                "options",
+                &json!([option("Yes"), option("Yes, all")]),
+            ),
+            "yes in option 1 only",
+        ),
+        (
+            with(
+                choice(),
+                "options",
+                &json!([option("Grid"), option("grid.")]),
+            ),
+            "two options",
+        ),
+        (
+            with(choice(), "options", &json!([option("Grid"), option("1")])),
+            "is a number",
+        ),
+        (
+            with(
+                choice(),
+                "options",
+                &json!([option("Grid"), option("No grid")]),
+            ),
+            "is an `act`",
+        ),
+        (
+            with(
+                choice(),
+                "options",
+                &json!([option("Grid"), option("List (Recommended)")]),
+            ),
+            "the program adds that mark",
+        ),
+    ];
+    for (record, why) in rows {
+        let (printed, passed) = desk.run(&["ask"], &record.to_string())?;
+        assert!(!passed && printed.contains(why), "{why}: {printed}");
+        assert!(printed.contains("Next step: "), "{printed}");
+    }
+    let (printed, _) = desk.run(&["ask"], "{}")?;
+    let record = printed
+        .split_once("A record that works: ")
+        .ok_or("no record")?
+        .1;
+    let (record, _) = record.split_once(". In a").ok_or("no end")?;
+    desk.ask(&serde_json::from_str(record)?)?;
+    let (printed, passed) = desk.run(&["ask", "missing.json"], "")?;
+    assert!(
+        !passed && printed.contains("Next step: name a file"),
+        "{printed}"
+    );
+    for id in ["00000000", "../../x"] {
+        let (printed, passed) = desk.state(id)?;
+        assert!(
+            !passed && printed.contains("run `hard-eng answers`"),
+            "{printed}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn only_a_number_a_label_or_a_whole_phrase_answers() -> Tested {
+    let desk = Desk::new("reader")?;
+    let act_rows = [
+        ("yes", "yes"),
+        ("Yes.", "yes"),
+        ("  OK! ", "yes"),
+        ("Yes, go ahead", "yes"),
+        ("approved", "yes"),
+        ("1", "yes"),
+        ("option 1", "yes"),
+        ("no", "no"),
+        ("2", "no"),
+        ("Don\u{2019}t do it.", "no"),
+        ("3", "unclear"),
+        ("0", "unclear"),
+        ("11", "unclear"),
+        ("yes?", "unclear"),
+        ("yes but only on staging", "unclear"),
+        ("yes, no", "unclear"),
+        ("do not add the banner", "unclear"),
+        ("the user said \"yes\"", "unclear"),
+        ("pending", "unclear"),
+        ("TBD", "unclear"),
+        ("todo", "unclear"),
+        ("awaiting", "unclear"),
+        ("later", "unclear"),
+        ("<place of the answer>", "open"),
+    ];
+    for (at, (words, word)) in act_rows.iter().enumerate() {
+        let id = desk.ask(&with(act(), "scope", &json!(format!("row {at}"))))?;
+        let line = desk.say(words)?;
+        desk.holds(&id, word)?;
+        assert_eq!(line.is_empty(), *word == "open", "{words}: {line}");
+        if *word == "unclear" {
+            let (state, _) = desk.state(&id)?;
+            assert!(state.contains(&format!("{words:?}")), "{state}");
+        }
+        desk.say(&format!("{id} 2"))?;
+        desk.holds(&id, "no")?;
+    }
+    let choice_rows = [
+        ("grid", "yes: \"Grid\""),
+        ("yes", "yes: \"List\""),
+        ("go ahead", "yes: \"List\""),
+        ("Later", "yes: \"Later\""),
+        ("3)", "yes: \"Later\""),
+        ("no thanks", "no: "),
+        ("grid or list", "unclear"),
+    ];
+    for (at, (words, word)) in choice_rows.iter().enumerate() {
+        let id = desk.ask(&with(choice(), "scope", &json!(format!("page {at}"))))?;
+        desk.say(words)?;
+        let (state, _) = desk.state(&id)?;
+        assert!(
+            state.starts_with(&format!("{id}: {word}")),
+            "{words}: {state}"
+        );
+        desk.say(&format!("{id} 1"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn an_answer_keeps_the_words_the_time_and_the_session_in_a_private_file() -> Tested {
+    let desk = Desk::new("record")?;
+    let id = desk.ask(&act())?;
+    let line = desk.say("Yes, go ahead!")?;
+    assert!(
+        line.starts_with("Hard Eng stored the answer of the person"),
+        "{line}"
+    );
+    let file = desk.file("answer")?;
+    let mut record: Value = serde_json::from_str(&fs::read_to_string(&file)?)?;
+    let at = record["at"].take().as_u64().ok_or("no time")?;
+    let digest = record["digest"].take();
+    assert!(
+        digest
+            .as_str()
+            .is_some_and(|all| all.len() == 64 && all.starts_with(&id))
+    );
+    assert_eq!(
+        record,
+        json!({
+            "id": id, "act": "skip:real-service", "scope": "this task", "digest": null,
+            "verdict": { "option": 1 }, "words": "Yes, go ahead!", "at": null,
+            "host": "claude-code", "session": "s1", "by": "person",
+        })
+    );
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?;
+    let age = now
+        .as_millis()
+        .checked_sub(u128::from(at))
+        .ok_or("a time to come")?;
+    assert!(age < 60_000, "{age}");
+    let day = Command::new("date")
+        .args(["-u", "-d", &format!("@{}", at / 1000), "+%F %T UTC"])
+        .output()?;
+    let (state, _) = desk.state(&id)?;
+    assert!(state.contains(text(&day.stdout)?.trim()), "{state}");
+    for path in desk.files()? {
+        assert_eq!(
+            fs::metadata(&path)?.permissions().mode() & 0o777,
+            0o600,
+            "{path:?}"
+        );
+        let folder = path.parent().ok_or("no folder")?;
+        assert_eq!(fs::metadata(folder)?.permissions().mode() & 0o777, 0o700);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_question_with_an_answer_is_not_asked_again_and_a_changed_one_is() -> Tested {
+    let desk = Desk::new("again")?;
+    let id = desk.ask(&act())?;
+    desk.say("yes")?;
+    let (printed, passed) = desk.run(&["ask"], &act().to_string())?;
+    assert!(
+        passed && printed.starts_with("The question is not asked again."),
+        "{printed}"
+    );
+    let changed = with(act(), "question", &json!("Skip the run for good?"));
+    let other = desk.ask(&changed)?;
+    assert_ne!(other, id);
+    let (state, passed) = desk.state(&id)?;
+    assert!(!passed && state.contains("a later question"), "{state}");
+    desk.say("no")?;
+    desk.holds(&other, "no")?;
+    assert_eq!(desk.ask(&act())?, id, "the older yes does not come back");
+    desk.holds(&id, "open")?;
+    Ok(())
+}
+
+#[test]
+fn a_later_word_of_the_person_takes_the_place_of_a_yes() -> Tested {
+    let desk = Desk::new("later")?;
+    let id = desk.ask(&act())?;
+    desk.say("yes")?;
+    assert_eq!(
+        desk.say("no")?,
+        "",
+        "a bare word answers no closed question"
+    );
+    desk.holds(&id, "yes")?;
+    desk.say(&format!("{id} wait for the numbers"))?;
+    desk.holds(&id, "unclear")?;
+    desk.say(&format!("`{id}: yes`"))?;
+    desk.holds(&id, "yes")?;
+    desk.say(&format!("{} no", id.to_uppercase()))?;
+    desk.holds(&id, "no")
+}
+
+#[test]
+fn with_two_open_questions_only_the_named_one_is_answered() -> Tested {
+    let desk = Desk::new("two")?;
+    let first = desk.ask(&act())?;
+    let second = desk.ask(&choice())?;
+    let line = desk.say("yes")?;
+    assert!(
+        line.contains("2 questions are open") && line.contains(&first) && line.contains(&second),
+        "{line}"
+    );
+    desk.holds(&first, "open")?;
+    desk.holds(&second, "open")?;
+    assert_eq!(
+        desk.say("Fix the footer too")?,
+        "",
+        "no answer needs no line"
+    );
+    let step = line.split('`').nth(1).ok_or("no step")?;
+    desk.say(step)?;
+    let named = if step.starts_with(&first) {
+        (&first, &second)
+    } else {
+        (&second, &first)
+    };
+    desk.holds(named.0, "yes")?;
+    desk.holds(named.1, "open")
+}
+
+#[test]
+fn an_answer_counts_in_each_worktree_and_session_of_the_project_only() -> Tested {
+    let desk = Desk::new("worktree")?;
+    let identity = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+    git(
+        &desk.root,
+        &[&identity[..], &["commit", "-q", "--allow-empty", "-m", "a"]].concat(),
+    )?;
+    git(&desk.root, &["worktree", "add", "-q", "../helper"])?;
+    let helper = desk.root.with_file_name("helper");
+    let env = [("CODEX_THREAD_ID", "worker")];
+    let out = desk.run_with(&helper, &env, &["ask"], &act().to_string())?;
+    let printed = text(&out.stdout)?;
+    let id = printed.split_whitespace().nth(3).ok_or("no id")?;
+    assert_eq!(
+        desk.say("yes")?,
+        "",
+        "a bare yes belongs to the session that asked"
+    );
+    desk.holds(id, "open")?;
+    desk.say(&format!("{id} yes"))?;
+    desk.holds(id, "yes")?;
+    let state = |at: &Path| desk.run_with(at, &[], &["answers", "--id", id], "");
+    assert!(
+        state(&helper)?.status.success(),
+        "the worktree of the worker reads it"
+    );
+    let other = desk.root.with_file_name("other");
+    fs::create_dir_all(&other)?;
+    git(&other, &["init", "-q"])?;
+    assert!(!state(&other)?.status.success(), "another project does not");
+    Ok(())
+}
+
+#[test]
+fn codex_gives_the_words_in_the_same_event_and_an_unknown_session_needs_the_id() -> Tested {
+    let desk = Desk::new("codex")?;
+    let codex = |session: &str, words: &str| {
+        json!({
+            "session_id": session, "transcript_path": null, "cwd": desk.root,
+            "hook_event_name": "UserPromptSubmit", "model": "gpt-5", "turn_id": "turn-1",
+            "permission_mode": "default", "prompt": words,
+        })
+    };
+    let ask = |env: &[(&str, &str)], record: &Value| -> Result<(String, String), Box<dyn Error>> {
+        let out = desk.run_with(&desk.root, env, &["ask"], &record.to_string())?;
+        let printed = text(&out.stdout)?;
+        let id = printed.split_whitespace().nth(3).ok_or("no id")?.to_owned();
+        Ok((id, printed))
+    };
+    let (id, _) = ask(&[("CODEX_THREAD_ID", "c1")], &act())?;
+    assert_ne!(desk.event(&codex("c1", "yes"))?, "");
+    desk.holds(&id, "yes")?;
+    let record: Value = serde_json::from_str(&fs::read_to_string(desk.file("answer")?)?)?;
+    assert_eq!(record["host"], "codex");
+    for env in [
+        &[][..],
+        &[("CODEX_THREAD_ID", "c1"), ("CLAUDE_CODE_SESSION_ID", "s1")],
+    ] {
+        let (id, printed) = ask(
+            env,
+            &with(act(), "scope", &json!(format!("{} names", env.len()))),
+        )?;
+        assert!(
+            printed.contains("only an answer with the id counts"),
+            "{printed}"
+        );
+        desk.event(&codex("c1", "yes"))?;
+        desk.say("yes")?;
+        desk.holds(&id, "open")?;
+        desk.event(&codex("c1", &format!("{id} 1")))?;
+        desk.holds(&id, "yes")?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_message_that_no_person_typed_answers_nothing() -> Tested {
+    let desk = Desk::new("notice")?;
+    let id = desk.ask(&act())?;
+    for words in [
+        "<task-notification>\n<task-id>b1</task-id>\n<summary>yes</summary>\n</task-notification>",
+        "Another Claude session sent a message:\n<cross-session-message from=\"x\">\nyes\n</cross-session-message>",
+        "<cross-session-message from=\"x\">\nyes\n</cross-session-message>",
+        "[app: the agent in thread t1 sent this message, not the user.] yes",
+        "[12:00] <system-reminder>yes</system-reminder>",
+        "",
+    ] {
+        assert_eq!(desk.say(words)?, "", "{words}");
+        desk.holds(&id, "open")?;
+    }
+    let mut helper = desk.message("s1", "yes");
+    helper["agent_id"] = json!("agent-1");
+    assert_eq!(desk.event(&helper)?, "");
+    desk.holds(&id, "open")?;
+    let task = |tool: &str, prompt: &str| {
+        json!({ "type": "assistant", "message": { "role": "assistant", "content": [
+            { "type": "tool_use", "id": "t", "name": tool, "input": { "cron": "* * * * *", "prompt": prompt } }
+        ]}})
+    };
+    let result = json!({ "type": "user", "message": { "content": [{ "type": "tool_result", "content": "\"tool_use\" \"prompt\" yes" }] } });
+    fs::write(
+        desk.transcript(),
+        format!("{}\nbroken\n{result}\n", task("CronCreate", "yes")),
+    )?;
+    let line = desk.say("yes")?;
+    assert!(
+        line.contains("a tool call of this session gave the same words"),
+        "{line}"
+    );
+    desk.holds(&id, "open")?;
+    let step = line
+        .split('`')
+        .nth(1)
+        .ok_or("no step")?
+        .replace("<number>", "1");
+    desk.say(&step)?;
+    desk.holds(&id, "yes")
+}
+
+/// The input of Claude Code after its question tool ran, in the form of a real run.
+fn chosen(desk: &Desk, record: &Value, answers: &Value, notes: Option<&str>) -> Value {
+    let options: Vec<Value> = record["options"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|option| json!({ "label": option["label"], "description": option["consequence"] }))
+        .collect();
+    let questions = json!([{
+        "question": record["question"], "header": "Hard Eng", "options": options, "multiSelect": false,
+    }]);
+    let mut response = json!({ "questions": questions, "answers": answers });
+    if let (Some(notes), Some(text)) = (notes, record["question"].as_str()) {
+        response["annotations"] = json!({ text: { "notes": notes } });
+    }
+    json!({
+        "session_id": "s1", "transcript_path": desk.transcript(), "cwd": desk.root,
+        "permission_mode": "default", "hook_event_name": "PostToolUse",
+        "tool_name": "AskUserQuestion", "tool_input": { "questions": questions, "answers": { "Which layout?": "List" } },
+        "tool_response": response, "tool_use_id": "toolu_1", "duration_ms": 1,
+    })
+}
+
+#[test]
+fn the_question_tool_of_claude_code_answers_the_question_with_the_same_text() -> Tested {
+    let desk = Desk::new("tool")?;
+    let question = "Which layout?";
+    let id = desk.ask(&choice())?;
+    let other = with(choice(), "question", &json!("Which colour?"));
+    let foreign = chosen(&desk, &other, &json!({ "Which colour?": "Grid" }), None);
+    assert_eq!(desk.event(&foreign)?, "");
+    let none = chosen(&desk, &choice(), &json!({}), None);
+    assert_eq!(
+        desk.event(&none)?,
+        "",
+        "the input of the agent is no answer"
+    );
+    desk.holds(&id, "open")?;
+    let mut swapped = choice();
+    swapped["options"][0]["label"] = json!("Yes to all");
+    let line = desk.event(&chosen(&desk, &swapped, &json!({ question: "List" }), None))?;
+    assert!(
+        line.contains("other labels") && line.contains("Next step: "),
+        "{line}"
+    );
+    desk.holds(&id, "open")?;
+    desk.event(&chosen(
+        &desk,
+        &choice(),
+        &json!({ question: "Grid" }),
+        Some("only on phones"),
+    ))?;
+    let (state, _) = desk.state(&id)?;
+    assert!(
+        state.contains("unclear") && state.contains("only on phones"),
+        "{state}"
+    );
+    desk.event(&chosen(
+        &desk,
+        &choice(),
+        &json!({ question: "a bit of both" }),
+        None,
+    ))?;
+    desk.holds(&id, "unclear")?;
+    desk.event(&chosen(
+        &desk,
+        &choice(),
+        &json!({ question: "Grid" }),
+        None,
+    ))?;
+    let (state, passed) = desk.state(&id)?;
+    assert!(passed && state.contains("yes: \"Grid\""), "{state}");
+    Ok(())
+}
+
+#[test]
+fn answers_are_found_by_their_words_the_newest_first() -> Tested {
+    let desk = Desk::new("find")?;
+    assert!(desk.run(&["answers"], "")?.0.starts_with("No question"));
+    let first = desk.ask(&with(act(), "act", &json!("decline:F-12")))?;
+    desk.say("not now, the colour stays")?;
+    desk.say("no")?;
+    let second = desk.ask(&choice())?;
+    desk.say("grid")?;
+    let third = desk.ask(&with(act(), "scope", &json!("the next task")))?;
+    let (all, passed) = desk.run(&["answers"], "")?;
+    assert!(passed);
+    let ids: Vec<&str> = all
+        .lines()
+        .filter_map(|line| line.split(':').next())
+        .collect();
+    assert_eq!(ids, [&*third, &second, &first, &first], "{all}");
+    let (found, _) = desk.run(&["answers", "--find", "COLOUR stays"], "")?;
+    assert_eq!(found.lines().count(), 1, "{found}");
+    for part in [
+        &*first,
+        "\"not now, the colour stays\"",
+        " UTC",
+        "Skip the run",
+        "decline:F-12",
+    ] {
+        assert!(found.contains(part), "{part}: {found}");
+    }
+    assert!(
+        desk.run(&["answers", "--find", "colour grid"], "")?
+            .0
+            .starts_with("No question")
+    );
+    Ok(())
+}
+
+#[test]
+fn an_act_and_scope_find_their_answer_and_no_other_ones() -> Tested {
+    let desk = Desk::new("act")?;
+    let find = |act: &str, scope: &str| desk.run(&["answers", "--act", act, "--scope", scope], "");
+    let (line, passed) = find("skip:real-service", "this task")?;
+    assert!(!passed && line.starts_with("not asked"), "{line}");
+    let id = desk.ask(&act())?;
+    let (line, passed) = find("skip:real-service", "this task")?;
+    assert!(!passed && line.contains("open"), "{line}");
+    desk.say("yes")?;
+    assert!(find("skip:real-service", "this task")?.1);
+    assert!(!find("skip:real-service", "another task")?.1);
+    assert!(!find("skip:real", "this task")?.1);
+    desk.ask(&with(
+        act(),
+        "question",
+        &json!("Skip it, and all later ones?"),
+    ))?;
+    assert!(
+        !find("skip:real-service", "this task")?.1,
+        "a changed question voids {id}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_changed_or_damaged_record_approves_nothing_and_its_step_works() -> Tested {
+    let desk = Desk::new("damage")?;
+    let id = desk.ask(&act())?;
+    desk.say("yes")?;
+    let answer = desk.file("answer")?;
+    let question = desk.file("question")?;
+    let good = fs::read_to_string(&answer)?;
+    for (from, to) in [
+        ("\"act\":\"skip:real-service\"", "\"act\":\"skip:all\""),
+        ("\"scope\":\"this task\"", "\"scope\":\"each task\""),
+        (&*format!("\"digest\":\"{id}"), "\"digest\":\"00000000"),
+    ] {
+        let changed = good.replace(from, to);
+        assert_ne!(changed, good, "{from}");
+        fs::write(&answer, changed)?;
+        desk.holds(&id, "open")?;
+    }
+    for broken in [
+        "{",
+        &good.replace("{\"option\":1}", "{\"option\":9}"),
+        &good.replace("\"person\"", "\"rule\""),
+    ] {
+        assert_ne!(broken, good);
+        fs::write(&answer, broken)?;
+        for args in [
+            &["answers", "--id", &id][..],
+            &["answers"],
+            &[
+                "answers",
+                "--act",
+                "skip:real-service",
+                "--scope",
+                "this task",
+            ],
+        ] {
+            let (printed, passed) = desk.run(args, "")?;
+            assert!(!passed && printed.contains("is damaged"), "{printed}");
+            let path = answer.to_str().ok_or("path")?;
+            assert!(
+                printed.contains(path) && printed.contains("remove that file"),
+                "{printed}"
+            );
+        }
+    }
+    fs::remove_file(&answer)?;
+    desk.ask(&act())?;
+    desk.say("yes")?;
+    desk.holds(&id, "yes")?;
+    let text = fs::read_to_string(&question)?;
+    fs::write(&question, text.replace("this task", "each task"))?;
+    let (printed, passed) = desk.state(&id)?;
+    assert!(!passed && printed.contains("is damaged"), "{printed}");
+    Ok(())
+}
+
+#[test]
+fn the_standing_answer_takes_the_recommended_option_of_a_choice_only() -> Tested {
+    let desk = Desk::new("standing")?;
+    let (printed, _) = desk.run(&["ask", "--standing"], "")?;
+    assert!(
+        printed.contains("Take the recommended option from now on?"),
+        "{printed}"
+    );
+    let page = |name: &str| with(choice(), "scope", &json!(name));
+    let before = desk.ask(&page("before"))?;
+    desk.say(&format!("{before} grid"))?;
+    desk.say("yes")?;
+    let (taken, passed) = desk.run(&["ask"], &page("a").to_string())?;
+    assert!(
+        passed && taken.starts_with("taken: recommended, by the standing answer of 20"),
+        "{taken}"
+    );
+    assert!(
+        taken.contains("option 2, \"List\"") && taken.contains("The person did not choose it"),
+        "{taken}"
+    );
+    let (again, _) = desk.run(&["ask"], &page("a").to_string())?;
+    assert!(
+        again.starts_with("taken: recommended.") && again.contains("not in words of the person"),
+        "{again}"
+    );
+    let (kept, _) = desk.run(&["ask"], &page("before").to_string())?;
+    assert!(
+        kept.contains("yes: \"Grid\""),
+        "an answer of the person stays: {kept}"
+    );
+    let id = desk.ask(&act())?;
+    desk.holds(&id, "open")?;
+    let (printed, passed) = desk.run(&["ask", "--standing-off"], "")?;
+    assert!(passed, "{printed}");
+    desk.ask(&page("b"))?;
+    let (printed, _) = desk.run(&["ask", "--standing"], "")?;
+    assert!(printed.contains("Take the recommended option"), "{printed}");
+    desk.ask(&page("c"))?;
+    Ok(())
+}
+
+#[test]
+fn a_no_to_the_standing_question_takes_nothing() -> Tested {
+    let desk = Desk::new("standing-no")?;
+    desk.run(&["ask", "--standing"], "")?;
+    desk.say("no")?;
+    desk.ask(&choice())?;
+    let (printed, _) = desk.run(&["ask", "--standing"], "")?;
+    assert!(
+        printed.contains("not asked again") && printed.contains(": no: "),
+        "{printed}"
+    );
+    Ok(())
+}
+
+#[test]
+fn hooks_at_the_same_time_keep_each_answer() -> Tested {
+    let desk = Desk::new("same-time")?;
+    let mut ids = Vec::new();
+    for at in 0..8 {
+        ids.push(desk.ask(&with(act(), "scope", &json!(format!("task {at}"))))?);
+    }
+    std::thread::scope(|scope| {
+        let hooks: Vec<_> = (0..16)
+            .map(|at| {
+                let words = ids.get(at % 8).map(|id| format!("{id} yes"));
+                let desk = &desk;
+                scope.spawn(move || {
+                    desk.say(&words.unwrap_or_default())
+                        .map_err(|why| why.to_string())
+                })
+            })
+            .collect();
+        hooks
+            .into_iter()
+            .all(|hook| hook.join().is_ok_and(|said| said.is_ok()))
+    })
+    .then_some(())
+    .ok_or("a hook failed")?;
+    for id in &ids {
+        desk.holds(id, "yes")?;
+    }
+    let files = desk.files()?;
+    let answers = files
+        .iter()
+        .filter(|path| path.extension().is_some_and(|end| end == "answer"));
+    assert_eq!(answers.count(), 16);
+    Ok(())
+}
+
+#[test]
+fn long_words_are_cut_and_unclear_messages_have_a_limit() -> Tested {
+    let desk = Desk::new("limits")?;
+    let id = desk.ask(&act())?;
+    let long = "yes ".repeat(5000);
+    assert!(desk.say(&long)?.contains("no clear answer"));
+    let record: Value = serde_json::from_str(&fs::read_to_string(desk.file("answer")?)?)?;
+    let words = record["words"].as_str().ok_or("no words")?;
+    assert_eq!(words.chars().count(), 4001);
+    assert!(words.ends_with('…'));
+    for at in 0..24 {
+        assert_eq!(
+            desk.say(&format!("more {at}"))?,
+            "",
+            "one line for each question is enough"
+        );
+    }
+    let files = desk.files()?;
+    let answers = files
+        .iter()
+        .filter(|path| path.extension().is_some_and(|end| end == "answer"));
+    assert_eq!(answers.count(), 20);
+    desk.say("yes")?;
+    desk.holds(&id, "yes")
+}
+
+#[test]
+fn a_message_with_no_open_question_starts_no_program_and_gets_no_line() -> Tested {
+    let desk = Desk::new("quiet")?;
+    let env = [("PATH", "/no-such-folder")];
+    for words in ["yes", "Fix the footer", "1"] {
+        let input = desk.message("s1", words).to_string();
+        let out = desk.run_with(&desk.root, &env, &["hook"], &input)?;
+        assert_eq!(out.status.code(), Some(0));
+        assert_eq!(
+            (text(&out.stdout)?, text(&out.stderr)?),
+            (String::new(), String::new())
+        );
+    }
+    let outside = scratch::scratch("approval-outside")?;
+    let mut input = desk.message("s1", "0a1b2c3d is the commit that broke it");
+    input["cwd"] = json!(
+        outside
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+    );
+    assert_eq!(desk.event_at(&outside, &input)?, "");
+    assert!(!desk.data.join("hard-eng/answers").exists());
+    Ok(())
+}
