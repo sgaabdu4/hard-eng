@@ -1,4 +1,3 @@
-//! A test case that the change removed must protect nothing that no test which stays protects.
 use crate::git::{self, DetachedCheckout};
 mod cases;
 mod gone;
@@ -26,14 +25,10 @@ const SETTINGS: [&str; 5] = [
 ];
 
 type Paths = BTreeSet<String>;
-/// The lines of files.
 type Lines = BTreeMap<String, BTreeSet<u32>>;
-/// A fault that a removed case catches, with its file and that case.
 type Caught = Vec<(String, Fault, Case)>;
-/// The files that the copy holds on top of the new code.
 type Over = BTreeMap<String, Vec<u8>>;
 
-/// Judges the test cases that the base has and the head has not, as one set.
 pub fn judge(root: &Path, base: &str, bun: &work::Tool) -> Result<Outcome, CheckError> {
     let loaded = work::load(root, base)?;
     if !loaded.has_package {
@@ -55,7 +50,6 @@ pub fn judge(root: &Path, base: &str, bun: &work::Tool) -> Result<Outcome, Check
     })
 }
 
-/// The removed cases of one test file, with the base source that loads them against the new code.
 struct Wanted {
     file: String,
     source: String,
@@ -77,15 +71,12 @@ struct Judge<'a> {
     bench: &'a Bench<'a>,
     base: Edges,
     head: Edges,
-    /// Changed or deleted files that only tests used.
     support: Paths,
-    /// What each run of a base test needs beside the new code.
     beside: Over,
     findings: BTreeMap<(String, u32), String>,
     clean: BTreeMap<Paths, Clean>,
 }
 
-/// Why nothing can be judged.
 struct Unjudged(String);
 
 impl<'a> Judge<'a> {
@@ -215,7 +206,6 @@ impl<'a> Judge<'a> {
         self.still_caught(&passing)
     }
 
-    /// The cases of a file whose code is still there, with a source that imports nothing that is gone.
     fn wanted(&self, file: &str, cases: &[&Case]) -> Result<Option<Wanted>, CheckError> {
         let bytes = git::blob_at(&self.loaded.root, &self.loaded.base, file)?;
         let Ok(source) = String::from_utf8(bytes) else {
@@ -240,7 +230,6 @@ impl<'a> Judge<'a> {
         }))
     }
 
-    /// What the copy holds for a run of these base cases.
     fn base_files(&self, wanted: &Wanted, lines: &BTreeSet<u32>) -> Result<Over, CheckError> {
         let mut over = self.beside.clone();
         let source = only(&wanted.file, &wanted.source, lines);
@@ -285,7 +274,6 @@ impl<'a> Judge<'a> {
                 .any(|change| change.deleted && is_code(&change.path))
     }
 
-    /// The lines of the production files of the new code among these.
     fn production(&self, lines: &Lines) -> Lines {
         let packages: BTreeSet<&str> = self
             .loaded
@@ -307,7 +295,6 @@ impl<'a> Judge<'a> {
             .collect()
     }
 
-    /// The clean run of these tests of the new code, each set one time.
     fn asked(&mut self, tests: &Paths) -> Result<Option<Unjudged>, CheckError> {
         if !self.clean.contains_key(tests) {
             match self.bench.clean(tests)? {
@@ -324,7 +311,6 @@ impl<'a> Judge<'a> {
         Ok(None)
     }
 
-    /// A case that fails for new behaviour can go only when a test that stays runs the same lines.
     fn still_run(
         &mut self,
         failing: &[(Vec<Case>, Lines)],
@@ -360,7 +346,6 @@ impl<'a> Judge<'a> {
         Ok(None)
     }
 
-    /// Each fault that the removed cases catch must be caught by a test that stays.
     fn still_caught(&mut self, passing: &[Wanted]) -> Result<Option<Unjudged>, CheckError> {
         if passing.is_empty() {
             return Ok(None);
@@ -412,7 +397,6 @@ impl<'a> Judge<'a> {
         Ok(None)
     }
 
-    /// The faults in the lines that the passing removed cases run, which one of them catches.
     fn caught(
         &self,
         passing: &[Wanted],

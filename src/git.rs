@@ -2804,7 +2804,9 @@ pub(crate) fn earlier(
         }
     }
     Ok(found)
-/// The files under `root` that Git reads as moved from `from` to `to`, as old and new path.
+}
+
+/// Old and new path of each file that Git reads as moved.
 pub(crate) fn renames(
     root: &Path,
     from: &str,
