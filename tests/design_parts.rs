@@ -124,6 +124,125 @@ fn a_new_part_needs_the_yes_of_the_person_and_the_printed_record_gives_it() -> F
     Ok(())
 }
 
+/// The acts of the printed records, in their order.
+fn acts(ran: &Ran) -> Vec<String> {
+    let records = records(ran);
+    let acts = records.iter().filter_map(|record| record["act"].as_str());
+    acts.map(str::to_owned).collect()
+}
+
+#[test]
+fn a_yes_to_other_words_than_the_printed_ones_gives_nothing() -> Fine {
+    let repo = based("design-other-words", &library(), &base_files())?;
+    put(
+        &repo,
+        &format!("{UI}/promo.tsx"),
+        "export function Promo() {\n  return null;\n}\n",
+    )?;
+    let printed = records(&check(&repo)?).pop().ok_or("no record")?;
+    let mut question = printed.clone();
+    question["question"] = json!("Go on with the task?");
+    let mut consequence = printed.clone();
+    consequence["options"][0]["consequence"] = json!("Nothing changes.");
+    for other in [question, consequence] {
+        answer(&repo, &other, 1)?;
+        let ran = check(&repo)?;
+        assert!(matches!(ran.design, Some(Outcome::Failure)), "{}", ran.said);
+        assert_eq!(
+            records(&ran),
+            std::slice::from_ref(&printed),
+            "{}",
+            ran.said
+        );
+    }
+    answer(&repo, &printed, 1)?;
+    let ran = check(&repo)?;
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+    Ok(())
+}
+
+const PILL: &str = "import { cva } from \"./cva\";\nconst styles = cva(\"pill\", {\n  variants: { look: { solid: \"a\", ghost: \"b\" }, size: { small: \"c\" } },\n});\nexport function Pill() {\n  return styles;\n}\n";
+
+#[test]
+fn a_new_variant_of_a_part_needs_a_yes_and_a_refactor_does_not() -> Fine {
+    let file = format!("{UI}/pill.tsx");
+    let mut files = base_files();
+    files.push(("packages/shared/src/ui/pill.tsx", PILL));
+    let repo = based("design-variant", &library(), &files)?;
+    let more = PILL
+        .replace("ghost: \"b\"", "ghost: \"b\", danger: \"d\"")
+        .replace("size: {", "wide: { true: \"w\" }, size: {");
+    put(&repo, &file, &more)?;
+    let ran = check(&repo)?;
+    assert_eq!(
+        ran.found(),
+        [format!("{file}:3 design-part")],
+        "{}",
+        ran.said
+    );
+    let asked = records(&ran).pop().ok_or("no record")?;
+    assert_eq!(asked["act"], "design-part:Pill look=danger wide=true");
+    let question = asked["question"].as_str().unwrap_or_default();
+    assert!(
+        question.contains("look=ghost look=solid size=small"),
+        "{question}"
+    );
+    answer(&repo, &asked, 1)?;
+    let ran = check(&repo)?;
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+
+    // Other classes, another name of the helper, fewer variants and another file are the same part.
+    fs::remove_file(repo.root.join(&file))?;
+    let same = PILL
+        .replace("\"a\"", "\"other\"")
+        .replace("styles", "pillStyles")
+        .replace(", size: { small: \"c\" }", "");
+    put(&repo, &format!("{UI}/atoms/pill.tsx"), &same)?;
+    // The first variants of a part that had none only write down what it does.
+    put(
+        &repo,
+        &format!("{UI}/button.tsx"),
+        &PILL.replace("Pill", "Button"),
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran), Vec::<String>::new(), "{}", ran.said);
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn a_change_of_the_design_rules_needs_a_yes_to_that_text() -> Fine {
+    let mut files = base_files();
+    files.push(("DESIGN.md", "# Design\n\n- A page has one action.\n"));
+    let repo = based("design-rules", &library(), &files)?;
+    put(
+        &repo,
+        "DESIGN.md",
+        "# Design\n\n- A page has\n  one action.\n",
+    )?;
+    let ran = check(&repo)?;
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+
+    put(
+        &repo,
+        "DESIGN.md",
+        "# Design\n\n- A page has two actions.\n",
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
+    answer(&repo, records(&ran).first().ok_or("no record")?, 1)?;
+    let ran = check(&repo)?;
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+
+    put(&repo, "DESIGN.md", "# Design\n")?;
+    let ran = check(&repo)?;
+    assert!(matches!(ran.design, Some(Outcome::Failure)), "{}", ran.said);
+    fs::remove_file(repo.root.join("DESIGN.md"))?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran).len(), 1, "{}", ran.said);
+    Ok(())
+}
+
 #[test]
 fn each_form_of_an_export_counts_and_a_value_that_is_no_part_does_not() -> Fine {
     let repo = based("design-export-forms", &library(), &base_files())?;
