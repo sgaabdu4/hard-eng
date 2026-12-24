@@ -2005,7 +2005,7 @@ const RUN_REQUESTS: &str = "the stage step prints how many requests the run list
 
 const VERSIONS: &str = "only `hard-eng versions refresh` asks for the releases and tags of an action or a tool; no stage step does";
 
-const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 23] = [
+const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 24] = [
     (
         "pulls[].base.sha",
         "the base of a push is the commit before it, so the reader does not use the base that the request names; the host still needs the field to read the reply, as the fact row of a request with no base commit shows",
@@ -2017,6 +2017,10 @@ const NOT_A_SUBJECT_OR_STATE_FIELD: [(&str, &str); 23] = [
     (
         "pulls[].merged_at",
         "the stage step takes as candidate only a merged request; the reader does not read it again",
+    ),
+    (
+        "pulls[].body",
+        "only the after-merge command and the closing lines of a release read the text of a request",
     ),
     ("runs.workflow_runs[].pull_requests", RUN_REQUESTS),
     ("runs.workflow_runs[].pull_requests[].number", RUN_REQUESTS),
@@ -2510,7 +2514,15 @@ fn every_reply_field_world_ends_in_run_with_the_gap_of_its_field() -> Result<(),
 }
 
 /// The calls of `hard-eng delivered`. Its own tests judge their replies.
-const ONLY_OF_DELIVERED: [&str; 4] = ["merged_pull", "changed_files", "pushes_of", "branch_pushes"];
+const ONLY_AFTER_A_MERGE: [&str; 7] = [
+    "merged_pull",
+    "changed_files",
+    "pushes_of",
+    "branch_pushes",
+    "pull_commits",
+    "default_branch",
+    "issue",
+];
 
 #[test]
 fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
@@ -2530,15 +2542,15 @@ fn every_reply_field_that_host_reads_for_this_path_has_a_row_or_a_reason() {
     listed_sorted.dedup();
     assert_eq!(listed_sorted.len(), listed.len(), "a field is listed twice");
     assert_eq!(declared_sorted, listed_sorted);
-    assert_eq!(declared.len(), 82);
+    assert_eq!(declared.len(), 83);
     let methods: Vec<&str> = include_str!("../src/host.rs")
         .lines()
         .filter_map(|line| line.trim().strip_prefix("pub fn "))
         .filter_map(|rest| rest.split('(').next())
-        .filter(|name| !ONLY_OF_DELIVERED.contains(name))
+        .filter(|name| !ONLY_AFTER_A_MERGE.contains(name))
         .collect();
     let stage = include_str!("../src/stage_host.rs");
-    for call in ONLY_OF_DELIVERED {
+    for call in ONLY_AFTER_A_MERGE {
         assert!(!stage.contains(call), "{call} is a call of this path too");
     }
     assert_eq!(

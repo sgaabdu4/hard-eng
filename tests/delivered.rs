@@ -74,8 +74,24 @@ struct World {
     runs: Vec<Vec<Value>>,
     jobs: Vec<(u64, Vec<(&'static str, &'static str)>)>,
     next_page: bool,
+    /// The `Link` header and the runs of the page of the branch, in place of each run.
+    branch_page: Option<(&'static str, Vec<Value>)>,
+    /// The commit of each job, in place of the commit of its run.
+    job_commit: Option<&'static str>,
+    /// The status of each job, in place of `completed`.
+    job_status: Option<&'static str>,
+    /// The list for a commit also holds runs of other commits.
+    unfiltered: bool,
+    /// The `Link` header and the files of each page, in place of one page with both files.
+    file_pages: Vec<(Option<&'static str>, Value)>,
     /// Answers each list of runs in place of the list itself.
     odd: Option<&'static str>,
+    /// Each issue number with its state, and if it is a pull request.
+    issues: Vec<(u64, &'static str, bool)>,
+    /// The pages of the commits of the pull request.
+    commit_pages: Vec<(Option<&'static str>, Vec<&'static str>)>,
+    /// The `Link` header and the requests that brought each commit.
+    brought: Vec<(&'static str, Option<&'static str>, Value)>,
 }
 
 fn world(merge: &str, runs: Vec<Value>) -> World {
@@ -88,7 +104,15 @@ fn world(merge: &str, runs: Vec<Value>) -> World {
         runs: vec![runs],
         jobs: Vec::new(),
         next_page: false,
+        branch_page: None,
+        job_commit: None,
+        job_status: None,
+        unfiltered: false,
+        file_pages: Vec::new(),
         odd: None,
+        issues: Vec::new(),
+        commit_pages: Vec::new(),
+        brought: Vec::new(),
     }
 }
 
@@ -109,8 +133,47 @@ fn answer(world: &World, asked: &AtomicUsize, target: &str) -> Reply {
         }
         reply
     };
+    let page = query
+        .split('&')
+        .find_map(|one| one.strip_prefix("page="))
+        .and_then(|page| page.parse::<usize>().ok())
+        .unwrap_or(1);
     match parts.as_slice() {
+        [""] => Reply::json(&json!({"default_branch": "main"})),
         ["", "pulls", "7"] => Reply::json(&world.pull),
+        ["", "pulls", "7", "commits"] if !world.commit_pages.is_empty() => {
+            let (link, shas) = &world.commit_pages[(page - 1).min(world.commit_pages.len() - 1)];
+            let shas: Vec<Value> = shas.iter().map(|sha| json!({"sha": sha})).collect();
+            let mut reply = Reply::json(&json!(shas));
+            reply.links.extend(link.map(str::to_owned));
+            reply
+        }
+        ["", "commits", sha, "pulls"] => {
+            match world.brought.iter().find(|(commit, ..)| commit == sha) {
+                Some((_, link, pulls)) => {
+                    let mut reply = Reply::json(pulls);
+                    reply.links.extend(link.map(str::to_owned));
+                    reply
+                }
+                None => Reply::missing(),
+            }
+        }
+        ["", "issues", number] => {
+            let found = world.issues.iter().find(|(n, ..)| n.to_string() == *number);
+            found.map_or_else(Reply::missing, |(n, state, is_pull)| {
+                let mut issue = json!({"number": n, "state": state});
+                if *is_pull {
+                    issue["pull_request"] = json!({});
+                }
+                Reply::json(&issue)
+            })
+        }
+        ["", "pulls", "7", "files"] if !world.file_pages.is_empty() => {
+            let (link, files) = &world.file_pages[(page - 1).min(world.file_pages.len() - 1)];
+            let mut reply = Reply::json(files);
+            reply.links.extend(link.map(str::to_owned));
+            reply
+        }
         ["", "pulls", "7", "files"] => {
             Reply::json(&json!([{"filename": "a.txt"}, {"filename": "b.txt"}]))
         }
@@ -126,14 +189,20 @@ fn answer(world: &World, asked: &AtomicUsize, target: &str) -> Reply {
                 asked.fetch_add(1, Ordering::SeqCst);
                 let own = now().into_iter().flatten();
                 listed(
-                    own.filter(|run| run["head_sha"] == commit)
+                    own.filter(|run| world.unfiltered || run["head_sha"] == commit)
                         .cloned()
                         .collect(),
                 )
             } else {
-                let mut all: Vec<Value> = now().cloned().unwrap_or_default();
+                let page = world.branch_page.clone();
+                let (link, mut all) = match page {
+                    Some((link, runs)) => (Some(link), runs),
+                    None => (None, now().cloned().unwrap_or_default()),
+                };
                 all.sort_by_key(|run| std::cmp::Reverse(run["id"].as_u64()));
-                listed(all)
+                let mut reply = listed(all);
+                reply.links.extend(link.map(str::to_owned));
+                reply
             }
         }
         ["", "actions", "runs", id, "attempts", _, "jobs"] => {
@@ -154,11 +223,13 @@ fn answer(world: &World, asked: &AtomicUsize, target: &str) -> Reply {
                 .flatten()
                 .find(|run| run["id"].as_u64() == id.parse().ok())
                 .map(|run| run["head_sha"].clone());
+            let commit = world.job_commit.map(|other| json!(other)).or(commit);
+            let status = world.job_status.unwrap_or("completed");
             let jobs: Vec<Value> = jobs
                 .iter()
                 .map(|(name, conclusion)| {
                     json!({"name": name, "head_sha": commit, "run_attempt": 1,
-                        "status": "completed", "conclusion": conclusion})
+                        "status": status, "conclusion": conclusion})
                 })
                 .collect();
             Reply::json(&json!({"total_count": jobs.len(), "jobs": jobs}))
@@ -197,11 +268,15 @@ impl Answer {
 }
 
 fn ask(root: &Path, world: World, more: &[&str]) -> Result<Answer, Box<dyn Error>> {
+    let words = [&["delivered", "--repo", REPO, "--pr", "7"], more].concat();
+    told(root, world, &words)
+}
+
+fn told(root: &Path, world: World, words: &[&str]) -> Result<Answer, Box<dyn Error>> {
     let asked = AtomicUsize::new(0);
     let fake = serve(move |call, _| answer(&world, &asked, &call.target))?;
     let out = program()?
-        .args(["delivered", "--repo", REPO, "--pr", "7"])
-        .args(more)
+        .args(words)
         .current_dir(root)
         .env("GITHUB_ACTIONS", "true")
         .env("GITHUB_API_URL", fake.address())
@@ -213,6 +288,9 @@ fn ask(root: &Path, world: World, more: &[&str]) -> Result<Answer, Box<dyn Error
         err: String::from_utf8(out.stderr)?,
         calls: fake.targets().into_iter().map(|call| call.target).collect(),
     };
+    for call in fake.targets() {
+        assert!(call.request.starts_with("GET "), "{}", call.request);
+    }
     assert!(!answer.all().contains("test-token"));
     Ok(answer)
 }
@@ -351,9 +429,10 @@ fn a_skipped_host_job_passes_only_when_the_stage_job_succeeded() -> Tested {
 }
 
 #[test]
-fn a_cancelled_run_is_told_and_a_later_commit_that_holds_the_merge_stands_for_it() -> Tested {
+fn a_cancelled_run_is_told_and_a_later_commit_that_judged_its_files_again_stands_for_it() -> Tested
+{
     let (root, merge) = merged("delivered-cancelled")?;
-    let later = commit(&root, &[("c.txt", "1\n")])?;
+    let later = commit(&root, &[("a.txt", "3\n"), ("b.txt", "3\n")])?;
     let given = world(&merge, vec![cancelled(100, &merge), passed(101, &later)]);
     ask(&root, given, &[])?.is(0, &["run 100", "was cancelled", "later commit", &later]);
     git(&root, &["checkout", "-q", "--orphan", "lone"])?;
@@ -369,7 +448,7 @@ fn a_cancelled_run_is_told_and_a_later_commit_that_holds_the_merge_stands_for_it
 fn a_failed_later_commit_does_not_end_the_search() -> Tested {
     let (root, merge) = merged("delivered-later")?;
     let red = commit(&root, &[("c.txt", "1\n")])?;
-    let green = commit(&root, &[("c.txt", "2\n")])?;
+    let green = commit(&root, &[("a.txt", "3\n"), ("b.txt", "3\n")])?;
     for first in [failed(100, &merge), cancelled(100, &merge)] {
         let runs = vec![first, failed(101, &red), passed(102, &green)];
         ask(&root, world(&merge, runs), &[])?.is(0, &["run 101", &red, "run 102", &green]);
@@ -379,6 +458,56 @@ fn a_failed_later_commit_does_not_end_the_search() -> Tested {
     ask(&root, world(&merge, runs), &[])?.is(1, &["waiting: ", "in_progress", &green]);
     let runs = vec![failed(100, &merge), failed(101, &red)];
     ask(&root, world(&merge, runs), &[])?.is(1, &["failed: ", &red]);
+    Ok(())
+}
+
+/// The run of a push judges the change of that push alone.
+#[test]
+fn a_later_run_that_judged_other_files_is_no_proof() -> Tested {
+    let (root, merge) = merged("delivered-narrow")?;
+    let other = commit(&root, &[("c.txt", "1\n")])?;
+    let first = commit(&root, &[("a.txt", "3\n")])?;
+    for (red, word) in [
+        (failed(100, &merge), "failed: "),
+        (cancelled(100, &merge), "cancelled: "),
+    ] {
+        let mut runs = vec![red, passed(101, &other)];
+        ask(&root, world(&merge, runs.clone()), &[])?
+            .is(1, &[word, "a.txt, b.txt", "hard-eng check --base"])
+            .lacks("is delivered");
+        runs.push(passed(102, &first));
+        ask(&root, world(&merge, runs), &[])?
+            .is(1, &[word, "not judged again: b.txt"])
+            .lacks("is delivered");
+    }
+
+    let second = commit(&root, &[("b.txt", "3\n")])?;
+    let both = vec![
+        failed(100, &merge),
+        passed(102, &first),
+        passed(103, &second),
+    ];
+    ask(&root, world(&merge, both), &[])?.is(0, &["passed: ", &second]);
+    let again = commit(&root, &[("a.txt", "4\n")])?;
+    let third = commit(&root, &[("b.txt", "4\n")])?;
+    let broken = vec![
+        failed(100, &merge),
+        passed(102, &first),
+        failed(103, &again),
+        passed(104, &third),
+    ];
+    ask(&root, world(&merge, broken), &[])?.is(1, &["failed: ", "not judged again: a.txt"]);
+
+    // The last commit of a push hides the commits that came with it, and one of these broke `b.txt`.
+    commit(&root, &[("b.txt", "bad\n")])?;
+    let red = commit(&root, &[("c.txt", "2\n")])?;
+    let last = commit(&root, &[("a.txt", "5\n")])?;
+    for between in [vec![failed(105, &red)], vec![]] {
+        let mut runs = vec![failed(100, &merge), passed(104, &third)];
+        runs.extend(between);
+        runs.push(passed(106, &last));
+        ask(&root, world(&merge, runs), &[])?.is(1, &["failed: ", "not judged again: b.txt"]);
+    }
     Ok(())
 }
 
@@ -482,6 +611,285 @@ fn a_wrong_delivered_command_line_asks_the_host_nothing() -> Tested {
     ] {
         let told = ask(&root, world(&merge, vec![]), more)?;
         told.is(2, &[words, "usage: hard-eng"]);
+        assert_eq!(told.calls.len(), 0, "{:?}", told.calls);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pull_request_run_or_job_of_elsewhere_is_no_pass() -> Tested {
+    let (root, merge) = merged("delivered-elsewhere")?;
+    let mut given = world(&merge, vec![passed(100, &merge)]);
+    given.pull["base"]["repo"]["full_name"] = json!("other/name");
+    ask(&root, given, &[])?.is(1, &["other-repository: "]);
+    let mut given = world(&merge, vec![passed(100, &merge)]);
+    given.pull["merge_commit_sha"] = json!("HEAD");
+    ask(&root, given, &[])?.is(1, &["merged-not-read: "]);
+    let mut foreign = passed(100, &merge);
+    foreign["head_repository"]["full_name"] = json!("other/name");
+    ask(&root, world(&merge, vec![foreign]), &[])?.is(1, &["waiting: ", "no push run"]);
+    let mut given = world(&merge, vec![passed(100, &merge)]);
+    given.job_commit = Some("0000000000000000000000000000000000000000");
+    ask(&root, given, &[])?.is(1, &["failed: ", "ran for another commit"]);
+    Ok(())
+}
+
+#[test]
+fn a_list_that_does_not_reach_far_enough_is_no_judgement() -> Tested {
+    let (root, merge) = merged("delivered-short")?;
+    let later = commit(&root, &[("c.txt", "1\n")])?;
+    let runs = vec![failed(100, &merge), passed(101, &later)];
+    let mut given = world(&merge, runs.clone());
+    given.pull["changed_files"] = json!(3);
+    ask(&root, given, &[])?.is(1, &["files-not-read: "]);
+    let mut given = world(&merge, runs.clone());
+    given.branch_page = Some(("no link", runs.clone()));
+    ask(&root, given, &[])?.is(1, &["not read in full"]);
+    let mut given = world(&merge, runs);
+    given.branch_page = Some((
+        "<http://127.0.0.1:9/?page=2>; rel=\"next\"",
+        vec![passed(101, &later)],
+    ));
+    ask(&root, given, &[])?.is(1, &["not read in full"]);
+    Ok(())
+}
+
+const NEXT: &str = "<http://127.0.0.1:9/?page=2>; rel=\"next\"";
+
+/// A failed run of the merged commit and a passing one of a commit that takes both files back.
+fn taken_back(name: &str) -> Result<(PathBuf, World), Box<dyn Error>> {
+    let (root, merge) = merged(name)?;
+    let reverted = commit(&root, &[("a.txt", "1\n"), ("b.txt", "1\n")])?;
+    let runs = vec![failed(100, &merge), passed(101, &reverted)];
+    Ok((root, world(&merge, runs)))
+}
+
+#[test]
+fn the_files_of_each_page_count_and_a_list_that_is_cut_is_refused() -> Tested {
+    let (root, mut given) = taken_back("delivered-pages")?;
+    let a = json!([{"filename": "a.txt"}]);
+    let b = json!([{"filename": "b.txt"}]);
+    given.file_pages = vec![(Some(NEXT), a.clone()), (None, b)];
+    let told = ask(&root, given.clone(), &[])?;
+    told.is(1, &["reverted: "]).lacks("files-not-read");
+    let both = json!([{"filename": "a.txt"}, {"filename": "b.txt"}]);
+    given.file_pages = vec![(Some("<http://127.0.0.1:9/?page=2>; rel=\"next"), both)];
+    ask(&root, given.clone(), &[])?.is(1, &["not read in full"]);
+    given.file_pages = vec![(Some(NEXT), a)];
+    let told = ask(&root, given, &[])?;
+    told.is(1, &["more than 30 pages"]);
+    Ok(())
+}
+
+#[test]
+fn only_the_newest_run_of_a_later_commit_counts() -> Tested {
+    let (root, merge) = merged("delivered-newest")?;
+    let later = commit(&root, &[("c.txt", "1\n")])?;
+    let runs = vec![
+        failed(100, &merge),
+        passed(101, &later),
+        failed(102, &later),
+    ];
+    ask(&root, world(&merge, runs), &[])?
+        .is(1, &["failed: ", "run 102"])
+        .lacks("passed: ");
+    Ok(())
+}
+
+#[test]
+fn a_job_that_did_not_end_is_no_pass() -> Tested {
+    let (root, merge) = merged("delivered-job-open")?;
+    let mut given = world(&merge, vec![passed(100, &merge)]);
+    given.job_status = Some("in_progress");
+    ask(&root, given, &[])?.is(1, &["failed: ", "did not end"]);
+    Ok(())
+}
+
+#[test]
+fn a_run_of_another_commit_in_the_list_of_the_merged_one_is_not_its_run() -> Tested {
+    let (root, merge) = merged("delivered-other-commit")?;
+    let later = commit(&root, &[("c.txt", "1\n")])?;
+    let mut given = world(&merge, vec![passed(101, &later)]);
+    given.unfiltered = true;
+    ask(&root, given, &[])?.is(1, &["waiting: ", "no push run"]);
+    Ok(())
+}
+
+#[test]
+fn a_content_from_before_the_commits_of_the_request_is_not_a_revert() -> Tested {
+    let root = scratch::scratch("delivered-older")?;
+    git(&root, &["init", "-q"])?;
+    let oldest = [("a.txt", "0\n"), ("b.txt", "0\n")];
+    commit(&root, &oldest)?;
+    commit(&root, &[("a.txt", "1\n"), ("b.txt", "1\n")])?;
+    let merge = commit(&root, &[("a.txt", "2\n"), ("b.txt", "2\n")])?;
+    let later = commit(&root, &oldest)?;
+    let runs = vec![failed(100, &merge), passed(101, &later)];
+    ask(&root, world(&merge, runs), &[])?
+        .is(0, &["passed: ", &later])
+        .lacks("reverted");
+    Ok(())
+}
+
+/// A merged release into the default branch with this body, whose push run passed.
+fn released(name: &str, body: &str) -> Result<(PathBuf, World), Box<dyn Error>> {
+    let (root, merge) = merged(name)?;
+    let mut run = passed(100, &merge);
+    run["head_branch"] = json!("main");
+    let mut given = world(&merge, vec![run]);
+    given.pull["base"]["ref"] = json!("main");
+    given.pull["body"] = json!(body);
+    Ok((root, given))
+}
+
+#[test]
+fn a_release_with_an_issue_of_its_closing_lines_still_open_is_not_delivered() -> Tested {
+    let body = "Closes #3\nfixes: #4\nRefs #5\n\n`Closes #6`\n";
+    let (root, mut given) = released("delivered-issues", body)?;
+    given.issues = vec![(3, "open", false), (4, "closed", false)];
+    ask(&root, given.clone(), &[])?
+        .is(1, &["issues-open: ", "#3", "Next step: "])
+        .lacks("#4")
+        .lacks("passed: ");
+    given.issues[0].1 = "closed";
+    let told = ask(&root, given, &[])?;
+    told.is(0, &["passed: "]);
+    let read: Vec<&String> = told
+        .calls
+        .iter()
+        .filter(|call| call.contains("/issues/"))
+        .collect();
+    assert_eq!(
+        read,
+        ["/repos/owner/name/issues/3", "/repos/owner/name/issues/4"]
+    );
+    Ok(())
+}
+
+#[test]
+fn an_issue_that_cannot_be_read_is_a_refusal_with_the_cause() -> Tested {
+    let (root, given) = released("delivered-issue-unread", "Closes #3\n")?;
+    ask(&root, given, &[])?
+        .is(1, &["GET /repos/owner/name/issues/3", "404"])
+        .lacks("passed: ");
+    Ok(())
+}
+
+#[test]
+fn a_body_that_closes_nothing_or_goes_to_another_branch_reads_no_issue() -> Tested {
+    let (root, given) = released("delivered-closes-nothing", "Refs #3\nIt closes #4 later.\n")?;
+    let told = ask(&root, given, &[])?;
+    told.is(0, &["passed: "]);
+    let extra = |call: &String| call == "/repos/owner/name" || call.contains("/issues/");
+    assert!(!told.calls.iter().any(extra), "{:?}", told.calls);
+    let (root, merge) = merged("delivered-closes-work-base")?;
+    let mut given = world(&merge, vec![passed(100, &merge)]);
+    given.pull["body"] = json!("Closes #3\n");
+    let told = ask(&root, given, &[])?;
+    told.is(0, &["passed: "]);
+    assert!(
+        !told.calls.iter().any(|call| call.contains("/issues/")),
+        "{:?}",
+        told.calls
+    );
+    Ok(())
+}
+
+const ADDRESS: &str = "https://github.com/owner/name/pull/7";
+
+fn brought(number: u64, merged: bool, body: &str) -> Value {
+    let end = json!({"ref": "develop", "sha": "d".repeat(40), "repo": {"id": 1}});
+    let merged_at = merged.then_some("2026-01-02T03:04:05Z");
+    json!({"number": number, "merged_at": merged_at, "head": end, "base": end, "body": body})
+}
+
+/// An open release of three commits into the default branch, the last with no request of its own.
+fn release(name: &str) -> Result<(PathBuf, World), Box<dyn Error>> {
+    let (root, mut given) = released(name, "Closes #99\n")?;
+    given.pull["merged"] = json!(false);
+    given.pull["state"] = json!("open");
+    given.pull["commits"] = json!(3);
+    given.pull["base"]["repo"]["id"] = json!(1);
+    given.commit_pages = vec![(Some(NEXT), vec!["c1", "c2"]), (None, vec!["c3"])];
+    let first = brought(11, true, "Refs #5\r\nCloses #3\r\n");
+    let second = brought(
+        12,
+        true,
+        "fixes: #3\n\n- Resolves owner/name#9\n- [x] Closed GH-2\n- [ ] Closes #16\n- See #17\n\nRefs https://github.com/owner/name/issues/12\n\
+         Closes other/name#4\n`Closes #6`\n\n```\nCloses #7\n```\n\n> Closes #8\n\n<!--\nCloses #13\n-->\n\n\
+         This closes #10 today.\n\n## Refs #14\n",
+    );
+    given.brought = vec![
+        ("c1", None, json!([first])),
+        (
+            "c2",
+            None,
+            json!([first, second, brought(15, false, "Closes #15\n")]),
+        ),
+        ("c3", None, json!([brought(7, true, "Closes #99\n")])),
+    ];
+    given.issues = vec![
+        (2, "open", false),
+        (3, "closed", false),
+        (5, "open", false),
+        (9, "open", true),
+        (12, "open", false),
+        (16, "open", false),
+        (17, "open", false),
+    ];
+    Ok((root, given))
+}
+
+#[test]
+fn a_release_gets_one_closing_line_for_each_issue_of_its_merged_requests() -> Tested {
+    let (root, given) = release("closes-release")?;
+    let told = told(&root, given, &["request", "closes", ADDRESS])?;
+    told.is(0, &["1 of 3 commits"]);
+    assert_eq!(told.out, "Closes #2\nCloses #3\nCloses #5\nCloses #12\n");
+    Ok(())
+}
+
+#[test]
+fn a_release_that_is_not_read_whole_gets_no_line() -> Tested {
+    let (root, given) = release("closes-unread")?;
+    let ask = |given: World| told(&root, given, &["request", "closes", ADDRESS]);
+    let mut other = given.clone();
+    other.pull["base"]["ref"] = json!("develop");
+    ask(other)?.is(1, &["not-default: ", "`main`"]);
+    let mut short = given.clone();
+    short.pull["commits"] = json!(251);
+    ask(short)?.is(1, &["commits-not-read: ", "251"]);
+    let mut paged = given.clone();
+    paged.brought[1].1 = Some(NEXT);
+    ask(paged)?.is(1, &["/commits/c2/pulls", "not read in full"]);
+    let mut lost = given.clone();
+    lost.brought.remove(2);
+    ask(lost)?.is(1, &["/commits/c3/pulls", "404"]);
+    let mut unknown = given;
+    unknown.issues.retain(|(number, ..)| *number != 5);
+    ask(unknown)?.is(1, &["/issues/5", "404"]);
+    Ok(())
+}
+
+#[test]
+fn an_address_that_is_no_pull_request_of_github_asks_the_host_nothing() -> Tested {
+    let (root, given) = release("closes-address")?;
+    for words in [
+        &["request", "closes"][..],
+        &["request", "closes", "7"],
+        &[
+            "request",
+            "closes",
+            "https://example.invalid/owner/name/pull/7",
+        ],
+        &[
+            "request",
+            "closes",
+            "https://github.com/owner/name/issues/7",
+        ],
+    ] {
+        let told = told(&root, given.clone(), words)?;
+        told.is(2, &["usage: hard-eng request closes"]);
         assert_eq!(told.calls.len(), 0, "{:?}", told.calls);
     }
     Ok(())

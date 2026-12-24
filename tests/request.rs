@@ -1,0 +1,1116 @@
+mod command;
+mod scratch;
+mod support;
+
+use serde_json::{Value, json};
+use std::error::Error;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const GOOD: &str = "## Summary\n\n- The total now counts each line.\n\nUndo: revert the merge.\n\nNot checked: nothing on a phone.\n";
+
+fn git(dir: &Path, args: &[&str]) -> Tested {
+    let out = hard_eng::work::tool_command(Path::new("git"), dir)
+        .args(["-c", "user.name=fixture"])
+        .args(["-c", "user.email=fixture@example.invalid"])
+        .args(args)
+        .output()?;
+    assert!(out.status.success(), "git {args:?}: {:?}", out.stderr);
+    Ok(())
+}
+
+/// A project on the branch `task`, one commit ahead of `main`, which is the default branch of `origin`.
+fn project(name: &str, message: &str, files: &[(&str, &str)]) -> Result<PathBuf, Box<dyn Error>> {
+    let root = scratch::scratch(name)?;
+    git(&root, &["init", "-q", "-b", "main"])?;
+    support::write(&root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "base (#1)"])?;
+    git(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/own/repo.git",
+        ],
+    )?;
+    for branch in ["main", "develop"] {
+        let name = format!("refs/remotes/origin/{branch}");
+        git(&root, &["update-ref", &name, "HEAD"])?;
+    }
+    git(
+        &root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/main",
+        ],
+    )?;
+    git(&root, &["checkout", "-q", "-b", "task"])?;
+    support::write(&root, "src/total.txt", "1\n")?;
+    for (path, text) in files {
+        support::write(&root, path, text)?;
+    }
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", message])?;
+    Ok(root)
+}
+
+struct Ran {
+    code: Option<i32>,
+    out: String,
+    err: String,
+}
+
+fn request(root: &Path, args: &[&str]) -> Result<Ran, Box<dyn Error>> {
+    let out = command::program()?
+        .arg("request")
+        .args(args)
+        .arg("--root")
+        .arg(root)
+        .current_dir(root)
+        .output()?;
+    Ok(Ran {
+        code: out.status.code(),
+        out: String::from_utf8(out.stdout)?,
+        err: String::from_utf8(out.stderr)?,
+    })
+}
+
+fn check(root: &Path, base: &str, body: &str) -> Result<Ran, Box<dyn Error>> {
+    support::write(root, "body.md", body)?;
+    request(root, &["check", "--base", base, "--file", "body.md"])
+}
+
+fn passes(root: &Path, base: &str, body: &str) -> Tested {
+    let ran = check(root, base, body)?;
+    assert_eq!(ran.code, Some(0), "{body}\n{}{}", ran.out, ran.err);
+    Ok(())
+}
+
+fn refuses(root: &Path, base: &str, body: &str, parts: &[&str]) -> Tested {
+    let ran = check(root, base, body)?;
+    assert_eq!(ran.code, Some(1), "{body}\n{}{}", ran.out, ran.err);
+    for part in parts {
+        assert!(ran.err.contains(part), "{part:?} in\n{}", ran.err);
+    }
+    Ok(())
+}
+
+const CRITERIA: &str = r#"{"schema_version": 1, "outcome": "The total counts each line.", "scope": "the total", "undo": "Revert the merge commit.", "criteria": [{"id": "a", "text": "the total", "proof": {"kind": "test", "file": "src/total.txt", "test": "total"}}]}"#;
+
+#[test]
+fn write_takes_the_body_from_the_criteria_and_the_commits() -> Tested {
+    let root = project(
+        "request-write",
+        "Count each line\n\nFixes #12 and closes #7, see other/repo#99.",
+        &[("features/total/criteria.json", CRITERIA)],
+    )?;
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    let body = ran.out;
+    for part in [
+        "## Summary\n\n- The total counts each line.\n",
+        "Undo:\n\n- Revert the merge commit.\n",
+        "Not checked: FILL IN",
+        "Closes #7\nCloses #12\n",
+    ] {
+        assert!(body.contains(part), "{part:?} in\n{body}");
+    }
+    assert!(!body.contains("#99") && !body.contains("#1\n"), "{body}");
+    refuses(&root, "main", &body, &["FILL IN"])?;
+    let filled = body.replace("FILL IN: what no check covers", "nothing on a phone.");
+    passes(&root, "main", &filled)?;
+
+    let other = request(&root, &["write", "--base", "develop"])?;
+    assert_eq!(other.code, Some(0), "{}", other.err);
+    assert!(other.out.contains("Refs #7\nRefs #12\n"), "{}", other.out);
+    assert!(!other.out.contains("Closes"), "{}", other.out);
+    Ok(())
+}
+
+#[test]
+fn write_needs_no_branch_name_on_a_detached_head() -> Tested {
+    let root = project("request-write-detached", "Count each line, closes #3", &[])?;
+    git(&root, &["checkout", "-q", "--detach"])?;
+    let ran = request(&root, &["write", "--base", "origin/main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(ran.out.contains("Closes #3\n"), "{}", ran.out);
+    Ok(())
+}
+
+#[test]
+fn write_without_criteria_leaves_a_line_that_check_refuses() -> Tested {
+    let root = project("request-write-empty", "Count each line", &[])?;
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(
+        ran.out.starts_with("## Summary\n\n- FILL IN"),
+        "{}",
+        ran.out
+    );
+    refuses(&root, "main", &ran.out, &["line 3", "FILL IN"])
+}
+
+#[test]
+fn a_body_opens_with_a_summary_of_one_to_five_bullets() -> Tested {
+    let root = project("request-summary", "x", &[])?;
+    passes(&root, "main", GOOD)?;
+    passes(
+        &root,
+        "main",
+        "<!-- note -->\n## Summary\n\n* a\n* b\n* c\n* d\n* e\n  * more\n",
+    )?;
+    for body in [
+        "Text first.\n\n## Summary\n\n- a\n",
+        "## Changes\n\n- a\n",
+        "# Summary\n\n- a\n",
+        "## Summary\n\nText.\n",
+        "## Summary\n",
+        "## Summary\n\n1. a\n",
+        "<div>Intro.</div>\n\n## Summary\n\n- a\n",
+        "<details>\n\nIntro.\n\n</details>\n\n## Summary\n\n- a\n",
+        "## Summary\n\n- a\n- b\n- c\n- d\n- e\n- f\n",
+        "",
+    ] {
+        refuses(&root, "main", body, &["`## Summary`"])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_long_sentence_or_paragraph_is_named_and_other_forms_are_not_measured() -> Tested {
+    let root = project("request-sentences", "x", &[])?;
+    let long = "word ".repeat(21);
+    let twenty = "word ".repeat(20);
+    passes(
+        &root,
+        "main",
+        &format!("{GOOD}\n{twenty}. {twenty}. One. Two.\n"),
+    )?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\nIt is here: {long}end.\n"),
+        &["line 9", "20 words", "It is here"],
+    )?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\nA wrapped sentence {twenty}\nruns on.\n"),
+        &["line 9", "20 words"],
+    )?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\nOne. Two. Three. Four. Five.\n"),
+        &["line 9", "4 sentences"],
+    )?;
+    for skipped in [
+        format!("- {long}\n"),
+        format!("> {long}\n"),
+        format!("```\n{long}\n```\n"),
+        format!("```mermaid\n{long}\n```\n"),
+        format!("| a |\n|---|\n| {long} |\n"),
+        format!("<details>\n<summary>more</summary>\n\n{long}\n\n</details>\n"),
+        format!("See [{long}](https://example.invalid/a).\n"),
+        format!("Run `{long}` now.\n"),
+        "Undo: a b c d e f g h i j k l.\nNot checked: a b c d e f g h i j.\n".to_owned(),
+    ] {
+        passes(&root, "main", &format!("{GOOD}\n{skipped}"))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn the_measure_takes_the_limits_of_its_caller() {
+    let limits = |words, sentences| hard_eng::request::Limits { words, sentences };
+    let text = "One two three four. Five.\n\n- one two three four five six\n";
+    assert_eq!(hard_eng::request::measure(text, limits(4, 2)), []);
+    let faults = hard_eng::request::measure(text, limits(3, 1));
+    let lines: Vec<usize> = faults.iter().map(|fault| fault.line).collect();
+    assert_eq!(lines, [1, 1], "{faults:?}");
+}
+
+#[test]
+fn a_body_has_a_size_and_a_line_limit() -> Tested {
+    let root = project("request-size", "x", &[])?;
+    let line = "x".repeat(600);
+    passes(&root, "main", &format!("{GOOD}\n```\n{line}\n```\n"))?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\n```\n{line}x\n```\n"),
+        &["line 10", "600"],
+    )?;
+    let many = format!("- {}\n", "y".repeat(500)).repeat(13);
+    refuses(&root, "main", &format!("{GOOD}\n{many}"), &["6000 visible"])?;
+    passes(
+        &root,
+        "main",
+        &format!("{GOOD}\n<details>\n\n{many}\n</details>\n"),
+    )?;
+    passes(&root, "main", &format!("{GOOD}\n<!--\n{many}-->\n"))
+}
+
+#[test]
+fn a_closing_word_needs_the_default_branch() -> Tested {
+    let root = project("request-closes", "x", &[])?;
+    for said in [
+        "close #4",
+        "Closes: #4",
+        "closed #4",
+        "fix #4",
+        "Fixes owner/name#4",
+        "fixed https://github.com/owner/name/issues/4",
+        "resolve GH-4",
+        "resolves [#4](https://example.invalid/4)",
+        "resolved [this](https://github.com/owner/name/issues/4)",
+        "**Closes** #4",
+        "> closes #4",
+        "- closes #4",
+        "<!-- closes #4 -->",
+    ] {
+        let body = format!("{GOOD}\n{said}\n");
+        passes(&root, "main", &body)?;
+        passes(&root, "origin/main", &body)?;
+        refuses(&root, "develop", &body, &["line 9", "Refs #N"])?;
+    }
+    for said in [
+        "Refs #4",
+        "`closes #4`",
+        "```\ncloses #4\n```",
+        "This closes the gap in item 4.",
+        "prefix #4",
+        "The fix\n\n#4 is next.",
+    ] {
+        passes(&root, "develop", &format!("{GOOD}\n{said}\n"))?;
+    }
+    git(&root, &["remote", "set-head", "origin", "--delete"])?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\nCloses #4\n"),
+        &["set-head"],
+    )
+}
+
+#[test]
+fn a_home_folder_path_is_refused_and_each_fault_is_named_at_once() -> Tested {
+    let root = project("request-home", "x", &[])?;
+    for path in [
+        "/home/someone/a",
+        "/Users/someone/a",
+        "C:\\Users\\someone\\a",
+        "file:///home/someone",
+    ] {
+        refuses(
+            &root,
+            "main",
+            &format!("{GOOD}\n```\n{path}\n```\n"),
+            &["line 10", "home folder"],
+        )?;
+    }
+    for text in [
+        "~/.config/x",
+        "https://example.invalid/home/a",
+        "src/home/a.rs",
+        "/rooted/a",
+        "/root/.cache",
+        "/home/settings",
+        "GET /Users/42",
+        "/home/index.html",
+    ] {
+        passes(&root, "main", &format!("{GOOD}\n```\n{text}\n```\n"))?;
+    }
+    let body = "Intro. Two. Three. Four. Five.\n\ncloses #4\n\n/home/someone/a\n\n- FILL IN: x\n";
+    refuses(
+        &root,
+        "develop",
+        body,
+        &[
+            "line 1: ",
+            "`## Summary`",
+            "4 sentences",
+            "line 3: ",
+            "line 5: ",
+            "line 7: ",
+        ],
+    )
+}
+
+#[test]
+fn a_picture_with_a_local_path_passes_when_the_file_exists() -> Tested {
+    let root = project("request-picture", "x", &[("shots/after.png", "png")])?;
+    passes(
+        &root,
+        "main",
+        &format!("{GOOD}\nAfter: ![a](shots/after.png)\n"),
+    )?;
+    passes(
+        &root,
+        "main",
+        &format!("{GOOD}\n![a](https://example.invalid/a.png)\n"),
+    )?;
+    passes(&root, "main", &format!("{GOOD}\nBefore: the old flow.\n"))?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\nBefore: ![b](shots/before.png)\n"),
+        &["line 9", "shots/before.png"],
+    )
+}
+
+fn hook(root: &Path, shell: &str) -> Result<Option<String>, Box<dyn Error>> {
+    let input = json!({
+        "session_id": "abc123",
+        "transcript_path": "/transcripts/abc123.jsonl",
+        "cwd": root,
+        "permission_mode": "default",
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": { "command": shell },
+        "tool_use_id": "toolu_01"
+    });
+    let mut program = command::program()?;
+    program.arg("hook").env("CLAUDE_PROJECT_DIR", root);
+    program.env("HOME", root);
+    let mut child = program
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .ok_or("stdin")?
+        .write_all(input.to_string().as_bytes())?;
+    let out = child.wait_with_output()?;
+    assert_eq!(out.status.code(), Some(0), "{shell}: {:?}", out.stderr);
+    if out.stdout.is_empty() {
+        return Ok(None);
+    }
+    let reply: Value = serde_json::from_slice(&out.stdout)?;
+    let reason = reply.pointer("/hookSpecificOutput/permissionDecisionReason");
+    Ok(Some(
+        reason.and_then(Value::as_str).ok_or("reason")?.to_owned(),
+    ))
+}
+
+fn judged(root: &Path, rows: &[(&str, Option<&str>)]) -> Tested {
+    let mut wrong = Vec::new();
+    for (shell, expected) in rows {
+        let found = hook(root, shell)?;
+        let right = match (&found, expected) {
+            (None, None) => true,
+            (Some(reason), Some(part)) => reason.contains(part),
+            _ => false,
+        };
+        if !right {
+            wrong.push(format!(
+                "{shell}\n  expected {expected:?}\n  found {found:?}"
+            ));
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+    Ok(())
+}
+
+fn with_bodies(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = project(name, "x", &[])?;
+    support::write(&root, "good.md", GOOD)?;
+    support::write(&root, "bad.md", "Some text.\n")?;
+    support::write(&root, "closes.md", &format!("{GOOD}\nCloses #4\n"))?;
+    Ok(root)
+}
+
+const NO_SUMMARY: &str = "`## Summary`";
+const DRAFT: &str = "Open it ready";
+const UNREADABLE: &str = "cannot read the body";
+
+#[test]
+fn the_guard_judges_the_body_that_a_request_command_sets() -> Tested {
+    let root = with_bodies("request-guard")?;
+    let absolute = format!(
+        "cd src && gh pr create -F {}/bad.md",
+        hard_eng::git::shown(&root)
+    );
+    let heredoc = format!("gh pr create -t x --body \"$(cat <<'EOF'\n{GOOD}EOF\n)\"");
+    let literal = format!("glab mr create -t x -d '{GOOD}'");
+    judged(
+        &root,
+        &[
+            (
+                "gh pr create --title x --body-file bad.md",
+                Some(NO_SUMMARY),
+            ),
+            ("gh pr new -F bad.md", Some(NO_SUMMARY)),
+            ("gh pr create --body-file=good.md", None),
+            (&heredoc, None),
+            ("gh pr create --body 'Some text.'", Some(NO_SUMMARY)),
+            ("gh pr create -b 'Some text.'", Some(NO_SUMMARY)),
+            ("gh pr create --body \"$(cat bad.md)\"", Some(NO_SUMMARY)),
+            ("gh pr create --body \"$(cat good.md)\"", None),
+            ("gh pr edit 5 --body-file bad.md", Some(NO_SUMMARY)),
+            ("gh pr edit 5 --body 'Some text.'", Some(NO_SUMMARY)),
+            (
+                "glab mr create --description 'Some text.'",
+                Some(NO_SUMMARY),
+            ),
+            ("glab mr update 5 -d 'Some text.'", Some(NO_SUMMARY)),
+            (&literal, None),
+            ("bash -c 'gh pr create -F bad.md'", Some(NO_SUMMARY)),
+            (&absolute, Some(NO_SUMMARY)),
+            ("gh pr create --body \"$BODY\"", Some(UNREADABLE)),
+            ("gh pr create --body-file -", Some(UNREADABLE)),
+            ("cat bad.md | gh pr create --body-file -", Some(UNREADABLE)),
+            ("gh pr create --body-file \"$F\"", Some(UNREADABLE)),
+            ("gh pr create --body-file none.md", Some(UNREADABLE)),
+            ("cd src && gh pr create --body-file ../good.md", None),
+            (
+                "cd src && gh pr create --body-file ../bad.md",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "cd src && gh pr create --body-file good.md",
+                Some(UNREADABLE),
+            ),
+            (
+                "echo x > good.md && gh pr create --body-file good.md",
+                Some(UNREADABLE),
+            ),
+            ("gh pr create --fill", None),
+            ("gh pr create --web", None),
+            ("gh pr edit 5 --add-label docs", None),
+            ("glab mr update 5 --label docs", None),
+            ("gh pr view 5 --json body", None),
+            ("gh issue create --body 'Some text.'", None),
+            ("echo 'gh pr create --body x'", None),
+            ("gh pr create --draft --body-file good.md", Some(DRAFT)),
+            ("gh pr create -d --fill", Some(DRAFT)),
+            ("glab mr create --draft --fill", Some(DRAFT)),
+            ("glab mr create --wip -d 'x'", Some(DRAFT)),
+            ("gh pr create --draft=false --body-file good.md", None),
+            ("gh pr create -F closes.md", None),
+            ("gh pr create -B main -F closes.md", None),
+            ("gh pr create --base develop -F closes.md", Some("Refs #N")),
+            ("glab mr create -b develop -d 'closes #4'", Some("Refs #N")),
+            ("gh pr edit 5 -F closes.md", Some("--base")),
+            ("gh pr edit 5 --base main -F closes.md", None),
+            ("gh pr create -R other/place -F bad.md", None),
+            ("gh pr create --repo=other/place --draft", None),
+            ("GH_REPO=other/place gh pr create -F bad.md", None),
+            ("gh pr create -R own/repo -F bad.md", Some(NO_SUMMARY)),
+            (
+                "gh -R example.invalid/own/repo pr create -F bad.md",
+                Some(NO_SUMMARY),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn the_guard_judges_a_body_when_git_cannot_name_the_remotes() -> Tested {
+    let root = with_bodies("request-guard-no-git")?;
+    let mut config = std::fs::read_to_string(root.join(".git/config"))?;
+    config.push_str("[broken\n");
+    std::fs::write(root.join(".git/config"), config)?;
+    judged(&root, &[("gh pr create -F bad.md", Some(NO_SUMMARY))])
+}
+
+#[test]
+fn the_guard_judges_a_pull_request_that_gh_api_creates() -> Tested {
+    let root = with_bodies("request-guard-api")?;
+    judged(
+        &root,
+        &[
+            (
+                "gh api repos/own/repo/pulls -f title=x -f head=task -f base=main -f body='Some text.'",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "gh api -X POST 'repos/{owner}/{repo}/pulls' -F body=@bad.md -f base=main",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "gh api repos/own/repo/pulls -F body=@good.md -f base=main",
+                None,
+            ),
+            (
+                "gh api repos/own/repo/pulls -F body=@good.md -F draft=true",
+                Some(DRAFT),
+            ),
+            (
+                "gh api repos/own/repo/pulls -F body=@closes.md -f base=develop",
+                Some("Refs #N"),
+            ),
+            (
+                "gh api repos/own/repo/pulls -f body=\"$BODY\"",
+                Some(UNREADABLE),
+            ),
+            ("gh api repos/other/place/pulls -f body='Some text.'", None),
+            ("gh api repos/own/repo/pulls", None),
+            (
+                "gh api repos/own/repo/pulls/5/comments -f body='Some text.'",
+                None,
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_body_file_below_the_home_folder_is_read_where_the_shell_would_expand_it() -> Tested {
+    let root = with_bodies("request-guard-home")?;
+    judged(
+        &root,
+        &[
+            ("gh pr create -F ~/good.md", None),
+            ("gh pr create -F ~/bad.md", Some(NO_SUMMARY)),
+            ("gh pr create --body \"$(cat ~/bad.md)\"", Some(NO_SUMMARY)),
+            ("gh pr create --body \"$(< ~/bad.md)\"", Some(NO_SUMMARY)),
+            ("gh pr create -F '~/good.md'", Some(UNREADABLE)),
+        ],
+    )
+}
+
+#[test]
+fn only_a_write_or_a_cd_before_the_request_in_its_shell_counts() -> Tested {
+    let root = with_bodies("request-guard-order")?;
+    support::write(&root, "src/bad.md", "Some text.\n")?;
+    let absolute = format!(
+        "cd src && echo x > good.md && gh pr create -F {}/src/good.md",
+        hard_eng::git::shown(&root)
+    );
+    judged(
+        &root,
+        &[
+            ("gh pr create -F good.md && cd src", None),
+            ("(cd src; ls); gh pr create -F good.md", None),
+            ("x=$(cd src && ls); gh pr create -F good.md", None),
+            ("cd src | cat; gh pr create -F good.md", None),
+            ("cd src & gh pr create -F good.md", None),
+            ("bash -c 'cd src'; gh pr create -F good.md", None),
+            ("gh pr create -F good.md > /tmp/good.md", None),
+            ("gh pr create -F good.md && echo x > good.md", None),
+            ("gh pr create -F good.md | tee good.md", None),
+            ("echo x > /tmp/good.md && gh pr create -F good.md", None),
+            ("echo x > src/good.md; gh pr create -F good.md", None),
+            (
+                "echo x > ./good.md; gh pr create -F good.md",
+                Some(UNREADABLE),
+            ),
+            (
+                "(echo x > good.md); gh pr create -F good.md",
+                Some(UNREADABLE),
+            ),
+            ("> good.md gh pr create -F good.md", Some(UNREADABLE)),
+            (
+                "echo x | tee ~/good.md; gh pr create -F good.md",
+                Some(UNREADABLE),
+            ),
+            (&absolute, Some(UNREADABLE)),
+            (
+                "(cd src && echo x > bad.md); gh pr create -F src/bad.md",
+                Some("writes its file"),
+            ),
+            ("cd src && gh pr create -F good.md", Some("after `cd`")),
+            ("(cd src && gh pr create -F good.md)", Some("after `cd`")),
+            (
+                "cd src && bash -c 'gh pr create -F good.md'",
+                Some("after `cd`"),
+            ),
+            ("eval 'cd src' && ls", None),
+        ],
+    )
+}
+
+#[test]
+fn a_request_of_another_repository_is_known_by_its_address_and_by_an_export() -> Tested {
+    let root = with_bodies("request-guard-other")?;
+    judged(
+        &root,
+        &[
+            (
+                "gh pr edit https://github.com/other/thing/pull/5 --body hello",
+                None,
+            ),
+            (
+                "gh pr edit https://example.invalid/own/repo/pull/5 -R other/thing --body hello",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "glab mr update https://gitlab.com/other/thing/-/merge_requests/5 -d hello",
+                None,
+            ),
+            ("export GH_REPO=other/thing; gh pr create -F bad.md", None),
+            ("export GH_REPO=other/thing && gh pr create -F bad.md", None),
+            (
+                "(export GH_REPO=other/thing); gh pr create -F bad.md",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "gh pr create -F bad.md; export GH_REPO=other/thing",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "export GH_REPO=other/thing; unset GH_REPO; gh pr create -F bad.md",
+                Some(NO_SUMMARY),
+            ),
+            ("gh pr create -R wn/repo -F bad.md", None),
+        ],
+    )
+}
+
+#[test]
+fn glab_closes_with_more_words_than_gh() -> Tested {
+    let root = with_bodies("request-guard-glab-words")?;
+    for (at, word) in ["Closing", "Fixing", "Resolving", "Implements"]
+        .iter()
+        .enumerate()
+    {
+        let file = format!("word{at}.md");
+        support::write(&root, &file, &format!("{GOOD}\n{word} #4\n"))?;
+        let glab = format!("glab mr create -b develop -d \"$(cat {file})\"");
+        let gh = format!("gh pr create -B develop -F {file}");
+        judged(&root, &[(&glab, Some("Refs #N")), (&gh, None)])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_web_route_is_written_with_its_host_and_an_encoded_picture_path_is_read() -> Tested {
+    let root = project("request-route", "x", &[("docs/a b/p.png", "png")])?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\nOpen `/home/settings/profile`.\n"),
+        &["home folder", "example.com/home/settings/profile"],
+    )?;
+    passes(
+        &root,
+        "main",
+        &format!("{GOOD}\nOpen `example.com/home/settings`.\n"),
+    )?;
+    passes(&root, "main", &format!("{GOOD}\n![a](docs/a%20b/p.png)\n"))?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\n![a](docs/a%20c/p.png)\n"),
+        &["line 9", "docs/a%20c/p.png"],
+    )
+}
+
+#[test]
+fn write_closes_only_what_a_commit_closes() -> Tested {
+    let root = project(
+        "request-write-open",
+        "Count each line\n\nRefs #12. This does not close #30. Fixes: GH-8",
+        &[],
+    )?;
+    for message in [
+        "Merge pull request #45 from own/x",
+        "Set the colour to #123456 and rank #2 first",
+    ] {
+        git(&root, &["checkout", "-q", "-b", "side"])?;
+        git(&root, &["commit", "-q", "--allow-empty", "-m", "side work"])?;
+        git(&root, &["checkout", "-q", "task"])?;
+        if message.starts_with("Merge") {
+            git(&root, &["merge", "-q", "--no-ff", "-m", message, "side"])?;
+        } else {
+            git(&root, &["commit", "-q", "--allow-empty", "-m", message])?;
+        }
+        git(&root, &["branch", "-q", "-D", "side"]).or_else(|_| Ok::<(), Box<dyn Error>>(()))?;
+    }
+    // `request closes` turns each `Refs` into `Closes`, so an issue that is only named gets `See`.
+    for (base, closed) in [("main", "Closes #8"), ("develop", "Refs #8")] {
+        let ran = request(&root, &["write", "--base", base])?;
+        assert_eq!(ran.code, Some(0), "{}", ran.err);
+        let lines: Vec<&str> = ran
+            .out
+            .lines()
+            .filter(|line| line.contains('#') && !line.starts_with("##"))
+            .collect();
+        assert_eq!(
+            lines,
+            ["See #2", closed, "See #12", "See #30"],
+            "{}",
+            ran.out
+        );
+    }
+    let many: String = (1..=7).map(|n| format!("See #{n}\n")).collect();
+    passes(&root, "main", &format!("{GOOD}\n{many}"))
+}
+
+#[test]
+fn write_tells_what_check_would_refuse_in_its_own_body() -> Tested {
+    let criteria = CRITERIA.replace(
+        "The total counts each line.",
+        "The file /home/someone/a is read.",
+    );
+    let root = project(
+        "request-write-fault",
+        "x",
+        &[("features/total/criteria.json", &criteria)],
+    )?;
+    let ran = request(&root, &["write", "--base", "main"])?;
+    assert_eq!(ran.code, Some(0), "{}", ran.err);
+    assert!(ran.err.contains("home folder"), "{}", ran.err);
+    assert!(!ran.err.contains("FILL IN"), "{}", ran.err);
+    Ok(())
+}
+
+#[test]
+fn a_short_form_with_dots_ends_no_sentence() -> Tested {
+    let root = project("request-short-forms", "x", &[])?;
+    passes(
+        &root,
+        "main",
+        &format!(
+            "{GOOD}\nThe menu opens on hover, e.g. on a desktop. It closes on tap, i.e. Escape. Dr. Who vs. U.S. Army. It ran in Dec. 2025.\n"
+        ),
+    )?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\nOne, two, etc. Three. Four. Five. Six.\n"),
+        &["5 sentences"],
+    )
+}
+
+#[test]
+fn a_closing_word_is_found_in_a_table_and_before_a_tag_and_gitlab_words() -> Tested {
+    let root = project("request-closing-forms", "x", &[])?;
+    for text in ["| a | b |\n|---|---|\n| Fixes #4 | x |", "Closes <b>#4</b>"] {
+        refuses(&root, "develop", &format!("{GOOD}\n{text}\n"), &["Refs #N"])?;
+    }
+    passes(&root, "main", &format!("\u{feff}{GOOD}"))?;
+    support::write(&root, "issue.md", &format!("{GOOD}\ncloses issue #4\n"))?;
+    judged(
+        &root,
+        &[(
+            "glab mr create -b develop -d \"$(cat issue.md)\"",
+            Some("Refs #N"),
+        )],
+    )
+}
+
+#[test]
+fn the_guard_judges_a_glab_description_file_and_reads_draft_values() -> Tested {
+    let root = with_bodies("request-guard-description-file")?;
+    judged(
+        &root,
+        &[
+            (
+                "glab mr create -t x --description-file bad.md",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "glab mr update 5 --description-file=bad.md",
+                Some(NO_SUMMARY),
+            ),
+            ("glab mr create -t x --description-file good.md", None),
+            ("gh pr create --draft=0 -F good.md", None),
+            ("gh pr create --draft=False -F good.md", None),
+            ("gh pr create --draft=true -F good.md", Some(DRAFT)),
+        ],
+    )
+}
+
+#[test]
+fn a_cd_to_the_same_folder_moves_nothing_and_a_wrapped_cd_does() -> Tested {
+    let root = with_bodies("request-guard-same-folder")?;
+    let here = hard_eng::git::shown(&root);
+    let same = format!("cd {here} && gh pr create -F good.md");
+    let substituted = format!("cd '{here}/' && gh pr create --body \"$(cat good.md)\"");
+    judged(
+        &root,
+        &[
+            (&same, None),
+            (&substituted, None),
+            ("cd . && gh pr create -F good.md", None),
+            (
+                "builtin cd src && gh pr create -F good.md",
+                Some("after `cd`"),
+            ),
+            (
+                "command cd src; gh pr create -F good.md",
+                Some("after `cd`"),
+            ),
+            ("env -C src gh pr create -F good.md", Some("after `cd`")),
+            (
+                "env --chdir=src gh pr create -F good.md",
+                Some("after `cd`"),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn the_guard_takes_the_base_that_gh_takes_and_names_an_unknown_default() -> Tested {
+    let root = with_bodies("request-guard-merge-base")?;
+    judged(&root, &[("gh pr create -F closes.md", None)])?;
+    git(&root, &["config", "branch.task.gh-merge-base", "develop"])?;
+    judged(
+        &root,
+        &[
+            ("gh pr create -F closes.md", Some("the base is `develop`")),
+            ("gh pr create -B main -F closes.md", None),
+            ("gh pr edit 5 -F closes.md", Some("the request already has")),
+        ],
+    )?;
+    git(&root, &["config", "--unset", "branch.task.gh-merge-base"])?;
+    git(&root, &["symbolic-ref", "-d", "refs/remotes/origin/HEAD"])?;
+    judged(
+        &root,
+        &[(
+            "gh pr create -F closes.md",
+            Some("default branch of `origin` is not known"),
+        )],
+    )
+}
+
+#[test]
+fn write_prints_a_body_that_passes_for_any_number_of_issues() -> Tested {
+    for count in [1, 5, 40] {
+        let closing: String = (1..=count)
+            .map(|n| format!("Fix part, closes #{n}\n"))
+            .collect();
+        let message = format!("Count each line\n\n{closing}");
+        let root = project(&format!("request-write-{count}"), &message, &[])?;
+        for base in ["main", "develop"] {
+            let ran = request(&root, &["write", "--base", base])?;
+            assert_eq!(ran.code, Some(0), "{}", ran.err);
+            let body = ran
+                .out
+                .replace("FILL IN: what changes for the user", "The total.")
+                .replace("FILL IN: what no check covers", "nothing on a phone.");
+            assert_eq!(body.matches(" #").count(), count, "{body}");
+            passes(&root, base, &body)?;
+            support::write(&root, "filled.md", &body)?;
+            let shell = format!("gh pr create -B {base} -F filled.md");
+            judged(&root, &[(&shell, None)])?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_line_of_one_issue_is_no_sentence() -> Tested {
+    let root = project("request-issue-lines", "x", &[])?;
+    let four = "One is here. Two is here. Three is here. Four is here.";
+    let lines = "Closes #1\nFixes: #2\nResolves GH-3\nrefs #4\nclosed #5";
+    passes(&root, "main", &format!("{GOOD}\n{four}\n{lines}\n"))?;
+    passes(&root, "main", &format!("{GOOD}\n{lines}\n{four}\n"))?;
+    refuses(
+        &root,
+        "main",
+        &format!("{GOOD}\n{lines}\n{four} Five is here.\n"),
+        &["5 sentences"],
+    )?;
+    let said = "Closes #1 for the total.\n".repeat(5);
+    refuses(&root, "main", &format!("{GOOD}\n{said}"), &["5 sentences"])
+}
+
+fn with_folders(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = with_bodies(name)?;
+    for (file, text) in [
+        ("one.md", GOOD),
+        ("two.md", "Some text.\n"),
+        ("docs/one.md", "Some text.\n"),
+        ("docs/two.md", GOOD),
+        ("docs/good.md", GOOD),
+    ] {
+        support::write(&root, file, text)?;
+    }
+    Ok(root)
+}
+
+#[test]
+fn a_cd_to_a_literal_folder_is_followed_to_the_body_file() -> Tested {
+    let root = with_folders("request-guard-cd")?;
+    let shown = hard_eng::git::shown(&root);
+    let full = format!("cd {shown} && gh pr create -F good.md");
+    let substituted = format!("cd {shown} && gh pr create --body \"$(cat good.md)\"");
+    let lost = format!("go() {{ cd src; }}; cd {shown}/docs && go && gh pr create -F two.md");
+    let back = format!("cd \"$X\"; cd {shown} && gh pr create -F good.md");
+    let again = format!("root() {{ cd {shown}; }}; cd docs && ls; root; gh pr create -F two.md");
+    let turns = format!("cd docs; for d in 1 2; do gh pr create -F two.md; cd {shown}; done");
+    judged(
+        &root,
+        &[
+            (&full, None),
+            (&substituted, None),
+            ("cd . && gh pr create -F good.md", None),
+            ("cd src && ls && cd .. && gh pr create -F good.md", None),
+            ("cd docs && gh pr create -F good.md", None),
+            ("cd docs; gh pr create -F two.md", None),
+            ("cd docs\ngh pr create -F two.md", None),
+            ("cd docs || exit 1; gh pr create -F two.md", None),
+            ("(cd docs && gh pr create -F two.md)", None),
+            ("cd docs && bash -c 'gh pr create -F two.md'", None),
+            ("builtin cd docs && gh pr create -F two.md", None),
+            ("command cd docs; gh pr create -F two.md", None),
+            ("if true; then cd docs; gh pr create -F two.md; fi", None),
+            (
+                "cd \"$X\"; cd $PWD/x; gh pr create -F good.md",
+                Some("after `cd`"),
+            ),
+            ("cd docs && gh pr create -F one.md", Some(NO_SUMMARY)),
+            ("command cd docs; gh pr create -F one.md", Some(NO_SUMMARY)),
+            ("builtin cd docs; gh pr create -F one.md", Some(NO_SUMMARY)),
+            (
+                "cd docs && gh pr create --body \"$(cat one.md)\"",
+                Some(NO_SUMMARY),
+            ),
+            ("cd docs && gh pr create -F none.md", Some("after `cd`")),
+            (&back, None),
+            (&lost, Some("after `cd`")),
+            (&again, Some("after `cd`")),
+            (&turns, Some("after `cd`")),
+        ],
+    )
+}
+
+#[test]
+fn a_cd_before_a_pipe_with_a_redirect_is_followed_and_one_in_the_pipe_is_not() -> Tested {
+    let root = with_folders("request-guard-cd-pipe")?;
+    judged(
+        &root,
+        &[
+            ("cd docs && ls 2>&1 | tail -5; gh pr create -F two.md", None),
+            (
+                "cd docs && ls 2>/dev/null | tail -5; gh pr create -F one.md",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "cd src && ls 2>&1 | tail -5; cd .. && gh pr create -F good.md",
+                None,
+            ),
+            (
+                "ls && cd docs | cat; gh pr create -F two.md",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "ls && cd docs 2>&1 | cat; gh pr create -F two.md",
+                Some(NO_SUMMARY),
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_folder_that_is_not_known_stops_a_relative_body_file() -> Tested {
+    let root = with_folders("request-guard-cd-unknown")?;
+    let unknown = [
+        "cd \"$X\" && gh pr create -F good.md",
+        "cd - && gh pr create -F good.md",
+        "cd && gh pr create -F good.md",
+        "cd -P docs && gh pr create -F good.md",
+        "cd do* && gh pr create -F good.md",
+        "false || cd docs; gh pr create -F good.md",
+        "true && cd docs; gh pr create -F good.md",
+        "ls && cd docs || ls; gh pr create -F good.md",
+        "if true; then cd docs; fi; gh pr create -F good.md",
+        "cd nothere; gh pr create -F good.md",
+        "mkdir new && cd new && gh pr create -F ../good.md",
+        "for d in docs; do cd $d; done; gh pr create -F good.md",
+        "for d in 1 2; do cd docs; gh pr create -F good.md; done",
+        "go() { cd docs; }; go; gh pr create -F good.md",
+        "pushd docs && gh pr create -F good.md",
+        "pushd . && gh pr create -F good.md",
+        "pushd . && cd docs && ls && popd && gh pr create -F two.md",
+        "cd docs && popd; gh pr create -F two.md",
+        "CDPATH=/srv; cd docs && gh pr create -F good.md",
+        "eval 'cd docs'; gh pr create -F good.md",
+        "eval \"cd $X\" && gh pr create -F good.md",
+        "cd \"$X\"; cd docs && gh pr create -F good.md",
+        "CDPATH=/srv cd docs && gh pr create -F good.md",
+    ];
+    let rows: Vec<_> = unknown
+        .iter()
+        .map(|shell| (*shell, Some("after `cd`")))
+        .collect();
+    judged(&root, &rows)
+}
+
+#[test]
+fn a_file_that_the_command_writes_is_not_read_across_a_cd_or_another_shell() -> Tested {
+    let root = with_folders("request-guard-cd-written")?;
+    let written = [
+        "cd docs && echo x > good.md; gh pr create -F good.md",
+        "echo x > docs/good.md; cd docs && gh pr create -F good.md",
+        "cd docs && echo x > ../good.md && cd .. && gh pr create -F good.md",
+        "{ cd docs; ls; } > good.md; gh pr create -F good.md",
+        "bash -c 'echo x > good.md'; gh pr create -F good.md",
+        "sh -c \"echo x | tee good.md\" && gh pr create -F good.md",
+        "bash -c 'cd docs && echo x > good.md'; gh pr create -F good.md",
+        "eval 'echo x > good.md'; gh pr create -F good.md",
+        "env -C docs bash -c 'echo x > good.md'; gh pr create -F docs/good.md",
+        "env bash -c \"bash -c 'echo x > good.md'\"; gh pr create -F good.md",
+        "F=good.md; cat > \"$F\" <<'EOF'\nx\nEOF\ngh pr create -F \"$F\"",
+        "F=docs/good.md; echo x > $F; cd docs; gh pr create -F good.md",
+        "F=good.md; echo x | tee \"$F\"; gh pr create -F good.md",
+        "echo x > \"$F\"; gh pr create -F good.md",
+    ];
+    let mut rows: Vec<_> = written
+        .iter()
+        .map(|shell| (*shell, Some("writes its file")))
+        .collect();
+    rows.push((
+        "bash -c 'echo x > /tmp/good.md'; gh pr create -F good.md",
+        None,
+    ));
+    rows.push(("echo x > docs/good.md; gh pr create -F good.md", None));
+    rows.push(("L=/tmp/x.log; ls > $L; gh pr create -F good.md", None));
+    rows.push(("ls > \"$TMPDIR/x.log\"; gh pr create -F good.md", None));
+    judged(&root, &rows)
+}
+
+#[test]
+fn the_folder_of_the_shell_and_cat_of_a_redirect_are_read() -> Tested {
+    let root = with_folders("request-guard-pwd")?;
+    judged(
+        &root,
+        &[
+            ("gh pr create --body-file \"$PWD/good.md\"", None),
+            ("gh pr create -F $PWD/good.md", None),
+            ("gh pr create -F \"${PWD}/two.md\"", Some(NO_SUMMARY)),
+            ("gh pr create --body \"$(cat \"$PWD/good.md\")\"", None),
+            (
+                "gh pr create --body \"$(cat \"$PWD/two.md\")\"",
+                Some(NO_SUMMARY),
+            ),
+            (
+                "cd docs && gh pr create -F \"$PWD/one.md\"",
+                Some(NO_SUMMARY),
+            ),
+            ("cd docs && gh pr create -F \"$PWD/two.md\"", None),
+            ("gh pr create --body \"$(cat < good.md)\"", None),
+            ("gh pr create --body \"$(cat < two.md)\"", Some(NO_SUMMARY)),
+            (
+                "PWD=/srv; gh pr create -F \"$PWD/good.md\"",
+                Some(UNREADABLE),
+            ),
+            (
+                "cd \"$X\"; gh pr create -F \"$PWD/good.md\"",
+                Some(UNREADABLE),
+            ),
+            ("gh pr create -F \"$OTHER/good.md\"", Some(UNREADABLE)),
+            ("gh pr create -F '$PWD/good.md'", Some(UNREADABLE)),
+            (
+                "echo x > \"$PWD/good.md\"; gh pr create -F good.md",
+                Some("writes its file"),
+            ),
+            ("gh pr create --body \"$(cat good.md < two.md)\"", None),
+        ],
+    )
+}

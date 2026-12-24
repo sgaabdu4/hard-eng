@@ -2497,6 +2497,37 @@ fn a_long_wait_inside_a_program_is_refused_and_a_short_one_or_a_text_passes() {
 }
 
 #[test]
+fn a_command_behind_a_launcher_is_judged_and_the_launcher_alone_passes() -> Tested {
+    let mut rows = all(
+        &[
+            "xvfb-run -a git push --no-verify",
+            "xvfb-run --server-args '-screen 0 1x1x8' -n 9 git push --no-verify",
+            "setsid -w git push --no-verify",
+            "stdbuf -oL -e 0 git push --no-verify",
+            "ionice -c 3 -n7 git push --no-verify",
+            "flock -w 5 /tmp/lock git push --no-verify",
+            "flock /tmp/lock -c 'git push --no-verify'",
+            "flock /tmp/lock --command='git push --no-verify'",
+            "timeout 60 xvfb-run -a env A=1 git push --no-verify",
+        ],
+        Some(SKIP),
+    );
+    rows.extend(all(&["stdbuf -oL cd /tmp; git add -A"], Some(STAGE)));
+    rows.extend(all(&["flock /tmp/lock sleep 60"], Some(WAIT)));
+    rows.extend(all(
+        &[
+            "xvfb-run -a npm test",
+            "flock -n 9",
+            "flock /tmp/lock git status",
+            "setsid -f sleep 100",
+            "ionice -p 123",
+        ],
+        None,
+    ));
+    judge("launchers", &rows)
+}
+
+#[test]
 fn a_long_wait_in_the_foreground_is_refused_and_a_short_one_passes() {
     let refused = [
         "for i in $(seq 61); do sleep 1; done",
@@ -2949,6 +2980,23 @@ fn an_answer_of_the_person_that_the_agent_writes_is_refused() -> Tested {
         None,
     ));
     judge("answers", &rows)
+}
+
+#[test]
+fn a_hook_skip_behind_ksh_busybox_coproc_or_a_glued_word_is_refused() -> Tested {
+    judge(
+        "guard-started-apart",
+        &all(
+            &[
+                "ksh -c 'git push --no-verify'",
+                "busybox sh -c 'git push --no-verify'",
+                "coproc git push --no-verify",
+                "coproc PUSH { git push --no-verify; }",
+                "time GIT_TRACE=1 git push --no-verify",
+            ],
+            Some("--no-verify"),
+        ),
+    )
 }
 
 #[test]

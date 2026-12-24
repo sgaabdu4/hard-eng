@@ -174,6 +174,8 @@ mod release;
 mod removed_tests;
 #[path = "../report.rs"]
 mod report;
+#[path = "../request.rs"]
+mod request;
 #[path = "../review.rs"]
 mod review;
 #[path = "../review_lines.rs"]
