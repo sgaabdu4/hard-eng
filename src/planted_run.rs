@@ -10,9 +10,13 @@ use crate::work::{self, CheckError, TempFolder, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 const LEAST_LIMIT: Duration = Duration::from_secs(10);
+/// 1 GiB, in the KiB that memory is counted in.
+const LEAST_MEMORY: u64 = 1024 * 1024;
 const UNHEARD: &str = "Bun ended with an error and its report names no failed test";
 
 /// The project as it is now, with its own packages, in a folder that is removed at the end.
@@ -33,7 +37,10 @@ pub(crate) struct Tested {
     pub(crate) cases: Vec<Ended>,
     /// The lines of each file that ran.
     pub(crate) lines: BTreeMap<String, BTreeSet<u32>>,
-    pub(crate) out_of_time: bool,
+    /// A start was stopped at its limit of time or memory.
+    pub(crate) stopped: bool,
+    /// The most memory of one start, in KiB.
+    peak: u64,
     /// Why a start gave no report that can be read.
     pub(crate) unread: Option<String>,
     failed_start: bool,
@@ -73,9 +80,24 @@ impl Tested {
     }
 }
 
+/// What a run may use.
+#[derive(Clone, Copy)]
+pub(crate) struct Limit {
+    time: Option<Duration>,
+    memory: u64,
+}
+
+impl Limit {
+    /// The limits of the job alone.
+    pub(crate) const NONE: Limit = Limit {
+        time: None,
+        memory: u64::MAX,
+    };
+}
+
 pub(crate) struct Clean {
     pub(crate) tested: Tested,
-    limit: Duration,
+    limit: Limit,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -235,7 +257,7 @@ impl Bench<'_> {
     pub(crate) fn run(
         &self,
         tests: &BTreeSet<String>,
-        limit: Option<Duration>,
+        limit: Limit,
         bail: bool,
     ) -> Result<Tested, CheckError> {
         let mut tested = Tested::default();
@@ -264,15 +286,19 @@ impl Bench<'_> {
             }
             let paths: Vec<String> = files.iter().map(|file| format!("./{file}")).collect();
             command.args(work::path_args(&paths));
-            let output = match limit {
-                None => Some(self.lease.output(command).map_err(work::bun_error)?),
-                Some(limit) => self
-                    .lease
-                    .output_within(command, limit.saturating_sub(started.elapsed()))
-                    .map_err(work::bun_error)?,
+            let peak = Arc::default();
+            let bound = booking::Bound {
+                deadline: limit.time.map(|time| started + time),
+                memory: limit.memory,
+                peak: Arc::clone(&peak),
             };
+            let output = self
+                .lease
+                .output_within(command, bound)
+                .map_err(work::bun_error)?;
+            tested.peak = tested.peak.max(peak.load(Ordering::Relaxed));
             let Some(output) = output else {
-                tested.out_of_time = true;
+                tested.stopped = true;
                 break;
             };
             tested.failed_start |= !output.status.success();
@@ -335,13 +361,16 @@ impl Bench<'_> {
         tests: &BTreeSet<String>,
     ) -> Result<Result<Clean, String>, CheckError> {
         let started = Instant::now();
-        let tested = self.run(tests, None, false)?;
+        let tested = self.run(tests, Limit::NONE, false)?;
         Ok(match tested.fault() {
             Some(why) => Err(why),
-            None => Ok(Clean {
-                tested,
-                limit: LEAST_LIMIT.max(started.elapsed() * 3),
-            }),
+            None => {
+                let limit = Limit {
+                    time: Some(LEAST_LIMIT.max(started.elapsed() * 3)),
+                    memory: LEAST_MEMORY.max(tested.peak.saturating_mul(3)),
+                };
+                Ok(Clean { tested, limit })
+            }
         })
     }
 
@@ -360,10 +389,10 @@ impl Bench<'_> {
         };
         let path = self.root.join(file);
         fs::write(&path, planted).map_err(io)?;
-        let tested = self.run(tests, Some(clean.limit), true);
+        let tested = self.run(tests, clean.limit, true);
         fs::write(&path, source).map_err(io)?;
         let tested = tested?;
-        let verdict = if tested.out_of_time || tested.failed().next().is_some() {
+        let verdict = if tested.stopped || tested.failed().next().is_some() {
             Verdict::Killed
         } else if let Some(why) = &tested.unread {
             Verdict::NotJudged(why.clone())

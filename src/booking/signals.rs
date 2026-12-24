@@ -1,3 +1,4 @@
+use super::linux;
 use super::processes::{self, Watch};
 use crate::limits::{Meter, Reached};
 use nix::sys::signal::{Signal, killpg};
@@ -9,8 +10,9 @@ use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 struct Active {
@@ -157,7 +159,16 @@ pub(crate) struct Tool {
     group: i32,
     /// When the leader was seen to have ended after a signal.
     leaderless: Option<Instant>,
-    deadline: Option<Instant>,
+    bound: Option<Bound>,
+}
+
+/// Where the caller of one start wants it stopped.
+pub(crate) struct Bound {
+    pub(crate) deadline: Option<Instant>,
+    /// The most memory of the whole group, in KiB.
+    pub(crate) memory: u64,
+    /// The most memory that was seen.
+    pub(crate) peak: Arc<AtomicU64>,
 }
 
 impl Tool {
@@ -179,7 +190,7 @@ impl Tool {
             child: Some(child),
             group,
             leaderless: None,
-            deadline: None,
+            bound: None,
         })
     }
 
@@ -213,9 +224,31 @@ impl Tool {
         })
     }
 
-    /// The wait also ends with `OutOfTime` at `deadline`.
-    pub(super) fn end_by(&mut self, deadline: Instant) {
-        self.deadline = Some(deadline);
+    /// The wait also ends with `OutOfBounds` where the bound is passed.
+    pub(super) fn keep_within(&mut self, bound: Bound) {
+        self.bound = Some(bound);
+    }
+
+    /// Memory can grow by gigabytes in a second, so a tool with a bound is looked at often.
+    fn pause(&self) -> Duration {
+        if self.bound.is_some() {
+            LOOK / 20
+        } else {
+            LOOK
+        }
+    }
+
+    fn check_bound(&self) -> io::Result<()> {
+        let Some(bound) = &self.bound else {
+            return Ok(());
+        };
+        let used = linux::tree(self.id());
+        bound.peak.fetch_max(used, Ordering::Relaxed);
+        if used > bound.memory || bound.deadline.is_some_and(|at| Instant::now() >= at) {
+            processes::stop(self.id());
+            return Err(io::Error::new(io::ErrorKind::TimedOut, OutOfBounds));
+        }
+        Ok(())
     }
 
     fn wait_until(mut self, reached: impl Fn(u32) -> Option<Reached>) -> io::Result<Output> {
@@ -235,7 +268,7 @@ impl Tool {
         let stdout = self.received(&stdout, &reached)?;
         let stderr = self.received(&stderr, &reached)?;
         let mut pause = Duration::from_micros(200);
-        let mut next = Instant::now() + LOOK;
+        let mut next = Instant::now() + self.pause();
         let status = loop {
             let child = self
                 .child
@@ -246,7 +279,7 @@ impl Tool {
             }
             if Instant::now() >= next {
                 self.look(&reached)?;
-                next = Instant::now() + LOOK;
+                next = Instant::now() + self.pause();
             }
             std::thread::sleep(pause);
             pause = (pause * 2).min(Duration::from_millis(100));
@@ -269,7 +302,7 @@ impl Tool {
         reached: &impl Fn(u32) -> Option<Reached>,
     ) -> io::Result<io::Result<Vec<u8>>> {
         loop {
-            match pipe.recv_timeout(LOOK) {
+            match pipe.recv_timeout(self.pause()) {
                 Ok(read) => return Ok(read),
                 Err(RecvTimeoutError::Timeout) => self.look(reached)?,
                 Err(RecvTimeoutError::Disconnected) => {
@@ -288,10 +321,7 @@ impl Tool {
         {
             return Err(interrupted());
         }
-        if self.deadline.is_some_and(|at| Instant::now() >= at) {
-            linux::stop(self.id());
-            return Err(io::Error::new(io::ErrorKind::TimedOut, OutOfTime));
-        }
+        self.check_bound()?;
         match reached(self.id()) {
             Some(reached) => {
                 processes::stop(self.id());
@@ -302,17 +332,17 @@ impl Tool {
     }
 }
 
-/// A tool was stopped at the deadline that its caller gave.
+/// A tool was stopped at the bound that its caller gave.
 #[derive(Debug)]
-pub(super) struct OutOfTime;
+pub(super) struct OutOfBounds;
 
-impl std::fmt::Display for OutOfTime {
+impl std::fmt::Display for OutOfBounds {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        out.write_str("the tool was stopped at its time limit")
+        out.write_str("the tool was stopped at its time or memory limit")
     }
 }
 
-impl std::error::Error for OutOfTime {}
+impl std::error::Error for OutOfBounds {}
 
 const LOOK: Duration = Duration::from_secs(1);
 /// The time that a group has to clean up after a signal ended its leader.
