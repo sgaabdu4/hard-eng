@@ -2752,8 +2752,8 @@ pub(crate) struct Passed {
     pub(crate) path: String,
     pub(crate) commit: String,
     /// The file in each parent of the commit.
-    before: Vec<String>,
-    after: String,
+    pub(crate) before: Vec<String>,
+    pub(crate) after: String,
 }
 
 impl Passed {
