@@ -112,11 +112,14 @@ def row_error(row: str, acceptance: list[str], blockers: str) -> str | None:
     return None
 
 
+ANGLED_LINK = re.compile(r"<https?://[^\s<>]+>")
+
+
 def real_place(answer: str) -> bool:
     """False when the place of the answer is a placeholder or says that the answer is still to come."""
     from decision_lines import NOT_GIVEN, normal
 
-    place = answer.partition(",")[2]
+    place = ANGLED_LINK.sub("link", answer.partition(",")[2])
     return not (
         "<" in place or "todo" in normal(place).split() or NOT_GIVEN.search(place)
     )
