@@ -20,7 +20,7 @@ from fallow_report import (
     native_scanner_command,
     option,
 )
-from fallow_resolved import default_config, fallow_hits
+from fallow_resolved import Proof, default_config, fallow_hits
 from gate_config import Gate, Group
 from project_files import keep
 from project_setup import package_script_invocation
@@ -319,6 +319,16 @@ def ruff_gate_hits(
     ]
 
 
+def coverage_reports(groups: list[Group]) -> list[str]:
+    """The coverage reports that the tests gates of these groups write."""
+    return [
+        gate["report"]["coverage"]
+        for group in groups
+        for gate in group["checks"]
+        if gate.get("role") == "tests" and gate.get("report", {}).get("coverage")
+    ]
+
+
 def fallow_tasks(
     scope: Scope,
     defaults: Defaults,
@@ -330,12 +340,17 @@ def fallow_tasks(
     if invocation is None:
         return []
     children = nested_package_patterns(group, every, gate.get("role", ""))
-    reports = [
-        other["report"]["coverage"]
-        for other in group["checks"]
-        if other.get("role") == "tests" and other.get("report", {}).get("coverage")
+    configured = [
+        other
+        for other in every
+        if (other["path"], other.get("language"))
+        == (group["path"], group.get("language"))
     ]
-    proof = (reports, option(invocation, "--coverage"))
+    proof = (
+        coverage_reports([group]),
+        option(invocation, "--coverage"),
+        coverage_reports(configured or [group]),
+    )
     return [
         partial(
             fallow_gate_hits,
@@ -358,7 +373,7 @@ def fallow_gate_hits(
         frozenset[str],
         Gate,
         float,
-        tuple[list[str], str | None],
+        Proof,
     ],
     roots: frozenset[Path],
     defaults: Future[dict[str, object]],

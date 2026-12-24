@@ -116,6 +116,54 @@ def names_coverage(command: list[str], root: Path, directory: Path) -> bool:
     return found is None or invocation_coverage(found, root, directory)
 
 
+def reads_left_coverage(root: Path, group: Group, gate: Gate) -> bool:
+    """A script gate that runs Fallow on the coverage that a tests gate of its group writes; that tests gate is left to CI, so this one is too (#1478)."""
+    reports = [
+        other["report"]["coverage"]
+        for other in group["checks"]
+        if other.get("role") == "tests" and other.get("report", {}).get("coverage")
+    ]
+    if not reports or gate.get("report", {}).get("type") == "fallow":
+        return False
+    from command_words import launch
+    from fallow_resolved import written_coverage
+
+    directory = root / group["path"]
+    try:
+        found = launch(gate["command"], directory)
+    except ValueError:
+        # The gate stays here, and its own judge refuses the command.
+        return False
+    invocation = native_fallow_command(found[1]) if found else None
+    if invocation is None:
+        return False
+    flag = option(invocation, "--coverage")
+    if flag is None:
+        return invocation_coverage(invocation, root, directory)
+    return (directory / flag).resolve() in written_coverage(directory, reports)
+
+
+def leave_to_ci(groups: list[Group], root: Path | None) -> list[Group]:
+    """The groups without the gates that CI runs; one printed line names those gates."""
+    from gate_schedule import CI_LEAVES, leave_out, left_to_ci
+
+    kept, left = leave_out(
+        groups,
+        lambda group, gate: (
+            left_to_ci(gate)
+            or (root is not None and reads_left_coverage(root, group, gate))
+        ),
+    )
+    if owed := CI_LEAVES.owe(gate["name"] for _, gate in left):
+        print(
+            "Hard Eng: the full check is left to CI. These gates did not run here: "
+            f"{', '.join(owed)}. CI runs them on the PR. "
+            "Use --full to run them here.",
+            flush=True,
+        )
+    return kept
+
+
 def checked_fallow(
     path: Path, directory: Path, gate: Gate, command: list[str], failed: bool = False
 ) -> int:

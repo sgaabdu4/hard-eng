@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from conftest import init
+from conftest import git, init
 from fallow_resolved import proved_hits
 from gate_config import Gate, Group
 from gate_schedule import CI_LEAVES
@@ -17,7 +17,12 @@ ONLY = "Fallow may read only the coverage-final.json that a tests gate writes in
     ("value", "tracked", "in_run", "words"),
     [
         (MAP, False, True, None),
-        (MAP, False, False, "which a tests gate of this group writes, but not in this run"),
+        (
+            MAP,
+            False,
+            False,
+            "which a tests gate of this group writes, but not in this run",
+        ),
         (MAP, True, True, "which is tracked by Git"),
         (MAP, True, False, "which is tracked by Git"),
         ("other/coverage-final.json", False, False, ""),
@@ -27,14 +32,13 @@ ONLY = "Fallow may read only the coverage-final.json that a tests gate writes in
 def test_each_coverage_refusal_names_its_own_cause(
     tmp_path: Path, value: str, tracked: bool, in_run: bool, words: str | None
 ) -> None:
-    root = init(tmp_path / "repository")
+    root = tmp_path / "repository"
+    init(root)
     path = root / value
     path.parent.mkdir(parents=True)
     path.write_text("{}")
     if tracked:
-        import subprocess
-
-        subprocess.run(["git", "add", value], cwd=root, check=True)
+        git(root, "add", value)
     configured = ["coverage/lcov.info"]
     hits = proved_hits(
         {"health": {"coverage": value}},
