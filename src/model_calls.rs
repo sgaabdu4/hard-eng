@@ -93,6 +93,20 @@ const DART: [Kit; 4] = [
 ];
 /// With no import of a kit, these count when they also name a `model`.
 const BY_MODEL: &str = "chat.completions.create chat.completions.parse chat.completions.stream responses.create responses.parse responses.stream messages.create messages.parse messages.stream models.generateContent models.generateContentStream models.generate_content models.generate_content_stream";
+/// A text with one of these is the address of a request to a model.
+const ADDRESSES: [&str; 11] = [
+    "/chat/completions",
+    "api.openai.com/v1/responses",
+    "api.openai.com/v1/images/",
+    "api.openai.com/v1/audio/",
+    "api.anthropic.com/v1/messages",
+    ":generateContent",
+    ":streamGenerateContent",
+    "generativelanguage.googleapis.com/v1beta/interactions",
+    "router.huggingface.co",
+    "api-inference.huggingface.co",
+    "bedrock-runtime.",
+];
 
 struct Place {
     path: String,
@@ -159,12 +173,14 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
         _ => &WEB,
     };
     let mut parser = Parser::new();
-    let is_possible = kits.iter().any(|kit| {
-        kit.calls.split(' ').any(|call| {
-            let last = call.rsplit('.').next().unwrap_or(call);
-            text.contains(last)
-        })
-    });
+    let has_address = |text: &str| ADDRESSES.iter().any(|address| text.contains(address));
+    let is_possible = has_address(text)
+        || kits.iter().any(|kit| {
+            kit.calls.split(' ').any(|call| {
+                let last = call.rsplit('.').next().unwrap_or(call);
+                text.contains(last)
+            })
+        });
     if !is_possible || parser.set_language(&language.get_ts_language()).is_err() {
         return Vec::new();
     }
@@ -200,6 +216,14 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
             Some((source.lines_of(*call), name.to_owned()))
         })
         .collect();
+    let addresses = texts.iter().filter(|node| {
+        let text = source.of(**node);
+        has_address(text) && !text.contains(char::is_whitespace)
+    });
+    found.extend(addresses.map(|node| {
+        let request = request(*node);
+        (lines(request, request), "model address".to_owned())
+    }));
     if found.is_empty() {
         return found;
     }
@@ -210,6 +234,21 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
     // Of two that start at one line, the longer one comes first.
     found.sort_by_key(|(lines, what)| (*lines.start(), u32::MAX - *lines.end(), what == "text"));
     found
+}
+
+/// The outermost call around an address in one statement, which holds the body of the request too.
+fn request(address: Node<'_>) -> Node<'_> {
+    let parents = std::iter::successors(address.parent(), Node::parent);
+    parents
+        .take_while(|node| {
+            let kind = node.kind();
+            !["block", "body", "statement", "declaration", "definition"]
+                .iter()
+                .any(|end| kind.ends_with(end))
+        })
+        .filter(|node| matches!(node.kind(), "call_expression" | "call" | "new_expression"))
+        .last()
+        .unwrap_or(address)
 }
 
 struct Source<'a> {
@@ -245,10 +284,6 @@ impl<'a> Source<'a> {
         known: &mut Vec<String>,
         aliases: &mut BTreeMap<&'a str, &'a str>,
     ) {
-        let text = self.of(node);
-        if text.starts_with("import type") {
-            return;
-        }
         let mut waiting = vec![node];
         let module = node.child_by_field_name("module_name");
         while let Some(node) = waiting.pop() {
