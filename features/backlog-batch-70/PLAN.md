@@ -48,6 +48,7 @@ Deliverables: None
 - #1065, the release lookup in the check of which gates the release changed, for a mixed change whose gate lines grew: Later — coordinator — Authority: "Scope = user request + accepted constraints; preserve unrelated work." (AGENTS.md)
 - Brief, #1065, "tests/test_debt_change.py near 311 stays green": In scope — a mixed change makes no release lookup in the debt judge, and a pure update still stops on a network error
 - Independent review, "after a valid hotfix lands, the push run on main fails with HE-DEBT-SHRINK-ONLY": In scope — the push run on the default branch counts no pull request for a valid hotfix that landed
+- Second independent review, "a hotfix that counts no PR makes the later release PR red": In scope — a release that carries uncounted hotfixes or bumps of the shipping base counts no pull request
 - Decision, work stacked on a hotfix: In scope — work stacked on a hotfix is counted
 - Finding 8, "the debt lines name no base commit": In scope — the two debt lines name the base commit by its short ID and the count of its record
 
@@ -83,7 +84,9 @@ All else is as on the base, but for the stricter cases that Risks names.
 | adds a valid hotfix plan and has work stacked on it (see the Decision) | yes |
 | holds, edits, moves, copies or removes a hotfix plan of its branch point, or is the follow-up | yes |
 | brings a hotfix that the default branch already holds | yes |
-| the push run on the default branch, which is the shipping base, after one of the branches above landed | as that branch |
+| the push run on the default branch after one of the branches above landed | as that branch |
+| a release: each change is one that `origin/<shipping.base>` holds, with its record, no more lines and the same schedules as the base | no |
+| a release with work of its own, a grown line or a raised schedule | yes, or refused |
 
 | Failed gate | `adopt` in a later pull request | judge |
 | --- | --- | --- |
@@ -128,6 +131,12 @@ All else is as on the base, but for the stricter cases that Risks names.
 - [x] Regression: a mixed change makes no release lookup in the debt judge, and a pure update still stops on a network error (brief, #1065) → `tests/test_debt_false_stops.py::test_a_mixed_change_asks_for_no_release_in_the_debt_judge`; fixed file `.hooks/debt_change.py`
 - [x] Logic: a mixed change asks for no release in `update.check_scaffold_update`, already fixed by `f01b0e825` (#1065) → `tests/test_update_proof.py::test_a_mixed_change_asks_for_no_release`
 - [x] Regression: the two debt lines name the base commit by its short ID and the count of its record (brief, finding 8; #1846) → `tests/test_debt_false_stops.py::test_the_debt_lines_name_the_base_commit_and_its_count`; fixed files `.hooks/debt_schedule.py`, `.hooks/debt.py`
+- [x] Regression: a release that carries uncounted hotfixes or bumps of the shipping base counts no pull request (second independent review) → `tests/test_debt_false_stops.py::test_a_release_that_carries_uncounted_changes_counts_no_pr`; fixed files `.hooks/debt_schedule.py`, `.hooks/debt_change.py`
+- [x] Regression: the push run of a hotfix that landed on the default branch beside another shipping base counts no pull request (second independent review) → `tests/test_debt_false_stops.py::test_the_push_run_of_a_hotfix_that_landed_beside_develop_counts_no_pr`; fixed file `.hooks/plan_hotfix.py`
+- [x] Logic: a release with work of its own is counted (second independent review) → `tests/test_debt_false_stops.py::test_a_release_with_work_of_its_own_is_counted`
+- [x] Logic: a run for the shipping base still counts its pull request (second independent review) → `tests/test_debt_false_stops.py::test_a_run_for_the_integration_branch_still_counts_its_pr`
+- [x] Logic: a release with a grown line or a raised schedule is refused (second independent review) → `tests/test_debt_false_stops.py::test_a_release_with_more_debt_than_its_base_is_refused`
+- [x] Logic: a valid hotfix that raises a schedule is refused (second independent review) → `tests/test_debt_false_stops.py::test_a_valid_hotfix_that_raises_a_schedule_is_refused`
 
 ## Baseline + execution
 
@@ -152,7 +161,9 @@ Execution: One builder. Order: this plan, all red tests, the move, then one fix 
 - Limit: a gate that cannot run on this machine keeps its recorded lines, also when the finding is fixed. `adopt` must then run where the gate can run; the "Gate error" line says so.
 - Limit: a branch that adds back a landed hotfix plan which the default branch deleted reads as a new hotfix.
 - Limit: two valid hotfixes in separate commits of one branch are counted, because the second plan reads as work stacked on the first, as on the base.
-- Limit: when the shipping base is not the default branch, the push run of a hotfix that landed straight on the default branch counts a pull request, as on the base.
+- Limit: a release that carries an update with new recorded lines and then only uncounted pull requests is still refused, because its record grew.
+- Limit: after a squash or a merge that joined two edits of one file, the push run cannot tell the release from work of its own when the shipping base changed those files again, or when both branches had changed the file. It then counts a pull request. The run of the release pull request itself knows its head.
+- Limit: a local check, which names no target branch, takes the default branch as the target. When that is the shipping base, a local check of a release counts a pull request; CI knows the target.
 - Limit: in a mixed change whose gate lines grew, the check that asks which gates the release changed still reads the release. Its answer decides the verdict, and a network error there does not stop the check.
 - Limit: a hotfix that fixes a recorded finding changes `hard-eng.debt.json`, so its plan must name that file, as on the base.
 - Limit: a gate of another tool that stopped at its limit and printed lines is compared as on the base.
@@ -167,7 +178,7 @@ N/A — no screen changes.
 
 Result: Passed
 Evidence: On the final code, against `origin/develop` 5b263c2ec: the static and quick checks pass. The red proof is red for each of the 6 Regression rows, and `check_regressions` in the form that CI runs proves all 6. The changed test files pass. `hook_work.py` finds no more imports, file opens, process starts or regex compiles than the base. On the develop of the night before, 60ac003be, the test files that name a changed module gave 3,579 passed and 15 failed; the same 15 fail on plain develop on this machine: one of `tests/test_gate_speed.py`, one of `tests/test_release_deploys.py` and 13 of `tests/test_update_run_cost.py`. The rest shard passed there but for `source-freshness`, which got HTTP 403 from the registry on this machine.
-Repairs: each test of the two reviews was red before its fix. One expected value of this branch's own test was wrong and changed: the heading for a finding that only the report holds gives 1, the number in the record, and not 0.
+Repairs: each test of the two reviews was red before its fix. For the second independent review, 18 cases of the two release tests were red before the fix, and the near misses are refused after it. One expected value of this branch's own test was wrong and changed: the heading for a finding that only the report holds gives 1, the number in the record, and not 0.
 Judged agent case: Claude, a new Sonnet session that got only the rule text, judged by a new Opus session against a fixed list. The old text gave 1 of 4 points and the new text 4 of 4; the last wording gave 4 of 4 again.
 Codex: not tested. The maintainer decided on 24 December 2026 that changed rule text needs the Claude case only.
 Owed: the review through `challenge`, and CI with the whole test suite.

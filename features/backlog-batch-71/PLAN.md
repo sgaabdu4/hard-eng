@@ -86,7 +86,7 @@ Repair (#1614), for a Regression row that the rules of the base refuse, as the b
 | no | any | any | the verdict and the replay of the base |
 | yes | absent, or it names the test in a Regression row then or before | any | refused, as on the base |
 | yes | there, and never named the test in a Regression row | no | refused, as on the base |
-| yes | there, and never named the test in a Regression row | yes | passes; the replay runs on the parent of that later commit |
+| yes | there, and never named the test in a Regression row | yes | passes when the replay can run the test, and the replay runs on the parent of that later commit; else refused, as on the base |
 
 Moved test (#1586), for a Regression row whose test an own commit adds at the path of the row. Each fact alone decides when it is missing:
 
@@ -148,6 +148,7 @@ All else is exactly as on the base.
 - [x] Logic: a moved test whose text changes inside a string of several lines, or whose call goes on after its closing parenthesis, is a new test (fourth read, 1 and 2, #1586; the code is new in this branch, so no Regression row) → `tests/test_plan_order_repairs.py::test_a_changed_string_or_an_unread_call_is_a_new_test`
 - [x] Logic: an old Python file that keeps the test below an `if`, or that cannot be parsed, still holds it (fourth read, 3, #1586; no Regression row, as above) → `tests/test_plan_order_repairs.py::test_a_python_test_that_the_old_file_still_binds_is_a_new_test`
 - [x] Logic: the push path clears no repaired test beside a row whose test does not exist or whose case cannot be read (fourth read, 4, #1614; no Regression row, as above) → `tests/test_plan_order_repairs.py::test_the_push_path_refuses_a_row_that_the_full_check_cannot_read`
+- [x] Regression: a late row whose test no replay can run, such as a Deno or Vitest test, is no repair, in both order paths (review of the joined work, #1614) → `tests/test_plan_order_repairs.py::test_a_late_row_is_a_repair_only_when_the_replay_can_run_its_test`; fixed file `.hooks/plan_order_full.py`
 - [x] Compare: the order rule gives the same verdict on each tracked plan before and after, and the report gives the count → N/A — one comparison run of two trees; its count is in Verification
 - [x] new rule code goes in `.hooks/plan_order_full.py`, `.hooks/plan_order.py` gets the range helpers and the calls, and no file passes 1,000 lines → N/A — a line count and the file length check show it
 - [x] Cost: a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base → N/A — `hook_work.py --base origin/develop` measures it
@@ -165,10 +166,11 @@ Execution: One builder. Order: this plan, all red tests, then one fix commit for
 - Existing tests: `tests/test_plan_order.py`, `tests/test_plan_order_pin.py`, `tests/test_plan_order_join.py`, `tests/test_plan_order_release.py`, `tests/test_plan_order_gitlab_release.py`, `tests/test_independent_failures.py`, `tests/test_row_rule_invariants.py`, `tests/test_format_only_ui.py`, `tests/test_fold.py` and the `tests/test_regression_red*.py` files reach the changed functions. No expected value changes.
 - Other callers: `fold` calls `row_first_change` and `first_test_commit`; its decision says what it keeps apart.
 - Cost: the repair reads run only after a refusal. The moved-test rule reads the old plan text for a row whose test the branch adds; it reads files and commits only when the old plan names that test at another path.
-- Size: `.hooks/plan_order.py` has 991 lines, `.hooks/plan_order_full.py` 669, `.hooks/plan_features.py` 243, `.hooks/test_boundaries.py` 986 and `.hooks/py_test_boundaries.py` 735.
+- Size: `.hooks/plan_order.py` has 991 lines, `.hooks/plan_order_full.py` 699, `.hooks/plan_features.py` 243, `.hooks/test_boundaries.py` 986 and `.hooks/py_test_boundaries.py` 735.
 - Shared reach: the work on #1807 landed first; this branch is rebased on it, and the fix of #1549 was written again on its code.
 - Paths outside the project: none.
-- Limit: when a language has no replay on the machine that checks, the proof of a repair row is "owed", as for each row. The misuse is then caught only where the replay runs.
+- Limit: a late row whose tests gate has no replay, such as Deno or Vitest, is no repair, so that branch needs rebuilt history. The same holds when the package of the test has a second tests gate with no replay.
+- Limit: when a replayed language cannot run on the machine that checks, such as Swift without Xcode, the proof of a repair row is "owed", as for each row. The misuse is then caught only where the replay runs.
 - Limit: a JavaScript copy that the old file keeps as `test.skip`, with other title quotes or below a renamed `describe`, counts as gone from the old file.
 - Limit: a moved test with a template string or another string of several lines keeps its indentation, else it counts as new.
 - Limit: a moved test is compared by its own body. A changed fixture, helper, module constant or group around it does not make it new.
