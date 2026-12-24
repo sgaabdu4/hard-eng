@@ -66,9 +66,6 @@ impl Reader<'_> {
         for step in steps.and_then(Value::as_sequence).into_iter().flatten() {
             if let Some(run) = step.get("run").and_then(Value::as_str) {
                 let dir = folder(step.get("working-directory"), inherited);
-                if run.trim_start().starts_with("${{") {
-                    self.unknown(file);
-                }
                 let shell = step.get("shell").and_then(Value::as_str);
                 if shell.is_none_or(actions::is_posix) {
                     self.shell.run(run, dir, file, 0);
