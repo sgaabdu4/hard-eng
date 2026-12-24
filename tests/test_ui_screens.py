@@ -262,6 +262,26 @@ def test_a_pair_of_a_changed_page_cannot_name_another_page(
     assert problem is not None and f"{invoices}: no pair shows /invoices" in problem
 
 
+def test_a_screen_that_a_pair_names_beside_another_proves_none_of_its_parts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    files = {
+        "src/OrdersPage.tsx": CARD,
+        "src/InvoicesPage.tsx": 'import { Row } from "./row";\n' + CARD,
+        "src/row.tsx": CARD,
+    }
+    pair = ("orders", "/orders", "/orders, shows src/OrdersPage.tsx")
+    both = (*pair[:2], f"{pair[2]} and src/InvoicesPage.tsx")
+    for name, taken in (("one", pair), ("both", both)):
+        root = unchanged_branch(
+            tmp_path / name, monkeypatch, tuple(files), (taken,), files
+        )
+        problem = refusal(root)
+        assert problem is not None and "OrdersPage.tsx:" not in problem
+        assert "src/InvoicesPage.tsx: its route cannot be read" in problem
+        assert "src/row.tsx: its route cannot be read" in problem
+
+
 def test_a_deleted_screen_asks_for_no_pair(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
