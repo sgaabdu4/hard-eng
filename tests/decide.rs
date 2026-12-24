@@ -1778,8 +1778,12 @@ fn answered(case: &Case, question: &Value, words: &str) -> Result<(), Box<dyn Er
 }
 
 fn skip_question(scope: &str, kind: &str, labels: [&str; 2]) -> Value {
+    act_question("merge-without-review", scope, kind, labels)
+}
+
+fn act_question(act: &str, scope: &str, kind: &str, labels: [&str; 2]) -> Value {
     json!({
-        "act": "merge-without-review",
+        "act": act,
         "scope": scope,
         "question": format!("Merge the tree {scope} with no review?"),
         "options": [
@@ -2620,5 +2624,69 @@ fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
         answer.out,
         answer.err
     );
+    Ok(())
+}
+
+const EVAL: &str = r#"{"schema_version":1,"feature":"prices","model":"a","files":["packages/shared/src/money.ts"],"score":"bun score.ts","floors":{"test_per_1000":{"least":900}}}"#;
+
+/// A pull request with a small change of a file that an eval lists. `measured` runs the eval on the change.
+fn with_eval(name: &str, measured: bool) -> Result<Case, Box<dyn Error>> {
+    let case = case_from(repo(name, false)?, "", |repo| {
+        repo.append("packages/shared/src/money.ts", ADDITION)?;
+        write_all(repo, &[("evals/prices/hard-eng-eval.json", EVAL)])?;
+        if !measured {
+            return Ok(());
+        }
+        let said = hard_eng(&repo.root, &["eval", "--feature", "prices"])?;
+        let said = text(&said.stdout);
+        let digest = said.split_whitespace().find(|word| word.len() == 64);
+        let cases: BTreeMap<String, Value> = (1..=40)
+            .map(|case| (format!("case-{case}"), json!({"of": 4, "runs": [4, 4, 4]})))
+            .collect();
+        let marks = json!({"digest": digest, "cases": cases, "measured": {}});
+        let file = repo.root.with_file_name("marks.json");
+        fs::write(&file, marks.to_string())?;
+        let file = hard_eng::git::path_text(&file)?;
+        let words = ["eval", "--feature", "prices", "--marks", file];
+        let taken = hard_eng(&repo.root, &words)?;
+        assert!(taken.status.success(), "{taken:?}");
+        Ok(())
+    })?;
+    let base = &case.repo.base;
+    git(&case.repo.root, &["checkout", "-q", "--detach", base])?;
+    case.review("[]")?;
+    Ok(case)
+}
+
+#[test]
+fn a_measured_feature_lands_and_a_later_small_change_of_its_file_is_stale()
+-> Result<(), Box<dyn Error>> {
+    let case = with_eval("decide-eval", true)?;
+    judged(&case)?.allows("Eval: prices: held-out score 1000 of 1000 checks");
+    git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
+    case.repo.append("packages/shared/src/money.ts", "\n")?;
+    let mut case = case.with_commit(&["-m", "small"])?;
+    git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
+    case.review("[]")?;
+    case.jobs = job_names_in(&case.project, &case.repo.base)?;
+    let answer = judged(&case)?;
+    let line = answer.line("eval-stale: ")?;
+    assert!(line.contains("packages/shared/src/money.ts"), "{line}");
+    Ok(())
+}
+
+#[test]
+fn only_a_yes_of_the_person_for_this_tree_and_act_stands_in_for_an_eval()
+-> Result<(), Box<dyn Error>> {
+    let case = with_eval("decide-eval-person", false)?;
+    judged(&case)?.line("eval-stale: ")?;
+    let labels = ["Yes", "No"];
+    answered(&case, &skip_question(&case.tree, "act", labels), "yes")?;
+    judged(&case)?.line("eval-stale: ")?;
+    let act = |scope: &str| act_question("merge-without-eval", scope, "act", labels);
+    answered(&case, &act(&case.repo.base), "yes")?;
+    judged(&case)?.line("eval-stale: ")?;
+    answered(&case, &act(&case.tree), "yes")?;
+    judged(&case)?.allows("Eval: eval-stale; the person said \"yes\" to merge-without-eval");
     Ok(())
 }
