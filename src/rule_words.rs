@@ -67,7 +67,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "no-local-backend",
-        "no CI job starts this local backend. Add a step that runs `hard-eng stack -- <your test command>`",
+        "no CI job starts this local backend. Add a step that runs `hard-eng stack -- <your test command>`. For Supabase `supabase start` counts too, and `supabase db start` does not",
     ),
     (
         "pbt-guards",

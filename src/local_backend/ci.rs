@@ -111,7 +111,8 @@ impl Reader<'_> {
         };
         let shared = run_default(&workflow, &Some(String::new()));
         let jobs = workflow.get("jobs").and_then(Value::as_mapping);
-        for (_, job) in jobs.into_iter().flatten() {
+        for (name, job) in jobs.into_iter().flatten() {
+            self.shell.begin_job();
             let called = job.get("uses").and_then(Value::as_str);
             // A workflow of this repository is read as a file of its own.
             if called.is_some_and(|called| !called.starts_with("./")) {
@@ -119,6 +120,7 @@ impl Reader<'_> {
             }
             let dir = run_default(job, &shared);
             self.steps(job.get("steps"), &dir, path, 0);
+            self.shell.end_job(name.as_str().unwrap_or_default(), path);
         }
     }
 
@@ -238,8 +240,10 @@ impl Reader<'_> {
             for part in before.into_iter().chain([script]) {
                 self.lines(&all, part, 0, &mut lines);
             }
+            self.shell.begin_job();
             self.shell
                 .run(&lines.join("\n"), Some(String::new()), PIPELINE, 0);
+            self.shell.end_job(&name, PIPELINE);
         }
     }
 }
@@ -260,5 +264,6 @@ pub(crate) fn started(top: &Path, files: &[String]) -> Started {
     if files.iter().any(|path| path == PIPELINE) {
         reader.pipeline();
     }
+    reader.shell.started.read = reader.shell.sources;
     reader.shell.started
 }

@@ -1,4 +1,5 @@
 //! Which backend a shell text starts, followed through the scripts of the repository.
+use super::named;
 use super::paths::{self, join};
 use super::runners;
 use crate::git;
@@ -26,12 +27,23 @@ const SHELLS: [&str; 6] = [".", "bash", "dash", "sh", "source", "zsh"];
 const RUNTIMES: [&str; 7] = [
     "deno", "node", "python", "python3", "ruby", "ts-node", "tsx",
 ];
+/// Runners of a program in a Python environment, and their flags with a value.
+const ENVIRONMENTS: [&str; 5] = ["pdm", "pipenv", "poetry", "rye", "uv"];
+const ENVIRONMENT_VALUES: [&str; 7] = [
+    "--directory",
+    "--env-file",
+    "--extra",
+    "--group",
+    "--project",
+    "--python",
+    "--with",
+];
 /// The build tools write these, and they run only Gradle and Maven.
 const BUILD_WRAPPERS: [&str; 2] = ["gradlew", "mvnw"];
 const RUNTIME_VALUES: [&str; 5] = ["--env-file", "--import", "--loader", "--require", "-r"];
 /// How `concurrently` and the like name a package script.
 const SCRIPT_PREFIXES: [&str; 4] = ["bun:", "npm:", "pnpm:", "yarn:"];
-const SUPABASE_VALUES: [&str; 10] = [
+pub(super) const SUPABASE_VALUES: [&str; 10] = [
     "--agent",
     "--dns-resolver",
     "--log-level",
@@ -52,7 +64,7 @@ const DOCKER_VALUES: [&str; 7] = [
     "-c",
     "-l",
 ];
-const COMPOSE_VALUES: [&str; 10] = [
+pub(super) const COMPOSE_VALUES: [&str; 10] = [
     "--ansi",
     "--env-file",
     "--file",
@@ -75,6 +87,14 @@ pub(crate) struct Started {
     pub unknown: BTreeSet<String>,
     /// True when a file that is not read as commands names a start.
     pub named: bool,
+    /// Shell files that were read as commands.
+    pub reached: BTreeSet<String>,
+    /// Files that were read as sources or task files.
+    pub read: BTreeSet<String>,
+    /// True when the job can reach a file of the project.
+    pub runs: bool,
+    /// The jobs that can, by name.
+    pub jobs: Vec<String>,
 }
 
 /// The place of the first word that is no flag and no value of one.
@@ -180,6 +200,18 @@ impl<'a> Shell<'a> {
         }
     }
 
+    pub(super) fn begin_job(&mut self) {
+        // Each job is read in full, so that the same step of two jobs counts for both.
+        self.seen.clear();
+        self.started.runs = false;
+    }
+
+    pub(super) fn end_job(&mut self, job: &str, file: &str) {
+        if self.started.runs {
+            self.started.jobs.push(format!("the job {job} of {file}"));
+        }
+    }
+
     pub(super) fn has(&self, path: &str) -> bool {
         self.known.contains(path)
     }
@@ -226,6 +258,7 @@ impl<'a> Shell<'a> {
         let name = first.rsplit('/').next().unwrap_or(first);
         let name = name.split('@').next().unwrap_or(name);
         let verb = rest.first().map_or("", String::as_str);
+        self.started.runs |= named::can_reach(name, rest);
         match name {
             "cd" | "pushd" => {
                 if let Some(to) = from_operand(rest, &[]).first() {
@@ -257,7 +290,12 @@ impl<'a> Shell<'a> {
                     self.package("pnpm", &words, dir, file, depth + 1);
                 }
             }
-            "nx" | "lerna" => self.unknown(file),
+            "nx" | "lerna" | "wireit" => self.unknown(file),
+            name if ENVIRONMENTS.contains(&name) && verb == "run" => {
+                let after = rest.get(1..).unwrap_or_default();
+                let after = from_operand(after, &ENVIRONMENT_VALUES);
+                self.program(after, dir, file, depth);
+            }
             "hard-eng" if verb == "stack" => {
                 let mut own = rest.iter().take_while(|word| *word != "--");
                 if !own.any(|word| word == "--stop") {
@@ -286,7 +324,7 @@ impl<'a> Shell<'a> {
             "deno" if verb == "task" => self.tasks(name, rest, dir, file, depth),
             "bun" | "npm" | "pnpm" | "yarn" => self.package(name, rest, dir, file, depth),
             "make" | "just" | "task" => self.tasks(name, rest, dir, file, depth),
-            "mise" if verb == "run" => self.tasks(name, rest, dir, file, depth),
+            "mise" if matches!(verb, "r" | "run") => self.tasks("mise", rest, dir, file, depth),
             name if SHELLS.contains(&name) => match shell_operand(rest) {
                 Ok(Some(path)) => self.file(path, dir, file, depth),
                 // A text given with -c is already among the programs.
@@ -300,7 +338,7 @@ impl<'a> Shell<'a> {
             _ if first.contains('/') || SCRIPT_FILES.iter().any(|end| first.ends_with(end)) => {
                 self.file(first, dir, file, depth);
             }
-            _ => {}
+            _ => self.unread_program(name, words, file),
         }
     }
 
@@ -353,7 +391,11 @@ impl<'a> Shell<'a> {
     fn file(&mut self, path: &str, dir: &Option<String>, from: &str, depth: u32) {
         let base = split(path).1;
         let is_others = path.split('/').any(|part| part == "node_modules");
-        if paths::is_outside(path) || is_others || BUILD_WRAPPERS.contains(&base) {
+        if paths::is_outside(path) || is_others {
+            return;
+        }
+        self.started.runs = true;
+        if BUILD_WRAPPERS.contains(&base) {
             return;
         }
         let Some(full) = dir.as_ref().and_then(|dir| join(dir, path)) else {
@@ -392,6 +434,7 @@ impl<'a> Shell<'a> {
             return;
         };
         if is_shell(path, &text) {
+            self.started.reached.insert(path.to_owned());
             let text = paths::with_own_folder(&text, path);
             self.run(&text, dir.clone(), path, depth + 1);
         } else {
