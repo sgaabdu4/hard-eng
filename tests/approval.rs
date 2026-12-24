@@ -16,7 +16,9 @@ fn text(bytes: &[u8]) -> Result<String, Box<dyn Error>> {
 }
 
 fn git(root: &Path, args: &[&str]) -> Tested {
-    let out = Command::new("git").current_dir(root).args(args).output()?;
+    let out = hard_eng::work::tool_command(Path::new("git"), root)
+        .args(args)
+        .output()?;
     assert!(out.status.success(), "{}", text(&out.stderr)?);
     Ok(())
 }

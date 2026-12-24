@@ -288,10 +288,8 @@ fn a_folder_with_the_name_of_a_build_a_link_and_a_short_history_are_no_fault() -
     let root = project.folder.path();
     std::os::unix::fs::symlink("index.ts", root.join("packages/shared/src/link.ts"))?;
     let git = |folder: &Path, words: &[&str]| -> Fine {
-        let mut command = Command::new("git");
-        command
-            .current_dir(folder)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t"]);
+        let mut command = hard_eng::work::tool_command(Path::new("git"), folder);
+        command.args(["-c", "user.name=t", "-c", "user.email=t@t"]);
         assert!(command.args(words).status()?.success(), "{words:?}");
         Ok(())
     };
@@ -301,8 +299,7 @@ fn a_folder_with_the_name_of_a_build_a_link_and_a_short_history_are_no_fault() -
     git(root, &["commit", "-q", "-m", "one"])?;
     git(root, &["commit", "-q", "--allow-empty", "-m", "two"])?;
     let first = root.join(".git/HEAD");
-    let head = Command::new("git")
-        .current_dir(root)
+    let head = hard_eng::work::tool_command(Path::new("git"), root)
         .args(["rev-parse", "HEAD"])
         .output()?;
     assert!(first.is_file());
