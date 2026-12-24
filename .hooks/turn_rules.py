@@ -438,7 +438,7 @@ def own_since(root: Path, base: str, start: str) -> list[str]:
     from plans import default_branch_point
 
     point = default_branch_point(root)
-    listing = ["log", "--format=", "--name-only", "--full-history", base]
+    listing = ["log", "--format=", "--name-only", base]
     known = ["--not", start, *([point] if point else [])]
     return keep(
         "listings",

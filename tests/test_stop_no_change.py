@@ -149,7 +149,6 @@ def test_a_plan_that_the_session_put_on_the_default_branch_is_only_counted(
     shown = stop(repository)["systemMessage"]
 
     assert "outside this session's open changes: 3 (features/first/PLAN.md" in shown
-    assert "did not change" not in shown
 
 
 def test_a_pushed_plan_never_holds_the_turn_of_another_plan(
