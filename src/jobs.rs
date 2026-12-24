@@ -46,36 +46,17 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     ))
 }
 
-// The engine reads every file that the lint job reads. A rules job for another file comes from its key, see owed.rs.
-pub(crate) fn selected(
-    has_lintable: bool,
-    has_tests: bool,
-    has_changed_source: bool,
-) -> Vec<Expected> {
-    listed(has_lintable, has_lintable, has_tests, has_changed_source)
-}
-
 pub(crate) fn planned(
     has_lintable: bool,
     has_tests: bool,
     has_changed_source: bool,
     changes: &[Change],
 ) -> Vec<Expected> {
-    let ruled = own_rules::reads(changes);
-    listed(has_lintable, ruled, has_tests, has_changed_source)
-}
-
-fn listed(
-    has_lintable: bool,
-    has_ruled: bool,
-    has_tests: bool,
-    has_changed_source: bool,
-) -> Vec<Expected> {
     let wanted = [
         (FORMAT, has_lintable),
         (LINT, has_lintable),
         (SWITCH_OFFS, true),
-        (OWN_RULES, has_ruled),
+        (OWN_RULES, own_rules::reads(changes)),
         (TYPES, true),
         (TEST, has_tests),
         (COVERED, has_changed_source),
