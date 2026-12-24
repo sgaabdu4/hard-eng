@@ -9,7 +9,7 @@ from ui_capture import PRESS_STYLE, WIDTHS, capture
 
 INPUT = "height:44px;font-size:16px;box-sizing:border-box;width:100%"
 META = "color:#55565c;font-size:14px;margin:0"
-WRAP = "position:relative;width:320px"
+WRAP = "position:relative;width:280px"
 OVERLAY = "position:absolute;right:0;top:0;min-width:44px;height:44px;border:0;background:none"
 PLAIN_BUTTON = "min-width:44px;min-height:44px;font-size:16px"
 ICON = "<svg aria-hidden=true width=20 height=20><circle cx=10 cy=10 r=5 /></svg>"
@@ -239,7 +239,7 @@ def test_a_search_icon_drawn_by_the_wrapper_counts_as_inside_the_field(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:
     body = (
-        "<style>.w{position:relative;width:320px}.w::before{content:'\\\\1F50D';"
+        "<style>.w{position:relative;width:280px}.w::before{content:'\\\\1F50D';"
         "position:absolute;left:12px;top:10px}</style>"
         f"<div class=w><input type=search aria-label=Find style='{INPUT};padding-left:40px'></div>"
     )
