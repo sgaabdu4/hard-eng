@@ -225,6 +225,25 @@ fn a_start_behind_a_tool_that_runs_other_commands_counts() -> Tested {
 }
 
 #[test]
+fn a_file_that_only_pins_or_names_the_backend_starts_nothing() -> Tested {
+    let project = Project::new("backend-mentions", &SUPABASE)?;
+    project.write(
+        "mise.toml",
+        "[tools]\n\"aqua:supabase/cli\" = \"2.1.0\"\n[tasks.web]\nrun = \"bun run start\"\n",
+    )?;
+    project.write(
+        "playwright.config.ts",
+        "import { supabase } from \"./client\";\nexport default { webServer: { command: \"bun run start\" } };\n",
+    )?;
+    for run in ["mise install", "mise run web", "bunx playwright test"] {
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        assert_eq!(ran.found(), [MISSING], "{run:?}:\n{}", ran.said);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_change_of_an_included_pipeline_file_is_a_change_of_the_ci() -> Tested {
     let mut project = Project::new("backend-include", &SUPABASE)?;
     project.write(".gitlab-ci.yml", "include:\n  - local: /ci/e2e.yml\n")?;
