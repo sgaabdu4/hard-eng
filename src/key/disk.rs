@@ -12,6 +12,7 @@ mod settings;
 pub(crate) use settings::{Packages, Verdicts, refuses_all};
 
 const FILE_BATCH: usize = 256;
+const READS: usize = 20;
 
 pub(crate) struct Disk {
     pub(super) digest: String,
@@ -54,6 +55,15 @@ impl Stat {
             device: m.dev(),
             mode: m.mode() & MODE_BITS,
         })
+    }
+
+    /// The same file, of which only the ctime moved.
+    fn is_linked_copy_of(&self, old: &Self) -> bool {
+        self.size == old.size
+            && self.mtime == old.mtime
+            && self.inode == old.inode
+            && self.device == old.device
+            && self.mode == old.mode
     }
 
     fn stable(&self, written: i64) -> bool {
@@ -148,6 +158,31 @@ impl Index {
     }
 }
 
+/// An install elsewhere that links to the same file moves its ctime and nothing else, so equal bytes settle it.
+fn settled(path: &str, file: &Path, mut stat: Stat) -> Result<(String, Stat), Unnamed> {
+    let digest = || {
+        fs::read(file)
+            .map(|bytes| sha256_hex(&bytes))
+            .map_err(|e| unnamed(format!("{path} cannot be read: {e}")))
+    };
+    let mut value = digest()?;
+    for _ in 0..READS {
+        let now = Stat::read(file)?;
+        if now == stat {
+            return Ok((value, stat));
+        }
+        if !now.is_linked_copy_of(&stat) {
+            break;
+        }
+        let again = digest()?;
+        if again != value {
+            break;
+        }
+        (value, stat) = (again, now);
+    }
+    Err(Repair::Changed.refuse(format!("{path} changed while reading")))
+}
+
 impl Entry {
     fn needs_stat(&self) -> bool {
         self.stat.is_none() && self.value.is_empty()
@@ -162,7 +197,7 @@ impl Entry {
             return Ok(false);
         }
         let file = root.join(&self.path);
-        let stat = match self.stat.take() {
+        let mut stat = match self.stat.take() {
             Some(stat) => stat,
             None => Stat::read(&file)?,
         };
@@ -182,12 +217,7 @@ impl Entry {
         if let Some(entry) = previous.filter(|_| reused) {
             self.value.clone_from(&entry.value);
         } else {
-            let bytes = fs::read(&file)
-                .map_err(|e| unnamed(format!("{} cannot be read: {e}", self.path)))?;
-            if Stat::read(&file)? != stat {
-                return Err(Repair::Changed.refuse(format!("{} changed while reading", self.path)));
-            }
-            self.value = sha256_hex(&bytes);
+            (self.value, stat) = settled(&self.path, &file, stat)?;
         }
         self.stat = Some(stat);
         Ok(!reused)
@@ -799,6 +829,31 @@ mod tests {
             fs::write(&file, "new")?;
             fs::File::open(file)?.set_modified(std::time::UNIX_EPOCH)
         })
+    }
+
+    #[test]
+    fn a_file_whose_ctime_alone_moves_is_read_and_one_with_another_time_or_size_is_refused()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("linked-copy")?;
+        let file = folder.path().join("one");
+        fs::write(&file, "one")?;
+        let before = || Stat::read(&file).map_err(|error| error.0);
+        let mut linked = before()?;
+        linked.ctime.1 ^= 1;
+        let (value, now) = super::settled("one", &file, linked).map_err(|error| error.0)?;
+        assert_eq!((value, now), (super::sha256_hex(b"one"), before()?));
+        for change in [
+            |stat: &mut Stat| stat.mtime.1 ^= 1,
+            |stat: &mut Stat| stat.size += 1,
+            |stat: &mut Stat| stat.inode += 1,
+            |stat: &mut Stat| stat.mode ^= 1,
+        ] {
+            let mut other = before()?;
+            change(&mut other);
+            let why = super::settled("one", &file, other).err().ok_or("read")?;
+            assert_eq!(why.0, "one changed while reading");
+        }
+        Ok(())
     }
 
     #[test]
