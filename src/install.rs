@@ -109,6 +109,12 @@ impl fmt::Display for Outcome {
             write!(f, "hard-eng install: unchanged")?;
         } else {
             write!(f, "hard-eng install: wrote {}", self.written.join(", "))?;
+            if self.written.iter().any(|name| !name.starts_with(".git/")) {
+                write!(
+                    f,
+                    "\nCommit the files that it wrote, so that each clone and each worktree has them."
+                )?;
+            }
             if !self.note.is_empty() {
                 write!(f, "\n{}", self.note)?;
             }
