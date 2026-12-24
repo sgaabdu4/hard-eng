@@ -61,15 +61,15 @@ A look record counts when no newer record read all the images that it read. When
 
 ## Acceptance + steps
 
-- [ ] Regression: the base comparison names the problems of every screen (#1513, comment, item 1) → `tests/test_one_refusal_rest.py::test_the_base_comparison_names_every_screen`; fix in `.hooks/ui_regress.py`
-- [ ] Regression: each look record that counts is named with its problem (#1513, comment, item 2) → `tests/test_one_refusal_rest.py::test_each_look_record_that_counts_is_named`; fix in `.hooks/local_ui_proof.py`
-- [ ] Regression: a capture error does not stop the other route groups (#1513, comment, item 3) → `tests/test_one_refusal_rest.py::test_a_capture_error_does_not_stop_the_other_groups`; fix in `.hooks/look_prepare.py`
-- [ ] Regression: the unchanged pair names every problem of a width and both bad links (#1513, comment, item 4) → `tests/test_one_refusal_rest.py::test_the_unchanged_pair_names_every_problem_of_a_width`, `tests/test_one_refusal_rest.py::test_the_unchanged_pair_names_both_bad_links`; fix in `.hooks/ui_unchanged.py`
-- [ ] Regression: each plan and each Flutter screen is named with its problem (#1513, comment, item 5) → `tests/test_one_refusal_rest.py::test_each_plan_that_does_not_fit_its_files_is_named`, `tests/test_one_refusal_rest.py::test_each_flutter_screen_without_its_guideline_test_is_named`; fix in `.hooks/ui_plan_owner.py`, `.hooks/flutter_screens.py`, `.hooks/ui_needs.py`
-- [ ] Regression: ship names the measured problems and the drift together (#1513, comment, item 6) → `tests/test_one_refusal_rest.py::test_ship_names_the_measured_problems_and_the_drift`; fix in `.hooks/ui_proof.py`
-- [ ] Logic: one problem keeps its text (#1513, comment, "byte for byte") → `tests/test_one_refusal_rest.py::test_one_problem_keeps_its_text`
-- [ ] Regression: a local check of a release head skips the three kinds of local plan proof and says why (#1465, Suggestion) → `tests/test_release_local_proof.py::test_a_release_head_needs_no_local_plan_proof`; fix in `.hooks/ship_record.py`, `.hooks/local_ui_proof.py`, `.hooks/real_service.py`, `.hooks/plan_order.py`
-- [ ] Logic: an ordinary branch, a dirty checkout and a hotfix still need the proof (#1465, start message) → `tests/test_release_local_proof.py::test_other_heads_still_need_the_local_plan_proof`
+- [x] Regression: the base comparison names the problems of every screen (#1513, comment, item 1) → `tests/test_one_refusal_rest.py::test_the_base_comparison_names_every_screen`; fix in `.hooks/ui_regress.py`
+- [x] Regression: each look record that counts is named with its problem (#1513, comment, item 2) → `tests/test_one_refusal_rest.py::test_each_look_record_that_counts_is_named`; fix in `.hooks/local_ui_proof.py`
+- [x] Regression: a capture error does not stop the other route groups (#1513, comment, item 3) → `tests/test_one_refusal_rest.py::test_a_capture_error_does_not_stop_the_other_groups`; fix in `.hooks/look_prepare.py`
+- [x] Regression: the unchanged pair names every problem of a width and both bad links (#1513, comment, item 4) → `tests/test_one_refusal_rest.py::test_the_unchanged_pair_names_every_problem_of_a_width`, `tests/test_one_refusal_rest.py::test_the_unchanged_pair_names_both_bad_links`; fix in `.hooks/ui_unchanged.py`
+- [x] Regression: each plan and each Flutter screen is named with its problem (#1513, comment, item 5) → `tests/test_one_refusal_rest.py::test_each_plan_that_does_not_fit_its_files_is_named`, `tests/test_one_refusal_rest.py::test_each_flutter_screen_without_its_guideline_test_is_named`; fix in `.hooks/ui_plan_owner.py`, `.hooks/flutter_screens.py`, `.hooks/ui_needs.py`
+- [x] Regression: ship names the measured problems and the drift together (#1513, comment, item 6) → `tests/test_one_refusal_rest.py::test_ship_names_the_measured_problems_and_the_drift`; fix in `.hooks/ui_proof.py`
+- [x] Logic: one problem keeps its text (#1513, comment, "byte for byte") → `tests/test_one_refusal_rest.py::test_one_problem_keeps_its_text`
+- [x] Regression: a local check of a release head skips the three kinds of local plan proof and says why (#1465, Suggestion) → `tests/test_release_local_proof.py::test_a_release_head_needs_no_local_plan_proof`; fix in `.hooks/ship_record.py`, `.hooks/local_ui_proof.py`, `.hooks/real_service.py`, `.hooks/plan_order.py`
+- [x] Logic: an ordinary branch, a dirty checkout and a hotfix still need the proof (#1465, start message) → `tests/test_release_local_proof.py::test_other_heads_still_need_the_local_plan_proof`
 
 ## Baseline + execution
 
@@ -91,12 +91,14 @@ N/A — no screen changes; only the text and the reach of check results.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: On 24 Dec 2026: `tests/test_one_refusal_rest.py` gave 11 failed and 2 passed before the fixes, and 13 passed after them. `tests/test_release_local_proof.py` gave 2 failed and 8 passed before, and 10 passed after. The files that name a changed function gave 1,293 passed and 2 failed; both, in `tests/test_push_text_checks.py`, count the commits of a clone and fail on the unchanged base too. After the last edit, ten of these files gave 312 passed. The nine tests of the `Regression:` rows failed on the tree before their fix, and the order check printed `None`.
+`hook_work.py` found no more work than the base for the Stop and pre-push entries, with the CPU time inside its band.
+Checks: `check --static` passed with 5 gates. The quick check passed except `source-freshness`, which this machine refuses with HTTP 403.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service is called.
 AI calls: N/A — no model call.
-Retro: Pending
+Retro: Two faults on the base branch, each with a failing test now: a reader that returns at its first problem (#1513) → `tests/test_one_refusal_rest.py`; a local check with no release case (#1465) → `tests/test_release_local_proof.py`. No new rule or check is needed.
 
 Delivery target: Merge
 Delivery: Pending — the coordinator pushes the branch, opens the PR, runs the ship stages and lands it.
