@@ -259,7 +259,7 @@ impl Loaded {
 
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
-    crate::project::Project::base_branch(&root)
+    let named = crate::project::Project::base_branch(&root)
         .map_err(|error| CheckError(format!("{error}. Next step: correct hard-eng.json.")))?;
     let git::Compared {
         asked: asked_base,
@@ -267,7 +267,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         has_commits,
     } = git::compared(&root, base)?;
     let (working, passed) = std::thread::scope(|scope| {
-        let passed = has_commits.then(|| scope.spawn(|| git::passed(&root, &base)));
+        let passed =
+            has_commits.then(|| scope.spawn(|| git::passed(&root, &base, named.as_deref())));
         let working = git::Working::read(&root, &base);
         (working, passed.map_or_else(|| Ok(Vec::new()), git::joined))
     });

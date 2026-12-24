@@ -507,7 +507,9 @@ fn places(
 fn named_in(rule: &str, commit: Option<&str>) -> String {
     match commit.map(|commit| commit.get(..12).unwrap_or(commit)) {
         Some(commit) => {
-            format!("{rule} in commit {commit}, which a push still sends: rewrite that commit")
+            format!(
+                "{rule} in commit {commit}, which a push still sends: rewrite that commit. If other people build on its branch, name the branch as `base_branch` in hard-eng.json"
+            )
         }
         None => rule.to_owned(),
     }
@@ -767,7 +769,10 @@ fn copy_changes(
         for bytes in std::iter::once(content).chain(members) {
             let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
             here.extend(database_addresses(path, &text, lines.as_ref()));
-            here.extend(private_texts(path, &text, lines.as_ref()));
+            // Such a text is no secret, so it is not worth a new history.
+            if commit.is_none() {
+                here.extend(private_texts(path, &text, lines.as_ref()));
+            }
             let copy = read_as_is(&text);
             let file = File {
                 path: path.to_owned(),
