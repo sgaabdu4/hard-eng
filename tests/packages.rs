@@ -935,6 +935,86 @@ fn a_young_version_that_leaves_a_known_fault_behind_passes() -> Result<(), Box<d
     Ok(())
 }
 
+/// The recorded report with one more advisory for minimist.
+fn with_advisory(advisory: &Value) -> Result<Value, Box<dyn Error>> {
+    let mut report: Value = serde_json::from_str(FOUND)?;
+    report_of(&mut report, "minimist").ok_or("no minimist")?["vulnerabilities"]
+        .as_array_mut()
+        .ok_or("no advisories")?
+        .push(advisory.clone());
+    Ok(report)
+}
+
+#[test]
+fn a_young_version_passes_only_when_each_version_that_it_replaces_was_faulty()
+-> Result<(), Box<dyn Error>> {
+    let project = Project::new("packages-fix-several")?;
+    project.serve("the list")?;
+    project.refresh(PUBLISHED_SECONDS + DAY)?;
+    let fault = report_of(&mut serde_json::from_str(FOUND)?, "minimist")
+        .ok_or("no minimist")?
+        .clone();
+    let side = |versions: &[(&str, bool)]| {
+        let entries: Vec<String> = versions
+            .iter()
+            .map(|(version, _)| entry(version, "minimist", version))
+            .collect();
+        let packages: Vec<Value> = versions
+            .iter()
+            .map(|(version, is_faulty)| {
+                let mut one = fault.clone();
+                one["package"]["version"] = json!(version);
+                if !is_faulty {
+                    forget(&mut one);
+                }
+                one
+            })
+            .collect();
+        let is_faulty = versions.iter().any(|(_, is_faulty)| *is_faulty);
+        let report = json!({ "results": [{ "packages": packages }] });
+        (lock_of(&entries), report.to_string(), u8::from(is_faulty))
+    };
+    let young = |base: &[(&str, bool)], head: &[(&str, bool)]| {
+        let (base, report, exit) = side(base);
+        project.write(".fake/elsewhere.json", &report)?;
+        project.write(".fake/elsewhere.exit", &exit.to_string())?;
+        for (version, _) in head {
+            let published = info("minimist", version, PUBLISHED);
+            project.write(&format!(".fake/minimist@{version}.json"), &published)?;
+        }
+        let (head, report, exit) = side(head);
+        project.write("bun.lock", &head)?;
+        project.write(".fake/report.json", &report)?;
+        project.write(".fake/report.exit", &exit.to_string())?;
+        let checked = project.young(Some(&base), after(DAY));
+        assert!(checked.unproved.is_empty(), "{checked:?}");
+        let found = checked.found.into_iter().map(|one| one.version);
+        Ok::<Vec<String>, Box<dyn Error>>(found.collect())
+    };
+    let (faulty, clean) = (("1.2.0", true), ("1.2.8", false));
+    let none: [&str; 0] = [];
+    assert_eq!(young(&[faulty], &[("1.9.0", false)])?, none);
+    assert_eq!(young(&[faulty, clean], &[("1.9.0", false)])?, ["1.9.0"]);
+    assert_eq!(young(&[faulty, clean], &[clean, ("1.9.0", false)])?, none);
+    assert_eq!(
+        young(&[faulty, ("0.2.0", true)], &[("1.9.0", false)])?,
+        none
+    );
+    assert_eq!(
+        young(&[faulty], &[("1.9.0", false), ("9.9.9", false)])?,
+        ["1.9.0", "9.9.9"],
+        "one fault does not free two versions"
+    );
+    assert_eq!(
+        young(
+            &[faulty, ("0.2.0", true)],
+            &[("0.2.4", false), ("1.9.0", false)]
+        )?,
+        none
+    );
+    Ok(())
+}
+
 #[test]
 fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Error>> {
     let project = update("packages-no-fix", "bad", "minimist", "1.2.8")?;
@@ -964,14 +1044,23 @@ fn a_young_version_with_no_proof_of_a_fix_stays_young() -> Result<(), Box<dyn Er
     project.base_report(&clean_base)?;
     stays_young(&project, "the old version had no advisory");
 
-    let mut malware = base;
-    let bad = report_of(&mut malware, "minimist").ok_or("no minimist")?;
-    bad["vulnerabilities"]
-        .as_array_mut()
-        .ok_or("no advisories")?
-        .push(json!({ "id": "MAL-2026-1" }));
-    project.base_report(&malware)?;
-    stays_young(&project, "the old version held malware");
+    let fault = json!({ "id": "GHSA-1", "database_specific": { "cwe_ids": ["CWE-1321"] } });
+    project.base_report(&with_advisory(&fault)?)?;
+    let checked = project.updated();
+    assert!(checked.passed(), "one more plain fault: {checked:?}");
+    for malware in [
+        json!({ "id": "MAL-2026-1", "database_specific": { "cwe_ids": ["CWE-1321"] } }),
+        json!({ "id": "GHSA-1", "database_specific": { "cwe_ids": ["CWE-20", "CWE-506"] } }),
+        json!({ "id": "GHSA-1", "database_specific": { "cwe_ids": ["CWE-912"] } }),
+        json!({ "id": "GHSA-1", "database_specific": { "cwe_ids": [] } }),
+        json!({ "id": "GHSA-1", "database_specific": { "severity": "CRITICAL" } }),
+    ] {
+        project.base_report(&with_advisory(&malware)?)?;
+        stays_young(
+            &project,
+            &format!("the old version held malware: {malware}"),
+        );
+    }
 
     let project = update(
         "packages-no-fix-other",
