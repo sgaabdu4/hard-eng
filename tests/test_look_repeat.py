@@ -134,3 +134,13 @@ def test_a_quote_leaves_with_the_last_item_of_its_line(
     line = fail_line(run_look(project, "claude", images), "Craft")
     assert '"Every card has a status chip"' in line
     assert "title line" not in line
+
+
+def test_a_quote_does_not_move_to_one_item_of_two() -> None:
+    both = (
+        'Craft: Fail — "Chips sit at the top right": image-1.png: chip [judgement] '
+        "sits low; image-1.png: Cancel link [judgement] looks odd Fix: a."
+    )
+    one = "Craft: Fail — image-1.png: Cancel link [judgement] looks odd Fix: a."
+    kept = look_answer.settled_quotes([one], [one], None, [("Craft", both)])
+    assert kept == [one]

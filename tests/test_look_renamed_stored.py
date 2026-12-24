@@ -36,13 +36,19 @@ def ready(project: Path, images: list[Path]) -> str | None:
     return ui_proof.look_problem(project, head, block, after, "", "", "")
 
 
-def renamed_after_read(tmp_path: Path, project: Path) -> tuple[Path, Path]:
-    """A clean read of two equal pictures, then one of them renamed with no look run."""
+def two_read(tmp_path: Path, project: Path) -> tuple[Path, Path]:
+    """A clean read of two equal captured pictures."""
     first, second = equal_pair(project)
     capture(first, project)
     capture(second, project)
     install_agent(tmp_path, "claude", 2, good_answer(2))
     assert run_look(project, "codex", [first, second])["outcome"] == "clean"
+    return first, second
+
+
+def renamed_after_read(tmp_path: Path, project: Path) -> tuple[Path, Path]:
+    """A clean read of two equal pictures, then one of them renamed with no look run."""
+    first, second = two_read(tmp_path, project)
     renamed = move(first, project, "renamed.png")
     next_head(project)
     capture(renamed, project)
