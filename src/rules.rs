@@ -7,6 +7,7 @@ use serde::Deserialize;
 mod constants;
 mod facts;
 mod flow;
+mod generated;
 mod imports;
 mod schema;
 mod scope;
@@ -14,6 +15,7 @@ mod tokens;
 mod view;
 use view::{Syntax, View};
 
+pub use generated::is_generated;
 use schema::Scope;
 pub use scope::Context;
 
@@ -153,6 +155,30 @@ impl Engine {
         Self::read(FILES, false)
     }
 
+    /// The rules of the languages that `paths` name.
+    pub fn embedded_for<'a>(paths: impl IntoIterator<Item = &'a str>) -> Result<Self, String> {
+        let endings: std::collections::BTreeSet<String> = paths
+            .into_iter()
+            .filter_map(|path| match reading(path)? {
+                Reading::Syntax => language(path).map(rule_ending),
+                Reading::Settings => Some(rule_ending(Language::Json)),
+            })
+            .collect();
+        let wanted: Vec<_> = FILES
+            .iter()
+            .filter(|(name, _)| endings.iter().any(|ending| name.ends_with(ending)))
+            .copied()
+            .collect();
+        Self::read(&wanted, false)
+    }
+
+    pub fn reads_file(&self, path: &str, context: Context) -> bool {
+        if reading(path) == Some(Reading::Settings) {
+            return self.rules.iter().any(|rule| rule.input.is_some());
+        }
+        self.rules.iter().any(|rule| reads(rule, path, context))
+    }
+
     #[cfg(test)]
     fn load(files: &[(&str, &str)]) -> Result<Self, String> {
         Self::read(files, true)
@@ -182,12 +208,9 @@ impl Engine {
     }
 
     pub fn reads(&self, id: &str, file: &str, context: Context) -> bool {
-        self.rules.iter().any(|r| {
-            r.config.id == id
-                && r.input.is_none()
-                && Some(r.config.language) == language(file)
-                && r.scope.reads(file, context)
-        })
+        self.rules
+            .iter()
+            .any(|rule| rule.config.id == id && reads(rule, file, context))
     }
 
     pub fn scan_with_context<'a>(
@@ -226,6 +249,21 @@ impl Engine {
         }
         Ok(scan)
     }
+}
+
+fn reads(rule: &Rule, file: &str, context: Context) -> bool {
+    rule.input.is_none()
+        && Some(rule.config.language) == language(file)
+        && rule.scope.reads(file, context)
+}
+
+/// The end of the file name of each rule for this language. `schema::documents` holds the build to it.
+fn rule_ending(language: Language) -> String {
+    let name = match language {
+        Language::Tsx => Language::TypeScript,
+        other => other,
+    };
+    format!(".{}.yml", name.to_string().to_ascii_lowercase())
 }
 
 fn project_matches(
