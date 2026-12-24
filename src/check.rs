@@ -468,6 +468,7 @@ pub(crate) fn run_checks(
         |_| true,
         |path| own_rules::is_ruled(&loaded.root, path),
     )?;
+    let added = std::sync::Arc::new(added);
     let scope = crate::verify::scope(&loaded)?;
     let mut expected = jobs::planned(
         !lintable.is_empty(),
@@ -504,6 +505,15 @@ pub(crate) fn run_checks(
         format,
     };
     let mut context = context(loaded, asked)?;
+
+    let others = languages::Started::new(languages::Own {
+        root: context.root.clone(),
+        dir: context.dir.clone(),
+        changes: context.changes.clone(),
+        added: added.clone(),
+        listed: context.listed.clone(),
+        store: store.clone(),
+    });
 
     let mut lines = Vec::new();
     let mut passed = true;
@@ -707,20 +717,12 @@ pub(crate) fn run_checks(
         },
         &context.reformatted,
     );
-    if answers.is_err() && refusal.is_none() {
+    let others = others.ended();
+    if (answers.is_err() || others.is_err()) && refusal.is_none() {
         context.save_finished(&finished);
     }
-    let others = languages::run(&languages::Run {
-        root: &context.root,
-        dir: &context.dir,
-        changes: &context.changes,
-        added: &added,
-        listed: &context.listed,
-    });
-    if others.is_err() && refusal.is_none() {
-        context.save_finished(&finished);
-    }
-    for answer in answers?.into_iter().chain(others?) {
+    let (others, kept) = others?;
+    for answer in answers?.into_iter().chain(others) {
         is_tree_checked = false;
         match answer {
             Answer::Done { job, hit, note } => {
@@ -787,6 +789,11 @@ pub(crate) fn run_checks(
     }
     let refusal = context.disk().as_ref().err().or(refusal.as_ref());
     let mut reason = store.as_ref().and(refusal).map(key::Unnamed::store_note);
+    if let (Some(store), None) = (&store, refusal) {
+        for (key, report) in &kept {
+            let _ = store.save_report(key, report);
+        }
+    }
     for (mut job, hit, entry) in finished {
         if !KEYED.contains(&job.name)
             && let Ok(disk) = context.disk()

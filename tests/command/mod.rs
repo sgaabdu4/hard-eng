@@ -43,6 +43,8 @@ pub fn link_tools(tools: &Path) -> io::Result<()> {
         "actionlint",
         "zizmor",
         "shellcheck",
+        "opengrep",
+        "semgrep-rules",
     ] {
         let from = bun.with_file_name(name);
         if from.try_exists()? {

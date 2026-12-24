@@ -3,7 +3,7 @@ use rustls::pki_types::CertificateDer;
 use rustls::pki_types::pem::PemObject;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -29,6 +29,10 @@ pub struct Lock {
 pub struct Tool {
     pub version: String,
     pub platforms: BTreeMap<String, Artifact>,
+    /// Only these files of the archive are kept. The content hash alone holds them, because the host
+    /// packs such an archive for each request.
+    #[serde(default)]
+    pub only: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -693,7 +697,7 @@ pub fn install(
     let expected = found.sha256.to_ascii_lowercase();
     let bytes = fetch.get(&found.url)?;
     let actual = sha256_hex(&bytes);
-    if actual != expected {
+    if actual != expected && tool.only.is_empty() {
         return Err(ToolsError::BadChecksum {
             url: found.url.clone(),
             expected,
@@ -709,9 +713,14 @@ pub fn install(
     refuse_links(data, name, &tool.version)?;
     let staging = parent.join(format!(".staging-{}-{}", std::process::id(), unique()));
     fs::create_dir(&staging).map_err(io_error)?;
-    let finished = stage(&staging, &bytes, found, name).and_then(|()| publish(&staging, &dir));
+    let finished =
+        stage(&staging, &bytes, (tool, found), name).and_then(|()| publish(&staging, &dir));
     if let Err(error) = finished {
         let _ = fs::remove_dir_all(&staging);
+        // A folder that holds something stays.
+        for made in parent.ancestors().take(2) {
+            let _ = fs::remove_dir(made);
+        }
         return Err(error);
     }
     Ok(Installed {
@@ -730,16 +739,16 @@ fn unique() -> u128 {
 fn stage(
     staging: &Path,
     archive_bytes: &[u8],
-    found: &Artifact,
-    tool: &str,
+    (tool, found): (&Tool, &Artifact),
+    name: &str,
 ) -> Result<(), ToolsError> {
     let mut budget = MAX_TOTAL;
     if found.bare {
         write_member(staging, &found.binary, archive_bytes, &mut budget)?;
     } else {
         match archive_kind(&found.url)? {
-            Kind::Zip => extract_zip(archive_bytes, found, staging, &mut budget)?,
-            Kind::TarGz => extract_tar_gz(archive_bytes, found, staging, &mut budget)?,
+            Kind::Zip => extract_zip(archive_bytes, (tool, found), staging, &mut budget)?,
+            Kind::TarGz => extract_tar_gz(archive_bytes, (tool, found), staging, &mut budget)?,
         }
     }
     let binary = staging.join(&found.binary);
@@ -754,7 +763,7 @@ fn stage(
     let expected = found.content_sha256.to_ascii_lowercase();
     if actual != expected {
         return Err(ToolsError::BadContent {
-            tool: tool.to_owned(),
+            tool: name.to_owned(),
             expected,
             actual,
         });
@@ -766,7 +775,10 @@ fn bad_archive(error: impl fmt::Display) -> ToolsError {
     ToolsError::BadArchive(error.to_string())
 }
 
-fn member_path<'a>(found: &Artifact, name: &'a str) -> Result<Option<&'a str>, ToolsError> {
+fn member_path<'a>(
+    (tool, found): (&Tool, &Artifact),
+    name: &'a str,
+) -> Result<Option<&'a str>, ToolsError> {
     let Some(rest) = name.strip_prefix(found.root.as_str()) else {
         return Ok(None);
     };
@@ -779,7 +791,7 @@ fn member_path<'a>(found: &Artifact, name: &'a str) -> Result<Option<&'a str>, T
             "the member {name:?} is not a plain relative path"
         )));
     }
-    Ok(Some(rest))
+    Ok((tool.only.is_empty() || tool.only.contains(rest)).then_some(rest))
 }
 
 fn write_member(
@@ -819,7 +831,7 @@ fn write_member(
 
 fn extract_zip(
     archive_bytes: &[u8],
-    found: &Artifact,
+    found: (&Tool, &Artifact),
     staging: &Path,
     budget: &mut u64,
 ) -> Result<(), ToolsError> {
@@ -848,7 +860,7 @@ fn extract_zip(
 
 fn extract_tar_gz(
     archive_bytes: &[u8],
-    found: &Artifact,
+    found: (&Tool, &Artifact),
     staging: &Path,
     budget: &mut u64,
 ) -> Result<(), ToolsError> {

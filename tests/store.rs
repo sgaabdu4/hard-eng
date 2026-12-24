@@ -1793,7 +1793,7 @@ fn a_new_bun_pin_misses_tests_and_coverage() -> Fine {
 }
 
 const CHECKED: &[&str] = &["js-lint", "js-format", "js-types"];
-const BOOKED: &[&str] = &["js-format", "js-lint", "js-types", "secrets"];
+const BOOKED: &[&str] = &["js-format", "js-lint", "js-types", "secrets", "risky-code"];
 
 fn check_store(repo: &Repo, hit: bool) -> Fine {
     if repo.records.exists() {

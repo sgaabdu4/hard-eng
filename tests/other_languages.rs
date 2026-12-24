@@ -89,7 +89,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     let owed = said(&repo, "verify", 0)?;
     assert!(owed.contains("no test ran, because the project has no JavaScript package"));
     assert!(
-        owed.contains("secrets (no-record), py-format (no-record), py-lint (no-record), py-types (no-record) run hard-eng check"),
+        owed.contains("secrets (no-record), py-format (no-record), py-lint (no-record), py-types (no-record), risky-code (no-record) run hard-eng check"),
         "{owed}"
     );
     let heard = said(&repo, "check", 0)?;
@@ -116,7 +116,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     }
     let owed = said(&repo, "verify", 0)?;
     assert!(
-        owed.contains("\n6 passed here, 0 failed, 0 owed\n"),
+        owed.contains("\n7 passed here, 0 failed, 0 owed\n"),
         "{owed}"
     );
     assert_eq!(
@@ -126,6 +126,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
             "py-format",
             "py-lint",
             "py-types",
+            "risky-code",
             "secrets",
             "switch-offs-added"
         ])
@@ -186,6 +187,7 @@ fn script_with_no_package_gets_format_and_lint_and_is_named() -> Tested {
         "js-format",
         "js-lint",
         "own-rules",
+        "risky-code",
         "secrets",
         "switch-offs-added",
     ]);

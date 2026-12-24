@@ -78,6 +78,7 @@ fn succeeded(repo: &Repo) -> Result<BTreeSet<String>, Box<dyn Error>> {
         "switch-offs-added",
         "own-rules",
         "secrets",
+        "risky-code",
         "js-types",
         "js-test",
         "changed-lines-covered",

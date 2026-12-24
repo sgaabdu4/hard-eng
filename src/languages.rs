@@ -4,6 +4,7 @@ mod python;
 mod python_tests;
 mod python_types;
 mod python_version;
+mod risky_code;
 mod shell;
 mod switch_offs;
 mod workflows;
@@ -13,14 +14,17 @@ use crate::git::{self, Added, Change};
 use crate::jobs;
 use crate::owed::Why;
 use crate::report::{Location, Outcome};
+use crate::store::Store;
 use crate::supply::{self, Answer};
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::sync::Arc;
+use std::thread;
 
 /// Files that an agent pack brings along. They are the work of the pack and not of the project.
 const PACKS: [&str; 3] = [".agents/", ".claude/", ".hooks/"];
@@ -33,6 +37,53 @@ pub(crate) struct Run<'a> {
     pub(crate) added: &'a Added,
     /// Each file that Git lists.
     pub(crate) listed: &'a BTreeSet<String>,
+    pub(crate) store: Option<&'a Store>,
+}
+
+/// A run beside the other jobs of `check`. No return leaves it behind.
+pub(crate) struct Started(Option<thread::JoinHandle<Result<Ended, CheckError>>>);
+
+/// The answers, and the reports to store when the project kept its state: the key and the text.
+pub(crate) type Ended = (Vec<Answer>, Vec<Kept>);
+type Kept = (String, Vec<u8>);
+
+/// What the run reads, held by its own thread.
+pub(crate) struct Own {
+    pub(crate) root: PathBuf,
+    pub(crate) dir: PathBuf,
+    pub(crate) changes: Vec<Change>,
+    pub(crate) added: Arc<Added>,
+    pub(crate) listed: BTreeSet<String>,
+    pub(crate) store: Option<Store>,
+}
+
+impl Started {
+    pub(crate) fn new(own: Own) -> Started {
+        Started(Some(thread::spawn(move || {
+            run(&Run {
+                root: &own.root,
+                dir: &own.dir,
+                changes: &own.changes,
+                added: &own.added,
+                listed: &own.listed,
+                store: own.store.as_ref(),
+            })
+        })))
+    }
+
+    pub(crate) fn ended(mut self) -> Result<Ended, CheckError> {
+        let stopped = || CheckError("the jobs for other languages stopped".into());
+        let thread = self.0.take().ok_or_else(stopped)?;
+        thread.join().map_err(|_| stopped())?
+    }
+}
+
+impl Drop for Started {
+    fn drop(&mut self) {
+        if let Some(thread) = self.0.take() {
+            let _ = thread.join();
+        }
+    }
 }
 
 impl Run<'_> {
@@ -60,15 +111,18 @@ struct Kind {
     reach: Reach,
     tools: &'static [&'static str],
     is_wanted: fn(&Path, &str) -> bool,
+    /// The answer from the store, when no program has to start for it.
+    known: fn(&Run<'_>, &Files) -> Option<Told>,
     start: fn(&Run<'_>, &Files, &mut Tools<'_, '_>) -> Result<Told, CheckError>,
 }
 
-const KINDS: [Kind; 5] = [
+const KINDS: [Kind; 6] = [
     Kind {
         job: jobs::PY_FORMAT,
         reach: Reach::File,
         tools: &[python::TOOL],
         is_wanted: |_, path| python::is_source(path),
+        known: |_, _| None,
         start: python::format,
     },
     Kind {
@@ -76,6 +130,7 @@ const KINDS: [Kind; 5] = [
         reach: Reach::File,
         tools: &[python::TOOL],
         is_wanted: |_, path| python::is_source(path),
+        known: |_, _| None,
         start: python::lint,
     },
     Kind {
@@ -83,6 +138,7 @@ const KINDS: [Kind; 5] = [
         reach: Reach::Whole,
         tools: &[python_types::TOOL],
         is_wanted: |_, path| python_types::is_input(path),
+        known: |_, _| None,
         start: python_types::judge,
     },
     Kind {
@@ -90,6 +146,7 @@ const KINDS: [Kind; 5] = [
         reach: Reach::Whole,
         tools: &workflows::TOOLS,
         is_wanted: |_, path| workflows::is_file(path),
+        known: |_, _| None,
         start: workflows::judge,
     },
     Kind {
@@ -97,7 +154,16 @@ const KINDS: [Kind; 5] = [
         reach: Reach::File,
         tools: &[shell::TOOL],
         is_wanted: shell::is_script,
+        known: |_, _| None,
         start: shell::judge,
+    },
+    Kind {
+        job: jobs::RISKY_CODE,
+        reach: Reach::File,
+        tools: &risky_code::TOOLS,
+        is_wanted: risky_code::is_judged,
+        known: risky_code::known,
+        start: risky_code::judge,
     },
 ];
 
@@ -123,7 +189,7 @@ impl Files {
         }
     }
 
-    fn note(&self, job: &str) -> Option<String> {
+    fn note(&self) -> Option<String> {
         let told = [
             (&self.generated, "written by a tool"),
             (&self.packs, "in a folder of an agent pack"),
@@ -145,7 +211,7 @@ impl Files {
                 )
             })
             .collect();
-        (!parts.is_empty()).then(|| format!("{job}: {}", parts.join("; ")))
+        (!parts.is_empty()).then(|| parts.join("; "))
     }
 }
 
@@ -189,7 +255,8 @@ pub(crate) fn is_typed(path: &str) -> bool {
 
 /// A job of `ran` read the file.
 pub(crate) fn is_read(root: &Path, path: &str, ran: impl Fn(&str) -> bool) -> bool {
-    let reads = |kind: &Kind| ran(kind.job) && (kind.is_wanted)(root, path);
+    let reads =
+        |kind: &Kind| kind.job != jobs::RISKY_CODE && ran(kind.job) && (kind.is_wanted)(root, path);
     !is_in_pack(path) && !has_modules_folder(path) && KINDS.iter().any(reads)
 }
 
@@ -199,6 +266,9 @@ struct Told {
     findings: Vec<Location>,
     reports: Vec<Value>,
     fault: Option<String>,
+    /// What the job could not judge in files that it read.
+    note: Option<String>,
+    kept: Vec<Kept>,
 }
 
 impl Told {
@@ -290,28 +360,44 @@ fn agrees(name: &str, output: &Output, findings: usize) -> Result<(), String> {
     ))
 }
 
-pub(crate) fn run(run: &Run<'_>) -> Result<Vec<Answer>, CheckError> {
+fn run(run: &Run<'_>) -> Result<Ended, CheckError> {
     let wanted = wanted(run.root, run.changes);
     let kinds = KINDS.iter().filter(|kind| wanted.contains(&kind.job));
-    kinds.map(|kind| answer(run, kind)).collect()
+    thread::scope(|scope| {
+        let started: Vec<_> = kinds
+            .map(|kind| scope.spawn(move || answer(run, kind)))
+            .collect();
+        let stopped = |_| Err(CheckError("a job for another language stopped".into()));
+        let mut ended = Ended::default();
+        for one in started {
+            let (answer, kept) = one.join().unwrap_or_else(stopped)?;
+            ended.0.push(answer);
+            ended.1.extend(kept);
+        }
+        Ok(ended)
+    })
 }
 
-fn answer(run: &Run<'_>, kind: &Kind) -> Result<Answer, CheckError> {
+fn answer(run: &Run<'_>, kind: &Kind) -> Result<(Answer, Vec<Kept>), CheckError> {
+    let files = Files::of(kind, run.root, run.changes);
+    if let Some(told) = (kind.known)(run, &files) {
+        return done(run, kind, &files, told, true);
+    }
     let mut programs = Vec::new();
     for name in kind.tools {
         match supply::installed(name) {
             Ok(program) => programs.push((*name, program)),
             Err(said) => {
-                return Ok(Answer::Owed {
+                let owed = Answer::Owed {
                     name: kind.job,
                     why: Why::NoTool,
                     said,
                     command: format!("hard-eng tools install {name}"),
-                });
+                };
+                return Ok((owed, Vec::new()));
             }
         }
     }
-    let files = Files::of(kind, run.root, run.changes);
     let told = if files.judged.is_empty() {
         Told::default()
     } else {
@@ -320,11 +406,27 @@ fn answer(run: &Run<'_>, kind: &Kind) -> Result<Answer, CheckError> {
             (kind.start)(run, &files, &mut tools)
         })?
     };
-    Ok(Answer::Done {
+    done(run, kind, &files, told, false)
+}
+
+fn done(
+    run: &Run<'_>,
+    kind: &Kind,
+    files: &Files,
+    told: Told,
+    hit: bool,
+) -> Result<(Answer, Vec<Kept>), CheckError> {
+    let done = Answer::Done {
         job: answer_of(run.root, run.dir, kind.job, &told, &files.judged)?,
-        hit: false,
-        note: files.note(kind.job),
-    })
+        hit,
+        note: joined(kind.job, told.note, files.note()),
+    };
+    Ok((done, told.kept))
+}
+
+fn joined(job: &str, one: Option<String>, other: Option<String>) -> Option<String> {
+    let parts: Vec<String> = one.into_iter().chain(other).collect();
+    (!parts.is_empty()).then(|| format!("{job}: {}", parts.join("; ")))
 }
 
 fn answer_of(

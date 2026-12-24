@@ -179,10 +179,12 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
         "github.com",
         "github.com",
         "github.com",
+        "github.com",
+        "github.com",
     ]
     .map(|host| format!("CONNECT {host}:443 HTTP/1.1"));
     assert_eq!(proxy.seen()?, asked);
-    assert!(text.ends_with("Missing: actionlint, agent-browser, bun, fallow, kingfisher, osv-scanner, pyrefly, ruff, shellcheck, zizmor. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
+    assert!(text.ends_with("Missing: actionlint, agent-browser, bun, fallow, kingfisher, opengrep, osv-scanner, pyrefly, ruff, semgrep-rules, shellcheck, zizmor. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
     assert!(!data.join("hard-eng/tools").exists());
     Ok(())
 }
@@ -205,7 +207,7 @@ fn an_issuer_that_the_machine_does_not_name_is_refused() -> Result<(), Box<dyn E
         );
         assert!(!data.join("hard-eng/tools").exists(), "{certificates:?}");
     }
-    assert_eq!(proxy.seen()?.len(), 30);
+    assert_eq!(proxy.seen()?.len(), 36);
     Ok(())
 }
 
@@ -307,6 +309,7 @@ fn install_over_https(root: &Path) -> Result<(), Box<dyn Error>> {
         tools: BTreeMap::from([(
             "tool".to_owned(),
             Tool {
+                only: std::collections::BTreeSet::new(),
                 version: "1.0.0".into(),
                 platforms: BTreeMap::from([("linux-x64".to_owned(), artifact)]),
             },

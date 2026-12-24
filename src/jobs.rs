@@ -29,6 +29,7 @@ pub const PY_TEST: &str = "py-test";
 pub const PY_COVERED: &str = "py-covered";
 pub const WORKFLOWS: &str = "workflows";
 pub const SHELL: &str = "shell";
+pub const RISKY_CODE: &str = "risky-code";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
 pub const DART_FORMAT: &str = "dart-format";
@@ -42,7 +43,9 @@ pub const STAGE_HOST: &str = "stage";
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE | DESIGN
-        | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => Some(CHECK_HOST),
+        | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | RISKY_CODE | DART_FORMAT => {
+            Some(CHECK_HOST)
+        }
         TEST | COVERED | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED => Some(VERIFY_HOST),
         _ => None,
     }
@@ -100,6 +103,7 @@ pub(crate) fn planned(
         (PY_TYPES, others.contains(&PY_TYPES)),
         (WORKFLOWS, others.contains(&WORKFLOWS)),
         (SHELL, others.contains(&SHELL)),
+        (RISKY_CODE, others.contains(&RISKY_CODE)),
         (TEST, has_tests),
         (COVERED, has_changed_source),
         (ANALYZE, !dart.roots.is_empty()),

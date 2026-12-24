@@ -6,7 +6,7 @@ use hard_eng::tools::{
 };
 use scratch::scratch;
 use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::io::Write;
@@ -100,6 +100,7 @@ fn case(
         tools: BTreeMap::from([(
             "tool".to_owned(),
             Tool {
+                only: BTreeSet::new(),
                 version: "1.0.0".into(),
                 platforms: BTreeMap::from([(PLATFORM.to_owned(), artifact)]),
             },
@@ -347,9 +348,11 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "bun",
             "fallow",
             "kingfisher",
+            "opengrep",
             "osv-scanner",
             "pyrefly",
             "ruff",
+            "semgrep-rules",
             "shellcheck",
             "zizmor"
         ]
@@ -579,6 +582,7 @@ fn two_tools(name: &str) -> Result<Case, Box<dyn Error>> {
     case.lock.tools.insert(
         "other".to_owned(),
         Tool {
+            only: BTreeSet::new(),
             version: "2.0.0".into(),
             platforms: BTreeMap::from([(
                 PLATFORM.to_owned(),
@@ -937,6 +941,31 @@ fn a_many_file_archive_installs_every_file_under_its_root_and_nothing_outside_it
         binary_path(&case.lock, "tool", PLATFORM, &case.data)?,
         done.path
     );
+    Ok(())
+}
+
+#[test]
+fn an_archive_that_is_packed_anew_installs_only_the_listed_files_and_only_with_their_content()
+-> Result<(), Box<dyn Error>> {
+    let mut case = multi_case("tools-only")?;
+    let kept = [("tool-bin", TOOL_BIN), ("lib/two.txt", b"two".as_slice())];
+    let content = content_of(&kept)?;
+    let tool = case.lock.tools.get_mut("tool").ok_or("no tool")?;
+    tool.only = kept.iter().map(|(name, _)| (*name).to_owned()).collect();
+    let artifact = tool.platforms.get_mut(PLATFORM).ok_or("no platform")?;
+    artifact.sha256 = sha256_hex(b"another packing of the same files");
+    let refused = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch).err();
+    assert!(
+        matches!(refused, Some(ToolsError::BadContent { .. })),
+        "{refused:?}"
+    );
+    let tool = case.lock.tools.get_mut("tool").ok_or("no tool")?;
+    let artifact = tool.platforms.get_mut(PLATFORM).ok_or("no platform")?;
+    artifact.content_sha256 = content;
+    install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    let dir = case.data.join("tools/tool/1.0.0");
+    assert_eq!(fs::read(dir.join("lib/two.txt"))?, b"two");
+    assert!(!dir.join("lib/one.txt").exists());
     Ok(())
 }
 

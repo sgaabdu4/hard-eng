@@ -1189,13 +1189,13 @@ fn a_host_job_that_is_skipped_refuses_every_check_job_by_name() -> Result<(), Bo
         .iter()
         .filter(|job| host_of(job) == "check")
         .collect();
-    assert_eq!(checks.len(), 6, "{:?}", case.jobs);
+    assert_eq!(checks.len(), 7, "{:?}", case.jobs);
     for job in checks {
         refused(&answer, "job-skipped", Some(job));
     }
     assert_eq!(
         answer.err.matches("job-skipped").count(),
-        6,
+        7,
         "{}",
         answer.err
     );
