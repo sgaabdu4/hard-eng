@@ -25,10 +25,11 @@ def unpublished(root: Path, point: str) -> list[str]:
     from shipping import ShippingError
 
     old = [] if ALL_ZERO_OBJECT_ID.fullmatch(point) else [point]
+    names: list[str] = []
     try:
         names = [f"origin/{name}" for name in published_branches(root)]
     except ShippingError:
-        names = []
+        pass
     listed = plans._git_output(
         root, "rev-list", "--ignore-missing", "HEAD", "--not", *old, *names
     )
