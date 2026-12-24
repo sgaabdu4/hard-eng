@@ -238,21 +238,30 @@ pub(crate) fn judge_paths(
 
 /// The settings file and each one that it extends, the nearest first.
 pub(crate) fn layers(root: &Path, file: &str) -> Result<Vec<Layer>, String> {
-    let top = crate::git::repository(root).ok();
-    let prefix = top
-        .and_then(|top| Some(root.canonicalize().ok()?.strip_prefix(top).ok()?.to_owned()))
-        .and_then(|prefix| prefix.to_str().map(str::to_owned))
-        .unwrap_or_default();
+    let prefix = prefix(root);
     let place = Place {
         root,
         prefix: &prefix,
     };
+    layers_in(&place, file)
+}
+
+/// The folder of the project in its repository.
+pub(crate) fn prefix(root: &Path) -> String {
+    let top = crate::git::repository(root).ok();
+    top.and_then(|top| Some(root.canonicalize().ok()?.strip_prefix(top).ok()?.to_owned()))
+        .and_then(|prefix| prefix.to_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+pub(crate) fn layers_in(place: &Place<'_>, file: &str) -> Result<Vec<Layer>, String> {
+    let root = place.root;
     let mut read = |file: &str| {
         let bytes = std::fs::read(root.join(file))
             .map_err(|why| Repair::Read.refuse(format!("{file} cannot be read: {why}")))?;
         layer(file, bytes)
     };
-    chain(&place, file, crate::git::is_project_file, &mut read)
+    chain(place, file, crate::git::is_project_file, &mut read)
         .map_err(|why| format!("{}. {}", why.0, why.1.step()))
 }
 

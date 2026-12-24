@@ -2957,3 +2957,69 @@ fn a_file_that_only_passes_names_on_owes_no_test() -> Result<(), Box<dyn Error>>
     }
     put(&repo.root, index, &before)
 }
+
+#[test]
+fn a_package_that_names_a_file_of_the_changed_one_by_its_path_is_tested()
+-> Result<(), Box<dyn Error>> {
+    const TESTED: &str = "import { expect, test } from \"bun:test\";\nimport { size } from \"./size\";\n\ntest(\"size\", () => {\n  expect(size(\"a b\")).toBe(4);\n});\n";
+    let settings = "packages/shared/tsconfig.json";
+    for (name, place, paths) in [
+        ("path", "../../app-two/src/words", None),
+        (
+            "alias",
+            "@two/words",
+            Some("\"@two/*\": [\"../app-two/src/*\"]"),
+        ),
+        (
+            "name",
+            "words",
+            Some("\"words\": [\"../app-two/src/words\"]"),
+        ),
+        ("base", "@two/words", None),
+        ("around", "./x/../../../app-two/src/words", None),
+        ("bridge", "../../../tools/bridge.js", None),
+    ] {
+        let mut repo = ready(&format!("verify-by-{name}"))?;
+        if let Some(paths) = paths {
+            let held = fs::read_to_string(repo.root.join(settings))?;
+            let with =
+                format!("\"compilerOptions\": {{ \"paths\": {{ {paths} }} }},\n  \"include\"");
+            let new = held.replacen("\"include\"", &with, 1);
+            assert_ne!(held, new);
+            put(&repo.root, settings, &new)?;
+        }
+        if name == "base" {
+            let paths = "{ \"extends\": \"../../tsconfig.base.json\", \"compilerOptions\": { \"paths\": { \"@two/*\": [\"../../packages/app-two/src/*\"] } } }\n";
+            put(&repo.root, "config/ts/base.json", paths)?;
+            let held = fs::read_to_string(repo.root.join(settings))?;
+            let new = held.replace("../../tsconfig.base.json", "../../config/ts/base.json");
+            put(&repo.root, settings, &new)?;
+        }
+        if name == "bridge" {
+            let bridge = "export * from \"./deep\";\n";
+            put(&repo.root, "tools/bridge.ts", bridge)?;
+            let deep = "export { wordCount } from \"../packages/app-two/src/words\";\n";
+            put(&repo.root, "tools/deep.ts", deep)?;
+        }
+        let size = format!(
+            "import {{ wordCount }} from \"{place}\";\n\nexport function size(text: string): number {{\n  return wordCount(text) * 2;\n}}\n"
+        );
+        put(&repo.root, "packages/shared/src/size.ts", &size)?;
+        put(&repo.root, "packages/shared/src/size.test.ts", TESTED)?;
+        answer(&repo, 0, "0 failed")?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "size"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        for (file, old, new) in [
+            ("words.ts", ": words.length;", ": words.length + 1;"),
+            ("words.test.ts", "toBe(3)", "toBe(4)"),
+        ] {
+            let path = format!("packages/app-two/src/{file}");
+            let held = fs::read_to_string(repo.root.join(&path))?;
+            assert!(held.contains(old), "{held}");
+            put(&repo.root, &path, &held.replace(old, new))?;
+        }
+        answer(&repo, 1, "size.test.ts")?;
+    }
+    Ok(())
+}

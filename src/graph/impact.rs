@@ -528,6 +528,7 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
             &[],
             &paths.iter().cloned().collect::<Vec<_>>(),
             causes,
+            super::ByPath::new(),
         )
     };
     let floor = select(&changed, &missing);
