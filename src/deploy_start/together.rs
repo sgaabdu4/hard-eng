@@ -2,7 +2,7 @@
 
 use super::expr::{self, Can, Value, Values, World};
 use super::github::{self, Calls, Inputs, Run, Scene, Workflow};
-use super::{MIXED, PRODUCTION, Start};
+use super::{MIXED, PRODUCTION, Start, signs};
 use std::collections::{BTreeMap, BTreeSet};
 use yaml_serde::Value as Yaml;
 
@@ -35,11 +35,6 @@ const OWN: [&str; 11] = [
     "review",
     "reviews",
 ];
-/// Words of a command, an action or a name that brings something to a place. Any other word that starts with `deploy` is one too.
-const SIGNS: [&str; 15] = [
-    "apply", "helm", "kubectl", "promote", "publish", "push", "redeploy", "release", "rollout",
-    "rsync", "scp", "sftp", "ship", "sync", "wrangler",
-];
 /// Stands in the name of a group for a value that is another one in each run.
 const EACH_RUN: &str = "\u{1}";
 
@@ -50,24 +45,20 @@ pub(super) fn is_shared(place: &str) -> bool {
     (has(&SHARED) || has(&PRODUCTION)) && !has(&OWN)
 }
 
-/// An environment also holds the secrets of a test, so its name alone does not say that the job deploys.
-pub(super) fn is_sign(text: &str) -> bool {
-    let words = text.split(|c: char| !c.is_alphanumeric());
-    let mut words = words.map(str::to_lowercase);
-    words.any(|word| word.starts_with("deploy") || SIGNS.contains(&word.as_str()))
-}
-
-/// If a job of a run brings something to its environment.
+/// If a job of a run brings something to its environment, which can also only hold the secrets of a test.
 fn brings(name: &str, job: &Yaml, scene: &Scene<'_>) -> Can {
-    let text = |holder: &Yaml, key: &str| holder.get(key).and_then(Yaml::as_str).map(is_sign);
+    let has = |holder: &Yaml, key: &str, is_sign: fn(&str) -> bool| {
+        let text = holder.get(key).and_then(Yaml::as_str);
+        text.is_some_and(is_sign)
+    };
     let steps = job.get("steps").and_then(Yaml::as_sequence);
     let signed = steps.into_iter().flatten().filter(|step| {
-        ["name", "run", "uses"]
-            .iter()
-            .any(|key| text(step, key) == Some(true))
+        has(step, "name", signs::is_name)
+            || has(step, "run", signs::is_script)
+            || has(step, "uses", signs::is_action)
     });
     let own = signed.map(|step| github::step(step, scene)).reduce(Can::or);
-    let is_named = is_sign(name) || text(job, "name") == Some(true);
+    let is_named = signs::is_name(name) || has(job, "name", signs::is_name);
     let holds_secrets = job
         .get("environment")
         .and_then(|it| it.get("deployment")?.as_bool())
@@ -346,6 +337,10 @@ impl Together {
 impl Runs {
     fn found(&self, place: &str) -> BTreeMap<String, bool> {
         let mut found = self.all.found(place);
+        // One line is enough for what is not known.
+        if self.sure.levels.is_empty() {
+            found = found.into_iter().take(1).collect();
+        }
         found.values_mut().for_each(|is_sure| *is_sure = false);
         if !self.sure.levels.is_empty() {
             for (by, is_sure) in self.sure.found(place) {
@@ -396,25 +391,5 @@ impl Seen {
         let is_sure = whole.is_empty() && !self.levels.values().any(|level| level.is_hidden);
         found.insert(format!("two runs deploy to `{place}` at once"), is_sure);
         found
-    }
-}
-
-#[test]
-fn a_word_of_a_deploy_is_told_from_the_words_of_a_test() {
-    for text in [
-        "./deploy.sh",
-        "supabase db push",
-        "Release the app",
-        "acme/deploy-pages@v4",
-    ] {
-        assert!(is_sign(text), "{text}");
-    }
-    for text in [
-        "npm test",
-        "terraform plan",
-        "actions/upload-artifact@v4",
-        "pushed",
-    ] {
-        assert!(!is_sign(text), "{text}");
     }
 }

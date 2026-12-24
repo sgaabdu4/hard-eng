@@ -1,7 +1,7 @@
 use super::expr::{self, Can, Dialect, Expr, Pattern, Value, Values, World};
 use super::names::Names;
 use super::repeats::{Flow, Goes, shared};
-use super::together::is_sign;
+use super::signs;
 use super::{Branch, Deploy, Deploys, GITLAB_FILE, OTHERS, Project, Start, is_production};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -646,11 +646,15 @@ impl Job {
 
     /// If the job brings something to its environment, which can also only hold the secrets of a test.
     fn brings(&self, name: &str) -> Can {
-        let keys = ["stage", "before_script", "script"];
-        let texts = keys.iter().filter_map(|key| self.fields.get(key));
         let mut lines = Vec::new();
+        let keys = ["before_script", "script"];
+        let texts = keys.iter().filter_map(|key| self.fields.get(key));
         texts.for_each(|it| super::github::texts(it, &mut lines));
-        if is_sign(name) || lines.into_iter().any(is_sign) {
+        let stage = self.fields.get("stage").and_then(Yaml::as_str);
+        if signs::is_name(name)
+            || stage.is_some_and(signs::is_name)
+            || lines.into_iter().any(signs::is_script)
+        {
             Can::YES
         } else {
             Can::HIDDEN

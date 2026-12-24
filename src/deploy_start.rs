@@ -5,6 +5,7 @@ mod github;
 mod gitlab;
 mod names;
 mod repeats;
+mod signs;
 mod together;
 
 use expr::{Can, UNKNOWN, Value};
