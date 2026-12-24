@@ -1,6 +1,6 @@
 # The capture also measures the ends of the screen range (#1764 part 1)
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -47,16 +47,17 @@ Authority: Autonomous — "Decide design questions yourself. Ask the owner only 
 
 ## Acceptance + steps
 
-- [ ] Logic: a fault that only 320 px or 3840 px shows is a finding, and the capture keeps three pictures → `tests/test_ui_width_ends_browser.py::test_a_fault_that_only_an_end_of_the_range_shows_is_a_finding`
-- [ ] Logic: sideways scroll, a cut control and a small tap target at 320 px and a long line at 3840 px are each a finding → `tests/test_ui_width_ends_browser.py::test_a_fault_that_only_an_end_of_the_range_shows_is_a_finding`
-- [ ] Logic: a page that opens elsewhere at an end is named and not judged → `tests/test_ui_width_ends_browser.py::test_an_end_that_leaves_the_page_is_named_and_not_judged`
-- [ ] Logic: a page with a `wait` step is judged at the ends after that part shows → `tests/test_ui_width_ends_browser.py::test_a_page_that_waits_for_a_part_is_judged_at_the_ends_after_the_part`
-- [ ] Logic: an old fault at an end of the range is not new → `tests/test_ui_width_ends_browser.py::test_an_old_fault_at_an_end_is_not_new_to_the_comparison`
-- [ ] Logic: two old tests state the added step: the map of states not reached also names `320 px`, and a capture measures one more time → `tests/test_ui_loading_browser.py::test_a_state_page_that_moves_while_it_is_measured_is_not_reached` and `tests/test_ui_loading_browser.py::test_held_open_does_not_tap_or_run_extra_fold_eval`
-- [ ] The added time of one capture is measured on real pages and stands in the Evidence line → N/A — a measured time on real pages is not a repeatable test
-- [ ] No hook count rises, and no gate takes a capture → N/A — `hook_work.py` prints it
-- [ ] The request text says `Refs #1764` and names what is not covered yet → N/A — text
-- [ ] The guide text names both widths, the rules and how to see such a fault → N/A — text; the Reader compares it
+- [x] Logic: a fault that only 320 px or 3840 px shows is a finding, and the capture keeps three pictures → `tests/test_ui_width_ends_browser.py::test_a_fault_that_only_an_end_of_the_range_shows_is_a_finding`
+- [x] Logic: sideways scroll, a cut control and a small tap target at 320 px and a long line at 3840 px are each a finding → `tests/test_ui_width_ends_browser.py::test_a_fault_that_only_an_end_of_the_range_shows_is_a_finding`
+- [x] Logic: a page that opens elsewhere at an end is named and not judged → `tests/test_ui_width_ends_browser.py::test_an_end_that_leaves_the_page_is_named_and_not_judged`
+- [x] Logic: a page with a `wait` step is judged at the ends after that part shows → `tests/test_ui_width_ends_browser.py::test_a_page_that_waits_for_a_part_is_judged_at_the_ends_after_the_part`
+- [x] Logic: an old fault at an end of the range is not new → `tests/test_ui_width_ends_browser.py::test_an_old_fault_at_an_end_is_not_new_to_the_comparison`
+- [x] Logic: two old tests state the added step: the map of states not reached also names `320 px`, and a capture measures one more time → `tests/test_ui_loading_browser.py::test_a_state_page_that_moves_while_it_is_measured_is_not_reached` and `tests/test_ui_loading_browser.py::test_held_open_does_not_tap_or_run_extra_fold_eval`
+- [x] The added time of one capture is measured on real pages and stands in the Evidence line → N/A — a measured time on real pages is not a repeatable test
+- [x] No hook count rises, and no gate takes a capture → N/A — `hook_work.py` prints it
+- [x] The request text says `Refs #1764` and names what is not covered yet → N/A — text
+- [x] The guide text names both widths, the rules and how to see such a fault → N/A — text; the Reader compares it
+- [x] Logic: an agent case reads the changed rule text and leaves the answer to the judge (`capture-width-ends`) → `tests/test_agent_doc_cases.py::test_a_look_rule_answer_that_read_its_rule_is_left_to_the_judge`
 
 ## Baseline + execution
 
@@ -79,12 +80,18 @@ N/A — no screen changes.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending — the runs after the change.
+Result: Passed
+Evidence: Before the change, 5 of the 7 tests of `tests/test_ui_width_ends_browser.py` that existed then failed; after it, all 9 pass, and the 55 tests of the three touched browser test files that ran together pass. `check --static` and `--quick`: each gate passes. Two old test files then had to follow the change: `tests/test_browser_signin.py` counts 23 page opens instead of 21, and a page of `tests/test_ui_frames_browser.py` was itself too wide for 320 px, a true finding, so the page got a fluid width. The rest shard: each gate passes except `source-freshness`, which gets HTTP 403 on this machine. `hook_work.py`: for stop, pre-push, session, guard and guard-sibling the counts are not higher than on the base, and the CPU difference is inside the control band.
+Real pages: 22 screens of three web projects with made-up data, each captured once with this change: 6 findings at the ends (one cut select and one link 43 px wide at 320 px, four lines of about 100 characters at 3840 px), each checked by hand and true; no other finding differs from the capture without this change. `states_not_reached` named no end.
+Time of one capture before and after, one page at a time: 14.9 s and 18.6 s, 11.9 s and 13.8 s, 16.4 s and 19.6 s; on one very heavy page 137.4 s and 159.4 s.
+Reader: a fresh reader compared the guide text and named three unclear sentences and one missing fact (an end can stand in `states_not_reached`); each is reworded or added.
+Agent case: a fresh Claude agent read a finding at 320 px right from the guide alone. Codex is not tested: the owner chose the Claude test only for changed rule text.
+Not checked: the review through `challenge`.
 E2E: N/A — no user journey changes; the tests drive a real browser on local pages.
 Real service: N/A — no outside service is called.
 AI calls: N/A — none.
-Retro: Pending — written at the end of the task.
+Judged case, 24 Dec 2026, on a machine with a signed-in Claude, with `--judge --judge-agent claude`: `PASS     capture-width-ends #1    agent and judge are both claude`. Codex case: not run. The owner decided on 24 Dec 2026: 'No, test with Claude only'.
+Retro: the duplicate gate refused the first shape of the change, because the new function took the same four parameters as its caller → it now measures one end and the caller keeps the loop. The rule file gate refused a line over 600 characters → the line is split. No escaped bug.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
