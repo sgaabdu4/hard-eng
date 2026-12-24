@@ -289,11 +289,13 @@ def repair_change(
     plan: str,
     row: OrderedRow,
     tests: dict[tuple[str, str], int | None],
+    first_at: int | None = None,
 ) -> int | None:
-    """The first change of the row's files after its test, when an own commit adds the test, the plan was there at their first change and the row came into it only later (#1614). The path does not count, so a new path makes no old row new."""
+    """The first change of the row's files after its test, when an own commit adds the test, the plan was there at their first change and the row came into it only later (#1614). The path does not count, so a new path makes no old row new. `first_at` is that first change when the caller has it."""
     path, _, node, files = row
-    added = tests[(path, node)]
-    changed_at = row_first_change(branch, path, files, tests)
+    added, changed_at = tests[(path, node)], first_at
+    if changed_at is None:
+        changed_at = row_first_change(branch, path, files, tests)
     if added is None or changed_at is None or added < changed_at:
         return None
     later = row_first_change(branch, path, files, tests, added + 1)
@@ -318,7 +320,7 @@ def push_row_passes(
     test: tuple[str, str],
     files: frozenset[str],
 ) -> bool:
-    """The push path's late row passes when each row of the plan with its test and files is a repair or follows a moved test."""
+    """The push path's late row passes when, of the rows of the plan with its test name and files, one is a repair or follows a moved test, and no other is late under the full rule: a row in order and a row whose test the branch does not add are not late."""
     sections, _ = _parse_sections(
         judged_text(branch.root, plan, branch.head), allow_placeholders=True
     )
@@ -333,11 +335,21 @@ def push_row_passes(
         if row[:2] == (where, test[1]) and row[3] <= named
     ]
     tests = _added(branch, rows)
-    return bool(rows) and all(
-        (moved_test(whole, plan, row) and own_test(whole, row))
-        or repair_change(whole, branch, plan, row, tests) is not None
-        for row in rows
-    )
+    cleared = False
+    for row in rows:
+        path, _, node, held = row
+        if (added := tests[(path, node)]) is None:
+            continue
+        if moved_test(whole, plan, row) and own_test(whole, row):
+            cleared = True
+            continue
+        at = row_first_change(branch, path, held, tests)
+        if at is None or added < at or branch.before_update(at):
+            continue
+        if repair_change(whole, branch, plan, row, tests, at) is None:
+            return False
+        cleared = True
+    return cleared
 
 
 def _late_ordered(
