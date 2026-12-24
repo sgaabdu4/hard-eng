@@ -367,6 +367,8 @@ fn an_action_that_cannot_run_is_a_finding_at_its_step() -> Tested {
         "run: echo \"$KEY\"\n      shell: bash\n      env:\n        KEY: ${{ secrets.KEY }}";
     let wanted = "action.yml:19 expression: an action has no secrets";
     stops(&repo, file, &steps(secret), wanted)?;
+    let label = "run: echo one\n      shell: bash\n      if: ${{ github.event.label.name == 'status needs review' }}";
+    passes(&repo, file, &steps(label))?;
     let script = |using: &str, main: &str| {
         format!("name: A\ndescription: A\nruns:\n  using: {using}\n  main: {main}\n")
     };
@@ -465,6 +467,13 @@ fn a_file_of_one_machine_that_a_script_reads_changes_no_answer() -> Tested {
     fs::remove_file(repo.root.join(".env"))?;
     passes(&repo, "run.sh", &script(". \"$HOME/.nvm/nvm.sh\""))?;
     passes(&repo, "run.sh", &script(". /etc/os-release-of-another"))?;
+    let nvm = |home: &str| {
+        script(&format!(
+            "export NVM_DIR=\"{home}/.nvm\"\n[ -s \"$NVM_DIR/nvm.sh\" ] && . \"$NVM_DIR/nvm.sh\""
+        ))
+    };
+    passes(&repo, "run.sh", &nvm("$HOME"))?;
+    stops(&repo, "run.sh", &nvm("tools"), "run.sh:4 SC1091")?;
     let line = "cd \"$HOME/x\" && source ./none.sh";
     stops(&repo, "run.sh", &script(line), "run.sh:3 SC1091")?;
     stops(
@@ -555,7 +564,16 @@ fn a_comment_that_asks_for_more_or_only_names_a_tool_is_no_switch_off() -> Teste
 fn a_template_of_a_script_is_named_and_not_judged() -> Tested {
     let repo = project("faults-template", &[])?;
     let text = "#!/usr/bin/env bash\n%{ for name in names }\necho \"${name}\"\n%{ endfor }\n";
-    for file in ["user-data.sh.tftpl", "entry.sh.j2", "run.tmpl"] {
+    for file in [
+        "user-data.sh.tftpl",
+        "entry.sh.j2",
+        "run.tmpl",
+        "a.sh.template",
+        "a.sh.gotmpl",
+        "a.sh.liquid",
+        "a.sh.njk",
+        "a.sh.snap",
+    ] {
         let heard = passes(&repo, file, text)?;
         has(&heard, &["not judged by any job for its language: Shell"]);
     }
@@ -631,24 +649,119 @@ fn a_workflow_that_starts_a_deleted_or_moved_file_is_a_finding() -> Tested {
 
 #[test]
 fn a_deleted_file_that_a_build_writes_or_that_a_command_only_names_is_not_lost() -> Tested {
-    let flow = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo \"no scripts/a.sh here\"\n          if [ -e scripts/a.sh ]; then exit 1; fi\n          test ! -e scripts/a.sh\n          make build\n          node dist/x.js\n";
+    let flow = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: |\n          echo \"no scripts/a.sh here\"\n          if [ -e scripts/a.sh ]; then exit 1; fi\n          test ! -e scripts/a.sh\n          make build\n          node tools/x.js\n          node dist/y.js\n      - run: node make.js > note.txt && echo A=1 > .env && . .env\n      - run: npx eslint . -o report.json && node report.json\n      - run: npm run tools\n      - run: rm -f note.txt\n";
     let repo = project(
         "faults-built",
         &[
             (".github/workflows/t.yml", flow),
             ("scripts/a.sh", "#!/usr/bin/env bash\necho hi\n"),
-            ("dist/x.js", "// one\n"),
+            ("tools/x.js", "// one\n"),
+            ("dist/y.js", "// one\n"),
+            (".env", "A=1\n"),
+            ("report.json", "{}\n"),
+            ("note.txt", "one\n"),
         ],
     )?;
-    fs::remove_file(repo.root.join("scripts/a.sh"))?;
-    fs::remove_file(repo.root.join("dist/x.js"))?;
-    let lost = ".github/workflows/t.yml:13 lost-file: this starts dist/x.js";
+    for file in [
+        "scripts/a.sh",
+        "tools/x.js",
+        "dist/y.js",
+        ".env",
+        "report.json",
+        "note.txt",
+    ] {
+        fs::remove_file(repo.root.join(file))?;
+    }
+    let lost = ".github/workflows/t.yml:13 lost-file: this starts tools/x.js";
     let heard = said(&repo, "check", 1)?;
     has(&heard, &[lost]);
     assert_eq!(heard.matches("lost-file").count(), 1, "{heard}");
     let hidden = fs::read_to_string(repo.root.join(".gitignore")).unwrap_or_default();
-    write(&repo.root, ".gitignore", &format!("{hidden}dist/\n"))?;
+    write(&repo.root, ".gitignore", &format!("{hidden}tools/\n"))?;
     said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn a_file_that_a_step_starts_is_known_by_each_usual_way_to_name_it() -> Tested {
+    let step = |run: &str| {
+        format!(
+            "name: T\non: push\npermissions: {{}}\njobs:\n  t:\n    runs-on: ubuntu-24.04\n    steps:\n      - {run}\n"
+        )
+    };
+    let action = |run: &str| {
+        format!(
+            "name: A\ndescription: A\nruns:\n  using: composite\n  steps:\n    - shell: bash\n      run: {run}\n"
+        )
+    };
+    let flow = ".github/workflows/t.yml";
+    let own = ".github/actions/a/action.yml";
+    let cases = [
+        (
+            flow,
+            step("run: bash \"$GITHUB_WORKSPACE/tools/a.sh\""),
+            "tools/a.sh",
+        ),
+        (
+            flow,
+            step("run: ${{ github.workspace }}/tools/a.sh"),
+            "tools/a.sh",
+        ),
+        (flow, step("run: cd tools && ./a.sh"), "tools/a.sh"),
+        (flow, step("run: '! ./tools/a.sh'"), "tools/a.sh"),
+        (
+            flow,
+            step("run: A=1 sudo bash tools/a.sh one"),
+            "tools/a.sh",
+        ),
+        (flow, step("run: chmod +x tools/a.sh"), "tools/a.sh"),
+        (flow, step("run: X=$(./tools/a.sh)"), "tools/a.sh"),
+        (
+            flow,
+            step("run: node --import tsx tools/a.ts"),
+            "tools/a.ts",
+        ),
+        (
+            flow,
+            step("run: python -m pip install -r tools/a.txt"),
+            "tools/a.txt",
+        ),
+        (
+            flow,
+            step("run: ./a.sh\n        working-directory: tools"),
+            "tools/a.sh",
+        ),
+        (flow, step("uses: ./"), "action.yml"),
+        (
+            own,
+            action("${{ github.action_path }}/run.sh"),
+            ".github/actions/a/run.sh",
+        ),
+        (
+            own,
+            action("bash \"$GITHUB_ACTION_PATH/run.sh\""),
+            ".github/actions/a/run.sh",
+        ),
+    ];
+    let mut repo = project("faults-ways", &[])?;
+    for (file, text, lost) in &cases {
+        let base = repo.base.clone();
+        let content = if *lost == "action.yml" {
+            action("echo hi")
+        } else {
+            "echo hi\n".to_owned()
+        };
+        write(&repo.root, file, text)?;
+        write(&repo.root, lost, &content)?;
+        git(&repo.root, &["add", "-A"])?;
+        git(&repo.root, &["commit", "-qm", "one"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?.trim().to_owned();
+        fs::remove_file(repo.root.join(lost))?;
+        let heard = said(&repo, "check", 1)?;
+        assert!(heard.contains("lost-file"), "{text}: {heard}");
+        git(&repo.root, &["reset", "-q", "--hard", &base])?;
+        repo.base = base;
+    }
     Ok(())
 }
 
