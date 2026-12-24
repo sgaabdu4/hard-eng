@@ -168,6 +168,7 @@ def test_tracked_plan_folders_keep_separate_open_counts(
 def test_pre_push_names_only_the_extra_tracked_plan(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    quiet_calls(monkeypatch)
     monkeypatch.setenv("PYTHONPATH", str(hook_work.SOURCE / ".hooks"))
     case = case_repository(tmp_path)
     for word in ("workflow", "coverage"):
@@ -194,6 +195,7 @@ def test_pre_push_names_only_the_extra_tracked_plan(
 def test_pre_push_groups_project_imports_but_keeps_literal_reads(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    quiet_calls(monkeypatch)
     monkeypatch.setenv("PYTHONPATH", str(hook_work.SOURCE / ".hooks"))
     case = case_repository(tmp_path)
     source_dir = case / "src"
@@ -207,7 +209,7 @@ def test_pre_push_groups_project_imports_but_keeps_literal_reads(
             subprocess.run([os.sys.executable, '-c', 'import early'], cwd=project / 'src', check=True)
             os.sys.path.insert(0, str(project / 'src'))
             import app
-            cache = Path(app.__cached__)
+            cache = Path(app.__spec__.cached)
             assert app.value == 42 and cache.is_file()
             literal = cache.parent / 'other.cpython-314.pyc.12345'
             (project / 'marker.txt').rename(literal)
