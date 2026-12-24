@@ -852,6 +852,58 @@ fn a_joined_tree_with_no_test_file_stays_by_its_types_and_says_so() -> Tested {
 }
 
 #[test]
+fn a_joined_tree_of_packages_with_no_types_is_judged_by_its_tests() -> Tested {
+    const JS_SUM: &str = "packages/sum/index.js";
+    const JS_TEST: &str = "packages/app/old.test.js";
+    let mut project = Project::with(
+        "batch-untyped",
+        &[
+            (SUM, ""),
+            (OLD_TEST, ""),
+            (LONE_TEST, ""),
+            (
+                "packages/sum/package.json",
+                "{\"name\":\"@t/sum\",\"version\":\"1.0.0\",\"main\":\"index.js\"}\n",
+            ),
+            (JS_SUM, "export const sum = (a, b) => a + b;\n"),
+            (JS_TEST, &test_text("is old", "expect(sum(0, 0)).toBe(0);")),
+        ],
+    )?;
+    let gone: Vec<String> = ["sum", "app", "lone"]
+        .iter()
+        .flat_map(|package| {
+            ["tsconfig.json", "bun.d.ts"].map(|file| format!("packages/{package}/{file}"))
+        })
+        .collect();
+    let gone: Vec<(&str, &str)> = gone.iter().map(|file| (file.as_str(), "")).collect();
+    project.base = project.commit(&gone)?;
+    let five = "packages/app/new.test.js";
+    let caller = project.pull(
+        7,
+        &[(five, &test_text("is five", "expect(sum(2, 3)).toBe(5);"))],
+    )?;
+    let note = project.pull(8, &[("packages/lone/note.txt", "note\n")])?;
+    project
+        .batch(&[caller.clone(), note.clone()])?
+        .stays(&["stays: pull requests 7, 8."]);
+    let wrong = project.pull(8, &[(JS_SUM, "export const sum = (a, b) => a * b;\n")])?;
+    project
+        .batch(&[caller, wrong])?
+        .stays(&["set-aside: pull request 8 makes js-test fail"]);
+    let empty = project.commit(&[(JS_TEST, "")])?;
+    let nothing = Project {
+        root: project.root.clone(),
+        base: empty,
+    };
+    let one = nothing.pull(7, &[("packages/app/a.js", "export const a = 1;\n")])?;
+    let two = nothing.pull(8, &[("packages/lone/note.txt", "note\n")])?;
+    nothing
+        .batch(&[one, two])?
+        .stops(&["no-answer: the run gave no record of js-types"]);
+    Ok(())
+}
+
+#[test]
 fn the_base_is_the_present_tip_of_the_base_branch() -> Tested {
     let project = Project::new("batch-tip")?;
     let first = project.pull(7, &[(NEW_TEST, &five())])?;

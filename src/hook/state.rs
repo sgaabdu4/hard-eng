@@ -6,6 +6,7 @@ use crate::owed;
 use crate::record::{Outcome, Record};
 use crate::store::{self, Store};
 use crate::tools::{data_dir_from_env, sha256_hex};
+use crate::unjudged;
 use crate::work::{self, KEPT_ENV};
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -31,6 +32,11 @@ impl Slot {
     /// The owed tests that one session was told of.
     pub(super) fn owed(session: &str) -> Slot {
         Slot::of("turn-owed", session.as_bytes())
+    }
+
+    /// What no job judges, as far as one session was told of it.
+    fn unjudged(session: &str) -> Slot {
+        Slot::of("turn-unjudged", session.as_bytes())
     }
 
     /// The tree at the start of one session.
@@ -62,6 +68,27 @@ impl Slot {
             fs::remove_file(path).ok();
         }
     }
+}
+
+/// The lines on what no job judges, when a language or a package joins that the session did not hear of.
+pub(super) fn unheard(session: &str, lines: &[String]) -> Vec<String> {
+    let told = Slot::unjudged(session);
+    let mut known = told.read().unwrap_or_default();
+    let mut new = Vec::new();
+    for line in lines
+        .iter()
+        .filter(|line| line.starts_with(unjudged::START))
+    {
+        let cause = line.split(',').next().unwrap_or_default();
+        if !known.lines().any(|one| one == cause) {
+            known.push_str(&format!("{cause}\n"));
+            new.push(line.clone());
+        }
+    }
+    if !new.is_empty() {
+        told.keep(&known);
+    }
+    new
 }
 
 fn remove_old(folder: &Path) {
@@ -114,7 +141,7 @@ impl Subject<'_> {
             let (root, base, tree) = (self.root, self.base, self.tree);
             return analyzer::failure_key(root, base, tree, &store, &records, is_strict);
         }
-        let disk = Disk::read(self.root, Some(&store), &[records]).ok()?;
+        let disk = Disk::read(self.root, false, Some(&store), &[records]).ok()?;
         if is_strict {
             let loaded = work::load(self.root, self.base).ok()?;
             if key::judge(self.root, &loaded.pick, &disk).fault().is_some() {
@@ -201,6 +228,7 @@ fn count(lines: &[String]) -> Option<usize> {
     lines
         .iter()
         .take_while(|line| !ends.iter().any(|end| line.starts_with(end)))
+        .filter(|line| !unjudged::is_line(line))
         .map(|line| {
             let own = JOBS.iter().find_map(|job| {
                 let rest = line.strip_prefix(job)?.strip_prefix(": ")?;

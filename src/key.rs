@@ -237,7 +237,7 @@ pub fn snapshot(inputs: &Inputs<'_>, store: Option<&Store>) -> Result<Snapshot, 
     let mut text = Text::default();
     header(inputs, &mut text);
     let closure = dependencies(inputs.root, inputs.packages).map_err(Unnamed::in_settings)?;
-    let disk = Disk::read(inputs.root, store, inputs.left_out)?;
+    let disk = Disk::read(inputs.root, true, store, inputs.left_out)?;
     text.disk(&disk);
     settings(
         inputs.root,

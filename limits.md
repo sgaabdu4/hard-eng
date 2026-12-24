@@ -432,8 +432,16 @@
 - `coverageThreshold` is refused, because a run of a part of the tests does not meet a threshold for all of them. The rule for changed lines stands in its place.
 - A test file that the project leaves out on purpose with `pathIgnorePatterns`, for example in vendored code, runs and can fail. Rename such a file, or move it out of the project.
 - `Bun.spawn` of `bun test` inside a test reads the `bunfig.toml` of the project, not the copy.
-- A tool file of the project, such as `eslint.config.js` or `vite.config.ts`, is source of the one package. It must be in the compiled files of a `tsconfig.json`, and a changed line of it needs a test that loads it.
+- A tool file of the project, such as `eslint.config.js` or `vite.config.ts`, is source of the one package. When the package has a `tsconfig.json`, the file must be in its compiled files.
 - A test file below the root that Git ignores, for example a built copy in `dist`, runs too and can fail.
 - A project of one package whose last source file is in another language than JavaScript or TypeScript, for example only `.vue`, has nothing that a test is owed for.
 - When one package becomes several, tests that stood in a folder with no source of its own, such as `test/` at the root, can go without a finding.
-- A project with no JavaScript package, such as Python, Rust or Swift, is still refused.
+
+## Limits of what no job judges
+
+- A project in another language has no type job and no test job yet. Its check can pass while its code does not build.
+- A comment `// @ts-check` in a JavaScript file does not make the type job run. Only the settings files are read.
+- The names of the languages come from the endings of the changed files. A file with an ending outside that list, such as `.sql` or `.lua`, is not named.
+- A folder with its own `package.json` below a root that is no package is not found as a project. Its changed files are named. Run the program with `--root <folder>` for it.
+- A standalone Dart app gets only the analyzer.
+- A project that moves its settings for JavaScript types in one change and adds JavaScript files in a later one is not seen as a move.

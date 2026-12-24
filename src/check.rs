@@ -73,6 +73,8 @@ struct Context<'a> {
     pick: Pick,
     head_packages: BTreeSet<String>,
     is_emptied: bool,
+    untyped: BTreeSet<String>,
+    has_package: bool,
 }
 
 struct Exec {
@@ -160,11 +162,14 @@ fn run_checks(
         !lintable.is_empty(),
         scope.runs(),
         covered::has_added_source(&loaded, &added)?,
+        loaded.has_types(),
         &loaded.changes,
     );
     ledger.plan(&loaded.base, expected);
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let is_emptied = loaded.is_emptied();
+    let has_types = loaded.has_types();
+    let unjudged = loaded.unjudged();
     let work::Loaded {
         root,
         base,
@@ -172,6 +177,8 @@ fn run_checks(
         pick,
         head_packages,
         diff_identity,
+        untyped,
+        has_package,
         ..
     } = loaded;
 
@@ -194,6 +201,8 @@ fn run_checks(
         pick,
         head_packages,
         is_emptied,
+        untyped: untyped.into_iter().map(|one| one.package).collect(),
+        has_package,
     };
 
     let mut lines = Vec::new();
@@ -234,7 +243,9 @@ fn run_checks(
         jobs::OWN_RULES,
         jobs::TYPES,
     ] {
-        if name == jobs::OWN_RULES && !own_rules::reads(&context.changes) {
+        if name == jobs::OWN_RULES && !own_rules::reads(&context.changes)
+            || name == jobs::TYPES && !has_types
+        {
             continue;
         }
         let saved = match context.reusable(name).transpose() {
@@ -394,8 +405,10 @@ fn run_checks(
             crate::git::shown(&context.dir)
         )];
         lines.extend(notes);
+        lines.extend(unjudged);
     } else {
         lines.extend(notes);
+        lines.extend(unjudged);
         let retry = if refusal.is_none() {
             ", then run hard-eng check again"
         } else {
@@ -530,7 +543,12 @@ impl Context<'_> {
 
     fn disk(&self) -> &Result<key::Disk, key::Unnamed> {
         self.disk.get_or_init(|| {
-            key::Disk::read(&self.root, self.store, std::slice::from_ref(&self.dir))
+            key::Disk::read(
+                &self.root,
+                self.has_package,
+                self.store,
+                std::slice::from_ref(&self.dir),
+            )
         })
     }
 
@@ -815,6 +833,9 @@ impl Owner<'_> {
         hash: &Result<String, key::Unnamed>,
         name: &str,
     ) -> Option<Result<String, key::Unnamed>> {
+        if name == jobs::TYPES && !self.loaded.has_types() {
+            return None;
+        }
         let recipe = recipe(name, self.files.len(), &self.loaded.pick, self.inside)?;
         Some(hash.clone().and_then(|hash| {
             let inputs = key::Check {
@@ -897,7 +918,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
             "no file changed, so check writes no record".to_owned(),
         ));
     }
-    let disk = match key::Disk::read(&loaded.root, None, &[]) {
+    let disk = match key::Disk::read(&loaded.root, loaded.has_package, None, &[]) {
         Ok(disk) => disk,
         Err(cause) => return Ok(refused(tree, cause.0)),
     };
@@ -1194,6 +1215,10 @@ fn types_job(
         ));
     }
     for package in &packages {
+        if context.untyped.contains(package) {
+            reports.push(format!("{package} is not judged"));
+            continue;
+        }
         let project = graph::join(package, "tsconfig.json");
         if !git::is_project_file(&context.root, &project) {
             refusals.push(refusal(

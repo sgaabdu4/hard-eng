@@ -5,6 +5,7 @@ use crate::record::{Evidence, Kind, Outcome as Verdict, Record, Subject, Writer}
 use crate::report::Outcome;
 use crate::tools::sha256_hex;
 use crate::tsc;
+use crate::unjudged::{self, Untyped};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fmt;
@@ -14,6 +15,8 @@ use std::process::Command;
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
+const DART: &str = "pubspec.yaml";
+const MANIFEST: &str = "package.json";
 pub const KEPT_ENV: [&str; 3] = ["PATH", "HOME", "TMPDIR"];
 pub const TOOL_ENV: [(&str, &str); 3] = [
     ("DO_NOT_TRACK", "1"),
@@ -151,12 +154,46 @@ pub struct Loaded {
     pub(crate) base_files: Vec<String>,
     pub bunfigs: Vec<String>,
     test_settings: BTreeMap<String, String>,
+    /// False for a project in other languages: no package is picked, and no type job and no test runs.
+    pub(crate) has_package: bool,
+    pub(crate) untyped: Vec<Untyped>,
 }
 
 impl Loaded {
     pub(crate) fn known_packages(&self) -> BTreeSet<String> {
         let both = self.head_packages.union(&self.base_packages);
         both.cloned().collect()
+    }
+
+    pub(crate) fn has_types(&self) -> bool {
+        let picked = self.pick.packages();
+        let is_judged = |package: &&str| self.untyped.iter().all(|one| one.package != **package);
+        self.has_package && (picked.is_empty() || self.is_emptied() || picked.iter().any(is_judged))
+    }
+
+    /// A test start in the root or in a package folder reads no other `bunfig.toml`.
+    pub(crate) fn unread_bunfigs(&self) -> Option<String> {
+        let mut unread = self.listed.iter().filter(|file| {
+            let dir = file
+                .strip_suffix(BUNFIG)
+                .map(|dir| dir.strip_suffix('/').unwrap_or(dir));
+            dir.is_some_and(|dir| !dir.is_empty() && !self.head_packages.contains(dir))
+                && base_name(file) == BUNFIG
+                && !has_modules_folder(file)
+        });
+        let first = unread.next()?;
+        Some(format!(
+            "{}{first}, {} more, because a bunfig.toml counts only at the project root and in a package folder",
+            unjudged::UNREAD,
+            unread.count()
+        ))
+    }
+
+    pub(crate) fn unjudged(&self) -> Vec<String> {
+        let mut lines =
+            unjudged::lines(&self.changes, &self.known_packages(), &self.untyped, false);
+        lines.extend(self.unread_bunfigs());
+        lines
     }
 
     /// The project is one package and its last source file is gone, also from the disk, where Git can ignore it.
@@ -182,10 +219,37 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let test_settings = supported_settings(&root, &bunfigs)?;
     let forced = test_setup_causes(&root, &paths, &bunfigs)?;
     let (pick, base_packages, base_files) = pick_packages(&root, &base, &paths, forced)?;
+    if !holds_package(&root, &head_packages, &listed, &base_files)? {
+        return Ok(Loaded {
+            diff_identity,
+            root,
+            base,
+            changes,
+            pick: Pick::All {
+                causes: vec![Cause::NoPackage],
+                known: BTreeSet::new(),
+                removed: BTreeSet::new(),
+            },
+            head_packages: BTreeSet::new(),
+            listed,
+            base_packages: BTreeSet::new(),
+            base_files,
+            bunfigs,
+            test_settings,
+            has_package: false,
+            untyped: Vec::new(),
+        });
+    }
     refuse_unsure(&pick)?;
-    refuse_no_source(&head_packages, &listed, &base_files)?;
     refuse_orphans(&root, &head_packages, &base_packages)?;
-    refuse_other_bunfigs(&listed, &head_packages)?;
+    let untyped = unjudged::untyped(&unjudged::Project {
+        root: &root,
+        pick: &pick,
+        packages: &head_packages,
+        listed: &listed,
+        base_files: &base_files,
+        changes: &changes,
+    });
     Ok(Loaded {
         diff_identity,
         root,
@@ -198,6 +262,8 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         base_files,
         bunfigs,
         test_settings,
+        has_package: true,
+        untyped,
     })
 }
 
@@ -344,21 +410,81 @@ fn counted_bunfigs(
     Ok(found)
 }
 
-fn refuse_no_source(
+fn is_there(root: &Path, file: &str) -> Result<bool, CheckError> {
+    match fs::symlink_metadata(root.join(file)) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(io(error)),
+    }
+}
+
+/// A file that Git ignores now and that the base held is left too.
+fn is_left(
+    root: &Path,
+    listed: &BTreeSet<String>,
+    base_files: &[String],
+    is_one: fn(&str) -> bool,
+) -> bool {
+    listed.iter().any(|file| is_one(file))
+        || base_files
+            .iter()
+            .any(|file| is_one(file) && is_there(root, file).unwrap_or(true))
+}
+
+fn is_dart(file: &str) -> bool {
+    file.ends_with(".dart") && !has_modules_folder(file)
+}
+
+/// True too when the root should be a package and is none, so that the refusal of that fault stays.
+fn holds_package(
+    root: &Path,
     packages: &BTreeSet<String>,
     listed: &BTreeSet<String>,
     base_files: &[String],
-) -> Result<(), CheckError> {
-    let is_one = packages.iter().map(String::as_str).eq([graph::ONE_PACKAGE]);
-    if is_one
-        && !listed
-            .iter()
-            .chain(base_files)
-            .any(|file| is_own_source(file))
-    {
+) -> Result<bool, CheckError> {
+    let had = |file: &str| base_files.iter().any(|one| one == file);
+    let has_dart = is_left(root, listed, base_files, is_dart);
+    let lost = || {
+        CheckError(format!(
+            "the project holds Dart files, but the root is no Dart app any more: a Dart app has a root {DART} and no root package.json. Without it no job analyzes the Dart files. Next step: restore {DART}, or move the package.json into a folder below the root."
+        ))
+    };
+    if is_there(root, MANIFEST)? {
+        let is_one = packages.iter().map(String::as_str).eq([graph::ONE_PACKAGE]);
+        let mut files = listed.iter().chain(base_files);
+        let is_package = !is_one || files.any(|file| is_own_source(file));
+        let was_app = had(DART) && !had(MANIFEST);
+        if has_dart && (was_app || !is_package && is_there(root, DART)?) {
+            return Err(lost());
+        }
+        return Ok(is_package);
+    }
+    if had(MANIFEST) && is_left(root, listed, base_files, is_own_source) {
+        return Ok(true);
+    }
+    if crate::analyzer::app(root) {
         return Err(CheckError(
-            "no package was found, so the program cannot choose what to run: the root package.json names no workspaces, and the project holds no JavaScript or TypeScript file. Next step: list the package folders in the workspaces field of the root package.json.".into(),
+            "the project is a standalone Dart app, and this command does nothing for one yet. Next step: run hard-eng check for its analyzer, and its tests with the tool of the project.".into(),
         ));
+    }
+    if has_dart && (had(DART) || is_there(root, DART)?) {
+        return Err(lost());
+    }
+    Ok(false)
+}
+
+/// The analyzer reads no JavaScript, so a package that becomes a Dart app must take its source with it.
+pub(crate) fn refuse_replaced_package(root: &Path, base: &str) -> Result<(), CheckError> {
+    let base_files = git::files_at(root, base, ".")?;
+    let had = |is_one: fn(&str) -> bool| base_files.iter().any(|file| is_one(file));
+    if !had(|file| file == MANIFEST) || !had(is_own_source) {
+        return Ok(());
+    }
+    let listed = git::tree_paths(root, ".")?.into_iter().collect();
+    if is_left(root, &listed, &base_files, is_own_source) {
+        return Err(CheckError(format!(
+            "no package was found: the root {MANIFEST} is gone, but JavaScript or TypeScript files remain, so their checks and tests would vanish. Next step: restore {MANIFEST}, or delete the files that remain."
+        )));
     }
     Ok(())
 }
@@ -397,27 +523,6 @@ fn refuse_orphans(
         if left {
             return Err(CheckError(format!(
                 "the folder {dir} is no longer a package, but files that no package owns remain in it, so their checks and tests would vanish. Next step: restore {dir}/package.json, or delete the files that remain."
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn refuse_other_bunfigs(
-    listed: &BTreeSet<String>,
-    packages: &BTreeSet<String>,
-) -> Result<(), CheckError> {
-    for file in listed {
-        if base_name(file) != BUNFIG || has_modules_folder(file) {
-            continue;
-        }
-        let dir = file
-            .strip_suffix(BUNFIG)
-            .unwrap_or("")
-            .trim_end_matches('/');
-        if !dir.is_empty() && !packages.contains(dir) {
-            return Err(CheckError(format!(
-                "{file} is a bunfig.toml in a place that is not supported. The two supported places are the project root and a package folder. Next step: move its settings into the bunfig.toml of the project root or of the package, or delete the file."
             )));
         }
     }

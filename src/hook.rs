@@ -1,7 +1,6 @@
 mod event;
 mod state;
 
-use crate::analyzer;
 use crate::approval::{self, Heard};
 use crate::booking;
 use crate::git::{self, GitError};
@@ -10,9 +9,8 @@ use crate::install::START;
 use crate::last_message;
 use crate::project::Project;
 use crate::tools::sha256_hex;
-use crate::work::{self, Summary};
+use crate::work::Summary;
 use event::{Client, Event, Kind, Reply, Said, Words};
-use serde_json::Value;
 use state::{Last, Slot, Subject};
 use std::fs;
 use std::io::{BufRead, BufReader, Read};
@@ -375,39 +373,6 @@ fn varies(word: &str) -> bool {
             .any(|digits| digits.len() >= LONG)
 }
 
-/// A manifest that `check` picks packages from, or a broken one. Without workspaces the root is the one package, if the project holds source.
-fn is_checked(
-    manifest: &[u8],
-    files: impl FnOnce() -> Result<Vec<String>, GitError>,
-) -> Result<bool, GitError> {
-    let fields: Result<serde_json::Map<String, Value>, _> = serde_json::from_slice(manifest);
-    if fields.map_or(true, |fields| fields.contains_key("workspaces")) {
-        return Ok(true);
-    }
-    Ok(files()?.iter().any(|file| work::is_own_source(file)))
-}
-
-fn has_check(root: &Path) -> bool {
-    if fs::symlink_metadata(root.join("package.json")).is_err() {
-        return analyzer::app(root);
-    }
-    let manifest = git::read_project_file(root, "package.json").unwrap_or_default();
-    is_checked(&manifest, || git::tree_paths(root, ".")).unwrap_or(true)
-}
-
-/// The answer at the base, so that a change that breaks the project is not a project of another kind.
-fn had_check(root: &Path, base: &str) -> Result<bool, GitError> {
-    match git::file_at(root, base, "package.json")? {
-        Some(manifest) => is_checked(&manifest, || git::files_at(root, base, ".")),
-        None => Ok(!git::files_at(root, base, "pubspec.yaml")?.is_empty()),
-    }
-}
-
-const NO_CHECK: &str = "Hard Eng has no check for a project of this kind yet, so nothing was checked. Nothing has to be changed.";
-
-const GONE: &str = "With this change the project is no longer of a kind that Hard Eng checks, so nothing was checked.";
-const GONE_STEP: &str = "Next step: if you did not mean that, restore the root package.json or pubspec.yaml. Else tell the person that this project has no check any more.";
-
 /// A turn end that does not pass, and the state that a repeated one is compared by.
 struct Failure {
     lines: Vec<String>,
@@ -464,26 +429,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         });
     }
     let tree = tree.unwrap_or_else(|| "no tree".into());
-    let base = base_commit(&root);
-    let before = base.as_ref().map(|base| had_check(&root, base));
-    if !matches!(before, Ok(Err(_))) && !has_check(&root) {
-        let is_gone = matches!(before, Ok(Ok(true)));
-        return Some(Failure {
-            state: if is_gone {
-                "gone".into()
-            } else {
-                format!("no check {tree}")
-            },
-            lines: if is_gone {
-                vec![GONE.into(), GONE_STEP.into()]
-            } else {
-                vec![NO_CHECK.into()]
-            },
-            same_files: !is_gone,
-            blocks: is_gone,
-        });
-    }
-    let base = match base {
+    let base = match base_commit(&root) {
         Ok(base) => base,
         Err(NoBase::NoOrigin) => {
             return Some(Failure {
@@ -511,19 +457,21 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     let judged = subject.judged(|| check(root.clone(), base.clone()));
     let (lines, kind) = match judged {
         Ok(summary) if summary.passed => {
+            let mut lines = state::unheard(&event.session, &summary.lines);
             let told = Slot::owed(&event.session);
-            let Some((jobs, line)) = subject.owed(&summary.lines) else {
-                told.forget();
-                return None;
-            };
-            let state = format!("owed {base} {jobs}");
-            if told.read().as_ref() == Some(&state) {
-                return None;
+            match subject.owed(&summary.lines) {
+                None => told.forget(),
+                Some((jobs, line)) => {
+                    let state = format!("owed {base} {jobs}");
+                    if told.read().as_ref() != Some(&state) {
+                        told.keep(&state);
+                        lines.push(line);
+                    }
+                }
             }
-            told.keep(&state);
-            return Some(Failure {
-                state,
-                lines: vec![line],
+            return (!lines.is_empty()).then(|| Failure {
+                state: format!("told {}", lines.join("\n")),
+                lines,
                 same_files: false,
                 blocks: false,
             });
@@ -583,9 +531,6 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
         return (!repeated).then(|| Reply::Tell(failure.lines.join("\n")));
     }
     if repeated || !kept && is_continued {
-        if first == GONE {
-            return Some(Reply::Tell(GONE.into()));
-        }
         let same = if repeated && failure.same_files {
             ", and no file changed since the last report"
         } else {
