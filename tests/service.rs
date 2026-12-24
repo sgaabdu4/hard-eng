@@ -844,3 +844,70 @@ fn a_project_in_a_folder_of_the_repository_is_proved_from_its_own_folder() -> Te
         .says(1, &["row 1 (pay)", "live/lib.ts changed"]);
     Ok(())
 }
+
+#[test]
+fn a_later_failed_call_takes_back_the_record_of_an_earlier_one() -> Tested {
+    let project = Project::new("service-tool-failed-later", &[tool_row("orders")])?;
+    let done = project.called(TOOL, &sent(), &answered());
+    let error = json!({"content": [], "isError": true});
+    project.hook(&done)?.says(0, &["recorded for row orders"]);
+    project.verify()?.says(0, &["verified 1 rows"]);
+    let other = json!({"project": "another-ref", "options": {"read_only": true}});
+    let told = project.hook(&project.called(TOOL, &other, &error))?;
+    told.says(0, &[]);
+    assert_eq!(told.out, "");
+    project.verify()?.says(0, &["verified 1 rows"]);
+
+    project
+        .hook(&project.called(TOOL, &sent(), &error))?
+        .says(0, &["PostToolUse", "failed", "row orders"]);
+    project.verify()?.says(
+        1,
+        &[
+            "the last run against shop (staging)",
+            "failed",
+            "agent client",
+        ],
+    );
+    project.hook(&done)?.says(0, &["recorded for row orders"]);
+    project.verify()?.says(0, &["verified 1 rows"]);
+
+    let mut failure = project.called(TOOL, &sent(), &Value::Null);
+    failure["hook_event_name"] = json!("PostToolUseFailure");
+    failure["error"] = json!("private-reason-of-the-server");
+    failure["is_interrupt"] = json!(false);
+    if let Some(fields) = failure.as_object_mut() {
+        fields.remove("tool_response");
+    }
+    let told = project.hook(&failure)?;
+    told.says(0, &["PostToolUseFailure", "failed", "row orders"]);
+    told.lacks(&["private-reason-of-the-server"]);
+    project
+        .verify()?
+        .says(1, &["the last run against shop (staging)", "failed"]);
+    Ok(())
+}
+
+#[test]
+fn a_failed_run_takes_the_place_of_a_pass_also_when_it_writes_a_file_or_spoils_the_report() -> Tested
+{
+    let script = format!(
+        "import {{ appendFileSync, mkdirSync }} from \"node:fs\";\n{RUNS}\
+         if (calls[0].status === 500) {{\n  appendFileSync(\"{LIB}\", \"// touched\\n\");\n  process.exit(1);\n}}\n\
+         if (calls[0].status === 502) {{\n  const report = process.env.HARD_ENG_SERVICE_REPORT!;\n  require(\"node:fs\").rmSync(report);\n  mkdirSync(report);\n  process.exit(1);\n}}\n"
+    );
+    let project = Project::new("service-failed-run", &[script_row("pay")])?;
+    project.commit(&[(SCRIPT, &script)])?;
+    for status in [500, 502] {
+        project.service.status.store(201, Ordering::SeqCst);
+        project.service("pay")?.says(0, &["passed"]);
+        project.verify()?.says(0, &["verified 1 rows"]);
+        project.service.status.store(status, Ordering::SeqCst);
+        project.service("pay")?.says(1, &["failed"]);
+        project.git(&["checkout", "-q", "--", "."])?;
+        project
+            .verify()?
+            .says(1, &["the last run against payments (staging)", "failed"]);
+    }
+    Ok(())
+}
