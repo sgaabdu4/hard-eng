@@ -836,14 +836,23 @@ fn folder_of(start: &str, rest: &str) -> String {
 
 /// The lines with a finding, when a clean scanner reads one new file with these lines.
 fn private_lines(name: &str, lines: &[String]) -> Result<Vec<(u32, String)>, Box<dyn Error>> {
+    private_lines_in(name, "src/plan.md", lines)
+}
+
+fn private_lines_in(
+    name: &str,
+    path: &str,
+    lines: &[String],
+) -> Result<Vec<(u32, String)>, Box<dyn Error>> {
     let project = Project::new(name)?;
+    fs::create_dir_all(project.root.join(path).parent().ok_or("no folder")?)?;
     let source = lines.concat();
-    project.write("src/plan.md", source.as_bytes())?;
+    project.write(path, source.as_bytes())?;
     project.answer(
         "report.json",
         &answer(&[], &[copy_size(source.as_bytes())], 1),
     )?;
-    let numbers = (1..).zip(lines).map(|(number, _)| ("src/plan.md", number));
+    let numbers = (1..).zip(lines).map(|(number, _)| (path, number));
     let numbers: Vec<_> = numbers.collect();
     match project.scan(&added(&numbers, &[])) {
         Outcome::Pass => Ok(Vec::new()),
@@ -890,12 +899,33 @@ fn a_path_that_stands_for_anyone_and_a_path_of_a_site_are_no_finding() -> Result
         folder_of("https://shop.example/Us", "ers/marla/edit"),
         folder_of("app/Us", "ers/marla/edit"),
         folder_of("/ho", "me/runner/work/shop"),
+        folder_of("/ho", "me/homeuser/.ssh/config"),
+        folder_of("/ho", "me/appuser/.config/shop"),
         folder_of("/ho", "me/marla/offers"),
         folder_of("https://shop.example/ho", "me/marla/projects/1"),
         folder_of("/ho", "me/marla"),
     ];
     let lines: Vec<String> = paths.iter().map(|path| format!("See {path}\n")).collect();
     assert_eq!(private_lines("private-paths-anyone", &lines)?, []);
+    Ok(())
+}
+
+#[test]
+fn a_made_up_path_in_a_test_is_no_finding_and_a_session_there_is() -> Result<(), Box<dyn Error>> {
+    let lines = [
+        folder_of("const key = \"/ho", "me/sam/.config/helper/key\";\n"),
+        folder_of("const folder = \"/Us", "ers/sam/Library/helper\";\n"),
+        folder_of("const id = \"session", "_01AbCdEfGhIjKlMnOpQrStUv\";\n"),
+    ];
+    let session = "hard-eng.session-id, the ID of an agent session: leave it out";
+    for path in ["src/unit.test.ts", "tests/unit.ts", "test/unit_test.dart"] {
+        let found = private_lines_in("private-paths-test", path, &lines)?;
+        assert_eq!(found, [(3, session.to_owned())], "{path}");
+    }
+    for path in ["src/unit.ts", "tests/plan.md", "skills/shop/SKILL.md"] {
+        let found = private_lines_in("private-paths-product", path, &lines)?;
+        assert_eq!(found.len(), 3, "{path}");
+    }
     Ok(())
 }
 
