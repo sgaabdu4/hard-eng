@@ -325,6 +325,14 @@ fn list(words: &str) -> Result<(String, bool), String> {
     Ok((lines.join("\n"), is_whole))
 }
 
+/// Whether the text is a question that `hard-eng ask` stored for the project.
+pub(crate) fn is_question(root: &Path, text: &str) -> bool {
+    Shelf::of(root).is_ok_and(|shelf| {
+        let mut all = shelf.all().into_iter().flatten();
+        all.any(|asked| asked.question.is_shown_as(text))
+    })
+}
+
 /// Whether a client that gets these words as a message can take them as an answer. A bare answer counts only in a session that goes on.
 pub(crate) fn reads_as_answer(words: &str, goes_on: bool) -> bool {
     let is_answer = |words: &str| {

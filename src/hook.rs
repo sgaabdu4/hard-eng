@@ -2,15 +2,16 @@ mod event;
 mod state;
 
 use crate::analyzer;
-use crate::approval::Heard;
+use crate::approval::{self, Heard};
 use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::START;
+use crate::last_message::{self, Fault};
 use crate::project::Project;
 use crate::tools::sha256_hex;
 use crate::work::{self, Summary};
-use event::{Client, Event, Kind, Reply, Words};
+use event::{Client, Event, Kind, Reply, Said, Words};
 use serde_json::Value;
 use state::{Last, Slot, Subject};
 use std::fs;
@@ -96,11 +97,46 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             };
             line.map(|line| Reply::Context(name, line))
         }
-        Kind::TurnEnd { has_helper } => {
+        Kind::Card(input) => {
+            let root = project(&event).ok()?;
+            let is_stored = |text: &str| approval::is_question(&root, text);
+            let fault = last_message::card_fault(input, is_stored)?;
+            Some(Reply::Deny(fault.reason().into()))
+        }
+        Kind::TurnEnd { has_helper, said } => {
             let has_helper = *has_helper;
+            // Once in a turn, so that a wrong reading costs one step and never a loop.
+            if !event.is_continued
+                && let Some(fault) = said_fault(&event, said)
+            {
+                return Some(Reply::Block(fault.reason().into()));
+            }
             turn_end(event, has_helper, check)
         }
     }
+}
+
+fn said_fault(event: &Event, said: &Said) -> Option<Fault> {
+    let fault = last_message::fault(&said.message, said.is_woken)?;
+    let root = project(event).ok()?;
+    if fault.needs_work() {
+        let tree = git::TreeHasher::new(&root).hash().ok()?;
+        return (Slot::start(&event.session).read()? != tree).then_some(fault);
+    }
+    // The tools of a cloud session that wake it are not in the lists of the client.
+    let is_woken = || {
+        let text = said.transcript.as_ref();
+        let text = text.and_then(|path| fs::read_to_string(path).ok());
+        let text = text.unwrap_or_default();
+        [
+            "subscribe_pr_activity\"",
+            "send_later\"",
+            "create_trigger\"",
+        ]
+        .iter()
+        .any(|tool| text.contains(tool))
+    };
+    (fault != Fault::PromisesCheck || !is_woken()).then_some(fault)
 }
 
 fn session_start(event: &Event, is_new: bool) -> Option<String> {

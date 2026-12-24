@@ -326,6 +326,9 @@
 - When a check is stopped, `js-format` and `js-lint` are kept when they had passed, so the next run does not start them again. A stop during the type job loses the packages that it had finished. On a system without `/proc`, such as macOS, only the tools are stopped; a Git command that the check started can go on until it ends by itself. A program that a tool detached from itself (`setsid`) goes on everywhere.
 - A person who starts work on an integration branch, such as `develop`, names it in `base_branch`. Without that, the turn end judges all changes since the default branch.
 - `SubagentStop` is not wired: only the end of the main turn is checked. Claude Code starts no `PreToolUse` for a command that a skill puts into its own text.
+- The rules on the last message know English phrases and no meaning. Another wording passes, and an ordinary sentence can match. A wrong match costs one more step, because the next end of the turn is not read.
+- A guess that is written as a fact, a task that ends before what the person asked for, and work that stops while other work is open are not found: no field of the client says it.
+- A promised check is accepted when anything is set to wake the session, also for another purpose.
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart app. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away, such as a root `package.json` without `workspaces` in a Dart app, blocks once in a session.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
 

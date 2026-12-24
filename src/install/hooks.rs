@@ -29,13 +29,17 @@ fn handler(seconds: String) -> CstInputValue {
 /// The events of one file, each with its tool. Only Claude Code has the question tool.
 fn wanted(name: &str) -> Vec<(&'static str, &'static str, CstInputValue)> {
     let short = || handler(SHORT.to_string());
+    let tools = match name {
+        CLAUDE => "Bash|AskUserQuestion",
+        _ => "Bash",
+    };
     let mut events = vec![
         ("SessionStart", "", json!({ "hooks": [(short())] })),
         ("UserPromptSubmit", "", json!({ "hooks": [(short())] })),
         (
             "PreToolUse",
             "Bash",
-            json!({ "matcher": "Bash", "hooks": [(short())] }),
+            json!({ "matcher": (tools), "hooks": [(short())] }),
         ),
         (
             "Stop",
