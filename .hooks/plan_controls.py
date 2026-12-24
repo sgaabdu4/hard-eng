@@ -75,6 +75,39 @@ def looked_hashes(root: Path) -> set[str]:
     return found
 
 
+def look_fails(root: Path, digest: str) -> list[str] | None:
+    """None when no `look` record opened the image; an empty list when one passes it; else the rules that a record fails it on."""
+    import json
+
+    from look_records import failing_images
+    from plans import split_rule_line
+
+    fails: list[str] | None = None
+    for folder in look_folders(root):
+        for path in folder.glob("*.json"):
+            try:
+                record = json.loads(path.read_text())
+                images = record["images"]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            if not any(
+                i.get("sha256") == digest and i.get("read") is True for i in images
+            ):
+                continue
+            failing = (
+                set() if record.get("outcome") == "clean" else failing_images(record)
+            )
+            if failing is not None and digest not in failing:
+                return []
+            lines = [*record.get("rules", []), *record.get("reviewer_fails", [])]
+            fails = [
+                split_rule_line(line)[0]
+                for line in lines
+                if split_rule_line(line)[1] == "Fail"
+            ] or ["an unnamed rule"]
+    return fails
+
+
 class WithoutIgnoreCheck:
     """Defer reused-part ignore checks during native validation so ship's tracked_problem runs first."""
 
