@@ -4,11 +4,13 @@ import json
 import sys
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import cast
 
+from browser_states import ScriptRan
 from ui_held_view import (
     Held,
     loading_view,
@@ -18,6 +20,7 @@ from ui_held_view import (
 )
 from ui_requests import BLANK_JS, HOLD_KEY, PLACE_JS, settle_script
 
+NEW_PROCESS = ("open", "data:text/html,")
 BLOCK_SCRIPTS = ("network", "route", "**", "--abort", "--resource-type", "script")
 FAIL_DATA = ("network", "route", "**", "--abort", "--resource-type", "xhr,fetch")
 HOLD_ON = f"sessionStorage.setItem({json.dumps(HOLD_KEY)}, 'hold')"
@@ -79,7 +82,8 @@ for (const el of document.querySelectorAll(PARTS_JSON)) {
 const ran = performance.getEntriesByType("resource").some((e) => e.initiatorType === "script" && e.responseStatus > 0);
 const holds = (window.__heRequests || []).some((entry) => entry.held && !entry.prefetch);
 BUSY_JS
-return JSON.stringify({ blank, parts, ran, holds, busy });
+const status = performance.getEntriesByType("navigation")[0]?.responseStatus || 0;
+return JSON.stringify({ blank, parts, ran, holds, busy, status, place: PLACE_JS });
 })()""".replace("VISIBLE_OPTIONS", VISIBLE)
 BUSY_JS = """const animated = (root) => root.getAnimations({ subtree: true }).some((a) => a.playState === "running" || a.pending);
 const onTop = (root) => root.querySelector(":modal,:popover-open,:fullscreen") !== null;
@@ -126,14 +130,21 @@ type Findings = Callable[[], list[Finding]]
 def tool_steps(
     tool: str, root: Path, session: str, check_folds: bool = False
 ) -> tuple[Callable[..., str], StateMeasure, Findings]:
-    """A step of the capture's session that fails on a tool error, its page measure, and its fold probe."""
+    """A step of the capture's session that fails on a tool error, its page measure, and its fold probe. A step with `--state` that starts the browser again marks the state, since what the session held is gone."""
     from browser import measure_page, output_folder, require, run_tool
     from ui_scale import design_scale
 
     folder = output_folder(root)
 
     def step(*arguments: str, text: str | None = None) -> str:
-        return require(run_tool(tool, folder, session, *arguments, text=text))
+        done = run_tool(tool, folder, session, *arguments, text=text)
+        output = require(done)
+        if arguments[:1] == ("--state",) and "relaunched browser" in done.stderr:
+            from browser_indexed_db import CaptureState
+
+            if isinstance(state := arguments[1], CaptureState):
+                state.replaced = True
+        return output
 
     def measure() -> tuple[list[Finding], bool]:
         found, _, has_folds = measure_page(
@@ -150,10 +161,11 @@ def tool_steps(
 
 
 def frame_script() -> str:
-    """The page's blank flag, the box of each visible frame part keyed by its name and order, whether a script file loaded, whether a data request is held, and the name of each busy region in which the browser lists no running animation, since a picture of one shows a single moment, and no open modal dialog, popover or full-screen part, since hiding the region may leave it on the screen."""
+    """The page's blank flag, the box of each visible frame part keyed by its name and order, the page's place and HTTP status, whether a script file loaded, whether a data request is held, and the name of each busy region in which the browser lists no running animation, since a picture of one shows a single moment, and no open modal dialog, popover or full-screen part, since hiding the region may leave it on the screen."""
     return (
         FRAME_SCRIPT.replace("BUSY_JS", BUSY_JS)
         .replace("BLANK_JS", BLANK_JS)
+        .replace("PLACE_JS", PLACE_JS)
         .replace("PARTS_JSON", json.dumps(FRAME_PARTS))
         .replace("CONTENT_JSON", json.dumps(CONTENT))
     )
@@ -203,10 +215,9 @@ def frames_before_code(
     step: Callable[..., str],
     url: str,
     state: str | None,
-    session: str,
     fresh_widths: bool,
 ) -> dict[int, Frame]:
-    """The page at each width with every script request blocked, taken before any open that lets the browser keep a script file, since a kept file runs past the block."""
+    """The page at each width with every script request blocked, taken before any open that lets the browser keep a script file, since a kept file runs past the block. A session that was in use may keep one already, in the memory of its page's process, so it first opens a `data:` page, which gets another process and keeps the session's cookies and storage."""
     from browser import WIDTHS
 
     frames: dict[int, Frame] = {}
@@ -214,15 +225,20 @@ def frames_before_code(
         fresh = width == WIDTHS[0] or fresh_widths
         set_viewport(step, width, state if fresh else None, close=fresh_widths)
         if fresh:
+            if not fresh_widths:
+                with suppress(ValueError):
+                    step(*NEW_PROCESS)
             step(*BLOCK_SCRIPTS)
         step("open", url)
         step("wait", "--load", "load")
         frames[width] = page_frame(step)
         if frames[width]["ran"]:
-            raise ValueError(
+            step("network", "unroute", "**")
+            raise ScriptRan(
                 f"a script file of the page ran at width {width} although the capture blocked "
-                f"script requests, because the browser kept it from an earlier open; close session "
-                f"{session} and capture again"
+                "script requests, because the browser served it itself, as a service worker does, "
+                "so no image was kept; capture with a new --session name, and give --state FILE "
+                "when the page needs a sign-in"
             )
     step("network", "unroute", "**")
     return frames
@@ -234,7 +250,7 @@ def reread_before_code(
     state: str | None,
     records: dict[int, tuple[Path, Held]],
 ) -> None:
-    """Keep a `blank-before-code` or `frame-after-code` finding only when a second blocked read, in a new session, finds it too: a page or part that comes and goes between takes is no fault of the page's code."""
+    """Keep a `blank-before-code` or `frame-after-code` finding only when a second blocked read, in a new session, finds it too: a page or part that comes and goes between takes is no fault of the page's code. A second read that lands on another page, such as a sign-in page, or gets an error status, cannot judge it, so the first finding stays."""
     for width, (record, held) in records.items():
         payload = json.loads(record.read_text())
         early = {"blank-before-code", "frame-after-code"}
@@ -247,6 +263,9 @@ def reread_before_code(
         step("wait", "--load", "load")
         again = page_frame(step)
         step("network", "unroute", "**")
+        other = str(again.get("place", "")) != held.place
+        if other or cast(int, again.get("status", 0)) >= 400:
+            continue
         parts = cast(dict[str, list[int]], again["parts"])
         kept = [item for item in findings if item["rule"] == "frame-after-code"]
         if findings != kept:
@@ -276,6 +295,7 @@ def loaded_findings(
     loading_view(step, view, limited)
     loaded = page_frame(step)
     view.parts = tuple(cast(dict[str, list[int]], loaded["parts"]))
+    view.place = str(early[0].get("place", ""))
     return frame_findings(*early, loaded)
 
 
@@ -490,16 +510,19 @@ def loaded_open(
 
 
 def past_held(
-    step: Callable[..., str], opened: tuple[bool, str] | None, held: Held
+    step: Callable[..., str],
+    opened: tuple[bool, str] | None,
+    held: Held,
+    failed: bool = True,
 ) -> tuple[bool, str] | None:
     """Wait while the page still shows the held loading view, as an app that retries a failed request does, and return its blank flag and landing place; None when it never moved past it. A held page that is no loading view, a page that left that view, or a page with no data request pending or started lately, is not waited on, so a blank state page is judged as blank, a static page costs no wait and a quiet page goes to `not_shown`."""
     for _ in range(RETRY_WAITS):
-        if not still_held(step, opened, held):
+        if not still_held(step, opened, held, failed):
             return opened
         step("wait", "1000")
         _, blank, landed, _ = settled_after_moves(step)
         opened = (blank, landed)
-    return None if still_held(step, opened, held) else opened
+    return None if still_held(step, opened, held, failed) else opened
 
 
 def shows(step: Callable[..., str], selector: str, limit: int) -> bool:
@@ -584,7 +607,7 @@ def state_page(
         not target.isdigit() and target not in held.shown for _, target in wait_steps
     ):
         return judge(ready)
-    page = past_held(step, ready, held)
+    page = past_held(step, ready, held, state == "error")
     return not_shown(step, state, held, page, landed) or judge(page)
 
 
@@ -643,17 +666,23 @@ def add_states(
     pages: dict[int, dict[str, StatePage | None]],
     places: Mapping[int, tuple[Path, str, object]],
     reread: tuple[Callable[..., str], str, str | None],
-    in_use: bool,
+    kept: bool | None,
 ) -> None:
-    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen. A loading state after an earlier reply is named the same way, and so is a session that was in use. First, each finding of the page before its code is read again."""
+    """Add each reached state page's findings to the record of its width; name in the record and on the screen each state not reached, such as a sign-in page after a failed session request, so it is neither judged nor passed unseen. A loading state after an earlier reply is named the same way, and so is a session that was in use and was `kept`; a `--state` file that started its browser again is only named on the screen. First, each finding of the page before its code is read again."""
     reread_before_code(
         *reread,
         {width: (place[0], cast(Held, place[2])) for width, place in places.items()},
     )
-    if in_use:
+    if kept:
         print(
             "browser: the session was already open, so the capture kept its cookies, "
             "storage and settings; each record names it",
+            file=sys.stderr,
+        )
+    elif kept is False:
+        print(
+            "browser: the session was already open, but --state started its browser again, "
+            "so the cookies and storage that it held are gone",
             file=sys.stderr,
         )
     for width, (record, _, held) in places.items():
@@ -667,7 +696,7 @@ def add_states(
                 payload["findings"] += end_only(state, page[1], loaded)
             else:
                 payload["findings"] += state_extra(state, *page, loaded)
-        if in_use:
+        if kept:
             payload["session_in_use"] = True
         if missed:
             payload["states_not_reached"] = missed
