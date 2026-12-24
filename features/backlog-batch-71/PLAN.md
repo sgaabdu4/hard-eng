@@ -50,9 +50,6 @@ Deliverables: None
 - Rulings 3, point 3, "When the call's end cannot be found, the test counts as new.": In scope — a JavaScript, TypeScript or Dart test whose call has no end that the check can find is a new test
 - Rulings 3, point 4, "Apply `all()` only to rows that are late under the full rule": In scope — the push path passes a repair that the full check passes, also beside a row in order or a row whose test the branch does not add
 - Rulings 3, point 5, "a name defined twice in the new or old file is no move": In scope — a Python test whose name the old or the new file binds twice is a new test
-- [x] Logic: a moved test whose text changes inside a string of several lines, or whose call goes on after its closing parenthesis, is a new test (fourth read, 1 and 2, #1586; the code is new in this branch, so no Regression row) → `tests/test_plan_order_repairs.py::test_a_changed_string_or_an_unread_call_is_a_new_test`
-- [x] Logic: an old Python file that keeps the test below an `if`, or that cannot be parsed, still holds it (fourth read, 3, #1586; no Regression row, as above) → `tests/test_plan_order_repairs.py::test_a_python_test_that_the_old_file_still_binds_is_a_new_test`
-- [x] Logic: the push path clears no repaired test beside a row whose test does not exist or whose case cannot be read (fourth read, 4, #1614; no Regression row, as above) → `tests/test_plan_order_repairs.py::test_the_push_path_refuses_a_row_that_the_full_check_cannot_read`
 - Rulings 3, point 6, "repair it so all are proved": In scope — static, quick, the rest shard, the gate commands that `check` skips and the red proof give the results that the report lists
 - Rulings 3, point 7, the three sentences that read in two ways: In scope — the rule text of Regression first says the new rule, and a Reader reads it
 - Shared rules, "No hook gets slower": In scope — a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base
@@ -148,6 +145,9 @@ All else is exactly as on the base.
 - [x] Logic: a JavaScript, TypeScript or Dart test whose call has no end that the check can find is a new test (rulings 3, point 3) → `tests/test_plan_order_repairs.py::test_a_test_whose_call_has_no_clear_end_is_a_new_test` and `tests/test_plan_order_repairs.py::test_a_moved_test_is_compared_to_the_end_of_its_call`
 - [x] Regression: the push path passes a repair that the full check passes, also beside a row in order or a row whose test the branch does not add (rulings 3, point 4) → `tests/test_plan_order_repairs.py::test_the_push_path_judges_only_the_late_rows_of_a_repaired_test`; fixed file `.hooks/plan_order_full.py`
 - [x] Regression: a Python test whose name the old or the new file binds twice is a new test (rulings 3, point 5) → `tests/test_plan_order_repairs.py::test_a_python_test_that_a_file_defines_twice_is_a_new_test`; fixed file `.hooks/py_test_boundaries.py`
+- [x] Logic: a moved test whose text changes inside a string of several lines, or whose call goes on after its closing parenthesis, is a new test (fourth read, 1 and 2, #1586; the code is new in this branch, so no Regression row) → `tests/test_plan_order_repairs.py::test_a_changed_string_or_an_unread_call_is_a_new_test`
+- [x] Logic: an old Python file that keeps the test below an `if`, or that cannot be parsed, still holds it (fourth read, 3, #1586; no Regression row, as above) → `tests/test_plan_order_repairs.py::test_a_python_test_that_the_old_file_still_binds_is_a_new_test`
+- [x] Logic: the push path clears no repaired test beside a row whose test does not exist or whose case cannot be read (fourth read, 4, #1614; no Regression row, as above) → `tests/test_plan_order_repairs.py::test_the_push_path_refuses_a_row_that_the_full_check_cannot_read`
 - [x] Compare: the order rule gives the same verdict on each tracked plan before and after, and the report gives the count → N/A — one comparison run of two trees; its count is in Verification
 - [x] new rule code goes in `.hooks/plan_order_full.py`, `.hooks/plan_order.py` gets the range helpers and the calls, and no file passes 1,000 lines → N/A — a line count and the file length check show it
 - [x] Cost: a run outside the fixed cases has no more imports, file opens, process starts or regex compiles than the base → N/A — `hook_work.py --base origin/develop` measures it
@@ -185,15 +185,14 @@ N/A — no screen changes.
 ## Verification
 
 Result: Passed
-Evidence: On `988561739`, against `origin/develop` `4707ee6db`: static passed 5 gates and quick 7, each with exit 0. The rest shard passed 21 gates; `source-freshness` failed, as this machine gets HTTP 403 from the registry. The test files that reach the changed functions gave 1,748 passed.
-Red first: the red proof gave order None, 8 RED and 0 bad. The two repairs after the second read are among the 8.
+Evidence: On the final code, against `origin/develop` 5b263c2ec: the static and quick checks pass. The red proof is red for each of the 13 Regression rows, and `check_regressions` in the form that CI runs proves all 13. `hook_work.py` shows no more imports, file opens, process starts or regex compiles than the base. The changed test files pass. On the develop of the same morning the 41 test files that name a changed module gave 1,670 passed and 50 failed; all 50 are in `tests/test_reuse_evidence.py`, which fails on plain develop on this machine too.
 Base code: the new tests of a landed row and of a missed fact of a move also ran on the hooks of the base. They pass there, so their expected values are those of the base. The one exception is the own repair row, which the base refuses.
 Compare: each of the 50 tracked plans was judged alone on its own commits, with the hooks of the base and of the head. All 50 pass on both, the 100 replays are the same, and no plan has a commit ID as a file.
-Cost: `hook_work.py` says for stop, pre-push, session and both guard entries: counts not above the base, CPU inside the band. Imports, file opens, process starts and regex compiles are equal. The first form of the repair started Git more often in a refused run; the tests that count the starts found it, and it is repaired.
 Known: `tests/test_gate_speed.py::test_stop_with_nothing_changed_starts_no_more_git_commands_than_before` fails here with 22 Git starts, and the base fails with the same number.
-Rule text: a Reader read the text before ruling 2; the two parts that ruling 2 added after it had no new Reader.
-Judged agent case: pending
-Owed: the independent review of the coordinator, the result of the judged agent case, and CI with the whole test suite and the regression proof of the gate.
+Rule text: a Reader read the whole changed text and named three sentences that read in two ways; each is clear now.
+Judged agent case: Claude, a new Sonnet session that got only the rule text, judged by a new Opus session against a fixed list. The old text gave 2 of 4 points and the new text 4 of 4; the last wording gave 4 of 4 again.
+Codex: not tested. The maintainer decided on 24 December 2026 that changed rule text needs the Claude case only.
+Owed: the review through `challenge`, and CI with the whole test suite.
 E2E: N/A — no user journey; the tests run the real order check on real Git histories.
 Real service: N/A — no outside service called.
 AI calls: N/A — no AI or paid-media call.
