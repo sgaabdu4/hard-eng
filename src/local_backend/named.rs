@@ -2,6 +2,7 @@
 //! read every way from a job to such a file, so it names the jobs instead of refusing them.
 use super::ci;
 use super::commands::{COMPOSE_VALUES, SUPABASE_VALUES, Shell, Started, names};
+use super::paths::join;
 use super::sources;
 use crate::stack::find::{self, Kind, split};
 use std::collections::BTreeSet;
@@ -59,7 +60,7 @@ const MISE_OWN: [&str; 7] = [
     "activate", "install", "ls", "reshim", "settings", "trust", "use",
 ];
 /// Programs that only print or search the words that they get.
-const PRINTERS: [&str; 8] = [":", "[", "cat", "echo", "git", "grep", "printf", "rg"];
+const PRINTERS: [&str; 9] = [":", "[", "cat", "echo", "gh", "git", "grep", "printf", "rg"];
 
 pub(super) fn can_reach(name: &str, rest: &[String]) -> bool {
     let verb = rest.first().map_or("", String::as_str);
@@ -258,22 +259,36 @@ pub(crate) fn unreached(
 
 impl Shell<'_> {
     /// A program that is not read, with the words that it gets.
-    pub(super) fn unread_program(&mut self, name: &str, words: &[String], file: &str) {
+    pub(super) fn unread_program(
+        &mut self,
+        name: &str,
+        words: &[String],
+        dir: &Option<String>,
+        file: &str,
+        depth: u32,
+    ) {
         if PRINTERS.contains(&name) {
             return;
-        }
-        let rest = words.get(1..).unwrap_or_default();
-        if rest.iter().any(|word| {
-            let base = word.rsplit('/').next().unwrap_or(word);
-            REACHING.contains(&base) || REACHING_VERBS.contains(&base) || self.has(base)
-        }) {
-            self.started.runs = true;
         }
         let line = words.join(" ");
         if line_starts(&line, &SUPABASE_STARTS, |_| false)
             || line_starts(&line, &APPWRITE_STARTS, |_| false)
         {
             self.named(file);
+        }
+        // A wrapper such as a retry runs the command that stands after its own words.
+        let mut inner = line.split_whitespace().skip(1);
+        let runs = |word: &&str| {
+            let base = word.rsplit('/').next().unwrap_or(word);
+            let is_file = dir.as_ref().and_then(|dir| join(dir, word));
+            REACHING.contains(&base)
+                || REACHING_VERBS.contains(&base)
+                || is_file.is_some_and(|path| self.has(&path))
+        };
+        if let Some(first) = inner.find(runs) {
+            let command: Vec<&str> = std::iter::once(first).chain(inner).collect();
+            self.started.runs = true;
+            self.probe(&command.join(" "), dir, file, depth);
         }
     }
 }

@@ -992,7 +992,7 @@ fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Te
         (
             "retry-node",
             "retry 3 node scripts/db.mjs",
-            "scripts/db.mjs",
+            WORKFLOW,
             &[
                 (
                     "package.json",
@@ -1029,7 +1029,7 @@ fn a_project_where_nothing_can_start_the_backend_is_still_found() -> Tested {
     let cases: [Case; 9] = [
         (
             "eval-echo",
-            "eval 'echo ready'\nretry 3 bun run test:journey",
+            "eval 'echo ready'\nretry 3 bun run test:e2e:smoke",
             &[],
         ),
         (

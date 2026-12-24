@@ -338,7 +338,7 @@ impl<'a> Shell<'a> {
             _ if first.contains('/') || SCRIPT_FILES.iter().any(|end| first.ends_with(end)) => {
                 self.file(first, dir, file, depth);
             }
-            _ => self.unread_program(name, words, file),
+            _ => self.unread_program(name, words, dir, file, depth),
         }
     }
 
