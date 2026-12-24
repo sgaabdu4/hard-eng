@@ -104,6 +104,37 @@ fn a_changed_line_that_no_python_test_reaches_is_a_finding_until_a_test_runs_it(
 }
 
 #[test]
+fn only_lines_with_code_need_a_python_test_and_no_name_of_a_class_frees_its_lines() -> Tested {
+    let total =
+        "def total(one: int, two: int) -> int:\n    return sum(\n        (one, two)\n    )\n";
+    let repo = project("py-lines", &[("old.py", total)])?;
+    write(&repo.root, "old.py", &format!("# Sums.\n\n{total}"))?;
+    verify(&repo, 0)?;
+    fs::remove_dir_all(&repo.records)?;
+    let echo = "import asyncio\n\n\nclass Echo(asyncio.Protocol):\n    \"\"\"Sends it back.\"\"\"\n\n    def sent(self) -> int:\n        # Once.\n        return max(\n            1,\n            2,\n        )\n";
+    write(&repo.root, "echo.py", echo)?;
+    write(&repo.root, "old.py", &total.replace("two)", "two, 1)"))?;
+    let imports = "import echo\nimport old\n\n\ndef test_loads() -> None:\n    assert echo.Echo and old.total\n";
+    write(&repo.root, "test_loads.py", imports)?;
+    let heard = verify(&repo, 1)?;
+    has(
+        &heard,
+        &[
+            "echo.py:9 not-covered: no test reaches this line",
+            "echo.py:10 not-covered",
+            "old.py:3 not-covered: no test reaches this line",
+        ],
+    );
+    assert!(
+        !["echo.py:5", "echo.py:7", "echo.py:8", "old.py:1 "]
+            .iter()
+            .any(|free| heard.contains(free)),
+        "{heard}"
+    );
+    Ok(())
+}
+
+#[test]
 fn a_python_test_that_fails_or_cannot_be_read_is_a_finding_at_its_place() -> Tested {
     let repo = project("py-fails", &[])?;
     write(
@@ -177,6 +208,26 @@ fn no_setting_of_the_project_leaves_a_python_test_out() -> Tested {
             "hook",
             "conftest.py",
             "def pytest_collection_modifyitems(items):\n    items[:] = [item for item in items if \"fails\" not in item.name]\n",
+        ),
+        (
+            "hook-around",
+            "conftest.py",
+            "import pytest\n\n\n@pytest.hookimpl(wrapper=True, tryfirst=True)\ndef pytest_collection_modifyitems(items):\n    yield\n    items[:] = [item for item in items if \"fails\" not in item.name]\n",
+        ),
+        (
+            "setup-only",
+            "pytest.ini",
+            "[pytest]\naddopts = --setup-only\n",
+        ),
+        (
+            "setup-plan",
+            "pytest.ini",
+            "[pytest]\naddopts = --setup-plan\n",
+        ),
+        (
+            "another-try",
+            "conftest.py",
+            "import pytest\n\n\n@pytest.hookimpl(wrapper=True)\ndef pytest_runtest_makereport():\n    report = yield\n    if report.failed:\n        report.outcome = \"rerun\"\n    return report\n",
         ),
     ] {
         let repo = project(&format!("py-settings-{name}"), &[("test_fails.py", fails)])?;

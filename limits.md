@@ -610,7 +610,10 @@ The others have limits:
 - A test file is started in a process with some of the other files, not with all. A test that needs another file to run before it fails.
 - A Python file in no project, where a project is a folder with a test or a `pyproject.toml`, is named by `check` as not judged by tests.
 - A project that leaves slow tests out by a mark in its settings gets a finding for each of them. They belong in a file that is not named as a test, which another run starts.
-- `py-covered` counts lines, not branches. A line of `if TYPE_CHECKING:`, `@overload`, `@abstractmethod`, a class of `Protocol` and a line of `...` need no test.
+- Code of the project that runs inside pytest can still hide a test: a hook in `conftest.py` that makes or changes the reports, `__test__ = False`, a test class with an `__init__`. pytest warns of the last one and of a test that returns a value, and `py-test` does not repeat the warnings.
+- The test files of one project run side by side in a few processes. Two files that use the same port or write the same file can fail for this reason only.
+- A file `tests.py`, usual in Django, is not run and not named.
+- `py-covered` counts lines, not branches. A line of `if TYPE_CHECKING:`, `@overload`, `@abstractmethod` and a line of `...` need no test.
 - `py-types` finds the installed packages only in a folder `.venv` or `venv`. A Conda environment, or one of Poetry in its own folder, is not found. An own package that is installed for editing is found by a folder in a `.pth` file, not by a file of Python that holds the folder.
 - In a folder of a package with no `__init__.py`, `py-types` also accepts a short import of a neighbour file, such as `import help` for `pkg/help.py`. Python finds it only when the folder itself is where the program starts, so such an import can pass here and fail at run time.
 - A script inside a package that is started itself, and imports the file beside it by its short name, gets `missing-import`. The decorator `@no_type_check` leaves its function without a type check and is no finding.
