@@ -2,7 +2,9 @@ mod scratch;
 mod ws;
 
 use hard_eng::record::Outcome;
+use serde::Deserialize;
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use ws::{Repo, git, ready, text};
@@ -285,11 +287,10 @@ fn a_broken_part_with_an_added_line_blocks_and_an_older_broken_part_is_only_name
     let own = ran.own();
     assert_eq!(own.len(), 1, "{}", ran.said);
     assert!(
-        own[0].starts_with("own-rules: web/old.css not fully read (line 1, column"),
+        own[0].starts_with("own-rules: web/old.css not fully read (line"),
         "{}",
         ran.said
     );
-    assert!(own[0].ends_with("; a finding that needs this part can be missing"));
     assert_eq!(ran.result, Some(Outcome::Success));
     Ok(())
 }
@@ -306,7 +307,7 @@ fn a_broken_typescript_part_is_named_and_left_to_the_jobs_that_judge_the_file() 
     let own = ran.own();
     assert_eq!(own.len(), 1, "{}", ran.said);
     assert!(
-        own[0].starts_with("own-rules: packages/shared/src/broken.ts not fully read (line 2, "),
+        own[0].starts_with("own-rules: packages/shared/src/broken.ts not fully read (line 2"),
         "{}",
         ran.said
     );
@@ -383,7 +384,7 @@ fn the_evidence_names_each_rule_that_needs_the_screen_folders_of_the_project() -
     let tree = ws::single_entry(&repo.records)?.ok_or("no records")?;
     let text = fs::read(tree.join("own-rules.evidence.json"))?;
     let evidence: Value = serde_json::from_slice(&text)?;
-    let named: std::collections::BTreeSet<String> = evidence["rules_not_read"]
+    let named: BTreeSet<String> = evidence["rules_not_read"]
         .as_array()
         .ok_or("no list")?
         .iter()
@@ -462,6 +463,23 @@ fn the_job_list_check_and_the_line_of_verify_agree_for_each_pair_of_changed_file
 }
 
 #[test]
+fn a_changed_link_gives_the_job_in_the_list_in_check_and_in_verify() -> Fine {
+    let repo = ready("own-link-list")?;
+    std::os::unix::fs::symlink("absent.yml", repo.root.join("lnk.yml"))?;
+    let jobs = listed(&repo)?;
+    assert!(jobs.iter().any(|job| job == "own-rules"), "{jobs:?}");
+    let ran = check(&repo)?;
+    assert_eq!(ran.result, Some(Outcome::Success), "{}", ran.said);
+    assert_eq!(weighed(&ran.said)?, jobs.len(), "{}", ran.said);
+    fs::remove_dir_all(&repo.records)?;
+    let verified = repo.run("verify")?;
+    let said = text(&verified.stdout) + &text(&verified.stderr);
+    assert_eq!(weighed(&said)?, jobs.len(), "{jobs:?}: {said}");
+    assert!(said.contains("own-rules ("), "{said}");
+    Ok(())
+}
+
+#[test]
 fn a_file_with_line_ends_that_git_does_not_count_has_no_old_finding() -> Fine {
     let mut repo = ready("own-line-ends")?;
     let settings = |code: &str| format!("# note\u{2028}disable={code}\nshell=bash\n");
@@ -473,4 +491,638 @@ fn a_file_with_line_ends_that_git_does_not_count_has_no_old_finding() -> Fine {
         &[at(".shellcheckrc", 2, "shellcheckrc-guard")],
         false,
     )
+}
+
+const SPLIT: &str = "class A {\n  int size(String text) {\n    return text.length;\n  }\n\n  int half(int size) {\n    return size ~/ 2;\n  }\n}\n";
+
+fn split_again(body: &str) -> String {
+    body.replace("(int size) {\n", "(int size) {\n}\n")
+}
+
+#[test]
+fn an_added_line_that_makes_other_lines_unreadable_blocks_when_the_base_was_read_in_full() -> Fine {
+    let mut repo = ready("own-unread-far")?;
+    put(&repo, "app/lib/half.dart", SPLIT)?;
+    put(
+        &repo,
+        "ios/half.swift",
+        "func half(size: Int) -> Int {\n  return size / 2\n}\n",
+    )?;
+    put(
+        &repo,
+        "app/lib/torn.dart",
+        format!("{SPLIT}int broken() => (;\n"),
+    )?;
+    commit(&mut repo)?;
+
+    repo.edit("app/lib/half.dart", |body| split_again(&body))?;
+    assert_own(&repo, &[at("app/lib/half.dart", 7, "unread-syntax")], false)?;
+
+    put(&repo, "app/lib/half.dart", SPLIT)?;
+    repo.edit("app/lib/torn.dart", |body| format!("// kept\n{body}"))?;
+    repo.edit("ios/half.swift", |body| format!("}}\n{body}"))?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.result, Some(Outcome::Success), "{}", ran.said);
+    let own = ran.own();
+    assert_eq!(own.len(), 2, "{}", ran.said);
+    for (line, file) in own.iter().zip(["app/lib/torn.dart", "ios/half.swift"]) {
+        let wanted = format!("own-rules: {file} not fully read (line");
+        assert!(line.starts_with(&wanted), "{}", ran.said);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_valid_file_that_the_grammar_cannot_read_is_named_in_one_line_and_does_not_block() -> Fine {
+    let repo = ready("own-unread-valid")?;
+    let layout = "@container card (min-width: 400px) {\n  .a {\n    top: 0;\n  }\n}\n";
+    put(&repo, "web/layout.css", layout)?;
+    put(&repo, "web/less.html", "<p>a < b</p>\n")?;
+    put(
+        &repo,
+        "tools/tsconfig.json",
+        "{\n  \"files\": [\n    \"a.ts\",\n  ]\n}\n",
+    )?;
+    put(
+        &repo,
+        "tools/title.py",
+        "TITLE = \"x\"\nprint(f\"{TITLE:=^80}\")\n",
+    )?;
+    put(&repo, "tools/base.sh", "x=$(( 10#$1 ))\n")?;
+    put(
+        &repo,
+        "ios/one.swift",
+        "VStack { Text(\"a\") .font(.title) if a > 1 { Text(\"x\") } }\n",
+    )?;
+    put(
+        &repo,
+        "web/brand.scss",
+        "$brand: #336699;\n.a {\n  @include wide(20px);\n}\n",
+    )?;
+    put(
+        &repo,
+        "web/wide.less",
+        "@w: 20px;\n.a {\n  .wide(@w);\n  width: (@w + 5);\n}\n",
+    )?;
+    let chart = "a:\n  {{- include \"x\" . | nindent 2 }}\nb: {{ .Values.b }}\n";
+    put(&repo, "charts/app/templates/web.yaml", chart)?;
+    let wanted = [
+        "own-rules: 1 file not judged, templates and not plain YAML: charts/app/templates/web.yaml",
+        "own-rules: 2 files not judged, with SCSS or Less forms that the CSS grammar cannot read: web/brand.scss and others",
+        "own-rules: ios/one.swift not fully read (line 1)",
+        "own-rules: tools/base.sh not fully read (line 1)",
+        "own-rules: tools/title.py not fully read (line 2)",
+        "own-rules: tools/tsconfig.json not fully read (lines 2 to 4)",
+        "own-rules: web/layout.css not fully read (lines 1 to 5)",
+        "own-rules: web/less.html not fully read (line 1)",
+    ];
+    assert_own(&repo, &wanted.map(str::to_owned), true)?;
+    let evidence = evidence(&repo)?;
+    let files = |list: &str| -> Vec<String> {
+        let places = evidence[list].as_array().into_iter().flatten();
+        places
+            .filter_map(|place| place["file"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let named: BTreeSet<String> = files("unread").into_iter().collect();
+    assert_eq!(named.len(), 9, "{evidence}");
+    assert_eq!(
+        files("not_judged"),
+        [
+            "charts/app/templates/web.yaml",
+            "web/brand.scss",
+            "web/wide.less"
+        ]
+    );
+    Ok(())
+}
+
+fn evidence(repo: &Repo) -> Result<Value, Box<dyn Error>> {
+    let record = repo
+        .records(&["own-rules"])?
+        .remove("own-rules")
+        .ok_or("no record")?;
+    let (hard_eng::record::Evidence::ToolReport { path }
+    | hard_eng::record::Evidence::StoreHit { path, .. }) = &record.evidence
+    else {
+        return Err("the evidence is not a report".into());
+    };
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
+#[test]
+fn a_yaml_file_that_outgrows_the_grammar_is_named_and_does_not_block_or_stop_the_check() -> Fine {
+    let mut repo = ready("own-yaml-size")?;
+    let long = "names:\n".to_owned() + &"  - name\n".repeat(33_000);
+    let deep: String = (0..300)
+        .map(|level| format!("{}- k{level}:\n", "  ".repeat(level)))
+        .collect();
+    let nested = format!("a: {}{}\n", "[".repeat(20_000), "]".repeat(20_000));
+    put(&repo, "data/names.yaml", &long)?;
+    commit(&mut repo)?;
+    repo.append("data/names.yaml", "  - last\n")?;
+    put(&repo, "data/deep.yaml", deep)?;
+    put(&repo, "data/nested.yaml", nested)?;
+    put(&repo, "data/broken.yaml", "a: [\n")?;
+    assert_own(
+        &repo,
+        &[
+            "own-rules: 3 files not judged, larger or deeper than the YAML grammar can read: data/deep.yaml and others".to_owned(),
+            at("data/broken.yaml", 1, "unread-syntax"),
+        ],
+        false,
+    )
+}
+
+#[test]
+fn the_output_stays_short_when_many_files_are_not_fully_read() -> Fine {
+    let mut repo = ready("own-unread-many")?;
+    let sheet =
+        |number: usize| format!(".a{number} {{\n  .c & {{\n    top: 0;\n  }}\n}}\n").repeat(40);
+    for number in 10..40 {
+        put(&repo, &format!("web/s{number}.css"), sheet(number))?;
+        put(&repo, &format!("web/s{number}.scss"), sheet(number))?;
+    }
+    commit(&mut repo)?;
+    for number in 10..40 {
+        repo.append(&format!("web/s{number}.css"), ".z { top: 0; }\n")?;
+        repo.append(&format!("web/s{number}.scss"), ".z { top: 0; }\n")?;
+    }
+    let ran = check(&repo)?;
+    let own = ran.own();
+    assert_eq!(own.len(), 12, "{}", ran.said);
+    for (line, number) in own.iter().zip(10..20) {
+        let wanted = format!("own-rules: web/s{number}.css not fully read (line");
+        assert!(line.starts_with(&wanted), "{line}");
+        assert!(line.contains(", first of ") && line.len() < 100, "{line}");
+    }
+    assert_eq!(
+        own[10],
+        "own-rules: 20 more such files, listed in own-rules.evidence.json"
+    );
+    assert!(
+        own[11].starts_with("own-rules: 30 files not judged, "),
+        "{}",
+        own[11]
+    );
+    let unread = evidence(&repo)?["unread"].clone();
+    let count = |file: &str| {
+        let places = unread.as_array().into_iter().flatten();
+        places.filter(|place| place["file"] == file).count()
+    };
+    assert!(
+        count("web/s39.css") > 20 && count("web/s39.scss") > 20,
+        "{unread}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_that_a_rule_cannot_finish_is_named_and_the_other_files_are_judged() -> Fine {
+    let repo = ready("own-rule-error")?;
+    let long = format!("{{\"a\": \"{}\"}}\n", "x --y ".repeat(200_000));
+    put(&repo, "data/long.json", long)?;
+    put(&repo, PLANTED[1].path, PLANTED[1].bad)?;
+    assert_own(
+        &repo,
+        &[
+            PLANTED[1].finding.to_owned(),
+            "own-rules: data/long.json not fully read (line 1)".to_owned(),
+        ],
+        false,
+    )?;
+    let evidence = evidence(&repo)?;
+    assert!(
+        evidence["unread"][0]["why"]
+            .as_str()
+            .is_some_and(|why| why.contains("backtracking")),
+        "{evidence}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_generated_file_is_named_and_not_judged_and_a_word_below_the_first_code_does_not_help() -> Fine
+{
+    let repo = ready("own-generated")?;
+    let (python, dart) = (PLANTED[1].bad, PLANTED[2].bad);
+    let generated = [
+        ("app/lib/model.g.dart", dart.to_owned()),
+        ("app/lib/model.freezed.dart", dart.to_owned()),
+        (
+            "app/lib/words.dart",
+            format!("// coverage:ignore-file\n// GENERATED CODE - DO NOT MODIFY BY HAND\n\n{dart}"),
+        ),
+        ("proto/user_pb2.py", python.to_owned()),
+        (
+            "proto/words.py",
+            format!(
+                "#!/usr/bin/env python3\n# Generated by the protocol buffer compiler.  DO NOT EDIT!\n{python}"
+            ),
+        ),
+        (
+            "client/api.py",
+            format!(
+                "\"\"\"\n    Users\n\n    Generated by OpenAPI Generator (https://openapi-generator.tech)\n\n    Do not edit the class manually.\n\"\"\"\n{python}"
+            ),
+        ),
+        (
+            "web/tokens.css",
+            format!("/**\n * @generated\n */\n{}", PLANTED[3].bad),
+        ),
+        ("app/lib/broken.g.dart", "int broken() => (;\n".to_owned()),
+    ];
+    for (path, body) in &generated {
+        put(&repo, path, body)?;
+    }
+    let judged = [
+        ("tools/middle.py", format!("{python}\n# @generated\n"), 4),
+        (
+            "tools/text.py",
+            format!("NAME = \"@generated\"\n{python}"),
+            5,
+        ),
+        (
+            "tools/plain.py",
+            format!("# Lists the generated reports. Do not edit them.\n{python}"),
+            5,
+        ),
+        (
+            "tools/after.py",
+            format!(
+                "import os\n# Generated by the protocol buffer compiler.  DO NOT EDIT!\n{python}"
+            ),
+            6,
+        ),
+        (
+            "tools/far.py",
+            format!("{}# @generated\n{python}", "# note\n".repeat(100)),
+            105,
+        ),
+        ("tools/user_pb2_test_data.py", python.to_owned(), 4),
+    ];
+    for (path, body, _) in &judged {
+        put(&repo, path, body)?;
+    }
+    let mut wanted: Vec<String> = judged
+        .iter()
+        .map(|(path, _, line)| regex_at(path, *line))
+        .collect();
+    wanted.push(
+        "own-rules: 8 files not judged, written by a tool: app/lib/broken.g.dart and others"
+            .to_owned(),
+    );
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_file_that_no_rule_reads_is_neither_counted_nor_blocked() -> Fine {
+    let repo = ready("own-no-rule")?;
+    put(&repo, "tests/fixtures/latin.html", b"<p>\xe9</p>\n")?;
+    put(&repo, "tests/fixtures/plain.html", "<p>a < b</p>\n")?;
+    assert_own(&repo, &[], true)?;
+    assert_eq!(evidence(&repo)?["scanned"], 0);
+    put(&repo, "web/latin.html", b"<p>\xe9</p>\n")?;
+    assert_own(&repo, &[at("web/latin.html", 1, "unread-file")], false)
+}
+
+#[test]
+fn old_findings_stay_old_in_a_moved_file_and_after_a_change_of_line_ends() -> Fine {
+    let mut repo = ready("own-moved")?;
+    git(&repo.root, &["config", "diff.renameLimit", "1"])?;
+    let other = VALID.replace("valid", "accepts");
+    put(&repo, "tools/one.py", VALID)?;
+    put(&repo, "tools/two.py", other.replace("a+", "b+"))?;
+    put(&repo, "tools/ends.py", VALID)?;
+    put(
+        &repo,
+        "web/torn.css",
+        ".a {\n  color: ;;}}\n}\n.b {\n  top: 0;\n}\n",
+    )?;
+    commit(&mut repo)?;
+    for (from, to) in [("one", "first"), ("two", "second")] {
+        git(
+            &repo.root,
+            &["mv", &format!("tools/{from}.py"), &format!("tools/{to}.py")],
+        )?;
+        repo.append(&format!("tools/{to}.py"), "\nLIMIT = 1\n")?;
+    }
+    git(&repo.root, &["mv", "web/torn.css", "web/moved.css"])?;
+    repo.edit("tools/ends.py", |body| body.replace('\n', "\r\n"))?;
+    let ran = check(&repo)?;
+    let own = ran.own();
+    assert_eq!(ran.result, Some(Outcome::Success), "{}", ran.said);
+    assert_eq!(own.len(), 2, "{}", ran.said);
+    assert!(
+        own[0].starts_with("own-rules: web/moved.css not fully read (line"),
+        "{}",
+        own[0]
+    );
+    assert_eq!(own[1], old_line(3));
+    Ok(())
+}
+
+#[test]
+fn a_moved_file_with_a_part_that_its_base_also_could_not_read_does_not_block() -> Fine {
+    let mut repo = ready("own-moved-torn")?;
+    put(
+        &repo,
+        "app/lib/torn.dart",
+        format!("{SPLIT}int broken() => (;\n"),
+    )?;
+    commit(&mut repo)?;
+    git(
+        &repo.root,
+        &["mv", "app/lib/torn.dart", "app/lib/moved.dart"],
+    )?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.result, Some(Outcome::Success), "{}", ran.said);
+    assert_eq!(ran.own().len(), 1, "{}", ran.said);
+    Ok(())
+}
+
+#[test]
+fn each_equal_line_is_reported_when_one_more_is_in_the_file_than_in_its_base() -> Fine {
+    let mut repo = ready("own-copies")?;
+    let call = "    return re.match(\"a+\", text)\n";
+    let body = |names: &[&str]| {
+        let calls = names
+            .iter()
+            .map(|name| format!("\ndef {name}(text):\n{call}"));
+        "import re\n".to_owned() + &calls.collect::<String>()
+    };
+    put(
+        &repo,
+        "tools/match.py",
+        body(&["one"]).replace("\"a+\"", "PATTERN"),
+    )?;
+    put(&repo, "tools/twice.py", body(&["one", "two"]))?;
+    commit(&mut repo)?;
+    put(&repo, "tools/match.py", body(&["one", "two", "three"]))?;
+    repo.edit("tools/twice.py", |old| {
+        old.replace(
+            "\ndef two(text):\n",
+            "\ndef two(text):\n    text = text.strip()\n",
+        )
+    })?;
+    let lines = [4, 7, 10].map(|line| regex_at("tools/match.py", line));
+    assert_own(&repo, &[lines.as_slice(), &[old_line(2)]].concat(), false)
+}
+
+#[test]
+fn a_second_check_of_the_same_state_takes_the_stored_answer_and_says_the_same() -> Fine {
+    let mut repo = ready("own-stored")?;
+    put(&repo, "tools/old.py", VALID)?;
+    commit(&mut repo)?;
+    repo.append("tools/old.py", "\nLIMIT = 1\n")?;
+    put(&repo, "web/less.html", "<p>a < b</p>\n")?;
+    for _ in 0..2 {
+        let first = check(&repo)?;
+        assert!(!first.own().is_empty(), "{}", first.said);
+        let stored = |repo: &Repo| -> Result<bool, Box<dyn Error>> {
+            let record = repo.records(&["own-rules"])?.remove("own-rules");
+            let evidence = record.ok_or("no record")?.evidence;
+            Ok(matches!(
+                evidence,
+                hard_eng::record::Evidence::StoreHit { .. }
+            ))
+        };
+        assert!(!stored(&repo)?);
+        let written = evidence(&repo)?;
+        let again = check(&repo)?;
+        assert!(stored(&repo)?, "{}", again.said);
+        assert_eq!(again.own(), first.own());
+        assert_eq!((again.passed, again.result), (first.passed, first.result));
+        assert_eq!(evidence(&repo)?, written);
+        put(&repo, PLANTED[1].path, PLANTED[1].bad)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_test_that_waits_or_reads_the_real_clock_is_reported_in_the_test_files_of_a_project() -> Fine {
+    let repo = ready("own-test-rules")?;
+    put(
+        &repo,
+        "packages/shared/src/clock.test.ts",
+        "import { expect, test } from \"bun:test\";\n\ntest(\"ends\", () => {\n  const start = Date.now();\n  expect(Date.now() - start).toBeLessThan(900);\n});\n",
+    )?;
+    put(
+        &repo,
+        "packages/app-one/test/page.test.ts",
+        "import { test } from \"@playwright/test\";\n\ntest(\"opens\", async ({ page }) => {\n  await page.waitForTimeout(500);\n});\n",
+    )?;
+    put(
+        &repo,
+        "app/test/view_test.dart",
+        "import 'package:flutter_test/flutter_test.dart';\n\nvoid main() {\n  testWidgets('opens', (tester) async {\n    final start = DateTime.now();\n    expect(start, isNotNull);\n  });\n}\n",
+    )?;
+    put(
+        &repo,
+        "app/integration_test/view_test.dart",
+        "void main() {\n  testWidgets('opens', (tester) async {\n    await tester.pumpWidget(app);\n    await tester.pump(const Duration(seconds: 1));\n  });\n}\n",
+    )?;
+    put(
+        &repo,
+        "tests/test_page.py",
+        "import time\nfrom playwright.sync_api import Page\n\ndef test_page(page: Page):\n    time.sleep(2)\n",
+    )?;
+    assert_own(
+        &repo,
+        &[
+            at("packages/shared/src/clock.test.ts", 4, "real-clock-tests"),
+            at("packages/shared/src/clock.test.ts", 5, "real-clock-tests"),
+            at("packages/app-one/test/page.test.ts", 4, "fixed-waits-tests"),
+            at("app/test/view_test.dart", 5, "real-clock-tests"),
+            at(
+                "app/integration_test/view_test.dart",
+                4,
+                "fixed-waits-tests",
+            ),
+            at("tests/test_page.py", 5, "fixed-waits-tests"),
+        ],
+        false,
+    )
+}
+
+#[test]
+fn the_rules_of_one_language_find_what_all_rules_find() -> Fine {
+    let all = hard_eng::rules::Engine::embedded()?;
+    for case in &PLANTED {
+        let one = hard_eng::rules::Engine::embedded_for([case.path])?;
+        let (found, _) = one.scan([(case.path, case.bad)])?.into_parts();
+        let (wanted, _) = all.scan([(case.path, case.bad)])?.into_parts();
+        assert!(!wanted.is_empty(), "{}", case.path);
+        assert_eq!(found, wanted);
+        assert!(one.ids().len() < all.ids().len(), "{}", case.path);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+struct Head {
+    id: String,
+    language: String,
+    scope: Option<String>,
+    facts: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Bad {
+    source: String,
+    path: Option<String>,
+    lines: Vec<u32>,
+}
+
+#[derive(Deserialize)]
+struct Examples {
+    bad: Vec<Bad>,
+}
+
+struct RuleFile {
+    name: String,
+    head: Head,
+    bad: Vec<Bad>,
+}
+
+fn rule_files() -> Result<Vec<RuleFile>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    for entry in fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/rules"))? {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|name| name.to_str());
+        let Some(name) = name.and_then(|name| name.strip_suffix(".yml")) else {
+            continue;
+        };
+        let body = fs::read_to_string(&path)?;
+        let (head, examples) = body.split_once("\n---\n").ok_or("no examples")?;
+        let read = |error| format!("{name}: {error}");
+        found.push(RuleFile {
+            name: name.to_owned(),
+            head: ast_grep_config::from_str(head).map_err(|error| read(error.to_string()))?,
+            bad: ast_grep_config::from_str::<Examples>(examples)
+                .map_err(|error| read(error.to_string()))?
+                .bad,
+        });
+    }
+    found.sort_by(|one, other| one.name.cmp(&other.name));
+    Ok(found)
+}
+
+/// Without elements the example is plain TypeScript.
+fn is_whole(engine: &hard_eng::rules::Engine, source: &str) -> Result<bool, Box<dyn Error>> {
+    let (_, partial) = engine.scan([("sample.ts", source)])?.into_parts();
+    Ok(partial.is_empty())
+}
+
+/// Where the example lies in a project: its own path in a folder of its own, or a usual name for its scope.
+fn place(
+    engine: &hard_eng::rules::Engine,
+    rule: &RuleFile,
+    bad: &Bad,
+    number: usize,
+) -> Result<String, Box<dyn Error>> {
+    let scope = rule.head.scope.as_deref();
+    if matches!(scope, Some("workflow" | "pipeline")) {
+        return Ok(format!(".github/workflows/{}-{number}.yml", rule.name));
+    }
+    let folder = format!("each/{}-{number}", rule.name.replace('.', "-"));
+    if let Some(path) = &bad.path {
+        return Ok(format!("{folder}/{path}"));
+    }
+    let end = match rule.head.language.to_ascii_lowercase().as_str() {
+        "typescript" if scope == Some("jsx") => "tsx",
+        "typescript" if is_whole(engine, &bad.source)? => "ts",
+        "typescript" => "tsx",
+        "javascript" if scope == Some("jsx") => "jsx",
+        "javascript" => "js",
+        "python" => "py",
+        "dart" => "dart",
+        "swift" => "swift",
+        "rust" => "rs",
+        other => return Err(format!("{}: no name for {other}", rule.name).into()),
+    };
+    Ok(match scope {
+        Some("test" | "test-or-e2e") if end == "py" => format!("{folder}/tests/test_sample.py"),
+        Some("test" | "test-or-e2e" | "journey") => format!("{folder}/tests/sample.test.{end}"),
+        _ => format!("{folder}/src/sample.{end}"),
+    })
+}
+
+type Lines = BTreeMap<(String, String), BTreeSet<u32>>;
+
+fn reported(evidence: &Value) -> Result<Lines, Box<dyn Error>> {
+    let mut lines = Lines::new();
+    for one in evidence["findings"].as_array().ok_or("no findings")? {
+        let word = |name: &str| one[name].as_str().map(str::to_owned).ok_or("no word");
+        let line = u32::try_from(one["line"].as_u64().ok_or("no line")?)?;
+        let places = lines.entry((word("file")?, word("rule")?)).or_default();
+        places.insert(line);
+    }
+    Ok(lines)
+}
+
+fn not_read(evidence: &Value) -> Result<BTreeSet<String>, Box<dyn Error>> {
+    let mut names = BTreeSet::new();
+    for one in evidence["rules_not_read"].as_array().ok_or("no list")? {
+        assert!(one["why"].as_str().is_some_and(|why| !why.is_empty()));
+        let rule = one["rule"].as_str().ok_or("no rule")?;
+        for language in one["languages"].as_array().ok_or("no languages")? {
+            names.insert(format!("{rule}.{}", language.as_str().ok_or("no word")?));
+        }
+    }
+    Ok(names)
+}
+
+#[test]
+fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_read() -> Fine {
+    let repo = ready("own-each-rule")?;
+    let rules = rule_files()?;
+    let engine = hard_eng::rules::Engine::embedded_for(["sample.ts"])?;
+    let mut wanted = BTreeMap::new();
+    for rule in &rules {
+        let mut places = Lines::new();
+        for (number, bad) in rule.bad.iter().enumerate() {
+            if rule.head.facts.is_some() {
+                let files: BTreeMap<String, String> = serde_json::from_str(&bad.source)?;
+                for (path, body) in &files {
+                    put(&repo, &format!("each/{}-{number}/{path}", rule.name), body)?;
+                }
+            } else {
+                put(&repo, &place(&engine, rule, bad, number)?, &bad.source)?;
+            }
+            let path = match (&rule.head.facts, &bad.path) {
+                (Some(_), Some(path)) => format!("each/{}-{number}/{path}", rule.name),
+                _ => place(&engine, rule, bad, number)?,
+            };
+            let lines = bad.lines.iter().copied().collect();
+            places.insert((path, rule.head.id.clone()), lines);
+        }
+        assert!(!places.is_empty(), "{} has no bad example", rule.name);
+        wanted.insert(rule.name.as_str(), places);
+    }
+    check(&repo)?;
+    let evidence = evidence(&repo)?;
+    let (found, named) = (reported(&evidence)?, not_read(&evidence)?);
+    let mut silent = Vec::new();
+    let mut unread = BTreeSet::new();
+    for (name, places) in wanted {
+        let lost = places
+            .iter()
+            .filter(|(place, lines)| found.get(place) != Some(lines))
+            .collect::<Vec<_>>();
+        if lost.len() == places.len() && !places.keys().any(|place| found.contains_key(place)) {
+            unread.insert(name.to_owned());
+        } else {
+            silent.extend(lost.into_iter().map(|((path, _), lines)| {
+                let got = found.get(&(
+                    path.clone(),
+                    name.split('.').next().unwrap_or(name).to_owned(),
+                ));
+                format!("{path}: wanted {lines:?}, got {got:?}")
+            }));
+        }
+    }
+    assert_eq!(unread, named, "a rule that check never runs must be named");
+    assert_eq!(silent, Vec::<String>::new());
+    Ok(())
 }
