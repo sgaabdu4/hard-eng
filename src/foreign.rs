@@ -34,8 +34,12 @@ pub(crate) fn is_foreign(root: &Path, path: &str) -> bool {
     is_in_skills(path) || is_of_older(root, path)
 }
 
-/// Code can move into these folders, so a change that takes a source away still counts each one that it brings.
-pub(crate) fn moved<'a>(root: &Path, changes: &'a [Change]) -> BTreeSet<&'a str> {
+/// Code can move into these folders, so a change that takes a source away still counts each new one there.
+pub(crate) fn moved<'a>(
+    root: &Path,
+    changes: &'a [Change],
+    base_files: &[String],
+) -> BTreeSet<&'a str> {
     let is_taken = changes
         .iter()
         .any(|change| change.deleted && work::is_own_source(root, &change.path));
@@ -47,6 +51,7 @@ pub(crate) fn moved<'a>(root: &Path, changes: &'a [Change]) -> BTreeSet<&'a str>
                 && crate::tsc::is_source(&change.path)
                 && !has_modules_folder(&change.path)
                 && is_foreign(root, &change.path)
+                && !base_files.contains(&change.path)
         })
         .map(|change| change.path.as_str())
         .collect()
