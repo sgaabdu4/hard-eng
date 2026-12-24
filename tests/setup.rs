@@ -5,6 +5,9 @@ mod ws;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 use ws::{Repo, git, ready, text};
 
 type Fine = Result<(), Box<dyn Error>>;
@@ -184,14 +187,27 @@ fn work_that_starts_during_the_run_stops_setup_or_stays_out_of_the_commit() -> F
     fs::write(repo.root.join("notes.txt"), "old\n")?;
     commit(&mut repo)?;
     let (root, records) = (repo.root.clone(), repo.records.clone());
+    let is_over = Arc::new(AtomicBool::new(false));
+    let over = Arc::clone(&is_over);
     let person = std::thread::spawn(move || {
-        while !records.exists() {
+        while !records.exists() && !over.load(Ordering::Relaxed) {
             std::thread::yield_now();
         }
-        fs::write(root.join("notes.txt"), "mine\n")
+        // The text never stands still, so the first and the last look at the files always differ.
+        let mut edit = 0;
+        loop {
+            fs::write(root.join("notes.txt"), format!("mine {edit}\n"))?;
+            edit += 1;
+            if over.load(Ordering::Relaxed) {
+                return Ok::<(), std::io::Error>(());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
     });
-    let (code, said) = setup(&repo)?;
+    let ran = setup(&repo);
+    is_over.store(true, Ordering::Relaxed);
     person.join().map_err(|_| "the person stopped")??;
+    let (code, said) = ran?;
     assert_eq!(code, Some(1), "{said}");
     assert!(said.contains("a file changed during the run"), "{said}");
     assert_eq!(made(&repo)?, "0");
@@ -630,6 +646,8 @@ fn a_package_with_no_settings_gets_new_ones_and_its_type_errors_are_named() -> F
                 "noEmit": true,
                 "module": "Preserve",
                 "moduleResolution": "bundler",
+                "allowImportingTsExtensions": true,
+                "jsx": "react-jsx",
                 "target": "ESNext",
                 "skipLibCheck": true,
                 "types": ["bun"]
