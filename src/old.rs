@@ -8,6 +8,7 @@ mod set;
 
 use crate::debt::{self, Cohort, Estimate, Fault, Inputs, Kind, Row};
 use crate::git::{self, TreeHasher, shell_word};
+use crate::install::pin::LOCK;
 use crate::pin;
 use crate::version_only::{self, Answer};
 use crate::whole::some;
@@ -470,7 +471,7 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     })
 }
 
-/// What a moved `hard-eng.lock` means for the first counts.
+/// What a moved program means for the first counts.
 enum Renewal {
     /// The program stays, so the first counts of the base commit hold.
     None,
@@ -497,7 +498,7 @@ fn renewal(
         return Ok(Renewal::NotKnown(vec![
             format!(
                 "{} moves the program, and it is not known what this version finds on the base commit",
-                pin::LOCK
+                LOCK
             ),
             format!("Next step: {step}"),
         ]));
@@ -765,7 +766,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     let (named, kind) = if asked.kind.is_none() && matches!(renewal, Renewal::Known(..)) {
         lines.push(format!(
             "the kind is {VERSION_ONLY}, because this change moves {}",
-            pin::LOCK
+            LOCK
         ));
         (VERSION_ONLY, Kind::VersionOnly)
     } else {

@@ -34,7 +34,7 @@ pub(super) enum From {
     },
     /// An action of a repository of the host, pinned to this commit.
     Host { commit: String },
-    /// A tool of `tools.lock.json`, or the program of `hard-eng.lock`.
+    /// A tool of `tools.lock.json`, or the program of a project.
     Tool(Vec<Source>),
 }
 

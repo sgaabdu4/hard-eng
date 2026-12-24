@@ -1,25 +1,31 @@
 //! What a new version of the program finds on the base commit, told in the request that moves
-//! `hard-eng.lock`.
+//! the lock file of a project.
 
 use crate::booking;
 use crate::check::Options;
 use crate::clean_run;
 use crate::debt::Cohort;
 use crate::git::{self, TreeHasher, shell_word};
+use crate::host::is_repo_name;
+use crate::install::{self, pin::LOCK};
 use crate::jobs;
 use crate::old::{self, Fate, Judged, Set};
 use crate::plain::one_line;
 use crate::prepared::Prepared;
 use crate::tools::{platform, sha256_hex};
 use crate::verify::Tools;
+use crate::version_only::number::Version;
 use crate::whole::{self, some};
-use crate::work::{CheckError, io};
-use std::collections::BTreeMap;
+use crate::work::{CheckError, io, tool_command};
+use crate::{analyzer, dart_format, dart_jobs};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode, Output};
 
 const USAGE: &str = "usage: hard-eng pin --base <commit> [--root <dir>] [--write]";
-pub(crate) const LOCK: &str = "hard-eng.lock";
+/// The start of the tag of a release, before its version.
+pub(crate) const TAG: &str = "hard-eng-";
+const HOST: &str = "https://github.com/";
 const FIRST_LINE: &str = "hard-eng-lock 1";
 const PLATFORMS: [&str; 2] = ["linux-x64", "darwin-arm64"];
 const PLACES: usize = 3;
@@ -36,7 +42,6 @@ pub(crate) type Builds = BTreeMap<String, Build>;
 
 /// The same form as `release/fetch.sh` reads.
 pub(crate) fn builds(text: &str) -> Result<Builds, String> {
-    let refuse = |why: String| Err(format!("{LOCK} is refused: {why}"));
     let is_plain = |byte: u8| byte.is_ascii_alphanumeric() || b" ./:_-\n".contains(&byte);
     let is_digest = |word: &str| {
         let is_hex = |byte: u8| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
@@ -44,39 +49,39 @@ pub(crate) fn builds(text: &str) -> Result<Builds, String> {
     };
     let mut lines = text.strip_suffix('\n').unwrap_or(text).split('\n');
     if lines.next() != Some(FIRST_LINE) {
-        return refuse(format!("the first line is not '{FIRST_LINE}'"));
+        return Err(format!("the first line is not '{FIRST_LINE}'"));
     }
     let mut found = Builds::new();
     for line in lines {
         if !line.bytes().all(is_plain) {
-            return refuse("a line holds a character that no line may hold".into());
+            return Err("a line holds a character that no line may hold".into());
         }
         let words: Vec<&str> = line.split(' ').collect();
         let [name, archive, program, address] = words.as_slice() else {
-            return refuse("a line is not '<platform> <SHA-256 of the archive> <SHA-256 of the program> <address>'".into());
+            return Err("a line is not '<platform> <SHA-256 of the archive> <SHA-256 of the program> <address>'".into());
         };
         if !PLATFORMS.contains(name) {
-            return refuse(format!(
+            return Err(format!(
                 "it names '{name}', and the builds are {}",
                 PLATFORMS.join(" and ")
             ));
         }
         if !is_digest(archive) || !is_digest(program) {
-            return refuse("a line is not '<platform> <SHA-256 of the archive> <SHA-256 of the program> <address>'".into());
+            return Err("a line is not '<platform> <SHA-256 of the archive> <SHA-256 of the program> <address>'".into());
         }
         if address.strip_prefix("https://").is_none_or(str::is_empty) {
-            return refuse(format!("the address {address} is not https"));
+            return Err(format!("the address {address} is not https"));
         }
         let build = Build {
             program: (*program).to_owned(),
             address: (*address).to_owned(),
         };
         if found.insert((*name).to_owned(), build).is_some() {
-            return refuse(format!("it has two lines for {name}"));
+            return Err(format!("it has two lines for {name}"));
         }
     }
     if found.is_empty() {
-        return refuse("it names no program".into());
+        return Err("it names no program".into());
     }
     Ok(found)
 }
@@ -101,7 +106,51 @@ fn moves(before: &Builds, after: &Builds) -> Result<bool, String> {
     Ok(first)
 }
 
-/// If the request moves the program of `hard-eng.lock`, seen from the base commit. When it does,
+/// A branch can hold an older lock file than its base, such as after a rebase by hand.
+fn refuse_older(before: &Builds, after: &Builds) -> Result<(), String> {
+    let of = |builds: &Builds| release(builds).ok().map(|(_, version)| version);
+    let (Some(old), Some(new)) = (of(before), of(after)) else {
+        return Ok(());
+    };
+    let is_older = match (Version::read(&old), Version::read(&new)) {
+        (Some(old), Some(new)) => new < old,
+        _ => false,
+    };
+    if !is_older {
+        return Ok(());
+    }
+    Err(format!(
+        "{LOCK} names hard-eng {new}, and the base commit names {old}, which is newer. Next step: take {LOCK} from the base branch"
+    ))
+}
+
+/// The repository and the version of the one release that all lines name.
+pub(crate) fn release(builds: &Builds) -> Result<(String, String), String> {
+    let mut found = BTreeSet::new();
+    for (platform, Build { address, .. }) in builds {
+        found.insert(of_address(platform, address).ok_or_else(|| {
+            format!("the program comes from {address}, and no list of its releases is known")
+        })?);
+    }
+    let mut found = found.into_iter();
+    let (Some((repo, version)), None) = (found.next(), found.next()) else {
+        return Err("its lines name more than one release".into());
+    };
+    Ok((repo.to_owned(), version.to_owned()))
+}
+
+/// The repository and the version of an address that `release/join.sh` writes.
+fn of_address<'a>(platform: &str, address: &'a str) -> Option<(&'a str, &'a str)> {
+    let (repo, rest) = address
+        .strip_prefix(HOST)?
+        .split_once("/releases/download/")?;
+    let (tag, archive) = rest.split_once('/')?;
+    let version = tag.strip_prefix(TAG)?;
+    let is_ours = archive == format!("{tag}-{platform}.gz") && is_repo_name(repo);
+    is_ours.then_some((repo, version))
+}
+
+/// If the request moves the program of the lock file, seen from the base commit. When it does,
 /// the running program must be the one that the present file names.
 pub(crate) fn is_moved(root: &Path, base: &str) -> Result<bool, String> {
     let there = git::file_at(root, base, LOCK).map_err(|error| error.0)?;
@@ -111,7 +160,8 @@ pub(crate) fn is_moved(root: &Path, base: &str) -> Result<bool, String> {
     }
     let read = |bytes: Vec<u8>| {
         let text = String::from_utf8(bytes);
-        builds(&text.map_err(|_| format!("{LOCK} is no UTF-8 text"))?)
+        let text = text.map_err(|_| format!("{LOCK} is no UTF-8 text"))?;
+        builds(&text).map_err(|why| format!("{LOCK} is refused: {why}"))
     };
     let Some(there) = there else {
         return Ok(false);
@@ -124,7 +174,9 @@ pub(crate) fn is_moved(root: &Path, base: &str) -> Result<bool, String> {
     if !moves(&there, &here)? {
         return Ok(false);
     }
-    const STEP: &str = "Next step: sh fetch.sh hard-eng.lock <program>, then run that program";
+    refuse_older(&there, &here)?;
+    const STEP: &str =
+        "Next step: sh .he/fetch.sh .he/hard-eng.lock <new file>, then run that program";
     let name = platform().ok_or("this platform has no build of the program")?;
     let wanted = here
         .get(name)
@@ -266,12 +318,15 @@ fn judge(
     Ok(said)
 }
 
-/// The files that the request changes beside the two that a move needs.
+/// The files that the request changes beside the first counts and those of a new program.
 fn others(root: &Path, from: &str, tree: &str) -> Result<u64, CheckError> {
     let place = git::prefix(root)?;
-    let own = [LOCK, old::FILE].map(|file| format!("{place}{file}"));
     let changed = git::changed_between(root, from, tree, "")?;
-    let count = changed.iter().filter(|file| !own.contains(file)).count();
+    let is_own = |file: &String| {
+        let file = file.strip_prefix(&place);
+        file.is_some_and(|file| file == old::FILE || install::is_written(file))
+    };
+    let count = changed.iter().filter(|file| !is_own(file)).count();
     Ok(u64::try_from(count).unwrap_or(u64::MAX))
 }
 
@@ -293,7 +348,9 @@ fn of_commit(
     let no_unit: [&str; 0] = [];
     let prepared = booking::run(root, jobs::TEST, no_unit, |lease| {
         lease.partial();
-        Prepared::new(root, commit, &bun, |install| lease.output(install))
+        let prepared = Prepared::new(root, commit, &bun, |install| lease.output(install))?;
+        resolve(prepared.root(), commit, |get| lease.output(get))?;
+        Ok::<_, CheckError>(prepared)
     })?;
     println!("hard-eng pin: runs hard-eng whole there. In a large project this takes some minutes");
     let summary = whole::run(&Options {
@@ -315,6 +372,38 @@ fn of_commit(
         lines.push("the files of the commit changed during the install or the run, so its findings are not stored. Next step: let Git ignore the folders that an install writes".into());
     }
     Ok(Err(lines))
+}
+
+/// The jobs of Dart read the packages that `pub get` names. It starts no code of a package.
+fn resolve(
+    root: &Path,
+    commit: &str,
+    mut start: impl FnMut(Command) -> std::io::Result<Output>,
+) -> Result<(), CheckError> {
+    for folder in dart_jobs::roots(root)? {
+        let place = root.join(folder);
+        if dart_format::resolved(&place) {
+            continue;
+        }
+        let sdk = analyzer::dart_sdk(root, None)?;
+        let program = sdk.flutter().unwrap_or_else(|| sdk.dart());
+        let mut get = tool_command(&program, &place);
+        get.args(["pub", "get"]);
+        if git::is_project_file(&place, "pubspec.lock") {
+            get.arg("--enforce-lockfile");
+        }
+        if !start(get).map_err(io)?.status.success() {
+            return Err(CheckError(format!(
+                "the Dart packages of the commit {commit} cannot be resolved. Next step: check out that commit in another folder with git worktree add, and run {} pub get there to see the reason",
+                if sdk.flutter().is_some() {
+                    "flutter"
+                } else {
+                    "dart"
+                }
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn row(one: &Judged) -> String {
@@ -425,7 +514,7 @@ fn told(
         });
     }
     if !judged.iter().any(|one| one.fate != Fate::Kept) && !is_own {
-        lines.push("hard-eng pin: no new finding".into());
+        lines.push("hard-eng pin: this version finds nothing new on the base commit".into());
     }
     let is_free = is_held && !is_own && !has(Fate::Repair) && !has(Fate::Never);
     Ok(Said {
