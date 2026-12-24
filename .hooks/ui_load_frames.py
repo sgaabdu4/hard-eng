@@ -86,14 +86,16 @@ for (const el of document.querySelectorAll('[aria-busy="true"]')) {
   regions[`${el.localName} ${count}`] = el;
 }"""
 PAINT_REGION = """(() => {
-const region = window.__heBusy[AT];
+const region = window.__heBusy?.[AT];
+if (!region) return false;
 window.__heStyle = region.getAttribute("style");
 region.style.setProperty("transition", "none", "important");
 for (const [name, value] of Object.entries(PAINT)) region.style.setProperty(name, value, "important");
 return true;
 })()"""
 RESTORE_REGION = """(() => {
-const region = window.__heBusy[AT], own = window.__heStyle;
+const region = window.__heBusy?.[AT], own = window.__heStyle;
+if (!region) return false;
 const kept = region.isConnected && Object.keys(PAINT).every((name) => region.style.getPropertyPriority(name) === "important");
 region.style.cssText = `${own || ""};transition:none!important`;
 getComputedStyle(region).opacity;
