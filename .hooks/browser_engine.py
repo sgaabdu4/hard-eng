@@ -280,7 +280,8 @@ def check_libraries(shell: Path) -> None:
     import shlex
 
     note = shell.parent / ".libraries-found"
-    if sys.platform != "linux" or note.is_file():
+    current_os = sys.platform
+    if current_os != "linux" or note.is_file():
         return
     try:
         done = subprocess.run(
