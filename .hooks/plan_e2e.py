@@ -26,35 +26,61 @@ NEEDS_JOBS = (
 
 
 def _cells(line: str) -> list[str]:
-    return [cell.strip() for cell in line.strip().strip("|").split("|")]
+    """The cells of one table line; an escaped `\\|` is text of its cell."""
+    held = line.strip().replace("\\|", "\0").strip("|")
+    return [cell.strip().replace("\0", "|") for cell in held.split("|")]
+
+
+def _is_job_head(line: str) -> bool:
+    return [cell.strip("*_") for cell in _cells(line)] == JOB_HEAD
+
+
+def _job_rows(lines: list[str]) -> list[str]:
+    """The rows of every role and job table, with or without outer pipes."""
+    rows: list[str] = []
+    inside = False
+    for line in lines:
+        if _is_job_head(line):
+            inside = True
+        elif "|" not in line:
+            inside = False
+        elif inside and not all(cell and not cell.strip("-:") for cell in _cells(line)):
+            rows.append(line)
+    return rows
+
+
+def _holds(proof: str, words: str) -> bool:
+    """Whether `words` are two or more words that stand in `proof` with no word cut."""
+    if sum(any(map(str.isalnum, word)) for word in words.split()) < 2:
+        return False
+    start = proof.find(words)
+    while start >= 0:
+        before, after = proof[:start][-1:], proof[start + len(words) :][:1]
+        cut_before = before.isalnum() and words[0].isalnum()
+        if not (cut_before or (after.isalnum() and words[-1].isalnum())):
+            return True
+        start = proof.find(words, start + 1)
+    return False
 
 
 def screen_job_errors(content: str, acceptance: str) -> list[str]:
-    """The role and job table of a plan with a screen change: each row names a role, a job and words of the acceptance line that proves it."""
-    lines = [line.strip() for _, line in outside_code(content)]
-    heads = (number for number, line in enumerate(lines) if _cells(line) == JOB_HEAD)
-    rows: list[str] = []
-    for line in lines[next(heads, len(lines)) + 1 :]:
-        if not line.startswith("|"):
-            break
-        if not all(cell and not cell.strip("-:") for cell in _cells(line)):
-            rows.append(line)
+    """The role and job tables of a plan with a screen change: each row names a role, a job and words of the acceptance line that proves it."""
+    rows = _job_rows([line.strip() for _, line in outside_code(content)])
     if not rows:
         return [f"ux_reference: {NEEDS_JOBS}"]
-    proofs = CHECKBOX_REST.findall(acceptance)
+    proofs = [proof.replace("\\|", "|") for proof in CHECKBOX_REST.findall(acceptance)]
     errors = []
     for row in rows:
         cells = _cells(row)
-        words = cells[-1].strip("`")
+        words = cells[-1].strip('`"“”')
         if not (
             len(cells) == len(JOB_HEAD)
             and all(cells)
-            and words
-            and any(words in proof for proof in proofs)
+            and any(_holds(proof, words) for proof in proofs)
         ):
             errors.append(
-                "ux_reference: a role and job row needs a role, a job and exact words "
-                f"of an Acceptance + steps line: {row}"
+                "ux_reference: a role and job row needs a role, a job and two or "
+                f"more exact words of one Acceptance + steps line: {row}"
             )
     return errors
 

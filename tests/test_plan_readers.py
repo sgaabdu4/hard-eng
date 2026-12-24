@@ -461,8 +461,8 @@ def test_a_screen_plan_needs_each_role_job_and_proof_row(
     assert str(error.value) == "ux_reference: " + (
         problem
         if problem == NEEDS_JOBS
-        else "a role and job row needs a role, a job and exact words of an "
-        f"Acceptance + steps line: {table.splitlines()[-1]}"
+        else "a role and job row needs a role, a job and two or more exact words of "
+        f"one Acceptance + steps line: {table.splitlines()[-1]}"
     )
 
 
