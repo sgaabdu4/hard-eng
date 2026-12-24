@@ -848,7 +848,7 @@ Only a finding that the base does not have stops a change:
 
 - When there are findings, the job judges the base too, in a checkout of its own that is removed at the end. The answer for a base is stored and used again for the next edit.
 - An unused file, export or package is old when the base has the same finding in the same file. The line may differ. A file that was moved keeps its old findings.
-- A copy is old when the base has it, also when the change made it shorter. A new copy is named at each new place.
+- A copy is new when its file holds the copied text more often than the base does. Each new place is named, with one of the places that it repeats. A copy that the change cut in pieces, made shorter or put in another place is old.
 - A complex function is old when its numbers did not rise.
 - One line gives the number of old findings. They are in `dead-code.evidence.json` under `old_findings`.
 - When Fallow cannot read the base, each finding in a changed file counts as new, and the others as old. So a repair of such a base can pass.
