@@ -33,6 +33,7 @@ fn changed(path: &str, size: u64, lines: &[u32]) -> File {
     File {
         path: path.to_owned(),
         size,
+        named: true,
         added: Some(lines.iter().copied().collect()),
     }
 }
