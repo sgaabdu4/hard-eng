@@ -370,6 +370,120 @@ def test_a_page_that_draws_nothing_passes(tmp_path: Path, text: str) -> None:
     assert found(tmp_path / "app", {PAGE: text, "lib/home.tsx": helper}) == []
 
 
+FRAME_PATH = "@/components/ui/templates/PageFrame"
+SPLIT = f"{UI}templates/SplitPage.tsx"
+USE_SPLIT = page("<Main><p>Two</p></Main>", 'import Main from "@/kit/SplitPage";\n')
+KIT = {
+    f"{UI}index.ts": f'{IMPORT_FRAME}export {{ Button }} from "./atoms/Button";\nexport const Frame = PageFrame;\n'
+}
+USE_KIT = 'import * as ui from "@/components/ui";\n'
+VIEW = IMPORT_FRAME + part("View", "<PageFrame />")
+USE_VIEW = "<><p>Two</p><View /></>"
+SVELTE_FRAME = '<script>\n  import { PageFrame } from "$lib/kit";\n</script>\n<PageFrame><slot /></PageFrame>\n'
+SVELTE_KIT = f'export {{ PageFrame }} from "{FRAME_PATH}";\n'
+HARD_TO_SEE = {
+    "a-template-inside-a-call": {
+        SPLIT: "const Split = () => <main />;\nexport default memo(Split);\n",
+        PAGE: USE_SPLIT.replace("@/kit", "@/components/ui/templates"),
+    },
+    "a-template-with-let": {
+        SPLIT: "export let Split = () => <main />;\n",
+        PAGE: page(
+            "<Split />",
+            'import { Split } from "@/components/ui/templates/SplitPage";\n',
+        ),
+    },
+    "a-template-shown-by-its-file-name": {
+        f"{UI}page-shell.tsx": "export default memo(() => <main />);\n",
+        PAGE: USE_SPLIT.replace("@/kit/SplitPage", "@/components/ui/page-shell"),
+    },
+    "a-folder-with-the-name-of-a-node-module": {
+        "events/View.tsx": VIEW,
+        PAGE: page(USE_VIEW, 'import { View } from "events/View";\n'),
+    },
+    "a-file-with-the-name-of-a-package": {
+        "src/swr.tsx": VIEW,
+        PAGE: page(USE_VIEW, 'import { View } from "swr";\n'),
+    },
+    "a-svelte-layout-that-resets": {
+        "src/routes/billing/+page.svelte": "<p>Two</p>\n",
+        "src/routes/billing/+layout@.svelte": SVELTE_FRAME,
+        "src/lib/kit.ts": SVELTE_KIT,
+    },
+    "a-svelte-layout-of-a-group": {
+        "src/routes/(shop)/billing/+page.svelte": "<p>Two</p>\n",
+        "src/routes/(shop)/+layout@(shop).svelte": SVELTE_FRAME,
+        "src/lib/kit.ts": SVELTE_KIT,
+    },
+    "a-name-in-brackets": KIT
+    | {
+        PAGE: page(
+            "<><ui.Button /><Main /></>", USE_KIT + 'const Main = ui["Frame"];\n'
+        )
+    },
+    "a-taken-apart-namespace": KIT
+    | {PAGE: page("<><ui.Button /><Frame /></>", USE_KIT + "const { Frame } = ui;\n")},
+    "a-spread-namespace": KIT
+    | {
+        PAGE: page(
+            "<><ui.Button /><Text parts={{ ...ui }} /></>",
+            USE_KIT + 'import { Text } from "swr";\n',
+        )
+    },
+    "an-optional-member": KIT
+    | {PAGE: page("<><p>Two</p><Main /></>", USE_KIT + "const Main = ui?.Frame;\n")},
+    "a-folder-that-webpack-reads": {
+        PAGE: page(USE_VIEW, 'const View = require.context("./views")("./View");\n')
+    },
+    "a-file-that-registers-the-frame": {
+        "lib/frames.ts": f'{IMPORT_FRAME}customElements.define("page-frame", PageFrame);\n',
+        PAGE: page("<page-frame>Two</page-frame>", 'import "@/lib/frames";\n'),
+    },
+    "a-text-page-with-its-own-frame": {
+        "app/billing/text.mdx": "# Two\n",
+        PAGE: page("<><p>Two</p><Text /></>", 'import Text from "./text.mdx";\n'),
+    },
+    "a-tag-from-nowhere-between-two-apostrophes": {
+        PAGE: page("<><p>Don't</p><Shell /><p>it's</p></>")
+    },
+}
+
+
+@pytest.mark.parametrize("files", HARD_TO_SEE.values(), ids=HARD_TO_SEE.keys())
+def test_a_use_that_is_hard_to_see_gives_no_finding(
+    tmp_path: Path, files: dict[str, str]
+) -> None:
+    assert found(tmp_path / "app", files) == []
+
+
+@pytest.mark.parametrize("name", ["SidePanel", "ErrorPage", "LoginPage", "SplitView"])
+def test_a_part_that_is_no_frame_for_each_page_is_not_named(
+    tmp_path: Path, name: str
+) -> None:
+    """The end of its name alone gives such a part the layer `template`; a page is not told to use it."""
+    files = {PAGE: BARE, f"{UI}{name}.tsx": part(name)}
+    assert found(tmp_path / "a", files | {FRAME: ""}) == []
+    assert found(tmp_path / "b", files) == [SAYS.format(PAGE, "PageFrame")]
+
+
+def test_a_template_of_another_framework_is_not_named(tmp_path: Path) -> None:
+    files = {FRAME: "", f"{UI}templates/PageFrame.vue": "<template><main /></template>"}
+    assert found(tmp_path / "app", files | {PAGE: BARE}) == []
+
+
+PLAIN_IMPORTS = {
+    "a-file-that-only-marks-the-server": 'import "server-only";\n',
+    "a-namespace-with-one-member": USE_KIT + "const Row = ui.Button;\n",
+    "a-local-file-with-the-name-of-a-package": 'import useSWR from "swr";\n',
+}
+
+
+@pytest.mark.parametrize("head", PLAIN_IMPORTS.values(), ids=PLAIN_IMPORTS.keys())
+def test_a_plain_import_hides_no_missing_template(tmp_path: Path, head: str) -> None:
+    files = KIT | {PAGE: page("<p>{useSWR}</p>", head), "lib/swr.ts": VIEW}
+    assert found(tmp_path / "app", files) == [SAYS.format(PAGE, "PageFrame")]
+
+
 def test_a_library_with_no_template_for_the_page_gives_no_finding(
     tmp_path: Path,
 ) -> None:
