@@ -465,11 +465,20 @@ Measured in December 2026 with the release build, on a 4 core Linux machine that
 
 A request that moves `.he/hard-eng.lock` changes no source file, so `check` has nearly nothing to judge in it. `hard-eng pin` tells what the new version finds in the old code, before the merge.
 
-1. Move `.he/hard-eng.lock` on a branch of its own, get that program with `sh .he/fetch.sh .he/hard-eng.lock <new file>`, and run its `install`.
+1. `hard-eng pin move <lock file> --into <new folder> [--base <branch>] [--root <dir>]` takes the `hard-eng.lock` of the release and makes one commit with it and with what `install` of that version writes. By hand it is: move `.he/hard-eng.lock` on a branch of its own, get that program with `sh .he/fetch.sh .he/hard-eng.lock <new file>`, and run its `install`.
 2. `hard-eng pin --base <commit> [--root <dir>]` tells the findings of the new version on the base commit.
 3. Repair what is new, or run the same command with `--write`. It writes the new findings into `hard-eng.old.json` as old ones. Commit it with the lock file.
 
-What it does:
+What `pin move` does:
+
+- It fetches the base branch of `origin` and builds on that commit, never on the branch or the open work of a checkout. The base is `--base`, or `base_branch` of `hard-eng.json`, or the default branch of `origin`. When none is known it stops.
+- The new folder is a worktree with the branch `hard-eng-<version>-into-<base>`. Your checkouts and the other worktrees stay as they are, and nothing is pushed or merged. It prints the next commands.
+- When the base names this program already, it says so and makes nothing. A version older than that of the base is refused.
+- A branch with that name stays as it is, and the refusal names the folder that holds it.
+- When `install` fails, its last lines are told, and the folder is taken away again.
+- The hooks of the project judge the commit. When one refuses it, its last lines are told and the folder stays. A hook that needs more than a fresh checkout is a fault of the project.
+
+What `pin --base` does:
 
 - With the same program in both lock files it says that the version does not move. It then starts no tool, and the exit code is 0. A first `.he/hard-eng.lock` and a new address for the same program are no move. When the lock file of the base commit cannot be read, no version moves either, so a request can repair it, and a line says so.
 - Else the running program must be the one that the new lock file names for this platform. It compares the SHA-256 of its own file. Another program, a lock file in another form, and a lock file in which only one platform moves are refused with exit code 2, before a tool starts. So are lines of more than one release, and a platform that comes or goes while the program of the others stays, except within one release. When the base commit names a release, the new lock file must name one of the same repository, with a version of the form `1.2.3` that is not older, also than that of a later commit of the base. When the base commit names no release, a line says that the order is not known. A request that also renames the project folder is refused: move the folder in a request of its own.

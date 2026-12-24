@@ -932,6 +932,10 @@ The others have limits:
 - The first start of an agent hook can be the fetch. When it takes longer than the time limit of the hook, that hook gives no answer, and the next one fetches again.
 - The client starts a hook whose program is missing as a failed hook, and a failed hook stops no command. The hosted run judges such work.
 - The hooks of Codex and Antigravity find the program through the folder in which the client starts them. Antigravity does not say which folder that is. When it lies outside the repository, the hook fails, and a failed hook stops no command.
+- `pin move` takes a lock file that is on the disk. It asks no host which release is the newest: `hard-eng versions` tells that. It does not look for a request that is open on the host.
+- `pin move` has no time limit of its own. `.he/fetch.sh` ends a download after 300 seconds, and tries it again up to 3 times.
+- A run of `pin move` that is stopped from outside can leave the new folder. Remove it with `git worktree remove --force <folder>`.
+- The pre-push hook that the new version writes is that of the whole clone, as with each `install`.
 - An edit of `.he/hard-eng` or `.he/fetch.sh` is lost with the next install, because both belong to Hard Eng.
 - The hosted run has no Dart, no Flutter and no browser. A project that has Dart beside its packages gets the workflow, and its Dart jobs are owed there.
 - The written workflow has not run on GitHub yet, because no release is published. Tests compare its jobs with the workflow of this repository.

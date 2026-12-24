@@ -80,6 +80,7 @@ mod own_git;
 mod own_rules;
 pub mod packages;
 mod pin;
+mod pin_arrive;
 mod plain;
 pub mod plan_run;
 mod plan_text;

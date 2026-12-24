@@ -10,7 +10,7 @@ use std::path::Path;
 
 const FOLDER: &str = ".he";
 pub(crate) const LOCK: &str = ".he/hard-eng.lock";
-pub(super) const PROGRAM: &str = ".he/hard-eng";
+pub(crate) const PROGRAM: &str = ".he/hard-eng";
 const FETCH: &str = ".he/fetch.sh";
 /// The lock file and what install writes beside it. The settings are left out, because people change them.
 pub(super) const FILES: [&str; 4] = [LOCK, PROGRAM, FETCH, WORKFLOW];
