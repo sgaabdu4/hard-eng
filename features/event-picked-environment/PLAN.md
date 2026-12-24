@@ -69,6 +69,7 @@ Other forms: with a `pull_request_target` trigger, `!= 'pull_request'` rules out
 
 ## Acceptance + steps
 
+- [x] Regression: an environment picked by the event name counted as production on a pull request (#1823) → `tests/test_production_environment.py::test_an_environment_expression_table`; fixed files `.hooks/release_deploys.py`
 - [x] Each row of the table has its stated result, with the exact finding line → `tests/test_production_environment.py::test_an_environment_expression_table`
 - [x] A pull request finding goes away only where the expression provably gives no production on a pull request, also with `pull_request_target`, a job condition and other spellings → `tests/test_production_environment.py::test_a_pull_request_that_provably_gives_no_production_passes`
 - [x] An expression where a pull request picks production is still refused → `tests/test_production_environment.py::test_a_pull_request_that_may_give_production_is_refused`
