@@ -97,7 +97,33 @@ rules:
     mode: taint
     options:
       taint_intrafile: true
+      taint_assume_safe_functions: true
     pattern-sources: *request
+    pattern-propagators: &texts
+      - patterns:
+          - pattern: $TEXT.$SAME(...)
+          - pattern: $WHOLE
+          - metavariable-regex:
+              metavariable: $SAME
+              regex: ^(get|getlist|pop|strip|lstrip|rstrip|lower|upper|title|removeprefix|removesuffix|replace|split|join|format|encode|decode)$
+        from: $TEXT
+        to: $WHOLE
+      - patterns:
+          - pattern: $TEXT.$SAME(..., $PART, ...)
+          - pattern: $WHOLE
+          - metavariable-regex:
+              metavariable: $SAME
+              regex: ^(join|format)$
+        from: $PART
+        to: $WHOLE
+      - patterns:
+          - pattern: $SAME(..., $PART, ...)
+          - pattern: $WHOLE
+          - metavariable-regex:
+              metavariable: $SAME
+              regex: ^([\w.]+\.)?(str|cast|unquote|unquote_plus|urljoin)$
+        from: $PART
+        to: $WHOLE
     pattern-sanitizers:
       - pattern: flask.url_for(...)
       - pattern: int(...)
@@ -120,13 +146,50 @@ rules:
               metavariable: $TEXT
               regex: ^f?["'](/[^/{%"']|https?://[^/{%"']+/)
       - patterns:
-          - pattern-either:
-              - pattern: f"{$START}...{$REST}..."
-              - pattern: $START + $REST
+          - pattern: $START + $REST
           - metavariable-regex:
               metavariable: $START
-              regex: ^(settings\.|config\.|self\.|[A-Z][A-Z0-9_]*\b|\w*(base|origin)\w*)
+              regex: ^(?!f?["'][^"']*["']$)(?!.*://["']$)
           - focus-metavariable: $REST
+      - patterns:
+          - pattern: f"{$START}...{$REST}..."
+          - pattern: $TEXT
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: ^f["']+\{[^}]*\}(?!://)
+          - focus-metavariable: $REST
+      - patterns:
+          - pattern: $ADDRESS += $REST
+          - focus-metavariable: $REST
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if <... $CHECK(..., $VALUE, ...) ...>:
+                      ...
+                  ...
+              - pattern-inside: |
+                  if <... $CHECK(..., $VALUE, ...) ...>:
+                      ...
+              - pattern-inside: |
+                  $CHECK($VALUE, ...)
+                  ...
+          - pattern: $VALUE
+          - metavariable-regex:
+              metavariable: $CHECK
+              regex: (?i)^([\w.]*\.)?(is_(?!instance)\w*|url_?(split|parse)|\w*(valid|safe|allow|check|verify|local|trust|intern|assert)\w*)$
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  if <... $VALUE not in $LIST ...>:
+                      ...
+                  ...
+              - pattern-inside: |
+                  if <... $VALUE in $LIST ...>:
+                      ...
+          - pattern: $VALUE
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^[\w.]+$
     pattern-sinks:
       - patterns:
           - pattern-either:
@@ -136,20 +199,6 @@ rules:
               - pattern: starlette.responses.RedirectResponse($URL, ...)
               - pattern: starlette.responses.RedirectResponse(..., url=$URL, ...)
           - focus-metavariable: $URL
-          - pattern-not-inside: |
-              if <... $CHECK(..., $URL, ...) ...>:
-                  ...
-              ...
-          - pattern-not-inside: |
-              if <... $URL not in $LIST ...>:
-                  ...
-              ...
-          - pattern-not-inside: |
-              if <... $CHECK(..., $URL, ...) ...>:
-                  ...
-          - pattern-not-inside: |
-              if <... $URL in $LIST ...>:
-                  ...
 
   - id: request-in-page
     message: >-
@@ -162,8 +211,28 @@ rules:
       taint_intrafile: true
       taint_assume_safe_functions: true
     pattern-sources: *request
+    pattern-propagators: *texts
     pattern-sanitizers: *cleaner
     pattern-sinks:
+      - patterns:
+          - pattern-inside: |
+              @$APP.$METHOD(..., response_class=HTMLResponse, ...)
+              def $NAME(...):
+                  ...
+          - pattern: return $TEXT
+          - focus-metavariable: $TEXT
+      - patterns:
+          - pattern: $ANSWER(..., media_type="$KIND", ...)
+          - metavariable-regex:
+              metavariable: $ANSWER
+              regex: ^([\w.]+\.)?Response$
+          - metavariable-regex:
+              metavariable: $KIND
+              regex: ^text/html\b
+          - pattern-either:
+              - pattern: $ANSWER($TEXT, ...)
+              - pattern: $ANSWER(..., content=$TEXT, ...)
+          - focus-metavariable: $TEXT
       - patterns:
           - pattern-either:
               - pattern: fastapi.responses.HTMLResponse($TEXT, ...)
