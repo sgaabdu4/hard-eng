@@ -96,7 +96,7 @@ Codex (#1469). The finding appears only when each row holds.
 ## Baseline + execution
 
 Result: Passed
-Evidence: On the base commit `795021cf1`, `pytest` on the ten test files of the guards that run the changed functions: 430 passed, exit 0. Real tools on that commit: Codex CLI 0.180.0 fails with `url is not supported for stdio` for a trusted project whose entry joins the user's, and no check reports it. Cypress 16.7.0 sends no request for a static reply, and the rule asks for a restore.
+Evidence: On the starting commit, `pytest` on the ten test files of the guards that run the changed functions: 430 passed, exit 0. Real tools on that commit: Codex CLI 0.180.0 fails with `url is not supported for stdio` for a trusted project whose entry joins the user's, and no check reports it. Cypress 16.7.0 sends no request for a static reply, and the rule asks for a restore.
 Execution: One builder. This plan; then for each issue a commit with its failing tests, and the fix. The coordinator runs the second reader and the review.
 
 ## Risks + recovery
