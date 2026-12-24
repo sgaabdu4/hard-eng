@@ -164,6 +164,11 @@ impl Machine {
             &command::bun_dir()?,
             &machine.data().join("hard-eng/tools/bun"),
         )?;
+        // The compiled rules of the scanner, which `tools install` makes on a real machine.
+        let scanner = Path::new(command::SCANNERS.1).join("kingfisher");
+        let rules = hard_eng::secrets::rules_folder(&machine.data().join("hard-eng"), &scanner);
+        fs::create_dir_all(&rules)?;
+        fs::write(rules.join("rules.vscdb"), "")?;
         let bun = machine.bun()?;
         let cache = Command::new(&bun)
             .args(["pm", "cache"])
