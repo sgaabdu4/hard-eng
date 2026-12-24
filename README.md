@@ -620,7 +620,7 @@ It judges the whole project and needs no test result. The program gives it setti
 - The two reports of the same run hold the same findings.
 - Fallow names no file that it could not read and no part that it had to guess. If it does, the check is not proved, and the answer names the file and the next step.
 
-Three things of a project can still hide a finding from Fallow, so each is a finding itself: a `fallow-ignore` comment, a plugin (`fallow-plugin-*` in the root, or a file in `.fallow/plugins`) and an `.ignore` file that hides a source file. A copy inside a generated file is no finding. The caller says which files are generated.
+Some things of a project can still hide a finding from Fallow, so each is a finding itself: the text `fallow-ignore` or `@expected-unused` in a file that Fallow reads, a plugin (`fallow-plugin-*` in the root, or a file in `.fallow/plugins`) and an `.ignore` file that hides a source file. A comment that raises a limit has no effect. A generated file has only one finding: that nothing uses it. The caller says which files are generated.
 
 ## Dart tests, coverage and format
 

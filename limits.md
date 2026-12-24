@@ -407,11 +407,16 @@ The others have limits:
 - The line also leaves out the undefined names in each file that reads such a missing file through any number of imports, exports and parts. The program cannot tell if the generated file would hold the name, so a mistyped name in such a file is counted and not printed until the files are there. The report file holds it. Undefined names in other files, and all other findings that a missing file causes, such as an override of nothing, are printed.
 ## Dead code, copies and complexity
 
-- No check calls Fallow yet, and nothing works out the list of generated files. Until then a copy in a generated file is a finding.
+- No check calls Fallow yet, and nothing works out the list of generated files. Until then a generated file is judged as any other one. The part for the risk score takes no such list, so its caller must leave these files out.
 - The risk score, which joins complexity and test cover, is not judged. It needs the cover of the tests.
 - React Doctor is not used. Forty rules of the lint take over a part of its findings. A React fault that only React Doctor names gets no answer.
 - Fallow judges with its own limits for complexity and copies, and a project cannot change them.
-- The text `fallow-ignore` is a finding in a string too, not only in a comment.
+- The texts `fallow-ignore` and `@expected-unused` are findings in a string too, not only in a comment.
+- A copy between two test files is never named.
+- A file that only an `.ignore` file above the project hides is `fallow/not-read`, and the answer does not name that file. A Vue or Svelte file that is hidden so is not named at all.
+- A test file is `fallow/unused-file` when its package has no `test` script that starts `bun test` and no `@types/bun`.
+- A link to a file of the project is judged only for its use. Its text is judged at its target.
+- A finding has no name that stays the same when the function changes: `fallow/unused-file` has no line, `fallow/high-complexity` has only the line of the start of the function, and the risk score writes its numbers into the name. A comparison with an older state of the project must take this into account.
 
 ## Dart tests, coverage and format
 
