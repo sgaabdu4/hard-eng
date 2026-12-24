@@ -2692,3 +2692,84 @@ fn only_a_yes_of_the_person_for_this_tree_and_act_stands_in_for_an_eval()
     judged(&case)?.allows("Eval: eval-stale; the person said \"yes\" to merge-without-eval");
     Ok(())
 }
+
+#[test]
+fn a_service_row_is_refused_until_its_run_is_on_record_also_with_a_stored_proof()
+-> Result<(), Box<dyn Error>> {
+    let root = scratch::scratch("decide-service")?.join("ws");
+    let mut repo = Repo {
+        records: root.with_file_name("records"),
+        xdg: root.with_file_name("xdg"),
+        root,
+        base: String::new(),
+    };
+    write_all(
+        &repo,
+        &[
+            (".gitignore", "node_modules\n"),
+            (
+                "package.json",
+                r#"{"name":"t","private":true,"workspaces":["packages/*"]}"#,
+            ),
+            ("bun.lock", LOCK),
+            (
+                "packages/sum/package.json",
+                r#"{"name":"@t/sum","version":"1.0.0","main":"index.ts"}"#,
+            ),
+            ("packages/sum/tsconfig.json", "{}\n"),
+            ("packages/sum/index.ts", "export const sum = 1;\n"),
+        ],
+    )?;
+    git(&repo.root, &["init", "-q"])?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "base"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let proof = json!({
+        "kind": "service", "service": "sums", "environment": "staging", "script": "live/sum.ts",
+    });
+    let script = "await Bun.write(process.env.HARD_ENG_SERVICE_REPORT!, JSON.stringify([{ call: \"add\", status: 200, ok: true }]));\n";
+    let case = case_from(repo, "", |repo| {
+        write_all(
+            repo,
+            &[(CRITERIA, &criteria(&proof)), ("live/sum.ts", script)],
+        )
+    })?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    case.review("[]")?;
+    let answer = judged(&case)?;
+    let line = answer.line("proof-failed: ")?;
+    for part in [
+        "row 1 (total): no run against sums (staging) is on record",
+        "hard-eng service --base ",
+    ] {
+        assert!(line.contains(part), "{line}");
+    }
+    let told = case.follow(line)?;
+    assert!(told.contains("passed"), "{told}");
+    judged(&case)?.allows("Proof: 1 criteria file of this change is verified.");
+
+    git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
+    let words = [
+        "--base",
+        &case.repo.base,
+        "--file",
+        CRITERIA,
+        "--moment",
+        "verify",
+    ];
+    assert_eq!(plan(&case, &words)?, Some(0));
+    let program = program()?;
+    let data = program
+        .get_envs()
+        .find(|(name, _)| *name == "XDG_DATA_HOME")
+        .and_then(|(_, value)| value)
+        .ok_or("no data folder")?;
+    fs::remove_dir_all(std::path::Path::new(data).join("hard-eng/services"))?;
+    let lost = judged(&case)?;
+    let line = lost.line("proof-failed: ")?;
+    assert!(line.contains("is on record"), "{line}");
+    Ok(())
+}

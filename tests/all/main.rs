@@ -188,6 +188,8 @@ mod screen_run;
 mod secrets;
 #[path = "../self_start.rs"]
 mod self_start;
+#[path = "../service.rs"]
+mod service;
 #[path = "../settled.rs"]
 mod settled;
 #[path = "../setup.rs"]
