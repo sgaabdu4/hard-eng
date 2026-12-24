@@ -604,5 +604,41 @@ fn a_yes_given_in_a_task_counts_in_the_release_that_holds_the_landed_change() ->
     land(&repo, "develop")?;
     let ran = check(&repo)?;
     assert_eq!(acts(&ran), ["design-part:Chip"], "{}", ran.said);
+
+    // Only a yes to the printed question counts, and a no in the release stands.
+    let printed = records(&ran).pop().ok_or("no record")?;
+    let mut other = printed.clone();
+    other["scope"] = json!("branch task/chip");
+    let own = other.clone();
+    other["question"] = json!("Go on with the task?");
+    answer(&repo, &other, 1)?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran), ["design-part:Chip"], "{}", ran.said);
+    answer(&repo, &own, 1)?;
+    let ran = check(&repo)?;
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+    let (chip, moved) = (format!("{UI}/chip.tsx"), format!("{UI}/other/chip.tsx"));
+    fs::create_dir_all(repo.root.join(UI).join("other"))?;
+    fs::rename(repo.root.join(&chip), repo.root.join(&moved))?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran), ["design-part:Chip"], "{}", ran.said);
+    fs::rename(repo.root.join(&moved), repo.root.join(&chip))?;
+    answer(&repo, &printed, 2)?;
+    let ran = check(&repo)?;
+    assert!(ran.told().contains("said no"), "{}", ran.said);
+
+    // The same holds for each of the variants that came from more than one task.
+    fs::remove_file(repo.root.join(&chip))?;
+    let tall = wide.replace("wide: {", "tall: { true: \"t\" }, wide: {");
+    put(&repo, &pill, &tall)?;
+    land(&repo, "develop")?;
+    let mut other = printed;
+    other["act"] = json!("design-part:Pill tall=true");
+    other["scope"] = json!("branch task/tall");
+    other["question"] = json!("Go on with the task?");
+    answer(&repo, &other, 1)?;
+    let ran = check(&repo)?;
+    let whole = "design-part:Pill look=danger tall=true wide=true";
+    assert_eq!(acts(&ran), [whole], "{}", ran.said);
     Ok(())
 }
