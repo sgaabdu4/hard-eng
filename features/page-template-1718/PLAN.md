@@ -10,7 +10,7 @@ Journeys: N/A — a local check reads source files. No screen or message flow.
 ## Sources + coverage
 
 Sources: issue #1718 with its three comments, read in full; the coordinator's batch note, read in full; the shared builder rules of the coordinator, read in full; the coordinator's task message of 24 Dec 2026, read in full; the plan and the code of slice 2 on its own branch, read in full
-Reviewer: N/A — the coordinator sends a second reader after the build.
+Reviewer: The builder may start no agent, so no second reader has read this plan. The coordinator owes that read before the merge.
 Deliverables: None
 
 - Part 4, "Each route root renders exactly one library part of the layer `template`, directly or through its layout.", the page with no template: In scope — A page that uses no template gives one finding that names the page and the template
