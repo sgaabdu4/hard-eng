@@ -11,7 +11,11 @@ const FORMS: [(&str, &str); 5] = [
         ROOT,
     ),
     (r"\$\{?PWD\b\}?|\$\(\s*pwd\s*\)", "."),
-    (r"\$\{?HOME\b\}?", "~"),
+    // Each names the folder of an installed tool, outside the repository.
+    (
+        r"\$\{?(HOME|NVM_DIR|ASDF_DIR|SDKMAN_DIR|CARGO_HOME|PNPM_HOME|BUN_INSTALL|JAVA_HOME|ANDROID_HOME|ANDROID_SDK_ROOT|FLUTTER_ROOT)\b\}?",
+        "~",
+    ),
     (r"\$\{\{[^}]*\}\}", "$$GHA_EXPRESSION"),
     (r"\$\((MAKE)\)", "make"),
 ];
