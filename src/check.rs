@@ -633,6 +633,7 @@ pub(crate) fn run_checks(
             root: &context.root,
             dir: &context.dir,
             base: &context.base,
+            tree: Some(&context.tree),
             changes: &context.changes,
             config,
             in_ci,
