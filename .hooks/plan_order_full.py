@@ -146,8 +146,11 @@ def unresolved_param_problem(
     head_file = root / path
     if not head_file.is_file():
         return None
+    return _missing_test(head_file.read_text(errors="replace"), plan, kind, path, node)
+
+
+def _missing_test(text: str, plan: str, kind: str, path: str, node: str) -> str | None:
     if path.endswith(".py"):
-        text = head_file.read_text(errors="replace")
         if "[" in node and py_case_unresolvable(text, node):
             return (
                 f"{plan}: {kind} first — `{path}::{node}` uses dynamic parametrization "
@@ -160,7 +163,7 @@ def unresolved_param_problem(
     if (
         suffix in TEMPLATE_SUFFIXES
         and suffix != ".dart"
-        and has_todo_placeholder(head_file.read_text(errors="replace"), node)
+        and has_todo_placeholder(text, node)
     ):
         return (
             f"{plan}: {kind} first — `{path}::{node}` is only a `test.todo`/`test.skip` "
@@ -596,6 +599,54 @@ def _judges_rows(root: Path) -> bool:
     return policy is not None and policy["base"] == target
 
 
+def _own_pins(
+    branch: Branch, found: FullJudged, landed: set[str], merged: str
+) -> dict[str, OrderedRows]:
+    """The Pin rows after a join: a landed row that names no file here is a fault of the branch only when the default branch holds a file of that row."""
+    judged = dict(found.pins)
+    for plan in landed & found.pins.keys():
+        rows, bad = found.pins[plan]
+        if not bad:
+            continue
+        sections, _ = _parse_sections(found.texts[plan], allow_placeholders=True)
+        here = {name for row in rows for name in row[3]}
+        lost = {
+            name
+            for row in full_ordered_rows(sections, "Pin:")[0]
+            if here.isdisjoint(row[3])
+            for name in row[3]
+        }
+        moved = any(
+            plan_order._held(branch.root, merged, name) is not None
+            for name in sorted(lost)
+        )
+        judged[plan] = (rows, moved)
+    return judged
+
+
+def _own_faults(
+    branch: Branch,
+    faults: list[str],
+    kind: str,
+    judged: dict[str, OrderedRows],
+    landed: set[str],
+    merged: str,
+) -> list[str]:
+    """The faults without each missing test of a landed row that the default branch lacks in the same way."""
+    theirs: set[str] = set()
+    for plan in landed & judged.keys() if faults else ():
+        for path, _, node, _ in judged[plan][0]:
+            fault = unresolved_param_problem(branch.root, plan, kind, path, node)
+            if fault not in faults:
+                continue
+            text = plan_order._held(branch.root, merged, path)
+            if text is not None and fault == _missing_test(
+                text, plan, kind, path, node
+            ):
+                theirs.add(fault)
+    return [fault for fault in faults if fault not in theirs]
+
+
 def _full_order_problems(
     branch: Branch,
     found: FullJudged,
@@ -614,7 +665,7 @@ def _full_order_problems(
         return [], candidates
     from plan_hotfix import landed_work
 
-    landed, unlanded = landed_work(branch, found.texts)
+    landed, unlanded, merged = landed_work(branch, found.texts)
     if unlanded is not None:
         left.clear()
         extra = branch.only(unlanded)
@@ -627,7 +678,10 @@ def _full_order_problems(
             extra, fixes, found.causes, found.ticked, branch, left
         )
         if pin_issues:
-            pin_issues = pin_first(extra, found.pins)
+            pin_issues = pin_first(extra, _own_pins(branch, found, landed, merged))
+            pin_issues = _own_faults(
+                branch, pin_issues, "pin", found.pins, landed, merged
+            )
     for item in left:
         if moved_test(branch, item.plan, item.row) and own_test(branch, item.row):
             fix_issues.remove(item.problem)
@@ -635,6 +689,9 @@ def _full_order_problems(
             fix_issues.remove(item.problem)
             sha = item.judged.commits[later].sha
             candidates.append(plan_order.RegressionCandidate(*item.row, sha))
+    fix_issues = _own_faults(
+        branch, fix_issues, "regression", found.fixes, landed, merged
+    )
     if not (plan_issues or mock_issues) or (own := branch.own_shas(unlanded)) is None:
         return plan_issues + fix_issues + pin_issues + mock_issues, candidates
     if plan_issues:

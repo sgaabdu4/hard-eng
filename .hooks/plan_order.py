@@ -886,7 +886,7 @@ def _order_problems(
         return []
     from plan_hotfix import landed_work
 
-    landed, unlanded = landed_work(branch, texts)
+    landed, unlanded, _ = landed_work(branch, texts)
     if unlanded is not None:
         left.clear()
         extra = branch.only(unlanded)
