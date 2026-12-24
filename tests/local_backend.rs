@@ -225,6 +225,28 @@ fn a_start_behind_a_tool_that_runs_other_commands_counts() -> Tested {
 }
 
 #[test]
+fn many_fixed_names_of_one_kind_get_one_note_that_counts_the_others() -> Tested {
+    let project = Project::new("backend-compose-many", &APPWRITE)?;
+    project.write(WORKFLOW, &step("docker compose up -d"))?;
+    let services: String = (0..12)
+        .map(|at| format!("  s{at}:\n    image: redis\n    container_name: c{at}\n"))
+        .collect();
+    project.write(
+        "appwrite/docker-compose.yml",
+        &format!("{COMPOSE}volumes:\n  data:\n    name: kept\n")
+            .replace("services:\n", &format!("services:\n{services}")),
+    )?;
+    let ran = project.check()?;
+    assert_eq!(ran.found().len(), 13, "{}", ran.said);
+    assert!(
+        ran.named("11 more container_name") && ran.named("${COMPOSE_PROJECT_NAME}_data"),
+        "{}",
+        ran.said
+    );
+    Ok(())
+}
+
+#[test]
 fn a_file_that_only_pins_or_names_the_backend_starts_nothing() -> Tested {
     let project = Project::new("backend-mentions", &SUPABASE)?;
     project.write(

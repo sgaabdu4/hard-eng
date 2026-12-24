@@ -278,6 +278,9 @@ fn a_wrong_command_line_is_refused_with_the_usage() -> Tested {
     ] {
         project.stack(words)?.says(2, &["usage: hard-eng stack"]);
     }
+    project
+        .stack(&["start"])?
+        .says(2, &["start is not a flag of stack"]);
     assert_eq!(project.log(), "");
     Ok(())
 }
