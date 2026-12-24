@@ -36,9 +36,14 @@ impl Listener {
         let kept = Arc::clone(&heard);
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                let first = answer(stream, published).unwrap_or_default();
-                if let Ok(mut heard) = kept.lock() {
-                    heard.push(first);
+                // Kept before the answer, because the program can end as soon as it has one.
+                let keep = |first: &str| {
+                    if let Ok(mut heard) = kept.lock() {
+                        heard.push(first.to_owned());
+                    }
+                };
+                if answer(stream, published, &keep).is_err() {
+                    keep("");
                 }
             }
         });
@@ -52,7 +57,7 @@ impl Listener {
     }
 }
 
-fn answer(mut stream: TcpStream, published: &str) -> std::io::Result<String> {
+fn answer(mut stream: TcpStream, published: &str, keep: &dyn Fn(&str)) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(10)))?;
     let (mut head, mut part) = (Vec::new(), [0; 1024]);
     while !head.windows(4).any(|end| end == b"\r\n\r\n") {
@@ -62,7 +67,8 @@ fn answer(mut stream: TcpStream, published: &str) -> std::io::Result<String> {
         }
     }
     let head = String::from_utf8(head).unwrap_or_default();
-    let first = head.lines().next().unwrap_or_default().to_owned();
+    let first = head.lines().next().unwrap_or_default();
+    keep(first);
     let Some(name) = first
         .strip_prefix("GET /")
         .and_then(|rest| rest.split(' ').next())
@@ -70,7 +76,7 @@ fn answer(mut stream: TcpStream, published: &str) -> std::io::Result<String> {
         stream.write_all(
             b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
         )?;
-        return Ok(first);
+        return Ok(());
     };
     let name = name.replace("%2f", "/");
     let body = format!(
@@ -81,7 +87,7 @@ fn answer(mut stream: TcpStream, published: &str) -> std::io::Result<String> {
         "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.len()
     )?;
-    Ok(first)
+    Ok(())
 }
 
 /// The pinned Bun itself, beside the stand-ins of the scanners.
