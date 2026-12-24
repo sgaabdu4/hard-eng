@@ -32,20 +32,161 @@ fn collect(root: &Path, folder: &str, depth: usize, found: &mut Vec<String>) {
     }
 }
 
-/// These commands write a word or ask for a file, and start none.
-const QUIET: [&str; 6] = ["echo", "printf", "test", "[", "[[", "!"];
+/// These read the words behind them as one more command.
+const BEFORE: [&str; 15] = [
+    "!", "command", "do", "elif", "else", "env", "exec", "if", "nohup", "sudo", "then", "time",
+    "until", "while", "{",
+];
+/// Each starts the first file behind it.
+const RUNNERS: [&str; 22] = [
+    ".", "bash", "bun", "dash", "deno", "ksh", "node", "nodejs", "npx", "perl", "php", "pwsh",
+    "python", "python3", "ruby", "run", "sh", "source", "ts-node", "tsx", "uv", "zsh",
+];
+/// The word behind each is no file to start.
+const WITH_VALUE: [&str; 6] = ["--import", "--loader", "--require", "-W", "-X", "-r"];
+/// Each command with its words that name a file to read.
+const READERS: [(&str, &[&str]); 3] = [
+    ("docker", &["--file", "-f"]),
+    ("make", &["--file", "-f"]),
+    ("pip", &["--constraint", "--requirement", "-c", "-r"]),
+];
+/// The words behind which a command writes a file.
+const WRITERS: [&str; 6] = [">", ">>", "tee", "-o", "--output", "--out"];
+/// What a build writes into these folders lies in the project only by mistake.
+const BUILT: [&str; 6] = [".next", "build", "coverage", "dist", "out", "target"];
+/// Each stands for the folder of the action or for the root of the project, here as one sign.
+const PLACES: [(&str, char); 6] = [
+    ("${{ github.action_path }}", ACTION),
+    ("${GITHUB_ACTION_PATH}", ACTION),
+    ("$GITHUB_ACTION_PATH", ACTION),
+    ("${{ github.workspace }}", ROOT),
+    ("${GITHUB_WORKSPACE}", ROOT),
+    ("$GITHUB_WORKSPACE", ROOT),
+];
+const ACTION: char = '\u{1}';
+const ROOT: char = '\u{2}';
 
-/// A word of a command names the file, as `./scripts/a.sh` or `scripts/a.sh`.
-fn has_word(text: &str, path: &str) -> bool {
-    let is_edge = |one: char| one.is_whitespace() || "\"'`;|&()<>=,".contains(one);
-    let commands = text.split(['\n', ';', '|', '&']).map(str::trim_start);
-    let mut loud = commands.filter(|command| {
-        let first = command.split_whitespace().find(|word| *word != "if");
-        !first.is_some_and(|first| QUIET.contains(&first)) || command.contains("$(")
-    });
-    loud.any(|command| {
-        let mut words = command.split(is_edge);
-        words.any(|word| word.strip_prefix("./").unwrap_or(word) == path)
+fn words(command: &str) -> Vec<&str> {
+    let is_mark = |one: char| "\"'`,()".contains(one);
+    let words = command.split_whitespace();
+    words.map(|word| word.trim_matches(is_mark)).collect()
+}
+
+fn commands(text: &str) -> impl Iterator<Item = &str> {
+    text.split(['\n', ';', '|', '&', '`'])
+        .flat_map(|one| one.split("$("))
+        .flat_map(|one| one.split("<("))
+        .map(str::trim)
+        .filter(|one| !one.starts_with('#'))
+}
+
+/// The words of a command that name a file which has to be there.
+fn started_by<'c>(command: &[&'c str]) -> Vec<&'c str> {
+    let is_before = |word: &&&str| {
+        BEFORE.contains(*word) || word.contains('=') && !word.starts_with(['-', '/', '.'])
+    };
+    let before = command.iter().take_while(is_before).count();
+    let command = command.get(before..).unwrap_or_default();
+    let Some((first, rest)) = command.split_first() else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (name, options) in READERS {
+        let pairs = command.iter().zip(command.iter().skip(1));
+        if command.contains(&name) {
+            found.extend(
+                pairs
+                    .filter(|(option, _)| options.contains(*option))
+                    .map(|(_, file)| *file),
+            );
+        }
+    }
+    if *first == "chmod" {
+        found.extend(rest);
+    } else if RUNNERS.contains(first) {
+        let mut before = "";
+        let file = rest.iter().find(|word| {
+            let is_value = WITH_VALUE.contains(&before);
+            before = word;
+            !is_value && !word.starts_with('-') && !RUNNERS.contains(*word)
+        });
+        let is_shell = first.ends_with("sh") || ["source", "."].contains(first);
+        found.extend(file.filter(|file| is_shell || file.contains(['.', '/'])));
+    } else if first.contains('/') {
+        found.push(first);
+    }
+    found
+}
+
+/// Where the commands of a step run, and the folder of its action.
+#[derive(Clone, Copy)]
+struct Place<'p> {
+    here: &'p str,
+    action: &'p str,
+}
+
+/// The words of `text` that start the file `lost`, as they stand there.
+fn starting(text: &str, place: Place<'_>, lost: &str) -> Vec<String> {
+    let mut text = text.to_owned();
+    for (word, sign) in PLACES {
+        text = text.replace(word, &sign.to_string());
+    }
+    let mut here = place.here.to_owned();
+    let mut found = Vec::new();
+    for command in commands(&text) {
+        let words = words(command);
+        if let ["cd", folder] = words.as_slice() {
+            here = path_of(&here, place.action, folder);
+            continue;
+        }
+        let started = started_by(&words).into_iter();
+        let named = started.filter(|word| path_of(&here, place.action, word) == lost);
+        found.extend(named.map(|word| word.trim_start_matches([ACTION, ROOT]).to_owned()));
+    }
+    found
+}
+
+/// The path of a word in the project. One that leads out of it fits no file.
+fn path_of(here: &str, action: &str, word: &str) -> String {
+    let base = match word.chars().next() {
+        Some(ACTION) => action,
+        Some(ROOT) => "",
+        Some('/') => return word.to_owned(),
+        _ => here,
+    };
+    let rest = word.trim_start_matches([ACTION, ROOT]);
+    let mut parts: Vec<&str> = Vec::new();
+    for part in base.split('/').chain(rest.split('/')) {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
+    parts.join("/")
+}
+
+/// A step writes the file itself, or a build does.
+fn is_written(value: &Value, lost: &str) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, value)| match value.as_str() {
+            Some(text) => key == "run" && writes(text, lost),
+            None => is_written(value, lost),
+        }),
+        Value::Array(list) => list.iter().any(|value| is_written(value, lost)),
+        _ => false,
+    }
+}
+
+fn writes(text: &str, lost: &str) -> bool {
+    let text = text.replace('>', " > ").replace("> > ", ">> ");
+    commands(&text).any(|command| {
+        let words = words(command);
+        let pairs = words.iter().zip(words.iter().skip(1));
+        let mut pairs = pairs.filter(|(word, _)| WRITERS.contains(*word));
+        pairs.any(|(_, file)| path_of("", "", file) == lost)
     })
 }
 
@@ -55,29 +196,37 @@ fn is_there(root: &Path, folder: &str) -> bool {
 }
 
 /// The words of each `uses` and `run` of a file that start the lost one.
-fn starts(root: &Path, value: &Value, lost: &str, found: &mut Vec<String>) {
+fn starts(root: &Path, value: &Value, place: Place<'_>, lost: &str, found: &mut Vec<String>) {
     match value {
         Value::Object(fields) => {
+            let set = fields.get("working-directory").and_then(Value::as_str);
+            let folder = set.map(|folder| path_of("", place.action, folder));
+            let place = Place {
+                here: folder.as_deref().unwrap_or(place.here),
+                ..place
+            };
             for (key, value) in fields {
                 let Some(text) = value.as_str() else {
-                    starts(root, value, lost, found);
+                    starts(root, value, place, lost, found);
                     continue;
                 };
-                let own = text.trim_end_matches('/').strip_prefix("./");
+                let own = text
+                    .strip_prefix("./")
+                    .map(|folder| folder.trim_end_matches('/'));
                 let is_lost = |own: &str| {
                     let folder = lost.rsplit_once('/').map_or("", |(folder, _)| folder);
                     own == lost || own == folder && is_action_file(lost) && !is_there(root, own)
                 };
                 match key.as_str() {
                     "uses" if own.is_some_and(is_lost) => found.push(text.to_owned()),
-                    "run" if has_word(text, lost) => found.push(lost.to_owned()),
+                    "run" => found.extend(starting(text, place, lost)),
                     _ => {}
                 }
             }
         }
         Value::Array(list) => {
             for value in list {
-                starts(root, value, lost, found);
+                starts(root, value, place, lost, found);
             }
         }
         _ => {}
@@ -91,6 +240,8 @@ fn is_action_file(path: &str) -> bool {
 
 /// Each place that starts the file `lost`, which the project has no more. A file that Git ignores now is one that a build writes.
 pub(super) fn of(root: &Path, lost: &str) -> Vec<Location> {
+    let mut folders = lost.split('/').rev().skip(1);
+    let is_built = folders.any(|folder| BUILT.contains(&folder));
     if root.join(lost).exists() || git::has_ignore_pattern(root, lost).unwrap_or(false) {
         return Vec::new();
     }
@@ -105,7 +256,13 @@ pub(super) fn of(root: &Path, lost: &str) -> Vec<Location> {
             continue;
         };
         let mut words = Vec::new();
-        starts(root, &value, lost, &mut words);
+        let place = Place {
+            here: "",
+            action: file.rsplit_once('/').map_or("", |(folder, _)| folder),
+        };
+        if !is_built && !is_written(&value, lost) {
+            starts(root, &value, place, lost, &mut words);
+        }
         if is_action(&file) {
             words.extend(super::actions::named(&file, &value, lost));
         }

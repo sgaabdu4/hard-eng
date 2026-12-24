@@ -14,9 +14,28 @@ const UNREAD_SHELLS: [&str; 6] = ["zsh", "fish", "csh", "tcsh", "nu", "pwsh"];
 const NOT_FOLLOWED: u32 = 1091;
 
 /// A tool makes the script out of such a file, and its own signs are no shell.
-const TEMPLATES: [&str; 11] = [
-    "ejs", "erb", "hbs", "in", "j2", "jinja", "jinja2", "mustache", "tftpl", "tmpl", "tpl",
+const TEMPLATES: [&str; 18] = [
+    "ejs",
+    "erb",
+    "gotmpl",
+    "handlebars",
+    "hbs",
+    "in",
+    "j2",
+    "jinja",
+    "jinja2",
+    "liquid",
+    "mustache",
+    "njk",
+    "nunjucks",
+    "template",
+    "tftpl",
+    "tmpl",
+    "tpl",
+    "twig",
 ];
+/// A stored output of a test.
+const STORED: [&str; 4] = ["approved", "expected", "golden", "snap"];
 
 /// The scripts that Gradle and Maven write into a project and write again at each update, with words of their first comment.
 const WRITTEN: [(&str, &str); 3] = [
@@ -45,7 +64,7 @@ fn has_ending(path: &str) -> bool {
 
 fn is_template(path: &str) -> bool {
     let ending = Path::new(path).extension().and_then(OsStr::to_str);
-    ending.is_some_and(|ending| TEMPLATES.contains(&ending))
+    ending.is_some_and(|ending| TEMPLATES.contains(&ending) || STORED.contains(&ending))
 }
 
 /// By its first line, or by its ending when that line names no program.
@@ -122,7 +141,28 @@ fn is_of_machine(root: &Path, one: &Comment, named: &str) -> Result<bool, CheckE
             .flat_map(|home| line.split(home).skip(1));
         after.any(|after| after.trim_start_matches(['"', '/']).starts_with(rest))
     };
-    if line.is_some_and(is_at_home) || is_near(root, one, named) {
+    let is_from_home = |line: &str| {
+        let mut names = line.split('$').skip(1).map(|word| {
+            let word = word.trim_start_matches('{');
+            let end = word.find(|one: char| !(one.is_alphanumeric() || one == '_'));
+            let end = end.unwrap_or(word.len());
+            let name = word.get(..end).unwrap_or(word);
+            let after = word.get(end..).unwrap_or_default();
+            (name, after.trim_start_matches(['}', '"', '/']))
+        });
+        names.any(|(name, after)| {
+            let mut lines = text.lines().map(str::trim_start);
+            let set = format!("{name}=");
+            after.starts_with(rest)
+                && lines.any(|line| {
+                    let line = line.strip_prefix("export ").unwrap_or(line);
+                    let value = line.strip_prefix(&set);
+                    value.is_some_and(|value| value.contains("$HOME") || value.contains("${HOME"))
+                })
+        })
+    };
+    if line.is_some_and(|line| is_at_home(line) || is_from_home(line)) || is_near(root, one, named)
+    {
         return Ok(true);
     }
     let folder = Path::new(script).parent().unwrap_or(Path::new(""));

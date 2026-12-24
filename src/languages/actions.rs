@@ -224,6 +224,9 @@ fn of_workflows(text: &str) -> Vec<(u32, &'static str)> {
         let mut inside = line.split("${{").skip(1);
         inside.find_map(|rest| {
             let inner = rest.split("}}").next().unwrap_or(rest);
+            // Each second part stands in quotes.
+            let inner: Vec<&str> = inner.split('\'').step_by(2).collect();
+            let inner = inner.join(" ");
             let mut words = inner.split(|c: char| !(c.is_alphanumeric() || "_-.'".contains(c)));
             words.find_map(|word| {
                 let first = word.split('.').next()?;
