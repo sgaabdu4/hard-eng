@@ -16,6 +16,7 @@ const LATE: &str = include_str!("fixtures/dart/late.jsonl");
 const RETRY: &str = include_str!("fixtures/dart/retry.jsonl");
 const OLD_RETRY: &str = include_str!("fixtures/dart/retry-0.1.1.jsonl");
 const OLD_SETUP: &str = include_str!("fixtures/dart/setup-retry-0.1.1.jsonl");
+const OLD_TEARDOWN: &str = include_str!("fixtures/dart/teardown-retry-0.1.1.jsonl");
 const SETUP: &str = include_str!("fixtures/dart/setup-retry.jsonl");
 const SHARED: &str = include_str!("fixtures/dart/shared.jsonl");
 const PRINTS: &str = include_str!("fixtures/dart/print.jsonl");
@@ -273,6 +274,17 @@ fn a_set_up_that_passes_on_a_retry_is_no_test() {
         assert_eq!(read.outcome, Outcome::Pass);
         assert_eq!(names(&read.tally.passed), ["a"]);
     }
+}
+
+#[test]
+fn a_tear_down_that_passes_on_a_retry_under_the_old_protocol_is_no_test() {
+    let retried = read(OLD_TEARDOWN, 0);
+    assert_eq!(retried.outcome, Outcome::Pass);
+    assert_eq!(names(&retried.tally.passed), ["g a"]);
+    assert_eq!(
+        invalid(read(&without(OLD_TEARDOWN, "Retry: g (tearDownAll)"), 0)),
+        "g (tearDownAll) has an error and a success result, and the report shows no retry"
+    );
 }
 
 #[test]

@@ -1,0 +1,14 @@
+{"protocolVersion":"0.1.1","runnerVersion":"1.32.0","pid":13086,"type":"start","time":0}
+{"suite":{"id":0,"platform":"vm","path":"test/teardown_test.dart"},"type":"suite","time":0}
+{"test":{"id":1,"name":"loading test/teardown_test.dart","suiteID":0,"groupIDs":[],"metadata":{"skip":false,"skipReason":null},"line":null,"column":null,"url":null},"type":"testStart","time":1}
+{"count":1,"time":9,"type":"allSuites"}
+{"testID":1,"result":"success","skipped":false,"hidden":true,"type":"testDone","time":1438}
+{"group":{"id":2,"suiteID":0,"parentID":null,"name":"","metadata":{"skip":false,"skipReason":null},"testCount":1,"line":null,"column":null,"url":null},"type":"group","time":1441}
+{"group":{"id":3,"suiteID":0,"parentID":2,"name":"g","metadata":{"skip":false,"skipReason":null},"testCount":1,"line":5,"column":3,"url":"file:///work/app/test/teardown_test.dart"},"type":"group","time":1442}
+{"test":{"id":4,"name":"g a","suiteID":0,"groupIDs":[2,3],"metadata":{"skip":false,"skipReason":null},"line":7,"column":5,"url":"file:///work/app/test/teardown_test.dart"},"type":"testStart","time":1442}
+{"testID":4,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":1458}
+{"test":{"id":5,"name":"g (tearDownAll)","suiteID":0,"groupIDs":[2,3],"metadata":{"skip":false,"skipReason":null},"line":6,"column":5,"url":"file:///work/app/test/teardown_test.dart"},"type":"testStart","time":1459}
+{"testID":5,"error":"Expected: <2>\n  Actual: <1>\n","stackTrace":"package:matcher               expect\ntest/teardown_test.dart 6:23  main.<fn>.<fn>\n","isFailure":true,"type":"error","time":1477}
+{"testID":5,"messageType":"print","message":"Retry: g (tearDownAll)","type":"print","time":1478}
+{"testID":5,"result":"success","skipped":false,"hidden":false,"type":"testDone","time":1478}
+{"success":true,"type":"done","time":1487}
