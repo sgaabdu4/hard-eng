@@ -1,8 +1,10 @@
 use crate::covered;
+use crate::languages;
 use crate::own_rules;
 use crate::supply;
 use crate::verify;
 use crate::work::{self, CheckError, Loaded};
+use std::path::Path;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expected {
@@ -19,6 +21,10 @@ pub const OWN_RULES: &str = "own-rules";
 pub const TYPES: &str = "js-types";
 pub const SECRETS: &str = "secrets";
 pub const PACKAGES: &str = "packages";
+pub const PY_FORMAT: &str = "py-format";
+pub const PY_LINT: &str = "py-lint";
+pub const WORKFLOWS: &str = "workflows";
+pub const SHELL: &str = "shell";
 pub const TEST: &str = "js-test";
 pub const COVERED: &str = "changed-lines-covered";
 
@@ -28,9 +34,8 @@ pub const STAGE_HOST: &str = "stage";
 
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
-        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE => {
-            Some(CHECK_HOST)
-        }
+        FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE
+        | PY_FORMAT | PY_LINT | WORKFLOWS | SHELL => Some(CHECK_HOST),
         TEST | COVERED => Some(VERIFY_HOST),
         _ => None,
     }
@@ -60,6 +65,7 @@ pub(crate) fn planned(
     loaded: &Loaded,
 ) -> Vec<Expected> {
     let changes = &loaded.changes;
+    let others = languages::wanted(&loaded.root, changes);
     let wanted = [
         (FORMAT, has_lintable),
         (LINT, has_lintable),
@@ -68,6 +74,10 @@ pub(crate) fn planned(
         (TYPES, has_types),
         (SECRETS, supply::has_new_text(changes)),
         (PACKAGES, supply::has_package_file(changes)),
+        (PY_FORMAT, others.contains(&PY_FORMAT)),
+        (PY_LINT, others.contains(&PY_LINT)),
+        (WORKFLOWS, others.contains(&WORKFLOWS)),
+        (SHELL, others.contains(&SHELL)),
         (TEST, has_tests),
         (COVERED, has_changed_source),
     ];

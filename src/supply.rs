@@ -113,6 +113,11 @@ pub(crate) fn program(name: &str) -> Result<PathBuf, String> {
             .then_some(program)
             .ok_or_else(|| format!("{name} is not installed"));
     }
+    installed(name)
+}
+
+/// The pinned program of a tool in the data folder.
+pub(crate) fn installed(name: &str) -> Result<PathBuf, String> {
     let failed = |error: tools::ToolsError| match error {
         tools::ToolsError::NotInstalled { tool, version } => {
             format!("{tool} {version} is not installed")
