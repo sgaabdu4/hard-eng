@@ -134,3 +134,25 @@ def test_the_tick_of_a_parent_is_enough_when_a_step_is_deleted(
     write(repository, parent, old.replace(f"- [ ] {proof}", f"- [x] {proof}"))
     commit(repository, "tick the row and drop a step")
     change_size.judged_stage(repository, base, "Ready", quick=False)
+
+
+@pytest.mark.parametrize(
+    "written",
+    [
+        "src/components/{Button.tsx,icons},",
+        "(src/components/{Button.tsx,icons})",
+        "src/components/{Button.tsx,icons};",
+    ],
+)
+def test_a_brace_form_with_punctuation_names_the_missed_file(written: str) -> None:
+    from ui_plan_owner import plans_reference_problem
+
+    none = "## ux_reference\n\nN/A — no screen change.\n"
+    plans = {
+        "features/a/PLAN.md": f"{none}\nOwners: {written}\n",
+        "features/b/PLAN.md": f"{none}\nOwners: src/api.py\n",
+    }
+    files = ["src/components/Button.tsx", "src/components/icons/star.tsx"]
+    problem = plans_reference_problem(plans, files)
+    assert problem is not None
+    assert "does not name the changed file `src/components/icons/star.tsx`" in problem
