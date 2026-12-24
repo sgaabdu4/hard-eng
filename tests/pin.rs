@@ -248,13 +248,15 @@ fn the_launcher_fetches_the_pinned_program_once_and_a_new_pin_starts_another() -
         assert_eq!(said(&out), "first check a b\n");
     }
     assert_eq!(project.calls(), 1);
-    pin("#!/bin/sh\necho second\nexit 7\n")?;
+    let second = pin("#!/bin/sh\necho second\nexit 7\n")?;
+    write(&project.root, LOCK, project.read(LOCK)?.trim_end())?;
     let out = project.start(&[], &below)?;
     assert_eq!(
         (said(&out).as_str(), out.status.code()),
         ("second\n", Some(7))
     );
-    assert!(project.place(&first).exists());
+    assert!(project.place(&first).exists() && project.place(&second).exists());
+    assert!(!project.place("none").exists());
     Ok(())
 }
 
@@ -265,6 +267,7 @@ fn the_launcher_starts_nothing_for_a_wrong_archive_or_a_broken_lock_file() -> Te
     let archive = gzip(b"#!/bin/sh\necho started\n")?;
     project.serve(&archive)?;
     let good = sha256(&archive);
+    executable(&project.place("none"), b"#!/bin/sh\necho started\n")?;
     for (lock, reason) in [
         (
             lock_of(&"1".repeat(64), &"2".repeat(64)),
@@ -384,6 +387,33 @@ fn install_refuses_a_lock_file_that_git_ignores() -> Tested {
 }
 
 #[test]
+fn install_refuses_a_lock_file_that_fetch_refuses() -> Tested {
+    let project = Project::new("pin-lock-form")?;
+    let good = project.read(LOCK)?;
+    for bad in [
+        good.replace('\n', "\r\n"),
+        good.replace("https://example", "https://exa\tmple"),
+        good.replace("https://example.invalid/linux-x64.gz", "https://"),
+        good.replace("\nlinux", "\n\nlinux"),
+        format!("{good}\n"),
+    ] {
+        assert_ne!(bad, good);
+        write(&project.root, LOCK, &bad)?;
+        project.refused("is not a lock file of Hard Eng")?;
+        let out = project
+            .command("sh")
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/release/fetch.sh"))
+            .args([LOCK, "../never", "archive"])
+            .output()?;
+        assert!(said(&out).contains("fetch: "), "{}", said(&out));
+        assert!(!said(&out).contains("archive has"), "{}", said(&out));
+    }
+    write(&project.root, LOCK, good.trim_end())?;
+    project.installed()?;
+    Ok(())
+}
+
+#[test]
 fn a_workflow_of_the_project_is_never_overwritten() -> Tested {
     let project = Project::new("pin-workflow-own")?;
     write(&project.root, WORKFLOW, "name: mine\n")?;
@@ -394,12 +424,21 @@ fn a_workflow_of_the_project_is_never_overwritten() -> Tested {
     let step = written.replace("  verify:\n", "  mine:\n    runs-on: x\n  verify:\n");
     write(&project.root, WORKFLOW, &step)?;
     project.refused("it was changed after that")?;
+    let group = "waiting run.\n  group:";
+    assert!(written.contains(group));
+    for other in [
+        written.replace(group, "waiting run. group:"),
+        written.replace("\n        run: ", "\nrun: "),
+    ] {
+        write(&project.root, WORKFLOW, &other)?;
+        project.refused("it was changed after that")?;
+    }
     write(&project.root, WORKFLOW, &written.replace("\n\n", "\n"))?;
     assert_eq!(project.installed()?, "hard-eng install: unchanged\n");
     let (_, body) = written.split_once('\n').ok_or("one line")?;
     let older = body.replace("timeout-minutes: 30", "timeout-minutes: 20");
-    let words = older.split_whitespace().collect::<Vec<_>>().join(" ");
-    let digest = sha256(words.as_bytes());
+    let lines: Vec<&str> = older.lines().filter(|line| !line.is_empty()).collect();
+    let digest = sha256(lines.join("\n").as_bytes());
     let digest = digest.get(..16).ok_or("short")?;
     let first = format!(
         "# Written by `hard-eng install`, sha256:{digest}. Keep your own jobs in another file."
@@ -428,6 +467,13 @@ fn a_project_that_gets_no_workflow_is_told_why() -> Tested {
         &|project| project.git(&["symbolic-ref", "-d", "refs/remotes/origin/HEAD"]),
         "the base branch is not known. Next step: ",
     )?;
+    for (name, ignored) in [("pin-github", ".github/"), ("pin-map", "hard-eng.json")] {
+        case(
+            name,
+            &|project| write(&project.root, ".gitignore", &format!("{ignored}\n")),
+            "no other clone would get it",
+        )?;
+    }
     case(
         "pin-gitlab",
         &|project| write(&project.root, ".gitlab-ci.yml", "a:\n"),
