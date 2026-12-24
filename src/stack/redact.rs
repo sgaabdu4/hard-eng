@@ -63,7 +63,11 @@ pub(super) fn values(folder: &Path, files: &[(String, String)]) -> Result<Vec<St
     }
     for name in ENV_FILES {
         let text = match fs::read(folder.join(name)) {
-            Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
+            Ok(bytes) => String::from_utf8(bytes).map_err(|_| {
+                format!(
+                    "{name} is not UTF-8 text, so its values cannot be hidden. Next step: save it as UTF-8."
+                )
+            })?,
             Err(error) if error.kind() == ErrorKind::NotFound => continue,
             Err(error) => return Err(format!("{name}: {error}")),
         };

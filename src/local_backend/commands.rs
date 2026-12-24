@@ -1,13 +1,14 @@
 //! Which backend a shell text starts, followed through the scripts of the repository.
+use super::paths::{self, join};
+use super::runners;
 use crate::git;
 use crate::guard;
-use crate::stack::find::joined;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::Path;
 
-const DEPTH: u32 = 8;
+pub(super) const DEPTH: u32 = 8;
 /// A tool and the word that together on one line can start a backend.
-const STARTS: [(&str, &str); 4] = [
+pub(super) const STARTS: [(&str, &str); 4] = [
     ("compose", "up"),
     ("docker-compose", "up"),
     ("hard-eng", "stack"),
@@ -17,30 +18,14 @@ const STARTS: [(&str, &str); 4] = [
 const TEXT_RUNNERS: [&str; 2] = ["concurrently", "start-server-and-test"];
 /// Programs that run the program after `--`.
 const DASH_RUNNERS: [&str; 4] = ["doppler", "dotenv", "dotenvx", "infisical"];
-/// Test runners whose config files can start a backend themselves.
-const TEST_RUNNERS: [(&str, &[&str]); 2] = [
-    (
-        "playwright",
-        &[
-            "playwright.config.js",
-            "playwright.config.mjs",
-            "playwright.config.ts",
-        ],
-    ),
-    (
-        "vitest",
-        &["vitest.config.js", "vitest.config.mjs", "vitest.config.ts"],
-    ),
-];
 const SCRIPT_FILES: [&str; 6] = [".cjs", ".cts", ".js", ".mjs", ".mts", ".ts"];
 const SHELLS: [&str; 6] = [".", "bash", "dash", "sh", "source", "zsh"];
-const RUNTIMES: [&str; 6] = ["deno", "node", "python", "python3", "ts-node", "tsx"];
-const TASK_RUNNERS: [(&str, &str); 4] = [
-    ("make", "Makefile"),
-    ("just", "justfile"),
-    ("task", "Taskfile.yml"),
-    ("mise", "mise.toml"),
+const RUNTIMES: [&str; 7] = [
+    "deno", "node", "python", "python3", "ruby", "ts-node", "tsx",
 ];
+const RUNTIME_VALUES: [&str; 5] = ["--env-file", "--import", "--loader", "--require", "-r"];
+/// How `concurrently` and the like name a package script.
+const SCRIPT_PREFIXES: [&str; 4] = ["bun:", "npm:", "pnpm:", "yarn:"];
 const SUPABASE_VALUES: [&str; 10] = [
     "--agent",
     "--dns-resolver",
@@ -83,24 +68,8 @@ pub(crate) struct Started {
     pub pipeline: BTreeSet<String>,
     /// Files that can start a backend in a way that is not read.
     pub unknown: BTreeSet<String>,
-}
-
-/// A folder from the repository root; none when the path leaves it or is built at run time.
-pub(crate) fn join(folder: &str, to: &str) -> Option<String> {
-    if to.starts_with(['/', '~']) || to.contains(['$', '\u{e000}']) {
-        return None;
-    }
-    let mut parts: Vec<&str> = folder.split('/').filter(|part| !part.is_empty()).collect();
-    for part in to.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            part => parts.push(part),
-        }
-    }
-    Some(parts.join("/"))
+    /// True when a file that is not read as commands names a start.
+    pub named: bool,
 }
 
 /// The place of the first word that is no flag and no value of one.
@@ -124,7 +93,36 @@ pub(super) fn from_operand<'w>(words: &'w [String], with_values: &[&str]) -> &'w
     at.and_then(|at| words.get(at..)).unwrap_or_default()
 }
 
-fn names(text: &str, word: &str) -> bool {
+/// `NAME=value` before or between commands.
+fn is_assignment(word: &str) -> bool {
+    let Some((name, _)) = word.split_once('=') else {
+        return false;
+    };
+    let name = name.strip_suffix('+').unwrap_or(name);
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+/// The script file that a shell gets, or none with the text of `-c`.
+fn shell_operand(words: &[String]) -> Result<Option<&String>, &[String]> {
+    let mut at = 0;
+    while let Some(word) = words.get(at) {
+        if !word.starts_with(['-', '+']) {
+            return Ok(Some(word));
+        }
+        let is_short = !word.starts_with("--");
+        if is_short && word.contains('c') {
+            return Err(words.get(at + 1..).unwrap_or_default());
+        }
+        at += if is_short && word.ends_with('o') {
+            2
+        } else {
+            1
+        };
+    }
+    Ok(None)
+}
+
+pub(super) fn names(text: &str, word: &str) -> bool {
     text.split(|c: char| !c.is_alphanumeric() && c != '-')
         .any(|one| one == word)
 }
@@ -144,6 +142,9 @@ pub(crate) struct Shell<'a> {
     pub(super) files: &'a [String],
     pub started: Started,
     seen: BTreeSet<(Option<String>, String)>,
+    /// Files that were read as sources.
+    pub(super) sources: BTreeSet<String>,
+    known: std::rc::Rc<HashSet<&'a str>>,
 }
 
 impl<'a> Shell<'a> {
@@ -153,7 +154,25 @@ impl<'a> Shell<'a> {
             files,
             started: Started::default(),
             seen: BTreeSet::new(),
+            sources: BTreeSet::new(),
+            known: std::rc::Rc::new(files.iter().map(String::as_str).collect()),
         }
+    }
+
+    /// A reader of the same repository that has started nothing yet.
+    pub(super) fn fresh(&self) -> Shell<'a> {
+        Shell {
+            top: self.top,
+            files: self.files,
+            started: Started::default(),
+            seen: BTreeSet::new(),
+            sources: self.sources.clone(),
+            known: std::rc::Rc::clone(&self.known),
+        }
+    }
+
+    pub(super) fn has(&self, path: &str) -> bool {
+        self.known.contains(path)
     }
 
     pub(super) fn unknown(&mut self, file: &str) {
@@ -173,7 +192,7 @@ impl<'a> Shell<'a> {
             return;
         }
         let mut dir = dir;
-        for words in guard::programs(text) {
+        for words in guard::programs(&paths::expanded(text)) {
             self.program(&words, &mut dir, file, depth);
         }
     }
@@ -188,6 +207,13 @@ impl<'a> Shell<'a> {
         let Some((first, rest)) = words.split_first() else {
             return;
         };
+        if is_assignment(first) {
+            return;
+        }
+        // A command that is a variable or the output of another one.
+        if !first.contains('/') && paths::is_built_at_run_time(first) {
+            return self.unknown(file);
+        }
         let name = first.rsplit('/').next().unwrap_or(first);
         let name = name.split('@').next().unwrap_or(name);
         let verb = rest.first().map_or("", String::as_str);
@@ -211,16 +237,9 @@ impl<'a> Shell<'a> {
                     .collect();
                 self.program(&after, dir, file, depth);
             }
-            name if TEXT_RUNNERS.contains(&name) => {
-                for text in rest.iter().filter(|word| !word.starts_with('-')) {
-                    // A word alone can be the name of a script of the package.
-                    if text.contains(' ') {
-                        self.run(text, dir.clone(), file, depth + 1);
-                    } else {
-                        let words = ["bun".to_owned(), "run".to_owned(), text.clone()];
-                        self.package("bun", &words[1..], dir, file, depth + 1);
-                    }
-                }
+            name if TEXT_RUNNERS.contains(&name) => self.texts(rest, dir, file, depth),
+            name if runners::SCRIPT_RUNNERS.contains(&name) => {
+                self.scripts(rest, dir, file, depth);
             }
             "turbo" => {
                 let tasks = rest.iter().take_while(|word| *word != "--");
@@ -240,41 +259,70 @@ impl<'a> Shell<'a> {
             "supabase" => {
                 let command = from_operand(rest, &SUPABASE_VALUES).first();
                 self.started.supabase |= command.is_some_and(|command| command == "start");
+                if command.is_some_and(|command| paths::is_built_at_run_time(command)) {
+                    self.unknown(file);
+                }
             }
             "docker" => {
                 let after = from_operand(rest, &DOCKER_VALUES);
-                if let Some((command, after)) = after.split_first()
-                    && command == "compose"
-                {
-                    self.compose(after);
+                if let Some((command, after)) = after.split_first() {
+                    if command == "compose" {
+                        self.compose(after, file);
+                    } else if paths::is_built_at_run_time(command) {
+                        self.unknown(file);
+                    }
                 }
             }
-            "docker-compose" => self.compose(rest),
+            "docker-compose" => self.compose(rest, file),
+            "deno" if verb == "task" => self.tasks(name, rest, dir, file, depth),
             "bun" | "npm" | "pnpm" | "yarn" => self.package(name, rest, dir, file, depth),
-            "make" | "just" | "task" => self.tasks(name, dir),
-            "mise" if verb == "run" => self.tasks(name, dir),
-            name if SHELLS.contains(&name) => {
+            "make" | "just" | "task" => self.tasks(name, rest, dir, file, depth),
+            "mise" if verb == "run" => self.tasks(name, rest, dir, file, depth),
+            name if SHELLS.contains(&name) => match shell_operand(rest) {
+                Ok(Some(path)) => self.file(path, dir, file, depth),
                 // A text given with -c is already among the programs.
-                if !rest.iter().any(|word| word == "-c")
-                    && let Some(path) = from_operand(rest, &["-o"]).first()
-                {
-                    self.file(path, dir, depth);
+                Err(text) if text.iter().any(|word| paths::is_built_at_run_time(word)) => {
+                    self.unknown(file);
                 }
-            }
-            name if RUNTIMES.contains(&name) => {
-                let skipped = usize::from(verb == "run");
-                let after = rest.get(skipped..).unwrap_or_default();
-                if let Some(path) = from_operand(after, &[]).first() {
-                    self.file(path, dir, depth);
-                }
-            }
-            name if TEST_RUNNERS.iter().any(|(runner, _)| *runner == name) => {
-                self.configs(name, dir);
-            }
+                _ => {}
+            },
+            name if RUNTIMES.contains(&name) => self.runtime(rest, dir, file, depth),
+            name if runners::is_test_runner(name) => self.configs(name, rest, dir, file, depth),
             _ if first.contains('/') || SCRIPT_FILES.iter().any(|end| first.ends_with(end)) => {
-                self.file(first, dir, depth);
+                self.file(first, dir, file, depth);
             }
             _ => {}
+        }
+    }
+
+    /// The commands that `concurrently` and the like get as words.
+    fn texts(&mut self, words: &[String], dir: &mut Option<String>, file: &str, depth: u32) {
+        for text in words.iter().filter(|word| !word.starts_with('-')) {
+            let script = SCRIPT_PREFIXES
+                .iter()
+                .find_map(|prefix| text.strip_prefix(prefix));
+            if let Some(script) = script {
+                self.script(script, dir, file, depth);
+            } else if text.contains(' ') {
+                self.run(text, dir.clone(), file, depth + 1);
+            } else {
+                // A word alone can be the name of a script of the package.
+                let words = ["run".to_owned(), text.clone()];
+                self.package("bun", &words, dir, file, depth + 1);
+            }
+        }
+    }
+
+    fn runtime(&mut self, words: &[String], dir: &Option<String>, file: &str, depth: u32) {
+        let verb = words.first().map_or("", String::as_str);
+        let after = words.get(usize::from(verb == "run")..).unwrap_or_default();
+        if let [flag, code, ..] = after
+            && ["-c", "-e", "--eval"].contains(&flag.as_str())
+        {
+            return self.mention(file, code);
+        }
+        if let Some(path) = from_operand(after, &RUNTIME_VALUES).first() {
+            self.file(path, dir, file, depth);
         }
     }
 
@@ -284,57 +332,46 @@ impl<'a> Shell<'a> {
         self.program(after.unwrap_or_default(), dir, file, depth);
     }
 
-    fn configs(&mut self, runner: &str, dir: &Option<String>) {
-        let found = TEST_RUNNERS.iter().find(|(name, _)| *name == runner);
-        let (Some((_, configs)), Some(dir)) = (found, dir) else {
-            return;
-        };
-        for config in *configs {
-            let path = joined(dir, config);
-            if let Some(text) = self.read(&path) {
-                self.mention(&path, &text);
-            }
-        }
-    }
-
-    fn compose(&mut self, words: &[String]) {
+    fn compose(&mut self, words: &[String], file: &str) {
         let command = from_operand(words, &COMPOSE_VALUES).first();
         self.started.appwrite |= command.is_some_and(|command| command == "up");
-    }
-
-    /// A file of the repository that a command runs.
-    fn file(&mut self, path: &str, dir: &Option<String>, depth: u32) {
-        let Some(path) = dir.as_ref().and_then(|dir| join(dir, path)) else {
-            return;
-        };
-        let Some(text) = self.read(&path) else { return };
-        if is_shell(&path, &text) {
-            self.run(&text, dir.clone(), &path, depth + 1);
-        } else {
-            self.mention(&path, &text);
+        if command.is_some_and(|command| paths::is_built_at_run_time(command)) {
+            self.unknown(file);
         }
     }
 
-    /// A file that is not read as commands, with a line that names what would start a backend.
-    fn mention(&mut self, path: &str, text: &str) {
+    /// A file of the repository that a command of `from` runs.
+    fn file(&mut self, path: &str, dir: &Option<String>, from: &str, depth: u32) {
+        if paths::is_outside(path) || path.split('/').any(|part| part == "node_modules") {
+            return;
+        }
+        let Some(full) = dir.as_ref().and_then(|dir| join(dir, path)) else {
+            return self.unknown(from);
+        };
+        let Some(text) = self.read(&full) else {
+            // A script that is made at run time, or a file that is not text.
+            if self.has(&full) || paths::is_script(path) {
+                self.unknown(from);
+            }
+            return;
+        };
+        if is_shell(&full, &text) {
+            let text = paths::with_own_folder(&text, &full);
+            self.run(&text, dir.clone(), &full, depth + 1);
+        } else {
+            self.source(&full, &text, dir, depth + 1);
+        }
+    }
+
+    /// A text that is not read as commands, with a line that names what would start a backend.
+    pub(super) fn mention(&mut self, path: &str, text: &str) {
         let starts = |line: &str| {
             STARTS
                 .iter()
                 .any(|(tool, verb)| names(line, tool) && names(line, verb))
         };
         if text.lines().any(starts) {
-            self.unknown(path);
-        }
-    }
-
-    fn tasks(&mut self, runner: &str, dir: &Option<String>) {
-        let found = TASK_RUNNERS.iter().find(|(name, _)| *name == runner);
-        let (Some((_, file)), Some(dir)) = (found, dir) else {
-            return;
-        };
-        let path = joined(dir, file);
-        if let Some(text) = self.read(&path) {
-            self.mention(&path, &text);
+            self.named(path);
         }
     }
 }
