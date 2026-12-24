@@ -10,6 +10,8 @@ use std::ffi::OsString;
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::Path;
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 use zip::ZipArchive;
 
 const FOUND_EXIT: i32 = 200;
@@ -376,12 +378,15 @@ fn places(results: &[Finding], files: &[File]) -> Result<Places, String> {
     Ok(places)
 }
 
-pub fn scan(scanner: &Path, root: &Path, added: &Added) -> Outcome {
-    scanned(scanner, root, added).map_or_else(Outcome::Invalid, outcome)
+/// Enough for the first run on a machine, which compiles the rules.
+pub const TIME_LIMIT: Duration = Duration::from_secs(300);
+
+pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outcome {
+    scanned(scanner, root, added, limit).map_or_else(Outcome::Invalid, outcome)
 }
 
 // The scanner sees only copies: no setting, ignore file or skipped path of the project reaches it.
-fn scanned(scanner: &Path, root: &Path, added: &Added) -> Result<Places, String> {
+fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Result<Places, String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
     let files = copy_changes(root, added, temp.path())?;
@@ -395,13 +400,35 @@ fn scanned(scanner: &Path, root: &Path, added: &Added) -> Result<Places, String>
             args.push(OsString::from(format!("./{name}")));
         }
     }
-    // The error output of the scanner can hold the secret, so it is never repeated.
-    let run = work::tool_command(scanner, temp.path())
-        .args(args)
-        .output()
-        .map_err(|error| format!("the secret scanner cannot start: {}", error.kind()))?;
+    let mut command = work::tool_command(scanner, temp.path());
+    let status = within(command.args(args), limit)?;
     let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
-    judged(&report, run.status.code(), &files)
+    judged(&report, status.code(), &files)
+}
+
+// What the scanner prints can hold the secret, so it is never read.
+fn within(command: &mut Command, limit: Duration) -> Result<ExitStatus, String> {
+    let failed = |error: std::io::Error| format!("the secret scanner cannot run: {}", error.kind());
+    let end = Instant::now() + limit;
+    let mut run = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|error| format!("the secret scanner cannot start: {}", error.kind()))?;
+    loop {
+        if let Some(status) = run.try_wait().map_err(failed)? {
+            return Ok(status);
+        }
+        if Instant::now() >= end {
+            run.kill().and_then(|()| run.wait()).map_err(failed)?;
+            return Err(format!(
+                "the secret scanner did not end within {} seconds",
+                limit.as_secs()
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Writes `n/<i>` for each file and packed member, and `p/<path>` for each file that is not packed

@@ -28,6 +28,10 @@ for arg in "$@"; do
         ;;
     esac
 done
+if [ -f "$fake/sleep" ]; then
+    echo $$ > "$fake/pid"
+    exec sleep "$(cat "$fake/sleep")"
+fi
 [ ! -f "$fake/stderr" ] || cat "$fake/stderr" >&2
 if [ -z "$output" ]; then
     cat "$fake/$name.json"
