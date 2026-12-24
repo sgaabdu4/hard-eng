@@ -1,0 +1,345 @@
+//! The containers that a compose project started from a worktree, with their volumes and networks.
+use crate::plain::one_line;
+use serde::Deserialize;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const PROJECT: &str = "com.docker.compose.project";
+const FOLDER: &str = "com.docker.compose.project.working_dir";
+/// A question is answered in this time, or the worktree stays.
+const ASK: Duration = Duration::from_secs(10);
+/// Docker gives each container ten seconds to end before it ends it.
+const ACT: Duration = Duration::from_secs(60);
+
+pub(crate) struct Docker {
+    program: PathBuf,
+    /// The main checkout, so that no child of the command stands in a worktree.
+    folder: PathBuf,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Settings {
+    labels: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Mount {
+    r#type: String,
+    #[serde(default)]
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Container {
+    id: String,
+    image: String,
+    config: Settings,
+    #[serde(default)]
+    mounts: Vec<Mount>,
+}
+
+impl Container {
+    fn label(&self, name: &str) -> Option<&str> {
+        self.config.labels.as_ref()?.get(name).map(String::as_str)
+    }
+
+    fn is_in(&self, tree: &Path) -> bool {
+        self.label(FOLDER).is_some_and(|folder| {
+            let folder = Path::new(folder);
+            let real = folder.canonicalize();
+            folder.starts_with(tree) || real.is_ok_and(|real| real.starts_with(tree))
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Volume {
+    name: String,
+    created_at: String,
+}
+
+/// What goes with one worktree, and what of it stays.
+#[derive(Default)]
+pub(crate) struct Stacks {
+    projects: Vec<String>,
+    containers: Vec<String>,
+    volumes: Vec<String>,
+    networks: Vec<String>,
+    older: Vec<String>,
+    shared: Vec<String>,
+    /// Each container that Docker has, with its image.
+    pub(crate) images: BTreeMap<String, String>,
+}
+
+impl Stacks {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.containers.is_empty()
+    }
+
+    pub(crate) fn removed(&self) -> &[String] {
+        &self.containers
+    }
+
+    pub(crate) fn told(&self) -> Vec<String> {
+        let mut told = Vec::new();
+        let count = |all: &[String], one: &str| {
+            let s = if all.len() == 1 { "" } else { "s" };
+            format!("{} {one}{s}", all.len())
+        };
+        if !self.projects.is_empty() {
+            told.push(format!(
+                "of the compose project {}, {}, {} and {} are removed",
+                self.projects.join(", "),
+                count(&self.containers, "container"),
+                count(&self.volumes, "volume"),
+                count(&self.networks, "network"),
+            ));
+        }
+        if !self.older.is_empty() {
+            told.push(format!(
+                "these volumes stay, because they are older than the worktree: {}",
+                self.older.join(", ")
+            ));
+        }
+        for project in &self.shared {
+            told.push(format!(
+                "the compose project {project} stays whole, because a container of it works elsewhere"
+            ));
+        }
+        told
+    }
+}
+
+impl Docker {
+    /// The `docker` on PATH, but none that lies in a checkout, because its files could choose it.
+    pub(crate) fn on_path(folder: &Path, checkouts: &[PathBuf]) -> Option<Docker> {
+        let path = std::env::var_os("PATH")?;
+        let program = std::env::split_paths(&path)
+            .filter_map(|dir| dir.canonicalize().ok())
+            .map(|dir| dir.join("docker"))
+            .find(|found| {
+                let is_program = found
+                    .metadata()
+                    .is_ok_and(|one| one.is_file() && one.permissions().mode() & 0o111 != 0);
+                let real = found.canonicalize().unwrap_or_else(|_| found.clone());
+                is_program
+                    && !checkouts
+                        .iter()
+                        .any(|tree| found.starts_with(tree) || real.starts_with(tree))
+            })?;
+        Some(Docker {
+            program,
+            folder: folder.to_owned(),
+        })
+    }
+
+    fn run(&self, args: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
+        let verb = args.first().copied().unwrap_or_default();
+        let late = || {
+            format!(
+                "docker {verb} did not answer in {} seconds",
+                limit.as_secs()
+            )
+        };
+        let mut child = Command::new(&self.program)
+            .args(args)
+            .current_dir(&self.folder)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|error| format!("docker cannot start: {error}"))?;
+        let end = Instant::now() + limit;
+        let out = drained(child.stdout.take());
+        let err = drained(child.stderr.take());
+        let left = || end.saturating_duration_since(Instant::now());
+        let read = out
+            .recv_timeout(left())
+            .and_then(|out| Ok((out, err.recv_timeout(left())?)));
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) if read.is_ok() => break Ok(status),
+                Ok(_) if read.is_ok() && Instant::now() < end => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                _ => break Err(late()),
+            }
+        };
+        match (read, status) {
+            (Ok((out, _)), Ok(status)) if status.success() => Ok(out),
+            (Ok((_, err)), Ok(_)) => Err(format!(
+                "docker {verb} failed: {}",
+                one_line(
+                    std::str::from_utf8(&err)
+                        .map_or_else(|_| err.escape_ascii().to_string(), str::to_owned)
+                        .trim()
+                )
+            )),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                Err(late())
+            }
+        }
+    }
+
+    fn lines(&self, args: &[&str]) -> Result<Vec<String>, String> {
+        let told = self.run(args, ASK)?;
+        let told = std::str::from_utf8(&told).map_err(|_| "docker printed no text".to_owned())?;
+        Ok(told
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_owned)
+            .collect())
+    }
+
+    fn inspect<T: for<'a> Deserialize<'a>>(
+        &self,
+        what: &[&str],
+        names: &[String],
+    ) -> Result<Vec<T>, String> {
+        if names.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut args = what.to_vec();
+        args.extend(names.iter().map(String::as_str));
+        serde_json::from_slice(&self.run(&args, ASK)?)
+            .map_err(|error| format!("what docker {} printed cannot be read: {error}", what[0]))
+    }
+
+    /// Asks only. `made` is when the worktree was made, in seconds since 1970.
+    pub(crate) fn stacks(&self, tree: &Path, made: i64) -> Result<Stacks, String> {
+        let ids = self.lines(&["ps", "--all", "--quiet", "--no-trunc"])?;
+        let all: Vec<Container> = self.inspect(&["inspect", "--type", "container"], &ids)?;
+        let mut stacks = Stacks {
+            images: all
+                .iter()
+                .map(|one| (one.id.clone(), one.image.clone()))
+                .collect(),
+            ..Stacks::default()
+        };
+        let mut projects: BTreeMap<&str, Vec<&Container>> = BTreeMap::new();
+        for one in &all {
+            if let Some(project) = one.label(PROJECT) {
+                projects.entry(project).or_default().push(one);
+            }
+        }
+        let mut volumes = BTreeSet::new();
+        for (project, containers) in projects {
+            if !containers.iter().any(|one| one.is_in(tree)) {
+                continue;
+            }
+            if !containers.iter().all(|one| one.is_in(tree)) {
+                stacks.shared.push(project.to_owned());
+                continue;
+            }
+            stacks.projects.push(project.to_owned());
+            let label = format!("label={PROJECT}={project}");
+            volumes.extend(self.lines(&["volume", "ls", "--quiet", "--filter", &label])?);
+            stacks
+                .networks
+                .extend(self.lines(&["network", "ls", "--quiet", "--filter", &label])?);
+            for one in containers {
+                stacks.containers.push(one.id.clone());
+                let unnamed = |mount: &&Mount| {
+                    mount.r#type == "volume"
+                        && mount.name.len() == 64
+                        && mount.name.bytes().all(|byte| byte.is_ascii_hexdigit())
+                };
+                volumes.extend(
+                    one.mounts
+                        .iter()
+                        .filter(unnamed)
+                        .map(|mount| mount.name.clone()),
+                );
+            }
+        }
+        let volumes: Vec<String> = volumes.into_iter().collect();
+        let found: Vec<Volume> = self.inspect(&["volume", "inspect"], &volumes)?;
+        for name in volumes {
+            let created = found
+                .iter()
+                .find(|volume| volume.name == name)
+                .and_then(|volume| seconds(&volume.created_at))
+                .ok_or_else(|| format!("docker does not say when the volume {name} was made"))?;
+            if created < made {
+                stacks.older.push(name);
+            } else {
+                stacks.volumes.push(name);
+            }
+        }
+        Ok(stacks)
+    }
+
+    pub(crate) fn remove(&self, stacks: &Stacks) -> Result<(), String> {
+        for (verbs, names) in [
+            (&["stop"][..], &stacks.containers),
+            (&["rm"], &stacks.containers),
+            (&["volume", "rm"], &stacks.volumes),
+            (&["network", "rm"], &stacks.networks),
+        ] {
+            if !names.is_empty() {
+                let mut args = verbs.to_vec();
+                args.extend(names.iter().map(String::as_str));
+                self.run(&args, ACT)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn drained(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        let _ = send.send(bytes);
+    });
+    receive
+}
+
+/// The seconds since 1970 of an RFC 3339 time.
+fn seconds(text: &str) -> Option<i64> {
+    let at: toml::value::Datetime = text.parse().ok()?;
+    let (date, time) = (at.date?, at.time?);
+    let shift = match at.offset? {
+        toml::value::Offset::Z => 0,
+        toml::value::Offset::Custom { minutes } => i64::from(minutes) * 60,
+    };
+    let month = i64::from(date.month);
+    let year = i64::from(date.year) - i64::from(month <= 2);
+    let of_era = year.rem_euclid(400);
+    let of_year = (153 * ((month + 9) % 12) + 2) / 5 + i64::from(date.day) - 1;
+    let day = year.div_euclid(400) * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year
+        - 719_468;
+    let clock = i64::from(time.hour) * 3600
+        + i64::from(time.minute) * 60
+        + i64::from(time.second.unwrap_or_default());
+    Some(day * 86_400 + clock - shift)
+}
+
+#[test]
+fn a_time_of_docker_is_read_with_its_offset() {
+    for (text, wanted) in [
+        ("1970-01-02T00:00:00Z", Some(86_400)),
+        ("2000-03-01T00:00:00Z", Some(951_868_800)),
+        ("2024-01-01T01:00:00+01:00", Some(1_704_067_200)),
+        ("2024-02-29T23:59:59.5-02:00", Some(1_709_258_399)),
+        ("2024-01-01T00:00:00", None),
+        ("yesterday", None),
+    ] {
+        assert_eq!(seconds(text), wanted, "{text}");
+    }
+}

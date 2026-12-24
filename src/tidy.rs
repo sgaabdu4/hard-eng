@@ -1,0 +1,543 @@
+//! `hard-eng tidy`: finished linked worktrees go, everything else stays.
+use crate::git::{self, ObjectGit, TreeJoin, shell_word};
+use crate::plain::one_line;
+use crate::project::Project;
+use crate::tidy_docker::{Docker, Stacks};
+use crate::tidy_git::{self, Tree};
+use crate::tidy_ignored::Places;
+use crate::tidy_work::{self, Why, names, unread, why};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+struct Asked {
+    root: PathBuf,
+    is_dry: bool,
+}
+
+fn parse(words: &[&str]) -> Option<Asked> {
+    let mut root = None;
+    let mut is_dry = false;
+    let mut rest = words.iter();
+    while let Some(word) = rest.next() {
+        match *word {
+            "--dry-run" if !is_dry => is_dry = true,
+            "--root" if root.is_none() => root = Some(PathBuf::from(rest.next()?)),
+            _ => return None,
+        }
+    }
+    Some(Asked {
+        root: root.unwrap_or_else(|| ".".into()),
+        is_dry,
+    })
+}
+
+pub(crate) fn command(words: &[&str]) -> ExitCode {
+    let Some(asked) = parse(words) else {
+        eprintln!("usage: hard-eng {}", crate::cli::usage_of("tidy"));
+        return ExitCode::from(2);
+    };
+    git::stop_fetches();
+    match run(&asked) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(problem) => {
+            eprintln!(
+                "hard-eng tidy: {}. Nothing was removed. Next step: repair that, then run the command again.",
+                one_line(&problem)
+            );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The base branch as `origin` has it, when the clone is sure of it.
+struct Base {
+    name: String,
+    tip: String,
+    objects: ObjectGit,
+}
+
+struct Repository {
+    /// The main checkout, or the bare repository.
+    anchor: PathBuf,
+    main: Option<PathBuf>,
+    /// The main checkout first, then each linked worktree.
+    trees: Vec<Tree>,
+    start: PathBuf,
+    /// The local branches that stay: the base branch and the default branch of `origin`.
+    long_lived: Vec<String>,
+    base: Result<Base, Why>,
+    removed: BTreeSet<PathBuf>,
+}
+
+/// The base branch is found as the hooks find it, in the main checkout.
+fn base_of(anchor: &Path, project: &Path) -> (Vec<String>, Result<Base, Why>) {
+    const NAME_IT: &str = "run `git remote set-head origin --auto`, or name `base_branch` in the hard-eng.json of the main checkout";
+    let unknown =
+        |problem: String| why(format!("the base branch is not known: {problem}"), NAME_IT);
+    let default = git::origin_default(anchor);
+    let named = Project::base_branch(project)
+        .map_err(|error| unknown(error.to_string()))
+        .and_then(|named| match (named, &default) {
+            (Some(named), _) => Ok(named),
+            (None, Ok(Some(found))) => Ok(found.clone()),
+            (None, Ok(None)) => Err(why("the base branch is not known", NAME_IT)),
+            (None, Err(error)) => Err(unknown(error.0.clone())),
+        });
+    let long_lived = named
+        .iter()
+        .cloned()
+        .chain(default.ok().flatten())
+        .collect();
+    let base = named.and_then(|name| {
+        let remote = format!("refs/remotes/origin/{name}");
+        let tip = git::resolve(anchor, &remote).map_err(|_| {
+            why(
+                format!("this clone has no commit of origin/{name}"),
+                "run `git fetch origin`",
+            )
+        })?;
+        if git::is_shallow(anchor) {
+            return Err(why(
+                format!("this clone is shallow, so it is not sure what origin/{name} holds"),
+                "run `git fetch --unshallow`",
+            ));
+        }
+        let objects = ObjectGit::open(anchor)
+            .map_err(|_| unread("Git cannot read the objects of the repository".into()))?;
+        Ok(Base { name, tip, objects })
+    });
+    (long_lived, base)
+}
+
+fn open(root: &Path) -> Result<Repository, String> {
+    let top = git::repository(root).map_err(|error| error.0)?;
+    let trees = tidy_git::trees(&top)?;
+    let first = trees.first().ok_or("git worktree list is empty")?;
+    let anchor = first.path.clone();
+    let main = if first.is_bare {
+        None
+    } else {
+        anchor.canonicalize().ok()
+    };
+    let below = git::prefix(root).map_err(|error| error.0)?;
+    let project = main
+        .as_ref()
+        .map(|main| main.join(&below))
+        .filter(|folder| folder.is_dir())
+        .unwrap_or_else(|| anchor.clone());
+    let (long_lived, base) = base_of(&anchor, &project);
+    let start = std::env::current_dir()
+        .and_then(|folder| folder.canonicalize())
+        .map_err(|error| format!("the folder of the command is not known: {error}"))?;
+    Ok(Repository {
+        anchor,
+        main,
+        trees,
+        start,
+        long_lived,
+        base,
+        removed: BTreeSet::new(),
+    })
+}
+
+/// How a commit stands to the base.
+enum Held {
+    /// The base has the commit itself.
+    Commit,
+    /// The base has what the commit changes: joining it changes nothing.
+    Changes,
+}
+
+fn held(base: &Base, head: &str) -> Result<Held, Why> {
+    let out = |what: String| {
+        why(
+            what,
+            "merge it, then run `git fetch origin` and `hard-eng tidy` again",
+        )
+    };
+    let missing = || out(format!("its work is not in origin/{}", base.name));
+    let shared = base
+        .objects
+        .merge_bases(head, &base.tip)
+        .map_err(|error| unread(error.0))?;
+    match shared.as_slice() {
+        [one] if one == head => Ok(Held::Commit),
+        [one] => {
+            let joined = base
+                .objects
+                .join_by(git::EMPTY_TREE, [one, &base.tip, head])
+                .map_err(|error| unread(error.0))?;
+            let tip = base
+                .objects
+                .tree_of(&base.tip)
+                .map_err(|error| unread(error.0))?;
+            if joined == TreeJoin::Tree(tip) {
+                Ok(Held::Changes)
+            } else {
+                Err(missing())
+            }
+        }
+        [] => Err(missing()),
+        _ => Err(out(format!(
+            "it shares more than one commit with origin/{}, so it is not sure that its work is there",
+            base.name
+        ))),
+    }
+}
+
+/// A worktree that passed every check.
+struct Finished {
+    path: PathBuf,
+    admin: PathBuf,
+}
+
+fn has_rested(admin: &Path) -> bool {
+    ["HEAD", "index", "logs/HEAD"]
+        .iter()
+        .filter_map(|name| fs::metadata(admin.join(name)).ok()?.modified().ok())
+        .all(|at| at.elapsed().is_ok_and(|age| age > DAY))
+}
+
+impl Repository {
+    fn others<'a>(&'a self, tree: &'a Tree) -> impl Iterator<Item = &'a Tree> {
+        self.trees
+            .iter()
+            .filter(|other| other.path != tree.path && !self.removed.contains(&other.path))
+    }
+
+    fn linked(&self) -> Vec<PathBuf> {
+        let linked = self.trees.iter().skip(1);
+        linked
+            .filter_map(|tree| tree.path.canonicalize().ok())
+            .collect()
+    }
+
+    /// What holds for the folder before Git is asked about its files.
+    fn place(&self, tree: &Tree) -> Result<PathBuf, Why> {
+        let path = tree.path.canonicalize().map_err(|_| {
+            why(
+                "its folder is not there",
+                "run `git worktree prune` when the folder is gone for good",
+            )
+        })?;
+        if let Some(reason) = &tree.locked {
+            let what = if reason.is_empty() {
+                "it is locked".to_owned()
+            } else {
+                format!("it is locked: {reason}")
+            };
+            return Err(why(what, "run `git worktree unlock` when nothing needs it"));
+        }
+        if self.start.starts_with(&path) {
+            return Err(why(
+                "the command was started in it",
+                "run `hard-eng tidy` from the main checkout",
+            ));
+        }
+        let inside = self.others(tree).find(|other| {
+            other
+                .path
+                .canonicalize()
+                .is_ok_and(|other| other.starts_with(&path))
+        });
+        if let Some(inside) = inside {
+            return Err(why(
+                format!(
+                    "another checkout of this repository lies in it: {}",
+                    shell_word(&inside.path)
+                ),
+                "remove or move that one first",
+            ));
+        }
+        if let Some(branch) = &tree.branch
+            && self.long_lived.contains(branch)
+        {
+            return Err(why(
+                format!("it holds the base branch {branch}"),
+                "run `git worktree remove` when nothing needs it",
+            ));
+        }
+        Ok(path)
+    }
+
+    fn assess(&self, tree: &Tree) -> Result<Finished, Why> {
+        let path = self.place(tree)?;
+        let base = self.base.as_ref().map_err(Why::clone)?;
+        if tree.head.bytes().all(|byte| byte == b'0') {
+            return Err(why(
+                "it has no commit yet",
+                "run `git worktree remove` when nothing needs it",
+            ));
+        }
+        let held = held(base, &tree.head)?;
+        let linked = self.linked();
+        let places = Places {
+            tree: &path,
+            main: self.main.as_deref(),
+            linked: &linked,
+        };
+        tidy_work::contents(&places, Path::new(""))?;
+        let made = tidy_git::made_here(&path).map_err(unread)?;
+        tidy_work::stash(&path, tree.branch.as_deref(), &made)?;
+        let admin = tidy_git::line(&path, &["rev-parse", "--absolute-git-dir"]).map_err(unread)?;
+        tidy_work::submodule_commits(&self.anchor, &path, &admin)?;
+        let has_work = matches!(held, Held::Changes) || made.contains(&tree.head);
+        if !has_work && !has_rested(&admin) {
+            return Err(why(
+                "it has no commit of its own and changed in the last 24 hours",
+                "run `hard-eng tidy` again later",
+            ));
+        }
+        crate::tidy_live::refuse_in_use(&self.anchor, &path, tree.branch.as_deref())?;
+        Ok(Finished { path, admin })
+    }
+
+    /// The branch that goes with the worktree.
+    fn own_branch<'a>(&self, tree: &'a Tree) -> Option<&'a str> {
+        let branch = tree.branch.as_ref()?;
+        let is_shared = self
+            .others(tree)
+            .any(|other| other.branch.as_ref() == Some(branch));
+        (!is_shared).then_some(branch.as_str())
+    }
+}
+
+/// What became of one worktree.
+enum Fate {
+    Removed(Vec<String>),
+    Kept(Why),
+    /// A step of the removal failed, and the steps after it did not run.
+    Failed(Why),
+}
+
+struct Run {
+    repository: Repository,
+    docker: Option<Docker>,
+    is_dry: bool,
+    images: BTreeMap<String, String>,
+    gone: BTreeSet<String>,
+}
+
+fn made_at(admin: &Path) -> Result<i64, Why> {
+    fs::metadata(admin.join("commondir"))
+        .and_then(|one| one.modified())
+        .ok()
+        .and_then(|at| i64::try_from(at.duration_since(UNIX_EPOCH).ok()?.as_secs()).ok())
+        .ok_or_else(|| unread("it is not known when the worktree was made".into()))
+}
+
+impl Run {
+    fn stacks(&mut self, done: &Finished) -> Result<Stacks, Why> {
+        let Some(docker) = &self.docker else {
+            return Ok(Stacks::default());
+        };
+        let stacks = docker
+            .stacks(&done.path, made_at(&done.admin)?)
+            .map_err(|problem| why(problem, "start Docker, then run `hard-eng tidy` again"))?;
+        self.images.extend(stacks.images.clone());
+        Ok(stacks)
+    }
+
+    fn fate(&mut self, tree: &Tree) -> Fate {
+        let done = match self.repository.assess(tree) {
+            Ok(done) => done,
+            Err(kept) => return Fate::Kept(kept),
+        };
+        let stacks = match self.stacks(&done) {
+            Ok(stacks) => stacks,
+            Err(kept) => return Fate::Kept(kept),
+        };
+        let mut told = Vec::new();
+        if let Some(branch) = self.repository.own_branch(tree) {
+            told.push(format!("with its branch {branch}"));
+        }
+        told.extend(stacks.told());
+        if !self.is_dry {
+            match self.remove(tree, &stacks) {
+                Ok(()) => {}
+                Err(fate) => return fate,
+            }
+        }
+        self.gone.extend(stacks.removed().iter().cloned());
+        self.repository.removed.insert(tree.path.clone());
+        Fate::Removed(told)
+    }
+
+    /// Containers first, then the checks once more, then Git removes the worktree, then the branch.
+    fn remove(&self, tree: &Tree, stacks: &Stacks) -> Result<(), Fate> {
+        let failed = |problem: String, next: &str| Fate::Failed(why(problem, next));
+        if let Some(docker) = &self.docker
+            && !stacks.is_empty()
+        {
+            docker.remove(stacks).map_err(|problem| {
+                failed(problem, "repair that, then run `hard-eng tidy` again")
+            })?;
+        }
+        let done = self.repository.assess(tree).map_err(Fate::Kept)?;
+        let emptied = tidy_work::empty_submodules(&done.path, &done.admin)
+            .map_err(|problem| failed(problem, "repair that, then run `hard-eng tidy` again"))?;
+        tidy_git::remove(&self.repository.anchor, &tree.path).map_err(|problem| {
+            let next = if emptied {
+                "repair that; `git submodule update --init` in the worktree brings its submodules back"
+            } else {
+                "repair that, then run `hard-eng tidy` again"
+            };
+            failed(problem, next)
+        })?;
+        if let Some(branch) = self.repository.own_branch(tree) {
+            tidy_git::delete_branch(&self.repository.anchor, branch, &tree.head).map_err(
+                |problem| {
+                    failed(
+                        format!(
+                            "the worktree is removed, but its branch {branch} stays: {problem}"
+                        ),
+                        "look at that branch, then delete it with `git branch -d`",
+                    )
+                },
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Images are never removed. This counts those that no container needs after the run.
+    fn unused_images(&self) -> usize {
+        let used: BTreeSet<&String> = self
+            .images
+            .iter()
+            .filter(|(container, _)| !self.gone.contains(*container))
+            .map(|(_, image)| image)
+            .collect();
+        let gone = self.gone.iter().filter_map(|id| self.images.get(id));
+        let unused: BTreeSet<&String> = gone.filter(|image| !used.contains(image)).collect();
+        unused.len()
+    }
+}
+
+/// How many days ago the clone last heard of the base branch, when that is over a day.
+fn days_since_heard(anchor: &Path, branch: &str) -> Option<u64> {
+    let common = git::common_dir(anchor).ok()?;
+    let written = |path: PathBuf| fs::metadata(path).ok()?.modified().ok();
+    let linked = fs::read_dir(common.join("worktrees")).into_iter().flatten();
+    let remote = format!("refs/remotes/origin/{branch}");
+    let heard = linked
+        .flatten()
+        .map(|one| one.path().join("FETCH_HEAD"))
+        .chain([
+            common.join("FETCH_HEAD"),
+            common.join(&remote),
+            common.join("logs").join(&remote),
+        ])
+        .filter_map(written)
+        .max()
+        .or_else(|| written(common.join("packed-refs")))?;
+    let age = SystemTime::now().duration_since(heard).ok()?;
+    (age > DAY).then(|| age.as_secs() / DAY.as_secs())
+}
+
+fn run(asked: &Asked) -> Result<bool, String> {
+    let repository = open(&asked.root)?;
+    if asked.is_dry {
+        println!("hard-eng tidy: this is a dry run, so nothing is changed.");
+    }
+    if let Ok(base) = &repository.base
+        && let Some(days) = days_since_heard(&repository.anchor, &base.name)
+    {
+        println!(
+            "hard-eng tidy: origin/{} was last updated {days} days ago, and this command fetches nothing. Next step: run `git fetch origin` to see later merges.",
+            base.name
+        );
+    }
+    let linked: Vec<Tree> = repository.trees.iter().skip(1).cloned().collect();
+    if linked.is_empty() {
+        println!("hard-eng tidy: this repository has no linked worktree.");
+    }
+    let checkouts: Vec<PathBuf> = repository
+        .trees
+        .iter()
+        .filter_map(|tree| tree.path.canonicalize().ok())
+        .collect();
+    let mut run = Run {
+        docker: Docker::on_path(&repository.anchor, &checkouts),
+        repository,
+        is_dry: asked.is_dry,
+        images: BTreeMap::new(),
+        gone: BTreeSet::new(),
+    };
+    let mut is_clean = true;
+    for tree in &linked {
+        let shown = shell_word(&tree.path);
+        let (kept, has_failed) = match run.fate(tree) {
+            Fate::Removed(told) if told.is_empty() => {
+                println!("hard-eng tidy: removed {shown}");
+                continue;
+            }
+            Fate::Removed(told) => {
+                println!("hard-eng tidy: removed {shown}: {}", told.join("; "));
+                continue;
+            }
+            Fate::Kept(kept) => (kept, false),
+            Fate::Failed(kept) => (kept, true),
+        };
+        is_clean &= !has_failed;
+        println!(
+            "hard-eng tidy: kept {shown}: {}. Next step: {}.",
+            kept.what, kept.next
+        );
+    }
+    let unused = run.unused_images();
+    if unused > 0 {
+        let (s, is) = if unused == 1 {
+            ("", "is")
+        } else {
+            ("s", "are")
+        };
+        println!(
+            "hard-eng tidy: {unused} image{s} {is} used only by removed projects and stays. Next step: `docker image prune --all` removes the images that no container uses."
+        );
+    }
+    Ok(is_clean)
+}
+
+/// The line that `merge` adds when it was started in a linked worktree whose work is merged.
+pub(crate) fn after_merge(folder: &Path, head: &str) -> Option<String> {
+    let top = git::repository(folder).ok()?.canonicalize().ok()?;
+    let trees = tidy_git::trees(&top).ok()?;
+    let (main, linked) = trees.split_first()?;
+    let own = linked
+        .iter()
+        .find(|tree| tree.path.canonicalize().is_ok_and(|path| path == top))?;
+    let is_in_merge = own.head == head
+        || tidy_git::read(&top, &["merge-base", "--is-ancestor", &own.head, head]).is_ok();
+    if !is_in_merge {
+        return None;
+    }
+    let mut line = format!(
+        "hard-eng merge: this worktree is done: run later steps from the main checkout at {}. `git fetch origin` and then `hard-eng tidy` there remove this worktree.",
+        shell_word(&main.path)
+    );
+    let canonical: Vec<PathBuf> = linked
+        .iter()
+        .filter_map(|tree| tree.path.canonicalize().ok())
+        .collect();
+    let checkout = main.path.canonicalize().ok().filter(|_| !main.is_bare);
+    let places = Places {
+        tree: &top,
+        main: checkout.as_deref(),
+        linked: &canonical,
+    };
+    match tidy_work::lost_ignored(&places) {
+        Ok(lost) if lost.is_empty() => {}
+        Ok(lost) => line.push_str(&format!(
+            " It stays while these ignored files are only here: {}. Next step: copy what you still need to the main checkout, then delete them.",
+            names(Path::new(""), &lost)
+        )),
+        Err(problem) => line.push_str(&format!(" Its ignored files were not read: {problem}.")),
+    }
+    Some(line)
+}

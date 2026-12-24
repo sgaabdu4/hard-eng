@@ -541,10 +541,9 @@ fn a_worktree_with_submodules_goes_only_when_nothing_in_them_would_be_lost() -> 
         world.commit(&lib, "new.txt", "only here\n")?;
         world.git(&lib, &["checkout", "-q", &pinned])?;
     }
-    world.git(
-        deinit,
-        &["submodule", "deinit", "-q", "--force", "vendor/lib"],
-    )?;
+    // Its folder is emptied as `deinit` does, but the settings that the main checkout shares stay.
+    fs::remove_dir_all(deinit.join("vendor/lib"))?;
+    fs::create_dir(deinit.join("vendor/lib"))?;
     let lib = stash.join("vendor/lib");
     fs::write(lib.join("lib.txt"), "stashed\n")?;
     world.git(&lib, &["stash", "push", "-q"])?;

@@ -44,7 +44,10 @@ struct Landing<'a> {
 
 type Told = Result<String, Vec<String>>;
 
-pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteHost) -> Told {
+/// What was told about a merge, and the head that was merged.
+type Landed = Result<(String, String), Vec<String>>;
+
+pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteHost) -> Landed {
     let judged = decide::run(config, reader).map_err(|error| not_merged(error.to_string()))?;
     match &judged.decision {
         Decision::Allow => {}
@@ -81,7 +84,7 @@ pub fn run(config: &decide::Config, method: Method, reader: &Host, host: &WriteH
     } else {
         String::new()
     };
-    Ok(format!("{told}{review}{eval}"))
+    Ok((format!("{told}{review}{eval}"), judged.head))
 }
 
 fn still_to_come(config: &decide::Config, branch: &str) -> String {
@@ -272,8 +275,12 @@ pub fn command(words: &[&str]) -> ExitCode {
         run(&config, method, &reader, &host)
     });
     match told {
-        Ok(line) => {
+        Ok((line, head)) => {
             println!("{line}");
+            let here = std::env::current_dir().ok();
+            if let Some(more) = here.and_then(|here| crate::tidy::after_merge(&here, &head)) {
+                println!("{more}");
+            }
             ExitCode::SUCCESS
         }
         Err(lines) => {

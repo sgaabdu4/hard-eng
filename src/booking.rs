@@ -109,6 +109,9 @@ struct Lease {
     #[serde(default)]
     starts: BTreeMap<u32, u64>,
     finished: bool,
+    /// The project folder of the run, so that `tidy` keeps its worktree.
+    #[serde(default)]
+    folder: PathBuf,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -260,6 +263,7 @@ impl Scheduler {
                             groups: Vec::new(),
                             starts: BTreeMap::new(),
                             finished: false,
+                            folder: PathBuf::new(),
                         },
                     );
                     Ok(Some((workers, booked)))
@@ -329,6 +333,22 @@ impl Booking<'_> {
             meter: Meter::new(job, limits::limits()),
             tools: Arc::default(),
         }
+    }
+
+    fn works_in(&self, root: &Path) -> sys::Result<()> {
+        let Some(scheduler) = self.scheduler else {
+            return Ok(());
+        };
+        let folder = root.canonicalize()?;
+        if folder.to_str().is_none() {
+            return Ok(());
+        }
+        scheduler.update(|table| {
+            if let Some(lease) = table.leases.get_mut(&self.id) {
+                lease.folder = folder;
+            }
+            Ok(())
+        })
     }
 
     pub fn partial(&mut self) {
@@ -549,5 +569,35 @@ pub fn run<T>(
         identity.extend_from_slice(unit.as_ref().as_bytes());
     }
     let project = format!("{project}/{}", tools::sha256_hex(&identity));
-    scheduler.acquire(&project, job)?.measure(start)
+    let booking = scheduler.acquire(&project, job)?;
+    booking.works_in(root).map_err(io)?;
+    booking.measure(start)
+}
+
+/// The job of a live booking of a run in `folder` or below it. It only reads.
+pub(crate) fn holder(data: &Path, folder: &Path) -> sys::Result<Option<String>> {
+    let dir = store::bookings(data);
+    let read = |name: &str| match fs::read(dir.join(name)) {
+        Ok(bytes) => Ok(Some(serde_json::from_slice::<Table>(&bytes))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    };
+    let table = match read(store::TABLE)? {
+        None => return Ok(None),
+        Some(Ok(table)) => table,
+        Some(Err(damaged)) => match read(store::BACKUP)? {
+            Some(Ok(table)) => table,
+            _ => return Err(damaged.into()),
+        },
+    };
+    for (token, lease) in &table.leases {
+        if lease.folder.starts_with(folder)
+            && (!lease.finished && lease.owner.alive()?
+                || linux::group_alive(&lease.groups, &lease.starts)?
+                || inherited(&dir, token)?)
+        {
+            return Ok(Some(lease.job.clone()));
+        }
+    }
+    Ok(None)
 }
