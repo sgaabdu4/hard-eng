@@ -764,6 +764,82 @@ fn a_password_in_an_address_counts_unless_the_host_is_this_machine_or_has_no_dot
     Ok(())
 }
 
+// Kingfisher drops the first ones, because its database code cannot read their parameters.
+const DATABASE: [&str; 9] = [
+    "DATABASE_URL=postgresql://app:{p}@db.example.test/app?schema=public",
+    "postgres://app:{p}@db.example.test:6543/app?pgbouncer=true",
+    "url: 'mysql://app:{p}@db.example.test/app?charset=utf8mb4'",
+    "mongodb+srv://app:{p}@cluster.example.test/app?unknown=1",
+    "POSTGRESQL+asyncpg://app:{p}@10.0.0.7/app",
+    "mongodb://app:{p}@localhost:27017,db.example.test:27017/app",
+    "postgres://localhost/a postgres://app:{p}@db.example.test/app",
+    "postgres://app:%40{p}@db.example.test",
+    "postgres://app:{p}@localhost/app?host=db.example.test",
+];
+const NO_DATABASE_PASSWORD: [&str; 12] = [
+    "postgresql://app:{p}@localhost:5432/app?schema=public",
+    "postgresql://app:{p}@db/app?schema=public",
+    "postgresql://app@db1.example.test/app?schema=public",
+    "postgresql://db1.example.test/app?note=a:{p}@b",
+    "postgresql://app:@db1.example.test/app",
+    "postgresql://user:password@db1.example.test/app",
+    "postgresql://app:${PASSWORD_1}@db.example.test/app",
+    "postgresql://app:$PASSWORD1@db.example.test/app",
+    "postgresql://app:{password1}@db.example.test/app",
+    "postgresql://app:<password1>@db.example.test/app",
+    "postgresql://app:%(password1)s@db.example.test/app",
+    "notpostgres://app:{p}@db.example.test/app",
+];
+
+#[test]
+fn a_password_in_a_database_address_that_the_scanner_drops_is_found() -> Result<(), Box<dyn Error>>
+{
+    let project = Project::new("secrets-database")?;
+    let lines = DATABASE.iter().chain(&NO_DATABASE_PASSWORD);
+    let lines = lines.map(|line| format!("{}\n", line.replace("{p}", "p4sswQz")));
+    let text: String = lines.collect();
+    project.write("app.env", text.as_bytes())?;
+    project.answer(
+        "report.json",
+        &answer(&[], &[copy_size(text.as_bytes())], 1),
+    )?;
+    project.answer("report.exit", "0")?;
+    let last = u32::try_from(DATABASE.len())?;
+    let all = last + u32::try_from(NO_DATABASE_PASSWORD.len())?;
+    let at_line = |line| at("app.env", line, "hard-eng.database-address");
+    let changed: Vec<_> = (2..=all).map(|line| ("app.env", line)).collect();
+    let outcome = project.scan(&added(&changed, &[]));
+    assert_eq!(
+        outcome,
+        found((2..=last).map(|line| at_line(Some(line))).collect())
+    );
+    assert!(!format!("{outcome:?}").contains("p4sswQz"));
+    assert_eq!(
+        project.scan(&added(&[], &["app.env"])),
+        found(vec![at_line(None)])
+    );
+    Ok(())
+}
+
+#[test]
+fn a_database_address_that_the_scanner_names_too_is_one_finding() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-database-twice")?;
+    let line = DATABASE[0].replace("{p}", "p4sswQz");
+    let text = format!("{line}\n{line}\n");
+    project.write("app.env", text.as_bytes())?;
+    let copies = [copy_size(text.as_bytes())];
+    project.answer("report.json", &answer(&[("./n/0", 2)], &copies, 1))?;
+    project.answer("report.exit", "200")?;
+    assert_eq!(
+        project.scan(&added(&[("app.env", 1), ("app.env", 2)], &[])),
+        found(vec![
+            at("app.env", Some(1), PAT),
+            at("app.env", Some(2), "hard-eng.database-address"),
+        ])
+    );
+    Ok(())
+}
+
 #[test]
 fn a_key_store_file_is_found_by_its_name_also_in_a_packed_file() -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-key-store")?;
