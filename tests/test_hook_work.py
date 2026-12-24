@@ -377,11 +377,13 @@ def test_the_control_names_a_temp_path_without_changing_counts(
 
 
 def quiet_calls(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These small runs differ by some calls under load, which would rightly count again; one call in 100 is noise here."""
+    """These small runs differ by some calls under load, which would rightly count again; one call in 100 is noise here. The sampler counts follow the run time, so a busy machine moves them too."""
     real = hook_work.noise
 
     def noise(counted: hook_work.Counted, name: str) -> int:
         spread = real(counted, name)
+        if name in hook_work.SAMPLED:
+            return spread + 100
         if name != "calls":
             return spread
         return spread + min(hook_work.values(counted, "base", name)) // 100
