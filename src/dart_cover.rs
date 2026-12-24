@@ -15,7 +15,8 @@ const OUTSIDE: &str = "coverage lists only files under lib/, so no test can show
 const UNKNOWN: &str = "git cannot show the changed lines of this file";
 const UNREADABLE: &str = "the program cannot read this file as text";
 const HIDDEN: &str = "a coverage:ignore comment hides lines from the coverage report";
-const TEST_FOLDERS: [&str; 3] = ["test/", "integration_test/", "test_driver/"];
+/// The tool of Dart runs `hook/` before each test, and its coverage lists no line of it.
+const TEST_FOLDERS: [&str; 4] = ["test/", "integration_test/", "test_driver/", "hook/"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Coverage {

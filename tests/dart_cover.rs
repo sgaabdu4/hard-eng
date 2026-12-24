@@ -476,6 +476,7 @@ fn only_dart_sources_of_a_package_are_judged() {
         "lib/a.ts",
         "test/a.dart",
         "integration_test/a.dart",
+        "hook/build.dart",
         "test_driver/a.dart",
         "packages/a/test/support.dart",
     ] {
