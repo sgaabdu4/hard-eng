@@ -16,8 +16,8 @@ use std::time::{Duration, Instant};
 use cases::{Case, Written, only, removed};
 use gone::{Dropped, is_code, shim, support, without_gone_imports};
 
-const ENDLESS: &str = "it, or another removed case of its file, does not end against the new code: it was stopped after 60 seconds or at 3 GiB of memory";
-const RULE: &str = "removed-test";
+pub(crate) const ENDLESS: &str = "it, or another removed case of its file, does not end against the new code: it was stopped after 60 seconds or at 3 GiB of memory";
+pub(crate) const RULE: &str = "removed-test";
 /// Files that change how a run works, so a base version of them is never put into the copy.
 const SETTINGS: [&str; 5] = [
     "package.json",
@@ -31,7 +31,7 @@ const SETTINGS: [&str; 5] = [
 const ROUND: Duration = Duration::from_secs(30);
 
 type Paths = BTreeSet<String>;
-type Lines = BTreeMap<String, BTreeSet<u32>>;
+pub(crate) type Lines = BTreeMap<String, BTreeSet<u32>>;
 type Caught = Vec<(String, Fault, Case)>;
 type Over = BTreeMap<String, Vec<u8>>;
 

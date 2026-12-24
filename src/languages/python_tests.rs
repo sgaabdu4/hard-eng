@@ -1,3 +1,5 @@
+mod removed;
+
 use super::python::{MANIFEST, is_source, lowest, projects, test_paths};
 use super::python_code::{self, code_of, is_code, is_script, is_settings, is_test_file};
 use super::python_types::{install_step, installed, is_input, lists, needs_packages, workspace};
@@ -179,8 +181,11 @@ pub(super) fn untested(loaded: &Loaded) -> BTreeSet<String> {
                 is_settings(path) && path != "conftest.py" && !path.ends_with("/conftest.py")
                     || code_of(&loaded.root, path).is_some_and(|code| code.is_migration);
             let owner = owner_of(&projects, path).filter(|_| is_own(path));
-            let is_left =
-                |one: &Project| is_test_file(path) && !one.tests.iter().any(|test| test == path);
+            let is_left = |one: &Project| {
+                is_test_file(path)
+                    && loaded.listed.contains(path)
+                    && !one.tests.iter().any(|test| test == path)
+            };
             owner.is_some_and(|one| !is_left(one)) && !is_free
         };
         found.retain(|path| !is_tested(path));
@@ -412,9 +417,41 @@ struct Tests<'a> {
     dir: PathBuf,
     folder: &'a str,
     python: Python,
+    /// Folders whose modules win over the installed ones.
+    first: Vec<PathBuf>,
 }
 
-impl Tests<'_> {
+impl<'a> Tests<'a> {
+    fn new(
+        root: &'a Path,
+        dir: PathBuf,
+        folder: &'a str,
+        python: Python,
+    ) -> Result<Tests<'a>, CheckError> {
+        if dir.is_dir() {
+            fs::remove_dir_all(&dir).map_err(io)?;
+        }
+        fs::create_dir_all(&dir).map_err(io)?;
+        fs::write(dir.join("coverage.ini"), COVERAGE_SETTINGS).map_err(io)?;
+        fs::write(dir.join(format!("{PLUGIN}.py")), PLUGIN_TEXT).map_err(io)?;
+        let mut own = python.own.iter();
+        if own.any(|place| place.join("coverage").is_dir()) {
+            let alone = if python.is_of_machine {
+                NO_PACKAGES
+            } else {
+                ""
+            };
+            fs::write(dir.join("sitecustomize.py"), format!("{alone}{START}")).map_err(io)?;
+        }
+        Ok(Tests {
+            root,
+            dir,
+            folder,
+            python,
+            first: Vec::new(),
+        })
+    }
+
     fn command(&self) -> Command {
         let mut command = work::tool_command(&self.python.program, &self.root.join(self.folder));
         command
@@ -425,7 +462,7 @@ impl Tests<'_> {
             command.env("COVERAGE_CORE", "sysmon");
         }
         let own = &self.python.own;
-        let paths = std::iter::once(&self.dir).chain(own);
+        let paths = std::iter::once(&self.dir).chain(&self.first).chain(own);
         if let Ok(paths) = std::env::join_paths(paths) {
             command.env("PYTHONPATH", paths);
         }
@@ -592,30 +629,7 @@ fn run_project(
         Err(why) => return Ok(fault(why)),
     };
     let dir = run.dir.join(format!("py-test-{number}"));
-    if dir.is_dir() {
-        fs::remove_dir_all(&dir).map_err(io)?;
-    }
-    fs::create_dir_all(&dir).map_err(io)?;
-    fs::write(dir.join("coverage.ini"), COVERAGE_SETTINGS).map_err(io)?;
-    fs::write(dir.join(format!("{PLUGIN}.py")), PLUGIN_TEXT).map_err(io)?;
-    if python
-        .own
-        .iter()
-        .any(|place| place.join("coverage").is_dir())
-    {
-        let alone = if python.is_of_machine {
-            NO_PACKAGES
-        } else {
-            ""
-        };
-        fs::write(dir.join("sitecustomize.py"), format!("{alone}{START}")).map_err(io)?;
-    }
-    let tests = Tests {
-        root: run.root,
-        dir,
-        folder: &project.folder,
-        python,
-    };
+    let tests = Tests::new(run.root, dir, &project.folder, python)?;
     let count = usize::try_from(lease.workers).unwrap_or(1);
     let alone = if tests.python.brings_pytest {
         BTreeMap::new()
@@ -673,6 +687,12 @@ fn run_project(
             None
         }
     };
+    if told.fault.is_none() && told.findings.is_empty() {
+        let removed = removed::judge(run.loaded, &tests, lease)?;
+        told.findings = removed.findings;
+        told.fault = removed.fault;
+        told.note = removed.note;
+    }
     Ok(Ran { told, lcov })
 }
 
@@ -698,35 +718,48 @@ fn cover(
     if files.is_empty() {
         return Ok(Ok(None));
     }
+    let include = format!("--include={}", files.join(","));
+    lines_of(tests, "lcov.info", &[include.into()], lease)
+}
+
+/// The cover of the runs of `tests` as lcov. The first call joins what each run wrote.
+fn lines_of(
+    tests: &Tests<'_>,
+    name: &str,
+    include: &[OsString],
+    lease: &Booking<'_>,
+) -> Result<Result<Option<PathBuf>, String>, CheckError> {
     let start = |args: &[OsString]| {
         let mut command = tests.command();
         command.args(args);
         lease.output(command).map_err(io)
     };
-    let joined = start(&[
-        "combine".into(),
-        "-q".into(),
-        tests.settings(),
-        tests.data(),
-    ])?;
-    if !joined.status.success() {
-        return Ok(Err(format!(
-            "the cover of {} cannot be read: {}",
-            shown(tests.folder),
-            said(&joined)
-        )));
+    if !tests.dir.join("coverage.data").exists() {
+        let joined = start(&[
+            "combine".into(),
+            "-q".into(),
+            tests.settings(),
+            tests.data(),
+        ])?;
+        if !joined.status.success() {
+            return Ok(Err(format!(
+                "the cover of {} cannot be read: {}",
+                shown(tests.folder),
+                said(&joined)
+            )));
+        }
     }
-    let lcov = tests.dir.join("lcov.info");
-    let include = format!("--include={}", files.join(","));
-    let written = start(&[
+    let lcov = tests.dir.join(name);
+    let mut args: Vec<OsString> = vec![
         "lcov".into(),
         "-q".into(),
         tests.settings(),
         tests.data(),
-        include.into(),
         "-o".into(),
         lcov.clone().into_os_string(),
-    ])?;
+    ];
+    args.extend_from_slice(include);
+    let written = start(&args)?;
     if written.status.success() {
         return Ok(Ok(Some(lcov)));
     }
@@ -811,6 +844,7 @@ fn uncovered(
 }
 
 struct Verify<'a> {
+    loaded: &'a Loaded,
     root: &'a Path,
     dir: &'a Path,
     added: &'a Added,
@@ -818,15 +852,23 @@ struct Verify<'a> {
     moved: BTreeMap<String, BTreeSet<u32>>,
 }
 
+#[derive(Default)]
+pub(crate) struct Verified {
+    pub(crate) jobs: Vec<Job>,
+    /// Lines that are no findings.
+    pub(crate) notes: Vec<String>,
+}
+
 /// The jobs of `verify` for the Python projects that the change reaches.
-pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>, CheckError> {
+pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Verified, CheckError> {
     let wanted = wanted(loaded);
     if wanted.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Verified::default());
     }
     let projects = reached(loaded);
     let changed = changed_code(&loaded.root, &projects, &loaded.changes);
     let run = &Verify {
+        loaded,
         root: &loaded.root,
         dir,
         added,
@@ -835,6 +877,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>
     let folders: BTreeSet<&str> = projects.iter().map(|one| one.folder.as_str()).collect();
     let mut tested = Told::default();
     let mut lcovs = Vec::new();
+    let mut notes = Vec::new();
     let lost = projects.iter().filter_map(|one| one.lost.clone());
     tested.findings.extend(lost.map(|file| Location {
         file,
@@ -848,6 +891,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>
             let ran = run_project(run, project, number, &changed, lease)?;
             tested.findings.extend(ran.told.findings);
             tested.reports.extend(ran.told.reports);
+            notes.extend(ran.told.note);
             tested.fault = tested.fault.take().or(ran.told.fault);
             lcovs.extend(ran.lcov.map(|lcov| (project.folder.clone(), lcov)));
         }
@@ -879,5 +923,5 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>
             &changed,
         )?);
     }
-    Ok(done)
+    Ok(Verified { jobs: done, notes })
 }
