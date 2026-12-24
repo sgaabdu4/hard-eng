@@ -1,16 +1,15 @@
-use super::python::{MANIFEST, is_source, lowest, projects};
+use super::python::{MANIFEST, is_source, lowest, projects, test_paths};
+use super::python_code::{self, code_of, is_code, is_script, is_settings, is_test_file};
 use super::python_types::{install_step, installed, is_input, lists, needs_packages, workspace};
-use super::{Told, answer_of, is_generated, is_in_pack, text_of};
+use super::{Told, answer_of, is_in_pack};
 use crate::booking::{self, Booking};
-use crate::git::{self, Added, Change};
+use crate::git::{self, Added, AddedLine, Change};
 use crate::graph::{join, shown};
 use crate::jobs;
 use crate::report::{self, LcovError, Location};
 use crate::supply;
+use crate::tsc;
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, io, path_args};
-use ast_grep_core::tree_sitter::StrDoc;
-use ast_grep_core::{AstGrep, Node};
-use ast_grep_language::SupportLang;
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -26,7 +25,8 @@ const REPORT_VARIABLE: &str = "HARD_ENG_PYTEST_REPORT";
 /// These lines hold no code that a test can run.
 const COVERAGE_SETTINGS: &str = r#"[run]
 parallel = true
-patch = subprocess
+patch = subprocess, _exit
+sigterm = true
 [report]
 exclude_lines =
     ^\s*if (typing\.)?TYPE_CHECKING:
@@ -39,23 +39,6 @@ const NOT_LOADED: &str = "no test loads this file";
 const LOST: &str = "this project had tests at the base and has none now";
 const UNREAD: &str = "this file cannot be read as text";
 const UNKNOWN: &str = "git cannot show the changed lines of this file";
-
-fn name_of(path: &str) -> &str {
-    path.rsplit('/').next().unwrap_or(path)
-}
-
-fn is_test_file(path: &str) -> bool {
-    let stem = name_of(path).strip_suffix(".py");
-    stem.is_some_and(|stem| stem.starts_with("test_") || stem.ends_with("_test"))
-}
-
-/// A test must reach the lines of this file.
-fn is_code(root: &Path, path: &str) -> bool {
-    path.ends_with(".py")
-        && !is_test_file(path)
-        && name_of(path) != "conftest.py"
-        && !is_generated(root, path)
-}
 
 fn is_own(path: &str) -> bool {
     !is_in_pack(path) && !has_modules_folder(path)
@@ -87,9 +70,10 @@ fn all_projects(loaded: &Loaded) -> Vec<Project> {
     };
     let mut all = Vec::new();
     for (folder, files) in &found {
+        let places = test_paths(root, folder).unwrap_or_default();
         let tests: Vec<String> = files
             .iter()
-            .filter(|path| is_test_file(path))
+            .filter(|path| is_test_file(path) && !is_script(root, folder, &places, path))
             .cloned()
             .collect();
         let lost = if tests.is_empty() { lost(folder) } else { None };
@@ -105,7 +89,7 @@ fn all_projects(loaded: &Loaded) -> Vec<Project> {
     all
 }
 
-/// A text for people and a file of a JavaScript package change no Python test.
+/// A text for people and a file of a JavaScript package change no Python test. A package in the folder of the project itself has only its scripts for itself.
 fn can_reach(root: &Path, project: &Project, path: &str) -> bool {
     if !is_own(path) || path.ends_with(".md") {
         return false;
@@ -120,7 +104,10 @@ fn can_reach(root: &Path, project: &Project, path: &str) -> bool {
         let folder = Path::new(&project.folder).join(folder);
         root.join(folder).join("package.json").is_file()
     };
-    !rest.starts_with(".github") && !rest.ancestors().skip(1).any(is_package)
+    let mut above = rest.ancestors().skip(1);
+    let is_inside = above.any(|folder| folder != Path::new("") && is_package(folder));
+    let is_script = tsc::is_source(path) && is_package(Path::new(""));
+    !rest.starts_with(".github") && !is_inside && !is_script
 }
 
 fn reached(loaded: &Loaded) -> Vec<Project> {
@@ -187,7 +174,16 @@ pub(super) fn untested(loaded: &Loaded) -> BTreeSet<String> {
     let mut found: BTreeSet<String> = paths.filter(|path| is_source(path)).cloned().collect();
     if !found.is_empty() {
         let projects = all_projects(loaded);
-        found.retain(|path| !is_own(path) || owner_of(&projects, path).is_none());
+        let is_tested = |path: &String| {
+            let is_free =
+                is_settings(path) && path != "conftest.py" && !path.ends_with("/conftest.py")
+                    || code_of(&loaded.root, path).is_some_and(|code| code.is_migration);
+            let owner = owner_of(&projects, path).filter(|_| is_own(path));
+            let is_left =
+                |one: &Project| is_test_file(path) && !one.tests.iter().any(|test| test == path);
+            owner.is_some_and(|one| !is_left(one)) && !is_free
+        };
+        found.retain(|path| !is_tested(path));
     }
     found
 }
@@ -322,10 +318,7 @@ fn python(root: &Path, folder: &str) -> Result<Python, String> {
     let own = own.collect::<Result<Vec<_>, String>>()?;
     let mut options = Vec::new();
     if has("xdist") {
-        options.push("-n0");
-    }
-    if has("pytest_randomly") {
-        options.extend(["-p", "no:randomly"]);
+        options.push("--numprocesses=0");
     }
     if has("pytest_cov") {
         options.push("--no-cov");
@@ -634,6 +627,11 @@ fn run_project(
     Ok(Ran { told, lcov })
 }
 
+/// Coverage reads a name such as `[slug].py` as a pattern. A place more or less is no harm, because each file has its own answer.
+fn as_pattern(path: &str) -> String {
+    path.replace(['[', ']', '{', '}', '*', ','], "?")
+}
+
 fn cover(
     tests: &Tests<'_>,
     changed: &[String],
@@ -644,9 +642,8 @@ fn cover(
         .iter()
         .filter(own)
         .filter_map(|path| {
-            git::path_text(&tests.root.join(path))
-                .map(str::to_owned)
-                .ok()
+            let full = tests.root.join(path);
+            Some(as_pattern(git::path_text(&full).ok()?))
         })
         .collect();
     if files.is_empty() {
@@ -694,38 +691,6 @@ fn cover(
     )))
 }
 
-/// Each line with code, and the line on which its statement starts. A comment and a text of its own
-/// are no code.
-fn code_lines(root: &Path, path: &str) -> Option<BTreeMap<u32, u32>> {
-    fn add(node: &Node<'_, StrDoc<SupportLang>>, start: u32, lines: &mut BTreeMap<u32, u32>) {
-        let kind = node.kind();
-        let is_text =
-            kind == "expression_statement" && node.children().all(|child| child.kind() == "string");
-        if kind == "comment" || is_text {
-            return;
-        }
-        let number = |line: usize| u32::try_from(line + 1).unwrap_or(u32::MAX);
-        let first = number(node.start_pos().line());
-        let start = if kind.ends_with("_statement") || kind.ends_with("_definition") {
-            first
-        } else {
-            start
-        };
-        if node.is_leaf() {
-            for line in first..=number(node.end_pos().line()) {
-                lines.entry(line).or_insert(start);
-            }
-        }
-        for child in node.children() {
-            add(&child, start, lines);
-        }
-    }
-    let tree = AstGrep::new(text_of(root, path)?, SupportLang::Python);
-    let mut lines = BTreeMap::new();
-    add(&tree.root(), 1, &mut lines);
-    Some(lines)
-}
-
 fn uncovered(
     run: &Verify<'_>,
     changed: &[String],
@@ -770,12 +735,19 @@ fn uncovered(
             tell(file, 1, UNKNOWN);
             continue;
         }
-        let Some(code) = code_lines(run.root, file) else {
+        let Some(code) = code_of(run.root, file) else {
             tell(file, 1, UNREAD);
             continue;
         };
-        let own = run.added.lines.iter().filter(|line| line.path == *file);
-        let mut lines = own.filter_map(|line| Some((line.line, *code.get(&line.line)?)));
+        if code.has_only_types {
+            continue;
+        }
+        let new = run.moved.get(file);
+        let is_own = |line: &&AddedLine| {
+            line.path == *file && new.is_none_or(|new| new.contains(&line.line))
+        };
+        let own = run.added.lines.iter().filter(is_own);
+        let mut lines = own.filter_map(|line| Some((line.line, *code.lines.get(&line.line)?)));
         if let Some(hits) = hits.get(file) {
             let is_missed =
                 |(line, start): &(u32, u32)| hits.get(line).or_else(|| hits.get(start)) == Some(&0);
@@ -793,21 +765,24 @@ struct Verify<'a> {
     root: &'a Path,
     dir: &'a Path,
     added: &'a Added,
+    /// The new lines of each file that came from another path.
+    moved: BTreeMap<String, BTreeSet<u32>>,
 }
 
 /// The jobs of `verify` for the Python projects that the change reaches.
 pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>, CheckError> {
-    let run = &Verify {
-        root: &loaded.root,
-        dir,
-        added,
-    };
     let wanted = wanted(loaded);
     if wanted.is_empty() {
         return Ok(Vec::new());
     }
     let projects = reached(loaded);
-    let changed = changed_code(run.root, &projects, &loaded.changes);
+    let changed = changed_code(&loaded.root, &projects, &loaded.changes);
+    let run = &Verify {
+        root: &loaded.root,
+        dir,
+        added,
+        moved: python_code::moved(loaded, &changed)?,
+    };
     let folders: BTreeSet<&str> = projects.iter().map(|one| one.folder.as_str()).collect();
     let mut tested = Told::default();
     let mut lcovs = Vec::new();

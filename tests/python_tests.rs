@@ -733,3 +733,220 @@ fn a_python_change_with_stored_results_is_pushed() -> Tested {
     has(&said, &["task: pass"]);
     Ok(())
 }
+
+/// A new file, verified, with the finding that it must bring or none. It is gone again afterwards.
+fn judge(repo: &Repo, file: &str, text: &str, wanted: Option<&str>) -> Tested {
+    write(&repo.root, file, text)?;
+    let said = verify(repo, i32::from(wanted.is_some()))?;
+    match wanted {
+        Some(finding) => has(&said, &[finding]),
+        None => assert!(!said.contains("not-covered"), "{file}: {said}"),
+    }
+    fs::remove_file(repo.root.join(file))?;
+    Ok(())
+}
+
+#[test]
+fn a_file_beside_the_two_manifests_of_one_folder_starts_the_python_tests() -> Tested {
+    let page = "from pathlib import Path\n\n\ndef test_page() -> None:\n    assert \"Hello\" in Path(\"page.html\").read_text()\n";
+    let repo = project(
+        "py-two-manifests",
+        &[
+            ("test_page.py", page),
+            ("page.html", "Hello\n"),
+            ("package.json", "{\"private\": true}\n"),
+            ("web/package.json", "{\"private\": true}\n"),
+            ("web/page.html", "Hello\n"),
+        ],
+    )?;
+    write(&repo.root, "page.html", "Bye\n")?;
+    has(&verify(&repo, 1)?, &["test_page.py:4 test-failed"]);
+    write(&repo.root, "page.html", "Hello\n")?;
+    write(&repo.root, "web/page.html", "Bye\n")?;
+    let said = verify(&repo, 0)?;
+    assert!(!said.contains("py-test"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn settings_of_a_tool_and_steps_of_a_migration_need_no_python_test_and_own_code_beside_them_does()
+-> Tested {
+    let repo = project("py-tools", &[])?;
+    let own = "def workers() -> int:\n    return 2\n";
+    for file in ["noxfile.py", "docs/source/conf.py", "gunicorn.conf.py"] {
+        judge(&repo, file, own, None)?;
+    }
+    judge(&repo, "app/conf.py", own, Some("app/conf.py:1 not-covered"))?;
+    let alembic = "\"\"\"Add a table.\"\"\"\n\nfrom alembic import op\n\nrevision: str = \"1\"\ndown_revision = None\n\n\ndef upgrade() -> None:\n    op.execute(\"create table a (b int)\")\n\n\ndef downgrade() -> None:\n    op.execute(\"drop table a\")\n";
+    let step = "alembic/versions/1_add.py";
+    judge(&repo, step, alembic, None)?;
+    let with_own = format!("{alembic}\n\n{own}");
+    judge(
+        &repo,
+        step,
+        &with_own,
+        Some("alembic/versions/1_add.py:17 not-covered"),
+    )?;
+    let django = "from django.db import migrations\n\n\nclass Migration(migrations.Migration):\n    operations = [migrations.RunSQL(\"select 1\")]\n";
+    judge(&repo, "shop/migrations/0001_add.py", django, None)?;
+    let with_own = format!("{own}\n\n{django}");
+    judge(
+        &repo,
+        "shop/migrations/0001_add.py",
+        &with_own,
+        Some("0001_add.py:1 not-covered"),
+    )?;
+    judge(
+        &repo,
+        "shop/other/0001_add.py",
+        django,
+        Some("0001_add.py:1 not-covered"),
+    )
+}
+
+#[test]
+fn a_python_file_with_types_only_needs_no_test_and_one_that_does_something_does() -> Tested {
+    let repo = project("py-types-only", &[])?;
+    let types = "\"\"\"Types.\"\"\"\n\nfrom __future__ import annotations\n\nfrom dataclasses import dataclass\nfrom typing import Literal, Protocol, TypedDict, TypeVar\n\nT = TypeVar(\"T\")\nMode = Literal[\"a\", \"b\"]\nKey = int | str | None\nRows = dict[str, int]\n\n\nclass Order(TypedDict, total=False):\n    \"\"\"One.\"\"\"\n\n    a: int\n\n\n@dataclass(frozen=True)\nclass Place:\n    line: int\n\n\nclass Reader(Protocol):\n    def read(self) -> str: ...\n";
+    judge(&repo, "kinds.py", types, None)?;
+    for more in [
+        "LIMIT = 5\n",
+        "NAMES = LIST[0]\n",
+        "class Shop:\n    size = compute()\n",
+        "def one() -> int:\n    return 1\n",
+        "print(1)\n",
+        "@register\nclass Hook:\n    name: str\n",
+    ] {
+        judge(
+            &repo,
+            "kinds.py",
+            &format!("{types}\n\n{more}"),
+            Some("kinds.py:"),
+        )?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_moved_python_file_owes_a_test_for_its_new_lines_only() -> Tested {
+    let tool = "import sys\n\n\ndef main() -> int:\n    return len(sys.argv)\n";
+    let repo = project("py-moved", &[("tool.py", tool)])?;
+    git(&repo.root, &["mv", "tool.py", "tool_two.py"])?;
+    let said = verify(&repo, 0)?;
+    assert!(!said.contains("not-covered"), "{said}");
+    fs::remove_dir_all(&repo.records)?;
+    repo.append("tool_two.py", "\n\ndef more() -> int:\n    return 1\n")?;
+    let said = verify(&repo, 1)?;
+    has(&said, &["tool_two.py:8 not-covered"]);
+    assert!(!said.contains("tool_two.py:1 "), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_line_that_runs_in_a_worker_process_counts_as_reached() -> Tested {
+    let repo = project("py-workers", &[])?;
+    let work = "from concurrent.futures import ProcessPoolExecutor\nfrom multiprocessing import Pool\n\n\ndef square(one: int) -> int:\n    return one * one\n\n\ndef cube(one: int) -> int:\n    return one * one * one\n\n\ndef never(one: int) -> int:\n    return one\n\n\ndef all_of(many: list[int]) -> list[int]:\n    with ProcessPoolExecutor(2) as pool:\n        squares = list(pool.map(square, many))\n    with Pool(2) as pool:\n        return squares + pool.map(cube, many)\n";
+    let test = "from work import all_of\n\n\ndef test_all_of() -> None:\n    assert all_of([1, 2]) == [1, 4, 1, 8]\n";
+    write(&repo.root, "work.py", work)?;
+    write(&repo.root, "test_work.py", test)?;
+    let said = verify(&repo, 1)?;
+    has(&said, &["work.py:14 not-covered"]);
+    assert_eq!(said.matches("not-covered").count(), 1, "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_name_with_signs_of_a_pattern_has_its_own_cover() -> Tested {
+    let repo = project("py-signs", &[])?;
+    write(
+        &repo.root,
+        "api/[slug].py",
+        "def one() -> int:\n    return 1\n\n\ndef two() -> int:\n    return 2\n",
+    )?;
+    let test = "import runpy\n\n\ndef test_one() -> None:\n    assert runpy.run_path(\"api/[slug].py\")[\"one\"]() == 1\n";
+    write(&repo.root, "test_api.py", test)?;
+    let said = verify(&repo, 1)?;
+    has(&said, &["api/[slug].py:6 not-covered: no test reaches"]);
+    assert_eq!(said.matches("not-covered").count(), 1, "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_script_outside_the_named_test_folders_is_not_started_and_a_test_there_is() -> Tested {
+    let settings = "[pytest]\ntestpaths = tests\npythonpath = .\n";
+    let script = "from pathlib import Path\n\nPath(\"sent\").write_text(\"mail\")\n";
+    let repo = project(
+        "py-script",
+        &[
+            ("pytest.ini", settings),
+            ("tests/test_more.py", TEST),
+            ("scripts/test_email.py", script),
+        ],
+    )?;
+    repo.append("money.py", "\n\nRATE = 2\n")?;
+    verify(&repo, 0)?;
+    assert!(!repo.root.join("sent").exists());
+    fs::remove_dir_all(&repo.records)?;
+    write(
+        &repo.root,
+        "scripts/test_email.py",
+        &format!("{script}# More.\n"),
+    )?;
+    let heard = repo.run("check")?;
+    has(&text(&heard.stdout), &["not judged by tests: Python"]);
+    let fails = "def test_two() -> None:\n    assert False\n";
+    write(&repo.root, "scripts/test_two.py", fails)?;
+    has(&verify(&repo, 1)?, &["scripts/test_two.py:1 test-failed"]);
+    assert!(!repo.root.join("sent").exists());
+    Ok(())
+}
+
+#[test]
+fn a_test_class_that_pytest_does_not_collect_is_a_finding_and_a_shared_one_is_none() -> Tested {
+    let class = |name: &str, more: &str| {
+        format!("class {name}:\n    def test_two(self) -> None:\n        assert True\n{more}")
+    };
+    let repo = project("py-classes", &[])?;
+    let file = "test_cart.py";
+    judge(&repo, file, &class("TestCart", ""), None)?;
+    let used = "\n\nclass TestMore(CartTests):\n    extra = 1\n";
+    judge(&repo, file, &class("CartTests", used), None)?;
+    let one = "\n\ndef test_one() -> None:\n    assert True\n";
+    judge(&repo, file, &class("CartBaseTests", one), None)?;
+    judge(&repo, file, &class("FakeClient", one), None)?;
+    let wanted = "test_cart.py:2 test-left-out: CartTests is no test class for pytest";
+    judge(&repo, file, &class("CartTests", one), Some(wanted))
+}
+
+#[test]
+fn a_plug_in_that_the_project_switches_off_does_not_break_the_python_tests() -> Tested {
+    let site = fs::read_dir(Path::new(INSTALLED).join("lib"))?
+        .next()
+        .ok_or("no lib")??
+        .file_name();
+    let site = format!(
+        ".venv/lib/{}/site-packages",
+        site.to_str().ok_or("no text")?
+    );
+    let xdist = "def pytest_addoption(parser):\n    parser.addoption(\"--numprocesses\", default=\"4\")\n\n\ndef pytest_configure(config):\n    assert config.option.numprocesses == \"0\"\n";
+    let randomly = "def pytest_addoption(parser):\n    parser.addoption(\"--randomly-seed\")\n    parser.addoption(\"--keep\", dest=\"randomly_reorganize\", action=\"store_false\")\n\n\ndef pytest_collection_modifyitems(config, items):\n    if config.option.randomly_reorganize:\n        items.reverse()\n";
+    let order = "SEEN = []\n\n\ndef test_first() -> None:\n    SEEN.append(1)\n\n\ndef test_second() -> None:\n    assert SEEN == [1]\n";
+    let repo = project("py-plug-ins", &[("test_order.py", order)])?;
+    for (name, module, text) in [
+        ("xdist", "xdist", xdist),
+        ("randomly", "pytest_randomly", randomly),
+    ] {
+        write(&repo.root, &format!("{site}/{module}/__init__.py"), text)?;
+        let info = format!("{site}/{module}-1.dist-info");
+        let start = format!("[pytest11]\n{name} = {module}\n");
+        write(&repo.root, &format!("{info}/entry_points.txt"), &start)?;
+        let about = format!("Metadata-Version: 2.1\nName: {module}\nVersion: 1\n");
+        write(&repo.root, &format!("{info}/METADATA"), &about)?;
+    }
+    for options in ["-ra", "--randomly-seed=1", "-p no:xdist", "-p no:randomly"] {
+        let text = format!("[pytest]\naddopts = {options}\n");
+        write(&repo.root, "pytest.ini", &text)?;
+        has(&verify(&repo, 0)?, &["(1 jobs)"]);
+    }
+    Ok(())
+}

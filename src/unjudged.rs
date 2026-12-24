@@ -265,7 +265,9 @@ pub(crate) fn broken(files: &[String]) -> Option<String> {
 }
 
 fn judged(root: &Path, files: &[&str]) -> &'static str {
-    let is_ruled = files.iter().any(|path| own_rules::is_ruled(root, path));
+    let is_ruled = files
+        .iter()
+        .any(|path| own_rules::is_ruled(root, path) || languages::is_shell(root, path));
     if is_ruled { NO_TYPES_OR_TESTS } else { NO_JOB }
 }
 

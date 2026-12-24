@@ -99,7 +99,14 @@ fn is_of_machine(root: &Path, one: &Comment, named: &str) -> Result<bool, CheckE
     let text = text_of(root, script).unwrap_or_default();
     let line = text.lines().nth(one.line.saturating_sub(1) as usize);
     // ShellCheck tells the rest of the path only.
-    if line.is_some_and(|line| line.contains("$HOME/") || line.contains("${HOME}/")) {
+    let rest = named.trim_start_matches("./").trim_start_matches('/');
+    let is_at_home = |line: &str| {
+        let mut after = ["$HOME", "${HOME}"]
+            .into_iter()
+            .flat_map(|home| line.split(home).skip(1));
+        after.any(|after| after.trim_start_matches(['"', '/']).starts_with(rest))
+    };
+    if line.is_some_and(is_at_home) {
         return Ok(true);
     }
     let folder = Path::new(script).parent().unwrap_or(Path::new(""));

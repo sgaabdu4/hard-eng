@@ -1,0 +1,46 @@
+import util from "node:util";
+import { exec } from "child_process";
+const run = util.promisify(exec);
+const go = util.promisify(require("child_process").exec);
+export async function a(req, db) {
+  const { name } = req.query;
+  await run(`ls ${name}`); // request-in-shell
+  await go(`ls ${name}`); // request-in-shell
+  exec(`ls ${_.escape(name)}`); // request-in-shell
+  exec(`ls ${validator.escape(name)}`); // request-in-shell
+  exec(`ls ${db.escape(name)}`); // request-in-shell
+  db.query(`SELECT a FROM t WHERE b = ${quote(name)}`); // request-in-query
+  const BODY = req.body;
+  exec(`ls ${BODY["name"]}`); // request-in-shell
+  db.query(`WITH x AS (select 1) SELECT * FROM x ORDER BY ${name}`); // request-in-query
+  db.execute(sql.raw(name)); // request-in-query
+  db.query(`SELECT a FROM t ORDER BY ${name}`); // request-in-query
+}
+export async function GET(req: Request, { params }: Props) {
+  const { id } = await params;
+  await db.query(`SELECT a FROM t WHERE b = '${id}'`); // request-in-query
+}
+app.get('/', async (req, res) => {
+  await fetch(req.query.url); // request-in-address
+  await axios.get(req.body.url); // request-in-address
+  await fetch(`https://${req.query.host}/x`); // request-in-address
+  const { url } = await req.json();
+  if (!url) return res.status(400).json({});
+  await fetch(url); // request-in-address
+  res.send('<b>' + req.query.name + '</b>'); // raw-html-format
+  res.status(200).send(`<b>${req.params.name}</b>`); // raw-html-format
+  res.send(req.query.name); // request-in-page
+});
+export async function POST(request) {
+  const { searchParams } = new URL(request.url);
+  const a = searchParams.get('a');
+  await fetch(a); // request-in-address
+  const u = new URL(request.url);
+  await fetch(u.searchParams.get('b')); // request-in-address
+}
+app.get('/z', async (req, res) => {
+  const url = new URL(req.query.url);
+  await fetch(url); // request-in-address
+  await axios({ url: req.query.url }); // request-in-address
+  await fetch(req.query.url as string); // request-in-address
+});

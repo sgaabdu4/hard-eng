@@ -59,7 +59,7 @@ fn copy(root: &Path, place: &Path, path: &str, text: &str) -> Result<(), CheckEr
         .iter()
         .filter_map(|key| action.pointer(&format!("/runs/{key}"))?.as_str());
     for file in named.filter_map(|name| beside(folder, name)) {
-        if git::is_project_file(root, &file) {
+        if git::is_project_file(root, &file) && !git::is_ignored(root, Path::new(&file))? {
             write(&place.join(file), "")?;
         }
     }
@@ -88,9 +88,12 @@ fn workflow(path: &str, action: &Value) -> String {
         .keys()
         .map(|name| (name.clone(), json!({ "type": "string" })))
         .collect();
+    // An old input keeps its name for old callers, and a new one must not use it.
+    let is_new = |(_, input): &(&String, &Value)| input.get("deprecationMessage").is_none();
     let given: Map<String, Value> = inputs
-        .keys()
-        .map(|name| (name.clone(), json!("a")))
+        .iter()
+        .filter(is_new)
+        .map(|(name, _)| (name.clone(), json!("a")))
         .collect();
     let outputs: Map<String, Value> = table(action.get("outputs"))
         .into_iter()
@@ -165,6 +168,22 @@ fn without_shell(action: &Value) -> Vec<usize> {
         .collect()
 }
 
+/// GitHub gives an action no secrets. The workflow that stands for it here has them, so actionlint says nothing.
+fn with_secrets(text: &str) -> Vec<u32> {
+    let names = |line: &str| {
+        let mut inside = line.split("${{").skip(1);
+        inside.any(|rest| {
+            let inner = rest.split("}}").next().unwrap_or(rest);
+            let mut words = inner.split(|c: char| !(c.is_alphanumeric() || "_-.'".contains(c)));
+            words.any(|word| word == "secrets" || word.starts_with("secrets."))
+        })
+    };
+    let code = text.lines().zip(1..);
+    code.filter(|(line, _)| !line.trim_start().starts_with('#') && names(line))
+        .map(|(_, number)| number)
+        .collect()
+}
+
 /// The findings of the changed actions.
 pub(super) fn lint(
     run: &Run<'_>,
@@ -194,6 +213,14 @@ pub(super) fn lint(
             rule: Some(SYNTAX.to_owned()),
             message: Some(
                 "a step of an action with run needs its own shell, such as shell: bash".to_owned(),
+            ),
+        }));
+        silent.extend(with_secrets(&text).into_iter().map(|line| Location {
+            file: (*path).clone(),
+            line: Some(line),
+            rule: Some("expression".to_owned()),
+            message: Some(
+                "an action has no secrets. Take the value as an input of the action".to_owned(),
             ),
         }));
         own.push((file, *path, at));

@@ -1,0 +1,285 @@
+//! Which lines of a Python file need a test: not a comment, not the settings of a tool, not a step of a database migration.
+
+use super::python::is_source;
+use super::{is_generated, text_of};
+use crate::git::{self, TreeHasher};
+use crate::work::{CheckError, Loaded};
+use ast_grep_core::AstGrep;
+use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_language::SupportLang;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Only its tool reads such a file.
+const TOOL_SETTINGS: [&str; 5] = [
+    "conftest.py",
+    "noxfile.py",
+    "setup.py",
+    "hatch_build.py",
+    "gunicorn.conf.py",
+];
+/// Sphinx reads `conf.py` in one of these folders.
+const DOCUMENTS: [&str; 3] = ["doc", "docs", "documentation"];
+/// Each makes a name for a type and does nothing else.
+const TYPE_MAKERS: [&str; 5] = [
+    "NewType",
+    "ParamSpec",
+    "TypeAliasType",
+    "TypeVar",
+    "TypeVarTuple",
+];
+/// A decorator that adds no code of the project to a class or a function.
+const TYPE_MARKS: [&str; 5] = [
+    "abstractmethod",
+    "final",
+    "overload",
+    "property",
+    "runtime_checkable",
+];
+
+type Node<'r> = ast_grep_core::Node<'r, StrDoc<SupportLang>>;
+
+fn name_of(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
+
+pub(super) fn is_test_file(path: &str) -> bool {
+    let stem = name_of(path).strip_suffix(".py");
+    stem.is_some_and(|stem| stem.starts_with("test_") || stem.ends_with("_test"))
+}
+
+/// A script with the name of a test, such as `scripts/test_email.py`, that the settings of pytest leave out. pytest never starts it, and starting it can do anything.
+pub(super) fn is_script(root: &Path, folder: &str, places: &[String], path: &str) -> bool {
+    let rest = Path::new(path).strip_prefix(folder);
+    let is_inside = |rest: &Path| {
+        let mut places = places.iter();
+        places.any(|one| rest.starts_with(one.trim_start_matches("./")) || one.contains('*'))
+    };
+    !places.is_empty() && !rest.is_ok_and(is_inside) && !has_test(root, path)
+}
+
+fn has_test(root: &Path, path: &str) -> bool {
+    let Some(text) = text_of(root, path) else {
+        return true;
+    };
+    let tree = AstGrep::new(text, SupportLang::Python);
+    let is_test =
+        |name: &str| name.to_ascii_lowercase().starts_with("test") || name.ends_with("Test");
+    let names = |one: &Node<'_>, field: &str| {
+        one.field(field)
+            .is_some_and(|name| is_test(&last_word(&name)))
+    };
+    tree.root().dfs().any(|one| match one.kind().as_ref() {
+        "function_definition" | "class_definition" => names(&one, "name"),
+        "wildcard_import" => true,
+        "import_from_statement" => one.field_children("name").any(|name| is_test(&name.text())),
+        _ => false,
+    })
+}
+
+/// The settings of a tool, as `eslint.config.js` in JavaScript.
+pub(super) fn is_settings(path: &str) -> bool {
+    let mut folders = path.split('/').rev().skip(1);
+    TOOL_SETTINGS.contains(&name_of(path))
+        || name_of(path) == "conf.py" && folders.any(|one| DOCUMENTS.contains(&one))
+}
+
+/// A test must reach the lines of this file.
+pub(super) fn is_code(root: &Path, path: &str) -> bool {
+    path.ends_with(".py") && !is_test_file(path) && !is_settings(path) && !is_generated(root, path)
+}
+
+/// The tool whose program runs the steps of this file, by the place of the file and by its own names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Migration {
+    Alembic,
+    Django,
+}
+
+fn migration_of(path: &str, root: &Node<'_>) -> Option<Migration> {
+    let folder = path.rsplit('/').nth(1)?;
+    let sets = |name: &str| {
+        root.children()
+            .filter_map(|one| one.child(0))
+            .filter(|one| one.kind() == "assignment")
+            .any(|one| one.field("left").is_some_and(|left| left.text() == name))
+    };
+    let is_migration = |one: Node<'_>| {
+        one.field("name")
+            .is_some_and(|name| name.text() == "Migration")
+    };
+    if sets("revision") && sets("down_revision") {
+        return Some(Migration::Alembic);
+    }
+    (folder == "migrations" && root.children().any(is_migration)).then_some(Migration::Django)
+}
+
+/// The tool itself runs these parts of a migration. The other functions of the file are code like each other.
+fn is_step(migration: Migration, node: &Node<'_>) -> bool {
+    let definition = node.field("definition");
+    let own = definition.as_ref().unwrap_or(node);
+    let Some(name) = own.field("name").filter(|_| is_definition(own)) else {
+        return true;
+    };
+    match migration {
+        Migration::Alembic => ["upgrade", "downgrade"].contains(&name.text().as_ref()),
+        Migration::Django => name.text() == "Migration",
+    }
+}
+
+fn is_definition(node: &Node<'_>) -> bool {
+    ["class_definition", "function_definition"].contains(&node.kind().as_ref())
+}
+
+pub(super) struct Code {
+    /// Each line with code, and the line on which its statement starts. A comment and a text of its own are no code.
+    pub(super) lines: BTreeMap<u32, u32>,
+    /// The file only names types, so nothing in it can run wrong.
+    pub(super) has_only_types: bool,
+    /// No test is asked for its steps.
+    pub(super) is_migration: bool,
+}
+
+fn add(node: &Node<'_>, start: u32, lines: &mut BTreeMap<u32, u32>) {
+    let kind = node.kind();
+    let is_text =
+        kind == "expression_statement" && node.children().all(|child| child.kind() == "string");
+    if kind == "comment" || is_text {
+        return;
+    }
+    let number = |line: usize| u32::try_from(line + 1).unwrap_or(u32::MAX);
+    let first = number(node.start_pos().line());
+    let start = if kind.ends_with("_statement") || kind.ends_with("_definition") {
+        first
+    } else {
+        start
+    };
+    if node.is_leaf() {
+        for line in first..=number(node.end_pos().line()) {
+            lines.entry(line).or_insert(start);
+        }
+    }
+    for child in node.children() {
+        add(&child, start, lines);
+    }
+}
+
+pub(super) fn code_of(root: &Path, path: &str) -> Option<Code> {
+    let tree = AstGrep::new(text_of(root, path)?, SupportLang::Python);
+    let top = tree.root();
+    let migration = migration_of(path, &top);
+    let mut lines = BTreeMap::new();
+    let owed = |one: &Node<'_>| migration.is_none_or(|migration| !is_step(migration, one));
+    for child in top.children().filter(owed) {
+        add(&child, 1, &mut lines);
+    }
+    Some(Code {
+        lines,
+        has_only_types: top.children().all(|one| is_type(&one)),
+        is_migration: migration.is_some(),
+    })
+}
+
+/// The last word of `typing.TypeVar`.
+fn last_word(node: &Node<'_>) -> String {
+    let text = node.text();
+    text.rsplit('.').next().unwrap_or_default().to_owned()
+}
+
+/// The right side of `Name = ...` names a type: `int | None`, `dict[str, int]`, `TypeVar("T")`.
+fn makes_type(node: &Node<'_>) -> bool {
+    match node.kind().as_ref() {
+        "binary_operator" => {
+            let sides = [node.field("left"), node.field("right")];
+            node.field("operator").is_some_and(|one| one.text() == "|")
+                && sides.into_iter().flatten().all(|one| makes_type(&one))
+        }
+        "none" => true,
+        "identifier" | "attribute" => {
+            let name = last_word(node);
+            let is_class = name.starts_with(|first: char| first.is_ascii_uppercase())
+                && name.contains(|one: char| one.is_ascii_lowercase());
+            is_class || ["bool", "bytes", "float", "int", "object", "str"].contains(&name.as_str())
+        }
+        "subscript" => node.field("value").is_some_and(|value| {
+            let holders = ["dict", "frozenset", "list", "set", "tuple", "type"];
+            makes_type(&value) || holders.contains(&value.text().as_ref())
+        }),
+        "call" => node
+            .field("function")
+            .is_some_and(|name| TYPE_MAKERS.contains(&last_word(&name).as_str())),
+        _ => false,
+    }
+}
+
+fn is_body_of_types(node: &Node<'_>) -> bool {
+    node.field("body")
+        .is_some_and(|body| body.children().all(|one| is_type(&one)))
+}
+
+/// The statement does nothing but name a type.
+fn is_type(node: &Node<'_>) -> bool {
+    match node.kind().as_ref() {
+        "comment"
+        | "import_statement"
+        | "import_from_statement"
+        | "future_import_statement"
+        | "pass_statement"
+        | "type_alias_statement" => true,
+        "expression_statement" => node.children().all(|one| match one.kind().as_ref() {
+            "string" | "ellipsis" => true,
+            "assignment" => one.field("right").is_none_or(|right| makes_type(&right)),
+            _ => false,
+        }),
+        "if_statement" => {
+            let is_checking = |one: Node<'_>| last_word(&one) == "TYPE_CHECKING";
+            node.field("condition").is_some_and(is_checking) && node.field("alternative").is_none()
+        }
+        "class_definition" => is_body_of_types(node),
+        "function_definition" => node.field("body").is_some_and(|body| {
+            let is_empty = |one: Node<'_>| {
+                one.kind() == "pass_statement"
+                    || one.kind() == "comment"
+                    || one.kind() == "expression_statement"
+                        && one
+                            .children()
+                            .all(|part| ["string", "ellipsis"].contains(&part.kind().as_ref()))
+            };
+            body.children().all(is_empty)
+        }),
+        "decorated_definition" => {
+            let is_mark = |one: &Node<'_>| {
+                let name = one.child(1).map(|name| last_word(&name));
+                let is_data = one.text().trim_start_matches('@').starts_with("dataclass");
+                is_data || name.is_some_and(|name| TYPE_MARKS.contains(&name.as_str()))
+            };
+            node.children()
+                .filter(|one| one.kind() == "decorator")
+                .all(|one| is_mark(&one))
+                && node.field("definition").is_some_and(|one| is_type(&one))
+        }
+        _ => false,
+    }
+}
+
+/// The lines that are new in each file that came from another path. A move alone owes no test.
+pub(super) fn moved(
+    loaded: &Loaded,
+    files: &[String],
+) -> Result<BTreeMap<String, BTreeSet<u32>>, CheckError> {
+    let is_new = |path: &&String| !loaded.base_files.contains(path);
+    let new: BTreeSet<&str> = files.iter().filter(is_new).map(String::as_str).collect();
+    let has_left = |change: &git::Change| change.deleted && is_source(&change.path);
+    if new.is_empty() || !loaded.changes.iter().any(has_left) {
+        return Ok(BTreeMap::new());
+    }
+    let tree = TreeHasher::new(&loaded.root).hash()?;
+    let from = git::renamed(&loaded.root, &loaded.base, &tree, &new)?;
+    Ok(from
+        .into_iter()
+        .filter_map(|(file, (_, before))| {
+            let lines = git::inserted_lines(&before?, &text_of(&loaded.root, &file)?);
+            Some((file, lines))
+        })
+        .collect())
+}

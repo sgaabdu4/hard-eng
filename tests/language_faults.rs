@@ -137,6 +137,13 @@ fn a_module_that_only_the_type_checker_has_is_no_installed_one() -> Tested {
             .1
             .contains("missing-import")
     );
+    for other in [
+        "if TYPE_CHECKING:\n    pass\nelse:\n    from typing_extensions import Buffer\n",
+        "if not TYPE_CHECKING:\n    from typing_extensions import Buffer\n",
+    ] {
+        let text = format!("from typing import TYPE_CHECKING\n\n{other}\nprint(Buffer)\n");
+        stops(&repo, "app.py", &text, "missing-import: typing_extensions")?;
+    }
     write(&repo.root, &format!("{SITE}/typing_extensions.py"), "")?;
     assert!(
         !of_file(&repo, "app.py", import)?
@@ -290,6 +297,11 @@ fn an_ordinary_workflow_passes_and_an_old_one_stops_no_other() -> Tested {
     ] {
         passes(&repo, file, &format!("{head}{rest}"))?;
     }
+    let run = "    steps:\n      - run: echo hi\n";
+    for wide in ["permissions: write-all", "permissions:\n  contents: write"] {
+        let text = format!("{head}{run}").replace("permissions: {}", wide);
+        stops(&repo, file, &text, "excessive-permissions")?;
+    }
     let step = "    steps:\n      - run: echo \"${{ github.event.issue.title }}\"\n";
     stops(
         &repo,
@@ -343,6 +355,13 @@ fn an_action_that_cannot_run_is_a_finding_at_its_step() -> Tested {
     ] {
         stops(&repo, file, &steps(step), wanted)?;
     }
+    let old = "    deprecationMessage: Use whom\n";
+    let text = steps("run: echo one\n      shell: bash");
+    passes(&repo, file, &text.replace("Who\n", &format!("Who\n{old}")))?;
+    let secret =
+        "run: echo \"$KEY\"\n      shell: bash\n      env:\n        KEY: ${{ secrets.KEY }}";
+    let wanted = "action.yml:19 expression: an action has no secrets";
+    stops(&repo, file, &steps(secret), wanted)?;
     let script = |using: &str, main: &str| {
         format!("name: A\ndescription: A\nruns:\n  using: {using}\n  main: {main}\n")
     };
@@ -352,6 +371,14 @@ fn an_action_that_cannot_run_is_a_finding_at_its_step() -> Tested {
         file,
         &script("node24", "run.js"),
         "action.yml:3 action: file \"run.js\" does not exist",
+    )?;
+    write(&repo.root, "tools/.gitignore", "made.js\n")?;
+    write(&repo.root, "tools/made.js", "")?;
+    stops(
+        &repo,
+        file,
+        &script("node24", "../../../tools/made.js"),
+        "made.js\" does not exist",
     )?;
     stops(
         &repo,
@@ -398,6 +425,8 @@ fn a_script_is_known_by_its_first_line_and_a_shell_that_nobody_reads_is_named() 
             "#!/bin/bash\nrm $1\n",
             &format!("{file}:2 SC2086"),
         )?;
+        let heard = passes(&repo, file, "#!/bin/bash\necho one\n")?;
+        has(&heard, &["not judged by types or tests: Shell"]);
     }
     for (file, first) in [
         ("setup.sh", "#!/bin/zsh"),
@@ -431,6 +460,8 @@ fn a_file_of_one_machine_that_a_script_reads_changes_no_answer() -> Tested {
     fs::remove_file(repo.root.join(".env"))?;
     passes(&repo, "run.sh", &script(". \"$HOME/.nvm/nvm.sh\""))?;
     passes(&repo, "run.sh", &script(". /etc/os-release-of-another"))?;
+    let line = "cd \"$HOME/x\" && source ./none.sh";
+    stops(&repo, "run.sh", &script(line), "run.sh:3 SC1091")?;
     stops(
         &repo,
         "run.sh",

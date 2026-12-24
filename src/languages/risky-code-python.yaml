@@ -1,0 +1,160 @@
+rules:
+  - id: request-in-shell
+    message: >-
+      A value of a request reaches a shell, so the sender can run commands. Start the program with a list
+      of words and no shell, such as `subprocess.run(["ping", host])`, and give the value as one word.
+    severity: ERROR
+    languages: [python]
+    mode: taint
+    pattern-sources: &request
+      - pattern-either:
+          - pattern: flask.request.args
+          - pattern: flask.request.form
+          - pattern: flask.request.values
+          - pattern: flask.request.json
+          - pattern: flask.request.get_json(...)
+          - pattern: flask.request.headers
+          - pattern: flask.request.cookies
+      - patterns:
+          - pattern-either:
+              - pattern: request.query_params
+              - pattern: request.path_params
+              - pattern: request.json()
+              - pattern: request.form()
+          - pattern-not: flask.request.$ANY
+          - pattern-not: flask.request.$ANY(...)
+      - patterns:
+          - pattern-either:
+              - pattern-inside: |
+                  @$APP.$METHOD(...)
+                  def $NAME(..., $ARG: $TYPE, ...): ...
+              - pattern-inside: |
+                  @$APP.$METHOD(...)
+                  def $NAME(..., $ARG: $TYPE = $FIRST, ...): ...
+              - pattern-inside: |
+                  @$APP.$METHOD(...)
+                  async def $NAME(..., $ARG: $TYPE, ...): ...
+              - pattern-inside: |
+                  @$APP.$METHOD(...)
+                  async def $NAME(..., $ARG: $TYPE = $FIRST, ...): ...
+          - pattern-not-inside: |
+              def $NAME(..., $ARG: $TYPE = Depends(...), ...): ...
+          - pattern-not-inside: |
+              async def $NAME(..., $ARG: $TYPE = Depends(...), ...): ...
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: ^(get|post|put|patch|delete|api_route|route|websocket)$
+          - metavariable-regex:
+              metavariable: $TYPE
+              regex: ^(str|str *\| *None|(typing\.)?Optional\[str\]|(typing\.)?Annotated\[str(?!.*Depends).*)$
+          - pattern: $ARG
+    pattern-sanitizers: &cleaner
+      - pattern: int(...)
+      - pattern: float(...)
+      - pattern: uuid.UUID(...)
+      - pattern: shlex.quote(...)
+      - pattern: html.escape(...)
+      - pattern: markupsafe.escape(...)
+      - pattern: flask.escape(...)
+      - pattern: flask.url_for(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $LIST[...]
+              - pattern: $LIST.get(...)
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^[A-Z][A-Z0-9_]*$
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: asyncio.create_subprocess_shell($CMD, ...)
+              - pattern: os.system($CMD)
+              - pattern: os.popen($CMD, ...)
+              - pattern: subprocess.$RUN($CMD, ..., shell=True, ...)
+              - pattern: subprocess.getoutput($CMD, ...)
+          - focus-metavariable: $CMD
+      - patterns:
+          - pattern-either:
+              - pattern: subprocess.$RUN(["$SHELL", "$FLAG", $CMD, ...], ...)
+              - pattern: asyncio.create_subprocess_exec("$SHELL", "$FLAG", $CMD, ...)
+          - metavariable-regex:
+              metavariable: $SHELL
+              regex: ^(.*/)?(ba|z|da|k)?sh$
+          - metavariable-regex:
+              metavariable: $FLAG
+              regex: ^-[a-z]*c$
+          - focus-metavariable: $CMD
+
+  - id: request-in-redirect
+    message: >-
+      A value of a request is the address of the redirect, so a link to this site can lead to a copy of it.
+      Start the address with `/` and a fixed word, or give the value to a function that checks it in an `if`
+      before this line.
+    severity: ERROR
+    languages: [python]
+    mode: taint
+    pattern-sources: *request
+    pattern-sanitizers:
+      - pattern: flask.url_for(...)
+      - pattern: int(...)
+      - pattern: uuid.UUID(...)
+      - patterns:
+          - pattern-either:
+              - pattern: $LIST[...]
+              - pattern: $LIST.get(...)
+          - metavariable-regex:
+              metavariable: $LIST
+              regex: ^[A-Z][A-Z0-9_]*$
+      - patterns:
+          - pattern-either:
+              - pattern: f"..."
+              - pattern: $START + $REST
+              - pattern: $START.format(...)
+              - pattern: $START % $REST
+          - pattern: $TEXT
+          - metavariable-regex:
+              metavariable: $TEXT
+              regex: ^(f?["'](/[^/{%"']|https?://[^/{%"']+/)|(f["']\{)?(settings\.|config\.|self\.|[A-Z][A-Z0-9_]*\b|\w*(base|origin)\w*))
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: flask.redirect($URL, ...)
+              - pattern: fastapi.responses.RedirectResponse($URL, ...)
+              - pattern: fastapi.responses.RedirectResponse(..., url=$URL, ...)
+              - pattern: starlette.responses.RedirectResponse($URL, ...)
+              - pattern: starlette.responses.RedirectResponse(..., url=$URL, ...)
+          - focus-metavariable: $URL
+          - pattern-not-inside: |
+              if <... $CHECK(..., $URL, ...) ...>:
+                  ...
+              ...
+          - pattern-not-inside: |
+              if <... $URL not in $LIST ...>:
+                  ...
+              ...
+          - pattern-not-inside: |
+              if <... $CHECK(..., $URL, ...) ...>:
+                  ...
+          - pattern-not-inside: |
+              if <... $URL in $LIST ...>:
+                  ...
+
+  - id: request-in-page
+    message: >-
+      A value of a request is written into a page as HTML, so a link can carry a script into it. Give the
+      value to a template that escapes it, or to `html.escape` first.
+    severity: ERROR
+    languages: [python]
+    mode: taint
+    options:
+      taint_assume_safe_functions: true
+    pattern-sources: *request
+    pattern-sanitizers: *cleaner
+    pattern-sinks:
+      - patterns:
+          - pattern-either:
+              - pattern: fastapi.responses.HTMLResponse($TEXT, ...)
+              - pattern: fastapi.responses.HTMLResponse(..., content=$TEXT, ...)
+              - pattern: starlette.responses.HTMLResponse($TEXT, ...)
+              - pattern: starlette.responses.HTMLResponse(..., content=$TEXT, ...)
+          - focus-metavariable: $TEXT
