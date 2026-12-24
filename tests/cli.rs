@@ -161,6 +161,17 @@ fn unknown_argument_exits_with_the_usage_code() -> Result<(), Box<dyn Error>> {
 }
 
 #[test]
+fn the_usage_names_the_commands_for_a_whole_project() -> Result<(), Box<dyn Error>> {
+    let out = command::program()?.output()?;
+    let usage = String::from_utf8(out.stderr)?;
+    for name in ["whole", "setup"] {
+        let form = format!(" | {name} [--root <dir>] [--records <dir>]");
+        assert!(usage.contains(&form), "{usage}");
+    }
+    Ok(())
+}
+
+#[test]
 fn tools_path_of_a_tool_that_is_not_installed_names_the_install_command()
 -> Result<(), Box<dyn Error>> {
     let data = scratch::scratch("cli-tools-path")?;
