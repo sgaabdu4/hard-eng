@@ -1515,6 +1515,96 @@ fn a_check_that_cannot_go_on_still_prints_the_findings_it_has() -> Tested {
     Ok(())
 }
 
+const OUT_OF_TIME: &str =
+    "hard-eng check did not finish in 10 seconds, so nothing is known about this turn end.";
+const NOT_AGAIN: &str = "hard-eng check did not finish in 10 seconds at an earlier turn end with these files, so it was not started again. This is not a pass.";
+
+/// A Dart app whose analyzer notes each start and does not end until the flag file exists.
+fn slow_app(name: &str) -> Result<(PathBuf, Session, PathBuf, PathBuf), Box<dyn Error>> {
+    let top = scratch(&format!("{name}-marks"))?;
+    let (ran, flag) = (top.join("ran"), top.join("flag"));
+    let word = hard_eng::git::shell_word;
+    let slow = format!(
+        "#!/bin/sh\necho ran >> {}\ntest -e {} && {{ echo '{{\"version\":1,\"diagnostics\":[]}}'; exit 0; }}\nexec sleep 60\n",
+        word(&ran),
+        word(&flag)
+    );
+    let (root, data, path) = dart(name, &slow)?;
+    let mut session = Session::new(Client::Claude, &root, &data);
+    session.env = vec![("PATH", path)];
+    Ok((root, session, ran, flag))
+}
+
+fn starts(ran: &Path) -> usize {
+    fs::read_to_string(ran).map_or(0, |text| text.lines().count())
+}
+
+#[test]
+fn a_check_that_was_out_of_time_is_not_started_again_for_the_same_files() -> Tested {
+    let (root, mut session, ran, flag) = slow_app("hook-again")?;
+    let told = session.told()?;
+    assert!(told.starts_with(OUT_OF_TIME), "{told}");
+    assert_eq!(starts(&ran), 1);
+    for id in [session.id.clone(), "another session".into()] {
+        session.id = id;
+        let told = session.told()?;
+        assert!(told.starts_with(NOT_AGAIN), "{told}");
+        assert!(told.contains("run `hard-eng check --base "), "{told}");
+    }
+    assert_eq!(starts(&ran), 1, "no tool started again");
+
+    fs::write(&flag, "")?;
+    let base = git(&root, &["rev-parse", "HEAD"])?;
+    let path = session.env.first().ok_or("no PATH")?.1.clone();
+    let checked = program()?
+        .args(["check", "--base", &base, "--root"])
+        .arg(&root)
+        .env("XDG_DATA_HOME", &session.data)
+        .env("PATH", path)
+        .output()?;
+    assert_eq!(checked.status.code(), Some(0), "{}", text(&checked.stderr));
+    assert_eq!(
+        session.turn_end()?,
+        Value::Null,
+        "a finished run by hand lets it go on"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_starts_a_check_that_was_out_of_time_again() -> Tested {
+    let (root, session, ran, flag) = slow_app("hook-again-changed")?;
+    assert!(session.told()?.starts_with(OUT_OF_TIME));
+    fs::write(&flag, "")?;
+    assert!(session.told()?.starts_with(NOT_AGAIN));
+    write(&root, "lib/main.dart", "void main() {  }\n")?;
+    assert_eq!(session.turn_end()?, Value::Null);
+    assert_eq!(starts(&ran), 2);
+    Ok(())
+}
+
+/// A turn end that only waited for memory of another check judged nothing, so the next one tries.
+#[test]
+fn a_check_that_only_waited_for_memory_is_tried_again() -> Tested {
+    let (_, session, ran, flag) = slow_app("hook-again-waits")?;
+    fs::write(&flag, "")?;
+    let bookings = session.data.join("hard-eng/bookings");
+    let held = json!({ "costs": {}, "leases": { "other": {
+        "owner": { "pid": 1, "start": 0 }, "project": "p", "job": "j",
+        "cost": { "shared": 0, "worker": 0 }, "workers": 1,
+        "booked": 1_u64 << 62, "groups": [], "finished": true,
+    }}});
+    write(&bookings, "table.json", &held.to_string())?;
+    let guard = fs::File::create(bookings.join(hard_eng::tools::sha256_hex(b"other")))?;
+    guard.lock_shared()?;
+    assert!(session.told()?.starts_with(OUT_OF_TIME));
+    assert_eq!(starts(&ran), 0);
+    drop(guard);
+    assert_eq!(session.turn_end()?, Value::Null);
+    assert_eq!(starts(&ran), 1);
+    Ok(())
+}
+
 #[test]
 fn a_git_that_hangs_is_stopped_too() -> Tested {
     let (root, data) = plain("hook-slow-git")?;
