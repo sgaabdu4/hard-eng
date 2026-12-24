@@ -4,12 +4,48 @@ use url::{Host, Url};
 /// service of a compose file. The password stands at these two columns, which count UTF-16 units
 /// from 1. `None`: the address cannot be read.
 pub(crate) fn is_local(line: &str, start: u32, end: u32) -> Option<bool> {
-    let (front, _) = line.split_at_checked(offset(line, start)?)?;
+    is_local_at(line, offset(line, start)?, offset(line, end)?)
+}
+
+/// Whether the line holds the address of a database on another host with a password. A value
+/// with no digit is the word of an example, and one such as `${NAME}` is filled in later.
+pub(crate) fn opens_database(line: &str) -> bool {
+    line.match_indices("://").any(|(at, mark)| {
+        let start = at + mark.len();
+        let (Some(front), Some(rest)) = (line.get(..at), line.get(start..)) else {
+            return false;
+        };
+        let in_scheme = |one: char| one.is_ascii_alphanumeric() || "+-._".contains(one);
+        let scheme = front.trim_start_matches(front.trim_end_matches(in_scheme));
+        let scheme = scheme.split('+').next().unwrap_or_default();
+        let ends = |one: char| one.is_whitespace() || "/?#\"'`\\".contains(one);
+        let password = rest.split(ends).next().and_then(|host| {
+            let (login, _) = host.rsplit_once('@')?;
+            Some(login.split_once(':')?.1)
+        });
+        DATABASES
+            .iter()
+            .any(|name| scheme.eq_ignore_ascii_case(name))
+            && password.is_some_and(|password| {
+                let first = start + rest.find(':').unwrap_or_default() + 1;
+                password.contains(|one: char| one.is_ascii_digit())
+                    && !password.contains(['{', '<'])
+                    && !password.starts_with('$')
+                    && !password.starts_with("%(")
+                    && is_local_at(line, first, first + password.len()) != Some(true)
+            })
+    })
+}
+
+const DATABASES: [&str; 4] = ["postgres", "postgresql", "mysql", "mongodb"];
+
+fn is_local_at(line: &str, start: usize, end: usize) -> Option<bool> {
+    let (front, _) = line.split_at_checked(start)?;
     let (front, _) = front.rsplit_once("://")?;
     let from = front
         .trim_end_matches(|one: char| one.is_ascii_alphanumeric())
         .len();
-    let (before, after) = line.split_at_checked(offset(line, end)?)?;
+    let (before, after) = line.split_at_checked(end)?;
     let after = whole(after);
     // One finding of the scanner can span two addresses that a comma joins. In Ruby `#{` in the
     // host is a value, and a URL reader takes it for the end of the host.

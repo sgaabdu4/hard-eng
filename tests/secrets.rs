@@ -797,21 +797,24 @@ fn a_password_in_a_database_address_that_the_scanner_drops_is_found() -> Result<
     let project = Project::new("secrets-database")?;
     let lines = DATABASE.iter().chain(&NO_DATABASE_PASSWORD);
     let lines = lines.map(|line| format!("{}\n", line.replace("{p}", "p4sswQz")));
-    let text: String = lines.collect();
-    project.write("app.env", text.as_bytes())?;
-    project.answer(
-        "report.json",
-        &answer(&[], &[copy_size(text.as_bytes())], 1),
-    )?;
+    let mut text = b"caf\xe9 postgres://app:p4sswQz@db.example.test/app?a=1\n".to_vec();
+    text.extend(lines.collect::<String>().into_bytes());
+    project.write("app.env", &text)?;
+    project.answer("report.json", &answer(&[], &[copy_size(&text)], 1))?;
     project.answer("report.exit", "0")?;
-    let last = u32::try_from(DATABASE.len())?;
+    let last = u32::try_from(DATABASE.len())? + 1;
     let all = last + u32::try_from(NO_DATABASE_PASSWORD.len())?;
     let at_line = |line| at("app.env", line, "hard-eng.database-address");
-    let changed: Vec<_> = (2..=all).map(|line| ("app.env", line)).collect();
+    let first_line = [("app.env", 1)];
+    let changed: Vec<_> = (3..=all)
+        .map(|line| ("app.env", line))
+        .chain(first_line)
+        .collect();
     let outcome = project.scan(&added(&changed, &[]));
+    let expected = std::iter::once(1).chain(3..=last);
     assert_eq!(
         outcome,
-        found((2..=last).map(|line| at_line(Some(line))).collect())
+        found(expected.map(|line| at_line(Some(line))).collect())
     );
     assert!(!format!("{outcome:?}").contains("p4sswQz"));
     assert_eq!(
