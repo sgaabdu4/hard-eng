@@ -265,6 +265,42 @@ fn script_spec<'a>(source: &'a str, node: Node<'_>) -> Option<Option<&'a str>> {
     literal(text(named)?).map(Some)
 }
 
+fn is_directive(source: &str, node: Node<'_>) -> bool {
+    let text = source.get(node.byte_range()).unwrap_or_default();
+    let text = text.trim_end_matches(';').trim_matches(['"', '\'']);
+    matches!(text, "use client" | "use server" | "use strict")
+}
+
+/// Whether a script holds nothing but exports of names that it imports, so it has no behaviour of its own.
+pub(crate) fn passes_names_on(file: &str, source: &str) -> bool {
+    let mut parser = Parser::new();
+    if parser.set_language(&script_grammar(file)).is_err() {
+        return false;
+    }
+    let Some(tree) = parser.parse(source, None) else {
+        return false;
+    };
+    let root = tree.root_node();
+    let has = |node: Node<'_>, kind: &str| {
+        let mut cursor = node.walk();
+        node.children(&mut cursor).any(|child| child.kind() == kind)
+    };
+    let mut exports = false;
+    let is_plain = root
+        .children(&mut root.walk())
+        .all(|node| match node.kind() {
+            "comment" => true,
+            "import_statement" => has(node, "import_clause"),
+            "expression_statement" => is_directive(source, node),
+            "export_statement" => {
+                exports = true;
+                node.child_by_field_name("source").is_some() || has(node, "export_clause")
+            }
+            _ => false,
+        });
+    is_plain && exports && !root.has_error()
+}
+
 /// Whether a script imports the file `target`. It does too when it holds the name of that file and
 /// one of its imports cannot be read.
 pub(crate) fn imports_file(file: &str, source: &str, target: &str) -> bool {

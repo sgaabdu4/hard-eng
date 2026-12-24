@@ -1378,6 +1378,104 @@ pub(crate) fn renamed(
         .collect())
 }
 
+/// The base text of each file in `wanted` that a deleted file became: one with the same text, or else
+/// one that gave it at least half of its lines.
+pub(crate) fn moved_texts(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+    wanted: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, String>, GitError> {
+    const MOST_PAIRS: usize = 100_000;
+    // A script can move to another ending of the compiler.
+    let kind = |path: &str| {
+        let ending = path.rsplit_once('.').map(|(_, ending)| ending.to_owned());
+        ending.filter(|_| !crate::tsc::is_source(path))
+    };
+    let kinds: BTreeSet<_> = wanted.iter().map(|path| kind(path)).collect();
+    let is_gone = |change: &&Change| change.deleted && kinds.contains(&kind(&change.path));
+    let gone: Vec<String> = changes
+        .iter()
+        .filter(is_gone)
+        .map(|change| change.path.clone())
+        .collect();
+    if gone.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut olds = BTreeMap::new();
+    for part in gone.chunks(500) {
+        for (path, bytes) in texts_at(root, base, part)? {
+            if let Ok(text) = String::from_utf8(bytes) {
+                olds.insert(path, text);
+            }
+        }
+    }
+    let at_base: BTreeSet<String> = files_at(root, base, ".")?.into_iter().collect();
+    let is_new = |file: &&&str| !at_base.contains(**file);
+    let nows: Vec<(&str, String)> = wanted
+        .iter()
+        .filter(is_new)
+        .filter_map(|file| {
+            let bytes = read_project_file(root, file)?;
+            Some((*file, String::from_utf8(bytes).ok()?))
+        })
+        .collect();
+    let mut by_text: BTreeMap<(Option<String>, &str), Vec<&String>> = BTreeMap::new();
+    for (path, text) in olds.iter().rev() {
+        by_text.entry((kind(path), text)).or_default().push(path);
+    }
+    let (mut found, mut used) = (BTreeMap::new(), BTreeSet::new());
+    let mut news = Vec::new();
+    for (file, now) in &nows {
+        let same = by_text.get_mut(&(kind(file), now.as_str()));
+        if let Some(from) = same.and_then(Vec::pop) {
+            used.insert(from);
+            found.insert((*file).to_owned(), now.clone());
+        } else {
+            news.push((*file, now));
+        }
+    }
+    let left: Vec<_> = olds
+        .iter()
+        .filter(|(path, _)| !used.contains(path))
+        .map(|(path, text)| (path, counted(text)))
+        .collect();
+    if news.len().saturating_mul(left.len()) > MOST_PAIRS {
+        return Ok(found);
+    }
+    let mut pairs = Vec::new();
+    for (file, now) in &news {
+        let lines = counted(now);
+        let all: usize = lines.values().sum();
+        for (from, old) in left.iter().filter(|(from, _)| kind(from) == kind(file)) {
+            let shared = lines
+                .iter()
+                .map(|(line, count)| old.get(line).map_or(0, |held| *count.min(held)));
+            let new = all - shared.sum::<usize>();
+            if new * 2 <= all && new < all {
+                pairs.push((new, *file, *from));
+            }
+        }
+    }
+    pairs.sort_unstable();
+    for (_, file, from) in pairs {
+        if !found.contains_key(file) && used.insert(from) {
+            found.insert(file.to_owned(), olds.get(from).cloned().unwrap_or_default());
+        }
+    }
+    Ok(found)
+}
+
+/// How often each line stands in a text, without the lines that hold no word.
+fn counted(text: &str) -> std::collections::HashMap<&str, usize> {
+    let mut lines = std::collections::HashMap::new();
+    let has_word = |line: &&str| line.contains(char::is_alphanumeric);
+    for line in text.lines().filter(has_word) {
+        *lines.entry(line).or_default() += 1;
+    }
+    lines
+}
+
 pub(crate) fn inserted_lines(base: &str, head: &str) -> BTreeSet<u32> {
     let lines = source_lines(&Source::Changed(base.to_owned(), head.to_owned()));
     let numbers = lines.into_iter().flatten().map(|(number, _)| number);
