@@ -232,6 +232,14 @@ fn without_reminders(text: &str) -> String {
     kept
 }
 
+/// The first line of a harness's news about a pull request, which can hold the words of each comment.
+fn is_news(start: &str) -> bool {
+    let line = start.lines().next().unwrap_or_default();
+    line.starts_with("update on pull request #")
+        && line.ends_with(", which t3 code is watching for you:")
+        || line.starts_with("pull request #") && line.ends_with(", so t3 code stopped watching it.")
+}
+
 fn is_client(text: &str) -> bool {
     let start = text.trim_start();
     let tag = start.strip_prefix('<').unwrap_or_default();
@@ -240,6 +248,7 @@ fn is_client(text: &str) -> bool {
     approval::is_notice(text)
         || tag.is_some_and(|tag| LOG_TAGS.contains(&tag))
         || WRITTEN.iter().any(|words| start.starts_with(words))
+        || is_news(&start)
 }
 
 /// The words after a slash command that the person typed.
