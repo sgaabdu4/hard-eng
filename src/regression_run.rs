@@ -4,7 +4,7 @@ use crate::graph;
 use crate::jobs;
 use crate::prepared::Prepared;
 use crate::regression::{BaseFacts, CommitFacts, Run, Runs, State, prove};
-use crate::report::{self, CaseEnd};
+use crate::report::{self, CaseEnd, GroupedCase};
 use crate::test_calls::{self, Calls};
 use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Tool, has_modules_folder};
@@ -73,19 +73,44 @@ impl History {
         })
     }
 
-    pub(crate) fn of(&self, name: &str) -> (BaseFacts, Vec<CommitFacts>) {
+    /// The line of commits that the test came along. At a merge it goes on with the first parent that holds the
+    /// test, so each step is a commit and one of its real parents. A parent that the base holds counts as the base.
+    pub(crate) fn of(
+        &self,
+        root: &Path,
+        name: &str,
+    ) -> Result<(BaseFacts, Vec<CommitFacts>), CheckError> {
         let held = |holders: &Holders| holders.get(name).cloned().unwrap_or_default();
+        let known: BTreeMap<&str, &Commit> =
+            self.commits.iter().map(|c| (c.id.as_str(), c)).collect();
+        let holds = |parent: &&String| match known.get(parent.as_str()) {
+            Some(commit) => !held(&commit.holders).is_empty(),
+            None => **parent == self.base && !held(&self.before).is_empty(),
+        };
+        let mut line = Vec::new();
+        let mut next = self.commits.last();
+        while let Some(commit) = next {
+            let first = commit.parents.first();
+            let parent = commit.parents.iter().find(holds).or(first);
+            next = parent.and_then(|parent| known.get(parent.as_str()).copied());
+            let changes = match parent {
+                Some(parent) if Some(parent) != first => changed(root, parent, &commit.id)?,
+                _ => commit.changes.clone(),
+            };
+            let before = next.map_or(&self.base, |commit| &commit.id);
+            line.push(CommitFacts {
+                id: commit.id.clone(),
+                parents: parent.map(|_| before.clone()).into_iter().collect(),
+                changes,
+                holders: held(&commit.holders),
+            });
+        }
+        line.reverse();
         let base = BaseFacts {
             id: self.base.clone(),
             holders: held(&self.before),
         };
-        let commits = self.commits.iter().map(|commit| CommitFacts {
-            id: commit.id.clone(),
-            parents: commit.parents.clone(),
-            changes: commit.changes.clone(),
-            holders: held(&commit.holders),
-        });
-        (base, commits.collect())
+        Ok((base, line))
     }
 }
 
@@ -108,12 +133,16 @@ pub(crate) fn plain(paths: Vec<String>) -> BTreeSet<String> {
         .collect()
 }
 
+fn words<'a>(names: &BTreeSet<&'a str>) -> impl Iterator<Item = &'a str> {
+    names.iter().map(|name| test_calls::own_title(name))
+}
+
 fn holders_at(root: &Path, rev: &str, names: &BTreeSet<&str>) -> Result<Holders, CheckError> {
     let mut holders = Holders::new();
     if names.is_empty() {
         return Ok(holders);
     }
-    for file in git::files_holding(root, rev, names.iter().copied())? {
+    for file in git::files_holding(root, rev, words(names))? {
         add_holder(root, rev, names, &file, &mut holders)?;
     }
     Ok(holders)
@@ -138,7 +167,7 @@ fn holders_after(
     if tests.is_empty() || names.is_empty() {
         return Ok(holders);
     }
-    let held: BTreeSet<String> = git::files_holding(root, rev, names.iter().copied())?
+    let held: BTreeSet<String> = git::files_holding(root, rev, words(names))?
         .into_iter()
         .collect();
     for file in tests.iter().filter(|file| held.contains(*file)) {
@@ -187,9 +216,9 @@ pub(crate) struct Answer {
     pub(crate) causes: Vec<String>,
 }
 
-type Seen = Result<Vec<(String, CaseEnd)>, Stop>;
+type Seen = Result<Vec<GroupedCase>, Stop>;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone)]
 enum Stop {
     NoReport,
     NotRun(String),
@@ -262,15 +291,18 @@ fn answer(name: &str, replay: Option<&Seen>, head: Option<&Seen>) -> Answer {
     Answer { state, causes }
 }
 
-fn run_of(name: &str, cases: &[(String, CaseEnd)]) -> Result<Run, String> {
-    let ends: Vec<&CaseEnd> = cases
-        .iter()
-        .filter(|(case, _)| case == name)
-        .map(|(_, end)| end)
-        .collect();
+fn run_of(name: &str, cases: &[GroupedCase]) -> Result<Run, String> {
+    let ends_of = |is_named: &dyn Fn(&GroupedCase) -> bool| -> Vec<&CaseEnd> {
+        let named = cases.iter().filter(|case| is_named(case));
+        named.map(|case| &case.end).collect()
+    };
+    let mut ends = ends_of(&|case| case.title == name);
+    if ends.is_empty() {
+        ends = ends_of(&|case| test_calls::in_groups(&case.groups, &case.title) == name);
+    }
     let failed = |end: &CaseEnd| matches!(end, CaseEnd::Failed(_));
     match ends.as_slice() {
-        [] if cases.iter().any(|(_, end)| failed(end)) => Ok(Run::DidNotStart),
+        [] if cases.iter().any(|case| failed(&case.end)) => Ok(Run::DidNotStart),
         [] => Ok(Run::NotListed),
         [CaseEnd::Passed] => Ok(Run::Passed),
         [CaseEnd::Skipped] => Ok(Run::Skipped),
@@ -352,5 +384,5 @@ fn run_file(
         }
         Err(error) => return Err(work::io(error)),
     };
-    Ok(report::junit_cases(&text).map_err(|_| Stop::NoReport))
+    Ok(report::grouped_cases(&text).map_err(|_| Stop::NoReport))
 }

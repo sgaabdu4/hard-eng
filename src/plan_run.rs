@@ -1,5 +1,5 @@
 use crate::cli;
-use crate::criteria::{self, Moment, NamedTest, Proof, Reading, RowResult, Verdict};
+use crate::criteria::{self, Moment, NamedTest, Proof, Reading, Row, RowResult, Verdict};
 use crate::forms;
 use crate::git::{self, TreeHasher};
 use crate::plan_text;
@@ -8,7 +8,7 @@ use crate::regression_run::{self, Ask, History, plain};
 use crate::rules::Engine;
 use crate::test_calls::{self, Calls};
 use crate::verify::is_test_file;
-use crate::work::{CheckError, Summary, Tool};
+use crate::work::{CheckError, Summary, Tool, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -39,40 +39,91 @@ pub fn run(
     let mut trees = Trees {
         base: plain(git::files_at(&root, &base, ".")?),
         head,
-        rules: Engine::embedded().map_err(CheckError)?.ids(),
+        rules: if names_a_rule(&text) {
+            Engine::embedded().map_err(CheckError)?.ids()
+        } else {
+            BTreeSet::new()
+        },
     };
-    let old = trees.base_rows(&root, &base, &config.file)?;
-    trees.add_gone(old.values().flat_map(|row| &row.fixes));
+    let mut landings = vec![trees.landing(&root, &base, &config.file)?];
+    for commit in landed_elsewhere(&root, &base)? {
+        landings.push(trees.landing(&root, &commit, &config.file)?);
+    }
+    for landing in &landings {
+        trees.add_gone(landing.rows.values().flat_map(|row| &row.fixes));
+    }
+    let verifying = Verifying {
+        root: &root,
+        base: &base,
+        file: &config.file,
+        text: &text,
+        trees: &trees,
+        landings: &landings,
+    };
     match config.moment {
-        Moment::Plan => {
-            let reading = criteria::judge(&text, Moment::Plan, &trees.facts()?);
-            Ok(planned(&reading))
-        }
-        Moment::Verify => Verifying {
-            root: &root,
-            base: &base,
-            file: &config.file,
-            text: &text,
-            trees: &trees,
-            old: &old,
-        }
-        .run(bun),
+        Moment::Plan => verifying.plan(),
+        Moment::Verify => verifying.run(bun),
     }
 }
 
+/// The compile of the rules takes most of the time of a run, and only a row of the kind rule asks for them.
+fn names_a_rule(text: &str) -> bool {
+    rows_of(text)
+        .iter()
+        .any(|row| row["proof"]["kind"].as_str() == Some("rule"))
+}
+
+/// The newest commits of the default branch and of the base branch of the project that HEAD holds and the
+/// base lacks. What they hold has passed its own request, so a release or a join does not prove it again.
+/// The project file of the base names the branch, so a change cannot name one for itself.
+fn landed_elsewhere(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
+    let head = git::resolve(root, "HEAD")?;
+    let project = git::file_at(root, base, "hard-eng.json")?
+        .and_then(|bytes| String::from_utf8(bytes).ok())
+        .and_then(|text| crate::project::named_base(&text));
+    let mut found = Vec::new();
+    for branch in git::origin_default(root)?.into_iter().chain(project) {
+        let Ok(tip) = git::resolve(root, &format!("refs/remotes/origin/{branch}")) else {
+            continue;
+        };
+        let Ok(shared) = git::merge_base(root, &tip, &head) else {
+            continue;
+        };
+        let is_in_base = git::merge_base(root, &shared, base).is_ok_and(|one| one == shared);
+        if !is_in_base && !found.contains(&shared) {
+            found.push(shared);
+        }
+    }
+    Ok(found)
+}
+
 fn head_text(root: &Path, file: &str) -> Result<String, CheckError> {
+    text_of(root, file).map_err(|fault| {
+        CheckError(match fault {
+            NoText::NoFile => format!(
+                "{file} is not a regular file of the project. Next step: give --file the path of the criteria file from the project root."
+            ),
+            NoText::NotUtf8 => plan_text::not_utf8(file),
+        })
+    })
+}
+
+enum NoText {
+    NoFile,
+    NotUtf8,
+}
+
+fn text_of(root: &Path, file: &str) -> Result<String, NoText> {
     let bytes = git::name_of(file)
         .and_then(|name| git::read_project_file(root, &name))
-        .ok_or_else(|| {
-            CheckError(format!(
-                "{file} is not a regular file of the project. Next step: give --file the path of the criteria file from the project root."
-            ))
-        })?;
-    String::from_utf8(bytes).map_err(|_| {
-        CheckError(format!(
-            "{file} is not UTF-8 text. Next step: save it as UTF-8."
-        ))
-    })
+        .ok_or(NoText::NoFile)?;
+    String::from_utf8(bytes).map_err(|_| NoText::NotUtf8)
+}
+
+/// The rows of one criteria file that have landed: at the base, or at a commit of a branch that takes requests.
+struct Landing {
+    commit: String,
+    rows: BTreeMap<String, BaseRowFacts>,
 }
 
 struct Trees {
@@ -94,41 +145,42 @@ impl Trees {
         }
     }
 
-    /// The regression rows of the criteria file at the base. A file that a row names need not be there.
-    fn base_rows(
-        &self,
-        root: &Path,
-        base: &str,
-        file: &str,
-    ) -> Result<BTreeMap<String, BaseRowFacts>, CheckError> {
-        if !self.base.contains(file) {
-            return Ok(BTreeMap::new());
-        }
-        let name = git::name_of(file).unwrap_or_default();
-        let Ok(text) = String::from_utf8(git::blob_at(root, base, &name)?) else {
-            return Ok(BTreeMap::new());
+    /// The regression and pin rows of the criteria file at `commit`, a pin with no fix. A file that a row names
+    /// need not be there.
+    fn landing(&self, root: &Path, commit: &str, file: &str) -> Result<Landing, CheckError> {
+        let landing = |rows| Landing {
+            commit: commit.to_owned(),
+            rows,
         };
+        let name = git::name_of(file).unwrap_or_default();
+        let bytes = git::file_at(root, commit, &name)?;
+        let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
+            return Ok(landing(BTreeMap::new()));
+        };
+        let held = plain(git::files_at(root, commit, ".")?);
         let mut trees = Trees {
-            base: self.base.clone(),
-            head: self.base.clone(),
+            base: held.clone(),
+            head: held,
             rules: self.rules.clone(),
         };
         trees.add_gone(fixes_named(&text).iter());
         let reading = criteria::judge(&text, Moment::Verify, &trees.facts()?);
         let rows = reading.rows().iter().filter_map(|row| match row {
-            RowResult::Ready(row) => match row.proof() {
-                Proof::Regression { test, fixes, .. } => Some((
-                    row.id().to_owned(),
-                    BaseRowFacts {
-                        test: test_facts(test),
-                        fixes: fixes.iter().cloned().collect(),
-                    },
-                )),
-                _ => None,
-            },
+            RowResult::Ready(row) => {
+                let (test, fixes) = match row.proof() {
+                    Proof::Regression { test, fixes, .. } => (test, fixes.as_slice()),
+                    Proof::Pin(test) => (test, &[][..]),
+                    _ => return None,
+                };
+                let facts = BaseRowFacts {
+                    test: test_facts(test),
+                    fixes: fixes.iter().cloned().collect(),
+                };
+                Some((row.id().to_owned(), facts))
+            }
             _ => None,
         });
-        Ok(rows.collect())
+        Ok(landing(rows.collect()))
     }
 
     fn facts(&self) -> Result<criteria::Facts, CheckError> {
@@ -142,12 +194,19 @@ impl Trees {
     }
 }
 
+fn rows_of(text: &str) -> Vec<serde_json::Value> {
+    match serde_json::from_str::<serde_json::Value>(text) {
+        Ok(mut file) => match file["criteria"].take() {
+            serde_json::Value::Array(rows) => rows,
+            _ => Vec::new(),
+        },
+        Err(_) => Vec::new(),
+    }
+}
+
 fn fixes_named(text: &str) -> Vec<String> {
-    let Ok(file) = serde_json::from_str::<serde_json::Value>(text) else {
-        return Vec::new();
-    };
-    let rows = file["criteria"].as_array().map_or(&[][..], Vec::as_slice);
-    rows.iter()
+    rows_of(text)
+        .iter()
         .filter_map(|row| row["proof"]["fixes"].as_array())
         .flatten()
         .filter_map(serde_json::Value::as_str)
@@ -178,40 +237,14 @@ fn criteria_faults(reading: &Reading) -> Vec<String> {
     of_file.chain(of_rows).collect()
 }
 
-fn planned(reading: &Reading) -> Summary {
-    let mut lines = criteria_faults(reading);
-    let mut waiting = 0;
-    for (at, row) in reading.rows().iter().enumerate() {
-        let (RowResult::Waiting(missing) | RowResult::Faulty { missing, .. }) = row else {
-            continue;
-        };
-        waiting += usize::from(matches!(row, RowResult::Waiting(_)));
-        let name = row_name(at, row);
-        lines.extend(
-            missing
-                .iter()
-                .map(|one| format!("{name}: waiting: {}", plan_text::missing(one))),
-        );
-    }
-    let rows = reading.rows().len();
-    let passed = reading.verdict() != Verdict::Blocked;
-    lines.push(if passed {
-        format!(
-            "hard-eng plan: the criteria file is in form ({rows} rows, {waiting} wait for files that the work adds). No test ran."
-        )
-    } else {
-        "hard-eng plan: the criteria file has faults. Fix the lines above, then run the same command again.".into()
-    });
-    Summary { passed, lines }
-}
-
 struct Verifying<'a> {
     root: &'a Path,
     base: &'a str,
     file: &'a str,
     text: &'a str,
     trees: &'a Trees,
-    old: &'a BTreeMap<String, BaseRowFacts>,
+    /// The base is the first.
+    landings: &'a [Landing],
 }
 
 struct Judged {
@@ -220,7 +253,61 @@ struct Judged {
     asks: Vec<(String, Ask)>,
 }
 
+/// What a landed row and its test at the head have in common with the landing.
+pub(crate) enum Kept {
+    Same,
+    OtherText,
+    OtherTitle,
+}
+
 impl Verifying<'_> {
+    fn plan(&self) -> Result<Summary, CheckError> {
+        let reading = criteria::judge(self.text, Moment::Plan, &self.trees.facts()?);
+        let mut lines = criteria_faults(&reading);
+        let mut is_blocked = reading.verdict() == Verdict::Blocked;
+        let mut waiting = 0;
+        for (at, row) in reading.rows().iter().enumerate() {
+            let name = row_name(at, row);
+            let mut waits = Vec::new();
+            let mut faults = Vec::new();
+            match row {
+                RowResult::Ready(ready) => {
+                    if let Some(test) = test_of(ready.proof()) {
+                        if is_test_file(&test.file) {
+                            waits.extend(self.test_fault(test));
+                            faults.extend(self.pin_fault(ready)?);
+                        } else {
+                            faults.push(plan_text::language_fault(&test.file));
+                        }
+                    }
+                }
+                RowResult::Waiting(missing) | RowResult::Faulty { missing, .. } => {
+                    waits.extend(missing.iter().map(plan_text::missing));
+                    let tests = missing
+                        .iter()
+                        .filter(|one| one.field.name == "proof.file" && !is_test_file(&one.path));
+                    faults.extend(tests.map(|one| plan_text::language_fault(&one.path)));
+                }
+            }
+            waiting += usize::from(!waits.is_empty() && faults.is_empty());
+            is_blocked |= !faults.is_empty();
+            lines.extend(faults.iter().map(|fault| format!("{name}: {fault}")));
+            lines.extend(waits.iter().map(|wait| format!("{name}: waiting: {wait}")));
+        }
+        let rows = reading.rows().len();
+        lines.push(if is_blocked {
+            "hard-eng plan: the criteria file has faults. Fix the lines above, then run the same command again.".into()
+        } else {
+            format!(
+                "hard-eng plan: the criteria file is in form ({rows} rows, {waiting} wait for files or tests that the work adds). No test ran."
+            )
+        });
+        Ok(Summary {
+            passed: !is_blocked,
+            lines,
+        })
+    }
+
     fn run(&self, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Summary, CheckError> {
         let head = git::resolve(self.root, "HEAD")?;
         let tree = git::tree_of(self.root, &head)?;
@@ -239,7 +326,9 @@ impl Verifying<'_> {
         lines.append(&mut faults);
         if !lines.is_empty() {
             if !asks.is_empty() {
-                lines.push(format!("owed: the runs of {} regression tests", asks.len()));
+                let names: Vec<&str> = asks.iter().map(|(name, _)| name.as_str()).collect();
+                let runs = if names.len() == 1 { "run" } else { "runs" };
+                lines.push(format!("owed: the {runs} of {}", names.join(", ")));
             }
             lines.push("hard-eng plan: not verified. Fix the lines above, commit, then run the same command again.".into());
             return Ok(Summary {
@@ -274,18 +363,25 @@ impl Verifying<'_> {
                 continue;
             };
             let name = row_name(at, result);
-            let test = match row.proof() {
-                Proof::Test(test) | Proof::Journey(test) | Proof::Pin(test) => test,
-                Proof::Regression { test, fixes, .. } => {
-                    regressions.push((name.clone(), row.id(), test, fixes));
-                    test
-                }
-                Proof::Rule { .. } => continue,
+            let Some(test) = test_of(row.proof()) else {
+                continue;
             };
-            let fault = self.test_fault(test)?;
-            judged
-                .faults
-                .extend(fault.map(|fault| format!("{name}: {fault}")));
+            if let Proof::Regression { fixes, .. } = row.proof() {
+                match self.kept(row.id(), test, fixes)? {
+                    Some(kept) => {
+                        let line = plan_text::settled(&kept);
+                        judged.settled.push(format!("{name}: {line}"));
+                    }
+                    None => regressions.push((name.clone(), row.id(), test, fixes)),
+                }
+            }
+            let faults = [self.test_fault(test), self.pin_fault(row)?];
+            judged.faults.extend(
+                faults
+                    .iter()
+                    .flatten()
+                    .map(|fault| format!("{name}: {fault}")),
+            );
         }
         if regressions.is_empty() {
             return Ok(judged);
@@ -295,29 +391,22 @@ impl Verifying<'_> {
             .map(|(_, _, test, _)| test.name.as_str())
             .collect();
         let history = History::read(self.root, self.base, head, &names)?;
-        let facts: Vec<Facts> = regressions
-            .iter()
-            .map(|(_, id, test, fixes)| {
-                let (base, commits) = history.of(&test.name);
-                Facts {
-                    id: (*id).to_owned(),
-                    test: test_facts(test),
-                    fixes: fixes.iter().cloned().collect(),
-                    base_row: self.old.get(*id).cloned(),
-                    base,
-                    commits,
-                }
-            })
-            .collect();
+        let mut facts = Vec::new();
+        for (_, id, test, fixes) in &regressions {
+            let (base, commits) = history.of(self.root, &test.name)?;
+            facts.push(Facts {
+                id: (*id).to_owned(),
+                test: test_facts(test),
+                fixes: fixes.iter().cloned().collect(),
+                base_row: self.base_row(id).cloned(),
+                base,
+                commits,
+            });
+        }
         let changed = regression_run::changed(self.root, self.base, head)?;
         let choices = facts.iter().zip(regression::lines(&facts));
         for ((name, id, test, fixes), (facts, line)) in regressions.iter().zip(choices) {
-            let choice = if is_landed(facts) {
-                Choice::Settled
-            } else {
-                line.choice
-            };
-            match choice {
+            match line.choice {
                 Choice::Replay {
                     commit,
                     name: title,
@@ -343,15 +432,21 @@ impl Verifying<'_> {
                     judged.asks.push((name.clone(), ask));
                 }
                 Choice::Settled => {
-                    let same_text = match self.old.get(*id) {
+                    let is_same = match self.base_row(id) {
                         Some(old) => self.has_same_text(test, head, (self.base, &old.test.file))?,
                         None => false,
                     };
-                    let line = plan_text::settled(same_text);
+                    let line =
+                        plan_text::settled(&if is_same { Kept::Same } else { Kept::OtherText });
                     judged.settled.push(format!("{name}: {line}"));
                 }
+                Choice::Faulty(_) if self.names_another_test(facts) => {
+                    judged
+                        .faults
+                        .push(format!("{name}: {}", plan_text::OTHER_TEST));
+                }
                 Choice::Faulty(faults) => {
-                    let landed = self.old.contains_key(*id);
+                    let landed = self.base_row(id).is_some();
                     let told = faults
                         .iter()
                         .filter(|fault| **fault != regression::Fault::TestNotInHead)
@@ -366,18 +461,111 @@ impl Verifying<'_> {
         Ok(judged)
     }
 
-    fn test_fault(&self, test: &NamedTest) -> Result<Option<String>, CheckError> {
-        if !is_test_file(&test.file) {
-            return Ok(Some(plan_text::language_fault(&test.file)));
+    fn base_row(&self, id: &str) -> Option<&BaseRowFacts> {
+        let row = self.landings.first()?.rows.get(id)?;
+        (!row.fixes.is_empty()).then_some(row)
+    }
+
+    /// A landed row with the same fixes and a test of another name. The head holds that test, or its own line says so.
+    fn names_another_test(&self, row: &Facts) -> bool {
+        let mut landed = self.landings.iter().filter_map(|one| one.rows.get(&row.id));
+        landed.any(|old| old.fixes == row.fixes && old.test.name != row.test.name)
+    }
+
+    /// `None`: no landing holds this row with this test. A test is the same one when only its title or its file is new.
+    fn kept(
+        &self,
+        id: &str,
+        test: &NamedTest,
+        fixes: &[String],
+    ) -> Result<Option<Kept>, CheckError> {
+        let fixes: BTreeSet<String> = fixes.iter().cloned().collect();
+        let now = text_of(self.root, &test.file)
+            .ok()
+            .and_then(|source| test_calls::untitled(&test.file, &source, &test.name));
+        for Landing { commit, rows } in self.landings {
+            let Some(old) = rows.get(id).filter(|old| old.fixes == fixes) else {
+                continue;
+            };
+            let then = self.untitled_at(commit, &old.test)?;
+            let is_same = now.is_some() && then == now;
+            if old.test == test_facts(test) {
+                if self.holds(commit, &old.test)? {
+                    return Ok(Some(if is_same || now.is_none() {
+                        Kept::Same
+                    } else {
+                        Kept::OtherText
+                    }));
+                }
+            } else if is_same {
+                return Ok(Some(if old.test.name == test.name {
+                    Kept::Same
+                } else {
+                    Kept::OtherTitle
+                }));
+            } else if now.is_some() && !self.holds(commit, &old.test)? {
+                let title = test_calls::own_title(&old.test.name);
+                let file = git::name_of(&old.test.file).unwrap_or_default();
+                let left = git::last_change_of(self.root, commit, title, &file)?;
+                if let Some(left) = left
+                    && self.untitled_at(&format!("{left}^"), &old.test)? == now
+                {
+                    return Ok(Some(Kept::OtherTitle));
+                }
+            }
         }
-        let source = head_text(self.root, &test.file)?;
-        Ok(match test_calls::named(&test.file, &source, &test.name) {
+        Ok(None)
+    }
+
+    fn source_at(&self, commit: &str, file: &str) -> Result<Option<String>, CheckError> {
+        let name = git::name_of(file).unwrap_or_default();
+        if has_modules_folder(&name) {
+            return Ok(None);
+        }
+        let bytes = git::file_at(self.root, commit, &name)?;
+        Ok(bytes.and_then(|bytes| String::from_utf8(bytes).ok()))
+    }
+
+    fn untitled_at(&self, commit: &str, test: &TestFacts) -> Result<Option<String>, CheckError> {
+        let source = self.source_at(commit, &test.file)?;
+        Ok(source.and_then(|source| test_calls::untitled(&test.file, &source, &test.name)))
+    }
+
+    fn holds(&self, commit: &str, test: &TestFacts) -> Result<bool, CheckError> {
+        let source = self.source_at(commit, &test.file)?;
+        Ok(source.is_some_and(|source| {
+            test_calls::named(&test.file, &source, &test.name)
+                .is_ok_and(|calls| calls != Calls::None)
+        }))
+    }
+
+    /// The form checks that the base holds the file. The test must be there too.
+    fn pin_fault(&self, row: &Row) -> Result<Option<String>, CheckError> {
+        let Proof::Pin(test) = row.proof() else {
+            return Ok(None);
+        };
+        if self.holds(self.base, &test_facts(test))? || self.kept(row.id(), test, &[])?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some(plan_text::not_pinned(&test.file)))
+    }
+
+    fn test_fault(&self, test: &NamedTest) -> Option<String> {
+        if !is_test_file(&test.file) {
+            return Some(plan_text::language_fault(&test.file));
+        }
+        let source = match text_of(self.root, &test.file) {
+            Ok(source) => source,
+            Err(NoText::NotUtf8) => return Some(plan_text::not_utf8(&test.file)),
+            Err(NoText::NoFile) => return Some(plan_text::not_regular(&test.file)),
+        };
+        match test_calls::named(&test.file, &source, &test.name) {
             Ok(calls) => plan_text::test_fault(calls, &test.file),
             Err(test_calls::NotParsed) => Some(format!(
                 "{} does not parse, so its tests are not known. Next step: fix the file.",
                 test.file
             )),
-        })
+        }
     }
 
     /// `then` is a commit and the file of the test there. A head test that is not one plain call has a fault of its own.
@@ -433,14 +621,12 @@ impl Verifying<'_> {
     }
 }
 
-/// The same row and its test are at both ends, so what the commits between them did is no matter.
-fn is_landed(row: &Facts) -> bool {
-    let head = row.commits.last().map_or(&row.base.holders, |c| &c.holders);
-    row.base_row
-        .as_ref()
-        .is_some_and(|old| old.test == row.test && old.fixes == row.fixes)
-        && row.base.holders.contains(&row.test.file)
-        && head.contains(&row.test.file)
+fn test_of(proof: &Proof) -> Option<&NamedTest> {
+    match proof {
+        Proof::Test(test) | Proof::Journey(test) | Proof::Pin(test) => Some(test),
+        Proof::Regression { test, .. } => Some(test),
+        Proof::Rule { .. } => None,
+    }
 }
 
 fn test_fixes(fixes: &[String]) -> Vec<String> {
@@ -455,7 +641,7 @@ fn test_facts(test: &NamedTest) -> TestFacts {
     }
 }
 
-fn parse(words: &[&str]) -> Result<Config, String> {
+pub(crate) fn parse(words: &[&str]) -> Result<Config, String> {
     let (mut root, mut base, mut file, mut moment) = (None, None, None, None);
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
@@ -493,18 +679,16 @@ fn parse(words: &[&str]) -> Result<Config, String> {
     })
 }
 
-pub fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
-    let config = match parse(words) {
-        Ok(config) => config,
-        Err(problem) => {
-            eprintln!(
-                "hard-eng: {problem}\nusage: hard-eng {}",
-                cli::usage_of("plan")
-            );
-            return ExitCode::from(2);
-        }
-    };
-    match run(&config, bun) {
+pub(crate) fn wrong_words(problem: &str) -> ExitCode {
+    eprintln!(
+        "hard-eng: {problem}\nusage: hard-eng {}",
+        cli::usage_of("plan")
+    );
+    ExitCode::from(2)
+}
+
+pub(crate) fn tell(told: &Result<Summary, CheckError>) -> ExitCode {
+    match told {
         Ok(summary) if summary.passed => {
             for line in &summary.lines {
                 println!("{line}");
