@@ -251,6 +251,31 @@ fn an_ignored_file_goes_only_when_a_tool_makes_it_again_or_the_main_checkout_has
 }
 
 #[test]
+fn a_folder_with_tracked_files_is_no_tool_folder_by_its_name() -> Tested {
+    let world = World::new("tidy-tracked")?;
+    for name in ["scripts/build/run.sh", "target/.gitkeep"] {
+        world.write(&world.host, name, "kept in Git\n")?;
+        world.git(&world.host, &["add", "-f", name])?;
+    }
+    world.git(&world.host, &["commit", "-q", "-m", "folders"])?;
+    world.push_host()?;
+    world.fetch()?;
+    let own_env = world.merged("own-env")?;
+    let deeper = world.merged("deeper")?;
+    let outputs = world.merged("outputs")?;
+    world.fetch()?;
+    world.write(&own_env, "scripts/build/.env.local", "KEY=mine\n")?;
+    world.write(&deeper, "scripts/build/notes/run.log", "proof\n")?;
+    world.write(&outputs, "target/app", "made\n")?;
+    world.write(&outputs, "scripts/build/__pycache__/a.pyc", "made\n")?;
+    let out = world.tidy()?;
+    out.kept(&own_env, "scripts/build/.env.local")?;
+    out.kept(&deeper, "scripts/build/notes/run.log")?;
+    out.gone(&outputs)?;
+    Ok(())
+}
+
+#[test]
 fn what_a_link_in_a_worktree_points_to_stays() -> Tested {
     let world = World::new("tidy-links")?;
     let kept = world.top.join("elsewhere");
