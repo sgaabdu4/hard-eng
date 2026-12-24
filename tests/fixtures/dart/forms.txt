@@ -1702,3 +1702,31 @@ Map<String, int> map(bool run, int k) => { //!d-
       return 1; //!d-
     }),
 };
+=== held_dead | print([$top, $S.held, $S().lazy])
+bool run = false;
+int call(int Function() f) => run ? f() : 0; //!d-
+final top = call(() { //!d-
+  return 1; //!dc
+});
+class S {
+  static final held = call(() { //!d-
+    return 1; //!dc
+  });
+  late final lazy = call(() { //!d-
+    return 1; //!dc
+  });
+}
+=== held_live | print([$top, $S.held, $S().lazy])
+bool run = true;
+int call(int Function() f) => run ? f() : 0; //!d-
+final top = call(() { //!d-
+  return 1; //!d-
+});
+class S {
+  static final held = call(() { //!d-
+    return 1; //!d-
+  });
+  late final lazy = call(() { //!d-
+    return 1; //!d-
+  });
+}
