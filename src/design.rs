@@ -1,0 +1,645 @@
+//! The design library of a project: its parts need the person's yes, and its pages use its templates.
+
+use crate::approval::{self, Answer};
+use crate::design_parts::{self as parts, Lang};
+use crate::git::{self, Change};
+use crate::jobs;
+use crate::project::{Project, Screens};
+use crate::report::{Location, Outcome};
+use crate::work::{CheckError, Job, Options, Summary, identity, io};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::path::Path;
+
+pub(crate) const EVIDENCE: &str = "design.evidence.json";
+const FILE: &str = "hard-eng.json";
+const PART_RULE: &str = "design-part";
+const NAMED: usize = 8;
+
+/// The screen folders at the base and at the head.
+pub(crate) struct Config {
+    pub base: Screens,
+    pub head: Screens,
+    note: Option<String>,
+}
+
+fn screens_in(bytes: Option<Vec<u8>>) -> Result<Option<Screens>, String> {
+    let Some(bytes) = bytes else {
+        return Ok(None);
+    };
+    let text = String::from_utf8(bytes).map_err(|_| "it is not UTF-8".to_owned())?;
+    let project = Project::partial(&text).map_err(|why| why.to_string())?;
+    Ok(project.screens)
+}
+
+fn is_empty(screens: &Screens) -> bool {
+    screens.pages.is_empty() && screens.library.is_empty()
+}
+
+/// `None`: neither the base nor the head names a screen folder, so there is no job.
+pub(crate) fn config(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+) -> Result<Option<Config>, CheckError> {
+    let head = Project::screens(root).map_err(|why| CheckError(why.to_string()))?;
+    let head = head.unwrap_or_default();
+    let mut note = None;
+    let before = if changes.iter().any(|change| change.path == FILE) {
+        let read = screens_in(git::file_at(root, base, FILE)?);
+        read.unwrap_or_else(|why| {
+            note = Some(format!("{FILE} of the base cannot be read: {why}"));
+            None
+        })
+        .unwrap_or_default()
+    } else {
+        head.clone()
+    };
+    let is_off = is_empty(&before) && is_empty(&head);
+    Ok((!is_off).then_some(Config {
+        base: before,
+        head,
+        note,
+    }))
+}
+
+pub(crate) fn expected(config: Option<&Config>) -> Option<jobs::Expected> {
+    config.map(|_| jobs::Expected {
+        workflow: jobs::WORKFLOW.to_owned(),
+        job: jobs::DESIGN.to_owned(),
+    })
+}
+
+fn under(folders: &[String], path: &str) -> bool {
+    folders.iter().any(|folder| {
+        path.strip_prefix(folder.as_str())
+            .is_some_and(|rest| rest.starts_with('/'))
+    })
+}
+
+struct Entry {
+    /// The files that declare the part, without the ending of a platform.
+    declared: BTreeSet<String>,
+    file: String,
+    line: u32,
+    use_line: String,
+}
+
+/// The parts of the library folders at one state.
+#[derive(Default)]
+struct Library {
+    parts: BTreeMap<(Lang, String), Entry>,
+    unread: BTreeMap<String, &'static str>,
+}
+
+/// `Button.native.tsx` and `Button.tsx` are one part on two platforms.
+fn without_platform(path: &str) -> String {
+    let (stem, end) = path.rsplit_once('.').unwrap_or((path, ""));
+    let platforms = [".web", ".native", ".ios", ".android", ".server", ".client"];
+    let stem = platforms
+        .iter()
+        .find_map(|platform| stem.strip_suffix(platform))
+        .unwrap_or(stem);
+    format!("{stem}.{end}")
+}
+
+/// The files that a relative import of `export * from` can mean.
+fn beside(file: &str, spec: &str) -> Option<Vec<String>> {
+    let mut parts: Vec<&str> = file.split('/').collect();
+    parts.pop();
+    for part in spec.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    let path = parts.join("/");
+    let endings = ["tsx", "ts", "jsx", "js"];
+    let mut found = vec![path.clone()];
+    found.extend(endings.iter().map(|end| format!("{path}.{end}")));
+    found.extend(endings.iter().map(|end| format!("{path}/index.{end}")));
+    Some(found)
+}
+
+impl Library {
+    fn add(&mut self, file: &str, part: parts::Part) {
+        let key = (part.lang, part.name);
+        let entry = self.parts.entry(key).or_insert_with(|| Entry {
+            declared: BTreeSet::new(),
+            file: file.to_owned(),
+            line: part.line,
+            use_line: part.use_line.clone(),
+        });
+        if part.is_declared {
+            if entry.declared.is_empty() {
+                entry.file = file.to_owned();
+                entry.line = part.line;
+                entry.use_line = part.use_line;
+            }
+            entry.declared.insert(without_platform(file));
+        }
+    }
+
+    /// `other` reads a file outside the library that a `export * from` line names.
+    fn read(
+        folders: &[String],
+        files: &[(String, Option<String>)],
+        other: &dyn Fn(&str) -> Option<String>,
+    ) -> Library {
+        let mut library = Library::default();
+        for (file, text) in files {
+            let Some(text) = text else {
+                if parts::read(file, "").is_some() {
+                    library
+                        .unread
+                        .insert(file.clone(), "not read, because it is no regular text file");
+                }
+                continue;
+            };
+            let Some(read) = parts::read(file, text) else {
+                continue;
+            };
+            if let Some(why) = read.unread {
+                library.unread.insert(file.clone(), why);
+            }
+            for part in read.parts {
+                library.add(file, part);
+            }
+            for spec in read.stars {
+                let relative = spec.starts_with('.').then(|| beside(file, &spec)).flatten();
+                let Some(candidates) = relative else {
+                    let why = "not read in full, because it hands on all names of a package";
+                    library.unread.insert(file.clone(), why);
+                    continue;
+                };
+                if candidates.iter().any(|one| under(folders, one)) {
+                    continue;
+                }
+                let found = candidates
+                    .iter()
+                    .find_map(|one| Some((one, parts::read(one, &other(one)?)?)));
+                match found {
+                    Some((from, read)) => {
+                        for mut part in read.parts {
+                            part.is_declared = false;
+                            library.add(from, part);
+                        }
+                    }
+                    None => {
+                        let why = "not read in full, because a file that it hands on is not found";
+                        library.unread.insert(file.clone(), why);
+                    }
+                }
+            }
+        }
+        library
+    }
+}
+
+/// One thing of the library that needs the person's yes.
+struct Delta {
+    /// The part, or the folder.
+    subject: String,
+    what: &'static str,
+    file: String,
+    line: Option<u32>,
+    /// The folder of the library that holds it.
+    folder: String,
+    closest: Option<Nearest>,
+}
+
+/// An existing part, as a finding and a question name it.
+struct Nearest {
+    name: String,
+    file: String,
+    use_line: String,
+}
+
+impl Nearest {
+    fn of(name: &str, entry: &Entry) -> Nearest {
+        Nearest {
+            name: name.to_owned(),
+            file: entry.file.clone(),
+            use_line: entry.use_line.clone(),
+        }
+    }
+
+    fn shown(&self) -> String {
+        let (name, file) = (&self.name, &self.file);
+        if self.use_line.is_empty() {
+            format!("{name} ({file})")
+        } else {
+            format!("{name} ({file}: {})", self.use_line)
+        }
+    }
+}
+
+const ADDED: &str = "new part";
+const REMOVED: &str = "removal of the part";
+const FOLDER: &str = "new library folder";
+
+/// The words of a name such as `PromoSpinner` or `promo_spinner`.
+pub(crate) fn words_of(name: &str) -> Vec<String> {
+    let mut words: Vec<String> = Vec::new();
+    let mut before = ' ';
+    for letter in name.chars() {
+        if !letter.is_alphanumeric() {
+            before = ' ';
+            continue;
+        }
+        let is_new = before == ' ' || letter.is_uppercase() && before.is_lowercase();
+        match words.last_mut() {
+            Some(word) if !is_new => word.extend(letter.to_lowercase()),
+            _ => words.push(letter.to_lowercase().collect()),
+        }
+        before = letter;
+    }
+    words
+}
+
+fn closest(library: &Library, lang: Lang, name: &str) -> Option<Nearest> {
+    let words = words_of(name);
+    let score = |(other_lang, other): &(Lang, String)| {
+        let shared = words_of(other)
+            .iter()
+            .filter(|word| words.contains(word))
+            .count();
+        let (one, two) = (name.to_lowercase(), other.to_lowercase());
+        let letters = similar::TextDiff::from_chars(one.as_str(), two.as_str()).ratio();
+        (*other_lang == lang, shared, (letters * 1000.0) as u32)
+    };
+    let others = library.parts.iter().filter(|((_, other), _)| other != name);
+    others
+        .max_by_key(|(key, _)| score(key))
+        .map(|((_, other), entry)| Nearest::of(other, entry))
+}
+
+fn folder_of(folders: &[String], file: &str) -> String {
+    let found = folders
+        .iter()
+        .find(|folder| under(std::slice::from_ref(folder), file));
+    found.cloned().unwrap_or_else(|| file.to_owned())
+}
+
+fn deltas(config: &Config, base: &Library, head: &Library) -> Vec<Delta> {
+    let mut found = Vec::new();
+    for folder in &config.head.library {
+        if !config.base.library.contains(folder) && !under(&config.base.library, folder) {
+            found.push(Delta {
+                subject: folder.clone(),
+                what: FOLDER,
+                file: folder.clone(),
+                line: None,
+                folder: folder.clone(),
+                closest: None,
+            });
+        }
+    }
+    for (key, entry) in &head.parts {
+        let before = base.parts.get(key);
+        let is_new = before.is_none_or(|old| entry.declared.len() > old.declared.len().max(1));
+        if !is_new || before.is_none() && base.unread.contains_key(&entry.file) {
+            continue;
+        }
+        let fresh = entry
+            .declared
+            .iter()
+            .find(|file| before.is_none_or(|old| !old.declared.contains(*file)));
+        let file = fresh.cloned().unwrap_or_else(|| entry.file.clone());
+        let second = before.map(|old| Nearest::of(&key.1, old));
+        found.push(Delta {
+            subject: key.1.clone(),
+            what: ADDED,
+            line: Some(entry.line),
+            folder: folder_of(&config.head.library, &file),
+            closest: second.or_else(|| closest(base, key.0, &key.1)),
+            file,
+        });
+    }
+    for (key, entry) in &base.parts {
+        if head.parts.contains_key(key) || head.unread.contains_key(&entry.file) {
+            continue;
+        }
+        found.push(Delta {
+            subject: key.1.clone(),
+            what: REMOVED,
+            file: entry.file.clone(),
+            line: None,
+            folder: folder_of(&config.base.library, &entry.file),
+            closest: closest(head, key.0, &key.1),
+        });
+    }
+    found
+}
+
+type Files = Vec<(String, Option<String>)>;
+
+fn texts_at(root: &Path, rev: &str, folders: &[String]) -> Result<Files, CheckError> {
+    let found = git::texts_at(root, rev, folders)?.into_iter();
+    Ok(found
+        .map(|(path, bytes)| (path, String::from_utf8(bytes).ok()))
+        .collect())
+}
+
+fn read_at(root: &Path, rev: &str, path: &str) -> Option<String> {
+    let bytes = git::file_at(root, rev, path).ok().flatten()?;
+    String::from_utf8(bytes).ok()
+}
+
+pub(crate) fn read_now(root: &Path, path: &str) -> Option<String> {
+    String::from_utf8(git::read_project_file(root, path)?).ok()
+}
+
+/// The files of the folders as they stand on the disk, and a note for each folder with none.
+pub(crate) fn files_now(
+    root: &Path,
+    folders: &[String],
+    notes: &mut Vec<String>,
+) -> Result<Files, CheckError> {
+    let mut found = BTreeMap::new();
+    for folder in folders {
+        let paths = git::tree_paths(root, folder)?;
+        if paths.is_empty() {
+            notes.push(format!("the screen folder {folder} holds no file"));
+        }
+        for path in paths {
+            let text = read_now(root, &path);
+            found.insert(path, text);
+        }
+    }
+    Ok(found.into_iter().collect())
+}
+
+fn scope(branch: Option<&str>, folder: &str) -> String {
+    let scope = branch.map_or_else(
+        || format!("library {folder}"),
+        |branch| format!("branch {branch}"),
+    );
+    if scope.chars().count() <= 200 {
+        return scope;
+    }
+    format!("branch {}", crate::tools::sha256_hex(scope.as_bytes()))
+}
+
+enum Standing {
+    Yes,
+    No(String),
+    Open(String),
+    NotAsked,
+}
+
+fn standing(root: &Path, delta: &Delta, branch: Option<&str>) -> Result<Standing, CheckError> {
+    let act = format!("design-part:{}", delta.subject);
+    let scope = scope(branch, &delta.folder);
+    let answer = approval::find(root, &act, &scope).map_err(CheckError)?;
+    Ok(match answer {
+        Answer::Yes(_) => Standing::Yes,
+        Answer::No(given) | Answer::Chosen(given) => Standing::No(given.id),
+        Answer::Open(id) => Standing::Open(id),
+        Answer::NotAsked => Standing::NotAsked,
+    })
+}
+
+/// The record of `hard-eng ask` for one delta.
+fn record(delta: &Delta, branch: Option<&str>) -> String {
+    let (subject, file) = (&delta.subject, &delta.file);
+    let nearest = delta.closest.as_ref().map_or_else(
+        || "The library holds no other part.".to_owned(),
+        |part| format!("The closest part is {}.", part.shown()),
+    );
+    let (question, yes, no) = match delta.what {
+        ADDED => (
+            format!("Add the new part {subject} ({file}) to the design library? {nearest}"),
+            "The part stays in the library.",
+            "The task uses the parts that exist.",
+        ),
+        REMOVED => (
+            format!("Remove the part {subject} ({file}) from the design library? {nearest}"),
+            "The part leaves the library.",
+            "The part stays.",
+        ),
+        _ => (
+            format!("Make the folder {subject} a part of the design library?"),
+            "Its parts are parts of the design.",
+            "The library keeps its folders.",
+        ),
+    };
+    let question: String = question.chars().take(1000).collect();
+    json!({
+        "act": format!("design-part:{subject}"),
+        "scope": scope(branch, &delta.folder),
+        "question": question.trim(),
+        "options": [
+            {"label": "Yes", "consequence": yes},
+            {"label": "No", "consequence": no},
+        ],
+        "recommended": 2,
+        "kind": "act",
+    })
+    .to_string()
+}
+
+fn said(delta: &Delta) -> String {
+    match delta.what {
+        FOLDER => FOLDER.to_owned(),
+        what => format!("{what} {}", delta.subject),
+    }
+}
+
+fn message(delta: &Delta, standing: &Standing) -> String {
+    let answered = match standing {
+        Standing::No(id) => format!(". The person said no (question {id})"),
+        Standing::Open(id) => format!(". Question {id} waits for the answer"),
+        _ => String::new(),
+    };
+    let nearest = delta.closest.as_ref().map_or_else(String::new, |part| {
+        format!(". Closest part: {}", part.shown())
+    });
+    format!("{} needs the person's yes{answered}{nearest}", said(delta))
+}
+
+/// The changes of the library from the base to the head, which is the work tree.
+fn library_now(
+    root: &Path,
+    base: &str,
+    config: &Config,
+    notes: &mut Vec<String>,
+) -> Result<(Vec<Delta>, Library), CheckError> {
+    let head_files = files_now(root, &config.head.library, notes)?;
+    let head = Library::read(&config.head.library, &head_files, &|path| {
+        read_now(root, path)
+    });
+    // The empty tree, against which the whole project is judged, is no commit, and nothing changed since it.
+    if git::resolve(root, base).is_err() {
+        return Ok((Vec::new(), head));
+    }
+    let base_files = texts_at(root, base, &config.base.library)?;
+    let before = Library::read(&config.base.library, &base_files, &|path| {
+        read_at(root, base, path)
+    });
+    Ok((deltas(config, &before, &head), head))
+}
+
+pub(crate) struct Run<'a> {
+    pub root: &'a Path,
+    pub dir: &'a Path,
+    pub base: &'a str,
+    pub changes: &'a [Change],
+    pub config: &'a Config,
+    /// A CI runner holds no answer of a person.
+    pub in_ci: bool,
+}
+
+#[derive(Default)]
+struct Judged {
+    findings: Vec<Location>,
+    notes: Vec<String>,
+}
+
+fn named(list: &[String]) -> String {
+    let mut shown: Vec<&str> = list.iter().take(NAMED).map(String::as_str).collect();
+    let more = format!(
+        "{} more, listed in {EVIDENCE}",
+        list.len().saturating_sub(NAMED)
+    );
+    if list.len() > NAMED {
+        shown.push(&more);
+    }
+    shown.join(", ")
+}
+
+impl Judged {
+    fn parts(&mut self, run: &Run<'_>, deltas: Vec<Delta>) -> Result<(), CheckError> {
+        if run.in_ci {
+            let owed: Vec<String> = deltas
+                .iter()
+                .map(|delta| format!("{} ({})", said(delta), delta.file))
+                .collect();
+            if !owed.is_empty() {
+                self.notes.push(format!(
+                    "{} changes of the library need the person's yes, which a CI runner does not hold, so `hard-eng decide` and `hard-eng merge` judge them on the person's machine: {}",
+                    owed.len(),
+                    named(&owed)
+                ));
+            }
+            return Ok(());
+        }
+        let branch = git::branch(run.root)?;
+        let mut asks = Vec::new();
+        for delta in deltas {
+            let standing = standing(run.root, &delta, branch.as_deref())?;
+            if matches!(standing, Standing::Yes) {
+                continue;
+            }
+            self.findings.push(Location {
+                file: delta.file.clone(),
+                line: delta.line,
+                rule: Some(PART_RULE.to_owned()),
+                message: Some(message(&delta, &standing)),
+            });
+            if !matches!(standing, Standing::No(_)) {
+                asks.push(format!(
+                    "ask the person for the {}, or take it back:\nhard-eng ask <<'ASK'\n{}\nASK",
+                    said(&delta),
+                    record(&delta, branch.as_deref())
+                ));
+            }
+        }
+        self.notes.extend(asks);
+        Ok(())
+    }
+}
+
+pub(crate) fn job(run: &Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
+    let mut judged = Judged::default();
+    judged.notes.extend(run.config.note.clone());
+    let (deltas, head) = library_now(run.root, run.base, run.config, &mut judged.notes)?;
+    let unread: Vec<String> = head
+        .unread
+        .iter()
+        .filter(|(file, _)| run.changes.iter().any(|change| change.path == **file))
+        .map(|(file, why)| format!("{file} {why}"))
+        .collect();
+    if !unread.is_empty() {
+        judged.notes.push(named(&unread));
+    }
+    judged.parts(run, deltas)?;
+    written(run, judged)
+}
+
+fn written(run: &Run<'_>, judged: Judged) -> Result<(Job, Vec<String>), CheckError> {
+    let findings: Vec<Value> = judged
+        .findings
+        .iter()
+        .map(|found| {
+            json!({ "file": found.file, "line": found.line, "rule": found.rule, "message": found.message })
+        })
+        .collect();
+    let notes: Vec<String> = judged
+        .notes
+        .iter()
+        .map(|note| format!("{}: {note}", jobs::DESIGN))
+        .collect();
+    let text = json!({ "findings": findings, "notes": notes }).to_string();
+    let evidence = run.dir.join(EVIDENCE);
+    fs::write(&evidence, &text).map_err(io)?;
+    let inputs = identity(run.root, jobs::DESIGN, std::slice::from_ref(&text), &[]);
+    let outcome = match judged.findings.len() {
+        0 => Outcome::Pass,
+        count => Outcome::Findings {
+            count,
+            locations: judged.findings,
+        },
+    };
+    let job = Job {
+        name: jobs::DESIGN,
+        outcome,
+        skipped: false,
+        inputs,
+        evidence,
+    };
+    Ok((job, notes))
+}
+
+/// Adds the job to the answer of the check of a Dart app, which has a path of its own.
+pub(crate) fn also<T>(
+    options: &Options<T>,
+    in_ci: bool,
+    mut told: Summary,
+) -> Result<Summary, CheckError> {
+    let root = options.root.canonicalize().map_err(io)?;
+    let base = git::compared(&root, &options.base)?.from;
+    let changes = git::changes(&root, &base)?;
+    let Some(config) = config(&root, &base, &changes)? else {
+        return Ok(told);
+    };
+    if changes.is_empty() {
+        return Ok(told);
+    }
+    let folder = git::temp_dir().join(format!(
+        "hard-eng-design-{}-{}",
+        std::process::id(),
+        crate::work::unique()
+    ));
+    fs::create_dir_all(&folder).map_err(io)?;
+    let run = Run {
+        root: &root,
+        dir: &folder,
+        base: &base,
+        changes: &changes,
+        config: &config,
+        in_ci,
+    };
+    let found = job(&run);
+    fs::remove_dir_all(&folder).ok();
+    let (job, notes) = found?;
+    told.passed &= job.outcome == Outcome::Pass;
+    let mut lines = crate::work::describe(&job);
+    lines.extend(notes);
+    told.lines.splice(0..0, lines);
+    Ok(told)
+}

@@ -1,5 +1,6 @@
 use crate::booking::{self, Booking};
 use crate::covered;
+use crate::design;
 use crate::foreign;
 use crate::git::{self, AddedLine, Change, TreeHasher};
 use crate::graph::{self, Pick};
@@ -405,8 +406,9 @@ pub(crate) fn run_checks(
     ci: Option<OsString>,
     ledger: &mut work::RunLedger,
 ) -> Result<Summary, CheckError> {
+    let in_ci = origin::in_ci(&writer, ci);
     let store = match &options.tools.store {
-        Some(path) if !origin::in_ci(&writer, ci) => Some(Store::new(work::absolute(path)?)),
+        Some(path) if !in_ci => Some(Store::new(work::absolute(path)?)),
         _ => None,
     };
     let loaded = work::load(&options.root, &options.base)?;
@@ -450,6 +452,8 @@ pub(crate) fn run_checks(
             job: jobs::PACKAGES.to_owned(),
         });
     }
+    let screens = design::config(&loaded.root, &loaded.base, &loaded.changes)?;
+    expected.extend(design::expected(screens.as_ref()));
     ledger.plan(&loaded.asked_base, expected.clone());
     let mut refusal = crate::verify::test_settings(&loaded, &scope).err();
     let mut unjudged = loaded.unjudged();
@@ -623,6 +627,23 @@ pub(crate) fn run_checks(
             lines.extend(said);
             finished.push((job, is_hit, None));
         }
+    }
+    if let Some(config) = &screens {
+        let (job, said) = design::job(&design::Run {
+            root: &context.root,
+            dir: &context.dir,
+            base: &context.base,
+            changes: &context.changes,
+            config,
+            in_ci,
+        })?;
+        notes.extend(said);
+        is_tree_checked = false;
+        ledger.note_failure(&job);
+        ran += 1;
+        passed &= job.outcome == Outcome::Pass;
+        lines.extend(describe(&job));
+        finished.push((job, false, None));
     }
     let secrets_key = own_key(&context, jobs::SECRETS);
     let answers = crate::supply::run(
@@ -1562,6 +1583,11 @@ pub(crate) fn prior(
     if own_rules::reads(&loaded.root, &loaded.changes) {
         ledger.prior(stamp.dir, jobs::OWN_RULES, owner.diff_job(jobs::OWN_RULES));
     }
+    if design::config(&loaded.root, &loaded.base, &loaded.changes)
+        .is_ok_and(|config| config.is_some())
+    {
+        ledger.prior(stamp.dir, jobs::DESIGN, owner.diff_job(jobs::DESIGN));
+    }
     for name in owner.supply_jobs() {
         ledger.prior(stamp.dir, name, owner.diff_job(name));
     }
@@ -1621,7 +1647,10 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     let mut jobs = BTreeMap::new();
     let ruled = own_rules::reads(&loaded.root, &loaded.changes).then_some(jobs::OWN_RULES);
     let supply = owner.supply_jobs();
-    for name in [jobs::SWITCH_OFFS].into_iter().chain(ruled).chain(supply) {
+    let screens = design::config(&loaded.root, &loaded.base, &loaded.changes)?;
+    let screens = screens.map(|_| jobs::DESIGN);
+    let by_diff = [jobs::SWITCH_OFFS].into_iter().chain(ruled).chain(screens);
+    for name in by_diff.chain(supply) {
         jobs.insert(name.to_owned(), Ok(owner.diff_job(name)));
     }
     for name in owner.dart_jobs() {

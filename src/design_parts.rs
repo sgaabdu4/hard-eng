@@ -1,0 +1,621 @@
+use crate::verify::is_test_file;
+use ast_grep_language::{LanguageExt, SupportLang};
+use std::collections::BTreeMap;
+use tree_sitter::{Node, Parser, Tree};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Lang {
+    Web,
+    Dart,
+    Swift,
+}
+
+pub(crate) struct Part {
+    pub name: String,
+    pub lang: Lang,
+    pub line: u32,
+    /// The first line of the comment above the declaration.
+    pub use_line: String,
+    /// Whether this file declares the part, and does not only hand it on.
+    pub is_declared: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct Read {
+    pub parts: Vec<Part>,
+    /// Why the file may hold parts that are not listed.
+    pub unread: Option<&'static str>,
+    /// The sources of the `export * from` lines.
+    pub stars: Vec<String>,
+}
+
+const BROKEN: &str = "not read in full, with syntax that the grammar cannot read";
+const LANGUAGE: &str = "not read, because no parser for its language is built in";
+const COMMON_JS: &str = "not read, because CommonJS exports are not read";
+
+pub(crate) fn ending(path: &str) -> &str {
+    path.rsplit_once('.').map_or("", |(_, end)| end)
+}
+
+/// The grammar of a JavaScript or TypeScript file, and nothing for another file.
+pub(crate) fn script(path: &str) -> Option<tree_sitter::Language> {
+    match ending(path) {
+        "ts" | "mts" | "cts" => Some(tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()),
+        "tsx" | "jsx" | "js" | "mjs" | "cjs" => Some(tree_sitter_typescript::LANGUAGE_TSX.into()),
+        _ => None,
+    }
+}
+
+pub(crate) fn parse(source: &str, grammar: &tree_sitter::Language) -> Option<Tree> {
+    let mut parser = Parser::new();
+    parser.set_language(grammar).ok()?;
+    parser.parse(source, None)
+}
+
+pub(crate) fn grammar(language: SupportLang) -> tree_sitter::Language {
+    language.get_ts_language()
+}
+
+/// Each node below `node`, itself included, in the order of the source.
+pub(crate) fn nodes<'t>(node: Node<'t>) -> Vec<Node<'t>> {
+    let mut found = Vec::new();
+    let mut open = vec![node];
+    while let Some(node) = open.pop() {
+        found.push(node);
+        let mut cursor = node.walk();
+        let children: Vec<Node<'t>> = node.children(&mut cursor).collect();
+        open.extend(children.into_iter().rev());
+    }
+    found
+}
+
+pub(crate) fn text<'a>(source: &'a str, node: Node<'_>) -> &'a str {
+    source.get(node.byte_range()).unwrap_or_default()
+}
+
+pub(crate) fn line(node: Node<'_>) -> u32 {
+    u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
+}
+
+/// Whether the path is one of a test, of a story or of types only, which hold no part of the design.
+fn is_aside(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    is_test_file(path)
+        || name.ends_with("_test.dart")
+        || name.contains(".stories.")
+        || name.contains(".story.")
+        || name.ends_with(".d.ts")
+        || path
+            .split('/')
+            .any(|part| matches!(part, "__tests__" | "__mocks__"))
+}
+
+/// The name of a part that is a whole file, such as `lone-card.tsx` for `LoneCard`.
+pub(crate) fn file_name_of(path: &str) -> String {
+    let mut parts = path.rsplit('/');
+    let name = parts.next().unwrap_or(path);
+    let mut stem = name.split('.').next().unwrap_or(name);
+    if stem == "index" {
+        stem = parts.next().unwrap_or(stem);
+    }
+    stem.split(['-', '_'])
+        .map(|word| {
+            let mut letters = word.chars();
+            let first = letters.next().map(|one| one.to_ascii_uppercase());
+            first.into_iter().chain(letters).collect::<String>()
+        })
+        .collect()
+}
+
+fn is_capital(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_uppercase())
+}
+
+/// `Button` and `FAB` are names of parts, `SIZES` and `MAX_WIDTH` are not.
+fn is_mixed(name: &str) -> bool {
+    is_capital(name) && name.contains(|c: char| c.is_lowercase())
+}
+
+/// The parts of one file of a library folder, and nothing for a file that is no code.
+pub(crate) fn read(path: &str, source: &str) -> Option<Read> {
+    if is_aside(path) {
+        return None;
+    }
+    let file_part = || {
+        let name = file_name_of(path);
+        let is_route = path
+            .rsplit('/')
+            .next()
+            .is_some_and(|it| it.starts_with('+'));
+        let parts = (!is_route).then(|| Part {
+            name,
+            lang: Lang::Web,
+            line: 1,
+            use_line: markup_use(source),
+            is_declared: true,
+        });
+        Read {
+            parts: parts.into_iter().collect(),
+            ..Read::default()
+        }
+    };
+    Some(match ending(path) {
+        "vue" | "svelte" | "astro" => file_part(),
+        "dart" => dart(source),
+        "swift" => swift(source),
+        "kt" | "java" | "rs" | "py" | "go" | "rb" | "php" | "m" | "mm" | "cs" => Read {
+            unread: Some(LANGUAGE),
+            ..Read::default()
+        },
+        _ => web(path, source, &script(path)?),
+    })
+}
+
+/// The text of the `@component` comment of a Svelte file, or of a first HTML comment.
+fn markup_use(source: &str) -> String {
+    let after = source.split_once("<!--").map(|(_, rest)| rest);
+    let body = after.and_then(|rest| rest.split_once("-->")).map(|it| it.0);
+    first_line(
+        body.unwrap_or_default()
+            .trim()
+            .trim_start_matches("@component"),
+    )
+}
+
+fn first_line(comment: &str) -> String {
+    let lines = comment.lines().map(|line| {
+        line.trim()
+            .trim_start_matches("/**")
+            .trim_start_matches("/*")
+            .trim_start_matches("///")
+            .trim_start_matches("//")
+            .trim_start_matches('*')
+            .trim_end_matches("*/")
+            .trim()
+    });
+    let mut lines = lines.filter(|line| !line.is_empty() && !line.starts_with('@'));
+    lines.next().unwrap_or_default().to_owned()
+}
+
+/// The comment that stands right above a node.
+fn comment_above(source: &str, node: Node<'_>) -> String {
+    let mut found = Vec::new();
+    let mut at = node;
+    while let Some(before) = at.prev_sibling() {
+        if !before.kind().ends_with("comment")
+            || before.end_position().row + 1 < at.start_position().row
+        {
+            break;
+        }
+        found.push(text(source, before));
+        at = before;
+    }
+    found.reverse();
+    first_line(&found.join("\n"))
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Value {
+    /// A function, a class or a call that makes a component.
+    Makes,
+    /// A name or a member of another value, such as `Primitive.Root`.
+    Names,
+    Other,
+}
+
+struct Local {
+    line: u32,
+    use_line: String,
+    value: Value,
+    is_imported: bool,
+}
+
+/// A wrapper that makes a component, also in a file that holds no markup.
+fn is_wrapper(callee: &str) -> bool {
+    let name = callee.strip_prefix("React.").unwrap_or(callee);
+    matches!(name, "forwardRef" | "memo" | "lazy") || callee.starts_with("styled")
+}
+
+fn unwrapped(mut node: Node<'_>) -> Node<'_> {
+    while matches!(
+        node.kind(),
+        "as_expression"
+            | "satisfies_expression"
+            | "parenthesized_expression"
+            | "non_null_expression"
+    ) {
+        let Some(inner) = node.named_child(0) else {
+            break;
+        };
+        node = inner;
+    }
+    node
+}
+
+fn value_of(source: &str, node: Node<'_>, is_plain: bool) -> Value {
+    let node = unwrapped(node);
+    match node.kind() {
+        "arrow_function" | "function_expression" | "generator_function" | "class" if !is_plain => {
+            Value::Makes
+        }
+        "call_expression" => {
+            let callee = node.child_by_field_name("function");
+            let callee = callee.map_or("", |callee| text(source, callee));
+            let is_context = callee.ends_with("createContext");
+            if is_wrapper(callee) || !is_plain && !is_context {
+                Value::Makes
+            } else {
+                Value::Other
+            }
+        }
+        "identifier" | "member_expression" | "ternary_expression" if !is_plain => Value::Names,
+        _ => Value::Other,
+    }
+}
+
+fn is_part(name: &str, value: Value) -> bool {
+    match value {
+        Value::Makes => is_capital(name),
+        Value::Names => is_mixed(name),
+        Value::Other => false,
+    }
+}
+
+fn is_error_class(source: &str, node: Node<'_>) -> bool {
+    let heritage = nodes(node)
+        .into_iter()
+        .find(|one| one.kind() == "extends_clause");
+    heritage.is_some_and(|clause| text(source, clause).trim_end().ends_with("Error"))
+}
+
+/// The names that one statement declares, with what each one holds.
+fn declared<'a>(source: &'a str, node: Node<'_>, is_plain: bool) -> Vec<(&'a str, Value)> {
+    let name = |node: Node<'_>| node.child_by_field_name("name").map(|it| text(source, it));
+    match node.kind() {
+        "function_declaration" | "generator_function_declaration" => {
+            let value = if is_plain { Value::Other } else { Value::Makes };
+            name(node).map(|name| (name, value)).into_iter().collect()
+        }
+        "class_declaration" | "abstract_class_declaration" => {
+            let is_other = is_plain || is_error_class(source, node);
+            let value = if is_other { Value::Other } else { Value::Makes };
+            name(node).map(|name| (name, value)).into_iter().collect()
+        }
+        "lexical_declaration" | "variable_declaration" => {
+            let mut found = Vec::new();
+            let mut cursor = node.walk();
+            for one in node.named_children(&mut cursor) {
+                let Some(target) = one.child_by_field_name("name") else {
+                    continue;
+                };
+                if target.kind() == "identifier" {
+                    let value = one.child_by_field_name("value");
+                    let value = value.map_or(Value::Other, |it| value_of(source, it, is_plain));
+                    found.push((text(source, target), value));
+                    continue;
+                }
+                let taken = nodes(target).into_iter().filter(|it| {
+                    matches!(
+                        it.kind(),
+                        "shorthand_property_identifier_pattern" | "identifier"
+                    )
+                });
+                let value = if is_plain { Value::Other } else { Value::Names };
+                found.extend(taken.map(|it| (text(source, it), value)));
+            }
+            found
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn has_word(node: Node<'_>, word: &str) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|child| child.kind() == word)
+}
+
+fn unquoted(text: &str) -> &str {
+    text.trim_matches(['"', '\''])
+}
+
+/// What `export default <value>` hands out: a name of the file, a part with no name, or nothing.
+enum Default<'a> {
+    Named(&'a str),
+    Unnamed,
+    Nothing,
+}
+
+fn default_of<'a>(source: &'a str, node: Node<'_>) -> Default<'a> {
+    let node = unwrapped(node);
+    match node.kind() {
+        "identifier" => Default::Named(text(source, node)),
+        "arrow_function" | "function_expression" | "generator_function" | "class" => {
+            let name = node.child_by_field_name("name");
+            name.map_or(Default::Unnamed, |it| Default::Named(text(source, it)))
+        }
+        "call_expression" => {
+            let callee = node.child_by_field_name("function");
+            if callee.is_some_and(|it| text(source, it).ends_with("createContext")) {
+                return Default::Nothing;
+            }
+            let given = node.child_by_field_name("arguments");
+            match given.and_then(|it| it.named_child(0)) {
+                Some(first) if first.kind() != "object" => default_of(source, first),
+                _ => Default::Unnamed,
+            }
+        }
+        _ => Default::Nothing,
+    }
+}
+
+struct Script<'a> {
+    source: &'a str,
+    path: &'a str,
+    /// A file that holds no markup, where only a wrapper makes a component.
+    is_plain: bool,
+    locals: BTreeMap<&'a str, Local>,
+    read: Read,
+}
+
+impl<'a> Script<'a> {
+    fn add(&mut self, name: &str, line: u32, use_line: String, is_declared: bool) {
+        if self.read.parts.iter().any(|part| part.name == name) {
+            return;
+        }
+        self.read.parts.push(Part {
+            name: name.to_owned(),
+            lang: Lang::Web,
+            line,
+            use_line,
+            is_declared,
+        });
+    }
+
+    /// Adds a name of this file that an export hands out as `shown`.
+    fn add_local(&mut self, name: &str, shown: &str, at: u32) {
+        let (line, use_line, is_declared, holds) = match self.locals.get(name) {
+            Some(local) if local.is_imported => (at, String::new(), false, is_mixed(shown)),
+            Some(local) => {
+                let holds = is_part(shown, local.value);
+                (local.line, local.use_line.clone(), true, holds)
+            }
+            None => (at, String::new(), false, is_mixed(shown)),
+        };
+        if holds {
+            self.add(shown, line, use_line, is_declared);
+        }
+    }
+
+    fn learn(&mut self, statement: Node<'_>) {
+        let source = self.source;
+        if statement.kind() == "import_statement" {
+            let named = nodes(statement)
+                .into_iter()
+                .filter(|one| one.kind() == "identifier");
+            for name in named {
+                let local = Local {
+                    line: line(statement),
+                    use_line: String::new(),
+                    value: Value::Names,
+                    is_imported: true,
+                };
+                self.locals.insert(text(source, name), local);
+            }
+            return;
+        }
+        let declaration = statement.child_by_field_name("declaration");
+        let node = declaration.unwrap_or(statement);
+        for (name, value) in declared(source, node, self.is_plain) {
+            let local = Local {
+                line: line(statement),
+                use_line: comment_above(source, statement),
+                value,
+                is_imported: false,
+            };
+            self.locals.insert(name, local);
+        }
+    }
+
+    fn listed(&mut self, statement: Node<'_>, clause: Node<'_>) {
+        let source = self.source;
+        let is_handed = statement.child_by_field_name("source").is_some();
+        let mut cursor = clause.walk();
+        for one in clause.named_children(&mut cursor) {
+            if one.kind() != "export_specifier" || has_word(one, "type") {
+                continue;
+            }
+            let name = one
+                .child_by_field_name("name")
+                .map(|it| unquoted(text(source, it)));
+            let alias = one
+                .child_by_field_name("alias")
+                .map(|it| unquoted(text(source, it)));
+            let Some(name) = name else { continue };
+            let shown = alias.unwrap_or(name);
+            if is_handed {
+                if is_mixed(shown) && !shown.ends_with("Props") {
+                    self.add(shown, line(one), String::new(), false);
+                }
+            } else if shown == "default" {
+                let holds = self.locals.get(name);
+                if holds.is_some_and(|local| local.is_imported || is_part(name, local.value)) {
+                    self.add_local(name, name, line(one));
+                }
+            } else if !shown.ends_with("Props") {
+                self.add_local(name, shown, line(one));
+            }
+        }
+    }
+
+    fn export(&mut self, statement: Node<'_>) {
+        let source = self.source;
+        if has_word(statement, "type") {
+            return;
+        }
+        let is_default = has_word(statement, "default");
+        let at = line(statement);
+        let doc = comment_above(source, statement);
+        let mut cursor = statement.walk();
+        let children: Vec<Node<'_>> = statement.named_children(&mut cursor).collect();
+        if let Some(node) = statement.child_by_field_name("declaration") {
+            let found = declared(source, node, self.is_plain);
+            for (name, value) in &found {
+                if is_part(name, *value) {
+                    self.add(name, at, doc.clone(), true);
+                }
+            }
+            if is_default && found.is_empty() && !self.is_plain {
+                self.add(&file_name_of(self.path), at, doc, true);
+            }
+            return;
+        }
+        if let Some(value) = statement.child_by_field_name("value") {
+            if !is_default {
+                return;
+            }
+            match default_of(source, value) {
+                Default::Named(name) if self.locals.contains_key(name) => {
+                    let holds = self.locals.get(name).map(|local| local.value);
+                    let is_imported = self.locals.get(name).is_some_and(|it| it.is_imported);
+                    if is_imported || holds.is_some_and(|value| is_part(name, value)) {
+                        self.add_local(name, name, at);
+                    }
+                }
+                Default::Named(name) => {
+                    if is_mixed(name) && !self.is_plain {
+                        self.add(name, at, doc, true);
+                    }
+                }
+                Default::Unnamed => {
+                    if !self.is_plain {
+                        self.add(&file_name_of(self.path), at, doc, true);
+                    }
+                }
+                Default::Nothing => {}
+            }
+            return;
+        }
+        let handed = statement.child_by_field_name("source");
+        for child in &children {
+            match child.kind() {
+                "export_clause" => self.listed(statement, *child),
+                "namespace_export" => {
+                    let name = child.named_child(0).map(|it| unquoted(text(source, it)));
+                    if let Some(name) = name.filter(|name| is_mixed(name)) {
+                        self.add(name, at, String::new(), false);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if has_word(statement, "*")
+            && let Some(from) = handed
+        {
+            self.read
+                .stars
+                .push(unquoted(text(source, from)).to_owned());
+        }
+    }
+}
+
+fn web(path: &str, source: &str, grammar: &tree_sitter::Language) -> Read {
+    let Some(tree) = parse(source, grammar) else {
+        return Read {
+            unread: Some(BROKEN),
+            ..Read::default()
+        };
+    };
+    let root = tree.root_node();
+    let mut script = Script {
+        source,
+        path,
+        is_plain: matches!(ending(path), "ts" | "mts" | "cts"),
+        locals: BTreeMap::new(),
+        read: Read::default(),
+    };
+    let mut cursor = root.walk();
+    let statements: Vec<Node<'_>> = root.named_children(&mut cursor).collect();
+    for statement in &statements {
+        script.learn(*statement);
+    }
+    for statement in &statements {
+        if statement.kind() == "export_statement" {
+            script.export(*statement);
+        }
+    }
+    let is_common = |node: &Node<'_>| {
+        node.kind() == "member_expression" && matches!(text(source, *node), "module.exports")
+    };
+    if root.has_error() {
+        script.read.unread = Some(BROKEN);
+    } else if script.read.parts.is_empty() && nodes(root).iter().any(is_common) {
+        script.read.unread = Some(COMMON_JS);
+    }
+    script.read
+}
+
+fn tree_parts(
+    source: &str,
+    grammar: &tree_sitter::Language,
+    lang: Lang,
+    part: impl Fn(Node<'_>) -> Option<(String, u32, String)>,
+) -> Read {
+    let Some(tree) = parse(source, grammar) else {
+        return Read {
+            unread: Some(BROKEN),
+            ..Read::default()
+        };
+    };
+    let parts = nodes(tree.root_node()).into_iter().filter_map(part);
+    let parts = parts.map(|(name, line, use_line)| Part {
+        name,
+        lang,
+        line,
+        use_line,
+        is_declared: true,
+    });
+    Read {
+        parts: parts.collect(),
+        unread: tree.root_node().has_error().then_some(BROKEN),
+        stars: Vec::new(),
+    }
+}
+
+/// A public class whose superclass is a widget.
+fn dart(source: &str) -> Read {
+    tree_parts(
+        source,
+        &tree_sitter_dart::LANGUAGE.into(),
+        Lang::Dart,
+        |node| {
+            if node.kind() != "class_declaration" {
+                return None;
+            }
+            let name = text(source, node.child_by_field_name("name")?);
+            let above = node.child_by_field_name("superclass")?;
+            let widget = above.child_by_field_name("type")?;
+            let widget = text(source, widget).split('<').next().unwrap_or_default();
+            (!name.starts_with('_') && widget.trim_end().ends_with("Widget"))
+                .then(|| (name.to_owned(), line(node), comment_above(source, node)))
+        },
+    )
+}
+
+/// A struct that conforms to `View`.
+fn swift(source: &str) -> Read {
+    tree_parts(source, &grammar(SupportLang::Swift), Lang::Swift, |node| {
+        if node.kind() != "class_declaration" || !has_word(node, "struct") {
+            return None;
+        }
+        let name = text(source, node.child_by_field_name("name")?);
+        let mut cursor = node.walk();
+        let is_view = node
+            .named_children(&mut cursor)
+            .any(|child| child.kind() == "inheritance_specifier" && text(source, child) == "View");
+        let mut cursor = node.walk();
+        let is_private = node
+            .named_children(&mut cursor)
+            .any(|child| child.kind() == "modifiers" && text(source, child).contains("private"));
+        (is_view && !is_private).then(|| (name.to_owned(), line(node), comment_above(source, node)))
+    })
+}

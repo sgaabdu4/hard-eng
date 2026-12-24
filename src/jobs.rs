@@ -1,4 +1,6 @@
 use crate::covered;
+use crate::design;
+use crate::git::Change;
 use crate::languages;
 use crate::own_rules;
 use crate::supply;
@@ -18,6 +20,7 @@ pub const LINT: &str = "js-lint";
 pub const SWITCH_OFFS: &str = "switch-offs-added";
 pub const OWN_RULES: &str = "own-rules";
 pub const TYPES: &str = "js-types";
+pub const DESIGN: &str = "design";
 pub const SECRETS: &str = "secrets";
 pub const PACKAGES: &str = "packages";
 pub const PY_FORMAT: &str = "py-format";
@@ -38,7 +41,7 @@ pub const STAGE_HOST: &str = "stage";
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | ANALYZE
-        | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => Some(CHECK_HOST),
+        | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | DART_FORMAT => Some(CHECK_HOST),
         TEST | COVERED | DART_TEST | DART_COVERED => Some(VERIFY_HOST),
         _ => None,
     }
@@ -61,13 +64,16 @@ pub fn expected(loaded: &Loaded) -> Result<Vec<Expected>, CheckError> {
     let dart = &loaded.dart;
     let has_dart_source =
         dart.has_source(&dart.source(&loaded.root, &loaded.base, &loaded.changes)?);
-    Ok(planned(
+    let mut expected = planned(
         has_lintable,
         has_tests,
         has_changed_source,
         has_dart_source,
         loaded,
-    ))
+    );
+    let screens = design::config(&loaded.root, &loaded.base, &loaded.changes)?;
+    expected.extend(design::expected(screens.as_ref()));
+    Ok(expected)
 }
 
 pub(crate) fn planned(
