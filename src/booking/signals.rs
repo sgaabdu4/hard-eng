@@ -157,6 +157,7 @@ pub(crate) struct Tool {
     group: i32,
     /// When the leader was seen to have ended after a signal.
     leaderless: Option<Instant>,
+    deadline: Option<Instant>,
 }
 
 impl Tool {
@@ -178,6 +179,7 @@ impl Tool {
             child: Some(child),
             group,
             leaderless: None,
+            deadline: None,
         })
     }
 
@@ -209,6 +211,11 @@ impl Tool {
             }
             meter.reached(seen.map(|seen| seen.used))
         })
+    }
+
+    /// The wait also ends with `OutOfTime` at `deadline`.
+    pub(super) fn end_by(&mut self, deadline: Instant) {
+        self.deadline = Some(deadline);
     }
 
     fn wait_until(mut self, reached: impl Fn(u32) -> Option<Reached>) -> io::Result<Output> {
@@ -281,6 +288,10 @@ impl Tool {
         {
             return Err(interrupted());
         }
+        if self.deadline.is_some_and(|at| Instant::now() >= at) {
+            linux::stop(self.id());
+            return Err(io::Error::new(io::ErrorKind::TimedOut, OutOfTime));
+        }
         match reached(self.id()) {
             Some(reached) => {
                 processes::stop(self.id());
@@ -290,6 +301,18 @@ impl Tool {
         }
     }
 }
+
+/// A tool was stopped at the deadline that its caller gave.
+#[derive(Debug)]
+pub(super) struct OutOfTime;
+
+impl std::fmt::Display for OutOfTime {
+    fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        out.write_str("the tool was stopped at its time limit")
+    }
+}
+
+impl std::error::Error for OutOfTime {}
 
 const LOOK: Duration = Duration::from_secs(1);
 /// The time that a group has to clean up after a signal ended its leader.

@@ -834,19 +834,33 @@ pub enum CaseEnd {
     Skipped,
 }
 
+/// One case of a JUnit report.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Ended {
+    pub(crate) file: Option<String>,
+    pub(crate) name: String,
+    pub(crate) end: CaseEnd,
+}
+
 /// Each case of the report with its name, in the order of the report.
 pub fn junit_cases(text: &str) -> Result<Vec<(String, CaseEnd)>, String> {
+    let named = |case: Ended| (case.name, case.end);
+    Ok(junit_ended(text)?.into_iter().map(named).collect())
+}
+
+pub(crate) fn junit_ended(text: &str) -> Result<Vec<Ended>, String> {
     let end = |case: &Case| match case {
         Case { errored: true, .. } => CaseEnd::Failed(None),
         Case { failed: true, .. } => CaseEnd::Failed(case.kind.clone()),
         Case { skipped: true, .. } => CaseEnd::Skipped,
         _ => CaseEnd::Passed,
     };
-    let named = |case: Case| {
-        let end = end(&case);
-        (case.name, end)
+    let ended = |case: Case| Ended {
+        end: end(&case),
+        file: case.file,
+        name: case.name,
     };
-    Ok(read_junit(text)?.into_iter().map(named).collect())
+    Ok(read_junit(text)?.into_iter().map(ended).collect())
 }
 
 /// The times of a report as it writes them, each with its file.

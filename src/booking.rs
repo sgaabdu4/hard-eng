@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static HAS_WAITED: AtomicBool = AtomicBool::new(false);
 
@@ -351,14 +351,42 @@ impl Booking<'_> {
         })
     }
 
-    pub fn output(&self, mut cmd: Command) -> sys::Result<Output> {
+    pub fn output(&self, cmd: Command) -> sys::Result<Output> {
+        self.started_by(cmd, None)
+    }
+
+    /// `None`: the tool ran longer than `limit` and is stopped.
+    pub(crate) fn output_within(
+        &self,
+        cmd: Command,
+        limit: Duration,
+    ) -> sys::Result<Option<Output>> {
+        match self.started_by(cmd, Some(Instant::now() + limit)) {
+            Err(error)
+                if error
+                    .get_ref()
+                    .is_some_and(|inner| inner.is::<signals::OutOfTime>()) =>
+            {
+                Ok(None)
+            }
+            other => other.map(Some),
+        }
+    }
+
+    fn started_by(&self, mut cmd: Command, deadline: Option<Instant>) -> sys::Result<Output> {
+        let timed = |mut tool: signals::Tool| {
+            if let Some(deadline) = deadline {
+                tool.end_by(deadline);
+            }
+            tool.wait_within(&self.meter)
+        };
         let Some(scheduler) = self.scheduler else {
             cmd.process_group(0)
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
             self.meter.start();
-            return signals::Tool::spawn(cmd)?.wait_within(&self.meter);
+            return timed(signals::Tool::spawn(cmd)?);
         };
         let child = scheduler.update(|table| {
             let lease = table
@@ -386,7 +414,7 @@ impl Booking<'_> {
         })?;
         self.counted(child.id(), || {
             self.meter.start();
-            child.wait_within(&self.meter)
+            timed(child)
         })
     }
 
