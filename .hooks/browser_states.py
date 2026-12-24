@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -18,6 +19,7 @@ ATTR_STEP = re.compile(
 )
 QUOTED_TEXT = re.compile(rf'"((?:{CSS_ESC}|[^"\\])*)"|\'((?:{CSS_ESC}|[^\'\\])*)\'')
 OPEN_DIALOGS_JS = r"""(() => {
+HIDE_JSFN
 const reached = (el) => {
   let { top, bottom } = el.getBoundingClientRect(), up = scrollY, end = Math.max(innerHeight, document.documentElement.scrollHeight);
   for (let n = el; n && n !== document.body; n = n.parentElement) {
@@ -49,15 +51,31 @@ const lines = (root, skipped) => {
     if (skipped && el.closest(skipped)) { last = null; continue; }
     let block = el;
     while (getComputedStyle(block).display.startsWith("inline")) block = block.parentElement;
-    if (block === last) found[found.length - 1] += n.data;
-    else found.push(n.data);
+    if (block === last) found[found.length - 1] += hide(n.data);
+    else found.push(hide(n.data));
     last = block;
   }
   return found.map((line) => line.replace(/\s+/g, "").toLowerCase());
 };
-const dialogs = [...document.querySelectorAll("[role=dialog],[role=alertdialog],dialog[open]")]
+const key = Symbol.for("hard-eng-standing");
+if (!window[key]) Object.defineProperty(window, key, { value: new WeakSet() });
+const boxes = "[role=dialog],[role=alertdialog],dialog[open]";
+const outside = lines(document.body, boxes).join("");
+const dialogs = [...document.querySelectorAll(boxes)]
   .filter((dialog) => !dialog.closest("[aria-hidden=true],[inert]") && [dialog, ...dialog.querySelectorAll("*")].some(onPage))
-  .map((dialog) => lines(dialog, "button,a[href],[role=button],[role=link]"));
+  .map((dialog) => {
+    const controls = "button,a[href],[role=button],[role=link]";
+    const title = (dialog.getAttribute("aria-labelledby") ?? "").split(/\s+/)
+      .filter((id) => id && !document.getElementById(id)?.contains(dialog)).map((id) => "#" + CSS.escape(id));
+    const titles = ["h1", "h2", "h3", "h4", "h5", "h6", "[role=heading]"], links = "a[href],[role=link]";
+    const text = lines(dialog, [controls, ...titles, ...title].join());
+    const menu = !text.length && dialog.querySelectorAll(links).length > 1;
+    const named = menu ? lines(dialog, ["button,[role=button]", ...titles.map((name) => `${name}:not(:has(${links}))`), ...title].join()) : text;
+    const own = named.length && (menu || named.some((line) => !outside.includes(line))) ? named : lines(dialog, controls);
+    const stood = window[key].has(dialog);
+    if (MARK) window[key].add(dialog);
+    return [lines(dialog).join(""), own, stood];
+  });
 return JSON.stringify({ dialogs, text: lines(document.body).join("") });
 })()"""
 CSS_ESCAPE = re.compile(rf"\\({CSS_ESC_BODY})")
@@ -362,10 +380,12 @@ def refuse_route_scripts(folder: Path, session: str) -> None:
     if scripts := route_scripts(folder, session):
         from shlex import quote
 
+        own = os.environ.get(INIT_SCRIPTS, "").split(",")
+        ready = ",".join(dict.fromkeys(name for name in (*own, *scripts) if name))
         raise ValueError(
             f"session {session} holds start scripts from {ROUTE_FLAG}. This capture closes "
             "the session between pages or widths, and the first close ends them, so nothing "
-            f"was captured. Set {INIT_SCRIPTS}={quote(','.join(scripts))} and capture with "
+            f"was captured. Set {INIT_SCRIPTS}={quote(ready)} and capture with "
             "another session name; then they run at every width and page."
         )
 
@@ -405,7 +425,7 @@ def run_capture(root: Path, argv: list[str]) -> int:
     try:
         for index, page in enumerate(pages):
             args.name, args.url, args.steps = page
-            args.dialogs = list[list[str]]()
+            args.dialogs, args.standing = list[list[str]](), list[str]()
             if index:
                 args.reused = (
                     run_tool(tool, folder, args.session, "close").returncode != 0
@@ -454,28 +474,67 @@ def note_settle_limit(width: int) -> None:
 
 
 def lost_dialog(kept: list[list[str]], shown: list[list[str]], text: str) -> bool:
-    """Whether fewer dialogs are open than at the first width and one of those has a line that the page does not show, or has no line."""
+    """Whether fewer dialogs are open than at the first width and one of those has a line that the page does not show, or has no line; a title counts only when the page shows each other line outside the dialogs too, and in a dialog with two or more links and no text the links count in place of the title."""
     return len(shown) < len(kept) and any(
         not lines or any(line not in text for line in lines) for lines in kept
     )
 
 
+def read_dialogs(
+    tool: str, folder: Path, session: str, mark: bool = False
+) -> tuple[list[tuple[str, list[str], bool]], str]:
+    """The whole text and the lines of each open dialog and whether an earlier read marked that element, and the text that the page shows; emails and phones are hidden as in the picture."""
+    from browser import HIDE_JS, require, run_tool
+
+    script = OPEN_DIALOGS_JS.replace("HIDE_JSFN", HIDE_JS)
+    script = script.replace("MARK", json.dumps(mark))
+    reply = require(run_tool(tool, folder, session, "eval", "--stdin", text=script))
+    page = json.loads(json.loads(reply))
+    return [(whole, lines, stood) for whole, lines, stood in page["dialogs"]], str(
+        page["text"]
+    )
+
+
+def opened(
+    dialogs: list[tuple[str, list[str], bool]], standing: list[str]
+) -> list[list[str]]:
+    """The lines of each dialog less those that stood open before the steps: the same element, or the same whole text on a page that a step loaded or drew again."""
+    rest = list(standing)
+    for whole, _, stood in dialogs:
+        if stood and whole in rest:
+            rest.remove(whole)
+    return [
+        lines
+        for whole, lines, stood in dialogs
+        if not stood and (whole not in rest or rest.remove(whole))
+    ]
+
+
+def note_standing(
+    tool: str, folder: Path, args: argparse.Namespace, width: int
+) -> None:
+    """Mark each dialog that stands open before the steps and keep its text, at each width that is checked."""
+    from browser import WIDTHS
+
+    if width == WIDTHS[0] or args.dialogs:
+        dialogs, _ = read_dialogs(tool, folder, args.session, mark=True)
+        args.standing = [whole for whole, _, _ in dialogs]
+
+
 def refuse_lost_dialog(
     tool: str, folder: Path, args: argparse.Namespace, width: int
 ) -> None:
-    """Keep the text lines of each dialog open at the first width, and refuse a later width that lost one."""
-    from browser import WIDTHS, forget, require, run_tool
+    """Keep the text lines of each dialog that the steps opened at the first width, and refuse a later width that lost one."""
+    from browser import WIDTHS, forget
 
     first = width == WIDTHS[0]
     if not first and not args.dialogs:
         return
-    reply = require(
-        run_tool(tool, folder, args.session, "eval", "--stdin", text=OPEN_DIALOGS_JS)
-    )
-    page = json.loads(json.loads(reply))
+    dialogs, text = read_dialogs(tool, folder, args.session)
+    shown = opened(dialogs, args.standing)
     if first:
-        args.dialogs = page["dialogs"]
-    elif lost_dialog(args.dialogs, page["dialogs"], page["text"]):
+        args.dialogs = shown
+    elif lost_dialog(args.dialogs, shown, text):
         forget([folder / f"{args.name}-{each}.png" for each in WIDTHS])
         raise ValueError(
             f"a dialog that was open at width {WIDTHS[0]} is not open at width {width} after "
@@ -530,8 +589,6 @@ def capture_stepped_page(
             )
         )
         status, blank, landed, busy = json.loads(json.loads(reply))
-        if not taken:
-            start = (str(landed), bool(busy))
         limited = limited or busy
         if status >= 400:
             raise ValueError(
@@ -551,6 +608,9 @@ def capture_stepped_page(
             from ui_shell import wait_for_app
 
             wait_for_app(tool, folder, args.session, width, wait=False)
+        if not taken:
+            start = (str(landed), bool(busy))
+            note_standing(tool, folder, args, width)
     if limited:
         note_settle_limit(width)
     pointer_file(folder, args.session).unlink(missing_ok=True)

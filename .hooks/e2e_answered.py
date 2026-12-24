@@ -7,6 +7,7 @@ from pathlib import PurePosixPath
 from clock_scope import FUNCTIONS, Offsets
 from e2e_accounts import (
     ACCOUNT_MUTATIONS,
+    UI_MUTATION_LABELS,
     VAR_UI_ACTION,
     _blank_string_literals,
     _closing_delim,
@@ -22,10 +23,12 @@ ADDRESSES = {
         r"[\w*/.:-]*?(?:(?:^|/)(?:change|update|reset|set|revoke)[-_]?(?:role|permission|membership)s?"
         r"|/(?:users|members|accounts)/[\w*:.-]+/role)\*{0,2}"
     ),
-    "session": re.compile(
-        r"[\w*/.:-]*?(?:^|/)(?:sign-?out|log-?out|revoke[-_]?sessions?)\*{0,2}"
-    ),
+    "session": re.compile(r"[\w*/.:-]*?(?:^|/)revoke[-_]?sessions?\*{0,2}"),
+    "sign-out": re.compile(r"[\w*/.:-]*?(?:^|/)(?:sign-?out|log-?out)\*{0,2}"),
 }
+ENDS_SESSIONS = re.compile(
+    r"(?<![a-z])(?:revoke|invalidate|end|terminate)(?![a-z])", re.IGNORECASE
+)
 EVERY_REQUEST = ("**", "**/*")
 OTHER_WAYS = re.compile(
     r"\b(?:request|requests|httpx|urllib|axios|fetch|continue_?|fallback|abort"
@@ -61,28 +64,37 @@ def answered(name: str, code: str, kind: str, positions: set[int]) -> set[int]:
         for (start, end), routes in read(code)
         for at in positions
         if start <= at < end
+        and (changed := _changed_through_the_page(code, (start, end), kind, at))
         and any(
             before < at
-            and (address in EVERY_REQUEST or ADDRESSES[kind].fullmatch(address))
+            and (address in EVERY_REQUEST or ADDRESSES[changed].fullmatch(address))
             for before, address in routes
         )
-        and _through_the_page(code, (start, end), kind, at)
     }
 
 
-def _through_the_page(code: str, test: Span, kind: str, at: int) -> bool:
-    """Whether the change at an offset is an act on `page`, or on a name that the test sets once, from `page`, and does not hand on."""
+def _changed_through_the_page(code: str, test: Span, kind: str, at: int) -> str | None:
+    """The key of the addresses that name the change at an offset, when it is an act on `page`, or on a name that the test sets once, from `page`, and does not hand on; a sign-out has its own addresses, by its label."""
     if ACCOUNT_MUTATIONS[kind].match(code, at):
-        return False
+        return None
     if code[at] in "'\"/":
-        return bool(OF_THE_PAGE.match(code, _stmt_left(code, at)))
-    act = VAR_UI_ACTION.match(code, at)
-    set_from = [
-        bool(named[2])
-        for named in BARE_NAME.finditer(code, *test)
-        if act and named[1] == act[1]
-    ]
-    return set_from == [True]
+        label = at if OF_THE_PAGE.match(code, _stmt_left(code, at)) else None
+    else:
+        act = VAR_UI_ACTION.match(code, at)
+        named = [
+            name
+            for name in BARE_NAME.finditer(code, *test)
+            if act and name[1] == act[1]
+        ]
+        label = named[0].start() if len(named) == 1 and named[0][2] else None
+    text = (
+        None if label is None else UI_MUTATION_LABELS[kind].search(code, label, test[1])
+    )
+    if text is None:
+        return None
+    return (
+        "sign-out" if kind == "session" and not ENDS_SESSIONS.search(text[0]) else kind
+    )
 
 
 def _js_tests(code: str) -> list[tuple[Span, list[Route]]]:
