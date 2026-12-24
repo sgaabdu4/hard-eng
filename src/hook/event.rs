@@ -21,7 +21,6 @@ pub(super) enum Kind {
     },
     TurnEnd {
         has_helper: bool,
-        said: Said,
     },
     /// The agent shows the question tool with this input.
     Card(Value),
@@ -33,15 +32,6 @@ pub(super) enum Kind {
         host: &'static str,
         transcript: Option<PathBuf>,
     },
-}
-
-/// The last message of a turn.
-#[derive(Default)]
-pub(super) struct Said {
-    pub message: String,
-    /// Whether something is set to wake the session, when the client says it.
-    pub is_woken: Option<bool>,
-    pub transcript: Option<PathBuf>,
 }
 
 pub(super) enum Words {
@@ -79,10 +69,6 @@ struct Input {
     source: String,
     #[serde(default, deserialize_with = "soft")]
     background_tasks: Option<Vec<Task>>,
-    #[serde(default, deserialize_with = "soft")]
-    session_crons: Option<Vec<Value>>,
-    #[serde(default, deserialize_with = "soft")]
-    last_assistant_message: String,
     #[serde(default)]
     tool_name: String,
     #[serde(default)]
@@ -182,19 +168,6 @@ fn claude_or_codex(input: Input) -> Result<Option<Event>, String> {
             is_new: ["startup", "clear"].contains(&input.source.as_str()),
         },
         "Stop" => Kind::TurnEnd {
-            said: Said {
-                // Without the field, a block could not end.
-                message: input
-                    .stop_hook_active
-                    .map(|_| input.last_assistant_message)
-                    .unwrap_or_default(),
-                is_woken: input
-                    .background_tasks
-                    .as_ref()
-                    .zip(input.session_crons)
-                    .map(|(tasks, crons)| !tasks.is_empty() || !crons.is_empty()),
-                transcript: input.transcript_path,
-            },
             has_helper: input
                 .background_tasks
                 .iter()
@@ -229,10 +202,7 @@ fn antigravity(input: AntigravityInput) -> Result<Option<Event>, String> {
             in_background: true,
         },
         "SessionStart" if is_main => Kind::Start { is_new: true },
-        "Stop" if is_main && is_own_end => Kind::TurnEnd {
-            has_helper: false,
-            said: Said::default(),
-        },
+        "Stop" if is_main && is_own_end => Kind::TurnEnd { has_helper: false },
         _ => return Ok(None),
     };
     Ok(Some(Event {
