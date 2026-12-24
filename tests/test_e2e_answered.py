@@ -15,6 +15,10 @@ ROLE = 'await page.getByRole("button", { name: "Change role" }).click();'
 PY_FULFILL = "lambda route: route.fulfill(status=200)"
 PY_ROUTE = f'page.route("**/api/password", {PY_FULFILL})'
 PY_CHANGE = 'page.get_by_label("New password").fill("tmp")'
+PY_CHAIN = (
+    '(\n        page.get_by_role("form")\n        .get_by_label("New password")\n'
+    '        .fill("tmp")\n    )'
+)
 
 
 def js(*lines: str, takes: str = "{ page }") -> str:
@@ -95,6 +99,28 @@ ANSWERED = {
         "  })",
         CHANGE.removesuffix(";"),
     ),
+    "a chain with each call on its own line": js(
+        ROUTE,
+        'await page\n    .getByRole("form", {\n      name: "Your (new) account",\n    })',
+        '  .getByLabel("New password")\n    .fill("tmp");',
+    ),
+    "a chain that starts on the line of the page": js(
+        ROUTE,
+        'await page.getByRole("form")\n    .getByLabel("New password")\n    .fill("tmp");',
+    ),
+    **{
+        f"no semicolon after {line}": js(
+            line, ROUTE.removesuffix(";"), CHANGE.removesuffix(";")
+        )
+        for line in (
+            'const next = "tmp"',
+            "const next = `tmp`",
+            "const next = 5",
+            "const next = other.name",
+            "const next = [1]",
+            "let next",
+        )
+    },
     "python lambda": py(PY_ROUTE, 'page.goto("/account")', PY_CHANGE),
     "python function": py(
         "def answer(route: Route) -> None:\n        route.fulfill(status=200)",
@@ -105,9 +131,34 @@ ANSWERED = {
     "python locator in a name": py(
         PY_ROUTE, 'field = page.get_by_label("New password")', 'field.fill("x")'
     ),
+    "python chain in brackets": py(PY_ROUTE, PY_CHAIN),
+    "python async chain in brackets": py(
+        f"await {PY_ROUTE}", f"await {PY_CHAIN}", kind="async def"
+    ),
 }
 REAL = {
     "no route": js(CHANGE),
+    "a chain of another object": js(
+        ROUTE,
+        'await other\n    .getByRole("form")\n    .getByLabel("New password")\n    .fill("tmp");',
+    ),
+    "a chain on what a call with the page gives": js(
+        ROUTE,
+        'await other(page.url())\n    .getByLabel("New password")\n    .fill("tmp");',
+    ),
+    "python chain of another object": py(PY_ROUTE, PY_CHAIN.replace("page.", "other.")),
+    **{
+        f"an open line before the route: {line}": js(line, ROUTE, CHANGE)
+        for line in (
+            "ready &&",
+            "const next =",
+            'if (next === "tmp")',
+            "if (next) other()\n  else",
+            "const next = async () =>",
+            "typeof",
+            'const next = "tmp" +',
+        )
+    },
     "route after the change": js(CHANGE, ROUTE),
     "another address": js(f'await page.route("**/api/user", {FULFILL});', CHANGE),
     "a part of the address": js(
