@@ -80,6 +80,7 @@ def refusal(
         ),
         ({"reviewDecision": None}, ONLY_STACKED),
         ({"reviewDecision": "APPROVED"}, ONLY_STACKED),
+        ({"reviewDecision": None, "viewerDidAuthor": False}, ONLY_STACKED),
     ],
 )
 def test_a_blocked_pull_in_a_stack_names_the_stack_base_and_the_unstack_step(
@@ -97,6 +98,7 @@ def test_a_blocked_pull_in_a_stack_names_the_stack_base_and_the_unstack_step(
 
 @pytest.mark.parametrize("decision", [None, "APPROVED"])
 @pytest.mark.parametrize("admin", [True, False])
+@pytest.mark.parametrize("author", [True, False])
 @pytest.mark.parametrize(
     ("review", "problem"),
     [
@@ -123,10 +125,15 @@ def test_a_block_with_no_outstanding_review_names_the_unmet_requirement(
     monkeypatch: pytest.MonkeyPatch,
     decision: str | None,
     admin: bool,
+    author: bool,
     review: dict[str, object],
     problem: str,
 ) -> None:
-    facts = {"viewerCanMergeAsAdmin": admin, "reviewDecision": decision}
+    facts = {
+        "viewerCanMergeAsAdmin": admin,
+        "reviewDecision": decision,
+        "viewerDidAuthor": author,
+    }
     said, update, _ = refusal(_fixture(tmp_path), monkeypatch, {}, {**review, **facts})
     assert said == f"PR mergeability is not clean: blocked: {problem}"
     assert update == problem
