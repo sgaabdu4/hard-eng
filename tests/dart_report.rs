@@ -247,6 +247,14 @@ fn a_retry_is_read_by_the_rules_of_the_protocol_version() {
         invalid(read(&without(OLD_RETRY, "Retry: flaky"), 0)),
         "flaky has an error and a success result, and the report shows no retry"
     );
+    let mut lines: Vec<&str> = OLD_RETRY.lines().collect();
+    if let Some(error) = lines.iter().position(|line| line.contains("isFailure")) {
+        lines.swap(error, error + 1);
+    }
+    assert_eq!(
+        invalid(read(&(lines.join("\n") + "\n"), 0)),
+        "flaky has an error and a success result, and the report shows no retry"
+    );
     assert_eq!(
         invalid(read(&RETRY.replace(r#","retried":true"#, ""), 0)),
         "a testDone event of protocol 0.1.2 does not say if the test was retried"
