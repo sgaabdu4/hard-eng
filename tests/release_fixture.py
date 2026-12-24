@@ -85,14 +85,8 @@ def gitlab(job: str, pipeline: str = MR_PIPELINE, environment: str = "staging") 
     )
 
 
-def request_hits(root: Path, ci: dict[str, str], gates_text: str = "") -> list[str]:
-    """The release findings without the staging owner lines, which tests/test_release_staging_owner.py judges."""
-    found = release_hits(root, ci, gates_text)
-    return [hit for hit in found if "no one run owns staging" not in hit]
-
-
 def hits(root: Path, name: str, text: str, base: str = "develop") -> list[str]:
-    return request_hits(root, {name: text}, gates(base))
+    return release_hits(root, {name: text}, gates(base))
 
 
 def refused_on_request(root: Path, name: str, text: str) -> tuple[list[str], str]:
