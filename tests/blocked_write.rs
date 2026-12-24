@@ -195,6 +195,41 @@ impl Lab {
         Ok(line)
     }
 
+    /// `main` gets one more commit, and the branch `work` stays as it is.
+    fn main_moves(&self) -> Tested {
+        git(&self.root, &["switch", "-q", "main"])?;
+        self.commit("other.txt", "other\n")?;
+        git(&self.root, &["switch", "-q", "work"])?;
+        Ok(())
+    }
+
+    /// The name `side` for a commit after `main` that nothing else names.
+    fn side(&self) -> Result<String, Box<dyn Error>> {
+        let made = ["commit-tree", "main^{tree}", "-p", "main", "-m", "side"];
+        let side = git(&self.root, &made)?;
+        git(&self.root, &["branch", "side", &side])?;
+        Ok(side)
+    }
+
+    fn checks(&self, base: &str) -> Tested {
+        let said = self.start(&["check", "--base", base])?;
+        assert_eq!(said.code, Some(0), "{said:?}");
+        Ok(())
+    }
+
+    /// Changes the stored record, and gives it the digest that fits.
+    fn rewrite(&self, change: impl Fn(&str) -> String) -> Tested {
+        let file = self.stored()?.ok_or("nothing is stored")?;
+        let whole = fs::read_to_string(&file)?;
+        let (_, record) = whole.split_once(",\"record\":").ok_or("no record")?;
+        let old = record.strip_suffix('}').ok_or("no end")?;
+        let record = change(old);
+        assert_ne!(record, old, "the change does nothing");
+        let digest = hard_eng::tools::sha256_hex(record.as_bytes());
+        let sealed = format!("{{\"digest\":\"{digest}\",\"record\":{record}}}");
+        Ok(fs::write(file, sealed)?)
+    }
+
     fn answer(&self, findings: &Value) -> Result<Said, Box<dyn Error>> {
         let diff = format!("{}..{}", self.base()?, self.head()?);
         let file = self.data.join("reply.json");
@@ -401,6 +436,219 @@ fn another_base_never_ends_a_stop() -> Tested {
         .holds(2, &["old: secrets: its runner stopped\n"]);
     lab.blocked(&[])?
         .holds(1, &["blocked: secrets: its runner stopped\n"]);
+    lab.main_moves()?;
+    lab.blocked(&["--base", "work~1"])?
+        .holds(2, &["old: secrets: its runner stopped\n"]);
+    lab.blocked(&[])?
+        .holds(1, &["blocked: secrets: its runner stopped\n"]);
+    Ok(())
+}
+
+#[test]
+fn a_job_that_passed_over_the_named_base_is_no_step_to_record_again() -> Tested {
+    let lab = Lab::new("blocked-held")?;
+    lab.commit("note.txt", "one\ntwo\nthree\n")?;
+    lab.stop("secrets", "runner-stopped", None)?;
+    lab.stop("review", "quota", Some("claude"))?;
+    lab.checks("work~1")?;
+    let told = lab.blocked(&["--base", "work~1"])?;
+    told.holds(
+        2,
+        &[
+            "still holds: switch-offs-added, secrets\n",
+            "next: when the stop is still there, run `hard-eng blocked --base 'work~1' --job review ",
+        ],
+    );
+    told.lacks("--job secrets");
+    Ok(())
+}
+
+#[test]
+fn a_pass_over_the_main_of_now_ends_a_stop_after_main_moved() -> Tested {
+    for (name, is_rebased, more) in [
+        ("blocked-moved", false, &[][..]),
+        ("blocked-moved-named", false, &["--base", "main"][..]),
+        ("blocked-rebased", true, &[][..]),
+    ] {
+        let lab = Lab::new(name)?;
+        lab.stop("secrets", "runner-stopped", None)?;
+        lab.main_moves()?;
+        if is_rebased {
+            git(&lab.root, &["rebase", "-q", "main"])?;
+            lab.blocked(more)?
+                .holds(2, &["old: secrets: its runner stopped\n"]);
+        } else {
+            lab.blocked(more)?
+                .holds(1, &["blocked: secrets: its runner stopped\n"]);
+        }
+        lab.checks("main")?;
+        lab.blocked(more)?.holds(0, &[NONE]);
+        assert_eq!(lab.stored()?, None);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_pass_over_the_base_commit_of_the_record_ends_a_stop_after_main_moved() -> Tested {
+    let lab = Lab::new("blocked-first-base")?;
+    let base = lab.base()?;
+    lab.stop("secrets", "runner-stopped", None)?;
+    lab.main_moves()?;
+    lab.checks(&base)?;
+    lab.blocked(&[])?.holds(0, &[NONE]);
+    Ok(())
+}
+
+#[test]
+fn a_base_commit_that_is_gone_is_told_in_words_and_another_base_ends_the_stop() -> Tested {
+    let lab = Lab::new("blocked-gone")?;
+    let side = lab.side()?;
+    let stop = ["--job", "secrets", "--cause", "runner-stopped"];
+    lab.blocked(&[&["--base", "side"][..], &stop].concat())?
+        .holds(0, &["written"]);
+    git(&lab.root, &["branch", "-f", "side", "main"])?;
+    git(&lab.root, &["reflog", "expire", "--expire=now", "--all"])?;
+    git(&lab.root, &["prune", "--expire=now"])?;
+    assert!(git(&lab.root, &["cat-file", "-e", &side]).is_err());
+    lab.blocked(&[])?
+        .holds(1, &["blocked: secrets: its runner stopped\n"]);
+    git(&lab.root, &["branch", "-D", "side"])?;
+    let told = lab.blocked(&[])?;
+    told.refuses(&[
+        &format!("the base commit {side} of the stored stop is gone"),
+        "`hard-eng blocked --base <commit>`",
+    ]);
+    told.lacks("rev-parse");
+    let wrong = lab.blocked(&["--base", "side"])?;
+    wrong.refuses(&["--base side names no commit here"]);
+    wrong.lacks("rev-parse");
+    lab.blocked(&["--base", "main"])?
+        .holds(2, &["old: secrets: its runner stopped\n"]);
+    lab.checks("main")?;
+    lab.blocked(&["--base", "main"])?.holds(0, &[NONE]);
+    assert_eq!(lab.stored()?, None);
+    Ok(())
+}
+
+#[test]
+fn a_new_stop_joins_that_of_the_same_word_and_drops_a_cause_that_passed() -> Tested {
+    let lab = Lab::new("blocked-same-word")?;
+    lab.stop("secrets", "runner-stopped", None)?;
+    lab.main_moves()?;
+    lab.stop("review", "quota", Some("claude"))?.holds(
+        0,
+        &["blocked: secrets: its runner stopped\nblocked: review: "],
+    );
+    assert_eq!(lab.record()?.base, lab.base()?);
+
+    lab.checks("main")?;
+    let next = lab.stop("review", "silence", Some("claude"))?;
+    next.lacks("runner stopped");
+    assert_eq!(lab.record()?.causes.len(), 1);
+    lab.blocked(&["--base", "work~1"])?
+        .holds(1, &["gave no answer"]);
+    Ok(())
+}
+
+#[test]
+fn two_spellings_of_one_commit_join_and_the_name_stays() -> Tested {
+    for (name, is_name_first) in [("blocked-name-first", true), ("blocked-id-first", false)] {
+        let lab = Lab::new(name)?;
+        let id = lab.base()?;
+        let short = id.get(..12).ok_or("a short id")?;
+        let bases = if is_name_first {
+            ["main", &id, short]
+        } else {
+            [short, &id, "main"]
+        };
+        for (base, job) in bases
+            .into_iter()
+            .zip(["secrets", "switch-offs-added", "review"])
+        {
+            let words = ["--base", base, "--job", job, "--cause", "runner-stopped"];
+            lab.blocked(&words)?.holds(0, &["written"]);
+        }
+        assert_eq!(lab.record()?.causes.len(), 3);
+        lab.main_moves()?;
+        lab.checks("main")?;
+        let told = lab.blocked(&[])?;
+        told.holds(1, &["blocked: review: its runner stopped\n"]);
+        told.lacks("blocked: secrets");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_record_with_no_word_is_read_and_is_judged_over_its_base_commit() -> Tested {
+    let lab = Lab::new("blocked-no-word")?;
+    let base = lab.base()?;
+    lab.stop("secrets", "runner-stopped", None)?;
+    lab.rewrite(|record| record.replace(",\"words\":{\"\":\"main\"}", ""))?;
+    lab.main_moves()?;
+    lab.checks("main")?;
+    lab.blocked(&[])?
+        .holds(1, &["blocked: secrets: its runner stopped\n"]);
+    lab.checks(&base)?;
+    lab.blocked(&[])?.holds(0, &[NONE]);
+    Ok(())
+}
+
+#[test]
+fn a_stop_of_a_job_that_the_files_have_no_more_is_over() -> Tested {
+    let lab = Lab::packages("blocked-no-job")?;
+    lab.stop("js-lint", "runner-stopped", None)?;
+    lab.stop("review", "quota", Some("claude"))?;
+    git(&lab.root, &["checkout", "-q", "main", "--", LIST])?;
+    lab.commit("note.txt", "a note\n")?;
+    let told = lab.blocked(&[])?;
+    told.holds(2, &["old: review: provider claude has no quota left\n"]);
+    told.lacks("js-lint");
+    lab.stop("review", "quota", Some("claude"))?;
+    git(&lab.root, &["branch", "-f", "main", "work"])?;
+    lab.blocked(&[])?.holds(0, &[NONE]);
+    assert_eq!(lab.stored()?, None);
+    Ok(())
+}
+
+#[test]
+fn a_job_name_that_the_program_has_no_more_stops_no_new_stop() -> Tested {
+    let lab = Lab::new("blocked-renamed-job")?;
+    let rename = |record: &str| record.replace("secrets", "secrets-old");
+    lab.stop("secrets", "runner-stopped", None)?;
+    lab.rewrite(rename)?;
+    let next = lab.stop("review", "quota", Some("claude"))?;
+    next.holds(0, &[NO_QUOTA]);
+    next.lacks("secrets-old");
+    lab.stop("secrets", "runner-stopped", None)?;
+    lab.rewrite(rename)?;
+    let told = lab.blocked(&[])?;
+    told.holds(1, &[NO_QUOTA, "can run now: switch-offs-added, secrets\n"]);
+    told.lacks("secrets-old");
+    Ok(())
+}
+
+#[test]
+fn a_clean_reply_for_the_same_commit_on_another_branch_is_an_answer() -> Tested {
+    let lab = Lab::new("blocked-twin")?;
+    lab.start(&["review", "--base", "main"])?;
+    lab.blocked(&[])?.holds(2, &["no answer yet"]);
+    git(&lab.root, &["switch", "-q", "-c", "twin"])?;
+    assert_eq!(lab.answer(&json!([]))?.code, Some(0));
+    git(&lab.root, &["switch", "-q", "work"])?;
+    lab.blocked(&[])?.holds(0, &[NONE]);
+    assert_eq!(lab.session("twin")?, START);
+    Ok(())
+}
+
+#[test]
+fn an_old_record_gives_its_next_step_with_the_word_of_the_base() -> Tested {
+    let lab = Lab::new("blocked-word-step")?;
+    lab.stop("secrets", "runner-stopped", None)?;
+    lab.commit("note.txt", "one\nsix\n")?;
+    lab.blocked(&[])?.holds(
+        2,
+        &["next: when the stop is still there, run `hard-eng blocked --base main --job secrets --cause runner-stopped`\n"],
+    );
     Ok(())
 }
 
@@ -416,6 +664,10 @@ fn the_brief_names_the_asked_base_so_a_stop_joins_that_of_the_branch() -> Tested
         .out
         .split_once("`hard-eng blocked ")
         .ok_or("no command")?;
+    assert!(
+        command.starts_with("--base main --job review "),
+        "{command}"
+    );
     let command = command
         .split('`')
         .next()
