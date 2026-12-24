@@ -68,6 +68,7 @@ pub mod screen_page;
 pub mod screen_run;
 pub mod screen_state;
 pub mod screen_store;
+mod sealed;
 pub mod secrets;
 mod settled_review;
 mod setup;
