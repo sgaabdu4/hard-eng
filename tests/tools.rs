@@ -181,6 +181,21 @@ fn entries(dir: &Path) -> Result<Vec<String>, Box<dyn Error>> {
     Ok(names)
 }
 
+/// This process has just written the program. A start in a parallel test can hold the file open for a moment,
+/// and until then the system does not start it: "Text file busy".
+fn output_of(program: &Path) -> std::io::Result<std::process::Output> {
+    let mut tries = 0;
+    loop {
+        match std::process::Command::new(program).output() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy && tries < 200 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            done => return done,
+        }
+    }
+}
+
 #[test]
 fn a_right_file_installs_and_the_binary_runs() -> Result<(), Box<dyn Error>> {
     let case = good_case("tools-install")?;
@@ -192,7 +207,7 @@ fn a_right_file_installs_and_the_binary_runs() -> Result<(), Box<dyn Error>> {
         "the path follows the data folder layout"
     );
     assert_eq!(fs::read(&done.path)?, b"#!/bin/sh\necho tool\n");
-    let output = std::process::Command::new(&done.path).output()?;
+    let output = output_of(&done.path)?;
     assert_eq!(String::from_utf8(output.stdout)?.trim(), "tool");
     assert_eq!(entries(&case.data.join("tools/tool"))?, vec!["1.0.0"]);
     assert_eq!(
@@ -284,7 +299,7 @@ fn a_tar_gz_archive_installs_its_binary_and_the_binary_runs() -> Result<(), Box<
     let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
     assert!(done.fresh);
     assert_eq!(fs::read(&done.path)?, b"#!/bin/sh\necho tool\n");
-    let output = std::process::Command::new(&done.path).output()?;
+    let output = output_of(&done.path)?;
     assert_eq!(String::from_utf8(output.stdout)?.trim(), "tool");
     assert_eq!(
         binary_path(&case.lock, "tool", PLATFORM, &case.data)?,
@@ -494,7 +509,7 @@ fn a_bare_program_file_installs_only_when_the_lock_says_that_it_is_one()
     let lock = parse_lock(&bare_lock(url, r#", "bare": true"#)?)?;
     let done = install(&lock, "tool", PLATFORM, &root.join("data"), &fetch)?;
     assert_eq!(entries(&root.join("data/tools/tool/1.0.0"))?, ["tool-bin"]);
-    let said = std::process::Command::new(&done.path).output()?;
+    let said = output_of(&done.path)?;
     assert_eq!(said.stdout, b"bare\n");
 
     let unsaid = parse_lock(&bare_lock(url, "")?)?;
