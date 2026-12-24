@@ -5,7 +5,7 @@ mod processes;
 mod share;
 mod signals;
 pub(crate) use processes::started_with;
-pub(crate) use signals::{Hashing, Tool as Program};
+pub(crate) use signals::{Bound, Hashing, Tool as Program};
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 static HAS_WAITED: AtomicBool = AtomicBool::new(false);
 
@@ -355,28 +355,23 @@ impl Booking<'_> {
         self.started_by(cmd, None)
     }
 
-    /// `None`: the tool ran longer than `limit` and is stopped.
-    pub(crate) fn output_within(
-        &self,
-        cmd: Command,
-        limit: Duration,
-    ) -> sys::Result<Option<Output>> {
-        match self.started_by(cmd, Some(Instant::now() + limit)) {
-            Err(error)
-                if error
-                    .get_ref()
-                    .is_some_and(|inner| inner.is::<signals::OutOfTime>()) =>
-            {
-                Ok(None)
-            }
+    /// `None`: the tool passed the bound and is stopped.
+    pub(crate) fn output_within(&self, cmd: Command, bound: Bound) -> sys::Result<Option<Output>> {
+        let stopped = |error: &sys::Error| {
+            error
+                .get_ref()
+                .is_some_and(|inner| inner.is::<signals::OutOfBounds>())
+        };
+        match self.started_by(cmd, Some(bound)) {
+            Err(error) if stopped(&error) => Ok(None),
             other => other.map(Some),
         }
     }
 
-    fn started_by(&self, mut cmd: Command, deadline: Option<Instant>) -> sys::Result<Output> {
+    fn started_by(&self, mut cmd: Command, bound: Option<Bound>) -> sys::Result<Output> {
         let timed = |mut tool: signals::Tool| {
-            if let Some(deadline) = deadline {
-                tool.end_by(deadline);
+            if let Some(bound) = bound {
+                tool.keep_within(bound);
             }
             tool.wait_within(&self.meter)
         };
