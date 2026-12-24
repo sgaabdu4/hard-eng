@@ -29,6 +29,7 @@ LOCAL_INPUTS = (".claude/settings.local.json", "CLAUDE.local.md")
 UPDATE_COMMAND = "python3 .hooks/hard-eng.py update-pr"
 REPAIR_SUBJECT = "Install Hard Eng"
 WAITING = f"{UPDATE_BRANCH} holds Hard Eng update {{}}. This note cannot tell if it can be published: run `python3 .hooks/hard-eng.py update`, which names the next step if there is one."
+ON_DEFAULT = "Hard Eng update {} is already on the default branch of origin; this checkout does not hold it yet. On that branch: `git pull`. On another branch: `git rebase origin/HEAD`."
 READY_THEN = " That was true then. If the base branch took another Hard Eng release since, run `python3 .hooks/hard-eng.py update` first."
 NOT_PUBLISHED = "Hard Eng updates start after the Hard Eng install is on the base branch of a remote."
 NO_NEWER = "No newer CI-verified Hard Eng revision is available"
@@ -137,17 +138,16 @@ def waiting_note(root: Path) -> str | None:
         if waiting is None or waiting == installed_revision(root):
             return None
         named = shipping_base(root)
-        order = (named, "HEAD") if named else ("HEAD", "main")
+        order = (named,) if named else ("HEAD", "main")
         found = ((name, read(f"refs/remotes/origin/{name}")) for name in order)
         base, landed = next((pair for pair in found if pair[1]), ("main", None))
-        ready = moved_from(read, waiting, landed)
-    if landed != waiting or (named and base != named):
+        # The base is clear when it is the named one; with no name, when an old `origin/HEAD` or a left over `main` does not hold another release.
+        clear = base == named if named else next(found, ("", None))[1] in (None, landed)
+        ready = clear and moved_from(read, waiting, landed)
+    if not clear or landed != waiting:
         return ready_message(waiting) if ready else WAITING.format(waiting)
     if base == "HEAD":
-        from project_files import git_stdout
-
-        full = git_stdout(root, "symbolic-ref", "refs/remotes/origin/HEAD") or base
-        base = full.strip().removeprefix("refs/remotes/origin/")
+        return ON_DEFAULT.format(waiting)
     return (
         f"Hard Eng update {waiting} is already on origin/{base}; this checkout does not "
         f"hold it yet. On {base}: `git pull`. On another branch: `git rebase origin/{base}`."
@@ -773,17 +773,19 @@ def existing_update(
         ready = ready_message(revision_at(root, UPDATE_REF) or "")
         first, sep, tail = last_result(root).partition("\n")
         return ready + sep + tail if sep and ready in first else ready
-    if worktree is not None and update_worktree_dirty(worktree):
-        raise save_worktree_edits(worktree)
-    if unavailable is not None:
-        raise unavailable
-    if unfinished or (
+    # Before the edits: their step takes the checkout off the branch, and the next run would no longer see this commit of a person.
+    unrecorded = (
         generated
         and worktree is not None
         and not primary
         and unrecorded_update(root, tip, commits)
         and not landed_on_default(root, default)
-    ):
+    )
+    if not unrecorded and worktree is not None and update_worktree_dirty(worktree):
+        raise save_worktree_edits(worktree)
+    if unavailable is not None:
+        raise unavailable
+    if unfinished or unrecorded:
         if worktree is not None:
             raise UpdateWorktreeBlocked(
                 f"{worktree} holds unfinished work. Preserve its commits on another branch, then rerun `python3 .hooks/hard-eng.py update`."
