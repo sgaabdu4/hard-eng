@@ -2,7 +2,7 @@
 use super::console::Setup;
 use super::find::split;
 use super::pin::{self, Pinned, Wanted};
-use super::{Waiting, compose, tool};
+use super::{Waiting, compose, redact, tool};
 use crate::tools::{self, sha256_hex};
 use crate::work::TempFolder;
 use serde_json::Value;
@@ -22,6 +22,8 @@ const CLI: Wanted = Wanted {
 const GIVEN_KEY: &str = "HARD_ENG_APPWRITE_KEY";
 const PROJECT: &str = "COMPOSE_PROJECT_NAME";
 const HEALTH: &str = "/v1/health/version";
+/// The lowest version of the CLI that was tried with `push all` and only a key.
+const KEY_CLI: &str = "29.0.1";
 const NAME_LENGTH: usize = 20;
 
 pub(crate) struct Appwrite {
@@ -30,6 +32,10 @@ pub(crate) struct Appwrite {
     project: String,
     project_name: String,
     name: String,
+    /// The compose files that were read, by name. Compose takes these and no other.
+    files: Vec<String>,
+    /// Values that no message of Compose may repeat.
+    hidden: Vec<String>,
     has_only_example: bool,
     cli: Pinned,
 }
@@ -98,14 +104,20 @@ fn answer(address: &str) -> Result<Result<String, String>, String> {
     })
 }
 
-fn refuse_shared_names(root: &Path, files: &[String]) -> Result<(), String> {
-    let mut read = Vec::new();
-    for path in files {
-        let text =
-            fs::read_to_string(root.join(path)).map_err(|error| format!("{path}: {error}"))?;
-        read.push((path.clone(), text));
-    }
-    let found = compose::faults(&read)?;
+/// Each compose file as its path and its text.
+fn texts(root: &Path, files: &[String]) -> Result<Vec<(String, String)>, String> {
+    files
+        .iter()
+        .map(|path| {
+            let text = fs::read_to_string(root.join(path));
+            let text = text.map_err(|error| format!("{path}: {error}"))?;
+            Ok((path.clone(), text))
+        })
+        .collect()
+}
+
+fn refuse_shared_names(read: &[(String, String)]) -> Result<(), String> {
+    let found = compose::faults(read)?;
     for note in &found.not_judged {
         eprintln!("hard-eng stack: note: {note}");
     }
@@ -148,7 +160,8 @@ impl Appwrite {
                 "{config} has no compose file of self-hosted Appwrite, so no local stack can start. Next step: add that compose file, for example appwrite/docker-compose.yml."
             ));
         };
-        refuse_shared_names(root, compose)?;
+        let read = texts(root, compose)?;
+        refuse_shared_names(&read)?;
         let text = fs::read_to_string(root.join(config)).map_err(|error| error.to_string())?;
         let settings: Value = jsonc_parser::parse_to_serde_value(&text, &Default::default())
             .map_err(|_| format!("{config} cannot be read"))?;
@@ -166,6 +179,11 @@ impl Appwrite {
         Ok(Appwrite {
             name: compose_name(root, &at),
             has_only_example: !at.join(".env").exists() && at.join(".env.example").is_file(),
+            files: compose
+                .iter()
+                .map(|path| split(path).1.to_owned())
+                .collect(),
+            hidden: redact::values(&at, &read)?,
             folder: at,
             config_folder: root.join(split(config).0),
             project_name: value("projectName").unwrap_or(project).to_owned(),
@@ -187,8 +205,10 @@ impl Appwrite {
         command
             .current_dir(&self.folder)
             .env(PROJECT, &self.name)
-            .env_remove("COMPOSE_FILE")
             .arg("compose");
+        for file in &self.files {
+            command.args(["-f", file]);
+        }
         if self.has_only_example {
             command.args(["--env-file", ".env.example"]);
         }
@@ -196,15 +216,20 @@ impl Appwrite {
         command
     }
 
+    fn hidden(&self) -> Vec<&str> {
+        self.hidden.iter().map(String::as_str).collect()
+    }
+
     pub(crate) fn exists(&self) -> Result<bool, String> {
-        let listed = tool::passed(self.compose(&["ps", "-q"]), "docker compose ps", &[])?;
+        let command = self.compose(&["ps", "-q"]);
+        let listed = tool::passed(command, "docker compose ps", &self.hidden())?;
         Ok(!listed.trim().is_empty())
     }
 
     /// The address of the published web port, as Compose itself reads the file.
     fn address(&self) -> Result<String, String> {
         let command = self.compose(&["config", "--format", "json"]);
-        let text = tool::passed(command, "docker compose config", &[])?;
+        let text = tool::passed(command, "docker compose config", &self.hidden())?;
         let config: Value = serde_json::from_str(&text)
             .map_err(|_| "docker compose config printed no JSON".to_owned())?;
         let services = config.get("services").and_then(Value::as_object);
@@ -255,7 +280,11 @@ impl Appwrite {
             ],
             "appwrite client",
         )?;
-        run(&["push", "all", "--all", "--force"], "appwrite push all")
+        run(&["push", "all", "--all", "--force"], "appwrite push all").map_err(|problem| {
+            format!(
+                "{problem}. Next step: read that reason. appwrite-cli {KEY_CLI} is the lowest version known to push with only a key; for an older pin that asks for a session, pin {KEY_CLI} or later."
+            )
+        })
     }
 
     pub(crate) fn up(&mut self, waiting: &Waiting<'_>) -> Result<String, String> {
@@ -266,7 +295,8 @@ impl Appwrite {
             "hard-eng stack: starting the local Appwrite stack as {}; the first start downloads images and can take minutes",
             self.name
         );
-        tool::passed(self.compose(&["up", "-d"]), "docker compose up", &[])?;
+        let command = self.compose(&["up", "-d"]);
+        tool::passed(command, "docker compose up", &self.hidden())?;
         let address = self.address()?;
         let version = waiting.until(&format!("{address}{HEALTH}"), || answer(&address))?;
         let key = match std::env::var(GIVEN_KEY) {
@@ -286,6 +316,7 @@ impl Appwrite {
     }
 
     pub(crate) fn stop(&self) -> Result<(), String> {
-        tool::cleanup(self.compose(&["down"]), "docker compose down")
+        let command = self.compose(&["down"]);
+        tool::cleanup(command, "docker compose down", &self.hidden())
     }
 }

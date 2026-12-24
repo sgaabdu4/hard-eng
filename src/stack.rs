@@ -3,7 +3,9 @@ mod appwrite;
 pub(crate) mod compose;
 mod console;
 pub(crate) mod find;
+mod owned;
 mod pin;
+mod redact;
 mod supabase;
 mod tool;
 

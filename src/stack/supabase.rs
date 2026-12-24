@@ -1,5 +1,6 @@
 //! The local Supabase stack, started by the CLI that the project pins.
 use super::find::split;
+use super::owned::{self, Note};
 use super::pin::{self, Pinned, Wanted};
 use super::{Waiting, tool};
 use std::fs;
@@ -17,7 +18,6 @@ const OTHER_RUNTIME: [&str; 2] = [
     "SUPABASE_EXPERIMENTAL_STACK_ENABLED",
 ];
 const PROJECT_LABEL: &str = "com.supabase.cli.project";
-const FOLDER_LABEL: &str = "com.supabase.cli.workdir";
 
 pub(crate) struct Supabase {
     folder: PathBuf,
@@ -25,6 +25,7 @@ pub(crate) struct Supabase {
     cli: Pinned,
     /// The address that `status` gave before the start.
     address: Option<String>,
+    started: Note,
 }
 
 fn settings(folder: &Path, config: &str) -> Result<serde_json::Value, String> {
@@ -72,8 +73,10 @@ impl Supabase {
             .map(str::to_owned)
             .or(fallback)
             .ok_or_else(|| format!("{config} has no project_id"))?;
+        let at = at.canonicalize().map_err(|error| error.to_string())?;
         Ok(Supabase {
             cli: pin::pinned(root, folder, &CLI)?,
+            started: Note::of(&at)?,
             folder: at,
             project,
             address: None,
@@ -93,32 +96,18 @@ impl Supabase {
         command
     }
 
-    /// The containers that run for this project ID, after each one of another folder is refused.
-    fn containers(&self) -> Result<usize, String> {
+    /// Each container of this project ID, the stopped ones too.
+    fn containers(&self) -> Result<String, String> {
         let mut command = Command::new("docker");
         command.args([
             "ps",
+            "-a",
             "--filter",
             &format!("label={PROJECT_LABEL}={}", self.project),
             "--format",
-            &format!("{{{{.Label \"{FOLDER_LABEL}\"}}}}"),
+            &owned::format(),
         ]);
-        let listed = tool::passed(command, "docker ps", &[])?;
-        let own = self
-            .folder
-            .canonicalize()
-            .map_err(|error| error.to_string())?;
-        for folder in listed.lines().filter(|line| !line.is_empty()) {
-            let held = Path::new(folder).canonicalize();
-            let is_own = held.is_ok_and(|held| held == own || held == own.join("supabase"));
-            if !is_own {
-                return Err(format!(
-                    "the Supabase stack of project_id {} runs for another folder, {folder}, and two checkouts with one project_id share it. Next step: stop it there or remove its containers, or give this checkout its own project_id and ports in supabase/config.toml.",
-                    self.project
-                ));
-            }
-        }
-        Ok(listed.lines().count())
+        tool::passed(command, "docker ps", &[])
     }
 
     /// The address of the stack when `status` says that it runs.
@@ -138,8 +127,12 @@ impl Supabase {
         Ok(Ok(address.unwrap_or_default()))
     }
 
+    /// True when containers of this checkout run; one of another folder is refused.
     pub(crate) fn exists(&self) -> Result<bool, String> {
-        Ok(self.containers()? > 0)
+        let listed = self.containers()?;
+        let containers = owned::listed(&listed);
+        let running = owned::running(&containers, &self.folder, &self.project, &self.started)?;
+        Ok(running > 0)
     }
 
     pub(crate) fn runs(&mut self) -> Result<bool, String> {
@@ -156,10 +149,12 @@ impl Supabase {
             "hard-eng stack: starting the local Supabase stack; the first start downloads images and can take minutes"
         );
         tool::passed(self.cli(&["start"]), "supabase start", &[])?;
+        self.started.write(&owned::listed(&self.containers()?))?;
         waiting.until("supabase status", || self.status())
     }
 
     pub(crate) fn stop(&self) -> Result<(), String> {
-        tool::cleanup(self.cli(&["stop"]), "supabase stop")
+        tool::cleanup(self.cli(&["stop"]), "supabase stop", &[])?;
+        self.started.remove()
     }
 }

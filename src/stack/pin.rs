@@ -34,8 +34,31 @@ impl Cli {
             Cli::Mise { tool, program } => {
                 let mut command = Command::new("mise");
                 command.args(["exec", tool, "--", program]);
+                keep_mise_folders(&mut command);
                 command
             }
+        }
+    }
+}
+
+/// The variables of mise, with the variable and the folder under the home folder that give the default.
+const MISE_FOLDERS: [(&str, &str, &str); 3] = [
+    ("MISE_DATA_DIR", "XDG_DATA_HOME", ".local/share"),
+    ("MISE_CONFIG_DIR", "XDG_CONFIG_HOME", ".config"),
+    ("MISE_STATE_DIR", "XDG_STATE_HOME", ".local/state"),
+];
+
+/// Names the folders of the person, so that a call with another home finds the tools installed.
+fn keep_mise_folders(command: &mut Command) {
+    let set = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    for (mise, xdg, under_home) in MISE_FOLDERS {
+        if set(mise).is_some() {
+            continue;
+        }
+        let base = set(xdg).map(PathBuf::from);
+        let base = base.or_else(|| set("HOME").map(|home| PathBuf::from(home).join(under_home)));
+        if let Some(base) = base {
+            command.env(mise, base.join("mise"));
         }
     }
 }

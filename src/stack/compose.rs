@@ -28,6 +28,7 @@ struct Service {
     labels: Option<Labels>,
     deploy: Option<Deploy>,
     extends: Option<Value>,
+    environment: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -108,6 +109,44 @@ pub(crate) fn names_image(text: &str, image: &str) -> Result<bool, String> {
             .as_deref()
             .is_some_and(|it| it.contains(image))
     }))
+}
+
+#[derive(Default)]
+pub(crate) struct Environment {
+    /// Each value that a service gets in `environment`.
+    pub values: Vec<String>,
+    /// The names of the services, networks and volumes.
+    pub names: Vec<String>,
+}
+
+pub(crate) fn environment(files: &[(String, String)]) -> Result<Environment, String> {
+    let mut found = Environment::default();
+    let text = |value: &Value| match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Null => None,
+        other => Some(other.to_string()),
+    };
+    for (path, held) in files {
+        let file = parse(held).map_err(|why| format!("{path} cannot be read: {why}"))?;
+        for (name, service) in file.services.into_iter().flatten() {
+            found.names.push(name);
+            match service.and_then(|service| service.environment) {
+                Some(Value::Object(map)) => found.values.extend(map.values().filter_map(text)),
+                Some(Value::Array(list)) => found.values.extend(list.iter().filter_map(|entry| {
+                    let (_, value) = entry.as_str()?.split_once('=')?;
+                    Some(value.to_owned())
+                })),
+                _ => {}
+            }
+        }
+        found
+            .names
+            .extend(file.networks.into_iter().flatten().map(|(name, _)| name));
+        found
+            .names
+            .extend(file.volumes.into_iter().flatten().map(|(name, _)| name));
+    }
+    Ok(found)
 }
 
 pub(crate) struct Fault {

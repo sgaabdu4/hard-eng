@@ -264,7 +264,9 @@ fn a_value_of_the_env_or_compose_file_is_hidden_in_each_failure_of_compose() -> 
     let compose = COMPOSE.replace(
         "    networks: [appwrite]\n",
         "    networks: [appwrite]\n    environment:\n      - _APP_A=PLANTEDLIST\n      - _APP_DB_HOST=traefik\n",
-    ) + "  worker:\n    image: redis\n    environment:\n      _APP_B: PLANTEDMAP\n      _APP_C: ${_APP_C:-PLANTEDDEFAULT}\n";
+    );
+    let worker = "  worker:\n    image: redis\n    environment:\n      _APP_B: PLANTEDMAP\n      _APP_C: ${_APP_C:-PLANTEDDEFAULT}\nnetworks:\n";
+    let compose = compose.replace("networks:\n", worker);
     project.write("appwrite/docker-compose.yml", &compose)?;
     project.write(
         "appwrite/.env",
