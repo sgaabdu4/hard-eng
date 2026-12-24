@@ -527,6 +527,38 @@ fn settings_of_the_project_stay_as_they_are() -> Tested {
     Ok(())
 }
 
+/// GitHub gives a request only the caches of its own branch and of the base branch.
+#[test]
+fn a_push_to_the_base_branch_fills_the_tool_cache_that_each_request_reads() -> Tested {
+    let project = Project::new("pin-tool-cache")?;
+    project.installed()?;
+    let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    let at = |place: &str| written.pointer(place).cloned().unwrap_or_default();
+    let cache_of = |job: &str| -> Result<Value, Box<dyn Error>> {
+        let steps = at(&format!("/jobs/{job}/steps"));
+        let steps = steps.as_array().ok_or("no steps")?;
+        let step = steps.iter().find(|step| {
+            step.pointer("/with/key")
+                .and_then(Value::as_str)
+                .is_some_and(|key| key.starts_with("hard-eng-"))
+        });
+        Ok(step.ok_or("no cache step")?.clone())
+    };
+    let (filled, read) = (cache_of("tools")?, cache_of("check")?);
+    assert_eq!(filled["with"], read["with"]);
+    assert_eq!(filled["uses"], read["uses"]);
+    assert_eq!(at("/jobs/tools/if"), "github.event_name == 'push'");
+    assert_eq!(at("/jobs/tools/continue-on-error"), true);
+    let steps = at("/jobs/tools/steps");
+    let last = steps
+        .as_array()
+        .and_then(|steps| steps.last())
+        .ok_or("no step")?;
+    assert_eq!(last["run"], ".he/hard-eng tools install");
+    assert_eq!(last["if"], "steps.tools.outputs.cache-hit != 'true'");
+    Ok(())
+}
+
 #[test]
 fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
     let project = Project::new("pin-workflow")?;
