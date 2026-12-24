@@ -693,9 +693,9 @@ def _record(root: Path, made: ProvedRow, heads: object) -> dict[str, object]:
     return {"inputs": inputs, "heads": heads, "place": place(root), DERIVED: held}
 
 
-def _converted(root: Path, present: dict[str, str]) -> bool:
+def _converted(root: Path, present: dict[str, str], heads: dict[str, str]) -> bool:
     """Git stores one of these files with other bytes than the checkout holds, such as other line ends, so no record can tell its commit from an open edit."""
-    held = [name for name, blob in present.items() if blob]
+    held = [name for name, blob in present.items() if blob and blob != heads.get(name)]
     if not held:
         return False
     done = _git(root, "hash-object", "--", *held)
@@ -717,7 +717,7 @@ def _keep_rows(
                 blob_id(root / name, noted.point) == blob
                 for name, blob in present.items()
             )
-            and not _converted(root, present)
+            and not _converted(root, present, row.heads)
         )
         now = row_inputs(root, gates, row, _packages)
         if same and made and now and now[0] == made[0]:
@@ -744,6 +744,9 @@ def _unproved(
     path = folder / f"row-{key}.json" if folder else None
     entry = read_entry(path, key) if path else None
     if not (path and entry and made) or entry["inputs"] != made[0]:
+        return judged, False
+    if _converted(root, present, row.heads):
+        path.unlink(missing_ok=True)
         return judged, False
     reason = entry.get("owed")
     held = entry.get("checkout")
