@@ -44,8 +44,10 @@ def outside_code(text: str) -> Iterator[tuple[int, str]]:
 
 
 def without_code(text: str) -> str:
-    """`text` with each code block line written over with dots, so a search finds nothing there and each offset stays."""
-    kept = {number for number, _ in outside_code(text)}
+    """`text` with each code block line written over with dots, so a search finds nothing there and each offset stays. A block with no end keeps the text as it is, so it never takes a section out of a plan."""
+    kept = {number for number, _ in outside_code(f"{text}\n.")}
+    if text.count("\n") + 2 not in kept:
+        return text
     return "\n".join(
         line if number in kept else "." * len(line)
         for number, line in enumerate(text.split("\n"), 1)
