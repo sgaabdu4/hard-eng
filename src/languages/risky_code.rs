@@ -114,7 +114,7 @@ fn ending(path: &str) -> &str {
 fn is_test(path: &str) -> bool {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
     is_test_file(path)
-        || name == "conftest.py"
+        || ["conftest.py", "tests.py"].contains(&name)
         || name.starts_with("test_")
         || name.ends_with("_test.py")
         || folders.split('/').any(|one| TEST_FOLDERS.contains(&one))

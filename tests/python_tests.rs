@@ -1277,5 +1277,16 @@ fn a_django_project_that_names_no_pytest_is_tested_like_its_own_command_does_it(
     assert_eq!(fs::read_to_string(repo.root.join("gone.log"))?, "default");
     write(&repo.root, "money.py", &MONEY.replace('+', "-"))?;
     has(&verify(&repo, 1)?, &["test_money.py:16 test-failed"]);
+    write(&repo.root, "money.py", MONEY)?;
+    let app = "from django.test import TestCase\n\n# Create your tests here.\n";
+    write(&repo.root, "shop/tests.py", app)?;
+    write(&repo.root, "shop/sums.py", MONEY)?;
+    let wanted = "shop/sums.py:1 not-covered";
+    has(&verify(&repo, 1)?, &[wanted]);
+    let test = "\nfrom shop.sums import add\n\n\nclass SumsTests(TestCase):\n    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n";
+    repo.append("shop/tests.py", test)?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    write(&repo.root, "shop/sums.py", &MONEY.replace('+', "-"))?;
+    has(&verify(&repo, 1)?, &["shop/tests.py:9 test-failed"]);
     Ok(())
 }
