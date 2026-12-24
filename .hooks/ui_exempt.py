@@ -2,7 +2,7 @@
 
 import posixpath
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import PurePosixPath
 
 from project_files import name_path
@@ -178,7 +178,7 @@ def _import_prefix(before: str) -> bool:
     )
 
 
-def _module_specs(text: str) -> list[str]:
+def _module_specs(text: str, every: bool) -> list[str]:
     from source_scan import QUOTE_MARKS, blank_spans, scanned_spans
 
     spans = list(scanned_spans(text, ".tsx"))
@@ -195,15 +195,19 @@ def _module_specs(text: str) -> list[str]:
         ):
             continue
         module = text[start + 1 : close - 1]
-        if module.startswith((".", "@/", "~/")) and _import_prefix(code[:start]):
+        if (every or module.startswith((".", "@/", "~/"))) and _import_prefix(
+            code[:start]
+        ):
             specs.append(module)
     return specs
 
 
 def importers(
-    texts: Mapping[str, str], held: Iterable[str] | None = None
+    texts: Mapping[str, str],
+    held: Iterable[str] | None = None,
+    aliased: Callable[[str, str], list[str]] | None = None,
 ) -> dict[str, set[str]]:
-    """The files that import each held file, one import away. Every import form counts: `import`, `export ... from`, `import()` and `require`, in a script or an Astro file, by a relative path or by a `@/` or `~/` alias, which names any held file whose path ends with the rest; a test that imports one does not count. Only scripts are held by an alias unless `held` names the files."""
+    """The files that import each held file, one import away. Every import form counts: `import`, `export ... from`, `import()` and `require`, in a script or an Astro file, by a relative path or by a `@/` or `~/` alias, which names any held file whose path ends with the rest; a test that imports one does not count. Only scripts are held by an alias unless `held` names the files. `aliased` gives the paths that any other import of a file can name, as `AtAliases.paths` does."""
     from plans import _is_test
 
     if held is None:
@@ -217,17 +221,21 @@ def importers(
         if not name.endswith(IMPORTER_SUFFIXES) or _is_test(PurePosixPath(name)):
             continue
         folder = posixpath.dirname(name)
-        for module in _module_specs(texts[name]):
+        for module in _module_specs(texts[name], aliased is not None):
             if module.startswith("."):
                 path = posixpath.normpath(posixpath.join(folder, module))
                 targets = texts.keys() & module_files(path)
             else:
-                rest = module_stem(module[2:])
-                targets = {
-                    kept
-                    for stem, kept in by_last.get(rest.rpartition("/")[2], [])
-                    if stem == rest or stem.endswith(f"/{rest}")
-                }
+                targets = set()
+                for path in aliased(name, module) if aliased else ():
+                    targets |= texts.keys() & module_files(path)
+                if module.startswith(("@/", "~/")):
+                    rest = module_stem(module[2:])
+                    targets |= {
+                        kept
+                        for stem, kept in by_last.get(rest.rpartition("/")[2], [])
+                        if stem == rest or stem.endswith(f"/{rest}")
+                    }
             for target in targets:
                 found.setdefault(target, set()).add(name)
     return found
