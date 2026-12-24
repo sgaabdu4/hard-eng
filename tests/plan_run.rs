@@ -1779,6 +1779,44 @@ fn a_row_names_each_rule_of_the_program_that_reads_a_file_of_the_project() -> Te
 }
 
 #[test]
+fn a_test_that_stands_under_a_condition_or_in_a_function_is_told() -> Tested {
+    let project = Project::new("plan-open-test")?;
+    let file = "packages/app/open.test.ts";
+    let told = format!("row 1 (kept): not seen in a run: the test in {file} stands");
+    let call = "test(\"keeps it\", () => {});";
+    for (body, is_told) in [
+        (call.to_owned(), false),
+        (
+            format!(
+                "describe(\"a\", () => {{ describe.skipIf(false)(\"b\", function () {{ {call} }}); }});"
+            ),
+            false,
+        ),
+        (
+            format!("if (process.env[\"TOTAL_DB\"]) {{ describe(\"a\", () => {{ {call} }}); }}"),
+            true,
+        ),
+        (
+            format!("export const totals = (): void => {{ {call} }};"),
+            true,
+        ),
+        (format!("[1].forEach(() => {{ {call} }});"), true),
+    ] {
+        let source = format!("import {{ describe, test }} from \"bun:test\";\n{body}\n");
+        let row = test_row("kept", "test", file, "keeps it");
+        project.commit(&[(CRITERIA, &criteria(&[row])), (file, &source)])?;
+        let answer = project.plan("verify")?;
+        answer.says(0, &["verified 1 rows"]);
+        if is_told {
+            answer.says(0, &[&told]);
+        } else {
+            answer.lacks(&["not seen in a run"]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn a_rule_that_no_check_reads_proves_no_row() -> Tested {
     let project = Project::new("plan-unread-rule")?;
     for rule in ["ui-atomic-layers", "ui-typed-values"] {
