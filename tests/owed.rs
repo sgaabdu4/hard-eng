@@ -1758,7 +1758,7 @@ fn a_linked_tsconfig_fails_only_the_type_job() -> Fine {
     settings_input(&mut repo, "linked-tsconfig")?;
     repo.run("check")?;
     assert_eq!(
-        last(&repo.run("verify")?, 0, false),
+        last(&repo.run("verify")?, 1, false),
         "7 passed here, 1 failed: js-types, 0 owed"
     );
     Ok(())
@@ -2733,7 +2733,7 @@ fn mapped_package(shape: &Shape) -> Fine {
     let text = ws::text(&out.stdout) + &ws::text(&out.stderr);
     assert!(text.contains("TS7006"), "{name}: {text}");
     assert_eq!(
-        last(&repo.run("verify")?, 0, false),
+        last(&repo.run("verify")?, 1, false),
         "7 passed here, 1 failed: js-types, 0 owed",
         "{name}"
     );
