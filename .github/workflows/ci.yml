@@ -26,7 +26,34 @@ env:
   CARGO_TARGET_DIR: /home/runner/target
 
 jobs:
+  proved:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    outputs:
+      proved: ${{ steps.ask.outputs.proved }}
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: Ask if the merged request passed the gate on this tree
+        id: ask
+        timeout-minutes: 1
+        continue-on-error: true
+        env:
+          BEFORE: ${{ github.event.before }}
+          CACHES: lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }} tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
+          GH_TOKEN: ${{ github.token }}
+        run: ./proved.sh >> "$GITHUB_OUTPUT"
+
   lint:
+    needs: proved
+    if: ${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -45,12 +72,29 @@ jobs:
           key: lint-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}
       - name: Format, lints and switch-offs
         run: ./gate.sh lint
+      - name: Name the judged tree
+        if: github.event_name == 'pull_request'
+        id: tree
+        run: |
+          tree=$(git rev-parse 'HEAD^{tree}')
+          echo "$tree" > "$RUNNER_TEMP/gate-tree"
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'pull_request'
+        with:
+          name: gate-tree-${{ steps.tree.outputs.tree }}-${{ github.event.pull_request.base.sha }}
+          path: ${{ runner.temp }}/gate-tree
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
       - name: Keep only the built packages for the next run
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: ${{ env.CARGO_TARGET_DIR }}
         run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
 
   tests:
+    needs: proved
+    if: ${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -95,7 +139,7 @@ jobs:
         run: rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp
 
   gate:
-    needs: [lint, tests]
+    needs: [proved, lint, tests]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -106,14 +150,20 @@ jobs:
         env:
           LINT: ${{ needs.lint.result }}
           TESTS: ${{ needs.tests.result }}
+          PROVED: ${{ needs.proved.outputs.proved }}
+          EVENT: ${{ github.event_name }}
         run: |
-          echo "lint $LINT, tests $TESTS"
-          test "$LINT" = success && test "$TESTS" = success
+          echo "proved ${PROVED:-not asked}, lint $LINT, tests $TESTS"
+          wanted=success
+          if test "$EVENT" = push && test "$PROVED" = yes; then wanted=skipped; fi
+          test "$LINT" = "$wanted" && test "$TESTS" = "$wanted"
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        if: needs.proved.outputs.proved != 'yes'
         with:
           name: rule-cases
           path: ${{ runner.temp }}/rule-changes
       - name: List changed reference cases
+        if: needs.proved.outputs.proved != 'yes'
         id: cases
         run: |
           cd "$RUNNER_TEMP/rule-changes"
@@ -172,7 +222,7 @@ jobs:
 
   reference:
     needs: gate
-    if: needs.gate.outputs.replay == 'true'
+    if: ${{ !cancelled() && needs.gate.result == 'success' && needs.gate.outputs.replay == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
