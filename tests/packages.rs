@@ -59,6 +59,11 @@ fn advisory(package: &str, version: &str, id: &str, severity: &str) -> Advisory 
         id: id.to_owned(),
         severity: severity.to_owned(),
         fixed: package == "minimist",
+        release: match id {
+            "GHSA-vh95-rmgr-6w4m" => Some("1.2.3".to_owned()),
+            "GHSA-xvch-5gv4-984h" => Some("1.2.6".to_owned()),
+            _ => None,
+        },
         malware: package == "flatmap-stream",
     }
 }
@@ -215,7 +220,8 @@ fn a_lock_that_the_program_does_not_understand_is_refused() -> Result<(), Box<dy
 }
 
 #[test]
-fn each_advisory_names_package_version_id_and_severity() -> Result<(), Box<dyn Error>> {
+fn each_advisory_names_package_version_id_severity_and_the_release_that_fixes_it()
+-> Result<(), Box<dyn Error>> {
     let root = scratch("packages-found")?;
     let checked = read_advisories(FOUND, Some(1), &lock(&root, &recorded_lock())?);
     assert_eq!(checked.unproved, Vec::<String>::new());
@@ -234,9 +240,15 @@ fn each_advisory_names_package_version_id_and_severity() -> Result<(), Box<dyn E
             advisory("minimist", "1.2.0", "GHSA-xvch-5gv4-984h", "CRITICAL"),
         ]
     );
+    let shown: Vec<String> = checked.found.iter().map(ToString::to_string).collect();
     assert_eq!(
-        checked.found.first().map(ToString::to_string).as_deref(),
-        Some("flatmap-stream@0.1.1: GHSA-9x64-5r7x-2q53 (CRITICAL)")
+        [shown.first(), shown.last()].map(|line| line.map(String::as_str)),
+        [
+            Some(
+                "flatmap-stream@0.1.1: GHSA-9x64-5r7x-2q53 (CRITICAL), the advisory names no release that fixes it"
+            ),
+            Some("minimist@1.2.0: GHSA-xvch-5gv4-984h (CRITICAL), fixed in 1.2.6"),
+        ]
     );
     Ok(())
 }

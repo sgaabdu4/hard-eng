@@ -2,6 +2,7 @@ use crate::git::{self, Between};
 use crate::plain;
 use crate::private::PrivateFolder;
 use crate::registry;
+use crate::repair::{self, Events};
 use crate::tools::sha256_hex;
 use crate::work;
 use serde::{Deserialize, Serialize};
@@ -218,6 +219,8 @@ pub struct Advisory {
     pub severity: String,
     /// The advisory names where the affected versions of the package end.
     pub fixed: bool,
+    /// The release that ends the fault for this version, when the advisory names one.
+    pub release: Option<String>,
     /// The advisory is a record of malware, or it names no kind of fault and so can be one.
     pub malware: bool,
 }
@@ -230,9 +233,14 @@ impl fmt::Display for Advisory {
             id,
             severity,
             fixed: _,
+            release,
             malware: _,
         } = self;
-        write!(out, "{package}@{version}: {id} ({severity})")
+        write!(out, "{package}@{version}: {id} ({severity}), ")?;
+        match release {
+            Some(release) => write!(out, "fixed in {release}"),
+            None => write!(out, "the advisory names no release that fixes it"),
+        }
     }
 }
 
@@ -293,8 +301,8 @@ struct Range {
     events: Vec<BTreeMap<String, Value>>,
 }
 
-fn states_a_fix(vulnerability: &Vulnerability, name: &str) -> bool {
-    let mut ranges = vulnerability
+fn ranges_of<'a>(vulnerability: &'a Vulnerability, name: &str) -> Vec<&'a Events> {
+    vulnerability
         .affected
         .iter()
         .filter(|affected| {
@@ -302,10 +310,14 @@ fn states_a_fix(vulnerability: &Vulnerability, name: &str) -> bool {
             package.is_some_and(|package| package.name == name && package.ecosystem == "npm")
         })
         .flat_map(|affected| &affected.ranges)
-        .peekable();
-    ranges.peek().is_some()
-        && ranges.all(|range| {
-            let mut ends = range.events.iter().flat_map(BTreeMap::keys);
+        .map(|range| range.events.as_slice())
+        .collect()
+}
+
+fn states_a_fix(ranges: &[&Events]) -> bool {
+    !ranges.is_empty()
+        && ranges.iter().all(|events| {
+            let mut ends = events.iter().flat_map(BTreeMap::keys);
             ends.any(|event| event == "fixed" || event == "last_affected")
         })
 }
@@ -374,12 +386,14 @@ pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<
             ecosystem,
         } = scanned.package;
         for vulnerability in &scanned.vulnerabilities {
+            let ranges = ranges_of(vulnerability, &name);
             found.insert(Advisory {
                 package: name.clone(),
                 version: version.clone(),
                 id: vulnerability.id.clone(),
                 severity: severity(vulnerability, &scanned.groups),
-                fixed: states_a_fix(vulnerability, &name),
+                fixed: states_a_fix(&ranges),
+                release: repair::release(&version, &ranges),
                 malware: can_be_malware(vulnerability),
             });
         }
