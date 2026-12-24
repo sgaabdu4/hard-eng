@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from conftest import SOURCE
+from tool_setup import TOOL_VERSIONS
 
 SKILL = SOURCE / ".agents/skills/client-report"
 SCRIPT = SKILL / "scripts/check_report.py"
@@ -488,7 +489,8 @@ def test_check_report_script_passes_strict_ruff_subprocess_rules() -> None:
     }
     assert "subprocess" not in imported
     done = subprocess.run(
-        ["uvx", "ruff@latest", "check", "--select", "S603,S607", str(SCRIPT)],
+        ["uvx", f"ruff@{TOOL_VERSIONS['ruff']}", "check", "--select", "S603,S607"]
+        + [str(SCRIPT)],
         capture_output=True,
         text=True,
         check=False,

@@ -516,9 +516,9 @@ def test_a_copy_without_a_source_group_keeps_the_whole_scan(
 
 def need_decimate() -> None:
     if shutil.which("dart-decimate") is None:
-        from tool_setup import PACKAGES, provision_batch
+        from tool_setup import package_spec, provision_batch
 
-        provision_batch([PACKAGES["dart-decimate"] + "@latest"], 900)
+        provision_batch([package_spec("dart-decimate")], 900)
 
 
 BRANCHY = """int branchy(int a) {
