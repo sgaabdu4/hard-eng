@@ -264,7 +264,7 @@
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
 ## Dart tests, coverage and format
 
-- No Flutter run has been made. The report reader, the start flags, the absolute test file paths, the place of a `testWidgets` test and the relative coverage paths follow the JSON reporter protocol and the `flutter_tools` source. The Dart cases are recorded from Dart 3.14.5 with test 1.34.0.
+- No Flutter run has been made. The report reader, the start flags, the branch lines of its coverage, the absolute test file paths, the place of a `testWidgets` test and the relative coverage paths follow the JSON reporter protocol and the `flutter_tools` source. The Dart cases are recorded from Dart 3.14.5 with test 1.34.0.
 - Dart gives no count for some code, so these changed lines can pass although no test reached them: a constant arm of `? :`, `??` or a collection `if` on lines of their own; a `late` local variable whose initializer never ran; a constant `return`, `break` or `continue` after branches or a loop that always left; and code on a line that did run. In 17 published packages, 23 of 266 such statement lines that no test reached passed. One reached line was a finding, because Dart itself counts 0 for it.
 - When two callbacks or branches start on one line and one ran in two test files, the counts look the same as when each ran once. The callback that never ran then passes.
 - A class with no constructor and no method, and a field initializer that computes something, is a finding even when a test makes an object of it, because Dart lists nothing for it.
@@ -276,4 +276,5 @@
 - `integration_test/` is not run.
 - `dart test` has no flag that stops it from resolving packages itself when `pubspec.yaml` changed. `flutter test` is started with `--no-pub`.
 - Flutter prints its report on standard output. It prints each line of a test with `Shell: ` before it (read from its source), so the output of a test cannot damage an event.
+- With `--suppress-analytics`, `dart format` and `dart test` write nothing to an empty home folder. `dart analyze` still writes `~/.dartServer/.instrumentation/uuid.txt` there.
 - `dart format` applies the formatter settings of the project and obeys `// dart format off`. No part refuses that comment.
