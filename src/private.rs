@@ -65,18 +65,45 @@ fn a_folder_that_a_killed_run_left_is_removed_and_one_in_use_stays() -> io::Resu
     let parent = crate::git::temp_dir().join(format!("private-{}", crate::work::unique()));
     let live = PrivateFolder::create(&parent, "copies")?;
     fs::write(live.path().join("file"), "live")?;
-    let killed = parent.join("copies-1-1");
-    let other = parent.join("copies2-1-1");
+    let killed = parent.join(format!("copies-1-{}", crate::work::unique()));
     fs::create_dir_all(killed.join("n"))?;
-    fs::create_dir(&other)?;
     let next = PrivateFolder::create(&parent, "copies")?;
-    let there =
-        [live.path().join("file"), next.path().into(), other, killed].map(|one| one.exists());
+    let there = [live.path().join("file"), next.path().into(), killed].map(|one| one.exists());
     let made = next.path().to_owned();
     drop(next);
     let gone = !made.exists();
     fs::remove_dir_all(&parent)?;
-    assert_eq!(there, [true, true, true, false]);
+    assert_eq!(there, [true, true, false]);
     assert!(gone, "a folder outlives its run");
+    Ok(())
+}
+
+#[test]
+fn a_folder_with_a_similar_name_stays() -> io::Result<()> {
+    let parent = crate::git::temp_dir().join(format!("private-{}", crate::work::unique()));
+    let id = crate::work::unique();
+    let names = [
+        "copies-notes".to_owned(),
+        "copies-wt".to_owned(),
+        "copies-7".to_owned(),
+        "copies-2026-12".to_owned(),
+        format!("copies-{id}"),
+        format!("copies-1-{id}-2"),
+        format!("copies-1-{id}x"),
+        format!("copies-01-{id}"),
+        format!("copies-+1-{id}"),
+        format!("copies-a-{id}"),
+        format!("copies2-1-{id}"),
+    ];
+    for name in &names {
+        fs::create_dir_all(parent.join(name).join("work"))?;
+    }
+    drop(PrivateFolder::create(&parent, "copies")?);
+    let lost: Vec<_> = names
+        .iter()
+        .filter(|name| !parent.join(name).join("work").exists())
+        .collect();
+    fs::remove_dir_all(&parent)?;
+    assert!(lost.is_empty(), "{lost:?} are removed");
     Ok(())
 }
