@@ -111,6 +111,12 @@ impl Change {
         let root = Path::new(args.root.as_deref().unwrap_or("."));
         let top = git::repository(root)?;
         let Some(branch) = git::branch(&top)? else {
+            if git::is_rebasing(&top)? {
+                return refuse(
+                    "HEAD is detached in the middle of a rebase",
+                    "finish it with `git rebase --continue` or end it with `git rebase --abort`, and then run the same command again.",
+                );
+            }
             return refuse(
                 "HEAD is detached, and the review rounds belong to a branch",
                 "run `git switch -c <name>` and then the same command again.",

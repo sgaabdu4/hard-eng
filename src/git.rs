@@ -509,6 +509,11 @@ fn hidden_names(root: &Path) -> Result<Vec<(Hidden, Vec<u8>)>, GitError> {
     Ok(found)
 }
 
+fn is_sparse(root: &Path) -> Result<bool, GitError> {
+    let args = ["config", "--type=bool", "--get", "core.sparseCheckout"];
+    Ok(git_output(root, &args, None)?.stdout == b"true\n")
+}
+
 pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
     let hidden = hidden_names(root)?;
     let Some((kind, name)) = hidden.first() else {
@@ -520,12 +525,18 @@ pub fn refuse_hidden(root: &Path) -> Result<(), GitError> {
     } else {
         shell_word(Path::new(OsStr::from_bytes(name)))
     };
-    let (what, clear) = match kind {
-        Hidden::AssumeUnchanged => ("marked assume-unchanged", "--no-assume-unchanged"),
-        Hidden::SkipWorktree => ("marked skip-worktree", "--no-skip-worktree"),
+    let clear =
+        |flag: &str| format!("git update-index {flag} {word} (and the same for each other file)");
+    let (what, step) = match kind {
+        Hidden::AssumeUnchanged => ("marked assume-unchanged", clear("--no-assume-unchanged")),
+        Hidden::SkipWorktree if is_sparse(root)? => (
+            "marked skip-worktree",
+            "git sparse-checkout disable".to_owned(),
+        ),
+        Hidden::SkipWorktree => ("marked skip-worktree", clear("--no-skip-worktree")),
     };
     Err(GitError(format!(
-        "{} tracked files are hidden from the check by the index. The first is {first}, {what}. Next step: git update-index {clear} {word} (and the same for each other file), then run the command again.",
+        "{} tracked files are hidden from the check by the index. The first is {first}, {what}. Next step: {step}, then run the command again.",
         hidden.len()
     )))
 }
@@ -1514,6 +1525,15 @@ pub(crate) fn branch(root: &Path) -> Result<Option<String>, GitError> {
         .trim_end_matches('\n')
         .strip_prefix("refs/heads/")
         .map(str::to_owned))
+}
+
+/// Whether a rebase has stopped in this working tree.
+pub(crate) fn is_rebasing(root: &Path) -> Result<bool, GitError> {
+    let out = git(root, &["rev-parse", "--absolute-git-dir"], None)?;
+    let folder = Path::new(OsStr::from_bytes(out.strip_suffix(b"\n").unwrap_or(&out)));
+    Ok(["rebase-merge", "rebase-apply/rebasing"]
+        .iter()
+        .any(|state| folder.join(state).exists()))
 }
 
 /// Each commit that the branch has pointed at since it was made, the newest first.

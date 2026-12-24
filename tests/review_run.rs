@@ -875,7 +875,8 @@ fn a_place_with_no_change_to_review_is_refused_with_its_reason() -> Tested {
     lab.commit("c.txt", "c\n")?;
     lab.review(&[])?.refuses("share no commit");
     lab.git(&["switch", "-q", "--detach", "work"])?;
-    lab.review(&[])?.refuses("HEAD is detached");
+    lab.review(&[])?.refuses("HEAD is detached, and");
+    lab.review(&[])?.refuses("`git switch -c <name>`");
     lab.git(&["switch", "-q", "work"])?;
     lab.review(&[])?.is_brief(1);
     Ok(())
@@ -949,6 +950,52 @@ fn each_cause_with_no_diff_has_a_step_that_ends_it() -> Tested {
     let said = lab.review(&[])?;
     said.refuses("share no commit");
     assert!(said.err.contains("the branch that this one started from"));
+    Ok(())
+}
+
+#[test]
+fn a_file_that_a_sparse_checkout_hides_has_a_step_that_leads_to_the_brief() -> Tested {
+    let lab = Lab::new("review-sparse")?;
+    lab.commit("away/c.txt", "c\n")?;
+    lab.git(&["sparse-checkout", "set", "near"])?;
+    let said = lab.review(&[])?;
+    said.refuses("The first is away/c.txt, marked skip-worktree. ");
+    let (_, step) = said.err.split_once("Next step: git ").ok_or("no step")?;
+    let (step, _) = step.split_once(", then").ok_or("no end of the step")?;
+    assert_eq!(step, "sparse-checkout disable");
+    lab.git(&["update-index", "--assume-unchanged", "a.txt"])?;
+    lab.review(&[])?
+        .refuses("git update-index --no-assume-unchanged a.txt");
+    lab.git(&["update-index", "--no-assume-unchanged", "a.txt"])?;
+    lab.git(&step.split(' ').collect::<Vec<_>>())?;
+    lab.review(&[])?.is_brief(1);
+    Ok(())
+}
+
+#[test]
+fn a_head_that_a_rebase_detached_has_a_step_that_ends_the_rebase() -> Tested {
+    for (kind, end) in [("--merge", "--abort"), ("--apply", "--continue")] {
+        let lab = Lab::new(&format!("review-rebasing{kind}"))?;
+        lab.git(&["switch", "-q", "main"])?;
+        lab.commit("a.txt", "other\n")?;
+        lab.git(&["switch", "-q", "work"])?;
+        let stopped = own_git(&lab.root)
+            .args(["-c", "user.name=f", "-c", "user.email=f@example.invalid"])
+            .args(["rebase", "-q", kind, "main"])
+            .output()?;
+        assert!(!stopped.status.success());
+        let said = lab.review(&[])?;
+        said.refuses("HEAD is detached in the middle of a rebase");
+        assert!(
+            said.err.contains(&format!("`git rebase {end}`")),
+            "{said:?}"
+        );
+        assert!(!said.err.contains("git switch"), "{said:?}");
+        write(&lab.root, "a.txt", "both\n")?;
+        lab.git(&["add", "-A"])?;
+        lab.git(&["-c", "core.editor=true", "rebase", end])?;
+        lab.review(&[])?.is_brief(1);
+    }
     Ok(())
 }
 
