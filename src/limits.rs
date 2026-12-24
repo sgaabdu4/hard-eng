@@ -117,6 +117,16 @@ impl Meter {
         state.moved = (passed, Duration::ZERO);
     }
 
+    /// The tool shows life in another way than by processor time.
+    pub(crate) fn stir(&self) {
+        self.stir_at(self.begun.elapsed());
+    }
+
+    fn stir_at(&self, passed: Duration) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.moved = (passed, state.last);
+    }
+
     pub(crate) fn reached(&self, used: Option<Duration>) -> Option<Reached> {
         self.reached_at(self.begun.elapsed(), used)
     }
@@ -229,6 +239,17 @@ mod tests {
             assert_eq!(limit(&job, 12 + step * 10, Some(step * 4)), None, "{step}");
         }
         assert_eq!(limit(&job, 112, Some(28)), Some(Limit::Silence));
+    }
+
+    #[test]
+    fn a_tool_that_only_starts_short_processes_is_no_silence() {
+        let job = meter();
+        job.start_at(S(0));
+        for step in 1..=10 {
+            job.stir_at(S(step * 20));
+            assert_eq!(limit(&job, step * 20 + 19, Some(0)), None, "{step}");
+        }
+        assert_eq!(limit(&job, 230, Some(0)), Some(Limit::Silence));
     }
 
     #[test]
