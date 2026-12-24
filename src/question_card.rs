@@ -19,7 +19,7 @@ const CHECKS: [&str; 16] = [
 
 fn words(text: &str) -> String {
     let mut words = String::from(" ");
-    let small = text.to_lowercase().replace('\u{2019}', "'");
+    let small = text.to_lowercase();
     let parts = small.split(|c: char| !(c.is_alphanumeric() || matches!(c, '\'' | '-')));
     for word in parts.filter(|word| !word.is_empty()) {
         words.push_str(word);
