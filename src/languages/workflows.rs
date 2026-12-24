@@ -1,4 +1,4 @@
-use super::{Files, Run, Told, Tools, agrees, report};
+use super::{Files, Run, Told, Tools, agrees, report, switch_offs};
 use crate::git;
 use crate::report::Location;
 use crate::work::{CheckError, has_modules_folder, io, path_args};
@@ -108,6 +108,8 @@ pub(super) fn judge(
             Err(why) => return Ok(Told::fault(why)),
         }
     }
+    told.findings
+        .extend(switch_offs::added_in_steps(run, files));
     if audited.is_empty() {
         return Ok(told);
     }
