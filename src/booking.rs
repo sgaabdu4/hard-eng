@@ -384,12 +384,18 @@ impl Booking<'_> {
                 .insert(child.id(), linux::leader_start(child.id())?);
             Ok(child)
         })?;
-        let id = child.id();
+        self.counted(child.id(), || {
+            self.meter.start();
+            child.wait_within(&self.meter)
+        })
+    }
+
+    /// Counts the memory of this program while `wait` runs.
+    pub(crate) fn counted<T>(&self, id: u32, wait: impl FnOnce() -> T) -> T {
         running(&self.tools).insert(id);
-        self.meter.start();
-        let output = child.wait_within(&self.meter);
+        let done = wait();
         running(&self.tools).remove(&id);
-        output
+        done
     }
 
     fn finish(&self, peak: Cost) -> sys::Result<()> {

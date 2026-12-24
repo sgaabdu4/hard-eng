@@ -1,8 +1,10 @@
 use crate::analyzer;
+use crate::git;
 use crate::jobs;
 use crate::key::{self, Disk};
 use crate::origin;
 use crate::owed;
+use crate::project::Project;
 use crate::record::{Outcome, Record};
 use crate::store::{self, Store};
 use crate::tools::{data_dir_from_env, sha256_hex};
@@ -220,7 +222,13 @@ impl Subject<'_> {
         let kept = KEPT_ENV.map(std::env::var_os);
         let build = env!("PROGRAM_BUILD");
         let list = crate::supply::list_word();
-        let parts = (build, self.base, self.tree, disk.digest(), kept, list, dart);
+        // Two branches can end in one tree, and the secrets job reads how they came there.
+        let named = Project::base_branch(self.root).ok()?;
+        let passed = git::passed(self.root, self.base, named.as_deref()).ok()?;
+        let parts = (
+            (build, self.base, self.tree, disk.digest()),
+            (kept, list, dart, passed),
+        );
         Some(sha256_hex(format!("{parts:?}").as_bytes()))
     }
 

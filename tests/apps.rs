@@ -267,6 +267,24 @@ fn told(command: &mut Command) -> Result<Told, Box<dyn Error>> {
     })
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn the_memory_of_a_build_is_counted_in_its_booking() -> Tested {
+    let project = Project::new("apps-build-memory")?;
+    project.commit(&[(
+        "build.ts",
+        "const held = new Uint8Array(700 * 1024 * 1024).fill(1);\nawait Bun.sleep(300);\nconsole.log(held.length);\n",
+    )])?;
+    let mut judged = project.judged(&["--build", "build"], "zero", "red")?;
+    let told = told(judged.env("HARD_ENG_STATS", "1"))?;
+    assert!(
+        told.err.contains("memory booking: overrun, js-test"),
+        "{}",
+        told.err
+    );
+    Ok(())
+}
+
 #[test]
 fn each_app_serves_its_own_commit_and_sees_only_what_was_named() -> Tested {
     let project = Project::new("apps-both")?;

@@ -181,7 +181,7 @@ impl Tool {
         })
     }
 
-    pub(super) fn id(&self) -> u32 {
+    pub(crate) fn id(&self) -> u32 {
         self.group.unsigned_abs()
     }
 
