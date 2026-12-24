@@ -88,6 +88,7 @@ fn unread_in(path: &str, text: &str) -> Unread {
 fn is_template(path: &str, text: &str) -> bool {
     let is_marked = |(at, _): (usize, &str)| !text.get(..at).is_some_and(|it| it.ends_with('$'));
     !path.starts_with(".github/")
+        && path != ".gitlab-ci.yml"
         && (text.contains("{%") || text.match_indices("{{").any(is_marked))
 }
 
