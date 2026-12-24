@@ -134,17 +134,31 @@ fn holds(message: &str, words: &str) -> bool {
     })
 }
 
+/// The words that can follow a yes and take nothing back.
+const AFTER_YES: [&str; 22] = [
+    "a", "ahead", "do", "free", "go", "good", "great", "i", "it", "make", "mockup", "new", "of",
+    "one", "please", "redesign", "show", "me", "sure", "thanks", "that", "want",
+];
+
 fn is_yes(answer: &str) -> bool {
     let answer = approval::plain(answer);
-    let mut words = answer.split(|c: char| !c.is_alphanumeric() && c != '\'');
+    let mut words = answer
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty());
     approval::agrees(&answer)
-        || words.next() == Some("yes")
-            && !words.any(|word| ["no", "not", "nope", "don't"].contains(&word))
+        || words.next() == Some("yes") && words.all(|word| AFTER_YES.contains(&word))
 }
 
-/// Whether the text asks `QUESTION` and nothing else.
+/// Whether the text ends with `QUESTION`, asks nothing else and does not say what a yes means.
 fn asks(text: &str) -> bool {
-    text.matches('?').count() == 1 && folded(text).contains(&folded(QUESTION))
+    let text = folded(text);
+    let text = text.trim_end_matches(['*', '_', '"', '`', ' ']);
+    text.strip_suffix(&folded(QUESTION)).is_some_and(|before| {
+        !before.contains('?')
+            && !before
+                .split(|c: char| !c.is_alphanumeric())
+                .any(|word| word == "yes")
+    })
 }
 
 fn proved(quote: &str, transcript: Option<&Path>) -> Result<(), String> {
@@ -211,15 +225,6 @@ const LOG_TAGS: [&str; 16] = [
     "user-prompt-submit-hook",
 ];
 
-/// How a client or a harness opens a text that it wrote in the place of the person.
-const WRITTEN: [&str; 5] = [
-    "[request interrupted by user",
-    "[t3 code: the agent in t3 thread",
-    "[t3 code: this message came through t3 code's tools",
-    "[t3 code: scheduled task",
-    "delegated task node:delegated-task:",
-];
-
 /// The text without the reminders that a client puts into a message.
 fn without_reminders(text: &str) -> String {
     let mut parts = text.split("<system-reminder>");
@@ -232,23 +237,11 @@ fn without_reminders(text: &str) -> String {
     kept
 }
 
-/// The first line of a harness's news about a pull request, which can hold the words of each comment.
-fn is_news(start: &str) -> bool {
-    let line = start.lines().next().unwrap_or_default();
-    line.starts_with("update on pull request #")
-        && line.ends_with(", which t3 code is watching for you:")
-        || line.starts_with("pull request #") && line.ends_with(", so t3 code stopped watching it.")
-}
-
 fn is_client(text: &str) -> bool {
     let start = text.trim_start();
     let tag = start.strip_prefix('<').unwrap_or_default();
     let tag = tag.split(|c: char| c.is_whitespace() || c == '>').next();
-    let start = start.to_lowercase();
-    approval::is_notice(text)
-        || tag.is_some_and(|tag| LOG_TAGS.contains(&tag))
-        || WRITTEN.iter().any(|words| start.starts_with(words))
-        || is_news(&start)
+    approval::is_notice(text) || tag.is_some_and(|tag| LOG_TAGS.contains(&tag))
 }
 
 /// The words after a slash command that the person typed.
