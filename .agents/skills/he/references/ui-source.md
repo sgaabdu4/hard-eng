@@ -26,7 +26,7 @@ In Kotlin, a library part is a public or internal top-level composable. An `expe
 
 Not listed: a private or abstract part, a widget whose base has the import prefix of `package:pdf`, a Dart class whose base name does not end in `Widget`, a function or value inside a class or object, and a function that returns a widget.
 
-An edit of the project `DESIGN.md`, in a project with `ui_paths`, needs a person's yes in a plan of the same branch; without it the check fails. Write it in the `ux_reference` section, in the form that the refusal prints: `Decision: change "DESIGN.md" — asked "Change DESIGN.md?", the owner said "yes" <YYYY-MM-DD>`. Or end a `Proposal` row of Sources + coverage that names `DESIGN.md` with `; yes — <where the person answered>`. If the branch changes a Ready or Complete plan, a Draft plan gives no yes.
+An edit of the project `DESIGN.md`, in a project with `ui_paths`, needs a person's yes in a plan of the same branch; without it the check fails. Write it in the `ux_reference` section, in the form that the refusal prints: `Decision: change "DESIGN.md" — asked "Change DESIGN.md?", the owner said "yes" <YYYY-MM-DD>`. Or end a `Proposal` row of Sources + coverage that names `DESIGN.md` with `; yes — user, <where the person answered>` (or `client`). If the branch changes a Ready or Complete plan, a Draft plan gives no yes.
 
 First remove an edit that changes no token, value or rule: labels and screen text live in the code. Each finding of the font family, faint text, typed colour and typed size rules names the same way out: a value that `DESIGN.md` already holds, or that yes.
 
