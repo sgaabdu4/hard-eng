@@ -842,7 +842,7 @@ The others have limits:
 - When only an installed package changes and no file of the repository does, the record of `py-types` stays.
 - `hard-eng setup` does not write the format of Python files.
 - A Python file with no ending is not read. A notebook is not read.
-- A `zsh` script and a script with an ending such as `.zsh` or `.bats` are not judged, because ShellCheck does not read them. A script in `.hooks/` is named only when another file of its kind is judged.
+- A `zsh` script and a `.bats` file are not judged, because ShellCheck does not read them. When a script with no ending or another ending than those of a shell is deleted, the scripts that read it are not judged again.
 - An old comment that switches ShellCheck off keeps its effect until its line changes, because ShellCheck cannot be told to pass over it.
 - zizmor starts with no network, so its audits that ask GitHub do not run, for example for an action with a known fault.
 - One answer of zizmor is left out: the `$/` path of an own action, because actionlint 1.7.12 refuses that path. Its opinions are left out too, such as a permission with no comment, a secret in a job with no environment, and an image with a tag and no hash.

@@ -118,7 +118,7 @@ pub(super) fn judge(
         }
     }
     told.findings
-        .extend(switch_offs::added_in_steps(run, files));
+        .extend(switch_offs::added_in_steps(run, files)?);
     if audited.is_empty() {
         return Ok(told);
     }

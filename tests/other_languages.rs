@@ -110,7 +110,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     let heard = said(&repo, "check", 0)?;
     for line in [
         "tests: Python, 2 changed files, first app.py",
-        "types or tests: Python, 1 changed file, first .hooks/own.py",
+        "any job for its language: Python, 1 changed file, first .hooks/own.py",
     ] {
         assert!(heard.contains(line), "{heard}");
     }

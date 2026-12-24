@@ -5,7 +5,7 @@ mod language_repo;
 mod scratch;
 mod support;
 
-use language_repo::{Repo, has, project, run, said, workflow};
+use language_repo::{Repo, git, has, project, run, said, workflow};
 use std::error::Error;
 use std::fs;
 use support::write;
@@ -379,6 +379,138 @@ fn a_pattern_in_the_settings_makes_no_runner_label_known() -> Tested {
         } else {
             stops(&repo, file, &text, "tests.yml:10 runner-label")?;
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_script_is_known_by_its_first_line_and_a_shell_that_nobody_reads_is_named() -> Tested {
+    let repo = project("faults-first-line", &[])?;
+    for file in [
+        "bin/deploy.prod",
+        "bin/release-1.2",
+        "RUN.SH",
+        "run.command",
+    ] {
+        stops(
+            &repo,
+            file,
+            "#!/bin/bash\nrm $1\n",
+            &format!("{file}:2 SC2086"),
+        )?;
+    }
+    for (file, first) in [
+        ("setup.sh", "#!/bin/zsh"),
+        ("setup", "#!/usr/bin/env zsh"),
+        ("setup.fish.sh", "#!/usr/bin/fish"),
+    ] {
+        let heard = passes(&repo, file, &format!("{first}\necho $1\n"))?;
+        has(
+            &heard,
+            &["not judged by any job for its language: Shell, 1 changed file"],
+        );
+    }
+    let heard = passes(&repo, ".claude/hooks/guard", "#!/bin/bash\ncat $1\n")?;
+    has(
+        &heard,
+        &[
+            "not judged by any job for its language: Shell, 1 changed file, first .claude/hooks/guard",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_of_one_machine_that_a_script_reads_changes_no_answer() -> Tested {
+    let repo = project("faults-machine", &[(".gitignore", ".env\n")])?;
+    let script = |line: &str| format!("#!/usr/bin/env bash\nset -eu\n{line}\necho \"$API_URL\"\n");
+    let own = script("source .env");
+    passes(&repo, "run.sh", &own)?;
+    write(&repo.root, ".env", "export API_URL=https://a.example\n")?;
+    passes(&repo, "run.sh", &own)?;
+    fs::remove_file(repo.root.join(".env"))?;
+    passes(&repo, "run.sh", &script(". \"$HOME/.nvm/nvm.sh\""))?;
+    passes(&repo, "run.sh", &script(". /etc/os-release-of-another"))?;
+    stops(
+        &repo,
+        "run.sh",
+        &script("source lib/none.sh"),
+        "run.sh:3 SC1091",
+    )
+}
+
+#[test]
+fn a_script_that_reads_a_deleted_or_moved_one_is_a_finding() -> Tested {
+    let caller = "#!/usr/bin/env bash\nset -eu\n# shellcheck source=lib.sh\nsource \"$(dirname \"$0\")/lib.sh\"\nlog hi\n";
+    let library = "#!/usr/bin/env bash\nlog() { echo \"$1\"; }\n";
+    let other = "#!/usr/bin/env bash\nrm $1 # lib.sh\n";
+    let files = [("lib.sh", library), ("run.sh", caller), ("other.sh", other)];
+    let repo = project("faults-moved", &files)?;
+    git(&repo.root, &["mv", "lib.sh", "log.sh"])?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["run.sh:4 SC1091"]);
+    assert!(!heard.contains("other.sh:"), "{heard}");
+    fs::remove_file(repo.root.join("run.sh"))?;
+    said(&repo, "check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn a_switch_off_that_came_with_a_moved_file_is_old() -> Tested {
+    let old = "#!/bin/sh\n# shellcheck disable=SC2086\ncat $1\necho one\necho two\n";
+    let python = "import os  # noqa: F401\n\nONE = 1\nTWO = 2\nTHREE = 3\n";
+    let repo = project("faults-renamed", &[("a.sh", old), ("a.py", python)])?;
+    git(&repo.root, &["mv", "a.sh", "b.sh"])?;
+    said(&repo, "check", 0)?;
+    git(&repo.root, &["mv", "a.py", "b.py"])?;
+    assert!(!said(&repo, "check", 1)?.contains("switch-off"));
+    git(&repo.root, &["mv", "b.py", "a.py"])?;
+    write(
+        &repo.root,
+        "b.sh",
+        &format!("{old}# shellcheck disable=SC2162\nread -r x; echo \"$x\"\n"),
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["b.sh:6 switch-off"]);
+    assert!(!heard.contains("b.sh:2"), "{heard}");
+    Ok(())
+}
+
+#[test]
+fn a_comment_that_asks_for_more_or_only_names_a_tool_is_no_switch_off() -> Tested {
+    let repo = project("faults-words", &[])?;
+    for words in [
+        "pyright: strict",
+        "pyright: reportMissingImports=error",
+        "mypy: strict",
+        "mypy: disallow-untyped-defs, warn-return-any",
+        "mypy: ignore-errors=false",
+        "mypy: no-implicit-optional",
+        "Ruff: this file keeps the usual names.",
+        "mypy: this file is easy to read, with no trick",
+    ] {
+        passes(&repo, "app.py", &format!("# {words}\nX = 1\n"))?;
+    }
+    for words in [
+        "pyright: basic",
+        "pyright: ignore",
+        "pyright: strict, reportMissingImports=false",
+        "pyright: ignore[reportMissingImports]",
+        "mypy: ignore-errors",
+        "mypy: disallow_untyped_defs = False",
+        "mypy: disable-error-code=\"misc\"",
+        "mypy: allow-untyped-defs",
+        "ruff: noqa",
+        "ruff: isort: skip_file",
+        "ruff: disable[F401]",
+        "flake8: noqa",
+    ] {
+        stops(
+            &repo,
+            "app.py",
+            &format!("# {words}\nX = 1\n"),
+            "app.py:1 switch-off",
+        )?;
     }
     Ok(())
 }
