@@ -141,11 +141,11 @@ pub struct Loaded {
 pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
     let root = root.canonicalize().map_err(io)?;
     let base = git::resolve(&root, base)?;
-    git::refuse_hidden(&root)?;
-    let (changes, diff_identity) = git::changes_with_identity(&root, &base)?;
+    let working = git::Working::read(&root, &base)?;
+    let (changes, diff_identity) = working.changes();
     let paths: Vec<String> = changes.iter().map(|change| change.path.clone()).collect();
     let head_packages = graph::packages(&root);
-    let listed = git::tree_paths(&root, ".")?.into_iter().collect();
+    let listed = working.listed.into_iter().collect();
     let bunfigs = counted_bunfigs(&root, &head_packages, &listed)?;
     refuse_nested_settings(&head_packages, &bunfigs)?;
     refuse_unsupported_settings(&root, &bunfigs)?;

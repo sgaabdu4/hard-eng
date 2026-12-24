@@ -724,7 +724,7 @@ fn no_change_stops_after_preparation_and_counts_nothing() -> Fine {
         fs::write(&log, "")?;
         let out = repo.run_with_env(host, &[("PATH", &path)])?;
         let calls = fs::read_to_string(&log)?;
-        assert_eq!(calls.lines().count(), 12, "{calls}");
+        assert_eq!(calls.lines().count(), 6, "{calls}");
         assert!(!repo.records.exists());
         assert_eq!(last(&out, 0, true), EMPTY);
     }
