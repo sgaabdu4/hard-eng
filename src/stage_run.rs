@@ -996,7 +996,9 @@ fn pushed(
         known_jobs(&found.into_iter().map(|item| item.job).collect::<Vec<_>>())
     });
     let mut listed = Listed::of(listed, crate::analyzer::app(project));
-    if !crate::key::installed(project, &top) {
+    // Git gives `top` as a real path, and CI names the project from the repository.
+    let real = project.canonicalize();
+    if !real.is_ok_and(|real| crate::key::installed(&real, &top)) {
         listed.refuse_empty_verify();
     }
     let place = Place { top: &top, project };
