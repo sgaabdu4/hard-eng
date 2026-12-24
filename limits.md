@@ -56,6 +56,8 @@
 
 - Each run reads every installed `tsconfig.json` and `jsconfig.json` one time. With 1,000 of them in 50,000 installed files, a settled `check` or `verify` of a debug build took 20 to 60 ms longer.
 
+- On a changed run with tests, `check` also reads the settings of those tests. The cost grows with the changed files and not with the installed ones. A release build on Linux, with 50,000 installed files and a stored result for each job that stores one, opened 11 more files and took about 0.2 ms more for one changed source file. For 500 changed source files and 500 changed test files it opened 510 more files and took about 4 ms of a run of about 200 ms.
+
 - If a run stops after both the test and coverage jobs fail, the end line counts coverage as failed where a normal run reports `needs-job js-test`.
 
 - A file, path or test name containing the word `pass` or `allow` can put that word in a finding or command while jobs are still owed.
