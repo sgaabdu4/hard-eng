@@ -1,6 +1,10 @@
 """Only a push to the release branch may start a production deploy job: each CI file is read from its YAML document, or line by line when that is not possible."""
 
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from release_staging import Document
 
 from release_expressions import (
     cut_points,
@@ -967,7 +971,14 @@ def file_hits(
 
 
 def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
-    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`."""
+    """The release findings alone, without the staging owner findings."""
+    return release_findings(root, ci, gates)[0]
+
+
+def release_findings(
+    root: Path, ci: dict[str, str], gates: str = ""
+) -> tuple[list[str], list[str]]:
+    """Each production deploy job that another branch than the release branch starts, in the GitHub workflows and GitLab pipeline among `ci`; and, for a project whose shipping base in the `gates` text is the release branch, the steps to move to `develop`. A default branch named `develop` is the work branch, so the release branch is then `main`. Second, in the release flow, the staging deploys that no one run owns."""
     from importlib.util import find_spec
 
     from forge import release_branch
@@ -980,6 +991,7 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
     hits: list[str] = []
     staged_hits: list[str] = []
     first = ""
+    documents: list[tuple[str, str, Document]] = []
     base = shipping_base(gates)
     done = f"that commit already deployed to staging and ran its journeys on the `{base}` push. "
     for name, source in sorted(ci.items()):
@@ -990,6 +1002,12 @@ def release_hits(root: Path, ci: dict[str, str], gates: str = "") -> list[str]:
         first = first or (f"{name}: job `{job}`" if job else "")
         if has_yaml and base and base != release:
             staged_hits += staging_hits(name, source, loaded, release, default, done)
+            documents += [] if loaded is None else [(name, source, loaded)]
     if first and base == release:
         hits.append(move_steps(first, release))
-    return hits + staged_hits
+    owners: list[str] = []
+    if documents:
+        from release_owner import owner_hits
+
+        owners = owner_hits(documents)
+    return hits + staged_hits, owners

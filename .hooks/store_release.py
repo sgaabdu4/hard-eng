@@ -4,12 +4,17 @@ from pathlib import Path
 
 from dependency_graph import is_workflow
 
+OWNER_HEADER = (
+    "CI staging owner: one run owns staging from its deploy to the end of its test; "
+    "each line names its fix (.agents/skills/he/references/integrations.md, Release flow)"
+)
 CODEMAGIC = "codemagic.yaml"
 STORES = ("app_store_connect", "google_play")
+GUARD = 'env.CM_BRANCH == "{}"'
 
 
 def release_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str]]]:
-    """The production and staging findings under their header; nothing loads for a project with no production job and no store publishing."""
+    """The production and staging findings, and the staging owner findings, under their headers; nothing loads for a project with no production job and no store publishing."""
     ci = {
         name: text.lower()
         for name, text in texts.items()
@@ -20,31 +25,57 @@ def release_kinds(root: Path, texts: dict[str, str]) -> list[tuple[str, list[str
     production = any("production" in text for text in ci.values())
     if not production and not any(word in store for word in STORES):
         return []
-    from release_deploys import RELEASE_HEADER, release_hits
+    from release_deploys import RELEASE_HEADER, release_findings
 
     hits: list[str] = []
+    owners: list[str] = []
     if production:
         deploys = {
             name: texts[name]
             for name, text in ci.items()
             if "production" in text or "staging" in text or "preview" in text
         }
-        hits = release_hits(root, deploys, gates)
+        hits, owners = release_findings(root, deploys, gates)
     moved = any("Move to the release flow" in hit for hit in hits)
     hits += codemagic_hits(root, store, gates, moved)
-    return [(RELEASE_HEADER, hits)] if hits else []
+    found = [(RELEASE_HEADER, hits), (OWNER_HEADER, owners)]
+    return [(header, lines) for header, lines in found if lines]
 
 
 def releases(publishing: object) -> bool:
-    """Whether the publishing sends the build to the App Store or to the Google Play production track; TestFlight, the other tracks and a draft are tests."""
+    """Whether the publishing sends the build to the App Store or to the Google Play production track, at once or by promotion; TestFlight, the other tracks and a draft are tests."""
     if not isinstance(publishing, dict):
         return False
     apple, play = (publishing.get(store) for store in STORES)
-    return (isinstance(apple, dict) and apple.get("submit_to_app_store") is True) or (
-        isinstance(play, dict)
-        and play.get("track") == "production"
-        and play.get("submit_as_draft") is not True
+    if isinstance(apple, dict) and apple.get("submit_to_app_store") is True:
+        return True
+    if not isinstance(play, dict):
+        return False
+    promoted = play.get("release_promotion")
+    return (
+        play.get("track") == "production" and play.get("submit_as_draft") is not True
+    ) or (
+        isinstance(promoted, dict)
+        and promoted.get("track") == "production"
+        and promoted.get("promote_as_draft") is not True
     )
+
+
+def pushed(patterns: object) -> tuple[list[str], set[str]]:
+    """The branch patterns that a push can match, and those that a later pattern takes out: each pattern limits the ones before it, and the later one wins."""
+    included: list[str] = []
+    excluded: set[str] = set()
+    for item in patterns if isinstance(patterns, list) else []:
+        if not isinstance(item, dict):
+            continue
+        pattern = str(item.get("pattern"))
+        if item.get("include") is not False:
+            included.append(pattern)
+            excluded.discard(pattern)
+        else:
+            excluded.add(pattern)
+            included = [] if pattern == "*" else [p for p in included if p != pattern]
+    return included, excluded
 
 
 def started(triggering: object, release: str) -> tuple[list[str], bool]:
@@ -54,21 +85,43 @@ def started(triggering: object, release: str) -> tuple[list[str], bool]:
     events = triggering.get("events")
     events = events if isinstance(events, list) else []
     patterns = triggering.get("branch_patterns")
-    listed = [
-        p
-        for p in (patterns if isinstance(patterns, list) else [])
-        if isinstance(p, dict)
-    ]
-    included = [str(p.get("pattern")) for p in listed if p.get("include") is not False]
+    included, excluded = pushed(patterns)
     ways: list[str] = []
     from_release = False
     if "push" in events:
-        ways = [f"a push to `{branch}`" for branch in included if branch != release]
-        ways = ways if included else ["a push to any branch"]
-        from_release = not included or release in included
-    if "pull_request" in events:
-        ways.append("a pull request")
+        unlimited = not patterns or (not included and excluded and "*" not in excluded)
+        if unlimited:
+            ways = ["a push to any branch"]
+        else:
+            but = ", ".join(f"`{p}`" for p in sorted(excluded - {"*"}))
+            ways = [
+                f"a push to any branch but {but}"
+                if branch == "*" and but
+                else f"a push to `{branch}`"
+                for branch in included
+                if branch != release
+            ]
+        from_release = release not in excluded and (
+            unlimited or release in included or "*" in included
+        )
+    ways += [
+        way
+        for event, way in (
+            ("pull_request", "a pull request"),
+            ("pull_request_labeled", "a labeled pull request"),
+            ("tag", "a tag"),
+        )
+        if event in events
+    ]
     return ways, from_release
+
+
+def guarded(body: dict[object, object], release: str) -> bool:
+    """Whether the workflow's `when` condition is exactly the one that skips every build but one of the release branch."""
+    when = body.get("when")
+    condition = when.get("condition") if isinstance(when, dict) else None
+    exact = (GUARD.format(release), GUARD.format(release).replace('"', "'"))
+    return isinstance(condition, str) and condition.strip() in exact
 
 
 def codemagic_hits(root: Path, text: str, gates: str, moved: bool) -> list[str]:
@@ -97,6 +150,9 @@ def codemagic_hits(root: Path, text: str, gates: str, moved: bool) -> list[str]:
         if not isinstance(body, dict) or not releases(body.get("publishing")):
             continue
         ways, from_release = started(body.get("triggering"), release)
+        if guarded(body, release):
+            from_release = from_release or bool(ways)
+            ways.clear()
         hits += [
             f"{CODEMAGIC}: workflow `{key}` releases to a store on {way}; only a push to `{release}` may start it"
             for way in ways
