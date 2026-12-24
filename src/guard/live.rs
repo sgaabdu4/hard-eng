@@ -234,6 +234,8 @@ pub(super) struct Live {
     is_folder_hidden: bool,
     scripts: Vec<(Script, Values)>,
     packaged: Vec<(Packed, Values)>,
+    /// Texts for a shell that these commands start.
+    texts: Vec<String>,
 }
 
 /// A script of a package by its name.
@@ -269,11 +271,12 @@ impl Live {
 
     /// Starts the command behind the programs that only start another one.
     fn begin(&mut self, call: &Call) {
-        let (mut call, mut texts) = (call.clone(), Vec::new());
-        unwrap(&mut call, &mut texts);
+        let mut call = call.clone();
+        let known = self.texts.len();
+        unwrap(&mut call, &mut self.texts);
         self.own.look(&call.assignments);
         self.own.is_mode |= call.assignments.iter().any(is_mode);
-        if !texts.is_empty() {
+        if self.texts.len() > known {
             self.keep_own();
         }
         self.start(&call, &call.words);
@@ -321,7 +324,11 @@ impl Live {
         self.own.look(options(rest));
         match name {
             "source" | "." => self.kept.look(rest.first()),
-            "eval" => self.kept.look(rest),
+            "eval" => {
+                self.kept.look(rest);
+                let words: Vec<&str> = rest.iter().map(|word| &*word.text).collect();
+                self.texts.push(words.join(" "));
+            }
             "cd" | "pushd" => self.enter(rest.iter().find(|word| !word.text.starts_with('-'))),
             "uv" | "poetry" | "pipenv" | "op" => {
                 let at = first_run(rest);
@@ -513,9 +520,11 @@ impl Live {
             return;
         }
         if super::SHELLS.contains(&name) {
-            // The guard reads the text of a shell itself.
-            if before.iter().any(is_inline) {
+            if let Some(text) = super::shell_text(words, &call.input) {
                 self.keep_own();
+                self.texts.push(text);
+            }
+            if before.iter().any(is_inline) {
             } else if let Some(path) = script {
                 self.file(path);
             } else {
@@ -703,12 +712,7 @@ fn packaged(
                     call.piped = reading.piped(call.at);
                     call.files.extend(reading.poured(call.at));
                     inner.see(&call);
-                    unwrap(&mut call, &mut texts);
-                    if let Some((first, rest)) = call.words.split_first()
-                        && super::SHELLS.contains(&super::program(&first.text))
-                    {
-                        texts.extend(super::shell_text(rest, &call.input));
-                    }
+                    texts.append(&mut inner.texts);
                 }
             }
             for (script, _) in &mut inner.scripts {
