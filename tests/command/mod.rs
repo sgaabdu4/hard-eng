@@ -36,7 +36,14 @@ pub fn bun_dir() -> io::Result<PathBuf> {
 /// The programs that a `check` of a test starts for real.
 pub fn link_tools(tools: &Path) -> io::Result<()> {
     let bun = bun_dir()?;
-    for name in ["bun", "ruff", "actionlint", "zizmor", "shellcheck"] {
+    for name in [
+        "bun",
+        "ruff",
+        "pyrefly",
+        "actionlint",
+        "zizmor",
+        "shellcheck",
+    ] {
         let from = bun.with_file_name(name);
         if from.try_exists()? {
             link_tree(&from, &tools.join(name))?;

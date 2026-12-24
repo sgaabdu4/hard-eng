@@ -348,6 +348,7 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "fallow",
             "kingfisher",
             "osv-scanner",
+            "pyrefly",
             "ruff",
             "shellcheck",
             "zizmor"
