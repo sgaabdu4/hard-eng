@@ -1168,3 +1168,112 @@ fn a_log_line_that_only_speaks_of_a_password_passes_and_one_that_shows_it_does_n
     assert_eq!(risky(&repo, "app.py", text)?, marked(text));
     Ok(())
 }
+
+#[test]
+fn an_old_type_fault_is_known_with_written_code_and_submodules_and_stands_for_one_fault() -> Tested
+{
+    let manifest =
+        "[project]\nname = \"shop\"\nversion = \"1\"\n\n[tool.pyrefly]\nsearch-path = [\"lib\"]\n";
+    let show = "from sizes import left, right\nfrom version import MAIN\n\nWIDE: tuple[str, int] = (left(), right())\nLONG: str = MAIN\n";
+    let sizes = |right: &str| {
+        format!(
+            "def left() -> int:\n    return 1\n\n\ndef right() -> {right}:\n    return {right}(1)\n"
+        )
+    };
+    let mut repo = project(
+        "types-python-written",
+        &[
+            ("pyproject.toml", manifest),
+            (".gitignore", "version.py\n"),
+            ("show.py", show),
+            ("sizes.py", &sizes("int")),
+        ],
+    )?;
+    write(&repo.root, "version.py", "MAIN: int = 1\n")?;
+    write(&repo.root, "other.py", "SIZE: int = 1\n")?;
+    let note = "left out: show.py";
+    has(&said(&repo, "check", 0)?, &["2 old faults", note]);
+
+    let library = repo.root.join("../library");
+    fs::create_dir_all(&library)?;
+    git(&library, &["init", "-q"])?;
+    write(&library, "rates.py", "RATE: int = 1\n")?;
+    git(&library, &["add", "-A"])?;
+    git(&library, &["commit", "-q", "-m", "one"])?;
+    let from = library.to_str().ok_or("no path")?;
+    let allow = "protocol.file.allow=always";
+    git(
+        &repo.root,
+        &["-c", allow, "submodule", "add", "-q", from, "lib"],
+    )?;
+    write(
+        &repo.root,
+        "use.py",
+        "from rates import RATE\n\nNAME: str = RATE\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "library"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    write(&repo.root, "other.py", "SIZE: int = 2\n")?;
+    has(&said(&repo, "check", 0)?, &["3 old faults"]);
+    let place = repo.root.join("lib");
+    git(&place, &["mv", "rates.py", "more.py"])?;
+    git(&place, &["commit", "-q", "-m", "two"])?;
+    has(&said(&repo, "check", 1)?, &["use.py:1 missing-import"]);
+    Ok(())
+}
+
+#[test]
+fn a_second_type_fault_on_the_line_of_an_old_equal_one_is_new() -> Tested {
+    let text = "from sizes import left, right\n\nTEXT: str = f\"{left().title}{right().title}\"\n";
+    let sizes = |right: &str| {
+        format!(
+            "class Named:\n    title: str = \"a\"\n\n\nclass Plain:\n    name: str = \"b\"\n\n\ndef left() -> Plain:\n    return Plain()\n\n\ndef right() -> {right}:\n    return {right}()\n"
+        )
+    };
+    let repo = project(
+        "types-python-two",
+        &[("show.py", text), ("sizes.py", &sizes("Named"))],
+    )?;
+    write(
+        &repo.root,
+        "sizes.py",
+        &format!("{}\n\nMORE: int = 1\n", sizes("Named")),
+    )?;
+    has(&said(&repo, "check", 0)?, &["1 old fault in files"]);
+    write(&repo.root, "sizes.py", &sizes("Plain"))?;
+    let heard = said(&repo, "check", 1)?;
+    has(
+        &heard,
+        &["show.py:3 missing-attribute", "1 old fault in files"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_folder_with_its_own_list_that_takes_code_from_the_root_is_judged_with_it() -> Tested {
+    let main =
+        "from common.util import double\n\n\ndef price(one: int) -> int:\n    return double(one)\n";
+    let util = "def double(one: int) -> int:\n    return one * 2\n";
+    let back = "from services.api.main import price\n\nTEXT: int = price(1)\n";
+    let repo = project(
+        "types-python-shared",
+        &[
+            ("common/util.py", util),
+            ("back.py", back),
+            ("services/api/requirements.txt", "# none\n"),
+            ("services/api/main.py", main),
+        ],
+    )?;
+    let text = "def double(one: int) -> str:\n    return str(one)\n";
+    write(&repo.root, "common/util.py", text)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["services/api/main.py:5 bad-return"],
+    );
+    write(&repo.root, "common/util.py", util)?;
+    let text = "def price(one: int) -> str:\n    return str(one)\n";
+    write(&repo.root, "services/api/main.py", text)?;
+    has(&said(&repo, "check", 1)?, &["back.py:3 bad-assignment"]);
+    Ok(())
+}

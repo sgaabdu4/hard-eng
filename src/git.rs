@@ -949,11 +949,20 @@ pub(crate) fn is_link_at(root: &Path, rev: &str, path: &str) -> Result<bool, Git
 
 /// The links under the project folder at a commit.
 pub(crate) fn links_at(root: &Path, rev: &str) -> Result<Vec<String>, GitError> {
+    paths_of_mode(root, rev, "120000")
+}
+
+/// The folders of submodules at a commit.
+pub(crate) fn submodules_at(root: &Path, rev: &str) -> Result<Vec<String>, GitError> {
+    paths_of_mode(root, rev, "160000")
+}
+
+fn paths_of_mode(root: &Path, rev: &str, mode: &str) -> Result<Vec<String>, GitError> {
     let listing = git(root, &["ls-tree", "-r", "-z", rev], None)?;
     let records = split_nul(&listing)?.into_iter();
     let found = records.filter_map(|record| {
         let (meta, path) = record.split_once('\t')?;
-        meta.starts_with("120000").then(|| path.to_owned())
+        meta.starts_with(mode).then(|| path.to_owned())
     });
     Ok(found.collect())
 }

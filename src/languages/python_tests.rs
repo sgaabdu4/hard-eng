@@ -1,9 +1,9 @@
 mod removed;
 
-use super::python::{MANIFEST, is_source, lowest, projects, test_paths};
+use super::python::{MANIFEST, is_source, lowest, projects, takes_from_root, test_paths};
 use super::python_code::{self, code_of, is_code, is_script, is_settings, is_test_file};
 use super::python_types::{install_step, installed, is_input, lists, needs_packages, workspace};
-use super::{Told, answer_of, is_in_pack};
+use super::{Told, answer_of, is_in_pack, text_of};
 use crate::booking::{self, Booking};
 use crate::git::{self, Added, AddedLine, Change};
 use crate::graph::{join, shown};
@@ -54,6 +54,7 @@ struct Project {
     tests: Vec<String>,
     /// A test file of the base, when the project has no test any more.
     lost: Option<String>,
+    is_from_root: bool,
 }
 
 fn all_projects(loaded: &Loaded) -> Vec<Project> {
@@ -87,6 +88,7 @@ fn all_projects(loaded: &Loaded) -> Vec<Project> {
                 folder: folder.clone(),
                 tests,
                 lost,
+                is_from_root: takes_from_root(root, folder, files),
             });
         }
     }
@@ -99,7 +101,7 @@ fn can_reach(root: &Path, project: &Project, path: &str) -> bool {
         return false;
     }
     let Some(rest) = Path::new(path).strip_prefix(&project.folder).ok() else {
-        return false;
+        return project.is_from_root && is_source(path);
     };
     if is_input(root, path) {
         return true;
@@ -143,8 +145,12 @@ fn nearest<'a>(folders: &[&'a str], path: &str) -> Option<&'a str> {
 
 fn owner_of<'a>(projects: &'a [Project], path: &str) -> Option<&'a Project> {
     let folders: Vec<&str> = projects.iter().map(|one| one.folder.as_str()).collect();
-    let folder = nearest(&folders, path)?;
-    projects.iter().find(|one| one.folder == folder)
+    // Code at the root with no test of its own runs in the tests of the folders that import it.
+    let shared = || is_source(path).then(|| projects.iter().find(|one| one.is_from_root));
+    match nearest(&folders, path) {
+        Some(folder) => projects.iter().find(|one| one.folder == folder),
+        None => shared().flatten(),
+    }
 }
 
 fn changed_code(root: &Path, projects: &[Project], changes: &[Change]) -> Vec<String> {
@@ -220,6 +226,8 @@ struct Python {
     own: Vec<PathBuf>,
     is_of_machine: bool,
     brings_pytest: bool,
+    /// The settings of a Django project that names no pytest.
+    django: Option<String>,
 }
 
 /// The pinned pytest and coverage with all that they start, for a project that names neither.
@@ -275,6 +283,14 @@ fn of_machine(root: &Path, folder: &str) -> Result<(PathBuf, u32), String> {
     ))
 }
 
+/// The settings that `manage.py` names.
+fn django_settings(root: &Path, folder: &str) -> Option<String> {
+    let text = text_of(root, &join(folder, "manage.py"))?;
+    let (_, rest) = text.split_once("DJANGO_SETTINGS_MODULE")?;
+    let named = rest.split(['"', '\'']).nth(2)?;
+    Some(named.to_owned())
+}
+
 fn python(root: &Path, folder: &str) -> Result<Python, String> {
     let step = || install_step(root, folder);
     let found = installed(root, folder);
@@ -300,6 +316,9 @@ fn python(root: &Path, folder: &str) -> Result<Python, String> {
     }
     if has("pytest") {
         own.retain(|name| *name == "coverage");
+    } else {
+        // The pinned pytest needs its own packages, and the project can have older ones.
+        own = OWN.to_vec();
     }
     let (program, minor) = match &found {
         None => of_machine(root, folder)?,
@@ -338,6 +357,9 @@ fn python(root: &Path, folder: &str) -> Result<Python, String> {
         own,
         is_of_machine: found.is_none(),
         brings_pytest: has("pytest"),
+        django: (has("django") && !has("pytest"))
+            .then(|| django_settings(root, folder))
+            .flatten(),
     })
 }
 
@@ -419,7 +441,7 @@ struct Tests<'a> {
     dir: PathBuf,
     folder: &'a str,
     python: Python,
-    /// Folders whose modules win over the installed ones.
+    /// Folders whose modules win over the installed ones. Their code counts as the project's own.
     first: Vec<PathBuf>,
 }
 
@@ -485,6 +507,15 @@ impl<'a> Tests<'a> {
         flag
     }
 
+    fn sources(&self) -> OsString {
+        let mut flag = OsString::from("--source=.");
+        for folder in &self.first {
+            flag.push(",");
+            flag.push(folder);
+        }
+        flag
+    }
+
     fn start(&self, files: &[String], report: &Path) -> Command {
         let mut command = self.command();
         let mut cache = OsString::from("cache_dir=");
@@ -496,12 +527,17 @@ impl<'a> Tests<'a> {
         if !self.python.brings_pytest {
             command.env("HARD_ENG_PYTEST_PINNED", "1");
         }
+        if let Some(settings) = &self.python.django {
+            command
+                .env("DJANGO_SETTINGS_MODULE", settings)
+                .env("HARD_ENG_DJANGO", "1");
+        }
         command
             .env(REPORT_VARIABLE, report)
             .arg("run")
             .arg(self.settings())
             .arg(self.data())
-            .arg("--source=.")
+            .arg(self.sources())
             .args(["-m", "pytest", "-p", PLUGIN, "-o"])
             .arg(cache)
             .args(["--rootdir=.", "--continue-on-collection-errors"])
@@ -632,7 +668,10 @@ fn run_project(
         Err(why) => return Ok(fault(why)),
     };
     let dir = run.dir.join(format!("py-test-{number}"));
-    let tests = Tests::new(run.root, dir, &project.folder, python)?;
+    let mut tests = Tests::new(run.root, dir, &project.folder, python)?;
+    if project.is_from_root {
+        tests.first.push(run.root.to_owned());
+    }
     let count = usize::try_from(lease.workers).unwrap_or(1);
     let alone = if tests.python.brings_pytest {
         BTreeMap::new()
@@ -691,7 +730,11 @@ fn run_project(
         }
     };
     if told.fault.is_none() && told.findings.is_empty() {
-        let removed = removed::judge(run.loaded, &tests, lease)?;
+        let is_own = |path: &str| {
+            let owner = owner_of(run.projects, path);
+            owner.is_some_and(|one| one.folder == project.folder)
+        };
+        let removed = removed::judge(run.loaded, &tests, &is_own, lease)?;
         told.findings = removed.findings;
         told.fault = removed.fault;
         told.note = removed.note;
@@ -709,7 +752,7 @@ fn cover(
     changed: &[String],
     lease: &Booking<'_>,
 ) -> Result<Result<Option<PathBuf>, String>, CheckError> {
-    let own = |path: &&String| Path::new(path).starts_with(tests.folder);
+    let own = |path: &&String| !tests.first.is_empty() || Path::new(path).starts_with(tests.folder);
     let files: Vec<String> = changed
         .iter()
         .filter(own)
@@ -851,6 +894,7 @@ struct Verify<'a> {
     root: &'a Path,
     dir: &'a Path,
     added: &'a Added,
+    projects: &'a [Project],
     /// The new lines of each file that came from another path.
     moved: BTreeMap<String, BTreeSet<u32>>,
 }
@@ -875,6 +919,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Verified
         root: &loaded.root,
         dir,
         added,
+        projects: &projects,
         moved: python_code::moved(loaded, &changed)?,
     };
     let folders: BTreeSet<&str> = projects.iter().map(|one| one.folder.as_str()).collect();
