@@ -4075,19 +4075,10 @@ fn base_workflow() -> Value {
         "env": {"COMMAND": "${{ github.job }}"},
         "run": "if [ \"$COMMAND\" = check ]; then cargo run --locked -- tools install; else for tool in bun agent-browser fallow; do cargo run --locked -- tools install \"$tool\"; done; fi"
     });
-    let bun = json!({
-        "name": "Install the tools that the tests start",
-        "run": "for tool in bun agent-browser fallow; do cargo run --locked -- tools install \"$tool\"; done"
-    });
     let download = json!({
         "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
         "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
     });
-    let unproved = |step: &Value| {
-        let mut step = step.clone();
-        step["if"] = json!("needs.proved.outputs.proved != 'yes'");
-        step
-    };
     let keep = json!({
         "name": "Keep only the built packages for the next run",
         "if": "steps.cache.outputs.cache-hit != 'true'",
@@ -4132,10 +4123,22 @@ fn base_workflow() -> Value {
                 "if": "github.event_name == 'push' && github.ref == 'refs/heads/rebuild/from-scratch'",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 3,
-                "outputs": {"proved": "${{ steps.ask.outputs.proved }}"},
-                "permissions": {"contents": "read", "actions": "read", "pull-requests": "read"},
+                "outputs": {
+                    "proved": "${{ steps.ask.outputs.proved }}"
+                },
+                "permissions": {
+                    "contents": "read",
+                    "actions": "read",
+                    "pull-requests": "read"
+                },
                 "steps": [
-                    {"uses": CHECKOUT, "continue-on-error": true, "with": {"persist-credentials": false}},
+                    {
+                        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "continue-on-error": true,
+                        "with": {
+                            "persist-credentials": false
+                        }
+                    },
                     {
                         "name": "Ask if the merged request passed the gate on this tree",
                         "id": "ask",
@@ -4160,6 +4163,7 @@ fn base_workflow() -> Value {
                     toolchain.clone(),
                     cache("lint"),
                     {"name": "Format, lints and switch-offs", "run": "./gate.sh lint"},
+                    {"name": "Tests inside the program", "run": "./gate.sh library"},
                     {
                         "name": "Name the judged tree",
                         "if": "github.event_name == 'pull_request'",
@@ -4180,21 +4184,94 @@ fn base_workflow() -> Value {
                     keep.clone()
                 ]
             },
-            "tests": {
+            "build": {
                 "needs": "proved",
                 "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' }}",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 15,
-                "strategy": {"fail-fast": false, "matrix": {"part": [1, 2, 3, 4]}},
                 "steps": [
-                    checkout.clone(),
-                    toolchain.clone(),
-                    cache("tests"),
-                    bun,
+                    {
+                        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "with": {
+                            "persist-credentials": false
+                        }
+                    },
+                    {
+                        "name": "Install the pinned toolchain",
+                        "run": "rustup toolchain install"
+                    },
+                    {
+                        "uses": "actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9",
+                        "id": "cache",
+                        "with": {
+                            "path": "~/.cargo/registry\n/home/runner/target\n",
+                            "key": "tests-${{ runner.os }}-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'rust-toolchain.toml') }}"
+                        }
+                    },
+                    {
+                        "name": "Build the programs that the test parts start",
+                        "run": "./gate.sh build \"$RUNNER_TEMP/programs\"\ncp \"$CARGO_TARGET_DIR/debug/hard-eng\" \"$RUNNER_TEMP/programs/hard-eng\"\n"
+                    },
+                    {
+                        "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+                        "with": {
+                            "name": "programs",
+                            "path": "${{ runner.temp }}/programs/",
+                            "if-no-files-found": "error",
+                            "overwrite": true,
+                            "compression-level": 1,
+                            "retention-days": 1
+                        }
+                    },
+                    {
+                        "name": "Keep only the built packages for the next run",
+                        "if": "steps.cache.outputs.cache-hit != 'true'",
+                        "working-directory": "${{ env.CARGO_TARGET_DIR }}",
+                        "run": "rm -rf debug/build/hard-eng debug/incremental debug/*hard?eng* tmp"
+                    }
+                ]
+            },
+            "tests": {
+                "needs": [
+                    "proved",
+                    "build"
+                ],
+                "if": "${{ !cancelled() && needs.proved.outputs.proved != 'yes' && needs.build.result == 'success' }}",
+                "runs-on": "ubuntu-24.04",
+                "timeout-minutes": 15,
+                "strategy": {
+                    "fail-fast": false,
+                    "matrix": {
+                        "part": [1, 2, 3, 4, 5, 6]
+                    }
+                },
+                "steps": [
+                    {
+                        "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                        "with": {
+                            "fetch-depth": 0,
+                            "persist-credentials": false
+                        }
+                    },
+                    {
+                        "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+                        "with": {
+                            "name": "programs",
+                            "path": "${{ runner.temp }}/programs"
+                        }
+                    },
+                    {
+                        "name": "Put the program where the tests start it",
+                        "run": "chmod 755 \"$RUNNER_TEMP/programs/\"*\nmkdir -p \"$CARGO_TARGET_DIR/debug\" \"$CARGO_TARGET_DIR/tmp\"\nmv \"$RUNNER_TEMP/programs/hard-eng\" \"$CARGO_TARGET_DIR/debug/hard-eng\"\n"
+                    },
+                    {
+                        "name": "Install the tools that the tests start",
+                        "run": "for tool in bun agent-browser fallow; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
+                    },
                     {
                         "name": "Install the fixture's locked packages",
                         "working-directory": "tests/fixtures/ts-workspace",
-                        "run": BUN_INSTALL
+                        "run": "\"$(\"$CARGO_TARGET_DIR/debug/hard-eng\" tools path bun)\" install --frozen-lockfile --ignore-scripts"
                     },
                     {
                         "name": "Tests of this part",
@@ -4203,10 +4280,10 @@ fn base_workflow() -> Value {
                             "RULE_CHANGES": "${{ runner.temp }}/rule-changes",
                             "HARD_ENG_TEST_BROWSER": "/opt/google/chrome/chrome"
                         },
-                        "run": "./gate.sh tests ${{ matrix.part }}/4"
+                        "run": "./gate.sh tests ${{ matrix.part }}/6 \"$RUNNER_TEMP/programs\""
                     },
                     {
-                        "uses": UPLOAD,
+                        "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
                         "with": {
                             "name": "rule-cases",
                             "path": "${{ runner.temp }}/rule-changes/",
@@ -4214,30 +4291,39 @@ fn base_workflow() -> Value {
                             "overwrite": true,
                             "retention-days": 1
                         }
-                    },
-                    keep
+                    }
                 ]
             },
             "gate": {
-                "needs": ["proved", "lint", "tests", "check", "verify"],
+                "needs": ["proved", "lint", "build", "tests", "check", "verify"],
                 "if": "always()",
                 "runs-on": "ubuntu-24.04",
                 "timeout-minutes": 5,
-                "outputs": {"replay": "${{ steps.cases.outputs.replay }}"},
+                "outputs": {
+                    "replay": "${{ steps.cases.outputs.replay }}"
+                },
                 "steps": [
                     {
                         "name": "Every part passed",
                         "env": {
                             "LINT": "${{ needs.lint.result }}",
+                            "BUILD": "${{ needs.build.result }}",
                             "TESTS": "${{ needs.tests.result }}",
                             "CHECK": "${{ needs.check.result }}",
                             "VERIFY": "${{ needs.verify.result }}",
                             "PROVED": "${{ needs.proved.outputs.proved }}",
                             "EVENT": "${{ github.event_name }}"
                         },
-                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, tests $TESTS, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\nif test \"$EVENT\" = push; then exit 0; fi\ntest \"$CHECK\" = success\ntest \"$VERIFY\" = success\n"
+                        "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\nif test \"$EVENT\" = push; then exit 0; fi\ntest \"$CHECK\" = success\ntest \"$VERIFY\" = success\n"
                     },
-                    unproved(&download),
+                    {
+                        "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+                        "if": "needs.proved.outputs.proved != 'yes'",
+                        "with": {
+                            "name": "rule-cases",
+                            "path": "${{ runner.temp }}/rule-changes"
+                        }
+                    },
                     {
                         "name": "List changed reference cases",
                         "if": "needs.proved.outputs.proved != 'yes'",

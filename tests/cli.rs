@@ -79,13 +79,13 @@ fn the_gate_refuses_even_a_read_from_the_callers_data_folder() -> Result<(), Box
 fn the_gate_reports_shared_entries_and_preserves_clean_test_status() -> Result<(), Box<dyn Error>> {
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch::scratch("gate-status")?;
-    let cargo = dir.join("cargo");
+    let program = dir.join("all");
     std::fs::write(
-        &cargo,
+        &program,
         r#"#!/bin/sh
 case "$*" in
     *--list*) echo 'sample: test' ;;
-    *' --exact '*)
+    '--exact '*)
         case "$PROBE" in
             entries) mkdir "$XDG_DATA_HOME/cache"; touch "$XDG_DATA_HOME/.hidden" ;;
             lookup) "$PROGRAM" tools path "$XDG_DATA_HOME/bun" 2>/dev/null ;;
@@ -94,15 +94,14 @@ case "$*" in
 esac
 "#,
     )?;
-    std::fs::set_permissions(&cargo, std::fs::Permissions::from_mode(0o755))?;
-    let path = std::env::var_os("PATH").ok_or("missing PATH")?;
-    let path =
-        std::env::join_paths(std::iter::once(dir.clone()).chain(std::env::split_paths(&path)))?;
+    std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755))?;
+    let left = scratch::scratch("gate-status-left")?;
     let run = |probe: &str, result: &str| {
         std::process::Command::new("./gate.sh")
-            .env("PATH", &path)
+            .args(["tests", "1/1"])
+            .arg(&dir)
             .env("PROGRAM", env!("CARGO_BIN_EXE_hard-eng"))
-            .env("TMPDIR", &dir)
+            .env("TMPDIR", &left)
             .env("PROBE", probe)
             .env("RESULT", result)
             .output()
@@ -125,7 +124,7 @@ esac
         "{message}"
     );
     assert!(!message.contains('/'), "{message}");
-    assert_eq!(std::fs::read_dir(&dir)?.count(), 1);
+    assert_eq!(std::fs::read_dir(&left)?.count(), 0);
     Ok(())
 }
 

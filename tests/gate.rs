@@ -12,16 +12,39 @@ type Tested = Result<(), Box<dyn Error>>;
 
 const CARGO: &str = r#"#!/bin/sh
 echo "$*" >> "$CALLS"
+made() {
+    [ "${BUILD:-}" != "$1" ] || exit 101
+    printf '{"reason":"compiler-artifact","profile":{"test":false},"executable":"/other"}\n'
+    printf '{"reason":"compiler-artifact","profile":{"test":true},"executable":"%s"}\n' "$(dirname "$0")/$1"
+}
 case "$*" in
-    *--list*) cat "$TESTS"; exit "${LISTED:-0}" ;;
     fmt*) exit "${FMT:-0}" ;;
     *--doc*) exit "${DOC:-0}" ;;
+    *'test --locked --bin'*) exit "${MAIN:-0}" ;;
     clippy*) exit "${CLIPPY:-0}" ;;
-    *--lib*) exit "${LIBRARY:-0}" ;;
-    *--exact*screen_browser::*) exit "${BROWSER:-0}" ;;
-    *--exact*) exit "${FILES:-0}" ;;
+    rustc*' --test all '*) made all ;;
+    rustc*' --lib '*) made library ;;
 esac
 "#;
+
+/// The programs that the gate builds from the test code.
+const PROGRAMS: [(&str, &str); 2] = [
+    (
+        "all",
+        r#"#!/bin/sh
+echo "all $*" >> "$CALLS"
+case "$*" in
+    *--list*) [ -z "${GIT_DIR:-}${GIT_INDEX_FILE:-}" ] || echo "GIT_DIR=$GIT_DIR" >> "$CALLS"; cat "$TESTS"; exit "${LISTED:-0}" ;;
+    *screen_browser::*) exit "${BROWSER:-0}" ;;
+    *) exit "${FILES:-0}" ;;
+esac
+"#,
+    ),
+    (
+        "library",
+        "#!/bin/sh\necho library >> \"$CALLS\"\nexit \"${LIBRARY:-0}\"\n",
+    ),
+];
 
 struct World {
     dir: PathBuf,
@@ -37,9 +60,11 @@ impl World {
     /// A project whose program of tests names these.
     fn new(name: &str, tests: &[&str]) -> Result<World, Box<dyn Error>> {
         let dir = scratch::scratch(name)?;
-        let cargo = dir.join("cargo");
-        fs::write(&cargo, CARGO)?;
-        fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))?;
+        for (name, text) in [("cargo", CARGO)].iter().chain(&PROGRAMS) {
+            let file = dir.join(name);
+            fs::write(&file, text)?;
+            fs::set_permissions(&file, fs::Permissions::from_mode(0o755))?;
+        }
         let listed: String = tests.iter().map(|test| format!("{test}: test\n")).collect();
         fs::write(dir.join("tests"), listed)?;
         Ok(World { dir })
@@ -47,6 +72,12 @@ impl World {
 
     fn gate(&self, words: &[&str], more: &[(&str, &str)]) -> Result<Ran, Box<dyn Error>> {
         self.gate_in(Path::new(env!("CARGO_MANIFEST_DIR")), words, more)
+    }
+
+    /// One part, with programs that a build made before.
+    fn part(&self, part: &str, more: &[(&str, &str)]) -> Result<Ran, Box<dyn Error>> {
+        let programs = hard_eng::git::path_text(&self.dir)?;
+        self.gate(&["tests", part, programs], more)
     }
 
     fn gate_in(
@@ -76,26 +107,19 @@ impl World {
         })
     }
 
-    /// The tests that each part runs, as cargo is told. "library" stands for those inside src/.
+    /// The tests that each part runs.
     fn parts(&self, count: usize) -> Result<Vec<Vec<String>>, Box<dyn Error>> {
         (1..=count)
             .map(|part| {
-                let ran = self.gate(&["tests", &format!("{part}/{count}")], &[])?;
+                let ran = self.part(&format!("{part}/{count}"), &[])?;
                 assert_eq!(ran.code, Some(0), "{}", ran.err);
                 let mut told = Vec::new();
                 for call in &ran.calls {
-                    if let Some(names) = call.strip_prefix("test --locked --test all -- --exact ") {
-                        told.extend(names.split(' ').map(str::to_owned));
-                    } else if call == "test --locked --lib --bins" {
-                        told.push("library".to_owned());
+                    if let Some(names) = call.strip_prefix("all --exact ") {
+                        let names = names.split(' ').filter(|name| !name.starts_with("--"));
+                        told.extend(names.map(str::to_owned));
                     }
                 }
-                let doc = ran.calls.iter().any(|call| call.contains("--doc"));
-                assert_eq!(
-                    doc,
-                    told.iter().any(|name| name == "library"),
-                    "one part runs the examples of the text"
-                );
                 Ok(told)
             })
             .collect()
@@ -139,7 +163,6 @@ fn the_parts_together_run_every_test_one_time_also_of_a_new_file() -> Tested {
     tests.push("a_new_file::deep::works_too".into());
     tests.push("new_file::works".into());
     let world = world_of("gate-parts", &tests)?;
-    tests.push("library".into());
     tests.sort();
     for count in [1, 2, 4, 9] {
         let mut ran: Vec<String> = world.parts(count)?.concat();
@@ -161,10 +184,10 @@ fn the_one_program_holds_every_test_file() -> Tested {
 }
 
 #[test]
-fn the_work_of_the_four_parts_is_even() -> Tested {
+fn the_work_of_the_parts_is_even() -> Tested {
     let known = seconds()?;
     let loads: Vec<u32> = world_of("gate-even", &one_test_of_each(&test_files()?))?
-        .parts(4)?
+        .parts(6)?
         .iter()
         .map(|names| {
             let of = |name: &String| {
@@ -179,7 +202,7 @@ fn the_work_of_the_four_parts_is_even() -> Tested {
         .collect();
     let longest = known.iter().map(|(_, seconds)| *seconds).max();
     let most = loads.iter().copied().max();
-    let even = loads.iter().sum::<u32>() / 4;
+    let even = loads.iter().sum::<u32>() / 6;
     assert!(
         most <= longest.max(Some(even + even / 5)),
         "{loads:?} seconds"
@@ -188,12 +211,15 @@ fn the_work_of_the_four_parts_is_even() -> Tested {
 }
 
 #[test]
-fn the_table_of_seconds_names_only_test_files_that_exist() -> Tested {
+fn the_table_of_seconds_names_each_test_file_one_time() -> Tested {
     let mut files = test_files()?;
-    files.insert("library".into());
     for (name, _) in seconds()? {
         assert!(files.remove(&name), "{name} is gone or stands twice");
     }
+    assert!(
+        files.is_empty(),
+        "tests/seconds.txt has no line for {files:?}. Measure each and add `<seconds> <file>`."
+    );
     Ok(())
 }
 
@@ -207,20 +233,24 @@ fn a_part_that_is_not_there_and_unknown_words_are_refused_before_any_test() -> T
         &["tests", "3/3"],
         &["tests", "1"],
         &["tests", "1/4/4"],
-        &["tests", "1/4", "more"],
+        &["tests", "1/4"],
+        &["tests", "0/4", "programs"],
+        &["tests", "5/4", "programs"],
+        &["tests", "1/4", "programs", "more"],
+        &["build"],
+        &["build", ""],
         &["lint", "more"],
+        &["library", "more"],
         &["other"],
     ] {
         let ran = world.gate(words, &[])?;
         assert_eq!(ran.code, Some(2), "{words:?}");
         assert!(!ran.err.is_empty(), "{words:?}");
-        assert!(
-            !ran.calls
-                .iter()
-                .any(|call| call.starts_with("test") && !call.contains("--list")),
-            "{words:?}"
-        );
+        assert_eq!(ran.calls, Vec::<String>::new(), "{words:?}");
     }
+    let ran = world.part("3/3", &[])?;
+    assert_eq!(ran.code, Some(2));
+    assert_eq!(ran.calls, ["all --list --format terse"], "an empty part");
     Ok(())
 }
 
@@ -230,12 +260,12 @@ fn a_part_that_cannot_know_the_tests_starts_no_test() -> Tested {
     let none = World::new("gate-no-tests", &[])?;
     for (world, listed) in [(&whole, "101"), (&none, "101"), (&none, "0")] {
         for part in ["1/1", "1/2", "2/2"] {
-            let ran = world.gate(&["tests", part], &[("LISTED", listed)])?;
+            let ran = world.part(part, &[("LISTED", listed)])?;
             assert_eq!(ran.code, Some(1), "{part}");
             assert_eq!(ran.calls.len(), 1, "{part}: {:?}", ran.calls);
         }
     }
-    let empty = none.gate(&["tests", "1/1"], &[])?;
+    let empty = none.part("1/1", &[])?;
     assert!(empty.err.contains("no test is listed"), "{}", empty.err);
     Ok(())
 }
@@ -280,17 +310,51 @@ fn the_lint_part_runs_no_test_and_the_whole_gate_runs_both() -> Tested {
     }
     let whole = world.gate(&[], &[])?;
     assert_eq!(whole.code, Some(0));
-    let tests = [
-        "test --locked --test all -- --list --format terse",
-        "test --locked --lib --bins",
-        "test --locked --doc",
-        "test --locked --test all -- --exact one::works",
+    let rustc = |target: &str| {
+        format!(
+            "rustc --locked --profile test --message-format json-render-diagnostics {target} -- -C opt-level=0"
+        )
+    };
+    let library = [rustc("--lib"), "library".to_owned()];
+    let build = [
+        "test --locked --doc".to_owned(),
+        "test --locked --bin hard-eng".to_owned(),
+        rustc("--test all"),
     ];
-    assert_eq!(whole.calls, [&lint[..], &tests].concat());
-    for step in ["DOC", "LIBRARY", "FILES"] {
-        let ran = world.gate(&["tests", "1/1"], &[(step, "101")])?;
-        assert_eq!(ran.code, Some(101), "{step}");
-        assert_eq!(ran.calls, tests, "{step}: one failure hides no other");
+    let tests = ["all --list --format terse", "all --exact one::works"].map(String::from);
+    let lint = lint.map(String::from);
+    assert_eq!(whole.calls, [&lint[..], &library, &build, &tests].concat());
+    assert_eq!(world.gate(&["library"], &[])?.calls, library);
+    for words in [&["library"][..], &[]] {
+        assert_eq!(world.gate(words, &[("LIBRARY", "101")])?.code, Some(101));
+    }
+    let ran = world.part("1/1", &[("FILES", "101")])?;
+    assert_eq!((ran.code, ran.calls), (Some(101), tests.to_vec()));
+    assert_eq!(world.gate(&[], &[("FILES", "101")])?.code, Some(101));
+    Ok(())
+}
+
+#[test]
+fn a_program_that_was_not_built_starts_no_test() -> Tested {
+    let world = World::new("gate-build", &["one::works"])?;
+    let left = |step: (&str, &str)| -> Result<Vec<String>, Box<dyn Error>> {
+        let ran = world.gate(&[], &[step])?;
+        assert_ne!(ran.code, Some(0), "{step:?}");
+        let tests = ["all"];
+        Ok(ran
+            .calls
+            .into_iter()
+            .filter(|call| tests.contains(&call.split(' ').next().unwrap_or_default()))
+            .collect())
+    };
+    for step in [
+        ("DOC", "101"),
+        ("BUILD", "all"),
+        ("BUILD", "library"),
+        ("LIBRARY", "101"),
+        ("MAIN", "101"),
+    ] {
+        assert_eq!(left(step)?, Vec::<String>::new(), "{step:?}");
     }
     Ok(())
 }
@@ -305,18 +369,19 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     let counted: Vec<Value> = (1..=parts.len()).map(Value::from).collect();
     assert_eq!(*parts, counted);
     let steps = |job: &str| jobs[job]["steps"].as_array().cloned().unwrap_or_default();
-    let run = format!("./gate.sh tests ${{{{ matrix.part }}}}/{}", parts.len());
-    assert!(steps("tests").iter().any(|step| step["run"] == json!(run)));
-    assert!(
-        steps("lint")
-            .iter()
-            .any(|step| step["run"] == json!("./gate.sh lint"))
+    let run = format!(
+        "./gate.sh tests ${{{{ matrix.part }}}}/{} \"$RUNNER_TEMP/programs\"",
+        parts.len()
     );
+    assert!(steps("tests").iter().any(|step| step["run"] == json!(run)));
+    for run in ["./gate.sh lint", "./gate.sh library"] {
+        assert!(steps("lint").iter().any(|step| step["run"] == json!(run)));
+    }
 
     let gate = &jobs["gate"];
     assert_eq!(
         gate["needs"],
-        json!(["proved", "lint", "tests", "check", "verify"])
+        json!(["proved", "lint", "build", "tests", "check", "verify"])
     );
     assert_eq!(
         gate["if"],
@@ -325,66 +390,142 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     );
     let first = steps("gate").into_iter().next().ok_or("no steps")?;
     let script = first["run"].as_str().ok_or("no script")?;
-    let judged_all = |event: &str, proved: &str, results: [&str; 4]| {
+    let asked = |event: &str, proved: &str, results: [&str; 5]| {
         Command::new("bash")
             .args(["-e", "-c", script])
             .env("EVENT", event)
             .env("PROVED", proved)
             .envs(
-                ["LINT", "TESTS", "CHECK", "VERIFY"]
+                ["LINT", "BUILD", "TESTS", "CHECK", "VERIFY"]
                     .into_iter()
                     .zip(results),
             )
             .output()
             .map(|out| out.status.success())
     };
-    let asked = |event: &str, proved: &str, lint: &str, tests: &str| {
-        judged_all(event, proved, [lint, tests, "success", "success"])
-    };
-    let judged = |lint: &str, tests: &str| asked("pull_request", "", lint, tests);
-    assert!(judged("success", "success")?);
-    assert!(asked("push", "no", "success", "success")?);
-    assert!(asked("push", "yes", "skipped", "skipped")?);
-    assert!(!asked("push", "yes", "failure", "skipped")?);
-    assert!(!asked("push", "yes", "skipped", "cancelled")?);
-    assert!(!asked("push", "no", "skipped", "skipped")?);
-    assert!(!asked("push", "", "skipped", "skipped")?);
-    assert!(!asked("pull_request", "yes", "skipped", "skipped")?);
-    for bad in ["failure", "cancelled", "skipped", ""] {
-        assert!(!judged(bad, "success")?, "lint {bad}");
-        assert!(!judged("success", bad)?, "tests {bad}");
-        for event in ["pull_request", "workflow_dispatch"] {
-            for results in [
-                ["success", "success", bad, "success"],
-                ["success", "success", "success", bad],
-            ] {
-                assert!(!judged_all(event, "", results)?, "{event} {results:?}");
+    let good = ["success"; 5];
+    for event in ["pull_request", "workflow_dispatch", "push"] {
+        assert!(asked(event, "", good)?, "{event}");
+        assert_eq!(asked(event, "yes", ["skipped"; 5])?, event == "push");
+        assert!(!asked(event, "no", ["skipped"; 5])?, "{event}");
+        for place in 0..5 {
+            for bad in ["failure", "cancelled", "skipped", ""] {
+                let mut results = good;
+                results[place] = bad;
+                let wanted = event == "push" && place > 2;
+                assert_eq!(asked(event, "", results)?, wanted, "{event} {results:?}");
             }
         }
     }
-    let left = ["skipped"; 4];
-    assert!(
-        judged_all("push", "yes", left)?,
-        "the stage job covers both"
-    );
+    for place in 0..3 {
+        for bad in ["failure", "cancelled", "success", ""] {
+            let mut results = ["skipped"; 5];
+            results[place] = bad;
+            assert!(!asked("push", "yes", results)?, "{results:?}");
+        }
+    }
     Ok(())
 }
 
 #[test]
 fn a_fault_in_the_file_that_runs_beside_the_others_fails_its_part() -> Tested {
     let world = World::new("gate-beside", &["one::works", "screen_browser::works"])?;
-    let ran = world.gate(&["tests", "1/1"], &[])?;
+    let ran = world.part("1/1", &[])?;
     assert_eq!(ran.code, Some(0), "{}", ran.err);
     let of = |name: &str| {
         ran.calls
             .iter()
-            .filter(|call| call.ends_with(&format!("--exact {name}::works")))
+            .filter(|call| call.contains("--exact") && call.ends_with(&format!(" {name}::works")))
             .count()
     };
     assert_eq!((of("one"), of("screen_browser")), (1, 1), "{:?}", ran.calls);
     for step in ["BROWSER", "FILES"] {
-        let ran = world.gate(&["tests", "1/1"], &[(step, "101")])?;
+        let ran = world.part("1/1", &[(step, "101")])?;
         assert_eq!(ran.code, Some(101), "{step}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_repository_that_the_caller_names_reaches_no_test() -> Tested {
+    let world = World::new("gate-git", &["one::works"])?;
+    let ran = world.part("1/1", &[("GIT_DIR", "/other"), ("GIT_INDEX_FILE", "/x")])?;
+    assert_eq!(
+        ran.calls,
+        ["all --list --format terse", "all --exact one::works"]
+    );
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut open = vec![root.join("tests"), root.join("src")];
+    let bare = concat!("Command::new(", "\"git\")");
+    while let Some(folder) = open.pop() {
+        for entry in fs::read_dir(folder)? {
+            let path = entry?.path();
+            if path.is_dir() {
+                open.push(path);
+            } else if path.extension().is_some_and(|end| end == "rs") {
+                assert!(
+                    !fs::read_to_string(&path)?.contains(bare),
+                    "{path:?} starts git with the caller's variables. Use work::tool_command."
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn two_runs_in_one_checkout_share_no_folder_and_a_dead_run_leaves_none() -> Tested {
+    let world = World::new("gate-two-runs", &["one::works"])?;
+    let told = r#"#!/bin/sh
+case "$*" in
+    *--list*) echo "one::works: test" ;;
+    *) mkdir -p "$HARD_ENG_TEST_SCRATCH/closed"; chmod 000 "$HARD_ENG_TEST_SCRATCH/closed"; echo "$HARD_ENG_TEST_SCRATCH" >> "$CALLS"; exit "${FILES:-0}" ;;
+esac
+"#;
+    fs::write(world.dir.join("all"), told)?;
+    let target = hard_eng::git::path_text(&world.dir)?;
+    let live = world.dir.join(format!("tmp/run.{}", std::process::id()));
+    fs::create_dir_all(&live)?;
+    let runs = |fault: &str| -> Result<Vec<PathBuf>, Box<dyn Error>> {
+        let ran = world.part("1/1", &[("CARGO_TARGET_DIR", target), ("FILES", fault)])?;
+        assert_eq!(ran.code, fault.parse().ok());
+        Ok(ran.calls.iter().map(PathBuf::from).collect())
+    };
+    let (first, second) = (runs("101")?, runs("0")?);
+    assert_ne!(first, second);
+    assert!(first[0].starts_with(world.dir.join("tmp")), "{first:?}");
+    let left: Vec<PathBuf> = fs::read_dir(world.dir.join("tmp"))?
+        .map(|entry| entry.map(|entry| entry.path()))
+        .collect::<Result<_, _>>()?;
+    assert_eq!(left, [live], "a passed and a dead run leave nothing");
+    Ok(())
+}
+
+#[test]
+fn an_old_git_is_named_before_any_test() -> Tested {
+    let world = World::new("gate-old-git", &["one::works"])?;
+    let git = world.dir.join("git");
+    for (version, code) in [
+        ("2.9.5", 1),
+        ("2.44.9", 1),
+        ("1.99.0", 1),
+        ("2.45.0", 0),
+        ("2.45.2 (Apple Git-154)", 0),
+        ("2.100.1", 0),
+        ("3.0.0", 0),
+    ] {
+        fs::write(
+            &git,
+            format!("#!/bin/sh\n[ \"$1\" != --version ] || echo 'git version {version}'\n"),
+        )?;
+        fs::set_permissions(&git, fs::Permissions::from_mode(0o755))?;
+        let ran = world.part("1/1", &[])?;
+        assert_eq!(ran.code, Some(code), "{version}: {}", ran.err);
+        assert_eq!(ran.calls.is_empty(), code == 1, "{version}");
+        assert_eq!(
+            ran.err.contains(version) && ran.err.contains("2.45"),
+            code == 1
+        );
     }
     Ok(())
 }
