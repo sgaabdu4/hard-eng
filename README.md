@@ -851,7 +851,7 @@ An AI feature is code of the project that calls a model. Its answers can get wor
  "floors": {"test_per_1000": {"least": 900}, "p95_ms": {"most": 4000}}}
 ```
 
-`files` names each file that shapes the answers or the marks, as paths from the project root. `effort` can be left out. The floor `test_per_1000` is required, and each other floor has a name of the project.
+`files` names each file that shapes the answers or the marks, as paths from the project root, and never the record. `effort` can be left out. The floor `test_per_1000` is required, and each other floor has a name of the project.
 
 **To measure:**
 
@@ -870,10 +870,10 @@ About 30 of 100 cases are held out. The hash of the feature name and the case na
 | `eval-worse` | The held-out cases pass fewer checks in a run, on average, than at the base minus its noise. The noise is the highest minus the lowest run of the base, at least 1 check. The noise of the change gives it no margin |
 | `eval-floor` | A value misses its floor or was not measured, or the change removes or loosens a floor of the base |
 | `eval-cases` | A held-out case of the base is gone or has fewer checks |
-| `eval-missing` | No eval has the feature name any more, and files that it listed are still there. A file that another eval listed before and lists now does not count |
+| `eval-missing` | No eval has the feature name any more, and files that it listed are still there, also at another path. A file that another eval listed before and lists now does not count |
 | `eval-unreadable` | The eval or the record has a wrong form, two evals have one feature name, or a listed file is missing. A wrong eval is refused in each change, and a wrong record only when the change touches the feature |
 
-A yes of the person can stand in for all of these: a question of the kind `act` with the act `merge-without-eval` and the tree of the head commit as its scope (see Questions and answers). The `allow` line of `decide` names the scores, a listed file that was dropped, cases that were not compared, marks that are equal to those of the base, and such a yes.
+A yes of the person can stand in for all of these: a question of the kind `act` with the act `merge-without-eval` and the tree of the head commit as its scope (see Questions and answers). The `allow` line of `decide` names the scores, the floors of an eval that is gone, a listed file that was dropped, cases that were not compared, marks that are equal to those of the base, and such a yes.
 
 ## Dead code, copies and complexity
 

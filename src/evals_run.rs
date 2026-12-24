@@ -64,6 +64,12 @@ fn find(
                 continue;
             }
         };
+        if eval.files.contains(&record_of(&place)) {
+            unread(format!(
+                "{place} cannot be used: its files hold its own record, which each run writes again"
+            ));
+            continue;
+        }
         if let Some(other) = found.get(&eval.feature) {
             unread(format!(
                 "the feature {} has two evals, {} and {place}",
@@ -155,6 +161,7 @@ pub(crate) fn judge(root: &Path, start: &str, head: &str) -> Result<Judged, Chec
             lines.push(format!("{feature}: {}", notes.join("; ")));
         }
     }
+    let mut was = None;
     for (feature, old) in &before {
         // An unread eval at the same place may be this one, and it is refused already.
         let is_unread =
@@ -167,11 +174,27 @@ pub(crate) fn judge(root: &Path, start: &str, head: &str) -> Result<Judged, Chec
             let mut others = now.iter().filter(|(_, own)| lists(own));
             others.any(|(name, _)| before.get(name).is_some_and(lists))
         };
-        let files = old.eval.files.iter();
-        let left: Vec<&str> = files
-            .filter(|file| blobs.contains_key(*file) && !is_shared(file))
-            .map(String::as_str)
-            .collect();
+        lines.push(format!(
+            "{feature}: its eval {} is gone, with the floors {}",
+            old.place,
+            old.eval.floors_told()
+        ));
+        let mut left = Vec::new();
+        for file in old.eval.files.iter().filter(|file| !is_shared(file)) {
+            if blobs.contains_key(file) {
+                left.push(file.as_str());
+                continue;
+            }
+            let was = match &was {
+                Some(was) => was,
+                None => was.insert(git::blobs_at(root, start)?),
+            };
+            let Some(blob) = was.get(file) else { continue };
+            let mut moved = blobs.iter().filter(|(path, own)| {
+                *own == blob && changed.contains(*path) && was.get(*path) != Some(blob)
+            });
+            left.extend(moved.next().map(|(path, _)| path.as_str()));
+        }
         if !left.is_empty() {
             faults.push(Fault {
                 word: Word::Missing,

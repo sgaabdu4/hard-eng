@@ -2590,7 +2590,10 @@ pub(crate) fn blobs_here(root: &Path, names: &[String]) -> Result<Vec<String>, G
     }
     let names = names.iter().map(String::as_str);
     let args: Vec<&str> = ["hash-object", "--"].into_iter().chain(names).collect();
-    let out = git(root, &args, None)?;
+    let program = trusted_git(root)?;
+    accepted(&program, root)?;
+    // `git add` of the person follows these settings too, such as a filter or `core.autocrlf`.
+    let out = finished(person_git(&program, root), &args)?;
     Ok(utf8(&out)?.lines().map(str::to_owned).collect())
 }
 
