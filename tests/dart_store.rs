@@ -372,6 +372,22 @@ fn the_package_list_of_a_workspace_counts_for_its_member() -> Fine {
     symlink(&other, &dep)?;
     project.each_edit_runs(&[(&other, "lib/dep.dart")])?;
 
+    let two = project.home.join("cache/two");
+    symlink(&kept, &two)?;
+    let list = fs::read_to_string(root.join(CONFIG))?;
+    let entry = serde_json::json!({"name": "two", "rootUri": uri(&two)?, "packageUri": "lib/"});
+    write(
+        root,
+        CONFIG,
+        &list.replacen("\"packages\":[", &format!("\"packages\":[{entry},"), 1),
+    )?;
+    project.reused()?;
+    for (link, target) in [(&dep, &kept), (&two, &other)] {
+        fs::remove_file(link)?;
+        symlink(target, link)?;
+    }
+    project.reused()?;
+
     fs::remove_dir_all(root.join(".dart_tool"))?;
     let above = root.parent().ok_or("no parent")?;
     project.list(above, "../ws/app")?;
