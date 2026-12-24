@@ -765,7 +765,7 @@ fn a_password_in_an_address_counts_unless_the_host_is_this_machine_or_has_no_dot
 }
 
 // Kingfisher drops the first ones, because its database code cannot read their parameters.
-const DATABASE: [&str; 22] = [
+const DATABASE: [&str; 26] = [
     "postgresql://app:correcthorsebattery@db.example.test/app?schema=public",
     "postgresql://app:Password1@db.example.test/app",
     "postgresql://app:secretgarden@db.example.test/app",
@@ -788,8 +788,12 @@ const DATABASE: [&str; 22] = [
     "postgres://app:my-dog-likes-tests@db.example.test/app",
     "postgres://app:{p}@db.myexample.com/app",
     "postgres://app:{p}@example.com.db.test/app",
+    "postgres://app:your-horse-likes-tests@db.example.test/app",
+    "postgres://app:YOUR_db_41@db.example.test/app",
+    "postgres://app:{p}@example.com?host=db.example.test",
+    "postgres://app:{p}@db.example.com/app?a=1&hostaddr=10.0.0.7",
 ];
-const NO_DATABASE_PASSWORD: [&str; 39] = [
+const NO_DATABASE_PASSWORD: [&str; 41] = [
     "postgresql://postgres:postgres@db1.example.test/app",
     "postgresql://app1:app1@db1.example.test/app",
     "postgresql://USER:PASSWORD@db1.example.test/app",
@@ -825,6 +829,8 @@ const NO_DATABASE_PASSWORD: [&str; 39] = [
     "postgres://app:POSTGRES_PASSWORD@db.example.test/app",
     "postgres://app:YOUR_DB_PASSWORD@db.example.test/app",
     "postgres://app:your-password-here@db.example.test/app",
+    "postgres://app:your_postgres_password@db.example.test/app",
+    "postgres://app:Your-Strong-Secret@db.example.test/app",
     "postgres://app:xxx-xxx@db.example.test/app",
     "postgres://app:test@db.example.test/app",
     "postgres://app:env(DB_PASSWORD)@db.example.test/app",
