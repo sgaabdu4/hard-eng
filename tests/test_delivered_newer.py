@@ -146,7 +146,7 @@ def test_a_newer_pass_that_cannot_prove_the_merge_is_refused(
         wanted = "reverts the merge commit"
     else:
         tip = _child(root, f"{fixture.head}^", "side")
-        wanted = NOT_GREEN
+        wanted = "not reachable from current remote base"
     fake.runs[tip], fake.checks[tip] = [_base_run(9, 13)], [_build(tip, 13)]
     patch_remote_tip(monkeypatch, tip)
     _native(root, "update-ref", "refs/remotes/origin/main", tip)
