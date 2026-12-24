@@ -426,10 +426,9 @@ fn setup_runs_only_the_types_job_and_once_when_it_changes_nothing() -> Fine {
     let (code, said) = setup(&repo)?;
     assert_eq!(code, Some(0), "{said}");
     let names = evidence(&repo)?;
-    assert!(
-        names.iter().all(|name| name.starts_with("js-types")),
-        "{names:?}"
-    );
+    // The second kind holds the error output of the compiler.
+    let is_of_types = |name: &String| name.starts_with("js-types") || name.starts_with("bun-");
+    assert!(names.iter().all(is_of_types), "{names:?}");
     fs::remove_dir_all(&repo.records)?;
     let (code, said) = setup(&repo)?;
     assert_eq!(code, Some(0), "{said}");
