@@ -67,7 +67,7 @@ Execution: One builder. The tests first, then the fix, then the rule text.
 
 - A part of the base needs no yes when its file changes, moves or is split. Three rare changes still ask for one: `export default memo(Name)` that becomes `export { Name }`, an export line that loses its indent, and `export default Name` that joins `export { Name as Other }`.
 - An installed project whose library uses these forms gets a missing row in `UI-LIBRARY.md` for each part. `ui-library --write` adds the rows, and a person or agent writes the use lines. It can also get a finding for two parts of one role or one name. `adopt` of the update records the old ones.
-- Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
+- Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". Judged Claude case, 24 Dec 2026, one run each: a new agent answered from the new text, another from the old text, and a third graded both without knowing which was which: 5 of 5 points with the new text, 4 of 5 with the old. The tasks were answered on paper, not in a project, and this is not the run of `tests/agent_checks.py --judge`.
 - Recovery: revert the commit of the fix. No data and no setting changes.
 
 ## ux_reference

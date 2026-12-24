@@ -81,7 +81,7 @@ Execution: One builder. The tests first, then the command, then the one line of 
 
 - The order is a guess from words. A job in words that no table and no use line holds gives no part. The output then says so and names `UI-LIBRARY.md`.
 - The table holds English words only.
-- Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
+- Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". Judged Claude case, 24 Dec 2026, one run each: a new agent answered from the new text, another from the old text, and a third graded both without knowing which was which: 5 of 5 points with the new text, 4 of 5 with the old. The tasks were answered on paper, not in a project, and this is not the run of `tests/agent_checks.py --judge`.
 - Recovery: revert the commit of the command and the line of rule text.
 
 ## ux_reference

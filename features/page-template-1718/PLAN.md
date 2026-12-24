@@ -123,7 +123,7 @@ Execution: One builder. The tests first, then the rule, then the rule text.
 - A renamed or removed template changes the words of each recorded page finding. The change that renames it must then move those pages to a template.
 - Missed on purpose: a page that imports a file which names a template for another reason, and each step in Table 2 that cannot be read. Also a page that imports a template and names it only in a branch that never draws, in plain text, in a type or in a part that nothing uses.
 - A false finding that stays: a page that only redirects and declares a type parameter with a small first letter, such as `<t,>`, reads as a page that draws. No such page was seen in a project.
-- Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". The judged Claude case is owed; the coordinator thread runs it.
+- Codex case: not run, so Codex is not tested. The owner decided on 24 Dec 2026: "No, test with Claude only". Judged Claude case, 24 Dec 2026, one run each: a new agent answered from the new text, another from the old text, and a third graded both without knowing which was which: 5 of 5 points with the new text, 4 of 5 with the old. The tasks were answered on paper, not in a project, and this is not the run of `tests/agent_checks.py --judge`.
 - Recovery: revert the commit of the rule. No data and no setting changes.
 
 ## ux_reference
