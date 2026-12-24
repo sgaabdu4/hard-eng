@@ -43,6 +43,7 @@ const page = JSON.stringify({
   text_file: await read("text.txt"),
   left: await read("node_modules/left/i.js"),
 });
+if (process.env.SHADE === "goes-on") process.on("SIGTERM", () => {});
 if (process.env.SHADE?.startsWith("crash")) {
   process.stderr.write(new Uint8Array([255, 10]));
   console.error("bad\u001b[31m shade " + process.env.SHADE);
@@ -60,6 +61,14 @@ Bun.serve({
 "#;
 const JUDGE: &str = r#"
 const [mode, base, head, ...digests] = process.argv.slice(2);
+if (mode === "goes-on") process.on("SIGTERM", () => {});
+if (mode === "cleans-up") {
+  process.on("SIGTERM", async () => {
+    await Bun.sleep(2_000);
+    await Bun.write(process.env.MARK, "cleaned");
+    process.exit(0);
+  });
+}
 if (mode.startsWith("end")) {
   await fetch((mode === "end" ? head : base) + "/end").catch(() => {});
   process.exit(0);
@@ -67,7 +76,8 @@ if (mode.startsWith("end")) {
 for (const url of [base, head]) console.log(await (await fetch(url)).text());
 console.log(["at", base, head].join(" "));
 console.log(["digests", ...digests].join(" "));
-if (mode === "wait") await Bun.sleep(60_000);
+if (mode === "goes-on" || mode === "cleans-up") console.log("at-judge " + process.pid);
+if (["wait", "goes-on", "cleans-up"].includes(mode)) await Bun.sleep(60_000);
 process.exit(mode === "seven" ? 7 : 0);
 "#;
 
@@ -503,12 +513,25 @@ fn a_wrong_command_line_is_told_by_name() -> Tested {
 }
 
 fn first_line(child: &mut Child) -> Result<String, Box<dyn Error>> {
-    use std::io::{BufRead, BufReader};
-    let mut lines = BufReader::new(child.stdout.as_mut().ok_or("no output")?).lines();
-    lines
-        .find(|line| line.as_ref().is_ok_and(|line| line.starts_with("at ")))
-        .ok_or("the program ended before the judge")?
-        .map_err(Into::into)
+    next_line(child, "at ")
+}
+
+fn next_line(child: &mut Child, start: &str) -> Result<String, Box<dyn Error>> {
+    use std::io::Read;
+    let pipe = child.stdout.as_mut().ok_or("no output")?;
+    loop {
+        let (mut line, mut byte) = (Vec::new(), [0]);
+        while pipe.read(&mut byte)? == 1 && byte != *b"\n" {
+            line.push(byte[0]);
+        }
+        let line = String::from_utf8(line)?;
+        if line.starts_with(start) {
+            return Ok(line);
+        }
+        if byte != *b"\n" {
+            return Err("the program ended before the judge".into());
+        }
+    }
 }
 
 #[test]
@@ -541,6 +564,53 @@ fn an_interrupt_stops_both_apps_and_removes_their_folders() -> Tested {
         };
         assert!(told.err.contains("the run was interrupted"), "{}", told.err);
         project.nothing_is_left(&told)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn each_group_of_an_interrupted_run_has_its_grace_time_and_is_then_ended() -> Tested {
+    let project = Project::new("apps-grace")?;
+    let mark = project.top.join("mark");
+    for (mode, shade) in [("cleans-up", "red"), ("goes-on", "goes-on")] {
+        let mut child = project
+            .judged(&["--setting", "SHADE"], mode, shade)?
+            .env("MARK", &mark)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let out = first_line(&mut child)?;
+        let judge = next_line(&mut child, "at-judge ")?;
+        let judge = judge.strip_prefix("at-judge ").ok_or("no judge")?;
+        let begun = Instant::now();
+        Command::new("kill").arg(child.id().to_string()).status()?;
+        while child.try_wait()?.is_none() {
+            if begun.elapsed() > Duration::from_secs(25) {
+                child.kill()?;
+                return Err("the program did not stop".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let took = begun.elapsed();
+        let left = child.wait_with_output()?;
+        assert_eq!(left.status.signal(), Some(15), "{}", left.status);
+        let told = Told {
+            code: None,
+            out,
+            err: String::from_utf8(left.stderr)?,
+        };
+        assert!(told.err.contains("the run was interrupted"), "{}", told.err);
+        project.nothing_is_left(&told)?;
+        assert!(!Path::new("/proc").join(judge).exists(), "the judge runs");
+        if mode == "cleans-up" {
+            assert_eq!(fs::read_to_string(&mark).ok().as_deref(), Some("cleaned"));
+            assert!(took < Duration::from_secs(9), "{took:?}");
+        } else {
+            assert!(
+                took >= Duration::from_secs(9) && took < Duration::from_secs(18),
+                "{took:?}"
+            );
+        }
     }
     Ok(())
 }

@@ -322,3 +322,87 @@ fn a_link_in_a_folder_of_a_killed_run_is_not_followed() -> Tested {
     assert!(listed.contains("/persons"), "{listed}");
     Ok(())
 }
+
+/// Its leader and one process of its group go on after the signal to stop.
+const DEAF: &str = r#"
+test("goes on", async () => {
+  process.on("SIGTERM", () => {});
+  const beside = Bun.spawn(["bash", "-c", "trap '' TERM; exec sleep 60"]);
+  await Bun.write(process.env.TMPDIR + "/started", `${process.pid} ${beside.pid} .`);
+  await Bun.sleep(60_000);
+}, 700_000);
+"#;
+
+const TIDY: &str = r#"
+test("cleans up", async () => {
+  process.on("SIGTERM", async () => {
+    await Bun.sleep(2_000);
+    await Bun.write(process.env.TMPDIR + "/cleaned", "yes");
+    process.exit(0);
+  });
+  await Bun.write(process.env.TMPDIR + "/started", `${process.pid} .`);
+  await Bun.sleep(60_000);
+}, 700_000);
+"#;
+
+/// One signal to a `verify` whose test has started: what is left of the run, and how long it took.
+fn interrupted(name: &str, test: &str) -> Result<(Repo, PathBuf, Duration), Box<dyn Error>> {
+    let repo = ready(name)?;
+    repo.append("packages/shared/src/money.test.ts", test)?;
+    let temp = repo.xdg.with_file_name("tmp");
+    fs::create_dir(&temp)?;
+    ws::link_tree(
+        &ws::command::bun_dir()?,
+        &repo.xdg.join("hard-eng/tools/bun"),
+    )?;
+    let said = repo.xdg.with_file_name("said");
+    let mut run = ws::command::program()?
+        .args(["verify", "--base", &repo.base])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .env("TMPDIR", &temp)
+        .current_dir(&repo.root)
+        .stdout(Stdio::null())
+        .stderr(File::create(&said)?)
+        .spawn()?;
+    let started = find_started(&temp)?;
+    let processes: Vec<i32> = started.split(' ').flat_map(str::parse).collect();
+    assert!(!processes.is_empty() && processes.iter().all(|pid| runs(*pid)));
+    let begun = Instant::now();
+    kill(Pid::from_raw(run.id().try_into()?), Signal::SIGTERM)?;
+    let status = wait_for("the end of the run", || run.try_wait().ok().flatten());
+    let took = begun.elapsed();
+    if status.is_err() {
+        run.kill()?;
+        run.wait()?;
+    }
+    let gone = wait_for("the end of each process", || {
+        (!processes.iter().any(|pid| runs(*pid))).then_some(())
+    });
+    for pid in processes.into_iter().filter(|pid| runs(*pid)) {
+        kill(Pid::from_raw(pid), Signal::SIGKILL)?;
+    }
+    assert!(!status?.success());
+    gone?;
+    let said = text(&fs::read(said)?);
+    assert!(said.contains("interrupted"), "{said}");
+    assert_eq!(left(&temp)?, Vec::<String>::new());
+    Ok((repo, temp, took))
+}
+
+#[test]
+fn a_tool_that_ignores_the_signal_is_ended_after_its_grace_time() -> Tested {
+    let (_repo, _, took) = interrupted("interrupted-deaf", DEAF)?;
+    assert!(
+        took >= Duration::from_secs(9) && took < Duration::from_secs(18),
+        "{took:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_tool_that_cleans_up_within_the_grace_time_finishes() -> Tested {
+    let (_repo, temp, took) = interrupted("interrupted-tidy", TIDY)?;
+    assert_eq!(fs::read_to_string(temp.join("cleaned"))?, "yes");
+    assert!(took < Duration::from_secs(9), "{took:?}");
+    Ok(())
+}
