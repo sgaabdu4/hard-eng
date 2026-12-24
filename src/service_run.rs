@@ -13,6 +13,7 @@ use crate::work::{self, CheckError, Summary, TempFolder, Tool};
 use serde_json::Value;
 use std::fs;
 use std::io::{ErrorKind, Write};
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 
@@ -137,9 +138,12 @@ fn run(config: &Config, bun: impl FnOnce() -> Result<Tool, String>) -> Result<Su
             "what the script reads changed while it ran, so the run proves no commit. Next step: leave the files of the project as they are until the run ends, then run the same command again.".into(),
         ));
     }
+    // Read after the run, so that a file that the script writes itself does not make its own record stale.
+    let beside = record::beside(&root, &name)?;
     let place = Place::of(&root, &config.file, &row.raw)?;
     let count = ran.calls.len();
-    place.write(&root, &head, inputs, ran.calls.clone(), ran.failure.clone())?;
+    let (calls, failure) = (ran.calls.clone(), ran.failure.clone());
+    place.write(&root, &head, inputs, beside, calls, failure)?;
     if let Some(why) = ran.failure {
         return Ok(Summary {
             passed: false,
@@ -199,6 +203,8 @@ struct Ran {
 fn start(root: &Path, row: &ServiceRow<'_>, script: &str, bun: &Tool) -> Result<Ran, CheckError> {
     let out = TempFolder::create("hard-eng-service")?;
     let report = out.path().join("report.json");
+    let closed = fs::Permissions::from_mode(0o700);
+    fs::set_permissions(out.path(), closed).map_err(work::io)?;
     let output = booking::run(root, JOB, [row.id], |lease| {
         lease.partial();
         let mut command = Command::new(bun.fresh_path()?);

@@ -209,7 +209,7 @@ pub(crate) fn judge(
             file: file.clone(),
             moment: Moment::Verify,
         };
-        if has_service && let Some(owed) = service::owed(&config.root, base, &file)? {
+        if has_service && let Some(owed) = service::owed(&config.root, root, base, &file)? {
             judged.push((file, Some(Fault::Service(owed))));
             continue;
         }

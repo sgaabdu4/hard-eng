@@ -43,6 +43,8 @@ pub(crate) struct Record {
     pub(crate) at: u64,
     lock: Option<String>,
     pub(crate) inputs: Inputs,
+    /// Each file that Git ignores and that the script imports by a relative path, with its digest.
+    pub(crate) beside: BTreeMap<String, String>,
     /// The names of the calls, never what they sent or got.
     pub(crate) calls: Vec<String>,
     pub(crate) failure: Option<String>,
@@ -101,6 +103,7 @@ impl Place {
         root: &Path,
         commit: &str,
         inputs: Inputs,
+        beside: BTreeMap<String, String>,
         calls: Vec<String>,
         failure: Option<String>,
     ) -> Result<(), CheckError> {
@@ -113,6 +116,7 @@ impl Place {
             at: now(),
             lock: lock.map(|bytes| sha256_hex(&bytes)),
             inputs,
+            beside,
             calls,
             failure,
         };
@@ -131,13 +135,15 @@ pub(crate) fn script_name(root: &Path, script: &str) -> Result<Option<String>, C
 /// What the script of a working tree at HEAD reads from the project.
 pub(crate) fn inputs(root: &Path, name: &str) -> Result<Inputs, CheckError> {
     let files: BTreeSet<String> = git::files_at(root, "HEAD", ".")?.into_iter().collect();
-    let followed = graph::closure(root, &files, name).and_then(|found| {
-        let digest = |file: &String| {
-            let bytes = git::read_project_file(root, file).ok_or_else(|| file.clone())?;
-            Ok((git::plain_path(file.as_bytes()), sha256_hex(&bytes)))
-        };
-        found.iter().map(digest).collect()
-    });
+    let found = graph::closure(root, &files, &BTreeSet::new(), name);
+    let followed = match found.unread {
+        Some(unread) => Err(unread),
+        None => found
+            .files
+            .iter()
+            .map(|file| digest(root, file).ok_or_else(|| file.clone()))
+            .collect(),
+    };
     Ok(match followed {
         Ok(digests) => Inputs::Files(digests),
         Err(unread) => Inputs::Tree {
@@ -145,4 +151,31 @@ pub(crate) fn inputs(root: &Path, name: &str) -> Result<Inputs, CheckError> {
             tree: git::tree_of(root, "HEAD")?,
         },
     })
+}
+
+fn digest(folder: &Path, name: &str) -> Option<(String, String)> {
+    let bytes = git::read_project_file(folder, name)?;
+    Some((git::plain_path(name.as_bytes()), sha256_hex(&bytes)))
+}
+
+/// The files that Git ignores and that the script of a working tree imports by a relative path.
+pub(crate) fn beside(root: &Path, name: &str) -> Result<BTreeMap<String, String>, CheckError> {
+    let files: BTreeSet<String> = git::files_at(root, "HEAD", ".")?.into_iter().collect();
+    let ignored: BTreeSet<String> = git::ignored_files(root)?.into_iter().collect();
+    let found = graph::closure(root, &files, &ignored, name).files;
+    let read = found.intersection(&ignored);
+    Ok(read.filter_map(|file| digest(root, file)).collect())
+}
+
+/// The first of those files that `folder` holds with another content. A new checkout holds none of them, so
+/// a file that is not there counts for nothing.
+pub(crate) fn changed_beside<'a>(
+    folder: &Path,
+    beside: &'a BTreeMap<String, String>,
+) -> Option<&'a str> {
+    let is_other = |(name, then): &(&String, &String)| {
+        let now = git::name_of(name).and_then(|raw| digest(folder, &raw));
+        now.is_some_and(|(_, now)| now != **then)
+    };
+    beside.iter().find(is_other).map(|(name, _)| name.as_str())
 }
