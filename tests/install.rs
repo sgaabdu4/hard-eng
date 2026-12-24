@@ -2103,6 +2103,47 @@ fn a_file_of_antigravity_that_cannot_work_is_refused() -> Tested {
 }
 
 #[test]
+fn a_hook_of_the_project_stays_in_each_spelling_of_its_folder() -> Tested {
+    let root = scratch::scratch("install-hooks-spelled")?;
+    support::write(&root, "scripts/hook.sh", "#!/bin/sh\n")?;
+    symlink("scripts", root.join("linked"))?;
+    let outside = scratch::scratch("install-hooks-spelled-link")?;
+    symlink(&root, outside.join("project"))?;
+    let real = hard_eng::git::shown(&root.join("scripts/hook.sh"));
+    let through = hard_eng::git::shown(&outside.join("project/scripts/hook.sh"));
+    let spelled = [
+        "scripts/hook.sh",
+        "./scripts/./hook.sh",
+        "scripts/../scripts/hook.sh",
+        "linked/hook.sh",
+        "\"$CLAUDE_PROJECT_DIR\"/linked/hook.sh",
+        &real,
+        &through,
+    ];
+    let handlers = spelled.map(|command| serde_json::json!({ "command": command }));
+    let group = serde_json::json!({ "matcher": "Bash", "hooks": handlers });
+    let text = serde_json::json!({ "hooks": { "PreToolUse": [group], "Stop": [group] } });
+    for name in HOOK_FILES {
+        support::write(&root, name, &text.to_string())?;
+    }
+    let text = serde_json::json!({ "mine": { "PreToolUse": [group], "Stop": handlers } });
+    support::write(&root, ANTIGRAVITY, &text.to_string())?;
+    installed(&root)?;
+    for name in HOOK_FILES {
+        let now: serde_json::Value = serde_json::from_str(&read(&root, name)?)?;
+        for event in ["PreToolUse", "Stop"] {
+            let groups = now["hooks"][event].as_array().ok_or("no list")?;
+            assert_eq!(groups.first(), Some(&group), "{name} {event}");
+            assert_eq!(groups.len(), 2, "{name} {event}");
+        }
+    }
+    let now: serde_json::Value = serde_json::from_str(&read(&root, ANTIGRAVITY)?)?;
+    assert_eq!(now["mine"], text["mine"]);
+    assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    Ok(())
+}
+
+#[test]
 fn each_hook_of_the_older_program_is_refused() -> Tested {
     let root = scratch::scratch("install-hooks-older")?;
     let shell = |command: &str| serde_json::json!({ "type": "command", "command": command });

@@ -263,6 +263,7 @@
 - An edit by another session, by the person or by a helper in the same folder counts as an edit of the session. Only Claude Code names the running helpers in its `Stop` event. A helper in Codex or Antigravity needs its own worktree.
 - A session that changed only ignored files, such as installed packages, counts as one that changed nothing.
 - When a check is stopped at the time limit, the jobs that finished in that run are not stored, so the next turn end starts them again. On a system without `/proc`, such as macOS, only the tools are stopped; a Git command that the check started can go on until it ends by itself.
+- A person who starts work on an integration branch, such as `develop`, names it in `base_branch`. Without that, the turn end judges all changes since the default branch.
 - `SubagentStop` is not wired: only the end of the main turn is checked. Claude Code starts no `PreToolUse` for a command that a skill puts into its own text.
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart app. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away, such as a root `package.json` without `workspaces` in a Dart app, blocks once in a session.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
