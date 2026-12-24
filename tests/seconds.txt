@@ -123,3 +123,4 @@
 6 pin_moves
 4 version_only
 12 versions
+4 pin_arrive
