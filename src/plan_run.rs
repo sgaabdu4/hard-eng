@@ -194,7 +194,7 @@ impl Trees {
     }
 }
 
-fn rows_of(text: &str) -> Vec<serde_json::Value> {
+pub(crate) fn rows_of(text: &str) -> Vec<serde_json::Value> {
     match serde_json::from_str::<serde_json::Value>(text) {
         Ok(mut file) => match file["criteria"].take() {
             serde_json::Value::Array(rows) => rows,

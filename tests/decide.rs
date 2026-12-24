@@ -2308,6 +2308,101 @@ fn a_head_with_no_common_commit_is_refused_and_the_answer_says_why() -> Result<(
     Ok(())
 }
 
+const LANDED_TEST: &str = "packages/shared/src/landed.test.ts";
+
+/// A base with one plan in today's form and one in an older form, and then a change of it.
+fn landed_plans(
+    name: &str,
+    change: impl FnOnce(&Repo) -> Result<(), Box<dyn Error>>,
+) -> Result<Case, Box<dyn Error>> {
+    let repo = repo(name, false)?;
+    let row = json!({"kind": "test", "file": LANDED_TEST, "test": "is landed"});
+    let older = criteria(&row).replace("\"undo\"", "\"rollback\"");
+    let test = "import { test } from \"bun:test\";\ntest(\"is landed\", () => {});\ntest(\"stays\", () => {});\n";
+    write_all(
+        &repo,
+        &[
+            (LANDED_TEST, test),
+            (CRITERIA, &criteria(&row)),
+            ("features/older/criteria.json", &older),
+        ],
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "landed"])?;
+    let case = case_from(repo, "", change)?;
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    case.review("[]")?;
+    Ok(case)
+}
+
+#[test]
+fn a_landed_plan_of_an_older_form_is_not_judged_when_only_its_white_space_changes()
+-> Result<(), Box<dyn Error>> {
+    let older = "features/older/criteria.json";
+    let spaced = landed_plans("decide-older-plan", |repo| {
+        let text = fs::read_to_string(repo.root.join(older))?;
+        let value: Value = serde_json::from_str(&text)?;
+        write_all(repo, &[(older, &serde_json::to_string_pretty(&value)?)])?;
+        repo.append("packages/shared/src/money.ts", ADDITION)
+    })?;
+    judged(&spaced)?.allows("Proof: this change has no criteria file.");
+    let edited = landed_plans("decide-older-plan-edited", |repo| {
+        let text = fs::read_to_string(repo.root.join(older))?;
+        write_all(repo, &[(older, &text.replace("right", "wrong"))])
+    })?;
+    let answer = judged(&edited)?;
+    let line = answer.line("proof-failed: ")?;
+    assert!(line.contains(older), "{line}");
+    Ok(())
+}
+
+#[test]
+fn a_renamed_or_removed_test_names_the_landed_plan_that_still_asks_for_it()
+-> Result<(), Box<dyn Error>> {
+    let rename = |repo: &Repo| {
+        let path = repo.root.join(LANDED_TEST);
+        let text = fs::read_to_string(&path)?.replace("is landed", "is renamed");
+        Ok::<_, Box<dyn Error>>(fs::write(path, text)?)
+    };
+    let renamed = landed_plans("decide-stale-plan", rename)?;
+    let answer = judged(&renamed)?;
+    assert_eq!(answer.code, Some(1), "{}", answer.err);
+    for file in [CRITERIA, "features/older/criteria.json"] {
+        let named = |line: &&str| line.contains(&format!("{file} does"));
+        let line = answer.err.lines().find(named).ok_or("no line")?;
+        assert!(line.starts_with("proof-failed: "), "{line}");
+        for part in ["row 1 (total)", LANDED_TEST, "or remove the criteria file"] {
+            assert!(line.contains(part), "{part} not in {line}");
+        }
+        let told = renamed.follow(line)?;
+        assert!(told.contains("holds no test of this name"), "{told}");
+    }
+
+    let gone = landed_plans("decide-stale-plan-gone", |repo| {
+        fs::remove_file(repo.root.join("features/older/criteria.json"))?;
+        Ok(fs::remove_file(repo.root.join(LANDED_TEST))?)
+    })?;
+    judged(&gone)?.line("proof-failed: ")?;
+
+    let moved = json!({"kind": "test", "file": LANDED_TEST, "test": "is renamed"});
+    let both = landed_plans("decide-stale-plan-mended", |repo| {
+        rename(repo)?;
+        fs::remove_file(repo.root.join("features/older/criteria.json"))?;
+        write_all(repo, &[(CRITERIA, &criteria(&moved))])
+    })?;
+    judged(&both)?.allows("Proof: 1 criteria file of this change is verified.");
+    let other = landed_plans("decide-stale-plan-other", |repo| {
+        let path = repo.root.join(LANDED_TEST);
+        let text = fs::read_to_string(&path)?.replace("stays", "is another one");
+        Ok(fs::write(path, text)?)
+    })?;
+    judged(&other)?.allows("Proof: this change has no criteria file.");
+    Ok(())
+}
+
 #[test]
 fn a_new_part_of_the_design_library_lands_only_with_a_yes_of_the_person()
 -> Result<(), Box<dyn Error>> {
