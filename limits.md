@@ -801,6 +801,8 @@ The others have limits:
 - Nothing stops a person who edits `hard-eng.old.json` in a commit of the base branch. `old --base` compares the present file only with that of the base commit.
 - Two branches from one base commit that both run `old count` write the same number, and Git joins them with no conflict. Two requests then count as one.
 - A request that renames the project folder and brings the first counts at the same time is not judged against the old folder. The new folder has no finding on the base commit, so each entry is refused. Bring the first counts before the rename.
+- A project that moves to or from the top folder of the repository does not count as renamed. From the top into a folder, each entry is refused, because that folder held no finding. To the top, the file counts as brought by the request, and it is compared with the findings of the whole base commit.
+- Git calls a file renamed when at least half of its content is the same. When a request renames a project and changes so much that half of the files or fewer count as renamed, the project does not count as renamed, and each entry is refused. The same is true for a project that is split, when the old folder keeps its `hard-eng.old.json`.
 - A request that copies a project into a new folder brings no old findings there: each finding of the copy counts as new.
 - `old count` must be run by the person or the agent of the request. When nobody runs it, the allowed count stays as it is.
 - A rule that a later version of the program brings has no first count. Its findings are then named as not old, and no command adds an entry for it.
@@ -999,7 +1001,10 @@ The others have limits:
 - The program sees no stop by itself. A session has to record it with `hard-eng blocked`. With no record, only a review whose brief was printed and that has no reply is told.
 - The cause is what the caller says. The program does not ask the provider or the runner.
 - The approved providers are one list in the program with one name, `claude`. No setting can change it. The setting has to come from the base commit when it exists.
-- One record holds one stop for each job whose runner stopped, and one for each provider. A record of another base is replaced by a new stop, so a branch has the stops of one base only.
+- One record holds one stop for each job whose runner stopped, and one for each provider. A new stop for other files, or with another base commit and another word, replaces the record, so a branch has the stops of one base only.
+- One record keeps one word for its base. After two stops with two names of one commit, the later name counts for both. A word such as `HEAD~1` names another commit after the next commit of the branch, and a pass over that one ends the stop.
+- A pass counts only while it is the last run of that job for these files. When `main` moves again, or the job runs over another base, before `hard-eng blocked` was called, the stop is told until the job passes again.
+- A record that an earlier build wrote has no word, so only a pass over its base commit ends it.
 - The key of each job names every file of the repository. After a change of one file, no job of an old record still holds. After a move of the base branch, jobs can still hold.
 - Only records in the default data folder count as done. A run with `--records` is not seen.
 - A coverage record counts as done only while the reports of its test run are beside it.
