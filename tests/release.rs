@@ -385,13 +385,30 @@ fn a_release_that_is_not_whole_is_never_joined() -> Tested {
     fs::write(&archive, changed)?;
     refused("hard-eng-1.2.3", "has SHA-256")?;
     fs::write(&archive, &whole)?;
-    let other = line.split(' ').nth(3).ok_or("no program hash")?;
-    fs::write(&mac, line.replace(other, &"0".repeat(64)))?;
-    refused("hard-eng-1.2.3", "has SHA-256")?;
+    let hashes: Vec<_> = line.split(' ').skip(2).take(2).collect();
+    let [of_archive, of_program] = hashes[..] else {
+        return Err("no two hashes".into());
+    };
+    let zeros = "0".repeat(64);
+    for (from, to, reason) in [
+        (
+            of_archive,
+            zeros.as_str(),
+            "/hard-eng-1.2.3-darwin-arm64.gz has SHA-256",
+        ),
+        (of_program, zeros.as_str(), "the program in "),
+        ("lock 1", "lock 2", "does not name"),
+        ("https://", "http://", "does not name"),
+        ("/builds/", "/bui lds/", "does not name"),
+        ("example.invalid", "other.invalid", "another place"),
+    ] {
+        assert!(line.contains(from), "{from}");
+        fs::write(&mac, line.replacen(from, to, 1))?;
+        refused("hard-eng-1.2.3", reason)?;
+    }
     fs::write(&mac, &line)?;
-    assert_eq!(
-        world.run("join.sh", &["hard-eng-1.2.3", "both"], &[])?.code,
-        Some(0)
-    );
-    Ok(())
+    let join = || world.run("join.sh", &["hard-eng-1.2.3", "both"], &[]);
+    assert_eq!(join()?.code, Some(0));
+    fs::remove_file(&mac)?;
+    refused("hard-eng-1.2.3", "there is no")
 }
