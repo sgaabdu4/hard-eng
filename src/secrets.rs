@@ -2,6 +2,7 @@ use crate::git::{self, Added};
 use crate::plain;
 use crate::private::PrivateFolder;
 use crate::report::{Location, Outcome};
+use crate::tools::sha256_hex;
 use crate::work;
 use flate2::read::{GzDecoder, MultiGzDecoder};
 use serde::Deserialize;
@@ -36,7 +37,11 @@ const PACKED_NAMES: [&str; 45] = [
     "vsix", "xap", "docx", "xlsx", "pptx", "odt", "ods", "odp", "odg", "odf", "epub", "gadget",
     "kmz", "widget", "xpi", "sketch", "pages", "key", "numbers", "hwpx",
 ];
-const FLAGS: [&str; 13] = [
+/// Rules of the program beside those of the scanner.
+const RULES: &str = include_str!("secret-rules.yml");
+const RULES_FILE: &str = "rules.yml";
+const KEY_STORE: &str = "hard-eng.pkcs12-file";
+const FLAGS: [&str; 14] = [
     "scan",
     "--no-validate",
     "--no-update-check",
@@ -50,6 +55,7 @@ const FLAGS: [&str; 13] = [
     "--redact",
     "--format=sarif",
     "--output=report.sarif",
+    "--rules-path=rules.yml",
 ];
 
 // Each rule that looks for a second part some lines away, with that number of lines. The scanner
@@ -378,6 +384,11 @@ fn places(results: &[Finding], files: &[File]) -> Result<Places, String> {
     Ok(places)
 }
 
+/// The caller puts it in the key of a stored result, beside the version of the scanner.
+pub fn rules_hash() -> String {
+    sha256_hex(RULES.as_bytes())
+}
+
 /// Enough for the first run on a machine, which compiles the rules.
 pub const TIME_LIMIT: Duration = Duration::from_secs(300);
 
@@ -389,10 +400,11 @@ pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outc
 fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Result<Places, String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
-    let files = copy_changes(root, added, temp.path())?;
+    let (files, key_stores) = copy_changes(root, added, temp.path())?;
     if files.is_empty() {
         return Ok(Places::new());
     }
+    write(temp.path(), RULES_FILE, RULES.as_bytes())?;
     let mut args = work::os(&FLAGS);
     args.push(OsString::from("./n"));
     for name in ["p", "m", "q"] {
@@ -403,7 +415,9 @@ fn scanned(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Resul
     let mut command = work::tool_command(scanner, temp.path());
     let status = within(command.args(args), limit)?;
     let report = fs::read_to_string(temp.path().join(REPORT)).unwrap_or_default();
-    judged(&report, status.code(), &files)
+    let mut places = judged(&report, status.code(), &files)?;
+    places.extend(key_stores);
+    Ok(places)
 }
 
 // What the scanner prints can hold the secret, so it is never read.
@@ -434,8 +448,9 @@ fn within(command: &mut Command, limit: Duration) -> Result<ExitStatus, String> 
 /// Writes `n/<i>` for each file and packed member, and `p/<path>` for each file that is not packed
 /// and has no packed name.
 /// `m/<i>` and `q/<path>` are the same without the text of the changed lines: a finding that they
-/// do not have is new, also on a line that did not change.
-fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, String> {
+/// do not have is new, also on a line that did not change. The second value names each file that is
+/// or holds a key store: it is encrypted, so its name is all that there is to find.
+fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<(Vec<File>, Places), String> {
     let mut lines: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for line in &added.lines {
         lines.entry(&line.path).or_default().insert(line.line);
@@ -451,6 +466,7 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, 
         }
     }
     let mut files = Vec::new();
+    let mut key_stores = Places::new();
     let mut budget = UNPACKED_BYTES;
     for (path, mut lines) in changed {
         let content = fs::read(root.join(path))
@@ -461,8 +477,13 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, 
         if packed {
             lines = None;
         }
+        let members = members.unwrap_or_default();
+        if is_key_store(Path::new(path)) || members.iter().any(|member| member.is_key_store) {
+            key_stores.insert((path.to_owned(), None, KEY_STORE.to_owned()));
+        }
+        let members = members.into_iter().map(|member| member.content);
         let named = !packed && !has_packed_name(path);
-        for bytes in std::iter::once(content).chain(members.unwrap_or_default()) {
+        for bytes in std::iter::once(content).chain(members) {
             let text = unicode(bytes).map_err(|why| format!("{path} {why}"))?;
             if named {
                 write(folder, &format!("p/{path}"), &text)?;
@@ -494,7 +515,12 @@ fn copy_changes(root: &Path, added: &Added, folder: &Path) -> Result<Vec<File>, 
             }
         }
     }
-    Ok(files)
+    Ok((files, key_stores))
+}
+
+fn is_key_store(path: &Path) -> bool {
+    let ending = path.extension().and_then(|end| end.to_str());
+    ending.is_some_and(|end| ["p12", "pfx"].contains(&end.to_ascii_lowercase().as_str()))
 }
 
 fn has_packed_name(path: &str) -> bool {
@@ -513,7 +539,21 @@ fn write(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         .map_err(|error| format!("the copy {name} cannot be written: {error}"))
 }
 
-type Members = Vec<Vec<u8>>;
+struct Member {
+    is_key_store: bool,
+    content: Vec<u8>,
+}
+
+impl Member {
+    fn unnamed(content: Vec<u8>) -> Member {
+        Member {
+            is_key_store: false,
+            content,
+        }
+    }
+}
+
+type Members = Vec<Member>;
 
 // Each member of a zip, gzip or tar file, at each depth. `None` for a file that is not packed.
 fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Members>, &'static str> {
@@ -521,7 +561,10 @@ fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Members>,
         return Err("is packed in a form that the program cannot open");
     }
     let inner = if bytes.starts_with(b"\x1f\x8b") {
-        vec![unpacked(MultiGzDecoder::new(bytes), budget)?]
+        vec![Member::unnamed(unpacked(
+            MultiGzDecoder::new(bytes),
+            budget,
+        )?)]
     } else if let Some(entries) = tar_entries(bytes, budget)? {
         entries
     } else if let Some(entries) = zip_entries(bytes, budget)? {
@@ -536,7 +579,7 @@ fn members(bytes: &[u8], depth: u8, budget: &mut u64) -> Result<Option<Members>,
     let depth = depth.checked_sub(1).ok_or("is packed too many times")?;
     let mut all = Vec::new();
     for one in inner {
-        let deeper = members(&one, depth, budget)?;
+        let deeper = members(&one.content, depth, budget)?;
         all.push(one);
         all.extend(deeper.unwrap_or_default());
     }
@@ -556,11 +599,15 @@ fn tar_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'stat
             Err(_) => return Err(BROKEN),
         };
         let size = entry.size();
+        let is_key_store = entry.path().is_ok_and(|path| is_key_store(&path));
         let content = unpacked(entry, budget)?;
         if content.len() as u64 != size {
             return Err(BROKEN);
         }
-        entries.push(content);
+        entries.push(Member {
+            is_key_store,
+            content,
+        });
     }
     Ok((!entries.is_empty()).then_some(entries))
 }
@@ -579,11 +626,15 @@ fn zip_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'stat
     let before = before.and_then(|end| bytes.get(..end)).ok_or(BROKEN)?;
     let mut entries = Vec::new();
     if !before.is_empty() {
-        entries.push(before.to_vec());
+        entries.push(Member::unnamed(before.to_vec()));
     }
     for place in 0..zip.len() {
         let entry = zip.by_index(place).map_err(|_| BROKEN)?;
-        entries.push(unpacked(entry, budget)?);
+        let name = entry.name().map_err(|_| BROKEN)?;
+        entries.push(Member {
+            is_key_store: is_key_store(Path::new(name.as_ref())),
+            content: unpacked(entry, budget)?,
+        });
     }
     Ok(Some(entries))
 }
@@ -608,7 +659,7 @@ fn later_gzips(bytes: &[u8], budget: &mut u64) -> Result<Members, &'static str> 
         let is_whole = packed.take(*budget + 1).read_to_end(&mut content).is_ok();
         spend(budget, &content)?;
         if is_whole {
-            found.push(content);
+            found.push(Member::unnamed(content));
         }
     }
     Ok(found)

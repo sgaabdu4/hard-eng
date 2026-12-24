@@ -4,7 +4,8 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use hard_eng::git::{Added, AddedLine};
 use hard_eng::report::{Location, Outcome};
-use hard_eng::secrets::{File, TIME_LIMIT, read, scan};
+use hard_eng::secrets::{File, TIME_LIMIT, read, rules_hash, scan};
+use hard_eng::tools::sha256_hex;
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::error::Error;
@@ -605,6 +606,7 @@ fn a_plain_password_on_a_changed_line_is_found_by_the_programs_own_rule()
     assert_eq!(project.scan(&added(&[("db.ts", 2)], &[])), Outcome::Pass);
     let rules = String::from_utf8(project.given("rules.yml")?)?;
     assert!(rules.contains("id: hard-eng.password\n"), "{rules}");
+    assert_eq!(rules_hash(), sha256_hex(rules.as_bytes()));
     Ok(())
 }
 
