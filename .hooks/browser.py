@@ -164,9 +164,8 @@ const hideAll = (root) => {
     else if (element.matches?.("object,embed")) replaceFrame(element);
   }
 };
-watch(document.body);
-window.hardEngMasked = true;
-const pageHeight = document.documentElement.scrollHeight;
+const placed = () => String([...document.querySelectorAll("body *")].map((element) => { const box = element.getBoundingClientRect(); return [box.left, box.top, box.width, box.height].map(Math.round); })), before = placed(); watch(document.body); window.hardEngMasked = true;
+const unmoved = !scrollX && !scrollY && placed() === before, pageHeight = document.documentElement.scrollHeight;
 const fixed = [...document.body.querySelectorAll("*")].flatMap((element) => {
   const style = getComputedStyle(element);
   const box = element.getBoundingClientRect();
@@ -213,7 +212,7 @@ for (const selector of RINGS) {
     document.documentElement.appendChild(ring);
   }
 }
-return JSON.stringify({ missing, boxes, folds: foldCandidates().length > 0 });
+return JSON.stringify({ missing, boxes, folds: foldCandidates().length > 0, unmoved });
 })()""".replace("READABLE", json.dumps(sorted(READABLE_KINDS)))
 )
 
@@ -671,6 +670,7 @@ def shoot_page(
             manual_start=start,
             start_scripts=scripts,
             opening=opening,
+            unmoved=page_result.get("unmoved") is True,
         )
     except ValueError:
         forget([image])

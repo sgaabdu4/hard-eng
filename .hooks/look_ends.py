@@ -66,6 +66,7 @@ def delta_advice(note: str, deltas: Mapping[str, object]) -> str:
 
 
 UNTOUCHED = "picture not touched by this change"
+SAME = "same on the base"
 NONE_COUNTED = "no counted item; each Fail item is listed under not counted"
 CLOSING_NOTE = (
     "\n\nThese images already had their open read on this branch: {names}. This is "
@@ -194,6 +195,7 @@ class Ends:
     design_moved: Callable[[], bool] | None = None
     delta: dict[str, Delta] = field(default_factory=dict)
     frames: Mapping[str, dict[str, object] | None] = field(default_factory=dict)
+    same_on_base: Callable[[Item], bool] | None = None
 
     def old(self, item: Item) -> bool:
         """True when the base capture of the item's untouched picture holds the same measured value for the item's key as the head, and neither design file changed. A `weight` or `line` claim also reads the elements that its note names, so each of them is compared too."""
@@ -234,7 +236,7 @@ class Ends:
         )
 
     def reason(self, label: str, item: Item, said: str = "") -> str | None:
-        """Why a judgement item does not count, or None when it counts. An item of a measured kind counts, unless the picture is untouched and its base capture holds the same measured value (`old`); a centred claim that the measure confirms (`true_centred`) is then read as a judgement item. A `colour` item always counts, and so does an item under a measured rule that the reviewer judges on a screen with no measure record. A new item in a design-delta read counts only when `said`, its part and the opening words of its line, quotes an added or changed line of its frame."""
+        """Why a judgement item does not count, or None when it counts. An item of a measured kind counts, unless the picture is untouched and its base capture holds the same measured value (`old`); a centred claim that the measure confirms (`true_centred`) is then read as a judgement item. A `colour` item always counts, and so does an item under a measured rule that the reviewer judges on a screen with no measure record. A new item in a design-delta read counts only when `said`, its part and the opening words of its line, quotes an added or changed line of its frame. A judgement item that would count does not count when its element looks the same as on the base (`same_on_base`) and neither design file changed."""
         from ui_measure import MEASURED_KINDS
 
         if item.kind in MEASURED_KINDS:
@@ -248,8 +250,13 @@ class Ends:
             return UNTOUCHED
         point = (label, item.frame, folded(item.element))
         if item.frame in self.delta and point not in self.points:
-            return None if self.delta[item.frame].holds(said) else DELTA
-        return NEW if item.frame in self.closing and point not in self.points else None
+            if not self.delta[item.frame].holds(said):
+                return DELTA
+        elif item.frame in self.closing and point not in self.points:
+            return NEW
+        if not self.same_on_base or not self.design_moved or self.design_moved():
+            return None
+        return SAME if self.same_on_base(item) else None
 
     def mark(self, entries: list[dict[str, object]]) -> None:
         """Keep the picture of each image entry of the run, so that a later read can tell it."""
@@ -476,6 +483,7 @@ def ends_of(
     deltas: Mapping[str, Delta] | None = None,
 ) -> Ends:
     """The ends of a run on these pictures, (frame, file name, digest) each, with the earlier points that the run rechecks. A frame is in a closing read when a run on this branch read the same picture (see `Pictures`); it is untouched when an eligible base capture has its bytes and findings. A frame in a closing read whose digest has lines in `deltas` (see `look_pictures.design_deltas`) is in a design-delta read."""
+    from look_region import SameAsBase
     from project_files import keep
 
     if not start:
@@ -509,6 +517,15 @@ def ends_of(
         },
         untouched=frozenset(untouched_frames),
         measured=pairs,
+        same_on_base=SameAsBase(
+            root,
+            head,
+            start,
+            known,
+            {name: (file, digest) for name, file, digest in pictures},
+        )
+        if start
+        else None,
         design_moved=lambda: keep(
             "run", ("design moved", str(root), start), lambda: design_moved(root, start)
         ),
