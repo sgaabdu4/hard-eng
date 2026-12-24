@@ -83,14 +83,16 @@ fn project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
 }
 
 fn run(root: &Path, words: &[&str]) -> Result<Output, Box<dyn Error>> {
-    let version = fs::read_dir(command::bun_dir()?)?
-        .next()
-        .ok_or("no Bun")??;
+    // Beside each version stands a file with the time of its last use.
+    let bun = fs::read_dir(command::bun_dir()?)?
+        .filter_map(|entry| Some(entry.ok()?.path().join("bun")))
+        .find(|path| path.is_file())
+        .ok_or("no Bun")?;
     let mut command = command::program()?;
     command
         .args(["apps", "--base", "HEAD~1", "--start", "server.ts {port}"])
         .arg("--")
-        .arg(version.path().join("bun"))
+        .arg(bun)
         .arg("judge.ts")
         .args(words)
         .current_dir(root);
