@@ -7,7 +7,7 @@ use crate::private::PrivateFolder;
 use crate::project::Project;
 use crate::record::Record;
 use crate::report::{Location, Outcome};
-use crate::small_change::{is_documents, package_folders};
+use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Summary, io};
@@ -329,7 +329,7 @@ impl Push<'_> {
         if edits.is_empty() {
             return self.scanned(branch, &base, &commit, "no file changed since the base");
         }
-        if is_documents(&edits, &package_folders(&self.full, &commit)?) {
+        if is_documents(&edits, &parts(&self.full, &commit, &edits)?) {
             let words = "only documents changed, so nothing is verified beyond the secret scan of the added lines";
             return self.scanned(branch, &base, &commit, words);
         }

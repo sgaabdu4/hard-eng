@@ -6,7 +6,7 @@ use crate::git::{self, Edit, shell_word, shown};
 use crate::jobs;
 use crate::review_run::{Stored, is_documents_since, stored};
 use crate::service::{Owed, Step};
-use crate::small_change::{package_folders, small};
+use crate::small_change::{parts, small};
 use crate::stored_proof::{self, Fault};
 use crate::version_only::{self, Answer as Moves};
 use crate::whole::some;
@@ -153,9 +153,9 @@ impl Place<'_> {
             _ => {}
         }
         let edits = git::edits_between(self.root, start, self.head)?;
-        let packages = package_folders(self.root, self.head)?;
+        let parts = parts(self.root, self.head, &edits)?;
         let may_be_small = !matches!(found, Stored::Unreadable(_));
-        if may_be_small && let Some(why) = small(&edits, &packages) {
+        if may_be_small && let Some(why) = small(&edits, &parts) {
             return Ok(Some(format!("not needed for {why}")));
         }
         if may_be_small && let Some(why) = self.only_versions(start, edits)? {
