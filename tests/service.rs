@@ -936,6 +936,13 @@ fn a_change_of_an_imported_file_that_git_ignores_makes_the_record_stale() -> Tes
     stale.says(1, &["is stale", "live/generated/client.ts changed"]);
     project.follow(stale.command()?)?.says(0, &["passed"]);
     project.verify()?.says(0, &["verified 1 rows"]);
+
+    fs::remove_file(project.root.join(GENERATED))?;
+    project
+        .verify()?
+        .says(1, &["is stale", "live/generated/client.ts changed"]);
+    project.write(&[(GENERATED, "export const version = 2;\n")])?;
+    project.verify()?.says(0, &["verified 1 rows"]);
     Ok(())
 }
 
