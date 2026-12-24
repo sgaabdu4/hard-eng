@@ -131,7 +131,8 @@ fn the_packed_program_is_fetched_once_and_then_answered_from_its_place() -> Test
     assert_eq!(fs::read_dir(world.dir.join("tools"))?.count(), 1);
     let calls = world.calls();
     assert_eq!(calls.lines().count(), 1);
-    assert!(calls.contains("--proto =https --proto-redir =https"));
+    assert!(calls.starts_with("-q --fail "), "{calls}");
+    assert!(calls.contains(" --location --proto =https --proto-redir =https"));
     assert!(calls.trim_end().ends_with(&format!("{ADDRESS}/{ARCHIVE}")));
     assert_eq!(world.fetch()?.code, Some(0));
     assert_eq!(world.calls(), calls);
@@ -181,28 +182,30 @@ fn a_lock_that_is_not_fully_understood_is_refused_before_any_download() -> Teste
     world.older()?;
     let good = fs::read_to_string(world.lock())?;
     let line = good.lines().nth(1).ok_or("no line")?;
+    let other = line.replace("linux-x64", "darwin-arm64");
     let cases = [
         (String::new(), "the first line"),
         (
             good.replace("hard-eng-lock 1", "hard-eng-lock 2"),
             "the first line",
         ),
+        ("hard-eng-lock 1\n".to_owned(), "has no line for linux-x64"),
+        (format!("{good}{line}\n"), "has two lines for linux-x64"),
+        (format!("{good}{line}"), "has two lines for linux-x64"),
         (
-            "hard-eng-lock 1\n".to_owned(),
-            "has 0 lines for linux-x64, not one",
+            format!("{good}{other}\n{other}\n"),
+            "has two lines for darwin-arm64",
         ),
         (
-            format!("{good}{line}\n"),
-            "has 2 lines for linux-x64, not one",
+            format!("{good}{}\n", other.replace("darwin", "Darwin")),
+            "names 'Darwin-arm64'",
         ),
-        (
-            format!("{good}{line}"),
-            "has 2 lines for linux-x64, not one",
-        ),
+        (good.replace("linux-x64 ", "linux-x64\t"), "holds a tab"),
+        (good.replace(".gz\n", ".gz\r\n"), "holds a tab"),
         (good.replace("https://", "http://"), "is not https"),
         (good.replace("https://", "file://"), "is not https"),
         (format!("{} more\n", good.trim_end()), "a line of"),
-        (format!("{good}\n"), "a line of"),
+        (format!("{good}\n"), "names ''"),
         (good.replace(" https", "0 https"), "a line of"),
         (good.replace("linux-x64 ", "linux-x64 G"), "a line of"),
     ];
@@ -252,6 +255,8 @@ fn a_named_archive_is_checked_the_same_way_and_needs_no_download() -> Tested {
     fs::write(world.dir.join("bad.gz"), &bytes)?;
     let bad = world.run("fetch.sh", &[words[0], words[1], "bad.gz"], &[])?;
     world.refused(&bad, "the archive has SHA-256")?;
+    let empty = world.run("fetch.sh", &[words[0], words[1], ""], &[])?;
+    assert_eq!(empty.code, Some(1), "{}", empty.err);
     assert_eq!(world.run("fetch.sh", &words, &[])?.code, Some(0));
     assert_eq!(fs::read_to_string(world.installed())?, PROGRAM);
     assert_eq!(world.calls(), "");
@@ -281,5 +286,38 @@ fn a_program_that_does_not_name_its_version_is_not_packed() -> Tested {
         assert_eq!(ran.code, Some(1), "{said}");
         assert!(!world.dir.join("odd-out").exists());
     }
+    Ok(())
+}
+
+#[test]
+fn a_lock_that_fetch_would_refuse_is_never_written() -> Tested {
+    let world = World::new("release-bad-pack")?;
+    let cases = [
+        ("Linux-x64", ADDRESS, "there is no platform"),
+        ("linux-x64", "http://example.invalid", "is not https"),
+        ("linux-x64", "", "is not https"),
+        (
+            "linux-x64",
+            "https://example.invalid/a b",
+            "holds a character",
+        ),
+    ];
+    for (platform, address, reason) in cases {
+        let ran = world.run("pack.sh", &["built", platform, address, "bad-out"], &[])?;
+        assert_eq!(ran.code, Some(1), "{}", ran.err);
+        assert!(ran.err.contains(reason), "{}", ran.err);
+    }
+    for (tool, reason) in [
+        ("gzip", "does not hold the program"),
+        ("sha256sum", "the SHA-256 cannot be made"),
+    ] {
+        let stand_in = world.dir.join("bin").join(tool);
+        executable(&stand_in, "#!/bin/sh\nexit 0\n")?;
+        let ran = world.run("pack.sh", &["built", "linux-x64", ADDRESS, "bad-out"], &[])?;
+        assert_eq!(ran.code, Some(1), "{tool}");
+        assert!(ran.err.contains(reason), "{}", ran.err);
+        fs::remove_file(stand_in)?;
+    }
+    assert!(!world.dir.join("bad-out/hard-eng-linux-x64.lock").exists());
     Ok(())
 }
