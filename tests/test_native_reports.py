@@ -289,7 +289,7 @@ def record_after_update(
     (root / SOURCE_FILE).write_text(json.dumps({"revision": "b" * 40}))
     gates.write_text(json.dumps({"packages": [], "shared": new}))
     (root / DEBT_FILE).write_text(Record(before.gates, {}, None, "main").text())
-    commit(root, "Update Hard Eng")
+    commit(root, "Update Hard Eng to b")
     made_up_release(monkeypatch, frozenset({"hard-eng.gates.json"}))
     monkeypatch.setattr(update, "verified_revision", answers(True))
     monkeypatch.setattr(runner, "provision_tools", no_provisioning)

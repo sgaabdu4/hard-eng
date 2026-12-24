@@ -365,7 +365,7 @@ def test_update_records_send_limit_debt_and_ci_verifies_exact_findings(
         report={"type": "semgrep", "path": "report.json"},
     )
     config_path.write_text(json.dumps(config))
-    git(tmp_path, "commit", "-qam", "Update Hard Eng", "--amend")
+    git(tmp_path, "commit", "-qam", "Update Hard Eng to b", "--amend")
     report = tmp_path / "report.json"
     message = "HE-SEND-LIMIT: Read a stored send count before sending, or use a stable event ID."
     remaining = ["jobs.ts"]
