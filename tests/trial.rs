@@ -515,7 +515,12 @@ impl Trial {
         let diff = format!("{}..{head}", self.base);
         assert!(brief.out.contains(&format!("\"diff\":\"{diff}\"")));
         let reply = self.machine.top.join("reply.json");
-        fs::write(&reply, json!({"diff": diff, "findings": []}).to_string())?;
+        let end = hard_eng::tools::sha256_hex(format!("end of {diff}").as_bytes());
+        let end = end.chars().take(12).collect::<String>();
+        fs::write(
+            &reply,
+            json!({"diff": diff, "end": end, "findings": []}).to_string(),
+        )?;
         Ok(reply)
     }
 

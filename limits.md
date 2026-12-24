@@ -93,7 +93,7 @@
 - A direct `serde_json::from_str` of a review value returns the library's error type, and for text after the JSON value it gives the library's own message, so a reader must use `from_json`.
 - `BadShape`, `BadPath`, `BadText` and `HistoryDamaged` each mean that a stored review history cannot be used, so a reader that handles only `HistoryDamaged` misses the other three.
 - `BadShape` does not name the field that is wrong, and `BadPath` does not name the file.
-- The review brief and the changed files of a round give each file name in the closed path form, with `%XX` for a byte outside it. A reply that names a file in another spelling is refused, and the refusal does not name the file.
+- The review brief and the changed files of a round give each file name in the closed path form, with `%XX` for a byte outside it. A reply that names a file in another spelling is refused, and the refusal names the finding.
 - A claim, a trigger, a remedy or a reason with no ASCII letter or digit is refused, so a finding written only in another script cannot be recorded.
 - The review decision trusts the file states and the changed lines that its caller gives; a file wrongly marked as left is not counted as a repeated file, and its findings with a line count as base.
 - A row with a source that is not known and a fix path that never changed does not report `FixNeverChanged`. It shows in the next run, after the source is known.
@@ -377,7 +377,11 @@ The others have limits:
 - A small review round finds rights, payments and data by the words of a path only. A repair of a permission check in a file with a plain name, such as `src/index.ts`, gets a small round.
 - A small round after a rebase shows the lines that HEAD has over Git's own merge of the read change with the new base. That the new base changed the meaning of a read line is not told, as for a clean review that holds after a rebase.
 - The review does not check that a file or a line of a reply exists.
-- The review brief holds the whole diff, whatever its size, and splits nothing. A diff that is larger than the reviewer can read needs a smaller change.
+- A review brief with a diff of more than 150,000 bytes gives one Git command for each file in place of the diff. Nothing shows that the reviewer ran them all, and a file with a `-diff` attribute shows no lines there, so the brief says to read such a file itself. A small round with more new lines than that becomes a round of the whole diff.
+- The end mark of a brief shows that the reviewer got the end of the brief, not that they read all of it. It is worked out from the diff text, so a reviewer who knows the rule could write it without the brief.
+- The program does not know which model read a change. A reply could state a name, but nothing would prove it, so the brief asks for none.
+- A commit of documents only after a clean round needs no new round while the base is the same. After a rebase with such a commit, a small round is needed. A commit of a criteria file always needs a round.
+- A merge commit of two branches with a read head each gets no brief of its own: the review goes on from the rounds of the branch that HEAD is on, and the lines of the other branch are new.
 - `hard-eng review` takes no brief and no reply in a clone that lacks objects of the diff, such as a partial clone; the refusal names the `git diff` that gets them. When only an older read head lacks objects, its rounds do not count, and the brief says that Git cannot compare them.
 - The review brief shows no content of a binary file, and Git takes a file as binary when it has a NUL byte near its start. For a submodule it shows only the two commit ids.
 - An escape in the review brief, such as `\u{1b}`, looks the same as a file that holds these characters as text.
