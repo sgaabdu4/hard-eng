@@ -1512,6 +1512,47 @@ fn a_clean_review_counts_after_a_rebase_that_changes_no_line_of_it() -> Result<(
 }
 
 #[test]
+fn a_whole_round_and_a_small_one_after_it_let_the_head_land_together() -> Result<(), Box<dyn Error>>
+{
+    let case = unread("decide-small-round")?;
+    let root = case.repo.root.clone();
+    let long = "export const line = 1;\n".repeat(40);
+    fs::write(root.join("packages/shared/src/long.ts"), long)?;
+    let case = case.with_commit(&["-m", "long"])?;
+    let read = case.head.clone();
+    case.review("[]")?;
+    fs::write(root.join("packages/shared/src/more.ts"), "export {};\n")?;
+    let case = case.with_commit(&["-m", "a repair of one line"])?;
+    judged(&case)?.line("review-outdated: ")?;
+    let own = format!("reviewed-{read}");
+    git(&root, &["branch", "-f", &own, &case.head])?;
+    let start = git(&root, &["merge-base", &case.repo.base, &case.head])?;
+    let small = format!("{start}..{} after {read}", case.head);
+    let hand_in = |branch: &str| -> Result<String, Box<dyn Error>> {
+        git(&root, &["switch", "-q", branch])?;
+        let folder = scratch::scratch("decide-small-round-reply")?;
+        fs::create_dir_all(&folder)?;
+        let file = folder.join("reply.json");
+        fs::write(&file, format!(r#"{{"diff":"{small}","findings":[]}}"#))?;
+        let out = program()?
+            .args(["review", "--base", &case.repo.base, "--reply"])
+            .arg(&file)
+            .current_dir(&root)
+            .output()?;
+        git(&root, &["checkout", "-q", "--detach"])?;
+        Ok(String::from_utf8([out.stdout, out.stderr].concat())?)
+    };
+    git(&root, &["branch", "unread", &case.head])?;
+    let said = hand_in("unread")?;
+    assert!(said.contains("another diff"), "{said}");
+    judged(&case)?.line("review-outdated: ")?;
+    let said = hand_in(&own)?;
+    assert!(said.starts_with("hard-eng review: clean\n"), "{said}");
+    judged(&case)?.allows("Review: the stored review");
+    Ok(())
+}
+
+#[test]
 fn an_amended_head_still_names_the_commit_that_its_branch_had_reviewed()
 -> Result<(), Box<dyn Error>> {
     let case = unread("decide-amended")?;

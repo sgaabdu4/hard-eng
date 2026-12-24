@@ -133,11 +133,31 @@ impl Lab {
         self.hand_in(base, &self.keyed(base, json)?)
     }
 
-    /// The reply with the key that the brief for this base gives now.
+    /// The reply with the key that the brief for this base gives now, or that a brief of the whole diff has.
     fn keyed(&self, base: &str, json: &str) -> Result<String, Box<dyn Error>> {
+        let brief = self.review_on(base, &[])?.out;
+        let given = brief
+            .split_once("in this form:\n{\"diff\":\"")
+            .and_then(|(_, rest)| Some(rest.split_once('"')?.0.to_owned()));
+        let key = match given {
+            Some(key) => key,
+            None => self.whole_key(base)?,
+        };
+        Ok(with_key(&key, json))
+    }
+
+    fn whole_key(&self, base: &str) -> Result<String, Box<dyn Error>> {
         let start = self.git(&["merge-base", base, "HEAD"])?;
-        let key = format!("{{\"diff\":\"{start}..{}\",\"findings\"", self.head()?);
-        Ok(json.replace("{\"findings\"", &key))
+        Ok(format!("{start}..{}", self.head()?))
+    }
+
+    /// Moves `main` by one commit, and the branch `work` onto it.
+    fn rebase_on(&self, file: &str, text: &str) -> Tested {
+        self.git(&["switch", "-q", "main"])?;
+        self.commit(file, text)?;
+        self.git(&["switch", "-q", "work"])?;
+        self.git(&["rebase", "-q", "-X", "theirs", "main"])?;
+        Ok(())
     }
 
     fn hand_in(&self, base: &str, text: &str) -> Result<Said, Box<dyn Error>> {
@@ -198,6 +218,13 @@ impl Lab {
         found.sort();
         Ok(found)
     }
+}
+
+fn with_key(key: &str, json: &str) -> String {
+    json.replace(
+        "{\"findings\"",
+        &format!("{{\"diff\":\"{key}\",\"findings\""),
+    )
 }
 
 /// The stored text with one part changed and a true digest for it.
@@ -1761,5 +1788,161 @@ fn two_replies_at_the_same_time_give_one_round() -> Tested {
         }
     }
     assert_eq!(recorded, 1);
+    Ok(())
+}
+
+/// A branch with a long file that round 1 read, and one open point in `file`.
+fn read_once(name: &str, file: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    lab.commit("long.txt", &"a long line of the first round\n".repeat(40))?;
+    lab.commit(file, "wrong\n")?;
+    lab.reply(&must_fix(file))?.is(1, "repair");
+    Ok(lab)
+}
+
+fn is_whole(brief: &Said) {
+    assert!(brief.out.contains("\nThe whole diff, "), "{brief:?}");
+    assert!(brief.out.contains("\n+a long line"), "{brief:?}");
+}
+
+#[test]
+fn a_repair_after_a_rebase_an_amend_or_a_join_gets_a_brief_of_the_new_lines_only() -> Tested {
+    type Move = fn(&Lab) -> Tested;
+    let moves: [(&str, Move); 4] = [
+        ("rebase", |lab| {
+            lab.rebase_on("base.txt", "one\ntwo\nthree\n")
+        }),
+        ("amend", |lab| {
+            write(&lab.root, "c.ts", "right\n")?;
+            lab.git(&["commit", "-q", "-a", "--amend", "-m", "other words"])?;
+            Ok(())
+        }),
+        ("squash", |lab| {
+            lab.git(&["reset", "-q", "--soft", "HEAD~2"])?;
+            lab.git(&["commit", "-q", "-m", "one commit"])?;
+            Ok(())
+        }),
+        ("join", |lab| {
+            lab.git(&["switch", "-q", "main"])?;
+            lab.commit("base.txt", "one\ntwo\nthree\n")?;
+            lab.git(&["switch", "-q", "work"])?;
+            lab.git(&["merge", "-q", "-m", "join", "main"])?;
+            Ok(())
+        }),
+    ];
+    for (name, act) in moves {
+        let lab = read_once(&format!("review-small-{name}"), "c.ts")?;
+        let read = lab.head()?;
+        act(&lab)?;
+        if name != "amend" {
+            lab.commit("c.ts", "right\n")?;
+        }
+        let brief = lab.review(&[])?;
+        brief.is_brief(2);
+        assert!(
+            brief.out.contains("\n-wrong\n+right\n"),
+            "{name}: {brief:?}"
+        );
+        assert!(!brief.out.contains("+a long line"), "{name}: {brief:?}");
+        assert!(!brief.out.contains("+three"), "{name}: {brief:?}");
+        let key = format!("{} after {read}", lab.whole_key("main")?);
+        assert!(brief.out.contains(&key), "{name}: {brief:?}");
+        lab.follow_with(&brief, NONE)?.is(0, "clean");
+        lab.review(&[])?.is(0, "clean");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_line_that_came_in_with_a_rebase_is_in_the_brief_of_the_new_lines() -> Tested {
+    let lab = read_once("review-small-hidden", "c.ts")?;
+    lab.rebase_on("base.txt", "one\ntwo\nthree\n")?;
+    write(
+        &lab.root,
+        "long.txt",
+        &"a long line of the first round\n".repeat(39),
+    )?;
+    write(&lab.root, "base.txt", "one\nTWO\nthree\n")?;
+    lab.git(&["commit", "-q", "-a", "--amend", "-m", "c.ts"])?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("\n-two\n+TWO\n"), "{brief:?}");
+    assert!(brief.out.contains("\n-a long line"), "{brief:?}");
+    assert!(!brief.out.contains("\n+a long line"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
+fn a_repair_in_a_file_with_rights_payments_or_data_gets_the_whole_diff() -> Tested {
+    for (name, file) in [
+        ("rights", "src/auth/guard.ts"),
+        ("payments", "src/checkout.ts"),
+        ("data", "db/migrations/0001_first.sql"),
+    ] {
+        let lab = read_once(&format!("review-whole-{name}"), file)?;
+        lab.commit(file, "right\n")?;
+        let brief = lab.review(&[])?;
+        brief.is_brief(2);
+        is_whole(&brief);
+        let why = format!("rights, payments or data: {file}");
+        assert!(brief.out.contains(&why), "{brief:?}");
+        assert!(!brief.out.contains(" after "), "{brief:?}");
+        lab.reply(NONE)?.is(0, "clean");
+        lab.commit("d.ts", "plain\n")?;
+        let brief = lab.review(&[])?;
+        assert!(!brief.out.contains("+a long line"), "{brief:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_conflict_with_the_new_base_or_no_new_line_gives_the_whole_diff() -> Tested {
+    let lab = read_once("review-whole-conflict", "c.ts")?;
+    lab.rebase_on("c.ts", "of the base\n")?;
+    lab.commit("d.ts", "plain\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    is_whole(&brief);
+    let lab = read_once("review-whole-same", "c.ts")?;
+    lab.git(&["commit", "-q", "--allow-empty", "-m", "nothing"])?;
+    is_whole(&lab.review(&[])?);
+    lab.rebase_on("base.txt", "one\ntwo\nthree\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    is_whole(&brief);
+    Ok(())
+}
+
+#[test]
+fn a_reply_to_the_new_lines_counts_only_beside_the_round_that_read_the_rest() -> Tested {
+    let lab = read_once("review-small-key", "c.ts")?;
+    lab.rebase_on("base.txt", "one\ntwo\nthree\n")?;
+    lab.commit("c.ts", "right\n")?;
+    let small = lab.keyed("main", NONE)?;
+    assert!(small.contains(" after "), "{small}");
+    let whole = with_key(&lab.whole_key("main")?, NONE);
+    lab.hand_in("main", &whole)?.refuses("another diff");
+    lab.git(&["reflog", "expire", "--expire=now", "--all"])?;
+    lab.hand_in("main", &small)?.refuses("another diff");
+    is_whole(&lab.review(&[])?);
+    lab.hand_in("main", &whole)?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_stored_round_whose_earlier_round_is_gone_counts_as_damaged() -> Tested {
+    let lab = read_once("review-small-chain", "c.ts")?;
+    let read = lab.head()?;
+    lab.commit("c.ts", "right\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    let file = lab.stored()?.pop().ok_or("no stored round")?;
+    let whole = fs::read_to_string(&file)?;
+    let from = format!("\"after\":\"{read}\"");
+    assert!(whole.contains(&from), "{whole}");
+    let other = format!("\"after\":\"{}\"", lab.head()?);
+    fs::write(&file, sealed_again(&whole, &from, &other)?)?;
+    lab.review(&[])?.refuses("cannot be read");
+    fs::write(&file, sealed_again(&whole, &from, &from)?)?;
+    lab.review(&[])?.is(0, "clean");
     Ok(())
 }
