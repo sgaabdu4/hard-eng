@@ -100,7 +100,10 @@ fn target<'a>(package: &'a Package, own: &'a str, file: &str) -> Option<&'a str>
     let first = tied.next()?;
     match tied.next() {
         None => Some(first),
-        Some(_) => package.settings.iter().any(|one| one == own).then_some(own),
+        Some(_) => {
+            let is_tied = |one: &String| one == own && folder_of(one).len() == nearest;
+            package.settings.iter().any(is_tied).then_some(own)
+        }
     }
 }
 
@@ -406,4 +409,31 @@ fn new_settings(
     let new = text.into_bytes();
     changes.insert(own, Change { old: None, new });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Package, target};
+
+    #[test]
+    fn the_nearest_settings_file_takes_a_file_and_two_as_near_take_none() {
+        let package = |settings: &[&str]| Package {
+            name: "a".into(),
+            has_settings: true,
+            is_referenced: true,
+            settings: settings.iter().map(|file| (*file).to_owned()).collect(),
+            sources: Vec::new(),
+            left: Vec::new(),
+        };
+        let own = "a/tsconfig.json";
+        let two = package(&[own, "a/test/tsconfig.app.json", "a/test/tsconfig.node.json"]);
+        assert_eq!(target(&two, own, "a/x.ts"), Some(own));
+        assert_eq!(target(&two, own, "a/test/x.ts"), None);
+        let one = package(&[own, "a/tsconfig.node.json", "a/test/tsconfig.json"]);
+        assert_eq!(target(&one, own, "a/x.ts"), Some(own));
+        assert_eq!(
+            target(&one, own, "a/test/x.ts"),
+            Some("a/test/tsconfig.json")
+        );
+    }
 }
