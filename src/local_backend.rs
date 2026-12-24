@@ -168,6 +168,9 @@ pub(crate) fn judge(
     findings: &mut BTreeSet<(String, u32, String)>,
     notes: &mut Vec<String>,
 ) -> Result<(), CheckError> {
+    if !find::may_have_backend(root) {
+        return Ok(());
+    }
     let failed = |error: git::GitError| CheckError(error.0);
     let files = git::tree_files(root, ".").map_err(failed)?;
     let read = |path: &str| {

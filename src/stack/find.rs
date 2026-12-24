@@ -1,5 +1,6 @@
 //! Where the backends of a project are. It reads files only.
 use super::compose;
+use std::path::Path;
 
 pub(crate) const COMPOSE: [&str; 4] = [
     "compose.yaml",
@@ -79,6 +80,29 @@ pub(crate) fn upward(folder: &str) -> impl Iterator<Item = &str> {
 
 pub(crate) fn is_own(path: &str) -> bool {
     !path.split('/').any(|part| OTHERS.contains(&part))
+}
+
+// A listing by Git is one process more on every check, so a project with no config file of a backend gets none.
+pub(crate) fn may_have_backend(root: &Path) -> bool {
+    let mut open = vec![root.to_owned()];
+    while let Some(folder) = open.pop() {
+        let Ok(entries) = std::fs::read_dir(&folder) else {
+            continue;
+        };
+        let is_supabase = folder.file_name().is_some_and(|name| name == "supabase");
+        for entry in entries.flatten() {
+            let held = entry.file_name();
+            let Some(name) = held.to_str() else { continue };
+            if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                if !name.starts_with('.') && !OTHERS.contains(&name) && name != "target" {
+                    open.push(entry.path());
+                }
+            } else if APPWRITE.contains(&name) || is_supabase && SUPABASE.contains(&name) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 fn overrides<'f>(files: &'f [String], compose: &str) -> impl Iterator<Item = &'f String> {
