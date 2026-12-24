@@ -123,7 +123,7 @@ fn a_write_to_the_own_source_is_found_in_each_language() -> Fine {
     put(
         &repo,
         "functions/ts/src/main.ts",
-        "import { DB, Tables } from './ids';\nexport default (tables: any) => {\n  tables.updateRow({ databaseId: DB, tableId: Tables.posts, rowId: 'a' });\n  tables.updateRow(DB!, Tables.posts as string, 'a');\n  tables.updateRow({ databaseId: DB, tableId: Tables.state, rowId: 'a' });\n  tables?.upsertRows<object>(`main`, 'posts', []);\n};\n",
+        "import { DB, Tables } from './ids';\nexport default (tables: any) => {\n  tables.updateRow({ databaseId: DB, tableId: Tables.posts, rowId: 'a' });\n  tables.updateRow(DB!, Tables.posts as string, 'a');\n  tables.updateRow({ databaseId: DB, tableId: Tables.state, rowId: 'a' });\n  tables?.updateRows<object>(`main`, 'posts', []);\n};\n",
     )?;
     put(
         &repo,
@@ -161,7 +161,7 @@ fn a_write_to_the_own_source_is_found_in_each_language() -> Fine {
             writes(py, "py", "increment_row_column", ON_ROWS),
             writes(ts, "ts", "updateRow", ON_ROWS),
             writes(ts, "ts", "updateRow", ON_ROWS),
-            writes(ts, "ts", "upsertRows", ON_ROWS),
+            writes(ts, "ts", "updateRows", ON_ROWS),
         ],
     )
 }
@@ -259,8 +259,9 @@ fn each_action_of_an_event_takes_only_the_writes_that_fire_it() -> Fine {
     let repo = ready("self-pairs")?;
     let code = "export default (t) => {\n  t.createRow('main', 'posts', 'a');\n  t.updateRow('main', 'posts', 'a');\n  t.upsertRow('main', 'posts', 'a');\n  t.decrementRowColumn('main', 'posts', 'a');\n  t.deleteRow('main', 'posts', 'a');\n};\n";
     let pairs = [
-        ("create", &[2, 4][..]),
-        ("update", &[3, 4, 5][..]),
+        ("create", &[2][..]),
+        ("update", &[3, 5][..]),
+        ("upsert", &[4][..]),
         ("delete", &[6][..]),
         ("*", &[2, 3, 4, 5, 6][..]),
     ];
