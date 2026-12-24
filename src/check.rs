@@ -570,6 +570,27 @@ fn attempt(
         first_rules_key = own_rules_key(&context);
         refusal = refusal.or_else(|| context.fault());
     }
+    let dead_key = own_key(&context, jobs::DEAD_CODE);
+    let is_dead_code_due = expected.iter().any(|item| item.job == jobs::DEAD_CODE);
+    let beside = dead_code::Beside::start(is_dead_code_due.then(|| {
+        dead_code::Run {
+            root: context.root.clone(),
+            dir: context.dir.clone(),
+            base: context.base.clone(),
+            tree: context.tree.clone(),
+            changes: context.changes.clone(),
+            packages: context.head_packages.clone(),
+            listed: context.listed.clone(),
+            base_files,
+            store: store.clone(),
+            key: dead_key.clone(),
+            installed: context
+                .disk()
+                .as_ref()
+                .ok()
+                .map(|disk| disk.digest().to_owned()),
+        }
+    }));
     for name in [
         jobs::FORMAT,
         jobs::LINT,
@@ -771,24 +792,7 @@ fn attempt(
     if (answers.is_err() || others.is_err()) && refusal.is_none() {
         context.save_finished(&finished);
     }
-    let dead_key = own_key(&context, jobs::DEAD_CODE);
-    let is_dead_code_due = expected.iter().any(|item| item.job == jobs::DEAD_CODE);
-    let dead_code = is_dead_code_due.then(|| {
-        dead_code::run(&dead_code::Run {
-            root: &context.root,
-            dir: &context.dir,
-            base: &context.base,
-            tree: &context.tree,
-            changes: &context.changes,
-            packages: &context.head_packages,
-            listed: &context.listed,
-            base_files: &base_files,
-            store: store.as_ref(),
-            key: dead_key.clone(),
-            installed: context.disk().as_ref().ok().map(key::Disk::digest),
-        })
-    });
-    let dead_code = dead_code.transpose();
+    let dead_code = beside.answer();
     if dead_code.is_err() && refusal.is_none() {
         context.save_finished(&finished);
     }

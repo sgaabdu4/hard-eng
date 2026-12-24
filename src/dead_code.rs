@@ -17,7 +17,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
 
 const TOOL: &str = "fallow";
 const EVIDENCE: &str = "dead-code.evidence.json";
@@ -25,20 +26,43 @@ const MODULES: &str = "node_modules";
 /// Files that Fallow does not read.
 const UNREAD: [&str; 7] = [".dart", ".go", ".md", ".py", ".rs", ".sql", ".txt"];
 
-pub(crate) struct Run<'a> {
-    pub(crate) root: &'a Path,
-    pub(crate) dir: &'a Path,
-    pub(crate) base: &'a str,
-    pub(crate) tree: &'a str,
-    pub(crate) changes: &'a [Change],
-    pub(crate) packages: &'a BTreeSet<String>,
-    pub(crate) listed: &'a BTreeSet<String>,
-    pub(crate) base_files: &'a [String],
-    pub(crate) store: Option<&'a Store>,
+pub(crate) struct Run {
+    pub(crate) root: PathBuf,
+    pub(crate) dir: PathBuf,
+    pub(crate) base: String,
+    pub(crate) tree: String,
+    pub(crate) changes: Vec<Change>,
+    pub(crate) packages: BTreeSet<String>,
+    pub(crate) listed: BTreeSet<String>,
+    pub(crate) base_files: Vec<String>,
+    pub(crate) store: Option<Store>,
     /// The key of the record, when it can be named.
     pub(crate) key: Option<String>,
     /// The digest of what is installed.
-    pub(crate) installed: Option<&'a str>,
+    pub(crate) installed: Option<String>,
+}
+
+/// The job beside the other ones. It is never left behind: the end of the value waits for it.
+pub(crate) struct Beside(Option<JoinHandle<Result<Answer, CheckError>>>);
+
+impl Beside {
+    pub(crate) fn start(due: Option<Run>) -> Beside {
+        Beside(due.map(|due| std::thread::spawn(move || run(&due))))
+    }
+
+    pub(crate) fn answer(mut self) -> Result<Option<Answer>, CheckError> {
+        let failed = |_| CheckError(format!("{}: the job stopped", jobs::DEAD_CODE));
+        let job = self.0.take();
+        job.map(|job| job.join().map_err(failed)?).transpose()
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        if let Some(job) = self.0.take() {
+            let _ = job.join();
+        }
+    }
 }
 
 /// A new export has a finding far from the change, so each file that Fallow can read counts.
@@ -48,8 +72,8 @@ pub(crate) fn reads(changes: &[Change]) -> bool {
     })
 }
 
-pub(crate) fn run(run: &Run<'_>) -> Result<Answer, CheckError> {
-    if let (Some(store), Some(key)) = (run.store, &run.key)
+fn run(run: &Run) -> Result<Answer, CheckError> {
+    if let (Some(store), Some(key)) = (&run.store, &run.key)
         && let Lookup::Report(report) = store.lookup(key)
     {
         let job = placed(run, &report)?;
@@ -74,7 +98,7 @@ pub(crate) fn run(run: &Run<'_>) -> Result<Answer, CheckError> {
         }
     };
     let judged = booking::run(
-        run.root,
+        &run.root,
         jobs::DEAD_CODE,
         BTreeSet::<&str>::new(),
         |lease| {
@@ -91,7 +115,7 @@ pub(crate) fn run(run: &Run<'_>) -> Result<Answer, CheckError> {
                     lease.output(command)
                 })
             };
-            let now = match start(run.root, run.listed)? {
+            let now = match start(&run.root, &run.listed)? {
                 Ok(now) => now,
                 Err(why) => return Ok(Err(why)),
             };
@@ -113,7 +137,7 @@ pub(crate) fn run(run: &Run<'_>) -> Result<Answer, CheckError> {
             };
             let files: BTreeSet<&str> = now.keys().map(|place| place.0.as_str()).collect();
             let moved = if run.changes.iter().any(|change| change.deleted) {
-                git::renamed(run.root, run.base, run.tree, &files)?
+                git::renamed(&run.root, &run.base, &run.tree, &files)?
             } else {
                 BTreeMap::new()
             };
@@ -172,22 +196,22 @@ fn old_note(report: &[u8]) -> Option<String> {
 
 /// The findings of the base, from the store when they were asked for before.
 fn at_base(
-    run: &Run<'_>,
+    run: &Run,
     start: impl Fn(&Path, &BTreeSet<String>) -> Result<Result<Marked, String>, CheckError>,
 ) -> Result<Result<Marked, String>, CheckError> {
-    let key = run.installed.map(|installed| {
+    let key = run.installed.as_ref().map(|installed| {
         let build = env!("PROGRAM_BUILD");
         sha256_hex(format!("dead code of a base 1 {build} {} {installed}", run.base).as_bytes())
     });
-    if let (Some(store), Some(key)) = (run.store, &key)
+    if let (Some(store), Some(key)) = (&run.store, &key)
         && let Lookup::Report(report) = store.lookup(key)
         && let Ok(before) = serde_json::from_slice::<Vec<_>>(&report)
     {
         return Ok(Ok(before.into_iter().collect()));
     }
     let folder = TempFolder::create("hard-eng-base")?;
-    let checkout = DetachedCheckout::new(run.root, &folder.path().join("tree"), run.base)?;
-    let root = checkout.path().join(git::prefix(run.root)?);
+    let checkout = DetachedCheckout::new(&run.root, &folder.path().join("tree"), &run.base)?;
+    let root = checkout.path().join(git::prefix(&run.root)?);
     for package in run.packages.iter().map(String::as_str).chain([""]) {
         let (from, to) = (run.root.join(package), root.join(package));
         if to.is_dir() {
@@ -199,7 +223,7 @@ fn at_base(
         Ok(before) => before,
         Err(why) => return Ok(Err(why)),
     };
-    if let (Some(store), Some(key)) = (run.store, &key) {
+    if let (Some(store), Some(key)) = (&run.store, &key) {
         let all: Vec<_> = before.iter().collect();
         if let Ok(report) = serde_json::to_vec(&all) {
             let _ = store.save_report(key, &report);
@@ -234,7 +258,7 @@ fn link_modules(from: &Path, to: &Path) -> Result<(), CheckError> {
     Ok(())
 }
 
-fn placed(run: &Run<'_>, report: &[u8]) -> Result<Job, CheckError> {
+fn placed(run: &Run, report: &[u8]) -> Result<Job, CheckError> {
     let evidence = run.dir.join(EVIDENCE);
     fs::write(&evidence, report).map_err(io)?;
     let spec = Format::Json(JsonSpec {
@@ -253,18 +277,18 @@ fn placed(run: &Run<'_>, report: &[u8]) -> Result<Job, CheckError> {
         name: jobs::DEAD_CODE,
         outcome: report::read(&spec, Some(0), &evidence),
         skipped: false,
-        inputs: identity(run.root, jobs::DEAD_CODE, &[sha256_hex(report)], &[]),
+        inputs: identity(&run.root, jobs::DEAD_CODE, &[sha256_hex(report)], &[]),
         evidence,
     })
 }
 
 /// A job with no answer that can be trusted.
-fn refused(run: &Run<'_>, why: String) -> Result<Answer, CheckError> {
+fn refused(run: &Run, why: String) -> Result<Answer, CheckError> {
     let evidence = run.dir.join(EVIDENCE);
     fs::write(&evidence, json!({ "refused": why }).to_string()).map_err(io)?;
     let job = Job {
         name: jobs::DEAD_CODE,
-        inputs: identity(run.root, jobs::DEAD_CODE, std::slice::from_ref(&why), &[]),
+        inputs: identity(&run.root, jobs::DEAD_CODE, std::slice::from_ref(&why), &[]),
         outcome: Outcome::Invalid(why),
         skipped: false,
         evidence,
