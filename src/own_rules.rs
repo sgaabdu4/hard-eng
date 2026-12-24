@@ -46,10 +46,15 @@ pub(crate) fn is_ruled(path: &str) -> bool {
 }
 
 fn ruled(changes: &[Change]) -> impl Iterator<Item = &str> {
-    changes
-        .iter()
-        .filter(|change| !change.deleted && is_ruled(&change.path))
-        .map(|change| change.path.as_str())
+    let left = changes.iter().filter(|change| !change.deleted);
+    left.map(|change| change.path.as_str())
+        .filter(|path| is_ruled(path))
+}
+
+/// A removed path can be the base of a renamed file in another language.
+fn languages(changes: &[Change]) -> impl Iterator<Item = &str> {
+    let paths = changes.iter().map(|change| change.path.as_str());
+    paths.filter(|path| is_ruled(path))
 }
 
 pub(crate) fn reads(changes: &[Change]) -> bool {
@@ -464,7 +469,7 @@ fn read(
 }
 
 pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
-    let engine = Engine::embedded_for(ruled(run.changes)).map_err(CheckError)?;
+    let engine = Engine::embedded_for(languages(run.changes)).map_err(CheckError)?;
     let mut judged = Judged::default();
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
     let Scanned { found, partial } = scan(&engine, &texts)?;
