@@ -9,9 +9,9 @@ use crate::record::Record;
 use crate::report::{Location, Outcome};
 use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
-use crate::tools::sha256_hex;
+use crate::tools::{self, sha256_hex};
 use crate::work::{self, CheckError, Summary, io};
-use crate::{check, cli, covered, forms, owed, plain, stored_proof, verify};
+use crate::{cli, forms, hook, owed, plain, project, secrets, stored_proof};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -30,7 +30,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let done = in_the_shell_of_the_person(words).unwrap_or_else(|| {
+    let done = without_git_variables(words).unwrap_or_else(|| {
         git::stop_fetches();
         let mut refs = String::new();
         std::io::stdin().read_to_string(&mut refs).map_err(io)?;
@@ -53,25 +53,13 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
     }
 }
 
-/// In a hook, Git puts its own folder first on `PATH`, husky one more, and Git points each child at
-/// the repository. The keys of the stored results hold `PATH`, so the program starts again with the
-/// `PATH` of the person and without those variables, and gives the exit code of that start.
-fn in_the_shell_of_the_person(words: &[&str]) -> Option<Result<u8, CheckError>> {
-    let exec = PathBuf::from(std::env::var_os("GIT_EXEC_PATH")?);
+/// Git points each child of a hook at the repository and hands it the settings of `git -c`, so the
+/// program starts again without those variables, and gives the exit code of that start.
+fn without_git_variables(words: &[&str]) -> Option<Result<u8, CheckError>> {
+    std::env::var_os("GIT_EXEC_PATH")?;
     Some((|| {
-        let path = std::env::var_os("PATH").unwrap_or_default();
-        let mut folders: Vec<PathBuf> = std::env::split_paths(&path).collect();
-        let husky = Path::new("node_modules/.bin");
-        if matches!(folders.as_slice(), [first, second, ..] if first == husky && *second == exec) {
-            folders.remove(0);
-        }
-        if folders.first() == Some(&exec) {
-            folders.remove(0);
-        }
-        let path = std::env::join_paths(folders).map_err(|error| CheckError(error.to_string()))?;
         let mut again = Command::new(std::env::current_exe().map_err(io)?);
-        again.arg("push").args(words).env("PATH", path);
-        again.env_remove("GIT_EXEC_PATH");
+        again.arg("push").args(words).env_remove("GIT_EXEC_PATH");
         for name in git::local_vars(Path::new("."))? {
             again.env_remove(name);
         }
@@ -161,6 +149,7 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
         root,
         top: git::repository(&full)?,
         default: Default::of(&full, remote, is_all_new)?,
+        work: Work::of(&full, remote)?,
         full,
         remote,
     };
@@ -168,10 +157,15 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
         passed: true,
         lines: Vec::new(),
     };
-    let mut clean: BTreeMap<(&str, bool), &str> = BTreeMap::new();
+    let mut clean: BTreeMap<Judged<'_>, &str> = BTreeMap::new();
     for (update, name) in branches {
         let branch = Branch { update, name };
-        let id = (update.commit, branch.is_proto());
+        // These two names have a base of their own, so their judgement counts for no other name.
+        let own = push
+            .work
+            .as_ref()
+            .is_some_and(|work| name == work.default || name == work.named);
+        let id = (update.commit, branch.is_proto(), own.then_some(name));
         let judged = match clean.get(&id) {
             Some(first) => branch.passed(&format!("the same commit as {first}")),
             None => push.judge(&branch)?,
@@ -184,6 +178,27 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
     }
     Ok(all)
 }
+
+/// What this clone knows of the branches of a remote that it has a name for.
+#[derive(PartialEq)]
+pub(crate) enum RemoteHead {
+    Named(String),
+    /// Branches are known, and none is named as the default.
+    Unnamed,
+    /// No branch is known, as before the first push.
+    NoBranch,
+}
+
+pub(crate) fn remote_head(root: &Path, remote: &str) -> Result<RemoteHead, git::GitError> {
+    Ok(match git::remote_default(root, remote)? {
+        Some(name) => RemoteHead::Named(name),
+        None if git::has_remote_branches(root, remote)? => RemoteHead::Unnamed,
+        None => RemoteHead::NoBranch,
+    })
+}
+
+/// The commit, whether its name is a proto branch, and the name when it has a base of its own.
+type Judged<'a> = (&'a str, bool, Option<&'a str>);
 
 /// What is known here about the default branch of the remote.
 enum Default {
@@ -201,12 +216,13 @@ impl Default {
             "run `git fetch {word}` and `git remote set-head {word} --auto`. When Git finds no HEAD there, run `git remote set-branches --add {word} <default branch>`, `git fetch {word}` and `git remote set-head {word} <default branch>`,"
         );
         if is_named {
-            if let Some(name) = git::remote_default(root, remote)? {
-                let tip = git::resolve(root, &format!("refs/remotes/{remote}/{name}"));
-                return Ok(tip.map_or(Self::Unknown(step), Self::Tip));
-            }
-            if git::has_remote_branches(root, remote)? {
-                return Ok(Self::Unknown(step));
+            match remote_head(root, remote)? {
+                RemoteHead::Named(name) => {
+                    let tip = git::resolve(root, &format!("refs/remotes/{remote}/{name}"));
+                    return Ok(tip.map_or(Self::Unknown(step), Self::Tip));
+                }
+                RemoteHead::Unnamed => return Ok(Self::Unknown(step)),
+                RemoteHead::NoBranch => {}
             }
         }
         Ok(match (is_all_new, is_named) {
@@ -217,6 +233,54 @@ impl Default {
                 "give the address a name with `git remote add`, run `git fetch` and `git remote set-head <name> --auto`, and push to that name,".into(),
             ),
         })
+    }
+}
+
+/// The branch that the work of this project goes to, when `hard-eng.json` of the default branch of
+/// `origin` names another one.
+struct Work {
+    default: String,
+    named: String,
+    tip: Option<String>,
+}
+
+impl Work {
+    fn of(root: &Path, remote: &str) -> Result<Option<Self>, CheckError> {
+        if remote != "origin" {
+            return Ok(None);
+        }
+        let Some(default) = git::origin_default(root)? else {
+            return Ok(None);
+        };
+        let names = |rev: &str| -> Result<Option<String>, git::GitError> {
+            let file = git::file_at(root, rev, project::FILE)?;
+            let text = file.and_then(|file| String::from_utf8(file).ok());
+            Ok(text.and_then(|text| project::named_base(&text)))
+        };
+        // The file of the pushed branch could name that branch itself, and nothing would be left.
+        let named = match names(&format!("refs/remotes/origin/{default}"))? {
+            Some(named) => Some(named),
+            // Before the first release only the work branch holds the field, and there it names itself.
+            None => match names("HEAD")? {
+                Some(own)
+                    if names(&format!("refs/remotes/origin/{own}")).ok().flatten()
+                        == Some(own.clone()) =>
+                {
+                    Some(own)
+                }
+                _ => None,
+            },
+        };
+        // A proto branch is pushed with no rule, so it is the base of nothing.
+        let named = named.filter(|named| *named != default && !is_proto(named));
+        Ok(named.map(|named| {
+            let tip = git::resolve(root, &format!("refs/remotes/origin/{named}")).ok();
+            Self {
+                default,
+                named,
+                tip,
+            }
+        }))
     }
 }
 
@@ -247,7 +311,7 @@ impl Branch<'_> {
     }
 
     fn is_proto(&self) -> bool {
-        matches!(self.name.split_once('/'), Some(("proto", _)))
+        is_proto(self.name)
     }
 }
 
@@ -258,6 +322,11 @@ struct Push<'a> {
     top: PathBuf,
     remote: &'a str,
     default: Default,
+    work: Option<Work>,
+}
+
+fn is_proto(branch: &str) -> bool {
+    matches!(branch.split_once('/'), Some(("proto", _)))
 }
 
 /// The first twelve digits of a commit.
@@ -267,14 +336,34 @@ fn short(commit: &str) -> &str {
 
 impl Push<'_> {
     /// The base, or why it is not known.
-    fn base(&self, commit: &str) -> Result<Result<Base, String>, CheckError> {
+    fn base(&self, commit: &str, name: &str) -> Result<Result<Base, String>, CheckError> {
         let empty = || git::compared(&self.full, git::EMPTY_TREE).map(|none| none.from);
         let shared = |id: String| Base {
             commit: Some(id.clone()),
             id,
             is_empty_remote: false,
         };
-        let tip = match &self.default {
+        let of_work = match &self.work {
+            Some(work) if name != work.default => match &work.tip {
+                Some(tip) => Some(tip),
+                // The first push of that branch itself has no tip of its own yet.
+                None if name == work.named => None,
+                None => {
+                    return Ok(Err(format!(
+                        "{} names the base branch {}, which is not known here. Next step: run `{}`, {AGAIN}",
+                        project::FILE,
+                        plain::one_line(&work.named),
+                        hook::fetch_step(&work.named)
+                    )));
+                }
+            },
+            _ => None,
+        };
+        let default = match of_work {
+            Some(tip) => &Default::Tip(tip.clone()),
+            None => &self.default,
+        };
+        let tip = match default {
             Default::Tip(tip) => tip,
             Default::Empty => {
                 return Ok(Ok(Base {
@@ -312,7 +401,7 @@ impl Push<'_> {
 
     fn judge(&self, branch: &Branch<'_>) -> Result<Summary, CheckError> {
         let commit = git::resolve(&self.full, branch.update.commit)?;
-        let base = match self.base(&commit)? {
+        let base = match self.base(&commit, branch.name)? {
             Ok(base) => base,
             Err(why) => return Ok(branch.refused(&why)),
         };
@@ -403,7 +492,7 @@ impl Push<'_> {
         let whole = Step::whole(base, commit);
         let read = steps.iter().chain([&whole]);
         let pushed = Pushed::write(folder.path(), written(&self.top, read)?)?;
-        self.judged_by_scan(branch, folder.path(), &pushed, words)
+        self.judged_by_scan(branch, base, folder.path(), &pushed, words)
     }
 
     /// The scan beside a stored pass of the secret job. That job read what `HEAD` adds in the
@@ -421,12 +510,13 @@ impl Push<'_> {
         versions.retain(|version| !judged.iter().any(|whole| whole.holds(version)));
         let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-push").map_err(io)?;
         let pushed = Pushed::write(folder.path(), versions)?;
-        self.judged_by_scan(branch, folder.path(), &pushed, words)
+        self.judged_by_scan(branch, base, folder.path(), &pushed, words)
     }
 
     fn judged_by_scan(
         &self,
         branch: &Branch<'_>,
+        base: &Base,
         folder: &Path,
         pushed: &Pushed,
         words: &str,
@@ -443,21 +533,56 @@ impl Push<'_> {
                 )));
             }
         };
-        let (outcome, _) = scanner.scan(&self.full, folder, (&pushed.added, &[]))?;
+        let (outcome, _, texts) = scanner.scan(&self.full, folder, (&pushed.added, &[]))?;
         Ok(match outcome {
             Outcome::Pass => branch.passed(words),
             Outcome::Invalid(why) => branch.refused(&format!(
                 "the secret scan cannot be trusted: {why}. Next step: repair that, {AGAIN}"
             )),
             Outcome::Findings { locations, .. } => {
+                let mut new = Vec::new();
+                for place in &locations {
+                    if !self.is_old(base, place, &texts)? {
+                        new.push(place);
+                    }
+                }
+                if new.is_empty() {
+                    return Ok(branch.passed(words));
+                }
                 let mut refused = branch.refused(
                     "the pushed commits hold what looks like a secret. Next step: take it out of each of these commits, replace the key if it left this machine, then push again.",
                 );
-                let told = locations.iter().map(|place| pushed.line(place));
+                let told = new.into_iter().map(|place| pushed.line(place));
                 refused.lines.extend(told);
                 refused
             }
         })
+    }
+
+    /// Whether the base holds each secret of this finding already, so that no commit brings one.
+    fn is_old(
+        &self,
+        base: &Base,
+        place: &Location,
+        texts: &secrets::Texts,
+    ) -> Result<bool, CheckError> {
+        const SHORTEST: usize = 8;
+        let (Some(commit), Some(rule)) = (&base.commit, &place.rule) else {
+            return Ok(false);
+        };
+        let key = (place.file.clone(), place.line, rule.clone());
+        let Some(found) = texts.get(&key).filter(|_| secrets::is_whole(rule)) else {
+            return Ok(false);
+        };
+        for text in found {
+            let Some(text) = text.as_ref().filter(|text| text.len() >= SHORTEST) else {
+                return Ok(false);
+            };
+            if !git::holds(&self.top, commit, text)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Judges by the records of `check` and `verify` for the checked-out commit.
@@ -479,34 +604,55 @@ impl Push<'_> {
         }
         let tree = TreeHasher::new(&self.full).hash()?;
         let committed = git::tree_of(&self.full, "HEAD")?;
-        if tree != committed {
-            let differ = git::paths_between(&self.full, &committed, &tree)?;
+        let is_same = tree == committed;
+        let differ = if is_same {
+            Vec::new()
+        } else {
+            git::paths_between(&self.full, &committed, &tree)?
+        };
+        if !is_same && !git::is_clean_for_the_person(&self.full, &committed, &differ)? {
             return Ok(branch.refused(&format!(
-                "the working tree differs from HEAD ({} files, first {}), so what would be judged is not what is pushed. Next step: commit the change, or run `git stash push --include-untracked`, {AGAIN}",
+                "the working tree differs from HEAD ({} files, first {}), so what would be judged is not what is pushed. Next step: commit the change, or run `git stash push --include-untracked`, {AGAIN} When only your own ignore list hides that file, write it into .gitignore or commit it.",
                 differ.len(),
                 differ.first().map_or("", String::as_str)
             )));
         }
-        let options = cli::job_options(self.root, &base.id).map_err(CheckError)?;
-        let dir = options.records.join(&tree);
-        let Judging {
-            expected,
-            keys,
-            causes,
-        } = self.workspace(&options, &tree, &dir)?;
+        let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
+        let dir = data.join("records").join(&tree);
+        let loaded = work::load(&self.full, &base.id)?;
+        let expected = jobs::expected(&loaded)?;
         if expected.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }
         let records = self.records(&expected, &dir, &base.id);
         let named = (self.root != Path::new(".")).then_some(self.root);
-        let lines = owed::ledger(&expected, &records, &keys, &tree, &base.id, named, None);
+        // The files are what the record names by its tree, so the key inside it is not compared.
+        let keys: BTreeMap<String, Option<String>> = expected
+            .iter()
+            .map(|item| {
+                let record = records.get(&item.job).and_then(|found| found.as_ref().ok());
+                let key = record.map_or_else(String::new, |record| record.inputs.clone());
+                (item.job.clone(), Some(key))
+            })
+            .collect();
+        let mut lines = owed::ledger(&expected, &records, &keys, &tree, &base.id, named, None);
+        for line in &mut lines {
+            if matches!(line.state, owed::State::Passed | owed::State::Failed)
+                && !work::is_of_this_build(&dir, &line.job)
+                && let Some(command) = owed::command(&line.job, &base.id, named, None)
+            {
+                let why = owed::Why::NotCounted;
+                line.state = owed::State::Owed { why, command };
+            }
+        }
         let open: Vec<&owed::Line> = lines
             .iter()
             .filter(|line| line.state != owed::State::Passed)
             .collect();
         if open.is_empty() {
             let words = format!("{} jobs have a stored pass", lines.len());
-            return if lines.iter().any(|line| line.job == jobs::SECRETS) {
+            // The secret job read the disk, so where that differs it did not read `HEAD`.
+            return if is_same && lines.iter().any(|line| line.job == jobs::SECRETS) {
                 self.history(branch, base, commit, &words)
             } else {
                 self.scanned(branch, base, commit, &words)
@@ -533,7 +679,6 @@ impl Push<'_> {
                 self.remote
             ));
         }
-        refused.lines.extend(causes);
         refused.lines.push(format!(
             "Next step: {fix}run {}, {AGAIN}",
             commands.join(" and ")
@@ -563,92 +708,6 @@ impl Push<'_> {
         }
         found
     }
-
-    fn workspace(
-        &self,
-        options: &check::Options,
-        tree: &str,
-        dir: &Path,
-    ) -> Result<Judging, CheckError> {
-        let loaded = work::load(&options.root, &options.base)?;
-        let expected = jobs::expected(&loaded)?;
-        let is_of = |host| {
-            expected
-                .iter()
-                .any(|item| jobs::host_job(&item.job) == Some(host))
-        };
-        let mut owners = Vec::new();
-        if is_of(jobs::CHECK_HOST) {
-            owners.push(check::keys(
-                &options.root,
-                &options.base,
-                &options.tools.bun,
-            )?);
-        }
-        if is_of(jobs::VERIFY_HOST) {
-            owners.push(verify::keys(options, &reports(dir, tree)?)?);
-        }
-        let mut keys = BTreeMap::new();
-        let mut causes = BTreeMap::new();
-        let mut refused = BTreeSet::new();
-        for owner in owners {
-            if let Some(cause) = owner.refused {
-                refused.insert(cause);
-            } else if owner.tree != tree {
-                return Err(CheckError(format!(
-                    "a file changed while the push ran, {AGAIN}"
-                )));
-            }
-            for (job, key) in owner.jobs {
-                let key = key.map_err(|cause| causes.insert(job.clone(), cause)).ok();
-                keys.insert(job, key);
-            }
-        }
-        if expected.iter().any(|item| item.job == jobs::COVERED)
-            && verify::scope(&loaded)?.tests.is_empty()
-        {
-            causes.remove(jobs::COVERED);
-            let inputs = covered::inputs_without_run(&loaded)?;
-            keys.insert(jobs::COVERED.to_owned(), Some(inputs));
-        }
-        refused.extend(causes.into_values());
-        Ok(Judging {
-            expected,
-            keys,
-            causes: refused,
-        })
-    }
-}
-
-/// The jobs of a change, their keys as the files are now, and why a key is not known.
-struct Judging {
-    expected: Vec<Expected>,
-    keys: BTreeMap<String, Option<String>>,
-    causes: BTreeSet<String>,
-}
-
-/// The coverage reports beside the records, which the key of the coverage job holds.
-fn reports(dir: &Path, tree: &str) -> Result<verify::Reports, CheckError> {
-    let mut found = verify::Reports::new();
-    let entries = match fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(found),
-        Err(error) => return Err(io(error)),
-    };
-    for entry in entries {
-        let name = entry.map_err(io)?.file_name();
-        let report = name.to_str().map(|name| format!("{tree}/{name}/lcov.info"));
-        if let Some((_, number)) = report.as_deref().and_then(verify::report_of) {
-            match fs::read(dir.join(&name).join("lcov.info")) {
-                Ok(bytes) => {
-                    found.insert(number, bytes);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(io(error)),
-            }
-        }
-    }
-    Ok(found)
 }
 
 /// The files that the pushed commits write, copied to a folder of their own.

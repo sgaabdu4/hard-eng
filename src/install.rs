@@ -2,9 +2,10 @@ mod hooks;
 pub(crate) mod pin;
 mod push_hook;
 
-use crate::git::{GitError, shown};
+use crate::git::{self, GitError, shown};
 use crate::tools::sha256_hex;
 use crate::work::unique;
+use std::cell::Cell;
 use std::fmt;
 use std::fs;
 use std::io::{self, ErrorKind, Write};
@@ -189,8 +190,10 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
     }
     files.extend(pinned.into_iter().flatten());
     let mut note = String::new();
-    if let Some(hook) = push_hook::plan(root)? {
-        note = hook.note;
+    if let Some(hook) = push_hook::plan(root, &git::hooks_path)? {
+        if hook.file.new.is_some() {
+            note = hook.note()?;
+        }
         files.push(hook.file);
     }
     for file in &files {
@@ -224,6 +227,29 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         note,
         open,
     })
+}
+
+/// Why a push from this clone is not checked, when it has a remote. Nothing is written.
+pub(crate) fn push_hook_gap(root: &Path) -> Option<String> {
+    let remote = Cell::new(None);
+    let planned = push_hook::plan(root, &|top| {
+        let (has_remote, set) = git::remote_and_hooks_path(top)?;
+        remote.set(Some(has_remote));
+        Ok(set)
+    });
+    let why = match planned {
+        Ok(Some(hook)) if hook.file.new.is_some() => {
+            "The pre-push hook of this clone does not run hard-eng, so a push is not checked."
+                .to_owned()
+        }
+        Ok(_) => return None,
+        Err(error) => error.reason.replace('\n', " "),
+    };
+    let has_remote = match remote.get() {
+        Some(known) => known,
+        None => git::remote_and_hooks_path(root).ok()?.0,
+    };
+    has_remote.then_some(why)
 }
 
 /// One file that install looks after.

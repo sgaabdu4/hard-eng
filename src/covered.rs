@@ -332,13 +332,6 @@ fn file_inputs(loaded: &Loaded, files: &[String]) -> String {
     identity(&loaded.root, jobs::COVERED, &[], files)
 }
 
-/// The inputs of the coverage record when no test starts, so that `verify` makes no coverage key.
-pub(crate) fn inputs_without_run(loaded: &Loaded) -> Result<String, CheckError> {
-    let changed = changed_source(loaded)?;
-    let files: Vec<String> = changed.into_iter().map(|item| item.file).collect();
-    Ok(file_inputs(loaded, &files))
-}
-
 pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
     Ok(!changed_source(loaded)?.is_empty())
 }

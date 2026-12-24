@@ -446,6 +446,7 @@ fn only_screens(
         tree: &tree,
         base: &loaded.asked_base,
         changes: &loaded.changes,
+        counts: true,
     };
     let look = Look::new(loaded, &tree, store);
     let ran = look
@@ -501,6 +502,7 @@ fn no_package(
         tree: &tree,
         base: &loaded.asked_base,
         changes: &loaded.changes,
+        counts: true,
     };
     let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
@@ -522,6 +524,10 @@ fn no_package(
             crate::check::prior(ledger, loaded, &stamp, &read, &options.tools.bun, &lintable)
         })
         .err();
+    let stamp = Stamp {
+        counts: refusal.is_none(),
+        ..stamp
+    };
     for job in &others {
         ledger.ran(job, write_record(&stamp, job)?);
     }
@@ -853,6 +859,7 @@ fn verify_changed(
         tree: &tree,
         base: &loaded.asked_base,
         changes: &loaded.changes,
+        counts: true,
     };
     let refusal = match &reuse.disk {
         Ok(read) => {
@@ -868,6 +875,10 @@ fn verify_changed(
             job, hit: false, ..
         }) if job.outcome == Outcome::Pass => Some(job),
         _ => None,
+    };
+    let stamp = Stamp {
+        counts: refusal.is_none(),
+        ..stamp
     };
     let note = reuse.finish(
         loaded,
