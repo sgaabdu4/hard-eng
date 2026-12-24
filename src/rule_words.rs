@@ -6,6 +6,10 @@ const RULES: &[(&str, &str)] = &[
         "a loop around an AI call adds retries to those of its kit. Remove the loop and set the retry count of the kit",
     ),
     (
+        "compose-fixed-name",
+        "two checkouts would share this name. Write it with ${COMPOSE_PROJECT_NAME}, as the note of this job says",
+    ),
+    (
         "e2e-writes-through-ui",
         "the journey writes through the backend. Do this step in the page, or move it to the setup",
     ),
@@ -60,6 +64,10 @@ const RULES: &[(&str, &str)] = &[
     (
         "hot-path-whole-rows",
         "the query reads whole rows. Name only the columns that the caller reads",
+    ),
+    (
+        "no-local-backend",
+        "no CI job starts this local backend. Add a step that runs `hard-eng stack -- <your test command>`",
     ),
     (
         "pbt-guards",

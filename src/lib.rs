@@ -57,6 +57,7 @@ pub mod key;
 mod languages;
 pub mod limits;
 mod live_data;
+mod local_backend;
 pub mod merge;
 mod missing;
 mod model_calls;

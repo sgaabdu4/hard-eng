@@ -2,6 +2,7 @@ use crate::deploy_change::{Before, Weighed};
 use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
+use crate::local_backend;
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
@@ -88,7 +89,7 @@ fn languages<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a
 }
 
 pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
-    ruled(root, changes).next().is_some()
+    ruled(root, changes).next().is_some() || local_backend::reads(changes)
 }
 
 fn ending(path: &str) -> &str {
@@ -711,6 +712,12 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.block(&found.file, found.line, self_start::RULE);
     }
     judged.self_starts = starts;
+    local_backend::judge(
+        run.root,
+        run.changes,
+        &mut judged.findings,
+        &mut judged.files,
+    )?;
     let body = judged.body(texts.len());
     Ok((written(&run, &body)?, judged.notes()))
 }
