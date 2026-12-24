@@ -7,8 +7,11 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from plan_features import ROUTER_CONFIGS, feature
+from ui_atomic import TEMPLATE_ROLES, part_layer
 from ui_exempt import TAG, USED_NAME, code_of, module_files, module_stem
 from ui_library import (
+    FILE_PARTS,
+    LAYOUT_ROLES,
     _layout_role_of,
     component_files,
     library_entry,
@@ -21,16 +24,15 @@ from ui_whole import EXPORT_LIST, IMPORT_CLAUSE, inside
 NEXT_SUFFIXES = (".tsx", ".jsx", ".js", ".ts")
 NEXT_CONFIGS = tuple(name for name in ROUTER_CONFIGS if name.startswith("next."))
 NO_NEXT_PAGE = frozenset(("404", "500"))
-NO_IMPORT = r"""\s*['"][^'"]+['"]"""
 OTHER_IMPORT = re.compile(
-    rf"^[ \t]*import(?:\s+type\b[^'\";]+?\bfrom)?{NO_IMPORT}", re.MULTILINE
+    r"""^[ \t]*import(\s+type\b[^'";]+?\bfrom)?\s*['"]([^'"]+)['"]""", re.MULTILINE
 )
 RE_EXPORT = re.compile(
     r"""^[ \t]*export\s+(type\s+)?(?:\{([^}]*)\}|\*(?:\s*as\s+([\w$]+))?)\s*from\s*['"]([^'"]+)['"]""",
     re.MULTILINE,
 )
 UNREAD_IMPORT = re.compile(
-    r"""\b(?:import|export)\b[^;'"()]{0,2000}?\bfrom\s*['"]|\bimport\.meta\.glob"""
+    r"""\b(?:import|export)\b[^;'"()]{0,2000}?\bfrom\s*['"]|\bimport\.meta\.glob|\brequire\.context\b"""
 )
 LOADED = re.compile(r"\b(?:import|require)\s*\(\s*([^)]*)\)")
 PLAIN_PATH = re.compile(r"""(['"`])([^'"`$]+)\1\s*,?\s*""")
@@ -49,12 +51,16 @@ ASSETS = frozenset(
     + (".gif", ".ico", ".avif", ".json", ".woff", ".woff2")
 )
 ALWAYS_OUTSIDE = frozenset(
-    ("react", "react-dom", "next", "$app", "$env", "assert", "async_hooks", "buffer")
+    ("react", "react-dom", "next", "server-only", "client-only", "$app", "$env")
+    + ("assert", "async_hooks", "buffer")
     + ("child_process", "crypto", "events", "fs", "http", "https", "net", "os", "path")
     + ("perf_hooks", "querystring", "stream", "tls", "url", "util", "zlib")
 )
 OUTSIDE_SCHEMES = ("node:", "astro:")
 LOCAL_VERSIONS = ("workspace:", "file:", "link:", "portal:")
+SVELTE_LAYOUT = re.compile(r"\+layout(?:@.*)?\.svelte")
+TEXT_PAGES = (".mdx", ".md")
+FRAME_WORDS = tuple(word for word in LAYOUT_ROLES["page frame"] if word != "Page")
 DEPENDENCIES = ("dependencies", "devDependencies", "peerDependencies")
 
 
@@ -67,6 +73,7 @@ class Module:
     stars: list[str] = field(default_factory=list)
     listed: dict[str, str] = field(default_factory=dict)
     loaded: list[str] = field(default_factory=list)
+    effects: list[str] = field(default_factory=list)
     unread: bool = False
     code: str = ""
     used: set[str] = field(default_factory=set)
@@ -116,7 +123,9 @@ def read_imports(module: Module, code: str) -> str:
         module.listed.update({own: local for local, own in named_items(hit[1])})
         return ""
 
-    code = OTHER_IMPORT.sub("", IMPORT_CLAUSE.sub(imported, code))
+    code = IMPORT_CLAUSE.sub(imported, code)
+    module.effects = [spec for kind, spec in OTHER_IMPORT.findall(code) if not kind]
+    code = OTHER_IMPORT.sub("", code)
     return EXPORT_LIST.sub(listed, RE_EXPORT.sub(handed, code))
 
 
@@ -139,7 +148,9 @@ def read_module(text: str) -> Module:
     module.draws = any(
         tag[0].islower() and tag not in QUIET_TAGS and ":" not in tag for tag in tags
     )
-    components = {tag.partition(".")[0] for tag in tags if tag[0].isupper()}
+    components = {
+        tag.partition(".")[0] for tag in TAG.findall(code) if tag[0].isupper()
+    }
     known = module.bound.keys() | set(PLAIN_NAME.findall(code)) | {"Fragment"}
     module.unbound = components - known
     return module
@@ -155,8 +166,6 @@ class Project:
         layers: dict[str, dict[str, str]],
         exempt_files: set[str],
     ) -> None:
-        from ui_atomic import part_layer
-
         self.texts = texts
         self.packages = read_packages(texts)
         self.by_last: dict[str, list[tuple[str, str]]] = {}
@@ -164,20 +173,22 @@ class Project:
         self.provided: dict[str, dict[str, list[str]]] = {}
         self.parts: dict[str, list[str]] = {}
         self.templates: dict[str, set[str]] = {}
+        self.frames: dict[str, set[str]] = {}
         held = {
             name: text
             for name, text in texts.items()
             if inside(name, library) and name not in exempt_files
         }
+        self.template_files = {name for name in held if template_file(name)}
         for (language, part), files in component_files(parts_by_language(held)).items():
             for name in files if language == "web" else ():
                 self.parts.setdefault(part, []).append(name)
                 rows = layers.get(library_entry(name, library) or "", {})
-                layer = row_value(rows, part, name) or part_layer(
-                    name, part, texts[name]
-                )
-                if layer == "template":
+                derived = part_layer(name, part, texts[name])
+                if (row_value(rows, part, name) or derived) == "template":
                     self.templates.setdefault(name, set()).add(part)
+                    if derived != "template" or frame_part(name, part):
+                        self.frames.setdefault(name, set()).add(part)
         self.template_names = {
             part for held in self.templates.values() for part in held
         }
@@ -228,6 +239,8 @@ class Project:
     def files_of(self, name: str, spec: str, part: str) -> list[str] | None:
         """The held files that an import names; none for an outside package or an asset, and None when this reader cannot tell."""
         spec = spec.partition("?")[0]
+        if spec.endswith(TEXT_PAGES):
+            return None
         if PurePosixPath(spec).suffix in ASSETS or spec.startswith(OUTSIDE_SCHEMES):
             return []
         if spec.startswith("."):
@@ -244,25 +257,51 @@ class Project:
             if package in own.versions
         ]
         if package in ALWAYS_OUTSIDE or versions:
-            return None if any(v.startswith(LOCAL_VERSIONS) for v in versions) else []
+            local = any(v.startswith(LOCAL_VERSIONS) for v in versions)
+            return None if local or self.hidden_by_file(name, spec) else []
         tail = spec[2:] if spec.startswith(("@/", "~/")) else spec.lstrip("$#/")
         return self.by_tail(self.home(name), tail) or None
 
+    def hidden_by_file(self, name: str, spec: str) -> bool:
+        """Whether a file of this package can stand behind the name of an outside package, as a `baseUrl` allows."""
+        home = self.home(name)
+        own = (f"{home}{spec}", f"{home}src/{spec}")
+        return spec[0] != "$" and any(
+            "/" in spec or module_stem(file) in own for file in self.by_tail(home, spec)
+        )
+
     def usable(self, page: str) -> list[str]:
-        """The templates that this page can import: those of its own package, of one above it and of a package that it names."""
+        """The page templates that this page can import: those of its own package, of one above it and of a package that it names."""
         packages = self.packages_of(page)
         folders = {own.folder for own in packages} | {""}
         named = {word for own in packages[:1] for word in own.versions}
         folders |= {own.folder for own in self.packages.values() if own.name in named}
         found = {
             part
-            for name, parts in self.templates.items()
+            for name, parts in self.frames.items()
             if self.home(name) in folders
+            and not (page.endswith(NEXT_SUFFIXES) and name.endswith(FILE_PARTS))
             for part in parts
         }
         return sorted(
             found, key=lambda part: (_layout_role_of(part) != "page frame", part)
         )
+
+
+def in_template_folder(name: str) -> bool:
+    return any(p.lower() in ("template", "templates") for p in name.split("/")[:-1])
+
+
+def template_file(name: str) -> bool:
+    """Whether the path alone shows a template, so that a part in a form that the list of parts does not read still counts as one."""
+    stem = module_stem(name).rpartition("/")[2]
+    pascal = "".join(word[:1].upper() + word[1:] for word in re.split(r"[-_.]", stem))
+    return in_template_folder(name) or _layout_role_of(pascal) in TEMPLATE_ROLES
+
+
+def frame_part(name: str, part: str) -> bool:
+    """Whether a derived template is a frame for any page: `LoginPage` and `SidePanel` have the role of one only by the end of their name."""
+    return in_template_folder(name) or part == "Page" or part.endswith(FRAME_WORDS)
 
 
 def folders_of(name: str) -> list[str]:
@@ -292,6 +331,13 @@ def read_packages(texts: dict[str, str]) -> dict[str, Package]:
     return found
 
 
+def members_of(local: str, code: str) -> list[str]:
+    """The names read from a namespace import; `*` when the code also hands on the namespace itself."""
+    uses = re.findall(rf"(?<![\w$.]){re.escape(local)}\b(?:\s*\??\.\s*(\w+))?", code)
+    spread = re.search(rf"\.\.\.{re.escape(local)}\b", code)
+    return ["*"] if spread or "" in uses or not uses else uses
+
+
 class Walk:
     """What one page reaches. `open` turns true at a template and at a step that cannot be read: both end the walk with no finding."""
 
@@ -314,7 +360,9 @@ class Walk:
             return
         self.seen.add((name, part, shown))
         held = self.project.templates.get(name)
-        if held and (part in held or part in ("*", "default")):
+        if name in self.project.template_files or (
+            held and (part in held or part in ("*", "default"))
+        ):
             self.open = True
             return
         module = self.project.module(name)
@@ -376,11 +424,13 @@ class Walk:
                 visible = shown and local[0].isupper()
                 members = [part]
                 if part == "*":
-                    members = re.findall(rf"\b{re.escape(local)}\.(\w+)", module.code)
-                for member in dict.fromkeys(members or [part]):
+                    members = members_of(local, module.code)
+                for member in dict.fromkeys(members):
                     self.follow(name, spec, member, visible)
         for spec in module.loaded:
             self.follow(name, spec, "*", shown)
+        for spec in module.effects:
+            self.follow(name, spec, "*", False)
         for part in sorted(module.unbound):
             holders = self.project.parts.get(part, [])
             self.open |= not holders
@@ -444,8 +494,14 @@ def page_layouts(project: Project, root: Path, name: str) -> list[str] | None:
     if found is None or found[0] != "route":
         return None
     if name.endswith("/+page.svelte"):
-        above = [f"{folder}+layout.svelte" for folder in folders_of(name)]
-        return [layout for layout in above if layout in project.texts]
+        above = folders_of(name)
+        return [
+            layout
+            for layout in project.texts
+            if layout.endswith(".svelte")
+            and SVELTE_LAYOUT.fullmatch(layout.rpartition("/")[2])
+            and layout.rpartition("+")[0] in above
+        ]
     if name.endswith(".astro"):
         hidden = any(part.startswith("_") for part in name.split("/"))
         return None if hidden else []
