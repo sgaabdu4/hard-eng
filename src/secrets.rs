@@ -612,12 +612,19 @@ fn tar_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'stat
 // one, so they count as a member.
 fn zip_entries(bytes: &[u8], budget: &mut u64) -> Result<Option<Members>, &'static str> {
     const BROKEN: &str = "is a zip file that cannot be opened";
-    let is_zip = bytes.starts_with(b"PK\x03\x04") || ends_as_zip(bytes);
+    let is_whole = ends_as_zip(bytes);
+    let is_zip = bytes.starts_with(b"PK\x03\x04") || is_whole;
     let mut zip = match ZipArchive::new(Cursor::new(bytes)) {
         Ok(zip) if is_zip || !zip.is_empty() => zip,
         Err(_) if is_zip => return Err(BROKEN),
         _ => return Ok(None),
     };
+    if !is_whole {
+        return Err("holds bytes behind its end as a zip file");
+    }
+    if zip.has_duplicate_names() {
+        return Err("is a zip file with two members with one name");
+    }
     let before = usize::try_from(zip.offset()).ok();
     let before = before.and_then(|end| bytes.get(..end)).ok_or(BROKEN)?;
     let mut entries = Vec::new();
