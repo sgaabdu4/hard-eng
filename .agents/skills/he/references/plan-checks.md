@@ -44,6 +44,32 @@ The `E2E:` line may cite the CI run of the full suite instead of a local run: `E
 
 A run of another commit, a failed or unfinished run, or a skipped check is not proof. A run exists only after a push. So write the line with the focused test result, push, let CI finish, then replace the line in a commit that changes only plan files. A big change needs a `challenge` record for that commit before the next push; when the latest completed review of the branch is clean and only `PLAN.md` files changed since that reviewed commit, running `challenge` writes a carried clean record for HEAD directly without calling a reviewer model. The cite works only for a GitHub run; the check does not read any other link. Inside CI this check is skipped. A passing proof is saved in the git folder, so the next check does not ask GitHub again.
 
+## Dated real-service run
+
+A real-service run can be due on a later date, for example on a staging project that opens next week. The finished code can then go to a PR before the run. Write the due date at the end of the line, in this one form:
+
+`Real service: Required — <service>: <the calls that will run>, due <YYYY-MM-DD>`
+
+- Plan = `Status: Ready`, with `Result: Pending` and real `Evidence:` text in Verification. Every other row meets the Complete rules: ticked boxes, `Blockers: None`, E2E evidence, `Retro:` and `Delivery target:`.
+- Passes = at a push to a task branch, and in the CI run of a PR into `shipping.base`. The date must be today or later, in UTC. A plan that has step plans never passes by a date.
+- Refused = a line with no date, a past date or another date form, and any other open row. A local `check` that asks for Complete refuses the plan too. A push to the base branch, or a PR into any other branch such as a release, also refuses it. A merge queue and a merge train also refuse it.
+- Merge = `ship` refuses the branch at `ready`, `merge` and `delivered` until the run is done. Then write `Passed`, set the plan to Complete and push. When the first PR is already merged, make that change in a new PR; `delivered` then passes for the first one. The date never moves the run to after the merge ([HE-REAL-SERVICE-RUN](requirements.md#he-real-service-run)).
+- Review = a big change needs its `challenge` record before this push, as with a Complete plan.
+
+## Delivery target and later facts
+
+- `check --plan-stage Ready` without `--quick` prints a changed plan's target when it is `PR` and the shipping settings deliver with `Merge` or `Deploy`. The line refuses nothing. If the user asked for the merge, correct the target before the review.
+- Facts that arrive after the merge go in a comment on the merged PR. Examples are a deploy ID, a phone check and a store review. Open no PR that only adds them to the plan.
+
+## Cited proof in Usability lines
+
+The full local check reads the `Pass` lines under `Rules:` that the branch adds or changes in a Complete plan. It refuses a line that cites proof which is not there. Only these two forms are citations:
+
+- Capture = one path in backticks, with a folder and no space, that ends in a picture, PDF or video suffix. Example: `captures/home-390.png`. The file must exist under the repository root or the plan's folder, or at the branch point, as a file that the branch replaces does. A path that starts with `/` is a served address and no citation. The `No clutter` line names removed things, so a path there is no citation.
+- Look = `judged in the look run`. `by` or `from` can replace `in`, `record` can replace `run`, and one word can stand before `look`. A clean `look` record must back the current head and show a screen of this plan. The record names the plan (`look --plan <plan>`), or it read an image from a route on the `Surface:` line. With no route on that line, the record must name the plan.
+
+All other text keeps its result, so judge that evidence yourself. CI, the Stop hook, pre-push and `ship` do not check these citations.
+
 ## Baseline repair
 
 ```mermaid
