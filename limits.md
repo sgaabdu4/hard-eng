@@ -408,7 +408,9 @@ The others have limits:
 ## Dead code, copies and complexity
 
 - No check calls Fallow yet, and nothing works out the list of generated files. Until then a generated file is judged as any other one. The part for the risk score takes no such list, so its caller must leave these files out.
-- The risk score, which joins complexity and test cover, is not judged. It needs the cover of the tests.
+- No check calls the risk score yet. The caller must give the cover of whole test runs. A file that is not in the cover counts as loaded by no test, so a package whose tests did not run must stay out of the judged files.
+- The risk score is no longer the one of Fallow in one case: a function value that is made and never called has no tested line. Fallow counts its first line.
+- A one-line function of complexity 5 or more is a finding also when a test calls it, because the report of Bun gives lines and no calls.
 - React Doctor is not used. Forty rules of the lint take over a part of its findings. A React fault that only React Doctor names gets no answer.
 - Fallow judges with its own limits for complexity and copies, and a project cannot change them.
 - The texts `fallow-ignore` and `@expected-unused` are findings in a string too, not only in a comment.

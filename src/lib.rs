@@ -54,6 +54,7 @@ pub mod review;
 pub mod review_lines;
 pub mod review_run;
 pub mod rule_words;
+pub mod risk;
 pub mod rules;
 pub mod screen;
 pub mod screen_page;
