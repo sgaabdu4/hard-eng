@@ -207,7 +207,7 @@ fn a_job_that_shows_no_deploy_is_not_refused() {
     let usual = "concurrency: {group: \"ci-${{ github.ref }}\", cancel-in-progress: true}\n";
     let tests = "    steps: [{run: npm test}]\n";
     assert_eq!(ask("pull_request", "", tests), [MAYBE]);
-    assert_eq!(ask("pull_request", usual, tests), [MAYBE_STOPS, MAYBE]);
+    assert_eq!(ask("pull_request", usual, tests), [MAYBE_STOPS]);
     assert_eq!(
         ask(DEVELOP, "", "    steps: [{run: terraform plan}]\n"),
         [MAYBE]
@@ -217,6 +217,17 @@ fn a_job_that_shows_no_deploy_is_not_refused() {
         [MIX]
     );
     assert_eq!(ask(DEVELOP, "", "    name: Deploy\n"), [MIX]);
+    for usual in [
+        "{run: uv sync --frozen}, {run: uv run pytest}",
+        "{run: cargo test --release}",
+        "{uses: azure/setup-helm@v4}, {run: helm lint chart}",
+        "{run: dotnet publish -o out}, {run: dotnet test}",
+        "{name: Check the deployment settings, run: npm test}",
+        "{run: npx prisma db push}",
+    ] {
+        let steps = format!("    steps: [{usual}]\n");
+        assert_eq!(ask("pull_request", "", &steps), [MAYBE], "{usual}");
+    }
     let secrets = |steps: &str| {
         let text = format!(
             "on: {DEVELOP}\njobs:\n  checks:\n    environment: {{name: staging, deployment: false}}\n    steps: [{{run: {steps}}}]\n"
@@ -232,7 +243,7 @@ fn a_step_that_deploys_counts_in_the_runs_that_reach_it() {
     let text = "on: {push: {branches: [develop]}, pull_request: {}}\nconcurrency: {group: \"${{ github.event_name }}\", cancel-in-progress: \"${{ github.event_name == 'pull_request' }}\"}\njobs:\n  checks:\n    environment: staging\n    steps: [{run: npm test}, {run: ./deploy.sh, if: \"github.event_name == 'push'\"}]\n";
     assert_eq!(said(&[(WORKFLOW, text)], None), [""; 0]);
     let hidden = text.replace("github.event_name == 'push'", "vars.DEPLOY");
-    assert_eq!(said(&[(WORKFLOW, &hidden)], None), [MAYBE_STOPS, MAYBE]);
+    assert_eq!(said(&[(WORKFLOW, &hidden)], None), [MAYBE_STOPS]);
 }
 
 #[test]
