@@ -150,7 +150,9 @@ def plans_reference_problem(
             word, meant = _unread_brace(text, unnamed)
             if word and reference_problem(text, meant, body, unchanged_note):
                 partly = [
-                    path for path in _written_out(word)[1][0][1] if path in visible
+                    path
+                    for path in _written_out(word)[1][0][1]
+                    if path.lstrip("([\"'").rstrip(")]\"'.,:;") in visible
                 ]
                 missed = f"does not name the changed file `{meant[0]}`"
                 found.append(
