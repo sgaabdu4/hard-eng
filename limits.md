@@ -366,6 +366,7 @@ The others have limits:
 - A guess that is written as a fact, a task that ends before what the person asked for, and work that stops while other work is open are not found: no field of the client says it.
 - A promised check is accepted when anything is set to wake the session, also for another purpose or earlier in the session.
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart app. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away, such as a root `package.json` without `workspaces` in a Dart app, blocks once in a session.
+- A test counts the Git programs that each hook starts, in a clone and in a linked worktree. It does not count opened files or the time, and no command measures a hook of two versions against each other.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
 
 ## Questions and answers
