@@ -753,30 +753,70 @@ def match_test_title(
     return None
 
 
+def _call_end(text: str, pos: int, *, is_dart: bool) -> int | None:
+    """The end of the JS/TS or Dart call whose arguments go on at `pos`; None when a bracket, string or comment in it does not close."""
+    pairs, waits = {"(": ")", "[": "]", "{": "}"}, [")"]
+    while pos < len(text):
+        char, wanted = text[pos], waits[-1]
+        if wanted[0] in "\"'`":
+            if text.startswith(wanted, pos):
+                waits.pop()
+                pos += len(wanted)
+            elif text.startswith("${", pos) and (is_dart or wanted == "`"):
+                waits.append("}")
+                pos += 2
+            elif char == "\n" and wanted in ("'", '"'):
+                return None
+            else:
+                pos += 2 if char == "\\" else 1
+        elif text.startswith(("//", "/*"), pos):
+            pos = _skip_ws(text, pos)
+        elif char in "\"'`":
+            mark = char * 3 if is_dart and text.startswith(char * 3, pos) else char
+            raw = is_dart and re.search(r"(?<!\w)r$", text[max(0, pos - 2) : pos])
+            pos += len(mark)
+            if not raw:
+                waits.append(mark)
+                continue
+            end = text.find(mark, pos)
+            if end < 0 or (len(mark) == 1 and "\n" in text[pos:end]):
+                return None
+            pos = end + len(mark)
+        else:
+            pos += 1
+            if char in pairs:
+                waits.append(pairs[char])
+            elif char in ")]}":
+                if char != waits.pop():
+                    return None
+                if not waits:
+                    return pos
+    return None
+
+
 def _title_test_lines(text: str, name: str, *, is_dart: bool) -> list[str]:
-    """The lines from the one JS/TS or Dart test titled `name` to the next test or the end of its group; empty when not exactly one has that title."""
+    """The lines of the call that is the one JS/TS or Dart test titled `name`, from its first word to its closing parenthesis; empty when not exactly one has that title or its end is not found."""
     calls = DART_GROUPS if is_dart else JS_GROUPS
     groups, leaf = grouped_name(name) or ((), name)
     spans = [
-        (span, table)
-        for held, title, _, span, table in _extract_declarations(text, calls)
+        span
+        for held, title, _, span, _ in _extract_declarations(text, calls)
         if title == name
         or (groups and title == leaf and ends_with_groups(held, groups))
     ]
     if len(spans) != 1:
         return []
-    (start, title_end), table = spans[0]
+    title_at, title_end = spans[0]
     scanned = text if is_dart else _mask_js_regex(text)
-    depth, end = 0, len(text)
-    for token in TITLE_TOKENS[calls].finditer(scanned, title_end):
-        brace = token.group(1)
-        depth += {"{": 1, "}": -1}.get(brace or "", 0)
-        if depth < 0 or (depth == 0 and token.group(2)):
-            end = token.start()
-            break
-    first = text.rfind("\n", 0, start) + 1
-    lines = [line.strip() for line in text[first:end].splitlines()]
-    return [table or "", *(line for line in lines if line)]
+    end = _call_end(scanned, title_end, is_dart=is_dart)
+    for token in TITLE_TOKENS[calls].finditer(scanned, 0, title_at):
+        if end is None or not token.group(2):
+            continue
+        parsed = _parse_decl_title(text, scanned, token.end(), token.group(3) or "")
+        if parsed is not None and parsed[2] == title_at:
+            lines = [line.strip() for line in text[token.start() : end].splitlines()]
+            return [line for line in lines if line]
+    return []
 
 
 def holds_test(path: str, text: str | None, node: str) -> bool:
