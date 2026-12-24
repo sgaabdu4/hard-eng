@@ -549,6 +549,147 @@ fn a_dart_app_that_owes_no_secret_job_gets_the_whole_scan() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_merge_of_the_default_branch_adds_none_of_its_lines() -> Fine {
+    let mut project = plain("push-merged-main")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    project.commit("README.md", "# Shop\n\nOne.\n")?;
+    git(&project.root, &["switch", "-q", "main"])?;
+    project.commit("src/old.py", PLANTED)?;
+    git(&project.root, &["push", "-q", "origin", "main"])?;
+    git(&project.root, &["switch", "-q", "feature"])?;
+    git(&project.root, &["merge", "-q", "--no-edit", "main"])?;
+    has(&project.push("proto/x")?, true, &[]);
+
+    // Each branch merges the other one, so two commits are the nearest shared ones.
+    git(&project.root, &["switch", "-q", "-c", "left", "main"])?;
+    project.commit("docs/left.md", "Left.\n")?;
+    git(&project.root, &["switch", "-q", "-c", "right", "main"])?;
+    project.commit("docs/right.md", "Right.\n")?;
+    git(&project.root, &["switch", "-q", "main"])?;
+    git(
+        &project.root,
+        &["merge", "-q", "--no-ff", "--no-edit", "left"],
+    )?;
+    git(
+        &project.root,
+        &["merge", "-q", "--no-ff", "--no-edit", "right"],
+    )?;
+    git(&project.root, &["push", "-q", "origin", "main"])?;
+    git(&project.root, &["switch", "-q", "left"])?;
+    git(
+        &project.root,
+        &["merge", "-q", "--no-ff", "--no-edit", "right"],
+    )?;
+    git(&project.root, &["branch", "-q", "-f", "main", "main~1"])?;
+    project.commit("docs/more.md", "More.\n")?;
+    has(&project.push("left")?, true, &["only documents changed"]);
+    Ok(())
+}
+
+#[test]
+fn a_checkout_without_the_shared_commit_is_told_to_fetch_it() -> Fine {
+    let mut project = plain("push-shallow")?;
+    project.publish_main()?;
+    project.commit("README.md", "# Shop\n\nOne.\n")?;
+    project.commit("README.md", "# Shop\n\nTwo.\n")?;
+    git(&project.root, &["push", "-q", "origin", "feature"])?;
+    git(&project.root, &["switch", "-q", "main"])?;
+    project.commit("src/app.py", "def price():\n    return 3\n")?;
+    git(&project.root, &["push", "-q", "origin", "main"])?;
+    let root = project.root.with_file_name("shallow");
+    let url = format!(
+        "file://{}",
+        project.root.with_file_name("origin.git").display()
+    );
+    let to = hard_eng::git::path_text(&root)?;
+    let clone = [
+        "clone",
+        "-q",
+        "--depth",
+        "1",
+        "--no-single-branch",
+        &url,
+        to,
+    ];
+    git(&project.root, &clone)?;
+    git(&root, &["switch", "-q", "feature"])?;
+    let shallow = Project(Repo {
+        root,
+        records: project.records.clone(),
+        xdg: project.xdg.clone(),
+        base: project.base.clone(),
+    });
+    has(&shallow.push("feature")?, false, &["git fetch --unshallow"]);
+    Ok(())
+}
+
+#[test]
+fn a_result_for_another_commit_of_the_same_base_counts() -> Fine {
+    let mut project = plain("push-same-base")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    git(&project.root, &["switch", "-q", "-c", "ahead", "main"])?;
+    project.0.base = project.commit("README.md", "# Shop\n\nAhead.\n")?;
+    git(&project.root, &["switch", "-q", "feature"])?;
+    project.commit("src/app.py", "def price():\n    return 2\n")?;
+    project.passed("check")?;
+    has(&project.push("feature")?, true, &["stored pass"]);
+    Ok(())
+}
+
+#[test]
+fn a_secret_that_another_text_of_the_same_line_replaces_is_refused() -> Fine {
+    let mut project = plain("push-replaced-secret")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    project.commit("src/key.py", PLANTED)?;
+    project.commit("src/key.py", "token = load()\n")?;
+    project.passed("check")?;
+    has(&project.push("feature")?, false, &["src/key.py:1"]);
+    Ok(())
+}
+
+#[test]
+fn a_change_that_no_test_can_reach_passes_with_its_stored_results() -> Fine {
+    let (project, _) = workspace("push-no-test-run")?;
+    write(
+        &project.root,
+        "tool/notes.ts",
+        "export type Note = string;\n",
+    )?;
+    project.commit_all("a type")?;
+    project.passed("check")?;
+    project.passed("verify")?;
+    has(&project.push("feature")?, true, &["stored pass"]);
+    Ok(())
+}
+
+#[test]
+fn a_commit_for_two_branches_is_judged_one_time_and_each_name_by_its_rules() -> Fine {
+    let mut project = plain("push-two-names")?;
+    project.compiled_rules()?;
+    project.publish_main()?;
+    let head = project.commit("src/app.py", "def price():\n    return 2\n")?;
+    let line = |name: &str| format!("HEAD {head} refs/heads/{name} {NONE}\n");
+    let both = format!("{}{}", line("proto/a"), line("feature"));
+    has(&project.push_lines(&both)?, false, &["feature: refused"]);
+    let both = format!("{}{}", line("proto/a"), line("proto/b"));
+    let same = "proto/b: pass, the same commit as proto/a";
+    has(&project.push_lines(&both)?, true, &[same]);
+    Ok(())
+}
+
+#[test]
+fn a_branch_without_the_project_folder_is_refused_with_the_step() -> Fine {
+    let mut project = plain("push-no-folder")?;
+    project.publish_main()?;
+    let told = ["project folder site", "Next step"];
+    has(&push_of_site(&project)?, false, &told);
+    Ok(())
+}
+
 const MARK: &str = "# hard-eng pre-push";
 
 fn program_on_path() -> Result<String, Box<dyn Error>> {
@@ -796,6 +937,19 @@ fn a_hooks_folder_that_git_ignores_is_told() -> Fine {
 }
 
 #[test]
+fn a_project_folder_that_git_ignores_gets_no_hook() -> Fine {
+    let project = plain("push-install-ignored-project")?;
+    project.commit(".gitignore", "site/\n")?;
+    write(&project.root, "site/app.py", "def price():\n    return 1\n")?;
+    let program = env!("CARGO_BIN_EXE_hard-eng");
+    let words = ["install", "--root", "site"];
+    let out = project.command(program)?.args(words).output()?;
+    has(&out, true, &[]);
+    assert!(!project.root.join(".git/hooks/pre-push").exists());
+    Ok(())
+}
+
+#[test]
 fn install_never_writes_the_hook_through_a_link() -> Fine {
     let linked_file = plain("push-install-link")?;
     linked_file.hooks_path(".githooks")?;
@@ -813,7 +967,11 @@ fn install_never_writes_the_hook_through_a_link() -> Fine {
         linked_folder.root.join(".githooks"),
     )?;
     for project in [&linked_file, &linked_folder] {
-        has(&project.install()?, false, &["symbolic link"]);
+        has(
+            &project.install()?,
+            false,
+            &["is a symbolic link. Install never writes through a link"],
+        );
         assert!(!project.root.join("AGENTS.md").exists());
     }
     assert_eq!(linked_file.read("../elsewhere")?, "#!/bin/sh\n");
