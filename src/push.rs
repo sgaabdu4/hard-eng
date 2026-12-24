@@ -1,5 +1,5 @@
 //! What the pre-push hook of Git runs. No test, lint or install starts here: each pushed branch is
-//! judged from the records of `check` and `verify`, or by the secret scan alone.
+//! judged from the records of `check` and `verify` with a secret scan of its history, or by the scan alone.
 
 use crate::git::{self, Added, AddedLine, MergeBaseError, TreeHasher, shell_word};
 use crate::jobs::{self, Expected};
@@ -350,7 +350,41 @@ impl Push<'_> {
         words: &str,
     ) -> Result<Summary, CheckError> {
         let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-push").map_err(io)?;
-        let pushed = Pushed::write(&self.top, base, commit, folder.path())?;
+        let steps = Step::of(&self.top, base, commit)?;
+        let whole = Step::whole(base, commit);
+        let read = steps.iter().chain([&whole]);
+        let pushed = Pushed::write(folder.path(), written(&self.top, read)?)?;
+        self.judged_by_scan(branch, folder.path(), &pushed, words)
+    }
+
+    /// The scan of what the commits wrote and `HEAD` no longer adds. The stored pass of the secret
+    /// job covers the rest.
+    fn history(
+        &self,
+        branch: &Branch<'_>,
+        base: &Base,
+        commit: &str,
+        words: &str,
+    ) -> Result<Summary, CheckError> {
+        let steps = Step::of(&self.top, base, commit)?;
+        if matches!(steps.as_slice(), [] | [_]) {
+            return Ok(branch.passed(words));
+        }
+        let judged = written(&self.top, [&Step::whole(base, commit)])?;
+        let mut versions = written(&self.top, &steps)?;
+        versions.retain(|version| !judged.iter().any(|whole| whole.holds(version)));
+        let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-push").map_err(io)?;
+        let pushed = Pushed::write(folder.path(), versions)?;
+        self.judged_by_scan(branch, folder.path(), &pushed, words)
+    }
+
+    fn judged_by_scan(
+        &self,
+        branch: &Branch<'_>,
+        folder: &Path,
+        pushed: &Pushed,
+        words: &str,
+    ) -> Result<Summary, CheckError> {
         if pushed.added.lines.is_empty() && pushed.added.unknown.is_empty() {
             return Ok(branch.passed(words));
         }
@@ -363,7 +397,7 @@ impl Push<'_> {
                 )));
             }
         };
-        let (outcome, _) = scanner.scan(&self.full, folder.path(), &pushed.added)?;
+        let (outcome, _) = scanner.scan(&self.full, folder, &pushed.added)?;
         Ok(match outcome {
             Outcome::Pass => branch.passed(words),
             Outcome::Invalid(why) => branch.refused(&format!(
@@ -429,7 +463,8 @@ impl Push<'_> {
             .filter(|line| line.state != owed::State::Passed)
             .collect();
         if open.is_empty() {
-            return Ok(branch.passed(&format!("{} jobs have a stored pass", lines.len())));
+            let words = format!("{} jobs have a stored pass", lines.len());
+            return self.history(branch, base, commit, &words);
         }
         let mut commands: Vec<String> = Vec::new();
         for line in &open {
@@ -606,42 +641,113 @@ struct Version {
     lines: Option<BTreeMap<u32, String>>,
 }
 
-impl Pushed {
-    /// Each commit is compared with its parent, so a secret that a later commit removes is found too.
-    fn write(top: &Path, base: &Base, head: &str, folder: &Path) -> Result<Self, CheckError> {
+impl Version {
+    /// A scan of this version read each line that the other one adds.
+    fn holds(&self, other: &Version) -> bool {
+        self.path == other.path
+            && self.bytes == other.bytes
+            && match (&self.lines, &other.lines) {
+                (None, _) => true,
+                (Some(_), None) => false,
+                (Some(all), Some(some)) => some.keys().all(|line| all.contains_key(line)),
+            }
+    }
+}
+
+/// A commit, and what its files are compared with.
+struct Step {
+    from: Vec<String>,
+    commit: String,
+}
+
+impl Step {
+    fn whole(base: &Base, head: &str) -> Self {
+        Self {
+            from: vec![base.id.clone()],
+            commit: head.to_owned(),
+        }
+    }
+
+    /// Each commit since the base against its parents, so a secret that a later commit removes is found.
+    fn of(top: &Path, base: &Base, head: &str) -> Result<Vec<Self>, CheckError> {
         let empty = git::compared(top, git::EMPTY_TREE)?.from;
-        let mut steps = Vec::new();
-        for (commit, parents) in git::commits(top, base.commit.as_deref(), head)? {
-            match parents.as_slice() {
-                [] => steps.push((empty.clone(), commit)),
-                [parent] => steps.push((parent.clone(), commit)),
-                _ => {}
+        let commits = git::commits(top, base.commit.as_deref(), head)?;
+        let step = |(commit, mut from): (String, Vec<String>)| {
+            if from.is_empty() {
+                from.push(empty.clone());
+            }
+            Self { from, commit }
+        };
+        Ok(commits.into_iter().map(step).collect())
+    }
+
+    /// The files that the commit writes. Of a merge, the lines that no parent holds.
+    fn written(&self, top: &Path) -> Result<Vec<Version>, CheckError> {
+        let mut parents = self.from.iter();
+        let mut versions: Vec<Version> = Vec::new();
+        if let Some(first) = parents.next() {
+            for file in git::written_between(top, first, &self.commit)? {
+                versions.push(Version {
+                    commit: self.commit.clone(),
+                    path: file.path,
+                    bytes: file.bytes,
+                    lines: file.lines.map(|lines| lines.into_iter().collect()),
+                });
             }
         }
-        steps.push((base.id.clone(), head.to_owned()));
-        let mut versions: Vec<Version> = Vec::new();
-        let mut known: BTreeMap<(String, String), usize> = BTreeMap::new();
-        for (from, commit) in steps {
-            for file in git::written_between(top, &from, &commit)? {
-                let lines = file.lines.map(|lines| lines.into_iter().collect());
-                let id = (file.path.clone(), sha256_hex(&file.bytes));
-                match known.get(&id).and_then(|at| versions.get_mut(*at)) {
-                    Some(old) => match (&mut old.lines, lines) {
-                        (Some(old), Some(more)) => old.extend::<BTreeMap<u32, String>>(more),
-                        (old, _) => *old = None,
-                    },
-                    None => {
-                        known.insert(id, versions.len());
-                        versions.push(Version {
-                            commit: commit.clone(),
-                            path: file.path,
-                            bytes: file.bytes,
-                            lines,
-                        });
+        for parent in parents {
+            let mut others: BTreeMap<String, Option<BTreeSet<u32>>> =
+                git::written_between(top, parent, &self.commit)?
+                    .into_iter()
+                    .map(|file| {
+                        let lines = file.lines;
+                        let numbers = lines.map(|all| all.into_iter().map(|one| one.0).collect());
+                        (file.path, numbers)
+                    })
+                    .collect();
+            versions.retain_mut(|version| match others.remove(&version.path) {
+                None => false,
+                Some(None) => true,
+                Some(Some(other)) => match &mut version.lines {
+                    Some(lines) => {
+                        lines.retain(|line, _| other.contains(line));
+                        !lines.is_empty()
                     }
+                    None => true,
+                },
+            });
+        }
+        Ok(versions)
+    }
+}
+
+/// The versions of the files that the steps write, each one time.
+fn written<'a>(
+    top: &Path,
+    steps: impl IntoIterator<Item = &'a Step>,
+) -> Result<Vec<Version>, CheckError> {
+    let mut versions: Vec<Version> = Vec::new();
+    let mut known: BTreeMap<(String, String), usize> = BTreeMap::new();
+    for step in steps {
+        for version in step.written(top)? {
+            let id = (version.path.clone(), sha256_hex(&version.bytes));
+            match known.get(&id).and_then(|at| versions.get_mut(*at)) {
+                Some(old) => match (&mut old.lines, version.lines) {
+                    (Some(old), Some(more)) => old.extend(more),
+                    (old, _) => *old = None,
+                },
+                None => {
+                    known.insert(id, versions.len());
+                    versions.push(version);
                 }
             }
         }
+    }
+    Ok(versions)
+}
+
+impl Pushed {
+    fn write(folder: &Path, versions: Vec<Version>) -> Result<Self, CheckError> {
         let mut pushed = Pushed {
             added: Added {
                 lines: Vec::new(),
