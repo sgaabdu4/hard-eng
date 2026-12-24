@@ -1,3 +1,4 @@
+use crate::forms::is_digest;
 use crate::screen::{
     CaptureFacts, Cause, Check, Facts, Fault, Judged, New, Screens, is_route, judge,
 };
@@ -5,7 +6,8 @@ use crate::screen_page::{
     AUDIT_TAGS, Answers, Asked, Audit, Capture, SETTLE_SCRIPT, Unread, capture, done,
 };
 use crate::screen_state::{BadState, Reader, States, Step};
-use crate::screen_store::{Kept, KeptApp, Shown};
+use crate::screen_store::{Kept, KeptApp, Shown, Sources};
+use crate::store::{self, Store};
 use crate::tools;
 use crate::work::tool_command;
 use std::collections::{BTreeMap, BTreeSet};
@@ -17,7 +19,7 @@ use std::sync::mpsc;
 use std::time::Duration;
 use url::{Host, Url};
 
-pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... --width <pixels> [--width <pixels>]... [--browser <file>]
+pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... --width <pixels> [--width <pixels>]... [--browser <file>] [--base-digest <64 hex> --head-digest <64 hex>]
   after a --route: --state <name> with its steps: --click <element> | --hover <element> | --press <key> | --fill <element> <text>";
 const NOT_JUDGED: &str =
     "Nothing was judged, so no screen passed. Fix each line above and run the same command again.";
@@ -50,6 +52,7 @@ pub enum BadWord {
     Twice(&'static str),
     Address(App),
     SamePort,
+    Digest(App),
     Route(usize),
     Width(usize),
     State(BadState),
@@ -69,6 +72,11 @@ impl fmt::Display for BadWord {
             ),
             BadWord::SamePort => out.write_str(
                 "--base and --head have the same port, so the head would be compared with itself",
+            ),
+            BadWord::Digest(app) => write!(
+                out,
+                "--{}-digest must be 64 characters from 0 to 9 and a to f",
+                app.word()
             ),
             BadWord::Route(at) => write!(
                 out,
@@ -116,6 +124,7 @@ pub struct Plan {
     states: States,
     widths: BTreeSet<u32>,
     browser: Option<PathBuf>,
+    digests: Option<[String; 2]>,
 }
 
 impl Plan {
@@ -123,6 +132,7 @@ impl Plan {
         let mut bad = Vec::new();
         let (mut base, mut head, mut browser) = (Vec::new(), Vec::new(), Vec::new());
         let (mut routes, mut widths) = (Vec::new(), Vec::new());
+        let (mut base_digest, mut head_digest) = (Vec::new(), Vec::new());
         let mut states = Reader::default();
         let mut rest = words.iter();
         while let Some(word) = rest.next() {
@@ -161,6 +171,8 @@ impl Plan {
                 "--route" => ("--route", &mut routes),
                 "--width" => ("--width", &mut widths),
                 "--browser" => ("--browser", &mut browser),
+                "--base-digest" => ("--base-digest", &mut base_digest),
+                "--head-digest" => ("--head-digest", &mut head_digest),
                 _ => {
                     bad.push(BadWord::Flag);
                     continue;
@@ -176,14 +188,17 @@ impl Plan {
                 None => bad.push(BadWord::NoValue(flag)),
             }
         }
-        for (flag, values, is_one) in [
-            ("--base", &base, true),
-            ("--head", &head, true),
-            ("--route", &routes, false),
-            ("--width", &widths, false),
-            ("--browser", &browser, true),
+        let is_kept = !base_digest.is_empty() || !head_digest.is_empty();
+        for (flag, values, is_one, is_needed) in [
+            ("--base", &base, true, true),
+            ("--head", &head, true, true),
+            ("--route", &routes, false, true),
+            ("--width", &widths, false, true),
+            ("--browser", &browser, true, is_kept),
+            ("--base-digest", &base_digest, true, is_kept),
+            ("--head-digest", &head_digest, true, is_kept),
         ] {
-            if values.is_empty() && flag != "--browser" && !bad.contains(&BadWord::NoValue(flag)) {
+            if values.is_empty() && is_needed && !bad.contains(&BadWord::NoValue(flag)) {
                 bad.push(BadWord::Missing(flag));
             }
             let different: BTreeSet<&&str> = values.iter().collect();
@@ -205,6 +220,11 @@ impl Plan {
             && base == head
         {
             bad.push(BadWord::SamePort);
+        }
+        for (app, digests) in [(App::Base, &base_digest), (App::Head, &head_digest)] {
+            if !digests.iter().all(|digest| is_digest(digest)) {
+                bad.push(BadWord::Digest(app));
+            }
         }
         for (at, route) in routes.iter().enumerate() {
             if !is_route(route) {
@@ -232,6 +252,10 @@ impl Plan {
                 states,
                 widths: read,
                 browser: browser.first().map(PathBuf::from),
+                digests: match (&base_digest[..], &head_digest[..]) {
+                    ([base], [head]) => Some([base, head].map(|digest| (*digest).into())),
+                    _ => None,
+                },
             }),
             _ => {
                 bad.sort_unstable();
@@ -630,18 +654,44 @@ pub fn new_line(new: &New) -> String {
     )
 }
 
-fn browser_tool() -> Result<PathBuf, tools::ToolsError> {
-    const NAME: &str = "agent-browser";
-    let platform = tools::platform().ok_or_else(|| tools::ToolsError::NoPlatform {
-        tool: NAME.into(),
-        platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
-    })?;
-    tools::binary_path(
-        &tools::embedded_lock()?,
-        NAME,
-        platform,
-        &tools::data_dir_from_env()?,
-    )
+const TOOL: &str = "agent-browser";
+
+struct Installed {
+    lock: tools::Lock,
+    platform: &'static str,
+    data: PathBuf,
+}
+
+impl Installed {
+    fn find() -> Result<Self, tools::ToolsError> {
+        let platform = tools::platform().ok_or_else(|| tools::ToolsError::NoPlatform {
+            tool: TOOL.into(),
+            platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
+        })?;
+        Ok(Self {
+            lock: tools::embedded_lock()?,
+            platform,
+            data: tools::data_dir_from_env()?,
+        })
+    }
+
+    fn path(&self) -> Result<PathBuf, tools::ToolsError> {
+        tools::binary_path(&self.lock, TOOL, self.platform, &self.data)
+    }
+
+    fn sources(&self, plan: &Plan) -> Option<Result<Sources, tools::ToolsError>> {
+        let [base, head] = plan.digests.clone()?;
+        let folder = plan.browser.as_deref()?.parent()?;
+        let read = || {
+            Ok(Sources {
+                base,
+                head,
+                tool: tools::pin(&self.lock, TOOL, self.platform)?.content_sha256,
+                browser: tools::content_hash(folder)?,
+            })
+        };
+        Some(read())
+    }
 }
 
 pub fn command(words: &[&str]) -> ExitCode {
@@ -655,14 +705,24 @@ pub fn command(words: &[&str]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let tool = match browser_tool() {
-        Ok(tool) => tool,
+    let found = Installed::find().and_then(|installed| Ok((installed.path()?, installed)));
+    let (tool, installed) = match found {
+        Ok(found) => found,
         Err(error) => {
             eprintln!("hard-eng: {error}\n{NOT_JUDGED}");
             return ExitCode::FAILURE;
         }
     };
-    match run(&plan, &tool, None) {
+    let store = Store::new(store::results(&installed.data));
+    let kept = match installed.sources(&plan) {
+        Some(Ok(sources)) => Kept::new(&store, sources),
+        Some(Err(error)) => {
+            println!("screen store: not used ({error})");
+            None
+        }
+        None => None,
+    };
+    match run(&plan, &tool, kept.as_ref()) {
         Ok(judged) => report(&plan, &judged),
         Err(stopped) => {
             for line in stopped.lines() {
