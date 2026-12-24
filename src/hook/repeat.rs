@@ -5,7 +5,7 @@ use crate::approval::now;
 use crate::learn::Report;
 use crate::learn_store::{self, Book};
 use crate::{blocked_write, forms, git};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::PoisonError;
 use std::time::Duration;
 
@@ -65,10 +65,15 @@ pub(crate) fn base(root: &Path) -> Result<String, String> {
     }
 }
 
+/// The project folder that a turn end started in `folder` would check.
+pub(crate) fn project_folder(folder: &Path) -> Option<PathBuf> {
+    super::nearest(&[super::real(folder).ok()?]).ok()
+}
+
 /// A pass ends the open counts of the project on this branch.
 pub(super) fn passed(root: &Path) {
     let clear = || -> Option<()> {
-        learn_store::has_open_count(root).then_some(())?;
+        learn_store::a_pass_changes(root).then_some(())?;
         let book = Book::of(root).ok()??;
         let _lock = book.lock(WAIT)?;
         let mut record = book.read().ok()?;

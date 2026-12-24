@@ -6,6 +6,7 @@ use crate::hook::repeat;
 use crate::learn::{Answer, Escaped};
 use crate::learn_store::Book;
 use crate::{blocked_write, check, git, jobs, rules};
+use std::borrow::Cow;
 use std::path::{Component, Path};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -143,7 +144,7 @@ fn tell(root: &Path) -> Result<(String, u8), String> {
     let is_open = record.is_open();
     if is_open {
         lines.push(format!(
-            "Next step: for each cause with 2 or more sightings and no answer, run: {ANSWER}"
+            "Next step: for each cause with 2 or more sightings and no answer, and for each whose question is back, run: {ANSWER}"
         ));
     }
     let text = lines.into_iter().map(|line| line + "\n").collect();
@@ -186,17 +187,15 @@ fn answer(root: &Path, id: &str, texts: [&str; 3]) -> Result<(String, u8), Strin
     let answer = Answer {
         at: now(),
         open: 0,
+        passed: false,
         assumed: assumed.to_owned(),
         seen: seen.to_owned(),
         result: result.to_owned(),
     };
     let Some(what) = record.answer(id, answer) else {
-        let known = match record.known() {
-            known if known.is_empty() => "none".to_owned(),
-            known => known.join(", "),
-        };
         return Err(format!(
-            "no cause of this branch has the id {id:?}. The known causes: {known}. Next step: run `hard-eng learn`."
+            "no cause of this branch has the id {id:?}. The known causes: {}. Next step: run `hard-eng learn`.",
+            record.known()
         ));
     };
     book.save(record)?;
@@ -224,10 +223,25 @@ fn inside<'a>(flag: &str, mut path: &'a str) -> Result<&'a str, String> {
     Ok(path)
 }
 
+/// The report names a lint rule with its plugin, as `eslint(no-debugger)`, and the settings name it `no-debugger`.
+fn pinned(name: &str) -> Cow<'_, str> {
+    let shown = name.strip_suffix(')').and_then(|name| name.split_once('('));
+    let Some((plugin, rule)) = shown else {
+        return Cow::Borrowed(name);
+    };
+    match plugin {
+        "eslint" => Cow::Borrowed(rule),
+        "jsx-a11y" => format!("jsx_a11y/{rule}").into(),
+        "next" => format!("nextjs/{rule}").into(),
+        "react-hooks" => format!("react/{rule}").into(),
+        plugin => format!("{plugin}/{rule}").into(),
+    }
+}
+
 fn is_rule(name: &str) -> Result<bool, String> {
     let settings: serde_json::Value = serde_json::from_str(check::LINT_SETTINGS)
         .map_err(|error| format!("the pinned lint rules are not JSON: {error}"))?;
-    if settings["rules"].get(name).is_some() {
+    if settings["rules"].get(pinned(name).as_ref()).is_some() {
         return Ok(true);
     }
     Ok(rules::Engine::embedded()?.ids().contains(name))
@@ -270,6 +284,16 @@ fn escaped(root: &Path, fault: &Fault<'_>) -> Result<(String, u8), String> {
         ));
     }
     let file = inside("--file", file)?;
+    let now_by = now_by.strip_prefix("./").unwrap_or(now_by);
+    if Path::new(now_by) == Path::new(file) {
+        return Err("--now-by is the file of --file, and the faulty file cannot be what finds its fault. Next step: give the new test file or rule.".into());
+    }
+    let root = &repeat::project_folder(root).ok_or_else(|| {
+        format!(
+            "{} is in no project of Hard Eng. Next step: run the same command with `--root <project folder>`.",
+            git::shown(root)
+        )
+    })?;
     let Some(book) = book(root)? else {
         return Err(
             "nothing is stored for a detached HEAD. Next step: switch to the branch of the repair."
@@ -278,17 +302,17 @@ fn escaped(root: &Path, fault: &Fault<'_>) -> Result<(String, u8), String> {
     };
     let base = repeat::base(root)?;
     let changes = git::changes(root, &base).map_err(|error| error.0)?;
-    if !root.join(file).is_file() && !changes.iter().any(|one| one.path == file) {
+    let on_base = git::files_at(root, &base, file).map_err(|error| error.0)?;
+    if !on_base.iter().any(|one| one == file) {
         return Err(format!(
-            "--file {file:?} is no file of the project and none that this change removes. Next step: give the file of the fault."
+            "--file {file:?} is no file of the project on the base branch, so no fault of it is there. Next step: give the file of the fault, from the project folder."
         ));
     }
-    let now_by = now_by.strip_prefix("./").unwrap_or(now_by);
     let is_test = check_now_by(root, &changes, now_by)?;
     let project = blocked_write::prefix(root)?;
     let _lock = book.lock(WAIT).ok_or_else(no_lock)?;
     let mut record = book.read()?;
-    record.escape(Escaped {
+    let is_new = record.escape(Escaped {
         at: now(),
         project: project.clone(),
         rule: rule.to_owned(),
@@ -296,7 +320,12 @@ fn escaped(root: &Path, fault: &Fault<'_>) -> Result<(String, u8), String> {
         job: job.to_owned(),
         now_by: now_by.to_owned(),
     });
-    book.save(record)?;
+    let stored = if is_new {
+        book.save(record)?;
+        "Stored"
+    } else {
+        "Already stored"
+    };
     let proof = Proof {
         root,
         project: &project,
@@ -304,8 +333,13 @@ fn escaped(root: &Path, fault: &Fault<'_>) -> Result<(String, u8), String> {
         now_by,
         is_test,
     };
+    let found_by = if is_test {
+        "a file of the change against the base"
+    } else {
+        "a known rule"
+    };
     let text = format!(
-        "Stored for the branch `{}`: {rule} in {file} reached the base branch, {job} should have found it, and {now_by} finds it now.\nThese facts were checked. This program did NOT run the test on the faulty tree. Do that now:\n{}",
+        "{stored} for the branch `{}`: as you state, {rule} in {file} reached the base branch, {job} missed it and {now_by} finds it now.\nChecked: {file} is a file of the base branch, {job} is a job and {now_by} is {found_by}. Nothing else was checked: this program did NOT run the test on the faulty tree. Do that now:\n{}",
         book.branch,
         proof.steps(rule, file)?
     );
