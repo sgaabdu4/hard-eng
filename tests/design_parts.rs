@@ -525,3 +525,84 @@ fn a_dart_app_counts_the_job_in_its_answer_and_in_the_jobs_it_needs() -> Fine {
     assert!(needed.contains("design"), "{needed}{}", text(&out.stderr));
     Ok(())
 }
+
+/// Commits the files of the work tree on a branch as one new commit, as a squash does.
+fn land(repo: &Repo, branch: &str) -> Fine {
+    git(&repo.root, &["add", "-A"])?;
+    let tree = git(&repo.root, &["write-tree"])?;
+    let landed = format!("refs/remotes/origin/{branch}");
+    let commit = git(
+        &repo.root,
+        &["commit-tree", &tree, "-p", &landed, "-m", "landed"],
+    )?;
+    git(&repo.root, &["update-ref", &landed, &commit])?;
+    git(&repo.root, &["checkout", "-q", "-B", branch, &commit])?;
+    Ok(())
+}
+
+#[test]
+fn a_yes_given_in_a_task_counts_in_the_release_that_holds_the_landed_change() -> Fine {
+    let pill = format!("{UI}/pill.tsx");
+    let promo = format!("{UI}/promo.tsx");
+    let mut files = base_files();
+    files.push(("DESIGN.md", "# Design\n"));
+    files.push(("packages/shared/src/ui/pill.tsx", PILL));
+    let mut repo = based("design-release", &library(), &files)?;
+    let mut named: Value = serde_json::from_str(&project(&library()))?;
+    named["base_branch"] = json!("develop");
+    put(&repo, "hard-eng.json", &named.to_string())?;
+    commit(&mut repo)?;
+    let start = repo.base.clone();
+    git(
+        &repo.root,
+        &["update-ref", "refs/remotes/origin/develop", &start],
+    )?;
+
+    // Two tasks land, and each has its yes.
+    put(&repo, "DESIGN.md", "# Design\n\n- One action.\n")?;
+    put(&repo, &promo, &SPINNER.replace("Spinner", "Promo"))?;
+    let danger = PILL.replace("ghost: \"b\"", "ghost: \"b\", danger: \"d\"");
+    put(&repo, &pill, &danger)?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran).len(), 3, "{}", ran.said);
+    for asked in records(&ran) {
+        answer(&repo, &asked, 1)?;
+    }
+    land(&repo, "develop")?;
+    git(&repo.root, &["checkout", "-q", "-b", "task/wide"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let wide = danger.replace("size: {", "wide: { true: \"w\" }, size: {");
+    put(&repo, &pill, &wide)?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran), ["design-part:Pill wide=true"], "{}", ran.said);
+    answer(&repo, &records(&ran)[0], 1)?;
+    land(&repo, "develop")?;
+
+    repo.base.clone_from(&start);
+    let ran = check(&repo)?;
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+
+    // A yes to a text that did not land counts for its own branch only.
+    git(&repo.root, &["checkout", "-q", "-b", "task/two"])?;
+    put(&repo, "DESIGN.md", "# Design\n\n- Two actions.\n")?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
+    answer(&repo, &records(&ran)[0], 1)?;
+    let ran = check(&repo)?;
+    assert!(matches!(ran.design, Some(Outcome::Success)), "{}", ran.said);
+    git(&repo.root, &["checkout", "-q", "-b", "release/next"])?;
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), ["DESIGN.md design-rules"], "{}", ran.said);
+
+    // A change that landed with no yes is still asked for, and only that one.
+    put(&repo, "DESIGN.md", "# Design\n\n- One action.\n")?;
+    put(
+        &repo,
+        &format!("{UI}/chip.tsx"),
+        &SPINNER.replace("Spinner", "Chip"),
+    )?;
+    land(&repo, "develop")?;
+    let ran = check(&repo)?;
+    assert_eq!(acts(&ran), ["design-part:Chip"], "{}", ran.said);
+    Ok(())
+}
