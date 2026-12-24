@@ -155,11 +155,25 @@ Each Linux job reads the same booking table in the data folder beside the result
 
 The four outcomes are **starts with N workers**, **waits**, **runs alone** and **refused**. With `HARD_ENG_STATS=1` each start prints a line with the worker count, shared and per-worker costs, peak, reservation, occupied memory, budget and hard limit in KiB. A refusal always gives these numbers. A wait always names each holding project and process.
 
-The hard limit is the smaller of RAM and the container ceiling. Jobs share 70% of it. Each reservation includes a quarter of the estimated peak plus 256 MiB of headroom, with a minimum reservation of 512 MiB. A first run uses one worker. Later runs get the largest count that fits, up to the available CPU count. A one-worker reservation above the budget runs alone if the peak fits the hard limit. A peak above the hard limit is refused. No decision reads the load.
+The hard limit is the smaller of RAM and the container ceiling. Jobs share 70% of it. Each reservation includes a quarter of the estimated peak plus 256 MiB of headroom, with a minimum reservation of 512 MiB. A first run uses one worker, and a first test run the count that a careful guess allows. Later runs get the largest count that fits, up to the available CPU count. A one-worker reservation above the budget runs alone if the peak fits the hard limit. A peak above the hard limit is refused. No decision reads the load.
 
-The project prefix distinguishes projects in one repository. Lint and format each keep their own highest controller and per-worker costs for that project across changes to the file list. Their stored results still depend on the exact file list. Tests and type checks also use the ordered set of packages to identify a booking. A test start names a whole package directory. A filtered or incomplete test run can raise a cost but cannot establish one. Without a complete run the next reservation still starts at one worker.
+The project prefix distinguishes projects in one repository. Lint and format each keep their own highest controller and per-worker costs for that project across changes to the file list. Their stored results still depend on the exact file list. Tests and type checks also use the ordered set of packages to identify a booking. A test start names a whole package directory. A filtered or incomplete test run can raise a cost but cannot establish one. Without a complete run the next reservation is a first run again.
 
-The first run charges the whole tool tree to one worker. For N workers the estimate allows N copies of that peak and one controller. Later observations can only increase the controller peak and the cost per worker. The table keeps the worker count behind that cost, rounding each tool peak up when dividing by its worker count. A live tree above its reservation gets a larger reservation with headroom. The job reports the overrun and continues. Other jobs wait while the budget is exhausted.
+A machine of GitHub is new each time, so each run there is a first run. So a first run of the tests books a guess of 3.25 GiB for each worker. Of the 14 real test suites that were measured, 12 held at most 0.8 GiB for each worker and the largest 3.05 GiB. A machine with 15 GiB gets two workers that way. Such a run leaves 2 GiB of the shared memory free, so that small jobs can start beside it. When the memory does not hold two such workers and these 2 GiB, the first run starts with one worker and the smallest reservation, as every other job does. So the guess never lets the tests wait or refuses them, and the first complete run replaces it with what was measured.
+
+A private repository gets a machine with 8 GiB and two processors, and the guess allows one worker there. The measured costs help on each size of machine: they are a few kilobytes in the folder `bookings`, and the path of a checkout is the same in each run of GitHub, so the next machine finds its project in them. These lines in a workflow, before `verify`, carry them on:
+
+```yaml
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.local/share/hard-eng/bookings
+          key: bookings-${{ runner.os }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: bookings-${{ runner.os }}-${{ github.job }}-
+```
+
+GitHub keeps a cache only when the job passed. A run finds the newest one of its own branch, then of the base branch.
+
+A first run with one worker charges the whole tool tree to it. For N workers the estimate allows N copies of that peak and one controller. Later observations can only increase the controller peak and the cost per worker. The table keeps the worker count behind that cost, rounding each tool peak up when dividing by its worker count. A live tree above its reservation gets a larger reservation with headroom. The job reports the overrun and continues. Other jobs wait while the budget is exhausted.
 
 Leases identify the owner and each tool group leader by PID and kernel start time. A different leader with the same number cannot hold the old lease open. Descendants can keep a group alive after its leader exits. A separate lock protects updates. An atomic replacement and backup protect against interrupted writes.
 

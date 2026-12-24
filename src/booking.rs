@@ -100,6 +100,26 @@ fn decide(facts: Facts, cost: Cost, used: u64) -> Decision {
     Decision::Start(n)
 }
 
+/// What a first test run books for each worker, because nothing is measured yet: 3.25 GiB. The largest worker of the real test suites that were measured held 3.05 GiB (README.md, "Memory booking").
+const FIRST_TEST_WORKER: Cost = Cost {
+    shared: 0,
+    worker: 13 * 1024 * 1024 / 4,
+};
+
+/// What a first test run leaves free, so that four small jobs can start beside its guess.
+const ROOM_BESIDE: u64 = 2 * 1024 * 1024;
+
+/// The cost and the most workers of a job that has no complete run yet.
+fn first_run(facts: Facts, job: &str, used: u64) -> (Cost, u64) {
+    if matches!(job, jobs::TEST | jobs::PY_TEST | jobs::DART_TEST)
+        && let Decision::Start(workers @ 2..) =
+            decide(facts, FIRST_TEST_WORKER, used.saturating_add(ROOM_BESIDE))
+    {
+        return (FIRST_TEST_WORKER, workers);
+    }
+    (Cost::default(), 1)
+}
+
 #[derive(Serialize, Deserialize)]
 struct Lease {
     owner: Process,
@@ -214,10 +234,12 @@ impl Scheduler {
                     let mut facts = (self.facts)()?;
                     let (used, holders) = table.occupied(&self.dir)?;
                     let history = table.costs.get(&key);
-                    let cost = history.map(|record| record.cost).unwrap_or_default();
-                    if history.is_none()
-                        || matches!(job, jobs::COVERED | jobs::ANALYZE | jobs::DART_FORMAT)
-                    {
+                    let (cost, most) = match history {
+                        Some(record) => (record.cost, facts.cpus),
+                        None => first_run(facts, job, used),
+                    };
+                    facts.cpus = most;
+                    if matches!(job, jobs::COVERED | jobs::ANALYZE | jobs::DART_FORMAT) {
                         facts.cpus = 1;
                     }
                     let decision = decide(facts, cost, used);
