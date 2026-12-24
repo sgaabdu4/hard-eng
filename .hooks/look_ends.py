@@ -1,6 +1,6 @@
 """The end of the design review: the plan decisions that the reviewer judges with, which reads of a picture are closing reads, which pictures the change did not touch, and the items that do not count. Every item that does not count stays in the record and in the printed block, with its reason."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sized
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import cast
@@ -75,7 +75,7 @@ DELTA_ADVICE = (
 )
 
 
-def delta_advice(note: str, deltas: Mapping[str, object]) -> str:
+def delta_advice(note: str, deltas: Sized) -> str:
     """The findings advice of a run: with design-delta reads, it says that a quoted item that the result counts needs a fix."""
     return note.replace(CLOSING_ADVICE, DELTA_ADVICE) if deltas else note
 

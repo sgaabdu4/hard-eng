@@ -29,7 +29,7 @@ from look_ends import (
     earlier_ends,
     rename_links,
 )
-from look_pictures import RunEntry, added_since, design_deltas, keys_under, stamped
+from look_pictures import RunEntry, design_reads, keys_under, stamped
 from look_records import STORE, changed_input
 from look_reviewer import (
     MEASURED_FILE,
@@ -663,7 +663,10 @@ def _parse_look_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--host", choices=("claude", "codex", "agy"))
     parser.add_argument(
         "--plan",
-        help="Task plan whose Outcome + scope names required screen data and elements",
+        action="append",
+        help="Task plan whose Outcome + scope names required screen data and elements; "
+        "give it once for each plan: the first gives the scope and the Rules lines, "
+        "each further one adds its Decision lines",
     )
     parser.add_argument(
         "--all",
@@ -689,13 +692,18 @@ def _submode_result(root: Path, args: argparse.Namespace) -> int | None:
 
 
 def plan_inputs(
-    root: Path, plan: str | None, head: str
+    root: Path, plans: list[str] | None, head: str
 ) -> tuple[str, str, str, list[str]]:
-    """The path, the bounded scope, the digest and the Decision lines of the committed plan, or empty ones with no plan."""
-    if not plan:
+    """The path, the bounded scope and the digest of the first committed plan, and the Decision lines of every plan; empty ones with no plan."""
+    if not plans:
         return "", "", "", []
-    rel, scope, digest = plan_scope(root, Path(plan), head)
-    return rel, scope, digest, plan_decisions(root, Path(plan), head)
+    rel, scope, digest = plan_scope(root, Path(plans[0]), head)
+    decisions = [
+        entry
+        for plan in dict.fromkeys(plans)
+        for entry in plan_decisions(root, Path(plan), head)
+    ]
+    return rel, scope, digest, list(dict.fromkeys(decisions))
 
 
 def with_plan(
@@ -782,10 +790,9 @@ def look_command(root: Path, argv: list[str]) -> int:
     old, same, reasons = old_findings(root, head, start, images, digests)
     kept = kept_verdict(root, head, run, old, same, start)
     links = rename_links(root, head, point, list(zip(names, digests, strict=True)))
-    deltas, wanted = design_deltas(
+    deltas, wanted, added = design_reads(
         root, head, point, run, keyed, design_digest, args.all, links
     )
-    added = added_since(root, head, point, run, design_digest, links)
     base, held = held_from(root, head, point, kept, wanted, args.all)
     if (saved := with_run_names(root, head, kept, run)) and (
         saved["outcome"] != "clean" or len(held) == len(run)
@@ -802,7 +809,7 @@ def look_command(root: Path, argv: list[str]) -> int:
     skipped = refused_places(root, head, run, open_places, old, same, start)
     sent = [images[place] for place in open_places if place not in skipped]
     print(sent_line(len(sent), len(run), len(held)))
-    rules = plan_rules(root, Path(args.plan), head) if args.plan else None
+    rules = plan_rules(root, Path(args.plan[0]), head) if args.plan else None
     fresh = (
         review(
             sent,

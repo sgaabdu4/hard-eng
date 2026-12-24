@@ -145,7 +145,15 @@ def carried_record(
             if isinstance(plan, str) and plan
             else ("", "", "")
         )
-        decisions = look.plan_decisions(root, Path(rel), head) if rel else []
+        further = dict.fromkeys(
+            entry.partition(" ")[0].rpartition(":")[0]
+            for entry in cast(list[str], record.get("decisions", []))
+        )
+        decisions = [
+            entry
+            for name in dict.fromkeys([rel, *further] if rel else [])
+            for entry in look.plan_decisions(root, Path(name), head)
+        ]
     except ValueError:
         return None
     try:

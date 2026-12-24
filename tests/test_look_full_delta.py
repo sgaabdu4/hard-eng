@@ -65,7 +65,11 @@ def test_a_full_read_with_no_design_change_names_no_lines(
 
 def test_a_quoted_size_in_an_item_of_a_full_read_names_the_place_of_the_quote() -> None:
     line = 'Craft: Fail — image-1.png: chip [judgement] breaks "24px high" Fix: a.'
-    cited = {"image-1.png": lambda quote: quote == "24px high"}
+
+    def quoted(quote: str) -> bool:
+        return quote == "24px high"
+
+    cited = {"image-1.png": quoted}
     refusal = rule_refusal([line], ["image-1.png"], cited=cited)
     assert refusal and f". For a changed design line: {QUOTE_PLACE}" in refusal
 

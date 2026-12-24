@@ -92,13 +92,20 @@ def test_a_repeat_under_another_rule_is_still_refused() -> None:
 
 def test_a_refused_quote_of_another_picture_names_that_picture() -> None:
     said = '"Chips are 24px high": image-1.png: chip [judgement] is taller'
-    cited = {"image-2.png": lambda quote: quote == "Chips are 24px high"}
+
+    def offered(quote: str) -> bool:
+        return quote == "Chips are 24px high"
+
+    def never(quote: str) -> bool:
+        return not quote
+
+    cited = {"image-2.png": offered}
     refusal = judged("Craft", said, cited=cited)
     assert refusal.endswith(
         '. `"Chips are 24px high"` quotes a design line that the note offers '
         "for image-2.png, not for image-1.png"
     )
-    own = {"image-1.png": lambda quote: False}
+    own = {"image-1.png": never}
     assert "note offers" not in judged("Craft", said, cited=own)
 
 
