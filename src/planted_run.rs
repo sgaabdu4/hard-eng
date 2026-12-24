@@ -15,11 +15,10 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 const LEAST_LIMIT: Duration = Duration::from_secs(10);
-/// 1 GiB, in the KiB that memory is counted in.
+/// 1 GiB in KiB.
 const LEAST_MEMORY: u64 = 1024 * 1024;
 const UNHEARD: &str = "Bun ended with an error and its report names no failed test";
 
-/// The project as it is now, with its own packages, in a folder that is removed at the end.
 pub(crate) struct Bench<'a> {
     prepared: Prepared,
     pub(crate) root: PathBuf,
@@ -31,17 +30,12 @@ pub(crate) struct Bench<'a> {
     _cleanup: Hashing,
 }
 
-/// What the starts of one test run said.
 #[derive(Default)]
 pub(crate) struct Tested {
     pub(crate) cases: Vec<Ended>,
-    /// The lines of each file that ran.
     pub(crate) lines: BTreeMap<String, BTreeSet<u32>>,
-    /// A start was stopped at its limit of time or memory.
     pub(crate) stopped: bool,
-    /// The most memory of one start, in KiB.
     peak: u64,
-    /// Why a start gave no report that can be read.
     pub(crate) unread: Option<String>,
     failed_start: bool,
 }
@@ -63,7 +57,6 @@ impl Tested {
         names
     }
 
-    /// Why this run of the code without a fault proves nothing.
     fn fault(&self) -> Option<String> {
         if let Some(why) = &self.unread {
             return Some(format!("the tests give no report without a fault: {why}"));
@@ -80,7 +73,6 @@ impl Tested {
     }
 }
 
-/// What a run may use.
 #[derive(Clone, Copy)]
 pub(crate) struct Limit {
     time: Option<Duration>,
@@ -88,7 +80,6 @@ pub(crate) struct Limit {
 }
 
 impl Limit {
-    /// The limits of the job alone.
     pub(crate) const NONE: Limit = Limit {
         time: None,
         memory: u64::MAX,
@@ -107,7 +98,6 @@ pub(crate) enum Verdict {
     NotJudged(String),
 }
 
-/// Runs `work` with a copy of the project. The user's files are only read.
 pub(crate) fn with_copy<T>(
     loaded: &work::Loaded,
     bun: &work::Tool,
@@ -146,7 +136,6 @@ impl Bench<'_> {
             .is_some_and(|text| crate::rules::is_generated(file, &text))
     }
 
-    /// Runs `work` while the copy holds these files, and puts back what was there.
     pub(crate) fn over<T>(
         &self,
         files: &BTreeMap<String, Vec<u8>>,
@@ -176,7 +165,7 @@ impl Bench<'_> {
         done
     }
 
-    /// The place of a file of the copy. A link on the way could lead out of the copy.
+    /// A link on the way could lead out of the copy.
     fn inside(&self, file: &str) -> Result<PathBuf, CheckError> {
         let mut path = self.root.clone();
         for part in std::path::Path::new(file).components() {
@@ -197,7 +186,6 @@ impl Bench<'_> {
         String::from_utf8(git::read_project_file(self.prepared.root(), file)?).ok()
     }
 
-    /// The test files that Bun runs.
     pub(crate) fn tests(&self) -> BTreeSet<String> {
         let played = self
             .loaded
@@ -217,8 +205,7 @@ impl Bench<'_> {
             .collect()
     }
 
-    /// The test files whose imports lead to `file`. When none does, each test can still reach it in
-    /// a way that no import shows, so all of them are asked.
+    /// When no import leads to `file`, a test can still reach it, so each test is asked.
     pub(crate) fn reaching(&self, edges: &graph::Edges, file: &str) -> BTreeSet<String> {
         let mut targets = edges.unknown.clone();
         targets.insert(file.to_owned());
@@ -235,7 +222,6 @@ impl Bench<'_> {
         graph::script_edges(&self.root, &self.loaded.listed)
     }
 
-    /// Each package with its own settings gets a start in its folder, and the other files get one.
     fn starts<'b>(&self, tests: &'b BTreeSet<String>) -> BTreeMap<&str, Vec<&'b str>> {
         let mut starts: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for file in tests {
@@ -355,7 +341,7 @@ impl Bench<'_> {
         Ok(())
     }
 
-    /// The run of the code without a fault. `Err`: it proves nothing, so no fault can be judged.
+    /// `Err`: why the run proves nothing, so no fault can be judged.
     pub(crate) fn clean(
         &self,
         tests: &BTreeSet<String>,
@@ -374,7 +360,6 @@ impl Bench<'_> {
         })
     }
 
-    /// Runs `tests` with the fault in `file` of the copy, and puts the file back.
     pub(crate) fn planted(
         &self,
         file: &str,
@@ -407,10 +392,8 @@ impl Bench<'_> {
     }
 }
 
-/// Each fault with its file.
 type Placed = Vec<(String, Fault)>;
 
-/// The faults of the changed lines of the production files, and what could not be read.
 fn changed_faults(loaded: &work::Loaded) -> Result<(Placed, Vec<String>), CheckError> {
     let packages: BTreeSet<&str> = loaded.head_packages.iter().map(String::as_str).collect();
     let added = git::added_lines_matching(&loaded.root, &loaded.base, &loaded.changes, |path| {
@@ -441,7 +424,6 @@ fn changed_faults(loaded: &work::Loaded) -> Result<(Placed, Vec<String>), CheckE
     Ok((all, unread))
 }
 
-/// A verdict for each fault, in their order.
 fn judged(bench: &Bench<'_>, faults: &[(String, Fault)]) -> Result<Vec<Verdict>, CheckError> {
     let edges = bench.edges();
     let mut clean: BTreeMap<BTreeSet<String>, Result<Clean, String>> = BTreeMap::new();
@@ -473,7 +455,6 @@ fn judged(bench: &Bench<'_>, faults: &[(String, Fault)]) -> Result<Vec<Verdict>,
     Ok(found.into_iter().map(|(_, verdict)| verdict).collect())
 }
 
-/// The report of the faults in the changed lines that the tests do not notice. It blocks nothing.
 pub(crate) fn report(options: &verify::Options) -> Result<work::Summary, CheckError> {
     let loaded = work::load(&options.root, &options.base)?;
     let (all, unread) = changed_faults(&loaded)?;

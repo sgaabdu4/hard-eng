@@ -336,7 +336,7 @@ pub(crate) fn literal(text: &str) -> Option<&str> {
 
 #[derive(Default)]
 pub(crate) struct Edges {
-    /// Each file with a file that it imports.
+    /// (file, a file that it imports)
     pub(crate) imports: BTreeSet<(String, String)>,
     /// The files with an import that cannot be read.
     pub(crate) unknown: Paths,
@@ -365,18 +365,15 @@ impl Edges {
     }
 }
 
-/// The imports between the JavaScript and TypeScript files of `files`.
 pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
     Edges::read(root, files, &BTreeSet::from([Language::Script]))
 }
 
 impl Edges {
-    /// The files that `starts` import, directly or through other files, and the starts.
     pub(crate) fn sources(&self, starts: Paths) -> Paths {
         closure(starts, self.imports.iter().map(|(from, to)| (from, to)))
     }
 
-    /// The files that import one of `targets`, directly or through other files, and the targets.
     pub(crate) fn consumers(&self, targets: Paths) -> Paths {
         closure(targets, self.imports.iter().map(|(from, to)| (to, from)))
     }

@@ -1,4 +1,3 @@
-//! What of a base test does not exist any more: names that it imports, and files that only tests used.
 use super::cases::{replaced, walk};
 use crate::graph::{self, Edges};
 use crate::test_calls::{literal, parsed};
@@ -14,7 +13,6 @@ pub(super) fn is_code(file: &str) -> bool {
     crate::tsc::is_source(file) && !is_test_file(file)
 }
 
-/// Folders and words of a file name that mark a helper of the tests.
 const HELPERS: [&str; 10] = [
     "__fixtures__",
     "__mocks__",
@@ -38,10 +36,7 @@ fn is_named_as_helper(file: &str) -> bool {
             .any(|word| WORDS.contains(&word))
 }
 
-/// The changed and deleted code files that only tests used: each file which imported them is a test
-/// or another such file. A deleted one needs no more. One that stays also needs the name of a
-/// helper, because a module that only its tests import yet is code all the same. A moved file is
-/// not deleted.
+/// A module that only its tests import yet is code, so one that stays also needs a helper's name.
 pub(super) fn support(
     loaded: &work::Loaded,
     now: &BTreeSet<String>,
@@ -84,7 +79,6 @@ pub(super) fn support(
     }
 }
 
-/// A file at the old path of a moved module, which gives what the module at the new path gives.
 pub(super) fn shim(old: &str, new: &str, source: Option<&str>) -> Option<String> {
     let mut from: Vec<&str> = old.split('/').collect();
     from.pop();
@@ -110,7 +104,6 @@ pub(super) fn shim(old: &str, new: &str, source: Option<&str>) -> Option<String>
     })
 }
 
-/// The path of an import that loads something, and its clause when it binds names.
 fn value_import<'a, 'tree>(
     source: &'a str,
     statement: Node<'tree>,
@@ -131,7 +124,6 @@ fn value_import<'a, 'tree>(
     Some((spec, clause))
 }
 
-/// The clauses of an import that stay, and the local names that are gone.
 fn bindings(
     source: &str,
     clause: Node<'_>,
@@ -171,8 +163,7 @@ fn bindings(
     (kept, lost)
 }
 
-/// Adds the names that one `export` statement gives. `Some(false)`: it gives each name of the
-/// module that it names. `None`: the program cannot tell.
+/// `Some(false)`: all names of the module that it names. `None`: the program cannot tell.
 fn exported(source: &str, statement: Node<'_>, names: &mut Names) -> Option<bool> {
     let text = |node: Node<'_>| source.get(node.byte_range()).map(str::to_owned);
     let mut cursor = statement.walk();
@@ -223,8 +214,6 @@ fn exported(source: &str, statement: Node<'_>, names: &mut Names) -> Option<bool
     None
 }
 
-/// The source without the imports of names that the new code does not have, and those names.
-/// `universe` holds each file that the copy has, and `read` gives their texts.
 pub(super) fn without_gone_imports(
     universe: &Paths,
     read: &dyn Fn(&str) -> Option<String>,
@@ -272,7 +261,7 @@ pub(super) fn without_gone_imports(
     (replaced(source, edits), gone)
 }
 
-/// The names that a module of the new code exports. `None`: the program cannot tell.
+/// `None`: the program cannot tell.
 fn exports(
     universe: &Paths,
     read: &dyn Fn(&str) -> Option<String>,
