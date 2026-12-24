@@ -63,6 +63,7 @@ GLAB_API_WORDS = frozenset(
         "mergewhenpipelinesucceeds",
     )
 )
+GLAB_CODE_WORDS = GLAB_API_WORDS | {"accept", "alias"}
 GLAB_API_WRITES = ("--method", "--input", "--field", "--raw-field", "--form")
 MR_NUMBER = re.compile(r"(?:^|/-/merge_requests/)(\d+)/?$")
 QUICK_ACTION_MERGE = re.compile(r"(?i)(?:^|[\s\\]|\\n)/merge(?=$|[\s\\]|\\n)")
@@ -476,7 +477,7 @@ def _git_push_merge_option(rest: list[str]) -> bool:
 
 def _holds_glab_code(tokens: list[str]) -> bool:
     words = _decoded_words(tokens)
-    return "glab" in words and bool(words & (GLAB_API_WORDS | {"accept", "alias"}))
+    return "glab" in words and bool(words & GLAB_CODE_WORDS)
 
 
 def _glab_segment_problem(
@@ -539,4 +540,11 @@ def glab_merge_problem(command: str, cwd: str) -> str | None:
         reads_stdin = reads_stdin or stdin
     if reads_stdin and any(_holds_glab_code(segment) for segment in segments):
         return f"{GLAB_PLAIN_REASON} {GLAB_STEP}"
+    if _holds_glab_code(list(chain.from_iterable(segments))):
+        from given_text import given_script
+
+        if given_script(
+            rewritten, "glab", VALUE_FLAGS_GLAB, _decoded_words, GLAB_CODE_WORDS
+        ):
+            return f"{GLAB_PLAIN_REASON} {GLAB_STEP}"
     return None
