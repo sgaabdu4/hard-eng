@@ -2526,6 +2526,32 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
     )
 }
 
+/// The newest commit up to `rev` that added or removed `word` in `path`, which starts at `root`.
+pub(crate) fn last_change_of(
+    root: &Path,
+    rev: &str,
+    word: &str,
+    path: &str,
+) -> Result<Option<String>, GitError> {
+    let find = format!("-S{word}");
+    let path = format!("./{path}");
+    let args = [
+        "--literal-pathspecs",
+        "log",
+        "-1",
+        "--no-show-signature",
+        "--format=%H",
+        "--no-renames",
+        &find,
+        "--end-of-options",
+        rev,
+        "--",
+        &path,
+    ];
+    let out = git(root, &args, None)?;
+    Ok(Some(utf8(&out)?.trim().to_owned()).filter(|id| forms::is_object_id(id)))
+}
+
 /// The files under `root` whose bytes at `rev` hold one of the words, in the names that Git gives from `root`.
 pub(crate) fn files_holding<'a>(
     root: &Path,

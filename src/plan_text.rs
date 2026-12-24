@@ -1,4 +1,5 @@
 use crate::criteria::{self, Field, Missing, NotIn, Place, Reason};
+use crate::plan_run::Kept;
 use crate::regression::{self, Run, Side, State};
 use crate::test_calls::Calls;
 
@@ -85,13 +86,13 @@ pub(crate) fn test_fault(calls: Calls, file: &str) -> Option<String> {
     let what = match calls {
         Calls::One(_) => return None,
         Calls::None => {
-            "holds no test of this name. Next step: add the test, or write proof.test as the title stands in the test or it call (one literal text, with no name of a describe block)."
+            "holds no test of this name. Next step: add the test, or write proof.test as the title stands in the test or it call (one literal text), or with the title of each group around it, as group > test."
         }
         Calls::Failing => {
             "marks this test with failing, so a pass of it means a fault. Next step: write it as a plain test."
         }
         Calls::Several => {
-            "holds this test name more than one time. Next step: give each test a name of its own."
+            "holds this test name more than one time. Next step: give each test a name of its own, or write proof.test with the title of each group around it, as group > test."
         }
     };
     Some(format!("{file} {what}"))
@@ -111,11 +112,31 @@ pub(crate) fn test_as_fix(file: &str) -> String {
 
 pub(crate) const OWN_FAULT: &str = "no file of proof.fixes differs between the base and the head, so the fault came and went in this branch. Next step: use the kind test for this row, or give the right base.";
 
-pub(crate) fn settled(same_text: bool) -> &'static str {
-    if same_text {
-        "settled; the base holds the same row and the same test"
-    } else {
-        "settled; the base holds the same row and a test of this name. The text of the test changed since the base, and no run shows that it still catches the fault"
+pub(crate) const OTHER_TEST: &str = "the base holds this row with another test, and the two tests have different texts, so no run shows that this one catches the fault. Next step: give the test the text that it has at the base, or give this row the kind test.";
+
+pub(crate) fn not_utf8(file: &str) -> String {
+    format!("{file} is not UTF-8 text. Next step: save it as UTF-8.")
+}
+
+pub(crate) fn not_regular(file: &str) -> String {
+    format!("{file} is not a regular file of the project. Next step: put a plain file there.")
+}
+
+pub(crate) fn not_pinned(file: &str) -> String {
+    format!(
+        "the base holds no test of this name in {file}, so it cannot pin what the base does. Next step: name a test of the base, or use the kind test."
+    )
+}
+
+pub(crate) fn settled(kept: &Kept) -> &'static str {
+    match kept {
+        Kept::Same => "settled; the base holds the same row and the same test",
+        Kept::OtherTitle => {
+            "settled; the base holds the same row, and its test has a new title and the same text"
+        }
+        Kept::OtherText => {
+            "settled; the base holds the same row and a test of this name. The text of the test changed since the base, and no run shows that it still catches the fault"
+        }
     }
 }
 

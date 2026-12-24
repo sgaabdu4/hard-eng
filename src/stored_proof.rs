@@ -1,10 +1,11 @@
 use crate::criteria::Moment;
-use crate::git::{self, DetachedCheckout, shell_word};
+use crate::git::{self, DetachedCheckout, TreeHasher, shell_word};
 use crate::plan_run;
 use crate::regression_run;
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
-use crate::work::{CheckError, TempFolder, Tool};
+use crate::work::{CheckError, Summary, TempFolder, Tool};
+use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -17,69 +18,98 @@ pub(crate) enum Fault {
     Fails(String),
 }
 
-/// The place and the text of the record that all rows of one criteria file hold for one commit and one base.
+/// The record that every row of one criteria file holds, for the files of one commit and the commit that it is
+/// compared with. The history between them is in the lines: a branch that is squashed keeps its proof.
 #[derive(PartialEq)]
 struct Proof {
     place: PathBuf,
-    text: String,
+    key: Value,
 }
 
 impl Proof {
     fn of(root: &Path, base: &str, head: &str, file: &str) -> Result<Proof, CheckError> {
-        let text = serde_json::json!({
-            "format": 2,
+        let (base, head) = (git::resolve(root, base)?, git::resolve(root, head)?);
+        let key = serde_json::json!({
+            "format": 3,
+            "program": env!("PROGRAM_BUILD"),
             "project": git::prefix(root)?,
-            "file": file.strip_prefix("./").unwrap_or(file),
-            "base": git::resolve(root, base)?,
-            "head": git::resolve(root, head)?,
-        })
-        .to_string();
+            "file": file,
+            "base": base,
+            "tree": git::tree_of(root, &head)?,
+        });
         let data = data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
         let common = git::common_dir(root)?;
         let place = data
             .join("proofs")
             .join(sha256_hex(common.as_os_str().as_encoded_bytes()))
-            .join(format!("{}.json", sha256_hex(text.as_bytes())));
-        Ok(Proof { place, text })
+            .join(format!("{}.json", sha256_hex(key.to_string().as_bytes())));
+        Ok(Proof { place, key })
     }
 
-    fn is_stored(&self) -> bool {
-        fs::read(&self.place).is_ok_and(|bytes| bytes == self.text.as_bytes())
+    /// The lines of the run that proved it.
+    fn stored(&self) -> Option<Vec<String>> {
+        let mut record: Value = serde_json::from_slice(&fs::read(&self.place).ok()?).ok()?;
+        if record["key"] != self.key {
+            return None;
+        }
+        serde_json::from_value(record["lines"].take()).ok()
+    }
+
+    fn keep(&self, lines: &[String]) -> std::io::Result<()> {
+        let record = serde_json::json!({ "key": self.key, "lines": lines });
+        Store::save_stats(&self.place, record.to_string().as_bytes())
     }
 }
 
-/// `hard-eng plan`, which keeps the result of `--moment verify` for the merge decision.
+/// The files of the project are the ones of HEAD, so what is stored for HEAD speaks of them.
+fn is_at_head(root: &Path) -> bool {
+    let tree = git::tree_of(root, "HEAD");
+    git::refuse_hidden(root).is_ok()
+        && tree.is_ok_and(|tree| TreeHasher::new(root).hash().is_ok_and(|now| now == tree))
+}
+
+/// `hard-eng plan`, which keeps the result of `--moment verify` for the next run and for the merge decision.
 pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
-    let value = |flag: &str| {
-        let mut pairs = words.as_chunks::<2>().0.iter();
-        pairs.find_map(|[name, value]| (*name == flag).then_some(*value))
+    let config = match plan_run::parse(words) {
+        Ok(config) => config,
+        Err(problem) => return plan_run::wrong_words(&problem),
     };
-    let proof = || {
-        let root = Path::new(value("--root").unwrap_or("."));
-        Proof::of(root, value("--base")?, "HEAD", value("--file")?).ok()
-    };
+    if config.moment == Moment::Plan {
+        return plan_run::tell(&plan_run::run(&config, bun));
+    }
+    let proof = || Proof::of(&config.root, &config.base, "HEAD", &config.file).ok();
     let before = proof();
-    let code = plan_run::command(words, bun);
-    let Some(proof) = proof().filter(|_| value("--moment") == Some("verify")) else {
-        return code;
-    };
-    if code == ExitCode::FAILURE {
-        fs::remove_file(&proof.place).ok();
-    } else if code == ExitCode::SUCCESS && before.as_ref() == Some(&proof) {
-        let kept = Store::save_stats(&proof.place, proof.text.as_bytes());
-        if let Err(error) = kept {
-            eprintln!(
-                "hard-eng plan: the result is not stored, so hard-eng decide does not see it: {error}. Next step: make the data folder writable, then run the same command again."
-            );
+    if let Some(mut lines) = before.as_ref().and_then(Proof::stored)
+        && is_at_head(&config.root)
+    {
+        lines.push("This is the stored result; no test ran.".into());
+        return plan_run::tell(&Ok(Summary {
+            passed: true,
+            lines,
+        }));
+    }
+    let told = plan_run::run(&config, bun);
+    if let Some(proof) = proof() {
+        match &told {
+            Ok(summary) if summary.passed => {
+                if before.as_ref() == Some(&proof)
+                    && let Err(error) = proof.keep(&summary.lines)
+                {
+                    eprintln!(
+                        "hard-eng plan: the result is not stored, so hard-eng decide does not see it: {error}. Next step: make the data folder writable, then run the same command again."
+                    );
+                }
+            }
+            _ => {
+                fs::remove_file(&proof.place).ok();
+            }
         }
     }
-    code
+    plan_run::tell(&told)
 }
 
 fn is_criteria(file: &str, body: &[u8]) -> bool {
-    let has = |value: serde_json::Value| {
-        value["criteria"].is_array() && !value["schema_version"].is_null()
-    };
+    let has = |value: Value| value["criteria"].is_array() && !value["schema_version"].is_null();
     file.rsplit('/').next() == Some("criteria.json") || serde_json::from_slice(body).is_ok_and(has)
 }
 
@@ -103,7 +133,7 @@ pub(crate) fn judge(
         if !body.is_some_and(|body| is_criteria(&file, &body)) {
             continue;
         }
-        if Proof::of(root, base, head, &file)?.is_stored() {
+        if Proof::of(root, base, head, &file)?.stored().is_some() {
             judged.push((file, None));
             continue;
         }
