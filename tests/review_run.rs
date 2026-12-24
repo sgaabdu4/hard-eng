@@ -160,6 +160,18 @@ impl Lab {
         self.start(&words.collect::<Vec<_>>())
     }
 
+    /// Hands a reply in with the command that a brief prints.
+    fn follow_with(&self, brief: &Said, json: &str) -> Result<Said, Box<dyn Error>> {
+        write(&self.replies, "reply.json", &self.keyed("main", json)?)?;
+        let file = self.replies.join("reply.json");
+        let file = hard_eng::git::path_text(&file)?;
+        self.follow(&Said {
+            code: brief.code,
+            out: brief.out.replace("<file>", file),
+            err: String::new(),
+        })
+    }
+
     /// Runs the first Git step of a refusal in a shell, from the folder above the project.
     fn run_step_from_above(&self, said: &Said) -> Tested {
         let (_, step) = said.err.split_once("Next step: ").ok_or("no step")?;
@@ -214,13 +226,12 @@ fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     let brief = lab.review(&[])?;
     brief.is_brief(1);
     let head = lab.head()?;
-    let base = lab.git(&["rev-parse", "main"])?;
     assert!(brief.first().ends_with(&head));
     assert!(brief.out.contains("\n+first\n"), "{brief:?}");
     assert!(brief.out.contains("\nChanged files:\n  a.txt\n"));
-    let command = format!("`hard-eng review --base {base} --reply <file>`");
+    let command = "`hard-eng review --base main --reply <file>`";
     let last = brief.out.lines().next_back().unwrap_or_default();
-    assert!(last.contains(&command), "{last}");
+    assert!(last.contains(command), "{last}");
     lab.reply(NONE)?.is(0, "clean");
     lab.review(&[])?.is(0, "clean");
     lab.commit("a.txt", "second\n")?;
@@ -790,6 +801,7 @@ fn a_printed_command_keeps_the_name_of_another_branch_or_a_tag() -> Tested {
     lab.git(&["switch", "-q", "work"])?;
     let id = lab.git(&["rev-parse", "main"])?;
     lab.git(&["tag", "v1", "main"])?;
+    lab.git(&["branch", "old/work", "main"])?;
     lab.git(&["update-ref", "refs/remotes/origin/main", "main"])?;
     lab.reply(NONE)?.is(0, "clean");
     lab.commit("b.txt", "b\n")?;
@@ -799,6 +811,7 @@ fn a_printed_command_keeps_the_name_of_another_branch_or_a_tag() -> Tested {
         "heads/main",
         "refs/heads/main",
         "v1",
+        "old/work",
         "origin/main",
         &id,
     ] {
@@ -809,6 +822,47 @@ fn a_printed_command_keeps_the_name_of_another_branch_or_a_tag() -> Tested {
     own.refuses(&format!("`hard-eng review --base {}`", lab.head()?));
     lab.commit("b.txt", "more\n")?;
     lab.follow(&own)?.is_brief(1);
+    Ok(())
+}
+
+#[test]
+fn the_printed_commands_keep_the_landed_work_of_others_out_of_the_diff() -> Tested {
+    let lab = Lab::new("review-printed")?;
+    let said = lab.follow_with(&lab.review(&[])?, &must_fix("a.txt"))?;
+    said.is(1, "repair");
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("other.txt", "x\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("a.txt", "second\n")?;
+    let brief = lab.follow(&said)?;
+    brief.is_brief(2);
+    let files = "\nChanged files:\n  a.txt\n\n";
+    assert!(brief.out.contains(files), "{brief:?}");
+    lab.follow_with(&brief, NONE)?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_push_of_the_branch_does_not_move_the_base_of_a_printed_command() -> Tested {
+    let lab = Lab::new("review-pushed")?;
+    let remote = lab.replies.join("remote.git");
+    let remote = hard_eng::git::path_text(&remote)?;
+    lab.git(&["init", "-q", "--bare", remote])?;
+    lab.git(&["remote", "add", "origin", remote])?;
+    lab.git(&["push", "-q", "origin", "work"])?;
+    let id = lab.git(&["rev-parse", "origin/work"])?;
+    lab.commit("b.txt", "b\n")?;
+    let said = lab.reply_on("origin/work", &must_fix("b.txt"))?;
+    said.is(1, "repair");
+    let command = format!("`hard-eng review --base {id}`");
+    assert!(said.out.contains(&command), "{said:?}");
+    lab.git(&["push", "-q", "origin", "work"])?;
+    lab.commit("b.txt", "more\n")?;
+    let brief = lab.follow(&said)?;
+    brief.is_brief(2);
+    let point = "\nPoint 1 (must fix) b.txt:1\n";
+    assert!(brief.out.contains(point), "{brief:?}");
     Ok(())
 }
 
