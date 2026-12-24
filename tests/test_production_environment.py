@@ -38,8 +38,7 @@ def hits(root: Path, triggers: str, environment: str, condition: str = "") -> li
     return release_hits(root, {WORKFLOW: text})
 
 
-# For each event test and join: whether a push to develop and a pull request are refused,
-# first where the test picks `production`, then where it picks `staging`.
+# Refused at (develop push, request): where the test picks `production`, then `staging`.
 TABLE = [
     (PUSH, ALONE, (True, False), (True, True)),
     (PUSH, AND_MAIN, (False, False), (True, True)),
