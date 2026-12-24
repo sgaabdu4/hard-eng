@@ -104,6 +104,7 @@ Stated limit: an import by the package name of a workspace, or by `paths` that s
 Stated limit: the Surface line needs each changed page, but one clean capture set still counts for all routes of that line. A changed file that is no page is not asked for in such a plan, and any capture record in the checkout counts as a capture of its page.
 Stated limit: with several plans, a changed screen file that no unchanged plan names on a scope line is not asked for a pair.
 Stated limit: `full:/orders` with no space, and `Full:` with a capital letter, are read as prose with no word about it.
+Stated limit: a changed stylesheet, or a script file with no markup, for which no page can be read asks for no pair of its own. A replay of this rule on 44 landed changes of real projects showed that such files (global styles, mockup styles, helpers) were most of the wrong refusals.
 Stated limit: two apps in one repository with the same route count as one screen.
 
 ## ux_reference
@@ -115,6 +116,7 @@ N/A — no screen changes; only the reading of plan lines and refusal texts.
 Result: Passed
 Evidence: On 24 Dec 2026: the two new test files gave 28 passed. 30 other test files, picked by caller, gave 1,448 passed and none failed; two more, `test_capture_carry.py` and `test_ui_plan_ownership.py`, passed during the build. Before the fixes, 11 of the 25 tests of that time failed, and the 14 near misses passed. The commit order check printed `None`, and the four `Regression:` tests failed on the tree before the first fix.
 Repair after the second reader: `tests/test_ui_screen_names.py` gave 19 passed; without the repair, 14 of them failed and the 5 near misses passed. That file and 30 others, picked by the changed modules and rule texts, gave 1,480 passed and none failed.
+Repair after the replay on real projects: `tests/test_ui_screen_names.py` holds a case with style and helper files, red before the repair, and a case of a script file that draws a screen, which is still refused.
 Measures of #1088: the three test files of the five rules gave 100 passed in a real browser.
 Speed: in a made project of 3,300 script files, the read of its pages and imports took 1.4 s. Only a plan with the unchanged line pays it; this was measured before the repair. `hook_work.py` gave counts at or under the base and CPU inside the band for the Stop, pre-push, session and guard entries.
 E2E: N/A — no user journey.
