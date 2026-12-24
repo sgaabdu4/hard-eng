@@ -9,7 +9,7 @@ use std::sync::{Mutex, PoisonError};
 
 #[path = "../command/mod.rs"]
 pub(super) mod command;
-pub use command::{link_tree, program};
+pub use command::program;
 
 pub const FIXTURE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/ts-workspace");
 const SETUP: &str = "run `hard-eng tools install`, then `bun install --frozen-lockfile` in tests/fixtures/ts-workspace";
@@ -146,7 +146,7 @@ impl Repo {
         ]);
         if matches!(command, "verify" | "check") {
             if !self.xdg.exists() && !env.iter().any(|(key, _)| *key == "XDG_DATA_HOME") {
-                link_tree(&command::bun_dir()?, &self.xdg.join("hard-eng/tools/bun"))?;
+                command::link_tools(&self.xdg.join("hard-eng/tools"))?;
             }
             program.env("XDG_DATA_HOME", &self.xdg);
         }

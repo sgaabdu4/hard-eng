@@ -9,7 +9,7 @@ pub const NONE_KNOWN: &str = "a@1.0.0 X CWE-1\n";
 pub fn store_list(xdg: &Path, faults: &str, age: u64) -> Result<(), Box<dyn Error>> {
     let bun = xdg.join("hard-eng/tools/bun");
     if !bun.exists() {
-        super::ws::link_tree(&super::ws::command::bun_dir()?, &bun)?;
+        super::ws::command::link_tree(&super::ws::command::bun_dir()?, &bun)?;
     }
     let list = xdg.join("hard-eng/advisories");
     let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
