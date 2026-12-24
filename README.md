@@ -365,7 +365,7 @@ Covered rests on two things. First, the host facts of the earlier run: repositor
 
 The whole input is checked before any decision. If a required string is empty, in a listed job or in an observation of any job, every Tree and Diff job of the stage runs. The same holds if an observation is filed under a job key that is not its host job name. No trusted observation overcomes either rule, and a refused job stays refused.
 
-On a push to the base branch, `hard-eng stage` writes `check=run` and `verify=run` to the file that `GITHUB_OUTPUT` names, before it asks the host. At its end it writes `covered` for each part that has a job and whose every job is covered, and `nothing` for each part whose job list was read from the pushed tree and is empty. The last printed line says the same. The host job of a part starts unless the stage job passed and said `covered` or `nothing`.
+On a push to the base branch, `hard-eng stage` writes `check=run` and `verify=run` to the file that `GITHUB_OUTPUT` names, before it asks the host. At its end it writes `covered` for each part that has a job and whose every job is covered, and `nothing` for each part whose job list was read from the pushed tree and is empty. `verify` never says `nothing` for a project that the analyzer checks or that has no installed packages, because the command fails there. The last printed line says the same. The host job of a part starts unless the stage job passed and said `covered` or `nothing`.
 
 ## Install
 
