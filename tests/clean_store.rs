@@ -241,6 +241,10 @@ fn a_use_of_a_tool_is_stamped_beside_it_and_the_tool_stays_whole() -> Tested {
     let lock = hard_eng::tools::embedded_lock()?;
     let pin = &lock.tools.get("bun").ok_or("no pin")?.version;
     let stamp = world.data.join(format!("tools/bun/.used-{pin}"));
+    // The linked folder can bring the stamp of the machine with it, as the same file.
+    if stamp.exists() {
+        fs::remove_file(&stamp)?;
+    }
     let used = || -> Tested {
         let ran = world.run(&["tools", "path", "bun"], &[])?;
         assert_eq!(ran.code, Some(0), "{}", ran.said);
