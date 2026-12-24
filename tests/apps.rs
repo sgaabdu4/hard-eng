@@ -549,7 +549,7 @@ fn a_build_that_hangs_is_stopped_and_a_quiet_short_one_is_not() -> Tested {
     told.says(
         1,
         &[
-            "the build of the base app was stopped by the limit against a tool that hangs",
+            "the build of the head app was stopped by the limit against a tool that hangs",
             "Next step:",
             "nothing is judged",
         ],

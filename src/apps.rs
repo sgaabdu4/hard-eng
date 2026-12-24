@@ -2,6 +2,7 @@ use crate::apps_deploy::Deploy;
 use crate::booking::{self, Hashing, Program};
 use crate::git::{self, TreeHasher};
 use crate::jobs;
+use crate::limits::{self, Meter};
 use crate::plain;
 use crate::prepared::Prepared;
 use crate::record::decimal;
@@ -392,17 +393,14 @@ impl Config {
             return Ok(());
         };
         let command = self.bun_run(ground, &bun.fresh_path()?, words)?;
+        let name = format!("the build of the {} app", ground.side);
         let no_unit: [&str; 0] = [];
         let (status, log) = booking::run(root, jobs::TEST, no_unit, |lease| {
             lease.partial();
-            let (mut build, log) = logged(ground, command)?;
+            let (build, log) = logged(ground, command)?;
+            let meter = Meter::new(&name, limits::limits());
             lease.counted(build.id(), || {
-                loop {
-                    if let Some(status) = build.poll().map_err(stopped)? {
-                        return Ok((status, log));
-                    }
-                    std::thread::sleep(STEP);
-                }
+                Ok((build.exit_within(&meter).map_err(stopped)?, log))
             })
         })?;
         if status.success() {

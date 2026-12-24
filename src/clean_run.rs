@@ -1,7 +1,6 @@
 //! What a killed run left behind: its processes and its temporary folders.
-use crate::booking;
-use crate::git;
 use crate::private::{PrivateFolder, parts};
+use crate::{booking, git};
 use nix::errno::Errno;
 use nix::sys::signal::{Signal, kill};
 use nix::unistd::{Pid, getsid};
@@ -18,6 +17,7 @@ use std::time::Duration;
 const MARK: &str = "HARD_ENG_RUN";
 /// A run that ends by itself removes its record. A record that no run holds is of a killed one.
 const RECORD: &str = "hard-eng-run";
+const FORGET: Duration = Duration::from_secs(10);
 
 enum Run {
     NotRecorded,
@@ -122,7 +122,8 @@ fn checkouts(folder: &Path) {
         if entry.file_type().is_ok_and(|kind| kind.is_dir())
             && fs::symlink_metadata(tree.join(".git")).is_ok_and(|file| file.is_file())
         {
-            let _ = git::forget_checkout(&tree);
+            // What a killed run left can make Git wait without end, and cleaning is no result.
+            let _ = booking::hurried(FORGET, || git::forget_checkout(&tree));
         }
     }
 }

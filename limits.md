@@ -608,7 +608,7 @@ The others have limits:
 - A script that itself names another settings file of Bun, starts Bun without the variables that it got, installs packages or fetches a program is not seen. Leave `--closed` out for such an app.
 - A setting that the app prints in another spelling, for example escaped, is not hidden in the last lines. A value that comes from a `--data` file is not hidden at all.
 - The install and the build are booked in memory. The two running apps and the program are not, because the program can make a booking of its own and would then wait for its own caller.
-- The build and the program have no time limit. An interrupt while the command waits for free memory takes effect when the wait is over.
+- The two apps and the program have no time limit. An interrupt while the command waits for free memory takes effect when the wait is over.
 - A process that a build leaves behind is stopped with the build.
 - The packages come from the package cache of the person as they are there. A package that was changed in the cache by hand is not seen.
 - `PATH` of an app holds the pinned Bun and the folders of the system only. A tool from another folder must be a package of the project.
@@ -625,7 +625,9 @@ The others have limits:
 - The processor time of a process that ended without a parent that waits for it is lost. A job with many such processes can use much more than its limit, and then only the limit for the whole job stops it.
 - The values are fixed. No project can change them, and no run on a very large project has tested them yet.
 - The agent host or CI can stop the program earlier with its own limit. Then no line of the program tells it.
-- The starts of Git, `hard-eng apps` and the read of a report have none of these limits.
+- The two apps and the program of `hard-eng apps` and the read of a report have none of these limits.
+- A start of Git or a build of `apps` also counts as hanging when its work is done by a server that is not one of its processes, or when it waits for a person, a remote or a hook for 300 s. `setup` runs `git commit` with the hooks of the person.
+- When a limit stops the Git that only asks for the folder of a repository before a change of the clone is read, the message says that Git is missing.
 
 ## Supply chain checks
 
@@ -811,6 +813,7 @@ The others have limits:
 - A folder below which the account may not delete, for example with the mode 000, stays.
 - A download of a tool or a store entry that was cut off stays in the data folder.
 - An entry in Git's list whose folder is gone already stays. `git worktree prune` removes it.
+- A checkout that Git cannot remove in 10 seconds is removed as a folder, and its entry stays in Git's list until `git worktree prune`.
 
 ## Limits of the gate after a merge
 

@@ -1,11 +1,10 @@
-use crate::booking::Hashing;
+use crate::booking::{self, Hashing};
 use crate::forms;
 use crate::private::PrivateFolder;
 use crate::project::Project;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Output, Stdio};
@@ -152,7 +151,7 @@ fn as_the_person(program: &Path, root: &Path) -> Command {
 fn asked(program: &Path, root: &Path, questions: &[&str]) -> Result<Output, GitError> {
     let mut command = person_git(program, root);
     command.arg("rev-parse").args(questions);
-    command.output().map_err(cannot_start)
+    booking::output(&mut command, Stdio::null()).map_err(cannot_start)
 }
 
 fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
@@ -229,7 +228,8 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Vec<u8>, GitE
 }
 
 fn finished(mut command: Command, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    succeeded(args, command.args(args).output().map_err(cannot_start)?)
+    let output = booking::output(command.args(args), Stdio::null());
+    succeeded(args, output.map_err(cannot_start)?)
 }
 
 fn succeeded(args: &[&str], output: Output) -> Result<Vec<u8>, GitError> {
@@ -292,7 +292,10 @@ fn git_command(root: &Path) -> Result<Command, GitError> {
 }
 
 fn cannot_start(error: std::io::Error) -> GitError {
-    GitError(format!("git cannot start: {error}. Install git."))
+    GitError(
+        booking::stopped_by_limit(&error)
+            .unwrap_or_else(|| format!("git cannot start: {error}. Install git.")),
+    )
 }
 
 fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output, GitError> {
@@ -302,26 +305,14 @@ fn git_output(root: &Path, args: &[&str], index: Option<&Path>) -> Result<Output
         command.env("GIT_INDEX_FILE", file);
         Hashing::output(command)
     } else {
-        command.output()
+        booking::output(&mut command, Stdio::null())
     }
     .map_err(cannot_start)
 }
 
 /// One start of Git that reads `asked`.
 fn fed(root: &Path, args: &[&str], asked: String) -> Result<Output, GitError> {
-    let mut child = git_command(root)?
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(cannot_start)?;
-    let stdin = child.stdin.take();
-    std::thread::scope(|scope| {
-        scope.spawn(move || stdin.map(|mut stdin| stdin.write_all(asked.as_bytes())));
-        child.wait_with_output()
-    })
-    .map_err(cannot_start)
+    booking::fed(git_command(root)?.args(args), asked).map_err(cannot_start)
 }
 
 /// How often a refused question is cut in two. A path that Git still refuses counts as not ignored.
@@ -336,32 +327,37 @@ pub(crate) fn ignored(root: &Path, paths: &[(String, bool)]) -> BTreeSet<String>
             break;
         };
         match asked_ignored(root, part) {
-            Ok(some) => found.extend(some),
-            Err(_) if part.len() > 1 => {
+            Ok(Some(some)) => found.extend(some),
+            Ok(None) if part.len() > 1 => {
                 let (first, second) = part.split_at(part.len() / 2);
                 open.extend([second, first]);
             }
-            Err(_) => {}
+            Ok(None) => {}
+            // Git did not answer at all, and each further question would wait as long.
+            Err(_) => break,
         }
     }
     found
 }
 
-fn asked_ignored(root: &Path, paths: &[(String, bool)]) -> Result<Vec<String>, GitError> {
+/// No answer when Git refuses the question.
+fn asked_ignored(root: &Path, paths: &[(String, bool)]) -> Result<Option<Vec<String>>, GitError> {
     let args = ["check-ignore", "-z", "--stdin"];
     let one =
         |(path, folder): &(String, bool)| format!("./{path}{}\0", if *folder { "/" } else { "" });
     let output = fed(root, &args, paths.iter().map(one).collect())?;
     if output.status.code() == Some(1) {
-        return Ok(Vec::new());
+        return Ok(Some(Vec::new()));
     }
-    let told = succeeded(&args, output)?;
+    let Ok(told) = succeeded(&args, output) else {
+        return Ok(None);
+    };
     let plain = |path: String| {
         path.trim_start_matches("./")
             .trim_end_matches('/')
             .to_owned()
     };
-    Ok(split_nul(&told)?.into_iter().map(plain).collect())
+    Ok(Some(split_nul(&told)?.into_iter().map(plain).collect()))
 }
 
 /// Every file under `root` that Git ignores, outside the folders of installed packages. A name that is not UTF-8 is left out.
@@ -534,10 +530,9 @@ pub fn compared(root: &Path, rev: &str) -> Result<Compared, GitError> {
     }
     let one = format!("{rev}^{{commit}}");
     let both = format!("{one}...HEAD");
-    let output = git_command(root)?
-        .args(["rev-parse", &one, &both])
-        .output()
-        .map_err(cannot_start)?;
+    let mut command = git_command(root)?;
+    command.args(["rev-parse", &one, &both]);
+    let output = booking::output(&mut command, Stdio::null()).map_err(cannot_start)?;
     if rev.starts_with('-') || !output.status.success() {
         resolve(root, rev)?;
         resolve(root, "HEAD")?;
@@ -2187,7 +2182,7 @@ pub(crate) fn before_push(root: &Path, branch: &str, since: u64, start: &str) ->
 /// An empty list: the two commits share no commit.
 fn merge_bases(mut command: Command, a: &str, b: &str) -> Result<Vec<String>, GitError> {
     let args = ["merge-base", "--all", a, b];
-    let output = command.args(args).output().map_err(cannot_start)?;
+    let output = booking::output(command.args(args), Stdio::null()).map_err(cannot_start)?;
     if output.status.code() == Some(1) && output.stdout.is_empty() {
         return Ok(vec![]);
     }
@@ -3225,7 +3220,7 @@ fn repository_is_there(program: &Path, root: &Path) -> bool {
     let resolves = |place: &Path| {
         let mut command = closed_git(program, &root);
         command.args(["rev-parse", "--resolve-git-dir"]).arg(place);
-        command.output().is_ok_and(|output| output.status.success())
+        booking::output(&mut command, Stdio::null()).is_ok_and(|output| output.status.success())
     };
     for folder in root.ancestors() {
         let own = folder.join(".git");
@@ -3328,14 +3323,10 @@ impl ObjectGit {
             .filter(|(mode, sha)| *mode != GITLINK && sha.contains(|c| c != '0'))
             .map(|(_, sha)| sha.as_str())
             .collect();
-        let list = self.folder.path().join("asked-objects");
         let words: String = ids.iter().map(|id| format!("{id}\n")).collect();
-        let list = fs::write(&list, words)
-            .and_then(|()| fs::File::open(&list))
-            .map_err(|error| GitError(format!("cannot list the objects to ask for: {error}")))?;
-        let mut command = self.command();
-        command.stdin(list);
-        let out = finished(command, &["cat-file", "--batch-check"])?;
+        let args = ["cat-file", "--batch-check"];
+        let asked = booking::fed(self.command().args(args), words).map_err(cannot_start)?;
+        let out = succeeded(&args, asked)?;
         let rows = out.split(|byte| *byte == b'\n');
         let count = rows.filter(|row| row.ends_with(b" missing")).count();
         Ok((count > 0).then(|| format!("{count} file contents")))
@@ -3388,11 +3379,10 @@ impl ObjectGit {
             onto,
             head,
         ];
-        let output = command
+        command
             .arg(format!("--attr-source={attributes}"))
-            .args(args)
-            .output()
-            .map_err(cannot_start)?;
+            .args(args);
+        let output = booking::output(&mut command, Stdio::null()).map_err(cannot_start)?;
         let conflict = output.status.code() == Some(1);
         let mut words = output.stdout.split(|byte| *byte == 0);
         let tree = words.next().map(utf8).transpose()?;

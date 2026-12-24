@@ -28,7 +28,7 @@ ast-grep-language = { version = "0.51.4", default-features = false, features = [
 fancy-regex = "0.21.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
-nix = { version = "0.32.0", features = ["fs", "signal", "user"] }
+nix = { version = "0.32.0", features = ["fs", "poll", "signal", "user"] }
 process-wrap = { version = "11.1.0", default-features = false, features = ["std", "propagate-thread-death"] }
 pulldown-cmark = { version = "0.13.6", default-features = false }
 quick-xml = "0.42.0"
