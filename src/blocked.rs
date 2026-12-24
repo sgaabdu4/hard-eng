@@ -599,9 +599,12 @@ fn has_waiting_job(draft: &Draft<'_>) -> bool {
     draft.left.iter().flatten().any(is_waiting)
 }
 
-/// The runner stands first, then each provider one time by its name.
+/// The stopped runners stand first, one for each job by its name, then each provider one time by its name.
 fn has_causes_in_order(draft: &Draft<'_>) -> bool {
-    let order = draft.causes.iter().flatten().map(|cause| cause.provider);
+    let order = draft.causes.iter().flatten().map(|cause| {
+        let job = cause.job.filter(|_| cause.provider.is_none());
+        (cause.provider, job)
+    });
     order.is_sorted_by(|one, two| one < two)
 }
 

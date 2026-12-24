@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 pub(crate) use set::{Place, Set};
-use set::{Stored, stored};
+use set::{Stored, stored, stored_of};
 
 const USAGE: &str = "usage: hard-eng old --base <commit> [--root <dir>] [--kind ordinary|small|version-only|hotfix] | old start [--root <dir>] | old count --base <commit> [--root <dir>]";
 const TOLD: usize = 20;
@@ -209,6 +209,53 @@ fn at(root: &Path, commit: &str) -> Result<Option<Vec<Cohort>>, CheckError> {
         .map_err(|why| refused(" of the base commit", &why))
 }
 
+/// Where the first counts of the base commit are.
+enum Start {
+    Here(Vec<Cohort>),
+    /// The project was in another folder, such as `apps/shop/`.
+    Moved(String, Vec<Cohort>),
+    /// Only a later commit of the base holds them.
+    Later,
+    None,
+}
+
+/// A moved project folder is no way to get new first counts. `now` is the tree or commit of now.
+fn started(root: &Path, base: &str, tip: &str, now: &str) -> Result<Start, CheckError> {
+    if let Some(cohorts) = at(root, base)? {
+        return Ok(Start::Here(cohorts));
+    }
+    if tip != base && at(root, tip)?.is_some() {
+        return Ok(Start::Later);
+    }
+    let top = git::repository(root)?;
+    let mut gone = Vec::new();
+    for path in git::changed_between(&top, base, now, "")? {
+        let Some(place) = path.strip_suffix(FILE) else {
+            continue;
+        };
+        let is_place = place.is_empty() || place.ends_with('/');
+        if !is_place || git::file_at(&top, now, &path)?.is_some() {
+            continue;
+        }
+        if let Some(bytes) = git::file_at(&top, base, &path)? {
+            let cohorts = first::read(&bytes).map_err(|why| refused(" of the base commit", &why));
+            gone.push((place.to_owned(), cohorts?));
+        }
+    }
+    // With more than one moved project, the counts themselves tell which one this is.
+    let present = here(root)?;
+    let is_this = |cohorts: &[Cohort]| {
+        let present = present.as_deref();
+        present == Some(cohorts) || present == Some(&counted_once_more(cohorts))
+    };
+    let found = gone.iter().position(|(_, cohorts)| is_this(cohorts));
+    if gone.is_empty() {
+        return Ok(Start::None);
+    }
+    let (place, cohorts) = gone.swap_remove(found.unwrap_or(0));
+    Ok(Start::Moved(place, cohorts))
+}
+
 fn counted_once_more(cohorts: &[Cohort]) -> Vec<Cohort> {
     let raised = cohorts.iter().map(|one| Cohort {
         counted: Kind::Ordinary.counted_after(one.counted),
@@ -327,12 +374,14 @@ fn cut(mut told: Vec<String>) -> Vec<String> {
 }
 
 fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
-    let from = git::compared(root, &asked.base)?.from;
-    let cohorts = at(root, &from)?.ok_or_else(|| {
-        CheckError(format!(
-            "nothing is counted, because the base commit holds no {FILE}"
-        ))
-    })?;
+    let git::Compared { asked: tip, from } = git::compared(root, &asked.base)?;
+    let tree = TreeHasher::new(root).hash()?;
+    let why = match started(root, &from, &tip, &tree)? {
+        Start::Here(cohorts) | Start::Moved(_, cohorts) => Ok(cohorts),
+        Start::Later => Err(later(&tip)),
+        Start::None => Err(format!("the base commit holds no {FILE}")),
+    };
+    let cohorts = why.map_err(|why| CheckError(format!("nothing is counted, because {why}")))?;
     if is_there(root) && !git::is_project_file(root, FILE) {
         return Err(refused("", "it is not a regular file"));
     }
@@ -411,23 +460,71 @@ fn dues(estimate: &Estimate) -> (u64, String) {
     (sum, said)
 }
 
-/// The commands that store a run for the base commit.
-fn make_base(root: &Path, asked: &Asked, base: &str) -> Result<Vec<String>, CheckError> {
+fn later(tip: &str) -> String {
+    format!(
+        "{FILE} came with a later commit of the base, up to {}. Next step: bring the branch up to date",
+        short(tip)
+    )
+}
+
+/// The commands that store a run for the base commit. `place` is the folder of the project in it.
+fn make_base(asked: &Asked, base: &str, place: &str) -> Vec<String> {
     let folder = git::temp_dir().join(format!("hard-eng-{}", short(base)));
     let git = if asked.root == Path::new(".") {
         "git".to_owned()
     } else {
         format!("git -C {}", shell_word(&asked.root))
     };
-    let project = folder.join(git::prefix(root)?);
+    let project = folder.join(place);
     let project = project.components().collect::<PathBuf>();
     let folder = shell_word(&folder);
-    Ok(vec![
+    vec![
         "These commands store one. When the project has packages, install them in that folder before the second one:".into(),
         format!("  {git} worktree add --detach {folder} {}", short(base)),
         format!("  hard-eng whole --root {}", shell_word(&project)),
         format!("  {git} worktree remove {folder}"),
-    ])
+    ]
+}
+
+/// A request that brings the first counts may count no finding that the base commit does not have.
+fn brought(present: &[Cohort], of_base: Option<&Set>) -> Said {
+    let Some(set) = of_base else {
+        return Said {
+            lines: vec![format!(
+                "This request brings {FILE}. It is not known if each finding in it is old, because that needs the findings of the base commit"
+            )],
+            is_free: false,
+        };
+    };
+    let counts = set.counts();
+    let mut lines = Vec::new();
+    for one in present {
+        let held = counts.get(&one.rule).copied().unwrap_or(0);
+        let rule = crate::plain::one_line(&one.rule);
+        if one.first > held {
+            lines.push(format!(
+                "{rule}: the first count is {}, and the base commit holds {held}",
+                one.first
+            ));
+        }
+        if one.counted > 0 {
+            lines.push(format!(
+                "{rule}: counted is {}, and no request has counted yet",
+                one.counted
+            ));
+        }
+    }
+    let is_free = lines.is_empty();
+    lines.push(if is_free {
+        format!(
+            "This request brings the first counts, so it owes nothing. The base commit holds no {FILE}"
+        )
+    } else {
+        format!(
+            "Next step: write into {FILE} at most the counts of the base commit with counted 0, and no entry for a rule with 0 findings there"
+        )
+    });
+    Said { lines, is_free }
 }
 
 fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
@@ -436,12 +533,24 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         from: base,
     } = git::compared(root, &asked.base)?;
     let flag = asked.root_flag();
-    let cohorts = at(root, &base)?;
-    let present = here(root)?;
     let base_tree = git::tree_of(root, &base)?;
     let tree = TreeHasher::new(root).hash()?;
+    let start = started(root, &base, &tip, &tree)?;
+    let present = here(root)?;
+    let place = match &start {
+        Start::Moved(place, _) => place.clone(),
+        _ => git::prefix(root)?,
+    };
     let mut lines = Vec::new();
-    let of_base = match stored(root, &base_tree)? {
+    // A folder that the base commit does not have held no finding.
+    let is_new =
+        !place.is_empty() && git::files_at(&git::repository(root)?, &base, &place)?.is_empty();
+    let found = if is_new {
+        Stored::Set(Set::default())
+    } else {
+        stored_of(&place, &base_tree)?
+    };
+    let of_base = match found {
         Stored::Set(set) => {
             lines.push(format!(
                 "hard-eng old: the base commit {} holds {}",
@@ -457,7 +566,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                 why(none, "it")
             ));
             if base_tree != tree {
-                lines.extend(make_base(root, asked, &base)?);
+                lines.extend(make_base(asked, &base, &place));
             }
             None
         }
@@ -469,18 +578,39 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
             short(&tip)
         ));
     }
-    let Some(cohorts) = cohorts else {
-        let is_free = present.is_some();
-        lines.push(if is_free {
-            format!(
-                "This request brings the first counts, so it owes nothing. The base commit holds no {FILE}"
-            )
-        } else {
-            format!(
+    let cohorts = match (start, &present) {
+        (Start::Here(cohorts), _) => cohorts,
+        (Start::Moved(place, cohorts), _) => {
+            lines.push(format!(
+                "{} moved here, so its first counts hold",
+                crate::plain::one_line(&format!("{place}{FILE}"))
+            ));
+            cohorts
+        }
+        (Start::Later, _) => {
+            lines.push(later(&tip));
+            return Ok(Said {
+                lines,
+                is_free: false,
+            });
+        }
+        (Start::None, Some(present)) => {
+            let said = brought(present, of_base.as_ref());
+            lines.extend(said.lines);
+            return Ok(Said {
+                lines,
+                is_free: said.is_free,
+            });
+        }
+        (Start::None, None) => {
+            lines.push(format!(
                 "There is no {FILE}, so no finding is old. Next step: hard-eng whole{flag}, then hard-eng old start{flag}"
-            )
-        });
-        return Ok(Said { lines, is_free });
+            ));
+            return Ok(Said {
+                lines,
+                is_free: false,
+            });
+        }
     };
     let of_present = match stored(root, &tree)? {
         Stored::Set(set) => {
@@ -533,8 +663,13 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         .rows
         .values()
         .all(|row| row.is_ok_and(|row| row.must_go == 0));
-    lines.push(if kind.owes() {
+    let is_known = of_present.is_some();
+    lines.push(if kind.owes() && is_known {
         format!("This request must clear {must}")
+    } else if kind.owes() {
+        format!(
+            "It is not known what this request must clear. For the findings of the base commit it is {must}"
+        )
     } else {
         free(
             named,
@@ -553,7 +688,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     }
     lines.push(if !kind.owes() && is_kept {
         "Next step: none".into()
-    } else if of_present.is_none() {
+    } else if !is_known {
         format!("Next step: hard-eng whole{flag}")
     } else if kind.owes() && !is_paid {
         let clear = if sum > 0 {
@@ -569,7 +704,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     });
     Ok(Said {
         lines,
-        is_free: is_kept && (is_paid || !kind.owes()),
+        is_free: is_kept && ((is_known && is_paid) || !kind.owes()),
     })
 }
 

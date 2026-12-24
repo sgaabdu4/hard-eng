@@ -424,7 +424,7 @@ What it stores:
 
 `hard-eng.old.json` has one entry for each rule: `rule`, `first` and `counted`, the number of requests that owed until now. An unknown field, two entries of one rule, a first count of 0 or a rule of a job that is never old is refused by name.
 
-- `old start` refuses when the file is there, when the last commit holds it, or when no finished run of the present files is stored. No command raises a first count.
+- `old start` refuses when the file is there, when the last commit holds it, or when no finished run of the present files is stored. A project that deletes the file in a commit can write new first counts, but `old --base` still compares them with the base commit.
 - A finding of the jobs `secrets` and `switch-offs-added` is never old. `old start` leaves it out, names it and exits 1.
 - `old start` and `old count` also store the findings for the files with the new `hard-eng.old.json`, when Git shows that nothing else differs. So no second run is needed.
 
@@ -436,7 +436,9 @@ What `old --base` tells:
 - At most 20 findings with place and rule, those of a rule that owes first. Then the next command.
 - A rule with no first count, or with more findings than its first count, is named. Those findings are not old.
 - A `hard-eng.old.json` that is neither that of the base commit nor that with one request more is named, and the exit code is 1. `old count` writes it again from the base commit.
-- The first counts are read from the base commit. A request that brings the file owes nothing.
+- The first counts are read from the base commit. A request that brings the file owes nothing, as long as no first count in it is higher than what the stored run of the base commit holds. With no such run it is not known, and the exit code is 1.
+- When the project folder was renamed, the first counts of the old folder hold, and a line says so. When only a later commit of the base has the file, the text says to bring the branch up to date, and the exit code is 1.
+- With no stored run of the present files it is not known what an ordinary request must clear, and the exit code is 1. The lines then show the numbers of the base commit.
 
 `--kind` is `ordinary`, `small`, `version-only` or `hotfix`. With no `--kind` the program finds out if the change only moves versions, as `hard-eng version-only` does. When it does, the kind is `version-only`, and a line says so. Each other change is `ordinary`. A `--kind version-only` for a change that does more ends with exit code 2 and names the file and the reason. The program does not judge the words `small` and `hotfix`. Only an ordinary request owes. For the others the text says that nothing is owed, and what the next request that owes must clear. Such a request does not run `old count`.
 
@@ -631,14 +633,14 @@ Hard Eng starts no model and watches no session. When a review or a runner stops
 
 **What is recorded.** The words of the caller choose the job, the cause and the provider from closed lists, and nothing else is taken from them. The program computes the rest: the tree of the files, the base commit, the digest of `hard-eng.json` on the base commit, and the jobs. A job is done only when its record in the data folder passes for the files, the inputs and the base of now, and the review only when its stored round has no open point. A stopped job waits, and so does a job that needs it. A job that has passed for these files cannot be recorded as stopped.
 
-**Two stops.** A stop of the runner and a stop of a provider for the same files and the same base stand in one record. A second stop of the same provider, or a second one of a runner, takes the place of the first one, and the job of the first runner still waits. A stop for other files or another base starts a new record.
+**Two stops.** A stop of the runner and a stop of a provider for the same files and the same base stand in one record. Two jobs whose runners stopped are two causes. A second stop of the same provider takes the place of the first one. A stop for other files or another base starts a new record.
 
 **What is told.** The lines name each cause, the jobs that are done, the jobs that can run now with their commands, the jobs that wait, and each next step. A step for a person or for the agent app says so, and a person's step stands first. The job commands are for the session that reads them.
 
-- Each call reads the files of now. When a stopped job has passed since, its cause is not told any more, and with no cause left the record is removed.
+- Each call reads the files of now. When a stopped job has passed since over the base of the record, its cause is not told any more, and with no cause left the record is removed. A pass over another base ends no stop.
 - A record for other files or another base is told as `old:`, with the jobs that still hold and the jobs to run again. It never says that a run is blocked.
 - A reply that `hard-eng review --reply` records ends each stop of the review on that branch.
-- When `hard-eng review --base` prints a brief, it notes the time and the head, and the last line of the brief gives the command for a reviewer that stops. Until a reply comes, `hard-eng blocked` says `no answer yet` with the time and the command. That is not told as blocked, because the program cannot know if the reviewer still works. When the branch does not hold that head any more, the note is not told.
+- When `hard-eng review --base` prints a brief, it notes the time and the head, and the last line of the brief gives the command for a reviewer that stops. Until a reply comes, `hard-eng blocked` says `no answer yet` with the time and the command. That is not told as blocked, because the program cannot know if the reviewer still works. After a further commit it names both commits and asks for a new brief, because a reply counts only for the commit that it read. When the branch does not hold that head any more, or the same commit got a clean reply on another branch, the note is not told.
 - `hard-eng hook` adds one sentence at a session start when a stop or an open review is stored for the branch and the project. It reads the stored file only, and says which command tells if the stop still holds.
 
 Exit 0: the stop is written, or there is no record of a stop. Exit 1: the run is blocked. Exit 2: nothing is known about the files of now (an old record, no answer yet, a damaged file) or the command is wrong. No exit code of this command is a pass of a check.
