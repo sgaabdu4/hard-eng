@@ -8,15 +8,15 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-const FOLDER: &str = ".hard-eng";
-pub(crate) const LOCK: &str = ".hard-eng/hard-eng.lock";
-pub(super) const PROGRAM: &str = ".hard-eng/hard-eng";
-const FETCH: &str = ".hard-eng/fetch.sh";
+const FOLDER: &str = ".he";
+pub(crate) const LOCK: &str = ".he/hard-eng.lock";
+pub(super) const PROGRAM: &str = ".he/hard-eng";
+const FETCH: &str = ".he/fetch.sh";
 const LAUNCH_TEXT: &str = include_str!("../../release/launch.sh");
 const FETCH_TEXT: &str = include_str!("../../release/fetch.sh");
 const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
 const PACKAGES: &str = r#"      - name: Install the project's locked packages without lifecycle scripts
-        run: '"$(.hard-eng/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
+        run: '"$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
 "#;
 const PLATFORMS: [&str; 2] = ["linux-x64", "darwin-arm64"];
 const HOSTED: &str = "linux-x64";
@@ -35,6 +35,7 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
     let Some(lock) = read(&root.join(LOCK), LOCK)? else {
         return Ok(None);
     };
+    refuse_ignored(root)?;
     let builds = builds(&lock.text).map_err(|why| {
         InstallError::new(
             format!("{LOCK} is not a lock file of Hard Eng: {why}."),
@@ -54,6 +55,25 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
         Err(why) => Some(format!("{WORKFLOW} is not written: {why}")),
     };
     Ok(Some(Pin { files, open }))
+}
+
+/// A lock file that Git ignores would pin this clone alone.
+fn refuse_ignored(root: &Path) -> Result<(), InstallError> {
+    let Ok(place) = root.canonicalize() else {
+        return Ok(());
+    };
+    let Ok(top) = git::repository(&place) else {
+        return Ok(());
+    };
+    for name in [LOCK, PROGRAM, FETCH] {
+        if git::is_ignored(&top, &place.join(name)).map_err(failed)? {
+            return Err(InstallError::new(
+                format!("Git ignores {name}, so no other clone would get it."),
+                format!("take out the line that `git check-ignore -v {name}` names"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 /// The program of each platform, by the rules of `release/fetch.sh`.

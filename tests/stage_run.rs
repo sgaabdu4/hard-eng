@@ -2585,7 +2585,7 @@ fn the_lock_file_of_a_project_stands_for_its_tools() -> Result<(), Box<dyn Error
     git(&repo.root, &["rm", "-q", "--", "tools.lock.json"])?;
     commit(
         &repo.root,
-        &[(".hard-eng/hard-eng.lock", "hard-eng-lock 1\n")],
+        &[(".he/hard-eng.lock", "hard-eng-lock 1\n")],
         "pin",
     )?;
     let tree = git(&repo.root, &["rev-parse", "HEAD^{tree}"])?;

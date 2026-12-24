@@ -36,16 +36,16 @@ jobs:
             ~/.local/share/hard-eng/programs
             ~/.local/share/hard-eng/tools
             ~/.local/share/hard-eng/secret-rules
-          key: hard-eng-${{ runner.os }}-${{ hashFiles('.hard-eng/hard-eng.lock') }}
+          key: hard-eng-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
       - name: Install the pinned Bun
-        run: .hard-eng/hard-eng tools install bun
+        run: .he/hard-eng tools install bun
 @PACKAGES@      - name: Say which part is covered
         id: stage
         env:
           BASE_BRANCH: @BASE@
           BEFORE: ${{ github.event.before }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: .hard-eng/hard-eng stage --root . --base "$BEFORE" --base-branch "$BASE_BRANCH" --keep "$RUNNER_TEMP/stage-replies"
+        run: .he/hard-eng stage --root . --base "$BEFORE" --base-branch "$BASE_BRANCH" --keep "$RUNNER_TEMP/stage-replies"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -73,9 +73,9 @@ jobs:
             ~/.local/share/hard-eng/programs
             ~/.local/share/hard-eng/tools
             ~/.local/share/hard-eng/secret-rules
-          key: hard-eng-${{ runner.os }}-${{ hashFiles('.hard-eng/hard-eng.lock') }}
+          key: hard-eng-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
       - name: Install the pinned tools
-        run: .hard-eng/hard-eng tools install
+        run: .he/hard-eng tools install
 @PACKAGES@      - name: Name the day
         id: day
         run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
@@ -86,9 +86,9 @@ jobs:
       - name: Fetch the fault list and release times that check needs
         env:
           COMMAND: ${{ github.job }}
-        run: test "$COMMAND" != check || .hard-eng/hard-eng packages refresh --base "$BASE_SHA"
+        run: test "$COMMAND" != check || .he/hard-eng packages refresh --base "$BASE_SHA"
       - name: Run the command
-        run: .hard-eng/hard-eng ${{ github.job }} --base "$BASE_SHA" --records "$RUNNER_TEMP/records"
+        run: .he/hard-eng ${{ github.job }} --base "$BASE_SHA" --records "$RUNNER_TEMP/records"
       - name: Keep the records
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

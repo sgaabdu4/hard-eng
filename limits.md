@@ -681,7 +681,7 @@ The others have limits:
 - Old programs stay in the data folder. Each is about 30 MB, and nothing removes them yet.
 - The first start of an agent hook can be the fetch. When it takes longer than the time limit of the hook, that hook gives no answer, and the next one fetches again.
 - The client starts a hook whose program is missing as a failed hook, and a failed hook stops no command. The hosted run judges such work.
-- An edit of `.hard-eng/hard-eng` or `.hard-eng/fetch.sh` is lost with the next install, because both belong to Hard Eng.
+- An edit of `.he/hard-eng` or `.he/fetch.sh` is lost with the next install, because both belong to Hard Eng.
 - The hosted run has no Dart, no Flutter and no browser. A project that has Dart beside its packages gets the workflow, and its Dart jobs are owed there.
 - The written workflow has not run on GitHub yet, because no release is published. Tests compare its jobs with the workflow of this repository.
 - A new version is not found or opened by the program itself yet.
