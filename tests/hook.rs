@@ -1,5 +1,6 @@
 mod dart_sdk;
 mod faults;
+mod learn;
 mod scratch;
 mod support;
 mod ws;
