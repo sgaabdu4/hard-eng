@@ -828,9 +828,7 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
         step, measure, probe = load.tool_steps(
             tool, root, args.session, check_folds=True
         )
-        before = load.frames_before_code(
-            step, args.url, args.state, args.session, bool(args.steps)
-        )
+        before = load.frames_before_code(step, args.url, args.state, bool(args.steps))
         places: dict[int, tuple[Path, str, object]] = {}
         for width in WIDTHS:
             image, landed, held = capture_page(tool, root, args, width, before[width])
@@ -839,8 +837,9 @@ def capture_all(tool: str, root: Path, args: argparse.Namespace) -> list[Path]:
         pages = load.state_pages(
             step, measure, args.url, places, probe, args.steps, args.state
         )
-        kept = args.reused and not (args.steps or args.state and args.state.replaced)
-        load.add_states(pages, places, (step, args.url, args.state), kept)
+        lost = bool(args.state and args.state.replaced)
+        use = None if args.steps or not args.reused else not lost
+        load.add_states(pages, places, (step, args.url, args.state), use)
     except BaseException:
         forget(images)
         raise
