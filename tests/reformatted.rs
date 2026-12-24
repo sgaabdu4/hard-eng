@@ -201,8 +201,7 @@ fn a_real_change_in_a_reformatted_file_counts_line_by_line() -> Fine {
 
     let (passed, said) = run(&repo, "verify")?;
     assert!(!passed, "{said}");
-    // No test loads the file, so one finding stands at the first changed line: a copy of the line
-    // that the file had before.
+    // No test loads the file, so one finding stands at its first changed line, a copy of an old line.
     let found = places(&said, "changed-lines-covered");
     let copies = holding(&repo, OLD, "total += 1")?;
     assert!(
