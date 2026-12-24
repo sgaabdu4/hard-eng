@@ -633,6 +633,16 @@ def segment_problem(
     return None, False
 
 
+def unless_data(command: str, problem: str) -> str | None:
+    """The refusal, or None when the whole command is one script text that holds the landing words only as data."""
+    if "<<" in command:
+        from program_text import only_works_on_text
+
+        if only_works_on_text(command):
+            return None
+    return problem
+
+
 def merge_problem(command: str, cwd: str) -> str | None:
     """The reason a command with a `gh` word is refused, or None when it is not a merge and holds nothing the guard cannot read, or is one plain `gh pr merge` that `pr_merge_problem` passes."""
     try:
@@ -656,7 +666,7 @@ def merge_problem(command: str, cwd: str) -> str | None:
             read_source(cwd, command, index, segment),
         )
         if problem:
-            return f"{problem} {STEP}"
+            return unless_data(command, f"{problem} {STEP}")
         reads_stdin = reads_stdin or stdin
     if reads_stdin and any(holds_code(segment) for segment in segments):
         return f"{PLAIN_REASON} {STEP}"

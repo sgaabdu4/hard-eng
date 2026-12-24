@@ -28,6 +28,7 @@ from merge_guard import (
     read_source,
     record_for,
     sent_words,
+    unless_data,
     words_of,
 )
 
@@ -535,7 +536,7 @@ def glab_merge_problem(command: str, cwd: str) -> str | None:
             read_source(cwd, rewritten, index, segment),
         )
         if problem:
-            return f"{problem} {GLAB_STEP}"
+            return unless_data(command, f"{problem} {GLAB_STEP}")
         reads_stdin = reads_stdin or stdin
     if reads_stdin and any(_holds_glab_code(segment) for segment in segments):
         return f"{GLAB_PLAIN_REASON} {GLAB_STEP}"
