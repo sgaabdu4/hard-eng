@@ -74,9 +74,8 @@ NOT_GREEN = {
     f"contains(needs.*.result,'{result}')"
     for result in ("failure", "cancelled", "skipped")
 }
-RESULT_TEST = (
-    r'"(\$\{\{ needs\.[\w-]+\.result \}\}|\$\w+|\$\{\w+\})" (==?|!=) (["\']?)success\3'
-)
+SHELL_TESTS = (("test ", ""), ("[ ", " ]"), ("[[ ", " ]]"))
+SHELL_VALUES = (("${{ needs.", ".result }}"), ("${", "}"), ("$", ""))
 SHELL_SIGNS = "&|<>()`#\\"
 STATUS_CHECKS = ("success(", "always(", "cancelled(", "failure(")
 GUARD_BLOCK = [
@@ -426,21 +425,25 @@ def _failed(name: object, job: object) -> str:
     return f"{result} != 'success'"
 
 
+def _inside(text: str, pairs: Iterable[tuple[str, str]]) -> str:
+    """The text between the first pair that it starts and ends with, or nothing."""
+    for start, end in pairs:
+        if text.startswith(start) and text.endswith(end):
+            return text[len(start) : len(text) - len(end)]
+    return ""
+
+
 def _tested(text: str, chain: str, signs: tuple[str, ...]) -> list[str]:
     """The values that the text compares with `success`, when it is nothing but such shell tests joined by `chain`; else none."""
-    values = []
+    values: list[str] = []
     for part in text.split(chain):
-        form = part.strip()
-        for start, end in (("test ", ""), ("[ ", " ]"), ("[[ ", " ]]")):
-            if form.startswith(start) and form.endswith(end):
-                form = form[len(start) : len(form) - len(end)]
-                break
-        else:
+        before, _, compared = _inside(part.strip(), SHELL_TESTS).partition('"')
+        value, _, tail = compared.partition('"')
+        name = _inside(value, SHELL_VALUES).replace("-", "_")
+        words = [f" {sign} {q}success{q}" for sign in signs for q in ("", "'", '"')]
+        if before or not name.isidentifier() or tail not in words:
             return []
-        found = re.fullmatch(RESULT_TEST, form)
-        if not found or found[2] not in signs:
-            return []
-        values.append(found[1])
+        values.append(value)
     return values
 
 
@@ -474,8 +477,8 @@ def _shell_guards(run: str, result: str, env: Mapping[object, object]) -> bool:
 
 
 def _shell_lines(run: str) -> list[str]:
-    lines = (line.strip() for line in run.replace(";", "\n").splitlines())
-    return [line for line in lines if line]
+    lines = run.replace(";", "\n").splitlines()
+    return [line.strip() for line in lines if line.strip()]
 
 
 def _stops(condition: str, name: object, job: object) -> bool:
@@ -497,14 +500,12 @@ def _guards(step: object, name: object, job: object) -> bool:
     result, run = f"${{{{ needs.{name}.result }}}}", str(step.get("run")).strip()
     keys = set(step) - {"name", "id", "timeout-minutes", "env"}
     env = step.get("env", {})
-    if not isinstance(env, dict):
+    if not isinstance(env, dict) or keys - {"if"} != {"run"}:
         return False
-    if keys == {"if", "run"}:
+    if "if" in keys:
         return _stops(str(step["if"]).strip(), name, job) and _only_fails(
             _shell_lines(run), result
         )
-    if keys != {"run"}:
-        return False
     lines = [" ".join(line.split()) for line in run.splitlines()]
     if lines == APPLE_BLOCK and env.get("IMPACT") == "${{ needs.impact.result }}":
         after_impact = isinstance(job, dict) and waited(job) in ([], ["impact"])
