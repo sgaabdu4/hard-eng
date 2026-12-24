@@ -39,6 +39,9 @@ pub struct Artifact {
     pub root: String,
     pub binary: String,
     pub content_sha256: String,
+    /// The address gives the program itself and not an archive.
+    #[serde(default)]
+    pub bare: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,6 +204,15 @@ pub fn parse_lock(text: &str) -> Result<Lock, ToolsError> {
         plain_word("tool name", name)?;
         plain_word("version", &tool.version)?;
         for (platform, found) in &tool.platforms {
+            if found.bare
+                && !(found.root.is_empty()
+                    && !found.binary.contains('/')
+                    && archive_kind(&found.url).is_err())
+            {
+                return Err(ToolsError::BadLock(format!(
+                    "{name} for {platform} is a bare program file, so its address names no archive, its root is empty and its binary is one file name"
+                )));
+            }
             for (kind, value) in [
                 ("sha256", &found.sha256),
                 ("content_sha256", &found.content_sha256),
@@ -475,7 +487,9 @@ fn artifact<'a>(
             tool: name.to_owned(),
             platform: platform.to_owned(),
         })?;
-    archive_kind(&found.url)?;
+    if !found.bare {
+        archive_kind(&found.url)?;
+    }
     Ok((tool, found))
 }
 
@@ -720,9 +734,13 @@ fn stage(
     tool: &str,
 ) -> Result<(), ToolsError> {
     let mut budget = MAX_TOTAL;
-    match archive_kind(&found.url)? {
-        Kind::Zip => extract_zip(archive_bytes, found, staging, &mut budget)?,
-        Kind::TarGz => extract_tar_gz(archive_bytes, found, staging, &mut budget)?,
+    if found.bare {
+        write_member(staging, &found.binary, archive_bytes, &mut budget)?;
+    } else {
+        match archive_kind(&found.url)? {
+            Kind::Zip => extract_zip(archive_bytes, found, staging, &mut budget)?,
+            Kind::TarGz => extract_tar_gz(archive_bytes, found, staging, &mut budget)?,
+        }
     }
     let binary = staging.join(&found.binary);
     if !fs::metadata(&binary).is_ok_and(|made| made.is_file()) {
@@ -872,7 +890,7 @@ fn archive_kind(url: &str) -> Result<Kind, ToolsError> {
         Ok(Kind::TarGz)
     } else {
         Err(ToolsError::BadLock(format!(
-            "the address {url} ends in .zip, .tar.gz or .tgz in no case, so the archive kind is not known"
+            "the address {url} ends in .zip, .tar.gz or .tgz in no case, so the archive kind is not known. An address of the program itself needs \"bare\": true"
         )))
     }
 }

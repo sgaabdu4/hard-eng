@@ -38,6 +38,46 @@
           "content_sha256": "a781ada11e381006051aa76cab55b29bdaba613b265e819edde45cc4c533b23a"
         }
       }
+    },
+    "kingfisher": {
+      "version": "2.23.0",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://github.com/mongodb/kingfisher/releases/download/v2.23.0/kingfisher-linux-x64.tgz",
+          "sha256": "88cdd642b62d5a324b05bbdf0f66826c59a8eb2e6054bf5b6c3fa5da32652e0e",
+          "root": "",
+          "binary": "kingfisher",
+          "content_sha256": "c410c7c089ad6b97e1d5863c7ce870fad47c2c05d2057b1b7fb068c592a0c729"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/mongodb/kingfisher/releases/download/v2.23.0/kingfisher-darwin-arm64.tgz",
+          "sha256": "e44a5d617feec2230042ec3feedd4565875a6f6110b81c601377d2ab150befbc",
+          "root": "",
+          "binary": "kingfisher",
+          "content_sha256": "b0d39809f5e972ebee2826f62f47e7a71014b022bbfdce888550d255727ea421"
+        }
+      }
+    },
+    "osv-scanner": {
+      "version": "2.8.0",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_linux_amd64",
+          "sha256": "8ef2f8645e489d8801cfa658c6e7baca2a51e8972170a09e80bedd4ccb768494",
+          "root": "",
+          "binary": "osv-scanner",
+          "content_sha256": "ed1b2f40135ae05611ada5b8436f2b0b1322731cb41c4aca762391aa5af45583",
+          "bare": true
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/google/osv-scanner/releases/download/v2.8.0/osv-scanner_darwin_arm64",
+          "sha256": "43dae2cfd45e3ccddeef50218a098a89b35e6f72aad500b94095cea58fad3ee8",
+          "root": "",
+          "binary": "osv-scanner",
+          "content_sha256": "0a27d7957668bbb12bdfd728c685f462a4c5600dde83edef03dfb97c7d6ae806",
+          "bare": true
+        }
+      }
     }
   }
 }

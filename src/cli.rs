@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>]";
 
 /// Commands for a whole project. The block for agents leaves them out, because no change needs them.
 const WHOLE_USAGE: &str =
@@ -30,7 +30,8 @@ pub fn run(args: &[String]) -> ExitCode {
             println!("hard-eng {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        ["tools", "install"] => finish(tools_install()),
+        ["tools", "install"] => tools_install(None),
+        ["tools", "install", name] => tools_install(Some(name)),
         ["tools", "path", name] => finish(tools_path(name)),
         ["check", rest @ ..] => run_job_command("check", rest, true, bun_tools, check::run),
         ["verify", rest @ ..] => run_job_command("verify", rest, true, bun_tools, verify::run),
@@ -117,34 +118,42 @@ fn current_platform() -> Result<&'static str, tools::ToolsError> {
     })
 }
 
-fn tools_install() -> Result<(), tools::ToolsError> {
-    let lock = tools::embedded_lock()?;
-    let data = tools::data_dir_from_env()?;
-    let mut missing = Vec::new();
-    for (name, found) in tools::install_all(&lock, current_platform()?, &data, &Https) {
-        let done = match found {
-            Ok(done) => done,
+fn tools_install(only: Option<&str>) -> ExitCode {
+    let done = tools::embedded_lock().and_then(|lock| {
+        let data = tools::data_dir_from_env()?;
+        let platform = current_platform()?;
+        Ok(match only {
+            Some(name) => vec![(
+                name.to_owned(),
+                tools::install(&lock, name, platform, &data, &Https),
+            )],
+            None => tools::install_all(&lock, platform, &data, &Https),
+        })
+    });
+    let done = match done {
+        Ok(done) => done,
+        Err(error) => return finish(Err(error)),
+    };
+    let mut code = ExitCode::SUCCESS;
+    for (name, done) in done {
+        match done {
+            Ok(done) => println!(
+                "{name} {} {}: {}",
+                done.version,
+                if done.fresh {
+                    "installed"
+                } else {
+                    "already installed"
+                },
+                crate::git::shown(&done.path)
+            ),
             Err(error) => {
-                missing.push((name, error));
-                continue;
+                eprintln!("hard-eng: {name}: {error}");
+                code = ExitCode::FAILURE;
             }
-        };
-        let state = if done.fresh {
-            "installed"
-        } else {
-            "already installed"
-        };
-        println!(
-            "{name} {} {state}: {}",
-            done.version,
-            crate::git::shown(&done.path)
-        );
+        }
     }
-    if missing.is_empty() {
-        Ok(())
-    } else {
-        Err(tools::ToolsError::Missing(missing))
-    }
+    code
 }
 
 fn tools_path(name: &str) -> Result<(), tools::ToolsError> {
