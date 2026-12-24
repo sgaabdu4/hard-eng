@@ -19,6 +19,7 @@ const QUESTIONS: &str = "Lines of this change shape a call to an AI model. Answe
 
 /// A text of this many bytes beside a call is taken as a prompt.
 const PROMPT: usize = 80;
+const WORDS: usize = 8;
 
 struct Kit {
     imports: &'static str,
@@ -198,6 +199,10 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
                 continue;
             }
             "call_expression" | "call" | "new_expression" => calls.push(node),
+            "concatenated_string" => {
+                texts.push(node);
+                continue;
+            }
             "string" | "template_string" | "string_literal" => texts.push(node),
             _ => {}
         }
@@ -229,11 +234,26 @@ fn shapes(path: &str, text: &str) -> Vec<(RangeInclusive<u32>, String)> {
     }
     let long = texts
         .iter()
-        .filter(|node| node.byte_range().len() >= PROMPT);
+        .filter(|node| node.byte_range().len() >= PROMPT && is_prose(source.of(**node)));
     found.extend(long.map(|node| (lines(*node, *node), "text".to_owned())));
     // Of two that start at one line, the longer one comes first.
     found.sort_by_key(|(lines, what)| (*lines.start(), u32::MAX - *lines.end(), what == "text"));
     found
+}
+
+/// A pattern, a date form or a list of keys is not. A language without spaces has its letters counted.
+fn is_prose(text: &str) -> bool {
+    let is_word = |word: &str| {
+        let word = word.trim_matches(|mark: char| !mark.is_alphanumeric());
+        !word.is_empty()
+            && word
+                .chars()
+                .all(|mark| mark.is_alphabetic() || mark == '\'')
+    };
+    let letters = text.chars();
+    let letters = letters.filter(|mark| mark.is_alphabetic() && !mark.is_ascii());
+    text.split_whitespace().filter(|word| is_word(word)).count() >= WORDS
+        || letters.count() >= PROMPT / 4
 }
 
 /// The outermost call around an address in one statement, which holds the body of the request too.
