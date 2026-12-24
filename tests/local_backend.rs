@@ -146,7 +146,7 @@ fn a_step_that_starts_the_stack_counts_only_as_a_whole_command() -> Tested {
         "scripts/e2e.sh",
         "#!/bin/sh\nset -eu\nsupabase start -x studio\nbun run test:journey\n",
     )?;
-    project.write("web/package.json", "{\"name\":\"web\",\"scripts\":{\"test:e2e\":\"cd .. && hard-eng stack --wait 300 -- playwright test\"}}\n")?;
+    project.write("web/package.json", "{\"name\":\"web\",\"scripts\":{\"test:e2e\":\"cd .. && hard-eng stack --wait 300 -- playwright test\",\"stack\":\"sh ../scripts/e2e.sh\"}}\n")?;
     for (run, counts) in [
         ("hard-eng stack -- bun run test:e2e", true),
         ("supabase start", true),
@@ -318,6 +318,9 @@ fn a_gitlab_job_counts_with_the_lines_that_it_takes_from_a_template_or_a_local_f
         (template, false),
         ("e2e:\n  script:\n    - playwright test\n", false),
     ] {
+        if !counts && project.root.join("ci").exists() {
+            fs::remove_dir_all(project.root.join("ci"))?;
+        }
         project.write(".gitlab-ci.yml", pipeline)?;
         let ran = project.check()?;
         let wanted: &[&str] = if counts { &[] } else { &[MISSING] };
@@ -855,5 +858,243 @@ fn a_command_that_names_nothing_unread_is_still_judged() -> Tested {
         let ran = project.check()?;
         assert_eq!(ran.found(), [MISSING], "{run:?}:\n{}", ran.said);
     }
+    Ok(())
+}
+
+const PYTEST_START: &str = "import subprocess\n\ndef pytest_sessionstart():\n    subprocess.run([\"supabase\", \"start\"])\n";
+const MISE_TASK: &str = "[tasks.db]\nrun = \"supabase start\"\n";
+
+/// The start stands in a file that the job reaches in a way that is not read.
+#[test]
+fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Tested {
+    let cases: [(&str, &str, &str, &[(&str, &str)]); 16] = [
+        (
+            "vitest",
+            "bunx vitest run",
+            "test/setup.ts",
+            &[
+                (
+                    "vite.config.ts",
+                    "export default { test: { globalSetup: \"./test/setup.ts\" } };\n",
+                ),
+                (
+                    "test/setup.ts",
+                    "export default () => execSync(\"supabase start\");\n",
+                ),
+            ],
+        ),
+        (
+            "pytest",
+            "pytest",
+            "conftest.py",
+            &[("conftest.py", PYTEST_START)],
+        ),
+        (
+            "uv-pytest",
+            "uv run pytest",
+            "tests/conftest.py",
+            &[(
+                "tests/conftest.py",
+                "subprocess.run(\n    [\n        \"supabase\",\n        \"start\",\n    ]\n)\n",
+            )],
+        ),
+        (
+            "uv-script",
+            "uv run scripts/e2e.py",
+            "scripts/e2e.py",
+            &[("scripts/e2e.py", PYTEST_START)],
+        ),
+        (
+            "mise-r",
+            "mise r db",
+            "mise.toml",
+            &[("mise.toml", MISE_TASK)],
+        ),
+        (
+            "mise-short",
+            "mise db",
+            "mise.toml",
+            &[("mise.toml", MISE_TASK)],
+        ),
+        (
+            "make-variable",
+            "make e2e",
+            "Makefile",
+            &[(
+                "Makefile",
+                "SUPABASE ?= npx supabase\ne2e:\n\t$(SUPABASE) start\n\tplaywright test\n",
+            )],
+        ),
+        (
+            "bun-preload",
+            "bun test",
+            "setup.ts",
+            &[
+                ("bunfig.toml", "[test]\npreload = [\"./setup.ts\"]\n"),
+                ("setup.ts", "await $`supabase start`;\n"),
+            ],
+        ),
+        (
+            "node-test-folder",
+            "node --test e2e/",
+            "e2e/db.test.mjs",
+            &[(
+                "e2e/db.test.mjs",
+                "before(() => execSync(\"supabase start\"));\n",
+            )],
+        ),
+        ("eval", "eval 'supabase start'", WORKFLOW, &[]),
+        ("retry", "retry 3 supabase start", WORKFLOW, &[]),
+        ("wireit", "npx wireit", WORKFLOW, &[]),
+        (
+            "go",
+            "go test ./...",
+            "db_test.go",
+            &[(
+                "db_test.go",
+                "exec.Command(\"supabase\", \"start\").Run()\n",
+            )],
+        ),
+        (
+            "flutter",
+            "flutter test integration_test",
+            "integration_test/db.dart",
+            &[(
+                "integration_test/db.dart",
+                "await Process.run('supabase', ['--workdir', '.', 'start']);\n",
+            )],
+        ),
+        (
+            "argument-list",
+            "pytest",
+            "tools/up.mjs",
+            &[(
+                "tools/up.mjs",
+                "const args = [\"start\"];\nspawn(\"supabase\", args);\n",
+            )],
+        ),
+        (
+            "retry-script",
+            "retry 3 ./db.sh",
+            "db.sh",
+            &[("db.sh", "#!/bin/sh\nnpx supabase@3.8.0 db start\n")],
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, run, file, files) in cases {
+        let project = Project::new(&format!("backend-named-{name}"), &SUPABASE)?;
+        for (path, text) in files {
+            project.write(path, text)?;
+        }
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        let by_name = ran.named("not judged") && ran.named(file) && ran.named("e2e");
+        if !(ran.found().is_empty() && by_name) {
+            bad.push(format!("{name}: {}", ran.said));
+        }
+    }
+    assert_eq!(bad, [""; 0]);
+    Ok(())
+}
+
+/// The good twins: nothing starts the backend, or only a script of the package that no job calls.
+#[test]
+fn a_project_where_nothing_can_start_the_backend_is_still_found() -> Tested {
+    const TEMPLATE: &str = "/* To invoke locally:\n\n  1. Run `supabase start`\n  2. supabase start\n*/\n// supabase start\nDeno.serve(() => new Response(\"ok\"));\n";
+    const EVENTS: &str = "import { supabase } from \"@/lib/supabase\";\nconst start = new Date();\nexport const next = () => supabase.from(\"events\").select(\"start\").gte(\"start\", start);\n";
+    let cases: [Case; 8] = [
+        (
+            "status",
+            "pytest",
+            &[(
+                "conftest.py",
+                "# supabase start\nsubprocess.run([\"supabase\", \"status\"])\n",
+            )],
+        ),
+        (
+            "comments",
+            "bunx playwright test",
+            &[("supabase/functions/hello/index.ts", TEMPLATE)],
+        ),
+        ("app-code", "pytest", &[("src/events.ts", EVENTS)]),
+        (
+            "package-script",
+            "bunx playwright test",
+            &[
+                (
+                    "package.json",
+                    "{\"dependencies\":{\"vite\":\"7.0.0\"},\"scripts\":{\"db\":\"sh scripts/db.sh\",\"seed\":\"node scripts/seed.mjs\"}}\n",
+                ),
+                ("scripts/db.sh", "#!/bin/sh\nsupabase start\n"),
+                ("scripts/seed.mjs", "import \"./up.mjs\";\n"),
+                ("scripts/up.mjs", "execSync(\"supabase start\");\n"),
+            ],
+        ),
+        (
+            "documents",
+            "bunx playwright test",
+            &[
+                ("docs/e2e.md", "Run `supabase start` first.\n"),
+                ("docs/run.sh", "supabase start\n"),
+                ("NOTES.txt", "supabase start\n"),
+                ("bun.lock", "{\"note\":\"supabase start\"}\n"),
+            ],
+        ),
+        (
+            "other-backend",
+            "pytest",
+            &[(
+                "conftest.py",
+                "subprocess.run(\"docker compose up -d\", shell=True)\n",
+            )],
+        ),
+        (
+            "no-test-job",
+            "echo ready",
+            &[("conftest.py", PYTEST_START)],
+        ),
+        (
+            "variable",
+            "make e2e",
+            &[("Makefile", "e2e:\n\t$(SERVER) start\n\tplaywright test\n")],
+        ),
+    ];
+    let mut bad = Vec::new();
+    for (name, run, files) in cases {
+        let project = Project::new(&format!("backend-unnamed-{name}"), &SUPABASE)?;
+        for (path, text) in files {
+            project.write(path, text)?;
+        }
+        project.write(WORKFLOW, &step(run))?;
+        let ran = project.check()?;
+        if ran.found() != [MISSING] {
+            bad.push(format!("{name}: {}", ran.said));
+        }
+    }
+    assert_eq!(bad, [""; 0]);
+    Ok(())
+}
+
+#[test]
+fn a_job_that_starts_only_the_database_is_told_which_start_counts() -> Tested {
+    let project = Project::new("backend-db-start", &SUPABASE)?;
+    project.write(WORKFLOW, &step("supabase db start\nbunx playwright test"))?;
+    let ran = project.check()?;
+    assert_eq!(ran.found(), [MISSING], "{}", ran.said);
+    assert!(
+        ran.said.contains("`supabase start`") && ran.said.contains("`supabase db start`"),
+        "{}",
+        ran.said
+    );
+
+    let appwrite = Project::new("backend-named-appwrite", &APPWRITE)?;
+    appwrite.write("tools/Makefile", "up:\n\tdocker compose up -d\n")?;
+    appwrite.write(WORKFLOW, &step("bun run test:journey"))?;
+    let ran = appwrite.check()?;
+    assert!(
+        ran.found().is_empty() && ran.named("not judged") && ran.named("tools/Makefile"),
+        "{}",
+        ran.said
+    );
     Ok(())
 }
