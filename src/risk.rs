@@ -1,4 +1,5 @@
 use crate::fallow::{self, Diagnostic, VERSION};
+use crate::foreign;
 use crate::report::Outcome;
 use crate::work::{CheckError, TempFolder, io};
 use serde::Deserialize;
@@ -193,12 +194,17 @@ pub fn run(
     cover: &Cover,
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Outcome, CheckError> {
+    let judged: BTreeSet<String> = judged
+        .iter()
+        .filter(|file| !foreign::is_foreign(root, file))
+        .cloned()
+        .collect();
     if judged.is_empty() {
         return Ok(Outcome::Pass);
     }
     let own = TempFolder::create("hard-eng-risk")?;
     let settings = own.path().join("fallow.json");
-    fs::write(&settings, SETTINGS).map_err(io)?;
+    fs::write(&settings, foreign::unread_by_fallow(root, SETTINGS)?).map_err(io)?;
     let listed = output(fallow::list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
         return Ok(Outcome::Invalid(fallow::NO_LIST.into()));
@@ -211,5 +217,5 @@ pub fn run(
         code: done.status.code(),
         functions: str::from_utf8(&done.stdout).unwrap_or_default(),
     };
-    Ok(read(&answers, judged, cover))
+    Ok(read(&answers, &judged, cover))
 }

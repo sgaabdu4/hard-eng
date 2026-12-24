@@ -46,7 +46,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     }
     let sources: Vec<String> = git::tree_files(&root, "")?
         .into_iter()
-        .filter(|file| tsc::is_source(file) && !work::has_modules_folder(file))
+        .filter(|file| work::is_own_source(&root, file))
         .collect();
     let split = Split::of(&root, &sources)?;
     let note = split.note();

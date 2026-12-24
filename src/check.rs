@@ -17,8 +17,7 @@ use crate::tools;
 use crate::tsc;
 use crate::verify::owns;
 use crate::work::{
-    self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, os, unique,
-    write_record,
+    self, INSTALL_STEPS, Job, Stamp, describe, identity, io, os, unique, write_record,
 };
 pub use crate::work::{CheckError, Summary};
 use std::collections::{BTreeMap, BTreeSet};
@@ -162,7 +161,7 @@ pub(crate) fn run_checks(
         &loaded.base,
         &loaded.changes,
         |_| true,
-        own_rules::is_ruled,
+        |path| own_rules::is_ruled(&loaded.root, path),
     )?;
     let scope = crate::verify::scope(&loaded)?;
     let mut expected = jobs::planned(
@@ -170,7 +169,7 @@ pub(crate) fn run_checks(
         scope.runs(),
         covered::has_added_source(&loaded, &added)?,
         loaded.has_types(),
-        &loaded.changes,
+        &loaded,
     );
     // A newer list only counts old faults, so a turn end does not wait for it.
     if !options.tools.is_turn_end
@@ -248,7 +247,7 @@ pub(crate) fn run_checks(
         let (tree, base) = (&context.tree, &context.base);
         Some(diff_key(name, tree, base, &diff_identity, disk))
     };
-    let first_rules_key = own_rules::reads(&context.changes)
+    let first_rules_key = own_rules::reads(&context.root, &context.changes)
         .then(|| own_key(&context, jobs::OWN_RULES))
         .flatten();
 
@@ -264,7 +263,7 @@ pub(crate) fn run_checks(
         jobs::OWN_RULES,
         jobs::TYPES,
     ] {
-        if name == jobs::OWN_RULES && !own_rules::reads(&context.changes)
+        if name == jobs::OWN_RULES && !own_rules::reads(&context.root, &context.changes)
             || name == jobs::TYPES && !has_types
         {
             continue;
@@ -1052,7 +1051,7 @@ pub(crate) fn prior(
         jobs::SWITCH_OFFS,
         owner.diff_job(jobs::SWITCH_OFFS),
     );
-    if own_rules::reads(&loaded.changes) {
+    if own_rules::reads(&loaded.root, &loaded.changes) {
         ledger.prior(stamp.dir, jobs::OWN_RULES, owner.diff_job(jobs::OWN_RULES));
     }
     for name in owner.supply_jobs() {
@@ -1113,7 +1112,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     };
     let hash = bun_hash(bun);
     let mut jobs = BTreeMap::new();
-    let ruled = own_rules::reads(&loaded.changes).then_some(jobs::OWN_RULES);
+    let ruled = own_rules::reads(&loaded.root, &loaded.changes).then_some(jobs::OWN_RULES);
     let supply = owner.supply_jobs();
     for name in [jobs::SWITCH_OFFS].into_iter().chain(ruled).chain(supply) {
         jobs.insert(name.to_owned(), Ok(owner.diff_job(name)));
@@ -1143,7 +1142,7 @@ fn diff_key(job: &str, tree: &str, base: &str, diff: &str, disk: &key::Disk) -> 
 
 fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckError> {
     const NAME: &str = jobs::SWITCH_OFFS;
-    let is_judged = |path: &str| tsc::is_source(path) && !has_modules_folder(path);
+    let is_judged = |path: &str| work::is_own_source(&context.root, path);
     let paths: BTreeSet<&str> = all.lines.iter().map(|line| line.path.as_str()).collect();
     let is_written_by_a_tool = |path: &&str| {
         let bytes = git::read_project_file(&context.root, path);
@@ -1489,9 +1488,8 @@ fn types_job(
         let sources: Vec<String> = git::tree_files(&context.root, package)?
             .into_iter()
             .filter(|file| {
-                tsc::is_source(file)
+                work::is_own_source(&context.root, file)
                     && !covered::is_tool_config(package, file)
-                    && !has_modules_folder(file)
                     && owns(&context.head_packages, package, file)
             })
             .collect();

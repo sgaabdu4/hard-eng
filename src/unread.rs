@@ -3,7 +3,7 @@ use crate::own_format::Split;
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{self, CheckError};
-use crate::{covered, git, graph, jobs, own_rules};
+use crate::{covered, foreign, git, graph, jobs, own_rules};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -15,6 +15,7 @@ const NO_ANALYZER: &str = "with no analyzer, it is in no app at the root";
 const NO_FORMAT: &str = "with no format, written by a tool or marked";
 const ONLY_SECRETS: &str = "read only by the secret scan";
 const NO_JOB: &str = "read by no job";
+const FOREIGN: &str = "installed for agents and left to their tool";
 
 /// The files of the project that no job read or only the secret scan, and those that a job left out, by the reason.
 #[derive(Default)]
@@ -53,7 +54,11 @@ impl Unread {
             .filter(|one| !one.deleted)
             .map(|one| &one.path)
         {
-            let is_ruled = told(jobs::OWN_RULES).is_some() && own_rules::is_ruled(path);
+            if foreign::is_foreign(root, path) {
+                found.leave(FOREIGN, path);
+                continue;
+            }
+            let is_ruled = told(jobs::OWN_RULES).is_some() && own_rules::is_ruled(root, path);
             let is_dart = path.ends_with(".dart");
             let has_analyzer = told(jobs::ANALYZE).is_some();
             let is_script = sources.contains(path);

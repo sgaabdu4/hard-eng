@@ -59,7 +59,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         .outcomes
         .iter()
         .any(|(job, _)| *job == jobs::OWN_RULES);
-    if own_rules::reads(&changes) && !has_rules {
+    if own_rules::reads(&root, &changes) && !has_rules {
         match rules_alone(&root, &dir, &base, &tree, &changes) {
             Ok(outcome) => ledger.outcomes.push((jobs::OWN_RULES, outcome)),
             Err(error) => seen.stopped.push(format!("{}: {error}", jobs::OWN_RULES)),
@@ -109,8 +109,8 @@ fn rules_alone(
         root,
         base,
         changes,
-        own_rules::is_ruled,
-        own_rules::is_ruled,
+        |path| own_rules::is_ruled(root, path),
+        |path| own_rules::is_ruled(root, path),
     )?;
     let (job, _) = own_rules::job(own_rules::Run {
         root,

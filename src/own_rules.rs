@@ -1,3 +1,4 @@
+use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
@@ -60,24 +61,24 @@ pub(crate) struct Run<'a> {
     pub(crate) texts: BTreeMap<String, Texts>,
 }
 
-pub(crate) fn is_ruled(path: &str) -> bool {
-    !has_modules_folder(path) && rules::reading(path).is_some()
+pub(crate) fn is_ruled(root: &Path, path: &str) -> bool {
+    !has_modules_folder(path) && !foreign::is_foreign(root, path) && rules::reading(path).is_some()
 }
 
-fn ruled(changes: &[Change]) -> impl Iterator<Item = &str> {
+fn ruled<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a str> {
     let left = changes.iter().filter(|change| !change.deleted);
     left.map(|change| change.path.as_str())
-        .filter(|path| is_ruled(path))
+        .filter(move |path| is_ruled(root, path))
 }
 
 /// A removed path can be the base of a renamed file in another language.
-fn languages(changes: &[Change]) -> impl Iterator<Item = &str> {
+fn languages<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a str> {
     let paths = changes.iter().map(|change| change.path.as_str());
-    paths.filter(|path| is_ruled(path))
+    paths.filter(move |path| is_ruled(root, path))
 }
 
-pub(crate) fn reads(changes: &[Change]) -> bool {
-    ruled(changes).next().is_some()
+pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
+    ruled(root, changes).next().is_some()
 }
 
 fn ending(path: &str) -> &str {
@@ -562,7 +563,7 @@ fn read(
     judged: &mut Judged,
 ) -> Result<[Sources; 2], CheckError> {
     let [mut texts, mut bases] = [Sources::new(), Sources::new()];
-    for path in ruled(run.changes) {
+    for path in ruled(run.root, run.changes) {
         if !engine.reads_file(path, Context::default()) {
             continue;
         }
@@ -596,7 +597,7 @@ fn read(
 }
 
 pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
-    let engine = Engine::embedded_for(languages(run.changes)).map_err(CheckError)?;
+    let engine = Engine::embedded_for(languages(run.root, run.changes)).map_err(CheckError)?;
     let mut judged = Judged::default();
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
     let Scanned { found, partial } = scan(&engine, &texts)?;

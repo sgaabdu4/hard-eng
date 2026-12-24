@@ -1,6 +1,7 @@
 use crate::booking::{self, Booking};
 use crate::check::Keys;
 use crate::covered::{self, Source};
+use crate::foreign;
 use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::jobs;
@@ -92,8 +93,11 @@ impl Scope {
     }
 }
 
-fn is_counted_test(package: &str, file: &str) -> bool {
-    is_test_file(file) && !has_modules_folder(file) && !work::has_dot_folder(package, file)
+fn is_counted_test(root: &Path, package: &str, file: &str) -> bool {
+    is_test_file(file)
+        && !has_modules_folder(file)
+        && !work::has_dot_folder(package, file)
+        && !foreign::is_foreign(root, file)
 }
 
 pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
@@ -117,7 +121,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
             .listed
             .iter()
             .filter(|file| {
-                is_counted_test(package, file)
+                is_counted_test(&loaded.root, package, file)
                     && owns(&loaded.head_packages, package, file)
                     && git::is_project_file(&loaded.root, file)
             })
@@ -128,7 +132,7 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         found.played.extend(browser);
         let had = || {
             loaded.base_files.iter().any(|file| {
-                is_counted_test(package, file)
+                is_counted_test(&loaded.root, package, file)
                     && owns(&loaded.base_packages, package, file)
                     && !was_played(file)
             })
@@ -185,7 +189,7 @@ fn lost_in_a_dot_folder(
         .filter(|file| loaded.listed.contains(*file) && is_skipped(file))
         .filter_map(|file| {
             graph::owner(loaded.base_packages.iter(), file)
-                .filter(|dir| is_counted_test(dir, file) && !was_played(file))
+                .filter(|dir| is_counted_test(&loaded.root, dir, file) && !was_played(file))
         })
         .map(|dir| dir.to_owned())
         .collect()
@@ -206,21 +210,24 @@ fn lost_with_the_shape(
     folders.insert(graph::ONE_PACKAGE.to_owned());
     let has_test = loaded.listed.iter().any(|file| {
         let owner = graph::owner(folders.iter(), file);
-        !played.contains(file) && owner.is_some_and(|dir| is_counted_test(dir, file))
+        !played.contains(file) && owner.is_some_and(|dir| is_counted_test(&loaded.root, dir, file))
     });
+    let moved = foreign::moved(&loaded.root, &loaded.changes);
+    let is_counted = |dir: &str, file: &str| is_counted_test(&loaded.root, dir, file);
+    let is_code = |file: &str| work::is_own_source(&loaded.root, file) || moved.contains(file);
     let is_lost = |dir: &&String| {
         let mut had = loaded.base_files.iter();
         let mut now = loaded
             .listed
             .iter()
             .filter(|file| owns(&folders, dir, file));
-        had.any(|file| is_counted_test(dir, file) && owns(&folders, dir, file) && !was_played(file))
+        had.any(|file| is_counted(dir, file) && owns(&folders, dir, file) && !was_played(file))
             && !now
                 .clone()
-                .any(|file| is_counted_test(dir, file) && !played.contains(file))
+                .any(|file| is_counted(dir, file) && !played.contains(file))
             && (!has_test
                 || !dir.is_empty() && loaded.head_packages.contains(*dir)
-                || now.any(|file| work::is_own_source(file) && !work::is_root_settings(file)))
+                || now.any(|file| is_code(file) && !work::is_root_settings(file)))
     };
     folders.iter().filter(is_lost).cloned().collect()
 }
@@ -375,7 +382,7 @@ fn verify_changed(
         !tested.skipped,
         !covered.skipped,
         loaded.has_types(),
-        &loaded.changes,
+        loaded,
     );
     ledger.plan(&loaded.asked_base, expected);
     ledger.note_failure(&covered);
@@ -488,12 +495,13 @@ fn verify_changed(
                     scope.tests.len(),
                     loaded.pick.packages().len(),
                     crate::git::shown(&dir)
-                )]).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain([end]).collect(),
+                )]).chain(loaded.unread_bunfigs()).chain(scope.unjudged(&loaded.changes)).chain(foreign::lines(&loaded.root, &loaded.changes)).chain([end]).collect(),
         });
     }
     lines.extend(note);
     lines.extend(loaded.unread_bunfigs());
     lines.extend(scope.unjudged(&loaded.changes));
+    lines.extend(foreign::lines(&loaded.root, &loaded.changes));
     let retry = if refusal.is_none() {
         ", then run hard-eng verify again"
     } else {

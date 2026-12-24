@@ -86,6 +86,7 @@ pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
     let files: Vec<&str> = changes
         .iter()
         .filter(|change| !change.deleted && is_own(&change.path))
+        .filter(|change| !crate::foreign::is_foreign(root, &change.path))
         .map(|change| change.path.as_str())
         .collect();
     let read = |path: &str| {

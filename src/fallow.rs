@@ -1,3 +1,4 @@
+use crate::foreign;
 use crate::git;
 use crate::report::{Location, Outcome};
 use crate::tsc;
@@ -386,6 +387,7 @@ pub fn run(
     let sources: BTreeSet<String> = sources
         .iter()
         .filter(|file| tsc::is_source(file) && !root.join(file).is_symlink())
+        .filter(|file| !foreign::is_foreign(root, file))
         .cloned()
         .collect();
     if sources.is_empty() {
@@ -396,7 +398,7 @@ pub fn run(
         own.path().join("fallow.json"),
         own.path().join("facts.json"),
     );
-    fs::write(&settings, SETTINGS).map_err(io)?;
+    fs::write(&settings, foreign::unread_by_fallow(root, SETTINGS)?).map_err(io)?;
     let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
         return Ok(Outcome::Invalid(NO_LIST.into()));
