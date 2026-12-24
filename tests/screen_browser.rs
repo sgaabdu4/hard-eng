@@ -1383,7 +1383,7 @@ fn a_deep_page_is_measured_and_a_block_in_front_is_the_only_new_element() -> Fin
 fn the_answer_names_what_moved_the_old_faults_and_a_page_that_can_be_an_error_view() -> Fine {
     let data = TempFolder::create("screen-moved")?;
     let name = "tools/agent-browser";
-    link_tree(
+    copy_tree(
         &data_home()?.join(name),
         &data.path().join("hard-eng").join(name),
     )?;
