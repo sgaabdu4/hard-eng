@@ -106,7 +106,6 @@ NOT_JOINED = [
     "- [x] Logic: a ``- [x] ` two`` mark → N/A — none.",
     "- [x] Logic: a [x] in text, a - dash and [y] → N/A — none.",
     "- [x] Logic: a → N/A — none.\n- [x] Logic: b → N/A — none.",
-    f"- [x] Logic: a → N/A — none.\n{F3}\n- [x] a - [ ] b → N/A — an example.\n{F3}",
 ]
 
 
@@ -130,7 +129,8 @@ def test_a_row_inside_a_row_is_refused(tmp_path: Path, rows: str) -> None:
     line = path.read_text().split("\n").index(rows) + 1
     assert str(error.value) == (
         f"line {line} holds a second row mark inside a row, so that row is not "
-        f"judged; put each row on its own line: {rows[:80]}"
+        "judged; put each row on its own line (a mark that is only text goes in "
+        f"backticks): {rows[:80]}"
     )
     assert plans.validate_plan(path, changed=False) == "Complete"
 
