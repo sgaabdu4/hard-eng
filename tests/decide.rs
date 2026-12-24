@@ -2791,6 +2791,33 @@ fn a_move_of_versions_with_one_thing_more_needs_its_review() -> Result<(), Box<d
 }
 
 #[test]
+fn a_move_of_dart_versions_is_known_and_still_needs_its_review() -> Result<(), Box<dyn Error>> {
+    let spec = "tools/app/pubspec.yaml";
+    let mut repo = repo("decide-versions-dart", false)?;
+    write_all(
+        &repo,
+        &[(spec, "name: app\ndependencies:\n  sentry: ^10.7.0\n")],
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "app"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let case = case_from(repo, "", |repo| {
+        bump(repo, "", "1.4.6")?;
+        repo.edit(spec, |text| text.replace("10.7.0", "10.8.0"))
+    })?;
+    let words = ["version-only", "--base", &case.repo.base];
+    let said = hard_eng(&case.repo.root, &words)?;
+    assert_eq!(said.status.code(), Some(0), "{}", text(&said.stdout));
+    assert!(text(&said.stdout).contains("sentry ^10.7.0 -> ^10.8.0"));
+    git(
+        &case.repo.root,
+        &["checkout", "-q", "--detach", &case.repo.base],
+    )?;
+    judged(&case)?.line("review-missing: ")?;
+    Ok(())
+}
+
+#[test]
 fn a_service_row_is_refused_until_its_run_is_on_record_also_with_a_stored_proof()
 -> Result<(), Box<dyn Error>> {
     let root = scratch::scratch("decide-service")?.join("ws");
