@@ -1,4 +1,8 @@
+use std::ops::Range;
 use tree_sitter::{Node, Parser, Tree};
+
+/// Stands between the titles of the groups and the title of the test, as in a report of the runner.
+const GROUP: &str = " > ";
 
 const MODIFIERS: [&str; 9] = [
     "only",
@@ -22,25 +26,71 @@ pub enum Calls<'a> {
     Several,
 }
 
-/// The `test` and `it` calls whose first argument is the literal text `name`. `Err`: the file does not parse.
+struct Call<'a> {
+    text: &'a str,
+    /// In `text`, with its quotes.
+    title: Range<usize>,
+    is_failing: bool,
+}
+
+/// The `test` and `it` calls that `name` names: by the literal title, or by the literal titles of every group
+/// around it and its own, with ` > ` between them. A title goes before groups. `Err`: the file does not parse.
 pub fn named<'a>(file: &str, source: &'a str, name: &str) -> Result<Calls<'a>, NotParsed> {
-    if !source.contains(name) {
-        return Ok(Calls::None);
+    Ok(match found(file, source, name)?.as_slice() {
+        [] => Calls::None,
+        [call] if call.is_failing => Calls::Failing,
+        [call] => Calls::One(call.text),
+        _ => Calls::Several,
+    })
+}
+
+/// The text of the one call that `name` names, without its title.
+pub(crate) fn untitled(file: &str, source: &str, name: &str) -> Option<String> {
+    let calls = found(file, source, name).ok()?;
+    let [call] = calls.as_slice() else {
+        return None;
+    };
+    let after = call.text.get(call.title.end..)?;
+    Some(format!("{}{after}", call.text.get(..call.title.start)?))
+}
+
+/// The part of a name that a file must hold when it holds the test.
+pub(crate) fn own_title(name: &str) -> &str {
+    name.rsplit(GROUP).next().unwrap_or(name)
+}
+
+pub(crate) fn in_groups(groups: &[String], title: &str) -> String {
+    let titles: Vec<&str> = groups.iter().map(String::as_str).chain([title]).collect();
+    titles.join(GROUP)
+}
+
+fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, NotParsed> {
+    if !source.contains(own_title(name)) {
+        return Ok(Vec::new());
     }
     let tree = parsed(file, source)?;
-    let mut found = Calls::None;
-    let mut waiting = vec![tree.root_node()];
-    while let Some(node) = waiting.pop() {
-        if let Some(call) = call_named(node, source, name) {
-            found = if found == Calls::None {
-                call
-            } else {
-                Calls::Several
-            };
+    let (mut titled, mut grouped) = (Vec::new(), Vec::new());
+    let mut waiting = vec![(tree.root_node(), Some(String::new()))];
+    while let Some((node, groups)) = waiting.pop() {
+        if let Some((title, call)) = call_of(node, source, &["test", "it"]) {
+            let full = groups.as_ref().map(|groups| format!("{groups}{title}"));
+            if title == name {
+                titled.push(call);
+            } else if full.as_deref() == Some(name) {
+                grouped.push(call);
+            }
         }
-        waiting.extend(node.named_children(&mut node.walk()));
+        let inner = match group_title(node, source) {
+            None => groups,
+            Some(title) => groups
+                .zip(title)
+                .map(|(groups, title)| format!("{groups}{title}{GROUP}")),
+        };
+        let mut cursor = node.walk();
+        let children = node.named_children(&mut cursor);
+        waiting.extend(children.map(|child| (child, inner.clone())));
     }
-    Ok(found)
+    Ok(if titled.is_empty() { grouped } else { titled })
 }
 
 pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
@@ -63,22 +113,39 @@ pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NotParsed;
 
-fn call_named<'a>(node: Node<'_>, source: &'a str, name: &str) -> Option<Calls<'a>> {
+fn first_argument(node: Node<'_>) -> Option<Node<'_>> {
+    let arguments = node.child_by_field_name("arguments")?;
+    arguments
+        .named_children(&mut arguments.walk())
+        .find(|child| child.kind() != "comment")
+}
+
+/// The literal title and the call, when `node` calls one of `callees`.
+fn call_of<'a>(node: Node<'_>, source: &'a str, callees: &[&str]) -> Option<(&'a str, Call<'a>)> {
     if node.kind() != "call_expression" {
         return None;
     }
-    let arguments = node.child_by_field_name("arguments")?;
-    let title = arguments
-        .named_children(&mut arguments.walk())
-        .find(|child| child.kind() != "comment")?;
-    if literal(title, source)? != name {
+    let words = modifiers(node.child_by_field_name("function")?, source, callees)?;
+    let title = first_argument(node)?;
+    let start = node.start_byte();
+    let call = Call {
+        text: source.get(node.byte_range())?,
+        title: title.start_byte().checked_sub(start)?..title.end_byte().checked_sub(start)?,
+        is_failing: words.contains(&"failing"),
+    };
+    Some((literal(title, source)?, call))
+}
+
+/// `None`: no group. `Some(None)`: a group whose title is no literal text.
+fn group_title<'a>(node: Node<'_>, source: &'a str) -> Option<Option<&'a str>> {
+    let callee = (node.kind() == "call_expression")
+        .then(|| node.child_by_field_name("function"))
+        .flatten()?;
+    let text = source.get(callee.byte_range())?;
+    if !text.starts_with("describe") {
         return None;
     }
-    let is_failing = modifiers(node.child_by_field_name("function")?, source)?.contains(&"failing");
-    if is_failing {
-        return Some(Calls::Failing);
-    }
-    source.get(node.byte_range()).map(Calls::One)
+    Some(call_of(node, source, &["describe"]).map(|(title, _)| title))
 }
 
 fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
@@ -90,14 +157,14 @@ fn literal<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
     text.get(1..text.len().checked_sub(1)?)
 }
 
-fn modifiers<'a>(callee: Node<'_>, source: &'a str) -> Option<Vec<&'a str>> {
+fn modifiers<'a>(callee: Node<'_>, source: &'a str, names: &[&str]) -> Option<Vec<&'a str>> {
     let text = |node: Node<'_>| source.get(node.byte_range());
     let mut callee = callee;
     let mut found = Vec::new();
     loop {
         callee = match callee.kind() {
             "identifier" => {
-                return matches!(text(callee)?, "test" | "it").then_some(found);
+                return names.contains(&text(callee)?).then_some(found);
             }
             "member_expression" => {
                 let word = text(callee.child_by_field_name("property")?)?;
@@ -112,7 +179,7 @@ fn modifiers<'a>(callee: Node<'_>, source: &'a str) -> Option<Vec<&'a str>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Calls, NotParsed, named};
+    use super::{Calls, NotParsed, named, untitled};
 
     #[test]
     fn a_test_is_found_by_its_literal_title_only() {
@@ -152,6 +219,38 @@ mod tests {
         for (source, wanted) in cases {
             assert_eq!(named("a.test.ts", source, "sum"), Ok(wanted), "{source}");
         }
+    }
+
+    #[test]
+    fn a_name_with_groups_holds_the_literal_title_of_each_group_in_order() {
+        let source = "describe('a', () => { describe.only(`b`, () => { it('sum', x) }); it('sum', y) }); \
+            describe(name, () => { it('sum', z) }); describe.each([1])('c', () => { test('sum', v) }); \
+            test('d > sum', w); describe('d', () => { test('sum', u) })";
+        for (name, wanted) in [
+            ("a > b > sum", Calls::One("it('sum', x)")),
+            ("a > sum", Calls::One("it('sum', y)")),
+            ("d > sum", Calls::One("test('d > sum', w)")),
+            ("b > sum", Calls::None),
+            ("b > a > sum", Calls::None),
+            ("name > sum", Calls::None),
+            ("c > sum", Calls::None),
+            ("sum", Calls::Several),
+        ] {
+            assert_eq!(named("a.test.ts", source, name), Ok(wanted), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_call_without_its_title_keeps_every_other_byte() {
+        let of = |source: &str, name| untitled("a.test.ts", source, name);
+        assert_eq!(
+            of("test(/* sum */ 'sum', 'sum')", "sum").as_deref(),
+            Some("test(/* sum */ , 'sum')")
+        );
+        assert_eq!(of("test('a', x)", "a"), of("test(\"b\", x)", "b"));
+        assert_ne!(of("test('a', x)", "a"), of("test('b', y)", "b"));
+        assert_ne!(of("test('a', x)", "a"), of("test.skip('b', x)", "b"));
+        assert_eq!(of("test('a', x); it('a', x)", "a"), None);
     }
 
     #[test]
