@@ -413,6 +413,9 @@ The others have limits:
 - The question looks at the lines of the handler. A new outside call in an old `try` with an unchanged handler gives none, and a handler with only a new indent gives one. A file that moved with no change gives none; in a file that moved and also changed, each handler counts as added.
 - A cleanup, a body read and a web client are known by their names, so `deleteAccount` counts as cleanup, and an own function with the name `parse` counts as a parse.
 - A handler in a part of a file that the grammar cannot read gives no question. Neither does a file that is not UTF-8 or that has a NUL byte. The brief does not say so.
+- The questions about calls to an AI model come for known kits and known addresses only. An own wrapper, an agent framework, embeddings, an address that is read from a setting, and a model that runs on the device give none.
+- A prompt counts only in the file that holds the call. A prompt in a file of its own, in Markdown or in a database gives no question, and neither does one that is joined from short texts. A long message for a log or a person in a file with a call counts as a prompt.
+- A changed line in the body of a request counts when the address stands in the same call. When the address stands in a constant, only a change of the constant or of a prompt counts.
 - `hard-eng review` takes the answer of `git status` with the settings of the repository, the person and the machine. A new file that an ignore file or `status.showUntrackedFiles` hides there, and a submodule change that an `ignore` setting hides there, does not stop the brief, and the reviewer does not see it.
 
 ## Agent hooks
