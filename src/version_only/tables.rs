@@ -20,9 +20,7 @@ pub(super) fn versions(
     if old == new {
         return Ok(());
     }
-    let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
-        return Err(format!("{place} changes its form"));
-    };
+    let (old, new) = objects(place, old, new)?;
     for name in names(old, new) {
         match (old.get(name), new.get(name)) {
             (Some(old), Some(new)) if old == new => {}
@@ -38,6 +36,16 @@ pub(super) fn versions(
     Ok(())
 }
 
+pub(super) fn objects<'a>(
+    place: &str,
+    old: &'a Value,
+    new: &'a Value,
+) -> Result<(&'a Object, &'a Object), String> {
+    old.as_object()
+        .zip(new.as_object())
+        .ok_or_else(|| format!("{place} changes its form"))
+}
+
 /// As `versions`, for a table where a package has a version, or a table with a `version`. No other
 /// value of that table can move, such as a Git tag.
 pub(super) fn specs(
@@ -47,9 +55,7 @@ pub(super) fn specs(
     signs: &[&str],
     moved: &mut Vec<Moved>,
 ) -> Result<(), String> {
-    let (Some(old), Some(new)) = (old.as_object(), new.as_object()) else {
-        return Err(format!("{place} changes its form"));
-    };
+    let (old, new) = objects(place, old, new)?;
     for name in names(old, new) {
         let (old, new) = match (old.get(name), new.get(name)) {
             (Some(old), Some(new)) if old == new => continue,

@@ -1,5 +1,6 @@
 use super::number::{Version, fits};
 use super::package_json::{self, SECTIONS};
+use super::sets;
 use super::tables::{Moved, fields, versions};
 use crate::plain::Object;
 use serde_json::Value;
@@ -297,32 +298,6 @@ fn judge_link(lock: &Lock<'_>, place: &str, name: &str, link: &Link<'_>) -> Resu
     ))
 }
 
-type Versions<'a> = BTreeMap<&'a str, Vec<(Version, &'a str)>>;
-
-/// The versions of each package that only the first lock holds.
-fn only_in<'a>(one: &'a Lock<'a>, other: &Lock<'_>) -> Versions<'a> {
-    let there: BTreeSet<(&str, &str)> = other.entries.values().map(Entry::id).collect();
-    let mut found = Versions::new();
-    for entry in one.entries.values() {
-        if !there.contains(&entry.id())
-            && let Some(version) = entry.version()
-        {
-            let held = found.entry(entry.name).or_default();
-            held.push((version, entry.source));
-        }
-    }
-    for held in found.values_mut() {
-        held.sort();
-        held.dedup();
-    }
-    found
-}
-
-fn highest(lock: &Lock<'_>, name: &str) -> Option<Version> {
-    let of_name = lock.entries.values().filter(|entry| entry.name == name);
-    of_name.filter_map(Entry::version).max()
-}
-
 fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
     let known: BTreeMap<_, Vec<_>> = old.entries.values().fold(BTreeMap::new(), |mut all, one| {
         all.entry(one.id())
@@ -364,37 +339,6 @@ fn judge_entries(old: &Lock<'_>, new: &Lock<'_>) -> Result<(), String> {
         }
     }
     Ok(())
-}
-
-/// The packages of the lock that moved, came or went.
-fn packages(old: &Lock<'_>, new: &Lock<'_>) -> Result<Vec<Moved>, String> {
-    let (mut gone, mut come) = (only_in(old, new), only_in(new, old));
-    let names: BTreeSet<&str> = gone.keys().chain(come.keys()).copied().collect();
-    let mut moved = Vec::new();
-    for name in names {
-        if let (Some(was), Some(is)) = (highest(old, name), highest(new, name))
-            && is < was
-        {
-            return Err(format!("moves {name} to a lower version"));
-        }
-        let (gone, come) = (
-            gone.remove(name).unwrap_or_default(),
-            come.remove(name).unwrap_or_default(),
-        );
-        if gone.len() == come.len() {
-            for ((_, from), (_, to)) in gone.iter().zip(&come) {
-                moved.push((name.to_owned(), (*from).to_owned(), (*to).to_owned()));
-            }
-            continue;
-        }
-        for (_, from) in gone {
-            moved.push((name.to_owned(), from.to_owned(), String::new()));
-        }
-        for (_, to) in come {
-            moved.push((name.to_owned(), String::new(), to.to_owned()));
-        }
-    }
-    Ok(moved)
 }
 
 /// The packages that moved. An empty version stands for none.
@@ -444,7 +388,16 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
             return Err(format!("moves {name} of {place} to a lower version"));
         }
     }
-    packages(&was, &is)
+    let standard = |lock: &'_ Lock<'_>| -> BTreeSet<(String, String)> {
+        let entries = lock
+            .entries
+            .values()
+            .filter(|entry| entry.version().is_some());
+        entries
+            .map(|entry| (entry.name.to_owned(), entry.source.to_owned()))
+            .collect()
+    };
+    sets::moves(&standard(&was), &standard(&is))
 }
 
 /// Where the lock does not say what a package file says.
