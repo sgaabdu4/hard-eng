@@ -273,6 +273,23 @@ def test_a_pull_request_run_that_shares_the_group_can_cancel_the_deploy(
         assert found(released, WORKFLOW, apart) == []
 
 
+@pytest.mark.parametrize(
+    ("group", "count"),
+    [
+        ("checks-${{ github.head_ref || github.run_id }}", 0),
+        ("checks-${{ github.event.pull_request.number || github.sha }}", 0),
+        ("checks-${{ github.head_ref || github.ref }}", 1),
+        ("checks-${{ github.ref || github.run_id }}", 1),
+    ],
+    ids=["run", "commit", "ref", "ref-before-run"],
+)
+def test_a_workflow_group_of_one_push_cannot_cancel_the_deploy_job(
+    released: Path, group: str, count: int
+) -> None:
+    text = workflow(top=mapping(group, "true"), job=ON_DEPLOY, on=BOTH)
+    assert len(found(released, WORKFLOW, text)) == count
+
+
 def test_a_target_event_run_has_the_ref_of_the_base_branch(released: Path) -> None:
     cancel = CANCELS[1]
     text = workflow(
