@@ -5,8 +5,10 @@ use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 type Tested = Result<(), Box<dyn Error>>;
 
@@ -181,6 +183,8 @@ fn the_one_program_holds_every_test_file() -> Tested {
         .map(|name| format!("#[path = \"../{name}.rs\"]\nmod {name};\n"))
         .collect();
     assert_eq!(text, wanted, "tests/all/main.rs lists each file of tests/");
+    let named = include_str!("../Cargo.toml").matches("[[test]]").count();
+    assert_eq!(named, 1, "the gate runs only the program of all files");
     Ok(())
 }
 
@@ -333,6 +337,18 @@ fn the_lint_part_refuses_a_test_file_that_a_list_lacks_and_a_name_with_no_file()
             "3 one\n",
             "tests/seconds.txt",
         ),
+        (
+            "two.rs",
+            format!("{program}{two}"),
+            "3 one\n1 two\n4 two\n",
+            "tests/seconds.txt",
+        ),
+        (
+            "two.rs",
+            format!("{program}{two}"),
+            "3 one\n1 two\n3 six\n3 six\n",
+            "tests/seconds.txt",
+        ),
         ("two.rs", format!("{program}{two}"), "3 one\n1 two\n", ""),
     ] {
         fs::write(root.join("tests").join(file), "")?;
@@ -346,6 +362,11 @@ fn the_lint_part_refuses_a_test_file_that_a_list_lacks_and_a_name_with_no_file()
         );
         assert!(ran.err.contains(list), "{}", ran.err);
     }
+    fs::create_dir(root.join("tests/three"))?;
+    fs::write(root.join("tests/three/main.rs"), "")?;
+    let ran = world.gate_in(&root, &["lint"], &[])?;
+    assert_eq!(ran.code, Some(1));
+    assert!(ran.err.contains("tests/three/main.rs"), "{}", ran.err);
     Ok(())
 }
 
@@ -526,6 +547,39 @@ fn a_repository_that_the_caller_names_reaches_no_test() -> Tested {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn an_interrupt_of_the_gate_ends_the_file_that_runs_beside_the_others() -> Tested {
+    let world = World::new("gate-interrupt", &["one::works"])?;
+    let told = r#"#!/bin/sh
+case "$*" in
+    *--list*) printf 'one::works: test\nscreen_browser::works: test\n' ;;
+    *screen_browser::*) echo $$ > "$TESTS.beside"; exec sleep 60 ;;
+    *) while [ ! -s "$TESTS.beside" ]; do sleep 0.05; done; touch "$TESTS.ready"; exec sleep 60 ;;
+esac
+"#;
+    fs::write(world.dir.join("all"), told)?;
+    let tests = world.dir.join("tests");
+    let mut gate = Command::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("gate.sh"))
+        .args(["tests", "1/1", hard_eng::git::path_text(&world.dir)?])
+        .env("TESTS", &tests)
+        .env("CARGO_TARGET_DIR", &world.dir)
+        .process_group(0)
+        .spawn()?;
+    while !world.dir.join("tests.ready").exists() {
+        assert!(gate.try_wait()?.is_none(), "the gate ended before");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let told = Command::new("kill")
+        .args(["-INT", "--", &format!("-{}", gate.id())])
+        .status()?;
+    assert!(told.success());
+    assert_eq!(gate.wait()?.code(), Some(130));
+    let beside = fs::read_to_string(world.dir.join("tests.beside"))?;
+    let lives = Command::new("kill").args(["-0", beside.trim()]).output()?;
+    assert!(!lives.status.success(), "process {beside} still runs");
     Ok(())
 }
 
