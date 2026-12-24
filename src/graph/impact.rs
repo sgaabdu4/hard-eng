@@ -335,9 +335,11 @@ pub(crate) fn literal(text: &str) -> Option<&str> {
 }
 
 #[derive(Default)]
-struct Edges {
-    imports: BTreeSet<(String, String)>,
-    unknown: Paths,
+pub(crate) struct Edges {
+    /// Each file with a file that it imports.
+    pub(crate) imports: BTreeSet<(String, String)>,
+    /// The files with an import that cannot be read.
+    pub(crate) unknown: Paths,
 }
 
 impl Edges {
@@ -361,6 +363,34 @@ impl Edges {
         }
         edges
     }
+}
+
+/// The imports between the JavaScript and TypeScript files of `files`.
+pub(crate) fn script_edges(root: &Path, files: &Paths) -> Edges {
+    Edges::read(root, files, &BTreeSet::from([Language::Script]))
+}
+
+impl Edges {
+    /// The files that import one of `targets`, directly or through other files, and the targets.
+    pub(crate) fn consumers(&self, targets: Paths) -> Paths {
+        closure(targets, self.imports.iter().map(|(from, to)| (to, from)))
+    }
+}
+
+fn closure<'a>(mut found: Paths, steps: impl Iterator<Item = (&'a String, &'a String)>) -> Paths {
+    let mut next: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for (from, to) in steps {
+        next.entry(from).or_default().push(to);
+    }
+    let mut pending: Vec<String> = found.iter().cloned().collect();
+    while let Some(file) = pending.pop() {
+        for &to in next.get(file.as_str()).into_iter().flatten() {
+            if found.insert(to.to_owned()) {
+                pending.push(to.to_owned());
+            }
+        }
+    }
+    found
 }
 
 fn affected(before: &Edges, after: &Edges, mut changed: Paths, unknown: &mut Paths) -> Paths {
