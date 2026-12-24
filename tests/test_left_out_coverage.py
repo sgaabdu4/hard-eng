@@ -340,6 +340,23 @@ def test_a_minimum_of_pytest_that_both_runs_miss_fails(
     assert ran(tmp_path) == ["app", "heavy"]
 
 
+def test_a_run_that_failed_with_its_minimum_reached_stays_failed(
+    runner: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plugin, such as one for snapshots, can fail a run whose tests all pass."""
+    group = python_project(tmp_path, "--cov-fail-under=10")
+    ends = "def pytest_sessionfinish(session):\n    session.exitstatus = 1\n"
+    write(tmp_path, "conftest.py", ends)
+    write(tmp_path, "pkg/heavy.py", "def heavy():\n    return 1\n")
+    write(
+        tmp_path,
+        "tests/test_heavy_loads.py",
+        "import pkg.heavy\n\n\ndef test_a():\n    assert pkg.heavy\n",
+    )
+    assert run_tests_gate(runner, monkeypatch, tmp_path, group) is True
+    assert ran(tmp_path) == ["app"]
+
+
 LCOV_TESTS = {"type": "lcov-tests", "tests": "junit.xml", "coverage": "lcov.info"}
 DART_REPORT = {"type": "dart-tests", "tests": "tests.jsonl", "coverage": "lcov.info"}
 DENO = ["deno", "test", "--clean", "--coverage=coverage"]

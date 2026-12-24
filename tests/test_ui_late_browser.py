@@ -150,6 +150,35 @@ def test_content_that_moves_when_a_picture_or_a_font_comes_late_is_a_finding(
             assert run("eval", MARKUP) == before
 
 
+TALL = "width:100%;height:100%;object-fit:cover"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            "<div style='display:grid;grid-template-columns:1fr 1fr'>"
+            f"<img src='/row.svg' alt='The bed' style='{TALL}'>"
+            f"<div style='height:450px'>{WORDS}</div></div>{AFTER}",
+            [],
+        ),
+        (
+            "<div style='display:grid'>"
+            f"<img src='/bed.svg' alt='The bed' style='{TALL}'></div>{AFTER}",
+            ["late-image"],
+        ),
+    ],
+    ids=["beside-taller-text", "alone-in-its-row"],
+)
+def test_a_wide_picture_that_fills_a_grid_row_is_judged_by_the_real_move(
+    tmp_path: Path, site: str, browser: ModuleType, body: str, expected: list[str]
+) -> None:
+    write_page(tmp_path, body)
+    with opened(tmp_path, site, browser) as (run, found):
+        run("set", "viewport", "1280", "900")
+        assert [item["rule"] for item in found()] == expected
+
+
 def test_a_capture_reports_a_late_picture_with_its_move_and_the_part_that_moved(
     tmp_path: Path, site: str, browser: ModuleType
 ) -> None:

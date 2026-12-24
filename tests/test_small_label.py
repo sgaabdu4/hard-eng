@@ -121,6 +121,9 @@ def test_a_label_in_another_kind_of_markup_is_small(
         "expect(screen.queryByText('{}')).toBeNull();",
         "expect(all('{}')).toHaveLength(0);",
         "expect(!has('{}')).toBe(true);",
+        "await expect(page.getByText('{}')).toBeHidden();",
+        "await page.getByText('{}').waitFor({{ state: 'detached' }});",
+        "await waitForElementToBeRemoved(() => screen.getByText('{}'));",
     ],
 )
 def test_a_test_line_that_wants_a_text_to_be_absent_stays_big(

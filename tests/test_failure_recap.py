@@ -794,7 +794,7 @@ def test_adopt_stops_at_the_failed_install(
     )
 
 
-@pytest.mark.parametrize(("ci", "expected_starts"), [(False, 11), (True, 12)])
+@pytest.mark.parametrize(("ci", "expected_starts"), [(False, 12), (True, 13)])
 def test_a_clean_run_keeps_its_output_and_starts(
     repository: Path,
     capsys: pytest.CaptureFixture[str],
