@@ -1,0 +1,205 @@
+use crate::analyzer;
+use crate::jobs;
+use crate::key::{self, Disk};
+use crate::origin;
+use crate::store::{self, Store};
+use crate::tools::{data_dir_from_env, sha256_hex};
+use crate::work::{self, KEPT_ENV};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+const KEPT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+
+/// One small file of the data folder, when the folder is known.
+pub(super) struct Slot(Option<PathBuf>);
+
+impl Slot {
+    fn of(folder: &str, owner: &[u8]) -> Slot {
+        let data = data_dir_from_env().ok().filter(|_| !owner.is_empty());
+        Slot(data.map(|data| data.join(folder).join(sha256_hex(owner))))
+    }
+
+    /// The state of the last block of one session.
+    pub(super) fn block(session: &str) -> Slot {
+        Slot::of("turn-ends", session.as_bytes())
+    }
+
+    /// The result of the last turn end of one project, in any session.
+    fn result(root: &Path) -> Slot {
+        Slot::of("turn-results", root.as_os_str().as_encoded_bytes())
+    }
+
+    pub(super) fn read(&self) -> Option<String> {
+        fs::read_to_string(self.0.as_ref()?).ok()
+    }
+
+    pub(super) fn keep(&self, state: &str) -> bool {
+        let Some(path) = &self.0 else {
+            return false;
+        };
+        if let Some(folder) = path.parent() {
+            remove_old(folder);
+        }
+        Store::save_stats(path, state.as_bytes()).is_ok()
+    }
+
+    pub(super) fn forget(&self) {
+        if let Some(path) = &self.0 {
+            fs::remove_file(path).ok();
+        }
+    }
+}
+
+fn remove_old(folder: &Path) {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    for entry in entries {
+        let changed = entry.metadata().and_then(|found| found.modified());
+        if changed.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT)) {
+            fs::remove_file(entry.path()).ok();
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct Last {
+    key: String,
+    passed: bool,
+    pub tree: String,
+    pub base: String,
+    pub findings: usize,
+    pub lines: Vec<String>,
+}
+
+impl Last {
+    fn of(root: &Path) -> Option<Last> {
+        serde_json::from_str(&Slot::result(root).read()?).ok()
+    }
+}
+
+/// What a check of one project reads.
+pub(super) struct Subject<'a> {
+    pub root: &'a Path,
+    pub base: &'a str,
+    pub tree: &'a str,
+}
+
+impl Subject<'_> {
+    /// The key of the inputs, or none when they cannot all be named. `is_strict` also judges the settings and the sources.
+    fn key(&self, is_strict: bool) -> Option<String> {
+        if origin::in_ci(&origin::current().ok()?, std::env::var_os("CI")) {
+            return None;
+        }
+        let data = data_dir_from_env().ok()?;
+        let store = Store::new(store::results(&data));
+        let records = data.join("records").join(self.tree);
+        if analyzer::app(self.root) {
+            let (root, base, tree) = (self.root, self.base, self.tree);
+            return analyzer::failure_key(root, base, tree, &store, &records, is_strict);
+        }
+        let disk = Disk::read(self.root, Some(&store), &[records]).ok()?;
+        if is_strict {
+            let loaded = work::load(self.root, self.base).ok()?;
+            if key::judge(self.root, &loaded.pick, &disk).fault().is_some() {
+                return None;
+            }
+        }
+        let kept = KEPT_ENV.map(std::env::var_os);
+        let build = env!("PROGRAM_BUILD");
+        let parts = (build, self.base, self.tree, disk.digest(), kept);
+        Some(sha256_hex(format!("{parts:?}").as_bytes()))
+    }
+
+    /// The result of the last turn end when its inputs were the same, and else that of `check`.
+    pub(super) fn judged<E>(
+        &self,
+        check: impl FnOnce() -> Result<work::Summary, E>,
+    ) -> Result<work::Summary, E> {
+        let key = self.key(false);
+        if let Some(last) = Last::of(self.root)
+            && key.as_ref() == Some(&last.key)
+        {
+            return Ok(work::Summary {
+                passed: last.passed,
+                lines: last.lines,
+            });
+        }
+        let summary = check()?;
+        let findings = if summary.passed {
+            Some(0)
+        } else {
+            count(&summary.lines)
+        };
+        let slot = Slot::result(self.root);
+        if let (Some(key), Some(findings)) = (key, findings)
+            && self.key(true).as_ref() == Some(&key)
+            && let Ok(text) = serde_json::to_string(&Last {
+                key,
+                passed: summary.passed,
+                tree: self.tree.to_owned(),
+                base: self.base.to_owned(),
+                findings,
+                lines: summary.lines.clone(),
+            })
+        {
+            slot.keep(&text);
+        } else if findings.is_some() {
+            slot.forget();
+        }
+        Ok(summary)
+    }
+}
+
+const JOBS: [&str; 5] = [
+    jobs::FORMAT,
+    jobs::LINT,
+    jobs::SWITCH_OFFS,
+    jobs::TYPES,
+    jobs::ANALYZE,
+];
+
+/// The count of the findings, or none when a line says something else, such as a report that cannot be trusted.
+fn count(lines: &[String]) -> Option<usize> {
+    let ends = ["Next step: ", "hard-eng check: "];
+    lines
+        .iter()
+        .take_while(|line| !ends.iter().any(|end| line.starts_with(end)))
+        .map(|line| {
+            let own = JOBS.iter().find_map(|job| {
+                let rest = line.strip_prefix(job)?.strip_prefix(": ")?;
+                Some(rest.split_once(" more findings with no place, see "))
+            });
+            match own {
+                Some(more) => more?.0.parse().ok(),
+                None => JOBS
+                    .iter()
+                    .any(|job| line.ends_with(&format!(" ({job})")))
+                    .then_some(1),
+            }
+        })
+        .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::count;
+
+    #[test]
+    fn only_lines_that_are_all_findings_are_counted() {
+        let of =
+            |lines: &[&str]| count(&lines.iter().map(|line| (*line).into()).collect::<Vec<_>>());
+        let end = "Next step: fix the findings above.";
+        assert_eq!(
+            of(&["a.ts:1 TS1 (js-types)", "b.ts format (js-format)", end]),
+            Some(2)
+        );
+        let more = "js-types: 3 more findings with no place, see /records/a";
+        assert_eq!(of(&["a.ts:1 TS1 (js-types)", more, end]), Some(4));
+        let untrusted = "js-types: the result cannot be trusted: no report (js-types)";
+        assert_eq!(of(&["a.ts format (js-format)", untrusted, end]), None);
+        let moved = "js-lint: a file changed during the run, so no record was written";
+        assert_eq!(of(&[moved, end]), None);
+        assert_eq!(of(&["hard-eng: no space left"]), None);
+    }
+}

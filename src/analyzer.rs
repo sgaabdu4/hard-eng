@@ -314,6 +314,31 @@ impl Inputs<'_> {
     }
 }
 
+/// The key of a failed run, or none when a part of its inputs has no name. `is_strict` also follows each directive.
+pub(crate) fn failure_key(
+    root: &Path,
+    base: &str,
+    tree: &str,
+    store: &Store,
+    records: &Path,
+    is_strict: bool,
+) -> Option<String> {
+    let inputs = Inputs {
+        root,
+        sdk: &dart_sdk(root, Some(store)).ok()?,
+        records,
+        tree,
+        base,
+        store: Some(store),
+    };
+    let mut is_covered = true;
+    let mut seen = BTreeSet::new();
+    let key = inputs.key(|file, repository, packages| {
+        is_covered &= !is_strict || directives(file, root, repository, packages, &mut seen).is_ok();
+    });
+    key.ok().filter(|_| is_covered)
+}
+
 pub(crate) fn run(
     options: &crate::check::Options,
     writer: &Writer,

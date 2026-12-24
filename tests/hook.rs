@@ -1080,6 +1080,183 @@ fn a_broken_workspace_still_blocks() -> Tested {
 }
 
 #[test]
+fn a_failed_turn_end_is_answered_in_each_session_without_a_start_of_a_tool() -> Tested {
+    let repo = workspace("hook-stored")?;
+    let root = &repo.root;
+    repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+    let first = Session::new(Client::Claude, root, &repo.xdg);
+    let reason = first.blocked()?;
+    assert!(reason.contains("list.ts format"), "{reason}");
+    let bun = repo.xdg.join("hard-eng/tools/bun");
+    fs::rename(&bun, repo.xdg.join("bun-away"))?;
+    assert!(first.told()?.contains("no file changed"));
+    let mut next = Session::new(Client::Codex, root, &repo.xdg);
+    assert_eq!(
+        next.blocked()?,
+        reason,
+        "another session gets the same lines"
+    );
+    next.told()?;
+
+    let needs_a_tool = |session: &Session, case: &str| -> Tested {
+        let reason = session.blocked()?;
+        assert!(
+            reason.contains("hard-eng tools install"),
+            "{case}: {reason}"
+        );
+        Ok(())
+    };
+    write(root, "node_modules/added/index.js", "1\n")?;
+    next.id = "an installed package".into();
+    needs_a_tool(&next, "an installed package")?;
+    fs::remove_dir_all(root.join("node_modules/added"))?;
+    next.id = "as before".into();
+    assert_eq!(
+        next.blocked()?,
+        reason,
+        "a check that did not run is not kept"
+    );
+
+    write(root, "note.txt", "a")?;
+    next.id = "another tree".into();
+    needs_a_tool(&next, "another tree")?;
+    fs::remove_file(root.join("note.txt"))?;
+
+    let head = git(root, &["rev-parse", "HEAD"])?;
+    git(root, &["commit", "-q", "--allow-empty", "-m", "next"])?;
+    git(root, &["update-ref", "refs/remotes/origin/main", "HEAD"])?;
+    next.id = "another base".into();
+    needs_a_tool(&next, "another base")?;
+    git(root, &["update-ref", "refs/remotes/origin/main", &head])?;
+
+    next.id = "a build server".into();
+    next.env = vec![("CI", "true".into())];
+    needs_a_tool(&next, "a build server")?;
+    next.env.clear();
+
+    let paths = std::env::var_os("PATH").unwrap_or_default();
+    let more = std::env::split_paths(&paths).chain(["/added".into()]);
+    next.id = "another PATH".into();
+    next.env = vec![("PATH", std::env::join_paths(more)?.into())];
+    needs_a_tool(&next, "another PATH")?;
+    next.env.clear();
+    next.id = "with each input as before".into();
+    assert_eq!(next.blocked()?, reason);
+
+    let kept = repo.xdg.join("hard-eng/turn-results");
+    let file = ws::single_entry(&kept)?.ok_or("no stored result")?;
+    let mut stored: Value = serde_json::from_slice(&fs::read(&file)?)?;
+    stored["key"] = "of another program".into();
+    fs::write(&file, stored.to_string())?;
+    next.id = "another program".into();
+    needs_a_tool(&next, "another program")?;
+    fs::write(&file, "{")?;
+    next.id = "damaged".into();
+    needs_a_tool(&next, "damaged")?;
+    Ok(())
+}
+
+#[test]
+fn a_failure_with_settings_that_no_key_covers_is_not_stored() -> Tested {
+    let repo = workspace("hook-no-key")?;
+    repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+    write(&repo.xdg, "outside.json", "{}\n")?;
+    repo.edit("packages/shared/tsconfig.json", |text| {
+        text.replace(
+            "\"../../tsconfig.base.json\"",
+            "[\"../../tsconfig.base.json\", \"../../../xdg/outside.json\"]",
+        )
+    })?;
+    let session = Session::new(Client::Codex, &repo.root, &repo.xdg);
+    assert!(session.blocked()?.contains("list.ts format"));
+    let results = repo.xdg.join("hard-eng/turn-results");
+    assert!(!results.exists(), "{:?}", ws::single_entry(&results)?);
+    Ok(())
+}
+
+#[test]
+fn a_passed_turn_end_is_answered_without_a_check_of_the_same_files() -> Tested {
+    let repo = workspace("hook-stored-pass")?;
+    repo.append(LIST, "\nexport const fine = 1;\n")?;
+    let mut session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    assert_eq!(session.turn_end()?, Value::Null);
+    let records = repo.xdg.join("hard-eng/records");
+    fs::remove_dir_all(&records)?;
+    session.id = "next".into();
+    assert_eq!(session.turn_end()?, Value::Null);
+    assert!(!records.exists(), "no check ran");
+    write(&repo.root, "node_modules/added/index.js", "1\n")?;
+    assert_eq!(session.turn_end()?, Value::Null);
+    assert!(records.exists(), "a check ran");
+    Ok(())
+}
+
+/// A Dart app, and the PATH with an SDK whose analyzer runs `script`.
+fn dart(name: &str, script: &str) -> Result<(PathBuf, PathBuf, PathBuf), Box<dyn Error>> {
+    let (root, data) = plain(name)?;
+    fs::remove_file(root.join("package.json"))?;
+    write(&root, ".gitignore", ".dart_tool/\n")?;
+    write(&root, "pubspec.yaml", "name: app\n")?;
+    write(&root, "lib/main.dart", "void main() {}\n")?;
+    write(
+        &root,
+        ".dart_tool/package_config.json",
+        r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/"}]}"#,
+    )?;
+    git(&root, &["add", "-A"])?;
+    git(&root, &["commit", "-q", "-m", "app"])?;
+    name_the_base(&root)?;
+    write(&root, "lib/main.dart", "void main() { }\n")?;
+    let sdk = root.with_file_name("sdk");
+    write(&sdk, "version", "3.14.1")?;
+    stub(&sdk.join("bin"), "dart", script)?;
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::iter::once(sdk.join("bin")).chain(std::env::split_paths(&path));
+    let path = std::env::join_paths(path)?.into();
+    Ok((root, data, path))
+}
+
+#[test]
+fn a_failed_analyzer_is_not_started_again_for_the_same_files() -> Tested {
+    let mark = scratch("hook-dart-mark")?.join("ran");
+    let finding = json!({ "version": 1, "diagnostics": [{
+        "code": "unused", "severity": "WARNING", "type": "STATIC_WARNING",
+        "location": { "file": "lib/main.dart", "range": {
+            "start": { "offset": 0, "line": 1, "column": 1 },
+            "end": { "offset": 1, "line": 1, "column": 2 },
+        }},
+        "problemMessage": "unused",
+    }]});
+    let script = format!(
+        "#!/bin/sh\necho ran >> {}\necho '{finding}'\nexit 2\n",
+        hard_eng::git::shell_word(&mark)
+    );
+    let (root, data, path) = dart("hook-dart-stored", &script)?;
+    let runs = || fs::read_to_string(&mark).map(|text| text.lines().count());
+    let mut session = Session::new(Client::Codex, &root, &data);
+    session.env = vec![("PATH", path)];
+    let reason = session.blocked()?;
+    assert!(reason.contains("lib/main.dart:1 unused"), "{reason}");
+    assert_eq!(runs()?, 1);
+    session.told()?;
+    session.id = "next".into();
+    assert_eq!(session.blocked()?, reason);
+    assert_eq!(runs()?, 1);
+    write(&root.with_file_name("sdk"), "version", "3.14.2")?;
+    session.told()?;
+    assert_eq!(runs()?, 2, "another SDK");
+    write(&root, ".dart_tool/added", "a")?;
+    session.told()?;
+    assert_eq!(runs()?, 3, "another ignored file");
+    write(&root, "lib/main.dart", "import '../../outside.dart';\n")?;
+    write(&root, "../outside.dart", "int a = 1;\n")?;
+    session.blocked()?;
+    session.told()?;
+    assert_eq!(runs()?, 5, "a file that no key covers");
+    Ok(())
+}
+
+#[test]
 fn two_refusals_that_differ_in_a_number_are_no_repeat() -> Tested {
     let (root, data) = plain("hook-two-refusals")?;
     let session = Session::new(Client::Codex, &root, &data);

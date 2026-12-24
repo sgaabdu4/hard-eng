@@ -358,7 +358,7 @@ The whole input is checked before any decision. If a required string is empty, i
 
 ## Agent hooks
 
-Install writes one command, `hard-eng hook`, for two events of [Claude Code](https://code.claude.com/docs/en/hooks) and [Codex](https://learn.chatgpt.com/docs/hooks): `PreToolUse` with the matcher `Bash` and a timeout of 10 seconds, and `Stop` with a timeout of 600 seconds. `hard-eng` has to be on the `PATH` of the client. The command reads the JSON of the event on standard input and acts by `hook_event_name`. Another event or another tool gets no answer. Input that is not such JSON ends with exit code 2 and the reason on standard error.
+Install writes one command, `hard-eng hook`, for two events of [Claude Code](https://code.claude.com/docs/en/hooks) and [Codex](https://learn.chatgpt.com/docs/hooks): `PreToolUse` with a timeout of 10 seconds, and `Stop` with a timeout of 600 seconds. The matcher of `PreToolUse` is `Bash`. `hard-eng` has to be on the `PATH` of the client. The command reads the JSON of the event on standard input and acts by `hook_event_name`. Another event or another tool gets no answer. Input that is not such JSON ends with exit code 2 and the reason on standard error.
 
 Both clients use the same fields and accept the same answers:
 
@@ -366,7 +366,6 @@ Both clients use the same fields and accept the same answers:
 | --- | --- | --- |
 | Guard | `hook_event_name`, `cwd`, `tool_name` (`Bash` in both), `tool_input.command` | `hookSpecificOutput` with `permissionDecision: "deny"` and `permissionDecisionReason` |
 | Turn end | `hook_event_name`, `cwd`, `session_id`, `stop_hook_active` | `decision: "block"` with `reason`, or `systemMessage` |
-
 Codex skips a new or changed project hook until the person trusts it in `/hooks`. Install says so when it writes the Codex file.
 
 **Project.** The search starts at `CLAUDE_PROJECT_DIR` when it is set, else at `cwd`. When `cwd` is in another worktree of the same repository, it starts at the same folder of that worktree, and then at `cwd`, because Claude Code keeps the variable at the first checkout. It goes up to the top of the Git repository, to the nearest folder whose `AGENTS.md` starts with the install marker.
@@ -374,6 +373,8 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 **Base branch.** The optional field `base_branch` in `hard-eng.json` names it, for example `{"schema_version": 1, "base_branch": "main"}`. Without the field it is the branch that `refs/remotes/origin/HEAD` names. The base commit is the merge base of `HEAD` and `origin/<base branch>`. When it is not known, the turn end blocks with the steps that make it known. A project without the remote `origin` gets that block once in a session, because only the person can know the address. A file with only `base_branch` is no deploy map: `units` and `impact` still ask for one.
 
 **Turn end.** The hook runs the same code as `hard-eng check --base <commit> --root <project>` in its own process. A pass gives no answer. A failure blocks the turn end, and the reason is the lines of the check. The same failure on the same files does not block a second time in one session: the client then shows the person one line that the check still fails. A change of a file, another base or another finding blocks again. In a project of a kind that `check` does not know, the client shows the person that nothing was checked, and nothing blocks. When the project was of a known kind at the base commit, that is said as a block once, and after it to the person at each turn end of the session. The state is one small file for each session in the `turn-ends` folder of the data folder. A pass removes it, and the next block of any session removes files older than 7 days.
+
+**No second run.** The result of the last turn end of a project is one file in the `turn-results` folder of the data folder, for all sessions. A turn end with the same inputs starts no tool and answers from it: a pass gives no answer, and the lines of a failure follow the rule above for each session. A result counts as another one when one of these changed: the base commit, the Git tree of the working files, the content of an ignored file in the repository (installed packages), the build of `hard-eng` with the tools lock in it, or `PATH`, `HOME` or `TMPDIR`. For a Dart app, the Dart SDK and the packages outside the repository count too. Only a pass or a list of findings is stored, and only when each of these inputs can be read and is the same after the check. A check that did not run or gave a report that cannot be trusted is tried again. In CI nothing is stored or read.
 
 **Guard.** The guard reads a command with the Bash grammar and looks at the program that each simple command starts, never at words in an argument, a search pattern or the text of a here-document. It looks in lists, pipes, subshells, substitutions, loops and functions, through `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `sudo` and `xargs`, and in literal text that a shell or `eval` runs. It refuses:
 
