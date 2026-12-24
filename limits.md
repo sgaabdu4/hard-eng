@@ -793,6 +793,7 @@ The others have limits:
 - `deploy-repeats` compares the names of the environments. A preview of its own for the release request, a job that tests the live staging address and names no environment, and a place whose name is built at run time are not seen. It holds only when `base_branch` in `hard-eng.json` names a branch such as `develop`.
 - YAML reads a branch `1.10` as the number 1.1, so such a branch gives the line `not known`.
 - An expression that is not read in full, and a condition with words outside of its `${{ }}`, gives the line `not known`.
+- `codemagic.yaml`: a release that a script makes, such as `fastlane deliver` or `google-play` in `scripts`, is not seen, and neither is a release that is set up in the web settings of Codemagic. The store of Huawei, Microsoft and Snapcraft is not read. A pull request that comes from a release branch counts as released work.
 
 ## Limits of the rule for functions that start themselves
 
