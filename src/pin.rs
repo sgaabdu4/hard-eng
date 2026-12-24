@@ -137,7 +137,7 @@ fn whole_release() -> String {
 
 /// A branch can hold an older lock file than its base, such as after a rebase by hand. When the
 /// base names a release, the order of the two must be known.
-fn refuse_older(before: &Builds, after: &Builds) -> Result<(), String> {
+pub(crate) fn refuse_older(before: &Builds, after: &Builds) -> Result<(), String> {
     let Ok((repo, old)) = release(before) else {
         return Ok(());
     };
