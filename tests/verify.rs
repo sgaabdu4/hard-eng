@@ -880,9 +880,10 @@ fn a_tool_that_a_test_replaces_is_refused_at_the_next_start_after_the_tests()
         "packages/shared/src/money.ts",
         "\nexport const touched = 1;\n",
     )?;
+    // Only the question to Bun, which starts it again, tells that this file has no code.
     fs::write(
         repo.root.join("packages/shared/src/only-types.ts"),
-        "export type Id = number;\n",
+        "export declare const id: number;\n",
     )?;
     fs::write(
         repo.root.join("packages/shared/src/swap.test.ts"),

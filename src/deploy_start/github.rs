@@ -224,21 +224,14 @@ fn matrix_values(matrix: &Yaml, field: &str, scene: &Scene<'_>) -> Values {
         Some(_) => return vec![Value::Hidden],
         None => Vec::new(),
     };
-    // An entry with more keys takes out only a part of the jobs with this value.
-    let excludes = |item: &Yaml, is_whole: bool| {
-        excluded.iter().any(|entry| {
-            let is_one = entry.as_mapping().is_some_and(|entry| entry.len() == 1);
-            find(entry, key).as_ref() == Some(item) && is_one == is_whole
-        })
-    };
     let mut is_partly_out = false;
     match find(matrix, key) {
         Some(Yaml::Sequence(items)) => {
-            for item in items.into_iter().filter(|item| !excludes(item, true)) {
-                if excludes(&item, false) {
-                    is_partly_out = true;
-                } else {
-                    add(Some(item));
+            for item in items {
+                match is_left(matrix, key, &item, &excluded) {
+                    Some(true) => add(Some(item)),
+                    Some(false) => {}
+                    None => is_partly_out = true,
                 }
             }
         }
@@ -254,6 +247,72 @@ fn matrix_values(matrix: &Yaml, field: &str, scene: &Scene<'_>) -> Values {
         found.push(Value::Hidden);
     }
     found
+}
+
+/// If the matrix keeps a job with this value of the key. `None`: a value that only the run knows decides.
+fn is_left(matrix: &Yaml, key: &str, item: &Yaml, excluded: &[Yaml]) -> Option<bool> {
+    const MOST: usize = 256;
+    let same = |name: &str, other: &str| name.eq_ignore_ascii_case(other);
+    let mut entries = Vec::new();
+    for entry in excluded {
+        let mut rest = Vec::new();
+        let mut is_for_item = true;
+        for (name, value) in entry.as_mapping()? {
+            let name = name.as_str()?;
+            if same(name, key) {
+                is_for_item = value == item;
+            } else {
+                rest.push((name, value));
+            }
+        }
+        if is_for_item {
+            entries.push(rest);
+        }
+    }
+    if entries.is_empty() {
+        return Some(true);
+    }
+    if entries.iter().any(Vec::is_empty) {
+        return Some(false);
+    }
+    let mut jobs = vec![Vec::new()];
+    for (name, values) in matrix.as_mapping()? {
+        let name = name.as_str()?;
+        if [key, "include", "exclude"]
+            .iter()
+            .any(|own| same(name, own))
+        {
+            continue;
+        }
+        let values = values.as_sequence()?;
+        let is_written = |value: &Yaml| match value {
+            Yaml::String(text) => !text.contains("${{"),
+            Yaml::Bool(_) | Yaml::Number(_) => true,
+            _ => false,
+        };
+        if !values.iter().all(is_written) || jobs.len().saturating_mul(values.len()) > MOST {
+            return None;
+        }
+        jobs = jobs
+            .iter()
+            .flat_map(|job| {
+                values.iter().map(move |value| {
+                    let mut job: Vec<(&str, &Yaml)> = job.clone();
+                    job.push((name, value));
+                    job
+                })
+            })
+            .collect();
+    }
+    let holds = |job: &[(&str, &Yaml)], (name, value): &(&str, &Yaml)| {
+        let mut all = job.iter();
+        all.any(|(own, held)| same(own, name) && held == value)
+    };
+    let is_out = |job: &Vec<(&str, &Yaml)>| {
+        let mut entries = entries.iter();
+        entries.any(|entry| entry.iter().all(|one| holds(job, one)))
+    };
+    Some(!jobs.iter().all(is_out))
 }
 
 /// The value of a field that can hold expressions between other words.

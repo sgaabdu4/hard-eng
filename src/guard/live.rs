@@ -392,7 +392,17 @@ impl Live {
         if name == "bun" {
             self.look_at_mode();
         }
-        self.managed(call, name, words, form);
+        let is_all = name == "yarn" && rest.first().is_some_and(|word| word.text == "workspaces");
+        if is_all {
+            self.package = Some(String::new());
+            let at = rest.iter().position(|word| word.text == "run");
+            let named = at.and_then(|at| rest.get(at + 1..)?.split_first());
+            if let Some((script, words)) = named {
+                self.package(&script.text, passed(name, words, form));
+            }
+        } else {
+            self.managed(call, name, words, form);
+        }
         (self.folder, self.package) = (folder, package);
     }
 
