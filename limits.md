@@ -1038,3 +1038,24 @@ The others have limits:
 - `deno.lock` can hold a package of npm two times with one version and other peers. The program then answers no.
 - A comment that moves to another line, with the same text and in the same order, is not seen.
 - When `decide` cannot order or understand one value, the review stays. A no is never a finding of `check`.
+
+## Limits of versions that fell behind
+
+- The copy belongs to one clone on one machine. Another machine has its own.
+- Only the names that the last `refresh` read are known. A name that came later is `not known` until the next one, and `not known` does not change the exit code.
+- Only direct packages are read. A package that another package brings has no line; the job `packages` judges its faults. A range for peers holds no version in use. Overrides inside an override are named and not read.
+- `package-lock.json`, `yarn.lock` and `pnpm-lock.yaml` are not read. A package file with no `bun.lock` at or above it is named.
+- The newest version is what the registry says. A release that its owner marked as deprecated is still offered, and nothing says if a new version works with the code of the project. The types and the tests have to show that.
+- Known faults are looked up for the versions in use and for the 10 newest releases of each package. An older release is never offered as a repair of a fault. With no stored list of faults, or an old one, the lines say that the faults are not read.
+- For two locks that hold the same package, `refresh` asks with the Bun settings of the first folder.
+- The time of a release is what the registry or the host says. A host with more than 1,000 releases of one repository is refused by name.
+- The releases of actions and tools were tested with a stand-in for GitHub whose answers follow its documentation. An action on another host, a pin on a tag, a pin without a comment and a comment with a tag of one or two numbers are named as `not a full pin`.
+- `pin and comment differ` does not change the exit code.
+- The day on which a hold was added is the date in its commit, and the author of a commit can write any date. In a clone with a part of the history it is the oldest commit that is there. An entry that is not committed counts from the day of the copy.
+- `versions move` judges the default branch by `origin/HEAD`. Without it only `main` and `master` count as the default branch.
+- `versions move` moves only what `version-only` can answer with yes. So an alias (`npm:<name>@<range>`), a range such as `1.x`, a package of a private registry and a tool cannot move, and the lines say why for the first three. A `bun.lock` with no `configVersion` cannot move either, because Bun adds that field. Run `bun install` in a change of its own first.
+- A `bunfig.toml` that names a security scanner stops the move of its folder, because Bun runs that scanner at each install, also with `--ignore-scripts`. A scanner in the settings of the user is not seen.
+- When all packages together fail, each one is tried alone. Two that can move only together then stay, and the lines name both. Set them by hand.
+- Bun also takes new releases, at least 3 days old, of the packages that a moved package needs. They are in the difference of `bun.lock`.
+- A `versions move` that is killed can leave changed files. The tree was clean before, so `git status` shows them all.
+- The new version was not installed, so `versions move` does not show that it works. The job `packages` judges its faults and its age, as for each change.
