@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod generated;
 mod packages;
 use packages::{Packages, Scope};
 
@@ -353,7 +354,7 @@ pub(crate) fn run(
         work::write_record(&stamp, &job)?
     };
     ledger.ran(&job, record);
-    let mut lines = work::describe(&job);
+    let mut lines = generated::lines(&root, &job)?;
     lines.push(format!(
         "hard-eng check: {} (dart-analyze{unused}). Records: {}",
         if passed { "pass" } else { "fail" },
