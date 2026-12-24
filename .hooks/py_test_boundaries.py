@@ -441,8 +441,8 @@ def py_case_unresolvable(source: str, raw_node: str) -> bool:
     return "[" in raw_node and _eval_py_parametrize(source, raw_node)[1]
 
 
-def _binds_once(body: list[ast.stmt], name: str) -> bool:
-    """Whether the statements bind a name one time in their own scope, also below an `if` or a `try`."""
+def _bindings(body: list[ast.stmt], name: str) -> int:
+    """How often the statements bind a name in their own scope, also below an `if` or a `try`."""
     found, queue = 0, list[ast.AST](body)
     while queue:
         node = queue.pop()
@@ -454,7 +454,20 @@ def _binds_once(body: list[ast.stmt], name: str) -> bool:
         elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
             found += node.id == name
         queue.extend(ast.iter_child_nodes(node))
-    return found == 1
+    return found
+
+
+def binds_py_test(source: str, raw_node: str) -> bool:
+    """Whether a Python file binds the name of a test in the scope of its node; True too for a file that cannot be parsed."""
+    cls_name, _, func_name = raw_node.partition("[")[0].rpartition("::")
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return True
+    classes = [node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)]
+    held = [c.body for c in classes if c.name == cls_name.rpartition("::")[2]]
+    bodies = held if cls_name else [tree.body]
+    return any(_bindings(body, func_name) for body in bodies)
 
 
 def same_py_test(before: str, after: str, raw_node: str) -> bool:
@@ -474,7 +487,7 @@ def same_py_test(before: str, after: str, raw_node: str) -> bool:
         scopes = [(tree.body, c.name) for c in held] + [
             (c.body, func_name) for c in held
         ]
-        if not all(_binds_once(*s) for s in scopes or [(tree.body, func_name)]):
+        if any(_bindings(*s) != 1 for s in scopes or [(tree.body, func_name)]):
             return False
         dumps.append([ast.dump(node) for node in (*found[0], found[3])])
     return dumps[0] == dumps[1]

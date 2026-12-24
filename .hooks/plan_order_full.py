@@ -338,6 +338,8 @@ def push_row_passes(
     cleared = False
     for row in rows:
         path, _, node, held = row
+        if unresolved_param_problem(branch.root, plan, "Regression", path, node):
+            return False
         if (added := tests[(path, node)]) is None:
             continue
         if moved_test(whole, plan, row) and own_test(whole, row):
