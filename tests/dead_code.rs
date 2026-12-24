@@ -316,6 +316,40 @@ fn a_text_that_hides_a_finding_is_named_in_code_and_not_in_a_record() -> Fine {
 }
 
 #[test]
+fn a_script_in_a_hidden_folder_is_read_and_is_not_called_unused() -> Fine {
+    let project = Project::new("dead-dot-folder")?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.write(
+        "packages/shared/.tasks/run.ts",
+        "import { lonely } from \"../src/lonely\";\n\nconsole.log(lonely);\n",
+    )?;
+    project.write(".tasks/deep/.more/run.mjs", "console.log(1);\n")?;
+    project.passes()?;
+    project
+        .repo
+        .append("packages/shared/.tasks/run.ts", &long("one", 25))?;
+    let (lines, passed) = project.judged()?;
+    let is_complex = |line: &String| line.contains("/.tasks/run.ts:4 fallow/high-");
+    assert!(!passed && lines.iter().any(is_complex), "{lines:#?}");
+    Ok(())
+}
+
+#[test]
+fn a_repair_of_a_base_that_fallow_cannot_read_passes_and_its_own_faults_do_not() -> Fine {
+    let mut project = Project::new("dead-broken-base")?;
+    project.write(LONELY, "export const lonely = 1;\n")?;
+    project.write("packages/shared/src/one.ts", "export const one = ;\n")?;
+    project.write(INDEX, &used(&["one"])?)?;
+    project.commit()?;
+    project.write("packages/shared/src/one.ts", "export const one = 1;\n")?;
+    project.passes()?;
+    project
+        .repo
+        .append("packages/shared/src/one.ts", "\nexport const two = 2;\n")?;
+    project.names(&["packages/shared/src/one.ts:3 fallow/unused-export"])
+}
+
+#[test]
 fn a_missing_fallow_is_owed_with_the_command() -> Fine {
     let project = Project::new("dead-no-tool")?;
     fs::remove_file(Path::new(&project.tools).join("fallow"))?;
