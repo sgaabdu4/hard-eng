@@ -526,6 +526,10 @@ def local_ui_proof_problem(
     problem = needs_problem(root, base, context)
     if problem is None:
         return None
+    from ship_record import skips_local_proof
+
+    if skips_local_proof(root, base):
+        return None
     shown = shown_context(root, base, context)
     if shown is None:
         return None

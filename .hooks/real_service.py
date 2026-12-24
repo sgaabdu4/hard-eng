@@ -272,15 +272,21 @@ def record_problem(root: Path, plan: str, base: str | None) -> str | None:
 
 
 def record_problems(root: Path, base: str | None) -> list[str]:
-    """The refusal of each plan changed since `base`, or the branch point, whose `Real service: Passed` line is new and has no record."""
+    """The refusal of each plan changed since `base`, or the branch point, whose `Real service: Passed` line is new and has no record; none for a release head."""
     from gate_config import changed_files
     from plans import default_branch_point, is_plan_path
 
     if _in_ci() or (point := base or default_branch_point(root)) is None:
         return []
-    return [
+    problems = [
         problem
         for name in sorted(changed_files(root, point) or ())
         if is_plan_path(Path(name)) and (root / name).is_file()
         if (problem := record_problem(root, name, point)) is not None
     ]
+    if problems:
+        from ship_record import skips_local_proof
+
+        if skips_local_proof(root, base):
+            return []
+    return problems
