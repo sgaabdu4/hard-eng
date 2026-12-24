@@ -507,6 +507,8 @@ fn next_step(is_settled: bool, dir: &Path) -> String {
         crate::git::shown(dir)
     )
 }
+/// The job for the changed lines, whether the store answered it, the files that a test must load, and the changed lines when they were read.
+type Coverage = (Job, bool, BTreeSet<String>, Option<Vec<covered::Changed>>);
 
 fn verify_changed(
     options: &Options,
@@ -572,7 +574,7 @@ fn verify_changed(
         Ok(key) => (key, None),
         Err(cause) => (None, Some(cause)),
     };
-    let (covered, coverage_hit, required) =
+    let (covered, coverage_hit, required, changed) =
         reuse.coverage(loaded, &options.tools.bun, &dir, &source, before.as_deref())?;
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let dart = &loaded.dart;
@@ -589,7 +591,7 @@ fn verify_changed(
     ledger.note_failure(&covered);
     let rules = match &ran {
         Some(ran) if tested.outcome == Outcome::Pass => {
-            Some(reuse.rules(loaded, &dir, &scope, ran)?)
+            Some(reuse.rules(loaded, &dir, &scope, ran, changed.as_deref())?)
         }
         _ => None,
     };
@@ -1054,7 +1056,7 @@ impl Reuse {
         dir: &Path,
         source: &Source,
         key: Option<&str>,
-    ) -> Result<(Job, bool, BTreeSet<String>), CheckError> {
+    ) -> Result<Coverage, CheckError> {
         if self.hit
             && let (Some(store), Some(key)) = (&self.store, key)
             && let Lookup::Coverage(bytes) = store.lookup(key)
@@ -1073,14 +1075,15 @@ impl Reuse {
                     },
                     true,
                     BTreeSet::new(),
+                    None,
                 ));
             }
         }
-        let (mut job, required) = covered::job(loaded, bun, dir, source)?;
+        let (mut job, required, changed) = covered::job_and_lines(loaded, bun, dir, source)?;
         if let Some(key) = key {
             job.inputs = key.to_owned();
         }
-        Ok((job, false, required))
+        Ok((job, false, required, Some(changed)))
     }
 
     fn rules(
@@ -1089,6 +1092,7 @@ impl Reuse {
         dir: &Path,
         scope: &Scope,
         ran: &Ran,
+        changed: Option<&[covered::Changed]>,
     ) -> Result<test_rules::Answer, CheckError> {
         let starts: Vec<test_rules::Start> = ran
             .starts
@@ -1107,6 +1111,7 @@ impl Reuse {
             test_key: self.key(),
             store: self.store.as_ref(),
             is_stored: self.hit,
+            changed,
         })
     }
 
