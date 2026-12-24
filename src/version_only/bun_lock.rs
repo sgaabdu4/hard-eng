@@ -196,6 +196,94 @@ fn space_place(folder: &str) -> String {
     )
 }
 
+/// A package that a workspace asks for by itself, with what the lock holds for it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Direct {
+    pub folder: String,
+    /// The name in the package file. The held one differs for an alias.
+    pub name: String,
+    pub range: String,
+    pub held: Option<Entered>,
+}
+
+/// An entry of the lock. The source is the version, or where else the package comes from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Entered {
+    pub name: String,
+    pub source: String,
+    /// The second part of an entry of a registry, `None` for each other entry.
+    pub address: Option<String>,
+}
+
+impl Entry<'_> {
+    fn entered(&self) -> Entered {
+        let parts = self.value.as_array().map(Vec::as_slice);
+        let address = match parts {
+            Some([_, address, _, _]) => address.as_str().map(str::to_owned),
+            _ => None,
+        };
+        Entered {
+            name: self.name.to_owned(),
+            source: self.source.to_owned(),
+            address: address
+                .filter(|_| self.source.starts_with(|sign: char| sign.is_ascii_digit())),
+        }
+    }
+}
+
+/// Peers are left out: the range of a peer is a promise to others and holds no version.
+pub(crate) fn direct(file: &Object) -> Result<Vec<Direct>, String> {
+    let lock = Lock::read(file)?;
+    let mut found = Vec::new();
+    for (folder, facts) in lock.spaces {
+        let place = space_place(folder);
+        let facts = facts
+            .as_object()
+            .ok_or_else(|| format!("has an unknown form of {place}"))?;
+        let mut all = Links::new();
+        of_space(&lock, folder, facts, &mut all)?;
+        for ((_, section, name), link) in all {
+            if section == "peerDependencies" {
+                continue;
+            }
+            found.push(Direct {
+                folder: folder.clone(),
+                name: name.to_owned(),
+                range: link.range.to_owned(),
+                held: link
+                    .key
+                    .and_then(|key| lock.entries.get(key))
+                    .map(Entry::entered),
+            });
+        }
+    }
+    Ok(found)
+}
+
+/// Each entry of the lock that a package finds under this name.
+pub(crate) fn entered(file: &Object, name: &str) -> Result<Vec<Entered>, String> {
+    let lock = Lock::read(file)?;
+    let of_name = lock
+        .entries
+        .values()
+        .filter(|entry| entry.path.last().is_some_and(|own| own == name));
+    Ok(of_name.map(Entry::entered).collect())
+}
+
+/// The links of one workspace. The lock can hold packages of its own under its name.
+fn of_space<'a>(
+    lock: &'a Lock<'a>,
+    folder: &str,
+    facts: &'a Object,
+    all: &mut Links<'a>,
+) -> Result<(), String> {
+    let name = facts.get("name").and_then(Value::as_str);
+    let own = name.filter(|_| !folder.is_empty());
+    let path: Vec<String> = own.map(str::to_owned).into_iter().collect();
+    let owner = [name.unwrap_or_default(); 2];
+    links(lock, &space_place(folder), (&path, owner), facts, all)
+}
+
 /// The links of all workspaces, and those of each entry that can be reached from them.
 fn reached<'a>(lock: &'a Lock<'a>) -> Result<(Links<'a>, BTreeSet<&'a str>), String> {
     let mut all = Links::new();
@@ -203,15 +291,7 @@ fn reached<'a>(lock: &'a Lock<'a>) -> Result<(Links<'a>, BTreeSet<&'a str>), Str
     for (folder, facts) in lock.spaces {
         let unread = || format!("has an unknown form of {}", space_place(folder));
         let facts = facts.as_object().ok_or_else(unread)?;
-        let name = facts.get("name").and_then(Value::as_str);
-        let is_nested = !folder.is_empty();
-        let path: Vec<String> = name
-            .filter(|_| is_nested)
-            .map(str::to_owned)
-            .into_iter()
-            .collect();
-        let owner = [name.unwrap_or_default(); 2];
-        links(lock, &space_place(folder), (&path, owner), facts, &mut all)?;
+        of_space(lock, folder, facts, &mut all)?;
     }
     for (key, entry) in &lock.entries {
         let folder = entry.source.strip_prefix("workspace:");
@@ -388,7 +468,7 @@ pub(super) fn moves(old: &Object, new: &Object) -> Result<Vec<Moved>, String> {
 }
 
 /// Where the lock does not say what a package file says.
-pub(super) fn disagrees(lock: &Object, folder: &str, manifest: &Object) -> Option<String> {
+pub(crate) fn disagrees(lock: &Object, folder: &str, manifest: &Object) -> Option<String> {
     let lock = Lock::read(lock).ok()?;
     let place = space_place(folder);
     let Some(held) = lock.space(folder) else {

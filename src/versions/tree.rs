@@ -1,0 +1,94 @@
+use super::{packages, unread};
+use crate::git;
+use std::collections::BTreeSet;
+use std::path::Path;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Kind {
+    Package,
+}
+
+impl Kind {
+    pub(super) fn word(self) -> &'static str {
+        match self {
+            Kind::Package => "package",
+        }
+    }
+}
+
+/// How to ask about a name.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum From {
+    /// A package of a registry, with the folder whose settings name that registry and with the
+    /// host when the lock takes it from another registry than the public one.
+    Bun {
+        folder: String,
+        elsewhere: Option<String>,
+    },
+}
+
+/// One version in use, with the file that names it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Held {
+    pub(super) kind: Kind,
+    pub(super) name: String,
+    pub(super) file: String,
+    pub(super) version: String,
+    pub(super) from: From,
+}
+
+impl Held {
+    /// The name of the row in the stored copy.
+    pub(super) fn key(&self) -> String {
+        format!("{} {}", self.kind.word(), self.name)
+    }
+}
+
+#[derive(Debug, Default)]
+pub(super) struct Found {
+    pub(super) held: BTreeSet<Held>,
+    /// What is there and is not read, one line each.
+    pub(super) unread: BTreeSet<String>,
+}
+
+/// The files of a commit, or the present ones.
+pub(super) struct Tree<'a> {
+    root: &'a Path,
+    commit: Option<String>,
+    pub(super) files: Vec<String>,
+}
+
+impl<'a> Tree<'a> {
+    pub(super) fn present(root: &'a Path) -> Result<Tree<'a>, String> {
+        Ok(Tree {
+            root,
+            commit: None,
+            files: git::tree_files(root, "").map_err(|error| error.0)?,
+        })
+    }
+
+    pub(super) fn at(root: &'a Path, commit: String) -> Result<Tree<'a>, String> {
+        Ok(Tree {
+            root,
+            files: git::files_at(root, &commit, ".").map_err(|error| error.0)?,
+            commit: Some(commit),
+        })
+    }
+
+    pub(super) fn text(&self, file: &str) -> Result<String, String> {
+        let bytes = match &self.commit {
+            None => git::read_project_file(self.root, file),
+            Some(commit) => git::blob_at(self.root, commit, file).ok(),
+        };
+        bytes
+            .and_then(|bytes| String::from_utf8(bytes).ok())
+            .ok_or_else(|| "is no regular UTF-8 file".to_owned())
+    }
+
+    pub(super) fn read(&self) -> Found {
+        let mut found = Found::default();
+        packages::read(self, &mut found);
+        unread::read(self, &mut found);
+        found
+    }
+}

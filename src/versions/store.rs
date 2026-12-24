@@ -1,10 +1,11 @@
 use super::rule::Known;
+use crate::git;
 use crate::store::Store;
-use crate::tools::sha256_hex;
+use crate::tools::{data_dir_from_env, sha256_hex};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const FORMAT: &str = "hard-eng-versions 1";
 
@@ -38,6 +39,14 @@ struct Sealed {
 fn seal(copy: &Copy) -> Result<String, String> {
     let bytes = serde_json::to_vec(copy).map_err(|error| error.to_string())?;
     Ok(sha256_hex(&bytes))
+}
+
+/// One file for each repository, so each worktree of a clone reads the same copy.
+pub(crate) fn file(root: &Path) -> Result<PathBuf, String> {
+    let data = data_dir_from_env().map_err(|error| error.to_string())?;
+    let common = git::common_dir(root).map_err(|error| error.0)?;
+    let project = sha256_hex(common.as_os_str().as_encoded_bytes());
+    Ok(data.join("versions").join(format!("{project}.json")))
 }
 
 pub fn save(file: &Path, copy: &Copy) -> Result<(), String> {

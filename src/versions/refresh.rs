@@ -1,0 +1,250 @@
+//! The only step of this command that sends a request.
+use super::packages;
+use super::rule::{Known, order};
+use super::store::{self, Copy};
+use super::tree::{From, Held, Tree};
+use crate::git;
+use crate::packages::{Advisory, Scanner, lock, usable};
+use crate::registry;
+use crate::supply;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, UNIX_EPOCH};
+
+const ASKERS: usize = 8;
+/// The newest releases of a package that the list of known faults is asked for.
+const SCANNED: usize = 10;
+
+type Names = BTreeMap<String, Result<Known, String>>;
+
+/// The version files of the present tree, and those of the default branch as it was fetched.
+fn held(root: &Path) -> Result<BTreeSet<Held>, String> {
+    let mut held = Tree::present(root)?.read().held;
+    let failed = |error: git::GitError| error.0;
+    if let Some(branch) = git::origin_default(root).map_err(failed)?
+        && let Ok(commit) = git::resolve(root, &format!("refs/remotes/origin/{branch}"))
+    {
+        held.extend(Tree::at(root, commit)?.read().held);
+    }
+    Ok(held)
+}
+
+/// One name, with all places that hold it.
+type Asked<'a> = BTreeMap<String, Vec<&'a Held>>;
+
+pub(super) fn run(root: &Path) -> Result<Vec<String>, String> {
+    let read = super::now()?;
+    let root = root
+        .canonicalize()
+        .map_err(|error| format!("the project folder cannot be read: {error}"))?;
+    let file = store::file(&root)?;
+    let held = held(&root)?;
+    let mut asked = Asked::new();
+    for one in &held {
+        asked.entry(one.key()).or_default().push(one);
+    }
+    let mut names = ask_all(&root, &asked)?;
+    let known = names.values().filter(|answer| answer.is_ok()).count();
+    if known == 0
+        && let Some((name, Err(why))) = names.first_key_value()
+    {
+        return Err(format!(
+            "nothing is stored, because no name is known. The first is {name}: {why}"
+        ));
+    }
+    let no_faults = add_faults(&root, &asked, &mut names, read).err();
+    let mut lines: Vec<String> = names
+        .iter()
+        .filter_map(|(name, answer)| {
+            let why = answer.as_ref().err()?;
+            Some(format!("not known: {name}: {why}"))
+        })
+        .collect();
+    lines.extend(
+        no_faults
+            .iter()
+            .map(|why| format!("the known faults are not read: {why}")),
+    );
+    lines.push(format!("{known} of {} names are known", names.len()));
+    let copy = Copy {
+        read,
+        no_faults,
+        names,
+    };
+    store::save(&file, &copy)?;
+    Ok(lines)
+}
+
+fn ask_all(root: &Path, asked: &Asked<'_>) -> Result<Names, String> {
+    let bun = supply::program("bun")
+        .map_err(|why| format!("{why}. Next step: run hard-eng tools install bun."));
+    let registries = match &bun {
+        Ok(bun) => registries(bun, root, asked),
+        Err(_) => BTreeMap::new(),
+    };
+    let one = |all: &[&Held]| -> Result<Known, String> {
+        let first = all.first().ok_or("no file holds it")?;
+        match &first.from {
+            From::Bun { folder, .. } => {
+                let elsewhere = all.iter().find_map(|one| match &one.from {
+                    From::Bun { elsewhere, .. } => elsewhere.as_deref(),
+                });
+                let registry = registries
+                    .get(&(folder.as_str(), registry::scope(&first.name)))
+                    .ok_or("its registry is not known")?;
+                packages::ask(
+                    bun.as_ref().map_err(Clone::clone)?,
+                    &at(root, folder),
+                    (&first.name, elsewhere),
+                    registry,
+                )
+            }
+        }
+    };
+    let all: Vec<(&String, &Vec<&Held>)> = asked.iter().collect();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut answers = Names::new();
+        while let Some((key, held)) = all.get(next.fetch_add(1, Ordering::Relaxed)) {
+            answers.insert((*key).clone(), one(held));
+        }
+        answers
+    };
+    std::thread::scope(|scope| {
+        let askers: Vec<_> = (0..all.len().min(ASKERS))
+            .map(|_| scope.spawn(work))
+            .collect();
+        let mut names = Names::new();
+        for asker in askers {
+            names.extend(asker.join().map_err(|_| "a request stopped")?);
+        }
+        Ok(names)
+    })
+}
+
+/// A folder that only the default branch has is not there.
+fn at(root: &Path, folder: &str) -> PathBuf {
+    let folder = root.join(folder);
+    if folder.is_dir() {
+        folder
+    } else {
+        root.to_owned()
+    }
+}
+
+/// By folder and scope.
+type Registries<'a> = BTreeMap<(&'a str, &'a str), Result<String, String>>;
+
+fn registries<'a>(bun: &Path, root: &Path, asked: &Asked<'a>) -> Registries<'a> {
+    let mut found = Registries::new();
+    for held in asked.values().flatten() {
+        let From::Bun { folder, .. } = &held.from;
+        found
+            .entry((folder, registry::scope(&held.name)))
+            .or_insert_with_key(|(folder, scope)| registry::asked(bun, &at(root, folder), scope));
+    }
+    found
+}
+
+/// Asks the stored list of known faults for the versions in use and for the newest releases.
+fn add_faults(root: &Path, asked: &Asked<'_>, names: &mut Names, read: u64) -> Result<(), String> {
+    const REPAIR: &str =
+        "Next step: hard-eng packages refresh, then hard-eng versions refresh again";
+    let mut wanted: BTreeMap<&str, (&str, BTreeSet<String>)> = BTreeMap::new();
+    for (key, held) in asked {
+        let (Some(first), Some(Ok(known))) = (held.first(), names.get(key)) else {
+            continue;
+        };
+        if !matches!(first.from, From::Bun { .. }) {
+            continue;
+        }
+        wanted.insert(key, (&first.name, scanned(known, held)));
+    }
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let list = supply::list_folder()?;
+    let now = UNIX_EPOCH + Duration::from_secs(read);
+    let stop = |why: String| format!("{}. {REPAIR}", why.trim_end_matches('.'));
+    usable(&list, now).map_err(stop)?;
+    let program = supply::program("osv-scanner")
+        .map_err(|why| format!("{why}. Next step: run hard-eng tools install osv-scanner"))?;
+    let entries = wanted.values().flat_map(|(name, versions)| {
+        versions
+            .iter()
+            .map(move |version| format!("{name}@{version}"))
+    });
+    let entries: serde_json::Map<String, serde_json::Value> = entries
+        .enumerate()
+        .map(|(number, id)| {
+            let entry = serde_json::json!([id, "", {}, "sha512-"]);
+            (format!("p{number}"), entry)
+        })
+        .collect();
+    let text = serde_json::json!({
+        "lockfileVersion": 2,
+        "workspaces": { "": {} },
+        "packages": entries,
+    });
+    let text = text.to_string();
+    let scanner = Scanner {
+        program: &program,
+        list: &list,
+    };
+    let found = scanner.faults(&text, &lock(root, &text)?, |mut command| {
+        command
+            .output()
+            .map_err(|error| format!("the vulnerability scanner cannot start: {}", error.kind()))
+    })?;
+    let wanted: Vec<(String, String, BTreeSet<String>)> = wanted
+        .into_iter()
+        .map(|(key, (name, versions))| (key.to_owned(), name.to_owned(), versions))
+        .collect();
+    for (key, name, versions) in wanted {
+        if let Some(Ok(known)) = names.get_mut(&key) {
+            keep(
+                known,
+                versions,
+                found.iter().filter(|one| one.package == name),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn scanned(known: &Known, held: &[&Held]) -> BTreeSet<String> {
+    let mut all: BTreeSet<String> = held.iter().map(|one| one.version.clone()).collect();
+    let lowest = held.iter().filter_map(|one| order(&one.version)).min();
+    let latest = known.latest.as_deref().and_then(order);
+    let mut newer: Vec<_> = known
+        .releases
+        .keys()
+        .filter_map(|text| Some((order(text)?, text)))
+        .filter(|(version, _)| Some(version) > lowest.as_ref() && Some(version) <= latest.as_ref())
+        .collect();
+    newer.sort();
+    all.extend(
+        newer
+            .iter()
+            .rev()
+            .take(SCANNED)
+            .map(|(_, text)| (*text).clone()),
+    );
+    all
+}
+
+fn keep<'a>(
+    known: &mut Known,
+    versions: BTreeSet<String>,
+    found: impl Iterator<Item = &'a Advisory>,
+) {
+    known.judged = versions;
+    for one in found {
+        let faults = known.faults.entry(one.version.clone()).or_default();
+        faults.insert(one.id.clone());
+        if one.malware {
+            known.malware.insert(one.version.clone());
+        }
+    }
+}

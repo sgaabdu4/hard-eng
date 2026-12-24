@@ -960,7 +960,7 @@ pub(crate) fn judge_age(
     }))
 }
 
-fn unix_seconds(text: &str) -> Option<i64> {
+pub(crate) fn unix_seconds(text: &str) -> Option<i64> {
     let stamp: Datetime = text.parse().ok()?;
     let (date, time) = (stamp.date?, stamp.time?);
     let ahead = match stamp.offset? {
