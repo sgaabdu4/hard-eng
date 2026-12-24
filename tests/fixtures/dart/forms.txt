@@ -1730,3 +1730,175 @@ class S {
     return 1; //!d-
   });
 }
+=== case_dead | $one(null);;$two(1, null);;$three(1, 2);;$long([]);;$chain(2, null);;$split(2, null);;$nested(1, null);;$inner(1, null);;$guard(0);;$list(null);;$plainSwitch(1)
+int one(int? m) { //!d-
+  if (m case final v?) { //!d-
+    return v; //!dd
+  }
+  return 0; //!d-
+}
+int two(int? a, int? b) { //!d-
+  if ((a, b) case ( //!d-
+    final c?, //!d-
+    final d?, //!d-
+  )) {
+    return c; //!dd
+  }
+  return 0; //!d-
+}
+int three(int? a, int b) { //!d-
+  if ((a, b) case ( //!d-
+    final c?, //!d-
+    1, //!d-
+  )) {
+    return c; //!dd
+  }
+  return 0; //!d-
+}
+int long(List<int> l) { //!d-
+  if (l.map((x) => x + 1).where((x) => x > 0).toList() //!d-
+      case final v) { //!d-
+    return 1; //!dc
+  }
+}
+int chain(int a, int? m) { //!d-
+  if (a == 1) { //!d-
+    return 1; //!dd
+  } else if (m case final v?) { //!d-
+    return v; //!dc
+  } else { //!d-
+    return 0; //!d-
+  }
+}
+int split(int a, int? m) { //!d-
+  if (a == 1) { //!d-
+    return 1; //!dd
+  } else { //!d-
+    if (m case final v?) { //!d-
+      return v; //!dd
+    }
+    return 0; //!d-
+  }
+}
+int nested(int a, int? m) { //!d-
+  if (a == 1) //!d-
+    if (m case final v?) { //!d-
+      return v; //!d-
+    }
+  return 0; //!d-
+}
+int inner(int a, int? m) { //!d-
+  if (a == 1) //!d-
+    if (m case final v?) //!d-
+      return v; //!d-
+  return 0; //!d-
+}
+int guard(int? m) { //!d-
+  if (m case final v? //!d-
+      when v > 0) { //!d-
+    return v; //!dd
+  }
+  return 0; //!d-
+}
+List<int> list(int? m) => [ //!d-
+  if (m case final v?) //!d-
+    v, //!dd
+  if (m case final v?) //!d-
+    ...[v].map((x) { //!dd
+      return 1; //!dd
+    }),
+];
+int plainSwitch(Object o) { //!d-
+  switch (o) { //!d-
+    case String(): //!d-
+      return 1; //!dd
+    default: //!d-
+      return 2; //!d-
+  }
+}
+=== case_live | $one(1);;$two(1, 2);;$three(1, 1);;$long([1]);;$chain(1, 1);;$chain(2, 1);;$chain(2, null);;$split(1, 1);;$split(2, 1);;$split(2, null);;$nested(1, 1);;$inner(1, 1);;$guard(1);;$list(1);;$plainSwitch('a')
+int one(int? m) { //!d-
+  if (m case final v?) { //!d-
+    return v; //!d-
+  }
+  return 0; //!d-
+}
+int two(int? a, int? b) { //!d-
+  if ((a, b) case ( //!d-
+    final c?, //!d-
+    final d?, //!d-
+  )) {
+    return c; //!d-
+  }
+  return 0; //!d-
+}
+int three(int? a, int b) { //!d-
+  if ((a, b) case ( //!d-
+    final c?, //!d-
+    1, //!d-
+  )) {
+    return c; //!d-
+  }
+  return 0; //!d-
+}
+int long(List<int> l) { //!d-
+  if (l.map((x) => x + 1).where((x) => x > 0).toList() //!d-
+      case final v) { //!d-
+    return 1; //!d-
+  }
+}
+int chain(int a, int? m) { //!d-
+  if (a == 1) { //!d-
+    return 1; //!d-
+  } else if (m case final v?) { //!d-
+    return v; //!dc
+  } else { //!d-
+    return 0; //!d-
+  }
+}
+int split(int a, int? m) { //!d-
+  if (a == 1) { //!d-
+    return 1; //!d-
+  } else { //!d-
+    if (m case final v?) { //!d-
+      return v; //!d-
+    }
+    return 0; //!d-
+  }
+}
+int nested(int a, int? m) { //!d-
+  if (a == 1) //!d-
+    if (m case final v?) { //!d-
+      return v; //!d-
+    }
+  return 0; //!d-
+}
+int inner(int a, int? m) { //!d-
+  if (a == 1) //!d-
+    if (m case final v?) //!d-
+      return v; //!d-
+  return 0; //!d-
+}
+int guard(int? m) { //!d-
+  if (m case final v? //!d-
+      when v > 0) { //!d-
+    return v; //!d-
+  }
+  return 0; //!d-
+}
+List<int> list(int? m) => [ //!d-
+  if (m case final v?) //!d-
+    v, //!d-
+  if (m case final v?) //!d-
+    ...[v].map((x) { //!d-
+      return 1; //!d-
+    }),
+];
+int plainSwitch(Object o) { //!d-
+  switch (o) { //!d-
+    case String(): //!d-
+      return 1; //!d-
+    default: //!d-
+      return 2; //!d-
+  }
+}
