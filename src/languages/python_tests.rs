@@ -7,7 +7,8 @@ use crate::graph::{join, shown};
 use crate::jobs;
 use crate::report::{self, LcovError, Location};
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, io, path_args};
-use ast_grep_core::AstGrep;
+use ast_grep_core::tree_sitter::StrDoc;
+use ast_grep_core::{AstGrep, Node};
 use ast_grep_language::SupportLang;
 use serde::Deserialize;
 use serde_json::Value;
@@ -29,13 +30,13 @@ patch = subprocess
 exclude_lines =
     ^\s*if (typing\.)?TYPE_CHECKING:
     ^\s*@(typing\.)?overload\b
-    ^\s*class .*\bProtocol\b.*:
     ^\s*@(abc\.)?abstractmethod\b
     ^\s*\.\.\.\s*$
 "#;
 const UNCOVERED: &str = "no test reaches this line";
 const NOT_LOADED: &str = "no test loads this file";
 const LOST: &str = "this project had tests at the base and has none now";
+const UNREAD: &str = "this file cannot be read as text";
 const UNKNOWN: &str = "git cannot show the changed lines of this file";
 
 fn name_of(path: &str) -> &str {
@@ -581,18 +582,36 @@ fn cover(
     )))
 }
 
-/// A file that holds only comments and texts has no line that a test can run.
-fn has_no_code(root: &Path, path: &str) -> bool {
-    let Some(text) = text_of(root, path) else {
-        return false;
-    };
-    let tree = AstGrep::new(text, SupportLang::Python);
-    let is_text = |node: ast_grep_core::Node<'_, _>| {
-        node.kind() == "comment"
-            || node.kind() == "expression_statement"
-                && node.children().all(|child| child.kind() == "string")
-    };
-    tree.root().children().all(is_text)
+/// Each line with code, and the line on which its statement starts. A comment and a text of its own
+/// are no code.
+fn code_lines(root: &Path, path: &str) -> Option<BTreeMap<u32, u32>> {
+    fn add(node: &Node<'_, StrDoc<SupportLang>>, start: u32, lines: &mut BTreeMap<u32, u32>) {
+        let kind = node.kind();
+        let is_text =
+            kind == "expression_statement" && node.children().all(|child| child.kind() == "string");
+        if kind == "comment" || is_text {
+            return;
+        }
+        let number = |line: usize| u32::try_from(line + 1).unwrap_or(u32::MAX);
+        let first = number(node.start_pos().line());
+        let start = if kind.ends_with("_statement") || kind.ends_with("_definition") {
+            first
+        } else {
+            start
+        };
+        if node.is_leaf() {
+            for line in first..=number(node.end_pos().line()) {
+                lines.entry(line).or_insert(start);
+            }
+        }
+        for child in node.children() {
+            add(&child, start, lines);
+        }
+    }
+    let tree = AstGrep::new(text_of(root, path)?, SupportLang::Python);
+    let mut lines = BTreeMap::new();
+    add(&tree.root(), 1, &mut lines);
+    Some(lines)
 }
 
 fn uncovered(
@@ -639,16 +658,20 @@ fn uncovered(
             tell(file, 1, UNKNOWN);
             continue;
         }
+        let Some(code) = code_lines(run.root, file) else {
+            tell(file, 1, UNREAD);
+            continue;
+        };
         let own = run.added.lines.iter().filter(|line| line.path == *file);
-        let mut lines = own.map(|line| line.line).peekable();
-        match hits.get(file) {
-            Some(hits) => {
-                for line in lines.filter(|line| hits.get(line) == Some(&0)) {
-                    tell(file, line, UNCOVERED);
-                }
+        let mut lines = own.filter_map(|line| Some((line.line, *code.get(&line.line)?)));
+        if let Some(hits) = hits.get(file) {
+            let is_missed =
+                |(line, start): &(u32, u32)| hits.get(line).or_else(|| hits.get(start)) == Some(&0);
+            for (line, _) in lines.filter(is_missed) {
+                tell(file, line, UNCOVERED);
             }
-            None if lines.peek().is_none() || has_no_code(run.root, file) => {}
-            None => tell(file, lines.next().unwrap_or(1), NOT_LOADED),
+        } else if let Some((line, _)) = lines.next() {
+            tell(file, line, NOT_LOADED);
         }
     }
     Ok(told)
