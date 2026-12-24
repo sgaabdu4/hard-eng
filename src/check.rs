@@ -60,14 +60,46 @@ fn is_switch_off(text: &str) -> bool {
         })
 }
 
-/// A line such as `unused_import: ignore` in the settings of the Dart analyzer.
-fn is_ignored_rule(text: &str) -> bool {
-    let code = text.split(" #").next().unwrap_or_default();
-    let code = code.trim_end().trim_end_matches(['}', ' ']);
-    code.split(',').any(|entry| {
-        let value = entry.rsplit_once(':').map(|(_, value)| value.trim());
-        value.is_some_and(|value| value.trim_matches(['"', '\'']) == "ignore")
-    }) && !code.trim_start().starts_with('#')
+/// The rules that the settings of the Dart analyzer switch off under `errors`. None when the text is no YAML.
+fn ignored_rules(text: &[u8]) -> Option<BTreeSet<String>> {
+    let settings: yaml_serde::Value = yaml_serde::from_slice(text).ok()?;
+    let errors = settings.get("analyzer").and_then(|one| one.get("errors"));
+    let entries = errors.and_then(yaml_serde::Value::as_mapping);
+    let is_off = |value: &yaml_serde::Value| {
+        value.as_str() == Some("ignore") || value.as_bool() == Some(false)
+    };
+    Some(
+        entries
+            .into_iter()
+            .flatten()
+            .filter(|(_, value)| is_off(value))
+            .filter_map(|(rule, _)| rule.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// The added lines that switch off a rule which the base does not switch off.
+fn newly_ignored<'a>(
+    context: &Context<'_>,
+    file: &str,
+    added: &[&'a AddedLine],
+) -> Result<Vec<&'a AddedLine>, CheckError> {
+    let lines: Vec<&AddedLine> = added
+        .iter()
+        .copied()
+        .filter(|line| line.path == file)
+        .collect();
+    let base = git::file_at(&context.root, &context.base, file)?;
+    let before = base.and_then(|text| ignored_rules(&text));
+    let now = git::read_project_file(&context.root, file).and_then(|text| ignored_rules(&text));
+    let (before, now) = (before.unwrap_or_default(), now.unwrap_or_default());
+    let place = |rule: &String| {
+        let names = |line: &&&AddedLine| line.text.contains(rule.as_str());
+        lines.iter().find(names).or(lines.first()).copied()
+    };
+    let mut found: Vec<&AddedLine> = now.difference(&before).filter_map(place).collect();
+    found.sort_by_key(|line| line.line);
+    Ok(found)
 }
 
 /// A comment that a Dart tool obeys, or a form that leaves other tests out.
@@ -1731,18 +1763,22 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
                 "text": "git cannot show the changed lines of this file",
             })
         });
+    let files: BTreeSet<&str> = added.iter().map(|line| line.path.as_str()).collect();
+    let mut ignored = Vec::new();
+    for file in files.into_iter().filter(|file| is_rules(file)) {
+        ignored.extend(newly_ignored(context, file, &added)?);
+    }
     let findings: Vec<serde_json::Value> = added
         .iter()
+        .copied()
         .filter(|line| {
-            let is_one = if is_rules(&line.path) {
-                is_ignored_rule
-            } else if is_dart(&line.path) {
-                is_dart_switch_off
+            if is_dart(&line.path) {
+                is_dart_switch_off(&line.text)
             } else {
-                is_switch_off
-            };
-            is_one(&line.text)
+                !is_rules(&line.path) && is_switch_off(&line.text)
+            }
         })
+        .chain(ignored)
         .map(|line| {
             serde_json::json!({
                 "file": line.path,

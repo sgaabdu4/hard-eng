@@ -537,18 +537,17 @@ fn a_changed_dart_file_that_the_settings_leave_out_is_named() -> Fine {
 fn an_added_rule_that_the_analyzer_ignores_is_refused() -> Fine {
     let old = "analyzer:\n  errors:\n    dead_code: ignore\n";
     let base = [APP, &[("analysis_options.yaml", old)]].concat();
-    let new = format!("{old}    unused_import: ignore # later\n    todo: warning\n");
+    let new = format!(
+        "{old}    unused_import: ignore # later\n    todo: warning\n    unused_field: false\n    unused_label:\n      ignore\nformat:\n  mode: ignore\nlinter:\n  rules:\n    avoid_print: false\n"
+    );
     let project = Project::new("dart-jobs-rule", &base, &[("analysis_options.yaml", &new)])?;
     let said = project.run("check", 1)?;
     let lines = said
         .lines()
         .filter(|line| line.ends_with("(switch-offs-added)"));
-    let lines: Vec<&str> = lines.collect();
-    assert_eq!(lines.len(), 1, "{said}");
-    assert!(
-        lines.concat().starts_with("analysis_options.yaml:4 "),
-        "{said}"
-    );
+    let places: Vec<_> = lines.filter_map(|line| line.split(' ').next()).collect();
+    let wanted = [4, 6, 7].map(|line| format!("analysis_options.yaml:{line}"));
+    assert_eq!(places, wanted, "{said}");
     Ok(())
 }
 
@@ -971,5 +970,72 @@ fn each_test_starts_when_a_change_can_reach_it_with_no_import() -> Fine {
     ];
     let two = "test/b_test.dart test/io_test.dart";
     assert_eq!(started("strange", &strange, &[], two)?, two);
+    Ok(())
+}
+
+#[test]
+fn a_test_for_a_browser_is_known_by_its_annotation_and_not_by_a_comment() -> Fine {
+    let test = "/*\n@TestOn('browser')\n*/\nimport 'package:own/a.dart';\nvoid main() {}\n";
+    let noted =
+        "// A page.\n@Tags(['a'])\n@TestOn('chrome || firefox')\nlibrary;\nvoid main() {}\n";
+    let edits = [
+        ("lib/a.dart", CODE),
+        ("test/a_test.dart", test),
+        ("test/page_test.dart", noted),
+    ];
+    let project = Project::new("dart-jobs-annotation", APP, &edits)?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let said = project.run("verify", 0)?;
+    assert!(said.contains("1 test files"), "{said}");
+    assert!(said.contains("first test/page_test.dart"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_package_that_only_a_local_override_names_is_tested_with_its_user() -> Fine {
+    let user = "import 'package:one/a.dart';\nvoid main() {}\n";
+    let base = [
+        ("one/pubspec.yaml", "name: one\n"),
+        ("one/lib/a.dart", "int a() => 0;\n"),
+        ("two/pubspec.yaml", "name: two\n"),
+        (
+            "two/pubspec_overrides.yaml",
+            "dependency_overrides:\n  one:\n    path: ../one\n",
+        ),
+        ("two/test/a_test.dart", user),
+    ];
+    let project = Project::new("dart-jobs-override", &base, &[("one/lib/a.dart", CODE)])?;
+    project.tests("two", "test/a_test.dart", false, "")?;
+    project.run("verify", 1)?;
+    assert_eq!(project.starts()?, ["test two"]);
+    Ok(())
+}
+
+#[test]
+fn a_change_that_needs_no_dart_test_says_so() -> Fine {
+    let edits = [(
+        "test/page_test.dart",
+        "@TestOn('browser')\nlibrary;\nvoid main() {}\n",
+    )];
+    let project = Project::new("dart-jobs-none", &APP[..2], &edits)?;
+    let said = project.run("verify", 0)?;
+    let line = "no test ran, because the change needs no test that this command starts";
+    assert!(said.contains(line), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_kept_flutter_with_no_dart_sdk_yet_stops_the_dart_jobs() -> Fine {
+    let base = [APP, &[(".fvmrc", r#"{"flutter": "3.47.9"}"#)]].concat();
+    let project = Project::new("dart-jobs-flutter-new", &base, &[("lib/a.dart", CODE)])?;
+    let kept = project.home().join("fvm/versions/3.47.9");
+    flutter(&kept, "3.47.9", "kept")?;
+    fs::remove_dir_all(kept.join("bin/cache/dart-sdk"))?;
+    let said = project.run("check", 1)?;
+    assert!(
+        said.contains("has no Dart SDK yet. Next step: run flutter --version"),
+        "{said}"
+    );
+    assert!(project.starts()?.is_empty(), "{said}");
     Ok(())
 }

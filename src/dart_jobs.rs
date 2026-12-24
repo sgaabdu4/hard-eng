@@ -14,11 +14,13 @@ pub(crate) use tests_run::{Ran, merged, run};
 
 const PUBSPEC: &str = "pubspec.yaml";
 const MANIFEST: &str = "package.json";
+/// It gives a package a local copy of another one.
+const OVERRIDES: &str = "pubspec_overrides.yaml";
 /// A change of one of these counts for each package below it.
 const SETTINGS: [&str; 7] = [
     PUBSPEC,
     "pubspec.lock",
-    "pubspec_overrides.yaml",
+    OVERRIDES,
     "analysis_options.yaml",
     "dart_test.yaml",
     "build.yaml",
@@ -140,9 +142,12 @@ fn manifest(root: &Path, dir: &str) -> Result<(Option<String>, BTreeSet<String>)
     let bytes =
         git::read_project_file(root, &file).ok_or_else(|| unread("it is not a regular file"))?;
     let spec: Value = yaml_serde::from_slice(&bytes).map_err(|error| unread(&error.to_string()))?;
+    let local = git::read_project_file(root, &graph::join(dir, OVERRIDES))
+        .and_then(|bytes| yaml_serde::from_slice::<Value>(&bytes).ok());
+    let specs = || [Some(&spec), local.as_ref()].into_iter().flatten();
     let needs = SECTIONS
         .iter()
-        .filter_map(|section| spec.get(section)?.as_mapping())
+        .flat_map(|section| specs().filter_map(move |spec| spec.get(section)?.as_mapping()))
         .flat_map(|section| section.keys())
         .filter_map(|key| key.as_str().map(str::to_owned))
         .collect();
@@ -152,15 +157,12 @@ fn manifest(root: &Path, dir: &str) -> Result<(Option<String>, BTreeSet<String>)
 
 /// True when no part of the test file runs on the virtual machine.
 fn needs_browser(text: &str) -> bool {
-    text.lines()
-        .filter_map(|line| line.trim_start().strip_prefix("@TestOn("))
-        .filter_map(crate::graph::literal_start)
-        .any(|expression| {
-            let words = expression.split(['|', '&', ' ', '(', ')']);
-            words
-                .filter(|word| !word.is_empty())
-                .all(|word| BROWSERS.contains(&word))
-        })
+    graph::test_on(text).is_some_and(|expression| {
+        let words = expression.split(['|', '&', ' ', '(', ')']);
+        words
+            .filter(|word| !word.is_empty())
+            .all(|word| BROWSERS.contains(&word))
+    })
 }
 
 /// True for an import that always counts. One with `if (…)` has another file for the virtual machine.
