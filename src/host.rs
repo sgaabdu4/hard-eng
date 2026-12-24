@@ -14,6 +14,7 @@ const LOOPBACK: &str = "http://127.0.0.1:";
 const MAX_BODY: u64 = 64 * 1024 * 1024;
 const CALL_TIME: Duration = Duration::from_secs(120);
 pub const PAGE: u64 = 100;
+pub(crate) const READ_AGAIN: Duration = Duration::from_millis(500);
 const FILE_PAGES: u64 = 30;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,6 +178,8 @@ pub struct RepoName {
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct PullSide {
+    #[serde(rename = "ref")]
+    pub git_ref: Option<String>,
     pub sha: String,
     pub repo: Option<RepoName>,
 }
@@ -533,6 +536,20 @@ impl Host {
 
     fn fetch(&self, url: &str, shown: String, side: Side) -> Answer {
         let Some(bound) = &self.bound else {
+            let first = self.call(url, &shown, side);
+            if !matches!(
+                first,
+                Answer::Reply {
+                    status: 500..=599,
+                    ..
+                } | Answer::Unkept {
+                    status: 500..=599,
+                    ..
+                }
+            ) {
+                return first;
+            }
+            std::thread::sleep(READ_AGAIN);
             return self.call(url, &shown, side);
         };
         let known = bound
