@@ -104,7 +104,15 @@ fn current_platform() -> Result<&'static str, tools::ToolsError> {
 fn tools_install() -> Result<(), tools::ToolsError> {
     let lock = tools::embedded_lock()?;
     let data = tools::data_dir_from_env()?;
-    for (name, done) in tools::install_all(&lock, current_platform()?, &data, &Https)? {
+    let mut missing = Vec::new();
+    for (name, found) in tools::install_all(&lock, current_platform()?, &data, &Https) {
+        let done = match found {
+            Ok(done) => done,
+            Err(error) => {
+                missing.push((name, error));
+                continue;
+            }
+        };
         let state = if done.fresh {
             "installed"
         } else {
@@ -116,7 +124,11 @@ fn tools_install() -> Result<(), tools::ToolsError> {
             crate::git::shown(&done.path)
         );
     }
-    Ok(())
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(tools::ToolsError::Missing(missing))
+    }
 }
 
 fn tools_path(name: &str) -> Result<(), tools::ToolsError> {
