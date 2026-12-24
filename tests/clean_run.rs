@@ -304,6 +304,51 @@ test("starts a helper", () => {
 }
 
 #[test]
+fn a_leftover_that_makes_git_hang_holds_the_next_start_only_for_seconds() -> Tested {
+    let repo = ready("clean-hostile")?;
+    let top = repo.xdg.with_file_name("hostile");
+    let temp = repo.xdg.with_file_name("tmp");
+    let id = hard_eng::work::unique();
+    let folder = temp.join(format!("hard-eng-commit-{}-{id}", ended()?));
+    let tree = folder.join("tree");
+    fs::create_dir_all(&tree)?;
+    fs::create_dir_all(&top)?;
+    let (other, pipe) = (top.join("other.git"), top.join("pipe"));
+    let other_text = hard_eng::git::path_text(&other)?;
+    git(&repo.root, &["init", "-q", "--bare", other_text])?;
+    assert!(Command::new("mkfifo").arg(&pipe).status()?.success());
+    let pipe = hard_eng::git::path_text(&pipe)?;
+    git(&other, &["config", "-f", "config", "include.path", pipe])?;
+    fs::write(tree.join(".git"), format!("gitdir: {other_text}\n"))?;
+    let mut run = ws::command::program()?
+        .args(["format", "--base", &repo.base])
+        .env("XDG_DATA_HOME", &repo.xdg)
+        .env("TMPDIR", &temp)
+        .current_dir(&repo.root)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let done = wait_for("the end of the next start", || {
+        run.try_wait().ok().flatten()
+    });
+    run.kill()?;
+    run.wait()?;
+    for entry in fs::read_dir("/proc")?.flatten() {
+        if fs::read_link(entry.path().join("cwd")).is_ok_and(|cwd| cwd.starts_with(&tree))
+            && let Some(pid) = entry
+                .file_name()
+                .to_str()
+                .and_then(|name| name.parse().ok())
+        {
+            kill(Pid::from_raw(pid), Signal::SIGKILL)?;
+        }
+    }
+    done?;
+    assert!(!folder.exists(), "the folder of the killed run stays");
+    Ok(())
+}
+
+#[test]
 fn a_link_in_a_folder_of_a_killed_run_is_not_followed() -> Tested {
     let repo = ready("clean-link")?;
     let temp = repo.xdg.with_file_name("tmp");
