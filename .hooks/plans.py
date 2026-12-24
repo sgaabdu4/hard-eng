@@ -11,6 +11,7 @@ from plan_parent import (
     PlanFaults,
     carried_by_steps,
     design_notice,
+    draft_errors,
     each_stage,
     fault_entries,
     judged_plans,
@@ -395,29 +396,6 @@ def draft_handoff(sections: dict[str, str]) -> tuple[str | None, str | None, lis
     return handoff, blockers, errors
 
 
-def _draft_errors(content: str) -> tuple[list[str], bool]:
-    """What stops a Draft plan, and whether that leaves it unfinished."""
-    try:
-        sections = plan_sections(content, allow_placeholders=True)
-        handoff, blockers, errors = draft_handoff(sections)
-        if handoff == "Approval":
-            try:
-                plan_sections(content)
-            except ValueError as error:
-                errors.extend(fault_entries(error))
-            errors.extend(readiness_errors(sections))
-        if not errors and handoff == "Clarification":
-            return [f"waiting for: {blockers}"], False
-        if errors:
-            return errors, True
-        errors = ["approval handoff prepared; authorization remains outside this plan"]
-        if blockers and not no_blockers(blockers):
-            errors.append(f"decisions to resolve: {blockers}")
-        return errors, False
-    except ValueError as error:
-        return fault_entries(error), True
-
-
 def planning_feedback(
     root: Path, changed: set[str], pushed: Collection[str] = ()
 ) -> tuple[str, bool]:
@@ -434,7 +412,7 @@ def planning_feedback(
         content = path.read_text()
         if plan_status(content) != "Draft":
             continue
-        errors, stuck = _draft_errors(content)
+        errors, stuck = draft_errors(content)
         if stuck and name not in changed:
             from change_size import held_by_base
 

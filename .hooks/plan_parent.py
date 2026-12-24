@@ -320,6 +320,36 @@ def carried_by_steps(
     return list(carried.values())
 
 
+def draft_errors(content: str) -> tuple[list[str], bool]:
+    """What stops a Draft plan, and whether that leaves it unfinished."""
+    from plans import (
+        draft_handoff,
+        no_blockers,
+        plan_sections,
+        readiness_errors,
+    )
+
+    try:
+        sections = plan_sections(content, allow_placeholders=True)
+        handoff, blockers, errors = draft_handoff(sections)
+        if handoff == "Approval":
+            try:
+                plan_sections(content)
+            except ValueError as error:
+                errors.extend(fault_entries(error))
+            errors.extend(readiness_errors(sections))
+        if not errors and handoff == "Clarification":
+            return [f"waiting for: {blockers}"], False
+        if errors:
+            return errors, True
+        errors = ["approval handoff prepared; authorization remains outside this plan"]
+        if blockers and not no_blockers(blockers):
+            errors.append(f"decisions to resolve: {blockers}")
+        return errors, False
+    except ValueError as error:
+        return fault_entries(error), True
+
+
 def design_notice(
     root: Path, path: Path, errors: list[str], stuck: bool
 ) -> tuple[str, bool]:
