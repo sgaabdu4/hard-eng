@@ -670,6 +670,41 @@ def test_a_failed_page_that_retried_is_not_judged_on_quiet_alone(
     assert record["states_not_reached"] == ["error"]
 
 
+TWICE_KEPT = (
+    "const get = (query) => fetch(`/rows.json${query}`).then((reply) => reply.json());"
+    " get(FIRST).catch(() => {}); get(SECOND).then((rows) => { if (rows.length) "
+    + SHOW
+    + "rows.map((row) => `<p>${row}</p>`).join(''); }, () => {});"
+)
+RANGES = ("'?from=1700000000000'", "'?from=1690000000000'")
+
+
+@pytest.mark.parametrize(
+    ("queries", "state", "found_rule"),
+    [
+        (("''", "''"), "empty", "empty-not-shown"),
+        (RANGES, "error", "failure-not-shown"),
+    ],
+    ids=["empty-asked-twice", "two-time-ranges"],
+)
+def test_only_the_same_address_twice_on_a_failed_page_counts_as_a_retry(
+    tmp_path: Path,
+    site: str,
+    browser: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    queries: tuple[str, str],
+    state: str,
+    found_rule: str,
+) -> None:
+    script = TWICE_KEPT.replace("FIRST", queries[0]).replace("SECOND", queries[1])
+    body = HEADER + MAIN.replace("BODY", LOADING_BAR)
+    found, record = capture_plots(tmp_path, browser, monkeypatch, (site, body, script))
+    assert (state, found_rule, "page") in found
+    missed = record.get("states_not_reached", [])
+    assert isinstance(missed, list)
+    assert state not in missed
+
+
 STATUS_DOT = (
     '<span data-mark class=pending style="display:block;width:12px;height:12px;'
     'background:#2a6"></span>'

@@ -658,10 +658,8 @@ def test_a_script_file_that_ran_past_the_block_stops_the_capture(
         return {"blank": False, "parts": {}, "ran": True}
 
     monkeypatch.setattr(ui_load_frames, "page_frame", kept)
-    with pytest.raises(ValueError, match="close session kept and capture again"):
-        ui_load_frames.frames_before_code(
-            reply, "http://127.0.0.1:1/", None, "kept", False
-        )
+    with pytest.raises(ValueError, match="capture with a new --session name"):
+        ui_load_frames.frames_before_code(reply, "http://127.0.0.1:1/", None, False)
 
 
 def test_new_findings_fail_the_capture_record(
