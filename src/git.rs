@@ -3285,6 +3285,87 @@ pub(crate) fn commits(
     Ok(utf8(&out)?.lines().filter_map(commit).collect())
 }
 
+/// Who made a commit, and what it says.
+pub(crate) struct Signature {
+    pub(crate) id: String,
+    /// Of the author and of the committer.
+    pub(crate) emails: [String; 2],
+    pub(crate) message: String,
+}
+
+/// The signatures of the commits that `head` has and `base` lacks.
+pub(crate) fn signatures(
+    root: &Path,
+    base: Option<&str>,
+    head: &str,
+) -> Result<Vec<Signature>, GitError> {
+    let hidden = base.map(|base| format!("^{base}"));
+    let mut args = vec![
+        "log",
+        "-z",
+        "--no-show-signature",
+        "--encoding=UTF-8",
+        "--format=%H%n%ae%n%ce%n%B",
+        "--end-of-options",
+        head,
+    ];
+    args.extend(hidden.as_deref());
+    args.push("--");
+    let out = git(root, &args, None)?;
+    let commits = out
+        .split(|byte| *byte == 0)
+        .filter(|commit| !commit.is_empty());
+    commits
+        .map(|commit| {
+            // The words that are looked for are ASCII, so a byte in another encoding hides none.
+            let text = plain_words(commit);
+            let mut parts = text.splitn(4, '\n').map(str::to_owned);
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(id), Some(author), Some(committer)) => Ok(Signature {
+                    id,
+                    emails: [author, committer],
+                    message: parts.next().unwrap_or_default(),
+                }),
+                _ => Err(GitError("git log gave a commit that cannot be read".into())),
+            }
+        })
+        .collect()
+}
+
+/// A text with `?` for each part that is not UTF-8.
+fn plain_words(bytes: &[u8]) -> String {
+    let mut text = String::new();
+    for chunk in bytes.utf8_chunks() {
+        text.push_str(chunk.valid());
+        if !chunk.invalid().is_empty() {
+            text.push('?');
+        }
+    }
+    text
+}
+
+/// The commits of `head` that neither `base` nor a landed branch of `origin` holds.
+pub(crate) fn unlanded(
+    root: &Path,
+    base: Option<&str>,
+    head: &str,
+) -> Result<BTreeSet<String>, GitError> {
+    let named = crate::project::Project::base_branch(root).ok().flatten();
+    let landed = named.into_iter().chain(origin_default(root)?);
+    let mut hidden: Vec<String> = landed
+        .filter_map(|name| resolve(root, &format!("refs/remotes/origin/{name}")).ok())
+        .map(|tip| format!("^{tip}"))
+        .collect();
+    hidden.extend(base.map(|base| format!("^{base}")));
+    let mut args = vec!["rev-list", "--end-of-options", head];
+    args.extend(hidden.iter().map(String::as_str));
+    args.push("--");
+    Ok(utf8(&git(root, &args, None)?)?
+        .lines()
+        .map(str::to_owned)
+        .collect())
+}
+
 /// Stands for the commit of a text that is only staged.
 pub(crate) const STAGED: &str = "0000000000000000000000000000000000000000";
 

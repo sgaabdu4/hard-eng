@@ -187,6 +187,7 @@ mod service_record;
 mod service_run;
 mod settled_review;
 mod setup;
+mod signed;
 pub mod small_change;
 mod stack;
 pub mod stage;

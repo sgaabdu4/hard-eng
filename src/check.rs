@@ -17,6 +17,7 @@ use crate::own_rules;
 use crate::record::{Evidence, Writer};
 use crate::reformatted::{self, Reformatted};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::signed;
 use crate::store::{Lookup, Store};
 use crate::supply::Answer;
 use crate::switch_off;
@@ -364,7 +365,24 @@ pub(crate) fn run_checks(
         Some(path) if !in_ci => Some(Store::new(work::absolute(path)?)),
         _ => None,
     };
-    attempt(options, &(writer, in_ci), store.as_ref(), ledger, true)
+    let mut summary = attempt(options, &(writer, in_ci), store.as_ref(), ledger, true)?;
+    // A turn end starts no Git program for this: the push judges the same commits.
+    if !options.tools.is_turn_end {
+        let root = &options.root;
+        let base = (options.base != git::EMPTY_TREE).then_some(options.base.as_str());
+        if let Some(why) = signed::in_checkout(root, base)? {
+            summary.passed = false;
+            const PASS: &str = "hard-eng check: pass";
+            if let Some(line) = summary.lines.first_mut()
+                && let Some(rest) = line.strip_prefix(PASS)
+            {
+                *line = format!("hard-eng check: ran{rest}");
+            }
+            let line = format!("hard-eng check: {why}, then run the check again.");
+            summary.lines.insert(0, line);
+        }
+    }
+    Ok(summary)
 }
 
 /// `by` is the writer, and whether it runs in CI. `may_start_early` lets the jobs of a first run start before the installed files are read.

@@ -150,6 +150,12 @@ pub(super) fn place(
             .ok_or_else(|| shape(name, &format!("hooks.{event}")))?;
         place_group(event, tool, &groups, group);
     }
+    if name == CLAUDE && value.get("attribution").is_none() {
+        object.append(
+            "attribution",
+            json!({ "commit": "", "pr": "", "sessionUrl": false }),
+        );
+    }
     for &(event, read) in after_tool(name) {
         let groups = hooks
             .array_value_or_create(event)

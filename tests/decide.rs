@@ -161,6 +161,45 @@ fn case(name: &str) -> Result<Case, Box<dyn Error>> {
     Ok(case)
 }
 
+#[test]
+fn a_request_that_names_claude_is_refused_where_the_settings_turn_that_off()
+-> Result<(), Box<dyn Error>> {
+    const FOOTER: &str =
+        "Adds it.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)";
+    let case_with = |name: &str, settings: &'static str, message: &'static str| {
+        let case = case_from(repo(name, false)?, "", |repo| {
+            fs::create_dir_all(repo.root.join(".claude"))?;
+            fs::write(repo.root.join(".claude/settings.json"), settings)?;
+            git(&repo.root, &["add", "-A"])?;
+            git(&repo.root, &["commit", "-q", "-m", message])?;
+            repo.append("packages/shared/src/money.ts", ADDITION)
+        })?;
+        let base = case.repo.base.clone();
+        git(&case.repo.root, &["checkout", "-q", "--detach", &base])?;
+        Ok::<_, Box<dyn Error>>(case)
+    };
+    let told = |case: &Case, body: &str| {
+        let mut world = standard(case)?;
+        world.pulls[0]["body"] = json!(body);
+        ask(case, &start(world)?, &[])
+    };
+    let unnamed = |answer: &Answer| {
+        assert!(!answer.err.contains("names-claude: "), "{}", answer.err);
+        assert!(answer.err.contains("review-missing"), "{}", answer.err);
+    };
+    let off = "{\"attribution\": {\"commit\": \"\", \"pr\": \"\"}}\n";
+    let case = case_with("decide-names-claude", off, "settings")?;
+    refused(&told(&case, FOOTER)?, "names-claude", None);
+    unnamed(&told(&case, "Adds no `Generated with [Claude Code](x)`.")?);
+    let own = "{\"attribution\": {\"commit\": \"By the team\"}}\n";
+    let case = case_with("decide-names-claude-own", own, "settings")?;
+    unnamed(&told(&case, FOOTER)?);
+    let trailer = "settings\n\nCo-Authored-By: Claude <noreply@anthropic.com>";
+    let case = case_with("decide-names-claude-commit", off, trailer)?;
+    refused(&told(&case, "Adds it.")?, "names-claude", None);
+    Ok(())
+}
+
 fn pull(head: &str, base: &str) -> Value {
     json!({
         "state": "open",
