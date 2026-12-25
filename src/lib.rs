@@ -123,6 +123,7 @@ pub mod review_lines;
 pub mod review_run;
 pub mod risk;
 mod rows;
+pub mod rule_cache;
 mod rule_exceptions;
 pub mod rule_words;
 pub mod rules;
