@@ -39,9 +39,23 @@ pub(crate) fn found(loaded: &Loaded, changed: &BTreeSet<String>) -> BTreeSet<Str
     let users = Users::new(loaded);
     wanted
         .into_iter()
-        .filter(|file| users.are_only_tests(file))
+        .filter(|file| {
+            let seen = users.only_tests(file);
+            seen.is_some_and(|seen| users.has_browser_test(&seen))
+        })
         .cloned()
         .collect()
+}
+
+/// `files` without those in a test folder that no code of the product uses.
+pub(crate) fn without_test_scripts(loaded: &Loaded, files: &[String]) -> Vec<String> {
+    let is_script = |file: &&String| is_in_test_folder(loaded, file);
+    if !files.iter().any(|file| is_script(&file)) {
+        return files.to_vec();
+    }
+    let users = Users::new(loaded);
+    let is_product = |file: &&String| !is_script(file) || users.only_tests(file).is_none();
+    files.iter().filter(is_product).cloned().collect()
 }
 
 fn is_in_test_folder(loaded: &Loaded, file: &str) -> bool {
@@ -153,21 +167,16 @@ impl<'a> Users<'a> {
         users
     }
 
-    /// Follows the imports from the helper up to the tests. A user outside the tests ends it.
-    fn are_only_tests(&self, helper: &str) -> bool {
+    /// The helper and all that use it, up to the tests. `None`: the product uses it too.
+    fn only_tests(&self, helper: &str) -> Option<BTreeSet<String>> {
         let mut seen = BTreeSet::from([helper.to_owned()]);
         let mut pending = vec![helper.to_owned()];
-        let mut has_config = false;
         while let Some(target) = pending.pop() {
-            if is_browser_config(&target) {
-                has_config = true;
-                continue;
-            }
-            if is_test_file(&target) {
+            if is_browser_config(&target) || is_test_file(&target) {
                 continue;
             }
             if self.is_handed_out(&target) {
-                return false;
+                return None;
             }
             for file in self.users_of(&target) {
                 if seen.contains(file) {
@@ -177,16 +186,19 @@ impl<'a> Users<'a> {
                     || is_browser_config(file)
                     || is_in_test_folder(self.loaded, file);
                 if !is_test {
-                    return false;
+                    return None;
                 }
                 seen.insert(file.to_owned());
                 pending.push(file.to_owned());
             }
         }
-        has_config || self.is_any_played(&seen)
+        Some(seen)
     }
 
-    fn is_any_played(&self, files: &BTreeSet<String>) -> bool {
+    fn has_browser_test(&self, files: &BTreeSet<String>) -> bool {
+        if files.iter().any(|file| is_browser_config(file)) {
+            return true;
+        }
         let mut known = self.played.borrow_mut();
         let new: Vec<&String> = files
             .iter()
