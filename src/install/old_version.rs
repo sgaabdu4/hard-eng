@@ -30,6 +30,7 @@ const OWN: [&str; 3] = [
     ".codex/rules/hard-eng.rules",
 ];
 const SKILLS: &str = ".agents/skills/";
+const LONGEST: usize = 120;
 const SKILL_LINKS: &str = ".claude/skills/";
 /// Guides about tools, which came with the older version and need nothing of it.
 const KEPT_SKILLS: [&str; 2] = ["appwrite-backend", "building-flutter-apps"];
@@ -220,12 +221,19 @@ impl Old {
                 };
                 let is_script = first == "bun" && rest.first().is_some_and(|word| word == "run");
                 if is_script || PROGRAMS.contains(&first.as_str()) {
-                    self.commands
-                        .push(format!("{folder}: {}", command.join(" ")));
+                    let command = command.join(" ");
+                    let mut short: String = command.chars().take(LONGEST).collect();
+                    if short.len() < command.len() {
+                        short.push_str(" ...");
+                    }
+                    self.commands.push(format!("{folder}: {short}"));
                 }
             }
         }
-        if let Some(delivery) = shipping.get("delivery").filter(|value| !value.is_null()) {
+        if let Some(delivery) = shipping
+            .get("delivery")
+            .filter(|value| value.as_array().is_some_and(|steps| !steps.is_empty()))
+        {
             self.commands.push(format!("after a merge: {delivery}"));
         }
         Ok(())
@@ -266,6 +274,7 @@ impl Old {
         let gone: BTreeSet<&String> = self.files.iter().chain(&self.changed).collect();
         for path in paths {
             if gone.contains(path)
+                || self.git_hooks.contains(&root.join(path))
                 || HISTORY.iter().any(|folder| path.starts_with(folder))
                 || root.join(path).is_symlink()
             {
@@ -301,6 +310,8 @@ impl Old {
                 .and_then(|rest| rest.split('/').next())
             {
                 format!("{SKILLS}{skill}")
+            } else if path.starts_with(SKILL_LINKS) {
+                SKILL_LINKS.trim_end_matches('/').to_owned()
             } else {
                 lines.push(path.clone());
                 continue;
@@ -368,10 +379,14 @@ impl Old {
         }
         for hook in &self.git_hooks {
             let own = beside(hook);
-            let done = if own.is_file() {
-                fs::rename(&own, hook)
-            } else {
-                fs::remove_file(hook)
+            let inside = hook.strip_prefix(&self.top).ok();
+            let tracked = inside
+                .filter(|path| !path.starts_with(".git"))
+                .and_then(Path::to_str);
+            let done = match tracked {
+                _ if own.is_file() => fs::rename(&own, hook),
+                Some(name) => remove(&self.top, name),
+                None => fs::remove_file(hook),
             };
             done.map_err(|error| failed(&self.shown(hook), &error))?;
         }
