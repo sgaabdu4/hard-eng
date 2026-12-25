@@ -524,7 +524,7 @@ impl Push<'_> {
         if pushed.added.lines.is_empty() && pushed.added.unknown.is_empty() {
             return Ok(branch.passed(words));
         }
-        let scanner = match SecretScanner::find(true)? {
+        let scanner = match SecretScanner::find(true, crate::tools::Proof::Content)? {
             Ok(scanner) => scanner,
             Err(owed) => {
                 return Ok(branch.refused(&format!(

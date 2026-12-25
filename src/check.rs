@@ -437,6 +437,7 @@ fn attempt(
     };
     let mut context = context(loaded, asked)?;
 
+    let proof = tools::Proof::of(options.tools.is_turn_end);
     let others = languages::Started::new(languages::Own {
         root: context.root.clone(),
         dir: context.dir.clone(),
@@ -446,6 +447,7 @@ fn attempt(
         added: added.clone(),
         listed: context.listed.clone(),
         store: store.cloned(),
+        proof,
     });
 
     let mut unkept = None;
@@ -529,6 +531,7 @@ fn attempt(
             listed: context.listed.clone(),
             base_files: base_files.clone(),
             store: store.cloned(),
+            proof,
             key: key.clone(),
             installed,
             is_stored_only: options.tools.is_turn_end && *language != Language::Script,
