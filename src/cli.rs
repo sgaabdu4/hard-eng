@@ -17,7 +17,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | install [--root <dir>] | parts <job>";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | read [<guide>|web|makers] [<words>] [--root <dir>] | install [--root <dir>] | parts <job>";
 
 /// Commands that the block for agents leaves out: `whole` and `setup` are for a whole project, `push` is for the Git
 /// hook, `merge` names `delivered` itself, `rows` is for live data, a refusal names `eval`,
@@ -26,6 +26,18 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 /// `branch-rules` and `pipeline` are for a host, a refused push names `fold`, and the guard names `request write`.
 /// The turn end names `learn` itself.
 pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | branch-rules --repo <owner>/<name> [--base <branch>] | pipeline [--write] [--root <dir>] | fold --base <commit> [--preview] [--max <count>] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
+
+/// The usage of every command that an agent or a workflow calls.
+pub fn usages() -> [&'static str; 6] {
+    [
+        USAGE,
+        WHOLE_USAGE,
+        crate::approval::USAGE,
+        crate::apps::USAGE,
+        crate::screen_run::USAGE,
+        crate::stage_run::USAGE,
+    ]
+}
 
 pub fn run(args: &[String]) -> ExitCode {
     crate::clean_run::recorded(|| command(args))
@@ -148,6 +160,7 @@ fn command(args: &[String]) -> ExitCode {
         ["request", rest @ ..] => crate::request::command(rest),
         ["review", rest @ ..] => crate::review_run::command(rest, USAGE),
         ["rows", rest @ ..] => crate::rows::command(rest),
+        ["read", rest @ ..] => crate::guides::command(rest),
         ["ask" | "answers", ..] => crate::approval::command(&words),
         ["parts", job @ ..] => crate::design_find::command(job),
         ["hook", "fill-analyzer"] => crate::hook::fill(),

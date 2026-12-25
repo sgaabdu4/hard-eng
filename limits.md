@@ -1363,3 +1363,44 @@ An option of the rule leaves out correct code where it can. These findings are l
 - The line of the question has no `--root`. The agent has to run it inside the repository of the project.
 - `--escaped` does not check that the fault was in the file of `--file`, that the file of `--now-by` is a test or that it finds the fault. A rule of the Dart analyzer and a TypeScript code are no known rule. No command asks for `--escaped` yet.
 - The records are files of one user. Another program of this user can write them, and the digest shows damage only.
+
+## Limits of the web guides
+
+- The search compares words, with common endings cut off. It knows no meaning and no synonym, but for two: what `pop-up` and `sidebar` find is followed by the guides of `dialog popover` and of `navigation drawer`. A word that stands only in the text of a guide finds nothing. `reorder a list` puts the guide for a changing sort order first and not the drag guide, and `view transition` puts the guide for transitions in one document below five other transition guides.
+- The one-line descriptions come from another upstream repository than the guide text, at its own commit. Nothing checks that a description still fits its guide.
+- The script reads only the forms of description that upstream uses today. Another form, a new way to name the lookup tool or a new `npx` line stops the update by the name of the guide.
+- The script judges an outside address only where `import`, `importScripts` or `src` names it in one piece. An address that code puts together, a stylesheet address and an install line with no version pass.
+- The script takes the moving version off a package address and puts no version there. The reader has to choose one. An `npm install` line stays as upstream wrote it, because the lock file of the project then holds the version.
+- The bytes of the archive are the same only with the same zlib. The hash of each file in it does not depend on zlib.
+- The test of the script runs on small made-up sources. No test fetches upstream, so no test proves that the archive in the repository comes from the commits that the record names. Run the script again and compare.
+- No job moves a pinned commit. The weekly job says that a source is behind, and a person runs the script. GitHub runs a scheduled job on the default branch only.
+- `--behind` looks at the age of the oldest change that was not taken. A source is named when that change is old enough, also when newer ones follow.
+- The guides are upstream text. A guide can say something that a rule of Hard Eng refuses, and the check then wins.
+
+## Limits of the maker guides
+
+- The rules change the orders that were read at the pinned commits. A new order in other words, with no tool, pipe, link or command that the script knows, goes into the program. A person reads the upstream changes before the commit of a new archive.
+- An example can change live data, such as `alter system set` in a Postgres rule or a push with `--force` in the Appwrite guides. It stays as upstream wrote it, after the line that Hard Eng wins.
+- A line that adds a library, such as `npm install` or `pip install`, names no version. The lock file of the project holds it.
+- Only the two Supabase skills are taken. A new skill of Appwrite is taken, unless its name starts with `appwrite-review-`.
+- The search of `read makers` has the limits of the web search. A description from upstream is one long line.
+
+## Limits of the guides for agents
+
+- Nothing checks that an agent reads a guide or does what it says. The evals measure that.
+- The test of the commands in a text reads the words between back quotes and the `sh` blocks. It compares the command and its flags, not the values and not whether a flag is missing.
+- The test of the guard reads one command at a time. A sentence that asks for a refused act in plain words is found only when it holds one of four fixed phrases about waiting.
+- The project's own lines are not judged. They can say the opposite of the guide.
+
+## Limits of the board add-on
+
+- The check of a post knows a value by its kind only. A fact with 40 orders also lets 40 boxes be posted, a year of a fact passes as a count, and a number written as a word is not read.
+- The check shows that a value stands in a fact, not that the sentence is true. A fact can also be steered: by arithmetic in `date` or `--jq`, by a format or alias in the Git settings, or by a file or commit that the agent wrote itself.
+- `check`, `card` and most commands give times in UTC. A UTC clock time passes as written, also when the reader is in another zone.
+- A due date is read from English words. "Not Thursday" still names Thursday. When the words name two days, each of them passes.
+- The zone of a due date is known only when the script set the date with an offset. A date set by hand on the board is told in UTC. The offset is fixed, so near midnight a clock change between can move the count by one day.
+- A comment whose answer was lost is looked for during seven days, by its exact text. A step that a later run repeats after a newer comment on the card, or after a day, posts its words a second time. A repeated step can upload its pictures a second time.
+- An amount is known by its usual forms. `1.250.00 euros`, `iPhone 15 customers` and `BTC50` pass without a fact.
+- A key or token is known only when it is the board's or the tracker's own, or has a well-known form. The content of an attached file is not read.
+- An empty list from Trello is a right answer, so one sent by mistake reads as nothing new. `check` reads ten minutes back; a clock that is further ahead loses comments.
+- Nothing runs on macOS in the gate, so the macOS forms of `date` are untested.

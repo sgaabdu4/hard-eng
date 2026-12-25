@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
-const USAGE: &str = "usage: hard-eng apps --base <commit> --start <words> [--build <words>] [--base-start <words> [--base-build <words>]] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] -- <program> [<word>]...";
+pub(crate) const USAGE: &str = "usage: hard-eng apps --base <commit> --start <words> [--build <words>] [--base-start <words> [--base-build <words>]] [--app <dir>] [--setting <NAME>]... [--data <path>]... [--closed] [--wait <seconds>] [--root <dir>] -- <program> [<word>]...";
 const NOT_RUN: &str = "hard-eng apps: stopped, so nothing is judged.";
 const PORT: &str = "{port}";
 const BASE: &str = "base";
