@@ -163,6 +163,10 @@ fn what_no_person_can_reach_or_the_project_does_not_own_is_no_finding() -> Fine 
             "/region",
             TABLE.replace("<div", "<div role=region aria-label=Sums tabindex=0"),
         ),
+        (
+            "/menu",
+            "<div aria-hidden=true><button>Open</button></div><div role=menu aria-label=more><div role=menuitem tabindex=-1 id=i>Copy</div></div><script>i.focus()</script>".into(),
+        ),
         ("/inert", format!("<div inert>{NO_NAME}</div>")),
         (
             "/foreign",
