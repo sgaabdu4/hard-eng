@@ -1237,6 +1237,45 @@ fn words_on(style: &str, colour: &str) -> String {
     )
 }
 
+/// The page of a Flutter app: a canvas shows it, and a layer that its filter makes clear names it for a screen reader.
+fn canvas_with_names(layer: &str) -> String {
+    format!(
+        "<style>flt-semantics, h2, input {{ position: absolute; margin: 0; box-sizing: border-box }}</style><canvas width=390 height=700 style='display:block'></canvas><script>const pen = document.querySelector('canvas').getContext('2d'); pen.font = '18px sans-serif'; pen.fillText('Your orders', 16, 40)</script><flt-semantics style='left:0;top:0;width:390px;height:700px;filter:opacity(0%);color:rgba(0,0,0,0)'>{layer}</flt-semantics>"
+    )
+}
+
+const NAMES: &str = "<h2 style='left:16px;top:14px;width:113px;height:28px;font-size:10px;overflow:hidden'>Your orders</h2><flt-semantics role=button tabindex=0 style='left:16px;top:80px;width:48px;height:48px;overflow:hidden'>Remove this order</flt-semantics><flt-semantics style='left:16px;top:160px;width:358px;height:26px'><span style='display:inline-block;white-space:nowrap'>The second parcel waits at the post office of the town until Friday</span></flt-semantics>";
+
+#[test]
+fn the_unseen_names_of_a_page_on_a_canvas_have_no_size_or_width() -> Fine {
+    let field = "<input aria-label='Order number' style='left:16px;top:220px;width:358px;height:48px;font-size:13px'>";
+    let good = canvas_with_names(&format!("{NAMES}{field}"));
+    let outcome = compared(&["390"], &[("/orders", &good)])?;
+    assert_eq!(outcome.new_lines(), Vec::<String>::new());
+    assert_eq!(
+        outcome.told_lines(),
+        ["contrast not checked for 3 texts at /orders at 390 px"]
+    );
+    // What a screen reader and a finger meet is still judged.
+    let bare = "<input style='left:16px;top:220px;width:358px;height:48px'>";
+    let small = "<flt-semantics role=button tabindex=0 aria-label=Edit style='left:200px;top:80px;width:12px;height:12px'></flt-semantics><flt-semantics role=button tabindex=0 aria-label=Add style='left:212px;top:80px;width:12px;height:12px'></flt-semantics>";
+    assert_planted(
+        &["390"],
+        &[
+            (
+                "/bare",
+                &canvas_with_names(&format!("{NAMES}{bare}")),
+                "accessibility rule label",
+            ),
+            (
+                "/small",
+                &canvas_with_names(&format!("{NAMES}{small}")),
+                "24 px",
+            ),
+        ],
+    )
+}
+
 #[test]
 fn a_contrast_that_the_audit_cannot_decide_is_computed_where_code_can() -> Fine {
     let dark = words_on("main { background: linear-gradient(#111, #222) }", "#fff");
