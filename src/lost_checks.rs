@@ -280,7 +280,7 @@ pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost>
             }
             let mut gone: Vec<&Check> = unit.checks.iter().collect();
             gone.retain(|check| !words(&check.text).any(is_gone) && !spare.has_equal(check));
-            if spare.cover(file, gone.len()) < gone.len() {
+            if spare.cover_removed(file, gone.len()) < gone.len() {
                 found.push(Lost {
                     file: names[file].to_owned(),
                     line: 1,
@@ -329,8 +329,10 @@ fn said(new: &Unit, gone: &[&Check], before: usize) -> String {
 struct Spare {
     /// The files that hold each new form.
     equal: BTreeMap<String, Vec<usize>>,
-    /// How many more values the strong checks of the new tests and the grown ones of each file compare.
+    /// How many more strong checks the new tests and the grown ones of each file hold.
     files: Vec<usize>,
+    /// How many more values they compare: one new test can hold what more than one removed test held.
+    rows: Vec<usize>,
     helpers: usize,
 }
 
@@ -340,15 +342,26 @@ impl Spare {
     fn of(olds: &[Read], news: &[Read], pairs: &[(At, At)]) -> Spare {
         let mut equal: BTreeMap<String, Vec<usize>> = BTreeMap::new();
         let mut files = Vec::new();
+        let mut rows = Vec::new();
         let mut helpers = 0;
         for (at, (old, new)) in olds.iter().zip(news).enumerate() {
             for check in extra(all(new), all(old)) {
                 equal.entry(check.form.clone()).or_default().push(at);
             }
             helpers += strong(&new.loose).saturating_sub(strong(&old.loose));
-            let grown = new.units.iter().enumerate().map(|(number, unit)| {
+            let before = |number: usize| {
                 let was = pairs.iter().find(|(_, is)| *is == (at, number));
-                let was = was.map(|(was, _)| &olds[was.0].units[was.1]);
+                was.map(|(was, _)| &olds[was.0].units[was.1])
+            };
+            let throws = new.throws.saturating_sub(old.throws);
+            let units = || new.units.iter().enumerate();
+            let grown = units().map(|(number, unit)| {
+                strong(&unit.checks)
+                    .saturating_sub(before(number).map_or(0, |was| strong(&was.checks)))
+            });
+            files.push(grown.sum::<usize>() + throws);
+            let wider = units().map(|(number, unit)| {
+                let was = before(number);
                 if was.is_none() && unit.is_table && strong(&unit.checks) > 0 {
                     // Each row is a test, and the rows can come from anywhere.
                     return MANY;
@@ -356,11 +369,12 @@ impl Spare {
                 let all = |unit: &Unit| values(&unit.checks.iter().collect::<Vec<_>>(), true);
                 all(unit).saturating_sub(was.map_or(0, all))
             });
-            files.push(grown.sum::<usize>() + new.throws.saturating_sub(old.throws));
+            rows.push(wider.sum::<usize>() + throws);
         }
         Spare {
             equal,
             files,
+            rows,
             helpers,
         }
     }
@@ -370,7 +384,17 @@ impl Spare {
             return false;
         };
         self.files[at] = self.files[at].saturating_sub(1);
+        self.rows[at] = self.rows[at].saturating_sub(check.weight);
         true
+    }
+
+    /// For a test that left the file.
+    fn cover_removed(&mut self, file: usize, wanted: usize) -> usize {
+        let own = wanted.min(self.rows[file]);
+        self.rows[file] -= own;
+        let other = (wanted - own).min(self.helpers);
+        self.helpers -= other;
+        own + other
     }
 
     fn cover(&mut self, file: usize, wanted: usize) -> usize {
@@ -594,7 +618,10 @@ fn is_fixed(node: Node<'_>) -> bool {
         "true" | "false" | "boolean_literal" | "none" | "null" | "integer" | "float"
     ) || kind.contains("number")
         || kind.contains("integer_literal")
-        || kind.contains("string") && node.named_child_count() <= 1
+        || kind.contains("string")
+            && !code::below(node).iter().any(|one| {
+                one.kind().contains("substitution") || one.kind().contains("interpolation")
+            })
 }
 
 /// The check with the words that follow it, such as `.not.toBe(1)`.
@@ -627,6 +654,10 @@ fn check<'t>(node: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> Check {
     let is_any = text.contains("(expect.anything())") || text.contains("(expect.any(Object))");
     let is_always = match node.kind() {
         "assert_statement" => node.named_child(0).is_some_and(is_fixed),
+        // Some write the expected value first in `assert.equal(1, value)`.
+        "call_expression" if called(node, said).is_some_and(|(_, first)| first == "assert") => {
+            !arguments.is_empty() && arguments.iter().take(2).all(|one| is_fixed(*one))
+        }
         "call_expression" => arguments.first().is_some_and(|one| is_fixed(*one)),
         _ => false,
     };
@@ -847,6 +878,22 @@ mod tests {
                 script(two),
                 script("if (a !== 1) { throw new Error(\"a\"); } expect(b).toBe(2);"),
             ),
+            // A text can hold a value, and some write the expected value first.
+            (
+                SCRIPT,
+                script("expect(String(a)).toBe(\"1\");"),
+                script("expect(`${a}`).toBe(\"1\");"),
+            ),
+            (
+                SCRIPT,
+                script("assert.equal(a, 1);"),
+                script("assert.equal(1, a);"),
+            ),
+            (
+                DART,
+                dart("expect(a.toString(), '1');"),
+                dart("expect('$a', '1');"),
+            ),
             // The code of the check is gone.
             (
                 SCRIPT,
@@ -902,6 +949,25 @@ mod tests {
         assert_eq!(count(&[text(DART, old, table)]), 0);
         assert_eq!(count(&[text(DART, old, list)]), 0);
         assert_eq!(count(&[text(DART, old, one)]), 1);
+    }
+
+    #[test]
+    fn one_new_test_makes_up_for_no_more_than_its_checks_in_a_test_that_stays() {
+        let all = "expect(a).toBe(1); expect(b).toBe(2); expect(c).toBe(3);";
+        let old = script(all);
+        let less = script("expect(a).toBe(1);");
+        let object = "test(\"z\", () => { expect(q).toEqual({ a: 1, b: 2, c: 3 }); });\n";
+        let table = "for (const n of [1]) { test(`z ${n}`, () => { expect(q).toBe(n); }); }\n";
+        for new in [object, table] {
+            assert_eq!(
+                count(&[text(SCRIPT, &old, &(less.clone() + new))]),
+                1,
+                "{new}"
+            );
+        }
+        let table = "void main() { test('adds', () async { expect(a, 1); }); for (final n in [1]) { test('z $n', () { expect(q, n); }); } }\n";
+        let old = dart("expect(a, 1); expect(b, 2); expect(c, 3);");
+        assert_eq!(count(&[text(DART, &old, table)]), 1);
     }
 
     #[test]
