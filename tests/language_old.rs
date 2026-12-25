@@ -521,3 +521,58 @@ fn the_old_files_are_read_one_time_for_all_jobs_and_for_all_files() -> Tested {
     assert_eq!(counts[&(true, 1)], counts[&(false, 1)] + 4, "{counts:?}");
     Ok(())
 }
+
+#[test]
+fn a_list_of_packages_of_another_language_changes_no_package_of_python() -> Tested {
+    let mut repo = project(
+        "old-types-other-lists",
+        &[
+            MANIFEST,
+            (".gitignore", ".venv\n"),
+            ("tool.py", "import paint\n\nprint(paint)\nMORE = 1\n"),
+        ],
+    )?;
+    let others = [
+        "app/bun.lock",
+        "app/bunfig.toml",
+        "app/yarn.lock",
+        "app/wrangler.toml",
+        "mobile/pubspec.lock",
+        "mobile/ios/Podfile.lock",
+        "engine/Cargo.lock",
+        "engine/Cargo.toml",
+    ];
+    let own = [
+        "uv.lock",
+        "poetry.lock",
+        "pdm.lock",
+        "pylock.toml",
+        "requirements/dev.lock",
+        "Pipfile.lock",
+    ];
+    let text = |file: &str, name: &str| {
+        if file.ends_with("bun.lock") {
+            return format!(
+                "{{\"lockfileVersion\": 1, \"workspaces\": {{\"\": {{\"name\": \"{name}\"}}}}, \"packages\": {{}}}}\n"
+            );
+        }
+        format!("name = \"{name}\"\n")
+    };
+    for file in others.iter().chain(&own) {
+        write(&repo.root, file, &text(file, "a"))?;
+    }
+    based(&mut repo)?;
+    write(&repo.root, ".venv/pyvenv.cfg", "version_info = 3.12\n")?;
+    fs::create_dir_all(repo.root.join(".venv/lib/python3.12/site-packages"))?;
+    edit(&repo, "tool.py", "MORE = 1", "MORE = 2")?;
+    for file in others {
+        write(&repo.root, file, &text(file, "b"))?;
+    }
+    has(&said(&repo, "check", 0)?, &["py-types: 1 old finding"]);
+    for file in own {
+        write(&repo.root, file, &text(file, "b"))?;
+        has(&said(&repo, "check", 1)?, &["tool.py:1 missing-import"]);
+        write(&repo.root, file, &text(file, "a"))?;
+    }
+    Ok(())
+}
