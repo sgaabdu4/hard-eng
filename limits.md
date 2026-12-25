@@ -917,7 +917,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `coverageThreshold` is left out, because a run of a part of the tests does not meet a threshold for all of them. The rule for changed lines stands in its place.
 - A `preload` outside the project folder is refused, also when the file is in the same repository.
 - One `preload` in a form that cannot be named, or one other setting of that kind, ends every run with exit 1, although the jobs of `check` do not read it.
-- A test file that the project leaves out on purpose with `pathIgnorePatterns`, for example in vendored code, runs and can fail. Rename such a file, or move it out of the project.
+- A test file that the project leaves out on purpose with `pathIgnorePatterns`, or by a `root` that is another folder, for example in vendored code, runs and can fail. Rename such a file, or move it out of the project.
 - `Bun.spawn` of `bun test` inside a test reads the `bunfig.toml` of the project, not the copy.
 - A tool setting at the root of a package, such as `eslint.config.js` or `vite.config.ts`, needs no test and no place in the compiled files. The names come from a closed list of 50 tools in `src/covered.rs`. Another `NAME.config.ts` is source like each other file.
 - When code of the project imports such a setting, it owes a test. Imports of tool settings and of tests do not count. A use in `package.json`, for example as an export for other packages, is not seen, so a function in such a file can go without a test.

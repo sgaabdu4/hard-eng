@@ -33,7 +33,7 @@ const KEPT: [&str; 11] = [
 ];
 
 /// Bun prefers most of these to the flags of the program, so the program leaves them out.
-const LEFT_OUT: [&str; 11] = [
+const LEFT_OUT: [&str; 12] = [
     "coverage",
     "coverageDir",
     "coverageIgnoreSourcemaps",
@@ -45,6 +45,7 @@ const LEFT_OUT: [&str; 11] = [
     "pathIgnorePatterns",
     "reporter",
     "retry",
+    "root",
 ];
 
 pub fn test_keys() -> String {
