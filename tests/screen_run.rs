@@ -106,7 +106,7 @@ case "$1 $2" in
         grep -q ^4200 "$here/$session.at" && origin=http://localhost:4200
         [ -e "$here/origin" ] && origin=$(cat "$here/origin")
         [ -e "$here/open" ] && open=1 || open=0
-        echo '{"success":true,"data":{"result":"{\"status\":'"$(cat "$here/status" 2>/dev/null || echo 200)"',\"origin\":\"'"$origin"'\",\"open\":'"$open"',\"kept\":\"'"$n"'\"}"}}'; exit ;;
+        echo '{"success":true,"data":{"result":"{\"status\":'"$(cat "$here/status" 2>/dev/null || echo 200)"',\"origin\":\"'"$origin"'\",\"open\":'"$open"',\"soon\":0,\"kept\":\"'"$n"'\"}"}}'; exit ;;
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
       flow) echo '{"success":true,"data":{"result":"{\\"found\\":[],\\"sign\\":false,\\"view\\":\\"\\",\\"waiting\\":0,\\"failures\\":0}"}}'; exit ;;
     esac
