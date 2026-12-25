@@ -1,6 +1,5 @@
 //! Which lines of a Python file need a test: not a comment, not the settings of a tool, not a step of a database migration.
 
-use super::python::is_source;
 use super::{is_generated, text_of};
 use crate::git::{self, TreeHasher};
 use crate::work::{CheckError, Loaded};
@@ -456,10 +455,11 @@ fn is_type(node: &Node<'_>, is_open: bool) -> bool {
 pub(super) fn moved(
     loaded: &Loaded,
     files: &[String],
+    is_one: fn(&str) -> bool,
 ) -> Result<BTreeMap<String, BTreeSet<u32>>, CheckError> {
     let is_new = |path: &&String| !loaded.base_files.contains(path);
     let new: BTreeSet<&str> = files.iter().filter(is_new).map(String::as_str).collect();
-    let has_left = |change: &git::Change| change.deleted && is_source(&change.path);
+    let has_left = |change: &git::Change| change.deleted && is_one(&change.path);
     if new.is_empty() || !loaded.changes.iter().any(has_left) {
         return Ok(BTreeMap::new());
     }

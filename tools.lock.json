@@ -1013,6 +1013,25 @@
           "content_sha256": "62b98228a55dea7c826e1ca4ba46fa4c74286e2103562904cb04dda773594659"
         }
       }
+    },
+    "deno": {
+      "version": "2.9.10",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-unknown-linux-gnu.zip",
+          "sha256": "8ce63c0f2940d01c56d01c24669876398f2308ace98791f0648e882e09cb2b63",
+          "root": "",
+          "binary": "deno",
+          "content_sha256": "5660e7924a8ad2ff09750c1a58496e637e16b9ac49a5d272260dbe9a6f7c1904"
+        },
+        "darwin-arm64": {
+          "url": "https://github.com/denoland/deno/releases/download/v2.9.10/deno-aarch64-apple-darwin.zip",
+          "sha256": "ca251cc3a3e5372d6e3e45fe897f618b85b810996d23397d5c07c2581e7d0b85",
+          "root": "",
+          "binary": "deno",
+          "content_sha256": "32ceb4460bcbad3d75b302cf6a7218cd7bc170873d3ecae8bc3c0c5b2b7f9140"
+        }
+      }
     }
   }
 }

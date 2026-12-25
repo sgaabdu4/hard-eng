@@ -380,6 +380,7 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "click",
             "coverage",
             "dart-decimate",
+            "deno",
             "deptry",
             "fallow",
             "flutter_skill_lints",

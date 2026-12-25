@@ -311,6 +311,7 @@ fn package_sources(context: &Context<'_>, package: &str) -> Result<Vec<String>, 
         .into_iter()
         .filter(|file| {
             work::is_own_source(&context.root, file)
+                && !crate::languages::is_of_deno(&context.root, file)
                 && !covered::is_tool_config(package, file)
                 && owns(&context.head_packages, package, file)
         })

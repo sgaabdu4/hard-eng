@@ -1134,7 +1134,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Verified
         dir,
         added,
         projects: &projects,
-        moved: python_code::moved(loaded, &changed)?,
+        moved: python_code::moved(loaded, &changed, is_source)?,
     };
     let folders: BTreeSet<&str> = projects.iter().map(|one| one.folder.as_str()).collect();
     let mut tested = Told::default();
