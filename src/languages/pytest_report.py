@@ -14,6 +14,8 @@ SEEN = {"failed": [], "skipped": [], "passed": 0}
 # Every test that pytest found. One leaves the list when its own code ran, or when it failed or was skipped.
 FOUND = {}
 FILES = set()
+# The file, the first line and the name of each test function that pytest found.
+CASES = set()
 
 
 # Classes that look like tests, by file and name.
@@ -26,6 +28,8 @@ OPTIONS = {"xdist": "--numprocesses", "pytest_cov": "--no-cov"}
 
 # The tests that run, for a run of removed tests only. A removed test can fail to end, so each one has a limit.
 ONLY = os.environ.get("HARD_ENG_PYTEST_ONLY")
+# The place of each of them. A decorator can hide the line of a test, and a class can take a test from another one.
+WANTED = {}
 SECONDS = 60
 MEMORY = 3 * 1024**3
 
@@ -50,8 +54,13 @@ def limit_memory():
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(items):
     if ONLY:
-        wanted = set(json.loads(Path(ONLY).read_text(encoding="utf-8")))
-        items[:] = [item for item in items if case_of(item) in wanted]
+        lines = json.loads(Path(ONLY).read_text(encoding="utf-8"))
+        for item in items:
+            place = place_of(item)
+            line = lines.get(case_of(item), place["line"])
+            if line in lines.values():
+                WANTED[item.nodeid] = {"file": place["file"], "line": line}
+        items[:] = [item for item in items if item.nodeid in WANTED]
     if DJANGO:
         make_databases(items)
 
@@ -166,7 +175,8 @@ def is_named(name):
 
 
 def pytest_itemcollected(item):
-    FOUND[item.nodeid] = place_of(item)
+    place = FOUND[item.nodeid] = place_of(item)
+    CASES.add((place["file"], place["line"], case_of(item).partition("::")[2]))
     FILES.add(str(item.path))
     USED.update(getattr(getattr(item, "cls", None), "__mro__", ()))
 
@@ -198,7 +208,7 @@ def pytest_collectreport(report):
 def pytest_runtest_logreport(report):
     if report.when == "call" or not report.passed:
         FOUND.pop(report.nodeid, None)
-    place = {"file": report.location[0], "line": (report.location[1] or 0) + 1}
+    place = WANTED.get(report.nodeid) or {"file": report.location[0], "line": (report.location[1] or 0) + 1}
     if report.failed:
         name = report.location[2] if report.when == "call" else f"{report.location[2]} ({report.when})"
         SEEN["failed"].append({**place, "said": f"{name}: {cause(report)}"})
@@ -227,6 +237,7 @@ def pytest_sessionfinish(session, exitstatus):
     end_django()
     told = {**SEEN, "files": sorted(FILES), "left_out": [left(place) for place in FOUND.values()] + unused()}
     # A class of another run can be made of one that this run leaves out.
+    told["cases"] = sorted(CASES)
     told["used"] = sorted({name_of(one) for one in USED if is_named(one.__name__)})
     path = Path(os.environ["HARD_ENG_PYTEST_REPORT"])
     path.write_text(json.dumps({**told, "exit": int(exitstatus)}), encoding="utf-8")

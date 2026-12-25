@@ -220,6 +220,9 @@ struct Report {
     skipped: Vec<Place>,
     #[serde(default)]
     used: BTreeSet<String>,
+    /// The file, the first line and the name of each test function that pytest found.
+    #[serde(default)]
+    cases: BTreeSet<(String, u32, String)>,
     exit: i32,
 }
 
@@ -666,13 +669,28 @@ fn each_test_once(places: Vec<Place>) -> Vec<Place> {
     found
 }
 
-/// The test classes that a test of any run is made of. Each run knows its own files only.
-fn used_classes(starts: &[(&Vec<String>, PathBuf)]) -> BTreeSet<String> {
+fn reports(starts: &[(&Vec<String>, PathBuf)]) -> Vec<Report> {
     let texts = starts
         .iter()
         .filter_map(|(_, report)| fs::read(report).ok());
-    let reports = texts.filter_map(|text| serde_json::from_slice::<Report>(&text).ok());
-    reports.flat_map(|report| report.used).collect()
+    texts
+        .filter_map(|text| serde_json::from_slice(&text).ok())
+        .collect()
+}
+
+/// The tests that pytest found in some files.
+struct Collected<'a> {
+    files: &'a [String],
+    cases: BTreeSet<(String, u32, String)>,
+}
+
+impl Collected<'_> {
+    /// A decorator can hide the line of a test, and a test of a parent class has the name of the other class.
+    fn has(&self, file: &str, line: u32, name: &str) -> bool {
+        let mut cases = self.cases.iter();
+        cases.any(|one| one.0 == file && (one.1 == line || one.2 == name))
+            || !self.files.iter().any(|known| known == file)
+    }
 }
 
 fn read(
@@ -686,10 +704,13 @@ fn read(
     let place = shown(folder);
     let text = fs::read(report)
         .map_err(|_| format!("pytest wrote no report for {place}: {}", said(output)))?;
-    let raw: Value = serde_json::from_slice(&text).map_err(|error| error.to_string())?;
+    let mut raw: Value = serde_json::from_slice(&text).map_err(|error| error.to_string())?;
     let mut found = Report::deserialize(&raw).map_err(|error| error.to_string())?;
     let is_used = |one: &Place| one.class.as_ref().is_some_and(|class| used.contains(class));
     found.left_out.retain(|one| !is_used(one));
+    if let Some(raw) = raw.as_object_mut() {
+        raw.remove("cases");
+    }
     let ended = output.status.code();
     if ended != Some(found.exit) || !matches!(found.exit, 0..=2 | 5) {
         return Err(format!(
@@ -802,7 +823,12 @@ fn run_project(
         }
         ended
     });
-    let used = used_classes(&starts);
+    let reports = reports(&starts);
+    // Each run knows its own files only, and a class of one can be made of a class of another.
+    let used = reports
+        .iter()
+        .flat_map(|report| report.used.iter().cloned());
+    let used: BTreeSet<String> = used.collect();
     let mut told = Told::default();
     let mut log = Vec::new();
     for ((files, report), output) in starts.iter().zip(ended) {
@@ -837,7 +863,16 @@ fn run_project(
             let owner = owner_of(run.projects, path);
             owner.is_some_and(|one| one.folder == project.folder)
         };
-        let removed = removed::judge(run.loaded, &tests, &is_own, lease)?;
+        let cases = reports.into_iter().flat_map(|report| report.cases);
+        let cases = cases.filter_map(|(file, line, name)| {
+            let file = Path::new(&file).strip_prefix(run.root).ok()?.to_str()?;
+            Some((file.to_owned(), line, name))
+        });
+        let collected = Collected {
+            files: &project.tests,
+            cases: cases.collect(),
+        };
+        let removed = removed::judge(run.loaded, &tests, &collected, &is_own, lease)?;
         told.findings = removed.findings;
         told.fault = removed.fault;
         told.note = removed.note;
