@@ -69,6 +69,7 @@ pub mod evals;
 mod evals_run;
 pub mod fallow;
 mod fault_index;
+mod file_length;
 mod first_scan;
 mod flutter_version;
 mod fold;

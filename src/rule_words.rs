@@ -22,6 +22,10 @@ const RULES: &[(&str, &str)] = &[
         "two runs of this workflow are in the way of each other, so a test can read the deploy of another run. Give the whole workflow one `concurrency` group for all runs that deploy here, with `cancel-in-progress: false`",
     ),
     (
+        "file-length",
+        "the file is too long to be read whole. Split it, or mark it linguist-generated or linguist-vendored in .gitattributes if it is no own work",
+    ),
+    (
         "fixed-waits-tests",
         "the test waits a fixed time. Wait for the event or the state that it needs",
     ),

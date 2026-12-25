@@ -330,7 +330,7 @@ At 50,000 files the eight-worker median was 10.28% lower than with digest reuse 
 - A change of a Dart package requires `dart-analyze` and, for a changed Dart file, `dart-format` from the `check` host job. A package with tests requires `dart-test` from the `verify` host job, and a changed Dart source file requires `dart-lines-covered`. A Dart line that only the format moved or split owes no test. While no test loads a Dart file, its added directives, comments, annotations and renamed names owe none either; a name counts as renamed when the change renames its declaration to a name that no Dart file declared at the base, and each change of the old name leads to that one. The jobs with `js` in their name apply to JavaScript and TypeScript packages. A project with no JavaScript package has its own section, "A project in another language, and what no job judges".
 - `switch-offs-added` also refuses an added line that starts with `<<<<<<< ` or `>>>>>>> `, as `left-over-conflict-marker`, in each file of the project, also one that is not UTF-8; UTF-16 is read by its byte order mark. A fenced code block of a Markdown file and a folder `fixtures` or `__fixtures__` pass.
 - `switch-offs-added` is expected for every change that has a file, and `js-types` when it judges a picked package.
-- `own-rules` is expected when a changed file still exists, lies outside `node_modules` and has a name that the rule engine reads.
+- `own-rules` is expected when a changed file still exists, lies outside `node_modules` and has a name that the rule engine reads. A shell file counts too, because of `file-length`: a change that makes a file written by hand longer than 1,000 lines is stopped.
 - `secrets` is expected when a file is added or edited, whoever owns it, also outside every package.
 - `packages` is expected when `bun.lock`, `bun.lockb` or a `package.json` outside `node_modules` is added, edited or removed. `check` alone also runs it for another change when a newer fault list is stored; see "Supply chain checks".
 - `js-format` and `js-lint` are expected when a source file is added or edited. A `js-format` finding names the file only, with no line, because the formatter lists files and not places. A `js-lint` finding names the file, the line and the rule.
@@ -349,7 +349,7 @@ The graph parses TypeScript, TSX, JavaScript, Python and Dart with Tree-sitter. 
 
 ## Own rules in check
 
-The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the changed files of a TypeScript project, with a workspace or with one package. It reads all languages of the engine and the changed `shellcheckrc` files. It starts no tool.
+The job `own-rules` of `hard-eng check` runs the rules of `rules/` on the changed files of a TypeScript project, with a workspace or with one package. It reads all languages of the engine and the changed `shellcheckrc` files, and it counts the lines of shell files. It starts no tool.
 
 - A finding blocks when its line is an added line, or when the base file holds fewer findings with the same rule and the same trimmed line. When no added line explains the greater number, each finding of that group is printed.
 - For four rules the job also reads the syntax around a finding and leaves out a form that is no fault. Each place of the rule on the line must have such a form, and a file that its grammar cannot read in full keeps its findings:
