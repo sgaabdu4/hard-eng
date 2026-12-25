@@ -8,7 +8,7 @@ use crate::blocked_write;
 use crate::booking;
 use crate::git::{self, GitError};
 use crate::guard;
-use crate::install::{self, START};
+use crate::install::{self, PushHookGap, START};
 use crate::live_data;
 use crate::project::Project;
 use crate::push::{self, RemoteHead};
@@ -116,7 +116,20 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 has: &|folder, name| live_data::is_live(&event.cwd.join(folder), name, &bases),
                 unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
             };
-            guard::refusal_in(command, &place, Some(&event.cwd)).map(Reply::Deny)
+            guard::refusal_in(command, &place, Some(&event.cwd))
+                .or_else(|| {
+                    let root = guard::pushes(command)
+                        .then(|| project(&event).ok())
+                        .flatten()?;
+                    root.join(install::pin::LOCK).is_file().then_some(())?;
+                    match install::push_hook_gap(&root, true)? {
+                        PushHookGap::Written(_) => None,
+                        PushHookGap::Open(why) => {
+                            Some(format!("{why} {}", install_step(&event, &root)))
+                        }
+                    }
+                })
+                .map(Reply::Deny)
         }
         Kind::Start { is_new } => {
             session_start(&event, *is_new).map(|line| Reply::Context("SessionStart", line))
@@ -170,6 +183,15 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
     }
 }
 
+fn install_step(event: &Event, root: &Path) -> String {
+    let is_here = real(&event.cwd).is_ok_and(|cwd| cwd == root);
+    let named = (!is_here).then(|| format!(" --root {}", git::shell_word(root)));
+    format!(
+        "Next step: run `hard-eng install{}`.",
+        named.unwrap_or_default()
+    )
+}
+
 /// The place of the tree in the stored start of a session that went on: no tree is known to be from before it.
 const RESUMED: &str = "resumed";
 
@@ -178,7 +200,7 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
     let start = Slot::start(&event.session);
     let is_unknown = !is_new && start.read().is_none();
     let (tree, commit, branch, gap) = std::thread::scope(|scope| {
-        let gap = scope.spawn(|| install::push_hook_gap(&root));
+        let gap = scope.spawn(|| install::push_hook_gap(&root, true));
         scope.spawn(|| fill_analyzer(&root));
         let branch = scope.spawn(|| base_branch(&root).ok().flatten());
         let commit =
@@ -207,13 +229,9 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
                 last.findings, last.base
             )
         });
-    let gap = gap.map(|why| {
-        let is_here = real(&event.cwd).is_ok_and(|cwd| cwd == root);
-        let named = (!is_here).then(|| format!(" --root {}", git::shell_word(&root)));
-        format!(
-            " {why} Next step: run `hard-eng install{}`.",
-            named.unwrap_or_default()
-        )
+    let gap = gap.map(|gap| match gap {
+        PushHookGap::Written(told) => format!(" {told}"),
+        PushHookGap::Open(why) => format!(" {why} {}", install_step(event, &root)),
     });
     Some(format!(
         "Hard Eng: the base branch {base}.{}{}{}{}",

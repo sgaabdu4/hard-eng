@@ -61,24 +61,24 @@ fn line_of(prefix: &str) -> (String, String) {
     (line, mark)
 }
 
-/// The pre-push hook that this project needs, or `None` where no push of it can run one.
-pub(super) fn plan(
-    root: &Path,
-    hooks_path: HooksPath<'_>,
-) -> Result<Option<PushHook>, InstallError> {
+/// The folders where projects keep hooks that Git tracks, and point Git at when their packages are installed.
+const TRACKED: [&str; 2] = [".githooks", ".husky"];
+
+/// The pre-push hooks that this project needs, or none where no push of it can run one.
+pub(super) fn plan(root: &Path, hooks_path: HooksPath<'_>) -> Result<Vec<PushHook>, InstallError> {
     let Ok(root) = root.canonicalize() else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     let holds_git = |folder: &Path| fs::symlink_metadata(folder.join(".git")).is_ok();
     if !root.ancestors().any(holds_git) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let top = git::repository(&root).map_err(failed)?;
     let Ok(below) = root.strip_prefix(&top) else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
     if !below.as_os_str().is_empty() && git::is_ignored(&top, &root).map_err(failed)? {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     let prefix = git::path_text(below).map_err(failed)?;
     if prefix.chars().any(char::is_control) {
@@ -93,11 +93,34 @@ pub(super) fn plan(
     let (line, mark) = line_of(prefix);
     let common = git::common_dir(&root).map_err(failed)?;
     let set = hooks_path(&top).map_err(failed)?;
-    let Some(folder) = folder(&top, set, &common, &line, &mark)? else {
-        return Ok(None);
-    };
+    let mut folders = Vec::new();
+    if set.is_none() {
+        // This clone can be without the packages that set core.hooksPath, and each other clone gets them.
+        for name in TRACKED {
+            let path = top.join(name);
+            if fs::symlink_metadata(&path).is_ok_and(|found| found.is_dir())
+                && git::is_tracked(&top, &path).map_err(failed)?
+            {
+                let husky = name == ".husky";
+                folders.push(Folder { path, husky });
+            }
+        }
+    }
+    folders.extend(folder(&top, set, &common, &line, &mark)?);
+    let hooks = folders.into_iter();
+    hooks
+        .map(|folder| hook_in(folder, &top, &common, (&line, &mark)))
+        .collect()
+}
+
+fn hook_in(
+    folder: Folder,
+    top: &Path,
+    common: &Path,
+    (line, mark): (&str, &str),
+) -> Result<PushHook, InstallError> {
     let path = folder.path.join(FILE);
-    let name = shown(path.strip_prefix(&top).unwrap_or(&path));
+    let name = shown(path.strip_prefix(top).unwrap_or(&path));
     let old = read(&path, &name)?;
     let new = match &old {
         None => Some((
@@ -112,25 +135,25 @@ pub(super) fn plan(
                 name: &name,
                 text: &found.text,
                 husky: folder.husky,
-                in_tree: (!path.starts_with(&common) && path.starts_with(&top))
-                    .then_some((top.as_path(), path.as_path())),
+                in_tree: (!path.starts_with(common) && path.starts_with(top))
+                    .then_some((top, path.as_path())),
             };
-            held.with(&line, &mark)?
+            held.with(line, mark)?
                 .map(|text| (text, found.permissions.clone()))
         }
     };
     let new = new.map(|(text, mode)| (text, Some(mode)));
-    Ok(Some(PushHook {
+    Ok(PushHook {
         file: Target {
             name,
             path,
             old,
             new,
         },
-        top,
-        common,
+        top: top.to_owned(),
+        common: common.to_owned(),
         husky: folder.husky,
-    }))
+    })
 }
 
 fn is_run(name: &str, permissions: &fs::Permissions) -> Result<(), InstallError> {
@@ -386,6 +409,10 @@ fn is_shell(first: &str) -> bool {
 }
 
 impl PushHook {
+    pub(super) fn is_in_git_folder(&self) -> bool {
+        self.file.path.starts_with(&self.common)
+    }
+
     /// What the person must know about the file that install writes.
     pub(super) fn note(&self) -> Result<String, InstallError> {
         note(
