@@ -27,6 +27,8 @@ pub struct Config {
     /// From the root, in the plain path form.
     pub file: String,
     pub moment: Moment,
+    /// The runs of service rows are kept on the machine of the person, so a run of the host leaves these rows out.
+    pub leaves_service: bool,
 }
 
 pub fn run(
@@ -91,6 +93,7 @@ pub(crate) fn run_and_name_copies(
         trees: &trees,
         landings: &landings,
         named: &named,
+        leaves_service: config.leaves_service,
     };
     match config.moment {
         Moment::Plan => Ok((verifying.plan()?, Copied::default())),
@@ -286,6 +289,7 @@ struct Verifying<'a> {
     /// The base is the first.
     landings: &'a [Landing],
     named: &'a Named,
+    leaves_service: bool,
 }
 
 struct Judged {
@@ -504,12 +508,14 @@ impl Verifying<'_> {
                     .map(|fault| format!("{name}: {fault}")),
             );
         }
-        let landed: Vec<String> = self.landings.iter().map(|one| one.commit.clone()).collect();
-        let folders = (self.root, self.disk);
-        let (faults, proved) =
-            service::lines(folders, &landed, self.base, self.file, self.text, reading)?;
-        judged.faults.extend(faults);
-        judged.settled.extend(proved);
+        if !self.leaves_service {
+            let landed: Vec<String> = self.landings.iter().map(|one| one.commit.clone()).collect();
+            let folders = (self.root, self.disk);
+            let (faults, proved) =
+                service::lines(folders, &landed, self.base, self.file, self.text, reading)?;
+            judged.faults.extend(faults);
+            judged.settled.extend(proved);
+        }
         if regressions.is_empty() {
             return Ok(judged);
         }
@@ -888,6 +894,7 @@ pub(crate) fn parse(words: &[&str]) -> Result<Config, String> {
         base: base.ok_or("--base is required")?.to_owned(),
         file: file.to_owned(),
         moment,
+        leaves_service: false,
     })
 }
 
