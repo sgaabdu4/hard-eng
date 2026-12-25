@@ -34,6 +34,8 @@ pub(crate) struct Run<'a> {
     pub(crate) root: &'a Path,
     pub(crate) dir: &'a Path,
     pub(crate) base: &'a str,
+    /// The state that is judged.
+    pub(crate) tree: &'a str,
     pub(crate) added: &'a Added,
     pub(crate) store: Option<&'a Store>,
     /// The key of the record of the secrets job, when it can be named before the job.
@@ -241,6 +243,7 @@ pub(crate) struct Own {
     pub(crate) root: PathBuf,
     pub(crate) dir: PathBuf,
     pub(crate) base: String,
+    pub(crate) tree: String,
     pub(crate) added: Arc<Added>,
     pub(crate) store: Option<Store>,
     pub(crate) key: Option<String>,
@@ -257,6 +260,7 @@ impl Own {
             root: &self.root,
             dir: &self.dir,
             base: &self.base,
+            tree: &self.tree,
             added: &self.added,
             store: self.store.as_ref(),
             key: self.key.clone(),
@@ -380,7 +384,8 @@ fn first_scan_of_secrets(run: &Run<'_>) -> Given<Secrets> {
         Err(owed) => return Ok(Err(owed)),
     };
     let earlier = git::earlier(run.root, run.base, run.passed, run.changes)?;
-    let (outcome, files, _) = scanner.scan(run.root, run.root, (run.added, &earlier))?;
+    let (outcome, files, _) =
+        scanner.scan(run.root, (run.root, Some(run.tree)), (run.added, &earlier))?;
     Ok(Ok(Secrets::Read(Scan {
         scanner,
         earlier,
@@ -409,7 +414,11 @@ fn judged(
         if let Some(narrowed) = reformatted.narrowed(run.added, &named)?
             && narrowed.added != *run.added
         {
-            (outcome, files, _) = scanner.scan(run.root, run.root, (&narrowed.added, &earlier))?;
+            (outcome, files, _) = scanner.scan(
+                run.root,
+                (run.root, Some(run.tree)),
+                (&narrowed.added, &earlier),
+            )?;
         }
     }
     let (note, hit) = (None, false);
@@ -472,7 +481,7 @@ impl SecretScanner {
     pub(crate) fn scan(
         &self,
         booked: &Path,
-        files: &Path,
+        state: (&Path, Option<&str>),
         changes: (&Added, &[git::Earlier]),
     ) -> Result<(Outcome, usize, secrets::Texts), CheckError> {
         let stopped = RefCell::new(None);
@@ -482,7 +491,7 @@ impl SecretScanner {
                 done.map_err(|error| not_run(&stopped, SECRETS_TOOL, error))
             };
             Ok(secrets::scan_by(
-                files,
+                state,
                 changes,
                 || first_scan::rules(&self.program, Some(&self.rules), output),
                 |folder, args| {

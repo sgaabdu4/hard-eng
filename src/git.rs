@@ -3538,6 +3538,68 @@ pub(crate) fn blob_at(root: &Path, rev: &str, path: &str) -> Result<Vec<u8>, Git
     )
 }
 
+/// The objects of a tree, to tell whether bytes are the ones of a file in it.
+pub(crate) struct Held<'a> {
+    root: &'a Path,
+    ids: BTreeMap<Vec<u8>, String>,
+}
+
+impl<'a> Held<'a> {
+    pub(crate) fn of(root: &'a Path, tree: &str) -> Result<Held<'a>, GitError> {
+        let out = git(root, &["ls-tree", "-r", "-z", tree], None)?;
+        let mut ids = BTreeMap::new();
+        for row in out.split(|byte| *byte == 0).filter(|row| !row.is_empty()) {
+            let mut halves = row.splitn(2, |byte| *byte == b'\t');
+            let facts = utf8(halves.next().unwrap_or_default())?;
+            if let (Some(id), Some(name)) = (facts.split(' ').nth(2), halves.next()) {
+                ids.insert(name.to_owned(), id.to_owned());
+            }
+        }
+        Ok(Held { root, ids })
+    }
+
+    /// A file that the tree lacks counts as the same. A filter or `core.autocrlf` can stand between
+    /// a file and its object, so Git tells the object of bytes that differ.
+    pub(crate) fn is_same(&self, path: &str, bytes: &[u8]) -> Result<bool, GitError> {
+        let Some(id) = self.ids.get(path.as_bytes()) else {
+            return Ok(true);
+        };
+        // The same text with other line ends needs no start of Git.
+        if object_id(bytes, id.len()) == *id || object_id(&without_returns(bytes), id.len()) == *id
+        {
+            return Ok(true);
+        }
+        let args = ["hash-object", "--stdin", "--path", path];
+        let now = succeeded(&args, fed(self.root, &args, bytes)?)?;
+        Ok(utf8(&now)?.trim() == id)
+    }
+}
+
+/// The name that Git gives to a file with these bytes. Its length tells the kind of the repository.
+fn object_id(bytes: &[u8], length: usize) -> String {
+    fn hashed<D: sha2::Digest>(bytes: &[u8]) -> String {
+        let head = format!("blob {}\0", bytes.len());
+        let hash = D::new().chain_update(head).chain_update(bytes).finalize();
+        hash.iter().map(|byte| format!("{byte:02x}")).collect()
+    }
+    if length == 64 {
+        hashed::<sha2::Sha256>(bytes)
+    } else {
+        hashed::<sha1::Sha1>(bytes)
+    }
+}
+
+fn without_returns(bytes: &[u8]) -> std::borrow::Cow<'_, [u8]> {
+    if !bytes.windows(2).any(|pair| pair == b"\r\n") {
+        return bytes.into();
+    }
+    let next = bytes.iter().skip(1).map(Some).chain([None]);
+    let kept = bytes.iter().zip(next);
+    kept.filter(|(byte, next)| **byte != b'\r' || *next != Some(&b'\n'))
+        .map(|(byte, _)| *byte)
+        .collect()
+}
+
 /// The bytes of each file at `rev`, in the same order, from one start of Git.
 pub(crate) fn bytes_at(root: &Path, rev: &str, paths: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
     if paths.is_empty() {

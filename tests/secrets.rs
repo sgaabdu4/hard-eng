@@ -556,7 +556,12 @@ impl Project {
     }
 
     fn scan_within(&self, added: &Added, limit: Duration) -> Outcome {
-        scan(&self.root.join(".fake/scanner"), &self.root, added, limit)
+        scan(
+            &self.root.join(".fake/scanner"),
+            &self.root,
+            (added, None),
+            limit,
+        )
     }
 }
 
@@ -2173,7 +2178,7 @@ fn a_change_with_no_file_content_starts_no_scanner() -> Result<(), Box<dyn Error
         scan(
             &root.join("no-scanner"),
             &root,
-            &added(&[], &["link", "link-to-file", "gone"]),
+            (&added(&[], &["link", "link-to-file", "gone"]), None),
             TIME_LIMIT
         ),
         Outcome::Pass
@@ -2190,10 +2195,74 @@ fn a_path_outside_the_project_is_not_copied() -> Result<(), Box<dyn Error>> {
     let outcome = scan(
         &project.root.join(".fake/scanner"),
         &inner,
-        &change,
+        (&change, None),
         TIME_LIMIT,
     );
     says(&outcome, "../x.ts is not a path inside the project");
+    Ok(())
+}
+
+/// The bytes of a file can be away only while the scan reads, and the state before and after is the same.
+#[test]
+fn only_the_bytes_of_the_judged_state_are_scanned() -> Result<(), Box<dyn Error>> {
+    judged_bytes("sha1")?;
+    judged_bytes("sha256")
+}
+
+fn judged_bytes(objects: &str) -> Result<(), Box<dyn Error>> {
+    let project = Project::new(&format!("secrets-state-{objects}"))?;
+    let run = |args: &[&str]| {
+        let done = hard_eng::work::tool_command(Path::new("git"), &project.root)
+            .args(args)
+            .status()?;
+        assert!(done.success(), "{args:?}");
+        Ok::<_, Box<dyn Error>>(())
+    };
+    run(&["init", "-q", "--object-format", objects])?;
+    let attributes =
+        b"*.crlf text eol=crlf\n*.wide text working-tree-encoding=UTF-16LE-BOM\n.fake export-ignore\n";
+    project.write(".gitattributes", attributes)?;
+    project.write(".gitignore", b".fake\nignored.ts\n")?;
+    let wide: Vec<u8> = "\u{feff}one\n"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let files: [(&str, &[u8]); 7] = [
+        ("src/plain.ts", b"one\n"),
+        ("src/Icon\r", b"one\n"),
+        ("src/line\nend.ts", b"one\n"),
+        ("src/ends.crlf", b"one\r\ntwo\r\n"),
+        ("src/ends.wide", &wide),
+        ("src/mixed.ts", b"one\r\ntwo\n"),
+        ("ignored.ts", b"one\n"),
+    ];
+    for (path, content) in files {
+        project.write(path, content)?;
+    }
+    let tree = hard_eng::git::TreeHasher::new(&project.root).hash()?;
+    let judged_in = |root: &Path, path: &str| {
+        scan(
+            &project.root.join("no-scanner"),
+            root,
+            (&added(&[(path, 1)], &[]), Some(&tree)),
+            TIME_LIMIT,
+        )
+    };
+    let judged = |path: &str| judged_in(&project.root, path);
+    // The scanner is absent, so a scan that begins says that.
+    for (path, _) in files {
+        says(&judged(path), "cannot start");
+    }
+    for (path, content) in files.iter().take(6) {
+        project.write(path, &[content, b"key\n".as_slice()].concat())?;
+        says(&judged(path), "changed while the secret check read it");
+        project.write(path, content)?;
+        says(&judged(path), "cannot start");
+    }
+    let inner = project.root.join("src");
+    says(&judged_in(&inner, "plain.ts"), "cannot start");
+    project.write("src/plain.ts", b"key\n")?;
+    says(&judged_in(&inner, "plain.ts"), "changed while");
     Ok(())
 }
 
@@ -2212,7 +2281,7 @@ fn a_scanner_that_fails_or_is_absent_is_no_pass_and_its_text_is_not_repeated()
     let absent = scan(
         &project.root.join("no-scanner"),
         &project.root,
-        &change,
+        (&change, None),
         TIME_LIMIT,
     );
     says(&absent, "cannot start");

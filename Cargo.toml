@@ -38,6 +38,7 @@ rustls = { version = "0.23.49", default-features = false, features = ["std"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde-saphyr = { version = "3.1.0", default-features = false, features = ["deserialize"] }
 serde_json = { version = "1.0.157", features = ["raw_value"] }
+sha1 = "0.11.0"
 sha2 = "0.11.3"
 signal-hook = "0.4.6"
 similar = { version = "3.3.0", default-features = false, features = ["text"] }
@@ -75,6 +76,9 @@ strip = true
 [profile.dev]
 opt-level = 1
 debug = false
+
+[profile.dev.package.sha1]
+opt-level = 3
 
 [profile.dev.package.sha2]
 opt-level = 3

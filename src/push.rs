@@ -533,7 +533,7 @@ impl Push<'_> {
                 )));
             }
         };
-        let (outcome, _, texts) = scanner.scan(&self.full, folder, (&pushed.added, &[]))?;
+        let (outcome, _, texts) = scanner.scan(&self.full, (folder, None), (&pushed.added, &[]))?;
         Ok(match outcome {
             Outcome::Pass => branch.passed(words),
             Outcome::Invalid(why) => branch.refused(&format!(

@@ -718,9 +718,15 @@ pub fn rules_hash() -> String {
 /// Enough for the first run on a machine, which compiles the rules.
 pub const TIME_LIMIT: Duration = Duration::from_secs(300);
 
-pub fn scan(scanner: &Path, root: &Path, added: &Added, limit: Duration) -> Outcome {
+/// `tree` is the state that is judged. A file with other bytes stops the scan.
+pub fn scan(
+    scanner: &Path,
+    root: &Path,
+    (added, tree): (&Added, Option<&str>),
+    limit: Duration,
+) -> Outcome {
     scan_by(
-        root,
+        (root, tree),
         (added, &[]),
         || first_scan::rules(scanner, None, output),
         |folder, args| {
@@ -777,12 +783,12 @@ pub fn compile_rules(scanner: &Path, data: &Path) -> Result<(), String> {
 /// `first` gives the rules of the first scan. `start` starts the scanner in the folder with the
 /// arguments and gives its exit code. The second value is the number of copies that it read.
 pub(crate) fn scan_by(
-    root: &Path,
+    state: (&Path, Option<&str>),
     changes: (&Added, &[Earlier]),
     first: impl FnOnce() -> Result<Vec<u8>, String>,
     start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> (Outcome, usize, Texts) {
-    match scanned(root, changes, first, start) {
+    match scanned(state, changes, first, start) {
         Ok((places, count, texts)) => (outcome(places), count, texts),
         Err(why) => (Outcome::Invalid(why), 0, Texts::new()),
     }
@@ -790,14 +796,14 @@ pub(crate) fn scan_by(
 
 // The scanner sees only copies: no setting, ignore file or skipped path of the project reaches it.
 fn scanned(
-    root: &Path,
+    state: (&Path, Option<&str>),
     changes: (&Added, &[Earlier]),
     first: impl FnOnce() -> Result<Vec<u8>, String>,
     mut start: impl FnMut(&Path, &[OsString]) -> Result<Option<i32>, String>,
 ) -> Result<(Places, usize, Texts), String> {
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-secrets")
         .map_err(|error| format!("there is no folder for the copies: {error}"))?;
-    let (files, own) = copy_changes(root, changes, temp.path())?;
+    let (files, own) = copy_changes(state, changes, temp.path())?;
     if files.is_empty() {
         return Ok((Places::new(), 0, Texts::new()));
     }
@@ -865,7 +871,7 @@ fn within(command: &mut Command, limit: Duration) -> Result<ExitStatus, String> 
 /// do not have is new, also on a line that did not change. The second value names each file that is
 /// or holds a key store: it is encrypted, so its name is all that there is to find.
 fn copy_changes(
-    root: &Path,
+    (root, tree): (&Path, Option<&str>),
     (added, earlier): (&Added, &[Earlier]),
     folder: &Path,
 ) -> Result<(Vec<File>, Places), String> {
@@ -886,9 +892,19 @@ fn copy_changes(
     let mut files = Vec::new();
     let mut own = Places::new();
     let mut shared = UNPACKED_BYTES;
+    let held = tree.map(|tree| git::Held::of(root, tree)).transpose();
+    let held = held.map_err(|error| error.0)?;
     let now = changed.into_iter().map(|(path, lines)| {
         let content = fs::read(root.join(path))
             .map_err(|error| format!("the changed file {path} cannot be read: {error}"))?;
+        // A file can change and come back before the end of the run, and only these bytes are scanned.
+        if let Some(held) = &held
+            && !held.is_same(path, &content).map_err(|error| error.0)?
+        {
+            return Err(format!(
+                "{path} changed while the secret check read it. Next step: run the check again"
+            ));
+        }
         Ok::<_, String>((path, None, content, lines, Arc::default()))
     });
     let earlier = earlier.iter().map(|one| {
