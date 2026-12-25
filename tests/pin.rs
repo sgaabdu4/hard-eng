@@ -571,7 +571,11 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
     )?;
     project.installed()?;
     let text = project.read(WORKFLOW)?;
-    assert!(!text.contains("@BASE@") && !text.contains("@PACKAGES@"));
+    assert!(
+        !["@BASE@", "@PACKAGES@", "@SCRIPTS@"]
+            .iter()
+            .any(|left| text.contains(left))
+    );
     let written: Value = yaml_serde::from_str(&text)?;
     let ours: Value = yaml_serde::from_str(&fs::read_to_string(WORKFLOW)?)?;
     let branch = written.pointer("/on/push/branches/0");
@@ -1122,6 +1126,35 @@ fn the_flutter_step_takes_only_a_listed_archive_with_its_checksum() -> Tested {
 }
 
 #[test]
+fn the_hosted_check_runs_the_build_and_the_browser_tests_with_the_variables_of_the_project()
+-> Tested {
+    let project = Project::new("pin-scripts")?;
+    let named = ", \"prepare\": [\"bun run one\"], \"prepare_variables\": [\"API_URL\"]";
+    write(&project.root, "hard-eng.json", &settings(named))?;
+
+    fs::remove_file(project.root.join("package.json"))?;
+    project.installed()?;
+    assert!(!project.read(WORKFLOW)?.contains("hard-eng scripts"));
+    write(&project.root, "package.json", "{\"name\": \"one\"}\n")?;
+    project.installed()?;
+    let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    let steps = written.pointer("/jobs/check/steps");
+    let steps = steps.and_then(Value::as_array).ok_or("no steps")?;
+    let at = |name: &str| steps.iter().position(|step| step["name"] == name);
+    let scripts = at("Run the build and the browser tests of the project").ok_or("no step")?;
+    assert!(at("Run the command") < Some(scripts) && Some(scripts) < at("Keep the records"));
+    let step = steps.get(scripts).ok_or("no step")?;
+    assert_eq!(step["env"]["API_URL"], "${{ vars.API_URL }}");
+    assert_eq!(
+        step["run"],
+        "test \"$COMMAND\" != check || .he/hard-eng scripts --base \"$BASE_SHA\""
+    );
+    let stage = written.pointer("/jobs/stage/steps").ok_or("no stage")?;
+    assert!(!stage.to_string().contains("hard-eng scripts"));
+    Ok(())
+}
+
+#[test]
 fn each_prepare_step_gets_the_repository_variables_that_the_project_names() -> Tested {
     let project = Project::new("pin-variables")?;
     let prepare = ", \"prepare\": [\"bun run one\", \"bun run two\"]";
@@ -1143,7 +1176,8 @@ fn each_prepare_step_gets_the_repository_variables_that_the_project_names() -> T
             assert_eq!(step["env"], wanted, "{job}");
         }
         let text = serde_json::to_string(steps)?;
-        assert_eq!(text.matches("vars.API_URL").count(), 2, "{job}: {text}");
+        let count = if job == "stage" { 2 } else { 3 };
+        assert_eq!(text.matches("vars.API_URL").count(), count, "{job}: {text}");
     }
     for (names, why) in [
         ("\"api\"", "prepare_variables holds \"api\""),
@@ -1160,7 +1194,12 @@ fn each_prepare_step_gets_the_repository_variables_that_the_project_names() -> T
     }
     let alone = ", \"prepare_variables\": [\"API_URL\"]";
     write(&project.root, "hard-eng.json", &settings(alone))?;
-    project.refused("prepare_variables needs commands in prepare")?;
+    project.installed()?;
+    assert!(
+        project
+            .read(WORKFLOW)?
+            .contains("API_URL: ${{ vars.API_URL }}")
+    );
     Ok(())
 }
 

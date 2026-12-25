@@ -160,6 +160,8 @@ mod other_languages;
 mod owed;
 #[path = "../own_rules.rs"]
 mod own_rules;
+#[path = "../own_scripts.rs"]
+mod own_scripts;
 #[path = "../packages.rs"]
 mod packages;
 #[path = "../pin.rs"]

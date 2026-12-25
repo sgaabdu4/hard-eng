@@ -29,6 +29,7 @@
 10 design_styles
 8 design_own
 8 batch
+6 own_scripts
 8 pin
 6 dead_code
 6 one_package
