@@ -564,3 +564,69 @@ fn the_path_of_the_file_with_values_is_not_taken_for_the_script() -> Tested {
     ];
     judged_by_the_change(&root, &runs)
 }
+
+/// The shell reads the file for one word of the call, so the program gets its values.
+#[test]
+fn an_address_that_the_call_itself_reads_from_the_production_file_counts() -> Tested {
+    let root = workspace("live-read-in-call")?;
+    let address = "$(grep DATABASE_URL .env.production | cut -d= -f2-)";
+    let filled = |commands: &[&str]| -> Vec<String> {
+        let all = commands.iter();
+        all.map(|command| command.replace("@", address)).collect()
+    };
+    let runs = filled(&[
+        "psql \"@\" -f scripts/fix.sql",
+        "psql -f scripts/fix.sql @",
+        "psql -d \"@\" -f scripts/fix.sql",
+        "psql --dbname=\"@\" -f scripts/fix.sql",
+        "psql \"@\" < scripts/fix.sql",
+        "cat scripts/fix.sql | psql \"@\"",
+        "psql \"`cat .env.production`\" -f scripts/fix.sql",
+        "psql \"$(< .env.production)\" -f scripts/fix.sql",
+        "timeout 60 psql \"@\" -f scripts/fix.sql",
+        "bun scripts/fix.ts \"@\"",
+    ]);
+    let runs: Vec<&str> = runs.iter().map(String::as_str).collect();
+    judged_by_the_change(&root, &runs)?;
+    let texts = filled(&[
+        "psql \"@\" -c 'delete from a'",
+        "mongosh \"@\" --eval 'db.a.deleteMany({})'",
+        "mysql -p\"@\" app -e 'delete from a'",
+    ]);
+    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+    judge(&root, &texts, Some("stands in the command"))?;
+    let other = filled(&[
+        "psql \"@\" -c 'select 1'",
+        "echo \"@\"",
+        "psql \"$URL\" -f scripts/env-production.sql",
+        "psql \"$URL\" -c \"delete from a where name = '.env.production'\"",
+        "psql \"$(grep DATABASE_URL .env.staging)\" -f scripts/fix.sql",
+        "echo '@'; psql \"$URL\" -f scripts/fix.sql",
+    ]);
+    let other: Vec<&str> = other.iter().map(String::as_str).collect();
+    judge(&root, &other, None)
+}
+
+/// A build with public values in a file that the base branch holds.
+#[test]
+fn a_production_file_that_the_base_holds_gives_bun_no_live_values() -> Tested {
+    let root = project("live-mode-merged")?;
+    let runs = ["NODE_ENV=production bun scripts/fix.ts", "npm run fix-mode"];
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "work"])?;
+    judge(&root, &runs, Some("not on `origin/develop`"))?;
+    git(&root, &["add", "-f", ".env.production"])?;
+    git(&root, &["commit", "-q", "-m", "values"])?;
+    judge(&root, &runs, Some("not on `origin/develop`"))?;
+    let base = "refs/remotes/origin/develop";
+    git(&root, &["update-ref", base, "HEAD"])?;
+    git(&root, &["commit", "-q", "--allow-empty", "-m", "more"])?;
+    judge(&root, &runs, None)?;
+    let named = "bun --env-file=.env.production scripts/fix.ts";
+    judge(&root, &[named], Some("not on `origin/develop`"))?;
+    // An edit that no commit holds can be a live address.
+    support::write(&root, ".env.production", "URL=y\n")?;
+    judge(&root, &runs, Some("uses the production values"))?;
+    git(&root, &["checkout", "-q", "--", ".env.production"])?;
+    support::write(&root, ".env.production.local", "URL=y\n")?;
+    judge(&root, &runs, Some("`.env.production.local`"))
+}
