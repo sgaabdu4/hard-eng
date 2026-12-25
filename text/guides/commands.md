@@ -6,6 +6,7 @@ While you work:
 - `hard-eng check --base <commit>`: at turn end: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell. JavaScript, TypeScript, Python, Dart, but no packages of Python and Dart and no dead code of Python. Design: screens in hard-eng.json. A workspace needs installed packages and a tsconfig.json in each TypeScript package reached.
 - `hard-eng verify --base <commit>`: runs the tests that the change reaches (JavaScript, TypeScript, Python, Dart); names untested changed lines and what it cannot run. A workspace needs installed packages.
 - `hard-eng faults --base <commit>`: in a workspace: plants small faults in changed JavaScript and TypeScript lines, names each that no test notices.
+- `hard-eng scripts --base <commit>`: slow: the project's build and browser scripts.
 - `hard-eng format --base <commit>`: formats the changed JavaScript, TypeScript, Python and Dart files.
 - `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges the criteria file; `plan` its form, `verify` its tests.
 - `hard-eng service --base <commit> --file <criteria> --row <id>`: runs a row's script against the real service.
@@ -14,9 +15,9 @@ While you work:
 - `hard-eng eval --base <commit>|--feature <name>`: judges, or measures with `--marks <file>`, the record of an AI feature.
 
 Screens:
-- `hard-eng apps --base <commit> --start <words> -- <program>`: runs a program with base and change started side by side.
+- `hard-eng apps --base <commit> --start <words> -- <program>`: runs a program with base and change side by side.
 - `hard-eng screen --base <address> --head <address> --route <path> --width <pixels>`: captures and measures both.
-- `hard-eng parts <job>`: the parts and templates that fit a job in plain words.
+- `hard-eng parts <job>`: parts and templates for a job in plain words.
 
 Questions and answers:
 - `hard-eng ask < <record>`: stores a question and prints it. The record is JSON: `act`, `scope`, `question`, `options` (with `label` and `consequence`), `recommended` (from 1) and `kind`, `act` or `choice`. In an act, option 1 starts with "Yes". Only the person can answer.
@@ -29,8 +30,8 @@ Failures that came again:
 
 Shipping:
 - `hard-eng review --base <commit>`: in any Git repository: prints a brief for a separate reviewer. `--reply <file>` stores the answer, `--decline <point> --reason <text>` closes a wrong point.
-- `hard-eng fold --base <commit>`: in any Git repository: joins neighbouring commits of a long branch.
-- `hard-eng request write|check --base <branch> [--file <body>]`: `write` prints a body for the pull request, `check` names the faults of one.
+- `hard-eng fold --base <commit>`: in any Git repository: joins commits of a long branch.
+- `hard-eng request write|check --base <branch> [--file <body>]`: `write` prints a request body, `check` judges one.
 - `hard-eng request closes <pull request address>`: prints the closing lines of a release.
 - `hard-eng decide --repo <owner>/<name> --pr <number>`: says what the merge still lacks.
 - `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`: merges when decide allows it. Methods: rebase, merge, squash.
@@ -49,7 +50,7 @@ The project:
 - `hard-eng setup`: once, makes a project fit for the checks.
 - `hard-eng whole`: judges all files.
 - `hard-eng tools install`: gets the pinned tools. `hard-eng tools path <name>`: its place
-- `hard-eng packages refresh`: gets the list of known package faults.
+- `hard-eng packages refresh`: gets the known package faults.
 - `hard-eng push <remote> <url>`: only the Git hook runs it.
 
 For CI and scripts, as JSON:

@@ -1,7 +1,6 @@
 //! The scripts of the project that prove more than its tests do. They are slow, so the hosted run starts them.
 
 use crate::graph::{self, ONE_PACKAGE};
-use crate::jobs;
 use crate::verify::Tools;
 use crate::work::{self, CheckError, Options, Summary, TEST_ENV};
 use serde_json::Value;
@@ -18,20 +17,40 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
     let root = &options.root;
     let loaded = work::load(root, &options.base)?;
     let touched = loaded.pick.packages();
-    let touched: BTreeSet<String> = touched.into_iter().map(str::to_owned).collect();
+    let mut touched: BTreeSet<String> = touched.into_iter().map(str::to_owned).collect();
     // A package can load what the build of another one makes.
     let built = graph::with_dependencies(root, &touched).unwrap_or_else(|_| touched.clone());
+    let mut built = built;
+    // The graph leaves out the top folder of a project with workspaces, and its scripts can start anything.
+    if !loaded.changes.is_empty() {
+        touched.insert(ONE_PACKAGE.to_owned());
+        built.insert(ONE_PACKAGE.to_owned());
+    }
+    let mut played = touched.clone();
+    if !loaded.changes.is_empty() {
+        let all = graph::packages(root).into_iter();
+        played.extend(all.filter(|dir| names_playwright(root, dir)));
+    }
     let bun = &options.tools.bun.path()?;
     let (mut ran, mut failed) = (Vec::new(), Vec::new());
     let mut has_browsers = false;
     for script in SCRIPTS {
-        let from = if script == BUILD { &built } else { &touched };
+        let is_test = script.starts_with("test:");
+        let from = match script {
+            BUILD => &built,
+            _ if is_test => &played,
+            _ => &touched,
+        };
         let has = |dir: &&String| has_script(root, dir, script);
         let owners: Vec<&String> = from.iter().filter(has).collect();
-        if script.starts_with("test:")
+        if is_test
             && !has_browsers
             && std::env::var_os("CI").is_some()
-            && let Some(dir) = owners.iter().find(|dir| uses_playwright(root, dir))
+            && let Some(dir) = owners.iter().find(|dir| {
+                [dir, ONE_PACKAGE]
+                    .iter()
+                    .any(|dir| names_playwright(root, dir))
+            })
         {
             has_browsers = true;
             let words = ["x", "playwright", "install", "--with-deps"];
@@ -71,7 +90,7 @@ pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
     Ok(Summary { passed, lines })
 }
 
-const SELF: &str = jobs::SCRIPTS_COMMAND;
+const SELF: &str = "scripts";
 
 /// A package stands after those that it depends on.
 fn in_order<'a>(root: &Path, dirs: &[&'a String]) -> Vec<&'a String> {
@@ -105,10 +124,7 @@ fn has_script(root: &Path, dir: &str, script: &str) -> bool {
     manifest.is_some_and(|manifest| manifest["scripts"][script].is_string())
 }
 
-fn uses_playwright(root: &Path, dir: &str) -> bool {
-    let named = [dir, ONE_PACKAGE].map(|dir| graph::dependencies(root, dir));
-    named
-        .iter()
-        .flatten()
-        .any(|name| PLAYWRIGHT.contains(&&**name))
+fn names_playwright(root: &Path, dir: &str) -> bool {
+    let named = graph::dependencies(root, dir);
+    named.iter().any(|name| PLAYWRIGHT.contains(&&**name))
 }
