@@ -1,8 +1,10 @@
+use super::before::leave_old;
 use super::{Files, Run, Told, Tools, agrees, is_in_pack, report, switch_offs, text_of};
 use crate::git;
 use crate::report::Location;
 use crate::work::{CheckError, has_modules_folder, path_args};
 use serde::Deserialize;
+use serde_json::Value;
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -235,21 +237,13 @@ fn callers(run: &Run<'_>, gone: &[&String], judged: &BTreeSet<&String>) -> Vec<S
         .collect()
 }
 
-pub(super) fn judge(
+/// The findings of the scripts in `all`. Each one is told when `own` holds it, and for another one only a lost file is.
+fn found(
     run: &Run<'_>,
-    files: &Files,
-    tools: &mut Tools<'_, '_>,
-) -> Result<Told, CheckError> {
-    let (own, gone): (Vec<&String>, Vec<&String>) = files
-        .judged
-        .iter()
-        .partition(|path| git::is_project_file(run.root, path));
-    let own: BTreeSet<&String> = own.into_iter().collect();
-    let callers = callers(run, &gone, &own);
-    let all: Vec<String> = own.iter().copied().cloned().chain(callers).collect();
-    if all.is_empty() {
-        return Ok(Told::default());
-    }
+    tools: &Tools<'_, '_>,
+    all: &[String],
+    (own, gone): (&BTreeSet<&String>, &[&String]),
+) -> Result<Result<(Vec<Location>, Value), String>, CheckError> {
     let mut command = tools.command(TOOL, run.root)?;
     command
         .args([
@@ -258,14 +252,14 @@ pub(super) fn judge(
             "--source-path=SCRIPTDIR",
             "--format=json1",
         ])
-        .args(path_args(&all));
+        .args(path_args(all));
     let output = tools.output(TOOL, command)?;
     let (found, raw) = match report::<Report>(TOOL, &output, &[0, 1]) {
         Ok(read) => read,
-        Err(why) => return Ok(Told::fault(why)),
+        Err(why) => return Ok(Err(why)),
     };
     if let Err(why) = agrees(TOOL, &output, found.comments.len()) {
-        return Ok(Told::fault(why));
+        return Ok(Err(why));
     }
     let is_gone = |named: &str| gone.iter().any(|path| ends_with(path, named));
     let mut findings = Vec::new();
@@ -287,10 +281,40 @@ pub(super) fn judge(
             });
         }
     }
-    findings.extend(switch_offs::added_in_shell(run, files)?);
-    Ok(Told {
+    Ok(Ok((findings, raw)))
+}
+
+pub(super) fn judge(
+    run: &Run<'_>,
+    files: &Files,
+    tools: &mut Tools<'_, '_>,
+) -> Result<Told, CheckError> {
+    let (own, gone): (Vec<&String>, Vec<&String>) = files
+        .judged
+        .iter()
+        .partition(|path| git::is_project_file(run.root, path));
+    let own: BTreeSet<&String> = own.into_iter().collect();
+    let callers = callers(run, &gone, &own);
+    let all: Vec<String> = own.iter().copied().cloned().chain(callers).collect();
+    if all.is_empty() {
+        return Ok(Told::default());
+    }
+    let (findings, raw) = match found(run, tools, &all, (&own, &gone))? {
+        Ok(read) => read,
+        Err(why) => return Ok(Told::fault(why)),
+    };
+    let mut told = Told {
         findings,
         reports: vec![raw],
         ..Told::default()
-    })
+    };
+    leave_old(run, &mut told, |run, before| {
+        let all = before.paths();
+        let own = all.iter().collect();
+        let found = found(&before.run(run), tools, &all, (&own, &[]))?;
+        Ok(found.map(|(findings, _)| findings).unwrap_or_default())
+    })?;
+    told.findings
+        .extend(switch_offs::added_in_shell(run, files)?);
+    Ok(told)
 }

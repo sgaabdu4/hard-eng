@@ -1522,7 +1522,7 @@ pub fn format(options: &Options) -> Result<Summary, CheckError> {
         summary.passed &= dart.passed;
         summary.lines.extend(dart.lines);
     }
-    if let Some(told) = languages::format(&loaded.root, &loaded.changes)? {
+    if let Some(told) = languages::format(&loaded)? {
         summary.passed &= told.is_ok();
         summary.lines.push(told.unwrap_or_else(|said| said));
     }
