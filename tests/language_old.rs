@@ -556,6 +556,12 @@ fn a_list_of_packages_of_another_language_changes_no_package_of_python() -> Test
                 "{{\"lockfileVersion\": 1, \"workspaces\": {{\"\": {{\"name\": \"{name}\"}}}}, \"packages\": {{}}}}\n"
             );
         }
+        if file.ends_with("Pipfile.lock") {
+            return format!("{{\"_meta\": {{\"name\": \"{name}\"}}}}\n");
+        }
+        if file.ends_with("pubspec.lock") {
+            return format!("packages: {{}}\nsdks:\n  dart: \"{name}\"\n");
+        }
         format!("name = \"{name}\"\n")
     };
     for file in others.iter().chain(&own) {
