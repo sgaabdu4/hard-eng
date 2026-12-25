@@ -17,8 +17,6 @@ use std::path::{Path, PathBuf};
 
 /// The act of a yes that stands in for a review. Its scope is the tree of the head commit.
 const WITHOUT_REVIEW: &str = "merge-without-review";
-/// The same for a big change that has no plan.
-const WITHOUT_PLAN: &str = "merge-without-plan";
 /// The same for the evals of the AI features that the change touches.
 const WITHOUT_EVAL: &str = "merge-without-eval";
 
@@ -70,18 +68,10 @@ pub(crate) fn settle(
         1 => "Proof: 1 criteria file of this change is verified.".into(),
         many => format!("Proof: {many} criteria files of this change are verified."),
     };
-    if let Some(why) = plan_owed::missing(
-        root,
-        (&start, head),
-        git::edits_between(root, &start, head)?,
-    )? {
-        match place.waived(WITHOUT_PLAN)? {
-            Some(words) => settled.proof.push_str(&format!(" Plan: none; {words}.")),
-            None => {
-                let next = plan_owed::NEXT.into();
-                settled.unsettled.push(Reason::PlanMissing { why, next });
-            }
-        }
+    let edits = git::edits_between(root, &start, head)?;
+    if let Some(why) = plan_owed::missing(root, (&start, head), edits)? {
+        let next = plan_owed::NEXT.into();
+        settled.unsettled.push(Reason::PlanMissing { why, next });
     }
     for line in taken_proofs::lines(root, &start, head)? {
         settled.proof.push_str(&format!(" {line}."));

@@ -11,9 +11,7 @@ use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
 use crate::tools::{self, sha256_hex};
 use crate::work::{self, CheckError, Summary, io};
-use crate::{
-    cli, forms, hook, owed, plain, plan_owed, project, secrets, signed, stored_proof,
-};
+use crate::{cli, forms, hook, owed, plain, plan_owed, project, secrets, signed, stored_proof};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
