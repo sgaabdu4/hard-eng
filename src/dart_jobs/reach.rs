@@ -273,7 +273,9 @@ impl<'a> Near<'a> {
     pub(super) fn changing_the_process(&self, root: &Path) -> BTreeSet<&'a String> {
         let changes = |file: &str| {
             let text = git::read_project_file(root, file).unwrap_or_default();
-            let text = String::from_utf8_lossy(&text);
+            let Ok(text) = std::str::from_utf8(&text) else {
+                return true;
+            };
             let sets_folder = text.split("Directory.current").skip(1).any(|rest| {
                 let rest = rest.trim_start();
                 rest.starts_with('=') && !rest.starts_with("==")

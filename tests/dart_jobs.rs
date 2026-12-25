@@ -1137,6 +1137,49 @@ fn a_run_that_starts_no_test_says_what_the_tool_wrote() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_test_process_that_dart_loses_is_started_again_one_time() -> Fine {
+    let project = Project::new("dart-jobs-lost", APP, &[("lib/a.dart", CODE)])?;
+    project.tests("project", "test/a_test.dart", true, COVERED)?;
+    let dart = project.root.with_file_name("sdk/bin/dart");
+    let lost = |error: &str, times: &str| {
+        let report = [
+            r#"{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":1,"type":"start","time":0}"#,
+            r#"{"count":1,"time":1,"type":"allSuites"}"#,
+            r#"{"suite":{"id":1,"platform":"vm","path":"test/a_test.dart"},"type":"suite","time":0}"#,
+            r#"{"test":{"id":2,"name":"loading test/a_test.dart","suiteID":1,"groupIDs":[],"line":null,"column":null,"url":null},"type":"testStart","time":0}"#,
+            &format!(
+                r#"{{"testID":2,"error":"Failed to load \"test/a_test.dart\": {error}","stackTrace":"","isFailure":false,"type":"error","time":2}}"#
+            ),
+            r#"{"testID":2,"result":"error","skipped":false,"hidden":false,"retried":false,"type":"testDone","time":2}"#,
+            r#"{"success":false,"type":"done","time":3}"#,
+        ];
+        write(&project.home(), "lost", &(report.join("\n") + "\n"))?;
+        let script = format!(
+            r#"if [ "$2" = test ] && {times}; then
+  echo lost >> "$HOME/starts"
+  for word in "$@"; do case "$word" in --file-reporter=json:*) cat "$HOME/lost" > "${{word#*json:}}" ;; esac; done
+  exit 1
+fi
+"#
+        );
+        dart_sdk::dart(&dart, &(script + SDK))
+    };
+    let gone =
+        "Connection closed before full header was received, uri = http://127.0.0.1:39159/a=/ws";
+    lost(gone, "true")?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("test/a_test.dart cannot be loaded"), "{said}");
+    assert_eq!(project.starts()?, ["lost", "lost"]);
+    lost("Compilation failed", "true")?;
+    project.run("verify", 1)?;
+    assert_eq!(project.starts()?, ["lost"]);
+    lost(gone, "mkdir \"$HOME/first\" 2> /dev/null")?;
+    project.run("verify", 0)?;
+    assert_eq!(project.starts()?, ["lost", "test project"]);
+    Ok(())
+}
+
 const REACHED: &str = "SF:lib/a.dart\nDA:1,1\nDA:2,1\nend_of_record\nSF:lib/b.dart\nDA:3,1\nend_of_record\nSF:lib/lonely.dart\nDA:1,1\nDA:2,1\nend_of_record\n";
 /// `a_test` names `a.dart` through two files, `b_test` has nothing to do with it, and `io_test` can read any file.
 const LINKED: Named = &[
