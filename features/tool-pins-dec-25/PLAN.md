@@ -1,6 +1,6 @@
 # Tool pins: move Biome, Deno and Supabase CLI, and repair four tests that fail on macOS
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -57,12 +57,12 @@ N/A — no screen; the change is tool versions, one reference line, one search f
 
 ## Verification
 
-Result: Pending
-Evidence: Pending
+Result: Passed
+Evidence: macOS, Python 3.15, git 2.56.1. `tool-pins` on the branch (with a GitHub token) exits 0, 36 checked, Semgrep and `mcp-server-appwrite` held. The new tools run here: `bun x supabase@3.8.0 --version` printed 3.8.0, `bun x @biomejs/biome@2.6.12 --version` printed 2.6.12, and mise installed Deno 2.9.10, which printed its version. The 150 test files that read the pins: 7,092 passed and the 4 macOS faults failed; the same 4 fail on develop 17995035a4. Capture fix: old and new `named_in` gave the same result on 36 inputs from this repository's file names (1 to 400 words each, 1,054 named files), each input under the old size limit. The regression test fails on the commit before the fix and passes after it. Each of the three test setups fails when the code it guards is taken out (`surrogateescape` in `commit_hashes`, the UnicodeDecodeError branch of `production_refusal`, the `repo_file` lookup of `full_ordered_rows`) and passes with it back. The 44 test files of the capture check, the guarded checks, the plan order checks, the local stack pins and the pin table: 2,086 passed; the regression test file: 1 passed. `hot-paths .hooks/capture_fresh.py`: 0 findings. Hook measure (`hook_work.py` against develop 17995035a4, on heads with the final hook code): on an installed project, session, guard and guard-sibling read counts head <= base: yes, and stop and pre-push gave no verdict, because that project's head equals its base branch; on the standard case, stop and pre-push read counts head <= base: yes. `check --base origin/develop` before the fixes: 20 gates passed, and the plan was the only fault. Independent review: clean in both rounds (agy, on the pin move and then on the macOS repairs); the Codex reviewer stopped after 5 to 8 s in each round.
 E2E: N/A — no user journey; the real tool runs of the full check cover the change.
 Real service: N/A — no outside service called but the public release lists that the pin check reads.
 AI calls: N/A — no AI call.
-Retro: Pending
+Retro: (1) Three tool pins trailed their newest releases → None — an upstream release; the daily job moves pins. (2) The first check and two review starts stopped on the plan: no plan for the reference line, then an acceptance line without test names → None — `check` caught both locally, before any push. (3) Four tests failed on macOS and passed CI, because the test shards run on Linux → `tests/test_capture_search_limit.py::test_a_word_list_past_the_macos_pattern_limit_keeps_the_carry` gives the macOS pattern limit to every system; the three setups now hold their names in Git only, so they run the same steps everywhere. (4) The types gate refused the new test's argument type → None — the static check caught it before push. (5) The plan named the test run as a second source, so the check asked for a second reader → None — the run is this task's own evidence and now sits in Baseline.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
