@@ -1211,3 +1211,137 @@ fn a_file_of_install_that_git_ignores_is_written_and_named() -> Tested {
     assert!(!said(&out).contains("Git ignores"), "{}", said(&out));
     Ok(())
 }
+
+const HOOK: &str = ".git/hooks/pre-push";
+const TRACKED_HOOK: &str = ".githooks/pre-push";
+const MARK: &str = "# hard-eng pre-push";
+
+impl Project {
+    /// What the program answers an agent client.
+    fn hook(&self, event: &str, more: &Value) -> Result<String, Box<dyn Error>> {
+        let mut input = serde_json::json!({
+            "session_id": "one",
+            "transcript_path": "/transcripts/abc123.jsonl",
+            "cwd": self.root,
+            "hook_event_name": event,
+        });
+        for (key, value) in more.as_object().ok_or("no object")? {
+            input[key] = value.clone();
+        }
+        let mut child = self
+            .command(PROGRAM)
+            .arg("hook")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stdin = child.stdin.take().ok_or("no stdin")?;
+        stdin.write_all(input.to_string().as_bytes())?;
+        drop(stdin);
+        Ok(said(&child.wait_with_output()?))
+    }
+
+    fn session_start(&self) -> Result<String, Box<dyn Error>> {
+        self.hook("SessionStart", &serde_json::json!({ "source": "startup" }))
+    }
+
+    fn guard(&self, command: &str) -> Result<String, Box<dyn Error>> {
+        self.hook(
+            "PreToolUse",
+            &serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": command } }),
+        )
+    }
+
+    /// A clone that has the commit of install, and no hook of its own yet.
+    fn cloned(name: &str) -> Result<Project, Box<dyn Error>> {
+        let project = Project::new(name)?;
+        project.installed()?;
+        project.git(&["add", "-A"])?;
+        project.git(&["commit", "-q", "-m", "Hard Eng"])?;
+        fs::remove_file(project.root.join(HOOK))?;
+        Ok(project)
+    }
+}
+
+#[test]
+fn a_fresh_clone_gets_its_push_check_from_the_program_itself() -> Tested {
+    let project = Project::cloned("pin-clone")?;
+    let told = project.session_start()?;
+    assert!(told.contains("wrote .git/hooks/pre-push"), "{told}");
+    assert!(project.read(HOOK)?.contains(MARK));
+    let told = project.session_start()?;
+    assert!(!told.contains("pre-push"), "{told}");
+
+    fs::remove_file(project.root.join(HOOK))?;
+    assert_eq!(project.guard("git status")?, "");
+    assert!(!project.root.join(HOOK).exists(), "only a push needs it");
+    assert_eq!(project.guard("git push -u origin change")?, "");
+    assert!(project.read(HOOK)?.contains(MARK));
+
+    for command in ["check", "verify", "setup"] {
+        fs::remove_file(project.root.join(HOOK))?;
+        let mut asked = project.command(PROGRAM);
+        asked.arg(command);
+        if command != "setup" {
+            asked.args(["--base", "HEAD"]);
+        }
+        let out = asked.output()?;
+        assert!(project.root.join(HOOK).exists(), "{command}: {}", said(&out));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_without_the_pinned_program_gets_no_hook_from_a_check() -> Tested {
+    let project = Project::cloned("pin-clone-none")?;
+    fs::remove_file(project.root.join(LAUNCHER))?;
+    let told = project.session_start()?;
+    assert!(told.contains("a push is not checked"), "{told}");
+    project
+        .command(PROGRAM)
+        .args(["check", "--base", "HEAD"])
+        .output()?;
+    assert!(!project.root.join(HOOK).exists());
+    Ok(())
+}
+
+#[test]
+fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
+    let project = Project::cloned("pin-clone-own")?;
+    let own = "#!/bin/sh\necho own\n";
+    write(&project.root, HOOK, own)?;
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(project.root.join(HOOK), mode)?;
+    let told = project.guard("git push origin change")?;
+    for part in ["\"deny\"", "pre-push hook of your own", "Next step: "] {
+        assert!(told.contains(part), "{told}");
+    }
+    assert_eq!(project.guard("git push origin change --dry-run")?, "");
+    assert_eq!(project.read(HOOK)?, own);
+    Ok(())
+}
+
+#[test]
+fn install_also_writes_the_hook_into_the_hooks_folder_that_the_project_tracks() -> Tested {
+    let project = Project::new("pin-clone-folder")?;
+    write(&project.root, ".githooks/post-checkout", "#!/bin/sh\n")?;
+    project.git(&["add", "-A"])?;
+    let told = project.installed()?;
+    assert!(told.contains("Commit .githooks/pre-push"), "{told}");
+    assert!(project.read(HOOK)?.contains(MARK));
+    assert!(project.read(TRACKED_HOOK)?.contains(MARK));
+    let mode = fs::metadata(project.root.join(TRACKED_HOOK))?.permissions();
+    assert_eq!(mode.mode() & 0o111, 0o111);
+
+    // The packages of the project point Git at that folder, after a clone that lost the file.
+    fs::remove_file(project.root.join(TRACKED_HOOK))?;
+    project.git(&["config", "core.hooksPath", ".githooks"])?;
+    let mut check = project.command(PROGRAM);
+    let out = check.args(["check", "--base", "HEAD"]).output()?;
+    assert!(!project.root.join(TRACKED_HOOK).exists());
+    assert!(said(&out).contains("a push is not checked"), "{}", said(&out));
+    let told = project.session_start()?;
+    assert!(told.contains("Commit .githooks/pre-push"), "{told}");
+    assert!(project.read(TRACKED_HOOK)?.contains(MARK));
+    Ok(())
+}
