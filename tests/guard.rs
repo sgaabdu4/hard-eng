@@ -2237,6 +2237,61 @@ fn a_kill_of_the_children_of_the_first_process_is_refused_with_a_true_reason() -
 }
 
 #[test]
+fn a_kill_by_number_that_reaches_other_agents_is_refused() -> Tested {
+    let mut rows = all(
+        &[
+            "pkill --inverse -P 123",
+            "pkill --in -P 123",
+            "pkill -P 123 --inverse",
+            "kill $(pgrep -v -P $$)",
+            "kill $(pgrep -vP $$)",
+            "kill $(pgrep --inverse -P $$)",
+            "kill $(pgrep -v node)",
+            "pgrep -v -P $$ | xargs kill",
+            "PID=$(pgrep -v -P $$); kill $PID",
+            "pkill -P $(pgrep -v -P $$)",
+        ],
+        Some("picks every process but the ones that it names"),
+    );
+    rows.extend(all(
+        &[
+            "pkill -P $(pgrep node)",
+            "pkill -P$(pgrep node)",
+            "pkill --parent=$(pgrep -f vite)",
+            "pkill -9 -P \"$(pidof node)\"",
+            "pkill -P `pgrep node`",
+            "pkill -g $(pgrep node)",
+            "PID=$(pgrep node); pkill -P $PID",
+            "for p in $(pgrep node); do pkill -P $p; done",
+            "pgrep node | xargs pkill -P",
+            "pgrep node | xargs -I{} pkill -P {}",
+            "pgrep node | while read -r p; do pkill -P \"$p\"; done",
+            "pkill -P $(ps aux | grep vite | awk '{print $2}')",
+        ],
+        Some(KILL),
+    ));
+    rows.push(("pkill -P $(pgrep -P 1)", Some(ORPHAN)));
+    rows.extend(all(
+        &[
+            "pgrep -v -P $$",
+            "pgrep -v node | wc -l",
+            "pkill -P $(cat server.pid)",
+            "pkill -P $(lsof -ti:3000)",
+            "pkill -P $(pgrep -P $$)",
+            "bun dev & PID=$!; sleep 1; pkill -P $PID; kill $PID",
+            "pgrep -P $$ | xargs pkill -P",
+            "for p in $(pgrep -P $$); do pkill -P $p; kill $p; done",
+            "pkill -i -P 123 vite",
+            "pkill --ignore-case -P 123 vite",
+            "ps aux | grep vite; pkill -P 123",
+            "pkill -g $(ps -o pgid= $$ | tr -d ' ')",
+        ],
+        None,
+    ));
+    judge("kill-wide", &rows)
+}
+
+#[test]
 fn a_command_that_another_program_starts_is_judged_too() -> Tested {
     let mut rows = all(
         &[
