@@ -552,6 +552,7 @@ fn only_screens(
         base: &loaded.asked_base,
         changes: &loaded.changes,
         counts: true,
+        branch: None,
     };
     let look = Look::new(loaded, &tree, store);
     let ran = look
@@ -608,6 +609,7 @@ fn no_package(
         base: &loaded.asked_base,
         changes: &loaded.changes,
         counts: true,
+        branch: None,
     };
     let others = other_languages(options, loaded, (&tree, &dir), ledger)?;
     if !others.is_empty() && hasher.hash()? != tree {
@@ -1009,6 +1011,7 @@ fn verify_changed(
         base: &loaded.asked_base,
         changes: &loaded.changes,
         counts: true,
+        branch: None,
     };
     let refusal = match &reuse.disk {
         Ok(read) => {

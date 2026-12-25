@@ -21,7 +21,7 @@ use crate::signed;
 use crate::start;
 use crate::tools::sha256_hex;
 use crate::versions;
-use crate::work::{Found, Summary, Told};
+use crate::work::{Branch, Found, Summary, Told};
 use event::{Client, Event, Kind, Reply, Words};
 use state::{Last, Run, Slot, Subject};
 use std::fs;
@@ -38,7 +38,7 @@ const LIMIT: Duration = Duration::from_secs(10);
 /// The same when the change has Dart code: the analyzer alone needs about ten seconds in a big app.
 pub(crate) const DART_LIMIT: Duration = Duration::from_secs(20);
 
-type Check = fn(PathBuf, String, Found) -> Result<Summary, String>;
+type Check = fn(PathBuf, String, Found, Option<Branch>) -> Result<Summary, String>;
 
 pub fn command(check: Check) -> ExitCode {
     let mut text = String::new();
@@ -761,6 +761,8 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         whole: &merge_base,
         tree: &tree,
     };
+    let is_later_part = base != merge_base;
+    let branch = is_later_part.then(|| subject.branch(&merge_base)).flatten();
     let mut earlier = None;
     let judged = subject.judged(|run| {
         earlier = run.as_ref().and_then(Run::stopped);
@@ -768,7 +770,8 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
             return Err(String::new());
         }
         *progress.run.lock().unwrap_or_else(PoisonError::into_inner) = run;
-        check(root.clone(), base.clone(), progress.found.clone())
+        let found = progress.found.clone();
+        check(root.clone(), base.clone(), found, branch.clone())
     });
     if let Some(found) = earlier {
         let what = "did not finish in time at an earlier turn end with these files, so it was not started again";

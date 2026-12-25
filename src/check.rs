@@ -917,6 +917,7 @@ fn attempt(
             state.keep(store);
         }
     }
+    let branch = ledger.branch.clone();
     for (mut job, hit, entry) in finished {
         if !KEYED.contains(&job.name)
             && let Ok(disk) = context.disk()
@@ -941,7 +942,11 @@ fn attempt(
                 path: git::shown(&job.evidence),
                 key: job.inputs.clone(),
             };
-            work::write_record_with(&context.stamp(refusal.is_none()), &job, evidence)?
+            work::write_record_with(
+                &context.stamp(refusal.is_none(), branch.as_ref()),
+                &job,
+                evidence,
+            )?
         } else {
             if let (Some(entry), None, None) = (&entry, refusal, &unkept) {
                 context.save(&job, &entry.format, &compiled);
@@ -963,7 +968,7 @@ fn attempt(
             {
                 let _ = store.save_report(key, &report);
             }
-            write_record(&context.stamp(refusal.is_none()), &job)?
+            write_record(&context.stamp(refusal.is_none(), branch.as_ref()), &job)?
         };
         ledger.ran(&job, record);
         if let (Some(store), Some(entry)) = (store, entry)
@@ -1256,9 +1261,10 @@ impl Context<'_> {
         )
     }
 
-    fn stamp(&self, counts: bool) -> Stamp<'_> {
+    fn stamp<'a>(&'a self, counts: bool, branch: Option<&'a work::Branch>) -> Stamp<'a> {
         Stamp {
             counts,
+            branch,
             writer: &self.writer,
             dir: &self.dir,
             tree: &self.tree,
