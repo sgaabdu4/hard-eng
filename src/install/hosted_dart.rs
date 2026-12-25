@@ -1,0 +1,188 @@
+//! The steps that give the hosted machine the Dart or Flutter SDK and the packages of each Dart package.
+
+use super::pin::step;
+use super::{InstallError, failed};
+use crate::dart_jobs::{self, SECTIONS, is_below, read_manifest};
+use crate::flutter_version::Stated;
+use crate::git::{self, shell_word};
+use crate::graph;
+use crate::project::{self, Project, is_release};
+use std::collections::BTreeSet;
+use std::path::Path;
+use yaml_serde::Value;
+
+const LOCK: &str = "pubspec.lock";
+const GET: &str = "Get the Dart packages of the project";
+const FLUTTER: &str = r#"releases=https://storage.googleapis.com/flutter_infra_release/releases
+curl -fsSL --retry 3 -o "$RUNNER_TEMP/flutter-releases.json" "$releases/releases_linux.json"
+found=$(jq -r 'first(.releases[] | select(.version == "@VERSION@" and .channel == "stable" and (.dart_sdk_arch // "x64") == "x64")) | .sha256 + " " + .archive' "$RUNNER_TEMP/flutter-releases.json")
+if [ -z "$found" ]; then echo "Flutter @VERSION@ is no stable x64 release in $releases/releases_linux.json" >&2; exit 1; fi
+read -r sum archive <<<"$found"
+curl -fsSL --retry 3 -o "$RUNNER_TEMP/flutter.tar.xz" "$releases/$archive"
+echo "$sum  $RUNNER_TEMP/flutter.tar.xz" | sha256sum -c -
+tar --no-same-owner -xf "$RUNNER_TEMP/flutter.tar.xz" -C "$RUNNER_TEMP"
+echo "$RUNNER_TEMP/flutter/bin" >>"$GITHUB_PATH"
+"$RUNNER_TEMP/flutter/bin/flutter" --disable-analytics"#;
+const DART: &str = r#"release=https://storage.googleapis.com/dart-archive/channels/stable/release/@VERSION@/sdk
+zip=dartsdk-linux-x64-release.zip
+curl -fsSL --retry 3 -o "$RUNNER_TEMP/$zip" "$release/$zip"
+curl -fsSL --retry 3 -o "$RUNNER_TEMP/$zip.sha256sum" "$release/$zip.sha256sum"
+(cd "$RUNNER_TEMP" && sha256sum -c "$zip.sha256sum")
+unzip -q "$RUNNER_TEMP/$zip" -d "$RUNNER_TEMP"
+echo "$RUNNER_TEMP/dart-sdk/bin" >>"$GITHUB_PATH"
+"$RUNNER_TEMP/dart-sdk/bin/dart" --disable-analytics"#;
+
+/// Nothing for a project with no Dart package, or why the steps cannot be written.
+pub(super) fn steps(
+    root: &Path,
+    project: Option<&Project>,
+) -> Result<Result<String, String>, InstallError> {
+    let files: BTreeSet<String> = git::tree_files(root, ".")
+        .map_err(failed)?
+        .into_iter()
+        .collect();
+    let own = files
+        .iter()
+        .filter(|file| !file.split('/').any(|part| part == "build"));
+    let (packages, _) = dart_jobs::folders(own);
+    let mut gets = Vec::new();
+    let mut has_flutter = false;
+    for dir in dart_jobs::outermost(&packages) {
+        if dir.contains("${{") || dir.contains(char::is_control) {
+            return Ok(Err(format!(
+                "the folder {dir:?} of a Dart package cannot be written into a workflow. Next step: rename it"
+            )));
+        }
+        let is_flutter = match needs_flutter(root, &packages, dir) {
+            Ok(needs) => needs,
+            Err(why) => return Ok(Err(why)),
+        };
+        has_flutter |= is_flutter;
+        let tool = if is_flutter { "flutter" } else { "dart" };
+        let place = shell_word(Path::new(if dir.is_empty() { "." } else { dir }));
+        let is_locked = files.contains(&graph::join(dir, LOCK));
+        let enforce = if is_locked { " --enforce-lockfile" } else { "" };
+        gets.push(format!("(cd -- {place} && {tool} pub get{enforce})"));
+    }
+    if gets.is_empty() {
+        return Ok(Ok(String::new()));
+    }
+    let (name, text, version) = match chosen(root, project, has_flutter) {
+        Ok(chosen) => chosen,
+        Err(why) => return Ok(Err(why)),
+    };
+    let lines = text.lines().map(|line| line.replace("@VERSION@", &version));
+    let sdk = step(&format!("Install {name} {version}"), lines);
+    Ok(Ok(sdk + &step(GET, gets.into_iter())))
+}
+
+/// The SDK, the script that installs it and the one version that the project names.
+fn chosen(
+    root: &Path,
+    project: Option<&Project>,
+    has_flutter: bool,
+) -> Result<(&'static str, &'static str, String), String> {
+    let example = if has_flutter {
+        r#""flutter": "3.47.9""#
+    } else {
+        r#""dart": "3.13.1""#
+    };
+    let name_it = format!("name the version in {}: {example}", project::FILE);
+    let flutter = project.and_then(|project| project.flutter.clone());
+    let dart = project.and_then(|project| project.dart.clone());
+    if let (None, Some(version)) = (&flutter, dart) {
+        if has_flutter {
+            return Err(format!(
+                "a Dart package of the project needs the Flutter SDK, and {} names only dart. Next step: {name_it}, in place of dart",
+                project::FILE
+            ));
+        }
+        return Ok(("Dart", DART, version));
+    }
+    let Some(version) = flutter.or_else(|| stated_exactly(root)) else {
+        return Err(format!(
+            "no exact version of the SDK is named for its Dart packages. Next step: {name_it}"
+        ));
+    };
+    // The Dart jobs take no Flutter of another version than the one that the project states elsewhere.
+    match Stated::read(root).map_err(|error| error.0)? {
+        Some(stated) if !stated.fits(&version) => Err(format!(
+            "{} states Flutter {}, and the workflow would install {version}, so no Dart job would run there. Next step: name one version in both",
+            stated.file, stated.version
+        )),
+        _ => Ok(("Flutter", FLUTTER, version)),
+    }
+}
+
+/// An exact version of Flutter in `.fvmrc`, else in the manifest of the top folder.
+fn stated_exactly(root: &Path) -> Option<String> {
+    let fvm = git::read_project_file(root, ".fvmrc")
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|value| value.get("flutter")?.as_str().map(str::to_owned));
+    let manifest = git::read_project_file(root, "pubspec.yaml")
+        .and_then(|bytes| yaml_serde::from_slice::<Value>(&bytes).ok())
+        .and_then(|spec| {
+            let stated = spec.get("environment")?.get("flutter")?;
+            stated.as_str().map(str::to_owned)
+        });
+    [fvm, manifest]
+        .into_iter()
+        .flatten()
+        .find(|version| is_release(version))
+}
+
+/// Whether `pub get` in this folder needs the Flutter SDK: by its lock file, or by a manifest of its own,
+/// of a package below it, such as a member of its workspace, or of one that it takes by a path.
+fn needs_flutter(root: &Path, packages: &BTreeSet<String>, start: &str) -> Result<bool, String> {
+    let yaml = |dir: &str, name: &str| {
+        git::read_project_file(root, &graph::join(dir, name))
+            .and_then(|bytes| yaml_serde::from_slice::<Value>(&bytes).ok())
+    };
+    let is_locked_to_it = yaml(start, LOCK).is_some_and(|lock| {
+        let sdks = lock.get("sdks");
+        sdks.and_then(|sdks| sdks.get("flutter")).is_some()
+    });
+    read_manifest(root, start).map_err(|error| error.0.trim_end_matches('.').to_owned())?;
+    let below = packages.iter().filter(|dir| is_below(start, dir));
+    let mut pending: Vec<String> = below.cloned().collect();
+    let mut seen = BTreeSet::new();
+    let mut found = is_locked_to_it;
+    while let Some(dir) = pending.pop() {
+        if !seen.insert(dir.clone()) {
+            continue;
+        }
+        let specs = [
+            read_manifest(root, &dir).ok(),
+            yaml(&dir, "pubspec_overrides.yaml"),
+        ];
+        for spec in specs.iter().flatten() {
+            let environment = spec.get("environment");
+            found |= environment.and_then(|one| one.get("flutter")).is_some();
+            let sections = SECTIONS.iter().filter_map(|name| spec.get(name));
+            for need in sections
+                .filter_map(Value::as_mapping)
+                .flat_map(|all| all.values())
+            {
+                found |= need.get("sdk").and_then(Value::as_str) == Some("flutter");
+                let path = need.get("path").and_then(Value::as_str);
+                pending.extend(path.and_then(|path| followed(&dir, path)));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The folder that a path of a manifest names, from the project folder. None when it leaves the project.
+fn followed(from: &str, path: &str) -> Option<String> {
+    let mut parts: Vec<&str> = from.split('/').filter(|part| !part.is_empty()).collect();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." => {
+                parts.pop()?;
+            }
+            name => parts.push(name),
+        }
+    }
+    Some(parts.join("/"))
+}

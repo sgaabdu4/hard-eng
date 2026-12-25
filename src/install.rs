@@ -1,4 +1,5 @@
 mod hooks;
+mod hosted_dart;
 pub(crate) mod pin;
 mod push_hook;
 

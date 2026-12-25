@@ -1,4 +1,4 @@
-use super::{Existing, InstallError, Target, failed, read, refuse_no_folder};
+use super::{Existing, InstallError, Target, failed, hosted_dart, read, refuse_no_folder};
 use crate::git::{self, GitError, shell_word, shown};
 use crate::jobs::WORKFLOW;
 use crate::pin::{Builds, builds};
@@ -107,13 +107,9 @@ pub(super) fn plan(root: &Path) -> Result<Option<Pin>, InstallError> {
         own_file(root, FETCH, FETCH_TEXT, 0o644)?,
         own_file(root, PROGRAM, LAUNCH_TEXT, 0o755)?,
     ];
-    let open = match workflow(root, &builds)? {
-        Ok(more) => {
-            files.extend(more);
-            None
-        }
-        Err(why) => Some(format!("{WORKFLOW} is not written: {why}")),
-    };
+    let (more, why) = workflow(root, &builds)?;
+    files.extend(more);
+    let open = why.map(|why| format!("{WORKFLOW} is not written: {why}"));
     // Install itself sets the bit on the disk.
     let is_own = git::repository(root).is_err() || git::reads_modes(root).map_err(failed)?;
     let mode = if is_own {
@@ -262,38 +258,34 @@ fn own_file(root: &Path, name: &str, text: &str, mode: u32) -> Result<Target, In
     })
 }
 
-/// The workflow and the settings that it needs, or why this project gets none.
-fn workflow(root: &Path, builds: &Builds) -> Result<Result<Vec<Target>, String>, InstallError> {
+/// The files of the workflow with the settings that it needs, and why this project gets no workflow.
+fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>), InstallError> {
+    let none = |why: String| Ok((Vec::new(), Some(why)));
     let Ok(place) = root.canonicalize() else {
-        return Ok(Err("the project folder cannot be read".into()));
+        return none("the project folder cannot be read".into());
     };
     if git::repository(&place).ok().as_deref() != Some(place.as_path()) {
-        return Ok(Err(
+        return none(
             "the project folder is not the top of its Git repository, and GitHub reads workflows only there".into(),
-        ));
+        );
     }
     if fs::symlink_metadata(root.join(GITLAB)).is_ok() {
-        return Ok(Err(format!(
+        return none(format!(
             "this project runs its checks on GitLab, by {GITLAB}"
-        )));
-    }
-    if !builds.contains_key(HOSTED) {
-        return Ok(Err(format!(
-            "{LOCK} has no build for {HOSTED}, which the hosted machine needs"
-        )));
-    }
-    let is_there = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
-    if !is_there("package.json") && is_there("pubspec.yaml") {
-        return Ok(Err(
-            "the hosted machine has no Dart or Flutter yet, so `check` would refuse there".into(),
         ));
     }
+    if !builds.contains_key(HOSTED) {
+        return none(format!(
+            "{LOCK} has no build for {HOSTED}, which the hosted machine needs"
+        ));
+    }
+    let is_there = |name: &str| fs::symlink_metadata(root.join(name)).is_ok();
     if let Some(name) = ignored(root, &[WORKFLOW, project::FILE])? {
-        return Ok(Err(format!(
+        return none(format!(
             "{}. Next step: {}, then run install again",
             why_ignored(name),
             step_for_ignored(name)
-        )));
+        ));
     }
     let named = Project::base_branch(root)
         .map_err(|why| InstallError::new(format!("{why}."), format!("repair {}", project::FILE)))?;
@@ -302,10 +294,10 @@ fn workflow(root: &Path, builds: &Builds) -> Result<Result<Vec<Target>, String>,
         Some(base) => base,
         None => {
             let Some(base) = git::origin_default(root).map_err(failed)? else {
-                return Ok(Err(format!(
+                return none(format!(
                     "the base branch is not known. Next step: name it in {}: {{\"schema_version\": 1, \"base_branch\": \"<branch>\"}}. Then run install again",
                     project::FILE
-                )));
+                ));
             };
             if !is_there(project::FILE) {
                 files.push(own_file(root, project::FILE, &settings(&base), 0o644)?);
@@ -313,7 +305,12 @@ fn workflow(root: &Path, builds: &Builds) -> Result<Result<Vec<Target>, String>,
             base
         }
     };
-    let mut steps = String::new();
+    let own = Project::optional(root)
+        .map_err(|why| InstallError::new(format!("{why}."), format!("repair {}", project::FILE)))?;
+    let mut steps = match hosted_dart::steps(&place, own.as_ref())? {
+        Ok(steps) => steps,
+        Err(why) => return Ok((files, Some(why))),
+    };
     if is_there("package.json") {
         steps.push_str(PACKAGES);
     }
@@ -323,15 +320,13 @@ fn workflow(root: &Path, builds: &Builds) -> Result<Result<Vec<Target>, String>,
         let lines = first.into_iter().chain(python);
         steps.push_str(&step("Install the Python packages of the project", lines));
     }
-    let own = Project::prepare(root)
-        .map_err(|why| InstallError::new(format!("{why}."), format!("repair {}", project::FILE)))?;
     // One step for each command, so that each starts in the top folder and none hides the failure of another.
-    for command in own {
+    for command in own.map_or_else(Vec::new, |project| project.prepare) {
         let lines = [BUN_ON_PATH.to_owned(), command];
         steps.push_str(&step("Prepare the project", lines.into_iter()));
     }
     files.push(owned_workflow(root, &base, &steps)?);
-    Ok(Ok(files))
+    Ok((files, None))
 }
 
 fn settings(base: &str) -> String {
@@ -340,7 +335,7 @@ fn settings(base: &str) -> String {
 }
 
 /// One step of the workflow. A line that fails ends it.
-fn step(name: &str, lines: impl Iterator<Item = String>) -> String {
+pub(super) fn step(name: &str, lines: impl Iterator<Item = String>) -> String {
     let lines = lines.map(|line| format!("          {line}\n"));
     format!(
         "      - name: {name}\n        shell: bash\n        run: |\n{}",

@@ -23,6 +23,11 @@ pub struct Project {
     /// Commands that the hosted machine runs after it installed the packages, such as a code generator.
     #[serde(default)]
     pub prepare: Vec<String>,
+    /// The one SDK version that the hosted machine installs for the Dart packages.
+    #[serde(default, deserialize_with = "flutter")]
+    pub flutter: Option<String>,
+    #[serde(default, deserialize_with = "dart")]
+    pub dart: Option<String>,
     pub deploy_units: Vec<DeployUnit>,
 }
 
@@ -114,6 +119,32 @@ fn screens<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Screens>,
         library: folders("library", read.library).map_err(D::Error::custom)?,
         apps: read.apps,
     }))
+}
+
+/// `x.y.z` and nothing else, as the archives of an SDK name a stable version.
+pub(crate) fn is_release(text: &str) -> bool {
+    let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+    text.split('.').count() == 3 && text.split('.').all(is_number)
+}
+
+fn release<'de, D: serde::Deserializer<'de>>(
+    name: &str,
+    from: D,
+) -> Result<Option<String>, D::Error> {
+    match serde_json::Value::deserialize(from)? {
+        serde_json::Value::String(text) if is_release(&text) => Ok(Some(text)),
+        other => Err(serde::de::Error::custom(format!(
+            "{name} is {other}, and it takes one exact stable version as text, such as \"3.47.9\""
+        ))),
+    }
+}
+
+fn flutter<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    release("flutter", from)
+}
+
+fn dart<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
+    release("dart", from)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -213,12 +244,8 @@ impl Project {
         Ok(screens.unwrap_or_default().apps)
     }
 
-    /// The `prepare` field, read as `base_branch` is.
-    pub(crate) fn prepare(root: &Path) -> Result<Vec<String>, ProjectError> {
-        Ok(Project::optional(root)?.map_or_else(Vec::new, |project| project.prepare))
-    }
-
-    fn optional(root: &Path) -> Result<Option<Project>, ProjectError> {
+    /// The whole file, read as `base_branch` is.
+    pub(crate) fn optional(root: &Path) -> Result<Option<Project>, ProjectError> {
         if std::fs::symlink_metadata(root.join(FILE))
             .is_err_and(|e| e.kind() == ErrorKind::NotFound)
         {
@@ -270,6 +297,12 @@ impl Project {
             return Err(ProjectError(format!(
                 "prepare holds {line:?}, and each entry is one command on one line with no GitHub expression"
             )));
+        }
+        if project.flutter.is_some() && project.dart.is_some() {
+            return Err(ProjectError(
+                "it names both flutter and dart, and a Flutter SDK holds its own Dart, so name one"
+                    .into(),
+            ));
         }
         let mut names = BTreeSet::new();
         let mut paths = BTreeSet::new();

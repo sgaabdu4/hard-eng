@@ -1163,6 +1163,8 @@ The program trusts the records of this workflow file only, so the file holds the
 
 Before the checks, the workflow gets the project ready:
 
+- With a `pubspec.yaml` of the project, first one step installs the SDK and one gets the packages: `flutter pub get` or `dart pub get` in each outermost package folder, with `--enforce-lockfile` where there is a `pubspec.lock` that Git does not ignore. It is `flutter` when the lock file there needs the Flutter SDK, or a manifest there, below it or behind a path dependency. Folders whose name starts with a dot, `node_modules`, `build`, `test`, `tests` and `fixtures` hold no such package.
+- `"flutter": "3.47.9"` or `"dart": "3.13.1"` in `hard-eng.json` names that SDK: one exact stable version, and only one of the two. With neither, install takes an exact `flutter` of `.fvmrc`, or else of `environment: flutter:` in the top `pubspec.yaml`. With no such version, with only `dart` for a package that needs Flutter, or with another Flutter version stated for the project, it writes no workflow and names the next step. Run `.he/hard-eng install` after a change of the version or of the packages.
 - With a `package.json` in the root it installs the packages with the pinned Bun.
 - For each Python project it installs uv, and then the packages from `uv.lock`, `requirements.txt`, `poetry.lock` or `pyproject.toml`.
 - `"prepare": ["bun run generate"]` in `hard-eng.json` names more commands, such as a code generator. Each is a step of its own after the packages. It starts in the top folder with the pinned Bun on the `PATH`, and the first that fails ends the job. Each entry is one line, with no `${{`. Run `.he/hard-eng install` after a change of this field.
@@ -1171,7 +1173,7 @@ The job `own-rules` compares these files when a change touches one of them. `pin
 
 A `hard-eng` of another version, such as an older one on the `PATH`, gives each command to the pinned program when that one is on the machine. If not, it stops and names the command that fetches it. `install`, `pin`, `versions` and `--version` stay with the program that was started. The commands that Hard Eng prints start with `.he/hard-eng`.
 
-A formatter may also change the blank lines and line ends of the block in `AGENTS.md`. Install writes no workflow, and says why each time, in a project below the top of its repository, on GitLab, with only Dart, with no known base branch, or with a lock file that has no `linux-x64` line.
+A formatter may also change the blank lines and line ends of the block in `AGENTS.md`. Install writes no workflow, and says why each time, in a project below the top of its repository, on GitLab, with Dart packages and no one SDK version, with no known base branch, or with a lock file that has no `linux-x64` line.
 
 Install refuses a lock file that names another program than the one that runs, so the written files always fit the pin. A new version is: the new lock file in place of the old one, then `.he/hard-eng install`. Without a lock file, install does what it did before, and the hooks take `hard-eng` from the `PATH`.
 
