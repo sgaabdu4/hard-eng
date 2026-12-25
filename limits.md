@@ -351,7 +351,9 @@ These 12 rules were counted on 11 real projects with 583 past changes, and most 
 - `react/hooks`, `react/immutability`, `react/purity`, `react/set-state-in-effect`, `react/no-array-index-key`, `react/jsx-no-constructed-context-values` and `react/iframe-missing-sandbox`.
 - `jsx-a11y/prefer-tag-over-role`, `jsx-a11y/control-has-associated-label` and `jsx-a11y/no-noninteractive-element-interactions`.
 
-`react/no-unknown-property` is off too. It refuses correct properties of three.js scenes, `<style jsx>`, `css` and `command`. A wrong HTML name such as `class` on a React element then gets an answer only from the types.
+`jsx-a11y/no-autofocus` is off too. The focus has to move into a dialog when it opens, and `autoFocus` on its safe button is a usual way. The rule knows only `<dialog>`, `role="dialog"` and `popover` in the same markup. It refuses the button in an `alertdialog`, in a dialog component or in a component of its own, and the first field of a sign-in page. So nothing names an `autoFocus` that takes the focus away from a person who reads the page.
+
+`react/no-unknown-property` is also off. It refuses correct properties of three.js scenes, `<style jsx>`, `css` and `command`. A wrong HTML name such as `class` on a React element then gets an answer only from the types.
 
 The others have limits:
 

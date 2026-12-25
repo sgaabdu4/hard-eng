@@ -149,7 +149,6 @@
     "jsx_a11y/mouse-events-have-key-events": "error",
     "jsx_a11y/no-access-key": "error",
     "jsx_a11y/no-aria-hidden-on-focusable": "error",
-    "jsx_a11y/no-autofocus": "error",
     "jsx_a11y/no-distracting-elements": "error",
     "jsx_a11y/no-interactive-element-to-noninteractive-role": "error",
     "jsx_a11y/no-noninteractive-element-to-interactive-role": "error",
