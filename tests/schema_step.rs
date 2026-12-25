@@ -345,7 +345,7 @@ fn a_rebuild_of_an_sqlite_table_passes_only_when_it_copies_each_old_column() -> 
 #[test]
 fn a_drizzle_folder_with_no_journal_is_named_and_the_folder_of_a_d1_binding_is_read_as_sqlite()
 -> Fine {
-    let repo = ready("schema-folders")?;
+    let mut repo = ready("schema-folders")?;
     used(&repo, "users")?;
     let loose = "api/drizzle/0001.sql";
     put(&repo, loose, "DROP TABLE users;\n")?;
@@ -359,13 +359,15 @@ fn a_drizzle_folder_with_no_journal_is_named_and_the_folder_of_a_d1_binding_is_r
     );
     fs::remove_file(repo.root.join(loose))?;
 
-    let tables = "CREATE TABLE \"Users\" (id integer PRIMARY KEY);\nDROP TABLE users;\n";
-    put(&repo, "api/migrations/0001.sql", tables)?;
+    // In the base, because a changed deploy file asks for the settings of each environment.
     put(
         &repo,
         "api/wrangler.jsonc",
         "{ // the database\n  \"d1_databases\": [{ \"binding\": \"DB\", \"database_name\": \"shop\" }]\n}\n",
     )?;
+    commit(&mut repo)?;
+    let tables = "CREATE TABLE \"Users\" (id integer PRIMARY KEY);\nDROP TABLE users;\n";
+    put(&repo, "api/migrations/0001.sql", tables)?;
     assert_found(&repo, &[])?;
 
     fs::remove_file(repo.root.join("api/wrangler.jsonc"))?;

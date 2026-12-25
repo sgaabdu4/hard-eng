@@ -4,8 +4,8 @@
 
 While you work:
 - `hard-eng check --base <commit>`: at turn end: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell. JavaScript, TypeScript, Deno, Python, Dart. Design: screens in hard-eng.json. A workspace needs installed packages and a tsconfig.json in each TypeScript package reached.
-- `hard-eng verify --base <commit>`: runs the tests that the change reaches (JavaScript, TypeScript, Deno, Python, Dart); names untested changed lines and what it cannot run.
-- `hard-eng faults --base <commit>`: in a workspace: plants small faults in changed JavaScript and TypeScript lines, names each that no test notices.
+- `hard-eng verify --base <commit>`: runs the tests that the change reaches (JavaScript, TypeScript, Deno, Python, Dart); names untested changed lines and what it cannot run. A workspace needs installed packages.
+- `hard-eng faults --base <commit>`: in a workspace: plants small faults in changed JavaScript and TypeScript lines, names those no test notices.
 - `hard-eng scripts --base <commit>`: slow: the project's build and browser scripts.
 - `hard-eng format --base <commit>`: formats the changed JavaScript, TypeScript, Python and Dart files.
 - `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges the criteria file; `plan` its form, `verify` its tests.
@@ -25,21 +25,21 @@ Questions and answers:
 - `hard-eng answers --find <words>`: what the person decided before.
 
 Failures that came again:
-- `hard-eng learn`: the causes of this branch, and what lacks an answer.
+- `hard-eng learn`: the causes of this branch and their answers.
 - `hard-eng learn --cause <id> --assumed <text> --seen <text> --result <text>`: stores the answer.
-- `hard-eng learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule>`: records a fault found on the base branch.
+- `hard-eng learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule>`: records a fault of the base branch.
 
 Shipping:
 - `hard-eng review --base <commit>`: in any Git repository: a brief for a separate reviewer. `--reply` and `--decline` as for `look`.
 - `hard-eng fold --base <commit>`: in any Git repository: joins commits of a long branch.
 - `hard-eng request write|check --base <branch> [--file <body>]`: `write` prints a body, `check` judges one.
-- `hard-eng request closes <pull request address>`: the closing lines of a release.
+- `hard-eng request closes <pull request address>`: closing lines of a release.
 - `hard-eng decide --repo <owner>/<name> --pr <number>`: says what the merge still lacks.
 - `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`: merges when decide allows it. Methods: rebase, merge, squash.
 - `hard-eng delivered --repo <owner>/<name> --pr <number>`: says if the base passed after the merge, and is live when `delivery` is set.
 - `hard-eng batch --repo <owner>/<name> --pr <number> --pr <number>`: in a workspace: judges requests as one tree; never merges.
 What asks the host needs GITHUB_TOKEN; with `--gitlab <url>`, for decide and merge, GITLAB_TOKEN.
-- `hard-eng tidy`: removes finished worktrees with their branches and containers; `--dry-run` names them.
+- `hard-eng tidy`: removes finished worktrees, branches and containers; `--dry-run` names them.
 - `hard-eng branch-rules --repo <owner>/<name>`: says whether the host holds the rules.
 - `hard-eng pipeline`: judges `.gitlab-ci.yml`; `--write` writes one where none is.
 
@@ -54,7 +54,7 @@ The project:
 - `hard-eng whole`: judges all files.
 - `hard-eng tools install`: gets the pinned tools. `hard-eng tools path <name>`: its place
 - `hard-eng packages refresh`: gets the known package faults.
-- `hard-eng push <remote> <url>`: only the Git hook runs it.
+- `hard-eng push <remote> <url>`: only for the Git hook.
 
 For CI and scripts, as JSON:
 - `hard-eng jobs --base <commit>`: the jobs that the change needs.
