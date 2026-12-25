@@ -358,7 +358,7 @@ pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
     let mut parts = Vec::new();
     if !ran.scope.tests.is_empty() {
         let sdk = analyzer::dart_sdk(ran.root, ran.store)?;
-        let stale = ran.scope.stale(ran.root, &sdk)?;
+        let stale = ran.scope.stale(ran.root, &sdk, ran.store)?;
         let units = match &stale {
             Some(why) => {
                 parts.push(ran.unread(why)?);

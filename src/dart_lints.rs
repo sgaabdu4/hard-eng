@@ -97,6 +97,15 @@ pub(crate) fn judged(
     Ok(found)
 }
 
+/// The settings files that the judged packages take.
+pub(crate) fn settings(root: &Path, judged: &Judged) -> BTreeSet<PathBuf> {
+    let of = |package| nearest(package, |file| git::is_project_file(root, file));
+    let files = judged.keys().filter_map(|package| of(package));
+    files
+        .filter_map(|file| root.join(file).canonicalize().ok())
+        .collect()
+}
+
 /// Each file that a code generator wrote and Git does not hold, for a checkout of the base, where the program needs it too.
 pub(crate) fn copy_unlisted(from: &Path, to: &Path, judged: &Judged) -> Result<(), CheckError> {
     for file in git::ignored_paths(from, "*.dart")? {

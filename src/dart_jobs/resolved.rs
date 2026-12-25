@@ -4,14 +4,18 @@ use super::{OVERRIDES, PUBSPEC, Scope, name, read_manifest};
 use crate::analyzer::{self, Sdk};
 use crate::git::Change;
 use crate::graph;
+use crate::store::{Lookup, Store};
+use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, io};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 use yaml_serde::Value;
 
 const MANIFESTS: [&str; 3] = [PUBSPEC, OVERRIDES, "pubspec.lock"];
 const HEAD: usize = 2;
+const PUB_VARIABLES: [&str; 2] = ["PUB_CACHE", "PUB_HOSTED_URL"];
 
 pub(super) fn manifests(changes: &[Change]) -> BTreeSet<String> {
     let paths = changes.iter().map(|change| &change.path);
@@ -35,7 +39,7 @@ fn refusal(sdk: &Sdk, dir: &Path) -> Result<Option<String>, CheckError> {
     let mut command = work::tool_command(&sdk.dart(), dir);
     command.args(["--suppress-analytics", "pub", "get", "--offline"]);
     command.args(["--dry-run", "--enforce-lockfile", "--no-example"]);
-    for name in ["PUB_CACHE", "PUB_HOSTED_URL"] {
+    for name in PUB_VARIABLES {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
@@ -55,8 +59,42 @@ fn refusal(sdk: &Sdk, dir: &Path) -> Result<Option<String>, CheckError> {
 }
 
 impl Scope {
+    /// Pub takes up to a second, so its yes is kept for the same manifests and the same resolved packages.
+    fn refusal(
+        &self,
+        root: &Path,
+        place: &str,
+        sdk: &Sdk,
+        store: Option<&Store>,
+    ) -> Result<Option<String>, CheckError> {
+        let own = MANIFESTS.into_iter().chain([analyzer::CONFIG]);
+        let files = self.packages.iter().map(String::as_str).chain([place]);
+        let files = files.flat_map(|dir| own.clone().map(move |name| root.join(dir).join(name)));
+        let read = |file: PathBuf| fs::read(file).ok().map(|bytes| sha256_hex(&bytes));
+        let parts: Vec<Option<String>> = files.map(read).collect();
+        let folder = root.join(place);
+        let named = PUB_VARIABLES.map(std::env::var_os);
+        let version = sdk.version()?;
+        let build = env!("PROGRAM_BUILD");
+        let key = format!("pub 1 {build} {version} {folder:?} {named:?} {parts:?}");
+        let key = sha256_hex(key.as_bytes());
+        if store.is_some_and(|store| matches!(store.lookup(&key), Lookup::Report(_))) {
+            return Ok(None);
+        }
+        let refusal = refusal(sdk, &folder)?;
+        if let (Some(store), None) = (store, &refusal) {
+            let _ = store.save_report(&key, b"fits");
+        }
+        Ok(refusal)
+    }
+
     /// Why the jobs would judge other packages than a clean copy of the project has, or none.
-    pub(crate) fn stale(&self, root: &Path, sdk: &Sdk) -> Result<Option<String>, CheckError> {
+    pub(crate) fn stale(
+        &self,
+        root: &Path,
+        sdk: &Sdk,
+        store: Option<&Store>,
+    ) -> Result<Option<String>, CheckError> {
         let mut places = BTreeSet::new();
         let mut asked = BTreeSet::new();
         for dir in &self.picked {
@@ -82,7 +120,7 @@ impl Scope {
         for place in places {
             let dir = root.join(place);
             let why = match asked.contains(place) {
-                true => refusal(sdk, &dir)?,
+                true => self.refusal(root, place, sdk, store)?,
                 false => None,
             };
             if let Some(why) = why.or_else(|| analyzer::unlike_lock(&dir)) {

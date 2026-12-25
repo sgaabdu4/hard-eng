@@ -158,6 +158,19 @@ fn a_turn_end_starts_no_slow_tool_and_uses_an_answer_that_is_there() -> Fine {
 }
 
 #[test]
+fn a_plugin_that_only_an_included_file_names_is_told_as_not_judged() -> Fine {
+    let told = "not judged by dart-analyze: the analyzer plugin flutter_skill_lints";
+    let new = ("lib/b.dart", "int second() => 2;\n");
+    let own = project("dart-lint-own", BASE, &[new])?.check()?;
+    assert!(!own.contains(told), "{own}");
+    let include = ("analysis_options.yaml", "include: base.yaml\n");
+    let files = [PUBSPEC, include, ("base.yaml", NAMED.1), OLD];
+    let all = project("dart-lint-include", &files, &[new])?.check()?;
+    assert!(!started(&all) && all.contains(told), "{all}");
+    Ok(())
+}
+
+#[test]
 fn an_edit_judges_the_base_no_second_time_and_a_new_ignored_file_does() -> Fine {
     let ignored = (".gitignore", ".dart_tool/\n*.g.dart\n");
     let bad = ("lib/b.dart", "int second() => 2; // BAD avoid_null_bang\n");

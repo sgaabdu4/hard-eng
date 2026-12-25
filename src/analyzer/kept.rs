@@ -6,7 +6,7 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-const FOLDER: &str = "hard-eng/analyzer";
+const FOLDER: &str = "analyzer";
 /// Written at each use.
 const USED: &str = "used";
 const OLD: Duration = Duration::from_secs(30 * 24 * 60 * 60);
