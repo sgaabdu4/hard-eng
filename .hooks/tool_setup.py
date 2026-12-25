@@ -72,7 +72,7 @@ TOOL_VERSIONS: dict[str, str] = {
     "actionlint": "1.7.12",
     "agent-browser": "0.45.1",
     "appwrite-cli": "29.0.1",
-    "biome": "2.6.11",
+    "biome": "2.6.12",
     "bun": "1.5.0",
     "dart-decimate": "0.0.82",
     "deno": "2.9.9",
