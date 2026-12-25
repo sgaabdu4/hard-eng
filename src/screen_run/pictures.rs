@@ -91,6 +91,8 @@ impl Browser<'_> {
     ) -> Result<Page, Why> {
         let path = browser_path(origin, shown.route);
         let (asked, steps) = asked(origin, &path, shown);
+        // Another screen can stand open from before.
+        self.first.take();
         self.show(&asked, steps, Entry::of(shown), None)?;
         let text = said(&self.eval(TEXT_SCRIPT)?).map_err(Why::Unread)?;
         let all: Vec<&String> = all.keys().collect();

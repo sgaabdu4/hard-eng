@@ -194,9 +194,10 @@
   };
   const find = (path) => {
     const found = reach(path, document);
-    // The audit also names the root and what stands in the head, which no part holds.
-    const isOutside = found && !document.body?.contains(found) && found.getRootNode() === document;
-    const element = isOutside ? document.body : found;
+    // The audit also names the root and what draws nothing, such as a `meta`, which no part holds.
+    let element = found;
+    while (element && !places.has(element)) element = above(element);
+    element ??= found && document.body;
     return places.has(element) ? { ...places.get(element), way: way(element) } : null;
   };
   /** True when the page itself keeps each person from the element: it is inert, or an open window holds it back. */
