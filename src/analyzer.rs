@@ -18,11 +18,13 @@ mod kept;
 mod lints;
 mod locked;
 mod packages;
+mod translations;
 pub(crate) use excluded::Excluded;
 pub(crate) use formatter::lost_settings;
 pub(crate) use lints::lost_lints;
 pub(crate) use locked::{outside_packages, unlike_lock};
 use packages::{Packages, Scope};
+use translations::{Answer, Translations};
 
 pub(crate) const REPORT: &str = "dart-analyze.report.json";
 pub(crate) const CONFIG: &str = ".dart_tool/package_config.json";
@@ -645,6 +647,61 @@ impl Run<'_> {
         Ok(part(outcome, false, false, unused))
     }
 
+    /// A generated file that is older than its translations is a finding, in the form of the analyzer.
+    fn translated(&self, sdk: &Sdk, folder: &str, evidence: PathBuf) -> Result<Part, CheckError> {
+        let translations = Translations {
+            project: self.project,
+            folder,
+            sdk,
+            store: self.store,
+        };
+        let shown = crate::graph::shown(folder);
+        let answer = translations.answer()?;
+        let found = match &answer {
+            Answer::Fits { .. } | Answer::Moved => None,
+            Answer::Old { first, count } => {
+                let files = match count {
+                    1 => "this file does".to_owned(),
+                    count => format!("this file and {} more do", count - 1),
+                };
+                let why = format!(
+                    "{files} not fit the translation files. Run `dart run slang` in {shown}"
+                );
+                Some((first.clone(), "old-translations", why))
+            }
+            Answer::Unread(why) => Some((
+                crate::graph::join(folder, "pubspec.yaml"),
+                "unread-translations",
+                format!("`dart run slang` cannot write the translations of {shown}: {why}"),
+            )),
+        };
+        let items: Vec<serde_json::Value> = found
+            .into_iter()
+            .map(|(file, code, why)| {
+                serde_json::json!({
+                    "code": code,
+                    "problemMessage": why,
+                    "location": { "file": file, "range": { "start": { "line": 1 } } },
+                })
+            })
+            .collect();
+        let report = serde_json::json!({ "version": 1, "diagnostics": items });
+        fs::write(&evidence, report.to_string()).map_err(io)?;
+        let code = i32::from(!items.is_empty());
+        Ok(Part {
+            is_hit: matches!(answer, Answer::Fits { is_hit: true }),
+            is_moved: matches!(answer, Answer::Moved),
+            unused: None,
+            job: Job {
+                name: jobs::ANALYZE,
+                inputs: String::new(),
+                outcome: report::read(&Format::DartAnalyzer, Some(code), &evidence),
+                evidence,
+                skipped: false,
+            },
+        })
+    }
+
     pub(crate) fn job(&self) -> Result<Analyzed, CheckError> {
         let sdk = dart_sdk(self.project, self.store)?;
         let roots: Vec<PathBuf> = self
@@ -662,6 +719,13 @@ impl Run<'_> {
                 _ => format!("{}.{number}.report.json", jobs::ANALYZE),
             };
             parts.push(self.part(&sdk, root, self.dir.join(name))?);
+        }
+        let translated = translations::packages(self.project)?;
+        for (number, folder) in translated.iter().enumerate() {
+            let evidence = self
+                .dir
+                .join(format!("dart-translations.{number}.report.json"));
+            parts.push(self.translated(&sdk, folder, evidence)?);
         }
         let evidence = self.dir.join(REPORT);
         if parts.len() != 1 {
@@ -684,6 +748,9 @@ impl Run<'_> {
                 };
                 format!("{}{place}: result store: not used ({why})", jobs::ANALYZE)
             }));
+        }
+        for part in parts.iter().skip(roots.len()) {
+            lines.extend(work::describe(&part.job));
         }
         if flags(&sdk.0)?.1 {
             notes.extend(plugins(&roots)?);

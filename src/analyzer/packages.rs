@@ -51,6 +51,14 @@ impl List {
         &self.dir
     }
 
+    pub(super) fn holder(&self) -> &Path {
+        &self.holder
+    }
+
+    pub(super) fn folder(&self, package: &str) -> Option<&PathBuf> {
+        self.folders.get(package)
+    }
+
     pub(super) fn read(app: &Path, top: &Path) -> Result<Self, String> {
         let holder = app
             .ancestors()

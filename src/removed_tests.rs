@@ -13,8 +13,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub(crate) use cases::Reported;
 use cases::{Case, Written, only, removed};
-use gone::{Dropped, is_code, shim, support, without_gone_imports};
+pub(crate) use gone::exported_names;
+use gone::{Arrived, Dropped, is_code, shim, support, without_gone_imports};
 
 pub(crate) const ENDLESS: &str = "it, or another removed case of its file, does not end against the new code: it was stopped after 60 seconds or at 3 GiB of memory";
 pub(crate) const RULE: &str = "removed-test";
@@ -36,7 +38,7 @@ type Caught = Vec<(String, Fault, Case)>;
 type Over = BTreeMap<String, Vec<u8>>;
 
 pub fn judge(root: &Path, base: &str, bun: &work::Tool) -> Result<Outcome, CheckError> {
-    Ok(judge_loaded(&work::load(root, base)?, bun)?.outcome)
+    Ok(judge_loaded(&work::load(root, base)?, bun, None)?.outcome)
 }
 
 /// Changed lines of one file that lie one below the other.
@@ -98,6 +100,10 @@ pub(crate) struct Told {
     pub(crate) left: usize,
     /// The removed cases that fail against the new code and ran no changed line.
     pub(crate) broken: Vec<String>,
+    /// The removed cases whose file does not load against the new code.
+    pub(crate) unloaded: Vec<String>,
+    /// The changed test files whose old text cannot be read.
+    pub(crate) unread: Vec<String>,
 }
 
 impl Told {
@@ -106,20 +112,34 @@ impl Told {
             outcome,
             left: 0,
             broken: Vec::new(),
+            unloaded: Vec::new(),
+            unread: Vec::new(),
         }
     }
 }
 
-pub(crate) fn judge_loaded(loaded: &work::Loaded, bun: &work::Tool) -> Result<Told, CheckError> {
+/// `reported`: what the run of the tests reports, when there was one.
+pub(crate) fn judge_loaded(
+    loaded: &work::Loaded,
+    bun: &work::Tool,
+    reported: Option<&Reported>,
+) -> Result<Told, CheckError> {
     if !loaded.has_package {
         return Ok(Told::only(Outcome::Pass));
     }
-    let (removed, written) = removed(loaded)?;
+    let cases::Removed {
+        cases: removed,
+        written,
+        unread,
+    } = removed(loaded, reported)?;
     if removed.is_empty() {
-        return Ok(Told::only(Outcome::Pass));
+        return Ok(Told {
+            unread,
+            ..Told::only(Outcome::Pass)
+        });
     }
     let units = removed.iter().map(|case| case.file.as_str()).collect();
-    planted_run::with_copy(loaded, bun, &units, |bench| {
+    let told = planted_run::with_copy(loaded, bun, &units, |bench| {
         let folder = TempFolder::create("hard-eng-removed")?;
         let checkout =
             DetachedCheckout::new(&loaded.root, &folder.path().join("tree"), &loaded.base)?;
@@ -130,7 +150,22 @@ pub(crate) fn judge_loaded(loaded: &work::Loaded, bun: &work::Tool) -> Result<To
         let mut judge = Judge::new(loaded, bench, base, dropped)?;
         judge.written = written;
         judge.judge(&removed, bun)
-    })
+    })?;
+    Ok(Told { unread, ..told })
+}
+
+fn place(case: &Case) -> String {
+    format!("{}:{} {}", case.file, case.line, case.title)
+}
+
+/// The old line of each line that the change did not write.
+fn same_lines(old: &str, new: &str) -> BTreeMap<u32, u32> {
+    let kept = |text: &str, changed: BTreeSet<u32>| {
+        let count = u32::try_from(text.lines().count()).unwrap_or(u32::MAX);
+        (1..=count).filter(move |line| !changed.contains(line))
+    };
+    let olds = kept(old, git::inserted_lines(new, old));
+    kept(new, git::inserted_lines(old, new)).zip(olds).collect()
 }
 
 struct Wanted {
@@ -158,13 +193,25 @@ struct Judge<'a> {
     beside: Over,
     findings: BTreeMap<(String, u32), String>,
     clean: BTreeMap<Paths, Clean>,
+    /// The sets of tests that ran with a fault.
+    faulted: BTreeSet<Paths>,
     /// The old places of the code files that moved.
     moved: Paths,
     dropped: Dropped,
     /// The cases that the change writes or changes.
     written: Written,
+    /// The names that moved to another module.
+    arrived: Arrived,
     broken: Vec<String>,
+    unloaded: Vec<String>,
     left: usize,
+}
+
+/// Removed cases of one file that fail against the new code, with the lines that they ran there.
+struct Failing {
+    file: String,
+    cases: Vec<Case>,
+    ran: Lines,
 }
 
 struct Unjudged(String);
@@ -199,6 +246,13 @@ impl<'a> Judge<'a> {
                 beside.insert(old.clone(), shim.into_bytes());
             }
         }
+        let changed = loaded.changes.iter().map(|change| change.path.as_str());
+        let before = |file: &str| {
+            let bytes = git::file_at(&loaded.root, &loaded.base, file).ok()??;
+            String::from_utf8(bytes).ok()
+        };
+        let code = changed.filter(|file| !support.contains(*file));
+        let arrived = gone::arrived(code, &before, &|file| bench.text(file));
         Ok(Judge {
             loaded,
             bench,
@@ -208,10 +262,13 @@ impl<'a> Judge<'a> {
             beside,
             findings: BTreeMap::new(),
             clean: BTreeMap::new(),
+            faulted: BTreeSet::new(),
             moved: moved.into_keys().collect(),
             dropped,
             written: Written::new(),
+            arrived,
             broken: Vec::new(),
+            unloaded: Vec::new(),
             left: 0,
         })
     }
@@ -226,6 +283,8 @@ impl<'a> Judge<'a> {
                 outcome: Outcome::Pass,
                 left: self.left,
                 broken: self.broken,
+                unloaded: self.unloaded,
+                unread: Vec::new(),
             });
         }
         let locations: Vec<Location> = self
@@ -245,6 +304,8 @@ impl<'a> Judge<'a> {
             },
             left: self.left,
             broken: self.broken,
+            unloaded: self.unloaded,
+            unread: Vec::new(),
         })
     }
 
@@ -282,13 +343,13 @@ impl<'a> Judge<'a> {
                 .any(|case| case.name != "(unhandled error)");
             if !loaded || tested.unread.is_some() {
                 if self.reads_changed_text(file)? {
-                    self.tell(&wanted.cases);
+                    self.unloaded.extend(wanted.cases.iter().map(place));
                 } else if !self.imports_are_gone(file)? {
                     for case in &wanted.cases {
                         self.find(case, "its test file of the base gives no result against the new code, although no code that it imports changed");
                     }
                 } else if self.is_of_moved_code(file) {
-                    self.tell(&wanted.cases);
+                    self.unloaded.extend(wanted.cases.iter().map(place));
                 }
                 continue;
             }
@@ -308,7 +369,11 @@ impl<'a> Judge<'a> {
                         self.find(case, "it fails against the new code, and a run of it gives no report that can be read");
                     }
                 } else {
-                    failing.push((broken, self.production(&ran.lines)));
+                    failing.push(Failing {
+                        file: wanted.file.clone(),
+                        cases: broken,
+                        ran: self.production(&ran.lines),
+                    });
                 }
             }
             if !kept.is_empty() {
@@ -318,7 +383,7 @@ impl<'a> Judge<'a> {
                 });
             }
         }
-        if let Some(why) = self.still_run(&failing, bun)? {
+        if let Some(why) = self.still_run(failing, bun)? {
             return Ok(Some(why));
         }
         self.still_caught(&passing)
@@ -335,7 +400,7 @@ impl<'a> Judge<'a> {
             Some(bytes) => String::from_utf8(bytes.clone()).ok(),
             None => self.bench.text(module),
         };
-        let (source, gone) = without_gone_imports(&universe, &read, file, &source);
+        let (source, gone) = without_gone_imports(&universe, &read, file, &source, &self.arrived);
         let cases: Vec<Case> = cases
             .iter()
             .filter(|case| case.uses.is_disjoint(&gone))
@@ -348,14 +413,15 @@ impl<'a> Judge<'a> {
         }))
     }
 
-    fn base_files(&self, wanted: &Wanted, lines: &BTreeSet<u32>) -> Result<Over, CheckError> {
+    fn base_files(
+        &self,
+        file: &str,
+        source: &str,
+        lines: &BTreeSet<u32>,
+    ) -> Result<Over, CheckError> {
         let mut over = self.beside.clone();
-        let source = only(&wanted.file, &wanted.source, lines);
-        over.insert(wanted.file.clone(), source.into_bytes());
-        let (folder, name) = wanted
-            .file
-            .rsplit_once('/')
-            .unwrap_or(("", wanted.file.as_str()));
+        over.insert(file.to_owned(), only(file, source, lines).into_bytes());
+        let (folder, name) = file.rsplit_once('/').unwrap_or(("", file));
         let snapshot = graph::join(folder, &format!("__snapshots__/{name}.snap"));
         if self.loaded.base_files.contains(&snapshot) {
             let bytes = git::blob_at(&self.loaded.root, &self.loaded.base, &snapshot)?;
@@ -365,7 +431,7 @@ impl<'a> Judge<'a> {
     }
 
     fn base_run(&self, wanted: &Wanted, lines: &BTreeSet<u32>) -> Result<Tested, CheckError> {
-        let over = self.base_files(wanted, lines)?;
+        let over = self.base_files(&wanted.file, &wanted.source, lines)?;
         let tests = Paths::from([wanted.file.clone()]);
         self.bench
             .over(&over, || self.bench.run(&tests, Limit::UNKNOWN, false))
@@ -468,43 +534,222 @@ impl<'a> Judge<'a> {
         Ok(None)
     }
 
+    /// The test files that the change writes, and these.
+    fn near<'f>(&self, files: impl Iterator<Item = &'f str>) -> Paths {
+        let written = self.written.keys().cloned();
+        written.chain(files.map(str::to_owned)).collect()
+    }
+
+    fn lines_of(&self, tests: &Paths) -> Lines {
+        let clean = self.clean.get(tests);
+        clean
+            .map(|clean| clean.tested.lines.clone())
+            .unwrap_or_default()
+    }
+
+    /// Whether the few tests in the files of `near` catch the fault.
+    fn caught_near(&mut self, file: &str, fault: &Fault, near: &Paths) -> Result<bool, CheckError> {
+        let all = self.bench.reaching(&self.head, file);
+        let near: Paths = near.intersection(&all).cloned().collect();
+        // Tests that pass only beside the others are asked with them.
+        if near.is_empty() || near.len() == all.len() || self.asked(&near)?.is_some() {
+            return Ok(false);
+        }
+        self.faulted.insert(near.clone());
+        let Some(clean) = self.clean.get(&near) else {
+            return Ok(false);
+        };
+        Ok(self.bench.planted(file, fault, &near, clean)?.0 == Verdict::Killed)
+    }
+
+    /// What the tests that stay say about a fault. Those in the files of `near` come first, because the others can be all tests of the project.
+    fn asked_about(
+        &mut self,
+        file: &str,
+        fault: &Fault,
+        near: &Paths,
+    ) -> Result<Result<Verdict, Unjudged>, CheckError> {
+        let all = self.bench.reaching(&self.head, file);
+        if self.caught_near(file, fault, near)? {
+            return Ok(Ok(Verdict::Killed));
+        }
+        if let Some(why) = self.asked(&all)? {
+            return Ok(Err(why));
+        }
+        let Some(clean) = self.clean.get(&all) else {
+            return Ok(Ok(Verdict::NotJudged("no run without a fault".to_owned())));
+        };
+        self.faulted.insert(all.clone());
+        Ok(Ok(self.bench.planted(file, fault, &all, clean)?.0))
+    }
+
     fn still_run(
         &mut self,
-        failing: &[(Vec<Case>, Lines)],
+        failing: Vec<Failing>,
         bun: &work::Tool,
     ) -> Result<Option<Unjudged>, CheckError> {
-        if failing.iter().all(|(_, ran)| ran.is_empty()) {
-            self.tell(failing.iter().flat_map(|(cases, _)| cases));
+        if failing.iter().all(|one| one.ran.is_empty()) {
+            self.tell(failing.iter().flat_map(|one| &one.cases));
             return Ok(None);
         }
-        let all = self.bench.tests();
-        if let Some(why) = self.asked(&all)? {
-            return Ok(Some(why));
+        // No other test can run a line that the cases ran.
+        let ran: Paths = failing
+            .iter()
+            .flat_map(|one| one.ran.keys().cloned())
+            .collect();
+        let reaching = |file: &String| self.bench.reaching(&self.head, file);
+        let all: Paths = ran.iter().flat_map(reaching).collect();
+        // The changed test files are few, and what they run the whole set runs too.
+        let near: Paths = self.near(failing.iter().map(|one| one.file.as_str()));
+        let near: Paths = near.intersection(&all).cloned().collect();
+        let mut stay = Lines::new();
+        if !near.is_empty() && self.asked(&near)?.is_none() {
+            stay = self.lines_of(&near);
         }
-        let Some(stay) = self.clean.get(&all) else {
-            return Ok(None);
+        let is_run = |one: &Failing| {
+            let mut ran = one.ran.iter();
+            ran.all(|(file, lines)| stay.get(file).is_some_and(|by| lines.is_subset(by)))
         };
+        if !failing.iter().all(is_run) {
+            if let Some(why) = self.asked(&all)? {
+                return Ok(Some(why));
+            }
+            stay = self.lines_of(&all);
+        }
         let changed = self.changed(bun)?;
         let new = self.new_run()?;
-        let (mut found, mut told) = (Vec::new(), Vec::new());
-        for (cases, ran) in failing {
-            match judge_broken(&changed, ran, &stay.tested.lines, &new) {
-                Broken::Found(message) => {
-                    found.extend(cases.iter().map(|case| (case.clone(), message.clone())));
+        for mut one in failing {
+            self.leave_new_ways(&mut one, &stay)?;
+            let message = match judge_broken(&changed, &one.ran, &stay, &new) {
+                Broken::Found(message) => Some(message),
+                Broken::Told => {
+                    self.tell(&one.cases);
+                    None
                 }
-                Broken::Told => told.extend(cases),
-                Broken::Meant => {}
+                Broken::Meant => match self.unnoticed(&changed, &one.ran)? {
+                    Ok(message) => message,
+                    Err(why) => return Ok(Some(why)),
+                },
+            };
+            for (case, message) in one.cases.iter().zip(message.iter().cycle()) {
+                self.find(case, message);
             }
-        }
-        self.tell(told);
-        for (case, message) in found {
-            self.find(&case, &message);
         }
         Ok(None)
     }
 
+    /// Takes out each old line that no test that stays runs and that the cases did not run at the base either. The change sends them there, so nothing is lost with them.
+    fn leave_new_ways(&self, one: &mut Failing, stay: &Lines) -> Result<(), CheckError> {
+        let mut open = Lines::new();
+        for (file, lines) in &one.ran {
+            let by = stay.get(file);
+            let is_unrun = |line: &u32| by.is_none_or(|by| !by.contains(line));
+            let lines: BTreeSet<u32> = lines.iter().copied().filter(is_unrun).collect();
+            if !lines.is_empty() && self.loaded.base_files.contains(file) {
+                open.insert(file.clone(), lines);
+            }
+        }
+        if open.is_empty() {
+            return Ok(());
+        }
+        let Some(before) = self.run_at_base(one)? else {
+            return Ok(());
+        };
+        for (file, lines) in open {
+            let old = git::blob_at(&self.loaded.root, &self.loaded.base, &file)?;
+            let (Ok(old), Some(new)) = (String::from_utf8(old), self.bench.text(&file)) else {
+                continue;
+            };
+            let places = same_lines(&old, &new);
+            let ran = before.get(&file);
+            let is_new_way = |line: &u32| {
+                let place = places.get(line);
+                place.is_some_and(|old| ran.is_none_or(|ran| !ran.contains(old)))
+            };
+            if let Some(asked) = one.ran.get_mut(&file) {
+                asked.retain(|line| !lines.contains(line) || !is_new_way(line));
+            }
+        }
+        Ok(())
+    }
+
+    /// The lines that the cases ran at the base. `None`: they do not pass in the copy with the old code.
+    fn run_at_base(&self, one: &Failing) -> Result<Option<Lines>, CheckError> {
+        let at_base = |file: &str| git::blob_at(&self.loaded.root, &self.loaded.base, file);
+        let Ok(source) = String::from_utf8(at_base(&one.file)?) else {
+            return Ok(None);
+        };
+        let lines: BTreeSet<u32> = one.cases.iter().map(|case| case.line).collect();
+        let mut over = self.base_files(&one.file, &source, &lines)?;
+        for change in &self.loaded.changes {
+            let file = &change.path;
+            if is_code(file) && self.loaded.base_files.contains(file) {
+                over.insert(file.clone(), at_base(file)?);
+            }
+        }
+        let tests = Paths::from([one.file.clone()]);
+        let run = || self.bench.run(&tests, Limit::UNKNOWN, false);
+        let tested = self.bench.over(&over, run)?;
+        let passed = !tested.stopped
+            && tested.unread.is_none()
+            && !tested.cases.is_empty()
+            && tested.failed().next().is_none();
+        Ok(passed.then_some(tested.lines))
+    }
+
+    /// A new test that runs the changed lines and checks nothing takes the place of no other one.
+    fn unnoticed(
+        &mut self,
+        changed: &[Block],
+        ran: &Lines,
+    ) -> Result<Result<Option<String>, Unjudged>, CheckError> {
+        let mut all = Vec::new();
+        for (file, block) in changed {
+            let lines = ran.get(file).into_iter().flatten().copied();
+            let lines: BTreeSet<u32> = lines.filter(|line| block.contains(line)).collect();
+            let text = self.bench.text(file);
+            let faults = text.and_then(|text| planted::faults(file, &text, &lines).ok());
+            let faults = faults.into_iter().flatten();
+            all.extend(faults.map(|fault| (file.clone(), fault)));
+        }
+        let mut first = None;
+        let faults: Vec<_> = planted::in_turns(all)
+            .into_iter()
+            .take(planted::CAP)
+            .collect();
+        let near = self.near(std::iter::empty());
+        let started = Instant::now();
+        for (file, fault) in &faults {
+            if started.elapsed() > ROUND {
+                break;
+            }
+            if self.caught_near(file, fault, &near)? {
+                return Ok(Ok(None));
+            }
+        }
+        let started = Instant::now();
+        for (file, fault) in faults {
+            if first.is_some() && started.elapsed() > ROUND {
+                break;
+            }
+            let verdict = match self.asked_about(&file, &fault, &Paths::new())? {
+                Ok(verdict) => verdict,
+                Err(why) => return Ok(Err(why)),
+            };
+            match verdict {
+                Verdict::Survived if first.is_none() => {
+                    let place = format!("{file}:{}:{}", fault.line, fault.column);
+                    first = Some(format!("{place} {}", fault.name));
+                }
+                Verdict::Survived => {}
+                Verdict::Killed | Verdict::NotJudged(_) => return Ok(Ok(None)),
+            }
+        }
+        let message = "it fails against the new code, and no test notices a fault in the changed lines that it ran, such as";
+        Ok(Ok(first.map(|fault| format!("{message} {fault}"))))
+    }
+
     fn tell<'c>(&mut self, cases: impl IntoIterator<Item = &'c Case>) {
-        let place = |case: &Case| format!("{}:{} {}", case.file, case.line, case.title);
         self.broken.extend(cases.into_iter().map(place));
     }
 
@@ -539,7 +784,7 @@ impl<'a> Judge<'a> {
         }
         let mut over = Over::new();
         for wanted in passing {
-            over.extend(self.base_files(wanted, &wanted.lines())?);
+            over.extend(self.base_files(&wanted.file, &wanted.source, &wanted.lines())?);
         }
         let tests: Paths = passing.iter().map(|wanted| wanted.file.clone()).collect();
         let bench = self.bench;
@@ -560,15 +805,13 @@ impl<'a> Judge<'a> {
             if self.findings.contains_key(&(case.file.clone(), case.line)) {
                 continue;
             }
-            let stay = self.bench.reaching(&self.head, &file);
-            if let Some(why) = self.asked(&stay)? {
-                return Ok(Some(why));
-            }
-            let Some(clean) = self.clean.get(&stay) else {
-                continue;
-            };
+            let near = self.near([case.file.as_str()].into_iter());
             let place = format!("{file}:{}:{} {}", fault.line, fault.column, fault.name);
-            match self.bench.planted(&file, &fault, &stay, clean)?.0 {
+            let verdict = match self.asked_about(&file, &fault, &near)? {
+                Ok(verdict) => verdict,
+                Err(why) => return Ok(Some(why)),
+            };
+            match verdict {
                 Verdict::Killed => {}
                 Verdict::Survived => {
                     self.find(&case, &format!("no test that stays catches {place}"));
@@ -581,7 +824,7 @@ impl<'a> Judge<'a> {
                 }
             }
         }
-        for tests in self.clean.keys() {
+        for tests in &self.faulted {
             if self.bench.clean(tests)?.is_err() {
                 return Ok(Some(Unjudged(
                     "the tests that stay fail in the copy after the faults also without one"

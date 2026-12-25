@@ -18,15 +18,36 @@ pub(super) struct Case {
     /// Each row of its `each` table.
     rows: Vec<String>,
     pub(super) line: u32,
+    last: u32,
     range: Range<usize>,
     pub(super) uses: BTreeSet<String>,
+    /// It stands under a condition, in a loop or in a function that is no group, so a run can leave it out.
+    is_guarded: bool,
+    /// What each imported name that it uses means: the module and the name there.
+    links: BTreeMap<String, (String, String)>,
 }
+
+/// The lines of the cases that the run of the tests reports, for each test file that ran.
+pub(crate) type Reported = BTreeMap<String, BTreeSet<u32>>;
 
 /// The lines of the test cases in each test file.
 pub(super) type Written = BTreeMap<String, BTreeSet<u32>>;
 
-/// The cases that the change removes, and those that it writes or changes.
-pub(super) fn removed(loaded: &work::Loaded) -> Result<(Vec<Case>, Written), CheckError> {
+#[derive(Default)]
+pub(super) struct Removed {
+    /// The cases that the change removes.
+    pub(super) cases: Vec<Case>,
+    /// Those that it writes or changes.
+    pub(super) written: Written,
+    /// The changed test files whose base text the program cannot read.
+    pub(super) unread: Vec<String>,
+}
+
+/// `reported`: a case of a file in it that has no line there did not run. Without it the text of the file counts.
+pub(super) fn removed(
+    loaded: &work::Loaded,
+    reported: Option<&Reported>,
+) -> Result<Removed, CheckError> {
     let changed: Vec<&str> = loaded
         .changes
         .iter()
@@ -34,7 +55,7 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<(Vec<Case>, Written), Che
         .filter(|file| is_test_file(file) && !work::has_modules_folder(file))
         .collect();
     if changed.is_empty() {
-        return Ok((Vec::new(), Written::new()));
+        return Ok(Removed::default());
     }
     let skipped = |packages: &BTreeSet<String>, file: &str| {
         graph::owner(packages.iter(), file)
@@ -51,9 +72,13 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<(Vec<Case>, Written), Che
     let olds: Vec<&str> = changed.iter().copied().filter(is_judged).collect();
     let texts = git::bytes_at(&loaded.root, &loaded.base, &olds)?;
     let (mut before, mut now) = (Vec::new(), Vec::new());
+    let mut unread = Vec::new();
+    let old_files: BTreeSet<String> = loaded.base_files.iter().cloned().collect();
     for (file, bytes) in olds.into_iter().zip(texts) {
-        if let Ok(source) = String::from_utf8(bytes) {
-            before.extend(cases(file, &source));
+        let source = String::from_utf8(bytes).ok();
+        match source.and_then(|source| linked(file, &source, &old_files)) {
+            Some(cases) => before.extend(cases),
+            None => unread.push(file.to_owned()),
         }
     }
     for file in changed {
@@ -62,9 +87,23 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<(Vec<Case>, Written), Che
             && !skipped(&loaded.head_packages, file)
             && let Some(source) = loaded.text(file)
         {
-            now.extend(cases(file, &source));
+            now.extend(linked(file, &source, &loaded.listed).unwrap_or_default());
         }
     }
+    // A case that was guarded before can have been left out before too.
+    let was_guarded = |new: &Case| {
+        let same = |old: &&Case| old.file == new.file && old.key == new.key;
+        before.iter().find(same).is_some_and(|old| old.is_guarded)
+    };
+    now.retain(|new| {
+        let lines = reported.and_then(|reported| reported.get(&new.file));
+        lines.is_none_or(|lines| {
+            lines
+                .range(new.line.min(new.last)..=new.last)
+                .next()
+                .is_some()
+        }) || was_guarded(new)
+    });
     let mut written = Written::new();
     for new in &now {
         // A new title or a row that left makes no new test.
@@ -75,21 +114,23 @@ pub(super) fn removed(loaded: &work::Loaded) -> Result<(Vec<Case>, Written), Che
             lines.insert(new.line);
         }
     }
-    Ok((unmatched(before, &now), written))
+    Ok(Removed {
+        cases: unmatched(loaded, before, &now)?,
+        written,
+        unread,
+    })
 }
 
-fn unmatched(mut before: Vec<Case>, now: &[Case]) -> Vec<Case> {
+fn unmatched(
+    loaded: &work::Loaded,
+    mut before: Vec<Case>,
+    now: &[Case],
+) -> Result<Vec<Case>, CheckError> {
     let mut used = vec![false; now.len()];
     let same_file = |old: &Case, new: &Case| old.file == new.file && old.key == new.key;
     let unchanged = |old: &Case, new: &Case| same_file(old, new) && old.body == new.body;
     let untouched = |old: &Case, new: &Case| unchanged(old, new) && old.groups == new.groups;
-    let moved = |old: &Case, new: &Case| old.key == new.key && old.body == new.body;
-    for matches in [
-        &untouched as &dyn Fn(&Case, &Case) -> bool,
-        &unchanged,
-        &same_file,
-        &moved,
-    ] {
+    let mut take = |before: &mut Vec<Case>, matches: &dyn Fn(&Case, &Case) -> bool| {
         before.retain(|old| {
             let found = now
                 .iter()
@@ -103,15 +144,53 @@ fn unmatched(mut before: Vec<Case>, now: &[Case]) -> Vec<Case> {
                 None => true,
             }
         });
+    };
+    for matches in [
+        &untouched as &dyn Fn(&Case, &Case) -> bool,
+        &unchanged,
+        &same_file,
+    ] {
+        take(&mut before, matches);
     }
-    before
+    let is_same = |old: &Case, new: &Case| old.key == new.key && old.body == new.body;
+    if !before
+        .iter()
+        .any(|old| now.iter().any(|new| is_same(old, new)))
+    {
+        return Ok(before);
+    }
+    let tree = git::TreeHasher::new(&loaded.root).hash()?;
+    let moves = git::renames(&loaded.root, &loaded.base, &tree)?;
+    let moves: BTreeMap<String, String> = moves.into_iter().collect();
+    // The same words can test another module from another folder.
+    let is_linked = |old: &Case, new: &Case| {
+        old.links.iter().all(|(name, (module, export))| {
+            let module = moves.get(module).unwrap_or(module);
+            let link = new.links.get(name);
+            link.is_some_and(|(to, name_there)| to == module && name_there == export)
+        })
+    };
+    take(&mut before, &|old, new| {
+        is_same(old, new) && is_linked(old, new)
+    });
+    Ok(before)
 }
 
-/// A file that does not parse holds no case, because no runner can start one from it.
-fn cases(file: &str, source: &str) -> Vec<Case> {
-    let Ok(tree) = parsed(file, source) else {
-        return Vec::new();
-    };
+/// The cases with what their imports mean among `files`. `None`: the file cannot be read.
+fn linked(file: &str, source: &str, files: &BTreeSet<String>) -> Option<Vec<Case>> {
+    let mut found = cases(file, source)?;
+    let links = super::gone::links(files, file, source);
+    for case in &mut found {
+        let used = links.iter().filter(|(name, _)| case.uses.contains(*name));
+        case.links = used
+            .map(|(name, link)| (name.clone(), link.clone()))
+            .collect();
+    }
+    Some(found)
+}
+
+fn cases(file: &str, source: &str) -> Option<Vec<Case>> {
+    let tree = parsed(file, source).ok()?;
     let mut found = Vec::new();
     let mut waiting = vec![tree.root_node()];
     while let Some(node) = waiting.pop() {
@@ -120,7 +199,29 @@ fn cases(file: &str, source: &str) -> Vec<Case> {
         waiting.extend(node.named_children(&mut cursor));
     }
     found.sort_by_key(|one| one.range.start);
-    found
+    Some(found)
+}
+
+fn is_guarded(node: Node<'_>) -> bool {
+    let mut inner = node;
+    while let Some(outer) = inner.parent() {
+        let is_open = match outer.kind() {
+            "program"
+            | "expression_statement"
+            | "statement_block"
+            | "arguments"
+            | "call_expression" => true,
+            "arrow_function" | "function_expression" => {
+                outer.parent().is_some_and(|one| one.kind() == "arguments")
+            }
+            _ => false,
+        };
+        if !is_open {
+            return true;
+        }
+        inner = outer;
+    }
+    false
 }
 
 fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
@@ -160,8 +261,11 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
         body,
         rows,
         line: u32::try_from(title_node.start_position().row + 1).ok()?,
+        last: u32::try_from(node.end_position().row + 1).ok()?,
         range: node.byte_range(),
         uses,
+        is_guarded: is_guarded(node),
+        links: BTreeMap::new(),
     })
 }
 
@@ -258,6 +362,7 @@ pub(super) fn replaced(source: &str, mut edits: Vec<(Range<usize>, String)>) -> 
 
 pub(super) fn only(file: &str, source: &str, lines: &BTreeSet<u32>) -> String {
     let cut = cases(file, source)
+        .unwrap_or_default()
         .into_iter()
         .filter(|case| !lines.contains(&case.line))
         .map(|case| (case.range, "void 0".to_owned()))

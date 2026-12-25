@@ -1,4 +1,5 @@
 use super::packages::{Packages, there};
+use super::translations::SLANG;
 use crate::git;
 use crate::report::Outcome;
 use crate::work::{CheckError, Job, describe};
@@ -92,7 +93,7 @@ fn is_unknown_name(item: &Value) -> bool {
         .is_some_and(|code| code.starts_with("undefined_") || UNKNOWN_NAME.contains(&code))
 }
 
-fn names(manifest: &Path, package: &str) -> bool {
+pub(super) fn names(manifest: &Path, package: &str) -> bool {
     let settings: Option<yaml_serde::Value> = fs::read(manifest)
         .ok()
         .and_then(|bytes| yaml_serde::from_slice(&bytes).ok());
@@ -134,9 +135,19 @@ fn steps(root: &Path, top: &Path, missing: &[PathBuf], shown: impl Fn(&Path) -> 
         .map(|file| package(root, top, file))
         .collect();
     let (ready, other): (Vec<&Path>, Vec<&Path>) = folders
-        .into_iter()
+        .iter()
+        .copied()
         .partition(|dir| names(&dir.join("pubspec.yaml"), "build_runner"));
     let mut steps = Vec::new();
+    let writes = |dir: &&&Path| names(&dir.join("pubspec.yaml"), SLANG);
+    let words: Vec<String> = folders
+        .iter()
+        .filter(writes)
+        .map(|dir| shown(dir))
+        .collect();
+    if !words.is_empty() {
+        steps.push(format!("Run `dart run slang` in {}.", words.join(", ")));
+    }
     if !ready.is_empty() {
         let ready: Vec<String> = ready.into_iter().map(&shown).collect();
         steps.push(format!(
