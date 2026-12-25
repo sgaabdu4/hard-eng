@@ -1,0 +1,168 @@
+//! What stays and what goes in the folders of tools, case by case.
+use super::safe::{keeps, world};
+use super::tidy_world::{Tested, World};
+
+#[test]
+fn a_repository_in_a_tool_folder_keeps_the_worktree() -> Tested {
+    let (world, trees) = world("tidy-rest-repository", &["package.json"], &["cloned"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    for folder in ["build/clone", "node_modules"] {
+        keeps(
+            &world,
+            tree,
+            &format!("{folder}/.git"),
+            &format!("{folder}/.git"),
+        )?;
+    }
+    let clone = tree.join("build/deep/clone");
+    world.write(&clone, "made.o", "made\n")?;
+    world.git(&clone, &["init", "-q"])?;
+    world.commit(&clone, "only-here.txt", "only here\n")?;
+    let out = world.tidy()?;
+    out.kept(tree, "build/deep/clone/.git")?;
+    std::fs::remove_dir_all(clone.join(".git"))?;
+    world.tidy()?.gone(tree)?;
+    Ok(())
+}
+
+#[test]
+fn a_private_key_with_no_ending_and_a_shell_environment_keep_the_worktree() -> Tested {
+    let (world, trees) = world("tidy-rest-keys", &["package.json"], &["keys"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    for name in ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", ".envrc"] {
+        let file = format!("build/{name}");
+        world.write(tree, "build/made.o", "made\n")?;
+        keeps(&world, tree, &file, &file)?;
+    }
+    for name in ["build/id_rsa.pub", "build/identity", "build/envrc.js.map"] {
+        world.write(tree, name, "made\n")?;
+    }
+    world.tidy()?.gone(tree)?;
+    Ok(())
+}
+
+#[test]
+fn a_route_of_a_next_app_with_the_name_uploads_is_output() -> Tested {
+    let (world, trees) = world("tidy-rest-route", &["package.json"], &["route"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    for name in [
+        ".next/uploads/u.png",
+        ".next/standalone/public/uploads/u.png",
+        ".next/standalone/public/static/uploads/u.png",
+    ] {
+        keeps(&world, tree, name, name)?;
+    }
+    for name in [
+        ".next/server/app/uploads/page.js",
+        ".next/static/chunks/app/uploads/page.js",
+        ".next/types/app/uploads/page.ts",
+        ".next/dev/server/app/uploads/page.js",
+        ".next/standalone/.next/server/app/uploads/page.js",
+    ] {
+        world.write(tree, name, "made\n")?;
+    }
+    world.tidy()?.gone(tree)?;
+    Ok(())
+}
+
+#[test]
+fn a_database_of_a_cache_goes_only_with_the_proof_of_its_tool() -> Tested {
+    const TAG: &str = "Signature: 8a477f597d28d172789f06886806bc55\n# This file is a cache directory tag automatically created by mypy.\n";
+    let tracked = [
+        "ng/angular.json",
+        "pa/package.json",
+        "ga/package.json",
+        "ga/gatsby-config.ts",
+        "bare/package.json",
+    ];
+    let (world, trees) = world("tidy-rest-cache", &tracked, &["cache"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    world.write(
+        &world.main,
+        ".git/info/exclude",
+        ".angular/\n.parcel-cache/\n.mypy_cache/\n.cache/\n",
+    )?;
+    // Without the proof each one keeps the worktree.
+    for name in [
+        "bare/.angular/cache/20.1.0/app/angular-compiler.db",
+        "bare/.parcel-cache/data.mdb",
+        "bare/.cache/data/datastore/data.mdb",
+        "bare/.mypy_cache/3.13/cache.db",
+    ] {
+        keeps(&world, tree, name, name)?;
+    }
+    // With the proof a database under another name or at another place still does.
+    world.write(tree, "py/.mypy_cache/CACHEDIR.TAG", TAG)?;
+    for name in [
+        "ng/.angular/cache/20.1.0/app/own.db",
+        "ng/.angular/angular-compiler.db",
+        "pa/.parcel-cache/own.mdb",
+        "ga/.cache/own.mdb",
+        "ga/.cache/data/datastore/own.db",
+        "py/.mypy_cache/3.13/own.db",
+        "py/.mypy_cache/own/cache.db",
+    ] {
+        keeps(&world, tree, name, name)?;
+    }
+    world.write(
+        tree,
+        "pa/package.json",
+        "{\"devDependencies\":{\"parcel\":\"2\"}}\n",
+    )?;
+    world.git(tree, &["commit", "-q", "-am", "parcel"])?;
+    world.squash("cache")?;
+    world.fetch()?;
+    for name in [
+        "ng/.angular/cache/20.1.0/app/angular-compiler.db",
+        "ng/.angular/cache/20.1.0/app/angular-compiler-sqlite.db",
+        "pa/.parcel-cache/data.mdb",
+        "pa/.parcel-cache/lock.mdb",
+        "ga/.cache/data/datastore/data.mdb",
+        "ga/.cache/caches-lmdb/lock.mdb",
+        "py/.mypy_cache/3.13/cache.db",
+        "py/.mypy_cache/3.13/cache.2.db",
+    ] {
+        world.write(tree, name, "made\n")?;
+    }
+    world.tidy()?.gone(tree)?;
+    Ok(())
+}
+
+#[test]
+fn a_container_that_removes_itself_is_not_removed_a_second_time() -> Tested {
+    let (world, trees) = world("tidy-rest-rm", &[], &["named"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    world.containers(&[
+        ("c1", "sha256:one", "wt-named", tree, &["wt-named_data"]),
+        ("c2", "sha256:one", "wt-named", tree, &[]),
+    ])?;
+    world.removes_itself("c1")?;
+    world.project("wt-named", &["wt-named_data"], &["wt-named_default"])?;
+    world.volumes(&[("wt-named_data", "2099-01-01T00:00:00Z")])?;
+    let out = world.tidy()?;
+    out.gone(tree)?;
+    assert_eq!(out.code, Some(0), "{}", out.all);
+    let calls = world.calls();
+    for call in ["rm c2", "network rm wt-named_default"] {
+        assert!(calls.iter().any(|one| one == call), "{call} {calls:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_worktree_that_changes_while_its_containers_go_is_told_its_volumes() -> Tested {
+    let (world, trees) = world("tidy-rest-late", &[], &["done"])?;
+    let done = trees.first().ok_or("no worktree")?;
+    world.containers(&[("c1", "sha256:one", "wt-done", done, &["wt-done_data"])])?;
+    world.project("wt-done", &["wt-done_data"], &[])?;
+    world.volumes(&[("wt-done_data", "2099-01-01T00:00:00Z")])?;
+    let late = done.join("late.txt");
+    std::fs::write(
+        world.docker.join("on-stop"),
+        format!("echo written > '{}'\n", World::text(&late)?),
+    )?;
+    let out = world.tidy()?;
+    out.kept(done, "its containers are already removed")?;
+    out.kept(done, "`docker volume rm wt-done_data`")?;
+    Ok(())
+}

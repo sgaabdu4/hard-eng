@@ -10,7 +10,7 @@ const NEW: &str = "2099-01-01T00:00:00Z";
 const MORE_IGNORED: &str = "dist/\n.cache/\nPods/\nDerivedData/\ntest-results/\nplaywright-report/\n.next/\n.venv/\n.gradle/\n";
 
 /// A repository with these tracked files, and a merged worktree for each branch.
-fn world(
+pub fn world(
     name: &str,
     tracked: &[&str],
     branches: &[&str],
@@ -41,7 +41,7 @@ fn made_at(tree: &Path, name: &str, seconds_ago: u64) -> Tested {
 }
 
 /// The file alone keeps the worktree and is named. It is taken away again.
-fn keeps(world: &World, tree: &Path, file: &str, named: &str) -> Tested {
+pub fn keeps(world: &World, tree: &Path, file: &str, named: &str) -> Tested {
     world.write(tree, file, "only here\n")?;
     let out = world.tidy_from(&world.main, &["--dry-run"])?;
     out.kept(tree, named)?;
