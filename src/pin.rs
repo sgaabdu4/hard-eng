@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 
-const USAGE: &str = "usage: hard-eng pin --base <commit> [--root <dir>] [--write]";
+pub(crate) const USAGE: &str = "usage: hard-eng pin --base <commit> [--root <dir>] [--write]";
 /// The start of the tag of a release, before its version.
 pub(crate) const TAG: &str = "hard-eng-";
 const HOST: &str = "https://github.com/";

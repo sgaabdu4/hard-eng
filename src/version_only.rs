@@ -27,7 +27,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: hard-eng version-only --base <commit> [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng version-only --base <commit> [--root <dir>]";
 const MANIFEST: &str = "package.json";
 const LOCK: &str = "bun.lock";
 const DENO_LOCK: &str = "deno.lock";

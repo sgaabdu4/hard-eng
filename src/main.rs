@@ -1,6 +1,8 @@
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    hard_eng::cli::run(&args)
+    let mut words = std::env::args();
+    let typed = words.next();
+    let args: Vec<String> = words.collect();
+    hard_eng::cli::run(typed.as_deref(), &args)
 }

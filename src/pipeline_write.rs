@@ -15,7 +15,11 @@ pub(crate) fn command(root: &Path) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(why) => {
-            eprintln!("hard-eng pipeline: {why}");
+            let (why, text) = why
+                .split_once(TEXT)
+                .map_or((&*why, ""), |(why, _)| (why, TEXT));
+            eprintln!("hard-eng pipeline: {}", why.trim_end());
+            crate::start::file_shown(text);
             ExitCode::FAILURE
         }
     }

@@ -639,7 +639,9 @@ fn write(root: &Path, base: &str) -> Result<bool, String> {
         };
         body.push_str(&format!("{word} #{number}\n"));
     }
-    print!("{body}");
+    if let Err(error) = crate::start::as_it_is(&body) {
+        return Err(format!("the body cannot be printed: {error}"));
+    }
     let not_default = not_default(root, Some(base));
     for fault in faults(&body, root, not_default.as_deref(), false) {
         if !fault.text.contains(FILL) {

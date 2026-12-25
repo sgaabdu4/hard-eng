@@ -39,6 +39,10 @@ A release starts with a tag `hard-eng-<version>` on a commit whose `ci` run pass
 
 ## Commands
 
+`hard-eng help` lists every command with one line, and `hard-eng help <command>` shows its words. Both exit 0. A word that is no command gets the nearest one, and exit 2.
+
+A printed command starts with what works where it is typed: `.he/hard-eng` in a project with a pinned program, the path to it from another folder, and without a pinned program the word that started this run. The source writes `hard-eng <command>` in each message, and `src/start.rs` is the one place that puts the right words there, for each print and each answer of a hook. A diff in a review, the body of a request and a shown pipeline file keep their own words.
+
 `hard-eng check --base <commit>` is the turn-end check: format, lint, types, added switch-offs and the program's own rules. It never runs a test.
 
 Each finding is one line of at most 300 bytes: the place, the rule, what is wrong and what to do, and the job. A longer message is cut, never the place, so only a path that is longer itself makes a longer line, and the evidence file holds the whole. Memory, disk and store numbers differ from run to run, so they show only with `HARD_ENG_STATS=1`, on the error output. Owed jobs with the same command are told together, with that command one time.
