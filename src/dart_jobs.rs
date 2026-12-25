@@ -36,6 +36,14 @@ const SETTINGS: [&str; 7] = [
 ];
 /// A package below a folder of this name is data of a test, often broken on purpose.
 const DATA: [&str; 3] = ["test", "tests", "fixtures"];
+/// A file with tests imports one of these.
+const STARTERS: [&str; 3] = [
+    "package:test/test.dart",
+    "package:flutter_test/flutter_test.dart",
+    "package:test_api/test_api.dart",
+];
+const MAINS: [&str; 3] = ["void main(", "main(", "Future<void> main("];
+const CALLS: [&str; 4] = ["test(", "testWidgets(", "group(", "testGoldens("];
 pub(crate) const SECTIONS: [&str; 3] = ["dependencies", "dev_dependencies", "dependency_overrides"];
 /// The libraries that the Dart virtual machine does not have.
 const BROWSER_LIBRARIES: [&str; 11] = [
@@ -67,6 +75,8 @@ pub(crate) struct Scope {
     pub(crate) narrowed: BTreeSet<String>,
     /// The picked packages that lost all their tests.
     vanished: Vec<String>,
+    /// Changed files with tests that Dart starts under no name.
+    unnamed: BTreeSet<String>,
     /// Tests that need a device or a browser.
     elsewhere: BTreeSet<String>,
     /// Tests that only another system runs.
@@ -271,6 +281,51 @@ pub(crate) fn is_owned(packages: &BTreeSet<String>, file: &str) -> bool {
     owner(packages, file).is_some()
 }
 
+/// The changed files below `test/` that hold a `main` with tests, have another name than `_test.dart` and are imported by no other file there.
+fn unnamed(files: &Files<'_>, packages: &BTreeSet<String>, scope: &Scope) -> BTreeSet<String> {
+    let place = |file: &str| {
+        let dir = owner(packages, file)?;
+        let rest = file.strip_prefix(dir.as_str())?.trim_start_matches('/');
+        (is_dart(file) && rest.starts_with("test/")).then_some(dir)
+    };
+    let read = |file: &str| {
+        let bytes = git::read_project_file(files.root, file)?;
+        String::from_utf8(bytes).ok()
+    };
+    let has_tests = |file: &str| {
+        let source = read(file).unwrap_or_default();
+        !crate::tool_output::is_generated(file, &source)
+            && graph::dart_uris(&source)
+                .is_some_and(|uris| uris.iter().any(|uri| STARTERS.contains(&uri.as_str())))
+            && source
+                .lines()
+                .any(|line| MAINS.iter().any(|form| line.starts_with(form)))
+            && source
+                .lines()
+                .any(|line| CALLS.iter().any(|form| line.trim_start().starts_with(form)))
+    };
+    let changed = files.changes.iter().filter(|change| !change.deleted);
+    let mut found: BTreeSet<String> = changed
+        .map(|change| &change.path)
+        .filter(|file| !file.ends_with("_test.dart") && place(file).is_some())
+        .filter(|file| !scope.is_data(file) && has_tests(file))
+        .cloned()
+        .collect();
+    if found.is_empty() {
+        return found;
+    }
+    for file in files.listed.iter().filter(|file| place(file).is_some()) {
+        let source = read(file).unwrap_or_default();
+        let folder = Path::new(file).parent().unwrap_or(Path::new(""));
+        for uri in graph::dart_uris(&source).unwrap_or_default() {
+            if let Some(target) = graph::local(folder, &uri).filter(|target| target != file) {
+                found.remove(&target);
+            }
+        }
+    }
+    found
+}
+
 impl Scope {
     pub(crate) fn of(files: &Files<'_>) -> Result<Scope, CheckError> {
         let (mut packages, mut data) = folders(files.listed.iter());
@@ -365,6 +420,7 @@ impl Scope {
                 tests.insert(file.clone());
             }
         }
+        scope.unnamed = unnamed(files, packages, &scope);
         let idle = scope.elsewhere.union(&scope.foreign).cloned().collect();
         let reached = reach::reached(files, packages, &manifests.names, &scope.tests, &idle);
         if let Some(reached) = reached {
@@ -438,7 +494,7 @@ impl Scope {
     }
 
     pub(crate) fn has_tests(&self) -> bool {
-        !self.tests.is_empty() || !self.vanished.is_empty()
+        !self.tests.is_empty() || !self.vanished.is_empty() || !self.unnamed.is_empty()
     }
 
     fn is_counted(&self, file: &str) -> bool {
