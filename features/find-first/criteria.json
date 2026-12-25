@@ -48,6 +48,15 @@
         "file": "tests/screen_apps.rs",
         "test": "a_look_that_was_tried_and_could_not_be_taken_lets_the_next_review_start"
       }
+    },
+    {
+      "id": "named-base",
+      "text": "With a branch name as the base, the review with points names the look, waits for it and then starts.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_apps.rs",
+        "test": "a_base_that_is_a_branch_name_asks_for_the_look_and_then_lets_the_review_start"
+      }
     }
   ]
 }

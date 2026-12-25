@@ -426,26 +426,26 @@ impl State {
 }
 
 /// Whether a screen of the head still needs a look. A project that names no app is asked for none.
-pub(crate) fn is_owed(root: &Path, base: &str, head: &str) -> Result<bool, CheckError> {
+pub(crate) fn is_owed(root: &Path, start: &str, head: &str) -> Result<bool, CheckError> {
     let is_missing = || -> Result<bool, CheckError> {
-        let why = unsettled(root, base, head)?;
+        let why = unsettled(root, start, head)?;
         Ok(matches!(why, Some(Reason::LookMissing { .. })))
     };
     Ok(screen_job::names_an_app(root)?
         && is_missing()?
-        && screen_job::is_due(&load(&root.canonicalize().map_err(io)?, base)?)?)
+        && screen_job::is_due(&load(&root.canonicalize().map_err(io)?, start)?)?)
 }
 
 /// The same, where no pictures of any head over this start were taken or tried.
-pub(crate) fn was_never_tried(root: &Path, base: &str, head: &str) -> Result<bool, CheckError> {
+pub(crate) fn was_never_tried(root: &Path, start: &str, head: &str) -> Result<bool, CheckError> {
     if !screen_job::names_an_app(root)? {
         return Ok(false);
     }
-    let start = git::merge_base(root, base, head)
-        .map_err(|_| fault("HEAD and the base have no single merge base"))?;
     let state = shelf::read(root)?;
-    let is_tried = state.tried.contains(&start) || state.taken.iter().any(|one| one.start == start);
-    Ok(!is_tried && is_owed(root, base, head)?)
+    let is_start = |one: &str| one == start;
+    let is_tried = state.tried.iter().any(|one| is_start(one))
+        || state.taken.iter().any(|one| is_start(&one.start));
+    Ok(!is_tried && is_owed(root, start, head)?)
 }
 
 /// Why the looks do not let the head land, when its screens are to be compared.

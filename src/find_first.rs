@@ -1,5 +1,6 @@
 //! The order of the work on a commit: every fault is found, then all are repaired at once. So `check` comes
 //! before a model reads, and the review and the look at the screens name each other before a repair.
+//! `base` is the word that was typed, for the told commands. `from` is the commit where the diff starts.
 
 use crate::blocked_write;
 use crate::git::{self, TreeHasher, shell_word};
@@ -77,9 +78,9 @@ fn step(root: &Path, command: &str, base: &str) -> String {
 }
 
 /// What a review that found points says of the look, before its own next step.
-pub(crate) fn look_beside(root: &Path, base: &str, head: &str) -> String {
+pub(crate) fn look_beside(root: &Path, base: &str, from: &str, head: &str) -> String {
     beside(
-        look::is_owed(root, base, head),
+        look::is_owed(root, from, head),
         "look at the screens",
         &step(root, "look", base),
     )
@@ -100,11 +101,12 @@ fn beside(is_owed: Result<bool, CheckError>, what: &str, step: &str) -> String {
 pub(crate) fn look_before(
     root: &Path,
     base: &str,
+    from: &str,
     head: &str,
 ) -> Result<Option<String>, CheckError> {
-    Ok(look::was_never_tried(root, base, head)?.then(|| {
+    Ok(look::was_never_tried(root, from, head)?.then(|| {
         format!(
-            "the last review round found must-fix points, and the screens of this change had no look yet, so its points would need one more round. Next step: run {}, repair what it finds, and then the same command again.",
+            "the last review round found must-fix points, and the screens of this change still need a look, so its points would need one more round. Next step: run {}, repair what it finds, and then the same command again.",
             step(root, "look", base)
         )
     }))
@@ -130,7 +132,7 @@ pub(crate) fn review_before(
         && !blocked_write::is_asked(root, branch, from).map_err(CheckError)?;
     Ok(is_due.then(|| {
         format!(
-            "the last look found points, and this change had no review yet, so its points would need one more look. Next step: run {}, repair what the reviewer finds, and then the same command again.",
+            "the last look found points, and this change still needs a review, so its points would need one more look. Next step: run {}, repair what the reviewer finds, and then the same command again.",
             step(root, "review", base)
         )
     }))
