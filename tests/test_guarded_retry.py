@@ -142,7 +142,9 @@ def test_a_held_check_refuses_in_time_with_the_numbers_as_shipped(
     )
     recording_git(tmp_path, monkeypatch, in_sibling(sibling, wait, held))
     begun = time.monotonic()
-    done = guard_run(session, command, sibling, hook_setup(tmp_path), limit=8)
+    done = guard_run(
+        session, command, sibling, hook_setup(tmp_path, clocks=""), limit=8
+    )
     took = time.monotonic() - begun
 
     assert BUDGET_SENTENCE in reason(done)

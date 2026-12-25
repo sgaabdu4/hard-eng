@@ -60,11 +60,28 @@ REPEATED = (
     "fix, as usual. If no rule fits, remove the added part, or ask the user if the "
     "outcome needs it."
 )
+STOP_AT = 3
+STOP_WAYS = (
+    "Take no new captures and start no new round yet. Show the person each open point and "
+    "ask which way to go: ship the part that is clean and move the rest to a new branch, "
+    "take out the part that keeps failing, or go on. When the person already chose one of "
+    "these for this change, follow that. With nobody to answer, move the part that keeps "
+    "failing to a new branch. An open `must fix` or counted Fail still blocks."
+)
 OLD_RECORD = object()
 MOVE_LIMIT = (
     "The repeated-file check compares the file names of two reviews in a row. "
     "It cannot see the same fault after the fault moves to another file."
 )
+
+
+def stop_line(count: int, kind: str) -> str:
+    """The line that ends a change that goes round and round, or an empty text before the third round."""
+    if count < STOP_AT:
+        return ""
+    return (
+        f"Stop: {count} {kind} rounds of this change ended with findings. {STOP_WAYS}"
+    )
 
 
 def repair_advice(count: int, repeated: set[str], origins: object) -> None:
@@ -86,6 +103,8 @@ def repair_advice(count: int, repeated: set[str], origins: object) -> None:
             REPEATED.format(files=", ".join(sorted(repeated))) if repeated else GENERAL
         )
         print(ROUNDS.format(count=count) + advice + " " + MOVE_LIMIT)
+    if stop := stop_line(count, "review"):
+        print(stop)
 
 
 def fresh_review(reviewer: str) -> str:

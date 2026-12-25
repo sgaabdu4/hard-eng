@@ -648,6 +648,16 @@ def short_images(root: Path, head: str, point: str, record: dict[str, object]) -
     )
 
 
+def findings_rounds(root: Path, head: str, point: str) -> int:
+    """How many commits of this branch have a look run that ended with findings."""
+    from look_ends import heads_before
+    from look_records import branch_records
+
+    records = [record for _, record in branch_records(root, head, ("findings",))]
+    owners = {str(record["head"]) for record in records}
+    return len(owners - heads_before(root, head, point, records))
+
+
 def read_notice(root: Path, head: str, point: str, record: dict[str, object]) -> None:
     """Print the step that gives a clean read when a clean record has images with no counted pass."""
     if short := short_images(root, head, point, record):

@@ -58,9 +58,6 @@ class Repeated:
         self.log = tmp_path / "fake.log"
         monkeypatch.setenv("FAKE_LOG", str(self.log))
         quiet_calls(monkeypatch)
-        # Other tests put tools in the shared folder at the same time, which rightly makes a new record.
-        versions = hook_work_case.tool_versions()
-        monkeypatch.setattr(hook_work_case, "tool_versions", lambda: versions)
 
     def run(self, *words: str) -> tuple[int, str, list[str]]:
         """The hook runs of base, the counts verdict and the output of one run."""

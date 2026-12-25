@@ -16,7 +16,7 @@ from test_challenge_host import ASKER, PLAIN, session
 from test_join_review_workflow import find_join_error, refreshed_join
 
 FOLLOW_UP = (
-    "Not blocking: record each `worth fixing` point below as a follow-up after the merge.\n"
+    "Not blocking: record each `worth fixing` point below as a follow-up after the merge. A repair now makes this review, the captures and the look record old.\n"
     "src/a.py:3 `worth fixing` a fallback that the outcome does not need"
 )
 WORTH = "src/a.py:3 `worth fixing` a fallback that the outcome does not need\nVERDICT: findings"
