@@ -973,6 +973,12 @@ impl Project {
             .env("PATH", path)
             .env("XDG_DATA_HOME", &self.xdg)
             .env(SCANNERS.0, SCANNERS.1)
+            // A machine in the cloud gives the name of the person this way, to each command.
+            .env("GIT_CONFIG_COUNT", "2")
+            .env("GIT_CONFIG_KEY_0", "user.name")
+            .env("GIT_CONFIG_VALUE_0", "A Person")
+            .env("GIT_CONFIG_KEY_1", "commit.gpgsign")
+            .env("GIT_CONFIG_VALUE_1", "true")
             .env_remove("CI")
             .env_remove("GIT_EXEC_PATH");
         Ok(command.output()?)

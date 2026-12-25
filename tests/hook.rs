@@ -642,6 +642,29 @@ fn a_command_without_a_force_push_starts_no_program() -> Tested {
     Ok(())
 }
 
+/// A machine in the cloud gives the name of the person this way, to each command and each hook.
+#[test]
+fn the_name_of_the_person_in_variables_of_git_stops_no_turn_end() -> Tested {
+    let repo = workspace("hook-cloud")?;
+    let mut session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    session.env = [
+        ("GIT_CONFIG_COUNT", "3"),
+        ("GIT_CONFIG_KEY_0", "user.name"),
+        ("GIT_CONFIG_VALUE_0", "A Person"),
+        ("GIT_CONFIG_KEY_1", "user.email"),
+        ("GIT_CONFIG_VALUE_1", "person@example.invalid"),
+        ("GIT_CONFIG_KEY_2", "commit.gpgsign"),
+        ("GIT_CONFIG_VALUE_2", "true"),
+    ]
+    .map(|(name, value)| (name, PathBuf::from(value)))
+    .into();
+    assert_eq!(session.turn_end()?, Value::Null);
+    repo.append(LIST, "\nexport const   dirty = 1;\n")?;
+    let reason = session.blocked()?;
+    assert!(reason.contains("list.ts format"), "{reason}");
+    Ok(())
+}
+
 fn stub(folder: &Path, name: &str, script: &str) -> Tested {
     write(folder, name, script)?;
     let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
@@ -661,9 +684,9 @@ fn a_fault_of_git_is_told_in_the_words_of_git() -> Tested {
     )?;
     for (name, value, part) in [
         (
-            "GIT_CONFIG_COUNT",
-            PathBuf::from("0"),
-            "GIT_CONFIG_COUNT is set",
+            "GIT_CONFIG_KEY_0",
+            PathBuf::from("core.hooksPath"),
+            "GIT_CONFIG_KEY_0 sets core.hookspath",
         ),
         ("PATH", none, "no git is on PATH"),
         ("PATH", owned, "git config --global --add safe.directory "),
