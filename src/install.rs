@@ -186,7 +186,6 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
             ),
         ));
     }
-    let mut prepared = Prepared::default();
     for folder in [".claude", ".codex", ".agents"] {
         refuse_no_folder(root, folder)?;
     }
@@ -222,14 +221,25 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         });
     }
     files.extend(pinned.into_iter().flatten());
-    let mut note = String::new();
-    if let Some(hook) = push_hook::plan(root, &git::hooks_path)? {
+    let mut notes = Vec::new();
+    for hook in push_hook::plan(root, &git::hooks_path)? {
         if hook.file.new.is_some() {
-            note = hook.note()?;
+            notes.push(hook.note()?);
         }
         files.push(hook.file);
     }
-    for file in &files {
+    Ok(Outcome {
+        old: String::new(),
+        written: put(&files)?,
+        note: notes.join("\n"),
+        open,
+    })
+}
+
+/// Writes the new texts, each beside its place first. Gives the names of the written files.
+fn put(files: &[Target]) -> Result<Vec<String>, InstallError> {
+    let mut prepared = Prepared::default();
+    for file in files {
         if let Some((new, mode)) = &file.new {
             prepared
                 .add(file, new, mode.clone())
@@ -238,14 +248,9 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
     }
     let mut written = Vec::new();
     if prepared.temps.is_empty() {
-        return Ok(Outcome {
-            old: String::new(),
-            written,
-            note,
-            open,
-        });
+        return Ok(written);
     }
-    for file in &files {
+    for file in files {
         let now = read(&file.path, &file.name)?.map(|now| now.text);
         if now != file.old.as_ref().map(|old| old.text.clone()) {
             return Err(changed(&file.name, &written));
@@ -256,35 +261,82 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         fs::rename(temp, &file.path).map_err(|error| write_failed(&file.name, &error, &written))?;
         written.push(file.name.clone());
     }
-    Ok(Outcome {
-        old: String::new(),
-        written,
-        note,
-        open,
-    })
+    Ok(written)
 }
 
-/// Why a push from this clone is not checked, when it has a remote. Nothing is written.
-pub(crate) fn push_hook_gap(root: &Path) -> Option<String> {
+/// What became of a pre-push hook that this clone did not have.
+pub(crate) enum PushHookGap {
+    /// The hook is there now, with what the person must know about the file.
+    Written(String),
+    /// Why a push from this clone is still not checked.
+    Open(String),
+}
+
+/// Looks for the pre-push hook of a clone that has a remote. Where the project pins its program,
+/// a hook that is not there is written: with `in_tree` also in a folder that Git tracks.
+pub(crate) fn push_hook_gap(root: &Path, in_tree: bool) -> Option<PushHookGap> {
     let remote = Cell::new(None);
     let planned = push_hook::plan(root, &|top| {
         let (has_remote, set) = git::remote_and_hooks_path(top)?;
         remote.set(Some(has_remote));
         Ok(set)
     });
-    let why = match planned {
-        Ok(Some(hook)) if hook.file.new.is_some() => {
+    let has_remote = || match remote.get() {
+        Some(known) => Some(known),
+        None => git::remote_and_hooks_path(root).ok().map(|told| told.0),
+    };
+    let open = |error: InstallError| PushHookGap::Open(error.reason.replace('\n', " "));
+    let hooks = match planned {
+        Ok(hooks) => hooks,
+        Err(error) => return has_remote()?.then(|| open(error)),
+    };
+    let absent = hooks.into_iter().filter(|hook| hook.file.new.is_some());
+    let mut absent: Vec<_> = absent.collect();
+    if absent.is_empty() || !has_remote()? {
+        return None;
+    }
+    let is_pinned = [pin::LOCK, pin::PROGRAM]
+        .iter()
+        .all(|name| root.join(name).is_file());
+    absent.retain(|hook| is_pinned && (in_tree || hook.is_in_git_folder()));
+    if absent.is_empty() {
+        return Some(PushHookGap::Open(
             "The pre-push hook of this clone does not run hard-eng, so a push is not checked."
-                .to_owned()
+                .to_owned(),
+        ));
+    }
+    let to_commit = absent.iter().filter(|hook| !hook.is_in_git_folder());
+    let notes: Result<Vec<String>, _> = to_commit.map(push_hook::PushHook::note).collect();
+    let files: Vec<Target> = absent.into_iter().map(|hook| hook.file).collect();
+    let done = notes.and_then(|notes| Ok((put(&files)?, notes)));
+    Some(match done {
+        Ok((written, notes)) => {
+            let names = written.join(", ");
+            let notes = notes
+                .iter()
+                .map(|note| format!(" {}", note.replace('\n', " ")));
+            PushHookGap::Written(format!(
+                "This clone had no pre-push hook, so Hard Eng wrote {names}.{}",
+                notes.collect::<String>()
+            ))
         }
-        Ok(_) => return None,
-        Err(error) => error.reason.replace('\n', " "),
-    };
-    let has_remote = match remote.get() {
-        Some(known) => known,
-        None => git::remote_and_hooks_path(root).ok()?.0,
-    };
-    has_remote.then_some(why)
+        Err(error) => open(error),
+    })
+}
+
+/// Before a command of a person: the hook in the folder of Git, which changes no file of the project.
+pub(crate) fn keep_push_hook(root: &Path) {
+    if std::env::var_os("CI").is_some() {
+        return;
+    }
+    match push_hook_gap(root, false) {
+        Some(PushHookGap::Written(told)) => eprintln!("hard-eng: {told}"),
+        Some(PushHookGap::Open(why)) if root.join(pin::LOCK).is_file() => eprintln!(
+            "hard-eng: {why} Next step: run `{} install`.",
+            crate::start::program(root)
+        ),
+        _ => {}
+    }
 }
 
 /// One file that install looks after.
