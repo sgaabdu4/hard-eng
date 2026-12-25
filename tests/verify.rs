@@ -3117,6 +3117,52 @@ fn a_test_in_no_package_is_named_when_its_folder_changes_and_a_script_there_is_t
 }
 
 #[test]
+fn a_test_in_no_package_whose_folder_only_got_the_format_is_no_finding()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-stray-format")?;
+    let script = "export const run = 1;\n";
+    let test = "import { expect, test } from \"bun:test\";\n\ntest(\"one\", () => expect(1).toBe(1));\n";
+    let files = [
+        ("scripts/lib/run.mjs", script),
+        ("scripts/test/run.test.mjs", test),
+    ];
+    for (file, text) in files {
+        put(&repo.root, file, &text.replace(" from ", "  from  ").replace(" = ", "  =  "))?;
+    }
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "scripts"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    for (file, text) in files {
+        put(&repo.root, file, text)?;
+    }
+    let finding = "scripts/test/run.test.mjs this test file lies in no package";
+    // The jobs that a merge waits for hold this one, so it needs its record.
+    let judge = |repo: &Repo, code: i32| -> Result<(), Box<dyn Error>> {
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.code(), Some(code), "{said}");
+        assert_eq!(said.contains(finding), code == 1, "{said}");
+        let records = repo.records(&["js-test"])?;
+        let record = records.get("js-test").ok_or("no js-test record")?;
+        let wanted = if code == 0 { Outcome::Success } else { Outcome::Failure };
+        assert_eq!(record.result, wanted);
+        Ok(())
+    };
+    judge(&repo, 0)?;
+    repo.append("packages/shared/src/money.test.ts", "// one\n")?;
+    judge(&repo, 0)?;
+    repo.append("scripts/lib/run.mjs", "export const two = 2;\n")?;
+    judge(&repo, 1)?;
+    put(&repo.root, "scripts/lib/run.mjs", script)?;
+    put(
+        &repo.root,
+        "scripts/test/run.test.mjs",
+        &test.replace("toBe(1)", "toBe(2)"),
+    )?;
+    judge(&repo, 1)
+}
+
+#[test]
 fn a_file_that_a_tool_wrote_and_a_story_need_no_test_and_are_told() -> Result<(), Box<dyn Error>> {
     let mut repo = ready("verify-untested")?;
     let tree = |routes: &str| {
