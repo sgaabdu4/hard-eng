@@ -319,6 +319,36 @@ pub(crate) fn passes_names_on(file: &str, source: &str) -> bool {
     is_plain && exports && !root.has_error()
 }
 
+/// The names of the functions of a script that holds nothing else but types and imports, so loading it runs no code of it.
+/// `None`: it holds something else, or a function with no name of its own.
+pub(crate) fn only_functions(file: &str, source: &str) -> Option<BTreeSet<String>> {
+    let mut parser = Parser::new();
+    parser.set_language(&script_grammar(file)).ok()?;
+    let tree = parser.parse(source, None)?;
+    let root = tree.root_node();
+    let mut names = BTreeSet::new();
+    for node in root.children(&mut root.walk()) {
+        let mut cursor = node.walk();
+        let is_default = node
+            .children(&mut cursor)
+            .any(|child| child.kind() == "default");
+        let inner = match node.kind() {
+            "export_statement" if !is_default => node.child_by_field_name("declaration")?,
+            _ => node,
+        };
+        match inner.kind() {
+            "comment" | "type_alias_declaration" | "interface_declaration" | "import_statement" => {
+            }
+            "function_declaration" | "generator_function_declaration" | "function_signature" => {
+                let name = inner.child_by_field_name("name")?;
+                names.insert(source.get(name.byte_range())?.to_owned());
+            }
+            _ => return None,
+        }
+    }
+    (!names.is_empty() && !root.has_error()).then_some(names)
+}
+
 /// Whether a script imports the file `target`. It does too when it holds the name of that file and
 /// one of its imports cannot be read.
 pub(crate) fn imports_file(file: &str, source: &str, target: &str) -> bool {

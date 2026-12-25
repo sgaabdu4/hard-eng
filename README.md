@@ -1792,6 +1792,8 @@ It judges the whole project and needs no test result. The program gives it setti
 - The two reports of the same run hold the same findings.
 - Fallow names no file that it could not read and no part that it had to guess. If it does, the check is not proved, and the answer names the file and the next step. A folder outside the workspaces whose `package.json` has a `name`, such as the package of a supplier, an example or a template, is no such part: it is judged as a package of its own.
 
+The job also names each new file that owes a test and that no test can load, as `hard-eng/no-test`, so the first `check` says it and not only the push. It reads the imports and starts no test. When a file holds only functions, a test that loads it through an index file but names none of them does not count. A file counts as loaded when a test reaches an import that cannot be read, or when `bunfig.toml` names it. A moved file is not named.
+
 Some things of a project can still hide a finding from Fallow, so each is a finding itself: the text `fallow-ignore` or `@expected-unused` in a file that Fallow reads, a plugin (`fallow-plugin-*` in the root, or a file in `.fallow/plugins`) and an `.ignore` file that hides a source file. A comment that raises a limit has no effect. A generated file has only one finding: that nothing uses it. `check` names each changed file of this kind. The files that a tool wrote are found as in the other checks, by their header, their name or `.gitattributes`.
 
 ### Dead code in Dart

@@ -25,6 +25,7 @@ use crate::switch_off;
 use crate::test_retries;
 use crate::tools;
 use crate::tsc;
+use crate::untested;
 use crate::verify::owns;
 use crate::whole::some;
 use crate::work::{
@@ -446,6 +447,8 @@ fn attempt(
     let commits = loaded.passed.clone();
     let dart = loaded.dart.clone();
     let base_files = loaded.base_files.clone();
+    let new_files = covered::new_files(&loaded, &added)?;
+    let starts = loaded.bunfigs.clone();
     let asked = Asked {
         options,
         writer: writer.clone(),
@@ -555,6 +558,14 @@ fn attempt(
                 .map(|sdk| sdk.folder().to_owned()),
             listed: context.listed.clone(),
             base_files: base_files.clone(),
+            untested: (*language == Language::Script && !new_files.is_empty())
+                .then(|| context.bun.fresh_path().ok())
+                .flatten()
+                .map(|bun| untested::Asked {
+                    files: new_files.clone(),
+                    settings: starts.clone(),
+                    bun,
+                }),
             store: store.cloned(),
             proof,
             key: key.clone(),
