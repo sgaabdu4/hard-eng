@@ -102,6 +102,10 @@ jobs:
           "$program" tools install
       - name: Walk one change through the program
         run: release/try.sh "$RUNNER_TEMP/tools/hard-eng" tests/fixtures/ts-workspace
+      - name: Walk a day of work through install, setup, turn ends, commit and push
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: release/day.sh "$RUNNER_TEMP/packed/hard-eng-$PLATFORM.lock" "$RUNNER_TEMP/packed/"*.gz tests/fixtures/ts-workspace
 
   draft:
     needs: [pack, mac-tests, clean-machine]
