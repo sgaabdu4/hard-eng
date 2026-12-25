@@ -1,4 +1,4 @@
-use super::ground::{DAY, Fine, Ground, ground, stamp, text};
+use super::ground::{DAY, FAULTS, Fine, Ground, ground, stamp, text};
 use super::ws::command::bun_dir;
 use hard_eng::versions::store::{Stored, read, save};
 use rcgen::{BasicConstraints, CertificateParams, DnType, IsCa, Issuer, KeyPair};
@@ -249,6 +249,7 @@ pub fn shop(name: &str, files: &[(&str, &str)]) -> Result<Shop, Box<dyn Error>> 
         registry,
         now,
     };
+    shop.ground.list_of(FAULTS, now)?;
     let bun = shop.ground.tools.join("bun");
     fs::remove_file(&bun)?;
     if fs::hard_link(pinned()?, &bun).is_err() {

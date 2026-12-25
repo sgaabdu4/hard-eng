@@ -15,6 +15,9 @@ pub const DAY: u64 = 86_400;
 pub const READ: u64 = 1_798_126_200;
 pub const MIDNIGHT: u64 = READ - READ % DAY;
 
+/// The known fault of `a` in each project.
+pub const FAULTS: &str = "a@1.0.0 X CWE-1\n";
+
 /// Stands in for the pinned Bun. It answers from the files in `answers`, notes each name in
 /// `asked`, and how many run at once in `at-once`. A question about a made-up name `registry`
 /// goes to the proxy, as from Bun, with the host in the file `host`.
@@ -119,7 +122,7 @@ pub fn ground(name: &str) -> Result<Ground, Box<dyn Error>> {
     )?;
     fs::create_dir_all(&ground.root)?;
     ground.git(&["init", "-q", "-b", "main"])?;
-    ground.list("a@1.0.0 X CWE-1\n", 0)?;
+    ground.list(FAULTS, 0)?;
     Ok(ground)
 }
 
@@ -210,10 +213,14 @@ impl Ground {
 
     /// Stores a list of known faults of that age in seconds at the time `READ`.
     pub fn list(&self, faults: &str, age: u64) -> Fine {
+        self.list_of(faults, READ - age)
+    }
+
+    pub fn list_of(&self, faults: &str, confirmed: u64) -> Fine {
         let list = self.xdg.join("hard-eng/advisories");
         let record = json!({
             "sha256": hard_eng::tools::sha256_hex(faults.as_bytes()),
-            "confirmed": READ - age,
+            "confirmed": confirmed,
         });
         write(&list.join("osv-scalibr/npm/all.zip"), faults)?;
         write(&list.join("npm.json"), &record.to_string())
