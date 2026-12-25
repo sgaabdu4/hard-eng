@@ -8,6 +8,10 @@ use std::path::{Path, PathBuf};
 
 type Tested = Result<(), Box<dyn Error>>;
 
+/// The fixtures keep the recording of a failed test, so only the rules of the backend speak.
+const KEPT: &str = "      - uses: actions/upload-artifact@v7\n        if: failure()\n        with: {path: \"test-results\\nflutter-report.json\"}\n";
+const SAVED: &str = "  artifacts: {when: on_failure, paths: [test-results], expire_in: 1 week, access: developer}\n";
+
 const APP: &str = "{\"name\":\"t\",\"private\":true,\"dependencies\":{\"vite\":\"7.0.0\"},\"scripts\":{\"test:e2e\":\"hard-eng stack -- playwright test\",\"test:e2e:smoke\":\"playwright test smoke\",\"db\":\"supabase start\",\"pretest:journey\":\"bun run db\",\"test:journey\":\"playwright test\"}}\n";
 const SUPABASE: [(&str, &str); 2] = [
     ("package.json", APP),
@@ -115,7 +119,7 @@ fn step(run: &str) -> String {
         .map(|line| format!("          {line}\n"))
         .collect();
     format!(
-        "on: pull_request\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - run: |\n{run}"
+        "on: pull_request\njobs:\n  e2e:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n      - run: |\n{run}{KEPT}"
     )
 }
 
@@ -201,7 +205,7 @@ fn a_start_behind_a_tool_that_runs_other_commands_counts() -> Tested {
     }
     project.write(
         "playwright.config.ts",
-        "export default { webServer: { command: \"supabase start\" } };\n",
+        "export default { use: { trace: \"on\" }, webServer: { command: \"supabase start\" } };\n",
     )?;
     for (run, unread) in [
         ("bunx playwright test", "playwright.config.ts"),
@@ -255,7 +259,7 @@ fn a_file_that_only_pins_or_names_the_backend_starts_nothing() -> Tested {
     )?;
     project.write(
         "playwright.config.ts",
-        "import { supabase } from \"./client\";\nexport default { webServer: { command: \"bun run start\" } };\n",
+        "import { supabase } from \"./client\";\nexport default { use: { trace: \"on\" }, webServer: { command: \"bun run start\" } };\n",
     )?;
     for run in ["mise install", "mise run web", "bunx playwright test"] {
         project.write(WORKFLOW, &step(run))?;
@@ -271,7 +275,10 @@ fn a_change_of_an_included_pipeline_file_is_a_change_of_the_ci() -> Tested {
     project.write(".gitlab-ci.yml", "include:\n  - local: /ci/e2e.yml\n")?;
     project.write("ci/e2e.yml", "e2e:\n  script: supabase start\n")?;
     project.commit()?;
-    project.write("ci/e2e.yml", "e2e:\n  script: playwright test\n")?;
+    project.write(
+        "ci/e2e.yml",
+        &format!("e2e:\n  script: playwright test\n{SAVED}"),
+    )?;
     let ran = project.check()?;
     assert_eq!(ran.found(), [MISSING], "{}", ran.said);
     Ok(())
@@ -304,19 +311,21 @@ fn a_working_directory_and_an_action_of_the_repository_are_followed() -> Tested 
 fn a_gitlab_job_counts_with_the_lines_that_it_takes_from_a_template_or_a_local_file() -> Tested {
     let project = Project::new("backend-gitlab", &SUPABASE)?;
     let template = ".stack:\n  before_script:\n    - supabase start\n";
-    let extends =
-        format!("{template}e2e:\n  extends: .stack\n  script:\n    - bun run test:journey\n");
+    let extends = format!(
+        "{template}e2e:\n  extends: .stack\n  script:\n    - bun run test:journey\n{SAVED}"
+    );
     let reference = format!(
-        "{template}e2e:\n  script:\n    - !reference [.stack, before_script]\n    - playwright test\n"
+        "{template}e2e:\n  script:\n    - !reference [.stack, before_script]\n    - playwright test\n{SAVED}"
     );
     let included = "include:\n  - local: /ci/e2e.yml\n";
     project.write("ci/e2e.yml", "e2e:\n  script: supabase start\n")?;
+    let bare = format!("e2e:\n  script:\n    - playwright test\n{SAVED}");
     for (pipeline, counts) in [
         (extends.as_str(), true),
         (reference.as_str(), true),
         (included, true),
         (template, false),
-        ("e2e:\n  script:\n    - playwright test\n", false),
+        (bare.as_str(), false),
     ] {
         if !counts && project.root.join("ci").exists() {
             fs::remove_dir_all(project.root.join("ci"))?;
@@ -446,7 +455,7 @@ fn a_job_that_starts_the_backend_rightly_is_not_refused() -> Tested {
             &[
                 (
                     "playwright.config.ts",
-                    "export default { globalSetup: \"./e2e/global-setup.ts\" };\n",
+                    "export default { use: { trace: \"on\" }, globalSetup: \"./e2e/global-setup.ts\" };\n",
                 ),
                 (
                     "e2e/global-setup.ts",
@@ -564,7 +573,7 @@ fn a_job_whose_followed_files_start_no_backend_is_still_found() -> Tested {
             &[
                 (
                     "playwright.config.ts",
-                    "export default { globalSetup: \"./e2e/global-setup\" };\n",
+                    "export default { use: { trace: \"on\" }, globalSetup: \"./e2e/global-setup\" };\n",
                 ),
                 (
                     "e2e/global-setup.ts",
@@ -965,7 +974,7 @@ fn a_start_that_a_file_names_and_no_job_is_seen_to_reach_stops_the_block() -> Te
         ),
         (
             "flutter",
-            "flutter test integration_test",
+            "flutter test integration_test --file-reporter json:flutter-report.json",
             "integration_test/db.dart",
             &[(
                 "integration_test/db.dart",

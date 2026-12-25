@@ -512,7 +512,9 @@ fn a_config_that_cannot_be_read_and_a_file_in_part_are_named() -> Fine {
         "{\"functions\": [{\"$id\": \"a\", \"path\": \"functions/a\", \"events\": \"all\"}]}\n";
     put(&repo, CONFIG, odd)?;
     let note = "own-rules: appwrite.json: not judged for self-starting functions, function `a` has events that are no list of texts";
-    assert_said(&repo, &[], &[note.to_owned()])?;
+    // The schema step also names the base, which it cannot compare.
+    let base = "own-rules: appwrite.json:1 not read, the base version cannot be read, Unexpected comma on line 1 column 16";
+    assert_said(&repo, &[], &[note.to_owned(), base.to_owned()])?;
 
     put(&repo, CONFIG, &config(&[("a", &[ON_POSTS])]))?;
     put(&repo, "functions/a/broken.js", "export const = ;\n")?;

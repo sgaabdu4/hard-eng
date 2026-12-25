@@ -152,3 +152,10 @@
 30 eval_runner
 5 old_version
 1 printed
+2 schema_step
+2 outside_calls
+4 recordings
+3 recordings_forms
+5 recordings_hosts
+3 recordings_traces
+3 plain_http
