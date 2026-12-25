@@ -1,5 +1,6 @@
 mod hooks;
 mod hosted_dart;
+pub(crate) mod old_version;
 pub(crate) mod pin;
 mod push_hook;
 
@@ -103,6 +104,8 @@ impl fmt::Display for InstallError {
 impl std::error::Error for InstallError {}
 
 pub struct Outcome {
+    /// What install took out of the older version, and what is left of it.
+    pub old: String,
     pub written: Vec<String>,
     /// What the person must know about a file that was written.
     pub note: String,
@@ -112,6 +115,9 @@ pub struct Outcome {
 
 impl fmt::Display for Outcome {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if !self.old.is_empty() {
+            writeln!(f, "{}", self.old)?;
+        }
         if self.written.is_empty() {
             write!(f, "hard-eng install: unchanged")?;
         } else {
@@ -136,7 +142,8 @@ impl fmt::Display for Outcome {
     }
 }
 
-pub fn install(root: &Path, command: &str) -> Result<Outcome, InstallError> {
+/// `replaces_old`: the older version of Hard Eng goes out first.
+pub fn install(root: &Path, command: &str, replaces_old: bool) -> Result<Outcome, InstallError> {
     if root.as_os_str().is_empty() {
         return Err(InstallError::new(
             "The root is empty.".into(),
@@ -144,10 +151,25 @@ pub fn install(root: &Path, command: &str) -> Result<Outcome, InstallError> {
                 .into(),
         ));
     }
-    apply(root).map_err(|error| InstallError {
+    let again = |command: &str, error: InstallError| InstallError {
         next: format!("{}, then run `{command}` again.", error.next),
         ..error
-    })
+    };
+    let old = match old_version::find(root).map_err(|error| again(command, error))? {
+        Some(old) if old.is_in_tree() && !replaces_old => return Err(old.refusal(command)),
+        Some(old) => old
+            .take_out(root)
+            .map_err(|error| again(&format!("{command} {}", old_version::FLAG), error))?,
+        None => String::new(),
+    };
+    match apply(root) {
+        Ok(outcome) => Ok(Outcome { old, ..outcome }),
+        Err(error) if old.is_empty() => Err(again(command, error)),
+        Err(error) => {
+            let reason = format!("{old}\nThis version is not in yet: {}", error.reason);
+            Err(again(command, InstallError { reason, ..error }))
+        }
+    }
 }
 
 fn apply(root: &Path) -> Result<Outcome, InstallError> {
@@ -213,6 +235,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
     let mut written = Vec::new();
     if prepared.temps.is_empty() {
         return Ok(Outcome {
+            old: String::new(),
             written,
             note,
             open,
@@ -230,6 +253,7 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         written.push(file.name.clone());
     }
     Ok(Outcome {
+        old: String::new(),
         written,
         note,
         open,

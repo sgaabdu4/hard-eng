@@ -286,6 +286,48 @@ fn refuse_old(name: &str, place: &str, handler: &Value) -> Result<(), InstallErr
     ))
 }
 
+/// The text of a hook file without the hooks of the older version, or `None` where it has none.
+pub(super) fn without_old(name: &str, text: &str) -> Result<Option<String>, InstallError> {
+    let root = parsed(text).map_err(|why| {
+        InstallError::new(
+            format!("{name} is not JSON: {why}."),
+            format!("repair {name}"),
+        )
+    })?;
+    let mut has_old = false;
+    let object = root.object_value();
+    let events = match name {
+        ANTIGRAVITY => object.iter().flat_map(CstObject::properties).collect(),
+        _ => object
+            .and_then(|all| all.get("hooks"))
+            .into_iter()
+            .collect(),
+    };
+    let events: Vec<_> = events;
+    let events = events.iter().filter_map(|named| named.object_value());
+    for event in events.flat_map(|events| events.properties()) {
+        let Some(entries) = event.array_value() else {
+            continue;
+        };
+        for entry in entries.elements() {
+            let all = handlers(&entry).unwrap_or_default();
+            let count = all.len();
+            let old = all.into_iter().filter(|one| runs_old(&value(one)));
+            let old: Vec<_> = old.collect();
+            has_old |= !old.is_empty();
+            if count > 0 && old.len() == count {
+                entry.remove();
+            } else {
+                old.into_iter().for_each(CstNode::remove);
+            }
+        }
+        if has_old && entries.elements().is_empty() {
+            event.remove();
+        }
+    }
+    Ok(has_old.then(|| root.to_string()))
+}
+
 /// The files that the settings of the older program run.
 const OLD_FILES: [&str; 4] = ["hard-eng.py", "failures.py", "polling.py", "previews.py"];
 

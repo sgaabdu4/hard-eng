@@ -5,7 +5,7 @@ use crate::git::shell_word;
 use crate::gitlab;
 use crate::help;
 use crate::host::{self, Host, is_repo_name};
-use crate::install;
+use crate::install::{self, old_version::FLAG as REPLACE_OLD};
 use crate::jobs;
 use crate::project::Project;
 use crate::record::decimal;
@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::time::Duration;
 
-pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | read [<guide>|web|makers] [<words>] [--root <dir>] | install [--root <dir>] | parts <job>";
+pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name>] | tools path <name> | packages refresh [--base <commit>] [--root <dir>] | check --base <commit> [--root <dir>] [--records <dir>] | verify --base <commit> [--root <dir>] [--records <dir>] | faults --base <commit> [--root <dir>] | format --base <commit> [--root <dir>] | plan --base <commit> --file <criteria> --moment <moment> [--root <dir>] | jobs|units|impact --base <commit> [--root <dir>] | decide --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | merge --repo <owner>/<name> --pr <number> --method <method> [--root <dir>] [--wait <seconds>] [--gitlab <url>] | batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] | review --base <commit> [--root <dir>] [--reply <file>] [--decline <point> --reason <text>] | read [<guide>|web|makers] [<words>] [--root <dir>] | install [--root <dir>] [--replace-old] | parts <job>";
 
 /// Commands that the block for agents leaves out: `whole` and `setup` are for a whole project, `push` is for the Git
 /// hook, `merge` names `delivered` itself, `rows` is for live data, a refusal names `eval`,
@@ -203,11 +203,12 @@ fn command(args: &[String]) -> ExitCode {
                 verify: &verify_keys,
             },
         ),
-        ["install"] => run_install(Path::new("."), "hard-eng install".into()),
-        ["install", "--root", dir] => run_install(
-            Path::new(dir),
-            format!("hard-eng install --root {}", shell_word(Path::new(dir))),
-        ),
+        ["install"] => run_install(None, false),
+        ["install", REPLACE_OLD] => run_install(None, true),
+        ["install", "--root", dir] => run_install(Some(dir), false),
+        ["install", "--root", dir, REPLACE_OLD] | ["install", REPLACE_OLD, "--root", dir] => {
+            run_install(Some(dir), true)
+        }
         [] => {
             eprintln!("{}", help::list());
             ExitCode::from(2)
@@ -233,8 +234,12 @@ fn finish(result: Result<(), tools::ToolsError>) -> ExitCode {
     }
 }
 
-fn run_install(root: &Path, command: String) -> ExitCode {
-    match install::install(root, &command) {
+fn run_install(root: Option<&str>, replaces_old: bool) -> ExitCode {
+    let command = match root {
+        Some(dir) => format!("hard-eng install --root {}", shell_word(Path::new(dir))),
+        None => "hard-eng install".into(),
+    };
+    match install::install(Path::new(root.unwrap_or(".")), &command, replaces_old) {
         Ok(outcome) => {
             println!("{outcome}");
             ExitCode::SUCCESS
