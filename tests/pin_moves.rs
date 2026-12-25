@@ -746,6 +746,61 @@ fn each_dart_package_gets_its_own_packages_on_the_base_commit() -> Fine {
     Ok(())
 }
 
+/// A new checkout has neither what a code generator writes nor the Python packages, and Git holds none of them.
+#[test]
+fn the_base_commit_is_judged_with_the_generated_files_and_the_python_packages_of_now() -> Fine {
+    let files = [
+        ("pubspec.yaml", "name: app\n"),
+        ("lib/a.dart", "void main() {}\n"),
+        (".gitignore", ".dart_tool/\n*.g.dart\n"),
+        ("tools/requirements.txt", "attrs==25.4.0\n"),
+        ("tools/one.py", "import attrs\n\nprint(attrs)\n"),
+        (PAGES, &waits(2)),
+    ];
+    let mut world = World::new("pin-generated", &files)?;
+    let sdk = world.root.with_file_name("sdk");
+    fs::create_dir_all(sdk.join("bin"))?;
+    fs::write(sdk.join("version"), "3.14.2")?;
+    let dart = sdk.join("bin/dart");
+    let script = "#!/bin/sh\n[ $1 != pub ] || { mkdir .dart_tool; echo '{}' >.dart_tool/package_config.json; exit; }\n[ $2 != format ] || { printf '%s\\n' '{\"path\":\"lib/a.dart\",\"source\":\"void main() {}\\n\"}'; exit; }\n[ -f lib/a.g.dart ] || { echo 'no generated file'; exit 1; }\n[ ! -f lib/b.made.dart ] || { echo 'a file that this commit does not ignore'; exit 1; }\necho '{\"version\":1,\"diagnostics\":[]}'\n";
+    fs::write(&dart, script)?;
+    fs::set_permissions(&dart, fs::Permissions::from_mode(0o755))?;
+    let path = hard_eng::git::path_text(&sdk.join("bin"))?.to_owned();
+    world.env = vec![("PATH".into(), format!("{path}:/usr/bin:/bin"))];
+    world.put(LOCK, &newer()?)?;
+    let said = world.pin(&[])?;
+    said.ends(2);
+    for stopped in ["stopped: dart-analyze: ", "stopped: py-types: "] {
+        assert!(said.text.contains(stopped), "{}", said.text);
+    }
+
+    world.put("lib/a.g.dart", "// made\n")?;
+    world.put("lib/b.made.dart", "// made\n")?;
+    world.put(".gitignore", ".dart_tool/\n*.g.dart\n*.made.dart\n")?;
+    world.put("tools/.venv/.gitignore", "*\n")?;
+    world.put("tools/.venv/pyvenv.cfg", "version = 3.12.0\n")?;
+    let packages = "tools/.venv/lib/python3.12/site-packages/attrs";
+    world.put(&format!("{packages}/__init__.py"), "")?;
+    world.put(&format!("{packages}/py.typed"), "")?;
+    let said = world.pin(&["--write"])?;
+    said.shows(&["hard-eng pin: judges that commit with 1 generated file and the Python packages of now, because Git holds none of its own"]);
+    // Only the list of known faults is missing here.
+    let stopped = said.text.lines().filter(|line| line.contains("stopped: "));
+    let stopped: Vec<&str> = stopped.collect();
+    assert!(
+        matches!(stopped[..], [one] if one.starts_with("stopped: packages: ")),
+        "{}",
+        said.text
+    );
+    assert!(
+        !said.text.contains("the files of the commit changed"),
+        "{}",
+        said.text
+    );
+    assert!(world.root.join(packages).join("py.typed").is_file());
+    Ok(())
+}
+
 #[test]
 fn own_text_in_a_file_of_install_is_an_other_file() -> Fine {
     let world = World::new("pin-own-text", &[(PAGES, &waits(0))])?;
