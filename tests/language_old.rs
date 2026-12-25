@@ -148,9 +148,9 @@ fn an_old_python_file_that_only_got_the_format_or_a_new_place_stops_nothing() ->
 
 #[test]
 fn a_new_file_and_a_file_that_was_in_the_format_get_no_old_faults() -> Tested {
-    let neat = "ONE = 1\nTWO = 2\n";
+    let neat = "print(1)\nprint(2)\n";
     let repo = project("old-python-neat", &[MANIFEST, ("tool.py", neat)])?;
-    write(&repo.root, "tool.py", "ONE = 1\n\n\n\n\nTWO = 2\n")?;
+    write(&repo.root, "tool.py", "print(1)\n\n\n\n\nprint(2)\n")?;
     has(&said(&repo, "check", 1)?, &["tool.py", "unformatted"]);
     write(&repo.root, "tool.py", neat)?;
     write(&repo.root, "new.py", SCRIPT)?;
@@ -322,11 +322,11 @@ fn the_imports_that_a_change_adds_move_no_line_of_the_format() -> Tested {
     let base = "import json\n\nprint(json)\nONE = { 'a':1 }\n";
     let repo = project("old-format-imports", &[MANIFEST, ("tool.py", base)])?;
     let now =
-        "import json\nimport bisect\n\nprint(json, bisect)\nONE = { 'a':1 }\nTWO = { 'b':2 }\n";
+        "import json\nimport bisect\n\nprint(json, bisect)\nONE = { 'a':1 }\nprint({ 'b':2 })\n";
     write(&repo.root, "tool.py", now)?;
     said(&repo, "format", 0)?;
     let text =
-        "import bisect\nimport json\n\nprint(json, bisect)\nONE = { 'a':1 }\nTWO = {\"b\": 2}\n";
+        "import bisect\nimport json\n\nprint(json, bisect)\nONE = { 'a':1 }\nprint({\"b\": 2})\n";
     assert_eq!(fs::read_to_string(repo.root.join("tool.py"))?, text);
     said(&repo, "check", 0)?;
     Ok(())
@@ -500,8 +500,8 @@ fn starts(repo: &Repo) -> Result<usize, Box<dyn Error>> {
 #[test]
 fn the_old_files_are_read_one_time_for_all_jobs_and_for_all_files() -> Tested {
     // An unused import for py-lint, a wrong type for py-types, and a line that is not in the format.
-    const OLD: &str = "import os\n\n\nSIZE: int = 'a'\n";
-    const CLEAN: &str = "SIZE: int = 1\n";
+    const OLD: &str = "import os\n\n\nSIZE: int = 'a'\nprint(SIZE)\n";
+    const CLEAN: &str = "SIZE: int = 1\nprint(SIZE)\n";
     let mut counts = BTreeMap::new();
     for (files, text) in [(1, OLD), (20, OLD), (1, CLEAN)] {
         let is_old = text == OLD;
@@ -511,7 +511,7 @@ fn the_old_files_are_read_one_time_for_all_jobs_and_for_all_files() -> Tested {
         }
         based(&mut repo)?;
         for number in 0..files {
-            let more = format!("{text}LIMIT = 1\n");
+            let more = format!("{text}print(2)\n");
             write(&repo.root, &format!("tools/part_{number}.py"), &more)?;
         }
         counts.insert((is_old, files), starts(&repo)?);

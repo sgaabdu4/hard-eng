@@ -27,6 +27,7 @@ pub const PACKAGES: &str = "packages";
 pub const PY_FORMAT: &str = "py-format";
 pub const PY_LINT: &str = "py-lint";
 pub const PY_TYPES: &str = "py-types";
+pub const PY_WHOLE: &str = "py-whole";
 pub const PY_TEST: &str = "py-test";
 pub const PY_COVERED: &str = "py-covered";
 pub const WORKFLOWS: &str = "workflows";
@@ -43,7 +44,7 @@ pub const DART_TEST: &str = "dart-test";
 pub const DART_COVERED: &str = "dart-lines-covered";
 pub const SCREENS: &str = "screens";
 
-pub const ALL: [&str; 27] = [
+pub const ALL: [&str; 28] = [
     FORMAT,
     LINT,
     SWITCH_OFFS,
@@ -55,6 +56,7 @@ pub const ALL: [&str; 27] = [
     PY_FORMAT,
     PY_LINT,
     PY_TYPES,
+    PY_WHOLE,
     PY_TEST,
     PY_COVERED,
     WORKFLOWS,
@@ -80,8 +82,8 @@ pub const STAGE_HOST: &str = "stage";
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | DEAD_CODE
-        | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | RISKY_CODE
-        | DART_FORMAT | DART_DEAD_CODE | DART_LINT => Some(CHECK_HOST),
+        | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | PY_WHOLE | WORKFLOWS | SHELL
+        | RISKY_CODE | DART_FORMAT | DART_DEAD_CODE | DART_LINT => Some(CHECK_HOST),
         TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED | SCREENS => {
             Some(VERIFY_HOST)
         }
@@ -154,6 +156,7 @@ pub(crate) fn planned(
         (PY_FORMAT, others.contains(&PY_FORMAT)),
         (PY_LINT, others.contains(&PY_LINT)),
         (PY_TYPES, others.contains(&PY_TYPES)),
+        (PY_WHOLE, others.contains(&PY_WHOLE)),
         (WORKFLOWS, others.contains(&WORKFLOWS)),
         (SHELL, others.contains(&SHELL)),
         (RISKY_CODE, others.contains(&RISKY_CODE)),

@@ -426,6 +426,7 @@ fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
         (jobs::PY_FORMAT, None),
         (jobs::PY_LINT, None),
         (jobs::PY_TYPES, None),
+        (jobs::PY_WHOLE, None),
         (jobs::WORKFLOWS, None),
         (jobs::SHELL, None),
         (jobs::RISKY_CODE, None),

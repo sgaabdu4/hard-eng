@@ -271,8 +271,8 @@ const START: &str = "import coverage\n\nimport hard_eng_cover\n\ncoverage.proces
 /// The packages of the machine are none of the project, so a test must not find them.
 const NO_PACKAGES: &str = "import sys\n\nsys.path[:] = [one for one in sys.path if not one.endswith((\"site-packages\", \"dist-packages\"))]\n";
 
-fn minor_of(program: &str, root: &Path) -> Option<u32> {
-    let mut command = work::tool_command(Path::new(program), root);
+pub(super) fn minor_of(program: &Path, root: &Path) -> Option<u32> {
+    let mut command = work::tool_command(program, root);
     command.args(["-I", "-S", "-c", "import sys; print(sys.version_info[1])"]);
     let output = command.output().ok()?;
     let minor = std::str::from_utf8(&output.stdout).ok()?.trim().parse();
@@ -288,7 +288,7 @@ fn of_machine(root: &Path, folder: &str) -> Result<(PathBuf, u32), String> {
     let is_right =
         |minor: &u32| OWN_MINORS.contains(minor) && least.is_none_or(|least| least == *minor);
     for name in names {
-        if let Some(minor) = minor_of(&name, root).filter(is_right) {
+        if let Some(minor) = minor_of(Path::new(&name), root).filter(is_right) {
             return Ok((PathBuf::from(name), minor));
         }
     }

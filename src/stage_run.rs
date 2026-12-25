@@ -381,6 +381,7 @@ pub fn class_of(job: &str) -> Option<Class> {
         | jobs::PY_FORMAT
         | jobs::PY_LINT
         | jobs::PY_TYPES
+        | jobs::PY_WHOLE
         | jobs::PY_TEST
         | jobs::PY_COVERED
         | jobs::WORKFLOWS

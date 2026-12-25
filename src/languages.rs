@@ -3,12 +3,14 @@
 mod actions;
 mod before;
 mod python;
+mod python_circles;
 mod python_code;
 mod python_names;
 mod python_tests;
 mod python_types;
 pub(crate) use python_types::hosted_installs;
 mod python_version;
+mod python_whole;
 mod risky_code;
 mod shell;
 mod started_files;
@@ -138,7 +140,7 @@ struct Kind {
     start: fn(&Run<'_>, &Files, &mut Tools<'_, '_>) -> Result<Told, CheckError>,
 }
 
-const KINDS: [Kind; 6] = [
+const KINDS: [Kind; 7] = [
     Kind {
         job: jobs::PY_FORMAT,
         reach: Reach::File,
@@ -162,6 +164,14 @@ const KINDS: [Kind; 6] = [
         is_wanted: python_types::is_input,
         known: |_, _| None,
         start: python_types::judge,
+    },
+    Kind {
+        job: jobs::PY_WHOLE,
+        reach: Reach::Whole,
+        tools: &python_whole::TOOLS,
+        is_wanted: python_whole::is_input,
+        known: |_, _| None,
+        start: python_whole::judge,
     },
     Kind {
         job: jobs::WORKFLOWS,
