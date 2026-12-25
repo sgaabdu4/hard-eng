@@ -499,6 +499,37 @@ mod tests {
     use super::{Calls, NotParsed, can_be_left_out, is_test_file, named, needs_a_device, untitled};
 
     #[test]
+    fn a_snapshot_a_page_or_a_settings_file_holds_no_test_of_another_language() {
+        for path in [
+            "src/__snapshots__/a.test.ts.snap",
+            "src/View.vue",
+            "src/view.svelte",
+            "notes/a.ipynb",
+            "lib/a.pyi",
+            ".gitignore",
+            "app/.env.example",
+            "setup.ini",
+            "a.graphql",
+            "docs/a.markdown",
+            "run.log",
+            "Makefile",
+        ] {
+            assert!(!super::is_unread(path), "{path}");
+        }
+        for path in [
+            "tests/total.rs",
+            "a/WayTests.swift",
+            "total_test.go",
+            "TotalTest.kt",
+            "db/total.sql",
+            "tests/total.bats",
+            "test/total_test.exs",
+        ] {
+            assert!(super::is_unread(path), "{path}");
+        }
+    }
+
+    #[test]
     fn a_test_is_found_by_its_literal_title_only() {
         let cases = [
             ("test('sum', () => {})", Calls::One("test('sum', () => {})")),
