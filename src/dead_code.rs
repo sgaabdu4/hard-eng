@@ -202,7 +202,12 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
     };
     let layers = layers::Layers::read(&run.root, of(Language::Script));
     let dart_layers = dart_layers::Layers::read(&run.root, of(Language::Dart));
-    let stated = [layers.setting(), dart_layers.setting()];
+    let near = match run.language {
+        Language::React => react_doctor::near(&run.root, &run.listed, &run.changes),
+        _ => BTreeSet::new(),
+    };
+    let read_too = (!near.is_empty()).then(|| json!(near));
+    let stated = [layers.setting(), dart_layers.setting(), read_too];
     let stated: String = stated
         .iter()
         .flatten()
@@ -212,7 +217,9 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         let start = |root: &Path, files: &BTreeSet<String>, starts: &BTreeSet<String>| {
             let is_source = |file: &str| match run.language {
                 Language::Script => tsc::is_source(file) && !has_modules_folder(file),
-                Language::React => tsc::is_source(file) && changed.contains(file),
+                Language::React => {
+                    tsc::is_source(file) && (changed.contains(file) || near.contains(file))
+                }
                 Language::Dart | Language::DartRules => file.ends_with(".dart"),
             };
             let sources: BTreeSet<String> = files
@@ -235,7 +242,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                 Language::React => react_doctor::marked(
                     (&bun, &program),
                     root,
-                    &run.changes,
+                    (&run.changes, &near),
                     files,
                     &generated,
                     output,

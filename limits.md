@@ -367,7 +367,7 @@ The others have limits:
 
 ## Limits of React Doctor
 
-- A finding that a change causes in a lint rule of a file that it does not touch is not seen. The security rules read each file of the package.
+- The lint reads the changed files, the files that import one of them directly, and the pages below a changed `layout`, all in the packages that the change touches. A new fault in another file is not seen. When more than 50 files import a changed file, they are not read for it. The security rules read each file of the package.
 - At a turn end the job does not run, so its findings come from `hard-eng check` and from GitHub.
 - The scores of packages come from Socket.dev. When it cannot be reached, nothing says so, and a stored answer keeps that.
 - Settings under `reactDoctor` in `package.json` can switch rules off. A change of them is named, but the base keeps its own.
