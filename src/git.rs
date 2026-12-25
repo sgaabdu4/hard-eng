@@ -697,9 +697,17 @@ fn untracked(root: &Path) -> Result<Vec<String>, GitError> {
 }
 
 fn changes_of(entries: &[Entry], untracked: &[String]) -> (Vec<Change>, String) {
-    let names: String = untracked.iter().map(|path| format!("{path}\0")).collect();
+    // A new file counts by its name, also after `git add` or a commit, so its results stay good.
+    // Its bytes and its mode are in the tree that stands beside the identity.
+    let (added, others): (Vec<&Entry>, Vec<&Entry>) =
+        entries.iter().partition(|entry| entry.status == 'A');
+    let new: BTreeSet<&String> = untracked
+        .iter()
+        .chain(added.iter().map(|entry| &entry.path))
+        .collect();
+    let names: String = new.iter().map(|path| format!("{path}\0")).collect();
     let names = crate::tools::sha256_hex(names.as_bytes());
-    let identity = crate::tools::sha256_hex(format!("{entries:?} {names}").as_bytes());
+    let identity = crate::tools::sha256_hex(format!("{others:?} {names}").as_bytes());
     let changed = entries.iter().map(|entry| Change {
         deleted: entry.status == 'D',
         path: entry.path.clone(),
