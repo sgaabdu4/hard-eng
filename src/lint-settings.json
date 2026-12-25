@@ -123,7 +123,27 @@
     "jsx_a11y/iframe-has-title": "error",
     "jsx_a11y/img-redundant-alt": "error",
     "jsx_a11y/interactive-supports-focus": "error",
-    "jsx_a11y/label-has-associated-control": "error",
+    "jsx_a11y/label-has-associated-control": [
+      "error",
+      {
+        "depth": 25,
+        "controlComponents": [
+          "*Checkbox",
+          "*Combobox",
+          "*Control",
+          "*Field",
+          "*Input",
+          "*Picker",
+          "*Radio",
+          "*Select",
+          "*Slider",
+          "*Switch",
+          "*TextArea",
+          "*Textarea",
+          "*Toggle"
+        ]
+      }
+    ],
     "jsx_a11y/lang": "error",
     "jsx_a11y/media-has-caption": "error",
     "jsx_a11y/mouse-events-have-key-events": "error",
@@ -196,10 +216,19 @@
         "assertionStyle": "never"
       }
     ],
-    "typescript/consistent-type-imports": "error",
+    "typescript/consistent-type-imports": [
+      "error",
+      {
+        "disallowTypeAnnotations": false
+      }
+    ],
     "typescript/no-duplicate-enum-values": "error",
-    "typescript/no-empty-interface": "error",
-    "typescript/no-empty-object-type": "error",
+    "typescript/no-empty-object-type": [
+      "error",
+      {
+        "allowInterfaces": "with-single-extends"
+      }
+    ],
     "typescript/no-explicit-any": "error",
     "typescript/no-extra-non-null-assertion": "error",
     "typescript/no-invalid-void-type": "error",

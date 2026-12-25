@@ -117,7 +117,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                     .cloned()
                     .collect();
                 let all: Vec<String> = sources.iter().cloned().collect();
-                let generated = Split::of(root, &all)?.left.into_iter().collect();
+                let generated = Split::of(root, &run.base, &all)?.left.into_iter().collect();
                 fallow::marked(&program, root, (&sources, &generated), &layers, |command| {
                     lease.output(command)
                 })

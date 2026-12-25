@@ -1,3 +1,4 @@
+use crate::by_tool::ByTool;
 use crate::deploy_change::{Before, Weighed};
 use crate::deploy_start;
 use crate::foreign;
@@ -7,6 +8,7 @@ use crate::local_backend;
 use crate::pin_files;
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
+use crate::rule_exceptions;
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
 use crate::self_start;
 use crate::server_lists;
@@ -115,7 +117,16 @@ const WAIT: &str = "fixed-waits-tests";
 /// How far above a wait the head of its loop can stand.
 const LOOP_HEAD: usize = 3;
 
-const GENERATED: &str = "not judged, written by a tool";
+pub(crate) const GENERATED: &str = "not judged, written by a tool";
+pub(crate) fn files(count: usize) -> String {
+    let word = if count == 1 { "file" } else { "files" };
+    format!("{count} {word}")
+}
+
+pub(crate) fn others(count: usize) -> &'static str {
+    if count == 1 { "" } else { " and others" }
+}
+
 const OVERGROWN: &str = "not judged, larger or deeper than the YAML grammar can read";
 const FAILED: &str = "not judged, the engine gave an error";
 const TEMPLATE: &str = "not judged in full, a template and not plain YAML";
@@ -424,8 +435,16 @@ fn grouped(found: Vec<Location>, texts: &Sources) -> BTreeMap<Group, BTreeSet<u3
         .iter()
         .map(|(path, text)| (path.as_str(), text.split('\n').collect()))
         .collect();
+    let asked: Vec<(&str, &str, u32)> = found
+        .iter()
+        .map(|place| {
+            let rule = place.rule.as_deref().unwrap_or_default();
+            (place.file.as_str(), rule, place.line.unwrap_or(1))
+        })
+        .collect();
+    let held = rule_exceptions::held(texts, &asked);
     let mut groups: BTreeMap<Group, BTreeSet<u32>> = BTreeMap::new();
-    for place in found {
+    for (place, is_held) in found.into_iter().zip(held) {
         let line = place.line.unwrap_or(1);
         let all = lines
             .get(place.file.as_str())
@@ -433,7 +452,7 @@ fn grouped(found: Vec<Location>, texts: &Sources) -> BTreeMap<Group, BTreeSet<u3
         let at = usize::try_from(line).unwrap_or(1).saturating_sub(1);
         let raw = all.get(at).copied().unwrap_or_default();
         let text = raw.trim();
-        if is_wrong(&place, raw, all.get(..at).unwrap_or_default()) {
+        if is_held || is_wrong(&place, raw, all.get(..at).unwrap_or_default()) {
             continue;
         }
         let group = (place.file, place.rule.unwrap_or_default(), text.to_owned());
@@ -574,13 +593,9 @@ impl Judged {
             notes.push(format!("{more} more such files, listed in {EVIDENCE}"));
         }
         for (why, files) in &self.not_judged {
-            let word = if files.len() == 1 { "file" } else { "files" };
             let first = files.first().map_or("", String::as_str);
-            notes.push(format!(
-                "{} {word} {why}: {first}{}",
-                files.len(),
-                if files.len() == 1 { "" } else { " and others" }
-            ));
+            let (count, others) = (self::files(files.len()), others(files.len()));
+            notes.push(format!("{count} {why}: {first}{others}"));
         }
         notes.extend(self.deploys.notes());
         notes.extend(self.self_starts.notes());
@@ -653,6 +668,7 @@ fn read(
     judged: &mut Judged,
 ) -> Result<[Sources; 2], CheckError> {
     let [mut texts, mut bases] = [Sources::new(), Sources::new()];
+    let [mut marked, mut unknown] = [BTreeSet::new(), BTreeSet::new()];
     for path in ruled(run.root, run.changes) {
         if !engine.reads_file(path, Context::default()) {
             continue;
@@ -675,13 +691,23 @@ fn read(
         let known = text.as_deref().unwrap_or_default();
         if outgrows(path, known) {
             judged.skip(path, OVERGROWN);
-        } else if rules::is_generated(path, known) {
-            judged.skip(path, GENERATED);
-        } else if let Some(text) = text {
-            texts.insert(path.to_owned(), text);
-        } else {
-            judged.block(path, 1, "unread-file");
+            continue;
         }
+        if rules::is_generated(path, known) {
+            marked.insert(path.to_owned());
+        }
+        match text {
+            Some(text) => drop(texts.insert(path.to_owned(), text)),
+            None => drop(unknown.insert(path.to_owned())),
+        }
+    }
+    for path in ByTool::of(run.root, run.base, marked)?.written {
+        texts.remove(&path);
+        unknown.remove(&path);
+        judged.skip(&path, GENERATED);
+    }
+    for path in unknown {
+        judged.block(&path, 1, "unread-file");
     }
     Ok([texts, bases])
 }

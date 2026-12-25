@@ -1,4 +1,5 @@
 use crate::booking::{self, Booking};
+use crate::by_tool::ByTool;
 use crate::conflict_markers;
 use crate::covered;
 use crate::dead_code;
@@ -9,16 +10,17 @@ use crate::graph::{self, Pick};
 use crate::jobs;
 use crate::key;
 use crate::languages;
+use crate::lint_wrong;
 use crate::origin;
 use crate::own_format::Split;
 use crate::own_rules;
-use crate::react_use;
 use crate::record::{Evidence, Writer};
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rules;
 use crate::store::{Lookup, Store};
 use crate::supply::Answer;
+use crate::switch_off;
 use crate::tools;
 use crate::tsc;
 use crate::verify::owns;
@@ -32,133 +34,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-const SWITCH_OFFS: [&str; 14] = [
-    "eslint-disable",
-    "oxlint-disable",
-    "oxfmt-ignore",
-    "prettier-ignore",
-    "biome-ignore",
-    "@ts-ignore",
-    "@ts-expect-error",
-    ".only(",
-    ".only.each(",
-    ".skip(",
-    ".skip.each(",
-    ".skipIf(",
-    ".todoIf(",
-    ".fixme(",
-];
-/// The compiler reads this name in each letter case, unlike its other comments.
-const ANY_CASE: &str = "@ts-nocheck";
-
-/// On a test runner object these expect the test to fail.
-const EXPECTED_FAILURES: [&str; 4] = [".fail(", ".fails(", ".fails.each(", ".fails.for("];
-const TEST_OBJECTS: [&str; 2] = ["test", "it"];
-
-const CONDITIONAL_RUNS: [&str; 3] = ["test.if(", "it.if(", "describe.if("];
-
-fn is_name(c: char) -> bool {
-    c.is_alphanumeric() || c == '_' || c == '$'
-}
-
-fn is_switch_off(text: &str) -> bool {
-    SWITCH_OFFS.iter().any(|pattern| text.contains(pattern))
-        || text.to_ascii_lowercase().contains(ANY_CASE)
-        || CONDITIONAL_RUNS.iter().any(|form| {
-            text.match_indices(form).any(|(at, _)| {
-                text.get(..at)
-                    .is_none_or(|before| !before.ends_with(is_name))
-            })
-        })
-        || EXPECTED_FAILURES.iter().any(|form| {
-            text.match_indices(form).any(|(at, _)| {
-                let before = text.get(..at).unwrap_or_default();
-                let chain = before.rsplit(|c| !is_name(c) && c != '.').next();
-                let object = chain.and_then(|chain| chain.split('.').next());
-                object.is_some_and(|object| TEST_OBJECTS.contains(&object))
-            })
-        })
-}
-
-/// Read in test files only: product code can have a member with this name.
-fn names_failing(text: &str) -> bool {
-    let is_member = text.match_indices(".failing").any(|(at, found)| {
-        let after = text.get(at + found.len()..).unwrap_or_default();
-        !after.starts_with(is_name)
-    });
-    let is_key = ["[\"failing\"]", "['failing']", "[`failing`]"]
-        .iter()
-        .any(|key| text.contains(key));
-    let is_taken_out = text.split_once("} =").is_some_and(|(names, from)| {
-        let from = from.trim_start().split(|c| !is_name(c)).next();
-        from.is_some_and(|from| TEST_OBJECTS.contains(&from) || from == "describe")
-            && names.split(|c| !is_name(c)).any(|name| name == "failing")
-    });
-    is_member || is_key || is_taken_out
-}
-
-/// The rules that the settings of the Dart analyzer switch off under `errors`. None when the text is no YAML.
-fn ignored_rules(text: &[u8]) -> Option<BTreeSet<String>> {
-    let settings: yaml_serde::Value = yaml_serde::from_slice(text).ok()?;
-    let errors = settings.get("analyzer").and_then(|one| one.get("errors"));
-    let entries = errors.and_then(yaml_serde::Value::as_mapping);
-    let is_off = |value: &yaml_serde::Value| {
-        let is_word =
-            |text: &str| text.eq_ignore_ascii_case("ignore") || text.eq_ignore_ascii_case("false");
-        value.as_str().is_some_and(is_word) || value.as_bool() == Some(false)
-    };
-    Some(
-        entries
-            .into_iter()
-            .flatten()
-            .filter(|(_, value)| is_off(value))
-            .filter_map(|(rule, _)| rule.as_str().map(str::to_owned))
-            .collect(),
-    )
-}
-
-/// The added lines that switch off a rule which the base does not switch off.
-fn newly_ignored<'a>(
-    context: &Context<'_>,
-    file: &str,
-    added: &[&'a AddedLine],
-) -> Result<Vec<&'a AddedLine>, CheckError> {
-    let lines: Vec<&AddedLine> = added
-        .iter()
-        .copied()
-        .filter(|line| line.path == file)
-        .collect();
-    let base = git::file_at(&context.root, &context.base, file)?;
-    let before = base.and_then(|text| ignored_rules(&text));
-    let now = git::read_project_file(&context.root, file).and_then(|text| ignored_rules(&text));
-    let (before, now) = (before.unwrap_or_default(), now.unwrap_or_default());
-    let place = |rule: &String| {
-        let names = |line: &&&AddedLine| line.text.contains(rule.as_str());
-        lines.iter().find(names).or(lines.first()).copied()
-    };
-    let mut found: Vec<&AddedLine> = now.difference(&before).filter_map(place).collect();
-    found.sort_by_key(|line| line.line);
-    Ok(found)
-}
-
-/// A comment that a Dart tool obeys, or a form that leaves other tests out.
-fn is_dart_switch_off(text: &str) -> bool {
-    let is_comment = text.match_indices("//").any(|(at, _)| {
-        let is_address = text.get(..at).is_some_and(|before| before.ends_with(':'));
-        let comment = text.get(at..).filter(|_| !is_address).unwrap_or_default();
-        let words = comment.trim_start_matches('/').trim_start();
-        [
-            "ignore:",
-            "ignore_for_file:",
-            "dart format off",
-            "coverage:ignore",
-        ]
-        .iter()
-        .any(|form| words.starts_with(form))
-    });
-    is_comment || text.contains("@Skip(") || text.contains("solo: true")
-}
 
 pub const LINT_SETTINGS: &str = include_str!("lint-settings.json");
 pub use crate::verify::Tools;
@@ -511,7 +386,7 @@ fn attempt(
         });
     }
     let lintable = work::lintable(&loaded.root, &loaded.changes);
-    let format = Split::of(&loaded.root, &lintable)?;
+    let format = Split::of(&loaded.root, &loaded.base, &lintable)?;
     let hasher = TreeHasher::new(&loaded.root);
     let tree = hasher
         .hash()
@@ -997,7 +872,7 @@ fn attempt(
             reason.get_or_insert(change);
         }
     }
-    notes.extend(context.format.note());
+    notes.extend(context.format.notes());
     let (label, end) = match refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &context.tree),
@@ -1603,7 +1478,11 @@ fn format_dart(loaded: &work::Loaded) -> Result<Option<Summary>, CheckError> {
 }
 
 fn format_scripts(options: &Options, loaded: &work::Loaded) -> Result<Summary, CheckError> {
-    let split = Split::of(&loaded.root, &work::lintable(&loaded.root, &loaded.changes))?;
+    let split = Split::of(
+        &loaded.root,
+        &loaded.base,
+        &work::lintable(&loaded.root, &loaded.changes),
+    )?;
     let files = &split.judged;
     if files.is_empty() {
         let mut lines =
@@ -1686,19 +1565,27 @@ fn format_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckEr
 
 fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckError> {
     const NAME: &str = jobs::LINT;
+    let files = &context.format.linted;
+    if files.is_empty() {
+        let why = context.format.lint_note().unwrap_or_default();
+        return Ok(Job {
+            skipped: false,
+            ..skipped(context, NAME, &why)?
+        });
+    }
     let settings = context.dir.join(LINT_FILE);
     fs::write(&settings, LINT_SETTINGS).map_err(io)?;
     let mut args = os(LINT_ARGS);
     args.push(settings.into_os_string());
     args.extend(os(LINT_OUTPUT));
-    args.extend(work::path_args(&context.lintable));
+    args.extend(work::path_args(files));
     let run = exec(context, lease, &args)?;
     if fs::read(context.dir.join(LINT_FILE)).map_err(io)? != LINT_SETTINGS.as_bytes() {
         return Err(CheckError("lint settings changed during the run".into()));
     }
     let evidence = context.dir.join(LINT_REPORT);
-    let format = Format::BunLint(context.lintable.len());
-    let mut kept = react_use::without_wrong_react(&context.root, &run.stdout);
+    let format = Format::BunLint(files.len());
+    let mut kept = lint_wrong::without_wrong(&context.root, &run.stdout);
     if let Some(own) = without_format_only(context, kept.as_ref().unwrap_or(&run.stdout))? {
         kept = Some(own);
     }
@@ -1719,7 +1606,7 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
                 LINT_ARGS.join(" "),
                 context.pin.clone(),
             ],
-            &context.lintable,
+            files,
         ),
         evidence,
     })
@@ -1796,10 +1683,10 @@ fn recipe(name: &str, count: usize, pick: &Pick, inside: bool) -> Option<Recipe>
 const KEYED: [&str; 3] = [jobs::FORMAT, jobs::LINT, jobs::TYPES];
 
 fn files_of<'a>(name: &str, lintable: &'a [String], format: &'a Split) -> &'a [String] {
-    if name == jobs::FORMAT {
-        &format.judged
-    } else {
-        lintable
+    match name {
+        jobs::FORMAT => &format.judged,
+        jobs::LINT => &format.linted,
+        _ => lintable,
     }
 }
 
@@ -1887,8 +1774,8 @@ pub(crate) fn prior(
     bun: &work::Tool,
     lintable: &[String],
 ) -> Result<(), key::Unnamed> {
-    let format =
-        Split::of(&loaded.root, lintable).map_err(|error| key::Repair::Retry.refuse(error.0))?;
+    let format = Split::of(&loaded.root, &loaded.base, lintable)
+        .map_err(|error| key::Repair::Retry.refuse(error.0))?;
     let owner = Owner {
         loaded,
         tree: stamp.tree,
@@ -1956,7 +1843,7 @@ pub fn keys(root: &Path, base: &str, bun: &work::Tool) -> Result<Keys, CheckErro
     };
     let judged = key::judge(&loaded.root, &loaded.pick, &disk);
     let files = work::lintable(&loaded.root, &loaded.changes);
-    let format = Split::of(&loaded.root, &files)?;
+    let format = Split::of(&loaded.root, &loaded.base, &files)?;
     let owner = Owner {
         loaded: &loaded,
         tree: &tree,
@@ -2047,7 +1934,6 @@ pub(crate) fn proves(job: &str, held: &str, wanted: &str) -> bool {
 
 fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckError> {
     const NAME: &str = jobs::SWITCH_OFFS;
-    const RULES: &str = "analysis_options.yaml";
     let is_shared = |path: &str| {
         let is_yaml = Path::new(path)
             .extension()
@@ -2058,7 +1944,8 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
                 .any(|line| line.starts_with(b"analyzer:"))
         })
     };
-    let is_rules = |path: &str| path.rsplit('/').next() == Some(RULES) || is_shared(path);
+    let is_rules =
+        |path: &str| path.rsplit('/').next() == Some(switch_off::RULES) || is_shared(path);
     let is_dart = |path: &str| path.ends_with(".dart");
     let is_judged = |path: &str| {
         let is_other = (is_dart(path) || is_rules(path)) && !work::has_modules_folder(path);
@@ -2068,27 +1955,42 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     let is_test = |path: &str| {
         crate::verify::is_test_file(path) || is_dart(path) && path.ends_with("_test.dart")
     };
-    let switched = all.lines.iter().filter(|line| {
-        work::is_own_source(&context.root, &line.path)
-            && (is_switch_off(&line.text) || is_test(&line.path) && names_failing(&line.text))
-    });
-    let switched: BTreeSet<&str> = switched.map(|line| line.path.as_str()).collect();
+    let own: Vec<&AddedLine> = all
+        .lines
+        .iter()
+        .filter(|line| work::is_own_source(&context.root, &line.path))
+        .collect();
+    let switched: BTreeSet<&str> = switch_off::switch_offs(&context.root, &own)
+        .into_iter()
+        .map(|line| line.path.as_str())
+        .collect();
     // No reformat makes a marker, so all added lines are read.
     let mut markers = conflict_markers::in_bytes(&context.root, &context.base, &all.unknown)?;
     let added_markers = conflict_markers::left_over(&context.root, &all.lines);
     markers.extend(added_markers.into_iter().cloned());
     let narrowed = context.reformatted.narrowed(all, &switched)?;
     let all = narrowed.as_ref().map_or(all, |narrowed| &narrowed.added);
-    let paths: BTreeSet<&str> = all.lines.iter().map(|line| line.path.as_str()).collect();
-    let is_written_by_a_tool = |path: &&str| {
+    // The format split reads only scripts, so the other judged files are read here.
+    let is_marked = |path: &&str| {
         let bytes = git::read_project_file(&context.root, path);
         let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
         text.is_some_and(|text| rules::is_generated(path, &text))
     };
-    let generated: BTreeSet<&str> = paths
+    let others = all
+        .lines
+        .iter()
+        .map(|line| line.path.as_str())
+        .filter(|path| is_judged(path) && !work::is_own_source(&context.root, path))
+        .collect::<BTreeSet<&str>>()
         .into_iter()
-        .filter(|path| is_judged(path) && !is_test(path))
-        .filter(is_written_by_a_tool)
+        .filter(is_marked)
+        .map(str::to_owned)
+        .collect();
+    let others = ByTool::of(&context.root, &context.base, others)?.written;
+    let written = context.format.by_tool.written.iter().chain(&others);
+    let generated: BTreeSet<&str> = written
+        .map(String::as_str)
+        .filter(|path| !is_test(path))
         .collect();
     let added: Vec<&AddedLine> = all
         .lines
@@ -2110,7 +2012,8 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
     let files: BTreeSet<&str> = added.iter().map(|line| line.path.as_str()).collect();
     let mut ignored = Vec::new();
     for file in files.into_iter().filter(|file| is_rules(file)) {
-        ignored.extend(newly_ignored(context, file, &added)?);
+        let (root, base) = (&context.root, &context.base);
+        ignored.extend(switch_off::newly_ignored(root, base, file, &added)?);
     }
     let found = |rule: &'static str| {
         move |line: &AddedLine| {
@@ -2122,18 +2025,13 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
             })
         }
     };
-    let findings: Vec<serde_json::Value> = added
+    let scripts: Vec<&AddedLine> = added
         .iter()
         .copied()
-        .filter(|line| {
-            if is_dart(&line.path) {
-                is_dart_switch_off(&line.text)
-            } else {
-                !is_rules(&line.path)
-                    && (is_switch_off(&line.text)
-                        || is_test(&line.path) && names_failing(&line.text))
-            }
-        })
+        .filter(|line| !is_rules(&line.path))
+        .collect();
+    let findings: Vec<serde_json::Value> = switch_off::switch_offs(&context.root, &scripts)
+        .into_iter()
         .chain(ignored)
         .map(found("switch-off"))
         .chain(markers.iter().map(found("left-over-conflict-marker")))

@@ -37,20 +37,10 @@ const REACT_ONLY: [&str; 27] = [
 const RULE: &str = "react-hooks(rules-of-hooks)";
 const NAMED: &str = "React Hook \"use\" ";
 
-/// The lint report without its React findings in code that has no React, and without its hook
-/// findings about a function `use` that is not the one of React, such as the last step of a test
-/// fixture. `None`: the report stays as it is.
-pub(crate) fn without_wrong_react(root: &Path, report: &[u8]) -> Option<Vec<u8>> {
-    let mut report: Value = serde_json::from_slice(report).ok()?;
-    let findings = report["diagnostics"].as_array_mut()?;
-    let before = findings.len();
-    findings.retain(|finding| {
-        !is_without_react(root, finding).unwrap_or(false)
-            && !is_other_use(root, finding).unwrap_or(false)
-    });
-    (findings.len() < before)
-        .then(|| serde_json::to_vec(&report).ok())
-        .flatten()
+/// A React finding in code that has no React, or a hook finding about a function `use` that is not
+/// the one of React, such as the last step of a test fixture.
+pub(crate) fn is_wrong(root: &Path, finding: &Value) -> bool {
+    is_without_react(root, finding).unwrap_or(false) || is_other_use(root, finding).unwrap_or(false)
 }
 
 fn is_without_react(root: &Path, finding: &Value) -> Option<bool> {

@@ -84,7 +84,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     }
     let judged: Vec<&str> = ledger.outcomes.iter().map(|(job, _)| *job).collect();
     let files = u64::try_from(changes.len()).unwrap_or(u64::MAX);
-    let unread = Unread::of(&root, &changes, &ledger.outcomes)?;
+    let unread = Unread::of(&root, &base, &changes, &ledger.outcomes)?;
     let owed = old::after_whole(&root, &tree, seen.stopped.is_empty().then_some(&set));
     let mut summary = seen.summary(&dir, files, &judged, &unread)?;
     let last = summary.lines.len().saturating_sub(1);
