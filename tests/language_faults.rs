@@ -766,6 +766,70 @@ fn a_file_that_a_step_starts_is_known_by_each_usual_way_to_name_it() -> Tested {
 }
 
 #[test]
+fn a_program_before_the_one_that_starts_a_deleted_file_hides_nothing() -> Tested {
+    let started = [
+        "poetry run python tools/1.py",
+        "pipenv run python tools/2.py",
+        "timeout 60 bash tools/3.sh",
+        "sudo -E bash tools/4.sh",
+        "xvfb-run -a npx tsx tools/5.ts",
+        "retry 3 ./tools/6.sh",
+        "coverage run tools/7.py",
+        "pnpm tsx tools/8.ts",
+        "pnpm exec tsx tools/9.ts",
+        "npm exec tsx tools/10.ts",
+        "python3.12 tools/11.py",
+        "uv run --with x python tools/12.py",
+        "bash -euo pipefail tools/13.sh",
+        "dart run tools/14.dart",
+        "dart tools/15.dart",
+        "go run ./tools/16.go",
+        "swift tools/17.swift",
+        "python -m pytest tools/18.py",
+        "pytest tools/19.py",
+        "bash tools/build/20.sh",
+        "./build/21.sh",
+    ];
+    let named = [
+        "echo run ./tools/30.sh",
+        "deploy --log ./tools/31.log",
+        "npx eslint tools/32.js",
+        "node tools/keep.js tools/33.js",
+        "test -f ./tools/34.sh",
+    ];
+    let mut flow = "name: T\non: push\npermissions: {}\njobs:\n  t:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: ./.github/actions/build\n".to_owned();
+    let file_of = |run: &str| {
+        let words = run.split_whitespace();
+        let last = words.last().unwrap_or_default();
+        last.trim_start_matches("./").to_owned()
+    };
+    let action = ".github/actions/build/action.yml";
+    let mut files = vec![action.to_owned(), "tools/keep.js".to_owned()];
+    for run in started.iter().chain(&named) {
+        flow.push_str(&format!("      - run: {run}\n"));
+        files.push(file_of(run));
+    }
+    let flow_file = ".github/workflows/t.yml";
+    let mut project_files: Vec<(&str, &str)> =
+        files.iter().map(|file| (&**file, "one\n")).collect();
+    project_files.push((flow_file, &flow));
+    let repo = project("faults-before", &project_files)?;
+    for file in files.iter().filter(|file| !file.contains("keep")) {
+        fs::remove_file(repo.root.join(file))?;
+    }
+    let heard = said(&repo, "check", 1)?;
+    let lost =
+        |line: usize, file: &str| format!("{flow_file}:{line} lost-file: this starts {file},");
+    has(&heard, &[&lost(8, action)]);
+    for (run, line) in started.iter().zip(9..) {
+        assert!(heard.contains(&lost(line, &file_of(run))), "{run}: {heard}");
+    }
+    let count = heard.matches("lost-file").count();
+    assert_eq!(count, started.len() + 1, "{heard}");
+    Ok(())
+}
+
+#[test]
 fn a_script_that_finds_its_source_from_a_folder_above_is_right() -> Tested {
     let library = "#!/usr/bin/env bash\necho hi\n";
     let caller = |file: &str| {

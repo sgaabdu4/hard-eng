@@ -37,13 +37,28 @@ const BEFORE: [&str; 15] = [
     "!", "command", "do", "elif", "else", "env", "exec", "if", "nohup", "sudo", "then", "time",
     "until", "while", "{",
 ];
-/// Each starts the first file behind it.
-const RUNNERS: [&str; 22] = [
-    ".", "bash", "bun", "dash", "deno", "ksh", "node", "nodejs", "npx", "perl", "php", "pwsh",
-    "python", "python3", "ruby", "run", "sh", "source", "ts-node", "tsx", "uv", "zsh",
+/// These name a file and start none.
+const QUIET: [&str; 16] = [
+    "[", "[[", "cp", "echo", "gh", "git", "grep", "ln", "ls", "mkdir", "mv", "printf", "rm",
+    "rsync", "test", "touch",
+];
+/// Each starts the first file behind it, and so does a Python with its version in the name.
+const RUNNERS: [&str; 26] = [
+    ".", "bash", "bun", "bunx", "dart", "dash", "deno", "ksh", "node", "nodejs", "npx", "perl",
+    "php", "pwsh", "pytest", "python", "ruby", "run", "sh", "source", "swift", "ts-node", "tsx",
+    "uv", "uvx", "zsh",
 ];
 /// The word behind each is no file to start.
-const WITH_VALUE: [&str; 6] = ["--import", "--loader", "--require", "-W", "-X", "-r"];
+const WITH_VALUE: [&str; 8] = [
+    "--import",
+    "--loader",
+    "--require",
+    "--with",
+    "-W",
+    "-X",
+    "-m",
+    "-r",
+];
 /// Each command with its words that name a file to read.
 const READERS: [(&str, &[&str]); 3] = [
     ("docker", &["--file", "-f"]),
@@ -80,6 +95,32 @@ fn commands(text: &str) -> impl Iterator<Item = &str> {
         .filter(|one| !one.starts_with('#'))
 }
 
+fn is_runner(word: &str) -> bool {
+    let name = word.trim_end_matches(|sign: char| sign.is_ascii_digit() || sign == '.');
+    RUNNERS.contains(&word) || name == "python"
+}
+
+/// The first file behind the first program that starts files. `poetry run python a.py` has more than one before it.
+fn behind_runner<'c>(command: &[&'c str]) -> Option<&'c str> {
+    let mut runner = "";
+    let mut before = "";
+    for word in command.iter().skip_while(|word| !is_runner(word)) {
+        let is_shell = runner.ends_with("sh") || ["source", "."].contains(&runner);
+        // `bash -euo pipefail a.sh`
+        let is_set = is_shell && before.starts_with('-') && before.ends_with('o');
+        let is_value = is_set || WITH_VALUE.contains(&before);
+        before = word;
+        if is_value || word.starts_with('-') {
+            continue;
+        }
+        if !is_runner(word) {
+            return Some(*word).filter(|word| is_shell || word.contains(['.', '/']));
+        }
+        runner = word;
+    }
+    None
+}
+
 /// The words of a command that name a file which has to be there.
 fn started_by<'c>(command: &[&'c str]) -> Vec<&'c str> {
     let is_before = |word: &&&str| {
@@ -87,6 +128,10 @@ fn started_by<'c>(command: &[&'c str]) -> Vec<&'c str> {
     };
     let before = command.iter().take_while(is_before).count();
     let command = command.get(before..).unwrap_or_default();
+    let options = command
+        .iter()
+        .take_while(|word| before > 0 && word.starts_with('-'));
+    let command = command.get(options.count()..).unwrap_or_default();
     let Some((first, rest)) = command.split_first() else {
         return Vec::new();
     };
@@ -101,20 +146,21 @@ fn started_by<'c>(command: &[&'c str]) -> Vec<&'c str> {
             );
         }
     }
+    if QUIET.contains(first) {
+        return found;
+    }
     if *first == "chmod" {
         found.extend(rest);
-    } else if RUNNERS.contains(first) {
-        let mut before = "";
-        let file = rest.iter().find(|word| {
-            let is_value = WITH_VALUE.contains(&before);
-            before = word;
-            !is_value && !word.starts_with('-') && !RUNNERS.contains(*word)
-        });
-        let is_shell = first.ends_with("sh") || ["source", "."].contains(first);
-        found.extend(file.filter(|file| is_shell || file.contains(['.', '/'])));
     } else if first.contains('/') {
         found.push(first);
     }
+    // `retry 3 ./a.sh` starts it too, and `deploy --log ./a.log` does not.
+    let pairs = command.iter().zip(rest);
+    let own = pairs.filter(|(before, word)| {
+        !before.starts_with('-') && (word.starts_with("./") || word.starts_with([ACTION, ROOT]))
+    });
+    found.extend(own.map(|(_, word)| *word));
+    found.extend(behind_runner(command));
     found
 }
 
@@ -123,6 +169,8 @@ fn started_by<'c>(command: &[&'c str]) -> Vec<&'c str> {
 struct Place<'p> {
     here: &'p str,
     action: &'p str,
+    /// The lost file can be one that a step before builds.
+    is_built: bool,
 }
 
 /// The words of `text` that start the file `lost`, as they stand there.
@@ -168,7 +216,22 @@ fn path_of(here: &str, action: &str, word: &str) -> String {
     parts.join("/")
 }
 
-/// A step writes the file itself, or a build does.
+/// A step has the word `build`, as in `npm run build`.
+fn has_build(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(key, value)| match value.as_str() {
+            Some(text) => {
+                let is_build = |word: &str| word == "build" || word.starts_with("build:");
+                key == "run" && commands(text).any(|one| words(one).into_iter().any(is_build))
+            }
+            None => has_build(value),
+        }),
+        Value::Array(list) => list.iter().any(has_build),
+        _ => false,
+    }
+}
+
+/// A step writes the file itself.
 fn is_written(value: &Value, lost: &str) -> bool {
     match value {
         Value::Object(fields) => fields.iter().any(|(key, value)| match value.as_str() {
@@ -219,7 +282,7 @@ fn starts(root: &Path, value: &Value, place: Place<'_>, lost: &str, found: &mut 
                 };
                 match key.as_str() {
                     "uses" if own.is_some_and(is_lost) => found.push(text.to_owned()),
-                    "run" => found.extend(starting(text, place, lost)),
+                    "run" if !place.is_built => found.extend(starting(text, place, lost)),
                     _ => {}
                 }
             }
@@ -241,7 +304,7 @@ fn is_action_file(path: &str) -> bool {
 /// Each place that starts the file `lost`, which the project has no more. A file that Git ignores now is one that a build writes.
 pub(super) fn of(root: &Path, lost: &str) -> Vec<Location> {
     let mut folders = lost.split('/').rev().skip(1);
-    let is_built = folders.any(|folder| BUILT.contains(&folder));
+    let in_build = !lost.starts_with(HOME) && folders.any(|folder| BUILT.contains(&folder));
     if root.join(lost).exists() {
         return Vec::new();
     }
@@ -259,8 +322,9 @@ pub(super) fn of(root: &Path, lost: &str) -> Vec<Location> {
         let place = Place {
             here: "",
             action: file.rsplit_once('/').map_or("", |(folder, _)| folder),
+            is_built: in_build && has_build(&value),
         };
-        if !is_built && !is_written(&value, lost) {
+        if !is_written(&value, lost) {
             starts(root, &value, place, lost, &mut words);
         }
         if is_action(&file) {
