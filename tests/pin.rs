@@ -576,8 +576,17 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
     let ours: Value = yaml_serde::from_str(&fs::read_to_string(WORKFLOW)?)?;
     let branch = written.pointer("/on/push/branches/0");
     assert_eq!(branch, Some(&Value::from("it's")));
+    let jobs = written.get("jobs").and_then(Value::as_object);
+    for (name, job) in jobs.ok_or("no jobs")? {
+        let own_machine = "${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}";
+        assert_eq!(
+            job.get("runs-on"),
+            Some(&Value::from(own_machine)),
+            "{name}"
+        );
+    }
     for job in ["stage", "check", "verify"] {
-        for key in ["if", "outputs", "permissions", "runs-on"] {
+        for key in ["if", "outputs", "permissions"] {
             let place = format!("/jobs/{job}/{key}");
             if job == "stage" && key == "if" {
                 continue;

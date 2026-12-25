@@ -770,6 +770,7 @@ fn the_release_source_job_is_printed_and_lets_only_the_base_and_hotfix_branches_
         "permissions: {}",
         "HEAD_REF: ${{ github.head_ref }}",
         "BASE: 'develop'",
+        "runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON &&",
     ] {
         assert!(job.contains(wanted), "{wanted:?} not in:\n{job}");
     }
