@@ -1320,8 +1320,9 @@ fn a_fresh_clone_gets_its_push_check_from_the_program_itself() -> Tested {
 
     for command in ["check", "verify", "setup"] {
         fs::remove_file(project.root.join(HOOK))?;
+        // A hosted run gets no hook, and this test can run in one.
         let mut asked = project.command(PROGRAM);
-        asked.arg(command);
+        asked.arg(command).env_remove("CI");
         if command != "setup" {
             asked.args(["--base", "HEAD"]);
         }
@@ -1392,7 +1393,8 @@ fn install_also_writes_the_hook_into_the_hooks_folder_that_the_project_tracks() 
     fs::remove_file(project.root.join(TRACKED_HOOK))?;
     project.git(&["config", "core.hooksPath", ".githooks"])?;
     let mut check = project.command(PROGRAM);
-    let out = check.args(["check", "--base", "HEAD"]).output()?;
+    check.args(["check", "--base", "HEAD"]).env_remove("CI");
+    let out = check.output()?;
     assert!(!project.root.join(TRACKED_HOOK).exists());
     assert!(
         said(&out).contains("a push is not checked"),
