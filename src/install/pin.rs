@@ -211,6 +211,14 @@ fn ignored<'a>(root: &Path, names: &[&'a str]) -> Result<Option<&'a str>, Instal
 
 /// One line for each of these files that Git ignores and does not hold, so that no plain commit takes it.
 pub(super) fn never_committed(root: &Path, names: &[&str]) -> Result<Vec<String>, InstallError> {
+    // A project folder that Git ignores as a whole is in no commit on purpose.
+    if let Ok(place) = root.canonicalize()
+        && let Ok(top) = git::repository(&place)
+        && place != top
+        && git::is_ignored(&top, &place).map_err(failed)?
+    {
+        return Ok(Vec::new());
+    }
     let mut lines = Vec::new();
     for name in names {
         if ignored(root, &[name])?.is_some() {

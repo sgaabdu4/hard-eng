@@ -1190,5 +1190,14 @@ fn a_file_of_install_that_git_ignores_is_written_and_named() -> Tested {
             assert_eq!(told.contains(&line(name)), is_named, "{name}: {told}");
         }
     }
+    let project = Project::new("pin-hidden-folder")?;
+    write(&project.root, ".gitignore", "local/\n")?;
+    fs::create_dir(project.root.join("local"))?;
+    let out = project
+        .command(PROGRAM)
+        .args(["install", "--root", "local"])
+        .output()?;
+    assert!(out.status.success(), "{}", said(&out));
+    assert!(!said(&out).contains("Git ignores"), "{}", said(&out));
     Ok(())
 }
