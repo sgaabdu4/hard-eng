@@ -143,6 +143,37 @@ fn a_view_with_the_rights_of_its_owner_fails_and_one_with_those_of_the_reader_pa
 }
 
 #[test]
+fn the_option_of_a_view_may_stand_in_quotes_as_a_dump_writes_it() -> Fine {
+    let old = table("notes") + &on("notes");
+    let repo = supabase("quoted-option", &old)?;
+    let plain = "create view shown as select id from notes;\n";
+    let with = |value: &str| {
+        format!(
+            "create view \"public\".\"shown\" with (\"security_invoker\"={value}) as select id from notes;\n"
+        )
+    };
+    let set = |value: &str| {
+        format!("{plain}alter view \"public\".\"shown\" set (\"security_invoker\"={value});\n")
+    };
+    let open: &[&str] = &["1 database-open-view"];
+    assert_each(
+        &repo,
+        &[
+            (&with("'true'"), &[]),
+            (&with("true"), &[]),
+            (&with("'on'"), &[]),
+            (&set("'true'"), &[]),
+            (&set("true"), &[]),
+            (&set("'on'"), &[]),
+            (&with("'false'"), open),
+            (&with("'off'"), open),
+            (&set("'false'"), open),
+            (&set("'off'"), open),
+        ],
+    )
+}
+
+#[test]
 fn an_access_rule_that_runs_for_each_row_fails_and_one_that_runs_once_passes() -> Fine {
     let old = table("notes")
         + &on("notes")
