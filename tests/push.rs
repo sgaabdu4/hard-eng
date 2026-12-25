@@ -2440,3 +2440,48 @@ fn a_key_that_is_only_a_piece_of_a_longer_text_of_the_base_is_new() -> Fine {
     has(&project.push("proto/x")?, false, &["src/key.py:1"]);
     Ok(())
 }
+
+/// A project with the block of Hard Eng, and the work on `feature`.
+fn installed(name: &str) -> Result<Project, Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.commit("AGENTS.md", &hard_eng::install::marked_block())?;
+    project.publish_main()?;
+    Ok(project)
+}
+
+fn review(project: &Project) -> Result<Output, Box<dyn Error>> {
+    Ok(project
+        .command(env!("CARGO_BIN_EXE_hard-eng"))?
+        .args(["review", "--base", "origin/main"])
+        .output()?)
+}
+
+/// #1958: a repair of a finding of `check` makes a review old, so no reader is asked before `check` passed.
+#[test]
+fn no_review_starts_before_the_checks_of_the_commit_passed() -> Fine {
+    let project = installed("review-checked")?;
+    let step = format!("run `hard-eng check --base {}`", project.base);
+    project.commit("prices.txt", "one\n")?;
+    has(&review(&project)?, false, &["no stored pass: ", &step]);
+    project.passed("check")?;
+    has(&review(&project)?, true, &["Review brief: round 1 of "]);
+
+    project.commit("prices.txt", "one\n<<<<<<< ours\ntwo\n")?;
+    has(&project.run("check")?, false, &[]);
+    let words = ["failed: ", "repair all findings of these jobs", &step];
+    has(&review(&project)?, false, &words);
+    Ok(())
+}
+
+/// The push hook or the host has judged a pushed commit, and a worktree made for a merge has no results.
+#[test]
+fn a_pushed_commit_and_a_change_of_documents_need_no_result_for_a_review() -> Fine {
+    let project = installed("review-pushed")?;
+    project.commit("README.md", "# Prices\n")?;
+    has(&review(&project)?, true, &["Review brief: round 1 of "]);
+    project.commit("prices.txt", "one\n")?;
+    has(&review(&project)?, false, &["no stored pass: "]);
+    git(&project.root, &["push", "-q", "origin", "feature"])?;
+    has(&review(&project)?, true, &["Review brief: round 1 of "]);
+    Ok(())
+}

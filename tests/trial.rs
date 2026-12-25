@@ -994,6 +994,9 @@ fn a_regression_test_that_passes_before_the_fix_is_refused_by_plan() -> Tested {
 fn code_that_changes_after_the_review_is_refused_by_review_and_by_decide() -> Tested {
     let trial = Trial::new("trial-review")?;
     trial.change(HALF_CENT)?;
+    trial
+        .hard_eng("check, before the review", &["check", "--base", BASE])?
+        .passed()?;
     let reply = trial.reviewed()?;
     trial.hand_in(&reply)?.passed()?;
     trial.edit(LIST, "size must be", "the size must be")?;

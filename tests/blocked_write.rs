@@ -148,6 +148,13 @@ impl Lab {
         Ok(())
     }
 
+    /// Prints the brief for a commit that a remote has, so its checks were judged before the push.
+    fn asks(&self) -> Result<Said, Box<dyn Error>> {
+        let name = "refs/remotes/origin/asked";
+        git(&self.root, &["update-ref", name, "HEAD"])?;
+        self.start(&["review", "--base", "main"])
+    }
+
     fn head(&self) -> Result<String, Box<dyn Error>> {
         git(&self.root, &["rev-parse", "HEAD"])
     }
@@ -683,7 +690,7 @@ fn a_job_name_that_the_program_has_no_more_stops_no_new_stop() -> Tested {
 #[test]
 fn a_clean_reply_for_the_same_commit_on_another_branch_is_an_answer() -> Tested {
     let lab = Lab::new("blocked-twin")?;
-    lab.start(&["review", "--base", "main"])?;
+    lab.asks()?;
     lab.blocked(&[])?.holds(2, &["no answer yet"]);
     git(&lab.root, &["switch", "-q", "-c", "twin"])?;
     assert_eq!(lab.answer(&json!([]))?.code, Some(0));
@@ -712,7 +719,7 @@ fn the_brief_names_the_asked_base_so_a_stop_joins_that_of_the_branch() -> Tested
     lab.commit("other.txt", "other\n")?;
     git(&lab.root, &["switch", "-q", "work"])?;
     lab.stop("secrets", "runner-stopped", None)?;
-    let brief = lab.start(&["review", "--base", "main"])?;
+    let brief = lab.asks()?;
     let (_, command) = brief
         .out
         .split_once("`hard-eng blocked ")
@@ -741,7 +748,7 @@ fn the_brief_names_the_asked_base_so_a_stop_joins_that_of_the_branch() -> Tested
 #[test]
 fn an_asked_review_of_an_older_commit_asks_for_a_new_brief() -> Tested {
     let lab = Lab::new("blocked-newer")?;
-    lab.start(&["review", "--base", "main"])?;
+    lab.asks()?;
     let read = lab.head()?;
     lab.commit("note.txt", "one\nfive\n")?;
     let told = lab.blocked(&[])?;
@@ -955,7 +962,7 @@ fn a_damaged_file_is_named_with_its_repair_and_never_as_no_stop() -> Tested {
             "{line}"
         );
     }
-    let brief = lab.start(&["review", "--base", "main"])?;
+    let brief = lab.asks()?;
     assert_eq!(brief.code, Some(0), "{brief:?}");
     assert!(brief.out.starts_with("Review brief"), "{brief:?}");
     assert!(brief.err.contains(name), "{brief:?}");
@@ -968,7 +975,7 @@ fn a_damaged_file_is_named_with_its_repair_and_never_as_no_stop() -> Tested {
 #[test]
 fn a_review_that_was_asked_and_has_no_reply_is_told_as_no_answer_yet() -> Tested {
     let lab = Lab::new("blocked-asked")?;
-    let brief = lab.start(&["review", "--base", "main"])?;
+    let brief = lab.asks()?;
     assert_eq!((brief.code, brief.err.as_str()), (Some(0), ""));
     let (head, base) = (lab.head()?, lab.base()?);
     let command = format!("`hard-eng review --base {base}");
@@ -1001,7 +1008,7 @@ fn a_review_that_was_asked_and_has_no_reply_is_told_as_no_answer_yet() -> Tested
     lab.blocked(&[])?.holds(0, &[NONE]);
     assert_eq!(lab.session("amended")?, START);
 
-    lab.start(&["review", "--base", "main"])?;
+    lab.asks()?;
     lab.blocked(&[])?.holds(2, &["no answer yet"]);
     assert_eq!(lab.answer(&json!([]))?.code, Some(0));
     lab.blocked(&[])?.holds(0, &[NONE]);
@@ -1013,7 +1020,7 @@ fn a_review_that_was_asked_and_has_no_reply_is_told_as_no_answer_yet() -> Tested
 #[test]
 fn a_stop_of_the_asked_review_takes_the_place_of_no_answer_yet() -> Tested {
     let lab = Lab::new("blocked-asked-stop")?;
-    let brief = lab.start(&["review", "--base", "main"])?;
+    let brief = lab.asks()?;
     let printed = brief.out.rsplit('`').nth(1).ok_or("no command")?;
     let printed = printed
         .replace("<cause>", "quota")
