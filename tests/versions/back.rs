@@ -122,7 +122,11 @@ fn a_signal_after_the_last_start_of_bun_leaves_no_change_without_a_word() -> Fin
         "if [ \"$1\" = install ]; then echo >> \"$here/starts\"; if [ $(wc -l < \"$here/starts\") = 2 ]; then \"$here/real/bun\" \"$@\"; code=$?; setsid sh -c \"sleep $(cat \"$here/delay\"); kill -TERM $PPID\" >/dev/null 2>&1 & exit $code; fi; fi",
     )?;
     let mut count = 0;
-    for delay in ["0.005", "0.015", "0.03"] {
+    let delays = ["0.005", "0.015", "0.03", "0.001", "0.002", "0.003", "0.008"];
+    for (at, delay) in delays.iter().cycle().take(28).enumerate() {
+        if at >= 3 && count > 0 {
+            break;
+        }
         fs::write(shop.ground.tools.join("delay"), delay)?;
         let starts = shop.ground.tools.join("starts");
         if starts.exists() {
