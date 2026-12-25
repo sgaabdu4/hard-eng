@@ -1438,6 +1438,7 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
     let start = |kind: &str| ["apiVersion: v1\n".to_owned(), format!("kind: {kind}\n")];
     let of = |start: &[String]| [start, &lines[..]].concat();
     let (pod, config) = (of(&start("Pod")), of(&start("Config")));
+    let (map, noted) = (of(&start("ConfigMap")), of(&start("Config # of a person")));
     let (no_kind, no_version) = (of(&start("Pod")[..1]), of(&start("Pod")[1..]));
     for (path, lines, count) in [
         (".devcontainer.json", &lines[..], 1),
@@ -1445,8 +1446,10 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
         ("docker-entrypoint.sh", &lines, 1),
         ("deploy/web.yaml", &pod, 1),
         ("web.yml", &pod, 1),
+        ("settings.yaml", &map, 1),
         ("docs/web.md", &pod, 2),
         ("kubeconfig.yaml", &config, 2),
+        ("kubeconfig.yaml", &noted, 2),
         ("other.yaml", &no_kind, 2),
         ("other.yaml", &no_version, 2),
     ] {
