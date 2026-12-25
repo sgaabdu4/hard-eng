@@ -144,6 +144,36 @@ pub struct Options<T> {
     pub tools: T,
 }
 
+/// The folder of the records that `check` and `verify` write for the project at `root` when the
+/// person names none. A project below the top has its own: a tree is that of the whole repository,
+/// so the records of two projects in it would have the same names.
+pub(crate) fn own_records(data: &Path, root: &Path) -> PathBuf {
+    let records = data.join("records");
+    let below = || {
+        let top = git::repository(root).ok()?.canonicalize().ok()?;
+        let root = root.canonicalize().ok()?;
+        root.strip_prefix(top).ok().map(Path::to_owned)
+    };
+    match below() {
+        Some(below) if below.as_os_str().is_empty() => records,
+        Some(below) => {
+            let name = sha256_hex(below.as_os_str().as_encoded_bytes());
+            records.join(format!("in-{name}"))
+        }
+        // The run says what is wrong with the folder. Its records count for no project.
+        None => records.join("in-no-repository"),
+    }
+}
+
+/// Whether another folder of the repository than the one of `own` has records of this tree.
+pub(crate) fn has_records_elsewhere(data: &Path, own: &Path, tree: &str) -> bool {
+    let records = data.join("records");
+    let below = fs::read_dir(&records).into_iter().flatten().flatten();
+    let below = below.filter(|entry| entry.file_name().as_encoded_bytes().starts_with(b"in-"));
+    let mut folders = below.map(|entry| entry.path()).chain([records]);
+    folders.any(|folder| folder != own && folder.join(tree).is_dir())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Summary {
     pub passed: bool,
@@ -1276,7 +1306,7 @@ impl RunLedger {
             .store
             .as_deref()
             .and_then(Path::parent)
-            .map(|d| d.join("records"));
+            .map(|data| own_records(data, &options.root));
         let records =
             (defaults.as_ref() != Some(&options.records)).then_some(options.records.as_path());
         (root, records)

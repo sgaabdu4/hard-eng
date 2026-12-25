@@ -618,7 +618,8 @@ impl Push<'_> {
             )));
         }
         let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
-        let dir = data.join("records").join(&tree);
+        let own = work::own_records(&data, &self.full);
+        let dir = own.join(&tree);
         let loaded = work::load(&self.full, &base.id)?;
         let mut expected = jobs::expected(&loaded)?;
         // A Mac of the workflow answers this one after the push.
@@ -679,6 +680,12 @@ impl Push<'_> {
             refused.lines.push(format!(
                 "{} has no branch known here, so the whole tree is judged.",
                 self.remote
+            ));
+        }
+        if work::has_records_elsewhere(&data, &own, &tree) {
+            refused.lines.push(format!(
+                "These files have results of another folder of the repository, and those do not count here. Run the commands in {}.",
+                git::shown(&self.full)
             ));
         }
         refused.lines.push(format!(

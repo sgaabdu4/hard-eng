@@ -15,6 +15,7 @@ use crate::review_run::{Stored, stored};
 use crate::stage_run::Owners;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::verify::{Reports, report_of};
+use crate::work;
 use earlier::Earlier;
 use shelf::{Asked, Shelf};
 use std::collections::BTreeMap;
@@ -271,7 +272,7 @@ impl Present {
             from,
             expected,
             settings,
-            records: data.join("records"),
+            records: work::own_records(&data, &root),
             root,
         })
     }
