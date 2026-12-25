@@ -236,6 +236,13 @@ pub(crate) fn found(line: &str, reads: Reads) -> impl Iterator<Item = &'static s
         .chain(names_a_session(line).then_some(SESSION))
 }
 
+/// The first line of a text, such as the message of a commit, that names the folder of a person.
+pub(crate) fn line_with_a_home(text: &str) -> Option<usize> {
+    let mut lines = text.lines();
+    let at = lines.position(|line| names_a_machine(line, Reads::All));
+    at.map(|at| at + 1)
+}
+
 fn names_a_machine(line: &str, reads: Reads) -> bool {
     if reads == Reads::None {
         return false;
