@@ -100,6 +100,8 @@ struct Reader<'a> {
     packages: &'a BTreeSet<String>,
     folders: BTreeMap<String, String>,
     names: &'a Names,
+    /// Whether a test that can read any file counts as one with unknown links.
+    is_wary: bool,
 }
 
 impl Reader<'_> {
@@ -115,7 +117,7 @@ impl Reader<'_> {
         let source = String::from_utf8(bytes).ok()?;
         let uris = graph::dart_head(&source).or_else(|| graph::dart_uris(&source))?;
         let is_tester = |uri: &String| TESTERS.iter().any(|name| uri.starts_with(name));
-        let is_of_a_test = !self.is_in_lib(file) || uris.iter().any(is_tester);
+        let is_of_a_test = self.is_wary && (!self.is_in_lib(file) || uris.iter().any(is_tester));
         let mut found = Vec::new();
         for uri in uris {
             if READERS.contains(&uri.as_str()) && is_of_a_test {
@@ -193,27 +195,14 @@ fn configs(dir: &str, test: &str, root: &Path) -> Vec<String> {
     }
 }
 
-/// The test files that the change reaches, or none when all have to run.
-pub(super) fn reached(
-    files: &Files<'_>,
-    packages: &BTreeSet<String>,
-    names: &Names,
-    tests: &BTreeMap<String, BTreeSet<String>>,
-    elsewhere: &BTreeSet<String>,
-) -> Option<BTreeSet<String>> {
-    let changed = changed(files, packages)?;
-    let reader = Reader {
-        root: files.root,
-        packages,
-        folders: names.single(packages)?,
-        names,
-    };
+/// Every file that these tests load, with those of unknown links as causes.
+fn loaded(reader: &Reader<'_>, tests: &BTreeMap<String, BTreeSet<String>>) -> Option<Loaded> {
     let mut loaded = Loaded::default();
     let mut pending = Vec::new();
     for (dir, tests) in tests {
         for test in tests {
             let id = loaded.id(test, &mut pending);
-            for config in configs(dir, test, files.root) {
+            for config in configs(dir, test, reader.root) {
                 let config = loaded.id(&config, &mut pending);
                 loaded.users.get_mut(config)?.push(id);
             }
@@ -230,6 +219,57 @@ pub(super) fn reached(
             loaded.users.get_mut(link)?.push(id);
         }
     }
+    Some(loaded)
+}
+
+fn moved_tests(loaded: &Loaded, tests: &BTreeMap<String, BTreeSet<String>>) -> BTreeSet<String> {
+    let moved = loaded.moved();
+    let is_moved = |test: &&String| loaded.ids.get(*test).is_some_and(|id| moved.contains(id));
+    tests.values().flatten().filter(is_moved).cloned().collect()
+}
+
+/// The tests that load one of these files, or none when that is not known.
+pub(super) fn using(
+    files: &Files<'_>,
+    packages: &BTreeSet<String>,
+    names: &Names,
+    tests: &BTreeMap<String, BTreeSet<String>>,
+    named: &BTreeSet<String>,
+) -> Option<BTreeSet<String>> {
+    if named.is_empty() {
+        return Some(BTreeSet::new());
+    }
+    let reader = Reader {
+        root: files.root,
+        packages,
+        folders: names.single(packages)?,
+        names,
+        is_wary: false,
+    };
+    let mut loaded = loaded(&reader, tests)?;
+    loaded
+        .causes
+        .extend(named.iter().filter_map(|file| loaded.ids.get(file)));
+    Some(moved_tests(&loaded, tests))
+}
+
+/// The test files that the change reaches, or none when all have to run.
+pub(super) fn reached(
+    files: &Files<'_>,
+    packages: &BTreeSet<String>,
+    names: &Names,
+    tests: &BTreeMap<String, BTreeSet<String>>,
+    elsewhere: &BTreeSet<String>,
+) -> Option<BTreeSet<String>> {
+    let changed = changed(files, packages)?;
+    let reader = Reader {
+        root: files.root,
+        packages,
+        folders: names.single(packages)?,
+        names,
+        is_wary: true,
+    };
+    let mut loaded = loaded(&reader, tests)?;
     for file in changed {
         match loaded.ids.get(file) {
             Some(id) => {
@@ -239,7 +279,5 @@ pub(super) fn reached(
             None => return None,
         }
     }
-    let moved = loaded.moved();
-    let is_moved = |test: &&String| loaded.ids.get(*test).is_some_and(|id| moved.contains(id));
-    Some(tests.values().flatten().filter(is_moved).cloned().collect())
+    Some(moved_tests(&loaded, tests))
 }

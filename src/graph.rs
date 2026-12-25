@@ -6,7 +6,7 @@ mod impact;
 mod installed;
 mod loaders;
 mod played;
-pub(crate) use by_path::{ByPath, by_path};
+pub(crate) use by_path::{ByPath, by_path, quoted};
 pub(crate) use closure::{closure, is_script};
 pub(crate) use directives::{always as dart_imports, head as dart_head, test_on};
 pub(crate) use impact::{

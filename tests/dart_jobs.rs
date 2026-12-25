@@ -1780,3 +1780,126 @@ fn an_untested_dart_file_owes_a_test_for_a_changed_value_or_another_call() -> Fi
     assert!(said.contains("lib/home.dart"), "a swap: {said}");
     Ok(())
 }
+
+/// `feed` holds tests that read files of the web package, of a folder with no package and of another Dart package.
+const READING: Named = &[
+    ("web/package.json", "{\"name\":\"web\"}\n"),
+    ("web/src/options.ts", "export const kinds = ['a'];\n"),
+    ("web/src/other.ts", "export const other = 1;\n"),
+    ("web/src/calls/one.ts", "export const one = 1;\n"),
+    ("scripts/ids.json", "{}\n"),
+    ("scripts/near.json", "{}\n"),
+    ("apps/kit/pubspec.yaml", "name: kit\n"),
+    ("apps/kit/lib/k.dart", "int k() => 0;\n"),
+    ("apps/kit/test/k_test.dart", "void main() {}\n"),
+    ("apps/feed/pubspec.yaml", "name: feed\n"),
+    ("apps/feed/lib/f.dart", "int f() => 0;\n"),
+    (
+        "apps/feed/test/options_test.dart",
+        "import 'dart:io';\nfinal text = File('../../web/src/options.ts').readAsStringSync();\nvoid main() {}\n",
+    ),
+    (
+        "apps/feed/test/calls_test.dart",
+        "import 'dart:io';\nconst calls = '../../web/src/calls';\nfinal text = File('$calls/one.ts').readAsStringSync();\nvoid main() {}\n",
+    ),
+    (
+        "apps/feed/test/support/ids.dart",
+        "import 'dart:io';\nString ids(String name) => File('../../scripts/$name.json').readAsStringSync();\n",
+    ),
+    (
+        "apps/feed/test/ids_test.dart",
+        "import 'support/ids.dart';\nvoid main() {}\n",
+    ),
+    (
+        "apps/feed/test/kit_test.dart",
+        "import 'dart:io';\nfinal text = File('../kit/lib/k.dart').readAsStringSync();\nvoid main() {}\n",
+    ),
+    (
+        "apps/feed/test/plain_test.dart",
+        "import 'dart:io';\nfinal text = File('test/plain.txt');\nfinal bad = '../x';\nvoid main() {}\n",
+    ),
+];
+
+/// The test files of `feed` that a change of `edited` starts, which all pass.
+fn read_by(base: Named, edited: &str) -> Result<String, Box<dyn Error>> {
+    let name = edited.replace(['/', '.'], "-");
+    let project = Project::new(&format!("dart-reads-{name}"), base, &[])?;
+    write(&project.root, edited, "// Another text.\n")?;
+    let files = base.iter().map(|(file, _)| *file);
+    let files = files.filter_map(|file| file.strip_prefix("apps/feed/"));
+    let tests: Vec<&str> = files.filter(|file| file.ends_with("_test.dart")).collect();
+    project.tests("feed", &tests.join(" "), true, "")?;
+    project.tests("kit", "test/k_test.dart", true, "")?;
+    let mut program = project.program()?;
+    let records = project.root.with_file_name("records");
+    program.args(["verify", "--base", &project.base, "--records"]);
+    text(&program.arg(records).output()?)?;
+    let words = project.home().join("words.feed");
+    let words = fs::read_to_string(words).unwrap_or_default();
+    let names = words.split_whitespace();
+    let names = names.filter_map(|word| word.strip_prefix("test/"));
+    Ok(names.collect::<Vec<_>>().join(" "))
+}
+
+#[test]
+fn a_changed_file_starts_the_dart_tests_of_another_package_that_name_its_path() -> Fine {
+    for (edited, wanted) in [
+        ("web/src/options.ts", "options_test.dart"),
+        ("web/src/calls/one.ts", "calls_test.dart"),
+        ("web/src/other.ts", ""),
+        ("scripts/ids.json", "ids_test.dart"),
+        ("apps/kit/lib/k.dart", "kit_test.dart"),
+        ("apps/kit/test/k_test.dart", ""),
+        ("notes.txt", ""),
+    ] {
+        assert_eq!(read_by(READING, edited)?, wanted, "{edited}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_dart_test_that_fails_after_a_change_in_another_language_stops_verify() -> Fine {
+    let edits = [("web/src/options.ts", "export const kinds = ['b'];\n")];
+    let project = Project::new("dart-reads-stop", READING, &edits)?;
+    project.tests("feed", "test/options_test.dart", false, "")?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("apps/feed/test/options_test.dart"), "{said}");
+    assert!(said.contains("(dart-test)"), "{said}");
+    assert_eq!(project.jobs()?, ["dart-test"]);
+    Ok(())
+}
+
+#[test]
+fn a_dart_test_that_puts_the_path_together_is_started_by_the_first_folder_or_by_a_walk() -> Fine {
+    let with = |text: &'static str| -> Vec<(&'static str, &'static str)> {
+        let kept = READING
+            .iter()
+            .filter(|(file, _)| !file.contains("/feed/test/"));
+        let kept = kept.copied();
+        kept.chain([
+            ("apps/feed/test/built_test.dart", text),
+            ("apps/feed/test/z_test.dart", "void main() {}\n"),
+        ])
+        .collect()
+    };
+    let parted = with(
+        "import 'dart:io';\nfinal root = Directory('../..');\nfinal text = File([root.path, 'web', 'src', 'other.ts'].join('/'));\nvoid main() {}\n",
+    );
+    assert_eq!(read_by(&parted, "web/src/other.ts")?, "built_test.dart");
+    assert_eq!(read_by(&parted, "scripts/ids.json")?, "");
+    let walked = with(
+        "import 'dart:io';\nfinal all = Directory.current.parent.parent.listSync(recursive: true);\nvoid main() {}\n",
+    );
+    assert_eq!(read_by(&walked, "scripts/near.json")?, "built_test.dart");
+    let word = with("import 'dart:io';\nfinal kind = 'web';\nvoid main() {}\n");
+    assert_eq!(read_by(&word, "web/src/other.ts")?, "");
+    let started = with(
+        "import 'dart:io';\nfinal run = Process.run('bun', ['../../web/src/options.ts']);\nvoid main() {}\n",
+    );
+    assert_eq!(read_by(&started, "web/src/other.ts")?, "built_test.dart");
+    let env = with(
+        "import 'dart:io';\nfinal text = File('${home()}/web/src/other.ts');\nvoid main() {}\n",
+    );
+    assert_eq!(read_by(&env, "web/src/other.ts")?, "built_test.dart");
+    Ok(())
+}

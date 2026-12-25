@@ -743,6 +743,8 @@ An option of the rule leaves out correct code where it can. These findings are l
 - Tests can be hidden with no trace in the report: by `exclude_tags`, `include_tags` or `names` in `dart_test.yaml`, and by `testOn` on one test or group. No check sees it while the file still has a test case. A test that passes on a retry which the base already holds is passed. An added one is refused by `check`, but not when the options come from another file or through `...`, when the option stands on another line than the runner, or when the test itself has a loop for it.
 - A test file for a browser only, beside a file for the VM, is left out with exit code 0 and no trace. The run passes unless that file is in the list of files that must have a test case. Alone, it makes the run invalid.
 - `integration_test/` is not run.
+- A Dart or Python test that gets the path of a file outside its project from an environment variable, from the output of a program or from a file of settings, with no part of that path in its own code, is not started by a change of that file. No line names it, because nothing in the code tells of it.
+- `verify` looks for the paths in the Dart or Python files of the project that holds the test. A shell or JavaScript program that the test starts can read other packages, and only a change in its own package starts the test.
 - A Dart file that the parser cannot read in full keeps each added line, so a line that only the format moved owes a test there.
 - In a Dart file that no test loads, a rename onto a name that was declared anywhere at the base still asks for a test, also when both are unrelated.
 - A changed import in a Dart file that no test loads asks for no test, also when it brings another function of the same name.

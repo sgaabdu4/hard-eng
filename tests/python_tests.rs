@@ -1955,3 +1955,33 @@ fn a_python_start_that_no_test_loads_is_free_and_the_code_beside_it_is_not() -> 
     has(&verify(&repo, 1)?, &[wanted]);
     Ok(())
 }
+
+#[test]
+fn a_file_of_another_language_starts_the_python_tests_that_name_its_path() -> Tested {
+    let plain = "from pathlib import Path\n\n\ndef test_kinds() -> None:\n    assert \"a\" in Path(\"../web/src/kinds.ts\").read_text()\n";
+    let parted = "from pathlib import Path\n\nROOT = Path(__file__).resolve().parents[2]\n\n\ndef test_kinds() -> None:\n    assert \"a\" in (ROOT / \"web\" / \"src\" / \"kinds.ts\").read_text()\n";
+    let own = "from pathlib import Path\n\nHERE = Path(__file__).parent\n\n\ndef test_web() -> None:\n    assert HERE.name != \"web\"\n";
+    let manifest = "[project]\nname = \"tool\"\nversion = \"1\"\n";
+    for (name, text, code) in [("plain", plain, 1), ("parted", parted, 1), ("own", own, 0)] {
+        let files = [
+            ("web/package.json", "{\"name\":\"web\"}\n"),
+            ("web/src/kinds.ts", "export const kinds = [\"a\"];\n"),
+            ("tool/pyproject.toml", manifest),
+            ("tool/tests/test_kinds.py", text),
+        ];
+        let mut repo = project(&format!("py-reads-{name}"), &files)?;
+        fs::remove_file(repo.root.join("pyproject.toml"))?;
+        fs::remove_file(repo.root.join("money.py"))?;
+        fs::remove_file(repo.root.join("test_money.py"))?;
+        commit(&mut repo)?;
+        write(
+            &repo.root,
+            "web/src/kinds.ts",
+            "export const kinds = [\"b\"];\n",
+        )?;
+        let said = verify(&repo, code)?;
+        let wanted = "tool/tests/test_kinds.py";
+        assert_eq!(said.contains(wanted), code == 1, "{name}: {said}");
+    }
+    Ok(())
+}
