@@ -245,3 +245,136 @@ fn a_package_of_javascript_around_the_functions_leaves_them_to_deno() -> Tested 
     assert!(!heard.contains("price.ts"), "{heard}");
     Ok(())
 }
+
+#[test]
+fn the_settings_can_stand_above_the_functions() -> Tested {
+    let settings = "{ \"imports\": { \"fees\": \"./functions/pay/fees.ts\" } }\n";
+    for (place, map) in [
+        ("supabase/deno.json", settings.to_owned()),
+        (
+            "deno.json",
+            settings.replace("./functions", "./supabase/functions"),
+        ),
+    ] {
+        let repo = project(
+            &format!("deno-above-{}", place.len()),
+            &[
+                (
+                    "package.json",
+                    "{ \"name\": \"shop\", \"private\": true }\n",
+                ),
+                (place, &map),
+                ("supabase/functions/pay/fees.ts", "export const fee = 1;\n"),
+                (PAY, PAY_TEXT),
+                (PRICE, PRICE_TEXT),
+                (TEST, TEST_TEXT),
+            ],
+        )?;
+        let more = "\nexport function tax(count: number): number {\n  return count + fee;\n}\n";
+        write(&repo.root, PAY, &format!("{PAY_TEXT}{more}"))?;
+        let heard = said(&repo, "check", 1)?;
+        assert!(
+            !heard.contains("(deno-types)") && !heard.contains("deno-types:"),
+            "{heard}"
+        );
+        has(
+            &said(&repo, "verify", 1)?,
+            &["index.ts:9 not-covered: no test reaches this line"],
+        );
+        write(&repo.root, PAY, &PAY_TEXT.replace("+ fee", "+ fee.length"))?;
+        has(&said(&repo, "check", 1)?, &["index.ts:5 ts2339"]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_part_of_a_workspace_is_judged_with_the_parts_that_it_imports() -> Tested {
+    let add = "export function add(one: number, two: number): number {\n  return one + two;\n}\n";
+    let sub = "import { add } from \"@t/add\";\nimport { fee } from \"fees\";\n\nexport const sum: number = add(1, 2) + fee;\n";
+    let test = "import { sum } from \"./mod.ts\";\n\nDeno.test(\"the sum\", () => {\n  if (sum !== 4) {\n    throw new Error(\"no sum\");\n  }\n});\n";
+    let part = |name: &str| {
+        format!(
+            "{{ \"name\": \"@t/{name}\", \"version\": \"1.0.0\", \"exports\": \"./mod.ts\" }}\n"
+        )
+    };
+    let repo = project(
+        "deno-workspace",
+        &[
+            (
+                "deno.json",
+                "{ \"workspace\": [\"./add\", \"./sub\"], \"imports\": { \"fees\": \"./fees.ts\" } }\n",
+            ),
+            ("fees.ts", "export const fee = 1;\n"),
+            ("add/deno.json", &part("add")),
+            ("add/mod.ts", add),
+            ("sub/deno.json", &part("sub")),
+            ("sub/mod.ts", sub),
+            ("sub/mod_test.ts", test),
+        ],
+    )?;
+    write(
+        &repo.root,
+        "sub/mod.ts",
+        &sub.replace("add(1, 2)", "add(2, 1)"),
+    )?;
+    passes(&repo, "check")?;
+    passes(&repo, "verify")?;
+    git(&repo.root, &["checkout", "-q", "sub"])?;
+    write(
+        &repo.root,
+        "add/mod.ts",
+        &add.replace("two: number", "two: string")
+            .replace("one + two", "one + two.length"),
+    )?;
+    has(&said(&repo, "check", 1)?, &["sub/mod.ts:4 ts2345"]);
+    write(
+        &repo.root,
+        "add/mod.ts",
+        &add.replace("one + two", "one - two"),
+    )?;
+    has(
+        &said(&repo, "verify", 1)?,
+        &["sub/mod_test.ts:3 test-failed: the sum"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_test_in_a_folder_of_its_own_reaches_the_lines_of_a_function() -> Tested {
+    let repo = shop(
+        "deno-tests-folder",
+        &[
+            (
+                "supabase/functions/tests/deno.json",
+                "{ \"imports\": { \"fees\": \"../pay/fees.ts\" } }\n",
+            ),
+            (
+                "supabase/functions/tests/pay_test.ts",
+                &TEST_TEXT.replace("./index.ts", "../pay/index.ts"),
+            ),
+        ],
+    )?;
+    fs::remove_file(repo.root.join(TEST))?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "one place for tests"])?;
+    let repo = Repo {
+        base: git(&repo.root, &["rev-parse", "HEAD"])?,
+        ..repo
+    };
+    write(
+        &repo.root,
+        PAY,
+        &PAY_TEXT.replace("price(count) + fee", "fee + price(count)"),
+    )?;
+    passes(&repo, "verify")?;
+    let other = TEST_TEXT.replace("./index.ts", "../pay/index.ts");
+    write(&repo.root, "supabase/functions/tests/pay-test.ts", &other)?;
+    has(
+        &said(&repo, "verify", 0)?,
+        &[
+            "Deno runs only test files with a name such as pay_test.ts",
+            "tests/pay-test.ts",
+        ],
+    );
+    Ok(())
+}
