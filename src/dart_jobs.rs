@@ -16,6 +16,7 @@ mod resolved;
 mod tests_run;
 mod uses;
 use platform::Place;
+pub(crate) use resolved::is_member;
 pub(crate) use tests_run::{Ran, merged, run};
 
 const PUBSPEC: &str = "pubspec.yaml";
@@ -138,6 +139,33 @@ pub(crate) fn folders<'a>(
         .partition(|dir| !dir.split('/').any(|part| DATA.contains(&part)))
 }
 
+/// A package in a folder of test data that another package names by its path is no data: its code runs in the tests there.
+fn keep_used(root: &Path, packages: &mut BTreeSet<String>, data: &mut BTreeSet<String>) {
+    let mut pending: Vec<String> = packages.iter().cloned().collect();
+    while let Some(dir) = pending.pop() {
+        if data.is_empty() {
+            return;
+        }
+        let Ok(spec) = read_manifest(root, &dir) else {
+            continue;
+        };
+        let sections = SECTIONS
+            .iter()
+            .filter_map(|name| spec.get(name)?.as_mapping());
+        let paths = sections
+            .flatten()
+            .filter_map(|(_, need)| need.get("path")?.as_str());
+        for path in paths {
+            if let Some(target) = graph::local(Path::new(&dir), path)
+                && data.remove(&target)
+            {
+                packages.insert(target.clone());
+                pending.push(target);
+            }
+        }
+    }
+}
+
 fn owner<'a>(packages: &'a BTreeSet<String>, file: &str) -> Option<&'a String> {
     graph::owner(packages.iter(), file)
         .filter(|dir| !has_dot_folder(dir, file) && !has_modules_folder(file))
@@ -223,7 +251,9 @@ pub(crate) fn outermost(packages: &BTreeSet<String>) -> impl Iterator<Item = &St
 }
 
 pub(crate) fn packages(root: &Path) -> Result<BTreeSet<String>, CheckError> {
-    Ok(folders(git::tree_paths(root, ".")?.iter()).0)
+    let (mut packages, mut data) = folders(git::tree_paths(root, ".")?.iter());
+    keep_used(root, &mut packages, &mut data);
+    Ok(packages)
 }
 
 /// The analyzer reads the packages below its start too, but not those that the settings leave out there.
@@ -310,7 +340,13 @@ fn unnamed(files: &Files<'_>, packages: &BTreeSet<String>, scope: &Scope) -> BTr
 impl Scope {
     pub(crate) fn of(files: &Files<'_>) -> Result<Scope, CheckError> {
         let (mut packages, mut data) = folders(files.listed.iter());
-        let (mut before, data_before) = folders(files.base.iter());
+        keep_used(files.root, &mut packages, &mut data);
+        let (mut before, mut data_before) = folders(files.base.iter());
+        for dir in &packages {
+            if data_before.remove(dir) {
+                before.insert(dir.clone());
+            }
+        }
         let broken = broken(files, &packages);
         for dir in &broken {
             packages.remove(dir);

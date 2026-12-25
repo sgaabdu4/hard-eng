@@ -495,6 +495,47 @@ fn a_dart_package_with_no_resolved_packages_is_told_the_step() -> Fine {
 }
 
 #[test]
+fn a_package_below_with_no_resolved_packages_is_the_one_cause_that_is_told() -> Fine {
+    let base = [APP, &[("tools/x/pubspec.yaml", "name: x\n")]].concat();
+    let edits = &[("tools/x/lib/x.dart", "import 'package:dep/dep.dart';\n")];
+    let project = Project::new("dart-jobs-below", &base, edits)?;
+    let finding = r#"{"version":1,"diagnostics":[{"code":"uri_does_not_exist","severity":"ERROR","type":"COMPILE_TIME_ERROR","location":{"file":"tools/x/lib/x.dart","range":{"start":{"offset":0,"line":1,"column":1},"end":{"offset":1,"line":1,"column":2}}},"problemMessage":"gone"}]}"#;
+    write(&project.home(), "answer", finding)?;
+    let named = "tools/x/lib/x.dart:1 uri_does_not_exist";
+    assert!(project.run("check", 1)?.contains(named));
+    fs::remove_dir_all(project.root.join("tools/x/.dart_tool"))?;
+    let said = project.run("check", 1)?;
+    assert!(
+        said.contains("tools/x has no resolved packages. Next step"),
+        "{said}"
+    );
+    assert!(!said.contains(named), "{said}");
+    let member = "name: x\nresolution: workspace\n";
+    write(&project.root, "tools/x/pubspec.yaml", member)?;
+    assert!(project.run("check", 1)?.contains(named));
+    Ok(())
+}
+
+#[test]
+fn a_helper_package_among_the_tests_that_a_package_names_starts_its_tests() -> Fine {
+    let user = "name: own\ndev_dependencies:\n  help:\n    path: test/help\n";
+    let test = "import 'package:help/help.dart';\nimport 'package:test/test.dart';\n";
+    let base = &[
+        ("pubspec.yaml", user),
+        ("lib/a.dart", "int a() => 0;\n"),
+        ("test/a_test.dart", test),
+        ("test/help/pubspec.yaml", "name: help\n"),
+        ("test/help/lib/help.dart", "int help() => 0;\n"),
+    ];
+    let edits = &[("test/help/lib/help.dart", "int help() => 1;\n")];
+    let project = Project::new("dart-jobs-helper", base, edits)?;
+    project.tests("project", "test/a_test.dart", false, "")?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("test/a_test.dart"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn resolved_packages_that_do_not_fit_the_manifest_or_the_lock_stop_each_dart_job() -> Fine {
     let project = Project::new("dart-jobs-stale", APP, &[("lib/a.dart", CODE)])?;
     let root = &project.root;
