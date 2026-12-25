@@ -1725,15 +1725,10 @@ fn for_client(name: &str, text: &str) -> String {
     if name != ".claude/settings.json" {
         return text.replace("\"AskUserQuestion|mcp__.*\"", "\"mcp__.*\"");
     }
-    let guard = "\"matcher\": \"Bash|Monitor|PowerShell|AskUserQuestion|Artifact\",\n";
-    let text = text.replace("\"matcher\": \"Bash\",\n", guard);
-    let Some((before, after)) = text.split_once(guard) else {
-        return text;
-    };
-    let limit = "\"timeout\": 10";
-    let (handler, rest) = after.split_once(limit).unwrap_or((after, ""));
-    let (_, space) = handler.rsplit_once('\n').unwrap_or_default();
-    format!("{before}{guard}{handler}{limit},\n{space}\"onFailure\": \"block\"{rest}")
+    text.replace(
+        "\"matcher\": \"Bash\",\n",
+        "\"matcher\": \"Bash|Monitor|PowerShell|AskUserQuestion|Artifact\",\n",
+    )
 }
 
 const NO_LINES_OF_CLAUDE: &str = r#",

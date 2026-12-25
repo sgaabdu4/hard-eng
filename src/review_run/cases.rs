@@ -117,7 +117,7 @@ pub(super) fn run(
                 },
             )),
             None => faults.push((case.point, format!(
-                "no commit of this branch brings the test {} in {}. Next step: commit a new test that fails, and after it the repair",
+                "no commit of this branch brings the test {} in {}. Next step: commit a new test that fails, and after it the repair.",
                 data(title),
                 data(file)
             ))),
@@ -170,9 +170,9 @@ pub(super) fn run(
     for (point, fault) in faults {
         line(&mut out, &format!("Point {point}: {fault}"));
     }
+    let again = &change.again;
     Err(Refusal(format!(
-        "{out}Then commit, and run `{}` again.",
-        change.again
+        "{out}A test that came with its repair, or got another title after it, cannot show this any more: run `{again} --case <point> --reason <text>`, and say how you saw the fault. Then commit, and run `{again}` again."
     )))
 }
 
