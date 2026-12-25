@@ -261,6 +261,7 @@ impl Loaded {
             &self.untyped,
             &self.dart,
             &languages::untested(self),
+            &crate::apple::judged(self),
         );
         lines.extend(self.freed());
         lines.extend(self.unread_bunfigs());
@@ -1220,6 +1221,8 @@ impl RunLedger {
                 let job = item.job.clone();
                 let state = if self.failed.contains(job.as_str()) {
                     State::Failed
+                } else if job == crate::jobs::APPLE {
+                    crate::owed::on_mac()
                 } else if let Some(command) = command(&job, &self.base, root, records) {
                     State::Owed {
                         why: Why::RunStopped,

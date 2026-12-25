@@ -15,6 +15,7 @@ macro_rules! eprint {
 
 mod address;
 mod analyzer;
+mod apple;
 pub mod approval;
 mod apps;
 mod apps_deploy;

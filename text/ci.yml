@@ -126,12 +126,12 @@ jobs:
             ${{ runner.temp }}/records/**/lcov.info
           if-no-files-found: ignore
           retention-days: 14
-
+@APPLE@
   verify:
     name: verify
-    needs: stage
+    needs: @VERIFY_NEEDS@
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
     runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 30
-    env: *env
+    env: @VERIFY_ENV@
     steps: *steps

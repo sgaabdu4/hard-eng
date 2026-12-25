@@ -15,6 +15,7 @@ mod started_files;
 mod switch_offs;
 mod workflows;
 
+use crate::apple;
 use crate::booking::{self, Booking};
 use crate::git::{self, Added, Change};
 use crate::jobs;
@@ -566,7 +567,9 @@ fn answer_of(
 
 /// The jobs of `verify` that this change needs.
 pub(crate) fn wanted_tests(loaded: &Loaded) -> Vec<&'static str> {
-    python_tests::wanted(loaded)
+    let mut wanted = python_tests::wanted(loaded);
+    wanted.extend(apple::is_due(loaded).then_some(jobs::APPLE));
+    wanted
 }
 
 /// The changed Python files that no job of `verify` reads.
@@ -576,11 +579,15 @@ pub(crate) fn untested(loaded: &Loaded) -> BTreeSet<String> {
 
 /// Runs the tests of the languages in this module.
 pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<python_tests::Verified, CheckError> {
-    if wanted_tests(loaded).is_empty() {
-        return Ok(python_tests::Verified::default());
+    let mut verified = python_tests::Verified::default();
+    if !python_tests::wanted(loaded).is_empty() {
+        let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
+        verified = python_tests::run(loaded, dir, &added)?;
     }
-    let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
-    python_tests::run(loaded, dir, &added)
+    if apple::is_due(loaded) {
+        verified.jobs.extend(apple::job(dir)?);
+    }
+    Ok(verified)
 }
 
 /// `hard-eng format` repairs a finding of this job.

@@ -42,8 +42,10 @@ pub const DART_FORMAT: &str = "dart-format";
 pub const DART_TEST: &str = "dart-test";
 pub const DART_COVERED: &str = "dart-lines-covered";
 pub const SCREENS: &str = "screens";
+/// The answer of the job on a Mac.
+pub const APPLE: &str = "apple";
 
-pub const ALL: [&str; 27] = [
+pub const ALL: [&str; 28] = [
     FORMAT,
     LINT,
     SWITCH_OFFS,
@@ -71,6 +73,7 @@ pub const ALL: [&str; 27] = [
     DART_TEST,
     DART_COVERED,
     SCREENS,
+    APPLE,
 ];
 
 pub const CHECK_HOST: &str = "check";
@@ -82,9 +85,8 @@ pub fn host_job(job: &str) -> Option<&'static str> {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | DEAD_CODE
         | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | WORKFLOWS | SHELL | RISKY_CODE
         | DART_FORMAT | DART_DEAD_CODE | DART_LINT => Some(CHECK_HOST),
-        TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED | SCREENS => {
-            Some(VERIFY_HOST)
-        }
+        TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED | SCREENS
+        | APPLE => Some(VERIFY_HOST),
         _ => None,
     }
 }
@@ -172,6 +174,7 @@ pub(crate) fn planned(
         (DART_COVERED, has_dart_source),
         (PY_TEST, tested.contains(&PY_TEST)),
         (PY_COVERED, tested.contains(&PY_COVERED)),
+        (APPLE, tested.contains(&APPLE)),
     ];
     wanted
         .into_iter()

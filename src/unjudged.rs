@@ -298,6 +298,7 @@ pub(crate) fn lines(
     untyped: &[Untyped],
     dart: &crate::dart_jobs::Scope,
     untested: &BTreeSet<String>,
+    on_mac: &BTreeSet<String>,
 ) -> Vec<String> {
     let changed = |is_one: &dyn Fn(&str) -> bool| -> Vec<&str> {
         changes
@@ -310,7 +311,7 @@ pub(crate) fn lines(
     for (name, endings) in LANGUAGES {
         let is_one = |path: &str| {
             let ending = ending(path).to_ascii_lowercase();
-            endings.contains(&ending.as_str()) && !dart.owns(path)
+            endings.contains(&ending.as_str()) && !dart.owns(path) && !on_mac.contains(path)
                 || name == SHELL && languages::is_shell(root, path)
         };
         let (own, files): (Vec<_>, Vec<_>) = changed(&is_one)

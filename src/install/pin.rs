@@ -19,6 +19,11 @@ pub(crate) const FILES: [&str; 4] = [LOCK, PROGRAM, FETCH, WORKFLOW];
 const LAUNCH_TEXT: &str = include_str!("../../release/launch.sh");
 const FETCH_TEXT: &str = include_str!("../../release/fetch.sh");
 const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
+/// The jobs of a project with iPhone or Mac code.
+const APPLE_TEXT: &str = include_str!("../../text/apple.yml");
+const APPLE_ENV: &str = "
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+      HARD_ENG_APPLE: ${{ needs.apple.result }}";
 const PACKAGES: &str = r#"      - name: Install the project's locked packages without lifecycle scripts
         run: '"$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
 "#;
@@ -332,12 +337,14 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     };
     let own = Project::optional(root)
         .map_err(|why| InstallError::new(format!("{why}."), format!("repair {}", project::FILE)))?;
-    let mut steps = match hosted_dart::steps(&place, own.as_ref())? {
-        Ok(steps) => steps,
+    let dart = hosted_dart::steps(&place, own.as_ref())?;
+    let (mut steps, mut on_mac) = match dart {
+        Ok(steps) => (steps.linux, steps.mac),
         Err(why) => return Ok((files, Some(why))),
     };
     if is_there("package.json") {
         steps.push_str(PACKAGES);
+        on_mac.push_str(PACKAGES);
     }
     let python = crate::languages::hosted_installs(root);
     if !python.is_empty() {
@@ -351,18 +358,19 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     });
     for command in commands {
         let lines = [BUN_ON_PATH.to_owned(), command];
-        steps.push_str(&step_with(
-            "Prepare the project",
-            &variables,
-            lines.into_iter(),
-        ));
+        let prepare = step_with("Prepare the project", &variables, lines.into_iter());
+        steps.push_str(&prepare);
+        on_mac.push_str(&prepare);
     }
     let scripts = if is_there("package.json") {
         SCRIPTS.replace("@VARIABLES@", &passed_on(&variables))
     } else {
         String::new()
     };
-    files.push(owned_workflow(root, &base, &steps, &scripts)?);
+    let listed = git::tree_files(&place, ".").map_err(failed)?;
+    let is_apple = crate::apple::has_code(&place, &listed.into_iter().collect());
+    let steps = (steps.as_str(), is_apple.then_some(on_mac.as_str()));
+    files.push(owned_workflow(root, &base, steps, &scripts)?);
     Ok((files, None))
 }
 
@@ -396,17 +404,26 @@ fn passed_on(variables: &[String]) -> String {
         .collect()
 }
 
+/// `on_mac`: the steps that prepare the project on a Mac, when it has code for one.
 fn owned_workflow(
     root: &Path,
     base: &str,
-    steps: &str,
+    (steps, on_mac): (&str, Option<&str>),
     scripts: &str,
 ) -> Result<Target, InstallError> {
     let folders = [".github", ".github/workflows"];
     for folder in folders {
         refuse_no_folder(root, folder)?;
     }
+    let apple = on_mac.map(|steps| APPLE_TEXT.replace("@MAC_PACKAGES@", steps));
+    let (needs, env) = match &apple {
+        Some(_) => ("[stage, apple]", APPLE_ENV),
+        None => ("stage", " *env"),
+    };
     let body = WORKFLOW_TEXT
+        .replace("@APPLE@", apple.as_deref().unwrap_or_default())
+        .replace("@VERIFY_NEEDS@", needs)
+        .replace(" @VERIFY_ENV@", env)
         .replace("@BASE@", &serde_json::Value::from(base).to_string())
         .replace("@PACKAGES@", steps)
         .replace("@SCRIPTS@", scripts);
@@ -442,6 +459,11 @@ fn owned_workflow(
 }
 
 const STAMP: &str = "# Written by `hard-eng install`, sha256:";
+
+/// Whether install wrote the workflow of this project.
+pub(crate) fn is_written(root: &Path) -> bool {
+    fs::read_to_string(root.join(WORKFLOW)).is_ok_and(|text| text.starts_with(STAMP))
+}
 
 /// The first line, with a digest of what the YAML says, so a formatter may change blank lines, quotes, indents and comments.
 fn stamp(body: &str) -> String {
