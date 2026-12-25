@@ -417,7 +417,7 @@ fn a_python_test_that_changes_a_file_of_the_project_leaves_no_record() -> Tested
     write(&repo.root, "test_writes.py", writes)?;
     has(
         &verify(&repo, 1)?,
-        &["a file changed while the tests of Python ran, so nothing is recorded"],
+        &["a file changed while the tests ran, so nothing is recorded"],
     );
     let folder = ws::single_entry(&repo.records)?.ok_or("no folder of the state")?;
     assert!(!folder.join("py-test.json").exists());

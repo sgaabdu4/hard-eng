@@ -207,7 +207,10 @@ const CHECK_WORDS: [(&str, &[&str]); 11] = [
         &[jobs::FORMAT, jobs::PY_FORMAT, jobs::DART_FORMAT],
     ),
     ("lint", &[jobs::LINT, jobs::PY_LINT, jobs::DART_LINT]),
-    ("types", &[jobs::TYPES, jobs::PY_TYPES, jobs::ANALYZE]),
+    (
+        "types",
+        &[jobs::TYPES, jobs::PY_TYPES, jobs::DENO_TYPES, jobs::ANALYZE],
+    ),
     ("switch-offs", &[jobs::SWITCH_OFFS]),
     ("rules", &[jobs::OWN_RULES, jobs::RISKY_CODE]),
     ("secrets", &[jobs::SECRETS]),

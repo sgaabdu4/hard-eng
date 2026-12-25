@@ -49,6 +49,7 @@ pub fn link_tools(tools: &Path) -> io::Result<()> {
         "semgrep-rules",
         "click",
         "coverage",
+        "deno",
         "deptry",
         "iniconfig",
         "jscpd",
