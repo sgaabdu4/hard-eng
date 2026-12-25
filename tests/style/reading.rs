@@ -1,6 +1,6 @@
+use super::super::ws::Repo;
+use super::super::{Fine, check, put};
 use super::{DESIGN, class, with};
-use crate::ws::Repo;
-use crate::{Fine, check, put};
 use std::error::Error;
 use std::fmt::Write as _;
 use std::fs;

@@ -1,5 +1,5 @@
+use super::ws::{Repo, git, ready, text};
 use super::{Fine, check, commit, listed, put, weighed};
-use crate::ws::{Repo, git, ready, text};
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::symlink;

@@ -1,6 +1,6 @@
+use super::super::ws::{Repo, ready};
+use super::super::{Fine, put};
 use super::{SCREEN, SHEET, class, own, with};
-use crate::ws::{Repo, ready};
-use crate::{Fine, put};
 use std::error::Error;
 use std::fs;
 use std::time::{Duration, Instant};
