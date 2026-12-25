@@ -37,7 +37,7 @@ jobs:
             ~/.local/share/hard-eng/programs
             ~/.local/share/hard-eng/tools
             ~/.local/share/hard-eng/secret-rules
-          key: hard-eng-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
+          key: hard-eng@BROWSER_KEY@-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
       - name: Install the pinned Bun
         run: .he/hard-eng tools install bun
 @PACKAGES@      - name: Say which part is covered
@@ -73,11 +73,11 @@ jobs:
             ~/.local/share/hard-eng/programs
             ~/.local/share/hard-eng/tools
             ~/.local/share/hard-eng/secret-rules
-          key: hard-eng-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
+          key: hard-eng@BROWSER_KEY@-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
       - name: Install the pinned tools
         if: steps.tools.outputs.cache-hit != 'true'
         run: .he/hard-eng tools install
-
+@BROWSER@
   check:
     name: check
     needs: stage
@@ -98,10 +98,10 @@ jobs:
             ~/.local/share/hard-eng/programs
             ~/.local/share/hard-eng/tools
             ~/.local/share/hard-eng/secret-rules
-          key: hard-eng-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
+          key: hard-eng@BROWSER_KEY@-${{ runner.os }}-${{ hashFiles('.he/hard-eng.lock') }}
       - name: Install the pinned tools
         run: .he/hard-eng tools install
-@PACKAGES@      - name: Name the day
+@BROWSER@@PACKAGES@      - name: Name the day
         id: day
         run: echo "day=$(date -u +%F)" >> "$GITHUB_OUTPUT"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -27,6 +27,12 @@ const APPLE_ENV: &str = "
 const PACKAGES: &str = r#"      - name: Install the project's locked packages without lifecycle scripts
         run: '"$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
 "#;
+/// Each job asks, because the jobs share one cache of the tools and the first to end fills it.
+/// A Chrome of the machine comes first: on GitHub's machines AppArmor gives the pinned one no sandbox.
+const BROWSER: &str = "      - name: Install the pinned browser where the machine has none
+        shell: bash
+        run: command -v google-chrome google-chrome-stable chromium chromium-browser || .he/hard-eng tools install chrome-headless-shell
+";
 const SCRIPTS: &str = r#"      - name: Run the build and the browser tests of the project
         env:
           COMMAND: ${{ github.job }}
@@ -352,6 +358,7 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
         let lines = first.into_iter().chain(python);
         steps.push_str(&step("Install the Python packages of the project", lines));
     }
+    let has_screens = own.as_ref().is_some_and(Project::has_screened_app);
     // One step for each command, so that each starts in the top folder and none hides the failure of another.
     let (commands, variables) = own.map_or_else(Default::default, |project| {
         (project.prepare, project.prepare_variables)
@@ -370,7 +377,8 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     let listed = git::tree_files(&place, ".").map_err(failed)?;
     let is_apple = crate::apple::has_code(&place, &listed.into_iter().collect());
     let steps = (steps.as_str(), is_apple.then_some(on_mac.as_str()));
-    files.push(owned_workflow(root, &base, steps, &scripts)?);
+    let workflow = hosted_text(&base, steps, &scripts, has_screens);
+    files.push(owned_workflow(root, &workflow)?);
     Ok((files, None))
 }
 
@@ -428,31 +436,41 @@ fn passed_on(variables: &[String]) -> String {
 }
 
 /// `on_mac`: the steps that prepare the project on a Mac, when it has code for one.
-fn owned_workflow(
-    root: &Path,
+fn hosted_text(
     base: &str,
     (steps, on_mac): (&str, Option<&str>),
     scripts: &str,
-) -> Result<Target, InstallError> {
-    let folders = [".github", ".github/workflows"];
-    for folder in folders {
-        refuse_no_folder(root, folder)?;
-    }
+    has_screens: bool,
+) -> String {
     let apple = on_mac.map(|steps| APPLE_TEXT.replace("@MAC_PACKAGES@", steps));
     // A workflow with a name that nothing uses is refused by the job `workflows`.
     let (needs, shared, env) = match &apple {
         Some(_) => ("[stage, apple]", "", APPLE_ENV),
         None => ("stage", " &env", " *env"),
     };
-    let body = WORKFLOW_TEXT
+    // A cache from before the project had screens holds no browser, and one of an own machine holds a browser that a hosted one cannot start.
+    let (browser, key) = if has_screens {
+        (BROWSER, "-screens-${{ runner.environment }}")
+    } else {
+        ("", "")
+    };
+    WORKFLOW_TEXT
+        .replace("@BROWSER_KEY@", key)
+        .replace("@BROWSER@", browser)
         .replace("@APPLE@", apple.as_deref().unwrap_or_default())
         .replace("@VERIFY_NEEDS@", needs)
         .replace("@SHARED_ENV@", shared)
         .replace(" @VERIFY_ENV@", env)
         .replace("@BASE@", &serde_json::Value::from(base).to_string())
         .replace("@PACKAGES@", steps)
-        .replace("@SCRIPTS@", scripts);
-    let first_line = stamp(&body);
+        .replace("@SCRIPTS@", scripts)
+}
+
+fn owned_workflow(root: &Path, body: &str) -> Result<Target, InstallError> {
+    for folder in [".github", ".github/workflows"] {
+        refuse_no_folder(root, folder)?;
+    }
+    let first_line = stamp(body);
     let text = format!("{first_line}\n{body}");
     let path = root.join(WORKFLOW);
     let old = read(&path, WORKFLOW)?;

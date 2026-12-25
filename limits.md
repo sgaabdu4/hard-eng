@@ -1413,6 +1413,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 ## Limits of the written GitLab pipeline
 
 - No real GitLab ran it. A test runs its script lines in `sh` with a stand-in for the program that installs Bun alone, and the keywords follow docs.gitlab.com.
+- It installs no browser, so a project with an app under `screens` needs an image that holds a Chrome.
 - It is for a runner with a Docker image on `linux-x64`. A shell runner keeps its home folder between jobs, and nothing in the text cleans it.
 - A project of another language than TypeScript or JavaScript can need another image with its own tools.
 - A job that is cancelled or times out can leave no cache and no record.
