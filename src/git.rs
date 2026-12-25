@@ -287,6 +287,97 @@ pub fn temp_dir() -> PathBuf {
         .clone()
 }
 
+/// If a folder in the path begins with a dot, so that no tool looks for files there by itself.
+pub(crate) fn is_in_dot_folder(path: &Path) -> bool {
+    path.iter()
+        .any(|name| name.as_encoded_bytes().starts_with(b"."))
+}
+
+/// Each other checkout of the repository that lies in a dot folder of this one, as an agent makes
+/// one in `.claude/worktrees`. Git shows it as a new file. A folder with a path that the project
+/// tracks is none, else a change of that path would not be seen.
+fn work_folders(root: &Path) -> Result<Vec<String>, GitError> {
+    let Repository { top, common, .. } = accepted(&trusted_git(root)?, root)?;
+    let Ok(checkouts) = fs::read_dir(common.join("worktrees")) else {
+        return Ok(Vec::new());
+    };
+    let top = top.canonicalize().unwrap_or(top);
+    let one = |entry: std::io::Result<fs::DirEntry>| {
+        let kept = entry.ok()?.path();
+        // Git writes the place of the checkout here, and the checkout names this folder.
+        let link = kept.join(fs::read_to_string(kept.join("gitdir")).ok()?.trim_end());
+        let named = fs::read_to_string(&link).ok()?;
+        let folder = link.parent()?.canonicalize().ok()?;
+        let back = folder.join(named.strip_prefix("gitdir: ")?.trim_end());
+        let path = folder.strip_prefix(&top).ok()?;
+        let is_one = back.canonicalize().ok()? == kept.canonicalize().ok()?;
+        (is_one && is_in_dot_folder(path)).then(|| path.to_str().map(str::to_owned))?
+    };
+    let mut folders: Vec<String> = checkouts.filter_map(one).collect();
+    folders.retain(|folder| !folder.contains('\n'));
+    if folders.is_empty() {
+        return Ok(folders);
+    }
+    let within = folders.iter().map(|path| format!(":(top,literal){path}"));
+    let within: Vec<String> = within.collect();
+    let list = ["ls-files", "-z", "--"].into_iter();
+    let list: Vec<&str> = list.chain(within.iter().map(String::as_str)).collect();
+    let tracked = split_nul(&git(&top, &list, None)?)?;
+    let args = ["cat-file", "--batch-check"];
+    let asked: String = folders
+        .iter()
+        .map(|path| format!("HEAD:{path}\n"))
+        .collect();
+    let committed = succeeded(&args, fed(&top, &args, asked)?)?;
+    let mut committed = utf8(&committed)?.lines();
+    folders.retain(|folder| {
+        let is_new = committed
+            .next()
+            .is_some_and(|line| line.ends_with(" missing"));
+        is_new
+            && !tracked
+                .iter()
+                .any(|path| Path::new(path).starts_with(folder))
+    });
+    Ok(folders)
+}
+
+fn but(folders: &[String]) -> Vec<String> {
+    let all = folders.iter();
+    all.map(|path| format!(":(top,exclude,literal){path}"))
+        .collect()
+}
+
+/// The words that leave out the work folders in a command that lists files.
+fn but_work_folders(root: &Path) -> Result<Vec<String>, GitError> {
+    Ok(but(&work_folders(root)?))
+}
+
+/// The same for `git add`, which refuses the name of a folder that Git ignores already.
+fn but_seen_work_folders(top: &Path) -> Result<Vec<String>, GitError> {
+    let mut folders = work_folders(top)?;
+    if !folders.is_empty() {
+        let args = ["check-ignore", "-z", "--stdin"];
+        let output = fed(top, &args, folders.join("\0"))?;
+        if output.status.code() != Some(1) {
+            let ignored = split_nul(&succeeded(&args, output)?)?;
+            folders.retain(|folder| !ignored.contains(folder));
+        }
+    }
+    Ok(but(&folders))
+}
+
+/// `git`, with the present files of the repository that no other checkout holds.
+fn git_here(root: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
+    let but = but_work_folders(root)?;
+    let args: Vec<&str> = [args, &["--", "."]]
+        .concat()
+        .into_iter()
+        .chain(but.iter().map(String::as_str))
+        .collect();
+    git(root, &args, None)
+}
+
 pub(crate) fn common_dir(root: &Path) -> Result<PathBuf, GitError> {
     Ok(accepted(&trusted_git(root)?, root)?.common)
 }
@@ -769,10 +860,9 @@ pub fn changes_with_identity(root: &Path, base: &str) -> Result<(Vec<Change>, St
 }
 
 fn untracked(root: &Path) -> Result<Vec<String>, GitError> {
-    split_nul(&git(
+    split_nul(&git_here(
         root,
         &["ls-files", "-o", "--exclude-standard", "-z"],
-        None,
     )?)
 }
 
@@ -809,18 +899,9 @@ pub(crate) struct Working {
 
 impl Working {
     pub(crate) fn read(root: &Path, base: &str) -> Result<Self, GitError> {
-        let list = [
-            "ls-files",
-            "-v",
-            "-c",
-            "-o",
-            "--exclude-standard",
-            "-z",
-            "--",
-            ".",
-        ];
+        let list = ["ls-files", "-v", "-c", "-o", "--exclude-standard", "-z"];
         let (listing, entries) = std::thread::scope(|scope| {
-            let listing = scope.spawn(|| git(root, &list, None));
+            let listing = scope.spawn(|| git_here(root, &list));
             let entries = raw_entries(root, base);
             (joined(listing), entries)
         });
@@ -858,16 +939,21 @@ pub(crate) fn joined<T>(
 pub(crate) fn uncommitted(root: &Path) -> Result<Vec<String>, GitError> {
     let mut command = person_git(&trusted_git(root)?, root);
     command.env("GIT_OPTIONAL_LOCKS", "0");
-    let out = finished(
-        command,
-        &[
-            "status",
-            "--porcelain",
-            "-z",
-            "--no-renames",
-            "--untracked-files=normal",
-        ],
-    )?;
+    let args = [
+        "status",
+        "--porcelain",
+        "-z",
+        "--no-renames",
+        "--untracked-files=normal",
+        "--",
+        ":(top)",
+    ];
+    let but = but_work_folders(root)?;
+    let args: Vec<&str> = args
+        .into_iter()
+        .chain(but.iter().map(String::as_str))
+        .collect();
+    let out = finished(command, &args)?;
     let records = out.split(|byte| *byte == 0).filter(|part| !part.is_empty());
     records
         .map(|record| match record {
@@ -1290,9 +1376,12 @@ pub(crate) fn is_clean_for_the_person(
         "--porcelain",
         "--untracked-files=normal",
         "--ignore-submodules=none",
+        "--",
+        ":(top)",
     ];
     let output = person_git(&program, root)
         .args(args)
+        .args(but_work_folders(root)?)
         .output()
         .map_err(cannot_start)?;
     Ok(succeeded(&args, output)?.is_empty())
@@ -1978,14 +2067,14 @@ fn changed_sources(
         };
         visit(entry.path, source)?;
     }
-    let untracked = git(root, &["ls-files", "-o", "--exclude-standard", "-z"], None)?;
+    let untracked = untracked(root)?;
     let wanted = changes.map(|changes| {
         changes
             .iter()
             .map(|change| change.path.as_str())
             .collect::<BTreeSet<_>>()
     });
-    for path in split_nul(&untracked)? {
+    for path in untracked {
         if wanted
             .as_ref()
             .is_some_and(|set| !set.contains(path.as_str()))
@@ -2321,7 +2410,10 @@ impl TreeHasher {
             }
             Err(error) => return Err(GitError(format!("the index cannot be copied: {error}"))),
         }
-        git(top, &["add", "-A", "--", "."], Some(path))?;
+        let but = but_seen_work_folders(top)?;
+        let all = ["add", "-A", "--", "."].into_iter();
+        let all: Vec<&str> = all.chain(but.iter().map(String::as_str)).collect();
+        git(top, &all, Some(path))?;
         let out = git(&self.root, &["write-tree"], Some(path))?;
         Ok(utf8(&out)?.trim().to_owned())
     }

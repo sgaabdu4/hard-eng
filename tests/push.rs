@@ -242,6 +242,84 @@ fn stored_passes_let_the_push_go_and_no_test_starts() -> Fine {
     Ok(())
 }
 
+/// An agent makes its checkouts there, and Git shows them as new files as long as no list ignores them.
+#[test]
+fn a_work_folder_of_an_agent_in_the_project_stops_no_push_and_no_command() -> Fine {
+    let (project, base) = workspace("push-work-folder")?;
+    change_with_a_marking_test(&project)?;
+    project.passed("check")?;
+    project.passed("verify")?;
+    let add = |folder: &str| {
+        let words = ["worktree", "add", "-q", "--detach", folder, &base];
+        git(&project.root, &words)
+    };
+    add(".claude/worktrees/one")?;
+    add(".claude/worktrees/my [two]")?;
+    let own = ".claude/worktrees/one/packages/shared/src/list.ts";
+    write(&project.root, own, "export const other: number = \"a\";\n")?;
+    has(&project.push("feature")?, true, &["feature: pass"]);
+    // One is ignored and the other one is not.
+    write(
+        &project.root,
+        ".git/info/exclude",
+        ".claude/worktrees/one\n",
+    )?;
+    has(&project.push("feature")?, true, &["feature: pass"]);
+    fs::remove_file(project.root.join(".git/info/exclude"))?;
+
+    // A file beside them is new work, and so is a repository that has nothing to do with this one.
+    write(&project.root, ".claude/worktrees/note.ts", "export {};\n")?;
+    let refused = ["the working tree differs from HEAD (1 files, first .claude/worktrees/note.ts)"];
+    has(&project.push("feature")?, false, &refused);
+    fs::remove_file(project.root.join(".claude/worktrees/note.ts"))?;
+    let other = project.root.join(".claude/other");
+    fs::create_dir(&other)?;
+    git(&other, &["init", "-q"])?;
+    git(&other, &["commit", "-q", "--allow-empty", "-m", "first"])?;
+    has(&project.push("feature")?, false, &[".claude/other"]);
+    fs::remove_dir_all(&other)?;
+
+    // The tools of the project find what lies in a folder with no dot.
+    add("trees/one")?;
+    has(&project.push("feature")?, false, &["trees/one"]);
+    git(&project.root, &["worktree", "remove", "trees/one"])?;
+
+    // A folder that the project tracks gets the same link by hand, and still hides no change.
+    write(&project.root, ".notes/list.ts", "export {};\n")?;
+    git(&project.root, &["add", "--all", "--", ".notes"])?;
+    git(&project.root, &["commit", "-q", "-m", "Notes"])?;
+    let words = ["worktree", "add", "-q", "--no-checkout", "--detach"];
+    git(&project.root, &[&words[..], &["../notes", &base]].concat())?;
+    let from = project.root.join("../notes/.git");
+    fs::rename(from, project.root.join(".notes/.git"))?;
+    git(&project.root, &["worktree", "repair", ".notes"])?;
+    write(&project.root, ".notes/list.ts", "export { };\n")?;
+    has(
+        &project.push("feature")?,
+        false,
+        &["the working tree differs from HEAD"],
+    );
+    git(
+        &project.root,
+        &["rm", "-r", "-q", "-f", "--cached", ".notes"],
+    )?;
+    has(
+        &project.push("feature")?,
+        false,
+        &["the working tree differs from HEAD"],
+    );
+    fs::remove_dir_all(project.root.join(".notes"))?;
+    git(&project.root, &["worktree", "prune"])?;
+    git(&project.root, &["reset", "-q", "--hard", "HEAD~1"])?;
+    let mut setup = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+    let setup = said(&setup.arg("setup").output()?);
+    assert!(
+        !setup.contains("changes that are not in a commit"),
+        "{setup}"
+    );
+    Ok(())
+}
+
 /// The exact count of Git starts of a push whose results are stored, and the most the processor time
 /// of the program itself in ticks of 10 ms. A higher number makes every push slower, so it needs a reason.
 #[cfg(target_os = "linux")]
