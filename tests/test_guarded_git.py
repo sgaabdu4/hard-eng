@@ -482,8 +482,17 @@ def sibling_route(
     return production_sibling(session_root, tmp_path, f"{name}-run"), "npm run report"
 
 
-def hook_setup(tmp_path: Path, budget: float | None = None) -> str:
-    """Code run in the hook process first: the Biome stand-in on `PATH` and as the pinned Biome, a tool setup that only records its calls, and a budget when given."""
+# A busy machine uses up the shipped clocks, and a check with no time left rightly keeps its finding: a test of what the check finds gets clocks that cannot run out.
+WIDE_CLOCKS = (
+    "import command_guard\nimport worktree_guard\n"
+    "command_guard.TIME_LIMIT = worktree_guard.BUDGET = 100\n"
+)
+
+
+def hook_setup(
+    tmp_path: Path, budget: float | None = None, clocks: str = WIDE_CLOCKS
+) -> str:
+    """Code run in the hook process first: the Biome stand-in on `PATH` and as the pinned Biome, a tool setup that only records its calls, and the budget when given, else `clocks`."""
     folder, store = fake_biome_folder(tmp_path)
     code = (
         "import os\n"
@@ -491,9 +500,9 @@ def hook_setup(tmp_path: Path, budget: float | None = None) -> str:
         f"os.environ['HARD_ENG_NATIVE_DATA_DIR'] = {str(store)!r}\n"
         + setup_log(tmp_path / "setup.log")
     )
-    if budget is not None:
-        code += f"import worktree_guard\nworktree_guard.BUDGET = {budget}\n"
-    return code
+    if budget is None:
+        return code + clocks
+    return code + f"import worktree_guard\nworktree_guard.BUDGET = {budget}\n"
 
 
 def setup_log(log: Path) -> str:
@@ -735,7 +744,7 @@ def test_the_guarded_retry_finds_the_pinned_formatter_through_the_real_hook(
     monkeypatch.setenv("PATH", plain)
     sibling, command = pr_sibling(session, tmp_path, "pinned", plan_edit=False)
     log = tmp_path / "setup.log"
-    done = guard_run(session, command, sibling, setup_log(log))
+    done = guard_run(session, command, sibling, setup_log(log) + WIDE_CLOCKS)
 
     assert not log.exists(), "the guarded retry ran the tool setup"
     assert reason(done) == ""
