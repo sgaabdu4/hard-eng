@@ -230,8 +230,16 @@ impl Engine {
             #[cfg(test)]
             self.parses
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let doc =
-                StrDoc::try_new(source, lang).map_err(|e| format!("{file}: parse failed: {e}"))?;
+            let failed = |e| format!("{file}: parse failed: {e}");
+            let mut doc = StrDoc::try_new(source, lang).map_err(failed)?;
+            if doc.tree.root_node().has_error()
+                && let Some(plain) = without_ampersands(&doc.tree, source, lang)
+            {
+                let whole = StrDoc::try_new(&plain, lang).map_err(failed)?;
+                if !whole.tree.root_node().has_error() {
+                    doc = whole;
+                }
+            }
             if lang == Language::Yaml && is_too_deep(&doc.tree) {
                 return Err(format!(
                     "{file}: more than {YAML_LEVELS} levels in the tree"
@@ -256,6 +264,43 @@ impl Engine {
         }
         Ok(scan)
     }
+}
+
+/// The grammar of JSX stops at a plain `&` in a text, which React shows as it is. The copy holds a
+/// `+` for each one inside an unread part, so each place in it stays the same.
+fn without_ampersands(tree: &tree_sitter::Tree, source: &str, lang: Language) -> Option<String> {
+    if !matches!(lang, Language::Tsx | Language::JavaScript) || !source.contains('&') {
+        return None;
+    }
+    let mut unread: Option<std::ops::Range<usize>> = None;
+    let mut open = vec![tree.root_node()];
+    while let Some(node) = open.pop() {
+        if node.is_error() || node.is_missing() {
+            let found = node.byte_range();
+            unread = Some(match unread {
+                Some(known) => known.start.min(found.start)..known.end.max(found.end),
+                None => found,
+            });
+        } else if node.has_error() {
+            let mut cursor = node.walk();
+            open.extend(node.children(&mut cursor));
+        }
+    }
+    let unread = unread?;
+    let bytes = source.as_bytes();
+    let is_plain = |at: usize| {
+        let rest = source.get(at + 1..).unwrap_or_default();
+        let name = rest.trim_start_matches(|c: char| c.is_ascii_alphanumeric() || c == '#');
+        let is_entity = name.len() < rest.len() && name.starts_with(';');
+        let is_double =
+            rest.starts_with('&') || at.checked_sub(1).map(|at| bytes.get(at)) == Some(Some(&b'&'));
+        !is_entity && !is_double
+    };
+    let copy = source.char_indices().map(|(at, c)| {
+        let is_unread = c == '&' && unread.contains(&at);
+        if is_unread && is_plain(at) { '+' } else { c }
+    });
+    Some(copy.collect())
 }
 
 /// A rule for YAML calls itself for each level. The stack of a thread held 2,000 levels and not 3,000.

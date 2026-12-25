@@ -130,14 +130,14 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
     let told = whole(&repo)?;
     assert_eq!(told.code, Some(0), "{}", told.said);
-    let numbers = "hard-eng whole: 0 findings. 36 files: 33 judged in full, 1 in part, 2 read only by the secret scan, 0 read by no job. 8 rules not judged. ";
+    let numbers = "hard-eng whole: 0 findings. 36 files: 33 judged in full, 1 in part, 2 read only by the secret scan, 0 read by no job. 2 rules not judged. ";
     assert!(
         told.said.lines().any(|line| line.starts_with(numbers)),
         "{}",
         told.said
     );
     assert_eq!(told.report["files_not_judged_in_full"], 1);
-    assert_eq!(told.report["rules_not_judged"], 8);
+    assert_eq!(told.report["rules_not_judged"], 2);
     let by_secrets = &told.report["files_read_only_by_the_secret_scan"];
     assert!(!lists(by_secrets, "bun.lock"), "{}", told.said);
     let jobs = [
@@ -148,12 +148,14 @@ fn a_clean_project_has_no_finding_and_names_each_job_and_what_is_not_judged() ->
         "js-types",
         "secrets",
         "packages",
+        "styles",
         "risky-code",
         "dead-code",
         "missing",
     ];
     assert_eq!(told.report["jobs"], serde_json::json!(jobs));
-    assert!(told.has("not judged: rule ui-typed-values: the project names no screen folders"));
+    let off = "not judged: rule hot-path-sequential-awaits: most findings on real code were waits in an order that the code needs";
+    assert!(told.has(off), "{}", told.said);
     assert!(!repo.records.join("js-lint.json").exists());
     Ok(())
 }

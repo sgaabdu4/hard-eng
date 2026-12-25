@@ -381,9 +381,9 @@ A reformat of old code is no change of it. So the commit of `setup` passes `chec
 - `js-types` judges a package, and each of its findings stays.
 - A run with no such finding starts no format tool for this. A run with one starts it for the files that a job asks about, and for each file one time.
 
-## Python, shell scripts, workflow files and risky code in check
+## Python, shell scripts, stylesheets, workflow files and risky code in check
 
-`hard-eng check` judges the changed files of these kinds in each project, also in one with no JavaScript package. A job runs only when the change has a file for it. `py-format`, `py-lint` and `shell` judge the whole changed file, as `js-lint` does. `py-types`, `py-whole` and `workflows` judge all files that belong together, because one file can break another one.
+`hard-eng check` judges the changed files of these kinds in each project, also in one with no JavaScript package. A job runs only when the change has a file for it. `py-format`, `py-lint`, `shell` and `styles` judge the whole changed file, as `js-lint` does. `py-types`, `py-whole` and `workflows` judge all files that belong together, because one file can break another one.
 
 | Job | The fault it stops | Program |
 |---|---|---|
@@ -394,6 +394,7 @@ A reformat of old code is no change of it. So the commit of `setup` passes `chec
 | `deno-types` | a wrong type in the code that Deno runs, an import that leads nowhere, a strict option that is off, and a `deno.lock` that does not name the packages of the code | Deno 2.9.10 |
 | `workflows` | a workflow that does not run, a fault in a shell step, an action that is not pinned to a commit, a step that runs text from outside, too many permissions, a step that starts a file which the change took away | actionlint 1.7.12, zizmor 1.33.1, ShellCheck 0.12.0 |
 | `shell` | an unquoted variable, a wrong test, a command whose fault is lost | ShellCheck 0.12.0 |
+| `styles` | a `.css`, `.scss` or `.less` file with a syntax error, such as a block that nothing closes, a brace too many, a line with no colon or an open text or bracket. Words of Tailwind and Sass pass, and so does another format | `bun fmt` of Bun 1.5.0 |
 | `risky-code` | in JavaScript, TypeScript and Python: input from outside that reaches a database command, a shell, a page or an address with no check, a weak cipher, a switched-off certificate check. In a Dockerfile, in Terraform and in files of Kubernetes: a program that runs as root, open storage, a network open to all, a missing encryption. In Dart, Swift and the `.plist` files of an app: a certificate that is accepted unseen, a shell, a broken cipher, a secret in the open, plain HTTP | Opengrep 2.2.0 with 516 rules of the public Semgrep rules and seventeen of its own |
 
 - `risky-code` judges the whole changed file. In code it follows a value inside one file, also into a function of that file. A file of tests is left out: the usual names of tests and the folders `test`, `tests` and `__tests__`. No comment, such as `// nosemgrep`, and no ignore file hides a finding.
@@ -427,7 +428,7 @@ A reformat of old code is no change of it. So the commit of `setup` passes `chec
 - `py-types` judges each Python project of the change: the folder with the nearest `pyproject.toml` or another file that names its Python, or the root. A `pyproject.toml` that only holds settings of a formatter or a test runner makes no project. In a workspace of uv, at the root or in a folder, it judges all members. It also runs for a changed `pyproject.toml`, `pyrefly.toml` or lock file, and it reads folders whose name starts with a dot.
 - `py-types` asks for `@override` from Python 3.12 on. It asks for no type in brackets behind a parent class whose types come from a stub, as in Django, because the real class can refuse them. A stub `m.pyi` beside its own `m.py` is a finding, because it hides the source from the files that import it. An import of `typing_extensions` needs the package. `setup.py` may import `setuptools`.
 - An old type fault in a file that the change does not touch stops nothing. When `py-types` finds a fault in such a file, it reads the Python files of the base too. A fault with the same file, line, rule and text is left out, and a line names the count and the files.
-- An old fault on a line that the change does not touch stops nothing in `py-format`, `py-lint`, `py-types`, `shell` and `workflows`. Only when a job has a finding, it judges the text of the base commit too, in a copy of the project with the settings of that commit. A fault on a new or changed line stops, and so does one that the change causes in an old line. A line of the answer names the count and the first three.
+- An old fault on a line that the change does not touch stops nothing in `py-format`, `py-lint`, `py-types`, `shell`, `styles` and `workflows`. Only when a job has a finding, it judges the text of the base commit too, in a copy of the project with the settings of that commit. A fault on a new or changed line stops, and so does one that the change causes in an old line. A line of the answer names the count and the first three.
 - `py-types` always uses the strict rules of Pyrefly. Of the Pyrefly settings of the project only `search-path` counts, which names where imports start. It starts no Python. It reads the installed packages from `.venv` or `venv` of the project or of a folder above it. It also finds an import in the folder of the file or in one above it, because Python looks there when it starts the file. When a lock file, a `requirements.txt` or `dependencies` in `pyproject.toml` exist and no packages are installed, the job is no pass and names the command that installs them.
 - `hard-eng format` also writes the format and the import order of the changed Python files.
 - The scripts `gradlew` and `mvnw` count as written by a tool when their first comment has the words of Gradle or Maven, because the next update writes them again.
@@ -448,6 +449,24 @@ A reformat of old code is no change of it. So the commit of `setup` passes `chec
 - The tests get the environment `CI=true`. They may write into ignored files and temporary folders. When they change another file, nothing is recorded.
 - A program that is not installed is owed (`no-tool`) with the command that installs it, and `check` ends with exit 1. A report that cannot be read is no pass.
 - `py-lint.evidence.json` and the files of the other jobs hold the files, the findings and the reports of the programs.
+
+### The rules for screens
+
+Six of the own rules read the code of screens, with no entry in `hard-eng.json`. A `.tsx` or `.jsx` file, a Dart file that builds a widget or imports Flutter and a Swift file that imports SwiftUI, UIKit, AppKit or WidgetKit draws a screen, and so does each file in a folder that `screens` names.
+
+| Rule | The fault it stops |
+|---|---|
+| `ui-base-elements-in-library` | a `<button>`, an `<input>` or another base element outside the shared parts |
+| `ui-screen-styling` | class names of Tailwind, a `style` or a stylesheet in a screen, and padding, colours and sizes in a Flutter or SwiftUI screen |
+| `ui-disclosure-part` | a `<details>` or another disclosure made by hand outside the shared parts |
+| `ui-atomic-layers` | a lower part that imports a higher one, such as an atom that imports an organism |
+| `ui-typed-values` | a colour or a size that is typed in the file and is no token of the project |
+| `ui-loading-states` | a loading branch that shows no skeleton |
+
+- The first three leave the shared parts free. These are the folders in `screens.library`. When it names none, they are the folders `ui`, `atoms`, `molecules`, `organisms` and `design-system`, and `widgets`, `components` and `templates` below a folder such as `core`, `shared` or `common`. A folder of whole screens inside them, such as `pages`, `routes` or `features`, is none.
+- `ui-typed-values` leaves out a colour name such as `text-gray-700` when a stylesheet of the project sets `--color-gray-700` or its Tailwind settings hold it.
+- `ui-loading-states` leaves out a loading view whose part draws the skeleton, also in another file, and a condition with an `||` whose other side does not wait for data.
+- A plain `&` in the text of a page does not hide the page from the own rules.
 
 ## The design library
 
