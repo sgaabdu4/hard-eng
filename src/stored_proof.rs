@@ -172,16 +172,45 @@ pub(crate) fn judge(
     start: &str,
     head: &str,
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
-    judge_in(root, None, base, start, head)
+    judge_in(root, None, None, (base, start, head))
+}
+
+/// Runs the regression rows of a request on the host, whose merge button asks only its own runs. The runs of a
+/// service row are kept on the machine of the person, so only `decide` asks for them.
+pub(crate) fn judge_on_host(
+    root: &Path,
+    base: &str,
+    bun: &Tool,
+) -> Result<(bool, Vec<String>), CheckError> {
+    let head = git::resolve(root, "HEAD")?;
+    let Ok(start) = git::merge_base(root, base, &head) else {
+        return Ok((true, Vec::new()));
+    };
+    let judged = judge_in(root, None, Some(bun), (base, &start, &head))?;
+    let holds = judged.iter().all(|(_, fault)| fault.is_none());
+    let lines = judged.into_iter().map(|(file, fault)| {
+        let why = match fault {
+            None => return format!("proof: the criteria file {file} holds"),
+            Some(Fault::Fails(why) | Fault::TestGone(why)) => why,
+            Some(Fault::Service(service::Owed { what, .. })) => what,
+            Some(Fault::NotRun) => NO_RUN.into(),
+        };
+        let why = why.split(". Next step: ").next().unwrap_or_default();
+        format!(
+            "proof-failed: the criteria file {file} does not hold at the head commit: {why}. Next step: run `{}`, and repair what it prints.",
+            words(base, &file)
+        )
+    });
+    Ok((holds, lines.collect()))
 }
 
 /// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
+/// `bun`: runs the rows whose run is not stored. Without it no test starts.
 fn judge_in(
     root: &Path,
     place: Option<&Path>,
-    base: &str,
-    start: &str,
-    head: &str,
+    bun: Option<&Tool>,
+    (base, start, head): (&str, &str, &str),
 ) -> Result<Vec<(String, Option<Fault>)>, CheckError> {
     let changed = regression_run::changed(root, start, head)?;
     let mut judged = Vec::new();
@@ -229,7 +258,10 @@ fn judge_in(
             file: file.clone(),
             moment: Moment::Verify,
         };
-        if has_service && let Some(owed) = service::owed(&config.root, root, base, &file)? {
+        if bun.is_none()
+            && has_service
+            && let Some(owed) = service::owed(&config.root, root, base, &file)?
+        {
             judged.push((file, Some(Fault::Service(owed))));
             continue;
         }
@@ -237,7 +269,10 @@ fn judge_in(
             judged.push((file, None));
             continue;
         }
-        let fault = match plan_run::run(&config, || Err(NO_RUN.into())) {
+        let fault = match plan_run::run(&config, || match bun {
+            Some(bun) => bun.path().map(Tool::from).map_err(|CheckError(why)| why),
+            None => Err(NO_RUN.into()),
+        }) {
             Ok(summary) if summary.passed => None,
             Ok(summary) => Some(Fault::Fails(
                 summary.lines.into_iter().next().unwrap_or_default(),
@@ -342,7 +377,7 @@ pub(crate) fn owed_at_push(
         return Ok(Vec::new());
     }
     let mut lines = Vec::new();
-    for (file, fault) in judge_in(root, Some(root), base, &start, head)? {
+    for (file, fault) in judge_in(root, Some(root), None, (base, &start, head))? {
         let next = format!("Next step: run `{}`.", words(base, &file));
         let line = match fault {
             None => continue,

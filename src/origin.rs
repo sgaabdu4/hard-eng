@@ -37,6 +37,12 @@ pub(crate) fn request_branch(get: impl Fn(&str) -> Option<String>) -> Option<Str
     get(name).filter(|name| !name.is_empty())
 }
 
+/// If a run of the host, and not a person, judges a request here.
+pub(crate) fn judges_request(writer: &Writer) -> bool {
+    matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
+        && is_request(|name| std::env::var(name).ok())
+}
+
 pub fn current() -> Result<Writer, CheckError> {
     from_lookup(|name| match std::env::var(name) {
         Ok(value) => Ok(Some(value)),
