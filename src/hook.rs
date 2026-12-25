@@ -16,6 +16,7 @@ use crate::project::Project;
 use crate::push::{self, RemoteHead};
 use crate::question_card;
 use crate::service_call;
+use crate::signed;
 use crate::start;
 use crate::tools::sha256_hex;
 use crate::versions;
@@ -626,6 +627,29 @@ impl Progress {
     }
 }
 
+/// Why the push refuses the commits after this one, or that Git cannot say it.
+fn refused_commits(root: &Path, base: &str) -> Option<String> {
+    signed::line(root, base).unwrap_or_else(|error| {
+        let why = stepped(&error.0);
+        Some(format!("hard-eng check: the commits are not judged: {why}"))
+    })
+}
+
+fn follows(root: &Path, commit: &str) -> bool {
+    git::resolve(root, "HEAD")
+        .is_ok_and(|head| git::merge_base(root, commit, &head).is_ok_and(|found| found == commit))
+}
+
+/// A turn end whose files pass and whose commits do not.
+fn refusal(line: String, base: &str, tree: &str) -> Failure {
+    Failure {
+        state: format!("refused {base} {tree} {}", sha256_hex(line.as_bytes())),
+        lines: vec![line],
+        same_files: true,
+        answer: Answer::Block,
+    }
+}
+
 fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> {
     let root = match project(event) {
         Ok(root) => root,
@@ -646,8 +670,14 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         Some((tree, commit)) => (tree, Some(commit)),
         None => (began.as_str(), None),
     };
+    let mut only_commits = None;
     if tree.as_deref() == Some(began_tree) {
-        return unchanged(&event.session, &root);
+        // Commits of edits from before the session change no file.
+        only_commits = began_commit
+            .and_then(|commit| refused_commits(&root, commit).filter(|_| follows(&root, commit)));
+        if only_commits.is_none() {
+            return unchanged(&event.session, &root);
+        }
     }
     if let Some(work) = git::half_done(&root) {
         return Some(Failure {
@@ -660,6 +690,9 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         });
     }
     let tree = tree.unwrap_or_else(|| "no tree".into());
+    if let Some(line) = only_commits {
+        return Some(refusal(line, began_commit.unwrap_or_default(), &tree));
+    }
     let mut found = match base_commit(&root) {
         Ok(found) => found,
         Err(NoBase::NoOrigin) => {
@@ -732,9 +765,16 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
             answer: Answer::TellEachTime,
         });
     }
+    // Without a commit after the base no Git program starts.
+    let refused = (found.head != base)
+        .then(|| refused_commits(&root, &base))
+        .flatten();
     let (lines, kind) = match judged {
         Ok(summary) if summary.passed => {
             repeat::passed(&root);
+            if let Some(line) = refused {
+                return Some(refusal(line, &base, &tree));
+            }
             let mut lines = state::unheard(&event.session, &summary.lines);
             lines.extend(whole.and_then(|whole| narrowed(&event.session, whole)));
             let branch = found.branch.as_deref();
@@ -764,10 +804,19 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         }
         Err(why) => (vec![format!("Nothing was checked: {why}")], "not run"),
     };
-    let found = digest(&lines, kind == "findings");
+    let mut state = format!(
+        "{kind} {base} {tree} {}",
+        digest(&lines, kind == "findings")
+    );
+    let mut lines = lines;
+    if let Some(line) = refused {
+        state.push_str(&format!(" {}", sha256_hex(line.as_bytes())));
+        // The causes of a failure are read up to the first line that is no finding.
+        lines.push(line);
+    }
     Some(Failure {
         lines,
-        state: format!("{kind} {base} {tree} {found}"),
+        state,
         same_files: true,
         answer: Answer::Block,
     })
