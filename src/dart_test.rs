@@ -540,6 +540,8 @@ pub(crate) fn ended(report: &[u8], lines: Lines) -> Result<Vec<Ended>, String> {
         cases.push(Ended {
             file: None,
             groups,
+            suite: String::new(),
+            said: None,
             name: own_part(&entry.test.name, around).to_owned(),
             line: entry.test.line,
             end,

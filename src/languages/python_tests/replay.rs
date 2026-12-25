@@ -47,6 +47,8 @@ impl Function {
         Ended {
             file: None,
             groups: self.groups,
+            suite: String::new(),
+            said: None,
             name: self.name,
             line: None,
             end,
