@@ -30,6 +30,10 @@ const RULES: &[(&str, &str)] = &[
         "the test waits a fixed time. Wait for the event or the state that it needs",
     ),
     (
+        "hot-path-await-in-loop",
+        "each pass waits for its own read. Read the list with one request, or start the reads together with a limit",
+    ),
+    (
         "hot-path-bool-array",
         "a list of booleans uses a whole slot for each one. Use a bit set",
     ),
