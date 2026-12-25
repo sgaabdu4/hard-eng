@@ -3200,7 +3200,13 @@ fn a_changed_screen_lands_only_after_a_look_with_no_open_point_or_a_yes()
     let root = &case.repo.root;
     git(root, &["checkout", "-q", "--detach", &case.repo.base])?;
     case.review("[]")?;
-    judged(&case)?.line("look-missing: ")?;
+    let missing = judged(&case)?;
+    let way_on = format!("the act merge-without-look and the scope {}", case.tree);
+    assert!(
+        missing.line("look-missing: ")?.contains(&way_on),
+        "{}",
+        missing.err
+    );
 
     let brief = look(&case, &[])?;
     let marked = brief.out.split_once("The mark of this brief is ");
