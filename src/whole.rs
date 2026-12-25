@@ -1,6 +1,6 @@
 use crate::check::{self, Options};
 use crate::git::{self, Change, TreeHasher};
-use crate::old::{self, Place, Set};
+use crate::old::{self, Found, Place, Set};
 use crate::own_rules;
 use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
@@ -19,6 +19,8 @@ struct Seen {
     findings: Vec<String>,
     counts: BTreeMap<String, u64>,
     stopped: Vec<String>,
+    /// The settings of a package are refused, so js-types did not judge all of it.
+    has_refused_types: bool,
     places: Vec<(String, Option<Place>, u64)>,
 }
 
@@ -36,6 +38,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         findings: Vec::new(),
         counts: BTreeMap::new(),
         stopped: Vec::new(),
+        has_refused_types: false,
         places: Vec::new(),
     };
     match ran {
@@ -85,7 +88,12 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
     let judged: Vec<&str> = ledger.outcomes.iter().map(|(job, _)| *job).collect();
     let files = u64::try_from(changes.len()).unwrap_or(u64::MAX);
     let unread = Unread::of(&root, &base, &changes, &ledger.outcomes)?;
-    let owed = old::after_whole(&root, &tree, seen.stopped.is_empty().then_some(&set));
+    let found = match seen.stopped.len() {
+        0 => Found::All(&set),
+        1 if seen.has_refused_types => Found::AllButTypes(&set),
+        _ => Found::Part,
+    };
+    let owed = old::after_whole(&root, &tree, &found);
     let mut summary = seen.summary(&dir, files, &judged, &unread)?;
     let last = summary.lines.len().saturating_sub(1);
     summary.lines.splice(last..last, owed);
@@ -178,7 +186,9 @@ impl Seen {
                 .push(format!("{job}: the result cannot be trusted: {why}")),
             Outcome::Findings { count, locations } => {
                 if job == jobs::TYPES {
-                    self.stopped.extend(refused(*count, locations));
+                    let refused = refused(*count, locations);
+                    self.has_refused_types |= refused.is_some();
+                    self.stopped.extend(refused);
                 }
                 for place in locations {
                     self.found(job, place);

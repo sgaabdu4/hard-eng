@@ -957,6 +957,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A line that is copied beside itself can bring the old finding of the first one back, because nobody can tell which of the two is the old one.
 - `check` asks for the old findings only when its jobs passed. A request with a fault of its own sees what it owes on the next run.
 - The question of `check` in CI needs a run of `hard-eng whole` over the project for each request that owes. It takes as long as that run.
+- When the type settings of the base commit are refused, as before `hard-eng setup`, `js-types` cannot count all of its errors there. A request that brings the first counts passes all the same. A first count of a `js-types` rule can then be refused although the error is old, so repair it in that request.
 - `check` cannot know a hotfix. One that is not small owes a tenth as each other request does.
 - Old findings of `js-lint` are looked up under the same path, or under the old one for a file that is only renamed. In a file that is renamed and changed each finding stops the change. A fault that the change moves to another file, or whose line it edits, is a finding of the change. So is one whose words change, such as another name in it.
 - When a block of equal lines goes and another one beside it changes, it is not always known which one is left. Then an old finding in it can stop the change. A function that goes while one with the same lines and another name comes counts as the same one, so its finding stays old.

@@ -2,6 +2,7 @@ use crate::git;
 use crate::packages::{self, Lock, Package, Scanner, Stored};
 use crate::registry;
 use crate::supply;
+use crate::work::CheckError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -70,7 +71,8 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
         .map_err(|error| format!("the project folder cannot be read: {error}"))?;
     let base = git::resolve(&root, base).map_err(failed)?;
     let changes = git::changes(&root, &base).map_err(failed)?;
-    if !supply::has_package_file(&changes) {
+    let has_change = supply::has_package_file(&changes);
+    if !has_change && !needs_list(&root, &base).map_err(|error| error.to_string())? {
         return Ok(vec![
             "the change touches no lock file and no package file, so its check needs no fault list"
                 .to_owned(),
@@ -83,6 +85,9 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
         }
         _ => new_list()?,
     };
+    if !has_change {
+        return Ok(lines);
+    }
     let (mut asked, mut faults) = (None, Vec::new());
     for folder in supply::lock_folders(&root, &changes) {
         let told = |why: String| supply::in_folder(&folder, &why);
@@ -111,6 +116,16 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
         lines.push(format!("{count} release {word} stored"));
     }
     Ok(lines)
+}
+
+/// The question about old findings can judge all files, on the base commit or here.
+fn needs_list(root: &Path, base: &str) -> Result<bool, CheckError> {
+    let own = git::changes(root, git::EMPTY_TREE)?;
+    let has_packages = supply::has_package_file(&own) || {
+        let was = git::files_at(root, base, ".")?;
+        was.iter().any(|file| supply::is_of_packages(file))
+    };
+    Ok(has_packages && crate::old::runs_whole(root, base)?)
 }
 
 /// The number of new packages with no stored release time, and why one got none. `None`: there is

@@ -71,9 +71,11 @@ pub(crate) fn has_new_text(changes: &[Change], passed: &[Passed]) -> bool {
 }
 
 pub(crate) fn has_package_file(changes: &[Change]) -> bool {
-    changes
-        .iter()
-        .any(|change| is_package_file(&change.path) || is_lock(&change.path))
+    changes.iter().any(|change| is_of_packages(&change.path))
+}
+
+pub(crate) fn is_of_packages(path: &str) -> bool {
+    is_package_file(path) || is_lock(path)
 }
 
 /// The lock of the root holds the packages of each workspace folder.

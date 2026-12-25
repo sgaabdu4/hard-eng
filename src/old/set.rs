@@ -198,6 +198,13 @@ impl Set {
         Ok(set)
     }
 
+    /// Keeps what a run found that stopped only at the type settings. No other question may read it as
+    /// complete, so it has a key of its own.
+    pub(crate) fn save_but_types(&self, root: &Path, tree: &str) -> Result<(), CheckError> {
+        let key = but_types(&git::prefix(root)?, tree)?;
+        store()?.replace_report(&key, &self.bytes()?)
+    }
+
     /// The newest finished run of a tree counts, because a tool or an install can change with no file.
     pub(crate) fn save(&self, root: &Path, tree: &str) -> Result<(), CheckError> {
         store()?.replace_report(&key(&git::prefix(root)?, tree)?, &self.bytes()?)
@@ -224,6 +231,19 @@ pub(crate) fn stored_of(place: &str, tree: &str) -> Result<Stored, CheckError> {
         Lookup::Hit(_) | Lookup::Coverage(_) => Err("it holds another result".into()),
     };
     Ok(read.map_or_else(Stored::Damaged, Stored::Set))
+}
+
+/// The findings of the last run over this tree that stopped only at the type settings.
+pub(crate) fn stored_but_types(place: &str, tree: &str) -> Result<Option<Set>, CheckError> {
+    Ok(match store()?.lookup(&but_types(place, tree)?) {
+        Lookup::Report(bytes) => Set::read(&bytes).ok(),
+        _ => None,
+    })
+}
+
+fn but_types(place: &str, tree: &str) -> Result<String, CheckError> {
+    let whole = key(place, tree)?;
+    Ok(sha256_hex(format!("{whole} but types").as_bytes()))
 }
 
 fn store() -> Result<Store, CheckError> {
