@@ -178,6 +178,29 @@ fn a_script_of_a_test_folder_counts_for_the_floor_only_when_the_product_uses_it(
 }
 
 #[test]
+fn a_package_with_the_name_of_a_test_folder_is_no_folder_of_tests() -> Fine {
+    let files = [
+        ("run.ts", lines(6)),
+        ("run.test.ts", test_of("run")),
+        ("big.ts", lines(14).replace("const a", "const b")),
+    ];
+    let mut repo = app_two("rules-floor-spec", &files)?;
+    let packages = repo.root.join("packages");
+    fs::rename(packages.join("app-two"), packages.join("spec"))?;
+    repo.edit("bun.lock", |text| {
+        text.replace("packages/app-two", "packages/spec")
+    })?;
+    commit(&mut repo)?;
+    touch(&repo, "packages/spec/src/run.test.ts")?;
+    let found = refused(&repo)?;
+    assert!(
+        found.len() == 1 && found[0].contains("cover-floor: the tests run 6 of 20 "),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn deleted_tests_that_leave_too_little_cover_are_named() -> Fine {
     let repo = app_two(
         "rules-floor-deleted",

@@ -75,6 +75,27 @@ fn has(said: &str, parts: &[&str]) {
     }
 }
 
+#[test]
+fn a_file_of_data_with_the_name_of_a_test_is_no_test_until_it_has_one() -> Tested {
+    let data = "def first() -> int:\n    return 1\n";
+    let mut repo = project("py-data", &[("fixtures/test_data.py", data)])?;
+    let use_it = "\n\ndef test_data() -> None:\n    assert add(first(), 2) == 3\n";
+    repo.edit("test_money.py", |text| {
+        format!("from fixtures.test_data import first\n{text}{use_it}")
+    })?;
+    verify(&repo, 0)?;
+    let hidden =
+        "\n\nclass Hidden:\n    def test_first(self) -> None:\n        assert first() == 1\n";
+    repo.append("fixtures/test_data.py", hidden)?;
+    let wanted = "fixtures/test_data.py test-not-run: pytest ran no test of this file";
+    has(&verify(&repo, 1)?, &[wanted]);
+    // Its last test is taken out.
+    commit(&mut repo)?;
+    repo.edit("fixtures/test_data.py", |text| text.replace(hidden, ""))?;
+    has(&verify(&repo, 1)?, &[wanted]);
+    Ok(())
+}
+
 const SUBTRACT: &str = "\n\ndef subtract(one: int, two: int) -> int:\n    return one - two\n";
 
 #[test]
