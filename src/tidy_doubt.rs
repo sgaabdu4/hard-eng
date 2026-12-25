@@ -25,6 +25,8 @@ const DATA: [&str; 17] = [
     "pth",
 ];
 const MORE_DATA: [&str; 3] = ["realm", "safetensors", "symbols"];
+/// Private keys that have no ending, and settings of a shell that can hold them.
+const NAMES: [&[u8]; 5] = [b".envrc", b"id_dsa", b"id_ecdsa", b"id_ed25519", b"id_rsa"];
 const SCRIPTS: [&str; 6] = ["cjs", "js", "mjs", "py", "sh", "ts"];
 /// The files of one build are written close together.
 const ONE_BUILD: Duration = Duration::from_secs(10);
@@ -105,13 +107,27 @@ pub(crate) fn is_personal(path: &Path) -> bool {
         .chain(&MORE_DATA)
         .any(|one| end == one.as_bytes())
         || end.starts_with(b"sqlite")
-        || name.ends_with(b".sql.gz");
+        || name.ends_with(b".sql.gz")
+        || NAMES.contains(&name.as_slice());
     let is_recording = [b"mp4".as_slice(), b"mov"].contains(&end.as_slice())
         && !parts(path).any(|one| one == b"test-results" || one == b"playwright-report");
-    let mut below_next = parts(path).skip_while(|one| one != b".next");
-    let is_upload = below_next.next().is_some() && below_next.any(|one| one == b"uploads");
     let is_symbols = parts(path).any(|one| one.ends_with(b".dsym"));
-    is_env(&name) || is_data || is_recording || is_upload || is_symbols
+    is_env(&name) || is_data || is_recording || is_upload(path) || is_symbols
+}
+
+/// A file in an `uploads` folder of `.next`. A route with that name is output of the build, which
+/// lies below `server`, `static` or `types`.
+fn is_upload(path: &Path) -> bool {
+    let all: Vec<Vec<u8>> = parts(path).collect();
+    let is_next = |one: &Vec<u8>| one == b".next";
+    let (Some(first), Some(last)) = (all.iter().position(is_next), all.iter().rposition(is_next))
+    else {
+        return false;
+    };
+    let built = all[last + 1..].iter().find(|one| *one != b"dev");
+    let is_route = built
+        .is_some_and(|one| [b"server".as_slice(), b"static", b"types"].contains(&one.as_slice()));
+    !is_route && all[first + 1..].iter().any(|one| one == b"uploads")
 }
 
 fn is_script(path: &Path) -> bool {

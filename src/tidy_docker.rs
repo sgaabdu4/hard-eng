@@ -120,6 +120,8 @@ struct Left {
 pub(crate) struct Stacks {
     projects: Vec<String>,
     containers: Vec<String>,
+    /// Those of them that Docker removes by itself when they stop.
+    once: Vec<String>,
     /// No volume is deleted. These are of this worktree alone, as far as names tell.
     volumes: Vec<String>,
     networks: Vec<String>,
@@ -398,6 +400,9 @@ impl Docker {
             }
             for one in containers {
                 stacks.containers.push(one.id.clone());
+                if one.host_config.auto_remove {
+                    stacks.once.push(one.id.clone());
+                }
                 // Docker deletes the unnamed volumes of a container that removes itself.
                 if one.host_config.auto_remove && one.unnamed().next().is_some() {
                     stacks.refused = Some(why(
@@ -439,19 +444,38 @@ impl Docker {
         Ok(stacks)
     }
 
-    pub(crate) fn remove(&self, stacks: &Stacks) -> Result<(), String> {
-        for (verbs, names) in [
-            (&["stop"][..], &stacks.containers),
-            (&["rm"], &stacks.containers),
-            (&["network", "rm"], &stacks.networks),
-        ] {
-            if !names.is_empty() {
-                let mut args = verbs.to_vec();
-                args.extend(names.iter().map(String::as_str));
-                self.run(&args, ACT)?;
-            }
+    fn act(&self, verbs: &[&str], names: &[String]) -> Result<(), String> {
+        if names.is_empty() {
+            return Ok(());
         }
-        Ok(())
+        let mut args = verbs.to_vec();
+        args.extend(names.iter().map(String::as_str));
+        self.run(&args, ACT).map(drop)
+    }
+
+    /// Those of the containers that are still there after Docker had time to remove them.
+    fn still_there(&self, once: &[String]) -> Result<Vec<String>, String> {
+        let end = Instant::now() + ASK;
+        loop {
+            if once.is_empty() {
+                return Ok(Vec::new());
+            }
+            let ids = self.lines(&["ps", "--all", "--quiet", "--no-trunc"])?;
+            let left: Vec<String> = once.iter().filter(|id| ids.contains(id)).cloned().collect();
+            if left.is_empty() || Instant::now() >= end {
+                return Ok(left);
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    pub(crate) fn remove(&self, stacks: &Stacks) -> Result<(), String> {
+        self.act(&["stop"], &stacks.containers)?;
+        let stays = |id: &&String| !stacks.once.contains(*id);
+        let ordinary: Vec<String> = stacks.containers.iter().filter(stays).cloned().collect();
+        self.act(&["rm"], &ordinary)?;
+        self.act(&["rm"], &self.still_there(&stacks.once)?)?;
+        self.act(&["network", "rm"], &stacks.networks)
     }
 }
 
