@@ -172,9 +172,11 @@ def test_many_tests_that_import_one_helper_need_one_search_for_each_level(
     searches: list[str] = []
     real = capture_fresh.matching_lines
 
-    def counted(root: Path, rev: str, pattern: str) -> dict[str, list[str]] | None:
+    def counted(
+        root: Path, rev: str, pattern: str, *, fixed: bool = False
+    ) -> dict[str, list[str]] | None:
         searches.append(pattern)
-        return real(root, rev, pattern)
+        return real(root, rev, pattern, fixed=fixed)
 
     monkeypatch.setattr(capture_fresh, "matching_lines", counted)
     assert refusal(root, {"src/test_utils.tsx": "two\n"}) == ""
