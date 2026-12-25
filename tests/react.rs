@@ -184,6 +184,91 @@ fn a_missing_react_doctor_is_owed_with_the_command() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_comment_of_a_linter_is_never_changed_in_the_project() -> Fine {
+    let line =
+        "// eslint-disable-next-line no-console\nexport const say = () => console.info(1);\n";
+    let text = format!("{line}{KEYED}");
+    let project = project("react-source", &[MANIFEST], &[("src/a.tsx", &text)])?;
+    let file = project.root.join("src/a.tsx");
+    let before = fs::metadata(&file)?.modified()?;
+    let all = project.check()?;
+    assert!(!all.contains("a file changed during the run"), "{all}");
+    assert_eq!(places(&all), [format!("src/a.tsx:6 {KEY}")], "{all}");
+    assert_eq!(fs::read_to_string(&file)?, text);
+    assert_eq!(fs::metadata(&file)?.modified()?, before);
+    Ok(())
+}
+
+#[test]
+fn a_changed_file_that_react_doctor_never_reads_stops_nothing() -> Fine {
+    let packed = format!("export const a = [{}];\n", "1,".repeat(15_000));
+    let edits = [
+        ("src/__generated__/client.ts", "export const a = 1;\n"),
+        ("public/lib.min.js", "var a=1;\n"),
+        ("src/packed.js", packed.as_str()),
+        ("tool.cjs", "module.exports = 1;\n"),
+    ];
+    let project = project("react-never-read", &[MANIFEST], &edits)?;
+    let all = project.check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
+    assert!(!all.contains("react: the result cannot"), "{all}");
+    project.edit(&[("src/a.tsx", KEYED)])?;
+    let all = project.check()?;
+    assert_eq!(places(&all), [format!("src/a.tsx:4 {KEY}")], "{all}");
+    Ok(())
+}
+
+#[test]
+fn settings_in_the_manifest_are_named_when_they_change() -> Fine {
+    let off = r#""reactDoctor":{"rules":{"react-doctor/no-array-index-as-key":"off"}},"private""#;
+    let manifest = MANIFEST.1.replace("\"private\"", off);
+    let project = project(
+        "react-manifest",
+        &[MANIFEST],
+        &[("package.json", &manifest)],
+    )?;
+    let told = "also changes the settings of React Doctor, so read that part: package.json";
+    let all = project.check()?;
+    assert!(all.contains(told), "{all}");
+    project.edit(&[("package.json", &MANIFEST.1.replace("own", "other"))])?;
+    let all = project.check()?;
+    assert!(!all.contains(told), "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_report_that_is_not_whole_fails_the_job() -> Fine {
+    for (name, word, why) in [
+        (
+            "react-left-check",
+            "left",
+            "react-doctor left out its check lint",
+        ),
+        ("react-error", "fault", "react-doctor did not end its work"),
+        ("react-silent", "silent", "react-doctor judged nothing"),
+    ] {
+        let file = format!("src/{word}.tsx");
+        let all = told(name, &[MANIFEST], &[(&file, GOOD)])?;
+        assert!(all.contains(why), "{word}: {all}");
+    }
+    Ok(())
+}
+
+#[test]
+fn the_answer_of_the_base_belongs_to_the_changed_files() -> Fine {
+    let base = [MANIFEST, ("src/a.tsx", KEYED), ("src/b.tsx", KEYED)];
+    let more = format!("{KEYED}\n{GOOD}");
+    let project = project("react-base-files", &base, &[("src/a.tsx", &more)])?;
+    let all = project.check()?;
+    assert!(all.contains("react: 1 old finding,"), "{all}");
+    project.edit(&[("src/b.tsx", &more)])?;
+    let all = project.check()?;
+    assert!(places(&all).is_empty(), "{all}");
+    assert!(all.contains("react: 2 old findings"), "{all}");
+    Ok(())
+}
+
 /// Says with which words it was started.
 const STAND_IN: &str = r#"
 import { writeFileSync } from "node:fs";
@@ -195,9 +280,12 @@ const finding = {
   filePath: "package.json", plugin: "told", rule: "args", line: 1,
   message: args.filter((arg) => !arg.startsWith("/")).join(" "),
 };
-const project = { complete: files.length > 0, analyzedFiles: judged, skippedChecks: [] };
+const has = (word) => files.some((file) => file.includes(word));
+const skippedChecks = has("left") ? ["lint"] : [];
+const project = { complete: files.length > 0, analyzedFiles: judged, skippedChecks };
+if (has("silent")) process.exit();
 writeFileSync(out, JSON.stringify({
-  schemaVersion: 3, version: "VERSION", ok: true, error: null,
+  schemaVersion: 3, version: "VERSION", ok: !has("fault"), error: null,
   projects: [project], diagnostics: [finding],
 }));
 setInterval(() => {}, 1000);

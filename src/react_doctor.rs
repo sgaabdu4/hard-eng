@@ -8,6 +8,7 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -39,9 +40,12 @@ const PROGRAMS: [&str; 6] = [
     "doctor.config.cjs",
 ];
 /// What the lint of React Doctor reads. The other scan reads each file of the package.
-const LINTED: [&str; 9] = [
-    ".cjs", ".cts", ".html", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx",
-];
+const LINTED: [&str; 7] = [".html", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"];
+/// Files that a tool wrote. The lint of React Doctor leaves them out by these names.
+const PACKED: [&str; 4] = [".global", ".iife", ".min", ".umd"];
+const WRITTEN_FOLDER: &str = "__generated__";
+/// A larger file that is no code, such as a film, gets only a link in the copy.
+const COPIED_BYTES: u64 = 1 << 20;
 /// Files that change no finding.
 const UNREAD: [&str; 4] = [".md", ".mdx", ".dart", ".py"];
 const TEST_FOLDERS: [&str; 5] = ["__fixtures__", "__tests__", "fixtures", "test", "tests"];
@@ -123,23 +127,94 @@ pub(crate) fn reads(changes: &[Change], packages: &BTreeSet<String>) -> bool {
         .any(|change| judged_by(packages, change).is_some())
 }
 
+/// Whether the lint of React Doctor reads the file when it is named.
+fn is_linted(file: &str) -> bool {
+    let Some(stem) = LINTED.iter().find_map(|ending| file.strip_suffix(ending)) else {
+        return false;
+    };
+    let is_packed = [".js", ".mjs"].iter().any(|ending| file.ends_with(ending)) && {
+        let stem = stem.to_ascii_lowercase();
+        PACKED.iter().any(|ending| stem.ends_with(ending))
+    };
+    let mut folders = file.split('/').rev().skip(1);
+    !is_packed && !folders.any(|folder| folder == WRITTEN_FOLDER)
+}
+
+/// React Doctor changes the comments of other linters in the files that it reads, and puts them back at
+/// its end. So it reads a copy, and a run that is stopped leaves the project as it was.
+fn copy(
+    root: &Path,
+    to: &Path,
+    files: &BTreeSet<String>,
+    packages: &BTreeSet<String>,
+) -> Result<(), CheckError> {
+    // React Doctor looks for settings above a package up to the folder of a repository.
+    for folder in [".git/objects", ".git/refs"] {
+        fs::create_dir_all(to.join(folder)).map_err(io)?;
+    }
+    fs::write(to.join(".git/HEAD"), "ref: refs/heads/main\n").map_err(io)?;
+    let mut made = BTreeSet::new();
+    for file in files.iter().filter(|file| !has_modules_folder(file)) {
+        let (from, target) = (root.join(file), to.join(file));
+        // A file that is listed can be gone from the disk.
+        let Ok(kind) = fs::symlink_metadata(&from) else {
+            continue;
+        };
+        if let Some(folder) = target.parent()
+            && made.insert(folder.to_owned())
+        {
+            fs::create_dir_all(folder).map_err(io)?;
+        }
+        if kind.is_symlink() {
+            symlink(fs::read_link(&from).map_err(io)?, &target).map_err(io)?;
+        } else if kind.is_file() && (is_linted(file) || kind.len() <= COPIED_BYTES) {
+            fs::copy(&from, &target).map_err(io)?;
+        } else if kind.is_file() {
+            symlink(&from, &target).map_err(io)?;
+        }
+    }
+    for package in packages.iter().flat_map(|package| above(package)) {
+        let modules = graph::join(package, "node_modules");
+        if to.join(package).is_dir() {
+            crate::dead_code::link_modules(&root.join(&modules), &to.join(&modules))?;
+        }
+    }
+    Ok(())
+}
+
 fn above(package: &str) -> impl Iterator<Item = &str> {
     std::iter::successors(Some(package), |folder| {
         (!folder.is_empty()).then(|| folder.rsplit_once('/').map_or("", |(above, _)| above))
     })
 }
 
+/// The settings that a `package.json` holds.
+fn manifest_settings(text: Option<Vec<u8>>) -> Option<serde_json::Value> {
+    let manifest: serde_json::Value = serde_json::from_slice(&text?).ok()?;
+    manifest.get("reactDoctor").cloned()
+}
+
 /// The settings files that the change also changes.
-pub(crate) fn changed_settings(changes: &[Change]) -> Vec<String> {
-    let is_settings = |file: &str| {
-        let name = file.rsplit('/').next();
-        name.is_some_and(|name| SETTINGS.contains(&name)) && !has_modules_folder(file)
-    };
-    changes
-        .iter()
-        .filter(|change| is_settings(&change.path))
-        .map(|change| change.path.clone())
-        .collect()
+pub(crate) fn changed_settings(
+    root: &Path,
+    base: &str,
+    changes: &[Change],
+) -> Result<Vec<String>, CheckError> {
+    let mut changed = Vec::new();
+    for Change { path, .. } in changes {
+        if has_modules_folder(path) {
+            continue;
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let is_changed = SETTINGS.contains(&name)
+            || name == MANIFEST
+                && manifest_settings(git::read_project_file(root, path))
+                    != manifest_settings(git::file_at(root, base, path)?);
+        if is_changed {
+            changed.push(path.clone());
+        }
+    }
+    Ok(changed)
 }
 
 /// The settings that the packages take, each with its text.
@@ -194,6 +269,8 @@ pub(crate) fn marked(
     }
     let program = fs::canonicalize(program).map_err(io)?;
     let mut marked = Marked::new();
+    let copied = TempFolder::create("hard-eng-react-copy")?;
+    let mut is_copied = false;
     for (package, changed) in touched {
         let programs = above(package).flat_map(|dir| PROGRAMS.map(|name| graph::join(dir, name)));
         if let Some(file) = { programs }.find(|file| root.join(file).exists()) {
@@ -207,7 +284,7 @@ pub(crate) fn marked(
         };
         let linted: BTreeSet<String> = changed
             .iter()
-            .filter(|file| LINTED.iter().any(|ending| file.ends_with(ending)))
+            .filter(|file| is_linted(file))
             .filter(|file| files.contains(**file) && git::is_project_file(root, file))
             .map(|file| inside(file))
             .collect();
@@ -217,6 +294,14 @@ pub(crate) fn marked(
         for scan in [Scan::Lint, Scan::Security] {
             if scan == Scan::Lint && linted.is_empty() {
                 continue;
+            }
+            let place = match scan {
+                Scan::Lint => copied.path(),
+                Scan::Security => root,
+            };
+            if scan == Scan::Lint && !is_copied {
+                copy(root, place, files, &packages)?;
+                is_copied = true;
             }
             let own = TempFolder::create("hard-eng-react-doctor")?;
             let launcher = own.path().join("start.mjs");
@@ -247,7 +332,7 @@ pub(crate) fn marked(
                 .map(Into::into),
             );
             args.push(report.clone().into());
-            let mut command = crate::packages::tool(bun, &root.join(package), &args);
+            let mut command = crate::packages::tool(bun, &place.join(package), &args);
             // One worker lints as fast here, with the threads of the machine, and takes half the memory.
             command
                 .env("HOME", own.path())
