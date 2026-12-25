@@ -23,6 +23,16 @@ fn shape(text: &str) -> Option<Shape<'_>> {
     })
 }
 
+/// All that is not the same on this screen, for a comparison with another screen: each element of `changed_ways` with its box and its look in both apps.
+pub(crate) fn changes_text(base: &Shapes, head: &Shapes) -> String {
+    let (now, old) = changed_ways(base, head);
+    let of = |shapes: &Shapes, ways: Vec<String>| -> Vec<String> {
+        let line = |way: String| format!("{way} {}", shapes.get(&way).map_or("", String::as_str));
+        ways.into_iter().map(line).collect()
+    };
+    format!("{:?}{:?}", of(head, now), of(base, old))
+}
+
 fn above(way: &str) -> &str {
     way.rsplit_once(" > ").map_or("", |(above, _)| above)
 }

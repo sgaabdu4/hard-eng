@@ -164,7 +164,8 @@ pub(super) fn read(
         let at = read.screen;
         if !is_on_page(&read.shows, &one.seen.picture.text) {
             faults.push(format!(
-                "\"shows\" of screen {at} must be {SHOWN_WORDS} words or more that stand one after the other on that page"
+                "\"shows\" of screen {at} must be {} words or more that stand one after the other on that page",
+                SHOWN_WORDS.min(words(&one.seen.picture.text).len())
             ));
         }
         let mut points = Vec::new();
@@ -190,6 +191,9 @@ pub(super) fn read(
                 "screen {at} answers a point that is not open there"
             ));
         }
+        let is_declined = |point: &&Point| matches!(point.stand, Stand::Declined(_));
+        let old = one.before.into_iter().flat_map(|before| &before.points);
+        points.extend(old.filter(is_declined).cloned());
         for found in read.points {
             if !rules().any(|rule| rule == found.rule) {
                 faults.push(format!(
@@ -231,7 +235,8 @@ pub(super) fn read(
             rounds: 0,
         };
         if look.open().next().is_some() {
-            look.rounds = 1 + one.before.map_or(0, |before| before.rounds);
+            let before = one.before.filter(|before| before.open().next().is_some());
+            look.rounds = 1 + before.map_or(0, |before| before.rounds);
         }
         looks.push(look);
     }
