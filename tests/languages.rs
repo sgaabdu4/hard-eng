@@ -406,12 +406,14 @@ fn an_old_type_fault_in_a_file_that_the_change_does_not_touch_stops_nothing_and_
     has(&said(&repo, "check", 1)?, &new);
     write(&repo.root, "src/shop/sizes.py", TYPED)?;
     write(&repo.root, "src/shop/old.py", &format!("{old}\nLAST = 1\n"))?;
-    has(&said(&repo, "check", 1)?, &new[..1]);
+    let note =
+        "1 old finding on lines that this change does not touch, left out: src/shop/old.py:3";
+    has(&said(&repo, "check", 0)?, &[note]);
     write(&repo.root, "src/shop/old.py", old)?;
     write(&repo.root, "src/shop/new.py", "SIZE: int = 1\n")?;
     let list = |place: &str| -> Tested {
         write(&repo.root, place, "paint==2\n")?;
-        has(&said(&repo, "check", 1)?, &new[..1]);
+        has(&said(&repo, "check", 0)?, &["1 old fault in files"]);
         Ok(fs::remove_file(repo.root.join(place))?)
     };
     for place in [
@@ -425,7 +427,7 @@ fn an_old_type_fault_in_a_file_that_the_change_does_not_touch_stops_nothing_and_
         if place == "pyproject.toml" {
             let newer = "[project]\nname = \"shop\"\nversion = \"2\"\n";
             write(&repo.root, place, newer)?;
-            has(&said(&repo, "check", 1)?, &new[..1]);
+            has(&said(&repo, "check", 0)?, &["1 old fault in files"]);
             git(&repo.root, &["checkout", "-q", "--", place])?;
         } else {
             list(place)?;

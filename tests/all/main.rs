@@ -122,6 +122,8 @@ mod index;
 mod install;
 #[path = "../language_faults.rs"]
 mod language_faults;
+#[path = "../language_old.rs"]
+mod language_old;
 #[path = "../languages.rs"]
 mod languages;
 #[path = "../lint_rules.rs"]

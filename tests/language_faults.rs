@@ -314,7 +314,17 @@ fn an_ordinary_workflow_passes_and_an_old_one_stops_no_other() -> Tested {
         ".github/workflows/old.yml",
         &format!("{old}      - run: echo hi\n"),
     )?;
-    has(&said(&repo, "check", 1)?, &["old.yml:7 unpinned-uses"]);
+    has(&said(&repo, "check", 0)?, &["old.yml:7 unpinned-uses"]);
+    let more =
+        "      - uses: actions/cache@v4\n        with:\n          path: a\n          key: a\n";
+    write(
+        &repo.root,
+        ".github/workflows/old.yml",
+        &format!("{old}{more}"),
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["old.yml:8 unpinned-uses: "]);
+    assert!(!heard.contains("old.yml:7 unpinned-uses: "), "{heard}");
     Ok(())
 }
 
@@ -508,7 +518,10 @@ fn a_switch_off_that_came_with_a_moved_file_is_old() -> Tested {
     git(&repo.root, &["mv", "a.sh", "b.sh"])?;
     said(&repo, "check", 0)?;
     git(&repo.root, &["mv", "a.py", "b.py"])?;
-    assert!(!said(&repo, "check", 1)?.contains("switch-off"));
+    has(
+        &said(&repo, "check", 0)?,
+        &["py-lint: 1 old finding", "b.py:1 F401"],
+    );
     git(&repo.root, &["mv", "b.py", "a.py"])?;
     write(
         &repo.root,
