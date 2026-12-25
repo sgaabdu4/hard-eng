@@ -415,6 +415,24 @@ fn a_setting_of_the_build_is_no_finding() -> Fine {
 }
 
 #[test]
+fn a_function_that_the_system_starts_is_used() -> Fine {
+    let project = project("dart-dead-pragma", CHAIN)?;
+    let more = "import 'src/wake.dart';\n\nint more() => used();\n";
+    let wake = "int used() => 1;\n\n/// The system calls it.\n@pragma('vm:entry-point')\n@deprecated\nvoid wake() {}\n";
+    let user = "import 'package:own/src/more.dart';\n\nvoid main() => more();\n";
+    project.edit(&[
+        ("lib/src/more.dart", more),
+        ("lib/src/src/wake.dart", wake),
+        ("test/more_test.dart", user),
+    ])?;
+    let all = project.check()?;
+    assert!(!all.contains("dart-decimate/"), "{all}");
+    let spare = format!("{wake}\nvoid spare() {{}}\n");
+    project.edit(&[("lib/src/src/wake.dart", &spare)])?;
+    names(&project, &["lib/src/src/wake.dart:8 "])
+}
+
+#[test]
 fn a_package_beside_the_project_is_read_and_not_judged() -> Fine {
     let user = "name: own\ndependencies:\n  dep:\n    path: ../dep\n";
     let mut project = project("dart-dead-beside", CHAIN)?;
