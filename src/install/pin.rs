@@ -375,21 +375,30 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
 }
 
 pub(super) fn settings(base: &str) -> String {
-    settings_with(base, &[])
+    settings_with(base, &[], &[])
 }
 
-/// With the names of the environments, when the project has its own list of them.
-pub(super) fn settings_with(base: &str, environments: &[String]) -> String {
+/// `environments`: the names, when the project has its own list of them.
+/// `delivery`: the commands of the older version that look at the live version after a merge.
+pub(super) fn settings_with(
+    base: &str,
+    environments: &[String],
+    delivery: &[serde_json::Value],
+) -> String {
     let base = serde_json::Value::from(base);
     let names: Vec<String> = environments
         .iter()
         .map(|name| serde_json::Value::from(name.as_str()).to_string())
         .collect();
-    let more = if names.is_empty() {
+    let mut more = if names.is_empty() {
         String::new()
     } else {
         format!(",\n  \"environments\": [{}]", names.join(", "))
     };
+    let steps: Vec<String> = delivery.iter().map(|step| format!("    {step}")).collect();
+    if !steps.is_empty() {
+        more += &format!(",\n  \"delivery\": [\n{}\n  ]", steps.join(",\n"));
+    }
     format!("{{\n  \"schema_version\": 1,\n  \"base_branch\": {base}{more}\n}}\n")
 }
 

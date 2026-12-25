@@ -321,13 +321,16 @@ impl Old {
         };
         let shipping = gates.get("shipping").cloned().unwrap_or_default();
         let words = |value: &Value| value.as_str().map(str::to_owned);
-        if let Some(base) = shipping.get("base").and_then(Value::as_str)
-            && !has_settings
-        {
+        let delivery = list(&shipping, "delivery");
+        let base = shipping.get("base").and_then(Value::as_str);
+        let is_kept = !has_settings && base.is_some();
+        if let Some(base) = base.filter(|_| !has_settings) {
             let environments = list(&shipping, "environments");
             let names: Vec<String> = environments.iter().filter_map(words).collect();
-            self.edits
-                .insert(project::FILE.to_owned(), pin::settings_with(base, &names));
+            self.edits.insert(
+                project::FILE.to_owned(),
+                pin::settings_with(base, &names, &delivery),
+            );
         }
         self.checks = list(&shipping, "checks").iter().filter_map(words).collect();
         let whole = serde_json::json!({ "path": ".", "checks": list(&gates, "shared") });
@@ -346,11 +349,9 @@ impl Old {
                 }
             }
         }
-        if let Some(delivery) = shipping
-            .get("delivery")
-            .filter(|value| value.as_array().is_some_and(|steps| !steps.is_empty()))
-        {
-            self.commands.push(format!("after a merge: {delivery}"));
+        if !delivery.is_empty() && !is_kept {
+            self.commands
+                .push(format!("after a merge: {}", Value::Array(delivery)));
         }
         Ok(())
     }

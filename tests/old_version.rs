@@ -34,7 +34,7 @@ const GATES: &str = r#"{
     { "name": "borders", "command": ["bun", "run", "borders"] }
   ] }],
   "shared": [],
-  "shipping": { "base": "develop", "environments": ["local", "staging"], "checks": ["Gate"], "delivery": [] }
+  "shipping": { "base": "develop", "environments": ["local", "staging"], "checks": ["Gate"], "delivery": [{ "name": "live", "command": ["sh", "look.sh"] }] }
 }
 "#;
 const PR_TEXT: &str = "on: pull_request\njobs:\n  pr-text:\n    runs-on: ubuntu-latest\n    steps:\n      - run: python3 .hooks/pr_text.py\n";
@@ -207,6 +207,8 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
         project["environments"],
         serde_json::json!(["local", "staging"])
     );
+    let look = serde_json::json!([{"name": "live", "command": ["sh", "look.sh"]}]);
+    assert_eq!(project["delivery"], look);
     for line in [
         "- .hooks: 2 files",
         "- .hooks/edited.py: this project changed or added it",
@@ -231,6 +233,21 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
     assert!(said(&again)?.contains("unchanged"), "{}", said(&again)?);
     git(&root, &["revert", "--no-edit", "HEAD"])?;
     assert_eq!(git(&root, &["rev-parse", "HEAD^{tree}"])?, old_tree);
+    Ok(())
+}
+
+#[test]
+fn a_look_at_the_live_version_is_named_when_the_settings_are_kept() -> Fine {
+    let root = old_project("kept-settings")?;
+    let own = "{\"schema_version\": 1, \"base_branch\": \"develop\"}\n";
+    write(&root, "hard-eng.json", own)?;
+    commit(&root, "Settings")?;
+    let told = said(&install(&root, &["--replace-old"])?)?;
+    assert!(
+        told.contains("after a merge: [{") && told.contains("look.sh"),
+        "{told}"
+    );
+    assert_eq!(fs::read_to_string(root.join("hard-eng.json"))?, own);
     Ok(())
 }
 
