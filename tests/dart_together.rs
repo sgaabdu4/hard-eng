@@ -307,10 +307,12 @@ fn files_with_one_name_or_with_an_effect_on_the_whole_process_stay_out_of_the_sh
         ("e", "final fonts = FontLoader('own');"),
         ("f", "expect(page, matchesGoldenFile('page.png'));"),
         ("g", "bool is = Directory.current == x;"),
+        ("h", "IsolateNameServer.registerPortWithName(port, 'x');"),
+        ("i", "library.lookupFunction<A, B>('setenv');"),
     ];
     let project = Project::new("together-names", &tests)?.settings()?;
     let said = project.verify(1)?;
-    assert_eq!(project.starts()?, ["together  g m", " a/b a_b c d e f"]);
+    assert_eq!(project.starts()?, ["together  g m", " a/b a_b c d e f h i"]);
     assert!(said.contains("test/a/b_test.dart:7 test failed"), "{said}");
     Ok(())
 }
