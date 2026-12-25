@@ -176,6 +176,7 @@ pub mod stage;
 pub mod stage_host;
 pub mod stage_run;
 mod start;
+mod start_block;
 pub mod store;
 mod stored_proof;
 mod supply;

@@ -286,7 +286,7 @@ At 50,000 files the eight-worker median was 10.28% lower than with digest reuse 
 - `packages` is expected when `bun.lock`, `bun.lockb` or a `package.json` outside `node_modules` is added, edited or removed. `check` alone also runs it for another change when a newer fault list is stored; see "Supply chain checks".
 - `js-format` and `js-lint` are expected when a source file is added or edited. A `js-format` finding names the file only, with no line, because the formatter lists files and not places. A `js-lint` finding names the file, the line and the rule.
 - `js-test` is expected when a picked package has a test file at the base or at the head, so a change that deletes the tests cannot remove it.
-- `changed-lines-covered` is expected when a source line of a picked package is added or edited.
+- `changed-lines-covered` is expected when a source line of a picked package is added or edited. The start of a script owes no test, because a test loads the file and does not start it: `if (import.meta.main)`, `if (import.meta.path === Bun.main)` or `if (require.main === module)`, alone at the top level, with one plain call as its body, such as `await main(process.argv[2])` or `main().catch(fail)`. With any other body (a second statement, an `else`, an operator, a function, an assignment) only the line of the condition owes none.
 - `test-rules` is expected when `js-test` is.
 - A job that its command would record as skipped is not expected, because the merge decision accepts only a success.
 
