@@ -1126,7 +1126,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - Only Supabase with a config file is judged for open tables and views. What a policy allows is not judged, so `using (true)` passes, and neither are the rights of a function, `GRANT` and the buckets of the storage.
 - A `DO` block is read as if each of its statements runs. For a statement that it builds from strings, the names come from the strings of the block. A loop over `pg_tables` and its like counts for each table of the schema that the block names.
 - An event trigger that turns row level security on counts for each table made after it, in each schema.
-- The words of `SQLite` are known by the settings of Prisma, drizzle and `wrangler`, by `sqlite` in a path, or by `PRAGMA`, `AUTOINCREMENT` and `ROWID`. A folder with none of them is read as PostgreSQL. SQL Server is not judged.
+- The words of `SQLite` are known by the settings of Prisma, drizzle and `wrangler`, by `sqlite` in a path, or by `PRAGMA`, `AUTOINCREMENT` and `WITHOUT ROWID`. `CREATE POLICY`, `CREATE SCHEMA`, `ROW LEVEL SECURITY` or `pg_catalog` in the same folder makes it PostgreSQL. A folder with none of them is read as PostgreSQL. SQL Server is not judged.
 - A renamed table with an old finding stays old. A view or a policy that a change writes again in other words is judged as new.
 
 ## Limits of the setup

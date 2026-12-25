@@ -4,6 +4,7 @@ use super::files::joined;
 use super::is_in;
 use crate::plain::{self, Object};
 use serde_json::Value;
+use sqlparser::tokenizer::Token;
 use std::collections::BTreeSet;
 
 const ROOTS: [&str; 4] = ["supabase", "migrations", "migration", "drizzle"];
@@ -211,28 +212,51 @@ pub(super) fn is_sqlite(path: &str, text: &str, scope: &str) -> Option<bool> {
     (!named.is_empty()).then(|| named.into_iter().any(is_light))
 }
 
-/// `true` for words that only `SQLite` knows, `false` for those that only `PostgreSQL` knows.
-pub(super) fn is_sqlite_by_words<'a>(words: impl Iterator<Item = &'a str>) -> Option<bool> {
-    const OF_POSTGRES: [&str; 7] = [
-        "SERIAL",
-        "BIGSERIAL",
-        "TIMESTAMPTZ",
-        "JSONB",
-        "POLICY",
-        "SECURITY",
-        "SCHEMA",
-    ];
-    let mut found = None;
-    for word in words {
-        let is_one = |one: &&str| word.eq_ignore_ascii_case(one);
-        if OF_POSTGRES.iter().any(is_one) || word.eq_ignore_ascii_case("pg_catalog") {
-            return Some(false);
-        }
-        if ["PRAGMA", "AUTOINCREMENT", "ROWID"].iter().any(is_one) {
-            found = Some(true);
+/// What the SQL files say about their database, from the surest sign to the weakest.
+#[derive(Default)]
+pub(super) struct Signs {
+    /// Words that only `PostgreSQL` knows, such as `create policy`.
+    pub(super) is_postgres: bool,
+    /// Words that only `SQLite` knows, such as `pragma foreign_keys`.
+    pub(super) is_sqlite: bool,
+    /// A column with a type of `PostgreSQL`. `SQLite` takes each word for a type.
+    pub(super) has_postgres_type: bool,
+}
+
+impl Signs {
+    /// Reads the tokens of one file, without its blanks.
+    pub(super) fn read(&mut self, tokens: &[&Token]) {
+        const OF_POSTGRES: [&[&str]; 3] = [
+            &["CREATE", "POLICY"],
+            &["ROW", "LEVEL", "SECURITY"],
+            &["CREATE", "SCHEMA"],
+        ];
+        const TYPES: [&str; 6] = [
+            "SERIAL",
+            "BIGSERIAL",
+            "SMALLSERIAL",
+            "TIMESTAMPTZ",
+            "JSONB",
+            "JSON",
+        ];
+        let word = |at: usize| match tokens.get(at) {
+            Some(Token::Word(word)) if word.quote_style.is_none() => word.value.to_uppercase(),
+            _ => String::new(),
+        };
+        for (at, token) in tokens.iter().enumerate() {
+            let Token::Word(this) = token else { continue };
+            let is = |words: &[&str]| (at..).zip(words).all(|(at, one)| word(at) == *one);
+            let is_catalog = this.value.eq_ignore_ascii_case("pg_catalog")
+                && tokens.get(at + 1) == Some(&&Token::Period);
+            self.is_postgres |= is_catalog || OF_POSTGRES.iter().any(|words| is(words));
+            let is_pragma = is(&["PRAGMA"]) && matches!(tokens.get(at + 1), Some(Token::Word(_)));
+            self.is_sqlite |= is_pragma || is(&["AUTOINCREMENT"]) || is(&["WITHOUT", "ROWID"]);
+            // A type stands behind the name of its column, and a column behind a bracket or a comma.
+            let before = at.checked_sub(1).and_then(|at| tokens.get(at));
+            self.has_postgres_type |=
+                matches!(before, Some(Token::Word(_))) && TYPES.contains(&word(at).as_str());
         }
     }
-    found
 }
 
 #[cfg(test)]
