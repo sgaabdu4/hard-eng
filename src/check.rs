@@ -1636,14 +1636,14 @@ fn format_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckEr
     let mut outcome = report::read(&format, run.code, &evidence);
     if let Outcome::Findings { locations, .. } = &outcome
         && context.base != git::EMPTY_TREE
+        && let Ok(said) = str::from_utf8(&said)
     {
         let tidy = |texts: &reformatted::Texts| Ok(reformatted::formatted(context.bun, texts)?.0);
         let (root, base, changes) = (&context.root, &context.base, &context.changes);
         let old = crate::old_format::old_files(root, base, changes, locations, tidy)?;
         if !old.is_empty() {
             let is_left = old.len() < locations.len();
-            let said = String::from_utf8_lossy(&said);
-            let left = crate::old_format::without(&said, &old, files.len());
+            let left = crate::old_format::without(said, &old, files.len());
             fs::write(&evidence, left).map_err(io)?;
             outcome = report::read(&format, Some(i32::from(is_left)), &evidence);
         }
