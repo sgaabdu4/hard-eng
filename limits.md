@@ -633,8 +633,10 @@ An option of the rule leaves out correct code where it can. These findings are l
 
 - `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
 - Nothing calls `hard-eng review` by itself.
+- A new brief of `review` and new pictures of `look` ask for a stored pass of `check` only in a project whose AGENTS.md starts with the Hard Eng block, and not for a commit that a remote branch holds: the push hook or the host judged that one. A stored failure of `verify` stops them too; a `verify` that did not run does not, so a test can still fail after the review.
+- That a repair waits for the review and the look is told, and no commit is refused. The next review round, or the next look, is refused only when the other one was never started for this diff start. A brief with no reply, and a look whose app did not start, count as started.
 - A request from one long-lived branch into another, such as a release, needs a clean review of its whole diff like each other request. The program does not trust the reviews of the requests inside it, and names none of them. A request that changes no file needs no review.
-- One reviewer reads each round. A second one on the first round, and a check of all outdated dependencies before a review, are not asked for: `check` and `verify` run before and find those faults without a model.
+- One reviewer reads each round. A second one on the first round, and a check of all outdated dependencies before a review, are not asked for: `check` has to pass before and finds those faults without a model.
 - The brief does not list the old findings that the branch cleared. When a reviewer asks to undo such a line, the next `check` finds the fault again.
 - No check reads whether a statement of an agent is true, in an answer or in a message to a person or to another agent.
 - Only the last review round is asked for its head and its diff start. A HEAD that went back to an older commit, or a base with another diff start, needs a new round, even when an older round read that diff.

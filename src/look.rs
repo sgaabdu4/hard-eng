@@ -4,6 +4,7 @@ mod shelf;
 
 use crate::approval::{self, Answer};
 use crate::decision::Reason;
+use crate::find_first;
 use crate::git::{self, shell_word};
 use crate::record::decimal;
 use crate::review_run::is_documents_since;
@@ -12,6 +13,7 @@ use crate::screen_run::pictures::{LIST, Pictured};
 use crate::work::{CheckError, TempFolder, io, load};
 use serde::{Deserialize, Serialize};
 use shelf::{Shelf, State};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -123,6 +125,8 @@ struct Taken {
 
 struct Change {
     root: PathBuf,
+    /// The folder and the base as the person typed them.
+    asked: (PathBuf, String),
     base: String,
     start: String,
     head: String,
@@ -157,6 +161,7 @@ impl Change {
         Ok(Self {
             tree: git::tree_of(&root, &head)?,
             root,
+            asked: (args.root.clone(), args.base.clone()),
             base,
             start,
             head,
@@ -178,6 +183,18 @@ impl Change {
             if names.len() > 5 { " and more" } else { "" },
             self.again
         )))
+    }
+
+    /// What comes before new pictures, or none.
+    fn waits(&self, state: &State) -> Result<Option<String>, CheckError> {
+        let (root, start, head) = (&self.asked.0, &self.start, &self.head);
+        if state.has_open(&self.branch) {
+            let of = (head.as_str(), self.branch.as_str());
+            if let Some(why) = find_first::review_before(root, &self.asked.1, start, of)? {
+                return Ok(Some(why));
+            }
+        }
+        find_first::unchecked(&self.root, start, head)
     }
 
     /// Starts both apps of each entry that is due and takes the pictures of the screens that look different.
@@ -318,7 +335,17 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
     let taken = match (&args.act, kept) {
         (_, Some(taken)) => taken,
         (Act::Show, None) => {
-            let taken = change.take(&shelf)?;
+            if let Some(why) = change.waits(&shelf.state)? {
+                return Err(fault(why));
+            }
+            let taken = match change.take(&shelf) {
+                Ok(taken) => taken,
+                Err(error) => {
+                    shelf.state.could_not_take(&change.start);
+                    shelf.save()?;
+                    return Err(error);
+                }
+            };
             shelf.state.keep(taken.clone());
             shelf.save()?;
             taken
@@ -364,7 +391,9 @@ fn run(args: &Args) -> Result<(String, bool), CheckError> {
             shelf.save()?;
         }
     }
-    Ok(brief::answer(&change, &shelf, &taken))
+    let (root, base) = (&args.root, &args.base);
+    let review = || find_first::review_beside(root, base, &change.start, &change.head);
+    Ok(brief::answer(&change, &shelf, &taken, review))
 }
 
 /// How one screen stands.
@@ -376,6 +405,15 @@ enum Stands<'a> {
 }
 
 impl State {
+    /// Whether the last look of this branch at a screen has an open point.
+    fn has_open(&self, branch: &str) -> bool {
+        let mut last = BTreeMap::new();
+        for look in self.looks.iter().filter(|look| look.branch == branch) {
+            last.insert(&look.name, look);
+        }
+        last.values().any(|look| look.open().next().is_some())
+    }
+
     fn stands(&self, seen: &Seen, branch: &str) -> Stands<'_> {
         let of_screen = |look: &&Look| look.name == seen.name;
         let newest = || self.looks.iter().rev().filter(of_screen);
@@ -385,6 +423,29 @@ impl State {
             None => Stands::Owed(newest().find(|look| look.branch == branch)),
         }
     }
+}
+
+/// Whether a screen of the head still needs a look. A project that names no app is asked for none.
+pub(crate) fn is_owed(root: &Path, base: &str, head: &str) -> Result<bool, CheckError> {
+    let is_missing = || -> Result<bool, CheckError> {
+        let why = unsettled(root, base, head)?;
+        Ok(matches!(why, Some(Reason::LookMissing { .. })))
+    };
+    Ok(screen_job::names_an_app(root)?
+        && is_missing()?
+        && screen_job::is_due(&load(&root.canonicalize().map_err(io)?, base)?)?)
+}
+
+/// The same, where no pictures of any head over this start were taken or tried.
+pub(crate) fn was_never_tried(root: &Path, base: &str, head: &str) -> Result<bool, CheckError> {
+    if !screen_job::names_an_app(root)? {
+        return Ok(false);
+    }
+    let start = git::merge_base(root, base, head)
+        .map_err(|_| fault("HEAD and the base have no single merge base"))?;
+    let state = shelf::read(root)?;
+    let is_tried = state.tried.contains(&start) || state.taken.iter().any(|one| one.start == start);
+    Ok(!is_tried && is_owed(root, base, head)?)
 }
 
 /// Why the looks do not let the head land, when its screens are to be compared.

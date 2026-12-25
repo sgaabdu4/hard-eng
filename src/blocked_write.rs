@@ -742,6 +742,12 @@ pub(crate) fn asked(root: &Path, branch: &str, head: &str, start: &str) -> Resul
     held.save()
 }
 
+/// Whether a brief was printed for this diff start and has no reply yet.
+pub(crate) fn is_asked(root: &Path, branch: &str, start: &str) -> Result<bool, String> {
+    let kept = Shelf::of(root, branch)?.read()?;
+    Ok(kept.asked.is_some_and(|asked| asked.start == start))
+}
+
 /// A recorded reply ends each stop of the review on this branch.
 pub(crate) fn answered(root: &Path, branch: &str) -> Result<(), String> {
     let shelf = Shelf::of(root, branch)?;

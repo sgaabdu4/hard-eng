@@ -89,6 +89,10 @@ pub(crate) fn is_due(loaded: &Loaded) -> Result<bool, CheckError> {
     Ok(!look.entries()?.is_empty() || !look.unnamed()?.stops.is_empty())
 }
 
+pub(crate) fn names_an_app(root: &Path) -> Result<bool, CheckError> {
+    Ok(!configured(root)?.is_empty())
+}
+
 /// Whether the job is due though no file of the project changed: a page can use a changed file beside its folder.
 pub(crate) fn is_due_alone(loaded: &Loaded) -> Result<bool, CheckError> {
     Ok(loaded.changes.is_empty()
