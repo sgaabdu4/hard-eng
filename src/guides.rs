@@ -39,7 +39,7 @@ guides! {
     "plan", 2600, "before a change that is more than small";
     "build", 2100, "before the first edit";
     "tests", 1900, "when you write or change a test";
-    "journeys", 1900, "when a person's steps on a screen, or a message to a person, change";
+    "journeys", 1800, "when a person's steps on a screen, or a message to a person, change";
     "screens", 1500, "before you build or change a page, a pop-up or a card";
     "design", 1400, "when code moves, gets a new owner or a new module";
     "speed", 1600, "when something is slow";
@@ -48,8 +48,8 @@ guides! {
     "ship", 2200, "before the review and the pull request";
     "learn", 1500, "when a failure came twice, a fault reached the base branch, or the person corrected you";
     "helpers", 1500, "before you start another agent";
-    "research", 1400, "before you recommend something or draft a text for another person";
-    "commands", 5100, "for the form of every command";
+    "research", 1300, "before you recommend something or draft a text for another person";
+    "commands", 5300, "for the form of every command";
 }
 
 fn list() -> String {

@@ -168,6 +168,32 @@ const READS: [(&str, &[&str]); 7] = [
     ("zsh", &["-n"]),
     ("dash", &["-n"]),
 ];
+/// Programs that change a database, with the starts of the words that do it. With no word, each run does.
+const CHANGERS: [(&str, &[&str]); 14] = [
+    (
+        "prisma",
+        &[
+            "deploy", "dev", "push", "execute", "reset", "seed", "resolve",
+        ],
+    ),
+    ("drizzle-kit", &["push", "migrate"]),
+    ("knex", &["migrate:", "seed:"]),
+    ("sequelize", &["db:"]),
+    ("sequelize-cli", &["db:"]),
+    ("typeorm", &["migration:run", "migration:revert", "schema:"]),
+    ("alembic", &["upgrade", "downgrade"]),
+    (
+        "dbmate",
+        &["up", "migrate", "rollback", "down", "drop", "load"],
+    ),
+    ("flyway", &["migrate", "clean", "undo", "repair"]),
+    ("goose", &["up", "down", "redo", "reset"]),
+    ("pg_restore", &[]),
+    ("mongorestore", &[]),
+    ("mongoimport", &[]),
+    ("mysqlimport", &[]),
+];
+const TRIAL: &str = "--dry-run";
 /// Words of a runner before its script.
 const STEPS: [&str; 3] = ["run", "watch", "script"];
 
@@ -177,8 +203,8 @@ pub enum Script {
     Inline,
     /// Its name or its folder is built at run time.
     Hidden,
-    /// Named by a module, not by a file.
-    Module,
+    /// A module or a program from a package, by the words that start it.
+    Module(String),
     File {
         folder: String,
         path: String,
@@ -193,6 +219,8 @@ struct Values {
     is_mode: bool,
     /// The folder in which Bun starts in the mode for production.
     mode: Option<String>,
+    /// The call itself asks for a trial that changes nothing.
+    is_trial: bool,
 }
 
 impl Values {
@@ -201,6 +229,7 @@ impl Values {
             file: self.file.or_else(|| other.file.clone()),
             is_mode: self.is_mode || other.is_mode,
             mode: self.mode.or_else(|| other.mode.clone()),
+            is_trial: self.is_trial,
         }
     }
 
@@ -232,6 +261,8 @@ pub(super) struct Live {
     folder: Option<String>,
     package: Option<String>,
     is_folder_hidden: bool,
+    /// The file that holds the text with these commands, when that is no command of the agent.
+    holder: Option<Script>,
     scripts: Vec<(Script, Values)>,
     packaged: Vec<(Packed, Values)>,
     /// Texts for a shell that these commands start.
@@ -256,6 +287,13 @@ pub(super) struct Ask<'a> {
     /// If a folder holds a file with values that the base branch does not hold.
     pub has: &'a dyn Fn(&str, &str) -> bool,
     pub unmerged: &'a dyn Fn(&Script) -> Option<String>,
+    pub untried: &'a dyn Fn(&Script) -> Option<String>,
+}
+
+/// The file with the production values, and why the run is refused.
+enum Fault {
+    Unmerged(String, String),
+    Untried(String, String),
 }
 
 impl Live {
@@ -276,6 +314,7 @@ impl Live {
         unwrap(&mut call, &mut self.texts);
         self.own.look(&call.assignments);
         self.own.is_mode |= call.assignments.iter().any(is_mode);
+        self.own.is_trial |= call.words.iter().any(|word| word.text == TRIAL);
         if self.texts.len() > known {
             self.keep_own();
         }
@@ -342,6 +381,7 @@ impl Live {
                 self.manage(call, name, rest);
             }
             _ if RUNNERS.iter().any(|(runner, ..)| *runner == name) => self.run(call, name, rest),
+            _ if is_changer(name) => self.change(name, rest),
             _ if is_own_file(path) => self.file(path),
             _ => {}
         }
@@ -441,7 +481,7 @@ impl Live {
                 .chain(rest.iter().cloned())
                 .collect();
             let is_starter = SETTERS.contains(&&*program) || LOADERS.contains(&&*program);
-            if is_starter || runs(&program) {
+            if is_starter || runs(&program) || is_changer(&program) {
                 self.start(call, &words);
             } else {
                 self.package(&program, passed(name, rest, form));
@@ -536,7 +576,14 @@ impl Live {
         } else if before.iter().any(is_inline) {
             self.add(Script::Inline);
         } else if name.starts_with("python") && arguments.iter().any(is_module) {
-            self.add(Script::Module);
+            let module = arguments.iter().find_map(|one| match one {
+                Argument::Value(name, word) if name == "-m" => Some(&*word.text),
+                _ => None,
+            });
+            self.add(Script::Module(format!(
+                "python -m {}",
+                module.unwrap_or_default()
+            )));
         } else if name == "node"
             && let Some(at) = before
                 .iter()
@@ -610,7 +657,8 @@ impl Live {
         } else {
             self.add(match word {
                 "repl" | "exec" => Script::Inline,
-                _ => Script::Module,
+                "test" => Script::Module(format!("{name} test")),
+                _ => Script::Module(format!("{name} run {word}")),
             });
         }
     }
@@ -656,22 +704,51 @@ impl Live {
     }
 
     pub(super) fn refusal(self, ask: &Ask) -> Option<Refusal> {
-        let (file, why) = self.first(ask, &mut BTreeSet::new())?;
-        Some(Refusal::Merge(format!(
-            "This run uses the production values of `{file}`, and {why}. A script that can change live data runs only from the merged base branch, with nothing else in the folder. Merge the script first, then run it in a clean checkout of the base branch. Compare the rows before and after with `hard-eng rows`. To try the script, give it local or test values."
-        )))
+        Some(Refusal::Merge(
+            match self.first(ask, &mut BTreeSet::new())? {
+                Fault::Unmerged(file, why) => format!(
+                    "This run uses the production values of `{file}`, and {why}. A script that can change live data runs only from the merged base branch, with nothing else in the folder. Merge the script first, then run it in a clean checkout of the base branch. Compare the rows before and after with `hard-eng rows`. To try the script, give it local or test values."
+                ),
+                Fault::Untried(file, why) => {
+                    format!("This run uses the production values of `{file}`, and {why}.")
+                }
+            },
+        ))
     }
 
-    /// The first script that gets production values and is not merged: the file with the values, and why.
-    fn first(&self, ask: &Ask, seen: &mut BTreeSet<(Packed, Values)>) -> Option<(String, String)> {
+    /// The first script that gets production values and is not merged, or has no trial.
+    fn first(&self, ask: &Ask, seen: &mut BTreeSet<(Packed, Values)>) -> Option<Fault> {
         let own = self.scripts.iter().find_map(|(script, values)| {
             let file = values.found(ask)?;
-            Some((file, (ask.unmerged)(script)?))
+            let held = self.holder.as_ref().unwrap_or(script);
+            if let Some(why) = (ask.unmerged)(held) {
+                return Some(Fault::Unmerged(file, why));
+            }
+            // A build in the mode for production gets such values too, so only a named file asks for a trial.
+            if values.file.is_none() || values.is_trial {
+                return None;
+            }
+            let tried = match script {
+                Script::Inline | Script::Hidden => held,
+                _ => script,
+            };
+            Some(Fault::Untried(file, (ask.untried)(tried)?))
         });
         own.or_else(|| {
             let mut all = self.packaged.iter();
             all.find_map(|(wanted, values)| packaged(wanted, values, ask, seen))
         })
+    }
+
+    /// A program that changes a database by its own files, such as migrations.
+    fn change(&mut self, name: &str, words: &[Word]) {
+        let steps = CHANGERS.iter().find(|(own, _)| *own == name);
+        let is_step = |word: &Word| {
+            steps.is_some_and(|(_, steps)| steps.iter().any(|step| word.text.starts_with(step)))
+        };
+        if steps.is_some_and(|(_, steps)| steps.is_empty()) || words.iter().any(is_step) {
+            self.add(Script::Module(name.to_owned()));
+        }
     }
 }
 
@@ -692,7 +769,7 @@ fn packaged(
     values: &Values,
     ask: &Ask,
     seen: &mut BTreeSet<(Packed, Values)>,
-) -> Option<(String, String)> {
+) -> Option<Fault> {
     if seen.len() > FOLLOWED || !seen.insert((wanted.clone(), values.clone())) {
         return None;
     }
@@ -702,6 +779,10 @@ fn packaged(
             let mut inner = Live {
                 folder: Some(folder.clone()),
                 kept: values.clone(),
+                holder: Some(Script::File {
+                    folder: folder.clone(),
+                    path: PACKAGE.to_owned(),
+                }),
                 ..Live::default()
             };
             let mut texts = vec![text];
@@ -717,12 +798,6 @@ fn packaged(
                     inner.see(&call);
                     texts.append(&mut inner.texts);
                 }
-            }
-            for (script, _) in &mut inner.scripts {
-                *script = Script::File {
-                    folder: folder.clone(),
-                    path: PACKAGE.to_owned(),
-                };
             }
             inner.first(ask, seen)
         })
@@ -805,7 +880,7 @@ fn is_read_by_copy(after: &str) -> bool {
 }
 
 /// If a text for a database holds a word that writes, or calls a function with such a name.
-pub(super) fn writes(text: &str) -> bool {
+pub(crate) fn writes(text: &str) -> bool {
     let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
     let mut left = text;
     while let Some(from) = left.find(is_part) {
@@ -838,6 +913,11 @@ fn runs(word: &str) -> bool {
         || MANAGERS.contains(&name)
         || RUNNERS.iter().any(|(runner, ..)| *runner == name)
         || is_own_file(word)
+        || is_changer(name)
+}
+
+fn is_changer(name: &str) -> bool {
+    CHANGERS.iter().any(|(own, _)| *own == name)
 }
 
 fn is_installed(path: &str) -> bool {
