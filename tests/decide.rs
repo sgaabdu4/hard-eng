@@ -3574,3 +3574,43 @@ fn a_run_of_the_host_proves_the_regression_rows_of_a_request_itself() -> Result<
     }
     Ok(())
 }
+
+#[test]
+fn a_run_of_the_host_leaves_the_service_rows_to_the_decision() -> Result<(), Box<dyn Error>> {
+    let service = json!({"id": "live", "text": "The service adds", "proof":
+        {"kind": "service", "service": "sums", "environment": "staging", "script": "live/sum.ts"}});
+    for (name, first, with_regression) in [
+        ("decide-host-service", "-", false),
+        ("decide-host-both", "-", true),
+        ("decide-host-both-bad", "+", true),
+    ] {
+        let case = regression(name, first)?;
+        let root = &case.repo.root;
+        git(root, &["checkout", "-q", "--detach", &case.head])?;
+        let mut plan: Value = serde_json::from_slice(&fs::read(root.join(CRITERIA))?)?;
+        let rows = plan["criteria"].as_array_mut().ok_or("rows")?;
+        if !with_regression {
+            rows.clear();
+        }
+        rows.push(service.clone());
+        write_all(
+            &case.repo,
+            &[
+                (CRITERIA, &plan.to_string()),
+                ("live/sum.ts", "export {};\n"),
+            ],
+        )?;
+        let case = case.with_commit(&["-m", "service"])?;
+        fs::create_dir_all(case.repo.root.join("node_modules"))?;
+        let (code, said) = hosted(&case, "verify", "pull_request", "main")?;
+        let is_bad = first == "+";
+        assert_eq!(said.contains("proof-failed: "), is_bad, "{name}: {said}");
+        assert!(!is_bad || code == Some(1), "{name}: {said}");
+        let left = format!(
+            "proof: the criteria file {CRITERIA} holds, but its service rows are not judged here"
+        );
+        assert_eq!(said.contains(&left), !is_bad, "{name}: {said}");
+        assert!(!said.contains("is on record"), "{name}: {said}");
+    }
+    Ok(())
+}
