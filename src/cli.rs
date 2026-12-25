@@ -380,6 +380,9 @@ fn run_job_command<T>(
         return ExitCode::from(2);
     };
     crate::clean_run::leftovers();
+    if allow_records {
+        crate::install::keep_push_hook(&args.root);
+    }
     match prepare_job(args, resolve)
         .and_then(|options| run(&options).map_err(|error| error.to_string()))
     {

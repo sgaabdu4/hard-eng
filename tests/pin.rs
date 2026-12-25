@@ -1286,7 +1286,11 @@ fn a_fresh_clone_gets_its_push_check_from_the_program_itself() -> Tested {
             asked.args(["--base", "HEAD"]);
         }
         let out = asked.output()?;
-        assert!(project.root.join(HOOK).exists(), "{command}: {}", said(&out));
+        assert!(
+            project.root.join(HOOK).exists(),
+            "{command}: {}",
+            said(&out)
+        );
     }
     Ok(())
 }
@@ -1339,7 +1343,11 @@ fn install_also_writes_the_hook_into_the_hooks_folder_that_the_project_tracks() 
     let mut check = project.command(PROGRAM);
     let out = check.args(["check", "--base", "HEAD"]).output()?;
     assert!(!project.root.join(TRACKED_HOOK).exists());
-    assert!(said(&out).contains("a push is not checked"), "{}", said(&out));
+    assert!(
+        said(&out).contains("a push is not checked"),
+        "{}",
+        said(&out)
+    );
     let told = project.session_start()?;
     assert!(told.contains("Commit .githooks/pre-push"), "{told}");
     assert!(project.read(TRACKED_HOOK)?.contains(MARK));
