@@ -1,5 +1,8 @@
 use crate::forms::{is_digest, is_name};
-use crate::screen::{CaptureFacts, Check, Fault, Finding, Part, Print, RequestKind};
+use crate::screen::{
+    CaptureFacts, Check, Fault, Finding, Part, Print, RequestKind, Rule, is_route,
+};
+use crate::screen_layout::LAYOUT_SCRIPT;
 use crate::screen_moved::Shapes;
 use crate::tools::sha256_hex;
 use serde::de::DeserializeOwned;
@@ -41,6 +44,10 @@ const CONTRAST_RULE: &str = "color-contrast";
 const TOUCH_RULE: &str = "target-size";
 /// The part of each console error: the browser does not tell the script of each one.
 const CONSOLE: &str = "console";
+/// The element of a fault of a whole part, which no element of the page stands for.
+const WHOLE: &str = "screen";
+const PAGE: &str = "page";
+const PAGE_BODY: &str = "body";
 
 /// Why a page cannot be measured. It never holds text of the page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -61,6 +68,7 @@ pub enum Unread {
     PageIsWaiting,
     PageChanges,
     PageBlank,
+    CanvasApp,
     PageWidth(u32),
 }
 
@@ -93,6 +101,9 @@ impl fmt::Display for Unread {
                 "the page changes while it is measured, three times one after the other; give the app fixed data and a fixed time",
             ),
             Unread::PageBlank => out.write_str("the page shows nothing"),
+            Unread::CanvasApp => {
+                out.write_str("not checked: canvas app, the page draws all it shows on a canvas")
+            }
             Unread::PageWidth(width) => write!(out, "the page is {width} px wide"),
         }
     }
@@ -112,7 +123,7 @@ const LOST: &str = "no response came back";
 /// The words of the browser tool when a selector finds nothing.
 const NO_ELEMENT: &str = "No element matches selector";
 
-fn data<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {
+pub(crate) fn data<T: DeserializeOwned>(text: &str) -> Result<T, Unread> {
     data_of(serde_json::from_str(text).map_err(|_| Unread::AnswerForm)?)
 }
 
@@ -257,15 +268,34 @@ enum Measure {
     TouchSize(u32),
     TouchSpace(u32),
     Undecided(Check),
+    /// A contrast that is told and does not block.
+    Unchecked,
 }
 
 impl Measure {
+    /// The fault that is left when the page script could compute what the audit could not decide.
+    fn decided(self, contrast: Option<i32>) -> Option<Self> {
+        match (self, contrast) {
+            (Measure::Undecided(Check::Contrast), Some(0)) => None,
+            (Measure::Undecided(Check::Contrast), Some(read)) => {
+                Some(u32::try_from(read).map_or(Measure::Unchecked, Measure::Contrast))
+            }
+            _ => Some(self),
+        }
+    }
+
     fn fault(self, element: String) -> Fault {
         match self {
             Measure::Contrast(ratio) => Fault::Contrast { element, ratio },
             Measure::TouchSize(pixels) => Fault::TouchSize { element, pixels },
             Measure::TouchSpace(pixels) => Fault::TouchSpace { element, pixels },
             Measure::Undecided(check) => Fault::Undecided { element, check },
+            Measure::Unchecked => Fault::Layout {
+                element,
+                rule: Rule::ContrastUnchecked,
+                amount: 1,
+                resized: None,
+            },
         }
     }
 }
@@ -394,17 +424,17 @@ impl Audit {
     /// The page script, with the addresses of the elements that it must name.
     pub fn script(&self) -> String {
         let targets: Vec<&Vec<Value>> = self.0.iter().map(|(target, _)| target).collect();
-        filled_script(&targets, true)
+        page_script(&serde_json::json!(targets).to_string(), true)
     }
 }
 
 pub(crate) fn look_script() -> String {
-    filled_script(&[], false)
+    page_script("[]", false)
 }
 
 /// The page script that also names each element with its own digest.
 pub(crate) fn elements_script() -> String {
-    filled_script(&[], true)
+    page_script("[]", true)
 }
 
 /// The box and the digest of each element that is shown, by its way.
@@ -417,11 +447,21 @@ pub(crate) fn elements(text: &str) -> Result<BTreeMap<String, String>, Unread> {
     }
 }
 
-fn filled_script(targets: &[&Vec<Value>], is_listed: bool) -> String {
+pub(crate) fn resized_script() -> String {
+    page_script("null", false)
+}
+
+/// Names the elements of the open page and reads nothing else of it.
+pub(crate) fn names_script() -> String {
+    page_script("\"names\"", false)
+}
+
+fn page_script(targets: &str, is_listed: bool) -> String {
     // The targets hold text of the page, so they come last.
     PAGE_SCRIPT
+        .replace("LAYOUT", LAYOUT_SCRIPT.trim_end())
         .replace("IS_LISTED", if is_listed { "true" } else { "false" })
-        .replace("TARGETS", &serde_json::json!(targets).to_string())
+        .replace("TARGETS", targets)
 }
 
 fn check_of(rule: &str) -> Option<Check> {
@@ -512,13 +552,17 @@ struct PageData {
     status: u16,
     origin: String,
     path: String,
+    #[serde(default)]
+    hash: String,
     width: u32,
     is_blank: bool,
+    is_canvas: bool,
     look: String,
     parts: BTreeMap<String, PartData>,
     shared: BTreeSet<Shared>,
     places: Vec<Option<PlaceData>>,
     overflow: Vec<OverflowData>,
+    layout: Vec<Found>,
     /// The content of each object that was thrown or logged as an error.
     objects: Vec<String>,
     /// Each script, style and image that the page did not use, although it got it.
@@ -573,6 +617,12 @@ struct PlaceData {
     part: String,
     element: String,
     way: String,
+    /// The element is in a frame of another site.
+    #[serde(default, rename = "isForeign")]
+    is_foreign: bool,
+    /// What code reads of the contrast: 0 is good, a ratio times 100 is bad, and -1 means that it cannot tell.
+    #[serde(default)]
+    contrast: Option<i32>,
 }
 
 #[derive(Deserialize)]
@@ -582,6 +632,134 @@ struct OverflowData {
     element: String,
     way: String,
     pixels: u32,
+}
+
+/// One measured fault of an element, as a page script tells it.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Found {
+    part: String,
+    element: String,
+    way: String,
+    rule: Rule,
+    amount: u32,
+}
+
+impl Found {
+    /// A fault of the whole page.
+    pub(crate) fn screen(rule: Rule, amount: u32) -> Self {
+        Self {
+            part: PAGE.into(),
+            element: WHOLE.into(),
+            way: PAGE_BODY.into(),
+            rule,
+            amount,
+        }
+    }
+
+    /// The same fault of the same element, whatever its amount.
+    pub(crate) fn is_same(&self, other: &Self) -> bool {
+        self.rule == other.rule && self.part == other.part && self.element == other.element
+    }
+
+    /// The address of the script that did the harm, when it is one of the app.
+    pub(crate) fn with_script(mut self, script: &str) -> Self {
+        if script.starts_with('/') && is_way(script) {
+            script.clone_into(&mut self.way);
+        }
+        self
+    }
+
+    fn finding(self, resized: Option<u32>, ways: &mut BTreeMap<String, String>) -> Finding {
+        if self.element != WHOLE || self.way != PAGE_BODY {
+            ways.insert(place_key(&self.part, &self.element), self.way);
+        }
+        Finding {
+            part: self.part,
+            fault: Fault::Layout {
+                element: self.element,
+                rule: self.rule,
+                amount: self.amount,
+                resized,
+            },
+        }
+    }
+}
+
+/// What the open page shows after a resize to another width.
+pub struct Resized {
+    width: u32,
+    parts: BTreeMap<String, PartData>,
+    found: Vec<Found>,
+}
+
+impl Resized {
+    pub fn read(text: &str, width: u32) -> Result<Self, Unread> {
+        let page = page(text)?;
+        if page.width != width {
+            return Err(Unread::PageWidth(page.width));
+        }
+        let wide = page.overflow.into_iter().map(|one| Found {
+            part: one.part,
+            element: one.element,
+            way: one.way,
+            rule: Rule::Cut,
+            amount: one.pixels,
+        });
+        Ok(Self {
+            width,
+            parts: page.parts,
+            found: wide.chain(page.layout).collect(),
+        })
+    }
+
+    pub fn is_clean(&self) -> bool {
+        self.found.is_empty()
+    }
+}
+
+impl Capture {
+    /// A fault of another width counts for the screen of this capture.
+    pub fn add(&mut self, resized: Resized) -> Result<(), Unread> {
+        for (name, part) in resized.parts {
+            // A part that only another width shows has no digest, so no other page can prove it old.
+            let known = self.facts.measured.entry(name).or_insert(Part {
+                print: Print::OwnContent,
+                elements: BTreeSet::new(),
+            });
+            known.elements.extend(part.elements);
+        }
+        self.note_at(Some(resized.width), resized.found)
+    }
+
+    /// Adds the faults that the page showed in time. One that a moment before told already counts once.
+    pub(crate) fn note(&mut self, found: Vec<Found>) -> Result<(), Unread> {
+        self.note_at(None, found)
+    }
+
+    fn note_at(&mut self, width: Option<u32>, found: Vec<Found>) -> Result<(), Unread> {
+        for one in found {
+            let known = self.facts.measured.entry(one.part.clone()).or_insert(Part {
+                print: Print::OwnContent,
+                elements: BTreeSet::new(),
+            });
+            known.elements.insert(one.element.clone());
+            let finding = one.finding(width, &mut self.ways);
+            if !self.facts.findings.iter().any(|old| old.is_same(&finding)) {
+                self.facts.findings.push(finding);
+            }
+        }
+        let are_names = self
+            .facts
+            .measured
+            .iter()
+            .flat_map(|(name, part)| std::iter::once(name).chain(&part.elements))
+            .all(|name| is_name(name));
+        let are_ways = self.ways.values().all(|way| is_way(way));
+        (are_names && are_ways)
+            .then_some(())
+            .ok_or(Unread::ElementName)
+    }
 }
 
 #[derive(Deserialize)]
@@ -620,6 +798,37 @@ struct RequestData {
     mime_type: Option<String>,
     status: Option<u16>,
     error: Option<String>,
+    headers: Option<Value>,
+}
+
+impl RequestData {
+    /// Code that a router gets before anyone asks for its page.
+    fn is_prefetch(&self) -> bool {
+        let query = self.url.split_once('?').map_or("", |(_, query)| query);
+        let asked = self.headers.as_ref().and_then(Value::as_object);
+        query.split('&').any(|part| part.starts_with("_rsc="))
+            || asked.is_some_and(|all| {
+                all.iter().any(|(name, value)| {
+                    let name = name.to_ascii_lowercase();
+                    name == "next-router-prefetch"
+                        || name.ends_with("purpose") && value.as_str() == Some("prefetch")
+                })
+            })
+    }
+
+    /// A data request is one that a script makes for what the page shows.
+    fn is_data(&self) -> bool {
+        matches!(self.resource_type.as_str(), "Fetch" | "XHR") && !self.is_prefetch()
+    }
+
+    /// The browser asks for an icon by itself and gives such a request no kind.
+    fn is_icon(&self) -> bool {
+        let path = self.url.split(['?', '#']).next().unwrap_or_default();
+        self.resource_type == "Other"
+            && [".ico", ".png", ".svg", ".webp"]
+                .iter()
+                .any(|end| path.to_ascii_lowercase().ends_with(end))
+    }
 }
 
 fn by_way<'de, D: serde::Deserializer<'de>>(from: D) -> Result<BTreeMap<String, String>, D::Error> {
@@ -643,6 +852,8 @@ pub struct Asked<'a> {
     pub path: &'a str,
     pub state: Option<&'a str>,
     pub width: u32,
+    /// The page is opened after a sign-in.
+    pub is_signed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -664,10 +875,28 @@ pub(crate) fn place_key(part: &str, element: &str) -> String {
     format!("{part} {element}")
 }
 
-/// A way holds names of elements and numbers, and no text of the page.
+/// A way holds names of elements and numbers, or the address of a request, and no text of the page.
 pub(crate) fn is_way(text: &str) -> bool {
     let is_mark = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || " >:()*-".contains(c);
-    text.starts_with("body") && text.len() <= 4000 && text.chars().all(is_mark)
+    let is_element = text.starts_with("body") && text.chars().all(is_mark);
+    text.len() <= 4000 && (is_element || is_request(text))
+}
+
+/// A path of the app, or an address of another host. It has no query, which can hold a secret.
+fn is_request(text: &str) -> bool {
+    let path = match text.split_once("://") {
+        Some(("http" | "https", rest)) => {
+            let host = rest.split('/').next().unwrap_or_default();
+            let is_host = |c: char| c.is_ascii_alphanumeric() || "-.:[]".contains(c);
+            if host.is_empty() || !host.chars().all(is_host) {
+                return false;
+            }
+            rest.strip_prefix(host).unwrap_or_default()
+        }
+        Some(_) => return false,
+        None => text,
+    };
+    is_route(path) || path.is_empty() && text != path
 }
 
 fn page(text: &str) -> Result<PageData, Unread> {
@@ -706,7 +935,10 @@ pub fn capture(
         .map(|(name, part)| (name, part.into()))
         .collect();
     let mut findings = Vec::new();
-    let mut ways = BTreeMap::new();
+    let shown = told.into_iter().filter(|(_, address)| is_request(address));
+    let mut ways: BTreeMap<String, String> = shown
+        .map(|(digest, address)| (place_key(CONSOLE, &digest), address))
+        .collect();
     if page.places.len() != audit.0.len() {
         unread.insert(Unread::AnswerForm);
     }
@@ -715,13 +947,19 @@ pub fn capture(
             unread.insert(Unread::ElementIsGone);
             continue;
         };
+        if place.is_foreign {
+            continue;
+        }
         let Some(part) = measured.get_mut(&place.part) else {
             unread.insert(Unread::AnswerForm);
             continue;
         };
         part.elements.insert(place.element.clone());
         ways.insert(place_key(&place.part, &place.element), place.way);
-        findings.extend(measures.into_iter().map(|measure| Finding {
+        let decided = measures
+            .into_iter()
+            .filter_map(|one| one.decided(place.contrast));
+        findings.extend(decided.map(|measure| Finding {
             part: place.part.clone(),
             fault: measure.fault(place.element.clone()),
         }));
@@ -735,6 +973,9 @@ pub fn capture(
                 pixels: one.pixels,
             },
         });
+    }
+    for one in page.layout {
+        findings.push(one.finding(None, &mut ways));
     }
     let all: Vec<String> = errors.iter().map(|fault| format!("{fault:?}")).collect();
     measured.insert(
@@ -789,9 +1030,16 @@ fn visit_faults(asked: &Asked<'_>, page: &PageData) -> Vec<Unread> {
         status => return vec![Unread::PageStatus(status)],
     }
     let mut faults = Vec::new();
-    let is_path = without_end_slash(&page.path) == without_end_slash(asked.path);
-    if page.origin != asked.origin || !is_path {
+    // An app can add a hash by itself, so it counts only where the route has one.
+    let path = asked.path.split('#').next().unwrap_or_default();
+    let hash = asked.path.strip_prefix(path).unwrap_or_default();
+    let is_path = without_end_slash(&page.path) == without_end_slash(path);
+    let is_hash = hash.is_empty() || page.hash == hash;
+    if page.origin != asked.origin || !is_path || !is_hash {
         faults.push(Unread::PageMoved);
+    }
+    if page.is_canvas {
+        faults.push(Unread::CanvasApp);
     }
     if page.is_blank {
         faults.push(Unread::PageBlank);
@@ -804,6 +1052,7 @@ fn visit_faults(asked: &Asked<'_>, page: &PageData) -> Vec<Unread> {
 
 /// The page that an app shows for a missing page or a fault has the status in its own name, such as `/404`.
 fn is_error_page(path: &str, status: u16) -> bool {
+    let path = path.split(['?', '#']).next().unwrap_or_default();
     matches!(status, 404 | 500) && without_end_slash(path) == format!("/{status}")
 }
 
@@ -831,24 +1080,36 @@ fn error(text: &str, origin: &str) -> Fault {
     }
 }
 
-/// Each different request of the page that failed. The page itself ends a request without a status, so that is no fault.
+/// True when the page asked for data with a script, so it has a time before the data.
+pub(crate) fn asks_data(requests: &str) -> Result<bool, Unread> {
+    let told: RequestsData = data(requests)?;
+    Ok(told.requests.iter().any(RequestData::is_data))
+}
+
+/// Each different request of the page that failed, and its address by its digest. The page itself ends a request without a status, so that is no fault.
 fn requests(
     asked: &Asked<'_>,
     answer: &str,
-) -> Result<(BTreeSet<Fault>, BTreeSet<String>), Unread> {
+) -> Result<(BTreeSet<Fault>, BTreeMap<String, String>), Unread> {
     let origin = asked.origin;
     let told: RequestsData = data(answer)?;
-    let mut addresses = BTreeSet::new();
-    let failed = told.requests.into_iter().filter_map(|request| {
+    let mut addresses = BTreeMap::new();
+    let own = told.requests.into_iter().filter(|one| !one.is_prefetch());
+    let failed = own.filter_map(|request| {
         let kind = match request.resource_type.as_str() {
             "Script" => RequestKind::Script,
             "Stylesheet" => RequestKind::Stylesheet,
             "Image" => RequestKind::Image,
             "Font" => RequestKind::Font,
             "Document" => RequestKind::Page,
+            _ if request.is_icon() => RequestKind::Image,
             _ => RequestKind::Data,
         };
         let status = request.status.unwrap_or_default();
+        let kind = match (kind, status) {
+            (RequestKind::Data, 401) if !asked.is_signed => RequestKind::SignedOut,
+            _ => kind,
+        };
         // An app often answers with its start page when a file is missing.
         let is_page = matches!(kind, RequestKind::Script | RequestKind::Stylesheet)
             && request.mime_type.as_deref() == Some("text/html");
@@ -860,15 +1121,16 @@ fn requests(
         let is_own = matches!(kind, RequestKind::Page)
             && is_error_page(asked.path, status)
             && without_end_slash(&short_address(&request.url, origin))
-                == without_end_slash(asked.path);
+                == without_end_slash(&short_address(asked.path, origin));
         if is_own || status < 400 && !is_page && !is_lost {
             return None;
         }
         let address = short_address(&request.url, origin);
         let text = format!("{} {address} {kind:?} {status}", request.method);
-        addresses.insert(address);
+        let digest = sha256_hex(text.as_bytes());
+        addresses.insert(digest.clone(), address);
         Some(Fault::FailedRequest {
-            digest: sha256_hex(text.as_bytes()),
+            digest,
             kind,
             status,
         })
@@ -899,7 +1161,7 @@ fn short_address(address: &str, origin: &str) -> String {
 fn refused(
     origin: &str,
     all: &[RefusedData],
-    told: &BTreeSet<String>,
+    told: &BTreeMap<String, String>,
 ) -> Result<BTreeSet<Fault>, Unread> {
     let mut texts: BTreeMap<RequestKind, usize> = BTreeMap::new();
     let mut found = BTreeSet::new();
@@ -921,7 +1183,7 @@ fn refused(
             Some(("http" | "https", _)) => short_address(&one.address, origin),
             Some((other, _)) => other.to_owned(),
         };
-        if !told.contains(&place) {
+        if !told.values().any(|address| *address == place) {
             found.insert(Fault::FailedRequest {
                 digest: sha256_hex(format!("refused {place} {kind:?}").as_bytes()),
                 kind,

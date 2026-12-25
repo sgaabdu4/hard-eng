@@ -2,26 +2,31 @@ use crate::booking::{self, Hashing};
 use crate::forms::is_digest;
 use crate::screen::{
     CaptureFacts, Cause, Check, Facts, Fault, Finding, Judged, New, Refused, RequestKind, Screens,
-    is_route, judge,
+    Seen, by_fault, is_address, judge, split_address, width_list,
 };
 use crate::screen_browser::NoBrowser;
-use crate::screen_frame::{self, LEFT_OUT, Lost, Seen};
+use crate::screen_flow::{self, Driven, HOLD_SCRIPT};
+use crate::screen_frame::{self, LEFT_OUT, Lost};
+use crate::screen_layout;
+use crate::screen_layout::Rule;
 use crate::screen_moved::{Shapes, moved};
 use crate::screen_page::{
     self, AUDIT_TAGS, Answers, Asked, Audit, AuditParts, BLOCK_SCRIPT, Capture, LAST_TRY_SCRIPT,
-    LATE_VIEW, SAVED_SCRIPT, SETTLE_SCRIPT, Saved, Unread, VIEWS, capture, done, elements,
-    elements_script, is_filled, is_shown, is_still, is_waiting, look, look_script, place_key,
-    start_script,
+    LATE_VIEW, Resized, SAVED_SCRIPT, SETTLE_SCRIPT, Saved, Unread, VIEWS, asks_data, capture,
+    done, elements, elements_script, is_filled, is_shown, is_still, is_waiting, look, look_script,
+    place_key, resized_script, start_script,
 };
 use crate::screen_state::{BadState, Reader, Routes, SignIn, Step};
 use crate::screen_store::{Kept, KeptApp, Shown, Sources};
 use crate::store::{self, Store};
 use crate::tools;
 use crate::work::{CheckError, TempFolder, io, tool_command, unique_parts};
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -29,10 +34,11 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use url::{Host, Url};
 
-pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... --width <pixels> [--width <pixels>]... [--browser <file>] [--base-digest <64 hex> --head-digest <64 hex> [--steps-keep-data]]
+pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address> --route <path> [--route <path>]... [--width <pixels>]... [--browser <file>] [--base-digest <64 hex> --head-digest <64 hex> [--steps-keep-data]]
+  with no --width: 390, 768 and 1280, and the page is also resized to 320, 1920 and 2560
   --views: adds two views to each route, one while its data does not come and one after it failed
   --old: names each old fault too; with --from HEAD and a --route it lists all faults that a page has now
-  the digests: keep the captures of each app for the next run; --steps-keep-data: keep those of the states too, because no step changes data of the app
+  the digests: keep the captures of each app for the next run; --steps-keep-data: no step changes data of the app, so keep the captures of the states too and run their steps again to judge them in time
   after a --route: --state <name> with its steps: --click <element> | --hover <element> | --press <key> | --fill <element> <text>
   --see <element> after a --route: what each screen of it must show; as a step: wait until the page shows it
   --sign-in <name> <path> with its steps: signs in at that page before each page of --as <name>, and ends with a --see that only the signed-in view has; --as before each --route is for all of them, after one for that one, and --as none for no sign-in
@@ -69,6 +75,7 @@ const TIMER_TIME: Duration = Duration::from_millis(2500);
 const POLL_TIME: Duration = Duration::from_millis(100);
 const SETTINGS_FILE: &str = "settings.json";
 const START_FILE: &str = "start.js";
+const HOLD_FILE: &str = "hold.js";
 const WIDTHS: std::ops::RangeInclusive<u32> = 200..=4000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -123,7 +130,7 @@ impl fmt::Display for BadWord {
             ),
             BadWord::Route(at) => write!(
                 out,
-                "--route number {} must start with / and hold no query; write a special character as %XX",
+                "--route number {} must start with /; write a special character as %XX",
                 at + 1
             ),
             BadWord::Width(at) => write!(
@@ -206,6 +213,7 @@ pub struct Plan {
     routes: BTreeSet<String>,
     told: Routes,
     widths: BTreeSet<u32>,
+    has_ends: bool,
     browser: Option<PathBuf>,
     digests: Option<[String; 2]>,
     is_data_kept: bool,
@@ -323,7 +331,7 @@ impl Plan {
             ("--base", &base, true, true),
             ("--head", &head, true, true),
             ("--route", &routes, false, true),
-            ("--width", &widths, false, true),
+            ("--width", &widths, false, false),
             ("--browser", &browser, true, is_kept),
             ("--base-digest", &base_digest, true, is_kept),
             ("--head-digest", &head_digest, true, is_kept),
@@ -357,7 +365,7 @@ impl Plan {
             }
         }
         for (at, route) in routes.iter().enumerate() {
-            if !is_route(route) {
+            if !is_address(route) {
                 bad.push(BadWord::Route(at));
             }
         }
@@ -380,7 +388,12 @@ impl Plan {
                 head,
                 routes: routes.into_iter().map(String::from).collect(),
                 told: states,
-                widths: read,
+                has_ends: read.is_empty(),
+                widths: if read.is_empty() {
+                    screen_layout::WIDTHS.into()
+                } else {
+                    read
+                },
                 browser: browser.first().map(PathBuf::from),
                 digests: match (&base_digest[..], &head_digest[..]) {
                     ([base], [head]) => Some([base, head].map(|digest| (*digest).into())),
@@ -409,15 +422,27 @@ impl Plan {
 
 type MakeStep = fn(String) -> Step;
 
-/// The path of a route as a browser writes it.
+/// The path of a route as a browser writes it, with its query and its hash.
 fn browser_path(origin: &str, route: &str) -> String {
+    let (path, rest) = split_address(route);
     Url::parse(origin).map_or_else(
         |_| route.to_owned(),
         |mut url| {
-            url.set_path(route);
-            url.path().to_owned()
+            url.set_path(path);
+            format!("{}{rest}", url.path())
         },
     )
+}
+
+/// No server takes a connection at the address of the app.
+fn is_silent(origin: &str) -> bool {
+    let addresses = Url::parse(origin)
+        .ok()
+        .and_then(|url| url.socket_addrs(|| None).ok());
+    addresses.is_some_and(|all| {
+        all.iter()
+            .all(|one| TcpStream::connect_timeout(one, Duration::from_secs(1)).is_err())
+    })
 }
 
 /// The address with no slash at its end, and its port.
@@ -463,6 +488,10 @@ pub enum NoSignIn {
 pub enum Why {
     NoStart,
     NoAnswer,
+    /// Nothing listens at this address.
+    NoServer(String),
+    /// The words of the call, and the start of an answer that is no text.
+    NoText(String, String),
     /// A stop signal came first.
     Interrupted,
     NoBrowser(NoBrowser),
@@ -477,6 +506,12 @@ pub enum Why {
     Unread(Unread),
 }
 
+impl From<Unread> for Why {
+    fn from(unread: Unread) -> Self {
+        Why::Unread(unread)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct NotMeasured {
     pub app: App,
@@ -489,6 +524,12 @@ pub struct NotMeasured {
 impl fmt::Display for NotMeasured {
     fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
         let app = self.app.word();
+        if let Why::NoServer(origin) = &self.why {
+            return write!(
+                out,
+                "{app}: nothing listens at {origin}, so no page is measured; start this app first"
+            );
+        }
         let screen = screen_text(&self.route, self.state.as_deref(), self.width);
         write!(out, "{app} {screen}: ")?;
         match &self.why {
@@ -497,6 +538,11 @@ impl fmt::Display for NotMeasured {
                 out,
                 "the browser tool gave no answer in {} seconds",
                 CALL_TIME.as_secs()
+            ),
+            Why::NoServer(_) => Ok(()),
+            Why::NoText(call, start) => write!(
+                out,
+                "the browser tool answers {call} with bytes that are no text: {start}"
             ),
             Why::Interrupted => out.write_str("the run was stopped before this screen was measured"),
             Why::NoBrowser(fault) => fault.fmt(out),
@@ -562,6 +608,16 @@ struct Browser<'a> {
     session: String,
     /// The tool keeps its connection here, so that two runs share no browser and leave no file. It also holds the start script and empty settings, so that no settings of the user count.
     folder: TempFolder,
+    /// The open page holds its requests for data. The tool starts a new browser when its start scripts change.
+    holds: Cell<bool>,
+    app: App,
+    /// No step changes data of the app, so the steps of a state may run again to judge it in time.
+    keeps_data: bool,
+    /// The last sign-in ended on another origin, so a page behind it cannot be held.
+    signed_elsewhere: Cell<bool>,
+    /// What the passes in time left out, and if the last capture left out a part that another run could judge.
+    unchecked: RefCell<BTreeSet<String>>,
+    is_partial: Cell<bool>,
 }
 
 impl<'a> Browser<'a> {
@@ -571,6 +627,7 @@ impl<'a> Browser<'a> {
         at: usize,
         tool: &'a Path,
         program: Option<&'a Path>,
+        keeps_data: bool,
     ) -> Result<Self, CheckError> {
         let folder = connection_folder()?;
         fs::write(folder.path().join(SETTINGS_FILE), "{}").map_err(io)?;
@@ -580,6 +637,12 @@ impl<'a> Browser<'a> {
             program,
             session: format!("he-{}-{at}", app.word()),
             folder,
+            holds: Cell::new(false),
+            app,
+            keeps_data,
+            signed_elsewhere: Cell::new(false),
+            unchecked: RefCell::new(BTreeSet::new()),
+            is_partial: Cell::new(false),
         })
     }
 
@@ -587,6 +650,11 @@ impl<'a> Browser<'a> {
     fn call(&self, words: &[&str], input: &str) -> Result<String, Why> {
         let folder = self.tool.parent().ok_or(Why::NoStart)?;
         let mut command = tool_command(self.tool, folder);
+        let mut scripts = self.folder.path().join(START_FILE).into_os_string();
+        if self.holds.get() {
+            scripts.push(",");
+            scripts.push(self.folder.path().join(HOLD_FILE));
+        }
         command
             .env("AGENT_BROWSER_SOCKET_DIR", self.folder.path())
             .env("AGENT_BROWSER_NO_WEBMCP", "1")
@@ -594,10 +662,7 @@ impl<'a> Browser<'a> {
                 "AGENT_BROWSER_CONFIG",
                 self.folder.path().join(SETTINGS_FILE),
             )
-            .env(
-                "AGENT_BROWSER_INIT_SCRIPTS",
-                self.folder.path().join(START_FILE),
-            );
+            .env("AGENT_BROWSER_INIT_SCRIPTS", scripts);
         if let Some(program) = self.program {
             command.arg("--executable-path").arg(program);
         }
@@ -617,9 +682,9 @@ impl<'a> Browser<'a> {
         std::thread::spawn(move || stdin.write_all(input.as_bytes()));
         let (send, receive) = mpsc::channel();
         std::thread::spawn(move || {
-            let mut text = String::new();
-            let read = stdout.read_to_string(&mut text);
-            send.send(read.map(|_| text))
+            let mut bytes = Vec::new();
+            let read = stdout.read_to_end(&mut bytes);
+            send.send(read.map(|_| bytes))
         });
         // A stopped run still closes its browser.
         let is_close = words == ["close"];
@@ -644,8 +709,11 @@ impl<'a> Browser<'a> {
             std::thread::sleep(Duration::from_millis(1));
         }
         match answer {
-            Ok(Ok(text)) => Ok(text),
-            Ok(Err(_)) => Err(Why::Unread(Unread::AnswerForm)),
+            Ok(Ok(bytes)) => String::from_utf8(bytes).map_err(|error| {
+                let start: Vec<u8> = error.as_bytes().iter().copied().take(SHOWN_BYTES).collect();
+                Why::NoText(words.join(" "), start.escape_ascii().to_string())
+            }),
+            Ok(Err(_)) => Err(Why::NoAnswer),
             Err(why) => Err(why),
         }
     }
@@ -676,11 +744,29 @@ impl<'a> Browser<'a> {
         entry: Entry<'_>,
         dead: Option<usize>,
     ) -> Result<(), Why> {
+        self.open(asked, steps, entry, dead, false)
+    }
+
+    fn open(
+        &self,
+        asked: &Asked<'_>,
+        steps: &[Step],
+        entry: Entry<'_>,
+        dead: Option<usize>,
+        holds: bool,
+    ) -> Result<(), Why> {
         let width = asked.width.to_string();
         let address = format!("{}{}", asked.origin, asked.path);
         self.close();
         let start = start_script(asked.state, asked.path);
         fs::write(self.folder.path().join(START_FILE), start).map_err(|_| Why::NoStart)?;
+        self.holds.set(holds);
+        if holds {
+            // The sign-in asks for data too, so a page behind one holds nothing until the sign-in has ended.
+            let after = entry.sign_in.map_or("false", |_| "true");
+            let script = HOLD_SCRIPT.replace("AFTER_SIGN_IN", after);
+            fs::write(self.folder.path().join(HOLD_FILE), script).map_err(|_| Why::NoStart)?;
+        }
         let started = self.call(&["open", "about:blank"], "")?;
         done(&started).map_err(|why| match why {
             Unread::ToolFailed => Why::NoBrowser(NoBrowser::read(&started)),
@@ -691,10 +777,18 @@ impl<'a> Browser<'a> {
         self.act(&["set", "viewport", &width, PAGE_HEIGHT])?;
         if let Some(sign_in) = entry.sign_in {
             self.sign_in(asked.origin, sign_in)?;
+            if holds {
+                done(&self.eval("sessionStorage.setItem('hard-eng-hold', '')")?)?;
+            }
         }
         self.act(&["open", &address])?;
-        self.answered(entry)?;
-        self.see_all(entry)?;
+        // What the page must show can come with the data that is held.
+        if holds {
+            self.act(&["wait", "--load", "networkidle"])?;
+        } else {
+            self.answered(entry)?;
+            self.see_all(entry)?;
+        }
         for (at, step) in steps.iter().enumerate() {
             if dead == Some(at) {
                 done(&self.eval(BLOCK_SCRIPT)?).map_err(Why::Unread)?;
@@ -711,10 +805,22 @@ impl<'a> Browser<'a> {
         if asked.state == Some(LATE_VIEW) {
             done(&self.eval(LAST_TRY_SCRIPT)?).map_err(Why::Unread)?;
         }
+        if holds {
+            // A page that waits for its data may move for as long as it waits.
+            return Ok(());
+        }
         is_still(&self.eval(SETTLE_SCRIPT)?).map_err(Why::Unread)
     }
 
+    /// The page stops its late timers, so that it is read at one moment. What it is waited for can come with one.
+    fn free_timers(&self) -> Result<(), Why> {
+        done(&self.eval(FREE_SCRIPT)?).map_err(Why::Unread)
+    }
+
     fn see_all(&self, entry: Entry<'_>) -> Result<(), Why> {
+        if !entry.see.is_empty() {
+            self.free_timers()?;
+        }
         for element in entry.see {
             self.act(&["wait", element]).map_err(|why| match why {
                 Why::Unread(Unread::ToolFailed) => Why::NotShown(element.clone()),
@@ -811,12 +917,121 @@ impl<'a> Browser<'a> {
             errors: &errors,
             requests: &requests,
         };
-        capture(asked, audit, &answers)
-            .map(|capture| Capture {
+        let mut capture = capture(asked, audit, &answers)
+            .map_err(|all| all.into_iter().map(Why::Unread).collect::<Vec<_>>())?;
+        // A view stands for the page while its data is away, so only what it shows is judged.
+        if asked.state.is_some_and(screen_page::is_view) {
+            return Ok(Capture {
                 dead_look,
                 ..capture
-            })
-            .map_err(|all| all.into_iter().map(Why::Unread).collect())
+            });
+        }
+        let is_loaded = asks_data(&requests).map_err(|why| one(Why::Unread(why)))?;
+        self.add_in_time(asked, shown, is_loaded, &mut capture)
+            .map_err(one)?;
+        Ok(Capture {
+            dead_look,
+            ..capture
+        })
+    }
+
+    /// What only the open page at other widths, other media and other moments shows.
+    fn add_in_time(
+        &self,
+        asked: &Asked<'_>,
+        shown: &Shown<'_>,
+        is_loaded: bool,
+        capture: &mut Capture,
+    ) -> Result<(), Why> {
+        let (entry, steps) = (
+            Entry::of(shown),
+            shown.state.map_or(&[][..], |(_, all)| all),
+        );
+        let page = Flow {
+            browser: self,
+            asked,
+            entry,
+        };
+        let screen = screen_text(asked.route, asked.state, asked.width);
+        let may_step = steps.is_empty() || self.keeps_data;
+        let unchecked = |line: String| self.unchecked.borrow_mut().insert(line);
+        self.is_partial.set(false);
+        let mut found = screen_flow::reduced(&page)?;
+        for &width in shown.ends {
+            let end = Asked { width, ..*asked };
+            if !self.add_end(&end, steps, entry, may_step, capture)? {
+                unchecked(format!(
+                    "{screen}: not checked after a resize to {width} px: a fault shows there, and to read it on a new page the steps would run again"
+                ));
+            }
+        }
+        if !steps.is_empty() {
+            if may_step {
+                found.extend(screen_flow::stepped(&page, steps)?);
+            } else {
+                unchecked(format!(
+                    "{screen}: not checked: the steps were not judged in time, because they would run again and can change data of the app; --steps-keep-data says that no step does"
+                ));
+            }
+        } else if is_loaded {
+            if entry.sign_in.is_some() && self.signed_elsewhere.get() {
+                self.is_partial.set(true);
+                unchecked(format!(
+                    "{} {screen}: not checked: the loading view, because the sign-in ends on another origin, so the data requests of the page cannot be held",
+                    self.app.word()
+                ));
+            } else {
+                found.extend(screen_flow::loading(&page)?);
+            }
+        }
+        Ok(capture.note(found)?)
+    }
+
+    /// A resize costs far less than a load. A fault that it shows is read again on a fresh page, because a script can set a width at load. False when that would run steps that may not run again.
+    fn add_end(
+        &self,
+        end: &Asked<'_>,
+        steps: &[Step],
+        entry: Entry<'_>,
+        may_step: bool,
+        capture: &mut Capture,
+    ) -> Result<bool, Why> {
+        let width = end.width.to_string();
+        self.act(&["set", "viewport", &width, PAGE_HEIGHT])?;
+        is_still(&self.eval(SETTLE_SCRIPT)?).map_err(Why::Unread)?;
+        let read = || Resized::read(&self.eval(&resized_script())?, end.width).map_err(Why::Unread);
+        let mut found = read()?;
+        if !found.is_clean() {
+            if !may_step {
+                return Ok(false);
+            }
+            self.show(end, steps, entry, None)?;
+            found = read()?;
+        }
+        capture.add(found).map_err(Why::Unread)?;
+        Ok(true)
+    }
+}
+
+struct Flow<'a> {
+    browser: &'a Browser<'a>,
+    asked: &'a Asked<'a>,
+    entry: Entry<'a>,
+}
+
+impl Driven for Flow<'_> {
+    type Stop = Why;
+
+    fn open_held(&self) -> Result<(), Why> {
+        self.browser.open(self.asked, &[], self.entry, None, true)
+    }
+
+    fn call(&self, words: &[&str], input: &str) -> Result<String, Why> {
+        self.browser.call(words, input)
+    }
+
+    fn take_step(&self, step: &Step) -> Result<(), Why> {
+        self.browser.take_step(step)
     }
 }
 
@@ -839,6 +1054,9 @@ impl<'a> Entry<'a> {
 
 impl Browser<'_> {
     fn take_step(&self, step: &Step) -> Result<(), Why> {
+        if matches!(step, Step::See(_)) {
+            self.free_timers()?;
+        }
         match step.script() {
             Some(script) => is_filled(&self.eval(&script)?).map_err(Why::Unread),
             None => self.act(&step.words()),
@@ -872,6 +1090,7 @@ impl Browser<'_> {
         if is_there(self)? {
             return fault(NoSignIn::AlreadyShown);
         }
+        self.free_timers()?;
         for (at, step) in steps.iter().enumerate() {
             match self.take_step(step) {
                 Err(Why::Unread(Unread::ToolFailed)) => return fault(NoSignIn::Step(at + 1)),
@@ -882,12 +1101,14 @@ impl Browser<'_> {
             Err(Why::Unread(Unread::ToolFailed)) => Ok(false),
             seen => seen.map(|()| true),
         };
+        // A step can open another page.
+        self.free_timers()?;
         if !see_proof()? {
             return fault(NoSignIn::NoProof);
         }
         let start = Instant::now();
         let mut last = (before.digest.clone(), start);
-        loop {
+        let end = loop {
             let now = self.saved()?;
             if now.digest != last.0 {
                 last = (now.digest.clone(), Instant::now());
@@ -898,7 +1119,7 @@ impl Browser<'_> {
                 last.1 = Instant::now();
             }
             if is_saved && now.is_quiet && (is_late || last.1.elapsed() > QUIET_TIME) {
-                break;
+                break now.origin;
             }
             if is_late && !now.is_quiet {
                 return fault(NoSignIn::StillSaving);
@@ -909,10 +1130,11 @@ impl Browser<'_> {
                 if !see_proof()? {
                     return fault(NoSignIn::SavedNothing);
                 }
-                break;
+                break now.origin;
             }
             std::thread::sleep(POLL_TIME);
-        }
+        };
+        self.signed_elsewhere.set(end != origin);
         self.act(&["wait", "--load", "networkidle"])?;
         for words in [
             &["console", "--clear"][..],
@@ -998,6 +1220,24 @@ pub enum Stopped {
 }
 
 impl Stopped {
+    /// Each page of an app that does not run fails for that one reason, so it is told once, with the address.
+    fn without_server(self, plan: &Plan) -> Self {
+        let Self::NotMeasured(mut missed) = self else {
+            return self;
+        };
+        for (app, origin) in [(App::Base, &plan.base), (App::Head, &plan.head)] {
+            if !is_silent(origin) {
+                continue;
+            }
+            let mut is_told = false;
+            for one in missed.iter_mut().filter(|one| one.app == app) {
+                one.why = Why::NoServer(origin.clone());
+            }
+            missed.retain(|one| one.app != app || !std::mem::replace(&mut is_told, true));
+        }
+        Self::NotMeasured(missed)
+    }
+
     fn lines(&self) -> Vec<String> {
         match self {
             Stopped::NotMeasured(missed) => missed.iter().map(ToString::to_string).collect(),
@@ -1032,6 +1272,8 @@ pub struct Outcome {
     pub lost: Vec<Lost>,
     /// The new pages whose shared parts are not judged, for lack of pages beside them.
     pub uncompared: Vec<String>,
+    /// What the passes in time did not judge in either app.
+    unchecked: BTreeSet<String>,
 }
 
 impl Outcome {
@@ -1070,9 +1312,79 @@ impl Outcome {
 
 impl Outcome {
     pub fn new_lines(&self) -> Vec<String> {
-        let line = |new| new_line(new, |key| self.ways.get(key));
-        self.judged.new_findings().iter().map(line).collect()
+        let line = |(new, widths): (&New, _)| {
+            let line = new_line(new, |key| self.ways.get(key));
+            listed(line, &new.seen, &widths)
+        };
+        let all = by_fault(self.judged.new_findings(), |new| &new.seen);
+        all.into_iter().map(line).collect()
     }
+
+    /// What is told and does not block, also what was not checked.
+    pub fn told_lines(&self) -> Vec<String> {
+        let (unchecked, told): (Vec<&Seen>, Vec<&Seen>) = self
+            .judged
+            .told()
+            .iter()
+            .partition(|seen| seen.finding.is_unchecked());
+        let line = |(seen, widths): (&Seen, _)| {
+            let screen = screen_text(&seen.route, seen.state.as_deref(), seen.width);
+            let fault = fault_text(&seen.finding.fault);
+            listed(
+                format!("{screen}, {}: {fault}", seen.finding.part),
+                seen,
+                &widths,
+            )
+        };
+        let all = by_fault(told, |seen| seen);
+        let mut lines: Vec<String> = all
+            .into_iter()
+            .map(|(seen, widths)| line((seen, widths)))
+            .collect();
+        lines.extend(unchecked_line(&unchecked));
+        lines.extend(self.unchecked.iter().cloned());
+        lines
+    }
+}
+
+/// The line with each width that shows its fault in place of the width of one capture.
+fn listed(line: String, seen: &Seen, widths: &BTreeSet<u32>) -> String {
+    if widths.len() < 2 {
+        return line;
+    }
+    let one = screen_text(&seen.route, seen.state.as_deref(), seen.width);
+    let all = one.replace(
+        &format!(" at {} px", seen.width),
+        &format!(" at {} px", width_list(widths)),
+    );
+    line.replacen(&one, &all, 1)
+}
+
+/// One line for each text of which no one can tell the contrast.
+fn unchecked_line(all: &[&Seen]) -> Option<String> {
+    let mut screens: BTreeMap<(&str, Option<&str>), BTreeSet<u32>> = BTreeMap::new();
+    let mut texts = BTreeSet::new();
+    for seen in all {
+        let screen = (seen.route.as_str(), seen.state.as_deref());
+        screens.entry(screen).or_default().insert(seen.width);
+        texts.insert((screen, &seen.finding));
+    }
+    let named: Vec<String> = screens
+        .into_iter()
+        .map(|((route, state), widths)| {
+            let state = state
+                .map(|state| format!(" in state {state}"))
+                .unwrap_or_default();
+            format!("{route}{state} at {} px", width_list(&widths))
+        })
+        .collect();
+    (!texts.is_empty()).then(|| {
+        format!(
+            "contrast not checked for {} texts at {}",
+            texts.len(),
+            named.join("; ")
+        )
+    })
 }
 
 /// A screen by its route, its state and its width.
@@ -1089,6 +1401,7 @@ fn asked<'a>(origin: &'a str, path: &'a str, shown: &Shown<'a>) -> (Asked<'a>, &
         path,
         state: shown.state.map(|(name, _)| name),
         width: shown.width,
+        is_signed: shown.sign_in.is_some(),
     };
     (asked, shown.state.map_or(&[], |(_, steps)| steps))
 }
@@ -1109,7 +1422,8 @@ struct Taken {
     looks: BTreeMap<Place, String>,
     shapes: BTreeMap<Place, Shapes>,
     no_error_view: Vec<Place>,
-    shared: Seen,
+    shared: screen_frame::Seen,
+    unchecked: BTreeSet<String>,
     measured: usize,
     stored: usize,
 }
@@ -1200,6 +1514,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         changed,
         lost: screen_frame::lost(&base.shared, &head.shared),
         uncompared: screen_frame::uncompared(&base.shared, &head.shared),
+        unchecked: &base.unchecked | &head.unchecked,
     })
 }
 
@@ -1391,6 +1706,11 @@ fn take_app(
             width,
             sign_in: plan.told.sign_in(route),
             see: plan.told.see.get(route).map_or(&[], Vec::as_slice),
+            ends: if plan.has_ends {
+                screen_layout::ends(width)
+            } else {
+                &[]
+            },
         })
     });
     let (open, signed): (Vec<_>, Vec<_>) =
@@ -1403,7 +1723,7 @@ fn take_app(
                 app,
                 origin,
                 plan,
-                browser: Browser::new(app, at, tool, plan.browser.as_deref())?,
+                browser: Browser::new(app, at, tool, plan.browser.as_deref(), plan.is_data_kept)?,
                 kept: kept.map(|kept| kept.of(app)),
                 measured: 0,
                 stored: 0,
@@ -1468,6 +1788,10 @@ fn take_app(
     for (_, plain) in full {
         taken.keep(plain);
     }
+    taken.unchecked = takers
+        .iter()
+        .flat_map(|taker| taker.browser.unchecked.take())
+        .collect();
     taken.measured = takers.iter().map(|taker| taker.measured).sum();
     taken.stored = takers.iter().map(|taker| taker.stored).sum();
     Ok(taken)
@@ -1601,7 +1925,8 @@ impl Taker<'_> {
         if is_compared && measure()? != capture {
             return Err(vec![self.browser.unstable_screen(self.origin, shown)]);
         }
-        if let Some(kept) = kept {
+        // A capture from the store says nothing of a part that was left out, so such a one is not stored.
+        if let Some(kept) = kept.filter(|_| !self.browser.is_partial.get()) {
             kept.save(shown, is_proved, &capture);
         }
         self.measured += 1;
@@ -1635,6 +1960,18 @@ fn fault_text(fault: &Fault) -> String {
         Fault::TouchSpace { element, pixels } => {
             format!("{element} has {pixels} px of free space for a touch")
         }
+        Fault::Layout {
+            element,
+            rule,
+            amount,
+            resized,
+        } => {
+            let text = screen_layout::text(*rule, element, *amount);
+            match resized {
+                Some(width) => format!("{text} after a resize to {width} px"),
+                None => text,
+            }
+        }
         Fault::Undecided { element, check } => {
             let check = match check {
                 Check::Contrast => "contrast",
@@ -1655,6 +1992,7 @@ fn fault_text(fault: &Fault) -> String {
                 RequestKind::Font => "a font",
                 RequestKind::Page => "a page in a frame",
                 RequestKind::Data => "a request for data",
+                RequestKind::SignedOut => "a request for data of a page with no sign-in",
             };
             let result = match status {
                 0 => "is blocked, cannot be used or gets no answer".to_owned(),
@@ -1694,23 +2032,49 @@ fn element_of(finding: &Finding) -> Option<&str> {
         | Fault::Contrast { element, .. }
         | Fault::TouchSize { element, .. }
         | Fault::TouchSpace { element, .. }
-        | Fault::Undecided { element, .. } => Some(element),
-        Fault::ConsoleError { .. } | Fault::FailedRequest { .. } => None,
+        | Fault::Undecided { element, .. }
+        | Fault::Layout { element, .. } => Some(element),
+        Fault::FailedRequest { digest, .. } => Some(digest),
+        Fault::ConsoleError { .. } => None,
+    }
+}
+
+/// The measured faults whose own text does not say what would be enough.
+fn limit_text(fault: &Fault) -> Option<&'static str> {
+    match fault {
+        Fault::Contrast { .. } => Some("4.5, or 3 for large text"),
+        Fault::TouchSize { .. } | Fault::TouchSpace { .. } => Some("24 px"),
+        _ => None,
     }
 }
 
 fn new_line<'a>(new: &New, way: impl Fn(&str) -> Option<&'a String>) -> String {
     let (seen, part) = (&new.seen, &new.seen.finding.part);
     let state = seen.state.as_deref();
+    let limit = limit_text(&seen.finding.fault)
+        .map(|limit| format!("; the limit is {limit}"))
+        .unwrap_or_default();
+    let was = new
+        .was
+        .as_ref()
+        .map(|was| format!(": {}", fault_text(&was.fault)))
+        .unwrap_or_default();
     let way = element_of(&seen.finding)
         .and_then(|element| {
             let place = place_key(part, element);
             way(&way_key(&seen.route, state, seen.width, &place))
         })
-        .map(|way| format!("; find it with {way}"))
+        .map(|way| match seen.finding.fault {
+            Fault::FailedRequest { .. } => format!("; its address is {way}"),
+            Fault::Layout {
+                rule: Rule::LongFrame,
+                ..
+            } => format!("; its script is {way}"),
+            _ => format!("; find it with {way}"),
+        })
         .unwrap_or_default();
     format!(
-        "{}, {part}: {}; {}{way}",
+        "{}, {part}: {}{limit}; {}{was}{way}",
         screen_text(&seen.route, state, seen.width),
         fault_text(&seen.finding.fault),
         cause_text(new.cause)
@@ -1767,6 +2131,9 @@ fn fonts(places: &[PathBuf]) -> String {
 
 const TOOL: &str = "agent-browser";
 const BROWSER: &str = "chrome-headless-shell";
+const FREE_SCRIPT: &str = "window[Symbol.for('hard-eng')]?.freeTimers?.()";
+/// So much of an answer that is no text is shown.
+const SHOWN_BYTES: usize = 40;
 
 static GIVEN_UP: AtomicBool = AtomicBool::new(false);
 
@@ -1931,6 +2298,7 @@ pub(crate) fn measured(
     match ran {
         Ok(outcome) => report(&plan, &outcome, project),
         Err(stopped) => {
+            let stopped = stopped.without_server(&plan);
             for line in stopped.lines() {
                 eprintln!("hard-eng: {line}");
             }
@@ -1988,6 +2356,9 @@ fn report(plan: &Plan, outcome: &Outcome, project: &screen_frame::Project) -> Ex
     }
     if outcome.changed.is_empty() {
         println!("each screen looks the same as at the base");
+    }
+    for line in outcome.told_lines() {
+        println!("told: {line}");
     }
     for route in &outcome.uncompared {
         println!(

@@ -5,7 +5,7 @@
   const KINDS = { SCRIPT: "script", STYLE: "stylesheet", LINK: "stylesheet", IMG: "image", IMAGE: "image", INPUT: "image" };
   const POLICIES = { script: "script", style: "stylesheet", img: "image", font: "font" };
   const SOON_AFTER = 2000;
-  const kept = { objects: [], refused: [], open: 0, writes: 0, soon: new Set() };
+  const kept = { objects: [], refused: [], open: 0, writes: 0, soon: new Set(), unload: false };
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
   // A sign-in can be written to the database of the page long after its last request.
   const count = (target, ends) => {
@@ -52,6 +52,7 @@
   // The views of a page while its data does not come, or fails.
   const [view, at] = VIEW;
   if (view !== "" && location.pathname === at) {
+    kept.isView = true;
     const fails = view !== "data-waits";
     const later = window.setTimeout.bind(window);
     // A timer that the page sets after a failure can ask for the data again.
@@ -115,12 +116,14 @@
     mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
     return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
   };
+  // The cut can fall inside a letter of two units, and half a letter is no text that the browser tool passes on.
+  const cut = (value) => value.slice(0, LONG).toWellFormed();
   let left = MOST;
   const text = (value, depth = 0) => {
     left -= 1;
     if (value instanceof Error) return `${value.name}: ${value.message}`;
     if (typeof value === "function") return "function";
-    if (typeof value !== "object" || value === null) return typeof value === "string" ? JSON.stringify(value.slice(0, LONG)) : String(value);
+    if (typeof value !== "object" || value === null) return typeof value === "string" ? JSON.stringify(cut(value)) : String(value);
     if (value instanceof Node) return value.nodeName;
     if (depth === DEEP || left < 0) return "...";
     const inner = (name) => {
@@ -136,10 +139,10 @@
   const keep = (values) => {
     left = MOST;
     if (values.some(isPlain) && kept.objects.length < MOST)
-      kept.objects.push(values.map((value) => text(value)).join(" ").slice(0, LONG));
+      kept.objects.push(cut(values.map((value) => text(value)).join(" ")));
   };
   const refuse = (kind, address) => {
-    if (kept.refused.length < MOST) kept.refused.push({ kind, address: address.slice(0, LONG) });
+    if (kept.refused.length < MOST) kept.refused.push({ kind, address: cut(address) });
   };
   const addressOf = (element) => element.currentSrc || element.src || element.href;
   const failed = ({ target }) => {
@@ -153,6 +156,23 @@
     if (event.disposition !== "enforce" || !/^(inline$|https?:)/.test(event.blockedURI)) return;
     refuse(POLICIES[event.effectiveDirective.split("-")[0]] ?? "data", event.blockedURI);
   };
+  EventTarget.prototype.addEventListener = new Proxy(EventTarget.prototype.addEventListener, {
+    apply(target, owner, values) {
+      if (values[0] === "unload" && (owner === window || owner === undefined)) kept.unload = true;
+      return Reflect.apply(target, owner, values);
+    },
+  });
+  // Chrome no longer keeps this handler, so only the write tells of it.
+  const handler = Object.getOwnPropertyDescriptor(window, "onunload");
+  if (handler?.configurable) {
+    Object.defineProperty(window, "onunload", {
+      ...handler,
+      set(value) {
+        if (typeof value === "function") kept.unload = true;
+        handler.set.call(this, value);
+      },
+    });
+  }
   addEventListener("error", failed, { capture: true });
   addEventListener("securitypolicyviolation", forbidden, { capture: true });
   addEventListener("error", (event) => keep([event.error]));
@@ -164,4 +184,87 @@
       return Reflect.apply(target, owner, values);
     },
   });
+})();
+// A page timer or frame runs only for the first second of its chain, so the audit and its parts read one moment.
+(() => {
+  const HORIZON = 1000;
+  const FRAME = 16;
+  const timers = new Set();
+  const frames = new Set();
+  const { setTimeout: real, requestAnimationFrame: realFrame } = window;
+  let now = 0;
+  // While a sign-in runs, an element is awaited or a page tries its data again, each timer runs.
+  let isFree = window[Symbol.for("hard-eng")].isView === true;
+  const later = [];
+  // The scripts of the browser tool have no address, so their timers are left alone.
+  const isOfPage = () => new Error().stack.includes(`${location.protocol}//`);
+  const run = (at, callback, values) => {
+    const was = now;
+    now = at;
+    try {
+      callback(...values);
+    } finally {
+      now = was;
+    }
+  };
+  for (const name of ["setTimeout", "setInterval"]) {
+    const start = window[name];
+    window[name] = (callback, delay, ...values) => {
+      if (typeof callback !== "function" || !isOfPage()) return start.call(window, callback, delay, ...values);
+      const step = Math.max(Number(delay) || 0, 1);
+      let due = now + step;
+      const id = start.call(
+        window,
+        () => {
+          const at = due;
+          if (at > HORIZON && !isFree) {
+            if (name === "setTimeout") later.push(() => run(at, callback, values));
+            return;
+          }
+          if (name === "setInterval") due += step;
+          if (name === "setTimeout" || due > HORIZON) timers.delete(id);
+          run(at, callback, values);
+        },
+        delay,
+      );
+      if (due <= HORIZON) timers.add(id);
+      return id;
+    };
+  }
+  for (const [name, live] of [["clearTimeout", timers], ["clearInterval", timers], ["cancelAnimationFrame", frames]]) {
+    const stop = window[name];
+    window[name] = (id) => {
+      live.delete(id);
+      stop.call(window, id);
+    };
+  }
+  window.requestAnimationFrame = (callback) => {
+    if (!isOfPage()) return realFrame.call(window, callback);
+    const due = now + FRAME;
+    if (due > HORIZON && !isFree) {
+      later.push(() => window.requestAnimationFrame(callback));
+      return realFrame.call(window, () => {});
+    }
+    const id = realFrame.call(window, (time) => {
+      frames.delete(id);
+      run(due, callback, [time]);
+    });
+    frames.add(id);
+    return id;
+  };
+  window[Symbol.for("hard-eng")].freeTimers = () => {
+    isFree = true;
+    later.splice(0).forEach((next) => next());
+  };
+  window[Symbol.for("hard-eng")].timersDone = () => {
+    isFree = false;
+    return new Promise((done) => {
+      let left = 300;
+      const look = () => {
+        if (timers.size + frames.size === 0 || left-- === 0) done();
+        else real.call(window, look, 10);
+      };
+      look();
+    });
+  };
 })();
