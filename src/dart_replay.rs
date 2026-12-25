@@ -29,6 +29,16 @@ fn package_of(root: &Path, file: &str) -> Option<(PathBuf, String)> {
     Some((package.to_owned(), inside.to_owned()))
 }
 
+/// The folder of the package from the root, with a slash at its end, or nothing for the root itself.
+pub(crate) fn folder_of(root: &Path, file: &str) -> Option<String> {
+    let (package, _) = package_of(root, file)?;
+    let folder = package.strip_prefix(root).ok()?.to_str()?;
+    Some(match folder {
+        "" => String::new(),
+        folder => format!("{folder}/"),
+    })
+}
+
 /// A member of a workspace has its lock at the top of the workspace.
 fn lock_folder(top: &Path, package: &Path) -> PathBuf {
     let is_member = |folder: &Path| {

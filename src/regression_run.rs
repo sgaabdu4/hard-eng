@@ -310,6 +310,17 @@ pub(crate) fn run(
         None
     };
     let runners = Runners { root, bun, dart };
+    if asks.iter().all(|ask| ask.needs(Runner::Dart)) {
+        let copies = copies_for(root, head, asks)?;
+        let needs_part = |ask: &Ask| {
+            let folder = dart_replay::folder_of(root, &ask.head_file);
+            folder.is_some_and(|folder| copies.has_part_in(&folder))
+        };
+        // Each run without the part would only tell that the file does not compile.
+        if !asks.is_empty() && asks.iter().all(needs_part) {
+            return Ok(attempt(root, head, &runners, asks, Some(&copies))?.0);
+        }
+    }
     let (mut answers, unbuilt) = attempt(root, head, &runners, asks, None)?;
     let stopped: Vec<usize> = (0..answers.len())
         .filter(|at| answers.get(*at).is_some_and(did_not_start))
@@ -321,8 +332,7 @@ pub(crate) fn run(
         .iter()
         .filter_map(|at| asks.get(*at).cloned())
         .collect();
-    let commits = again.iter().map(|ask| ask.commit.as_str()).chain([head]);
-    let copies = Copies::read(root, &commits.collect())?;
+    let copies = copies_for(root, head, &again)?;
     if let Some(why) = &copies.none_because {
         for at in &stopped {
             if let Some(answer) = answers.get_mut(*at) {
@@ -340,6 +350,11 @@ pub(crate) fn run(
         }
     }
     Ok(answers)
+}
+
+fn copies_for(root: &Path, head: &str, asks: &[Ask]) -> Result<Copies, CheckError> {
+    let commits = asks.iter().map(|ask| ask.commit.as_str()).chain([head]);
+    Copies::read(root, &commits.collect())
 }
 
 fn has_failed(seen: &Seen) -> bool {

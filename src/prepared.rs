@@ -233,6 +233,17 @@ impl Copies {
         self.files.is_empty()
     }
 
+    /// Whether a made Dart file of the folder is a part of another one, which does not compile without it.
+    pub(crate) fn has_part_in(&self, folder: &str) -> bool {
+        let is_part = |bytes: &[u8]| {
+            let mut lines = bytes.split(|byte| *byte == b'\n');
+            lines.any(|line| line.starts_with(b"part of "))
+        };
+        self.files.iter().any(|(file, bytes)| {
+            file.ends_with(".dart") && file.starts_with(folder) && is_part(bytes)
+        })
+    }
+
     /// Each file with the digest of its bytes.
     pub(crate) fn digests(&self) -> Digests {
         let digest = |(file, bytes): (&String, &Vec<u8>)| (file.clone(), sha256_hex(bytes));
