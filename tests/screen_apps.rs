@@ -1186,7 +1186,7 @@ fn a_changed_screen_of_an_app_with_no_entry_stops_until_the_printed_entry_or_a_r
 
     project.commit(&[("web/style.css", ".box { width: 101px }\n")])?;
     let stopped = project.verify(&base, "a")?;
-    let what = "web/style.css changes a screen, and no entry of hard-eng.json starts this app";
+    let what = "web/style.css changes a screen of the app web, and no entry of hard-eng.json starts this app";
     stopped.says(1, &[], &[what, "1 failed: screens"]);
     let entry = stopped
         .err
@@ -1216,6 +1216,68 @@ fn a_changed_screen_of_an_app_with_no_entry_stops_until_the_printed_entry_or_a_r
     project
         .verify(&base, "a")?
         .says(1, &[], &["needs a reason of three words or more in none"]);
+    Ok(())
+}
+
+#[test]
+fn the_printed_entry_starts_each_kind_of_app_in_its_own_way_and_a_story_or_a_phone_app_gets_none()
+-> Tested {
+    let next = |config: &str| {
+        (
+            r#"{"dependencies": {"next": "16.0.0"}, "scripts": {"build": "next build"}}"#,
+            config.to_owned(),
+        )
+    };
+    let (manifest, export) = next("export default { output: \"export\" };\n");
+    let (_, plain) = next("export default {};\n");
+    let view = "import \"./a.css\";\nexport default 1;\n";
+    let router = r#"{"dependencies": {"@react-router/dev": "7.0.0", "vite": "7.0.0"}, "scripts": {"start": "react-router-serve build/server/index.js"}}"#;
+    let phone = r#"{"dependencies": {"expo": "54.0.0"}, "scripts": {"start": "expo start"}}"#;
+    let project = Project::new(
+        "sa-kinds",
+        &[
+            ("still/package.json", manifest),
+            ("still/next.config.mjs", &export),
+            ("still/app/page.tsx", view),
+            ("still/app/a.css", "a {}\n"),
+            ("live/package.json", manifest),
+            ("live/next.config.mjs", &plain),
+            ("live/app/page.tsx", view),
+            ("live/app/a.css", "a {}\n"),
+            ("router/package.json", router),
+            ("router/app/a.css", "a {}\n"),
+            ("phone/package.json", phone),
+            ("phone/a.css", "a {}\n"),
+            ("told/package.json", router),
+            ("told/a.stories.css", "a {}\n"),
+            ("told/tests/a.css", "a {}\n"),
+        ],
+    )?;
+    let base = project.head()?;
+    let new = "b {}\n";
+    project.commit(&[
+        ("still/app/a.css", new),
+        ("live/app/a.css", new),
+        ("router/app/a.css", new),
+        ("phone/a.css", new),
+        ("told/a.stories.css", new),
+        ("told/tests/a.css", new),
+    ])?;
+    let told = project.verify(&base, "a")?;
+    let line = "not judged by screens: hard-eng.json has no entry in screens.apps for the app";
+    told.says(
+        1,
+        &[],
+        &[
+            r#"{"app":"still","words":["--start","next dev --port {port}"]}"#,
+            r#"{"app":"live","words":["--build","bun run build","--start","next start --port {port}"]}"#,
+            r#"{"app":"router","words":["--start","bun run start","--route","/"]}"#,
+            &format!("{line} phone, "),
+            &format!("{line} told, "),
+        ],
+    );
+    assert!(!told.err.contains("changes a screen of the app phone"));
+    assert!(!told.err.contains("changes a screen of the app told"));
     Ok(())
 }
 

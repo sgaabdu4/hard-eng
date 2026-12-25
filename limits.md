@@ -339,6 +339,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - A kept capture of the base saves load and little time while the head is measured anew, because the two apps are measured side by side and a capture that is kept is taken two times.
 - With `--from`, after an app has failed or a signal has come, the command waits at most 10 seconds for the browsers to close.
 - The job `screens` starts only an app of the list `apps` of `screens` in `hard-eng.json`. A change that takes an entry away and draws nothing frees that app. An app whose pages the program cannot name stops only for a changed style or part inside its own folder: for one in a shared package `verify` prints a line. A React Native app and a plain HTML folder with no `package.json` get a line too.
+- An app of Create React App keeps its page in `public/`, so it gets neither the stop nor the line. A changed HTML file in the folder of a web app stops also when the build leaves it out, such as `docs/x.html`; the entry settles both.
 - The entry that `verify` prints is a first one. A page with an id in its address or behind a sign-in needs a `--route` with a real address or a `--sign-in`, and the next run names it.
 - An entry that a change adds for an app that the base already has is not tried before a page of that app changes. The base app gets the same words then. So a command that starts the app lands first, and the entry that names it after it.
 - The turn end does not ask for the job `screens`, because both apps start from commits and a turn can end with edits.
