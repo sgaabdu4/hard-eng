@@ -714,7 +714,8 @@ fn defines_test(text: &str) -> bool {
             || line
                 .strip_prefix("def ")
                 .is_some_and(|name| name.starts_with("test") || name.starts_with("runTest"))
-            || line.starts_with("class ") && line.contains("Test")
+            // A class with a parent can get its tests from there.
+            || line.starts_with("class ") && (line.contains("Test") || line.contains('('))
     })
 }
 
