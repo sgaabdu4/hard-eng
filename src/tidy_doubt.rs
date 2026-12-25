@@ -27,6 +27,8 @@ const DATA: [&str; 17] = [
 const MORE_DATA: [&str; 3] = ["realm", "safetensors", "symbols"];
 /// Private keys that have no ending, and settings of a shell that can hold them.
 const NAMES: [&[u8]; 5] = [b".envrc", b"id_dsa", b"id_ecdsa", b"id_ed25519", b"id_rsa"];
+/// What a database writes beside itself holds data too.
+const BESIDE: [&str; 3] = ["db-journal", "db-shm", "db-wal"];
 const SCRIPTS: [&str; 6] = ["cjs", "js", "mjs", "py", "sh", "ts"];
 /// The files of one build are written close together.
 const ONE_BUILD: Duration = Duration::from_secs(10);
@@ -105,6 +107,7 @@ pub(crate) fn is_personal(path: &Path) -> bool {
     let is_data = DATA
         .iter()
         .chain(&MORE_DATA)
+        .chain(&BESIDE)
         .any(|one| end == one.as_bytes())
         || end.starts_with(b"sqlite")
         || name.ends_with(b".sql.gz")

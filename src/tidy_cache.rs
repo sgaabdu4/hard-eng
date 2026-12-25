@@ -20,8 +20,8 @@ pub(crate) fn is_proved(tree: &Path, path: &Path) -> bool {
         .collect();
     let mut outer = tree.to_owned();
     for (at, part) in parts.iter().enumerate() {
-        let below = &parts[at + 1..];
-        let is_its = match (*part, below) {
+        let below: Vec<&str> = parts[at + 1..].iter().map(|one| store(one)).collect();
+        let is_its = match (*part, below.as_slice()) {
             (".mypy_cache", [version, name]) => {
                 is_version(version) && is_mypy_store(name) && has_tag(&outer.join(part))
             }
@@ -41,6 +41,14 @@ pub(crate) fn is_proved(tree: &Path, path: &Path) -> bool {
         outer.push(part);
     }
     false
+}
+
+/// The database that a file belongs to: a database writes some files beside itself.
+fn store(name: &str) -> &str {
+    ["-journal", "-shm", "-wal"]
+        .iter()
+        .find_map(|end| name.strip_suffix(end))
+        .unwrap_or(name)
 }
 
 /// `3.13`, as mypy names the folder of one Python version.
