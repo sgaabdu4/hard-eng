@@ -1973,6 +1973,91 @@ fn a_session_that_goes_to_a_branch_of_another_person_is_blocked_only_for_its_own
     blocks_own("under a later commit of the colleague")
 }
 
+/// The colleague commits a file with a fault on the branch and pushes it.
+fn more_of_theirs(theirs: &Path, name: &str) -> Tested {
+    let file = format!("packages/shared/src/{name}.ts");
+    write(theirs, &file, "export const   theirs = 1;\n")?;
+    git(theirs, &["add", "-A"])?;
+    git(theirs, &["commit", "-q", "-m", name])?;
+    git(theirs, &["push", "-q", "origin", "feat"])?;
+    Ok(())
+}
+
+#[test]
+fn a_pull_with_rebase_brings_no_work_of_the_session() -> Tested {
+    let (repo, theirs) = with_remote("hook-pull-rebase")?;
+    let root = &repo.root;
+    branch_of_theirs(&theirs)?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    git(root, &["fetch", "-q"])?;
+    git(root, &["switch", "-q", "feat"])?;
+    repo.append(MONEY, "\nexport const own = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "own"])?;
+    more_of_theirs(&theirs, "later")?;
+    git(root, &["pull", "-q", "--rebase"])?;
+    let reply = session.turn_end()?;
+    assert_eq!(reply["decision"], Value::Null, "{reply}");
+
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "mine"])?;
+    more_of_theirs(&theirs, "latest")?;
+    git(root, &["pull", "-q", "--rebase"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains("money.ts format"), "{reason}");
+    assert!(!reason.contains("late"), "{reason}");
+    Ok(())
+}
+
+#[test]
+fn own_work_that_the_host_merged_into_another_branch_still_blocks() -> Tested {
+    let (repo, theirs) = with_remote("hook-host-merge")?;
+    let root = &repo.root;
+    branch_of_theirs(&theirs)?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    git(root, &["switch", "-q", "-c", "mine"])?;
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "mine"])?;
+    git(root, &["push", "-q", "origin", "mine"])?;
+    git(&theirs, &["fetch", "-q"])?;
+    git(&theirs, &["merge", "-q", "-m", "merge", "origin/mine"])?;
+    git(&theirs, &["push", "-q", "origin", "feat"])?;
+    git(root, &["fetch", "-q"])?;
+    git(root, &["switch", "-q", "feat"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains("money.ts format"), "{reason}");
+    assert!(!reason.contains("theirs.ts"), "{reason}");
+    Ok(())
+}
+
+#[test]
+fn commits_are_judged_when_nothing_says_whose_they_are() -> Tested {
+    for case in ["resumed", "no reflogs", "emptied"] {
+        let name = format!("hook-unknown-{}", case.replace(' ', "-"));
+        let (repo, theirs) = with_remote(&name)?;
+        let root = &repo.root;
+        branch_of_theirs(&theirs)?;
+        let session = Session::new(Client::Claude, root, &repo.xdg);
+        session.start(if case == "resumed" {
+            "resume"
+        } else {
+            "startup"
+        })?;
+        if case == "no reflogs" {
+            git(root, &["config", "core.logAllRefUpdates", "false"])?;
+        }
+        git(root, &["fetch", "-q"])?;
+        git(root, &["switch", "-q", "feat"])?;
+        if case == "emptied" {
+            git(root, &["reflog", "expire", "--expire=now", "--all"])?;
+        }
+        let reason = session.blocked()?;
+        assert!(reason.contains("theirs.ts format"), "{case}: {reason}");
+    }
+    Ok(())
+}
+
 #[test]
 fn work_of_the_session_that_a_remote_branch_holds_still_blocks() -> Tested {
     let (repo, theirs) = with_remote("hook-own-on-remote")?;
@@ -2013,6 +2098,11 @@ fn work_of_the_session_that_a_remote_branch_holds_still_blocks() -> Tested {
     git(&helper, &["add", "-A"])?;
     git(&helper, &["commit", "-q", "-m", "help"])?;
     git(&helper, &["push", "-q", "origin", "help"])?;
+    // A second remote has it too, and no push went there.
+    let remote = repo.xdg.join("remote.git");
+    let remote = hard_eng::git::path_text(&remote)?;
+    git(root, &["remote", "add", "second", remote])?;
+    git(root, &["fetch", "-q", "second"])?;
     git(root, &["worktree", "remove", "--force", at])?;
     git(root, &["switch", "-q", "help"])?;
     let reason = session.blocked()?;
