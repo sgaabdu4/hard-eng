@@ -414,7 +414,9 @@ An option of the rule leaves out correct code where it can. These findings are l
 - No CI job carries a review. The records of the host jobs come from a run on the host, and a review runs on a developer machine, so an artifact of it would hold only what that machine says. A workflow that runs `decide` therefore sees `review-missing` for each change that is not small, and `proof-missing` for each regression row that was not run on that machine. Run `decide`, `merge` and `batch` on the machine that holds the review.
 - An open must-fix point is known by the branch that was reviewed and by its commits. When a head is rewritten and also gets another branch name, the point is not seen, and the head then counts as not reviewed. A small change can land that way.
 - `decide` does not know who wrote a review reply or who declined a point.
-- A change with no criteria file is not refused, also when it repairs a fault. The review has to ask for the test.
+- A small change with no criteria file is not refused, also when it repairs a fault. The review has to ask for the test.
+- `plan-missing` asks only that a criteria file is there and holds. It does not know if its rows speak of this change; the review reads that. It is a rule of `decide`, `merge` and `batch`: the merge button of the host does not ask for a plan.
+- The first pull request with the lock file of this program needs no plan, whatever else it holds.
 - A criteria file outside the folder of `--root` is not judged.
 - The small-change rule knows a sensitive file by its path only. A change of up to 20 lines in code for sign-in, permissions or payments counts as small, and so does a build or test setting in a source file whose name does not show it. A line can have any length.
 - An amended or rebased head, and a base branch that moved to a new commit, make each stored proof count no more, because the proof names both commits. The review still counts while the merge base and the tree stay the same.

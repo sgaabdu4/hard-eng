@@ -250,7 +250,7 @@ fn judge_in(
     Ok(judged)
 }
 
-fn says_the_same(before: &[u8], after: &[u8]) -> bool {
+pub(crate) fn says_the_same(before: &[u8], after: &[u8]) -> bool {
     let read = |bytes| serde_json::from_slice::<Value>(bytes).ok();
     read(before).is_some_and(|before| Some(before) == read(after))
 }

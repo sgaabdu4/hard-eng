@@ -132,9 +132,16 @@ impl Answer {
     }
 }
 
+/// A plan at the top of the repository, with a row that asks for no run.
+fn planned(repo: &Repo) -> Result<(), Box<dyn Error>> {
+    let row = json!({"kind": "test", "file": "packages/shared/src/text.test.ts", "test": "a title becomes a slug"});
+    write_all(repo, &[("features/more/criteria.json", &criteria(&row))])
+}
+
 /// A pull request that adds a source file, so it needs a review.
 fn unread(name: &str) -> Result<Case, Box<dyn Error>> {
     let case = case_from(repo(name, false)?, "", |repo| {
+        planned(repo)?;
         Ok(fs::write(
             repo.root.join("packages/shared/src/more.ts"),
             "export const more = 1;\n",
@@ -1452,6 +1459,7 @@ fn a_wait_ends_when_its_time_is_over_and_asks_for_no_jobs_of_an_unfinished_run()
 #[test]
 fn analyzer_report_is_required_by_the_merge_decision() -> Result<(), Box<dyn Error>> {
     let case = case_from(repo("analyzer-decision", false)?, "app", |repo| {
+        planned(repo)?;
         fs::create_dir_all(repo.root.join("app/lib"))?;
         fs::write(repo.root.join("app/pubspec.yaml"), "name: app\n")?;
         fs::write(repo.root.join("app/lib/app.dart"), "int value = 1;\n")?;
@@ -1602,6 +1610,9 @@ fn a_clean_review_counts_after_a_rebase_that_changes_no_line_of_it() -> Result<(
         let from = case.repo.base.clone();
         git(&root, &["checkout", "-q", "--detach", &from])?;
         fs::write(root.join(file), "export const other = 1;\n")?;
+        if file.ends_with("more.ts") {
+            planned(&case.repo)?;
+        }
         git(&root, &["add", "-A"])?;
         git(&root, &["commit", "-q", "-m", "another landing"])?;
         case.repo.base = git(&root, &["rev-parse", "HEAD"])?;
@@ -2320,6 +2331,7 @@ fn a_review_of_a_part_of_the_change_does_not_count() -> Result<(), Box<dyn Error
 #[test]
 fn a_change_that_no_check_job_judges_needs_its_review_too() -> Result<(), Box<dyn Error>> {
     let case = case_from(moved_repo("decide-outside-unread")?, "project", |repo| {
+        planned(repo)?;
         write_all(repo, &[("tool.ts", "export {};\n")])
     })?;
     assert!(case.jobs.is_empty(), "{:?}", case.jobs);
@@ -2688,7 +2700,7 @@ fn a_proof_that_a_change_takes_away_is_named_in_the_answer() -> Result<(), Box<d
     let without_test = |repo: &Repo| {
         let path = repo.root.join(LANDED_TEST);
         let text = fs::read_to_string(&path)?;
-        let text = text.replace("test(\"is landed\", () => {});\n", "");
+        let text = text.replace("is landed", "is another");
         Ok::<_, Box<dyn Error>>(fs::write(path, text)?)
     };
     let older = "features/older/criteria.json";
@@ -2888,6 +2900,7 @@ const EVAL: &str = r#"{"schema_version":1,"feature":"prices","model":"a","files"
 fn with_eval(name: &str, measured: bool) -> Result<Case, Box<dyn Error>> {
     let case = case_from(repo(name, false)?, "", |repo| {
         repo.append("packages/shared/src/money.ts", ADDITION)?;
+        planned(repo)?;
         write_all(repo, &[("evals/prices/hard-eng-eval.json", EVAL)])?;
         if !measured {
             return Ok(());
@@ -3318,6 +3331,7 @@ fn more_code(repo: &Repo) -> Result<(), Box<dyn Error>> {
             ("packages/shared/src/gone.ts", &"// line\n".repeat(60)),
             ("packages/shared/src/gone.test.ts", "// a test\n"),
             ("packages/shared/messages/en.json", "{ \"a\": \"b\" }\n"),
+            ("packages/shared/messages/run.sh", "echo a\n"),
         ],
     )
 }
@@ -3342,8 +3356,8 @@ fn a_big_change_with_no_plan_is_refused_and_says_what_makes_it_big() -> Result<(
         ),
         (
             "test-line",
-            |repo| write_all(repo, &[("packages/shared/src/gone.test.ts", "// other\n")]),
-            "it removes a line of the test file",
+            |repo| write_all(repo, &[("packages/shared/src/gone.test.ts", "")]),
+            "it makes the test file packages/shared/src/gone.test.ts shorter",
         ),
         (
             "moved",
@@ -3375,9 +3389,12 @@ fn a_big_change_with_no_plan_is_refused_and_says_what_makes_it_big() -> Result<(
 
 #[test]
 fn usual_work_that_is_not_big_needs_no_plan() -> Result<(), Box<dyn Error>> {
-    let cases: [(&str, Change); 6] = [
+    let cases: [(&str, Change); 7] = [
         ("tested", |repo| {
             repo.append(MONEY, "// more\n")?;
+            repo.edit("packages/shared/src/gone.test.ts", |text| {
+                text.replace("a test", "another test")
+            })?;
             let test = "// a line of a test\n".repeat(60);
             write_all(
                 repo,
@@ -3392,6 +3409,9 @@ fn usual_work_that_is_not_big_needs_no_plan() -> Result<(), Box<dyn Error>> {
             fs::remove_file(repo.root.join("packages/shared/src/gone.ts"))?;
             fs::remove_file(repo.root.join("packages/shared/src/gone.test.ts"))?;
             repo.append(MONEY, "// more\n")
+        }),
+        ("script", |repo| {
+            write_all(repo, &[("packages/shared/messages/run.sh", "echo b\n")])
         }),
         ("words", |repo| {
             write_all(
