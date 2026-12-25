@@ -175,6 +175,7 @@ pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
 /// The tree of a script when each bare `&` in the text or in an attribute of its JSX is another byte, and none when it has another error.
 pub(crate) fn without_ands(parser: &mut Parser, mut bytes: Vec<u8>) -> Option<Tree> {
     let mut tree = parser.parse(&bytes, None)?;
+    let mut changed = Vec::new();
     for _ in 0..MOST_ROUNDS {
         let errors = errors(&tree);
         let is_and = |at: &usize| bytes.get(*at) == Some(&b'&');
@@ -193,6 +194,7 @@ pub(crate) fn without_ands(parser: &mut Parser, mut bytes: Vec<u8>) -> Option<Tr
         if found.is_empty() {
             break;
         }
+        changed.extend(found.iter().copied());
         for at in found {
             if let Some(byte) = bytes.get_mut(at) {
                 *byte = b'_';
@@ -200,7 +202,20 @@ pub(crate) fn without_ands(parser: &mut Parser, mut bytes: Vec<u8>) -> Option<Tr
         }
         tree = parser.parse(&bytes, None)?;
     }
-    (!tree.root_node().has_error()).then_some(tree)
+    // In code the other byte would join an operator with the name behind it and hide a call.
+    let is_text = |at: &usize| {
+        let mut node = tree.root_node().descendant_for_byte_range(*at, at + 1);
+        while let Some(one) = node {
+            match one.kind() {
+                "jsx_text" | "jsx_attribute" => return true,
+                "jsx_expression" => return false,
+                _ => node = one.parent(),
+            }
+        }
+        false
+    };
+    let is_right = !tree.root_node().has_error() && changed.iter().all(is_text);
+    is_right.then_some(tree)
 }
 
 /// A name of the same length stands for each `import("…")`. It is right as a value and as the start of a type.
