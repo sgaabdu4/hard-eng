@@ -106,7 +106,7 @@ pub(crate) fn criteria_fault(fault: &criteria::Fault) -> String {
 /// The numbers that `check` and `verify` judge with, so the work can keep them from its start.
 pub(crate) fn limits() -> String {
     format!(
-        "limits for JavaScript and TypeScript: A function that is new or became more complex, with more than {MOST_BRANCHES} branches or a cognitive complexity above {MOST_COGNITIVE}, does not pass hard-eng check. A function does not pass hard-eng verify when complexity² × untested³ + complexity reaches {LIMIT}, where untested is the part of its lines that no test runs."
+        "limits for JavaScript and TypeScript: A function that is new or became more complex, with more than {MOST_BRANCHES} branches or a cognitive complexity above {MOST_COGNITIVE}, does not pass hard-eng check. A function that the change writes or changes does not pass hard-eng verify when branches² × untested³ + branches reaches {LIMIT}, where untested is the part of its lines that no test runs."
     )
 }
 

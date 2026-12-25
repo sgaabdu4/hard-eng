@@ -1747,7 +1747,7 @@ fn a_plan_in_form_names_the_limits_for_code_before_the_work() -> Tested {
     let project = Project::new("plan-limits")?;
     project.write(&[(CRITERIA, &criteria(&[total_row()]))])?;
     let limits = "A function that is new or became more complex, with more than 20 branches or a cognitive complexity above 15, does not pass hard-eng check.";
-    let risk = "does not pass hard-eng verify when complexity² × untested³ + complexity reaches 30";
+    let risk = "does not pass hard-eng verify when branches² × untested³ + branches reaches 30";
     let told = project.plan("plan")?;
     told.says(0, &["in form", limits, risk]);
     project.write(&[(CRITERIA, &criteria(&[]))])?;
