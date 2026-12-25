@@ -771,7 +771,9 @@ fn no_change_stops_after_preparation_and_counts_nothing() -> Fine {
         let out = repo.run_with_env(host, &[("PATH", &path)])?;
         let calls = fs::read_to_string(&log)?;
         // One of them asks for texts that are only staged, which can hold a secret.
-        assert_eq!(calls.lines().count(), 7, "{calls}");
+        // `check` also reads the messages of the new commits.
+        let wanted = if host == "check" { 8 } else { 7 };
+        assert_eq!(calls.lines().count(), wanted, "{calls}");
         assert!(!repo.records.exists());
         assert_eq!(last(&out, 0, true), EMPTY);
     }
