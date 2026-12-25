@@ -15,11 +15,12 @@ sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng   # gets the pro
 git fetch origin && git remote set-head origin --auto             # Git then knows the default branch
 /tmp/hard-eng-first/hard-eng install                              # writes .he/, the hooks, the workflow and a block in AGENTS.md
 .he/hard-eng tools install                                        # gets the pinned tools, about a minute
+git switch -c hard-eng                                            # the default branch changes only through a pull request
 git add -A && git commit -m "Hard Eng"
 .he/hard-eng setup                                                # once: makes the project fit for the checks, and commits that
 .he/hard-eng check --base main                                    # format, lint, types, rules: no test
 .he/hard-eng verify --base main                                   # the tests that the change reaches
-git push -u origin HEAD                                           # the push hook asks for both proofs
+git push -u origin HEAD                                           # the push hook asks for both proofs, then open a pull request
 ```
 
 `main` stands for the base branch of the project. Each command names its next step when something is missing. Then open a pull request: its checks `stage`, `check` and `verify` come from the workflow. A project with findings from before writes them down one time ([Old findings](#old-findings)), so that only new ones stop a change. Where this file writes `hard-eng <command>`, start it as `.he/hard-eng <command>`.
@@ -1483,7 +1484,7 @@ In a clone with a remote whose pre-push hook does not run `hard-eng`, the progra
 - a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;
 - a part that the grammar cannot read, when it holds `git`, `gh` or `glab` and after it a word that one of these refusals can follow from.
 
-When the same text gives the values of a variable, or of `"$@"` and `$1` to `$9` in a function, as plain text, the guard judges the command with the words that the shell would build, once for each combination of these values, and refuses it when one combination is refused. Another value counts as built at run time. A list in braces, such as `src/{a,b}`, gives the words that the shell makes of it. A list in braces, such as `src/{a,b}`, gives the words that the shell makes of it.
+When the same text gives the values of a variable, or of `"$@"` and `$1` to `$9` in a function, as plain text, the guard judges the command with the words that the shell would build, once for each combination of these values, and refuses it when one combination is refused. Another value counts as built at run time. A list in braces, such as `src/{a,b}`, gives the words that the shell makes of it.
 
 The guard stops a mistake, not a person who wants to get past it: see [limits.md](limits.md). The branch rules of the host are the boundary.
 
