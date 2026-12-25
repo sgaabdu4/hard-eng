@@ -15,6 +15,18 @@ const OPTIONS: [&str; 4] = ["--retry", "--retries", "--reruns", "--force-reruns"
 /// The words of a function that a test runner has and that takes no options of a test.
 const TAKES_NO_OPTIONS: [&str; 5] = ["extend", "use", "each", "for", "step"];
 const XCODE: [&str; 2] = ["retryonfailure", "-retry-tests-on-failure"];
+const DART_TESTS: [&str; 7] = [
+    "test",
+    "group",
+    "testWidgets",
+    "testGoldens",
+    "goldenTest",
+    "patrolTest",
+    "patrolWidgetTest",
+];
+const TEST_FOLDERS: [&str; 6] = ["test", "tests", "__tests__", "spec", "e2e", "cypress"];
+/// These try a web address again, not a test.
+const FETCHERS: [&str; 2] = ["curl", "wget"];
 const PYTEST_TABLES: [&str; 4] = [
     "[tool.pytest.ini_options]",
     "[tool.pytest]",
@@ -53,6 +65,7 @@ fn kind_of(path: &str) -> Option<Kind> {
         _ if matches!(end, "xctestplan" | "xcscheme") => Kind::Xcode,
         _ if crate::tsc::is_source(path) && is_settings => Kind::ScriptSettings,
         _ if verify::is_test_file(path) => Kind::ScriptTest,
+        _ if crate::tsc::is_source(path) && is_in_test_folder(path) => Kind::ScriptTest,
         _ if name.ends_with("_test.dart") => Kind::DartTest,
         _ if end == "py"
             && (name == "conftest.py"
@@ -63,6 +76,18 @@ fn kind_of(path: &str) -> Option<Kind> {
         }
         _ => return None,
     })
+}
+
+fn is_in_test_folder(path: &str) -> bool {
+    let mut folders = path.split('/').rev().skip(1);
+    folders.any(|folder| TEST_FOLDERS.contains(&folder))
+}
+
+/// The word of a runner, or its file: `./node_modules/.bin/jest`. A web address can end in the same word.
+fn is_runner(word: &str) -> bool {
+    let (folder, name) = word.rsplit_once('/').unwrap_or(("", word));
+    let is_file = folder.is_empty() || folder.ends_with(".bin") || folder.starts_with('.');
+    is_file && RUNNERS.contains(&name)
 }
 
 pub(crate) fn added<'l>(root: &Path, lines: &'l [AddedLine]) -> Vec<&'l AddedLine> {
@@ -159,10 +184,11 @@ fn words(text: &str) -> impl Iterator<Item = (&str, &str)> {
 fn has_option(line: &str) -> bool {
     let is_listed = |option: &str| line.contains(&format!("\"{option}"));
     line.split(['|', ';', '&']).any(|command| {
-        let mut is_runner = false;
+        let mut runs_tests = false;
+        let is_fetch = words(command).any(|(word, _)| FETCHERS.contains(&word));
         words(command).any(|(word, value)| {
-            is_runner |= RUNNERS.contains(&word.rsplit('/').next().unwrap_or(word));
-            OPTIONS.contains(&word) && is_on(value) && (is_runner || is_listed(word))
+            runs_tests |= !is_fetch && is_runner(word);
+            OPTIONS.contains(&word) && is_on(value) && (runs_tests || is_listed(word))
         })
     })
 }
@@ -212,8 +238,9 @@ fn is_dart_retry(code: Code<'_>, node: Node<'_>) -> bool {
                 let called = call.and_then(|call| field(call, "function"));
                 called.is_some_and(|called| {
                     let word = code.said(called).split('<').next().unwrap_or_default();
-                    let word = word.rsplit('.').next().unwrap_or(word);
-                    word == "group" || word.starts_with("test") || word.ends_with("Test")
+                    let (library, word) = word.split_once('.').unwrap_or(("", word));
+                    let is_library = || code.text.contains(&format!(" as {library};"));
+                    DART_TESTS.contains(&word) && (library.is_empty() || is_library())
                 })
             };
             is_set(said, "retry") && is_of_test()
