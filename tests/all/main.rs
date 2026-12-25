@@ -52,6 +52,8 @@ mod dart_report;
 mod dart_run;
 #[path = "../dart_store.rs"]
 mod dart_store;
+#[path = "../dart_together.rs"]
+mod dart_together;
 #[path = "../dead_code.rs"]
 mod dead_code;
 #[path = "../debt.rs"]

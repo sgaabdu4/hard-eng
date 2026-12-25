@@ -760,7 +760,12 @@ const DART_OUTPUT: [(&str, &[&str]); 2] = [
     (".dart_tool", &["dartdev", "hooks_runner", "pub", "test"]),
     (
         "build",
-        &["native_assets", "test_cache", "unit_test_assets"],
+        &[
+            "isolate_spawning_tester",
+            "native_assets",
+            "test_cache",
+            "unit_test_assets",
+        ],
     ),
 ];
 

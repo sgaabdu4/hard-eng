@@ -7,6 +7,7 @@ use crate::graph;
 use crate::work::CheckError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use yaml_serde::Value;
 
 type Dirs = BTreeSet<String>;
@@ -77,13 +78,16 @@ impl Names {
     }
 
     /// The one folder behind each name, or none when two packages share one or a package has none.
-    pub(super) fn single(&self, packages: &Dirs) -> Option<BTreeMap<String, String>> {
-        let one = |(name, dirs): (&String, &Dirs)| match dirs.first() {
-            Some(dir) if dirs.len() == 1 => Some((name.clone(), dir.clone())),
-            _ => None,
-        };
-        let found: BTreeMap<_, _> = self.own.iter().map(one).collect::<Option<_>>()?;
-        (found.len() == packages.len()).then_some(found)
+    pub(super) fn single(&self, packages: &Dirs) -> Option<&BTreeMap<String, Dirs>> {
+        (self.own.len() == packages.len())
+            .then(|| self.every(packages))
+            .flatten()
+    }
+
+    /// The folders behind each name, or none when a package has no name.
+    pub(super) fn every(&self, packages: &Dirs) -> Option<&BTreeMap<String, Dirs>> {
+        let named: usize = self.own.values().map(BTreeSet::len).sum();
+        (named == packages.len()).then_some(&self.own)
     }
 
     /// True for a package outside the project that uses one of the project.
@@ -145,7 +149,7 @@ fn named(
 /// The packages of the project by their name, with what the manifest of each one needs.
 #[derive(Default)]
 pub(super) struct Manifests {
-    pub(super) names: Names,
+    pub(super) names: Arc<Names>,
     needs: BTreeMap<String, BTreeSet<String>>,
 }
 
@@ -161,7 +165,7 @@ impl Manifests {
             all.insert(dir.clone(), needs);
         }
         Ok(Self {
-            names: Names::read(root, packages, own),
+            names: Arc::new(Names::read(root, packages, own)),
             needs: all,
         })
     }

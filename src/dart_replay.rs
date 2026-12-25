@@ -162,6 +162,7 @@ pub(crate) fn run_file(
         files: &[inside],
         workers: 1,
         coverage: false,
+        together: false,
     };
     let ran = dart_test::run(&start, |mut command| {
         command.env("TMPDIR", &own);

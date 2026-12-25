@@ -11,6 +11,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use url::Url;
 
+pub(crate) mod together;
+
 const KINDS: [&str; 10] = [
     "start",
     "allSuites",
@@ -47,6 +49,8 @@ pub struct Start<'a> {
     pub files: &'a [String],
     pub workers: u64,
     pub coverage: bool,
+    /// Flutter runs all files in one process, each one in an engine of its own. It writes no coverage then.
+    pub together: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +103,7 @@ fn command(start: &Start<'_>, report: &Path, lcov: &Path) -> Command {
         command.args(["--no-version-check", "test", "--no-pub"]);
         command.arg("--machine");
         command.args(start.coverage.then_some("--coverage"));
+        command.args(start.together.then_some(together::FLAG));
     } else {
         command.args(["test", "--reporter=expanded"]);
         command.arg(joined("--file-reporter=json:", report));
@@ -205,6 +210,17 @@ pub fn read(
     code: Option<i32>,
     needed: &BTreeSet<String>,
 ) -> Report {
+    read_beside(root, folder, report, code, (needed, &BTreeSet::new()))
+}
+
+/// As `read`, but nothing that the report says about the second files counts.
+pub(crate) fn read_beside(
+    root: &Path,
+    folder: &str,
+    report: (&[u8], Lines),
+    code: Option<i32>,
+    (needed, aside): (&BTreeSet<String>, &BTreeSet<String>),
+) -> Report {
     let mut tally = Tally::default();
     let outcome = Run::parse(report.0, report.1)
         .and_then(|run| {
@@ -212,7 +228,7 @@ pub fn read(
                 dir: root.join(folder),
                 folder,
             };
-            judge(&run, &package, code, needed, &mut tally)
+            judge(&run, &package, code, (needed, aside), &mut tally)
         })
         .unwrap_or_else(Outcome::Invalid);
     Report { tally, outcome }
@@ -606,7 +622,7 @@ fn judge(
     run: &Run,
     package: &Package<'_>,
     code: Option<i32>,
-    needed: &BTreeSet<String>,
+    (needed, aside): (&BTreeSet<String>, &BTreeSet<String>),
     tally: &mut Tally,
 ) -> Result<Outcome, String> {
     let mut suites = BTreeMap::new();
@@ -614,6 +630,7 @@ fn judge(
         suites.insert(*id, package.suite(path)?);
     }
     let mut unloaded = None;
+    let mut fails_aside = false;
     let mut disagreed = None;
     let mut seen = BTreeSet::new();
     let mut ran: BTreeMap<u64, usize> = BTreeMap::new();
@@ -623,6 +640,10 @@ fn judge(
             continue;
         };
         let verdict = entry.late.unwrap_or(end.result);
+        if aside.contains(suite) {
+            fails_aside |= verdict != Verdict::Success;
+            continue;
+        }
         let case = package.case(&entry.test, suite);
         let error = entry.error.as_deref();
         if entry.test.group_ids.is_empty()
@@ -683,10 +704,10 @@ fn judge(
         return Err(why);
     }
     let broken = !tally.failed.is_empty() || !tally.errored.is_empty();
-    if success && broken {
+    if success && (broken || fails_aside) {
         return Err("the done event says success and a test failed".into());
     }
-    if !success && !broken {
+    if !success && !broken && !fails_aside {
         return Err("the done event says the run failed and no test failed".into());
     }
     if tally.passed.is_empty() && tally.skipped.is_empty() && !broken {
@@ -696,7 +717,11 @@ fn judge(
         return Err(format!("{file} has no test case in the report"));
     }
     if !broken {
-        for group in run.groups.values() {
+        let is_judged = |group: &&Group| {
+            let suite = suites.get(&group.suite_id);
+            suite.is_none_or(|suite| !aside.contains(suite))
+        };
+        for group in run.groups.values().filter(is_judged) {
             let got = ran.get(&group.id).copied().unwrap_or_default();
             if got != group.test_count {
                 let suite = suites
@@ -718,7 +743,7 @@ fn judge(
             locations: findings,
         });
     }
-    if code != 0 {
+    if code != 0 && !fails_aside {
         return Err(format!(
             "the test run exited with code {code} and the report shows no finding"
         ));
