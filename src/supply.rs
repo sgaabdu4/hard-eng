@@ -363,9 +363,11 @@ impl SecretScanner {
                 || first_scan::rules(&self.program, Some(&self.rules), output),
                 |folder, args| {
                     let mut command = work::tool_command(&self.program, folder);
-                    let rules = rule_cache::folder(&self.rules, folder)?;
-                    command.args(args).arg(rule_cache::flag(&rules));
-                    Ok(output(command)?.status.code())
+                    command.args(args);
+                    rule_cache::with_rules(&self.rules, folder, |rules| {
+                        command.arg(rule_cache::flag(rules));
+                        Ok(output(command)?.status.code())
+                    })
                 },
             ))
         })?;
