@@ -148,6 +148,7 @@ fn the_place_of_the_program_fits_the_folder_that_the_command_is_typed_in() -> Te
     let by_name = named::named(PROGRAM)
         .arg("check")
         .current_dir(&root)
+        .env("XDG_DATA_HOME", &data)
         .output()?;
     assert!(said(&by_name).contains("usage: hard-eng check "));
     Ok(())
