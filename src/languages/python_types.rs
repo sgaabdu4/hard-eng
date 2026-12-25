@@ -1,8 +1,11 @@
+use super::before::Before;
 use super::python::{
-    MANIFEST, is_source, lowest, manifest, names_version, projects, takes_from, takes_from_root,
+    MANIFEST, follow_format, is_source, lowest, manifest, names_version, projects, takes_from,
+    takes_from_root,
 };
 use super::{
-    Files, NAMED, Run, Told, Tools, agrees, is_generated, is_in_pack, python_names, report, text_of,
+    Files, NAMED, Run, Told, Tools, agrees, is_generated, is_in_pack, python, python_names, report,
+    text_of,
 };
 use crate::git;
 use crate::graph::join;
@@ -11,7 +14,7 @@ use crate::report::Location;
 use crate::work::{self, CheckError, has_modules_folder, io, path_args};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -247,7 +250,8 @@ fn named_paths(root: &Path, owner: &str) -> Result<Vec<PathBuf>, String> {
 }
 
 /// The settings as TOML. Each value here has the same form in JSON. The imports start in `sources`, which is the project or a copy of it.
-fn settings(root: &Path, owner: &str, sources: &Path) -> Result<String, String> {
+fn settings(root: &Path, start: &Start<'_>, sources: &Path) -> Result<String, String> {
+    let owner = start.owner;
     let packages = installed(root, owner);
     if packages.is_none()
         && let Some(why) = needs_packages(root, owner)
@@ -261,6 +265,11 @@ fn settings(root: &Path, owner: &str, sources: &Path) -> Result<String, String> 
     let (packages, linked) =
         packages.map_or_else(Default::default, |found| (found.packages, found.linked));
     search.extend(linked);
+    let packages = if start.has_packages {
+        packages
+    } else {
+        Vec::new()
+    };
     let mut seen = BTreeSet::new();
     if sources != root {
         let real = root.canonicalize().unwrap_or_else(|_| root.to_owned());
@@ -354,6 +363,7 @@ struct Start<'a> {
     owner: &'a str,
     sources: &'a [String],
     settings: PathBuf,
+    has_packages: bool,
 }
 
 /// The errors of the files in `folder`, which is the project or a copy of it.
@@ -363,7 +373,7 @@ fn errors(
     folder: &Path,
     start: &Start<'_>,
 ) -> Result<Result<(Vec<Location>, Value), String>, CheckError> {
-    let text = match settings(run.root, start.owner, folder) {
+    let text = match settings(run.root, start, folder) {
         Ok(text) => text,
         Err(why) => return Ok(Err(why)),
     };
@@ -444,15 +454,19 @@ fn count(said: &str) -> Option<usize> {
     })
 }
 
-/// The file can name the packages of a project or be a compiled module, by its own name or its ending.
+fn is_compiled(path: &str) -> bool {
+    let ending = path.rsplit_once('.').map(|(_, ending)| ending);
+    ending.is_some_and(|ending| COMPILED.contains(&ending))
+}
+
+/// The file can name the packages of a project, by its own name or its ending.
 fn changes_modules(root: &Path, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let ending = name.rsplit_once('.').map(|(_, ending)| ending);
     is_input(root, path) && !is_source(path)
         || name == "setup.py"
         || name.starts_with("Pipfile")
-        || ending
-            .is_some_and(|ending| PACKAGE_LISTS.contains(&ending) || COMPILED.contains(&ending))
+        || ending.is_some_and(|ending| PACKAGE_LISTS.contains(&ending))
         || name.starts_with("environment.")
         || name.starts_with("conda")
 }
@@ -479,24 +493,119 @@ fn files_below(root: &Path, folder: &str, found: &mut Vec<String>) {
     }
 }
 
-/// A copy of the Python files as they were before the change, or none when the copy could hold a fault of its own: a change of a list of packages counts for the installed ones only, and a copy holds no links.
+/// A link in the copy leads to the same place there, and to the real one when it leads out of the project.
+fn copy_link(root: &Path, copy: &Path, link: &str) -> Result<(), CheckError> {
+    let (place, real) = (copy.join(link), root.join(link));
+    let target = fs::read_link(&real).map_err(io)?;
+    let Some(above) = place.parent().filter(|_| !place.exists()) else {
+        return Ok(());
+    };
+    let (root, end) = (root.canonicalize().map_err(io)?, real.canonicalize());
+    // One that leads to nothing is no module.
+    let Ok(end) = end else {
+        return Ok(());
+    };
+    let target = match end.strip_prefix(&root) {
+        Ok(inside) if target.is_absolute() => copy.join(inside),
+        Ok(_) => target,
+        Err(_) => end,
+    };
+    fs::create_dir_all(above).map_err(io)?;
+    std::os::unix::fs::symlink(target, place).map_err(io)
+}
+
+/// The parts of a manifest that say which packages are there and how they are read.
+const OF_PACKAGES: [&str; 7] = [
+    "/project/dependencies",
+    "/project/optional-dependencies",
+    "/project/requires-python",
+    "/dependency-groups",
+    "/build-system",
+    "/packages",
+    "/tool",
+];
+
+/// What a file says about packages, or none for a file that names none.
+fn packages_in(path: &str, text: &str) -> Option<String> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    let ending = name.rsplit_once('.').map(|(_, ending)| ending);
+    match ending {
+        Some("toml") if name == MANIFEST => {
+            let table: Value = toml::from_str(text).ok()?;
+            let parts = OF_PACKAGES.iter().filter_map(|part| table.pointer(part));
+            Some(parts.map(Value::to_string).collect())
+        }
+        Some("txt" | "in") => {
+            let lines = text
+                .lines()
+                .map(|line| line.split('#').next().unwrap_or_default());
+            let lines = lines.map(str::trim).filter(|line| !line.is_empty());
+            let is_option = |line: &str| line.starts_with('-');
+            let is_package = |line: &str| {
+                let (name, rest) = match line.find(['=', '<', '>', '~', '!', '@', ';', '[', ' ']) {
+                    Some(end) => (line.get(..end)?, line.get(end..)?),
+                    None => (line, ""),
+                };
+                let is_name = |one: char| one.is_ascii_alphanumeric() || "-_.".contains(one);
+                let is_words = rest.trim_start().starts_with(char::is_alphabetic);
+                Some(name.chars().all(is_name) && !is_words)
+            };
+            let mut found = Vec::new();
+            for line in lines {
+                if !is_option(line) && is_package(line) != Some(true) {
+                    return None;
+                }
+                found.push(line);
+            }
+            (!found.is_empty()).then(|| found.join("\n"))
+        }
+        _ => Some(text.to_owned()),
+    }
+}
+
+/// The change names other packages. What is installed is that of now, so a fault that comes from a package counts as new then.
+fn lists_change(run: &Run<'_>) -> Result<bool, CheckError> {
+    let lists = run.changes.iter().map(|change| &change.path);
+    let lists: Vec<String> = lists
+        .filter(|path| changes_modules(run.root, path))
+        .cloned()
+        .collect();
+    let mut old: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for part in lists.chunks(500) {
+        old.extend(git::texts_at(run.root, run.base, part)?);
+    }
+    Ok(lists.iter().any(|path| {
+        let was = old
+            .remove(path)
+            .and_then(|text| String::from_utf8(text).ok());
+        let was = was.and_then(|text| packages_in(path, &text));
+        let now = text_of(run.root, path).and_then(|text| packages_in(path, &text));
+        was != now
+    }))
+}
+
+/// A copy of the Python files as they were before the change, or none when the copy could hold a fault of its own: it lacks a compiled module, and it cannot tell what a changed link or submodule held.
 fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     let changed = || run.changes.iter().map(|change| &change.path);
-    let is_link = |path: &&String| run.root.join(path).is_symlink();
-    if changed().any(|path| changes_modules(run.root, path))
-        || run
-            .listed
-            .iter()
-            .filter(is_link)
-            .any(|path| can_be_module(path))
-        || git::links_at(run.root, run.base)?
-            .iter()
-            .any(|path| can_be_module(path))
-    {
+    if changed().any(|path| is_compiled(path)) {
+        return Ok(None);
+    }
+    let is_link = |path: &&String| run.root.join(path).is_symlink() && can_be_module(path);
+    let links: BTreeSet<&String> = run.listed.iter().filter(is_link).collect();
+    let old_links = git::links_at(run.root, run.base)?;
+    let old_links: BTreeSet<&String> = old_links
+        .iter()
+        .filter(|path| can_be_module(path))
+        .collect();
+    if links != old_links || changed().any(|path| links.contains(path)) {
         return Ok(None);
     }
     let submodules = git::submodules_at(run.root, run.base)?;
-    if changed().any(|path| submodules.contains(path) || run.root.join(path).is_dir()) {
+    let is_repository = |path: &String| {
+        let below = format!("{path}/");
+        run.root.join(path).is_dir() && !changed().any(|one| one.starts_with(&below))
+    };
+    if changed().any(|path| submodules.contains(path) || is_repository(path)) {
         return Ok(None);
     }
     let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-types").map_err(io)?;
@@ -531,47 +640,49 @@ fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
         }
         fs::write(place, bytes).map_err(io)?;
     }
+    for link in links {
+        copy_link(run.root, folder.path(), link)?;
+    }
     Ok(Some(folder))
 }
 
-/// Takes the errors out that the same line had before the change, in files that the change does not touch.
+/// Takes the errors out that the same line had before the change. Those in files that the change does not touch are told apart.
 fn leave_old(
     run: &Run<'_>,
     tools: &Tools<'_, '_>,
     now: &Start<'_>,
     found: &mut Vec<Location>,
 ) -> Result<Vec<Location>, CheckError> {
-    let changed: BTreeSet<&str> = run.changes.iter().map(|one| one.path.as_str()).collect();
-    let is_far = |one: &Location| !changed.contains(one.file.as_str());
-    let far: BTreeSet<String> = found
-        .iter()
-        .filter(|one| is_far(one))
-        .map(|one| one.file.clone())
-        .collect();
-    if far.is_empty() {
+    let named: BTreeSet<&str> = found.iter().map(|one| one.file.as_str()).collect();
+    let Some(mut old) = Before::of(run, &named)? else {
         return Ok(Vec::new());
-    }
+    };
     let Some(copy) = before(run)? else {
         return Ok(Vec::new());
     };
+    if tools.program(python::TOOL).is_ok() {
+        follow_format(run, &mut old, tools, "types-before")?;
+    }
+    for was in old.files.values().filter(|was| was.is_changed) {
+        fs::write(copy.path().join(&was.path), &was.text).map_err(io)?;
+    }
     let start = Start {
         owner: now.owner,
-        sources: &far.into_iter().collect::<Vec<_>>(),
+        sources: &old.paths(),
         settings: run.dir.join("py-types-before.toml"),
+        has_packages: !lists_change(run)?,
     };
     let Ok((mut known, _)) = errors(run, tools, copy.path(), &start)? else {
         return Ok(Vec::new());
     };
-    // Each known fault stands for one fault only.
-    let mut is_known = |one: &Location| {
-        let at = known.iter().position(|old| old == one);
-        at.map(|at| known.swap_remove(at)).is_some()
-    };
-    let (old, new) = std::mem::take(found)
-        .into_iter()
-        .partition(|one| is_far(one) && is_known(one));
-    *found = new;
-    Ok(old)
+    if !start.has_packages {
+        let is_import = |one: &Location| {
+            let rule = one.rule.as_deref().unwrap_or_default();
+            rule.contains("import") || rule.contains("source")
+        };
+        known.retain(|one| !is_import(one));
+    }
+    Ok(old.take_old(found, &known))
 }
 
 fn note(old: &[Location]) -> Option<String> {
@@ -633,6 +744,10 @@ pub(super) fn judge(
     files: &Files,
     tools: &mut Tools<'_, '_>,
 ) -> Result<Told, CheckError> {
+    // It writes the old text in the format of now. Its own jobs ask for it when it is not there.
+    if let Ok(program) = crate::supply::installed_by(python::TOOL, run.proof) {
+        tools.programs.push((python::TOOL, program));
+    }
     let mut told = Told::default();
     let mut old = Vec::new();
     let mut notes = BTreeSet::new();
@@ -646,6 +761,7 @@ pub(super) fn judge(
             owner: &owner,
             sources: &sources,
             settings: run.dir.join(format!("py-types-{number}.toml")),
+            has_packages: true,
         };
         let (mut found, raw) = match errors(run, tools, run.root, &start)? {
             Ok(read) => read,
@@ -657,7 +773,12 @@ pub(super) fn judge(
         told.findings.extend(found);
         told.reports.push(raw);
     }
-    notes.extend(note(&old));
+    let (near, far) = old
+        .into_iter()
+        .partition(|old| run.changes.iter().any(|one| one.path == old.file));
+    told.old = near;
+    let far: Vec<Location> = far;
+    notes.extend(note(&far));
     let notes: Vec<String> = notes.into_iter().collect();
     told.note = (!notes.is_empty()).then(|| notes.join("; "));
     Ok(told)

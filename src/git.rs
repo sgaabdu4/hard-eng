@@ -1089,7 +1089,7 @@ pub struct AddedLine {
     pub text: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Added {
     pub lines: Vec<AddedLine>,
     pub unknown: Vec<String>,
@@ -1510,6 +1510,30 @@ pub(crate) fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
             Some((number, change.value().trim_end_matches('\n').to_owned()))
         })
         .collect()
+}
+
+/// `base` with each part in the form of `tidy` that `now` has in that form. A change can bring a part of a file into the format.
+pub(crate) fn blended(base: &str, tidy: &str, now: &str) -> String {
+    let now: BTreeSet<&str> = now.lines().filter(|line| !line.trim().is_empty()).collect();
+    let (old, new): (Vec<_>, Vec<_>) = (
+        base.split_inclusive('\n').collect(),
+        tidy.split_inclusive('\n').collect(),
+    );
+    let diff = similar::TextDiff::from_slices(&old, &new);
+    let mut text = String::new();
+    for step in diff.ops() {
+        let was = old.get(step.old_range()).unwrap_or_default();
+        let is = new.get(step.new_range()).unwrap_or_default();
+        // A line that both forms have tells nothing.
+        let own = |lines: &[&str], others: &[&str]| {
+            let own = lines.iter().filter(|line| !others.contains(line));
+            let own = own.map(|line| line.trim_end_matches('\n'));
+            own.filter(|line| now.contains(line)).count()
+        };
+        let is_tidy = own(is, was) > own(was, is);
+        text.extend(if is_tidy { is } else { was }.iter().copied());
+    }
+    text
 }
 
 fn source_lines(source: &Source) -> Option<Vec<(u32, String)>> {

@@ -1,6 +1,7 @@
 //! The jobs of `check` for Python, shell scripts and workflow files. Each one starts a pinned program and reads its own report.
 
 mod actions;
+mod before;
 mod python;
 mod python_code;
 mod python_names;
@@ -23,7 +24,7 @@ use crate::report::{Location, Outcome};
 use crate::store::Store;
 use crate::supply::{self, Answer};
 use crate::tools::Proof;
-use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
+use crate::work::{self, CheckError, Job, Loaded, TempFolder, has_modules_folder, identity, io};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -300,6 +301,8 @@ struct Told {
     fault: Option<String>,
     /// What the job could not judge in files that it read.
     note: Option<String>,
+    /// The findings that the base commit has on the same lines.
+    old: Vec<Location>,
     kept: Vec<Kept>,
 }
 
@@ -459,7 +462,7 @@ fn done(
     let done = Answer::Done {
         job: answer_of(run.root, run.dir, kind.job, &told, &files.judged)?,
         hit,
-        note: joined(kind.job, told.note, files.note()),
+        note: joined(kind.job, [told.note, before::note(&told.old), files.note()]),
     };
     Ok((done, told.kept))
 }
@@ -527,8 +530,8 @@ fn findings_json(findings: &[Location]) -> Value {
     found.collect()
 }
 
-fn joined(job: &str, one: Option<String>, other: Option<String>) -> Option<String> {
-    let parts: Vec<String> = one.into_iter().chain(other).collect();
+fn joined(job: &str, parts: [Option<String>; 3]) -> Option<String> {
+    let parts: Vec<String> = parts.into_iter().flatten().collect();
     (!parts.is_empty()).then(|| format!("{job}: {}", parts.join("; ")))
 }
 
@@ -542,6 +545,7 @@ fn answer_of(
     let body = json!({
         "files": files,
         "findings": findings_json(&told.findings),
+        "old": findings_json(&told.old),
         "fault": told.fault,
         "reports": told.reports,
     })
@@ -586,10 +590,8 @@ pub(crate) fn is_format(job: &Job) -> bool {
 }
 
 /// Writes the format of the changed Python files. The answer is one line, or the text of the failure.
-pub(crate) fn format(
-    root: &Path,
-    changes: &[Change],
-) -> Result<Option<Result<String, String>>, CheckError> {
+pub(crate) fn format(loaded: &Loaded) -> Result<Option<Result<String, String>>, CheckError> {
+    let (root, changes) = (loaded.root.as_path(), loaded.changes.as_slice());
     let Some(kind) = KINDS.iter().find(|kind| kind.job == jobs::PY_FORMAT) else {
         return Ok(None);
     };
@@ -603,5 +605,17 @@ pub(crate) fn format(
             python::TOOL
         ))
     })?;
-    python::write_format(&program, root, &files.judged).map(Some)
+    let place = TempFolder::create("hard-eng-format")?;
+    let run = Run {
+        root,
+        dir: place.path(),
+        base: &loaded.base,
+        tree: "",
+        changes,
+        added: &Added::default(),
+        listed: &git::tree_paths(root, "")?.into_iter().collect(),
+        store: None,
+        proof: Proof::Content,
+    };
+    python::write_format(&run, &program, &files.judged).map(Some)
 }

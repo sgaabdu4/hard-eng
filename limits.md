@@ -881,7 +881,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A file of more than 100,000 bytes is judged function by function, and a line names it, because the time grows with the square of its functions.
 - In FastAPI the fields of a body model are not known as a request.
 - A redirect to an address that the code took apart with `urlparse` passes `risky-code`, also when the parts are asked nothing.
-- `risky-code` names an old finding of a changed file too, as the lint jobs do.
+- `risky-code` stops on an old finding of a changed file too, other than the lint jobs, because an attacker can reach such a fault.
 - Opengrep cannot read some files that hold mostly complex types of TypeScript. The whole file is then named as not read, with line 1.
 - No job looks for known faults in Python packages.
 - A list of packages with another name than `uv.lock`, `poetry.lock`, `requirements.txt` or `pyproject.toml` is not seen. When a test of such a project needs a package that is missing, `py-test` names the failed import.
@@ -904,7 +904,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - When a `.venv` has no coverage of its own, a `sitecustomize.py` of the project is not read during `py-test`, because the one that counts the lines of started programs comes first.
 - `py-types` starts for a changed `requirements.txt`, but not for a change that only touches a list with another name, such as `requirements/prod.txt`.
 - A change that only moves a submodule to another commit starts no `py-types`. With a changed Python file beside it, the job reads the new commit.
-- `py-types` counts each old fault too when the change touches a file that can list packages (a manifest, a lock file, and each `.txt`, `.in`, `.cfg` and `.toml` file), or when the project has a link that can lead to a module. The installed packages are those of now, so it cannot tell an old fault from one that a new package brings. Each old fault is counted too when the change moves a submodule. Python code that Git ignores, and the code of submodules, is taken as the same before and after.
+- When a change names other packages (in a manifest, a lock file or a list of packages), `py-types` cannot tell an old fault of an installed package from one that the new package brings. So only a fault that is there with no package at all counts as old then, and one that needs a package stops. Each old fault stops when the change touches a compiled module, moves a submodule, or adds, changes or takes away a link that can lead to a module. Python code that Git ignores, and the code of submodules, is taken as the same before and after.
 - `py-types` finds the installed packages only in a folder `.venv` or `venv`. A Conda environment, or one of Poetry in its own folder, is not found. An own package that is installed for editing is found by a folder in a `.pth` file, not by a file of Python that holds the folder.
 - In a folder of a package with no `__init__.py`, `py-types` also accepts a short import of a neighbour file, such as `import help` for `pkg/help.py`. Python finds it only when the folder itself is where the program starts, so such an import can pass here and fail at run time.
 - A script inside a package that is started itself, and imports the file beside it by its short name, gets `missing-import`. The decorator `@no_type_check` leaves its function without a type check and is no finding.
@@ -942,6 +942,10 @@ An option of the rule leaves out correct code where it can. These findings are l
 
 ## Limits of the old findings
 
+- `py-lint`, `py-types`, `shell` and `workflows` leave an old finding out only when the base has the same rule with the same words on that very line. Two numbers in the words can change: a place, and a measure such as `(61 > 50)`. So a function that was too long before can grow, and only one that crosses the limit stops. A finding of a file that the base cannot be asked for, such as one with a syntax fault there, stops.
+- In a Python file that missed the format on the base, `py-format` judges the changed lines only. Blank lines count for nothing there, and in a file with an indent of its own the indent of a changed line does not count either. `hard-eng format` writes a statement whole, so more lines than the changed one can move, and it sorts the imports only when they were sorted before.
+- A Python file that has an old syntax fault, such as one for Python 2, still stops in `py-format`.
+- A line that is copied beside itself can bring the old finding of the first one back, because nobody can tell which of the two is the old one.
 - `check` asks for the old findings only when its jobs passed. A request with a fault of its own sees what it owes on the next run.
 - The question of `check` in CI needs a run of `hard-eng whole` over the project for each request that owes. It takes as long as that run.
 - `check` cannot know a hotfix. One that is not small owes a tenth as each other request does.
