@@ -615,7 +615,7 @@ fn a_test_setting_that_hides_a_result_does_not_reach_the_test_start() -> Tested 
         "Reflect.set(globalThis, \"ready\", 5);\nexport {};\n",
     )?;
     cover(&repo)?;
-    let hiding = "[test]\npreload = [\"./setup.ts\"]\nsmol = true\ncoverage = false\ncoverageThreshold = 1.0\ncoverageDir = \"cover\"\ncoverageReporter = [\"text\"]\ncoverageSkipTestFiles = true\ncoverageIgnoreSourcemaps = true\ncoveragePathIgnorePatterns = [\"**/money.ts\"]\npathIgnorePatterns = [\"**/*.test.ts\"]\nretry = 5\nonlyFailures = true\n\n[test.reporter]\njunit = \"own.xml\"\n";
+    let hiding = "[test]\nroot = \"none\"\npreload = [\"./setup.ts\"]\nsmol = true\ncoverage = false\ncoverageThreshold = 1.0\ncoverageDir = \"cover\"\ncoverageReporter = [\"text\"]\ncoverageSkipTestFiles = true\ncoverageIgnoreSourcemaps = true\ncoveragePathIgnorePatterns = [\"**/money.ts\"]\npathIgnorePatterns = [\"**/*.test.ts\"]\nretry = 5\nonlyFailures = true\n\n[test.reporter]\njunit = \"own.xml\"\n";
     write(&repo.root, "bunfig.toml", hiding)?;
     write(
         &repo.root,
@@ -649,7 +649,6 @@ fn a_test_setting_that_can_change_a_result_is_refused_by_name() -> Tested {
         ("globals", "\"vitest\""),
         ("reactCompiler", "true"),
         ("rerunEach", "2"),
-        ("root", "\"src\""),
         ("timeout", "1"),
         ("unknown", "1"),
     ] {
