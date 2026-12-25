@@ -11,6 +11,7 @@ pub mod blocked_tell;
 mod blocked_write;
 pub mod booking;
 mod branch_rules;
+mod browser_helpers;
 mod built;
 mod bun_pin;
 pub mod bunfig;
