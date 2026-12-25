@@ -181,7 +181,15 @@ impl Asked {
         }
         // With no changed file the caller asks what the next request owes, and a check has no request.
         let is_asked = self.is_check || !edits.is_empty();
-        if let Some(why) = small(&edits, &parts(root, tree, &edits)?).filter(|_| is_asked) {
+        // The first counts are no work of the change, and each other look at them stays strict.
+        let counts = format!("{own}{FILE}");
+        let work: Vec<_> = edits
+            .iter()
+            .filter(|edit| edit.path != counts)
+            .cloned()
+            .collect();
+        let work = if work.is_empty() { edits.clone() } else { work };
+        if let Some(why) = small(&work, &parts(root, tree, &work)?).filter(|_| is_asked) {
             lines.push(format!("the kind is {SMALL}, because this is {why}"));
             return Ok((SMALL, Kind::Small));
         }
@@ -589,6 +597,17 @@ fn count(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         }
         _ => cohorts,
     };
+    let mut lines = Vec::new();
+    if asked.kind(root, &from, &tree, &mut lines)?.0 == SMALL {
+        lines.push(format!(
+            "A request of the kind {SMALL} owes nothing, so it is not counted, and {FILE} stays as it is"
+        ));
+        lines.push("Next step: none".into());
+        return Ok(Said {
+            lines,
+            is_free: true,
+        });
+    }
     let raised = counted_once_more(&cohorts);
     let is_known = write(root, &raised, false)?;
     let mut lines = vec![format!(

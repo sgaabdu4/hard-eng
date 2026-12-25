@@ -1,7 +1,9 @@
 //! Where a line of the present file stood on the base commit.
 use crate::git;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::rc::Rc;
 
 /// Both texts of a file. A line that stands one time on each side is an anchor: it is known which
 /// line it was. The lines that follow it on both sides, up or down, are known by their distance.
@@ -12,7 +14,13 @@ pub(crate) struct Places {
     anchors: BTreeMap<usize, usize>,
     known: BTreeMap<usize, Known>,
     taken: BTreeSet<usize>,
+    /// The answer for all lines of one text between the same two anchors. A file can have thousands
+    /// of such lines, and each answer reads all of them.
+    alike: RefCell<BTreeMap<Alike, Rc<[u32]>>>,
 }
+
+/// The text, and where the lines between the two anchors start and end, now and on the base commit.
+type Alike = (String, [usize; 4]);
 
 fn only_ones(lines: &[String]) -> BTreeMap<&str, usize> {
     let mut found: BTreeMap<&str, Option<usize>> = BTreeMap::new();
@@ -54,6 +62,7 @@ impl Places {
             anchors,
             known: BTreeMap::new(),
             taken: BTreeSet::new(),
+            alike: RefCell::default(),
         };
         places.settle();
         places
@@ -111,8 +120,8 @@ impl Places {
 
     /// The lines of the base commit that this line can be, or none for a line that the change
     /// added. More than one means that nobody can tell, such as in a row of equal blocks of which
-    /// one went.
-    pub(crate) fn of(&self, line: u32) -> Vec<u32> {
+    /// one went. Lines with the same answer share it.
+    pub(crate) fn of(&self, line: u32) -> Rc<[u32]> {
         let index = usize::try_from(line).unwrap_or(usize::MAX).wrapping_sub(1);
         let number = |index: usize| u32::try_from(index + 1).unwrap_or(u32::MAX);
         if let Some(known) = self.known.get(&index) {
@@ -120,14 +129,27 @@ impl Places {
             return all.copied().map(number).collect();
         }
         if self.added.contains(&line) {
-            return Vec::new();
+            return Rc::default();
         }
         let (now, before) = self.around(index);
-        let text = self.head.get(index);
-        let is_free = |place: &usize| !self.taken.contains(place) && self.base.get(*place) == text;
+        let Some(text) = self.head.get(index) else {
+            return Rc::default();
+        };
+        let key = (text.clone(), [now.start, now.end, before.start, before.end]);
+        let mut alike = self.alike.borrow_mut();
+        let answer = alike
+            .entry(key)
+            .or_insert_with(|| self.between(text, now, before).into());
+        Rc::clone(answer)
+    }
+
+    fn between(&self, text: &String, now: Range<usize>, before: Range<usize>) -> Vec<u32> {
+        let number = |index: usize| u32::try_from(index + 1).unwrap_or(u32::MAX);
+        let is_free =
+            |place: &usize| !self.taken.contains(place) && self.base.get(*place) == Some(text);
         let can_be: Vec<usize> = before.filter(is_free).collect();
         let is_open =
-            |place: &usize| !self.known.contains_key(place) && self.head.get(*place) == text;
+            |place: &usize| !self.known.contains_key(place) && self.head.get(*place) == Some(text);
         if now.filter(is_open).count() > can_be.len() {
             return Vec::new();
         }

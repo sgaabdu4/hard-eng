@@ -115,6 +115,35 @@ fn the_host_counts_the_base_commit_itself_for_a_request_that_brings_the_first_co
     Ok(())
 }
 
+/// The counts are no work of the change, so they do not turn a small one into one that owes.
+#[test]
+fn a_small_change_is_not_counted_and_one_that_counted_itself_still_owes_nothing() -> Fine {
+    let repo = plain("check-small-count")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, "src/steps.py", "step = 1\n")?;
+    let base = started(&repo)?;
+    let counts = fs::read_to_string(repo.root.join(FILE))?;
+    put(&repo, "src/steps.py", "step = 2\n")?;
+    let said = old(&repo, &["count", "--base", &base])?;
+    assert!(
+        said.code == Some(0) && said.holds("so it is not counted"),
+        "{}",
+        said.text
+    );
+    assert_eq!(fs::read_to_string(repo.root.join(FILE))?, counts);
+    for (count, code) in [(1, 0), (2, 1)] {
+        put(&repo, FILE, &entries(&[(WAITS, 20, count)]))?;
+        whole(&repo)?;
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(code), "counted {count}: {}", said.text);
+    }
+    work(&repo)?;
+    put(&repo, FILE, &entries(&[(WAITS, 20, 1)]))?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(1), "no small change: {}", said.text);
+    Ok(())
+}
+
 const PUSH: &[(&str, &str)] = &[
     ("CI_PIPELINE_SOURCE", "push"),
     ("CI", "true"),
