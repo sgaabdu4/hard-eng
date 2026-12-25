@@ -2,6 +2,7 @@
 
 use crate::dart_layers::Layers;
 use crate::fallow::{self, Mark, Marked, add};
+use crate::foreign::skills_folder;
 use crate::git;
 use crate::graph;
 use crate::work::{CheckError, TempFolder, io};
@@ -37,12 +38,15 @@ const SKIPPED: [&str; 6] = [
 ];
 const NOT_READ: &str = "Dart Decimate does not read a folder of this name, so nothing here is checked. Give the folder another name";
 /// The tool looks for these only in `lib/` of the folder in which it starts.
-const TOP_ONLY: [&str; 4] = [
+const TOP_ONLY: [&str; 3] = [
     "dart-decimate/unused-export",
     "dart-decimate/unused-type",
     "dart-decimate/private-type-leak",
-    "dart-decimate/duplicate-export",
 ];
+/// The usual export for web and native has this finding, and the analyzer names a true double export.
+const TWICE: &str = "dart-decimate/duplicate-export";
+/// The usual way to give an app a setting when it is built.
+const SETTING: &str = "dart-decimate/feature-flag";
 const LAYER: &str = "dart-decimate/boundary-violation";
 const NO_LAYER: &str = "boundary-coverage";
 pub(crate) const PACKAGE_LIST: &str = ".dart_tool/package_config.json";
@@ -335,10 +339,14 @@ pub(crate) fn marked(
 ) -> Result<Result<Marked, String>, CheckError> {
     let generated = sources.generated;
     let all = sources.packages.union(sources.data).cloned().collect();
-    let broken = broken(root, &all);
-    let is_broken = |file: &str| broken.iter().any(|dir| file.starts_with(dir));
-    let (mut files, skipped) = split(sources.files);
-    files.retain(|file| !is_broken(file));
+    let mut left_out = broken(root, &all);
+    let every = sources.files.iter().chain(sources.links);
+    let skills: BTreeSet<String> = every.filter_map(|file| skills_folder(file)).collect();
+    left_out.extend(skills);
+    let is_left_out = |file: &str| left_out.iter().any(|dir| file.starts_with(dir));
+    let (mut files, mut skipped) = split(sources.files);
+    files.retain(|file| !is_left_out(file));
+    skipped.retain(|file| skills_folder(file).is_none());
     let mut marked = Marked::new();
     for file in skipped.difference(generated) {
         let place = (file.clone(), None, "dart-decimate/not-read".to_owned());
@@ -353,12 +361,12 @@ pub(crate) fn marked(
         return Ok(Ok(marked));
     }
     let mut links = split(sources.links).0;
-    links.retain(|link| !is_broken(link));
+    links.retain(|link| !is_left_out(link));
     let mut entries = entries(root, sources.packages, &files)?;
     let mut named = targets(root, &links);
     named.extend(sources.unlisted.files.iter().cloned());
     entries.extend(files.intersection(&named).cloned());
-    let ignored: Vec<String> = broken.iter().map(|dir| literal(dir) + "**").collect();
+    let ignored: Vec<String> = left_out.iter().map(|dir| literal(dir) + "**").collect();
     let own = TempFolder::create("hard-eng-dart-decimate")?;
     let settings = own.path().join("dart-decimate.json");
     let mut own_settings = json!({ "ignorePatterns": ignored, "cli": { "entry": entries } });
@@ -387,13 +395,17 @@ pub(crate) fn marked(
                 .map(str::to_owned)
                 .collect()
         };
-        let ignored = broken
+        let starts = within(&mut entries.iter());
+        // The tool stops when it gets no entry.
+        if starts.is_empty() {
+            continue;
+        }
+        let ignored = left_out
             .iter()
             .filter_map(|one| one.strip_prefix(&inside))
             .map(|one| literal(one) + "**")
             .collect::<Vec<_>>();
-        let stated =
-            json!({ "ignorePatterns": ignored, "cli": { "entry": within(&mut entries.iter()) } });
+        let stated = json!({ "ignorePatterns": ignored, "cli": { "entry": starts } });
         let done = run(dir, &["dead-code"], &stated)?;
         let own = within(&mut files.iter()).len();
         match read_below(done.status.code(), &done.stdout, own) {
@@ -498,6 +510,7 @@ fn read(
             || finding.rule_id != DEAD_FILE && sources.generated.contains(&finding.path)
             || sources.links.contains(&finding.path)
             || PACKAGES.contains(&finding.rule_id.as_str())
+            || [TWICE, SETTING].contains(&finding.rule_id.as_str())
             || sources.unlisted.uses(finding)
             || finding.kind == NO_LAYER && !sources.layers.needs_one(&finding.path)
         {
