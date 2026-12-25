@@ -5,6 +5,7 @@ use crate::jobs;
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::rules;
+use crate::screen_owed::format::is_same_code;
 use crate::tsc;
 use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
@@ -370,6 +371,7 @@ enum Old {
     Format,
     Move,
     Indent,
+    Code,
 }
 
 /// The added lines without those of a blamed file that only got another indent. A line stays when the file also got a
@@ -408,6 +410,31 @@ fn without_indent(
     };
     Ok(Some(git::Added {
         lines: added.lines.iter().filter(is_new).cloned().collect(),
+        unknown: added.unknown.clone(),
+    }))
+}
+
+/// The added lines without those of the files that no test loads and that only got other comments.
+fn without_same_code(
+    loaded: &Loaded,
+    added: &git::Added,
+    unread: &BTreeSet<&str>,
+) -> Result<Option<git::Added>, CheckError> {
+    if unread.is_empty() {
+        return Ok(None);
+    }
+    let mut same = BTreeSet::new();
+    for (file, old) in git::modified_texts(&loaded.root, &loaded.base, unread)? {
+        if loaded
+            .text(&file)
+            .is_some_and(|now| is_same_code(&file, old.as_bytes(), now.as_bytes()))
+        {
+            same.insert(file);
+        }
+    }
+    let lines = added.lines.iter().filter(|line| !same.contains(&line.path));
+    Ok(Some(git::Added {
+        lines: lines.cloned().collect(),
         unknown: added.unknown.clone(),
     }))
 }
@@ -621,7 +648,7 @@ fn judge(
             let mut findings = uncovered(&changed, &listed, &mut required, &mut probe)?;
             let reformatted = Reformatted::new(&loaded.root, &loaded.base, bun);
             let mut added = added;
-            for old in [Old::Format, Old::Move, Old::Indent] {
+            for old in [Old::Format, Old::Move, Old::Indent, Old::Code] {
                 let blamed = findings.iter().map(|(file, ..)| file.as_str()).collect();
                 let less = match old {
                     Old::Format => {
@@ -630,6 +657,12 @@ fn judge(
                     }
                     Old::Move => without_moved(loaded, &added, &blamed)?,
                     Old::Indent => without_indent(loaded, &reformatted, &added, &blamed)?,
+                    Old::Code => {
+                        let is_unread = |rule: &str| rule == NOT_LOADED;
+                        let unread = findings.iter().filter(|(.., rule)| is_unread(rule));
+                        let unread = unread.map(|(file, ..)| file.as_str()).collect();
+                        without_same_code(loaded, &added, &unread)?
+                    }
                 };
                 let Some(less) = less else { continue };
                 changed = from_added(loaded, &less)?;
