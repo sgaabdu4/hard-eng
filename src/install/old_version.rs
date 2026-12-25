@@ -599,20 +599,17 @@ fn published(revision: &str) -> Result<Published, InstallError> {
             )?;
         }
         let texts: Vec<String> = there.iter().filter_map(|name| text(place, name)).collect();
-        let lines = texts.iter().flat_map(|text| text.lines()).map(|line| {
-            let line = line.trim();
-            let line = line
-                .strip_prefix("- ")
-                .filter(|rest| rest.contains(": "))
-                .unwrap_or(line);
-            let line = ["run: ", "uses: "]
-                .iter()
-                .find_map(|word| line.strip_prefix(word))
-                .unwrap_or(line);
-            line.split(" # v").next().unwrap_or(line).to_owned()
-        });
+        // A step stands as `- run: text` or `uses: action # version` in the file, and as its value in the parsed workflow.
+        let value = |line: &str| -> Option<String> {
+            let line = line.strip_prefix("- ").unwrap_or(line);
+            let words = ["run: ", "uses: "];
+            let value = words.iter().find_map(|word| line.strip_prefix(word))?;
+            Some(value.split(" # v").next().unwrap_or(value).to_owned())
+        };
+        let all = texts.iter().flat_map(|text| text.lines()).map(str::trim);
+        let lines = all.flat_map(|line| [Some(line.to_owned()), value(line)]);
         Ok(Published {
-            lines: lines.collect(),
+            lines: lines.flatten().collect(),
             objects,
         })
     };
