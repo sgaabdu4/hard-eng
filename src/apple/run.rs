@@ -1,7 +1,7 @@
 //! `hard-eng apple`: format, copies, pods, build and tests of the iPhone and Mac code that a change reaches.
 
 use super::report::{self, Coverage, Lines};
-use super::{Kind, Place, code, reached};
+use super::{Kind, Place, asked, code};
 use crate::work::{self, CheckError, Loaded, TempFolder, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -54,12 +54,7 @@ pub(crate) fn command(words: &[&str], bun: fn() -> Result<PathBuf, String>) -> E
 
 /// Says on a cheap machine whether the change needs a Mac.
 fn plan(loaded: &Loaded) -> Result<bool, CheckError> {
-    let found = reached(
-        &loaded.root,
-        &loaded.listed,
-        &loaded.changes,
-        &BTreeSet::new(),
-    );
+    let found = asked(loaded, &BTreeSet::new())?.reached;
     let names: Vec<&str> = found.iter().map(Place::name).collect();
     if found.is_empty() {
         println!("hard-eng apple: the change reaches no iPhone or Mac code, so no Mac starts");
@@ -130,7 +125,7 @@ fn said(folder: &Path, program: &str, words: &[&str]) -> Result<String, String> 
 }
 
 fn check(loaded: &Loaded, bun: fn() -> Result<PathBuf, String>) -> Result<bool, CheckError> {
-    let found = reached(&loaded.root, &loaded.listed, &loaded.changes, &starters());
+    let found = asked(loaded, &starters())?.reached;
     if found.is_empty() {
         println!("hard-eng apple: the change reaches no iPhone or Mac code of the project");
         return Ok(true);
@@ -406,7 +401,14 @@ impl On<'_> {
         }
         run(&folder, "swift", &["build"])?;
         let xml = self.report(&format!("{REPORT}.xml"))?;
-        let words = ["test", "--enable-code-coverage", "--xunit-output", &xml];
+        // Without `--parallel` Swift writes no report for tests of XCTest.
+        let words = [
+            "test",
+            "--parallel",
+            "--enable-code-coverage",
+            "--xunit-output",
+            &xml,
+        ];
         run(&folder, "swift", &words)?;
         // Swift Testing writes a second report beside the one of XCTest.
         let names = [REPORT.to_owned(), format!("{REPORT}-swift-testing")];

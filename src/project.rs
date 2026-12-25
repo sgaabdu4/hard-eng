@@ -164,13 +164,21 @@ fn dart<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::
     release("dart", from)
 }
 
-/// A setting that would take a check of the program away is refused.
+/// The build settings for signing. Another one can take a check of the program away, such as the list of files that Xcode leaves out.
+fn is_signing(name: &str) -> bool {
+    let starts = [
+        "CODE_SIGN",
+        "DEVELOPMENT_TEAM",
+        "PROVISIONING_PROFILE",
+        "PRODUCT_BUNDLE_IDENTIFIER",
+    ];
+    starts.iter().any(|start| name.starts_with(start)) || name.ends_with("_ENTITLEMENTS")
+}
+
 fn xcode_settings<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
     let given = Vec::<String>::deserialize(from)?;
     let is_name = |name: &str| {
-        let is_own = name.starts_with("HARD_ENG_") || name.contains("WARNINGS");
-        !name.is_empty()
-            && !is_own
+        is_signing(name)
             && name
                 .chars()
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
@@ -181,7 +189,7 @@ fn xcode_settings<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<Strin
     };
     match given.iter().find(|text| !is_setting(text)) {
         Some(bad) => Err(serde::de::Error::custom(format!(
-            "xcode_settings holds {bad:?}, and each one is NAME=VALUE with a name in capital letters that changes no warning"
+            "xcode_settings holds {bad:?}, and each one is NAME=VALUE for signing: CODE_SIGN…, DEVELOPMENT_TEAM, PROVISIONING_PROFILE…, PRODUCT_BUNDLE_IDENTIFIER or …_ENTITLEMENTS"
         ))),
         None => Ok(given),
     }

@@ -268,8 +268,8 @@ fn put(files: &[Target]) -> Result<Vec<String>, InstallError> {
 pub(crate) enum PushHookGap {
     /// The hook is there now, with what the person must know about the file.
     Written(String),
-    /// Why a push from this clone is still not checked.
-    Open(String),
+    /// Why a push from this clone is still not checked, with the step where install cannot help.
+    Open(String, Option<String>),
 }
 
 /// Looks for the pre-push hook of a clone that has a remote. Where the project pins its program,
@@ -285,7 +285,8 @@ pub(crate) fn push_hook_gap(root: &Path, in_tree: bool) -> Option<PushHookGap> {
         Some(known) => Some(known),
         None => git::remote_and_hooks_path(root).ok().map(|told| told.0),
     };
-    let open = |error: InstallError| PushHookGap::Open(error.reason.replace('\n', " "));
+    let open =
+        |error: InstallError| PushHookGap::Open(error.reason.replace('\n', " "), Some(error.next));
     let hooks = match planned {
         Ok(hooks) => hooks,
         Err(error) => return has_remote()?.then(|| open(error)),
@@ -303,6 +304,7 @@ pub(crate) fn push_hook_gap(root: &Path, in_tree: bool) -> Option<PushHookGap> {
         return Some(PushHookGap::Open(
             "The pre-push hook of this clone does not run hard-eng, so a push is not checked."
                 .to_owned(),
+            None,
         ));
     }
     let to_commit = absent.iter().filter(|hook| !hook.is_in_git_folder());
@@ -326,16 +328,19 @@ pub(crate) fn push_hook_gap(root: &Path, in_tree: bool) -> Option<PushHookGap> {
 
 /// Before a command of a person: the hook in the folder of Git, which changes no file of the project.
 pub(crate) fn keep_push_hook(root: &Path) {
-    if std::env::var_os("CI").is_some() {
+    if std::env::var_os("CI").is_some() || !root.join(pin::LOCK).is_file() {
         return;
     }
     match push_hook_gap(root, false) {
         Some(PushHookGap::Written(told)) => eprintln!("hard-eng: {told}"),
-        Some(PushHookGap::Open(why)) if root.join(pin::LOCK).is_file() => eprintln!(
-            "hard-eng: {why} Next step: run `{} install`.",
-            crate::start::program(root)
-        ),
-        _ => {}
+        Some(PushHookGap::Open(why, next)) => {
+            let install = || format!("run `{} install`", crate::start::program(root));
+            eprintln!(
+                "hard-eng: {why} Next step: {}.",
+                next.unwrap_or_else(install)
+            );
+        }
+        None => {}
     }
 }
 

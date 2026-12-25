@@ -148,14 +148,20 @@ fn test_owner<'a>(packages: &'a BTreeSet<String>, file: &str) -> Option<&'a Stri
 }
 
 pub(crate) fn read_manifest(root: &Path, dir: &str) -> Result<Value, CheckError> {
+    read_manifest_of(&|file| git::read_project_file(root, file), dir)
+}
+
+fn read_manifest_of(
+    read: &dyn Fn(&str) -> Option<Vec<u8>>,
+    dir: &str,
+) -> Result<Value, CheckError> {
     let file = graph::join(dir, PUBSPEC);
     let unread = |why: &str| {
         CheckError(format!(
             "{file} cannot be read: {why}. Next step: fix the file."
         ))
     };
-    let bytes =
-        git::read_project_file(root, &file).ok_or_else(|| unread("it is not a regular file"))?;
+    let bytes = read(&file).ok_or_else(|| unread("it is not a regular file"))?;
     yaml_serde::from_slice(&bytes).map_err(|error| unread(&error.to_string()))
 }
 
@@ -164,8 +170,16 @@ pub(crate) fn manifest(
     root: &Path,
     dir: &str,
 ) -> Result<(Option<String>, BTreeSet<String>), CheckError> {
-    let spec = read_manifest(root, dir)?;
-    let local = git::read_project_file(root, &graph::join(dir, OVERRIDES))
+    manifest_of(&|file| git::read_project_file(root, file), dir)
+}
+
+/// The same, where the caller reads the files.
+pub(crate) fn manifest_of(
+    read: &dyn Fn(&str) -> Option<Vec<u8>>,
+    dir: &str,
+) -> Result<(Option<String>, BTreeSet<String>), CheckError> {
+    let spec = read_manifest_of(read, dir)?;
+    let local = read(&graph::join(dir, OVERRIDES))
         .and_then(|bytes| yaml_serde::from_slice::<Value>(&bytes).ok());
     let specs = || [Some(&spec), local.as_ref()].into_iter().flatten();
     let needs = SECTIONS

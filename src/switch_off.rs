@@ -64,6 +64,8 @@ pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l A
         let text = &line.text;
         if line.path.ends_with(".dart") {
             found.extend(is_dart_switch_off(text).then_some(line));
+        } else if is_of_swift(&line.path) {
+            found.extend(is_swift_switch_off(text).then_some(line));
         } else if COMMENTS.iter().any(|word| text.contains(word))
             || text.to_ascii_lowercase().contains(ANY_CASE)
             || is_conditional(text)
@@ -155,6 +157,32 @@ fn is_dart_switch_off(text: &str) -> bool {
         .any(|form| words.starts_with(form))
     });
     is_comment || text.contains("@Skip(") || text.contains("solo: true")
+}
+
+/// Swift code, or the settings of Xcode that choose the tests.
+pub(crate) fn is_of_swift(path: &str) -> bool {
+    [".swift", ".xcscheme", ".xctestplan"]
+        .iter()
+        .any(|end| path.ends_with(end))
+}
+
+fn is_swift_switch_off(text: &str) -> bool {
+    const FORMS: [&str; 8] = [
+        "swift-format-ignore",
+        "XCTSkip",
+        "<SkippedTests>",
+        "<SelectedTests>",
+        "\"skippedTests\"",
+        "\"selectedTests\"",
+        "skipped=\"YES\"",
+        ".enabled(if:false)",
+    ];
+    let plain: String = text.split_whitespace().collect();
+    // A view has `.disabled(…)` too.
+    let is_test = ["@Test(", "@Suite("]
+        .iter()
+        .any(|form| plain.contains(form));
+    FORMS.iter().any(|form| plain.contains(form)) || is_test && plain.contains(".disabled(")
 }
 
 fn read(root: &Path, path: &str) -> Option<(String, Tree)> {

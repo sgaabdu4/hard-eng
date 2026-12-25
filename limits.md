@@ -869,6 +869,9 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A project in another language than Python has no type job, and no such project has a test job yet. Its check can pass while its code does not build.
 - An Xcode project that belongs to no Flutter app, such as that of a Capacitor app, gets no build and no tests, and neither does a Swift package without a folder `Tests`. Their files are named. On GitLab no Swift code is built.
 - `apple-plan` does not know the files that a Flutter newer than this program writes into a new app, so it can start a Mac that then finds nothing to judge.
+- `apple-plan` reads the folders of a Swift package only where the manifest gives them as plain text after `path:`, and the plugins of an app by the names in the manifests of the project.
+- A change that only deletes a test file, so that fewer than 70% of the lines run, is told and stops nothing, because no source file changed.
+- A test of XCTest that skips itself counts as run in a Swift package. Each new `XCTSkip` is a finding of `switch-offs-added`. A Swift test that `.disabled(…)` switches off is found only on the line of its `@Test` or `@Suite`.
 - Whether a Swift file holds code that runs is read from its words. A file with only types or protocols owes no test.
 - A comment `// @ts-check` in a JavaScript file does not make the type job run. Only the settings files are read.
 - The names of the languages come from the endings of the changed files. A file with an ending outside that list, such as `.sql` or `.lua`, is not named.
