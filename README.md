@@ -1253,8 +1253,8 @@ The pinned Bun 1.5.0 prefers these keys of the `[test]` table to the flags of th
 | Keys | What the program does |
 |---|---|
 | `preload`, `smol`, `randomize`, `seed`, `concurrentTestGlob`, `environment`, `clearMocks`, `mockReset`, `restoreMocks`, `unstubEnvs`, `unstubGlobals` | Bun gets them as written |
-| `coverage`, `coverageDir`, `coverageReporter`, `coverageSkipTestFiles`, `coverageIgnoreSourcemaps`, `coveragePathIgnorePatterns`, `pathIgnorePatterns`, `reporter`, `onlyFailures`, `retry`, `coverageThreshold` | Left out. Each test file runs, each failure counts and each source file is in the report, whatever the project wrote |
-| each other key, such as `timeout`, `rerunEach` or `root` | Refused by name |
+| `coverage`, `coverageDir`, `coverageReporter`, `coverageSkipTestFiles`, `coverageIgnoreSourcemaps`, `coveragePathIgnorePatterns`, `pathIgnorePatterns`, `reporter`, `onlyFailures`, `retry`, `coverageThreshold`, `root` | Left out. Each test file runs, each failure counts and each source file is in the report, whatever the project wrote |
+| each other key, such as `timeout` or `rerunEach` | Refused by name |
 
 `concurrentTestGlob` can change a result: tests that share state can pass only because they run at the same time, or fail only then. The project owns that choice, as it does for `test.concurrent`.
 
