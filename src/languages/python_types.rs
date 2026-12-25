@@ -46,6 +46,30 @@ const TEST_LISTS: [&str; 7] = [
 ];
 /// Endings of the files that list packages, such as `requirements/prod.txt`, `constraints.in` and `pdm.lock`.
 const PACKAGE_LISTS: [&str; 5] = ["txt", "in", "cfg", "toml", "lock"];
+/// Lock files of other languages. A `.lock` file with another name can be one of Python, such as `requirements-dev.lock`.
+const OTHER_LOCKS: [&str; 11] = [
+    "bun.lock",
+    "Cargo.lock",
+    "Chart.lock",
+    "composer.lock",
+    "deno.lock",
+    "flake.lock",
+    "Gemfile.lock",
+    "mix.lock",
+    "Podfile.lock",
+    "pubspec.lock",
+    "yarn.lock",
+];
+/// The first part of the name of each TOML file that can name packages of Python. Each other one holds the settings of a tool.
+const TOML_LISTS: [&str; 7] = [
+    "pyproject",
+    "pylock",
+    "uv",
+    "poetry",
+    "pdm",
+    "pixi",
+    "hatch",
+];
 /// Modules that are no Python file, so a copy of the Python files lacks them.
 const COMPILED: [&str; 4] = ["so", "pyd", "pyx", "pxd"];
 /// A link with such an ending leads to no module.
@@ -459,6 +483,15 @@ fn is_compiled(path: &str) -> bool {
     ending.is_some_and(|ending| COMPILED.contains(&ending))
 }
 
+/// A lock file or a settings file that names no package of Python.
+fn is_of_another(name: &str) -> bool {
+    OTHER_LOCKS.contains(&name)
+        || name.strip_suffix(".toml").is_some_and(|name| {
+            let first = name.split('.').find(|part| !part.is_empty());
+            !first.is_some_and(|first| TOML_LISTS.contains(&first))
+        })
+}
+
 /// The file can name the packages of a project, by its own name or its ending.
 fn changes_modules(root: &Path, path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -466,7 +499,7 @@ fn changes_modules(root: &Path, path: &str) -> bool {
     is_input(root, path) && !is_source(path)
         || name == "setup.py"
         || name.starts_with("Pipfile")
-        || ending.is_some_and(|ending| PACKAGE_LISTS.contains(&ending))
+        || ending.is_some_and(|ending| PACKAGE_LISTS.contains(&ending)) && !is_of_another(name)
         || name.starts_with("environment.")
         || name.starts_with("conda")
 }
