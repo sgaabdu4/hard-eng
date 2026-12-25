@@ -36,7 +36,7 @@ const SETTINGS: [&str; 7] = [
     "tools.lock.json",
 ];
 /// A package below a folder of this name is data of a test, often broken on purpose.
-const DATA: [&str; 3] = ["test", "tests", "fixtures"];
+pub(crate) const DATA: [&str; 3] = ["test", "tests", "fixtures"];
 /// A file with tests imports one of these.
 const STARTERS: [&str; 3] = [
     "package:test/test.dart",
@@ -311,12 +311,17 @@ pub(crate) fn is_owned(packages: &BTreeSet<String>, file: &str) -> bool {
     owner(packages, file).is_some()
 }
 
-/// The changed files below `test/` that hold a `main` with tests, have another name than `_test.dart` and are imported by no other file there.
+/// The changed files below `test/` that hold a `main` with tests, have another name than `_test.dart` and are imported by no other file of a package. A package that names its test files itself has none.
 fn unnamed(files: &Files<'_>, packages: &BTreeSet<String>, scope: &Scope) -> BTreeSet<String> {
     let place = |file: &str| {
         let dir = owner(packages, file)?;
         let rest = file.strip_prefix(dir.as_str())?.trim_start_matches('/');
         (is_dart(file) && rest.starts_with("test/")).then_some(dir)
+    };
+    let names_its_tests = |dir: &String| {
+        let settings = git::read_project_file(files.root, &graph::join(dir, "dart_test.yaml"));
+        let settings = settings.and_then(|bytes| yaml_serde::from_slice::<Value>(&bytes).ok());
+        settings.is_some_and(|settings| settings.get("filename").is_some())
     };
     let read = |file: &str| {
         let bytes = git::read_project_file(files.root, file)?;
@@ -337,14 +342,16 @@ fn unnamed(files: &Files<'_>, packages: &BTreeSet<String>, scope: &Scope) -> BTr
     let changed = files.changes.iter().filter(|change| !change.deleted);
     let mut found: BTreeSet<String> = changed
         .map(|change| &change.path)
-        .filter(|file| !file.ends_with("_test.dart") && place(file).is_some())
+        .filter(|file| !file.ends_with("_test.dart"))
+        .filter(|file| place(file).is_some_and(|dir| !names_its_tests(dir)))
         .filter(|file| !scope.is_data(file) && has_tests(file))
         .cloned()
         .collect();
     if found.is_empty() {
         return found;
     }
-    for file in files.listed.iter().filter(|file| place(file).is_some()) {
+    let owned = |file: &&String| is_dart(file) && owner(packages, file).is_some();
+    for file in files.listed.iter().filter(owned) {
         let source = read(file).unwrap_or_default();
         let folder = Path::new(file).parent().unwrap_or(Path::new(""));
         for uri in graph::dart_uris(&source).unwrap_or_default() {

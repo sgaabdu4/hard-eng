@@ -167,12 +167,12 @@ fn is_dart_switch_off(text: &str, is_in_lib: bool) -> bool {
 }
 
 fn is_in_lib(path: &str) -> bool {
-    path.starts_with("lib/") || path.contains("/lib/")
+    !path.ends_with("_test.dart") && (path.starts_with("lib/") || path.contains("/lib/"))
 }
 
-/// Whether a text that began on the same line is still open after `before`. A line with a text of three quotes or a backslash counts as code, so nothing hides in it.
+/// Whether a text that began on the same line is still open after `before`. A line with a text of three quotes, a backslash, a `$` or a comment before counts as code, so nothing hides in it.
 fn is_in_dart_text(before: &str) -> bool {
-    if ["\"\"\"", "'''", "\\"]
+    if ["\"\"\"", "'''", "\\", "$", "//", "/*", "*/"]
         .iter()
         .any(|form| before.contains(form))
     {
