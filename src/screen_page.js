@@ -96,13 +96,19 @@
     }
     return "page";
   };
+  const placesAmong = new WeakMap();
+  /** The place of an element among its siblings, counted once for all of them until one moves. */
+  const placeAmong = (element) => {
+    const { children } = element.parentElement ?? element.getRootNode();
+    if (children[placesAmong.get(element)] !== element) [...children].forEach((child, place) => placesAmong.set(child, place));
+    return placesAmong.get(element);
+  };
   /** The way to an element for a person: it holds no text of the page. */
   const way = (element) => {
     const steps = [];
     for (let at = element; at && at !== document.body; at = above(at)) {
       const tag = /^[a-z][a-z0-9-]{0,39}$/.test(at.localName) ? at.localName : "*";
-      const siblings = [...(at.parentElement ?? at.getRootNode()).children];
-      steps.unshift(`${tag}:nth-child(${siblings.indexOf(at) + 1})`);
+      steps.unshift(`${tag}:nth-child(${placeAmong(at) + 1})`);
     }
     return ["body", ...steps].join(" > ");
   };
