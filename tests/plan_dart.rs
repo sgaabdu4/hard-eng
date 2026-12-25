@@ -18,7 +18,7 @@ const FIXED: &str = "int sum(int a, int b) => a + b;\n";
 const TEST: &str = "import 'package:own/sum.dart';\nimport 'package:test/test.dart';\n\nvoid main() {\n  group('sum', () {\n    test('keeps the total', () {\n      expect(sum(2, 3), 5);\n    });\n  });\n}\n";
 const NAME: &str = "sum > keeps the total";
 
-/// It writes down each start. A test loads when each file that `lib/sum.dart` imports is there, fails by its check while
+/// It writes down each start. A test loads when each file that `lib/sum.dart` names is there, fails by its check while
 /// the code holds `a - b`, and stops on an error while it holds `throw`.
 const SDK: &str = r#"#!/bin/sh
 lock=none; [ -f pubspec.lock ] && lock=$(cat pubspec.lock)
@@ -39,7 +39,7 @@ end() { say '{"testID":4,"result":"'"$1"'","skipped":false,"hidden":false,"retri
 say '{"protocolVersion":"0.1.2","runnerVersion":"1.34.0","pid":1,"type":"start","time":0}'
 say '{"suite":{"id":0,"platform":"vm","path":"'"$file"'"},"type":"suite","time":0}'
 say '{"count":1,"time":0,"type":"allSuites"}'
-for name in $(sed -n "s/^import '\(.*\)';/\1/p" lib/sum.dart); do
+for name in $(sed -n -e "s/^import '\(.*\)';/\1/p" -e "s/^part '\(.*\)';/\1/p" lib/sum.dart); do
   if [ ! -f "lib/$name" ]; then
     say '{"test":{"id":4,"name":"loading '"$file"'","suiteID":0,"groupIDs":[],"line":null,"url":null},"type":"testStart","time":1}'
     say '{"testID":4,"error":"Failed to load","stackTrace":"","isFailure":false,"type":"error","time":3}'
@@ -258,6 +258,31 @@ fn a_dart_test_gets_a_copy_of_an_ignored_source_file_on_both_sides() -> Tested {
     );
     fs::remove_file(project.root.join("lib/options.dart"))?;
     says(&project.plan("verify")?, 1, &["stops on an error"]);
+    Ok(())
+}
+
+/// A start of Flutter takes half a minute in a large app, and without the made part no test of it compiles.
+#[test]
+fn a_dart_file_whose_part_is_made_and_ignored_costs_no_run_without_it() -> Tested {
+    let project = Project::new("dart-parts", "", DART)?;
+    let with = |code: &str| format!("part 'sum.g.dart';\n{code}");
+    project.commit(&[
+        (".gitignore", ".dart_tool\noptions.dart\n*.g.dart\n"),
+        ("lib/sum.dart", &with(BROKEN)),
+    ])?;
+    let made = "// GENERATED\n\npart of 'sum.dart';\n\nconst key = 1;\n";
+    write(&project.root, &[("lib/sum.g.dart", made)])?;
+    let copied = "Both runs had a copy of 1 file that Git ignores: lib/sum.g.dart";
+    says(
+        &project.proved(&with(FIXED))?,
+        0,
+        &["row 1 (total): proved", copied],
+    );
+    let starts = project.starts()?;
+    let tests = starts
+        .lines()
+        .filter(|line| line.contains("test/sum_test.dart"));
+    assert_eq!(tests.count(), 3, "{starts}");
     Ok(())
 }
 
