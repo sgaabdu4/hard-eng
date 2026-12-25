@@ -46,6 +46,16 @@ struct Refusal {
 }
 
 #[derive(Deserialize)]
+struct Listed {
+    files: Vec<ListedFile>,
+}
+
+#[derive(Deserialize)]
+struct ListedFile {
+    path: String,
+}
+
+#[derive(Deserialize)]
 struct Report {
     schema_version: String,
     tool: String,
@@ -139,6 +149,8 @@ impl Unlisted {
 /// The Dart files of a project.
 pub(crate) struct Sources<'a> {
     pub(crate) packages: &'a BTreeSet<String>,
+    /// The folders with a manifest that is data of a test.
+    pub(crate) data: &'a BTreeSet<String>,
     pub(crate) files: &'a BTreeSet<String>,
     pub(crate) generated: &'a BTreeSet<String>,
     /// Links to a file. The tool reads each as one more file, and it is judged at its target.
@@ -284,7 +296,8 @@ pub(crate) fn marked(
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Result<Marked, String>, CheckError> {
     let generated = sources.generated;
-    let broken = broken(root, sources.packages);
+    let all = sources.packages.union(sources.data).cloned().collect();
+    let broken = broken(root, &all);
     let is_broken = |file: &str| broken.iter().any(|dir| file.starts_with(dir));
     let (mut files, skipped) = split(sources.files);
     files.retain(|file| !is_broken(file));
@@ -315,20 +328,43 @@ pub(crate) fn marked(
         own_settings["boundaries"] = layers;
     }
     fs::write(&settings, own_settings.to_string()).map_err(io)?;
-    let mut command = crate::work::tool_command(program, root);
-    command
-        .args(["check", "--format", "json", "--config"])
-        .arg(&settings);
-    let done = output(command).map_err(io)?;
+    let mut run = |words: &[&str]| {
+        let mut command = crate::work::tool_command(program, root);
+        command
+            .args(words)
+            .args(["--format", "json", "--config"])
+            .arg(&settings);
+        output(command).map_err(io)
+    };
+    let done = run(&["check"])?;
     let said = str::from_utf8(&done.stdout).unwrap_or_default();
     let count = files.len() + links.len();
-    match read(root, done.status.code(), said, count, sources) {
+    let outside = match counted(said) {
+        Some(judged) if judged > count => outside(&run(&["list", "--files"])?.stdout),
+        _ => 0,
+    };
+    match read(root, done.status.code(), said, count + outside, sources) {
         Ok(read) => marked.extend(read),
         Err(why) => return Ok(Err(why)),
     }
     let own: BTreeSet<&String> = files.difference(generated).collect();
     marked.extend(fallow::hiding_marks(root, &own, &MARKS)?);
     Ok(Ok(marked))
+}
+
+fn counted(text: &str) -> Option<usize> {
+    Some(serde_json::from_str::<Report>(text).ok()?.summary.files)
+}
+
+/// How many files the tool read in packages outside the project that a manifest names by a path. Only these have a full path.
+fn outside(list: &[u8]) -> usize {
+    let list = serde_json::from_slice::<Listed>(list);
+    let files = list.map(|list| list.files).unwrap_or_default();
+    files.iter().filter(|file| is_outside(&file.path)).count()
+}
+
+fn is_outside(file: &str) -> bool {
+    Path::new(file).is_absolute()
 }
 
 fn read(
@@ -364,6 +400,7 @@ fn read(
     copies(root, &report, sources, &mut marked)?;
     for finding in &report.findings {
         if finding.rule_id == COPY
+            || is_outside(&finding.path)
             || finding.rule_id != DEAD_FILE && sources.generated.contains(&finding.path)
             || sources.links.contains(&finding.path)
             || PACKAGES.contains(&finding.rule_id.as_str())
@@ -436,7 +473,7 @@ fn copies(
             continue;
         }
         for (number, one) in places.iter().enumerate() {
-            if sources.generated.contains(&one.path) {
+            if is_outside(&one.path) || sources.generated.contains(&one.path) {
                 continue;
             }
             let other = places

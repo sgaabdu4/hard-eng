@@ -204,7 +204,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                     fallow::marked(&program, root, (&sources, &generated), &layers, output)
                 }
                 Language::Dart => {
-                    let packages = crate::dart_jobs::folders(files.iter()).0;
+                    let (packages, data) = crate::dart_jobs::folders(files.iter());
                     let is_link = |file: &&String| {
                         file.ends_with(".dart")
                             && !sources.contains(*file)
@@ -213,6 +213,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                     let links = files.iter().filter(is_link).cloned().collect();
                     let sources = dart_decimate::Sources {
                         packages: &packages,
+                        data: &data,
                         files: &sources,
                         generated: &generated,
                         links: &links,
