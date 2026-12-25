@@ -378,6 +378,9 @@ fn without_indent(
     added: &git::Added,
     blamed: &BTreeSet<&str>,
 ) -> Result<Option<git::Added>, CheckError> {
+    if blamed.is_empty() {
+        return Ok(None);
+    }
     let plain = |text: &str| -> String {
         let lines = text.lines().map(|line| format!("{}\n", line.trim()));
         lines.collect()
