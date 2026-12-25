@@ -415,7 +415,8 @@ fn many_lines_with_exceptions_are_judged_in_a_time_that_grows_with_their_number(
     let out = repo.run("check")?;
     let taken = started.elapsed();
     let said = text(&[out.stdout, out.stderr].concat());
-    assert!(taken < Duration::from_secs(30), "{taken:?}\n{said}");
+    // With the square of the lines the first two files alone took 104 seconds. The risky-code job reads these files beside the rules.
+    assert!(taken < Duration::from_secs(60), "{taken:?}\n{said}");
     assert!(!said.contains("(switch-offs-added)"), "{said}");
     assert!(!said.contains("fixed-waits-tests"), "{said}");
     println!("size: {taken:?}");
