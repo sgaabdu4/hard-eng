@@ -1,5 +1,6 @@
 mod faults;
 mod scratch;
+mod supply_languages;
 mod ws;
 
 use faults::NONE_KNOWN;
@@ -686,8 +687,8 @@ fn a_faulty_package_in_the_lock_of_an_inner_folder_blocks() -> Fine {
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     forget_records(&repo)?;
     has(&check(&repo)?, true, &["packages: 1 old fault"]);
-    // The lock of the root did not change.
-    assert_eq!(count(&repo, "packages", "packages")?, 2);
+    // The lock of the root is read too: a fault in it can be new although it did not change.
+    assert_eq!(count(&repo, "packages", "packages")?, 6);
     inner(&repo, &[("left-pad", "1.3.0"), ("brand-new", "9.0.0")])?;
     has(&refresh(&repo, &["--base", &repo.base])?, true, &[]);
     has(
@@ -729,15 +730,19 @@ fn an_inner_lock_that_cannot_be_read_is_named_and_a_removed_one_passes() -> Fine
 }
 
 #[test]
-fn a_change_that_touches_no_lock_file_needs_no_list() -> Fine {
+fn a_change_that_touches_no_lock_file_needs_no_list_here_and_the_refresh_gets_one() -> Fine {
     let repo = project("supply-no-lock-change")?;
     repo.append("packages/shared/src/money.ts", "\nexport const more = 1;\n")?;
     let out = check(&repo)?;
     has(&out, true, &[]);
     assert!(!said(&out).contains("packages ("), "{}", said(&out));
     let done = refresh(&repo, &["--base", &repo.base])?;
-    has(&done, true, &["needs no fault list"]);
-    assert!(!list(&repo).exists());
+    has(&done, true, &["the list of known faults is stored"]);
+    let names = |list: &Path| list.join("npm.json").is_file();
+    assert!(names(&list(&repo)) && !list(&repo).join("pypi.json").exists());
+    let now = check(&repo)?;
+    has(&now, true, &[]);
+    assert!(started(&now, "packages"), "{}", said(&now));
     Ok(())
 }
 
