@@ -115,7 +115,14 @@ fn is_word_comment(text: &str) -> bool {
     text.contains("coverage:ignore") || text.starts_with("// @dart")
 }
 
-fn push(node: Node<'_>, from: usize, to: usize, text: &str, found: &mut Vec<Token>) {
+/// `above` holds the nodes around `node`, the nearest last. Asking the tree for them is slow in deep code.
+fn push(
+    node: Node<'_>,
+    above: &[Node<'_>],
+    (from, to): (usize, usize),
+    text: &str,
+    found: &mut Vec<Token>,
+) {
     let Some(word) = text.get(from..to).filter(|word| !word.is_empty()) else {
         return;
     };
@@ -123,20 +130,19 @@ fn push(node: Node<'_>, from: usize, to: usize, text: &str, found: &mut Vec<Toke
         text: word.to_owned(),
         rows: (node.start_position().row, node.end_position().row),
         is_trailing: node.kind() == "," && is_trailing(node),
-        is_silent: is_silent(node),
+        is_silent: above
+            .iter()
+            .chain([&node])
+            .any(|one| SILENT.contains(&one.kind())),
         is_name: node.kind().contains("identifier"),
-        is_declared: is_declared(node),
-        bond: bond(node, text),
+        is_declared: is_declared(node, above.last()),
+        bond: bond(node, above, text),
     });
 }
 
-fn is_silent(node: Node<'_>) -> bool {
-    std::iter::successors(Some(node), Node::parent).any(|one| SILENT.contains(&one.kind()))
-}
-
-pub(crate) fn is_declared(node: Node<'_>) -> bool {
+pub(crate) fn is_declared(node: Node<'_>, parent: Option<&Node<'_>>) -> bool {
     let is_name = |one: &Node<'_>| one.kind().ends_with("identifier");
-    let Some(parent) = node.parent().filter(|_| is_name(&node)) else {
+    let Some(parent) = parent.filter(|_| is_name(&node)) else {
         return false;
     };
     let mut cursor = parent.walk();
@@ -145,16 +151,16 @@ pub(crate) fn is_declared(node: Node<'_>) -> bool {
     DECLARING.contains(&parent.kind()) && name == Some(node)
 }
 
-fn bond(node: Node<'_>, text: &str) -> Bond {
-    if !is_declared(node) {
+fn bond(node: Node<'_>, above: &[Node<'_>], text: &str) -> Bond {
+    if !is_declared(node, above.last()) {
         return Bond::Nothing;
     }
-    let holder = node.parent().map_or("", |one| one.kind());
+    let holder = above.last().map_or("", |one| one.kind());
     // `Size(:width)` reads the member by the name of the variable.
     let is_short = holder == "variable_pattern"
-        && node
-            .parent()
-            .and_then(|one| one.prev_sibling())
+        && above
+            .last()
+            .and_then(Node::prev_sibling)
             .is_some_and(|one| one.kind() == ":");
     let is_called = text
         .get(node.byte_range())
@@ -162,9 +168,9 @@ fn bond(node: Node<'_>, text: &str) -> Bond {
     let is_fixed = holder == "enum_entry" || is_short || is_called;
     let mut found = if is_fixed { Bond::Fixed } else { Bond::Nothing };
     let mut is_parameter = false;
-    for one in std::iter::successors(Some(node), Node::parent) {
+    for one in std::iter::once(&node).chain(above.iter().rev()) {
         // Nothing outside of a function knows the names in its body.
-        if one.kind() == "function_body" {
+        if matches!(one.kind(), "function_body" | "block") {
             break;
         }
         is_parameter |= one.kind() == "formal_parameter_list";
@@ -192,16 +198,21 @@ fn bond(node: Node<'_>, text: &str) -> Bond {
     found
 }
 
-fn walk(node: Node<'_>, text: &str, found: &mut Vec<Token>) {
+fn walk<'tree>(
+    node: Node<'tree>,
+    above: &mut Vec<Node<'tree>>,
+    text: &str,
+    found: &mut Vec<Token>,
+) {
     let (start, end) = (node.start_byte(), node.end_byte());
     if node.kind().ends_with("comment") {
         if text.get(start..end).is_some_and(is_word_comment) {
-            push(node, start, end, text, found);
+            push(node, above, (start, end), text, found);
         }
         return;
     }
     if node.child_count() == 0 {
-        return push(node, start, end, text, found);
+        return push(node, above, (start, end), text, found);
     }
     // The parser can skip the blank at the start of a string, which is no matter of the format.
     let is_string = node.kind().starts_with("string_literal_");
@@ -209,10 +220,12 @@ fn walk(node: Node<'_>, text: &str, found: &mut Vec<Token>) {
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         if is_string {
-            push(node, held, child.start_byte(), text, found);
+            push(node, above, (held, child.start_byte()), text, found);
             held = child.end_byte();
         }
-        walk(child, text, found);
+        above.push(node);
+        walk(child, above, text, found);
+        above.pop();
     }
 }
 
@@ -237,7 +250,7 @@ fn tokens(text: &str) -> Option<Vec<Token>> {
         return None;
     }
     let mut found = Vec::new();
-    walk(tree.root_node(), text, &mut found);
+    walk(tree.root_node(), &mut Vec::new(), text, &mut found);
     let mut kept: Vec<Token> = Vec::new();
     for token in found {
         let closes = matches!(token.text.as_str(), ")" | "]" | "}" | ">" | ";");

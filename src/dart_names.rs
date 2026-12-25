@@ -28,6 +28,8 @@ struct Owner {
     parents: Vec<String>,
     /// Dart gives it members, or gives its members to a type that has others.
     is_open: bool,
+    /// A class can have it beside a parent that holds the same name.
+    is_mixin: bool,
 }
 
 /// One place where a file holds a name without another thing before it.
@@ -51,12 +53,19 @@ fn parsed(text: &str) -> Option<Tree> {
     (!tree.root_node().has_error()).then_some(tree)
 }
 
-fn each<'tree>(node: Node<'tree>, act: &mut impl FnMut(Node<'tree>)) {
-    act(node);
+/// Calls `act` for each node, with the nodes around it, the nearest last.
+fn each<'tree>(
+    node: Node<'tree>,
+    above: &mut Vec<Node<'tree>>,
+    act: &mut impl FnMut(Node<'tree>, &[Node<'tree>]),
+) {
+    act(node, above);
+    above.push(node);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        each(child, act);
+        each(child, above, act);
     }
+    above.pop();
 }
 
 /// `m.State<B>` is `State`.
@@ -85,36 +94,41 @@ fn parents(node: Node<'_>, text: &str) -> Vec<String> {
 }
 
 /// Behind `a.` a name is a member of `a`. Behind `this.` it means the same as alone.
-fn is_behind_another(node: Node<'_>) -> bool {
+fn is_behind_another(node: Node<'_>, holder: &str) -> bool {
     let Some(before) = node.prev_sibling() else {
-        let holder = node.parent().map_or("", |parent| parent.kind());
         return holder.starts_with("cascade");
     };
     matches!(before.kind(), "." | "?." | ".." | "?..")
         && before.prev_sibling().is_none_or(|one| one.kind() != "this")
 }
 
-fn place(node: Node<'_>, text: &str) -> Place {
-    let holder = node.parent().map_or("", |parent| parent.kind());
+fn is_mixin(node: Node<'_>) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|one| one.kind() == "mixin")
+}
+
+fn place(node: Node<'_>, above: &[Node<'_>], text: &str) -> Place {
+    let holder = above.last().map_or("", |parent| parent.kind());
     let mut found = Place {
         row: node.start_position().row,
         at: node.start_byte(),
-        is_declared: is_declared(node) || holder == "identifier_list",
+        is_declared: is_declared(node, above.last()) || holder == "identifier_list",
         is_local: false,
         is_static: false,
         member: node.byte_range(),
         owner: None,
     };
-    for one in std::iter::successors(node.parent(), Node::parent) {
+    for (depth, one) in above.iter().enumerate().rev() {
         if OWNERS.contains(&one.kind()) {
             found.owner = Some(Owner {
                 range: one.byte_range(),
-                parents: parents(one, text),
+                parents: parents(*one, text),
+                is_mixin: is_mixin(*one),
                 is_open: matches!(one.kind(), "enum_declaration" | "extension_declaration"),
             });
             break;
         }
-        if BODIES.contains(&one.kind()) || one.parent().is_none() {
+        if BODIES.contains(&one.kind()) || depth == 0 {
             continue;
         }
         found.is_local |= LOCAL.contains(&one.kind());
@@ -126,10 +140,7 @@ fn place(node: Node<'_>, text: &str) -> Place {
         found.member = one.byte_range();
     }
     // The name of a class is no member of it.
-    let is_own_name = node
-        .parent()
-        .is_some_and(|parent| OWNERS.contains(&parent.kind()));
-    if is_own_name {
+    if OWNERS.contains(&holder) {
         found.owner = None;
     }
     found
@@ -142,13 +153,13 @@ fn places(text: &str, name: &str) -> Option<Vec<Place>> {
     }
     let tree = parsed(text)?;
     let mut found = Vec::new();
-    each(tree.root_node(), &mut |node| {
+    each(tree.root_node(), &mut Vec::new(), &mut |node, above| {
         let is_name = node.child_count() == 0
             && node.kind().contains("identifier")
             && text.get(node.byte_range()) == Some(name);
-        let is_label = node.parent().is_some_and(|one| one.kind() == "label");
-        if is_name && !is_label && !is_behind_another(node) {
-            found.push(place(node, text));
+        let holder = above.last().map_or("", |one| one.kind());
+        if is_name && holder != "label" && !is_behind_another(node, holder) {
+            found.push(place(node, above, text));
         }
     });
     Some(found)
@@ -159,10 +170,10 @@ impl Place {
         self.owner.is_some() && !self.is_local
     }
 
-    fn has_parents(&self) -> bool {
+    fn shares_names(&self) -> bool {
         self.owner
             .as_ref()
-            .is_some_and(|one| !one.parents.is_empty())
+            .is_some_and(|one| one.is_mixin || !one.parents.is_empty())
     }
 
     fn is_in_owner_of(&self, other: &Self) -> bool {
@@ -207,12 +218,12 @@ fn parents_of(texts: &BTreeMap<String, String>, name: &str) -> Option<Vec<String
             continue;
         }
         let tree = parsed(text)?;
-        each(tree.root_node(), &mut |node| {
+        each(tree.root_node(), &mut Vec::new(), &mut |node, _| {
             let kind = node.kind();
             let mut cursor = node.walk();
-            let is_named = node
-                .children(&mut cursor)
-                .any(|child| text.get(child.byte_range()) == Some(name) && is_declared(child));
+            let is_named = node.children(&mut cursor).any(|child| {
+                text.get(child.byte_range()) == Some(name) && is_declared(child, Some(&node))
+            });
             if is_named && (kind == "mixin_application_class" || OWNERS.contains(&kind)) {
                 found.get_or_insert_default().extend(parents(node, text));
             }
@@ -259,7 +270,9 @@ fn is_left(text: &str, old: &str, new: &Place, is_same_file: bool) -> bool {
             return false;
         }
         if one.is_declared {
-            return new.is_member() && one.is_member() && (new.has_parents() || one.has_parents());
+            return new.is_member()
+                && one.is_member()
+                && (new.shares_names() || one.shares_names());
         }
         !places.iter().any(|other| other.explains(one))
     })
