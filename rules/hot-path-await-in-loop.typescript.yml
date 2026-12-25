@@ -1,0 +1,378 @@
+id: hot-path-await-in-loop
+language: TypeScript
+requiresText: '\bfor\s*\('
+rule:
+  kind: for_in_statement
+  all:
+    - has: {field: operator, regex: '^of$'}
+    - not: {regex: '^for\s+await\b'}
+    - has:
+        field: left
+        any:
+          - {kind: identifier, pattern: $ONE}
+          - has:
+              stopBy: end
+              pattern: $ONE
+              any:
+                - kind: identifier
+                - kind: shorthand_property_identifier_pattern
+    - has:
+        field: right
+        not:
+          any:
+            - kind: array
+            - regex: '^[A-Z][A-Z0-9_]*$'
+            - regex: '(?i:batch|chunk|group|page|slice)|,\s*\w+\s*\)$'
+    - has:
+        field: body
+        kind: statement_block
+        any:
+          - has:
+              kind: expression_statement
+              follows: {regex: '^\{$'}
+              precedes: {regex: '^\}$'}
+              any:
+                - has:
+                    kind: call_expression
+                    all:
+                      - has:
+                          field: function
+                          kind: member_expression
+                          all:
+                            - has: {field: object, kind: identifier, pattern: $KEPT}
+                            - has: {field: property, regex: '^(?:push|set)$'}
+                      - has:
+                          field: arguments
+                          has: &wait
+                            stopBy: {kind: arrow_function}
+                            kind: await_expression
+                            all:
+                              - &read
+                                has:
+                                  any:
+                                    - kind: call_expression
+                                      all:
+                                        - has:
+                                            field: function
+                                            any:
+                                              - regex: '^(?:fetch|(?:api|axios|http)\.get)$'
+                                              - regex: '^(?:[\w$]+\.)*(?:fetch|get|load|find|list|select|count|download|lookup)[A-Z]\w*$'
+                                                not: {regex: '(?:And|Or|Next|Script|File|Answer|Create|Update|Delete)(?:[A-Z]\w*)?$'}
+                                        - has:
+                                            field: arguments
+                                            has:
+                                              stopBy: end
+                                              pattern: $ONE
+                                              any:
+                                                - kind: identifier
+                                                - kind: shorthand_property_identifier
+                                        - not:
+                                            has:
+                                              field: arguments
+                                              has: {stopBy: end, kind: property_identifier, regex: '^method$'}
+                                    - kind: call_expression
+                                      regex: '^[\w$.]+\s*\.from\([^()]*\)\s*\.select\('
+                                      not: {regex: '\.(?:insert|update|upsert|delete)\('}
+                                      has: {stopBy: end, kind: identifier, pattern: $ONE}
+                              - not: {has: {stopBy: end, kind: identifier, pattern: $KEPT}}
+                - has:
+                    kind: assignment_expression
+                    all:
+                      - has:
+                          field: left
+                          kind: subscript_expression
+                          has: {field: object, kind: identifier, pattern: $KEPT}
+                      - has:
+                          field: right
+                          any:
+                            - kind: await_expression
+                              all:
+                                - *read
+                                - not: {has: {stopBy: end, kind: identifier, pattern: $KEPT}}
+                            - has: *wait
+          - all:
+              - has:
+                  kind: lexical_declaration
+                  follows: {regex: '^\{$'}
+                  has:
+                    kind: variable_declarator
+                    has:
+                      field: value
+                      any:
+                        - {kind: await_expression, all: [*read]}
+                        - any: [{kind: await_expression}, {kind: call_expression}]
+                          regex: '^await\b.*\)\.json\(\)$'
+                          has: {stopBy: end, kind: await_expression, all: [*read]}
+              - has:
+                  kind: expression_statement
+                  precedes: {regex: '^\}$'}
+                  follows:
+                    kind: lexical_declaration
+                    follows: {regex: '^\{$'}
+                  any:
+                    - regex: '^[\w$]+\.(?:push|set)\('
+                    - regex: '^[\w$]+\[[^\]]*\]\s*='
+                    - regex: '^[\w$]+\s*\+='
+                  not:
+                    has:
+                      stopBy: end
+                      kind: await_expression
+                      not: {regex: '\.json\(\)$'}
+              - not:
+                  all:
+                    - has:
+                        kind: expression_statement
+                        has:
+                          any:
+                            - kind: call_expression
+                              has: {field: function, kind: member_expression, has: {field: object, kind: identifier, pattern: $STATE}}
+                            - kind: assignment_expression
+                              has: {field: left, kind: subscript_expression, has: {field: object, kind: identifier, pattern: $STATE}}
+                            - kind: augmented_assignment_expression
+                              has: {field: left, kind: identifier, pattern: $STATE}
+                    - has:
+                        kind: lexical_declaration
+                        has:
+                          stopBy: end
+                          pattern: $STATE
+                          any:
+                            - kind: identifier
+                            - kind: shorthand_property_identifier
+    - not:
+        inside:
+          stopBy: end
+          kind: call_expression
+          has: {field: function, regex: '(?i:transaction)$'}
+---
+bad:
+  - source: |-
+      async function all(names) {
+        const found = [];
+        for (const name of names) {
+          found.push(await (await fetch(`/country/${name}`)).json());
+        }
+        for (const { id } of names) {
+          const user = await db.getUser({ id });
+          found.push(user);
+        }
+        for (const id of names) {
+          users.set(id, await api.get(`/users/${id}`));
+        }
+        for (const id of names) {
+          users[id] = await loadUser(id);
+        }
+        for (const id of names) {
+          const { data } = await supabase.from("users").select("*").eq("id", id);
+          found.push(data);
+        }
+        for (const [id, role] of names) {
+          byRole[role] = await db.getUser(id);
+        }
+        for (const [id, role] of names) {
+          const user = await (await fetch(`/users/${id}`)).json();
+          byRole[role] = user;
+        }
+        await run(async () => {
+          for (const id of names) {
+            found.push(await db.getUser(id));
+          }
+        });
+        return found;
+      }
+    lines: [3, 6, 10, 13, 16, 20, 23, 28]
+  - source: |-
+      async function total(links) {
+        let sum = 0;
+        for (const link of links) {
+          const answer = await fetch(link);
+          sum += answer.status;
+        }
+        for (const link of links) {
+          const answer = await fetch(link);
+          byLink[link] = await answer.json();
+        }
+        return sum;
+      }
+    lines: [3, 7]
+good:
+  - |-
+    async function all(names) {
+      return Promise.all(names.map((name) => fetch(name)));
+    }
+near:
+  - |-
+    async function near() {
+      for (const name of names) { const found = await getUser(name); if (found) return found; }
+    }
+  - |-
+    async function near() {
+      for (const name of names) { found.push(await getUser(name)); if (found.length === 5) break; }
+    }
+  - |-
+    async function near() {
+      for (const slug of slugs) { const page = await getUser(slug); if (!page) notFound(); found.push(page); }
+    }
+  - |-
+    async function near() {
+      for (const name of names) { const part = await loadPart(name, state.next); state.next = part.next; }
+    }
+  - |-
+    async function near() {
+      for (const name of names) { const part = await fetchPart(name, last); last = part.next; }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await findUser(id, found)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const kids = await loadKids(id, seen); seen.push(...kids); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const kids = await loadKids(id, seen); seen[id] = kids; }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const kids = await loadKids(id, sum); sum += kids; }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const kids = await loadKids({ id, sum }); sum += kids; }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { if (!users.has(id)) users.set(id, await getUser(id)); }
+    }
+  - |-
+    async function near() {
+      for (const strict of [true, false]) { found.push(await findUser(strict)); }
+    }
+  - |-
+    async function near() {
+      for (const code of CODES) { found.push(await getUser(code)); }
+    }
+  - |-
+    async function near() {
+      for (const part of split(ids, 50)) { found.push(await fetchUsers(part)); }
+    }
+  - |-
+    async function near() {
+      for (const batch of batches) { found.push(await fetchUsers(batch)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await fetch(`/a/${id}`, { method: "DELETE" })); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await client.query("insert into a values ($1)", [id])); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await getOrCreateTag(id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await store.get(id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await createUser(id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await loadFile(id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await getUser(one)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await getUser(found, id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const user = await getUser(id); await saveUser(user); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const user = await getUser(id); found.push(await saveUser(user)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const user = await getUser(id); saveUser(user); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const user = await getUser(id); await sleep(100); found.push(user); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { await sleep(100); found.push(await getUser(id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { await loadUser(id); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(async () => await getUser(id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await supabase.from("a").select("*").eq("b", one)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await supabase.from("a").update({ id }).eq("b", id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { log.write(await getUser(id)); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { users[id] = await createUser(id); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { users[id] = await loadUser(users, id); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { found.push(await db.from("a").select("*").eq("b", id).delete()); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { begin(id); const user = await getUser(id); found.push(user); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const user = await getUser(id); found.push(user); if (found.length > 5) break; }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const user = await getUser(id); print(user); }
+    }
+  - |-
+    async function near() {
+      for (const id of ids) { const text = await (await fetch(id, { method: "POST" })).json(); found.push(text); }
+    }
+  - |-
+    async function near() {
+      for await (const id of ids) { found.push(await getUser(id)); }
+    }
+  - |-
+    async function near() {
+      for (const id in ids) { found.push(await getUser(id)); }
+    }
+  - |-
+    async function near() {
+      while (next) { found.push(await getUser(next)); }
+    }
+  - |-
+    async function near() {
+      await db.transaction(async (t) => { for (const id of ids) { found.push(await t.findUser(id)); } });
+    }

@@ -1,0 +1,125 @@
+id: ui-index-react-key
+language: TypeScript
+scope: jsx
+requiresText: '\bkey='
+rule:
+  kind: jsx_attribute
+  all:
+    - has: {kind: property_identifier, regex: '^key$'}
+    - has: {kind: jsx_expression, has: {kind: identifier, pattern: $AT}}
+    - inside:
+        stopBy: {kind: arrow_function}
+        kind: arrow_function
+        all:
+          - inside:
+              kind: arguments
+              inside:
+                kind: call_expression
+                has:
+                  field: function
+                  kind: member_expression
+                  all:
+                    - has: {field: property, regex: '^map$'}
+                    - has:
+                        field: object
+                        not:
+                          any:
+                            - kind: array
+                            - regex: '^[A-Z][A-Z0-9_]*$'
+          - any:
+              - all:
+                  - has:
+                      field: parameters
+                      has:
+                        has: {field: pattern, kind: identifier, pattern: $AT}
+                        follows:
+                          regex: '^,$'
+                          follows:
+                            has: {field: pattern, kind: identifier, pattern: $ITEM}
+                            follows: {regex: '^\($'}
+                  - has:
+                      field: body
+                      has: &id
+                        stopBy: end
+                        kind: member_expression
+                        all:
+                          - has: {field: object, kind: identifier, pattern: $ITEM}
+                          - has: {field: property, regex: '^(?:id|_id|uuid)$'}
+                  - not:
+                      has:
+                        field: body
+                        any:
+                          - &choice
+                            any:
+                              - kind: ternary_expression
+                              - kind: if_statement
+                              - kind: binary_expression
+                            has: *id
+                          - has: {stopBy: end, all: [*choice]}
+              - all:
+                  - has:
+                      field: parameters
+                      has:
+                        has: {field: pattern, kind: identifier, pattern: $AT}
+                        follows:
+                          regex: '^,$'
+                          follows:
+                            has: {field: pattern, kind: object_pattern, has: {regex: '^(?:id|_id|uuid)(?:$|:)'}}
+                            follows: {regex: '^\($'}
+                  - not:
+                      has:
+                        field: body
+                        any:
+                          - &choice2
+                            any:
+                              - kind: ternary_expression
+                              - kind: if_statement
+                              - kind: binary_expression
+                            has: {stopBy: end, kind: identifier, regex: '^(?:id|_id|uuid)$'}
+                          - has: {stopBy: end, all: [*choice2]}
+---
+bad:
+  - source: |-
+      const a = users.map((user, index) => (
+        <li key={index} data-id={user.id}>{user.name}</li>
+      ));
+      const b = users.map(({ id, name }, at) => <Row key={at} user={id} name={name} />);
+      const c = users.map((user, index) => {
+        const name = user._id;
+        return <li key={index}>{name}</li>;
+      });
+      const d = page.users.map((user, index) => <li key={index}>{user.uuid}</li>);
+    path: src/a.tsx
+    lines: [2, 4, 7, 9]
+good:
+  - source: 'const a = users.map((user) => <li key={user.id}>{user.name}</li>);'
+    path: src/a.tsx
+near:
+  - source: |-
+      const a = names.map((name, index) => <li key={index}>{name}</li>);
+      const b = users.map((user, index) => <li key={user.id} data-at={index}>{user.name}</li>);
+      const c = users.map((user, index) => <li key={`${user.id}-${index}`}>{user.id}</li>);
+      const d = cells.map(({ width }, index) => <i key={index} style={{ width }} />);
+      const e = users.map((user, i) => <b key={user.id}>{user.lines.map((line, i) => <i key={i}>{line}</i>)}</b>);
+      const f = users.map((user, index) => <Row at={index} user={user.id} />);
+      const g = rows.map((row, i) => row.id ? <Saved key={row.id} /> : <Draft key={i} row={row} />);
+      const h = rows.map((row, i) => {
+        if (!row.id) return <Draft key={i} />;
+        return <Saved key={row.id} />;
+      });
+      const j = rows.map((row, i) => <tr key={row.id}>{cells.map((cell) => <td key={i}>{cell}</td>)}</tr>);
+      const k = TABS.map((tab, i) => <li key={i} id={tab.id} />);
+      const l = [{ id: 1 }, { id: 2 }].map((tab, i) => <li key={i} id={tab.id} />);
+      const m = rows.map(({ id, name }, i) => <Row key={i} name={id ?? name} />);
+      const r = rows.map(({ id, name }, i) => id ? <Saved key={id} /> : <Draft key={i} name={name} />);
+      const s = rows.map(({ id }, i) => {
+        if (!id) return <Draft key={i} />;
+        return <Saved key={id} />;
+      });
+      const t = rows.map((row, i) => <Row key={i} name={row.id ?? "none"} />);
+      const u = rows.map(({ id }, i) => <Row key={at} id={id} />);
+      const n = users.map((index, user) => <li key={index}>{index.id}</li>);
+      const o = users.each((user, index) => <li key={index}>{user.id}</li>);
+      const p = users.map((user, index) => <li key={index}>{other.id}</li>);
+      const q = users.map((user, index) => <li key={index}>{user.name}</li>);
+    path: src/a.tsx

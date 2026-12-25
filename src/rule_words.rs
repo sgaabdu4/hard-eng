@@ -38,6 +38,10 @@ const RULES: &[(&str, &str)] = &[
         "the test waits a fixed time. Wait for the event or the state that it needs",
     ),
     (
+        "hot-path-await-in-loop",
+        "each pass waits for a read that needs nothing of the pass before. Read the list with one request, or start the reads together with a limit",
+    ),
+    (
         "hot-path-bool-array",
         "a list of booleans uses a whole slot for each one. Use a bit set",
     ),
@@ -176,6 +180,10 @@ const RULES: &[(&str, &str)] = &[
     (
         "ui-font-family",
         "DESIGN.md does not name this font. Use a font of the design",
+    ),
+    (
+        "ui-index-react-key",
+        "the key is the place in the list, so a row keeps the state of another one after a sort or a removal. Use the id of the item",
     ),
     (
         "ui-loading-text",
