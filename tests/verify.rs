@@ -3262,3 +3262,58 @@ fn a_file_that_a_tool_wrote_and_a_story_need_no_test_and_are_told() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn an_old_line_with_a_new_indent_owes_no_test() -> Result<(), Box<dyn Error>> {
+    const FLAT: &str = "export function part(all: number, by: number): number {\n  if (by === 0) {\n    return -1;\n  }\n  return all / by;\n}\n";
+    const DEEP: &str = "export function part(all: number, by: number): number {\n  if (by < 1) {\n    if (by === 0) {\n      return -1;\n    }\n  }\n  return all / by;\n}\n";
+    let mut repo = ready("verify-new-indent")?;
+    let path = |name: &str| format!("packages/app-two/src/{name}");
+    put(&repo.root, &path("part.ts"), FLAT)?;
+    put(
+        &repo.root,
+        &path("part.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { part } from \"./part\";\n\ntest(\"a part\", () => {\n  expect(part(4, 2)).toBe(2);\n});\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "old"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo.root, &path("part.ts"), DEEP)?;
+    answer(&repo, 0, "0 failed")?;
+    let other = DEEP.replace("return -1", "return -2");
+    put(&repo.root, &path("part.ts"), &other)?;
+    answer(&repo, 1, "part.ts:4 no test reaches this line")?;
+    let more = DEEP.replace(
+        "return -1;\n",
+        "return -1;\n    }\n    if (by === -1) {\n      return 0;\n",
+    );
+    put(&repo.root, &path("part.ts"), &more)?;
+    answer(&repo, 1, "part.ts:7 no test reaches this line")?;
+    let twin = DEEP.replace(
+        "  if (by < 1) {\n",
+        "  if (all === -7) {\n    return -1;\n  }\n  if (by < 1) {\n",
+    );
+    put(&repo.root, &path("part.ts"), &twin)?;
+    answer(&repo, 1, "part.ts:3 no test reaches this line")
+}
+
+#[test]
+fn an_old_line_with_a_new_indent_and_the_format_owes_no_test() -> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-new-indent-format")?;
+    let path = |name: &str| format!("packages/app-two/src/{name}");
+    let old = "export function part(all: number, by: number): string {\n  if (by === 0) {\n    return 'none'\n  }\n  return `${all / by}`\n}\n";
+    put(&repo.root, &path("part.ts"), old)?;
+    put(
+        &repo.root,
+        &path("part.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { part } from \"./part\";\n\ntest(\"a part\", () => {\n  expect(part(4, 2)).toBe(\"2\");\n});\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "old"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let new = "export function part(all: number, by: number): string {\n  if (by < 1) {\n    if (by === 0) {\n      return \"none\";\n    }\n  }\n  return `${all / by}`;\n}\n";
+    put(&repo.root, &path("part.ts"), new)?;
+    answer(&repo, 0, "0 failed")?;
+    put(&repo.root, &path("part.ts"), &new.replace("none", "no"))?;
+    answer(&repo, 1, "part.ts:4 no test reaches this line")
+}
