@@ -10,7 +10,7 @@ mod python_circles;
 mod python_code;
 mod python_names;
 mod python_tests;
-mod python_types;
+pub(crate) mod python_types;
 pub(crate) use python_code::is_test_file as is_python_test;
 pub(crate) use python_tests::replay as python_replay;
 pub(crate) use python_types::hosted_installs;

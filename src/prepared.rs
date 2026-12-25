@@ -1,4 +1,5 @@
 use crate::git::{self, DetachedCheckout};
+use crate::languages::python_types::ENVIRONMENTS;
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, TempFolder};
 use serde::{Deserialize, Serialize};
@@ -233,6 +234,18 @@ impl Copies {
         self.files.is_empty()
     }
 
+    /// Writes the files that this checkout ignores too, because another one would change its tree. Gives their number.
+    pub(crate) fn lend(&self, checkout: &Path) -> Result<usize, CheckError> {
+        self.write(checkout)?;
+        let ignored: BTreeSet<String> = git::ignored_files(checkout)?.into_iter().collect();
+        let (kept, others): (Vec<&String>, Vec<&String>) =
+            self.files.keys().partition(|file| ignored.contains(*file));
+        for file in others {
+            std::fs::remove_file(checkout.join(file)).map_err(work::io)?;
+        }
+        Ok(kept.len())
+    }
+
     /// Whether a made Dart file of the folder is a part of another one, which does not compile without it.
     pub(crate) fn has_part_in(&self, folder: &str) -> bool {
         let is_part = |bytes: &[u8]| {
@@ -260,6 +273,52 @@ impl Copies {
         }
         Ok(())
     }
+}
+
+fn copy_folder(from: &Path, to: &Path) -> Result<(), CheckError> {
+    std::fs::create_dir(to).map_err(work::io)?;
+    for entry in std::fs::read_dir(from).map_err(work::io)? {
+        let entry = entry.map_err(work::io)?;
+        let (kind, place) = (
+            entry.file_type().map_err(work::io)?,
+            to.join(entry.file_name()),
+        );
+        if kind.is_dir() {
+            copy_folder(&entry.path(), &place)?;
+        } else if kind.is_symlink() {
+            let target = std::fs::read_link(entry.path()).map_err(work::io)?;
+            std::os::unix::fs::symlink(target, place).map_err(work::io)?;
+        } else if kind.is_file() {
+            std::fs::copy(entry.path(), place).map_err(work::io)?;
+        }
+    }
+    Ok(())
+}
+
+/// Gives the checkout of a commit the Python packages that the project has now, and says whether there are some.
+pub(crate) fn lend_python(root: &Path, checkout: &Path) -> Result<bool, CheckError> {
+    let root = root.canonicalize().map_err(work::io)?;
+    let held = git::files_at(checkout, "HEAD", ".")?;
+    let folders: BTreeSet<&Path> = held
+        .iter()
+        .flat_map(|file| Path::new(file).ancestors().skip(1))
+        .collect();
+    let mut has_one = false;
+    for place in folders
+        .iter()
+        .flat_map(|folder| ENVIRONMENTS.map(|name| folder.join(name)))
+    {
+        let (from, to) = (root.join(&place), checkout.join(&place));
+        if !from.join("pyvenv.cfg").is_file() || to.symlink_metadata().is_ok() {
+            continue;
+        }
+        // The digest refuses a link that leads out of the checkout.
+        copy_folder(&from, &to)?;
+        // The checkout can lack the line that ignores the folder.
+        std::fs::write(to.join(".gitignore"), "*\n").map_err(work::io)?;
+        has_one = true;
+    }
+    Ok(has_one)
 }
 
 pub(crate) type Digests = BTreeMap<String, String>;

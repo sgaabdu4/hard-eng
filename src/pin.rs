@@ -11,7 +11,7 @@ use crate::install::{self, pin::LOCK};
 use crate::jobs;
 use crate::old::{self, Fate, Judged, Set};
 use crate::plain::one_line;
-use crate::prepared::Prepared;
+use crate::prepared::{Copies, Prepared, lend_python};
 use crate::project::{FILE as SETTINGS, Project};
 use crate::review_run::written_by_install;
 use crate::tools::{platform, sha256_hex};
@@ -570,6 +570,7 @@ pub(crate) fn of_commit(
     })?;
     let place = prepared.root();
     let takes_settings = settings_of_now(root, place)?;
+    let has_generated = lend(root, place, commit)?;
     println!("hard-eng pin: runs hard-eng whole there. In a large project this takes some minutes");
     let summary = whole::run(&Options {
         root: prepared.root().to_owned(),
@@ -596,8 +597,38 @@ pub(crate) fn of_commit(
     let mut lines: Vec<String> = summary.lines.into_iter().filter(is_why).collect();
     if has_changed {
         lines.insert(0, "the files of the commit changed during the install or the run, so its findings are not stored. Next step: let Git ignore what an install writes, or commit it, in a request that lands before this one".into());
+    } else if has_generated {
+        lines.push("the generated files there are those of now. When this request also changes what they are made from, bring that change in a request of its own".into());
     }
     Ok(Err(lines))
+}
+
+/// A checkout has no file that a code generator wrote and no Python package, and without them a job stops.
+fn lend(root: &Path, place: &Path, commit: &str) -> Result<bool, CheckError> {
+    let copies = Copies::read(root, &BTreeSet::from([commit]))?;
+    let files = copies.lend(place)?;
+    let mut lent = Vec::new();
+    if files > 0 {
+        lent.push(some(
+            u64::try_from(files).unwrap_or(u64::MAX),
+            "generated file",
+        ));
+    }
+    if lend_python(root, place)? {
+        lent.push("the Python packages".to_owned());
+    }
+    if !lent.is_empty() {
+        println!(
+            "hard-eng pin: judges that commit with {} of now, because Git holds none of its own",
+            lent.join(" and ")
+        );
+    }
+    if copies.none_because.is_some() {
+        println!(
+            "hard-eng pin: the project has too many files that Git ignores, so that commit gets none of them"
+        );
+    }
+    Ok(files > 0)
 }
 
 /// The jobs of Dart read the packages that `pub get` names, each package its own list. It starts no
