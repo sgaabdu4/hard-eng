@@ -530,9 +530,10 @@ fn settings_of_now(root: &Path, place: &Path) -> Result<bool, CheckError> {
         return Ok(false);
     }
     let to = place.join(SETTINGS);
-    match fs::read(root.join(SETTINGS)) {
-        Ok(text) => fs::write(to, text).map_err(io)?,
-        Err(_) => fs::remove_file(to).map_err(io)?,
+    // The base commit can hold a link there, and a write would go through it.
+    fs::remove_file(&to).map_err(io)?;
+    if let Ok(text) = fs::read(root.join(SETTINGS)) {
+        fs::write(to, text).map_err(io)?;
     }
     println!(
         "hard-eng pin: this version refuses the {SETTINGS} of the base commit, so it judges that commit with the present one"
