@@ -67,13 +67,14 @@ fn the_move_of_a_project_with_refused_type_settings_passes_on_the_host() -> Fine
 }
 
 #[test]
-fn a_request_that_only_brings_the_first_counts_gets_the_list_that_its_check_needs() -> Fine {
+fn each_request_gets_the_list_that_its_check_needs_also_one_that_only_brings_the_first_counts()
+-> Fine {
     const PUSH: &[(&str, &str)] = &[
         ("GITLAB_CI", "true"),
         ("CI", "true"),
         ("CI_PIPELINE_SOURCE", "push"),
     ];
-    const NONE: &str = "so its check needs no fault list";
+    const LIST: &str = "the list of known faults is stored";
     let repo = ready("first-alone")?;
     fs::write(repo.root.join(LOAD), DROP)?;
     let base = commit(&repo)?;
@@ -82,7 +83,7 @@ fn a_request_that_only_brings_the_first_counts_gets_the_list_that_its_check_need
     forget(&repo)?;
     fs::write(repo.root.join("notes.txt"), "a\n")?;
     let said = refresh(&repo, &base, CI)?;
-    assert!(said.holds(NONE), "no first counts: {}", said.text);
+    assert!(said.holds(LIST), "no first counts: {}", said.text);
     fs::remove_file(repo.root.join("notes.txt"))?;
 
     faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
@@ -91,9 +92,10 @@ fn a_request_that_only_brings_the_first_counts_gets_the_list_that_its_check_need
     commit(&repo)?;
     forget(&repo)?;
     let said = refresh(&repo, &base, PUSH)?;
-    assert!(said.holds(NONE), "a push is not asked: {}", said.text);
+    assert!(said.holds(LIST), "a push: {}", said.text);
+    forget(&repo)?;
     let said = refresh(&repo, &base, CI)?;
-    assert!(said.code == Some(0) && !said.holds(NONE), "{}", said.text);
+    assert!(said.code == Some(0) && said.holds(LIST), "{}", said.text);
     let said = on_host(&repo, &base)?;
     assert_eq!(said.code, Some(0), "{}", said.text);
 
@@ -103,8 +105,8 @@ fn a_request_that_only_brings_the_first_counts_gets_the_list_that_its_check_need
     forget(&repo)?;
     let said = refresh(&repo, &base, CI)?;
     assert!(
-        said.holds(NONE),
-        "a small change owes nothing: {}",
+        said.holds(LIST),
+        "an old package can have a new urgent fault: {}",
         said.text
     );
     Ok(())
