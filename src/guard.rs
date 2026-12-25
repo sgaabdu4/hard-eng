@@ -59,7 +59,7 @@ pub struct Place<'p> {
     pub in_background: bool,
     /// The folder and the text of each script of a package that a name can mean.
     pub packaged: &'p dyn Fn(&Packed) -> Vec<(String, String)>,
-    /// If a folder holds a file.
+    /// If a folder holds a file with values that the base branch does not hold.
     pub has: &'p dyn Fn(&str, &str) -> bool,
     /// Why a script is not the one of the base branch.
     pub unmerged: &'p dyn Fn(Option<&str>, &Script) -> Option<String>,

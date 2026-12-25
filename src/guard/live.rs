@@ -253,7 +253,7 @@ pub struct Packed {
 pub(super) struct Ask<'a> {
     /// The folder and the text of each script that such a name can mean.
     pub packaged: &'a dyn Fn(&Packed) -> Vec<(String, String)>,
-    /// If a folder holds a file.
+    /// If a folder holds a file with values that the base branch does not hold.
     pub has: &'a dyn Fn(&str, &str) -> bool,
     pub unmerged: &'a dyn Fn(&Script) -> Option<String>,
 }
@@ -322,6 +322,9 @@ impl Live {
             return self.start(call, at.and_then(|at| rest.get(at..)).unwrap_or_default());
         }
         self.own.look(options(rest));
+        // The shell reads the file, and the program gets its text.
+        let is_made = |word: &&Word| word.text.contains(RUN_TIME);
+        self.own.look(rest.iter().filter(is_made));
         match name {
             "source" | "." => self.kept.look(rest.first()),
             "eval" => {
