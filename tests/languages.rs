@@ -205,7 +205,7 @@ fn the_files_that_install_writes_for_a_pinned_program_have_no_finding() -> Teste
     }
     has(
         &said(&repo, "check", 0)?,
-        &["4 passed here, 0 failed, 0 owed"],
+        &["5 passed here, 0 failed, 0 owed"],
     );
     Ok(())
 }
