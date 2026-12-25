@@ -18,6 +18,14 @@ const RULES: &[(&str, &str)] = &[
         "the errors of this environment reach nobody, or stand under another name. The note of this job names the setting",
     ),
     (
+        "query-too-long",
+        "the service refuses so long a query. Ask in parts, each with fewer values",
+    ),
+    (
+        "query-unknown-column",
+        "the config of the backend holds no column of this name, so the service refuses the query. Repair the name, or add the column to the config",
+    ),
+    (
         "settings-file",
         "the file does not fit the settings of the project. The note of this job says why",
     ),
