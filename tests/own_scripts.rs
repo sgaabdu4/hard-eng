@@ -168,6 +168,51 @@ fn every_change_reaches_the_top_folder_and_the_journeys() -> Tested {
 }
 
 #[test]
+fn a_change_of_a_journey_builds_the_app_that_it_opens_and_does_not_name() -> Tested {
+    let journeys = "packages/journeys/package.json";
+    let alone = json!({"devDependencies": {"playwright": "1.0.0"}});
+    let helped = json!({"devDependencies": {"playwright": "1.0.0", "@t/shared": "workspace:*"}});
+    let bare = json!({"devDependencies": {}});
+    let tool = json!({"devDependencies": {"@playwright/test": "1.0.0"}});
+    let none = json!({});
+    let cases = [
+        ("alone", &alone, &none),
+        ("helped", &helped, &none),
+        ("tool-at-the-top", &bare, &tool),
+    ];
+    for (name, of_journeys, of_top) in cases {
+        let mut repo = project(
+            &format!("own-scripts-{name}"),
+            &[
+                ("app-one", "build", "0"),
+                ("app-two", "build", "0"),
+                ("journeys", "test:ui", "0"),
+            ],
+        )?;
+        git(&repo.root, &["checkout", "-q", "--", "."])?;
+        for (path, more) in [(journeys, of_journeys), ("package.json", of_top)] {
+            let file = repo.root.join(path);
+            let mut text: Map<String, Value> = serde_json::from_str(&fs::read_to_string(&file)?)?;
+            text.extend(more.as_object().cloned().unwrap_or_default());
+            fs::write(file, Value::from(text).to_string())?;
+        }
+        git(&repo.root, &["commit", "-qam", "needs", "--allow-empty"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        fs::write(
+            repo.root.join("packages/journeys/index.ts"),
+            "export const one = 2;\n",
+        )?;
+        let (code, told, started) = scripts(&repo)?;
+        assert_eq!(code, Some(0), "{name}: {told}");
+        let builds = started.strip_suffix("journeys test:ui\n");
+        let builds = builds.ok_or_else(|| format!("{name}: no journey at the end: {told}"))?;
+        assert!(builds.contains("app-one build\n"), "{name}: {told}");
+        assert!(builds.contains("app-two build\n"), "{name}: {told}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_hosted_run_gets_the_browsers_before_the_first_journey() -> Tested {
     let repo = project("own-scripts-hosted", &[("journeys", "test:ui", "0")])?;
     let bin = repo.root.join("packages/journeys/node_modules/.bin");
