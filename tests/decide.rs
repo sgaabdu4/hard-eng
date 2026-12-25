@@ -3476,17 +3476,60 @@ fn a_release_of_landed_work_needs_no_plan_of_its_own() -> Result<(), Box<dyn Err
     Ok(())
 }
 
+/// `check` as a run of the host starts it for this event.
+fn hosted(
+    case: &Case,
+    event: &str,
+    default: &str,
+) -> Result<(Option<i32>, String), Box<dyn Error>> {
+    let folder = scratch::scratch("decide-hosted-check")?;
+    fs::create_dir_all(&folder)?;
+    let payload = folder.join("event.json");
+    let body = json!({ "repository": { "default_branch": default } });
+    fs::write(&payload, body.to_string())?;
+    git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
+    let workflow_ref = format!("{REPO}/{WORKFLOW}@refs/pull/7/merge");
+    let out = program()?
+        .args(["check", "--base", &case.repo.base])
+        .envs([
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", event),
+            ("GITHUB_EVENT_PATH", hard_eng::git::path_text(&payload)?),
+            ("GITHUB_WORKFLOW_REF", &workflow_ref),
+            ("GITHUB_RUN_ID", "100"),
+            ("GITHUB_RUN_ATTEMPT", "1"),
+            ("GITHUB_SHA", &case.head),
+        ])
+        .current_dir(&case.repo.root)
+        .output()?;
+    Ok((
+        out.status.code(),
+        format!("{}{}", text(&out.stdout), text(&out.stderr)),
+    ))
+}
+
 #[test]
-fn only_a_yes_of_the_person_for_this_tree_stands_in_for_a_plan() -> Result<(), Box<dyn Error>> {
-    let case = asked("decide-plan-person", more_code, |repo| {
-        write_all(repo, &[("packages/shared/src/more.ts", "// more\n")])
+fn the_check_of_a_request_on_the_host_refuses_a_big_change_with_no_plan()
+-> Result<(), Box<dyn Error>> {
+    let case = case_from(ready("decide-plan-hosted")?, "", |repo| {
+        write_all(repo, &[("notes.toml", &"a = 1\n".repeat(30))])
     })?;
-    case.review("[]")?;
-    let yes = |act: &str, scope: &str| act_question(act, scope, "act", ["Yes", "No"]);
-    answered(&case, &yes("merge-without-review", &case.tree), "yes")?;
-    answered(&case, &yes("merge-without-plan", &case.repo.base), "yes")?;
-    judged(&case)?.line(PLAN)?;
-    answered(&case, &yes("merge-without-plan", &case.tree), "yes")?;
-    judged(&case)?.allows("Plan: none; the person said \"yes\" to merge-without-plan");
+    let (code, said) = hosted(&case, "pull_request", "main")?;
+    assert_eq!(code, Some(1), "{said}");
+    let line = said.lines().find(|line| line.starts_with(PLAN));
+    let line = line.ok_or(said.clone())?;
+    assert!(line.contains("notes.toml"), "{line}");
+    // The work of a push has landed, and what is on the default branch had a request of its own.
+    let (code, said) = hosted(&case, "push", "main")?;
+    assert_eq!(code, Some(0), "{said}");
+    let root = &case.repo.root;
+    git(
+        root,
+        &["update-ref", "refs/remotes/origin/main", &case.head],
+    )?;
+    let (code, said) = hosted(&case, "pull_request", "main")?;
+    assert_eq!(code, Some(0), "{said}");
+    let (code, _) = hosted(&case, "pull_request", "other")?;
+    assert_eq!(code, Some(1));
     Ok(())
 }
