@@ -1,0 +1,111 @@
+//! The request that brings the first counts is judged on a machine that has nothing stored, as on the host.
+use super::super::faults;
+use super::super::ws::{Repo, git, ready};
+use super::{FILE, Fine, Said, commit, entries, old, start, whole};
+use std::error::Error;
+use std::fs;
+
+const CI: &[(&str, &str)] = &[("CI", "true")];
+const LOAD: &str = "packages/shared/src/load.ts";
+const DROP: &str = "export async function load(url: string): Promise<null | number> {\n  const reply = await fetch(url);\n  if (!reply.ok) return null;\n  return reply.status;\n}\n";
+const SETTINGS: &str = "tsconfig.base.json";
+const CHECK_JS: &str = "    \"checkJs\": true,\n";
+
+fn on_host(repo: &Repo, base: &str) -> Result<Said, Box<dyn Error>> {
+    let records = hard_eng::git::path_text(&repo.records)?.to_owned();
+    start(repo, &["check", "--base", base, "--records", &records], CI)
+}
+
+fn refresh(repo: &Repo, base: &str, env: &[(&str, &str)]) -> Result<Said, Box<dyn Error>> {
+    start(repo, &["packages", "refresh", "--base", base], env)
+}
+
+/// The store of another machine: no run, and no list of known faults.
+fn forget(repo: &Repo) -> Fine {
+    for name in ["store", "advisories"] {
+        let folder = repo.xdg.join("hard-eng").join(name);
+        if folder.exists() {
+            fs::remove_dir_all(folder)?;
+        }
+    }
+    Ok(())
+}
+
+/// Hard Eng sets the types of an old project in the same request that writes its first counts.
+#[test]
+fn the_move_of_a_project_with_refused_type_settings_passes_on_the_host() -> Fine {
+    let repo = ready("first-move")?;
+    fs::write(repo.root.join(LOAD), DROP)?;
+    let good = fs::read_to_string(repo.root.join(SETTINGS))?;
+    let bad = good.replace(CHECK_JS, "");
+    assert_ne!(good, bad);
+    fs::write(repo.root.join(SETTINGS), bad)?;
+    let base = commit(&repo)?;
+    fs::write(repo.root.join(SETTINGS), good)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    whole(&repo)?;
+    let said = old(&repo, &["start"])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    commit(&repo)?;
+
+    forget(&repo)?;
+    let said = refresh(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let said = on_host(&repo, &base)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let counts = fs::read_to_string(repo.root.join(FILE))?;
+    let more = counts.replacen("\"first\":", "\"first\":9", 1);
+    assert_ne!(counts, more);
+    let types = entries(&[("js-types TS2322", 1, 0)]);
+    for wrong in [more, types] {
+        fs::write(repo.root.join(FILE), &wrong)?;
+        let said = on_host(&repo, &base)?;
+        let is_told = said.holds("and the base commit holds ");
+        assert!(said.code == Some(1) && is_told, "{wrong}: {}", said.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_request_that_only_brings_the_first_counts_gets_the_list_that_its_check_needs() -> Fine {
+    const PUSH: &[(&str, &str)] = &[
+        ("GITLAB_CI", "true"),
+        ("CI", "true"),
+        ("CI_PIPELINE_SOURCE", "push"),
+    ];
+    const NONE: &str = "so its check needs no fault list";
+    let repo = ready("first-alone")?;
+    fs::write(repo.root.join(LOAD), DROP)?;
+    let base = commit(&repo)?;
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    whole(&repo)?;
+    forget(&repo)?;
+    fs::write(repo.root.join("notes.txt"), "a\n")?;
+    let said = refresh(&repo, &base, CI)?;
+    assert!(said.holds(NONE), "no first counts: {}", said.text);
+    fs::remove_file(repo.root.join("notes.txt"))?;
+
+    faults::store_list(&repo.xdg, faults::NONE_KNOWN, 0)?;
+    whole(&repo)?;
+    assert_eq!(old(&repo, &["start"])?.code, Some(0));
+    commit(&repo)?;
+    forget(&repo)?;
+    let said = refresh(&repo, &base, PUSH)?;
+    assert!(said.holds(NONE), "a push is not asked: {}", said.text);
+    let said = refresh(&repo, &base, CI)?;
+    assert!(said.code == Some(0) && !said.holds(NONE), "{}", said.text);
+    let said = on_host(&repo, &base)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let clock = "packages/shared/src/clock.ts";
+    repo.edit(clock, |text| text.replace("24 * 60", "60 * 24"))?;
+    forget(&repo)?;
+    let said = refresh(&repo, &base, CI)?;
+    assert!(
+        said.holds(NONE),
+        "a small change owes nothing: {}",
+        said.text
+    );
+    Ok(())
+}
