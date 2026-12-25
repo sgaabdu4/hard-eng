@@ -2,7 +2,8 @@
 
 use super::deno::{self, Unit, View, faults_of, no_answer, wrong_lock};
 use super::python_code::moved;
-use super::{Told, answer_of};
+use super::python_tests::Verified;
+use super::{Told, answer_of, some};
 use crate::booking::{self, Booking};
 use crate::git::{self, Added};
 use crate::graph::{join, shown};
@@ -12,7 +13,7 @@ use crate::report::{self, CaseEnd, LcovError, Location};
 use crate::supply;
 use crate::test_rules::statement_lines;
 use crate::tsc;
-use crate::work::{self, CheckError, Job, Loaded, io};
+use crate::work::{self, CheckError, Loaded, io};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -82,13 +83,17 @@ fn projects(loaded: &Loaded) -> Vec<Project> {
     units.filter(is_reached).map(project).collect()
 }
 
+fn holds_test(loaded: &Loaded, path: &str) -> bool {
+    loaded.text(path).unwrap_or_default().contains("Deno.test(")
+}
+
 fn changed_code(loaded: &Loaded) -> Vec<String> {
     let left = loaded.changes.iter().filter(|change| !change.deleted);
     let paths = left.map(|change| &change.path).filter(|path| {
         let bytes = || git::read_project_file(&loaded.root, path).unwrap_or_default();
         deno::is_of_deno(&loaded.root, path)
             && !deno::is_test(path)
-            && !loaded.text(path).unwrap_or_default().contains("Deno.test(")
+            && !holds_test(loaded, path)
             && git::is_project_file(&loaded.root, path)
             && !super::is_generated(&loaded.root, path)
             && statement_lines(path, &bytes()) > 0
@@ -154,7 +159,7 @@ impl Verify<'_> {
         let mut command = deno::command(&self.program, &root.join(&unit.folder));
         command.envs(work::TEST_ENV);
         // The packages of another program above are none of this code.
-        if !root.join(&unit.folder).join("package.json").is_file() {
+        if !unit.has_own_packages() || !root.join(&unit.folder).join("package.json").is_file() {
             command.env("DENO_NO_PACKAGE_JSON", "1");
         }
         command
@@ -268,26 +273,46 @@ impl Verify<'_> {
                 }
             }
         }
-        Ok((told, self.cover(unit, &cover, lease)?))
+        let cover = match self.cover(&cover, lease)? {
+            Ok(cover) => cover,
+            Err(why) => {
+                told.fault = told.fault.or(Some(why));
+                None
+            }
+        };
+        Ok((told, cover))
     }
 
     fn is_changed(&self, file: &str) -> bool {
         self.loaded.changes.iter().any(|change| change.path == file)
     }
 
+    /// Deno names only files below the folder where it starts, and a test can import code from anywhere in the project.
     fn cover(
         &self,
-        unit: &Unit,
         cover: &Path,
         lease: &Booking<'_>,
-    ) -> Result<Option<Vec<u8>>, CheckError> {
+    ) -> Result<Result<Option<Vec<u8>>, String>, CheckError> {
         if !cover.is_dir() {
-            return Ok(None);
+            return Ok(Ok(None));
         }
-        let mut command = self.command(unit);
-        command.args(["coverage", "--lcov", "--quiet"]).arg(cover);
+        let mut command = deno::command(&self.program, &self.loaded.root);
+        command
+            .env("DENO_NO_PACKAGE_JSON", "1")
+            .args(["coverage", "--lcov", "--quiet"])
+            .arg(cover);
         let output = lease.output(command).map_err(io)?;
-        Ok(output.status.success().then_some(output.stdout))
+        if output.status.success() {
+            return Ok(Ok(Some(output.stdout)));
+        }
+        let said = deno::text_of(&output);
+        if said.contains("No covered files") || said.contains("No coverage files") {
+            return Ok(Ok(None));
+        }
+        Ok(Err(format!(
+            "the tested lines cannot be read: {}",
+            start_of(&said)
+        )))
     }
 }
 
@@ -311,11 +336,9 @@ fn uncovered(
     loaded: &Loaded,
     added: &Added,
     changed: &[String],
-    covers: &[(String, Vec<u8>)],
+    covers: &[Vec<u8>],
 ) -> Result<Told, CheckError> {
-    let parts = covers
-        .iter()
-        .map(|(folder, text)| (folder.as_str(), text.as_slice()));
+    let parts = covers.iter().map(|text| ("", text.as_slice()));
     let records = match report::lcov_files(&loaded.root, parts, &changed.iter().cloned().collect())
     {
         Ok(records) | Err(LcovError::Missing { records, .. }) => records,
@@ -369,11 +392,26 @@ fn uncovered(
     Ok(told)
 }
 
+/// Deno finds a test by the name of its file, so one with another name never runs.
+fn misnamed(loaded: &Loaded) -> Option<String> {
+    let mut found = loaded.changes.iter().filter(|change| {
+        !change.deleted
+            && deno::is_of_deno(&loaded.root, &change.path)
+            && !deno::is_test(&change.path)
+            && holds_test(loaded, &change.path)
+    });
+    let first = &found.next()?.path;
+    Some(format!(
+        "not judged by tests: Deno runs only test files with a name such as pay_test.ts or pay.test.ts, {} changed with another name, first {first}",
+        some(found.count() + 1, "file")
+    ))
+}
+
 /// The jobs of `verify` for the code of Deno that the change reaches.
-pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>, CheckError> {
+pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Verified, CheckError> {
     let wanted = wanted(loaded);
     if wanted.is_empty() {
-        return Ok(Vec::new());
+        return Ok(Verified::default());
     }
     let projects = projects(loaded);
     let changed = changed_code(loaded);
@@ -411,7 +449,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>
                     tested.old.extend(told.old);
                     let named = |why| format!("{}: {why}", shown(&project.unit.folder));
                     tested.fault = tested.fault.take().or(told.fault.map(named));
-                    covers.extend(cover.map(|cover| (project.unit.folder.clone(), cover)));
+                    covers.extend(cover);
                 }
                 Ok(())
             })?;
@@ -443,5 +481,8 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>
             &changed,
         )?);
     }
-    Ok(done)
+    Ok(Verified {
+        jobs: done,
+        notes: misnamed(loaded).into_iter().collect(),
+    })
 }

@@ -612,7 +612,9 @@ pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<python_tests::Verifi
     if let Some(asked) = apple::due(loaded)? {
         verified.jobs.extend(apple::job(asked, dir)?);
     }
-    verified.jobs.extend(deno_tests::run(loaded, dir, &added)?);
+    let of_deno = deno_tests::run(loaded, dir, &added)?;
+    verified.jobs.extend(of_deno.jobs);
+    verified.notes.extend(of_deno.notes);
     Ok(verified)
 }
 

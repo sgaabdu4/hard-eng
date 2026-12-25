@@ -61,17 +61,21 @@ fn owner(is_there: impl Fn(&str) -> bool, path: &str) -> Option<String> {
         return None;
     }
     let above = Path::new(path).ancestors().skip(1);
+    let mut functions = None;
     for folder in above.filter_map(Path::to_str) {
-        let is_package = is_there(&join(folder, "package.json"));
+        if is_functions(folder) {
+            functions = Some(folder.to_owned());
+        }
+        let is_package = functions.is_none() && is_there(&join(folder, "package.json"));
         let has_settings = CONFIGS.iter().any(|name| is_there(&join(folder, name)));
-        if is_functions(folder) || has_settings && !is_package {
+        if has_settings && !is_package {
             return Some(folder.to_owned());
         }
         if is_package {
             return None;
         }
     }
-    None
+    functions
 }
 
 pub(super) fn owner_in(root: &Path, path: &str) -> Option<String> {
@@ -149,6 +153,24 @@ impl View<'_> {
         found
     }
 
+    /// The settings of a workspace of Deno around the folder, and of each part of it. A part imports another one by its name.
+    fn workspace(&self, folder: &str) -> Vec<String> {
+        let is_workspace = |path: &String| {
+            let text = self.text(path).unwrap_or_default();
+            plain::object(&text).is_ok_and(|held| held.contains_key("workspace"))
+        };
+        let above = Path::new(folder).ancestors().filter_map(Path::to_str);
+        for top in above {
+            if self.first(top, &CONFIGS).as_ref().is_some_and(is_workspace) {
+                let is_part = |path: &&String| {
+                    CONFIGS.contains(&name_of(path)) && Path::new(path).starts_with(top)
+                };
+                return self.listed.iter().filter(is_part).cloned().collect();
+            }
+        }
+        Vec::new()
+    }
+
     fn unit(&self, folder: String, files: Vec<String>) -> Unit {
         let settings = self.first(&folder, &CONFIGS);
         let imports = settings
@@ -161,6 +183,9 @@ impl View<'_> {
             .and_then(|_| above.into_iter().find_map(|one| self.first(one, &[LOCK])));
         let mut left = files.clone();
         left.extend(settings.iter().chain(&imports).cloned());
+        if settings.is_some() {
+            left.extend(self.workspace(&folder));
+        }
         let mut reached: BTreeSet<String> = left.iter().cloned().collect();
         while let Some(file) = left.pop() {
             let is_text = tsc::is_source(&file) || file.ends_with(".json") || file.ends_with("c");
@@ -218,6 +243,12 @@ impl Unit {
                 .any(|one| one.as_deref() == Some(path))
     }
 
+    /// A `package.json` beside settings that stand above the functions belongs to a program of JavaScript.
+    pub(super) fn has_own_packages(&self) -> bool {
+        let mut above = Path::new(&self.folder).ancestors().filter_map(Path::to_str);
+        above.any(is_functions)
+    }
+
     pub(super) fn inside(&self, files: &[String]) -> Vec<OsString> {
         let inside = files.iter().map(|path| {
             let rest = Path::new(path).strip_prefix(&self.folder).ok();
@@ -262,8 +293,10 @@ impl Unit {
             let all = names.map(|name| join(folder, name));
             found.extend(all.filter(|path| view.has(path)));
         }
-        let near = OF_NODE.map(|name| join(&self.folder, name));
-        found.extend(near.into_iter().filter(|path| view.has(path)));
+        if self.has_own_packages() {
+            let near = OF_NODE.map(|name| join(&self.folder, name));
+            found.extend(near.into_iter().filter(|path| view.has(path)));
+        }
         found
     }
 }
@@ -323,6 +356,8 @@ fn place_of(root: &Path, line: &str) -> Option<(String, u32)> {
 
 /// The faults that Deno names with a file of the project.
 pub(super) fn faults_of(root: &Path, said: &str) -> Vec<Location> {
+    // A message names a file by its place in the project, also when Deno read a copy.
+    let here = format!("file://{}/", git::path_text(root).unwrap_or_default());
     let mut found = Vec::new();
     let mut open: Option<(String, String)> = None;
     for line in said.lines() {
@@ -339,7 +374,7 @@ pub(super) fn faults_of(root: &Path, said: &str) -> Vec<Location> {
                 file,
                 line: Some(number),
                 rule: Some(rule),
-                message: Some(message),
+                message: Some(message.replace(&here, "")),
             });
         }
     }
