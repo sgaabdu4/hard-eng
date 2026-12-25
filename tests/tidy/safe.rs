@@ -181,6 +181,19 @@ fn installed_packages_are_asked_at_their_top_only() -> Tested {
 }
 
 #[test]
+fn a_folder_that_ignores_itself_is_asked_as_one_folder() -> Tested {
+    let (world, trees) = world("tidy-safe-self", &[], &["venv"])?;
+    let tree = trees.first().ok_or("no worktree")?;
+    // `python -m venv` writes this, and then Git lists each name in the folder on its own.
+    world.write(&world.main, ".git/info/exclude", "")?;
+    world.write(tree, ".venv/.gitignore", "*\n")?;
+    world.write(tree, ".venv/lib/certifi/cacert.pem", "of a package\n")?;
+    keeps(&world, tree, ".venv/.env", ".venv/.env")?;
+    world.tidy()?.gone(tree)?;
+    Ok(())
+}
+
+#[test]
 fn what_the_main_checkout_has_is_not_lost_and_what_is_not_read_is_kept() -> Tested {
     let (world, trees) = world(
         "tidy-safe-copy",
@@ -206,7 +219,7 @@ fn what_the_main_checkout_has_is_not_lost_and_what_is_not_read_is_kept() -> Test
     mode(0o755)?;
     let out = out?;
     out.gone(copy)?;
-    out.kept(shut, "build/shut")?;
+    out.kept(shut, "only it has: build/shut")?;
     out.kept(many, "build/a.db, build/b.db, build/c.db, and maybe more")?;
     assert!(!out.out.contains("d.db"), "{}", out.all);
     assert!(outside.join("own.db").exists());
