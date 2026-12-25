@@ -25,9 +25,9 @@ const MOST: [(Event, usize, u64); 7] = [
     (Event::Refusal, 0, 10),
     (Event::GuardWithGit, 2, 10),
     (Event::Guard, 0, 10),
-    (Event::Start, 7, 10),
+    (Event::Start, 8, 10),
     (Event::CleanEnd, 5, 10),
-    (Event::NewFault, 62, 110),
+    (Event::NewFault, 63, 110),
     (Event::SameFault, 17, 12),
 ];
 
@@ -177,7 +177,7 @@ fn one_more_git_start_or_slow_code_in_a_hook_is_refused_by_name() -> Tested {
         watched.hook_after("git --version >/dev/null")?,
     )?;
     let said = slower(Event::Start, &work).unwrap_or_default();
-    assert!(said.contains("Start starts Git 8 times, and 7"), "{said}");
+    assert!(said.contains("Start starts Git 9 times, and 8"), "{said}");
     assert!(said.contains("\n--version\n"), "{said}");
 
     let work = watched.proved(Event::Guard, watched.hook_after(BUSY)?)?;
