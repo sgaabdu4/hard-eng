@@ -100,6 +100,17 @@ fn write(top: &Path, files: &BTreeMap<String, Vec<u8>>) -> Result<(), CheckError
     Ok(())
 }
 
+/// A package list for the folder, so that the formatter takes the language version of the package.
+fn write_list(folder: &Path, language: Option<&str>) -> Result<(), CheckError> {
+    let Some(language) = language else {
+        return Ok(());
+    };
+    let own = serde_json::json!({ "name": "own", "rootUri": "../", "languageVersion": language });
+    let list = serde_json::json!({ "configVersion": 2, "packages": [own] });
+    let bytes = list.to_string().into_bytes();
+    write(folder, &BTreeMap::from([(CONFIG.to_owned(), bytes)]))
+}
+
 /// The Dart files below `top`. Nothing but the tool wrote one there.
 fn written(top: &Path) -> Result<Files, CheckError> {
     let mut found = Files::new();
@@ -198,13 +209,7 @@ impl Translations<'_> {
     ) -> Result<Option<Files>, CheckError> {
         let bytes = |(file, text): (&String, &String)| (file.clone(), lasting(text).into_bytes());
         write(top, &files.iter().map(bytes).collect())?;
-        if let Some(language) = language {
-            let own =
-                serde_json::json!({ "name": "own", "rootUri": "../", "languageVersion": language });
-            let config = serde_json::json!({ "configVersion": 2, "packages": [own] });
-            let bytes = config.to_string().into_bytes();
-            write(top, &BTreeMap::from([(CONFIG.to_owned(), bytes)]))?;
-        }
+        write_list(top, language)?;
         let output = booking::run(self.project, jobs::DART_FORMAT, [self.folder], |lease| {
             let mut command = work::tool_command(&self.sdk.dart(), top);
             command.args(["--suppress-analytics", "format", "--"]);
@@ -282,6 +287,10 @@ impl Translations<'_> {
         write(&copy, &inputs)?;
         let start = copy.join(self.folder);
         fs::create_dir_all(&start).map_err(io)?;
+        let language = self.language(&list);
+        let language = language.as_deref();
+        // With `format` in its settings the tool formats what it writes.
+        write_list(&start, language)?;
         let output = booking::run(self.project, jobs::ANALYZE, [self.folder, SLANG], |lease| {
             let mut command = work::tool_command(&self.sdk.dart(), &start);
             command
@@ -331,8 +340,6 @@ impl Translations<'_> {
             files.map(|(file, _)| file.clone()).collect()
         };
         let mut old = differs(&fresh, &now);
-        let language = self.language(&list);
-        let language = language.as_deref();
         if !old.is_empty()
             && let Some(fresh) = self.formatted(&private.path().join("fresh"), &fresh, language)?
             && let Some(now) = self.formatted(&private.path().join("now"), &now, language)?
