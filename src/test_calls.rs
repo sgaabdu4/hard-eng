@@ -1,3 +1,5 @@
+mod python;
+
 use crate::verify;
 use std::ops::Range;
 use tree_sitter::{Node, Parser, Tree};
@@ -21,10 +23,28 @@ const ON_A_DEVICE: &str = "integration_test";
 
 /// Whether a row of a criteria file can name a test of this file.
 pub(crate) fn is_test_file(path: &str) -> bool {
-    verify::is_test_file(path) || is_dart(path)
+    runner(path).is_some()
 }
 
-pub(crate) fn is_dart(path: &str) -> bool {
+/// What starts the tests of a file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Runner {
+    Bun,
+    Dart,
+    Pytest,
+}
+
+pub(crate) fn runner(path: &str) -> Option<Runner> {
+    if verify::is_test_file(path) {
+        Some(Runner::Bun)
+    } else if is_dart(path) {
+        Some(Runner::Dart)
+    } else {
+        crate::languages::is_python_test(path).then_some(Runner::Pytest)
+    }
+}
+
+fn is_dart(path: &str) -> bool {
     let mut folders = path.split('/').rev().skip(1);
     path.ends_with("_test.dart") && folders.any(|part| ["test", ON_A_DEVICE].contains(&part))
 }
@@ -193,6 +213,9 @@ pub(crate) fn in_groups(groups: &[String], title: &str) -> String {
 fn found<'a>(file: &str, source: &'a str, name: &str) -> Result<Vec<Call<'a>>, NotParsed> {
     if !source.contains(own_title(name)) {
         return Ok(Vec::new());
+    }
+    if runner(file) == Some(Runner::Pytest) {
+        return python::found(source, name);
     }
     let words = Words::of(file);
     let tree = match words {
@@ -599,6 +622,33 @@ mod tests {
     }
 
     #[test]
+    fn a_python_test_is_named_by_its_function_and_its_classes() {
+        let file = "tests/test_a.py";
+        let marked =
+            "@pytest.mark.parametrize(\"a\", [1, 2])\nasync def test_sum(a):\n    assert a";
+        let source = format!(
+            "import pytest\n\n{marked}\n\nclass TestAll:\n    def test_sum(self):\n        def test_inner(): ...\n\n    @unittest.expectedFailure\n    def test_known(self): ...\n\nif a:\n    def test_some(): ...\n\ndef load(): ...\n"
+        );
+        let calls = |name: &str| named(file, &source, name);
+        assert_eq!(calls("test_sum"), Ok(Calls::Several));
+        let own = "def test_sum(self):\n        def test_inner(): ...";
+        assert_eq!(calls("TestAll > test_sum"), Ok(Calls::One(own)));
+        assert_eq!(calls("TestAll > test_known"), Ok(Calls::Failing));
+        for name in ["test_inner", "load", "TestAll", "TestAll > test_some"] {
+            assert_eq!(calls(name), Ok(Calls::None), "{name}");
+        }
+        assert!(can_be_left_out(file, &source, "test_some"));
+        assert!(!can_be_left_out(file, &source, "TestAll > test_sum"));
+        let alone = format!("{marked}\n");
+        assert_eq!(named(file, &alone, "test_sum"), Ok(Calls::One(marked)));
+        assert_eq!(
+            untitled(file, &alone, "test_sum"),
+            Some(marked.replace("test_sum", ""))
+        );
+        assert_eq!(named(file, "def test_a(:\n", "test_a"), Err(NotParsed));
+    }
+
+    #[test]
     fn a_dart_test_file_stands_below_test_or_integration_test() {
         for (file, is_test, on_device) in [
             ("test/a_test.dart", true, false),
@@ -608,6 +658,8 @@ mod tests {
             ("lib/a_test.dart", false, false),
             ("latest/a_test.dart", false, false),
             ("integration_test/a.test.ts", true, false),
+            ("tests/test_a.py", true, false),
+            ("tests/conftest.py", false, false),
         ] {
             let found = (is_test_file(file), needs_a_device(file));
             assert_eq!(found, (is_test, on_device), "{file}");

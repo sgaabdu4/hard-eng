@@ -130,8 +130,8 @@ fn without_choices(text: &str) -> Option<String> {
     (kept.len() < text.lines().count()).then(|| format!("{}\n", kept.join("\n")))
 }
 
-const SOURCES: [&str; 10] = [
-    "cjs", "cts", "dart", "js", "json", "jsx", "mjs", "mts", "ts", "tsx",
+const SOURCES: [&str; 11] = [
+    "cjs", "cts", "dart", "js", "json", "jsx", "mjs", "mts", "py", "ts", "tsx",
 ];
 /// More than this is a build or a cache, and not the input of a test.
 const MOST_COPIES: usize = 2_000;
@@ -158,6 +158,7 @@ pub(crate) fn ignored_sources(root: &Path) -> Result<BTreeSet<String>, CheckErro
             && !is_hidden
             && !work::has_modules_folder(file)
             && !is_built(file)
+            && !file.split('/').any(|part| part == "site-packages")
             && git::is_project_file(root, file)
     });
     Ok(found.into_iter().collect())

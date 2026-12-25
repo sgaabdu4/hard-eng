@@ -47,7 +47,7 @@ fn name_of(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-pub(super) fn is_test_file(path: &str) -> bool {
+pub(crate) fn is_test_file(path: &str) -> bool {
     let stem = name_of(path).strip_suffix(".py");
     stem.is_some_and(|stem| {
         stem.starts_with("test_") || stem.ends_with("_test") || stem == DJANGO_TESTS
