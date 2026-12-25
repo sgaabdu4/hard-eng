@@ -1799,12 +1799,12 @@ The job `react` of `hard-eng check` names faults in React code that no other job
 
 It judges a package whose `package.json` names `react`, and only when the change has a file of that package. A package in a folder with the name `test`, `tests`, `fixtures`, `__tests__` or `__fixtures__` is none. A project without React starts nothing. Two scans run for each such package:
 
-- The lint reads the changed files alone. Each of them must be in the report, else the check is not proved.
+- The lint reads the changed files alone. Each of them must be in the report, else the check is not proved. It reads a copy of the project in a temporary folder, because React Doctor changes the comments of other linters in the files for the time of its run. It never reads files that a tool wrote: a folder `__generated__`, and names such as `lib.min.js` with `.min`, `.umd`, `.iife` or `.global`. So these are not asked for. It does not read `.cjs` and `.cts` either.
 - The security rules read the whole package, because they look at tables, public files and settings together. This scan also asks Socket.dev for the scores of the direct packages, only when the `package.json` changed. A score below 50 is the finding `socket/low-supply-chain-score`. With no network it says nothing.
 
 The rules for old findings, for the base and for stored answers are those of `dead-code`. A number in the words of a finding does not count, so an old finding stays old when its count changes. A turn end does not start the job and uses only a stored answer. Without the pinned tool the job is owed, with `hard-eng tools install react-doctor`.
 
-A project can switch a rule off, or leave files out, in `doctor.config.json`, in the folder of the package or above it. The base is judged by the present settings too, so a stricter setting stops no old finding. A change of that file passes, and one line names it, so that a person reads it. Settings that are a program, such as `doctor.config.ts`, are refused, because `check` runs no code of the project. A comment that switches React Doctor off has no effect.
+A project can switch a rule off, or leave files out, in `doctor.config.json`, in the folder of the package or above it. The base is judged by the present settings too, so a stricter setting stops no old finding. A change of that file, or of `reactDoctor` in `package.json`, passes, and one line names it, so that a person reads it. Settings that are a program, such as `doctor.config.ts`, are refused, because `check` runs no code of the project. A comment that switches React Doctor off has no effect.
 
 ### Risk: complex functions with too few tests
 
