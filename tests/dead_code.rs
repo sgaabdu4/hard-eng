@@ -908,6 +908,35 @@ fn a_folder_with_only_ignored_files_is_no_package_that_misses_its_manifest() -> 
     Ok(())
 }
 
+/// The package of a supplier, an example or a template has its own manifest, and no workspace holds it.
+#[test]
+fn a_folder_with_its_own_package_outside_the_workspaces_is_judged_as_one() -> Fine {
+    let mut project = Project::new("dead-own-package")?;
+    project.write(
+        "vendor/rates/package.json",
+        r#"{ "name": "rates", "version": "1.0.0", "main": "start.ts" }"#,
+    )?;
+    let start = "import { rate } from \"./rate\";\n\nexport const all = [rate];\n";
+    project.write("vendor/rates/start.ts", start)?;
+    project.write("vendor/rates/rate.ts", "export const rate = 1;\n")?;
+    project.commit()?;
+    project.repo.append(LIST, "\n// one more line\n")?;
+    project.passes()?;
+    project.write("vendor/rates/rate.ts", "export const rate = 2;\n")?;
+    project.passes()?;
+    project.write(
+        "vendor/rates/rate.ts",
+        "export const rate = 2;\nexport const spare = 3;\n",
+    )?;
+    project.write("vendor/rates/lone.ts", "export const lone = 1;\n")?;
+    project.repo.append(MONEY, "\nexport const extra = 1;\n")?;
+    project.names(&[
+        "vendor/rates/rate.ts:2 fallow/unused-export",
+        "vendor/rates/lone.ts:1 fallow/unused-file",
+        MONEY,
+    ])
+}
+
 #[test]
 fn a_script_in_a_hidden_folder_is_read_and_is_not_called_unused() -> Fine {
     let project = Project::new("dead-dot-folder")?;
