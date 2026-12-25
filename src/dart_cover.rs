@@ -50,6 +50,17 @@ pub fn judge(
     added: &Added,
     reports: &[(&str, &[u8])],
 ) -> Coverage {
+    judge_beside(root, packages, added, &BTreeMap::new(), reports)
+}
+
+/// The lines of `quiet` owe nothing while no test loads their file.
+pub(crate) fn judge_beside(
+    root: &Path,
+    packages: &BTreeSet<String>,
+    added: &Added,
+    quiet: &BTreeMap<String, BTreeSet<u32>>,
+    reports: &[(&str, &[u8])],
+) -> Coverage {
     let mut changed: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
     for line in &added.lines {
         if counted(packages, &line.path) {
@@ -91,7 +102,7 @@ pub fn judge(
     for path in unknown {
         find(path, 1, UNKNOWN);
     }
-    for (path, lines) in changed {
+    for (path, mut lines) in changed {
         let source = git::read_project_file(root, path)
             .and_then(|bytes| String::from_utf8(bytes).ok())
             .and_then(|text| parse(&text).map(|tree| (text, tree)));
@@ -108,6 +119,12 @@ pub fn judge(
         let reach = Reach::of(&tree, &text);
         let unread = tree.root_node().has_error();
         let known = listed.get(path);
+        if let Some(quiet) = quiet.get(path).filter(|_| known.is_none()) {
+            lines.retain(|line| !quiet.contains(line));
+            if lines.is_empty() {
+                continue;
+            }
+        }
         let rule = |line: u32| {
             let listed = known.unwrap_or(&nothing);
             match listed.lines.get(&line) {

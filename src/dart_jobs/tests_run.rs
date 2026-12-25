@@ -1,9 +1,10 @@
 use super::Scope;
 use crate::analyzer::{self, Sdk};
 use crate::booking;
+use crate::dart_added;
 use crate::dart_cover;
 use crate::dart_test::{self, LOG, Lines, REPORT, Runner, Start};
-use crate::git::Added;
+use crate::git::{Added, Change};
 use crate::graph;
 use crate::jobs;
 use crate::key::Disk;
@@ -25,6 +26,8 @@ pub(crate) struct Ran<'a> {
     pub(crate) dir: &'a Path,
     pub(crate) tree: &'a str,
     pub(crate) added: &'a Added,
+    pub(crate) base: &'a str,
+    pub(crate) changes: &'a [Change],
     pub(crate) store: Option<&'a Store>,
     /// Reads the files on the disk again.
     pub(crate) disk: &'a dyn Fn() -> Result<Disk, crate::key::Unnamed>,
@@ -303,7 +306,9 @@ impl Ran<'_> {
                 .iter()
                 .filter_map(|part| Some((part.folder.as_str(), part.lcov.as_deref()?)))
                 .collect();
-            dart_cover::judge(self.root, &self.scope.picked, self.added, &reports).outcome
+            let narrowed = dart_added::narrowed(self.root, self.base, self.changes, self.added)?;
+            let (added, quiet) = (&narrowed.added, &narrowed.quiet);
+            dart_cover::judge_beside(self.root, &self.scope.picked, added, quiet, &reports).outcome
         };
         let evidence = self.dir.join("dart-lines-covered.txt");
         let mut job = Job {
