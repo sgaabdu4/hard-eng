@@ -182,6 +182,7 @@ jobs:
             packed/hard-eng.lock
       - name: Make a draft that a person has to publish
         run: |
+          grep -qF "$GITHUB_REF_NAME-linux-x64.gz" release/notes.md # The text of another version stops here.
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" \
-            --notes "Get the program with fetch.sh and hard-eng.lock, as the README says under Get the program." \
+            --notes-file release/notes.md \
             packed/*.gz packed/hard-eng.lock packed/hard-eng-licenses.txt release/fetch.sh
