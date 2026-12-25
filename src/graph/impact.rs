@@ -2,6 +2,7 @@ use super::loaders::hands_on_a_loader;
 use super::{Cause, join, manifest_dependencies, owner, packages, pick_with};
 use crate::git::{self, DetachedCheckout, TreeHasher};
 use crate::project::Project;
+use crate::test_calls;
 use crate::verify;
 use crate::work::{self, CheckError};
 use serde_json::{Value, json};
@@ -362,9 +363,13 @@ pub(crate) fn visit(
 ) -> Option<()> {
     let mut parser = Parser::new();
     parser.set_language(&grammar).ok()?;
-    let tree = parser.parse(source, None)?;
+    let mut tree = parser.parse(source, None)?;
     if tree.root_node().has_error() {
-        return None;
+        let has_jsx = grammar.id_for_node_kind("jsx_text", true) != 0;
+        let bytes = source.as_bytes().to_vec();
+        tree = has_jsx
+            .then(|| test_calls::without_ands(&mut parser, bytes))
+            .flatten()?;
     }
     walk(tree.root_node(), &mut read)
 }

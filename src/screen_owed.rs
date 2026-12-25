@@ -38,6 +38,8 @@ const APP_WIDE: &str = "bun.lock bun.lockb package-lock.json npm-shrinkwrap.json
     pnpm-workspace.yaml bunfig.toml .npmrc .browserslistrc .babelrc .postcssrc";
 
 const START: &str = "--start";
+/// An HTML file in one of these is data of a test and no page of the app.
+const TEST_FOLDERS: &str = "test tests __tests__ e2e fixtures __fixtures__";
 const SHELLS: &str = "sh bash zsh dash";
 const RUNNERS: &str = "bun node npm pnpm yarn deno tsx ts-node nodemon";
 /// Programs that serve the pages themselves, from files that the pages tell.
@@ -422,7 +424,13 @@ fn pages(framework: Framework, app: &str, files: &Paths) -> Pages {
                 }
             }
             Framework::Html => {
-                if matches!(ending, "html" | "htm") && !path.starts_with("public/") {
+                let is_of_tests = Path::new(path)
+                    .parent()
+                    .into_iter()
+                    .flat_map(Path::iter)
+                    .any(|part| part.to_str().is_some_and(|part| has(TEST_FOLDERS, part)));
+                let is_page = !path.starts_with("public/") && !is_of_tests;
+                if matches!(ending, "html" | "htm") && is_page {
                     let mut folder: Vec<&str> = path.split('/').collect();
                     let name = folder.pop().unwrap_or_default();
                     let name = if name == "index.html" { "" } else { name };
