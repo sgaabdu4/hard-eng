@@ -14,6 +14,7 @@ use crate::lint_wrong;
 use crate::origin;
 use crate::own_format::Split;
 use crate::own_rules;
+use crate::react_doctor;
 use crate::record::{Evidence, Writer};
 use crate::reformatted::{self, Reformatted};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
@@ -509,17 +510,21 @@ fn attempt(
     let dead_key = |context: &Context<'_>, language: Language| {
         let key = own_key(context, language.job())?;
         match language {
-            Language::Script => Some(key),
+            Language::Script | Language::React => Some(key),
             Language::Dart | Language::DartRules => dart_outside(context, &dart, &key),
         }
     };
     let is_due = |language: &Language| expected.iter().any(|item| item.job == language.job());
-    let mut dead_keys: Vec<(Language, Option<String>)> =
-        [Language::Script, Language::Dart, Language::DartRules]
-            .into_iter()
-            .filter(is_due)
-            .map(|language| (language, None))
-            .collect();
+    let mut dead_keys: Vec<(Language, Option<String>)> = [
+        Language::Script,
+        Language::React,
+        Language::Dart,
+        Language::DartRules,
+    ]
+    .into_iter()
+    .filter(is_due)
+    .map(|language| (language, None))
+    .collect();
     if !is_first {
         for (language, key) in &mut dead_keys {
             *key = dead_key(&context, *language);
@@ -530,7 +535,9 @@ fn attempt(
             .then(|| context.disk().as_ref().ok().map(key::Disk::digest))
             .flatten();
         let (packages, installed) = match language {
-            Language::Script => (&context.head_packages, digest.map(str::to_owned)),
+            Language::Script | Language::React => {
+                (&context.head_packages, digest.map(str::to_owned))
+            }
             Language::Dart | Language::DartRules => (
                 &dart.packages,
                 digest.and_then(|_| dart_outside(&context, &dart, "")),
@@ -1903,6 +1910,8 @@ impl Owner<'_> {
         let others = languages::wanted(&self.loaded.root, changes);
         let has_dead_code = self.loaded.has_package && dead_code::reads(changes);
         let dead_code = has_dead_code.then_some(jobs::DEAD_CODE);
+        let has_react = react_doctor::reads(changes, &self.loaded.react);
+        let react = has_react.then_some(jobs::REACT);
         let has_dart = dead_code::reads_dart(changes, &self.loaded.dart.packages);
         let dart_dead_code = has_dart.then_some(jobs::DART_DEAD_CODE);
         let has_rules = crate::dart_lints::reads(changes, &self.loaded.dart.lints);
@@ -1912,6 +1921,7 @@ impl Owner<'_> {
             .chain(packages)
             .chain(others)
             .chain(dead_code)
+            .chain(react)
             .chain(dart_dead_code)
             .chain(dart_rules)
     }

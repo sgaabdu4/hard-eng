@@ -207,6 +207,8 @@ pub struct Loaded {
     /// What the change asks of the Swift code, worked out once.
     pub(crate) apple: OnceLock<Option<crate::apple::Asked>>,
     pub(crate) dart: crate::dart_jobs::Scope,
+    /// The packages that name React.
+    pub(crate) react: BTreeSet<String>,
 }
 
 impl Loaded {
@@ -347,6 +349,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         changes: &changes,
         commit: &base,
     })?;
+    let react = crate::react_doctor::packages(&root, listed.iter());
     if !has_package {
         return Ok(Loaded {
             tool_configs: BTreeSet::new(),
@@ -373,6 +376,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
             untested: OnceLock::new(),
             apple: OnceLock::new(),
             dart,
+            react,
         });
     }
     refuse_unsure(&pick)?;
@@ -415,6 +419,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         untested: OnceLock::new(),
         apple: OnceLock::new(),
         dart,
+        react,
     })
 }
 

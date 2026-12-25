@@ -3,7 +3,7 @@
 `<commit>` is the base: `origin/<base branch>`. Exit 0 is a pass; a job owed or not judged did not pass.
 
 While you work:
-- `hard-eng check --base <commit>`: at turn end: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell, styles. JavaScript, TypeScript, Deno, Python, Dart. Design: screens in hard-eng.json. A workspace needs installed packages and a tsconfig.json in each TypeScript package reached.
+- `hard-eng check --base <commit>`: at turn end: format, lint, types, switch-offs, rules, secrets, packages, dead code, React, design, workflows, shell, styles. JavaScript, TypeScript, Deno, Python, Dart. Design: screens in hard-eng.json. A workspace needs installed packages and a tsconfig.json in each TypeScript package reached.
 - `hard-eng verify --base <commit>`: runs the tests that the change reaches (JavaScript, TypeScript, Deno, Python, Dart); names untested changed lines and what it cannot run. A workspace needs installed packages.
 - `hard-eng faults --base <commit>`: in a workspace: plants small faults in changed JavaScript and TypeScript lines, names those no test notices.
 - `hard-eng scripts --base <commit>`: slow: the project's build and browser scripts.

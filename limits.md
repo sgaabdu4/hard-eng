@@ -354,7 +354,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 
 ## React rules of the lint
 
-These 12 rules were counted on 11 real projects with 583 past changes, and most of their findings were wrong. So they are off, and a fault that only one of them names gets no answer:
+These 12 rules were counted on 11 real projects with 583 past changes, and most of their findings were wrong. So they are off in the lint. React Doctor has rules of its own for some of them:
 
 - `react/refs` (7 of 12 findings that were read were real) and `react/exhaustive-deps` (5 of 8) find real faults too, but too few to block a change.
 - `react/hooks`, `react/immutability`, `react/purity`, `react/set-state-in-effect`, `react/no-array-index-key`, `react/jsx-no-constructed-context-values` and `react/iframe-missing-sandbox`.
@@ -373,6 +373,16 @@ The others have limits:
 - In a `.ts` file with no JSX, `react/no-direct-mutation-state`, `react/no-did-mount-set-state`, `react/no-will-update-set-state`, `react/no-is-mounted` and `react/no-unsafe` find nothing in a class.
 - `react/rules-of-hooks` refuses a hook in the `render` function of a Storybook story. Put the body into a component.
 - `react/use-memo` refuses a function that is not written in place, such as `useCallback(debounce(save, 300), [])`. `react/static-components` refuses a component that a function gives back while the page renders.
+
+## Limits of React Doctor
+
+- A finding that a change causes in a lint rule of a file that it does not touch is not seen. The security rules read each file of the package.
+- At a turn end the job does not run, so its findings come from `hard-eng check` and from GitHub.
+- The scores of packages come from Socket.dev. When it cannot be reached, nothing says so, and a stored answer keeps that.
+- Settings under `reactDoctor` in `package.json` and an `.oxlintrc.json` or `.eslintrc.json` of the project can switch rules off. A change of them is not named, and the base keeps its own.
+- A few rules name the same fault as the lint or a rule of the program. Then two lines stand for one fault.
+- React Doctor reads a package with no `react` in its own `package.json` only as a part of the package above it.
+- Its license does not let anybody train or test AI models with its code, or sell it as a hosted service. The program holds no part of it: `hard-eng tools install` fetches it from its own address.
 
 ## Limits of the rules of the branches
 
@@ -701,7 +711,6 @@ An option of the rule leaves out correct code where it can. These findings are l
 - The risk score takes the cover of whole test runs. A file that is not in the cover counts as loaded by no test. `test-rules` gives it the cover after a passed `js-test`, and leaves generated files out.
 - The risk score is no longer the one of Fallow in one case: a function value that is made and never called has no tested line. Fallow counts its first line.
 - A one-line function of complexity 5 or more is a finding also when a test calls it, because the report of Bun gives lines and no calls.
-- React Doctor is not used. 27 rules of the lint take over a part of its findings. A React fault that only React Doctor names gets no answer.
 - The program sets the limits for complexity itself, and Fallow judges copies with its own. A project cannot change them.
 - Of the layers of a project only `zones`, `rules`, `coverage` and `preset` in `.fallowrc.json` or `.fallowrc.jsonc` are read. `calls`, `extends` and a `fallow.toml` are not, and nothing says so. A `preset` is read only in the settings at the root, when no other settings state layers. Else `check` names the file as not read, as it does for a file that is no valid JSON.
 - A file that a text starts and that the base has too stays an old finding. When the text that starts it goes later, `check` does not name the file as unused. A path that is put together from parts, such as `${NAME}.ts`, starts nothing, except when only the folder of the file stands before it (`${import.meta.dir}/worker.ts`) or a variable in a command (`bun $PROJECT_DIR/run.ts`). The files under `functions` in `vercel.json` are not read as starts, and neither does a path without its ending or one of the built file, such as `dist/worker.js` for `src/worker.ts`.

@@ -267,6 +267,7 @@ impl Subject<'_> {
             Some(record.subject.base == self.base && record.result == Outcome::Success)
         };
         let jobs: Vec<&str> = [
+            jobs::REACT,
             jobs::DART_DEAD_CODE,
             jobs::DART_LINT,
             jobs::TEST,

@@ -49,6 +49,22 @@ pub struct Artifact {
     /// The address gives the program itself and not an archive.
     #[serde(default)]
     pub bare: bool,
+    /// The folder of the tool that takes the files of the archive, or empty for the tool itself.
+    #[serde(default)]
+    pub into: String,
+    /// The packages that the tool needs beside its own archive.
+    #[serde(default)]
+    pub more: Vec<Part>,
+}
+
+/// One more archive of a tool, with the folder that takes its files.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Part {
+    pub url: String,
+    pub sha256: String,
+    pub root: String,
+    pub into: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -220,26 +236,44 @@ pub fn parse_lock(text: &str) -> Result<Lock, ToolsError> {
                     "{name} for {platform} is a bare program file, so its address names no archive, its root is empty and its binary is one file name"
                 )));
             }
-            for (kind, value) in [
+            let more = &found.more;
+            if !more.is_empty() && (found.bare || !tool.only.is_empty()) {
+                return Err(ToolsError::BadLock(format!(
+                    "{name} for {platform} has more archives, so it is no bare program file and keeps each file"
+                )));
+            }
+            for part in more {
+                archive_kind(&part.url)?;
+            }
+            let own = [
                 ("sha256", &found.sha256),
                 ("content_sha256", &found.content_sha256),
-            ] {
+            ];
+            let sums = more.iter().map(|part| ("sha256", &part.sha256));
+            for (kind, value) in own.into_iter().chain(sums) {
                 if value.len() != 64 || !value.chars().all(|c| c.is_ascii_hexdigit()) {
                     return Err(ToolsError::BadLock(format!(
                         "the {kind} of {name} for {platform} is not 64 hexadecimal digits"
                     )));
                 }
             }
-            if !found.root.is_empty() && !found.root.ends_with('/') {
-                return Err(ToolsError::BadLock(format!(
-                    "the root of {name} for {platform} must be empty or end with a slash"
-                )));
+            let own = [("root", &found.root), ("into", &found.into)];
+            let others = more
+                .iter()
+                .flat_map(|part| [("root", &part.root), ("into", &part.into)]);
+            let folders: Vec<_> = own.into_iter().chain(others).collect();
+            for (kind, value) in &folders {
+                if !value.is_empty() && !value.ends_with('/') {
+                    return Err(ToolsError::BadLock(format!(
+                        "the {kind} of {name} for {platform} must be empty or end with a slash"
+                    )));
+                }
             }
-            for (kind, value) in [
-                ("root", found.root.trim_end_matches('/')),
-                ("binary", &found.binary),
-            ] {
-                if !(value.is_empty() && kind == "root") && parts(value).is_none() {
+            let folders = folders
+                .iter()
+                .map(|(kind, value)| (*kind, value.strip_suffix('/').unwrap_or(value)));
+            for (kind, value) in folders.chain([("binary", found.binary.as_str())]) {
+                if !(value.is_empty() && kind != "binary") && parts(value).is_none() {
                     return Err(ToolsError::BadLock(format!(
                         "the {kind} {value:?} of {name} for {platform} is not a plain relative path"
                     )));
@@ -806,8 +840,11 @@ pub fn install(
     fetch: &dyn Fetch,
 ) -> Result<Installed, ToolsError> {
     let (tool, found) = artifact(lock, name, platform)?;
-    if !is_https(&found.url) {
-        return Err(ToolsError::NotHttps(found.url.clone()));
+    let addresses = found.more.iter().map(|part| &part.url);
+    for url in std::iter::once(&found.url).chain(addresses) {
+        if !is_https(url) {
+            return Err(ToolsError::NotHttps(url.clone()));
+        }
     }
     refuse_links(data, name, &tool.version)?;
     match binary_path(lock, name, platform, data) {
@@ -822,15 +859,11 @@ pub fn install(
         Err(other) => return Err(other),
     }
 
-    let expected = found.sha256.to_ascii_lowercase();
-    let bytes = fetch.get(&found.url)?;
-    let actual = sha256_hex(&bytes);
-    if actual != expected && tool.only.is_empty() {
-        return Err(ToolsError::BadChecksum {
-            url: found.url.clone(),
-            expected,
-            actual,
-        });
+    // The content hash alone holds an archive of which only some files are kept.
+    let bytes = fetched(fetch, &found.url, &found.sha256, !tool.only.is_empty())?;
+    let mut others = Vec::new();
+    for part in &found.more {
+        others.push(fetched(fetch, &part.url, &part.sha256, false)?);
     }
 
     let dir = version_dir(data, name, &tool.version);
@@ -841,8 +874,8 @@ pub fn install(
     refuse_links(data, name, &tool.version)?;
     let staging = parent.join(format!(".staging-{}-{}", std::process::id(), unique()));
     fs::create_dir(&staging).map_err(io_error)?;
-    let finished =
-        stage(&staging, &bytes, (tool, found), name).and_then(|()| publish(&staging, &dir));
+    let finished = stage(&staging, (&bytes, &others), (tool, found), name)
+        .and_then(|()| publish(&staging, &dir));
     if let Err(error) = finished {
         let _ = fs::remove_dir_all(&staging);
         // A folder that holds something stays.
@@ -859,6 +892,24 @@ pub fn install(
     })
 }
 
+fn fetched(
+    fetch: &dyn Fetch,
+    url: &str,
+    sha256: &str,
+    is_any: bool,
+) -> Result<Vec<u8>, ToolsError> {
+    let bytes = fetch.get(url)?;
+    let (expected, actual) = (sha256.to_ascii_lowercase(), sha256_hex(&bytes));
+    if actual != expected && !is_any {
+        return Err(ToolsError::BadChecksum {
+            url: url.to_owned(),
+            expected,
+            actual,
+        });
+    }
+    Ok(bytes)
+}
+
 fn unique() -> u128 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -867,7 +918,7 @@ fn unique() -> u128 {
 
 fn stage(
     staging: &Path,
-    archive_bytes: &[u8],
+    (archive_bytes, others): (&[u8], &[Vec<u8>]),
     (tool, found): (&Tool, &Artifact),
     name: &str,
 ) -> Result<(), ToolsError> {
@@ -875,10 +926,14 @@ fn stage(
     if found.bare {
         write_member(staging, &found.binary, archive_bytes, &mut budget)?;
     } else {
-        match archive_kind(&found.url)? {
-            Kind::Zip => extract_zip(archive_bytes, (tool, found), staging, &mut budget)?,
-            Kind::TarGz => extract_tar_gz(archive_bytes, (tool, found), staging, &mut budget)?,
-        }
+        let own = (&tool.only, found.root.as_str());
+        let into = staging.join(&found.into);
+        extract(&found.url, archive_bytes, own, &into, &mut budget)?;
+    }
+    for (part, bytes) in found.more.iter().zip(others) {
+        let into = staging.join(&part.into);
+        let all = BTreeSet::new();
+        extract(&part.url, bytes, (&all, &part.root), &into, &mut budget)?;
     }
     let binary = staging.join(&found.binary);
     if !fs::metadata(&binary).is_ok_and(|made| made.is_file()) {
@@ -900,15 +955,28 @@ fn stage(
     Ok(())
 }
 
+fn extract(
+    url: &str,
+    archive_bytes: &[u8],
+    kept: Kept<'_>,
+    into: &Path,
+    budget: &mut u64,
+) -> Result<(), ToolsError> {
+    match archive_kind(url)? {
+        Kind::Zip => extract_zip(archive_bytes, kept, into, budget),
+        Kind::TarGz => extract_tar_gz(archive_bytes, kept, into, budget),
+    }
+}
+
+/// The files that are kept, or none for all, and the folder in the archive that holds them.
+type Kept<'a> = (&'a BTreeSet<String>, &'a str);
+
 fn bad_archive(error: impl fmt::Display) -> ToolsError {
     ToolsError::BadArchive(error.to_string())
 }
 
-fn member_path<'a>(
-    (tool, found): (&Tool, &Artifact),
-    name: &'a str,
-) -> Result<Option<&'a str>, ToolsError> {
-    let Some(rest) = name.strip_prefix(found.root.as_str()) else {
+fn member_path<'a>((only, root): Kept<'_>, name: &'a str) -> Result<Option<&'a str>, ToolsError> {
+    let Some(rest) = name.strip_prefix(root) else {
         return Ok(None);
     };
     let rest = rest.trim_end_matches('/');
@@ -920,7 +988,7 @@ fn member_path<'a>(
             "the member {name:?} is not a plain relative path"
         )));
     }
-    Ok((tool.only.is_empty() || tool.only.contains(rest)).then_some(rest))
+    Ok((only.is_empty() || only.contains(rest)).then_some(rest))
 }
 
 fn write_member(
@@ -960,7 +1028,7 @@ fn write_member(
 
 fn extract_zip(
     archive_bytes: &[u8],
-    found: (&Tool, &Artifact),
+    kept: Kept<'_>,
     staging: &Path,
     budget: &mut u64,
 ) -> Result<(), ToolsError> {
@@ -968,7 +1036,7 @@ fn extract_zip(
     for index in 0..archive.len() {
         let entry = archive.by_index(index).map_err(bad_archive)?;
         let name = entry.name().map_err(bad_archive)?.into_owned();
-        let Some(relative) = member_path(found, &name)? else {
+        let Some(relative) = member_path(kept, &name)? else {
             continue;
         };
         if entry.is_dir() {
@@ -989,7 +1057,7 @@ fn extract_zip(
 
 fn extract_tar_gz(
     archive_bytes: &[u8],
-    found: (&Tool, &Artifact),
+    kept: Kept<'_>,
     staging: &Path,
     budget: &mut u64,
 ) -> Result<(), ToolsError> {
@@ -1002,7 +1070,7 @@ fn extract_tar_gz(
             .to_str()
             .ok_or_else(|| ToolsError::BadArchive("a member name is not text".into()))?
             .to_owned();
-        let Some(relative) = member_path(found, &name)? else {
+        let Some(relative) = member_path(kept, &name)? else {
             continue;
         };
         let kind = entry.header().entry_type();
