@@ -32,7 +32,7 @@ const GATES: &str = r#"{
     { "name": "borders", "command": ["bun", "run", "borders"] }
   ] }],
   "shared": [],
-  "shipping": { "base": "develop", "checks": ["Gate"] }
+  "shipping": { "base": "develop", "checks": ["Gate"], "delivery": [] }
 }
 "#;
 const PR_TEXT: &str = "on: pull_request\njobs:\n  pr-text:\n    runs-on: ubuntu-latest\n    steps:\n      - run: python3 .hooks/pr_text.py\n";
@@ -101,6 +101,7 @@ fn old_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     write(&root, "AGENTS.md", OLD_BLOCK)?;
     write(&root, ".claude/settings.json", SETTINGS)?;
     write(&root, ".github/workflows/pr-text.yml", PR_TEXT)?;
+    write(&root, ".githooks/post-merge", LAUNCHER)?;
     commit(&root, "Install the older version")?;
     write(&root, ".github/workflows/deploy.yml", DEPLOY)?;
     write(&root, ".agents/skills/mine/SKILL.md", "Mine.\n")?;
@@ -133,7 +134,7 @@ fn an_older_version_is_refused_once_with_each_piece_of_it() -> Fine {
     for piece in [
         "- .hooks: 3 files",
         "- .agents/skills/he: 2 files",
-        "- .claude/skills/he",
+        "- .claude/skills: 1 file",
         "- hard-eng.gates.json",
         "- .github/workflows/pr-text.yml",
         "- AGENTS.md: ",
@@ -163,6 +164,7 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
         "hard-eng.gates.json",
         ".github/workflows/pr-text.yml",
         ".git/hooks/post-merge.project",
+        ".githooks",
     ] {
         assert!(!root.join(gone).exists(), "{gone} is there: {told}");
     }
@@ -204,7 +206,12 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
     ] {
         assert!(told.contains(line), "{line} in: {told}");
     }
-    for silent in ["features/x", "bun test"] {
+    for silent in [
+        "features/x",
+        "bun test",
+        "after a merge",
+        ".githooks/post-merge: ",
+    ] {
         assert!(!told.contains(silent), "{silent} in: {told}");
     }
     commit(&root, "Move")?;
