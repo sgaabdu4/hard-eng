@@ -3,26 +3,29 @@
 
 mod answer;
 mod code;
+mod lost;
+mod reach;
 mod report;
 mod run;
 
-use crate::git::{self, Change};
+use crate::git;
 use crate::graph::join;
 use crate::install::pin;
+use crate::report::Location;
 use crate::rules::is_generated as is_marked;
-use crate::work::{Loaded, has_dot_folder, has_modules_folder};
+use crate::work::{CheckError, Loaded, has_dot_folder, has_modules_folder};
 pub(crate) use answer::job;
 use code::is_starter;
 pub(crate) use run::{USAGE, command};
 use std::collections::BTreeSet;
 use std::path::Path;
-use yaml_serde::Value;
 
 const PROJECT: &str = "Runner.xcodeproj/project.pbxproj";
 const PLATFORMS: [&str; 2] = ["ios", "macos"];
 /// Folders of a platform whose code Flutter or CocoaPods writes.
 const NOT_OWN: [&str; 2] = ["Flutter", "Pods"];
 const PACKAGE: &str = "Package.swift";
+const SETTINGS: &str = "hard-eng.json";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Kind {
@@ -56,28 +59,35 @@ fn is_swift(path: &str) -> bool {
     path.ends_with(".swift") && !has_modules_folder(path) && !has_dot_folder("", path)
 }
 
+/// The files of the project at one commit, or as they are now.
+struct Side<'a> {
+    listed: &'a BTreeSet<String>,
+    read: &'a dyn Fn(&str) -> Option<Vec<u8>>,
+}
+
+impl Side<'_> {
+    fn text(&self, path: &str) -> String {
+        let bytes = (self.read)(path).unwrap_or_default();
+        String::from_utf8(bytes).unwrap_or_default()
+    }
+}
+
 /// Each folder of these files whose Swift code only a Mac can judge.
-pub(crate) fn places(
-    root: &Path,
-    listed: &BTreeSet<String>,
-    starters: &BTreeSet<String>,
-) -> Vec<Place> {
+fn places(side: &Side<'_>, starters: &BTreeSet<String>) -> Vec<Place> {
+    let listed = side.listed;
     let swift: Vec<&String> = listed.iter().filter(|path| is_swift(path)).collect();
     if swift.is_empty() {
         return Vec::new();
     }
     let runners = listed
         .iter()
-        .filter_map(|path| runner(root, listed, &swift, starters, path));
-    let packages = listed
-        .iter()
-        .filter_map(|path| package(listed, &swift, path));
+        .filter_map(|path| runner(side, &swift, starters, path));
+    let packages = listed.iter().filter_map(|path| package(side, &swift, path));
     runners.chain(packages).collect()
 }
 
 fn runner(
-    root: &Path,
-    listed: &BTreeSet<String>,
+    side: &Side<'_>,
     swift: &[&String],
     starters: &BTreeSet<String>,
     project: &str,
@@ -87,7 +97,7 @@ fn runner(
     let platform = PLATFORMS.into_iter().find(|one| *one == name)?;
     if has_modules_folder(folder)
         || has_dot_folder("", project)
-        || !listed.contains(&join(app, "pubspec.yaml"))
+        || !side.listed.contains(&join(app, "pubspec.yaml"))
     {
         return None;
     }
@@ -97,16 +107,16 @@ fn runner(
             continue;
         };
         let part = rest.split('/').next().unwrap_or(rest);
-        if NOT_OWN.contains(&part) || is_generated(root, path) {
+        if NOT_OWN.contains(&part) || is_generated(side, path) {
             continue;
         }
         if part.trim_end_matches(".swift").ends_with("Tests") {
             tests.insert((*path).clone());
-        } else if !is_starter(root, path, starters) {
+        } else if !is_starter(path, &side.text(path), starters) {
             sources.insert((*path).clone());
         }
     }
-    let has_pods = listed.contains(&join(folder, "Podfile"));
+    let has_pods = side.listed.contains(&join(folder, "Podfile"));
     (!sources.is_empty()).then(|| Place {
         folder: folder.to_owned(),
         kind: Kind::Runner { platform, has_pods },
@@ -115,7 +125,7 @@ fn runner(
     })
 }
 
-fn package(listed: &BTreeSet<String>, swift: &[&String], manifest: &str) -> Option<Place> {
+fn package(side: &Side<'_>, swift: &[&String], manifest: &str) -> Option<Place> {
     let folder = manifest.strip_suffix(PACKAGE)?;
     if has_modules_folder(folder) || has_dot_folder("", manifest) {
         return None;
@@ -124,62 +134,38 @@ fn package(listed: &BTreeSet<String>, swift: &[&String], manifest: &str) -> Opti
         "" => "",
         folder => folder.strip_suffix('/')?,
     };
-    let within = |part: &str| -> BTreeSet<String> {
-        let part = join(folder, part);
-        let own = swift.iter().filter(|path| below(&part, path).is_some());
-        own.map(|path| (*path).clone()).collect()
-    };
-    let tests = within("Tests");
-    let is_locked = listed.contains(&join(folder, "Package.resolved"));
-    (!tests.is_empty()).then(|| Place {
+    let taken = reach::taken(side, folder);
+    let mut place = Place {
         folder: folder.to_owned(),
-        kind: Kind::Package { is_locked },
-        sources: within("Sources"),
-        tests,
-    })
+        kind: Kind::Package {
+            is_locked: side.listed.contains(&join(folder, "Package.resolved")),
+        },
+        sources: BTreeSet::new(),
+        tests: BTreeSet::new(),
+    };
+    let is_package = |folder: &String| side.listed.contains(&join(folder, PACKAGE));
+    for path in swift {
+        let Some(rest) = below(folder, path).filter(|rest| *rest != PACKAGE) else {
+            continue;
+        };
+        if below("Tests", rest).is_some() {
+            place.tests.insert((*path).clone());
+        } else if below("Sources", rest).is_some()
+            || taken
+                .iter()
+                .any(|one| !is_package(one) && below(one, path).is_some())
+        {
+            place.sources.insert((*path).clone());
+        }
+    }
+    (!place.tests.is_empty()).then_some(place)
 }
 
-fn is_generated(root: &Path, path: &str) -> bool {
-    let bytes = git::read_project_file(root, path).unwrap_or_default();
-    let text = String::from_utf8(bytes).unwrap_or_default();
-    path.ends_with("/GeneratedPluginRegistrant.swift") || is_marked(path, &text)
+fn is_generated(side: &Side<'_>, path: &str) -> bool {
+    path.ends_with("/GeneratedPluginRegistrant.swift") || is_marked(path, &side.text(path))
 }
 
 impl Place {
-    /// Whether a change of this file can change what the Mac says.
-    fn is_reached(&self, root: &Path, path: &str) -> bool {
-        if path.ends_with(".md") || has_modules_folder(path) {
-            return false;
-        }
-        let Kind::Runner { platform, .. } = self.kind else {
-            return below(&self.folder, path).is_some_and(|rest| {
-                let top = rest.split('/').next().unwrap_or(rest);
-                ["Sources", "Tests"].contains(&top)
-                    || top.starts_with("Package.")
-                    || top == ".swift-format"
-            });
-        };
-        if below(&self.folder, path).is_some() {
-            return true;
-        }
-        let app = self.app();
-        // A workspace above the app decides its packages too.
-        let (folder, name) = path.rsplit_once('/').unwrap_or(("", path));
-        if ["pubspec.yaml", "pubspec.lock"].contains(&name)
-            && (folder == app || below(folder, app).is_some())
-        {
-            return true;
-        }
-        let is_in = |folder: &String| below(folder, path).is_some();
-        shared(root, &self.folder).iter().any(is_in)
-            || plugins(root, app).iter().any(|plugin| {
-                [platform, "darwin"]
-                    .map(|name| join(plugin, name))
-                    .iter()
-                    .any(is_in)
-            })
-    }
-
     /// The folder of the Flutter app.
     fn app(&self) -> &str {
         self.folder.rsplit_once('/').map_or("", |(app, _)| app)
@@ -195,92 +181,81 @@ impl Place {
     }
 }
 
-/// The folder that `path` names from `start`, when it stays inside the project.
-fn resolved(start: &str, path: &str) -> Option<String> {
-    let mut parts: Vec<&str> = start.split('/').filter(|part| !part.is_empty()).collect();
-    for part in path.split('/') {
-        match part {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            name => parts.push(name),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-/// The packages of this project that the app takes by a path. Their native code builds into the app.
-fn plugins(root: &Path, app: &str) -> Vec<String> {
-    let Ok(spec) = crate::dart_jobs::read_manifest(root, app) else {
-        return Vec::new();
-    };
-    let sections = crate::dart_jobs::SECTIONS
-        .iter()
-        .filter_map(|name| spec.get(name));
-    let needs = sections
-        .filter_map(Value::as_mapping)
-        .flat_map(|all| all.values());
-    needs
-        .filter_map(|need| resolved(app, need.get("path")?.as_str()?))
-        .collect()
-}
-
-/// The folders beside this one whose files the Xcode project takes, such as `macos/Runner/Native` in the one of `ios`.
-fn shared(root: &Path, folder: &str) -> BTreeSet<String> {
-    let bytes = git::read_project_file(root, &join(folder, PROJECT)).unwrap_or_default();
-    let text = String::from_utf8(bytes).unwrap_or_default();
-    let words = text.split(['"', '\'', ' ', ';', '=']);
-    words
-        .filter(|word| word.starts_with("../") && word.ends_with(".swift"))
-        .filter_map(|word| resolved(folder, word.rsplit_once('/')?.0))
-        .filter(|found| !found.is_empty())
-        .collect()
-}
-
-/// The folders that this change asks a Mac for.
-pub(crate) fn reached(
-    root: &Path,
-    listed: &BTreeSet<String>,
-    changes: &[Change],
-    starters: &BTreeSet<String>,
-) -> Vec<Place> {
-    let mut found = places(root, listed, starters);
-    found.retain(|place| {
-        changes
-            .iter()
-            .any(|change| place.is_reached(root, &change.path))
-    });
-    found
-}
-
 /// Whether the workflow of this project has a job on a Mac.
 pub(crate) fn has_code(root: &Path, listed: &BTreeSet<String>) -> bool {
-    !places(root, listed, &BTreeSet::new()).is_empty()
+    let read = |path: &str| git::read_project_file(root, path);
+    let side = Side {
+        listed,
+        read: &read,
+    };
+    !places(&side, &BTreeSet::new()).is_empty()
 }
 
-/// Whether this change needs the answer of a Mac. Only the workflow that install writes has a job there.
-pub(crate) fn is_due(loaded: &Loaded) -> bool {
-    let is_reached = || {
-        let found = reached(
-            &loaded.root,
-            &loaded.listed,
-            &loaded.changes,
-            &BTreeSet::new(),
-        );
-        !found.is_empty()
+/// What a change asks of the Swift code.
+#[derive(Debug, Default)]
+pub(crate) struct Asked {
+    /// The folders that need a Mac.
+    reached: Vec<Place>,
+    /// Swift code that the change leaves with nothing to judge it.
+    lost: Vec<Location>,
+}
+
+fn asked(loaded: &Loaded, starters: &BTreeSet<String>) -> Result<Asked, CheckError> {
+    let changed = changed(loaded)?;
+    let read = |path: &str| git::read_project_file(&loaded.root, path);
+    let side = Side {
+        listed: &loaded.listed,
+        read: &read,
     };
-    loaded.listed.iter().any(|path| is_swift(path)) && pin::is_written(&loaded.root) && is_reached()
+    let mut reached = places(&side, starters);
+    let lost = lost::lost(loaded, &side, &reached, &changed)?;
+    let base = |path: &str| git::file_at(&loaded.root, &loaded.base, path).ok()?;
+    let changed: Vec<&str> = changed
+        .iter()
+        .filter(|path| **path != SETTINGS || reach::is_other_build(&base, &read))
+        .map(String::as_str)
+        .collect();
+    reached.retain(|place| {
+        changed
+            .iter()
+            .any(|path| reach::is_reached(&side, place, path))
+    });
+    Ok(Asked { reached, lost })
+}
+
+/// On GitHub the steps before write files that no commit holds, so there the commits alone say what changed.
+fn changed(loaded: &Loaded) -> Result<Vec<String>, CheckError> {
+    if std::env::var_os("GITHUB_ACTIONS").is_some_and(|value| value == "true") {
+        let head = git::resolve(&loaded.root, "HEAD")?;
+        let edits = git::edits_between(&loaded.root, &loaded.base, &head)?;
+        return Ok(edits.into_iter().map(|edit| edit.path).collect());
+    }
+    let paths = loaded.changes.iter().map(|change| change.path.clone());
+    Ok(paths.collect())
+}
+
+/// What this change needs of `verify`, or none. Only the workflow that install writes has a job on a Mac.
+pub(crate) fn due(loaded: &Loaded) -> Result<Option<Asked>, CheckError> {
+    let has_swift = loaded.listed.iter().any(|path| is_swift(path));
+    if !has_swift || loaded.is_unchanged() || !pin::is_written(&loaded.root) {
+        return Ok(None);
+    }
+    let asked = asked(loaded, &BTreeSet::new())?;
+    Ok((!asked.reached.is_empty() || !asked.lost.is_empty()).then_some(asked))
 }
 
 /// The Swift files that the job on a Mac judges.
 pub(crate) fn judged(loaded: &Loaded) -> BTreeSet<String> {
-    if !is_due(loaded) {
-        return BTreeSet::new();
+    let read = |path: &str| git::read_project_file(&loaded.root, path);
+    let side = Side {
+        listed: &loaded.listed,
+        read: &read,
+    };
+    match due(loaded) {
+        Ok(Some(_)) => places(&side, &BTreeSet::new())
+            .into_iter()
+            .flat_map(|place| place.sources.into_iter().chain(place.tests))
+            .collect(),
+        _ => BTreeSet::new(),
     }
-    let found = places(&loaded.root, &loaded.listed, &BTreeSet::new());
-    found
-        .into_iter()
-        .flat_map(|place| place.sources.into_iter().chain(place.tests))
-        .collect()
 }
