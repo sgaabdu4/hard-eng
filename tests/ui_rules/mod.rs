@@ -177,3 +177,232 @@ fn a_branch_that_waits_for_nothing_and_a_function_that_draws_nothing_owe_no_skel
     )?;
     assert_own(&repo, &[at(PAGE, 20, "ui-loading-states")], false)
 }
+
+const SHARED: &str = "export const Bone = () => <div className=\"animate-pulse\" />;\nexport const Card = ({ children }: P) => <section>{children}</section>;\nexport function Table() {\n  return (\n    <table>\n      <Bone />\n    </table>\n  );\n}\n";
+
+/// A page for each line, that starts with the loading view, and the lines of the rule in them.
+fn waiting(label: &str, views: &[(&str, bool)]) -> Fine {
+    let mut repo = ready(label)?;
+    put(&repo, "packages/shared/src/ui/parts.tsx", SHARED)?;
+    commit(&mut repo)?;
+    let mut wanted = Vec::new();
+    for (number, (view, is_wrong)) in views.iter().enumerate() {
+        let file = format!("packages/app/src/routes/P{number}.tsx");
+        let text = format!(
+            "export function P{number}({{ isLoading, data, open, q, r }}: P) {{\n  {view}\n}}\n"
+        );
+        put(&repo, &file, text)?;
+        if *is_wrong {
+            wanted.push(at(&file, 2, "ui-loading-states"));
+        }
+    }
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_view_that_waits_on_two_conditions_owes_a_skeleton_unless_it_also_shows_when_nothing_loads()
+-> Fine {
+    waiting(
+        "ui-two-conditions",
+        &[
+            (
+                "if (isLoading || !data) return <Spinner />; return <Table />;",
+                true,
+            ),
+            (
+                "if (!data || isLoading) return <p>Please wait</p>; return <Table />;",
+                true,
+            ),
+            (
+                "if (q.isPending || data === undefined) return null; return <Table />;",
+                true,
+            ),
+            (
+                "if (isLoading && !data) { return <Spinner />; } return <Table />;",
+                true,
+            ),
+            (
+                "return <main>{q.isLoading || r.isLoading ? <Spinner /> : <Table />}</main>;",
+                true,
+            ),
+            (
+                "return <main>{(isLoading || !data) && <Spinner />}</main>;",
+                true,
+            ),
+            (
+                "return <main>{open && isLoading && <Spinner />}</main>;",
+                true,
+            ),
+            (
+                "if (isLoading || !data) return <Bone />; return <Table />;",
+                false,
+            ),
+            (
+                "if (isLoading || open) return <Panel />; return <Table />;",
+                false,
+            ),
+            (
+                "return <main>{isLoading || open ? null : <Table />}</main>;",
+                false,
+            ),
+            (
+                "if (!(isLoading || !data)) return <Table />; return <Bone />;",
+                false,
+            ),
+            (
+                "return <main>{!isLoading && open ? <Table /> : <Panel />}</main>;",
+                false,
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_loading_view_is_judged_by_all_its_own_parts_and_by_no_part_of_the_page_after_it() -> Fine {
+    waiting(
+        "ui-own-view",
+        &[
+            (
+                "if (isLoading) return <p>Please wait</p>; return <Table />;",
+                true,
+            ),
+            (
+                "return <main>{isLoading ? <p>Please wait</p> : <Table />}</main>;",
+                true,
+            ),
+            (
+                "return <main>{isLoading ? <div className=\"animate-pulse\">wait</div> : <Table />}</main>;",
+                true,
+            ),
+            (
+                "if (isLoading) return <Card><p>Please wait</p></Card>; return <Table />;",
+                true,
+            ),
+            (
+                "if (isLoading) return <div className=\"spin line\" />; return <Table />;",
+                true,
+            ),
+            (
+                "if (isLoading) return <Card><Bone /></Card>; return <Table />;",
+                false,
+            ),
+            (
+                "if (isLoading) return <div className=\"line\" />; return <Table />;",
+                false,
+            ),
+            (
+                "if (isLoading) return <ul>{[1, 2].map((n) => <li key={n} className=\"line\" />)}</ul>; return <Table />;",
+                false,
+            ),
+            (
+                "return <Button>{isLoading ? <Spinner /> : <Icon />}</Button>;",
+                false,
+            ),
+            (
+                "return <main>{isLoading ? <Spinner /> : <Button>Send</Button>}</main>;",
+                false,
+            ),
+        ],
+    )
+}
+
+#[test]
+fn a_loading_view_keeps_the_frame_of_its_page_and_the_view_of_a_route_draws_a_skeleton() -> Fine {
+    let mut repo = ready("ui-frame")?;
+    put(&repo, "packages/shared/src/ui/parts.tsx", SHARED)?;
+    commit(&mut repo)?;
+    put(
+        &repo,
+        PAGE,
+        page("  if (isLoading) return <Bone />;\n  return <h1>Home</h1>;"),
+    )?;
+    let route = "packages/app/src/app/home/loading.tsx";
+    put(
+        &repo,
+        route,
+        "export default function Waiting() {\n  return <p>Please wait</p>;\n}\n",
+    )?;
+    put(
+        &repo,
+        "packages/app/src/app/list/loading.tsx",
+        "export default function Waiting() {\n  return <Bone />;\n}\n",
+    )?;
+    let wanted = [
+        at(route, 1, "ui-loading-states"),
+        at(PAGE, 2, "ui-loading-states"),
+    ];
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn mail_and_pictures_may_copy_the_values_of_tokens_and_a_printed_page_is_no_screen() -> Fine {
+    let mut repo = ready("ui-copies")?;
+    put(
+        &repo,
+        "packages/app/src/app.css",
+        "@theme {\n  --color-brand: #334455;\n  --spacing-lg: 1.75rem;\n}\n",
+    )?;
+    commit(&mut repo)?;
+    let mail = "packages/app/src/emails/Hello.tsx";
+    let body = "    <p style={{ color: \"#345\", padding: \"28px\" }}>a</p>\n    <p style={{ color: \"#a1b2c3\" }}>a</p>\n";
+    put(
+        &repo,
+        mail,
+        format!(
+            "import {{ Html }} from \"@react-email/components\";\nexport const Hello = () => (\n  <Html>\n{body}  </Html>\n);\n"
+        ),
+    )?;
+    let picture = "packages/app/src/app/opengraph-image.tsx";
+    put(
+        &repo,
+        picture,
+        format!(
+            "import {{ ImageResponse }} from \"next/og\";\nexport const image = new ImageResponse(\n  <div>\n{body}  </div>,\n);\n"
+        ),
+    )?;
+    put(&repo, PAGE, page("  return <p color=\"#334455\" />;"))?;
+    let printed = |name: &str| {
+        format!(
+            "import 'package:flutter/material.dart';\nimport 'package:{name}.dart' as pw;\n\nfinal box = pw.Padding(\n  padding: pw.EdgeInsets.all(8),\n);\n"
+        )
+    };
+    put(
+        &repo,
+        "app/lib/features/bill/bill_page.dart",
+        printed("pdf/widgets"),
+    )?;
+    put(
+        &repo,
+        "app/lib/features/bill/bill_print.dart",
+        printed("printing/printing"),
+    )?;
+    let wanted = [
+        at(picture, 5, "ui-typed-values"),
+        at(mail, 5, "ui-typed-values"),
+        at(PAGE, 2, "ui-typed-values"),
+    ];
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_folder_is_shared_by_its_name_and_the_one_above_it_and_a_swift_screen_is_judged() -> Fine {
+    let repo = ready("ui-folders")?;
+    let part = "export const Save = () => <button type=\"button\" />;\n";
+    let screen = "packages/shared/src/ui/pages/Save.tsx";
+    let own = "packages/app/src/orders/components/Save.tsx";
+    for file in [screen, own, "packages/app/src/shared/components/Save.tsx"] {
+        put(&repo, file, part)?;
+    }
+    let swift = "ios/Home/HomeView.swift";
+    put(
+        &repo,
+        swift,
+        "import SwiftUI\n\nstruct HomeView: View {\n  var body: some View {\n    Text(\"a\").padding(12)\n  }\n}\n",
+    )?;
+    let wanted = [
+        at(swift, 5, "ui-screen-styling"),
+        at(own, 1, "ui-base-elements-in-library"),
+        at(screen, 1, "ui-base-elements-in-library"),
+    ];
+    assert_own(&repo, &wanted, false)
+}
