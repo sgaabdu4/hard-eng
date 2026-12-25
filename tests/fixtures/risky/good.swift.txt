@@ -11,10 +11,32 @@ final class Asks: NSObject, URLSessionDelegate {
   }
 }
 
+final class Pins: NSObject, URLSessionDelegate {
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) {
+    guard let trust = challenge.protectionSpace.serverTrust, await pinner.isPinned(trust) else {
+      return (.cancelAuthenticationChallenge, nil)
+    }
+    return (.useCredential, URLCredential(trust: trust))
+  }
+}
+
+final class PinsKey: NSObject, URLSessionDelegate {
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    guard let trust = challenge.protectionSpace.serverTrust, SecTrustCopyKey(trust) == known else {
+      completionHandler(.cancelAuthenticationChallenge, nil)
+      return
+    }
+    completionHandler(.useCredential, URLCredential(trust: trust))
+  }
+}
+
 // Insecure.MD5 and kCCAlgorithmDES are broken.
 let passwordFieldIdentifier = "login.password.field"
 let apiKeyName = "NAME_OF_THE_API_KEY"
 let secretsUrl = "https://shop.example/secrets"
+let accessTokenKey = "com.example.accessToken"
+let passwordIcon = "eye.slash.circle.fill"
+let authTokenHeader = "X-Shop-Session-Header"
 let apiKey = ProcessInfo.processInfo.environment["API_KEY"]
 let token = "short"
 
@@ -23,6 +45,9 @@ func keep(_ seen: Bool, _ count: Int, _ data: Data) {
   UserDefaults.standard.set(seen, forKey: "passwordHintShown")
   UserDefaults.standard.set(count, forKey: "maxTokens")
   UserDefaults.standard.set(count, forKey: "tokenCount")
+  UserDefaults.standard.set(true, forKey: "rememberPassword")
+  UserDefaults.standard.set(nil, forKey: "authToken")
+  UserDefaults.standard.set(count, forKey: "max_reply_tokens")
   let sum = SHA256.hash(data: data)
   let item: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
 }
