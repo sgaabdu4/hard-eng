@@ -334,8 +334,13 @@ def test_a_later_edit_of_an_unnamed_test_keeps_the_capture_of_a_dirty_checkout(
 
 def test_a_file_name_that_is_no_utf8_text_breaks_no_carry(tmp_path: Path) -> None:
     root = ui_repo(tmp_path)
-    (root / os.fsdecode(b"docs-\xe9.txt")).write_text("text\n")
-    commit(root, "a name in another encoding")
+    name, held = (
+        os.fsdecode(b"docs-\xe9.txt"),
+        git(root, "rev-parse", "HEAD:src/App.tsx"),
+    )
+    git(root, "update-index", "--add", "--cacheinfo", f"100644,{held},{name}")
+    git(root, "update-index", "--skip-worktree", name)
+    git(root, "commit", "-qm", "a name in another encoding, which not each disk takes")
     edit(root, SHOWN)
     take(root)
     commit(root, "commit what the capture showed")
