@@ -1,0 +1,71 @@
+{
+  "schema_version": 1,
+  "outcome": "A new fault that a person would see on a page stops the change: in its layout, while its data loads or fails, between two views, and for people who use a screen reader.",
+  "scope": "hard-eng screen judges more of the pages that it opens already, and names only what the base does not have. A changed screen of a web app with no entry in hard-eng.json stops with the entry to add. Matters of taste are not judged.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "cut-off-control",
+      "text": "A control that a fixed box cuts off is a new fault.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_layout.rs",
+        "test": "a_control_that_a_fixed_box_cuts_off_is_new"
+      }
+    },
+    {
+      "id": "usual-pages-clean",
+      "text": "Usual pages that a layout rule could take for a fault are clean.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_layout.rs",
+        "test": "usual_pages_that_a_layout_rule_could_take_for_a_fault_are_clean"
+      }
+    },
+    {
+      "id": "loading-view",
+      "text": "A failed request that leaves the loading view on the page is a new fault.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_flow.rs",
+        "test": "a_failed_request_that_leaves_the_loading_view_is_new"
+      }
+    },
+    {
+      "id": "late-control",
+      "text": "A late control counts only when it moves or covers what stood there.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_flow.rs",
+        "test": "a_late_control_is_new_only_when_it_moves_or_covers_what_stood_there"
+      }
+    },
+    {
+      "id": "safe-steps",
+      "text": "A state whose steps can change data is not run again, and the output says so.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_steps.rs",
+        "test": "a_state_whose_steps_can_change_data_is_not_run_again_and_says_so"
+      }
+    },
+    {
+      "id": "accessibility",
+      "text": "Each new fault of the accessibility audit is a finding, and an old one is not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_axe.rs",
+        "test": "each_new_fault_of_the_accessibility_audit_is_a_finding_and_an_old_one_is_not"
+      }
+    },
+    {
+      "id": "no-entry-stops",
+      "text": "A changed screen of an app with no entry stops until the printed entry or a reason is there.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_apps.rs",
+        "test": "a_changed_screen_of_an_app_with_no_entry_stops_until_the_printed_entry_or_a_reason_is_there"
+      }
+    }
+  ]
+}
