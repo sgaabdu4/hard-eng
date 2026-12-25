@@ -377,11 +377,14 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "agent-browser",
             "bun",
             "chrome-headless-shell",
+            "click",
             "coverage",
             "dart-decimate",
+            "deptry",
             "fallow",
             "flutter_skill_lints",
             "iniconfig",
+            "jscpd",
             "kingfisher",
             "opengrep",
             "osv-scanner",
@@ -390,9 +393,11 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "pygments",
             "pyrefly",
             "pytest",
+            "requirements-parser",
             "ruff",
             "semgrep-rules",
             "shellcheck",
+            "vulture",
             "zizmor"
         ]
     );

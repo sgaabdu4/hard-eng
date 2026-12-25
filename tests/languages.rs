@@ -12,7 +12,7 @@ use support::write;
 
 type Tested = Result<(), Box<dyn Error>>;
 
-const NEAT: &str = "def valid(text: str) -> bool:\n    return bool(text)\n";
+const NEAT: &str = "def valid(text: str) -> bool:\n    return bool(text)\n\n\nvalid(\"\")\n";
 
 #[test]
 fn an_unformatted_python_file_is_a_finding_and_the_format_command_repairs_it() -> Tested {
@@ -20,7 +20,7 @@ fn an_unformatted_python_file_is_a_finding_and_the_format_command_repairs_it() -
     write(
         &repo.root,
         "app.py",
-        "def valid(text: str) -> bool:\n    return  bool( text )\n",
+        "def valid(text: str) -> bool:\n    return  bool( text )\n\n\nvalid(\"\")\n",
     )?;
     let heard = said(&repo, "check", 1)?;
     has(&heard, &["app.py:2 unformatted", "hard-eng format"]);
@@ -71,7 +71,7 @@ fn a_python_fault_is_a_finding_with_its_message_and_a_comment_does_not_hide_it()
     write(
         &repo.root,
         "app.py",
-        "NOTE = \"# noqa and # type: ignore\"\n",
+        "print(\"# noqa and # type: ignore\")\n",
     )?;
     said(&repo, "check", 0)?;
     Ok(())
@@ -92,7 +92,7 @@ fn settings_of_the_project_do_not_loosen_the_python_rules() -> Tested {
     Ok(())
 }
 
-const MATCH: &str = "def valid(kind: int) -> bool:\n    match kind:\n        case 1:\n            return True\n        case _:\n            return False\n";
+const MATCH: &str = "def valid(kind: int) -> bool:\n    match kind:\n        case 1:\n            return True\n        case _:\n            return False\n\n\nvalid(1)\n";
 
 #[test]
 fn a_file_is_judged_by_the_lowest_python_that_its_nearest_project_names() -> Tested {
@@ -277,7 +277,8 @@ fn a_tool_that_is_not_installed_is_owed_with_the_command_that_installs_it() -> T
         &said(&repo, "check", 1)?,
         &[
             "py-format (no-tool)",
-            "py-lint (no-tool) run hard-eng tools install ruff",
+            "py-lint (no-tool)",
+            "py-whole (no-tool) run hard-eng tools install ruff",
         ],
     );
     Ok(())
@@ -405,12 +406,12 @@ fn an_old_type_fault_in_a_file_that_the_change_does_not_touch_stops_nothing_and_
     ];
     has(&said(&repo, "check", 1)?, &new);
     write(&repo.root, "src/shop/sizes.py", TYPED)?;
-    write(&repo.root, "src/shop/old.py", &format!("{old}\nLAST = 1\n"))?;
+    write(&repo.root, "src/shop/old.py", &format!("{old}\nprint(1)\n"))?;
     let note =
         "1 old finding on lines that this change does not touch, left out: src/shop/old.py:3";
     has(&said(&repo, "check", 0)?, &[note]);
     write(&repo.root, "src/shop/old.py", old)?;
-    write(&repo.root, "src/shop/new.py", "SIZE: int = 1\n")?;
+    write(&repo.root, "src/shop/new.py", "print(1)\n")?;
     // No list pins a release, because a new package asks for the list of known faults.
     let list = |place: &str, text: &str| -> Tested {
         write(&repo.root, place, text)?;
@@ -456,7 +457,7 @@ fn a_deleted_link_to_a_module_is_a_new_fault_in_each_file_that_imports_it() -> T
 fn a_deleted_compiled_module_is_a_new_fault_in_each_file_that_imports_it() -> Tested {
     let user = "import fast\n\nprint(fast)\n";
     let repo = project("types-compiled", &[("fast.pyx", ""), ("user.py", user)])?;
-    write(&repo.root, "app.py", "SIZE = 1\n")?;
+    write(&repo.root, "app.py", "print(1)\n")?;
     said(&repo, "check", 0)?;
     fs::remove_file(repo.root.join("fast.pyx"))?;
     has(&said(&repo, "check", 1)?, &["user.py:1 missing-import"]);
@@ -736,7 +737,7 @@ fn only_whole_words_of_a_comment_switch_a_check_off() -> Tested {
         "pragma: no covers",
     ];
     for words in plain {
-        write(&repo.root, "app.py", &format!("X = 1  # {words}\n"))?;
+        write(&repo.root, "app.py", &format!("print(1)  # {words}\n"))?;
         said(&repo, "check", 0)?;
     }
     let marks = [
@@ -759,7 +760,7 @@ fn only_whole_words_of_a_comment_switch_a_check_off() -> Tested {
         "fmt:skip",
     ];
     for words in marks {
-        write(&repo.root, "app.py", &format!("X = 1  # {words}\n"))?;
+        write(&repo.root, "app.py", &format!("print(1)  # {words}\n"))?;
         let heard = said(&repo, "check", 1)?;
         assert!(heard.contains("app.py:1 switch-off"), "{words}: {heard}");
     }
@@ -856,7 +857,7 @@ fn a_test_can_hold_risky_code_and_code_that_the_scanner_cannot_read_is_named() -
     let heard = said(&repo, "check", 1)?;
     assert!(!heard.contains("raw-html-format"), "{heard}");
     fs::remove_dir_all(repo.root.join("tests"))?;
-    let newer = "from collections.abc import Iterator\n\n\ndef pairs(rest: list[int]) -> Iterator[tuple[int, ...]]:\n    yield 1, *rest\n";
+    let newer = "from collections.abc import Iterator\n\n\ndef pairs(rest: list[int]) -> Iterator[tuple[int, ...]]:\n    yield 1, *rest\n\n\npairs([])\n";
     write(&repo.root, "app.py", newer)?;
     has(
         &said(&repo, "check", 0)?,
@@ -872,7 +873,7 @@ fn a_test_can_hold_risky_code_and_code_that_the_scanner_cannot_read_is_named() -
     write(&repo.root, "app.py", &format!("{newer}\n\n{FLASK}"))?;
     has(
         &said(&repo, "check", 1)?,
-        &["app.py:16 python.flask.security.injection.raw-html-format"],
+        &["app.py:19 python.flask.security.injection.raw-html-format"],
     );
     Ok(())
 }
@@ -972,7 +973,7 @@ fn a_risky_setup_of_a_server_is_a_finding_in_each_kind_of_file() -> Tested {
     write(&repo.root, "Dockerfiles.txt", docker)?;
     has(
         &said(&repo, "check", 0)?,
-        &["4 passed here, 0 failed, 0 owed"],
+        &["5 passed here, 0 failed, 0 owed"],
     );
     Ok(())
 }
@@ -1047,8 +1048,8 @@ fn a_request_that_reaches_a_shell_or_a_database_command_is_a_finding() -> Tested
 #[test]
 fn a_checksum_that_is_not_for_security_and_a_file_for_its_owner_are_no_finding() -> Tested {
     let repo = project("lang-risky-right", &[])?;
-    let hash = "import hashlib\n\n\ndef digest(data: bytes) -> str:\n    return hashlib.sha1(data).hexdigest()\n";
-    let mode = "import os\n\n\ndef ready(path: str) -> None:\n    os.chmod(path, 0o755)\n    print(path)\n";
+    let hash = "import hashlib\n\n\ndef digest(data: bytes) -> str:\n    return hashlib.sha1(data).hexdigest()\n\n\ndigest(b\"\")\n";
+    let mode = "import os\n\n\ndef ready(path: str) -> None:\n    os.chmod(path, 0o755)\n    print(path)\n\n\nready(\"\")\n";
     for (text, bad, good, wanted) in [
         (
             hash,
@@ -1361,7 +1362,7 @@ fn an_old_type_fault_is_known_with_written_code_and_submodules_and_stands_for_on
         ],
     )?;
     write(&repo.root, "version.py", "MAIN: int = 1\n")?;
-    write(&repo.root, "other.py", "SIZE: int = 1\n")?;
+    write(&repo.root, "other.py", "print(1)\n")?;
     let note = "left out: show.py";
     has(&said(&repo, "check", 0)?, &["2 old faults", note]);
 
@@ -1385,7 +1386,7 @@ fn an_old_type_fault_is_known_with_written_code_and_submodules_and_stands_for_on
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "library"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
-    write(&repo.root, "other.py", "SIZE: int = 2\n")?;
+    write(&repo.root, "other.py", "print(2)\n")?;
     has(&said(&repo, "check", 0)?, &["3 old faults"]);
     let place = repo.root.join("lib");
     git(&place, &["mv", "rates.py", "more.py"])?;
@@ -1409,7 +1410,7 @@ fn a_second_type_fault_on_the_line_of_an_old_equal_one_is_new() -> Tested {
     write(
         &repo.root,
         "sizes.py",
-        &format!("{}\n\nMORE: int = 1\n", sizes("Named")),
+        &format!("{}\n\nprint(1)\n", sizes("Named")),
     )?;
     has(&said(&repo, "check", 0)?, &["1 old fault in files"]);
     write(&repo.root, "sizes.py", &sizes("Plain"))?;

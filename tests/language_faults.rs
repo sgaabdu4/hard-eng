@@ -55,9 +55,9 @@ fn a_parent_class_that_is_generic_in_its_stub_only_needs_no_brackets() -> Tested
     write(&repo.root, &format!("{init}i"), generic)?;
     let missing = "implicit-any-type-argument";
     for text in [
-        "from paint import Admin\n\n\nclass Orders(Admin):\n    extra = 0\n",
-        "import paint\n\n\nclass Orders(paint.Admin):\n    extra = 0\n",
-        "from paint import Admin as Base\n\n\nclass Orders(Base):\n    extra = 0\n",
+        "from paint import Admin\n\n\nclass Orders(Admin):\n    extra = 0\n\n\nprint(Orders.extra)\n",
+        "import paint\n\n\nclass Orders(paint.Admin):\n    extra = 0\n\n\nprint(Orders.extra)\n",
+        "from paint import Admin as Base\n\n\nclass Orders(Base):\n    extra = 0\n\n\nprint(Orders.extra)\n",
     ] {
         passes(&repo, "app.py", text)?;
     }
@@ -78,7 +78,7 @@ fn django_without_its_stubs_gets_the_package_named_that_brings_them() -> Tested 
     let wrong = "SIZE: int = \"\"\n";
     let step = "Next step: add django-stubs";
     stops(&repo, "app.py", wrong, step)?;
-    assert!(!passes(&repo, "app.py", "SIZE = 1\n")?.contains(step));
+    assert!(!passes(&repo, "app.py", "print(1)\n")?.contains(step));
     write(&repo.root, &format!("{SITE}/django-stubs/__init__.pyi"), "")?;
     assert!(!of_file(&repo, "app.py", wrong)?.1.contains(step));
     Ok(())
@@ -95,11 +95,11 @@ fn the_usual_text_of_django_and_fastapi_has_no_lint_finding() -> Tested {
     passes(
         &repo,
         "app.py",
-        "class Admin:\n    shown = [\"name\", \"made\"]\n",
+        "class Admin:\n    shown = [\"name\", \"made\"]\n\n\nprint(Admin.shown)\n",
     )?;
-    let open = "from typing import Any\n\n\ndef told(*args: Any, **kwargs: Any) -> None:\n    print(args, kwargs)\n";
+    let open = "from typing import Any\n\n\ndef told(*args: Any, **kwargs: Any) -> None:\n    print(args, kwargs)\n\n\ntold()\n";
     passes(&repo, "app.py", open)?;
-    let read = "def read(db: Session = Depends(session)) -> None:\n    print(db)\n";
+    let read = "def read(db: Session = Depends(session)) -> None:\n    print(db)\n\n\nread()\n";
     passes(
         &repo,
         "app.py",
@@ -114,7 +114,7 @@ fn the_usual_text_of_django_and_fastapi_has_no_lint_finding() -> Tested {
 #[test]
 fn a_python_with_no_override_is_not_asked_for_it() -> Tested {
     let repo = project("faults-override", &[])?;
-    let class = "class Counter(threading.Thread):\n    def run(self) -> None:\n        print(1)\n";
+    let class = "class Counter(threading.Thread):\n    def run(self) -> None:\n        print(1)\n\n\nCounter().start()\n";
     let text = format!("import threading\n\n\n{class}");
     let named = |version: &str| {
         format!("[project]\nname = \"a\"\nversion = \"1\"\nrequires-python = \">={version}\"\n")
@@ -198,7 +198,7 @@ fn a_member_of_a_workspace_in_a_folder_is_judged_with_the_others() -> Tested {
             ("python/libs/one/pyproject.toml", &one),
             ("python/libs/two/pyproject.toml", &two),
             ("other/pyproject.toml", &member("other")),
-            ("other/old.py", "SIZE: int = \"\"\n"),
+            ("other/old.py", "SIZE: int = \"\"\nprint(SIZE)\n"),
             ("python/libs/one/src/one/__init__.py", source),
             (
                 "python/libs/two/src/two/__init__.py",
@@ -238,7 +238,7 @@ fn a_stub_beside_its_own_source_is_a_finding() -> Tested {
             ("user.py", "from m import size\n\nprint(size() + 1)\n"),
         ],
     )?;
-    passes(&repo, "other.py", "SIZE = 1\n")?;
+    passes(&repo, "other.py", "print(1)\n")?;
     write(&repo.root, "m.py", "def length() -> int:\n    return 1\n")?;
     has(
         &said(&repo, "check", 1)?,
@@ -254,7 +254,7 @@ fn a_stub_beside_its_own_source_is_a_finding() -> Tested {
 
 #[test]
 fn each_file_that_names_the_python_of_a_project_counts() -> Tested {
-    let newer = "def valid(kind: int) -> bool:\n    match kind:\n        case 1:\n            return True\n        case _:\n            return False\n";
+    let newer = "def valid(kind: int) -> bool:\n    match kind:\n        case 1:\n            return True\n        case _:\n            return False\n\n\nvalid(1)\n";
     let repo = project("faults-version", &[])?;
     let unknown = "no file names the lowest Python of the project root";
     has(&passes(&repo, "app.py", newer)?, &[unknown]);
@@ -547,7 +547,7 @@ fn a_comment_that_asks_for_more_or_only_names_a_tool_is_no_switch_off() -> Teste
         "Ruff: this file keeps the usual names.",
         "mypy: this file is easy to read, with no trick",
     ] {
-        passes(&repo, "app.py", &format!("# {words}\nX = 1\n"))?;
+        passes(&repo, "app.py", &format!("# {words}\nprint(1)\n"))?;
     }
     for words in [
         "pyright: basic",
@@ -566,7 +566,7 @@ fn a_comment_that_asks_for_more_or_only_names_a_tool_is_no_switch_off() -> Teste
         stops(
             &repo,
             "app.py",
-            &format!("# {words}\nX = 1\n"),
+            &format!("# {words}\nprint(1)\n"),
             "app.py:1 switch-off",
         )?;
     }
