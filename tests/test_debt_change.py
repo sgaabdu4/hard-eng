@@ -447,9 +447,7 @@ def _assert_first_record_refusals(
     prod_file = project / "environments/production.json"
     prod_file.write_text('{"sentry": {"dsn": "", "environment": "production"}}\n')
     findings = env_config.env_config_findings(project)
-    assert findings and any(
-        debt_rules.never_recorded("HE-ENV-CONFIG", hit) for hit in findings
-    )
+    assert findings and any(debt_rules.env_blocking_finding(hit) for hit in findings)
     assert debt_rules.never_recorded(
         "HE-ENV-CONFIG",
         "environments/production.json:1 stores a secret value at apiKey",
