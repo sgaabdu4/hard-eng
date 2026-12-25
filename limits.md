@@ -761,6 +761,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 
 - A class member counts as used when any file reads its name from any value, because Fallow does not follow a value with no known type. So an unused member with a common name can be missed.
 - Each export of a file counts as used when another file, also a test, imports the whole file with `import * as` and hands it on.
+- `hard-eng/no-test` is said only of a whole new file that no test can load. A file that is loaded and never called, a new function in an old file and a new branch with no test are named by `changed-lines-covered` after the test run. One `import(name)` in a test, or in a file that a test loads, takes the rule away for the whole project.
 - A script in a hidden folder is never named as unused, also when nothing starts it.
 - The base is judged with the packages that are installed now. When the change adds or removes a package, a finding of the base that comes from its old packages can be missing, and then an old finding is named as new.
 - A complex function that gets a new name is new, also when its code is the same.

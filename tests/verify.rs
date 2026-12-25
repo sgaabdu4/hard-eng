@@ -1,3 +1,4 @@
+mod any_import;
 mod data;
 mod isolated;
 mod locks;
@@ -2643,6 +2644,7 @@ fn a_tool_setting_at_the_root_of_a_package_owes_no_test_and_no_place_in_the_comp
 #[test]
 fn a_file_with_another_place_or_name_still_owes_both() -> Fine {
     let repo = ready("config-near")?;
+    any_import::may_load_each(&repo.root.join("packages/shared/src"))?;
     for name in ["src/next.config.ts", "build.ts", "next.config.old.ts"] {
         let file = repo.root.join(PACKAGE).join(name);
         fs::write(&file, SETTINGS)?;

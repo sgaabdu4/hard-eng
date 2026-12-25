@@ -365,6 +365,18 @@ pub(crate) fn has_added_source(loaded: &Loaded, added: &git::Added) -> Result<bo
     Ok(!from_added(loaded, added)?.is_empty())
 }
 
+/// The files of the change that the base does not have and that owe a test for a line of their own.
+pub(crate) fn new_files(
+    loaded: &Loaded,
+    added: &git::Added,
+) -> Result<BTreeSet<String>, CheckError> {
+    let changed = from_added(loaded, added)?.into_iter().map(|one| one.file);
+    let is_owed = |file: &String| {
+        !loaded.base_files.contains(file) && git::is_project_file(&loaded.root, file)
+    };
+    Ok(changed.filter(is_owed).collect())
+}
+
 /// Why an added line can be old code.
 #[derive(Clone, Copy)]
 enum Old {
@@ -506,9 +518,9 @@ pub(crate) fn listed_lines(
     Ok(listed)
 }
 
-fn has_no_code(
+pub(crate) fn has_no_code(
     lease: &Booking<'_>,
-    bun: &work::Tool,
+    bun: &Path,
     root: &Path,
     file: &str,
 ) -> Result<bool, CheckError> {
@@ -518,7 +530,7 @@ fn has_no_code(
     if String::from_utf8(text).is_ok_and(|text| graph::passes_names_on(file, &text)) {
         return Ok(true);
     }
-    let mut cmd = work::tool_command(&bun.fresh_path()?, root);
+    let mut cmd = work::tool_command(bun, root);
     cmd.args(PROBE).args(work::path_args(&[file.to_owned()]));
     match lease.output(cmd) {
         Ok(output) => Ok(output.status.success() && output.stdout.trim_ascii().is_empty()),
@@ -641,7 +653,7 @@ fn judge(
                 if let Some(found) = known.get(file) {
                     return Ok(*found);
                 }
-                let found = has_no_code(lease, bun, &loaded.root, file)?;
+                let found = has_no_code(lease, &bun.fresh_path()?, &loaded.root, file)?;
                 known.insert(file.to_owned(), found);
                 Ok(found)
             };

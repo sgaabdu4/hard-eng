@@ -1,5 +1,6 @@
 //! A project with no JavaScript package, and a package with no compiler settings. What no job judges is named.
 
+mod any_import;
 mod dart_sdk;
 mod locks;
 mod scratch;
@@ -397,6 +398,7 @@ fn a_package_of_javascript_with_no_compiler_settings_is_named_and_the_others_are
             fs::remove_file(repo.root.join(file))?;
         }
     }
+    any_import::may_load_each(&repo.root.join("packages/shared/src"))?;
     commit(&mut repo)?;
     write(&repo.root, &join(dir, "a.js"), "export const a = 1;\n")?;
     write(&repo.root, &join(dir, "a.test.js"), A_TEST)?;

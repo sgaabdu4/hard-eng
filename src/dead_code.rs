@@ -18,6 +18,7 @@ use crate::store::{Lookup, Store};
 use crate::supply::{self, Answer};
 use crate::tools::{Proof, sha256_hex};
 use crate::tsc;
+use crate::untested;
 use crate::work::{CheckError, Job, TempFolder, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -85,6 +86,8 @@ pub(crate) struct Run {
     pub(crate) sdk: Option<PathBuf>,
     pub(crate) listed: BTreeSet<String>,
     pub(crate) base_files: Vec<String>,
+    /// The new files that owe a test.
+    pub(crate) untested: Option<untested::Asked>,
     pub(crate) store: Option<Store>,
     pub(crate) proof: Proof,
     /// The key of the record, when it can be named.
@@ -216,7 +219,17 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .flatten()
         .map(|layers| format!(" {layers}"))
         .collect();
+    let mut untested = Vec::new();
     let judged = booking::run(&run.root, name, BTreeSet::<&str>::new(), |lease| {
+        if let Some(asked) = &run.untested {
+            untested = untested::findings(
+                (&run.root, &run.base),
+                &run.changes,
+                &run.listed,
+                asked,
+                lease,
+            )?;
+        }
         let start = |root: &Path, files: &BTreeSet<String>, starts: &BTreeSet<String>| {
             let is_source = |file: &str| match run.language {
                 Language::Script => tsc::is_source(file) && !has_modules_folder(file),
@@ -325,7 +338,8 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         Ok(judged) => judged,
         Err(why) => return refused(run, why),
     };
-    let findings: Vec<Value> = fresh.iter().map(|place| shown(&now, place)).collect();
+    let mut findings: Vec<Value> = fresh.iter().map(|place| shown(&now, place)).collect();
+    findings.extend(untested);
     let old: Vec<Value> = now
         .keys()
         .filter(|place| !fresh.contains(*place))

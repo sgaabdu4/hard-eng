@@ -1,5 +1,6 @@
 //! Files that a tool installed for agents belong to the tool. No job but secrets and packages judges them, and they are named.
 
+mod any_import;
 mod faults;
 mod scratch;
 mod support;
@@ -156,6 +157,7 @@ fn a_hooks_folder_is_left_out_only_when_it_holds_the_older_hard_eng() -> Fine {
 fn a_source_that_imports_a_file_of_a_skill_still_compiles_against_it() -> Fine {
     let script = "/** @param {number} value */\nexport const twice = (value) => value * 2;\n";
     let repo = lone("foreign-import", &[(SCRIPT, script)])?;
+    any_import::may_load_each(&repo.root.join("src"))?;
     let uses = |value: &str| {
         format!(
             "import {{ twice }} from \"../.agents/skills/one/scripts/a.mjs\";\n\nexport const four = twice({value});\n"

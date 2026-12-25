@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "outcome": "An agent hears at its first check that a new file has no test, and not only when the push has run all tests.",
+  "scope": "Only new JavaScript and TypeScript files. The test run at the push still judges each changed line.",
+  "undo": "Revert the commits of this request. Nothing outside Git changes.",
+  "criteria": [
+    { "id": "named-early", "text": "A new file that no test can load is named by check, and the finding goes when a test uses it. An old file and a moved file bring no finding.",
+      "proof": { "kind": "test", "file": "tests/dead_code.rs", "test": "a_new_file_that_no_test_loads_is_named_before_the_tests_run" } },
+    { "id": "no-false-stop", "text": "A new file that a test can load in any way brings no finding, also through settings, a folder, a link or an import that nobody can read.",
+      "proof": { "kind": "test", "file": "tests/dead_code.rs", "test": "a_new_file_that_a_test_can_load_in_any_way_is_not_named" } },
+    { "id": "no-code", "text": "A new file that holds only types brings no finding.",
+      "proof": { "kind": "test", "file": "tests/dead_code.rs", "test": "a_new_file_with_no_code_that_runs_owes_no_test" } }
+  ]
+}

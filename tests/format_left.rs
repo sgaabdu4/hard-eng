@@ -1,3 +1,4 @@
+mod any_import;
 mod scratch;
 mod ws;
 
@@ -124,6 +125,7 @@ fn a_change_with_only_such_files_passes_the_format_and_still_gets_the_lint_and_t
 #[test]
 fn a_mark_that_is_taken_away_gives_the_format_finding_again() -> Fine {
     let repo = ready("format-left-mark")?;
+    any_import::may_load_each(&repo.root.join("packages/shared/src"))?;
     let marked = "packages/app-one/src/marked.ts";
     fs::write(repo.root.join(marked), UNTIDY)?;
     fs::write(

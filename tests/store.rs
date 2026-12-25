@@ -1,3 +1,4 @@
+mod any_import;
 mod dart_sdk;
 mod isolated;
 mod locks;
@@ -1855,6 +1856,7 @@ fn passing_check_jobs_restore_the_report_in_a_second_worktree() -> Fine {
 #[test]
 fn check_jobs_miss_after_a_change_to_the_base_settings_or_files() -> Fine {
     let repo = ready("store-check-inputs")?;
+    any_import::may_load_each(&repo.root.join("packages/shared/src"))?;
     change(&repo)?;
     check_store(&repo, false)?;
     check_store(&repo, true)?;
@@ -2066,6 +2068,7 @@ fn an_installed_file_in_the_compiler_list_is_a_check_input() -> Fine {
 #[test]
 fn an_ignored_base_can_move_an_equal_paths_mapping_to_a_different_folder() -> Fine {
     let repo = ready("store-types-mapping")?;
+    any_import::may_load_each(&repo.root.join("packages/shared/src"))?;
     repo.append(".gitignore", "\nsettings/\n")?;
     let config = "packages/shared/tsconfig.json";
     repo.edit(config, |s| {

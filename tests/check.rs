@@ -1,4 +1,5 @@
 mod alarms;
+mod any_import;
 mod data;
 mod faults;
 mod isolated;
@@ -342,6 +343,7 @@ fn a_use_that_is_not_of_react_is_no_hook_and_the_one_of_react_is() -> Result<(),
 #[test]
 fn a_react_rule_judges_only_a_package_or_a_file_with_react() -> Result<(), Box<dyn Error>> {
     let repo = ready("check-lint-no-react")?;
+    any_import::may_load_each(&repo.root.join("packages/shared/src"))?;
     let server =
         "const useServer = (one: number): number => one;\nexport const port = useServer(1);\n";
     let one = "packages/app-one/src/server.ts";
@@ -2759,6 +2761,7 @@ fn a_file_named_like_a_finding_part_is_listed_and_compiled_and_its_type_error_is
 -> Result<(), Box<dyn Error>> {
     for name in ["error TS.ts", "error TS2322.ts"] {
         let clean = ready("check-odd-name-clean")?;
+        any_import::may_load_each(&clean.root.join("packages/shared/src"))?;
         fs::write(
             clean.root.join("packages/app-two/src").join(name),
             "export const a: number = 1;\n",

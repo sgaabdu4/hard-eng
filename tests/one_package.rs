@@ -247,9 +247,8 @@ fn a_root_with_no_source_file_is_no_package() -> Tested {
     assert!(said(&repo, "check", 0)?.contains("0 packages"));
     assert!(said(&repo, "verify", 0)?.contains("no JavaScript package"));
     write(&repo.root, "tool.js", "export const tool = 1;\n")?;
+    write(&repo.root, "tool.test.js", "import \"./tool.js\";\n")?;
     assert!(said(&repo, "check", 0)?.contains("1 packages"));
-    commit(&mut repo)?;
-    write(&repo.root, "tool.test.js", "export {};\n")?;
     commit(&mut repo)?;
     for file in ["tool.js", "tool.test.js"] {
         fs::remove_file(repo.root.join(file))?;

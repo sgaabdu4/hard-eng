@@ -228,6 +228,7 @@ mod ui_places;
 mod unjudged;
 mod unlisted;
 mod unread;
+mod untested;
 mod untrusted_types;
 mod unwritable;
 pub mod verify;
