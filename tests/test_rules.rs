@@ -418,7 +418,9 @@ fn a_test_that_read_a_rewritten_text_file_while_it_loaded_is_named_in_a_pass() -
     write(&repo.root, "packages/app-two/src/flow.yml", "new: yes\n")?;
     let out = repo.run("verify")?;
     assert!(out.status.success(), "{}", said(&out));
-    let line = format!("they ran no changed line of code: {test}:8 the old job");
+    let line = format!(
+        "{JOB}: these removed tests do not load against the new code, so they are not judged: {test}:8 the old job"
+    );
     assert!(said(&out).contains(&line), "{}", said(&out));
     Ok(())
 }
@@ -682,4 +684,101 @@ fn a_report_with_a_time_of_an_unknown_form_is_refused_by_name() {
     let why = slow_tests("", &silent).err().unwrap_or_default();
     assert!(why.contains("gives src/a.test.ts no time"), "{why}");
     assert!(slow_tests("", "<testsuites>").is_err());
+}
+
+/// A mark in `.gitattributes` says the same as a header of the tool.
+#[test]
+fn a_file_that_a_mark_calls_generated_does_not_count_for_the_floor() -> Fine {
+    let mut repo = app_two(
+        "rules-floor-marked",
+        &[
+            ("run.ts", lines(14)),
+            ("run.test.ts", test_of("run")),
+            ("table.ts", lines(30)),
+        ],
+    )?;
+    touch(&repo, "packages/app-two/src/run.test.ts")?;
+    let line = refused(&repo)?.join("\n");
+    assert!(line.contains("14 of 44 production lines"), "{line}");
+    fs::remove_dir_all(&repo.records)?;
+    let mark = "packages/app-two/src/table.ts linguist-generated\n";
+    write(&repo.root, ".gitattributes", mark)?;
+    commit(&mut repo)?;
+    touch(&repo, "packages/app-two/src/run.test.ts")?;
+    passes(&repo)
+}
+
+#[test]
+fn a_new_comment_in_a_complex_function_is_no_change_of_it() -> Fine {
+    let repo = complex("rules-risk-comment", &[1])?;
+    let note = "  // One word for each number.\n\n  if (a === 1) {";
+    repo.edit(STEPS, |text| text.replace("  if (a === 1) {", note))?;
+    passes(&repo)?;
+    fs::remove_dir_all(&repo.records)?;
+    edit_step(&repo)?;
+    let lines = refused(&repo)?;
+    assert_eq!(lines.len(), 1, "{lines:#?}");
+    Ok(())
+}
+
+/// The text of the case is still there, but no run reports it.
+#[test]
+fn a_test_that_moves_under_a_condition_or_into_an_unused_function_is_removed() -> Fine {
+    let (mut repo, edge) = decided("rules-guarded")?;
+    let start = format!("{BIG_TEST}:8 removed-test: edge: ");
+    let around = |before: &str, after: &str| {
+        let guarded = format!("\n{before} {{{edge}}}{after}\n");
+        repo.edit(BIG_TEST, |text| text.replace(&edge, &guarded))
+    };
+    for (before, is_left_out) in [
+        ("if (process.env[\"SLOW\"] === \"1\")", true),
+        ("export function later(): void", true),
+        ("describe(\"group\", () =>", false),
+        ("if (process.env[\"SLOW\"] !== \"1\")", false),
+    ] {
+        around(
+            before,
+            if is_left_out || !before.ends_with('>') {
+                ""
+            } else {
+                ");"
+            },
+        )?;
+        if before.starts_with("describe") {
+            repo.edit(BIG_TEST, |text| {
+                text.replace("{ expect", "{ describe, expect")
+            })?;
+        }
+        if is_left_out {
+            let lines = refused(&repo)?;
+            assert!(
+                lines.len() == 1 && lines[0].starts_with(&start),
+                "{lines:#?}"
+            );
+        } else {
+            passes(&repo)?;
+        }
+        fs::remove_dir_all(&repo.records)?;
+        git(&repo.root, &["checkout", "--", "."])?;
+    }
+    // Such a case of the base may have been left out there too.
+    around("if (process.env[\"SLOW\"] === \"1\")", "")?;
+    commit(&mut repo)?;
+    touch(&repo, BIG_TEST)?;
+    passes(&repo)
+}
+
+#[test]
+fn a_test_file_whose_old_text_cannot_be_read_is_named() -> Fine {
+    let (mut repo, edge) = decided("rules-unread")?;
+    // The parser does not know this form.
+    repo.append(BIG_TEST, "\nexport type * from \"./big\";\n")?;
+    commit(&mut repo)?;
+    repo.edit(BIG_TEST, |text| text.replace(&edge, ""))?;
+    let out = repo.run("verify")?;
+    let line = format!(
+        "{JOB}: the base text of these test files cannot be read, so no test that left them is judged: {BIG_TEST}"
+    );
+    assert!(said(&out).contains(&line), "{}", said(&out));
+    Ok(())
 }
