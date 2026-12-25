@@ -859,7 +859,7 @@ def _assert_existing_debt_env_refusals(
     )
     prod_file.write_text('{"sentry": {"dsn": "", "environment": "production"}}\n')
     assert any(
-        debt_rules.never_recorded("HE-ENV-CONFIG", h)
+        debt_rules.env_blocking_finding(h)
         for h in env_config.env_config_findings(project)
     )
     _refuse_shrink(project, main)
