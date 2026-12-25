@@ -940,7 +940,7 @@ The others have limits:
 
 - The lock file proves that the bytes are the ones it names. It does not prove who built them. The archives of a tag carry an attestation of GitHub for that, and `fetch.sh` does not read it.
 - The tag path, with the draft and the attestation, never ran on GitHub: it needs a tag. Whoever may push a tag can start it, and the attestation is a public record from that moment, before the draft is published.
-- `try.sh` walks `install`, `check` and `verify` only. The hooks inside an agent program, the review and the merge are not part of it.
+- `try.sh` walks `install`, `check` and `verify` only. `day.sh` starts the hook commands with the input that Claude Code gives them, but no agent program runs. The review, the merge and a real host are not part of either.
 - The Linux build needs glibc 2.35 or newer. Alpine and other systems with musl cannot start it.
 - There is no build for Linux on ARM, for a Mac with an Intel processor and for Windows.
 - On a Mac two runs count each other only when they use the same data folder. When that folder cannot be written, a job takes every processor.
@@ -1070,6 +1070,7 @@ The others have limits:
 - Events of users and teams are not compared with writes.
 - Code of a function whose `path` leads out of the folder of its config is judged only when the change touches the config.
 - A write that looped before the change stays old when an event is added that watches the same table with the same method.
+
 ## GitLab limits
 
 - No real GitLab was tried. The reply forms follow docs.gitlab.com and a stand-in server, and the zip form of a real runner's artifact was not seen.
