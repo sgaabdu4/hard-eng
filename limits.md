@@ -415,7 +415,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - An open must-fix point is known by the branch that was reviewed and by its commits. When a head is rewritten and also gets another branch name, the point is not seen, and the head then counts as not reviewed. A small change can land that way.
 - `decide` does not know who wrote a review reply or who declined a point.
 - A small change with no criteria file is not refused, also when it repairs a fault. The review has to ask for the test.
-- `plan-missing` asks only that a criteria file is there and holds. It does not know if its rows speak of this change; the review reads that. It is a rule of `decide`, `merge` and `batch`: the merge button of the host does not ask for a plan.
+- `plan-missing` asks only that a criteria file is there and holds. It does not know if its rows speak of this change; the review reads that. The merge button of the host asks for it only where the job `check` is a required check.
 - The first pull request with the lock file of this program needs no plan, whatever else it holds.
 - A criteria file outside the folder of `--root` is not judged.
 - The small-change rule knows a sensitive file by its path only. A change of up to 20 lines in code for sign-in, permissions or payments counts as small, and so does a build or test setting in a source file whose name does not show it. A line can have any length.

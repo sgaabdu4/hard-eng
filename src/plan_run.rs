@@ -4,6 +4,7 @@ use crate::forms;
 use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::named_commits::{self, Named};
+use crate::origin;
 use crate::outside;
 use crate::own_rules;
 use crate::plan_text;
@@ -116,7 +117,11 @@ pub(crate) fn landed_elsewhere(
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| crate::project::named_base(&text));
     let mut found = Vec::new();
-    for branch in git::origin_default(root)?.into_iter().chain(project) {
+    for branch in git::origin_default(root)?
+        .into_iter()
+        .chain(origin::default_branch())
+        .chain(project)
+    {
         let Ok(tip) = git::resolve(root, &format!("refs/remotes/origin/{branch}")) else {
             continue;
         };
