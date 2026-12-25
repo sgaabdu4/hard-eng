@@ -109,9 +109,14 @@ const FIRST_TEST_WORKER: Cost = Cost {
 /// What a first test run leaves free, so that four small jobs can start beside its guess.
 const ROOM_BESIDE: u64 = 2 * 1024 * 1024;
 
+/// Whether this machine is new for each run, as those of GitHub are. Only there is nothing ever measured, and no other project waits for the memory of a guess.
+fn guesses(ci: Option<&std::ffi::OsStr>) -> bool {
+    ci.is_some_and(|ci| !ci.is_empty() && ci != "false" && ci != "0")
+}
+
 /// The cost and the most workers of a job that has no complete run yet.
-fn first_run(facts: Facts, job: &str, used: u64) -> (Cost, u64) {
-    if matches!(job, jobs::TEST | jobs::PY_TEST | jobs::DART_TEST)
+fn first_run(facts: Facts, guesses: bool, used: u64) -> (Cost, u64) {
+    if guesses
         && let Decision::Start(workers @ 2..) =
             decide(facts, FIRST_TEST_WORKER, used.saturating_add(ROOM_BESIDE))
     {
@@ -223,7 +228,7 @@ impl Scheduler {
         Ok(result)
     }
 
-    fn acquire(&self, project: &str, job: &str) -> Result<Booking<'_>, CheckError> {
+    fn acquire(&self, project: &str, job: &str, guesses: bool) -> Result<Booking<'_>, CheckError> {
         let owner = Process::current().map_err(io)?;
         let id = format!("{}-{}", owner.pid, unique());
         let key = format!("{project}/{job}");
@@ -236,7 +241,7 @@ impl Scheduler {
                     let history = table.costs.get(&key);
                     let (cost, most) = match history {
                         Some(record) => (record.cost, facts.cpus),
-                        None => first_run(facts, job, used),
+                        None => first_run(facts, guesses, used),
                     };
                     facts.cpus = most;
                     if matches!(job, jobs::COVERED | jobs::ANALYZE | jobs::DART_FORMAT) {
@@ -614,6 +619,27 @@ pub fn run<T>(
     units: impl IntoIterator<Item = impl AsRef<str>>,
     start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
 ) -> Result<T, CheckError> {
+    run_with(root, job, units, false, start)
+}
+
+/// As `run`, for the tests of `verify`, which run in as many workers as the booking gives.
+pub(crate) fn run_tests<T>(
+    root: &Path,
+    job: &str,
+    units: impl IntoIterator<Item = impl AsRef<str>>,
+    start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
+) -> Result<T, CheckError> {
+    let guesses = guesses(std::env::var_os("CI").as_deref());
+    run_with(root, job, units, guesses, start)
+}
+
+fn run_with<T>(
+    root: &Path,
+    job: &str,
+    units: impl IntoIterator<Item = impl AsRef<str>>,
+    guesses: bool,
+    start: impl FnOnce(&mut Booking<'_>) -> Result<T, CheckError>,
+) -> Result<T, CheckError> {
     let dir = store::bookings(&tools::data_dir_from_env().map_err(|e| CheckError(e.to_string()))?);
     if !(WAITS_FOR_MEMORY && linux::available()) {
         static MESSAGE: std::sync::Once = std::sync::Once::new();
@@ -634,7 +660,7 @@ pub fn run<T>(
         identity.extend_from_slice(unit.as_ref().as_bytes());
     }
     let project = format!("{project}/{}", tools::sha256_hex(&identity));
-    let booking = scheduler.acquire(&project, job)?;
+    let booking = scheduler.acquire(&project, job, guesses)?;
     booking.works_in(root).map_err(io)?;
     booking.measure(start)
 }

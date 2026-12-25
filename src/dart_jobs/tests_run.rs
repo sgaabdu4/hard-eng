@@ -187,7 +187,7 @@ impl Ran<'_> {
         };
         let alone = unit.is_alone.then_some("alone");
         let units = std::iter::once(folder).chain(alone);
-        let ran = booking::run(self.root, jobs::DART_TEST, units, |lease| {
+        let ran = booking::run_tests(self.root, jobs::DART_TEST, units, |lease| {
             if unit.is_alone {
                 lease.workers = 1;
             }
