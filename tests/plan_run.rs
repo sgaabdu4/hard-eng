@@ -236,7 +236,7 @@ fn a_plan_may_name_files_that_the_work_adds_and_a_fault_stops_it() -> Tested {
 fn a_plan_names_each_test_that_its_file_does_not_hold_yet() -> Tested {
     let project = Project::new("plan-test-waits")?;
     let old = "packages/app/old.test.ts";
-    let other_language = "tests/total_test.go";
+    let no_test = "docs/total_test.md";
     let rows = [
         test_row("there", "test", old, "is old"),
         test_row("absent", "test", old, "is shown"),
@@ -254,17 +254,73 @@ fn a_plan_names_each_test_that_its_file_does_not_hold_yet() -> Tested {
     );
     told.lacks(&["row 1 ", "is shown"]);
     let rows = [
-        test_row("other", "test", other_language, "x"),
+        test_row("other", "test", no_test, "x"),
         test_row("pinned", "pin", old, "is new"),
     ];
     project.write(&[(CRITERIA, &criteria(&rows))])?;
     project.plan("plan")?.says(
         1,
         &[
-            &format!("row 1: {other_language} is not a test file that this command can read"),
+            &format!("row 1: {no_test} is not a test file that this command can read"),
             "row 2 (pinned): the base holds no test of this name in packages/app/old.test.ts",
         ],
     );
+    Ok(())
+}
+
+/// Rust, Swift, Go and each other language with no reader: such a plan can hold, and says what nobody saw.
+#[test]
+fn a_test_in_a_language_that_no_command_reads_is_told_as_not_read_and_stops_no_plan() -> Tested {
+    let mut project = Project::new("plan-other-language")?;
+    let file = "tests/total.rs";
+    let old = "#[test]\nfn is_old() {}\n";
+    project.base = project.commit(&[(file, old)])?;
+    let rows = [
+        test_row("new", "test", file, "is_new"),
+        test_row("way", "journey", "app/Tests/WayTests.swift", "testWay"),
+        test_row("kept", "pin", file, "is_old"),
+    ];
+    project.write(&[(CRITERIA, &criteria(&rows))])?;
+    project.plan("plan")?.says(
+        0,
+        &[
+            "row 1 (new): waiting: tests/total.rs does not hold the name of this test",
+            "3 rows, 2 wait for",
+        ],
+    );
+    project.commit(&[
+        (file, &format!("{old}#[test]\nfn is_new() {{}}\n")),
+        ("app/Tests/WayTests.swift", "func testWay() {}\n"),
+    ])?;
+    let told = project.plan("verify")?;
+    told.says(
+        0,
+        &[
+            "row 1 (new): not read and not run: no command of hard-eng reads the tests of tests/total.rs",
+            "row 2 (way): not read and not run: ",
+            "row 3 (kept): not read and not run: ",
+            "but not the rows that are told as not run",
+        ],
+    );
+    let rows = [
+        test_row("part", "test", file, "is_ne"),
+        test_row("late", "pin", file, "is_new"),
+        regression_row("fault", file, "is_new", FIX),
+    ];
+    project.commit(&[(CRITERIA, &criteria(&rows)), (FIX, FIXED)])?;
+    let regression =
+        "row 3 (fault): no command of hard-eng runs the tests of tests/total.rs on the old code";
+    let told = project.plan("verify")?;
+    told.says(
+        1,
+        &[
+            "row 1 (part): tests/total.rs does not hold the name of this test",
+            "row 2 (late): the base holds no test of this name in tests/total.rs",
+            regression,
+            "give this row the kind test",
+        ],
+    );
+    project.plan("plan")?.says(1, &[regression]);
     Ok(())
 }
 
