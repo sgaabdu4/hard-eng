@@ -251,6 +251,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 
 **What counts as a part**
 
+- A folder that is called `test`, `tests` or `e2e` outside of `src`, `app`, `pages`, `routes` and `components` counts as one of the tests, also when it is a real feature or package. In Dart, `example` and `widgetbook` outside of `lib` count so too, and a file that a person wrote with a name ending in `.g.dart` or `.config.dart` counts as generated. The rules on parts, dialogs, frames and own styles do not read such a file.
 - A `.ts` file counts only a value that `styled`, `forwardRef`, `memo` or `lazy` makes. CommonJS exports, a Dart function that returns a widget and a widget of a private class are not parts. Kotlin, Java, Python, Go, Rust, Ruby, PHP, Objective-C and C# files are named as not read.
 - Of the variants of a part, only those are seen that a call of `cva` or `tv` in a library file writes out. The first such list of a part owes nothing. A removed variant, a new class in a variant and a variant that a type or an object map allows are not told.
 - A `export * from` line that names a package is named as not read.
