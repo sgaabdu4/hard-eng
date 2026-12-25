@@ -1099,11 +1099,11 @@ fn a_passed_check_tells_once_what_it_did_not_judge() -> Tested {
         for client in CLIENTS {
             let session = Session::new(client, &root, &top.join("data"));
             assert_eq!(session.turn_end()?, Value::Null, "{name}");
-            write(&root, source, "SIZE = 1\n")?;
+            write(&root, source, "print(1)\n")?;
             let told = session.told()?;
             assert!(told.starts_with("not judged by "), "{name}: {told}");
             assert!(told.contains(source) && !told.contains('\n'), "{told}");
-            write(&root, &format!("more/{source}"), "SIZE = 1\n")?;
+            write(&root, &format!("more/{source}"), "print(1)\n")?;
             assert_eq!(session.turn_end()?, Value::Null, "{name}");
             write(&root, "tool.rb", "")?;
             let told = session.told()?;

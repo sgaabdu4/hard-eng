@@ -1397,7 +1397,7 @@ fn git_runs(repo: &Repo) -> Result<(usize, Ran), Box<dyn Error>> {
 #[test]
 fn base_files_take_one_git_process_and_a_second_check_of_the_same_state_takes_none() -> Fine {
     // Typed and formatted, so that no other job has a finding to compare with the base.
-    let clean = "import re\n\n\ndef valid(text: str) -> re.Match[str] | None:\n    return re.match(\"a+\", text)\n";
+    let clean = "import re\n\n\ndef valid(text: str) -> re.Match[str] | None:\n    return re.match(\"a+\", text)\n\n\nvalid(\"\")\n";
     let mut counts = BTreeMap::new();
     for (files, end) in [(1, "txt"), (1, "py"), (30, "txt"), (30, "py")] {
         let mut repo = ready(&format!("own-git-runs-{files}-{end}"))?;
@@ -1410,7 +1410,7 @@ fn base_files_take_one_git_process_and_a_second_check_of_the_same_state_takes_no
         commit(&mut repo)?;
         git(&repo.root, &["mv", "before", "after"])?;
         for number in 0..files {
-            repo.append(&name("tools", number), "\n\nLIMIT = 1\n")?;
+            repo.append(&name("tools", number), "\n\nprint(1)\n")?;
         }
         let (first, ran) = git_runs(&repo)?;
         let old: &[String] = if end == "py" {
