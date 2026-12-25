@@ -8,7 +8,7 @@ use crate::languages::text_of;
 use crate::removed_tests::{Block, Broken, ENDLESS, Lines, RULE, blocks, judge_broken};
 use crate::report::{self, LcovError, Location};
 use crate::work::{CheckError, Loaded, TempFolder, io};
-use ast_grep_core::AstGrep;
+use ast_grep_core::{AstGrep, Node};
 use ast_grep_language::SupportLang;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -19,15 +19,31 @@ use std::thread;
 const ONLY: &str = "HARD_ENG_PYTEST_ONLY";
 const TOLD: &str =
     "these removed tests fail against the new code, and they ran no changed line of code";
+const WENT: &str = "these removed tests fail against the new code, because the change took away the lines with the text that they ask for";
 /// The word of `stop` in the plug-in.
 const STOPPED: &str = "does not end";
-/// What Python says before the name of something that is not there.
-const GONE: [&str; 5] = [
-    "cannot import name '",
-    "No module named '",
-    "has no attribute '",
-    "unexpected keyword argument '",
-    "name '",
+const UNSTARTED: &str = "these removed tests are not judged, because they do not start in a copy of the project with only the files that Git has";
+/// What Python and Django say before the name of something that is not there, and the end of the name.
+const GONE: [(&str, char); 8] = [
+    ("cannot import name '", '\''),
+    ("No module named '", '\''),
+    ("has no attribute '", '\''),
+    ("unexpected keyword argument '", '\''),
+    ("unexpected keyword arguments: '", '\''),
+    ("Cannot resolve keyword '", '\''),
+    ("no such column: ", ' '),
+    ("name '", '\''),
+];
+/// What Python says behind the name of a function that takes other values now.
+const TAKES: [&str; 2] = ["() takes ", "() missing "];
+/// A module that says nothing about what a test is for.
+const FOR_TESTS: [&str; 6] = [
+    "__future__",
+    "conftest",
+    "django",
+    "pytest",
+    "typing",
+    "unittest",
 ];
 
 /// One test function, with its classes in its name.
@@ -40,6 +56,8 @@ struct Case {
     text: String,
     /// The rows of its list of cases.
     rows: BTreeSet<String>,
+    /// The modules that its file imports.
+    uses: BTreeSet<String>,
 }
 
 impl Case {
@@ -52,6 +70,17 @@ impl Case {
     }
 }
 
+/// The code with no comment and with one space for each other one.
+fn plain(node: &Node<'_, impl ast_grep_core::Doc>) -> String {
+    let words = node
+        .dfs()
+        .filter(|one| one.is_leaf() && one.kind() != "comment");
+    words
+        .map(|one| one.text().into_owned())
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn number(line: usize) -> u32 {
     u32::try_from(line + 1).unwrap_or(u32::MAX)
 }
@@ -59,6 +88,14 @@ fn number(line: usize) -> u32 {
 /// The tests of a file, without functions in other functions.
 fn cases(file: &str, text: &str) -> Vec<Case> {
     let tree = AstGrep::new(text, SupportLang::Python);
+    let imports = text.lines().filter_map(|line| {
+        let mut words = line.split_whitespace();
+        let is_import = ["from", "import"].contains(&words.next()?);
+        let module = words.next()?.trim_end_matches(',');
+        let first = module.split('.').next()?;
+        (is_import && !FOR_TESTS.contains(&first)).then(|| module.to_owned())
+    });
+    let uses: BTreeSet<String> = imports.collect();
     let mut found = Vec::new();
     for node in tree.root().dfs() {
         let name = node.field("name").map(|name| name.text().into_owned());
@@ -88,13 +125,14 @@ fn cases(file: &str, text: &str) -> Vec<Case> {
             .flat_map(|one| one.children().collect::<Vec<_>>())
             .filter(|one| one.is_named() && one.kind() != "comment")
             .map(|one| one.text().into_owned());
-        let body = node.field("body").map(|body| body.text().into_owned());
+        let body = node.field("body").map(|body| plain(&body));
         found.push(Case {
             file: file.to_owned(),
             name: names.join("::"),
             line: number(first.start_pos().line()),
             text: body.unwrap_or_default(),
             rows: rows.collect(),
+            uses: uses.clone(),
         });
     }
     found
@@ -115,12 +153,15 @@ impl Tested {
                 && old.rows.len() > now.rows.len()
                 && old.rows.is_superset(&now.rows)
         };
+        // Many files have a `test_create`. One of the same name is the old one only when it is about the same code.
+        let is_moved = |now: &Case, one: &Case| {
+            now.text == one.text
+                || now.title() == one.title()
+                    && (now.file == one.file || !now.uses.is_disjoint(&one.uses))
+        };
         let stays = |one: &Case| {
             let mut now = now.iter().filter(|now| !lost_rows(one, now));
-            now.any(|now| {
-                same(now, one)
-                    || is_new(now) && (now.title() == one.title() || now.text == one.text)
-            })
+            now.any(|now| same(now, one) || is_new(now) && is_moved(now, one))
         };
         let is_known = |one: &&Case| {
             let mut old = old.iter();
@@ -170,20 +211,40 @@ struct Copy {
     _folder: TempFolder,
 }
 
-/// The project as it is now, with some files of the base over it.
+/// Puts a file of the project as it is, with its right to start and as a link when it is one.
+fn put_as_is(from: &Path, place: &Path, path: &str) -> Result<(), CheckError> {
+    if let Some(bytes) = git::read_project_file(from, path) {
+        put(place, path, &bytes)?;
+        let rights = fs::metadata(from.join(path)).map_err(io)?.permissions();
+        return fs::set_permissions(place.join(path), rights).map_err(io);
+    }
+    let Ok(target) = fs::read_link(from.join(path)) else {
+        return Ok(());
+    };
+    if target.is_absolute() {
+        return Ok(());
+    }
+    let link = place.join(path);
+    if let Some(above) = link.parent() {
+        fs::create_dir_all(above).map_err(io)?;
+    }
+    std::os::unix::fs::symlink(target, link).map_err(io)
+}
+
+/// The project as it is now without some files, and with some files of the base over it.
 fn place<'a>(
     loaded: &Loaded,
     folder: &str,
+    without: &BTreeSet<&String>,
     over: impl Iterator<Item = (&'a String, &'a Vec<u8>)>,
 ) -> Result<Copy, CheckError> {
     let temp = TempFolder::create("hard-eng-removed")?;
     let root = fs::canonicalize(temp.path()).map_err(io)?;
     fs::create_dir_all(root.join(folder)).map_err(io)?;
     let listed = loaded.listed.iter();
-    for path in listed.filter(|path| Path::new(path).starts_with(folder)) {
-        if let Some(bytes) = git::read_project_file(&loaded.root, path) {
-            put(&root, path, &bytes)?;
-        }
+    let is_wanted = |path: &&String| Path::new(path).starts_with(folder) && !without.contains(path);
+    for path in listed.filter(is_wanted) {
+        put_as_is(&loaded.root, &root, path)?;
     }
     for (path, bytes) in over {
         put(&root, path, bytes)?;
@@ -326,7 +387,7 @@ fn inner_lines(text: &str) -> BTreeSet<u32> {
 }
 
 /// The lines before and behind each group of lines that went away with nothing in its place.
-fn beside_lost(before: &str, now: &str, new: &BTreeSet<u32>) -> Vec<u32> {
+fn beside_lost(before: &str, now: &str, new: &BTreeSet<u32>) -> Vec<(u32, u32)> {
     let lost = git::inserted_lines(now, before);
     let count = u32::try_from(before.lines().count()).unwrap_or(u32::MAX);
     let (mut old, mut at) = (1, 1);
@@ -334,7 +395,7 @@ fn beside_lost(before: &str, now: &str, new: &BTreeSet<u32>) -> Vec<u32> {
     while old <= count {
         if lost.contains(&old) {
             if !new.contains(&at) && !new.contains(&at.saturating_sub(1)) {
-                found.extend([at.saturating_sub(1), at]);
+                found.extend([(at.saturating_sub(1), old), (at, old)]);
             }
             old += 1;
         } else if new.contains(&at) {
@@ -344,7 +405,33 @@ fn beside_lost(before: &str, now: &str, new: &BTreeSet<u32>) -> Vec<u32> {
             at += 1;
         }
     }
+    // Between functions it is the next one that stands there, and Python runs its first line for each test.
+    let inner = inner_lines(now);
+    found.retain(|(line, _)| inner.contains(line));
     found
+}
+
+/// The texts between quotes in some code, each with its line.
+fn quoted(text: &str) -> Vec<(u32, String)> {
+    let tree = AstGrep::new(text, SupportLang::Python);
+    let root = tree.root();
+    let texts = root.dfs().filter(|node| node.kind() == "string_content");
+    texts
+        .map(|node| {
+            (
+                number(node.start_pos().line()),
+                node.text().trim().to_owned(),
+            )
+        })
+        .filter(|(_, text)| !text.is_empty())
+        .collect()
+}
+
+/// Changed code that a test has to run.
+struct Changed {
+    block: Block,
+    /// Where lines only went away: the texts in them that the file has no more.
+    went: BTreeSet<String>,
 }
 
 /// The changed code. A block that has lines in a function counts with those only.
@@ -352,7 +439,7 @@ fn changed_blocks(
     loaded: &Loaded,
     paths: &[&Change],
     before: &BTreeMap<String, Vec<u8>>,
-) -> Vec<Block> {
+) -> Vec<Changed> {
     let mut found = Vec::new();
     for path in paths.iter().filter(|one| !one.deleted).map(|one| &one.path) {
         if is_help(path) || !is_code(&loaded.root, path) {
@@ -368,17 +455,32 @@ fn changed_blocks(
         let old = old.unwrap_or_default();
         let new = git::inserted_lines(old, &now);
         let mut lines: Vec<u32> = new.iter().copied().collect();
-        lines.extend(beside_lost(old, &now, &new));
+        let lost = beside_lost(old, &now, &new);
+        lines.extend(lost.iter().map(|(line, _)| line));
         lines.retain(|line| code.lines.contains_key(line));
         let inner = inner_lines(&now);
-        found.extend(
-            blocks([(path.clone(), lines)])
-                .into_iter()
-                .map(|(file, block)| {
-                    let inside: BTreeSet<u32> = block.intersection(&inner).copied().collect();
-                    (file, if inside.is_empty() { block } else { inside })
-                }),
-        );
+        let still: BTreeSet<String> = quoted(&now).into_iter().map(|(_, text)| text).collect();
+        let mut texts = quoted(old);
+        texts.retain(|(_, text)| !still.contains(text));
+        for (file, block) in blocks([(path.clone(), lines)]) {
+            let went = if block.is_disjoint(&new) {
+                let old: BTreeSet<u32> = lost
+                    .iter()
+                    .filter(|(line, _)| block.contains(line))
+                    .map(|(_, old)| *old)
+                    .collect();
+                let texts = texts.iter().filter(|(line, _)| old.contains(line));
+                texts.map(|(_, text)| text.clone()).collect()
+            } else {
+                BTreeSet::new()
+            };
+            let inside: BTreeSet<u32> = block.intersection(&inner).copied().collect();
+            let block = if inside.is_empty() { block } else { inside };
+            found.push(Changed {
+                block: (file, block),
+                went,
+            });
+        }
     }
     found
 }
@@ -391,32 +493,129 @@ fn words(path: &str, text: &str) -> BTreeSet<String> {
     all.map(str::to_owned).collect()
 }
 
-/// The words that the changed code had at the base and has no more.
-fn lost_words(loaded: &Loaded, before: &BTreeMap<String, Vec<u8>>) -> BTreeSet<String> {
-    let mut lost = BTreeSet::new();
+/// Each function and class of a file, with its classes in its name, and what it takes.
+fn definitions(text: &str) -> BTreeMap<String, String> {
+    let is_one = |kind: &str| ["class_definition", "function_definition"].contains(&kind);
+    let tree = AstGrep::new(text, SupportLang::Python);
+    let mut found = BTreeMap::new();
+    for node in tree.root().dfs().filter(|node| is_one(&node.kind())) {
+        let above = node.ancestors().filter(|one| is_one(&one.kind()));
+        let mut names: Vec<String> = std::iter::once(node.clone())
+            .chain(above)
+            .filter_map(|one| Some(one.field("name")?.text().into_owned()))
+            .collect();
+        names.reverse();
+        let takes = node.field("parameters").map(|takes| plain(&takes));
+        found.insert(names.join("."), takes.unwrap_or_default());
+    }
+    found
+}
+
+/// What the change took away.
+#[derive(Default)]
+struct Lost {
+    /// The words that the changed code had at the base and has no more, and the names of its functions that are gone.
+    words: BTreeSet<String>,
+    /// The functions that take other values now.
+    changed: BTreeSet<String>,
+    /// All words of the test files and their helpers at the base. A name that none of them says is missed by the code itself.
+    said: BTreeSet<String>,
+}
+
+fn lost(loaded: &Loaded, before: &BTreeMap<String, Vec<u8>>) -> Lost {
+    let mut lost = Lost::default();
+    let help = before.iter().filter(|(path, _)| is_help(path));
+    let help = help.filter_map(|(path, text)| Some((path, std::str::from_utf8(text).ok()?)));
+    lost.said
+        .extend(help.flat_map(|(path, text)| words(path, text)));
+    let still = loaded.listed.iter().filter(|path| is_help(path));
+    let still = still.filter_map(|path| Some((path, text_of(&loaded.root, path)?)));
+    lost.said
+        .extend(still.flat_map(|(path, text)| words(path, &text)));
     for (path, old) in before.iter().filter(|(path, _)| !is_help(path)) {
         let Ok(old) = std::str::from_utf8(old) else {
             continue;
         };
-        let now = text_of(&loaded.root, path).map(|now| words(path, &now));
-        let now = now.unwrap_or_default();
-        lost.extend(words(path, old).difference(&now).cloned());
+        let now = text_of(&loaded.root, path);
+        let has = now.as_deref().map(|now| words(path, now));
+        let has = has.unwrap_or_default();
+        lost.words
+            .extend(words(path, old).difference(&has).cloned());
+        let has = now.as_deref().map(definitions).unwrap_or_default();
+        for (name, takes) in definitions(old) {
+            let last = name.rsplit('.').next().unwrap_or(&name).to_owned();
+            match has.get(&name) {
+                None => lost.words.insert(last),
+                Some(now) if *now != takes => lost.changed.insert(last),
+                Some(_) => false,
+            };
+        }
     }
     lost
 }
 
+/// The lines of an old test file that import a name which is gone, without that name. So only the tests that use it miss it.
+fn without_gone_imports(text: &str, lost: &Lost) -> String {
+    let tree = AstGrep::new(text, SupportLang::Python);
+    let mut cuts = Vec::new();
+    for node in tree.root().dfs() {
+        if node.kind() != "import_from_statement" {
+            continue;
+        }
+        let module = node
+            .field("module_name")
+            .map(|name| name.text().into_owned());
+        let of_module = module.unwrap_or_default();
+        let is_gone = |name: &str| {
+            lost.words
+                .contains(name.split_whitespace().next().unwrap_or(name))
+        };
+        let names: Vec<String> = node
+            .field_children("name")
+            .map(|name| name.text().into_owned())
+            .collect();
+        let kept: Vec<&String> = names.iter().filter(|name| !is_gone(name)).collect();
+        if names.is_empty() || kept.len() == names.len() {
+            continue;
+        }
+        let lines = node.text().matches('\n').count();
+        let kept: Vec<&str> = kept.into_iter().map(String::as_str).collect();
+        let new = if kept.is_empty() {
+            "pass".to_owned()
+        } else {
+            format!("from {of_module} import {}", kept.join(", "))
+        };
+        cuts.push((node.range(), new + &"\n".repeat(lines)));
+    }
+    let mut found = String::new();
+    let mut at = 0;
+    for (range, new) in cuts {
+        found.push_str(text.get(at..range.start).unwrap_or_default());
+        found.push_str(&new);
+        at = range.end;
+    }
+    found.push_str(text.get(at..).unwrap_or_default());
+    found
+}
+
 /// Whether a test failed only because it names what the change took away.
-fn names_lost(said: &str, lost: &BTreeSet<String>) -> bool {
+fn names_lost(said: &str, lost: &Lost) -> bool {
     // The code gives nothing now, so the name after it says nothing about what is gone.
     if said.contains("'NoneType' object has no attribute") {
         return false;
     }
-    GONE.iter().any(|start| {
-        let name = said
-            .split_once(start)
-            .and_then(|(_, rest)| rest.split('\'').next());
-        name.is_some_and(|name| name.split('.').any(|part| lost.contains(part)))
-    })
+    let is_lost = |part: &str| lost.words.contains(part) && lost.said.contains(part);
+    let names_one = GONE.iter().any(|(start, end)| {
+        let name = said.split_once(start);
+        let name = name.and_then(|(_, rest)| rest.split(*end).next());
+        name.is_some_and(|name| name.split('.').any(is_lost))
+    });
+    let takes_other = TAKES.iter().any(|end| {
+        let name = said.split_once(end);
+        let name = name.and_then(|(name, _)| name.rsplit([' ', '.']).next());
+        name.is_some_and(|name| lost.changed.contains(name))
+    });
+    names_one || takes_other
 }
 
 #[derive(Default)]
@@ -432,6 +631,19 @@ impl Removed {
             fault: Some(format!("the removed tests cannot be judged: {why}")),
             ..Removed::default()
         }
+    }
+}
+
+fn place_of(case: &Case) -> String {
+    format!("{}:{} {}", case.file, case.line, case.title())
+}
+
+/// A copy has no file that Git ignores and none above the project, so a project can start here and not there.
+fn unstarted(cases: &[Case], why: &str) -> Removed {
+    let names: Vec<String> = cases.iter().map(place_of).collect();
+    Removed {
+        note: Some(format!("{UNSTARTED}: {}. {why}", names.join(", "))),
+        ..Removed::default()
     }
 }
 
@@ -480,8 +692,17 @@ pub(super) fn judge(
     if tested.removed.is_empty() {
         return Ok(Removed::default());
     }
-    let helps = before.iter().filter(|(path, _)| is_help(path));
-    let changed = place(loaded, wide, helps)?;
+    let lost = lost(loaded, &before);
+    let mut helps: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for (path, bytes) in before.iter().filter(|(path, _)| is_help(path)) {
+        let bytes = match std::str::from_utf8(bytes) {
+            Ok(text) => without_gone_imports(text, &lost).into_bytes(),
+            Err(_) => bytes.clone(),
+        };
+        helps.insert(path.clone(), bytes);
+    }
+    let none = BTreeSet::new();
+    let mut changed = place(loaded, wide, &none, helps.iter())?;
     let start = |name: &str, root: &Path, cases: &[Case]| {
         let inside = root.join(folder);
         let mut first = Vec::new();
@@ -503,25 +724,35 @@ pub(super) fn judge(
             Err(why) => Ok(Err(why)),
         }
     };
-    let head = match start("removed", &changed.root, &tested.removed)? {
+    let mut head = start("removed", &changed.root, &tested.removed)?;
+    if head.is_err() {
+        // The old helpers can name what is gone. Those of now can fit the old tests.
+        let tests = helps.iter().filter(|(path, _)| is_test_file(path));
+        changed = place(loaded, wide, &none, tests)?;
+        head = start("removed", &changed.root, &tested.removed)?;
+    }
+    let mut head = match head {
         Ok(said) => said,
-        Err(why) => return Ok(Removed::fault(&why)),
+        Err(why) => return Ok(unstarted(&tested.removed, &why)),
     };
-    let lost = lost_words(loaded, &before);
-    let is_broken = |case: &Case| {
-        let said = head.failed.get(&case.key());
+    let is_broken = |said: &Said, case: &Case| {
+        let said = said.failed.get(&case.key());
         said.is_some_and(|said| !names_lost(said, &lost))
     };
     let mut failing = tested.removed.clone();
-    failing.retain(is_broken);
+    failing.retain(|case| is_broken(&head, case));
     if failing.is_empty() {
         return Ok(Removed::default());
     }
     // A test that fails with the code of the base too says nothing about the change.
-    let old = place(loaded, wide, before.iter())?;
+    let new = loaded.changes.iter().map(|change| &change.path);
+    let new: BTreeSet<&String> = new
+        .filter(|path| !loaded.base_files.contains(path))
+        .collect();
+    let old = place(loaded, wide, &new, before.iter())?;
     match start("removed-base", &old.root, &failing)? {
         Ok(base) => failing.retain(|case| !base.failed.contains_key(&case.key())),
-        Err(why) => return Ok(Removed::fault(&why)),
+        Err(why) => return Ok(unstarted(&failing, &why)),
     }
     if failing.is_empty() {
         return Ok(Removed::default());
@@ -538,14 +769,16 @@ pub(super) fn judge(
             ..Removed::default()
         });
     }
-    let ran = if failing.len() == tested.removed.len() {
-        head.lines
-    } else {
-        match start("removed-failing", &changed.root, &failing)? {
-            Ok(said) => said.lines,
-            Err(why) => return Ok(Removed::fault(&why)),
-        }
+    // A test that fails now and then fails by chance, so it has to fail twice.
+    head = match start("removed-failing", &changed.root, &failing)? {
+        Ok(said) => said,
+        Err(why) => return Ok(unstarted(&failing, &why)),
     };
+    failing.retain(|case| is_broken(&head, case));
+    if failing.is_empty() {
+        return Ok(Removed::default());
+    }
+    let ran = head.lines;
     let new = if tested.written.is_empty() {
         Lines::new()
     } else {
@@ -554,24 +787,52 @@ pub(super) fn judge(
             Err(why) => return Ok(Removed::fault(&why)),
         }
     };
-    let stays = match ran_lines(stay, lease)? {
+    let mut stays = match ran_lines(stay, lease)? {
         Ok(lines) => lines,
         Err(why) => return Ok(Removed::fault(&why)),
     };
-    let blocks = changed_blocks(loaded, &own, &before);
-    Ok(match judge_broken(&blocks, &ran, &stays, &new) {
-        Broken::Found(why) => Removed {
-            findings: failing.iter().map(|case| finding(case, &why)).collect(),
-            ..Removed::default()
-        },
-        Broken::Told => {
-            let place = |case: &Case| format!("{}:{} {}", case.file, case.line, case.title());
-            let names: Vec<String> = failing.iter().map(place).collect();
-            Removed {
-                note: Some(format!("{TOLD}: {}", names.join(", "))),
-                ..Removed::default()
-            }
+    // A line outside a function runs with each import, and in the copy it can be another one, such as after `except ImportError`.
+    for (file, lines) in &ran {
+        let inner = inner_lines(&text_of(&loaded.root, file).unwrap_or_default());
+        let outer = lines.difference(&inner).copied();
+        if let Some(by) = stays.get_mut(file) {
+            by.extend(outer);
         }
-        Broken::Meant => Removed::default(),
-    })
+    }
+    let changed = changed_blocks(loaded, &own, &before);
+    let asks = |case: &Case, one: &Changed| {
+        let texts = quoted(&case.text);
+        texts.iter().any(|(_, text)| one.went.contains(text))
+    };
+    let (gone, failing): (Vec<Case>, Vec<Case>) = failing
+        .into_iter()
+        .partition(|case| changed.iter().any(|one| asks(case, one)));
+    let mut told = Removed::default();
+    for (cases, is_gone) in [(failing, false), (gone, true)] {
+        if cases.is_empty() {
+            continue;
+        }
+        let counts = |one: &&Changed| !is_gone || !cases.iter().any(|case| asks(case, one));
+        let blocks: Vec<Block> = changed
+            .iter()
+            .filter(counts)
+            .map(|one| one.block.clone())
+            .collect();
+        let names = || cases.iter().map(place_of).collect::<Vec<_>>().join(", ");
+        match judge_broken(&blocks, &ran, &stays, &new) {
+            Broken::Found(why) => told
+                .findings
+                .extend(cases.iter().map(|case| finding(case, &why))),
+            Broken::Told => {
+                let why = if is_gone { WENT } else { TOLD };
+                let note = format!("{why}: {}", names());
+                told.note = Some(match told.note {
+                    Some(before) => format!("{before}\n{note}"),
+                    None => note,
+                });
+            }
+            Broken::Meant => {}
+        }
+    }
+    Ok(told)
 }
