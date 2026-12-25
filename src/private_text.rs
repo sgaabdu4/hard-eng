@@ -335,13 +335,18 @@ pub(crate) fn is_of_a_container(path: &str, text: &[u8]) -> bool {
         text.split(|byte| *byte == b'\n')
             .any(|line| starts(line, word))
     };
+    // The kind `ConfigMap` is a file of Kubernetes like the others.
+    let is_of_a_person = text.split(|byte| *byte == b'\n').any(|line| {
+        line.strip_prefix(b"kind: Config")
+            .is_some_and(|rest| !rest.first().is_some_and(u8::is_ascii_alphanumeric))
+    });
     let is_yaml = name.ends_with(".yml") || name.ends_with(".yaml");
     name == ".devcontainer.json"
         || name
             .strip_suffix(".sh")
             .unwrap_or(name)
             .ends_with("entrypoint")
-        || is_yaml && has("apiVersion:") && has("kind:") && !has("kind: Config")
+        || is_yaml && has("apiVersion:") && has("kind:") && !is_of_a_person
 }
 
 fn word(text: &str) -> &str {
