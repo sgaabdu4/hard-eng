@@ -319,7 +319,7 @@ fn line_of(text: &str, job: &str, file: &str) -> u32 {
         .map_or(1, |(_, number)| number)
 }
 
-fn yaml(text: &str) -> Result<yaml_serde::Value, String> {
+pub(crate) fn yaml(text: &str) -> Result<yaml_serde::Value, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.len() > LARGEST {
         return Err("it is larger than 1 MB".to_owned());

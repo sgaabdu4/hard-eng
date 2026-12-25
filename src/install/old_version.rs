@@ -320,13 +320,15 @@ impl Old {
             list.cloned().unwrap_or_default()
         };
         let shipping = gates.get("shipping").cloned().unwrap_or_default();
+        let words = |value: &Value| value.as_str().map(str::to_owned);
         if let Some(base) = shipping.get("base").and_then(Value::as_str)
             && !has_settings
         {
+            let environments = list(&shipping, "environments");
+            let names: Vec<String> = environments.iter().filter_map(words).collect();
             self.edits
-                .insert(project::FILE.to_owned(), pin::settings(base));
+                .insert(project::FILE.to_owned(), pin::settings_with(base, &names));
         }
-        let words = |value: &Value| value.as_str().map(str::to_owned);
         self.checks = list(&shipping, "checks").iter().filter_map(words).collect();
         let whole = serde_json::json!({ "path": ".", "checks": list(&gates, "shared") });
         for package in [whole].into_iter().chain(list(&gates, "packages")) {
