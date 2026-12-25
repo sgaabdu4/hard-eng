@@ -1,3 +1,4 @@
+mod cases;
 mod error_text;
 mod form;
 mod part;
@@ -7,6 +8,7 @@ mod written;
 
 pub(crate) use stored::{Stored, is_documents_since, stored};
 
+use cases::{Case, ShownBy, told_case};
 use part::{MOST_SHOWN, Part, part};
 use stored::{Elsewhere, Held};
 pub(crate) use written::between as written_by_install;
@@ -30,6 +32,7 @@ use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::work::CheckError;
+use crate::work::Tool;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -55,7 +58,12 @@ struct Args {
 enum Act {
     Show,
     Reply(PathBuf),
-    Decline { point: NonZeroU32, reason: String },
+    Decline {
+        point: NonZeroU32,
+        reason: String,
+    },
+    /// What shows the repair of a point.
+    Case(Case),
 }
 
 struct Refusal(String);
@@ -70,12 +78,12 @@ fn refuse<T>(reason: impl Into<String>, next: &str) -> Result<T, Refusal> {
     Err(Refusal(format!("{}. Next step: {next}", reason.into())))
 }
 
-pub fn command(words: &[&str]) -> ExitCode {
+pub fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>) -> ExitCode {
     let Some(args) = parse(words) else {
         eprintln!("usage: hard-eng {}", crate::cli::usage_of("review"));
         return ExitCode::from(2);
     };
-    match run(&args) {
+    match run(&args, bun) {
         Ok((text, done)) => {
             // The brief holds the diff of the project, so only its own commands are written for this project.
             let printed = crate::start::as_it_is(&text);
@@ -95,6 +103,7 @@ pub fn command(words: &[&str]) -> ExitCode {
 fn parse(words: &[&str]) -> Option<Args> {
     let (mut root, mut base) = (None, None);
     let (mut reply, mut decline, mut reason) = (None, None, None);
+    let (mut case, mut test, mut title) = (None, None, None);
     let mut rest = words.iter();
     while let Some(flag) = rest.next() {
         let slot = match *flag {
@@ -103,23 +112,43 @@ fn parse(words: &[&str]) -> Option<Args> {
             "--reply" => &mut reply,
             "--decline" => &mut decline,
             "--reason" => &mut reason,
+            "--case" => &mut case,
+            "--test" => &mut test,
+            "--title" => &mut title,
             _ => return None,
         };
         let value = match *flag {
-            "--reason" => rest.next().copied()?,
+            "--reason" | "--title" => rest.next().copied()?,
             _ => crate::cli::value_of(&mut rest)?,
         };
         if slot.replace(value.to_owned()).is_some() {
             return None;
         }
     }
-    let act = match (reply, decline, reason) {
-        (None, None, None) => Act::Show,
-        (Some(file), None, None) => Act::Reply(file.into()),
-        (None, Some(point), Some(reason)) => Act::Decline {
-            point: NonZeroU32::new(decimal(&point)?.try_into().ok()?)?,
+    let number = |text: String| -> Option<_> { NonZeroU32::new(decimal(&text)?.try_into().ok()?) };
+    if test.is_some() != title.is_some() {
+        return None;
+    }
+    let act = match (reply, decline, reason, case, test.zip(title)) {
+        (None, None, None, None, None) => Act::Show,
+        (Some(file), None, None, None, None) => Act::Reply(file.into()),
+        (None, Some(point), Some(reason), None, None) => Act::Decline {
+            point: number(point)?,
             reason,
         },
+        (None, None, None, Some(point), Some((file, title))) => Act::Case(Case {
+            point: number(point)?,
+            shown_by: ShownBy::Test {
+                file,
+                title,
+                has_failed: false,
+                passed: None,
+            },
+        }),
+        (None, None, Some(reason), Some(point), None) => Act::Case(Case {
+            point: number(point)?,
+            shown_by: ShownBy::Words(reason),
+        }),
         _ => return None,
     };
     Some(Args {
@@ -397,6 +426,8 @@ struct Record {
 struct Life {
     rounds: Vec<Round>,
     history: History,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cases: Vec<Case>,
 }
 
 /// One read round: the head and the base commit that it was given, and where its diff started.
@@ -612,7 +643,7 @@ impl Shelf {
     }
 }
 
-fn run(args: &Args) -> Result<(String, bool), Refusal> {
+fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(String, bool), Refusal> {
     git::stop_fetches();
     let change = Change::read(args)?;
     let objects = change.objects(args)?;
@@ -697,6 +728,14 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
             if is_open {
                 waits(find_first::look_before(root, asked, start, head))?;
             }
+            let mut life = life;
+            if let Some(life) = &mut life
+                && !life.rounds.is_empty()
+            {
+                cases::run(life, &change, bun)?;
+                record.keep(place, life.clone());
+                shelf.save(record)?;
+            }
             waits(find_first::unchecked(root, start, head))?;
             let own = written(&change, args)?;
             let text = brief(&change, &objects, life.as_ref(), ended, &left_out, &own)?;
@@ -759,6 +798,32 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
             shelf.save(record)?;
             noted(blocked_write::answered(&change.top, &change.branch));
             Ok(answer)
+        }
+        Act::Case(case) => {
+            if let ShownBy::Words(words) = &case.shown_by
+                && !forms::told_faults(words).is_empty()
+            {
+                return refuse(
+                    "the reason has no word, or a control character",
+                    "say in words how you saw that the point is repaired.",
+                );
+            }
+            let Some(mut life) = life else {
+                return refuse(
+                    "no review round counts for this branch, so there is no point with a case",
+                    &format!("run `{again}`."),
+                );
+            };
+            cases::keep(&mut life, case.clone())?;
+            record.keep(place, life);
+            shelf.save(record)?;
+            Ok((
+                format!(
+                    "hard-eng review: case of point {} kept\nNext step: run `{again}`, which runs the tests of all cases and then prints the brief.\n",
+                    case.point
+                ),
+                true,
+            ))
         }
         Act::Decline { point, reason } => {
             let Some(mut life) = life else {
@@ -983,7 +1048,7 @@ fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, boo
         Step::Repair => (
             "repair",
             format!(
-                "repair each must-fix point and only the listed points, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
+                "for each must-fix point commit a test that fails, then repair the listed points and nothing else, with no new behaviour and no repair of a fault that the base has too, commit, and then run `{again}`; or {decline}."
             ),
         ),
         Step::ChangeApproach { .. } => (
@@ -1376,6 +1441,7 @@ fn told_open(out: &mut String, life: &Life, change: &Change) -> Result<(), Refus
         out.push_str("Open points of the last round. Report one again with its number when it is still there; leave it out when it is repaired.\n");
         for point in &open {
             told_point(out, point);
+            told_case(out, life, point.number);
             let finding = &point.finding;
             let mut places = std::iter::once(finding.place()).chain(finding.other_places());
             // A rename or a half repair takes the file out and leaves the fault.

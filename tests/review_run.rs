@@ -114,7 +114,29 @@ impl Lab {
         self.start(&[&["review", "--base", base], more].concat())
     }
 
+    /// Where the program asks for the case of a point, the answer is that no test shows it.
     fn start(&self, args: &[&str]) -> Result<Said, Box<dyn Error>> {
+        const ANSWER: &str =
+            "  no test: It is a text. (Judge whether a test could show this fault)\n";
+        loop {
+            let mut said = self.start_once(args)?;
+            said.out = said.out.replace(ANSWER, "");
+            let mut printed = said.err.split('`').skip(1).step_by(2);
+            let asked = printed.find_map(|part| {
+                part.strip_prefix("hard-eng ")?
+                    .strip_suffix(" --reason <text>")
+            });
+            let Some(asked) = asked.filter(|asked| asked.contains(" --case ")) else {
+                return Ok(said);
+            };
+            let words = asked.split(' ').map(|word| word.trim_matches('\''));
+            let words: Vec<&str> = words.chain(["--reason", "It is a text."]).collect();
+            let kept = self.start_once(&words)?;
+            assert_eq!(kept.code, Some(0), "{kept:?}");
+        }
+    }
+
+    fn start_once(&self, args: &[&str]) -> Result<Said, Box<dyn Error>> {
         let out: Output = command::program()?
             .args(args)
             .env("XDG_DATA_HOME", &self.data)
@@ -2664,7 +2686,11 @@ fn a_repair_step_and_a_brief_say_what_belongs_to_them() -> Tested {
     assert!(brief.out.contains("rule of this project"), "{brief:?}");
     assert!(!brief.out.contains("--no-textconv"), "{brief:?}");
     let said = lab.reply(&must_fix("a.txt"))?;
-    assert!(said.out.contains("only the listed points"), "{said:?}");
+    assert!(
+        said.out
+            .contains("repair the listed points and nothing else"),
+        "{said:?}"
+    );
     Ok(())
 }
 
@@ -3125,5 +3151,136 @@ fn a_large_change_after_a_first_round_is_read_in_parts_from_there() -> Tested {
     lab.reply(&must_fix("src/one.ts"))?.is(1, "repair");
     lab.commit("src/two.ts", &code("two", 50))?;
     lab.review(&[])?.is_brief(2);
+    Ok(())
+}
+
+#[test]
+fn new_lines_of_the_base_do_not_make_a_read_change_too_large() -> Tested {
+    let lab = Lab::new("review-size-base")?;
+    write(&lab.root, "src/one.ts", &code("one", 380))?;
+    lab.commit("src/two.ts", "export const two = 2;\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, "lib/one.ts", &code("base", 300))?;
+    lab.commit("lib/two.ts", &code("other", 300))?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["rebase", "-q", "main"])?;
+    lab.commit("src/two.ts", &code("two", 40))?;
+    // The whole is over the limit now, and the lines since the last round are not.
+    lab.review(&[])?.is_brief(2);
+    lab.commit("src/three.ts", &code("three", 380))?;
+    let said = lab.review(&[])?;
+    let found = parts(&said)?;
+    assert_eq!(found.len(), 2, "{said:?}");
+    for part in &found {
+        let brief = lab.on_part(part, &[])?;
+        assert!(!brief.out.contains("+export const base0"), "{brief:?}");
+        assert!(!brief.out.contains("+export const one0"), "{brief:?}");
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+    }
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+const SUM: &str = "packages/sum/sum.ts";
+const SUM_TEST: &str = "packages/sum/sum.test.ts";
+const TITLE: &str = "adds two numbers";
+
+fn sum(sign: &str) -> String {
+    format!("export const sum = (a: number, b: number): number => a {sign} b;\n")
+}
+
+fn sum_test(title: &str, wanted: u32) -> String {
+    format!(
+        "import {{ expect, test }} from \"bun:test\";\nimport {{ sum }} from \"./sum\";\n\ntest(\"{title}\", () => {{\n  expect(sum(2, 3)).toBe({wanted});\n}});\n"
+    )
+}
+
+/// A project with one package, whose change has a must-fix point.
+fn project_with_point(name: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    lab.git(&["switch", "-q", "main"])?;
+    write(&lab.root, ".gitignore", "node_modules\n")?;
+    write(
+        &lab.root,
+        "bun.lock",
+        r#"{"lockfileVersion": 2, "configVersion": 1, "workspaces": {"": {"name": "t"}, "packages/sum": {"name": "@t/sum", "version": "1.0.0"}}, "packages": {"@t/sum": ["@t/sum@workspace:packages/sum"]}}"#,
+    )?;
+    write(
+        &lab.root,
+        "packages/sum/package.json",
+        r#"{"name":"@t/sum","version":"1.0.0"}"#,
+    )?;
+    lab.commit(
+        "package.json",
+        r#"{"name":"t","private":true,"workspaces":["packages/*"]}"#,
+    )?;
+    lab.git(&["switch", "-q", "-C", "work", "main"])?;
+    lab.commit(SUM, &sum("-"))?;
+    command::link_tools(&lab.data.join("hard-eng/tools"))?;
+    lab.reply(&must_fix(SUM))?.is(1, "repair");
+    Ok(lab)
+}
+
+impl Lab {
+    fn show(&self) -> Result<Said, Box<dyn Error>> {
+        self.start_once(&["review", "--base", "main"])
+    }
+
+    fn case(&self, point: &str, title: &str) -> Result<Said, Box<dyn Error>> {
+        self.start_once(&[
+            "review", "--base", "main", "--case", point, "--test", SUM_TEST, "--title", title,
+        ])
+    }
+}
+
+#[test]
+fn the_next_reader_is_asked_only_when_the_test_of_each_point_holds() -> Tested {
+    let lab = project_with_point("review-case")?;
+    lab.commit(SUM_TEST, &sum_test(TITLE, 5))?;
+    let bare = lab.show()?;
+    bare.refuses("nothing shows yet that the must-fix point 1 is repaired");
+    assert!(bare.err.contains("--case 1 --test <file>"), "{bare:?}");
+    let kept = lab.case("1", TITLE)?;
+    assert_eq!(kept.code, Some(0), "{kept:?}");
+    // The test is there and the repair is not.
+    lab.show()?.refuses("Point 1: ");
+    lab.commit(SUM, &sum("+"))?;
+    let brief = lab.show()?;
+    brief.is_brief(2);
+    let told = format!("\n  case: the test \"{TITLE}\" in {SUM_TEST} failed before the repair");
+    assert!(brief.out.contains(&told), "{brief:?}");
+    lab.reply(NONE)?.is(0, "clean");
+    // A later change that brings the fault back is stopped before the next reader.
+    lab.commit(SUM, &sum("*"))?;
+    lab.show()?.refuses("Point 1: ");
+    lab.commit(SUM, &sum("+").replace("a + b", "b + a"))?;
+    lab.show()?.is_brief(3);
+    Ok(())
+}
+
+#[test]
+fn a_test_that_did_not_fail_before_the_repair_shows_no_point() -> Tested {
+    let lab = project_with_point("review-case-late")?;
+    write(&lab.root, SUM_TEST, &sum_test(TITLE, 5))?;
+    lab.commit(SUM, &sum("+"))?;
+    lab.case("1", TITLE)?;
+    lab.show()?.refuses("does not catch the fault");
+    lab.case("1", "another title")?;
+    lab.show()?
+        .refuses("no commit of this branch brings the test");
+    lab.case("2", TITLE)?
+        .refuses("point 2 is no open must-fix point");
+    let words = ["review", "--base", "main", "--case", "1", "--reason"];
+    lab.start_once(&[&words[..], &["--"]].concat())?
+        .refuses("the reason has no word");
+    let kept = lab.start_once(&[&words[..], &["Seen on the page."]].concat())?;
+    assert_eq!(kept.code, Some(0), "{kept:?}");
+    let brief = lab.show()?;
+    brief.is_brief(2);
+    assert!(
+        brief.out.contains("\n  no test: Seen on the page."),
+        "{brief:?}"
+    );
     Ok(())
 }
