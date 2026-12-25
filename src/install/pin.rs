@@ -356,7 +356,7 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
     Ok((files, None))
 }
 
-fn settings(base: &str) -> String {
+pub(super) fn settings(base: &str) -> String {
     let base = serde_json::Value::from(base);
     format!("{{\n  \"schema_version\": 1,\n  \"base_branch\": {base}\n}}\n")
 }
