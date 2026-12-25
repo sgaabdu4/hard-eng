@@ -1,9 +1,10 @@
 use super::Scope;
+use super::starts::{Next, Package, Plan, Way};
 use crate::analyzer::{self, Sdk};
 use crate::booking;
-use crate::dart_added;
+use crate::dart_added::{self, Narrowed};
 use crate::dart_cover;
-use crate::dart_test::{self, LOG, Lines, REPORT, Runner, Start};
+use crate::dart_test::{self, LOG, Lines, REPORT, Runner, Start, together};
 use crate::git::{Added, Change};
 use crate::graph;
 use crate::jobs;
@@ -37,6 +38,16 @@ pub(crate) struct Ran<'a> {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Kept {
+    starts: Vec<KeptStart>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KeptStart {
+    tests: BTreeSet<String>,
+    /// The tests of another start, which count from there.
+    aside: BTreeSet<String>,
+    is_measured: bool,
     report: String,
     lcov: Option<String>,
 }
@@ -45,9 +56,14 @@ struct Kept {
 struct Unit<'a> {
     folder: &'a str,
     tests: BTreeSet<String>,
-    /// The files to name, or none when the start runs all tests of the package.
-    files: Vec<String>,
+    /// Whether the package has tests that this start leaves out.
+    is_named: bool,
     is_alone: bool,
+}
+
+fn inside<'a>(folder: &str, file: &'a str) -> &'a str {
+    let rest = file.strip_prefix(folder).unwrap_or(file);
+    rest.trim_start_matches('/')
 }
 
 /// The starts that measure time come last, after those of all packages.
@@ -57,28 +73,19 @@ fn units<'a>(
 ) -> Vec<Unit<'a>> {
     let mut found = Vec::new();
     for (folder, tests) in tests {
-        let inside = |file: &String| {
-            let rest = file.strip_prefix(folder.as_str()).unwrap_or(file);
-            rest.trim_start_matches('/').to_owned()
-        };
         let (alone, others): (BTreeSet<String>, BTreeSet<String>) = tests
             .iter()
             .cloned()
-            .partition(|file| dart_test::measures_time(&inside(file)));
+            .partition(|file| dart_test::measures_time(inside(folder, file)));
         let is_named = narrowed.contains(folder) || !alone.is_empty() && !others.is_empty();
         for (tests, is_alone) in [(others, false), (alone, true)] {
             if tests.is_empty() {
                 continue;
             }
-            let files = if is_named {
-                tests.iter().map(inside).collect()
-            } else {
-                Vec::new()
-            };
             found.push(Unit {
                 folder,
                 tests,
-                files,
+                is_named,
                 is_alone,
             });
         }
@@ -93,6 +100,26 @@ struct Part {
     lcov: Option<Vec<u8>>,
     evidence: PathBuf,
     is_hit: bool,
+}
+
+impl Part {
+    fn coverage(&self) -> Option<(&str, &[u8])> {
+        Some((&self.folder, self.lcov.as_deref()?))
+    }
+}
+
+/// One start that gave a result.
+struct Done {
+    part: Part,
+    next: Next,
+    aside: BTreeSet<String>,
+    report: Vec<u8>,
+}
+
+/// The lines that owe a test, with the coverage of the starts before.
+struct Owed<'a> {
+    lines: Option<&'a Narrowed>,
+    before: &'a [Part],
 }
 
 fn said(log: &Path) -> String {
@@ -110,7 +137,7 @@ impl Ran<'_> {
         sdk: &Sdk,
         package: &Path,
         is_flutter: bool,
-        files: &[String],
+        files: &[&str],
         disk: &str,
     ) -> Result<String, String> {
         let outside = analyzer::outside(package, sdk, self.store, self.dir, is_flutter)?;
@@ -131,80 +158,131 @@ impl Ran<'_> {
             .map_err(|why| why.0)
     }
 
-    fn part(&self, sdk: &Sdk, number: usize, unit: &Unit<'_>) -> Result<Part, CheckError> {
-        let folder = unit.folder;
-        let package = self.root.join(folder);
-        let is_flutter = dart_test::uses_flutter(&package)?;
-        let out = self.dir.join(jobs::DART_TEST).join(number.to_string());
-        let report = out.join(REPORT);
-        let judged = |bytes: &[u8], lines, code| {
-            dart_test::read(self.root, folder, (bytes, lines), code, &unit.tests).outcome
+    fn judged(
+        &self,
+        folder: &str,
+        next: &Next,
+        aside: &BTreeSet<String>,
+        report: (&[u8], Lines, Option<i32>),
+    ) -> Outcome {
+        let (bytes, lines, code) = report;
+        let needed = next.tests.difference(aside).cloned().collect();
+        let tests = (&needed, aside);
+        dart_test::read_beside(self.root, folder, (bytes, lines), code, tests).outcome
+    }
+
+    /// The changed files with a line that the starts until now do not reach. After a broken start no line is judged.
+    fn open(&self, owed: &Owed<'_>, done: &[Done]) -> BTreeSet<String> {
+        let parts = || owed.before.iter().chain(done.iter().map(|one| &one.part));
+        let is_broken = parts().any(|part| matches!(part.outcome, Outcome::Invalid(_)));
+        let Some(lines) = owed.lines.filter(|_| !is_broken) else {
+            return BTreeSet::new();
         };
-        let lines = if is_flutter {
-            Lines::EventsAndText
-        } else {
-            Lines::Events
+        let reports: Vec<(&str, &[u8])> = parts().filter_map(Part::coverage).collect();
+        let lines = (&lines.added, &lines.quiet);
+        dart_cover::lacking(self.root, &self.scope.picked, lines, &reports)
+    }
+
+    /// The kept starts of this unit, when each one still counts as a pass.
+    fn kept(
+        &self,
+        unit: &Unit<'_>,
+        (store, key): (&Store, &str),
+        (place, lines): (&dyn Fn(usize) -> PathBuf, Lines),
+    ) -> Result<Vec<Done>, CheckError> {
+        let Lookup::Report(bytes) = store.lookup(key) else {
+            return Ok(Vec::new());
         };
-        let key = |digest: Result<String, String>| {
-            digest.and_then(|disk| self.key(sdk, &package, is_flutter, &unit.files, &disk))
+        let Ok(kept) = serde_json::from_slice::<Kept>(&bytes) else {
+            return Ok(Vec::new());
         };
-        let before = self.store.map(|store| (store, key(self.digest())));
-        if let Some((store, Ok(key))) = &before
-            && let Lookup::Report(bytes) = store.lookup(key)
-            && let Ok(kept) = serde_json::from_slice::<Kept>(&bytes)
-            && judged(kept.report.as_bytes(), lines, Some(0)) == Outcome::Pass
-        {
-            fs::create_dir_all(&out).map_err(io)?;
-            fs::write(&report, &kept.report).map_err(io)?;
-            work::stat(&format!("dart-test {}: hit", graph::shown(folder)));
-            return Ok(Part {
-                folder: folder.to_owned(),
-                outcome: Outcome::Pass,
-                lcov: kept.lcov.map(String::into_bytes),
-                evidence: report,
-                is_hit: true,
-            });
-        }
-        if !crate::dart_format::resolved(&package) {
-            let why = format!("{} {}", graph::shown(folder), dart_test::UNRESOLVED);
-            fs::create_dir_all(&out).map_err(io)?;
-            fs::write(&report, format!("{why}\n")).map_err(io)?;
-            return Ok(Part {
-                folder: folder.to_owned(),
-                outcome: Outcome::Invalid(why),
-                lcov: None,
-                evidence: report,
-                is_hit: false,
-            });
-        }
-        let (dart, flutter) = (sdk.dart(), sdk.flutter());
-        let runner = match (is_flutter, &flutter) {
-            (false, _) => Runner::Dart(&dart),
-            (true, Some(flutter)) => Runner::Flutter(flutter),
-            (true, None) => {
-                return Err(CheckError(format!(
-                    "{} needs Flutter for its tests, and only Dart was found. Next step: put flutter on PATH.",
-                    graph::shown(folder)
-                )));
+        let mut done = Vec::new();
+        for start in kept.starts {
+            let next = Next {
+                way: if start.is_measured {
+                    Way::Measured
+                } else {
+                    Way::Again
+                },
+                tests: start.tests,
+            };
+            let report = (start.report.as_bytes(), lines, Some(0));
+            let outcome = self.judged(unit.folder, &next, &start.aside, report);
+            if outcome != Outcome::Pass {
+                return Ok(Vec::new());
             }
+            done.push(Done {
+                part: Part {
+                    folder: unit.folder.to_owned(),
+                    outcome,
+                    lcov: start.lcov.map(String::into_bytes),
+                    evidence: place(done.len()).join(REPORT),
+                    is_hit: true,
+                },
+                next,
+                aside: start.aside,
+                report: start.report.into_bytes(),
+            });
+        }
+        let counted = |one: &Done| -> Vec<String> {
+            one.next.tests.difference(&one.aside).cloned().collect()
         };
+        if done.iter().flat_map(counted).collect::<BTreeSet<_>>() != unit.tests {
+            return Ok(Vec::new());
+        }
+        for (number, one) in done.iter().enumerate() {
+            fs::create_dir_all(place(number)).map_err(io)?;
+            fs::write(&one.part.evidence, &one.report).map_err(io)?;
+        }
+        Ok(done)
+    }
+
+    /// None when no part of a joined run counts, so its tests run again.
+    fn started(
+        &self,
+        unit: &Unit<'_>,
+        (runner, package, out): (Runner<'_>, &Path, &Path),
+        next: Next,
+    ) -> Result<Result<Done, Next>, CheckError> {
+        let folder = unit.folder;
+        let is_joined = next.way == Way::Together;
+        let is_all = !unit.is_named && next.tests == unit.tests && !is_joined;
+        let named = next
+            .tests
+            .iter()
+            .map(|file| inside(folder, file).to_owned());
+        let files: Vec<String> = if is_all { Vec::new() } else { named.collect() };
         let alone = unit.is_alone.then_some("alone");
         let units = std::iter::once(folder).chain(alone);
+        let units = units.chain(is_joined.then_some("together"));
         let ran = booking::run_tests(self.root, jobs::DART_TEST, units, |lease| {
             if unit.is_alone {
                 lease.workers = 1;
             }
             let start = Start {
                 runner,
-                package: &package,
-                out: &out,
-                files: &unit.files,
+                package,
+                out,
+                files: &files,
                 workers: lease.workers,
-                coverage: true,
+                coverage: next.way == Way::Measured,
+                together: is_joined,
             };
             dart_test::run(&start, |command| lease.output(command))
         })?;
-        let mut outcome = judged(&ran.report, ran.lines, ran.code);
+        let mut aside = BTreeSet::new();
+        if is_joined {
+            let unsure = together::unsure(self.root, folder, &ran.report, &next.tests);
+            let judged = |aside: &BTreeSet<String>| {
+                let report = (&*ran.report, ran.lines, ran.code);
+                self.judged(folder, &next, aside, report) == Outcome::Pass
+            };
+            match unsure {
+                Ok(files) if files.len() < next.tests.len() && judged(&files) => aside = files,
+                _ => return Ok(Err(next)),
+            }
+        }
+        let mut outcome = self.judged(folder, &next, &aside, (&ran.report, ran.lines, ran.code));
         if let Outcome::Invalid(why) = &mut outcome {
             *why = format!("{why} ({})", graph::shown(folder));
             let said = said(&out.join(LOG));
@@ -214,18 +292,125 @@ impl Ran<'_> {
                 why.push_str(&format!(": {said}"));
             }
         }
-        if outcome == Outcome::Pass {
+        Ok(Ok(Done {
+            part: Part {
+                folder: folder.to_owned(),
+                outcome,
+                lcov: ran.lcov,
+                evidence: out.join(REPORT),
+                is_hit: false,
+            },
+            next,
+            aside,
+            report: ran.report,
+        }))
+    }
+
+    fn parts(
+        &self,
+        sdk: &Sdk,
+        number: usize,
+        unit: &Unit<'_>,
+        owed: &Owed<'_>,
+    ) -> Result<Vec<Part>, CheckError> {
+        let folder = unit.folder;
+        let package = self.root.join(folder);
+        let is_flutter = dart_test::uses_flutter(&package)?;
+        let out = self.dir.join(jobs::DART_TEST).join(number.to_string());
+        let place = |start: usize| {
+            if start == 0 {
+                out.clone()
+            } else {
+                out.join(start.to_string())
+            }
+        };
+        let lines = if is_flutter {
+            Lines::EventsAndText
+        } else {
+            Lines::Events
+        };
+        let files: Vec<&str> = if unit.is_named {
+            let tests = unit.tests.iter();
+            tests.map(|file| inside(folder, file)).collect()
+        } else {
+            Vec::new()
+        };
+        let key = |digest: Result<String, String>| {
+            digest.and_then(|disk| self.key(sdk, &package, is_flutter, &files, &disk))
+        };
+        let (dart, flutter) = (sdk.dart(), sdk.flutter());
+        let can_join =
+            is_flutter && !unit.is_alone && flutter.as_deref().is_some_and(together::is_known);
+        if can_join {
+            // Flutter needs it and does not make it. A folder that comes later would end the record.
+            fs::create_dir_all(package.join("build")).map_err(io)?;
+        }
+        let before = self.store.map(|store| (store, key(self.digest())));
+        let mut done = match &before {
+            Some((store, Ok(key))) => self.kept(unit, (store, key), (&place, lines))?,
+            _ => Vec::new(),
+        };
+        let kept = done.len();
+        if kept > 0 {
+            work::stat(&format!("dart-test {}: hit", graph::shown(folder)));
+        } else if !crate::dart_format::resolved(&package) {
+            let why = format!("{} {}", graph::shown(folder), dart_test::UNRESOLVED);
+            let report = out.join(REPORT);
+            fs::create_dir_all(&out).map_err(io)?;
+            fs::write(&report, format!("{why}\n")).map_err(io)?;
+            return Ok(vec![Part {
+                folder: folder.to_owned(),
+                outcome: Outcome::Invalid(why),
+                lcov: None,
+                evidence: report,
+                is_hit: false,
+            }]);
+        }
+        let mut plan = Plan::new(
+            Package {
+                root: self.root,
+                folder,
+                all: &unit.tests,
+                packages: &self.scope.packages,
+                names: &self.scope.names,
+            },
+            can_join,
+        );
+        for one in &done {
+            plan.ran(&one.next, &one.aside);
+        }
+        let mut tries = done.len();
+        while let Some(next) = plan.next(&self.open(owed, &done)) {
+            let runner = match (is_flutter, &flutter) {
+                (false, _) => Runner::Dart(&dart),
+                (true, Some(flutter)) => Runner::Flutter(flutter),
+                (true, None) => {
+                    return Err(CheckError(format!(
+                        "{} needs Flutter for its tests, and only Dart was found. Next step: put flutter on PATH.",
+                        graph::shown(folder)
+                    )));
+                }
+            };
+            let out = place(tries);
+            tries += 1;
+            match self.started(unit, (runner, &package, &out), next)? {
+                Ok(one) => {
+                    plan.ran(&one.next, &one.aside);
+                    let is_broken = matches!(one.part.outcome, Outcome::Invalid(_));
+                    done.push(one);
+                    if is_broken {
+                        break;
+                    }
+                }
+                Err(next) => plan.ran(&next, &next.tests),
+            }
+        }
+        if done.len() > kept && done.iter().all(|one| one.part.outcome == Outcome::Pass) {
             let note = match before {
                 None => "result store: off".to_owned(),
                 Some((_, Err(why))) => format!("result store: not used ({why})"),
                 Some((store, Ok(before))) if key(self.digest()).as_ref() == Ok(&before) => {
-                    let text = |bytes: Vec<u8>| String::from_utf8(bytes).ok();
-                    let kept = text(ran.report).map(|report| Kept {
-                        report,
-                        lcov: ran.lcov.clone().and_then(text),
-                    });
-                    let bytes = kept.and_then(|kept| serde_json::to_vec(&kept).ok());
-                    match bytes.map(|bytes| store.save_report(&before, &bytes)) {
+                    match keep(&done).map(|bytes| store.replace_report(&before, &bytes)) {
                         Some(Ok(())) => "miss, stored".to_owned(),
                         _ => "miss, not stored".to_owned(),
                     }
@@ -234,13 +419,7 @@ impl Ran<'_> {
             };
             work::stat(&format!("dart-test {}: {note}", graph::shown(folder)));
         }
-        Ok(Part {
-            folder: folder.to_owned(),
-            outcome,
-            lcov: ran.lcov,
-            evidence: report,
-            is_hit: false,
-        })
+        Ok(done.into_iter().map(|one| one.part).collect())
     }
 
     /// The one part of a run that starts no test.
@@ -297,18 +476,19 @@ impl Ran<'_> {
         })
     }
 
-    fn covered(&self, parts: &[Part], tested: Option<&Outcome>) -> Result<Job, CheckError> {
+    fn covered(
+        &self,
+        parts: &[Part],
+        tested: Option<&Outcome>,
+        owed: &Narrowed,
+    ) -> Result<Job, CheckError> {
         let outcome = if let Some(Outcome::Invalid(why)) = tested {
             Outcome::Invalid(format!(
                 "the test run is not proven, so no line is judged: {why}"
             ))
         } else {
-            let reports: Vec<(&str, &[u8])> = parts
-                .iter()
-                .filter_map(|part| Some((part.folder.as_str(), part.lcov.as_deref()?)))
-                .collect();
-            let narrowed = dart_added::narrowed(self.root, self.base, self.changes, self.added)?;
-            let (added, quiet) = (&narrowed.added, &narrowed.quiet);
+            let reports: Vec<_> = parts.iter().filter_map(Part::coverage).collect();
+            let (added, quiet) = (&owed.added, &owed.quiet);
             dart_cover::judge_beside(self.root, &self.scope.picked, added, quiet, &reports).outcome
         };
         let evidence = self.dir.join("dart-lines-covered.txt");
@@ -329,6 +509,22 @@ impl Ran<'_> {
         job.evidence = fs::canonicalize(&job.evidence).map_err(io)?;
         Ok(job)
     }
+}
+
+/// None when a report is no text.
+fn keep(done: &[Done]) -> Option<Vec<u8>> {
+    let text = |bytes: &[u8]| std::str::from_utf8(bytes).ok().map(str::to_owned);
+    let start = |one: &Done| {
+        Some(KeptStart {
+            tests: one.next.tests.clone(),
+            aside: one.aside.clone(),
+            is_measured: one.next.way == Way::Measured,
+            report: text(&one.report)?,
+            lcov: one.part.lcov.as_deref().and_then(text),
+        })
+    };
+    let starts = done.iter().map(start).collect::<Option<_>>()?;
+    serde_json::to_vec(&Kept { starts }).ok()
 }
 
 /// One outcome for all. A part that cannot be trusted counts more than a finding.
@@ -362,6 +558,10 @@ pub(crate) fn merged(parts: impl Iterator<Item = Outcome>) -> Outcome {
 /// The test job and the coverage job, each with whether it is answered from the store.
 pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
     let mut parts = Vec::new();
+    let has_source = ran.scope.has_source(ran.added);
+    let owed = has_source
+        .then(|| dart_added::narrowed(ran.root, ran.base, ran.changes, ran.added))
+        .transpose()?;
     if !ran.scope.tests.is_empty() {
         let sdk = analyzer::dart_sdk(ran.root, ran.store)?;
         let stale = ran.scope.stale(ran.root, &sdk, ran.store)?;
@@ -373,7 +573,12 @@ pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
             None => units(&ran.scope.tests, &ran.scope.narrowed),
         };
         for (number, unit) in units.iter().enumerate() {
-            parts.push(ran.part(&sdk, number, unit)?);
+            let owed = Owed {
+                lines: owed.as_ref(),
+                before: &parts,
+            };
+            let more = ran.parts(&sdk, number, unit, &owed)?;
+            parts.extend(more);
         }
     }
     let mut done = Vec::new();
@@ -381,9 +586,9 @@ pub(crate) fn run(ran: &Ran<'_>) -> Result<Vec<(Job, bool)>, CheckError> {
         let is_hit = !parts.is_empty() && parts.iter().all(|part| part.is_hit);
         done.push((ran.tested(&parts)?, is_hit));
     }
-    if ran.scope.has_source(ran.added) {
+    if let Some(owed) = &owed {
         let tested = done.first().map(|(job, _)| &job.outcome);
-        done.push((ran.covered(&parts, tested)?, false));
+        done.push((ran.covered(&parts, tested, owed)?, false));
     }
     Ok(done)
 }
@@ -414,8 +619,14 @@ mod tests {
         let found = units(&tests, &BTreeSet::new());
         let files: Vec<BTreeSet<&str>> = found
             .iter()
-            .map(|unit| unit.files.iter().map(String::as_str).collect())
+            .map(|unit| {
+                unit.tests
+                    .iter()
+                    .map(|file| super::inside("app", file))
+                    .collect()
+            })
             .collect();
+        assert!(found.iter().all(|unit| unit.is_named));
         assert_eq!(files, [others, alone].map(BTreeSet::from));
     }
 

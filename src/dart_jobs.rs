@@ -14,6 +14,7 @@ use yaml_serde::Value;
 mod platform;
 mod reach;
 pub(crate) mod resolved;
+mod starts;
 mod tests_run;
 mod uses;
 use platform::Place;
@@ -86,6 +87,7 @@ pub(crate) struct Scope {
     manifests: BTreeSet<String>,
     /// Packages that are not picked and have tests that name a changed file by its path.
     reading: BTreeSet<String>,
+    names: Arc<uses::Names>,
     pub(crate) lints: crate::dart_lints::Judged,
 }
 
@@ -295,6 +297,7 @@ impl Scope {
             data,
             broken,
             manifests: resolved::manifests(files.changes),
+            names: Arc::clone(&manifests.names),
             ..Scope::default()
         };
         let text = |file: &str| {

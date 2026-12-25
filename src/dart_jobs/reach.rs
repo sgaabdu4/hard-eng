@@ -4,7 +4,7 @@ use super::uses::Names;
 use super::{Files, is_dart, owner};
 use crate::git;
 use crate::graph;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 /// Flutter runs the nearest one around each test, with no import.
@@ -55,6 +55,8 @@ const QUIET: [&str; 38] = [
 /// A file of `lib/` that names one of these helps tests.
 const TESTERS: [&str; 3] = ["package:flutter_test/", "package:matcher/", "package:test"];
 
+/// A font that one test loads stays for all other tests of its process, and the size of each text changes.
+const FONTS: [&str; 3] = ["FontLoader", "loadAppFonts", "loadFontFromList"];
 /// They make a part of the built app that each test loads.
 const HOOKS: [&str; 2] = ["hook/build.dart", "hook/link.dart"];
 
@@ -82,7 +84,12 @@ impl Loaded {
 
     /// All files from which a cause is reached.
     fn moved(&self) -> BTreeSet<usize> {
-        let mut found = self.causes.clone();
+        self.moved_by(std::iter::empty())
+    }
+
+    /// The same with these files as causes too.
+    fn moved_by(&self, more: impl Iterator<Item = usize>) -> BTreeSet<usize> {
+        let mut found: BTreeSet<usize> = self.causes.iter().copied().chain(more).collect();
         let mut pending: Vec<usize> = found.iter().copied().collect();
         while let Some(id) = pending.pop() {
             for user in self.users.get(id).into_iter().flatten() {
@@ -98,7 +105,7 @@ impl Loaded {
 struct Reader<'a> {
     root: &'a Path,
     packages: &'a BTreeSet<String>,
-    folders: BTreeMap<String, String>,
+    folders: &'a BTreeMap<String, BTreeSet<String>>,
     names: &'a Names,
     /// Whether a test that can read any file counts as one with unknown links.
     is_wary: bool,
@@ -125,9 +132,14 @@ impl Reader<'_> {
             }
             if let Some(rest) = uri.strip_prefix("package:") {
                 let (name, rest) = rest.split_once('/')?;
-                if let Some(dir) = self.folders.get(name) {
-                    let base = graph::join(dir, "lib");
-                    found.push(graph::local(Path::new(&base), rest)?);
+                if let Some(dirs) = self.folders.get(name) {
+                    for dir in dirs {
+                        let base = graph::join(dir, "lib");
+                        let file = graph::local(Path::new(&base), rest)?;
+                        if dirs.len() == 1 || git::is_project_file(self.root, &file) {
+                            found.push(file);
+                        }
+                    }
                 } else if is_of_a_test && !QUIET.contains(&name) || self.names.leads_back(name) {
                     return None;
                 }
@@ -226,6 +238,88 @@ fn moved_tests(loaded: &Loaded, tests: &BTreeMap<String, BTreeSet<String>>) -> B
     let moved = loaded.moved();
     let is_moved = |test: &&String| loaded.ids.get(*test).is_some_and(|id| moved.contains(id));
     tests.values().flatten().filter(is_moved).cloned().collect()
+}
+
+/// The tests of a package with all that they load.
+pub(super) struct Near<'a> {
+    loaded: Loaded,
+    tests: &'a BTreeSet<String>,
+}
+
+impl<'a> Near<'a> {
+    /// None when a package has no name. A file of a package with the name of another one counts beside its twin.
+    pub(super) fn of(
+        root: &Path,
+        packages: &BTreeSet<String>,
+        names: &Names,
+        (folder, tests): (&str, &'a BTreeSet<String>),
+    ) -> Option<Self> {
+        let reader = Reader {
+            root,
+            packages,
+            folders: names.every(packages)?,
+            names,
+            is_wary: false,
+        };
+        let loaded = loaded(
+            &reader,
+            &BTreeMap::from([(folder.to_owned(), tests.clone())]),
+        )?;
+        Some(Self { loaded, tests })
+    }
+
+    /// The tests that load code which changes the whole process or compares pictures, and those with unknown links.
+    /// Beside such a test another one can pass or fail for no reason of its own.
+    pub(super) fn changing_the_process(&self, root: &Path) -> BTreeSet<&'a String> {
+        let changes = |file: &str| {
+            let text = git::read_project_file(root, file).unwrap_or_default();
+            let text = String::from_utf8_lossy(&text);
+            let sets_folder = text.split("Directory.current").skip(1).any(|rest| {
+                let rest = rest.trim_start();
+                rest.starts_with('=') && !rest.starts_with("==")
+            });
+            let is_config = super::name(file) == CONFIG;
+            let is_test_code = !file.starts_with("lib/") && !file.contains("/lib/");
+            let has_font = FONTS.iter().any(|word| text.contains(word));
+            let has_picture = is_test_code && text.to_ascii_lowercase().contains("golden");
+            sets_folder || !is_config && (has_font || has_picture)
+        };
+        let files = self.loaded.ids.iter();
+        let causes = files.filter(|(file, _)| changes(file)).map(|(_, id)| *id);
+        let found = self.loaded.moved_by(causes);
+        let is_found = |test: &&String| {
+            let id = self.loaded.ids.get(*test);
+            id.is_none_or(|id| found.contains(id))
+        };
+        self.tests.iter().filter(is_found).collect()
+    }
+
+    /// The tests that can load the file, the one with the shortest way first. Those with unknown links come last.
+    pub(super) fn loading(&self, file: &str) -> Vec<&'a String> {
+        let mut steps: BTreeMap<usize, usize> = BTreeMap::new();
+        let mut pending: VecDeque<(usize, usize)> = VecDeque::new();
+        pending.extend(self.loaded.ids.get(file).map(|id| (*id, 0)));
+        while let Some((id, step)) = pending.pop_front() {
+            if steps.contains_key(&id) {
+                continue;
+            }
+            steps.insert(id, step);
+            let users = self.loaded.users.get(id).into_iter().flatten();
+            pending.extend(users.map(|user| (*user, step + 1)));
+        }
+        let unknown = self.loaded.moved();
+        let stem = super::name(file).trim_end_matches(".dart");
+        let rank = |test: &'a String| {
+            let id = self.loaded.ids.get(test)?;
+            let step = steps.get(id).copied();
+            let step = step.or_else(|| unknown.contains(id).then_some(usize::MAX))?;
+            let is_named = super::name(test).strip_suffix("_test.dart") == Some(stem);
+            Some((step, !is_named, test))
+        };
+        let mut found: Vec<_> = self.tests.iter().filter_map(rank).collect();
+        found.sort();
+        found.into_iter().map(|(_, _, test)| test).collect()
+    }
 }
 
 /// The tests that load one of these files, or none when that is not known.

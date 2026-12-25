@@ -161,6 +161,25 @@ pub(crate) fn judge_beside(
     coverage
 }
 
+/// The changed files with a line that no test of these reports reaches, and that another test can reach.
+pub(crate) fn lacking(
+    root: &Path,
+    packages: &BTreeSet<String>,
+    (added, quiet): (&Added, &BTreeMap<String, BTreeSet<u32>>),
+    reports: &[(&str, &[u8])],
+) -> BTreeSet<String> {
+    let coverage = judge_beside(root, packages, added, quiet, reports);
+    let in_lib =
+        |path: &&String| in_package(packages, path).is_some_and(|rest| rest.starts_with("lib/"));
+    if matches!(coverage.outcome, Outcome::Invalid(_)) {
+        let changed = added.lines.iter().map(|line| &line.path);
+        let changed = changed.filter(|path| counted(packages, path));
+        return changed.filter(in_lib).cloned().collect();
+    }
+    let open = coverage.uncovered.keys().chain(&coverage.absent);
+    open.filter(in_lib).cloned().collect()
+}
+
 fn listed(
     root: &Path,
     reports: &[(&str, &[u8])],

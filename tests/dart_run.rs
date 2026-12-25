@@ -69,6 +69,7 @@ fn run(
         files: &[],
         workers: 3,
         coverage: true,
+        together: false,
     };
     dart_test::run(&start, |command| tool(&seen(&command)))
 }
