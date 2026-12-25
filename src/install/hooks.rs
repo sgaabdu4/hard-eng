@@ -53,18 +53,17 @@ fn handler(command: &str, seconds: String) -> CstInputValue {
     json!({ "type": "command", "command": command, "timeout": (CstInputValue::Number(seconds)) })
 }
 
-/// The guard of Claude Code. When the program is missing, crashes or gives no answer in time, the client
-/// refuses the call. A client before 2.1.295 takes no note of `onFailure`.
+/// The guard of Claude Code. In a project that fetches its own program, the client refuses the call when that program
+/// is missing, crashes or gives no answer in time. Elsewhere a machine that never had the program would run no
+/// command at all. A client before 2.1.295 takes no note of `onFailure`.
 fn guard_handler(command: &str) -> CstInputValue {
-    let seconds = if is_pinned(command) {
-        WITH_FETCH
-    } else {
-        SHORT
-    };
+    if !is_pinned(command) {
+        return handler(command, SHORT.to_string());
+    }
     json!({
         "type": "command",
         "command": command,
-        "timeout": (CstInputValue::Number(seconds.to_string())),
+        "timeout": (CstInputValue::Number(WITH_FETCH.to_string())),
         "onFailure": "block"
     })
 }
