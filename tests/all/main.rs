@@ -164,6 +164,8 @@ mod one_package;
 mod origin;
 #[path = "../other_languages.rs"]
 mod other_languages;
+#[path = "../outside_calls.rs"]
+mod outside_calls;
 #[path = "../owed.rs"]
 mod owed;
 #[path = "../own_rules.rs"]
@@ -182,6 +184,8 @@ mod pin_moves;
 mod pipeline;
 #[path = "../pipeline_write.rs"]
 mod pipeline_write;
+#[path = "../plain_http.rs"]
+mod plain_http;
 #[path = "../plan.rs"]
 mod plan;
 #[path = "../plan_dart.rs"]
@@ -212,6 +216,14 @@ mod question_card;
 mod reached;
 #[path = "../record.rs"]
 mod record;
+#[path = "../recordings.rs"]
+mod recordings;
+#[path = "../recordings_forms.rs"]
+mod recordings_forms;
+#[path = "../recordings_hosts.rs"]
+mod recordings_hosts;
+#[path = "../recordings_traces.rs"]
+mod recordings_traces;
 #[path = "../reformatted.rs"]
 mod reformatted;
 #[path = "../regression.rs"]
@@ -242,6 +254,8 @@ mod rule_types;
 mod rule_variants;
 #[path = "../rules.rs"]
 mod rules;
+#[path = "../schema_step.rs"]
+mod schema_step;
 #[path = "../screen.rs"]
 mod screen;
 #[path = "../screen_apps.rs"]
