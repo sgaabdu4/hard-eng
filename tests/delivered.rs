@@ -894,3 +894,71 @@ fn an_address_that_is_no_pull_request_of_github_asks_the_host_nothing() -> Teste
     }
     Ok(())
 }
+
+/// The project says with this script which commit is live.
+fn looks(root: &Path, script: &str, more: &str) -> Tested {
+    let own = format!(
+        r#"{{"schema_version": 1, "base_branch": "{BRANCH}", "delivery": [{{"name": "production", "command": ["sh", "live.sh"]{more}}}]}}"#
+    );
+    fs::write(root.join("hard-eng.json"), own)?;
+    fs::write(root.join("live.sh"), script)?;
+    Ok(())
+}
+
+fn live(commit: &str) -> String {
+    format!("echo '{{\"status\": \"passed\", \"revision\": \"{commit}\"}}'\n")
+}
+
+#[test]
+fn a_merge_is_delivered_only_when_the_live_version_holds_it() -> Tested {
+    let (root, merge) = merged("delivered-live")?;
+    let old = git(&root, &["rev-parse", "HEAD^"])?;
+    let pass = || world(&merge, vec![passed(100, &merge)]);
+    ask(&root, pass(), &[])?.is(0, &["not-looked-at: "]);
+
+    let own = "printf '{\"status\": \"passed\", \"revision\": \"%s\"}' \"$HE_SHIP_REVISION\"\n";
+    looks(&root, own, "")?;
+    ask(&root, pass(), &[])?
+        .is(0, &["passed: ", &format!("production sees {merge} live")])
+        .lacks("not-looked-at");
+    looks(&root, &live(&old), "")?;
+    ask(&root, pass(), &[])?.is(1, &["failed: ", "not proved by production", &old]);
+    for (script, word) in [
+        ("echo down >&2; exit 3\n", "down"),
+        ("echo live\n", "it did not print"),
+        (
+            "echo '{\"status\": \"passed\", \"revision\": \"abc\"}'\n",
+            "it did not print",
+        ),
+        (
+            "echo '{\"status\": \"old\", \"revision\": \"abc\"}'\n",
+            "its status is old",
+        ),
+    ] {
+        looks(&root, script, "")?;
+        ask(&root, pass(), &[])?.is(1, &["failed: ", word]);
+    }
+    // A command for another branch says nothing about this merge.
+    looks(&root, &live(&old), r#", "branch": "main""#)?;
+    ask(&root, pass(), &[])?.is(0, &["not-looked-at: "]);
+    looks(&root, "", r#", "branch": """#)?;
+    ask(&root, pass(), &[])?.is(1, &["settings-not-read: "]);
+    Ok(())
+}
+
+#[test]
+fn a_later_live_commit_counts_when_the_base_holds_it_and_it_keeps_the_merge() -> Tested {
+    let (root, merge) = merged("delivered-live-later")?;
+    let pass = || world(&merge, vec![passed(100, &merge)]);
+    let tip = format!("refs/remotes/origin/{BRANCH}");
+    let later = commit(&root, &[("c.txt", "1\n")])?;
+    looks(&root, &live(&later), "")?;
+    ask(&root, pass(), &[])?.is(1, &["failed: ", "git fetch origin"]);
+    git(&root, &["update-ref", &tip, "HEAD"])?;
+    ask(&root, pass(), &[])?.is(0, &["passed: ", &format!("sees {later} live")]);
+    let reverted = commit(&root, &[("a.txt", "1\n"), ("b.txt", "1\n")])?;
+    git(&root, &["update-ref", &tip, "HEAD"])?;
+    looks(&root, &live(&reverted), "")?;
+    ask(&root, pass(), &[])?.is(1, &["failed: ", "as they were before the merge"]);
+    Ok(())
+}

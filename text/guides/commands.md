@@ -35,7 +35,7 @@ Shipping:
 - `hard-eng request closes <pull request address>`: prints the closing lines of a release.
 - `hard-eng decide --repo <owner>/<name> --pr <number>`: says what the merge still lacks.
 - `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`: merges when decide allows it. Methods: rebase, merge, squash.
-- `hard-eng delivered --repo <owner>/<name> --pr <number>`: says if the base passed after the merge.
+- `hard-eng delivered --repo <owner>/<name> --pr <number>`: says if the base passed after the merge, and is live when `delivery` is set.
 - `hard-eng batch --repo <owner>/<name> --pr <number> --pr <number>`: in a workspace: judges requests as one tree; never merges.
 What asks the host needs GITHUB_TOKEN; with `--gitlab <url>`, for decide and merge, GITLAB_TOKEN.
 - `hard-eng tidy`: removes finished worktrees with their branches and containers; `--dry-run` names them.

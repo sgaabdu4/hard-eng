@@ -37,7 +37,31 @@ pub struct Project {
     /// Build settings that each `xcodebuild` of the hosted Mac gets, such as `CODE_SIGNING_ALLOWED=NO`.
     #[serde(default, deserialize_with = "xcode_settings")]
     pub xcode_settings: Vec<String>,
+    /// Commands that say which commit is live, started by `delivered`.
+    #[serde(default)]
+    pub delivery: Vec<Delivery>,
     pub deploy_units: Vec<DeployUnit>,
+}
+
+/// A command of the project that looks at the live version after a merge.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Delivery {
+    pub name: String,
+    /// The program and its words.
+    pub command: Vec<String>,
+    /// The branch whose merges it looks at. Without it, `base_branch`.
+    #[serde(default)]
+    pub branch: Option<String>,
+}
+
+impl Delivery {
+    fn is_whole(&self) -> bool {
+        let is_told = |text: &String| !text.trim().is_empty() && !text.contains(char::is_control);
+        is_told(&self.name)
+            && self.command.first().is_some_and(is_told)
+            && self.branch.as_deref().is_none_or(is_branch)
+    }
 }
 
 /// How `verify` starts `hard-eng screen` for one app.
@@ -380,6 +404,12 @@ impl Project {
             return Err(ProjectError(
                 "environments needs `local`, the settings of a developer's machine".into(),
             ));
+        }
+        if let Some(step) = project.delivery.iter().find(|step| !step.is_whole()) {
+            return Err(ProjectError(format!(
+                "the entry {:?} of delivery needs a name, a command as a list of words, and a branch by its short name when it has one",
+                step.name
+            )));
         }
         if project.flutter.is_some() && project.dart.is_some() {
             return Err(ProjectError(
