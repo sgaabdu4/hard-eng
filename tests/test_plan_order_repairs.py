@@ -820,6 +820,13 @@ def test_a_commit_id_on_a_regression_row_is_no_file(
     base = steps(
         repository, {FIX: "TOTAL = 0\n", **{w: "x\n" for w in HEX if held != "no"}}
     )[0]
+    if held != "no":
+        blob = git(repository, "rev-parse", "HEAD:3a9b1c")
+        for word in HEX:
+            entry = f"100644,{blob},{word}"
+            git(repository, "update-index", "--add", "--cacheinfo", entry)
+        git(repository, "commit", "-q", "--amend", "--no-edit")
+        base = git(repository, "rev-parse", "HEAD")
     steps(repository, {PLAN: fix_plan(f"{REGRESSION} {words}")}, {TEST: TAX})
     if held == "deleted by the branch":
         git(repository, "rm", "-q", "--", *HEX)
