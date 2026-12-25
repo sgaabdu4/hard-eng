@@ -33,6 +33,8 @@ fi
 case "$1" in --packages=*)
   grep -q broken lib/i18n/en.i18n.json && { echo "File: lib/i18n/en.i18n.json" >&2; exit 255; }
   { echo "/// Built on $(date +%N)"; cat lib/i18n/*.i18n.json; } > lib/i18n/strings.g.dart
+  # With this setting the tool formats, and the formatter asks for the language version around the file.
+  grep -qs '^format:' slang.yaml && { grep -os '"languageVersion":"[^"]*"' .dart_tool/package_config.json || echo newest; } >> lib/i18n/strings.g.dart
   exit 0 ;;
 esac
 mkdir -p .dart_tool/test .dart_tool/pub/bin .dart_tool/hooks_runner/own
@@ -1625,6 +1627,27 @@ fn a_package_with_slang_and_no_texts_of_its_own_is_not_judged() -> Fine {
     fs::remove_file(project.root.join("lib/i18n/en.i18n.json"))?;
     project.run("check", 0)?;
     assert_eq!(runs_slang(&project)?, 0);
+    Ok(())
+}
+
+#[test]
+fn texts_that_the_tool_formats_are_formatted_in_the_language_of_the_package() -> Fine {
+    let edits = [
+        ("lib/a.dart", "int a() => 1;\n"),
+        ("slang.yaml", "format:\n  enabled: true\n"),
+        (STRINGS, "{\"portal\": 1}\n\"languageVersion\":\"3.5\"\n"),
+    ];
+    let project = translated("dart-jobs-slang-language", &edits)?;
+    let list = ".dart_tool/package_config.json";
+    let old = fs::read_to_string(project.root.join(list))?;
+    let named = "{\"name\":\"own\",\"languageVersion\":\"3.5\"";
+    write(
+        &project.root,
+        list,
+        &old.replace("{\"name\":\"own\"", named),
+    )?;
+    project.run("check", 0)?;
+    assert_eq!(runs_slang(&project)?, 1);
     Ok(())
 }
 
