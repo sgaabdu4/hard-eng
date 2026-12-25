@@ -8,8 +8,15 @@ rules:
     pattern-either:
       - pattern: $CLIENT.badCertificateCallback = (...) => true
       - pattern: $CLIENT.badCertificateCallback = (...) { return true; }
+      - pattern: $CLIENT.onBadCertificate = (...) => true
       - pattern: "$CALL(..., onBadCertificate: (...) => true, ...)"
-      - pattern: "$CALL(..., onBadCertificate: (...) { return true; }, ...)"
+      - patterns:
+          - pattern-either:
+              - pattern: $CLIENT.badCertificateCallback = (...) { ... return true; }
+              - pattern: $CLIENT.onBadCertificate = (...) { ... return true; }
+              - pattern: "$CALL(..., onBadCertificate: (...) { ... return true; }, ...)"
+          # With a condition before it, `return true` can be the answer to a check.
+          - pattern-not-regex: '\b(if|switch|throw|return false)\b'
   - id: dart-shell-process
     message: >-
       A shell reads this command, so a name with a sign such as `;` can start another program. Leave out
@@ -34,12 +41,21 @@ rules:
                 $DONE(.useCredential, URLCredential(trust: $TRUST))
                 ...
               }
-          - pattern: |
-              func $F(...) {
-                ...
-                return (.useCredential, URLCredential(trust: $TRUST))
-              }
-      - pattern-not-regex: SecTrustEvaluate
+          - patterns:
+              - pattern-either:
+                  - pattern: |
+                      func $F(...) {
+                        ...
+                        return (.useCredential, URLCredential(trust: $TRUST))
+                      }
+                  - pattern: |
+                      func $F(...) {
+                        (.useCredential, URLCredential(trust: $TRUST))
+                      }
+              # A function that can refuse has asked something before.
+              - pattern-not-regex: cancelAuthenticationChallenge|rejectProtectionSpace
+      # These ask the chain, or read the key or certificate to compare it.
+      - pattern-not-regex: SecTrustEvaluate|SecTrustCopyKey|SecTrustCopyCertificateChain|SecTrustGetCertificateAtIndex|\.evaluate\(
   - id: swift-weak-hash
     message: MD5 and SHA-1 are broken. Use SHA-256 or a stronger one.
     severity: ERROR
@@ -74,7 +90,9 @@ rules:
       # The name of a field or of a setting is no secret.
       - metavariable-regex:
           metavariable: $NAME
-          regex: (?i)^(?!.*(identifier|name|url|label|title|placeholder|hint)$)
+          regex: (?i)^(?!.*(identifier|name|url|label|title|placeholder|hint|icon|image|path|header|field|screen|event|route)$)
+      # `accessTokenKey = "com.example.accessToken"` holds the name of a place and no secret.
+      - pattern-not-regex: '(?i)(secret|password|passwd|api_?key|private_?key|access_?token|auth_?token)[a-z_]+\s*(:\s*String\s*)?=\s*"[a-z._/\-]*(secret|passw|token|api[._\-]?key|private[._\-]?key)[a-z._/\-]*"'
       - metavariable-regex:
           metavariable: $VALUE
           regex: '[A-Za-z0-9+/=_.\-]{16,}'
@@ -92,7 +110,11 @@ rules:
       # A count, or whether something was shown, is no secret.
       - metavariable-regex:
           metavariable: $KEY
-          regex: '(?i)"(?!(max|min)[^"]*tokens"|[^"]*(shown|seen|hint|count|limit|enabled)")'
+          regex: '"(?!(max|min)([A-Z][a-z]+)*Tokens"|(max|min)(_[a-z]+)*_tokens"|[^"]*(Shown|Seen|Hint|Count|Limit|Enabled|_shown|_seen|_hint|_count|_limit|_enabled)")'
+      # A yes, a no and an empty value hold no secret.
+      - pattern-not: "UserDefaults.standard.$SET(true, ...)"
+      - pattern-not: "UserDefaults.standard.$SET(false, ...)"
+      - pattern-not: "UserDefaults.standard.$SET(nil, ...)"
   - id: swift-keychain-always-accessible
     message: >-
       This Keychain item can be read while the device is locked. Use `kSecAttrAccessibleAfterFirstUnlock`

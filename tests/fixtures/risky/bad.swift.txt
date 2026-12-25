@@ -18,6 +18,12 @@ final class TrustsLater: NSObject, URLSessionDelegate {
   }
 }
 
+final class TrustsInOneLine: NSObject, URLSessionDelegate {
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) { // swift-trust-every-server-certificate
+    (.useCredential, URLCredential(trust: challenge.protectionSpace.serverTrust!))
+  }
+}
+
 func sums(_ data: Data) {
   let one = Insecure.MD5.hash(data: data) // swift-weak-hash
   let two = Insecure.SHA1.hash(data: data) // swift-weak-hash
@@ -31,6 +37,7 @@ func sums(_ data: Data) {
 }
 
 let apiKey = "made-up-value-of-a-key" // swift-hardcoded-secret
+let secretKey = "made-up-value-of-key-2" // swift-hardcoded-secret
 struct Keys {
   static let accessToken = "made-up-value-of-a-token" // swift-hardcoded-secret
   private var clientSecret: String = "made-up-value-of-a-secret" // swift-hardcoded-secret
@@ -40,6 +47,9 @@ func keep(_ token: String) {
   UserDefaults.standard.set(token, forKey: "authToken") // swift-secret-in-user-defaults
   UserDefaults.standard.setValue(token, forKey: "refresh_token") // swift-secret-in-user-defaults
   UserDefaults.standard.set(token, forKey: "passwordValue") // swift-secret-in-user-defaults
+  UserDefaults.standard.set(token, forKey: "tokenForAccount") // swift-secret-in-user-defaults
+  UserDefaults.standard.set(token, forKey: "password_account") // swift-secret-in-user-defaults
+  UserDefaults.standard.set(token, forKey: "MinervaAuthTokens") // swift-secret-in-user-defaults
   let always: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAlways] // swift-keychain-always-accessible
   let here: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAlwaysThisDeviceOnly] // swift-keychain-always-accessible
 }
