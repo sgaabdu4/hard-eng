@@ -1115,7 +1115,9 @@ fn a_case_of_a_function_that_an_index_gives_another_name_is_removed() -> Fine {
     let default = PRICE.replace("export function", "export default function");
     let passing = format!("export {{ price }} from \"./impl\";\n{other}");
     let there = file(&[BULK]).replace("./price", "./index");
-    let cases: [(&str, &str, Files<'_>); 7] = [
+    let named_and_default = format!("{PRICE}export default price;\n");
+    let all = format!("export * from \"./impl\";\n{other}");
+    let cases: [(&str, &str, Files<'_>); 10] = [
         (
             "default",
             &base,
@@ -1181,6 +1183,27 @@ fn a_case_of_a_function_that_an_index_gives_another_name_is_removed() -> Fine {
             &[("src/price/index.ts", "export { price } from \"../impl\";\n")],
         ),
         (
+            "both",
+            &base,
+            &[
+                ("src/price/rate.ts", &named_and_default),
+                (
+                    "src/price/index.ts",
+                    "export { default as price } from \"./rate\";\n",
+                ),
+            ],
+        ),
+        (
+            "all",
+            &all,
+            &[("src/price/index.ts", "export * from \"../impl\";\n")],
+        ),
+        (
+            "no-all",
+            &all,
+            &[("src/price/index.ts", "export const more = 1;\n")],
+        ),
+        (
             "no-line",
             &passing,
             &[("src/price/index.ts", "export const more = 1;\n")],
@@ -1200,7 +1223,7 @@ fn a_case_of_a_function_that_an_index_gives_another_name_is_removed() -> Fine {
         for (file, body) in new {
             project.write(file, body)?;
         }
-        let there = if name == "no-line" {
+        let there = if name.starts_with("no-") {
             there.replace("./index", "../impl")
         } else {
             there.clone()

@@ -221,7 +221,12 @@ pub(super) type Arrived = BTreeMap<String, String>;
 /// Each name that a module exports. With a module of the project and the name there when it only passes the name on.
 type Given = BTreeMap<String, Option<(String, String)>>;
 
-fn given(files: &Paths, file: &str, source: &str) -> Option<Given> {
+fn given(
+    files: &Paths,
+    read: &dyn Fn(&str) -> Option<String>,
+    file: &str,
+    source: &str,
+) -> Option<Given> {
     let tree = parsed(file, source).ok()?;
     let imported = links(files, file, source);
     let text = |node: Node<'_>| source.get(node.byte_range()).unwrap_or_default().to_owned();
@@ -232,13 +237,21 @@ fn given(files: &Paths, file: &str, source: &str) -> Option<Given> {
         if statement.kind() != "export_statement" {
             continue;
         }
-        let mut names = Names::new();
-        exported(source, statement, &mut names)?;
-        found.extend(names.into_iter().map(|name| (name, None)));
         let from = statement
             .child_by_field_name("source")
             .and_then(|node| literal(node, source))
             .map(|spec| module_of(files, file, spec));
+        let mut names = Names::new();
+        let is_listed = exported(source, statement, &mut names)?;
+        found.extend(names.into_iter().map(|name| (name, None)));
+        if let (false, Some(module)) = (is_listed, &from) {
+            // `export *` passes on each name but the default one, and a name of the file itself goes before it.
+            let all = exports(files, read, module, 0).unwrap_or_default();
+            for name in all.into_iter().filter(|name| name != "default") {
+                let origin = Some((module.clone(), name.clone()));
+                found.entry(name).or_insert(origin);
+            }
+        }
         let mut inner = statement.walk();
         let clause = statement
             .named_children(&mut inner)
@@ -273,9 +286,9 @@ pub(super) fn arrived<'f>(
     let mut found: BTreeMap<String, Given> = BTreeMap::new();
     let mut passed = BTreeMap::new();
     for file in changed.filter(|file| is_code(file)) {
-        let names = |text: Option<String>| text.and_then(|text| given(files, file, &text));
-        let old = names(before(file)).unwrap_or_default();
-        let new = names(now(file)).unwrap_or_default();
+        let names = |read: &dyn Fn(&str) -> Option<String>| given(files, read, file, &read(file)?);
+        let old = names(before).unwrap_or_default();
+        let new = names(now).unwrap_or_default();
         for (name, origin) in &old {
             if let (false, Some((module, there))) = (new.contains_key(name), origin)
                 && name == there
@@ -298,7 +311,7 @@ pub(super) fn arrived<'f>(
         .collect();
     for (name, module) in passed {
         let is_there = now(&module)
-            .and_then(|text| given(files, &module, &text))
+            .and_then(|text| given(files, now, &module, &text))
             .is_some_and(|names| names.contains_key(&name));
         if is_there {
             one.entry(name).or_insert(module);
@@ -317,7 +330,8 @@ fn first_of(
 ) -> Option<String> {
     let takes = |file: &String, origin: &Option<(String, String)>| {
         let is_other = |(module, there): &(String, String)| {
-            there == name && module != file && modules.contains_key(module)
+            // A module often exports one thing by its name and as the default.
+            (there == name || there == "default") && module != file && modules.contains_key(module)
         };
         match origin {
             Some(origin) => is_other(origin),
