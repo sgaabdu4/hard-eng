@@ -107,6 +107,15 @@ const COMMON: [&str; 26] = [
     "zizmor",
 ];
 
+/// Read by line, or filled in by the older version for each project.
+const FILLED: [&str; 5] = [
+    "steps.run",
+    "steps.uses",
+    "on.push.branches",
+    "env.SDK_TOOLS",
+    "env.EXTRA_SDK_TOOLS",
+];
+
 /// What the older version left in a project.
 #[derive(Default)]
 pub(super) struct Old {
@@ -129,6 +138,8 @@ struct Published {
     objects: BTreeMap<String, String>,
     /// The lines of its templates.
     lines: BTreeSet<String>,
+    /// The settings of its workflows.
+    settings: BTreeSet<String>,
 }
 
 impl Published {
@@ -137,8 +148,8 @@ impl Published {
         line.is_empty() || self.lines.contains(line)
     }
 
-    /// The steps of a workflow that the older version did not write.
-    fn own_steps(&self, workflow: &str) -> Vec<String> {
+    /// The steps and the settings of a workflow that the older version did not write.
+    fn own_parts(&self, workflow: &str) -> Vec<String> {
         let workflow = parsed_workflow(workflow);
         let jobs = workflow.get("jobs").and_then(Value::as_object);
         let jobs: Vec<&Value> = jobs.into_iter().flat_map(|jobs| jobs.values()).collect();
@@ -150,7 +161,11 @@ impl Published {
             own.extend(Some(word("uses")).filter(|uses| !self.holds(uses)));
             own.extend(word("run").lines().filter(|line| !self.holds(line)));
         }
-        own.into_iter().map(|line| short(line.trim())).collect()
+        let mut own: Vec<String> = own.into_iter().map(|line| short(line.trim())).collect();
+        let mut settings = settings_of(&workflow);
+        settings.retain(|setting| !self.settings.contains(setting));
+        own.extend(settings.iter().map(|setting| short(setting)));
+        own
     }
 }
 
@@ -243,10 +258,10 @@ impl Old {
                 own.is_some() && theirs.objects.get(&path) == own
             };
             if path.starts_with(WORKFLOWS) {
-                let own = theirs.own_steps(&text(root, &path).unwrap_or_default());
+                let own = theirs.own_parts(&text(root, &path).unwrap_or_default());
                 if let Some(first) = own.first() {
                     self.named.push(format!(
-                        "{path}: this project wrote into it: `{first}`. Move what you need into a workflow of its own, then take this one out"
+                        "{path}: it differs from the older version, first at `{first}`. Move what you need into a workflow of its own, then take this one out"
                     ));
                     continue;
                 }
@@ -286,7 +301,8 @@ impl Old {
                 .insert(name.to_owned(), format!("{before}{own}\n{after}"));
         }
         self.files.sort();
-        Ok(())
+        // Reading them took a while, and the person can have worked in that time.
+        refuse_open_work(root)
     }
 
     fn read_gates(&mut self, root: &Path, has_settings: bool) -> Result<(), InstallError> {
@@ -452,20 +468,7 @@ impl Old {
         if !self.is_in_tree() {
             return Ok(());
         }
-        let open = git::uncommitted(root).map_err(failed)?;
-        let open: Vec<String> = open
-            .into_iter()
-            .filter(|path| !path.starts_with(".he/"))
-            .collect();
-        if !open.is_empty() {
-            return Err(InstallError::new(
-                format!(
-                    "these files have changes that are in no commit, so no revert could bring the older version back as it was:{}\n",
-                    listed(&open)
-                ),
-                "commit them, or put them away".into(),
-            ));
-        }
+        refuse_open_work(root)?;
         self.keep_own(root)
     }
 
@@ -532,6 +535,24 @@ impl Old {
         }
         said
     }
+}
+
+fn refuse_open_work(root: &Path) -> Result<(), InstallError> {
+    let open = git::uncommitted(root).map_err(failed)?;
+    let open: Vec<String> = open
+        .into_iter()
+        .filter(|path| !path.starts_with(".he/"))
+        .collect();
+    if !open.is_empty() {
+        return Err(InstallError::new(
+            format!(
+                "these files have changes that are in no commit, so no revert could bring the older version back as it was:{}\n",
+                listed(&open)
+            ),
+            "commit them, or put them away".into(),
+        ));
+    }
+    Ok(())
 }
 
 fn listed(lines: &[String]) -> String {
@@ -608,7 +629,9 @@ fn published(revision: &str) -> Result<Published, InstallError> {
         };
         let all = texts.iter().flat_map(|text| text.lines()).map(str::trim);
         let lines = all.flat_map(|line| [Some(line.to_owned()), value(line)]);
+        let workflows = texts.iter().map(|text| parsed_workflow(text));
         Ok(Published {
+            settings: workflows.flat_map(|one| settings_of(&one)).collect(),
             lines: lines.flatten().collect(),
             objects,
         })
@@ -658,6 +681,37 @@ fn is_old_workflow(root: &Path, path: &str) -> bool {
 
 fn parsed_workflow(text: &str) -> Value {
     yaml_serde::from_str(text).unwrap_or_default()
+}
+
+/// Each value of a workflow with the names above it, but for the steps, which `own_parts` reads by line, and for what the older version filled in for each project.
+fn settings_of(workflow: &Value) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    let mut open = vec![(String::new(), workflow)];
+    while let Some((name, value)) = open.pop() {
+        if FILLED.iter().any(|filled| name.ends_with(filled)) {
+            continue;
+        }
+        match value {
+            Value::Object(parts) if !parts.is_empty() => {
+                open.extend(parts.iter().map(|(part, value)| {
+                    // A job that runs in shards has another name with the same settings.
+                    let part = if name == "jobs" { "*" } else { part };
+                    let above = if name.is_empty() { "" } else { "." };
+                    (format!("{name}{above}{part}"), value)
+                }));
+            }
+            Value::Array(parts) if !parts.is_empty() => {
+                open.extend(parts.iter().map(|value| (name.clone(), value)));
+            }
+            Value::String(text) => {
+                found.insert(format!("{name}: {}", text.trim()));
+            }
+            _ => {
+                found.insert(format!("{name}: {value}"));
+            }
+        }
+    }
+    found
 }
 
 /// A link of the older version from this name to its own skill of the same name.
@@ -737,88 +791,98 @@ fn remove(root: &Path, name: &str) -> io::Result<()> {
     Ok(())
 }
 
-/// How the project gets back what `take_out` took, when this version cannot be installed.
+/// How the project gets back what `take_out` took and what `apply` wrote, when this version cannot be installed.
 pub(super) struct WayBack {
-    /// The hooks of Git, and the ones of the project beside them. `None`: no such file.
-    hooks: Vec<(PathBuf, Option<Hook>)>,
-    has_settings: bool,
-    is_in_tree: bool,
+    /// The hooks of Git and the ones of the project beside them, then the files of the project. `None`: no such file.
+    held: Vec<(PathBuf, Option<Held>)>,
+    /// How a message names the older push hook, when an own one stands beside it.
+    own_push: Option<String>,
 }
 
-enum Hook {
+enum Held {
     Link(PathBuf),
     File(Vec<u8>, fs::Permissions),
 }
 
 impl WayBack {
     pub(super) fn of(old: &Old, root: &Path) -> Result<WayBack, InstallError> {
-        let paths = old.git_hooks.iter();
-        let mut hooks = Vec::new();
-        for path in paths.flat_map(|hook| [hook.clone(), beside(hook)]) {
-            let held = || -> io::Result<Option<Hook>> {
+        let hooks = old.git_hooks.iter();
+        let mut paths: Vec<PathBuf> = hooks
+            .flat_map(|hook| [hook.clone(), beside(hook)])
+            .collect();
+        if old.is_in_tree() {
+            let taken = old.files.iter().chain(old.edits.keys()).map(String::as_str);
+            let written = super::FILES.into_iter().chain(pin::FILES);
+            let names: BTreeSet<&str> = taken.chain(written).chain([project::FILE]).collect();
+            paths.extend(names.into_iter().map(|name| root.join(name)));
+        }
+        let mut held = Vec::new();
+        for path in paths {
+            let read = || -> io::Result<Option<Held>> {
                 let found = match fs::symlink_metadata(&path) {
                     Ok(found) => found,
                     Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
                     Err(error) => return Err(error),
                 };
                 if found.is_symlink() {
-                    return fs::read_link(&path).map(|to| Some(Hook::Link(to)));
+                    return fs::read_link(&path).map(|to| Some(Held::Link(to)));
                 }
-                fs::read(&path).map(|text| Some(Hook::File(text, found.permissions())))
+                fs::read(&path).map(|text| Some(Held::File(text, found.permissions())))
             };
-            let hook = held().map_err(|error| unreadable(&shown(&path), &error))?;
-            hooks.push((path, hook));
+            let was = read().map_err(|error| unreadable(&shown(&path), &error))?;
+            held.push((path, was));
         }
-        Ok(WayBack {
-            hooks,
-            has_settings: root.join(project::FILE).exists(),
-            is_in_tree: old.is_in_tree(),
-        })
+        let mut hooks = old.git_hooks.iter();
+        let own_push = hooks
+            .find(|hook| hook.ends_with("pre-push") && beside(hook).is_file())
+            .map(|hook| old.shown(hook));
+        Ok(WayBack { held, own_push })
     }
 
     /// The fault, with word on what is back.
     pub(super) fn go(self, root: &Path, error: InstallError) -> InstallError {
-        let done = self.walk(root);
-        let said = match &done {
-            Ok(()) => "Nothing is changed: the older version is there as before.".to_owned(),
-            Err(why) => format!(
+        let failed: Vec<String> = self.held.iter().filter_map(put_back).collect();
+        let said = match failed.first() {
+            None => "Nothing is changed: the older version is there as before.".to_owned(),
+            Some(why) => format!(
                 "Bringing the older version back failed too: {why}. `git -C {} restore .` brings its files back.",
                 git::shell_word(root)
             ),
         };
+        // The launcher of the older version stands at this name again, and starts the own hook beside it.
+        let next = match &self.own_push {
+            Some(name) => [":", " "].iter().fold(error.next, |next, end| {
+                next.replace(&format!(" {name}{end}"), &format!(" {name}.project{end}"))
+            }),
+            None => error.next,
+        };
         InstallError {
             reason: format!("{} {said}", error.reason.trim_end()),
-            ..error
+            next,
         }
     }
+}
 
-    fn walk(&self, root: &Path) -> Result<(), String> {
-        let told = |error: io::Error| error.to_string();
-        if self.is_in_tree {
-            if !self.has_settings && root.join(project::FILE).exists() {
-                fs::remove_file(root.join(project::FILE)).map_err(told)?;
-            }
-            let mut command = git::plain_command(root).map_err(|error| error.0)?;
-            command.args(["restore", "--source=HEAD", "--worktree", "--", "."]);
-            let done = command.arg(":(exclude).he").output().map_err(told)?;
-            if !done.status.success() {
-                return Err(git::escaped(&done.stderr).trim().to_owned());
+/// Makes one file as it was. Gives the fault, so that the others still come back.
+fn put_back((path, held): &(PathBuf, Option<Held>)) -> Option<String> {
+    let write = || -> io::Result<()> {
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        let Some(held) = held else {
+            return Ok(());
+        };
+        if let Some(above) = path.parent() {
+            fs::create_dir_all(above)?;
+        }
+        match held {
+            Held::Link(to) => std::os::unix::fs::symlink(to, path),
+            Held::File(text, mode) => {
+                fs::write(path, text)?;
+                fs::set_permissions(path, mode.clone())
             }
         }
-        for (path, hook) in &self.hooks {
-            match fs::remove_file(path) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(told(error)),
-                _ => {}
-            }
-            match hook {
-                None => {}
-                Some(Hook::Link(to)) => std::os::unix::fs::symlink(to, path).map_err(told)?,
-                Some(Hook::File(text, mode)) => {
-                    fs::write(path, text).map_err(told)?;
-                    fs::set_permissions(path, mode.clone()).map_err(told)?;
-                }
-            }
-        }
-        Ok(())
-    }
+    };
+    write().err().map(|why| format!("{}: {why}", shown(path)))
 }
