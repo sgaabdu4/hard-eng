@@ -1057,6 +1057,7 @@ fn the_measure_time_grows_in_line_with_the_page() -> Fine {
     let call = |words: &[&str], input: &str| -> Result<String, Box<dyn std::error::Error>> {
         let mut command = std::process::Command::new(&tool);
         command.env("AGENT_BROWSER_SOCKET_DIR", &sockets);
+        command.env("XDG_DATA_HOME", sockets.join("data"));
         if let [_, program] = browser.as_slice() {
             command.args(["--executable-path", program]);
         }
