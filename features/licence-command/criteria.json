@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "outcome": "A project that moves from the older Hard Eng learns that its check of package licences did not move, so it can keep it.",
+  "scope": "Only the report of hard-eng install --replace-old, and only osv-scanner commands with a list of licences. This version still checks no licences. Each other command of the older version is reported as before.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "licence-command-is-named",
+      "text": "The move names each osv-scanner command that checks licences, whole and with its folder, says that no job of this version does that, and gives the next step.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_version.rs",
+        "test": "a_command_that_checks_licences_is_named_whole_as_not_replaced"
+      }
+    },
+    {
+      "id": "plain-scan-stays-silent",
+      "text": "An osv-scanner command with no list of licences is replaced by the job packages, and the move does not name it.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/old_version.rs",
+        "test": "a_scan_with_no_list_of_licences_is_replaced_with_no_word"
+      }
+    }
+  ]
+}

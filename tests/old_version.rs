@@ -236,6 +236,55 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
     Ok(())
 }
 
+/// The move of a project whose older version ran this command at its top.
+fn told_of(name: &str, command: &str) -> Result<String, Box<dyn Error>> {
+    let root = old_project(name)?;
+    let words: Vec<&str> = command.split(' ').collect();
+    let gates = serde_json::json!({
+        "packages": [],
+        "shared": [{ "name": "vulnerabilities", "command": words }],
+    });
+    write(&root, "hard-eng.gates.json", &gates.to_string())?;
+    commit(&root, "Gates")?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    Ok(told)
+}
+
+#[test]
+fn a_command_that_checks_licences_is_named_whole_as_not_replaced() -> Fine {
+    let scan = "osv-scanner scan source --lockfile=bun.lock --all-packages";
+    let list = "MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC,0BSD,CC0-1.0,MPL-2.0,Unlicense";
+    for (name, flag) in [
+        ("licences-joined", "--licenses="),
+        ("licences-apart", "--licenses "),
+        ("licences-older", "--experimental-licenses="),
+    ] {
+        let command = format!("{scan} {flag}{list}");
+        let told = told_of(name, &command)?;
+        for part in [
+            "This version checks no licences of packages",
+            "Next step: ",
+            &format!("- .: {command}\n"),
+        ] {
+            assert!(format!("{told}\n").contains(part), "{part} in: {told}");
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn a_scan_with_no_list_of_licences_is_replaced_with_no_word() -> Fine {
+    let told = told_of(
+        "no-licences",
+        "osv-scanner scan source --lockfile=licenses/bun.lock",
+    )?;
+    assert!(!told.contains("osv-scanner"), "{told}");
+    assert!(!told.contains("licences"), "{told}");
+    Ok(())
+}
+
 #[test]
 fn a_look_at_the_live_version_is_named_when_the_settings_are_kept() -> Fine {
     let root = old_project("kept-settings")?;
