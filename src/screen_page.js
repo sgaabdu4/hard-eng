@@ -114,7 +114,9 @@
   const styleOf = (element, pseudo) => {
     const style = getComputedStyle(element, pseudo);
     if (pseudo && ["none", "normal"].includes(style.content)) return "";
-    return [...style].map((name) => style.getPropertyValue(name)).join(";");
+    // A variable shows only through a property that uses it, and the browser lists variables in another order at each load.
+    const names = [...style].filter((name) => !name.startsWith("--"));
+    return names.map((name) => `${name}:${style.getPropertyValue(name)}`).join(";");
   };
   const partsOfLook = new Map();
   const ownLook = (element) => {
