@@ -9304,7 +9304,6 @@ ui-screen-styling	js	error	file-wide	reference	partial	1	807c29df8e9b45d04b4d6e7
 ui-screen-styling	js	error	file-wide	reference	partial	1	b0fac9a14395e7ca6842db5895011020a711ccf3c3947cc03654dedbc920794b	internal selector name	ruled	2026-12-20 round 3
 ui-screen-styling	js	error	file-wide	reference	partial	1	b66b63c656d6071711ad1236253e0a4f877f5bab47941f480c3534fdb4723f58	syntax damage on new examples	ruled	2026-12-20 round 3
 ui-screen-styling	js	error	file-wide	reference	partial	1	ba8d6d28b07dfbced942db937bddbb764a1756c478283fbed995c4cc399eb3c7	style example in a warning	ruled	2026-12-20 round 3
-ui-screen-styling	js	error	file-wide	reference	partial	1	c7d8b3f25d523e8628f807730bb5f7f67591a4374a34299aaeff853a55bb62c9	syntax damage on new examples	ruled	2026-12-20 round 3
 ui-screen-styling	js	error	file-wide	reference	partial	1	c8bbb55f421e958420e16a8476527e8de183e76c3fb0d0435f4d6f82d6c6c180	empty style assignment	ruled	2026-12-20 round 3
 ui-screen-styling	js	path	near	reference	whole	1	3462001a4cf07a248c9f562df6435b226aecb29d8e936cda22543e98d7062079	internal selector name	ruled	2026-12-20 round 3
 ui-screen-styling	js	path	near	reference	whole	1	39ffee03532719b755f54b1e0c0a609611f579137588191a86dfda7e3b47e244	internal selector name	ruled	2026-12-20 round 3
@@ -9625,7 +9624,6 @@ ui-screen-styling	tsx	error	before	reference	partial	1	741cf66f8d1d033c677289c8b
 ui-screen-styling	tsx	error	before	reference	partial	1	e0602ca66ad28cd62ca2b6720dda243f6f11e346332e6389ab8c6ec78263bb44	internal selector name	ruled	2026-12-20 round 3
 ui-screen-styling	tsx	error	before	reference	partial	1	fb7c3c47edf534c364431ed3e70a9e7fbb9731c7c8e0bc3d26723382365c0a36	incomplete utility names	ruled	2026-12-20 round 4
 ui-screen-styling	tsx	error	file-wide	both	partial	1	15adb95a1eb9c35799a2a79b9ec08d9dd9978945324a7e5a73d7bb90f094cc96	different recovery boundaries	ruled	2026-12-20 round 3
-ui-screen-styling	tsx	error	file-wide	reference	partial	1	18aed1b542956d87623c61d3439013a84f161aedaebd12700e7c4e937b1b880e	syntax damage on new examples	ruled	2026-12-20 round 3
 ui-screen-styling	tsx	error	file-wide	reference	partial	1	292257279108c65f48bf2c4fc2379327d064081c05c13568a1019c42ad9b8dac	internal selector name	ruled	2026-12-20 round 3
 ui-screen-styling	tsx	error	file-wide	reference	partial	1	30f3cbd9f24d5441de04688f4ead5bda457badfb2a9e1db17b861b2509b70431	reference reports inside an unread range	ruled	2026-12-20 round 3
 ui-screen-styling	tsx	error	file-wide	reference	partial	1	54f595d5d4ef69fbd6df84abf5a3f3d9226ec29bd435fae13bbf1c267cb47995	host name in a string	ruled	2026-12-20 round 3
