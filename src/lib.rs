@@ -126,6 +126,7 @@ pub mod rules;
 pub mod screen;
 mod screen_apps;
 pub mod screen_browser;
+pub mod screen_frame;
 mod screen_job;
 mod screen_moved;
 pub mod screen_owed;

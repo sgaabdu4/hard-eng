@@ -212,6 +212,8 @@ mod screen;
 mod screen_apps;
 #[path = "../screen_browser.rs"]
 mod screen_browser;
+#[path = "../screen_frame.rs"]
+mod screen_frame;
 #[path = "../screen_owed.rs"]
 mod screen_owed;
 #[path = "../screen_page.rs"]

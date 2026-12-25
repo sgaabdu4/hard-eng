@@ -297,6 +297,12 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - With `--see`, a request that is still open after 3 seconds is not waited for, so a part of the page that needs its answer is measured without it.
 - An image, a frame or a socket that waits for its answer is not part of the wait for requests. An image is waited for by its element.
 - Two elements of one kind with the same fault, one that leaves the page and another one that comes, are taken for one element with other words.
+- No model looks at a screen. A screen that looks generic, odd or without a clear first thing to look at gets no finding; a person has to judge it.
+- A shared part is known by its element or role: header, navigation or footer. A site that builds them from plain `div` elements gets no finding when a page loses one. When a page has two of a kind, such as a menu in its header and one in its footer, the loss of one is not told.
+- A header, navigation or footer that stands inside `<main>` is not compared, so its loss is not told. When one moves into `<main>`, it is told as gone.
+- A shared part counts as shown when another element covers it. One that shows itself only after a person scrolls, or whose logo is a background picture or a sign of an icon font, counts as not shown. One that is cut away by a `polygon()`, by an `inset()` in pixels or by a `text-indent` counts as shown. A closed shadow root, plain text in a slot, and a fixed part inside an element with `translate` or `will-change` can count as gone although a person sees them.
+- A yes to a page without a shared part holds as long as its branch has that name. With `--base` and `--head` no app is known, so a yes for a page holds for each app of the project that has a page with that address.
+- When some screen cannot be measured, the lost shared parts of the others are told only by the next run.
 - A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start, for which the check waits up to two seconds. A picture from a `blob:` address counts by its size only.
 - An error text or object that holds a time, an id or a port is new in each run.
 - The browser tool keeps only the last messages. An error with more than about 1,000 messages after it is lost.

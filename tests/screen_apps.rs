@@ -806,6 +806,98 @@ fn one_app(app: &str, start: &str) -> String {
     )
 }
 
+impl Project {
+    fn told(&self, words: &[&str], input: &str) -> Result<String, Box<dyn Error>> {
+        let mut child = self
+            .program_in(&self.root, words)?
+            .env("CLAUDE_CODE_SESSION_ID", "s1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stdin = child.stdin.take().ok_or("stdin")?;
+        std::io::Write::write_all(&mut stdin, input.as_bytes())?;
+        drop(stdin);
+        let out = child.wait_with_output()?;
+        let text = String::from_utf8([out.stdout, out.stderr].concat())?;
+        assert!(out.status.success(), "{text}");
+        Ok(text)
+    }
+
+    /// Asks the question of a record and gives its id.
+    fn asks(&self, record: &str) -> Result<String, Box<dyn Error>> {
+        let told = self.told(&["ask"], record)?;
+        let (_, id) = told.split_once("(question ").ok_or("no question")?;
+        Ok(id.split_once(')').ok_or("no id")?.0.to_owned())
+    }
+
+    /// The person writes a message.
+    fn answers(&self, answer: &str) -> Tested {
+        let event = serde_json::json!({
+            "session_id": "s1", "prompt_id": "550e8400-e29b-41d4-a716-446655440000",
+            "transcript_path": self.root.join("none.jsonl"), "cwd": self.root,
+            "permission_mode": "default", "hook_event_name": "UserPromptSubmit", "prompt": answer,
+        });
+        let said = self.told(&["hook"], &event.to_string())?;
+        assert!(said.contains("stored the answer"), "{answer}: {said}");
+        Ok(())
+    }
+}
+
+/// #1475: the job says what `screen` left open, and a pass that rests on a yes ends with the yes.
+#[test]
+fn a_pass_with_a_yes_is_asked_again_and_a_bare_new_page_is_told() -> Tested {
+    let site = |footer: &str| {
+        page(
+            "<header><p>home</p></header><nav><p>menu</p></nav>",
+            &format!("a</main>{footer}"),
+        )
+    };
+    let whole = site("<footer><p>terms</p></footer>");
+    let entry = one_app(".", "server.ts");
+    let project = Project::new(
+        "sa-frame",
+        &[
+            ("hard-eng.json", &entry),
+            ("server.ts", SERVER),
+            ("index.html", &whole),
+            ("jobs.html", &whole),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[("team.html", &page("", "team"))])?;
+    let line = "not judged by screens: whether the new page /team.html lacks the shared header, navigation or footer";
+    for _ in 0..2 {
+        project.verify(&base, "a")?.says(0, &[line], &[]);
+    }
+
+    let base = project.head()?;
+    project.commit(&[("jobs.html", &site(""))])?;
+    project.started()?;
+    let lost = project.verify(&base, "a")?;
+    lost.says(1, &[], &["the footer is gone"]);
+    let words = ["--setting", "MARK", "--width", "390", "--closed"];
+    let told = project.run(&form(&base, &words))?;
+    let (_, record) = told.err.split_once("<<'ASK'\n").ok_or("no question")?;
+    let (record, _) = record.split_once("\nASK").ok_or("no end")?;
+    let id = project.asks(record)?;
+    project.answers("yes")?;
+    project
+        .verify(&base, "a")?
+        .says(0, &["1 passed here, 0 failed"], &[]);
+    project.answers(&format!("{id} 2"))?;
+    project
+        .verify(&base, "a")?
+        .says(1, &[], &["the person said no"]);
+    project.answers(&format!("{id} 1"))?;
+    project.verify(&base, "a")?.says(0, &[], &[]);
+    git(&project.root, &["checkout", "-q", "-b", "other"])?;
+    project
+        .verify(&base, "a")?
+        .says(1, &[], &["the footer is gone"]);
+    Ok(())
+}
+
 const BOX: &str = "<div class=box>c</div>";
 
 #[test]
@@ -1221,5 +1313,26 @@ fn a_long_run_keeps_no_ended_process_of_its_closed_browsers() -> Tested {
     assert!(child.wait()?.success());
     // All of its browsers leave 144. Those of the ones that close at this moment can be there.
     assert!(last <= 12, "{last} ended processes stay");
+    Ok(())
+}
+
+/// #1475: `/` of one app is another page than `/` of the next, so the question names the app.
+#[test]
+fn a_lost_part_of_one_app_is_asked_for_that_app() -> Tested {
+    let framed = page("", "home") + "<footer><p>terms</p></footer>";
+    let project = Project::new(
+        "sa-two",
+        &[
+            ("package.json", "{\"name\":\"t\",\"private\":true}\n"),
+            ("apps/web/server.ts", SERVER),
+            ("apps/web/index.html", &framed),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[("apps/web/index.html", &page("", "home"))])?;
+    let more = ["--app", "apps/web", "--route", "/", "--width", "390"];
+    let told = project.run(&form(&base, &more))?;
+    let asked = "This is the app in the folder apps/web. footer of / at 390 px";
+    told.says(1, &[], &["the footer is gone", asked]);
     Ok(())
 }

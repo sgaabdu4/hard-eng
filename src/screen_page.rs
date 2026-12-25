@@ -2,8 +2,8 @@ use crate::forms::{is_digest, is_name};
 use crate::screen::{CaptureFacts, Check, Fault, Finding, Part, Print, RequestKind};
 use crate::screen_moved::Shapes;
 use crate::tools::sha256_hex;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -481,6 +481,27 @@ struct EvalData {
     result: String,
 }
 
+/// A part that the pages of a site have in common. A page shows it when a person sees something in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Shared {
+    Header,
+    Nav,
+    Footer,
+}
+
+impl Shared {
+    pub(crate) const ALL: [Self; 3] = [Self::Header, Self::Nav, Self::Footer];
+
+    pub(crate) fn word(self) -> &'static str {
+        match self {
+            Shared::Header => "header",
+            Shared::Nav => "navigation",
+            Shared::Footer => "footer",
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct PageData {
@@ -491,6 +512,7 @@ struct PageData {
     is_blank: bool,
     look: String,
     parts: BTreeMap<String, PartData>,
+    shared: BTreeSet<Shared>,
     places: Vec<Option<PlaceData>>,
     overflow: Vec<OverflowData>,
     /// The content of each object that was thrown or logged as an error.
@@ -624,6 +646,7 @@ pub struct Capture {
     pub facts: CaptureFacts,
     /// The digest of all that the page shows, its own content included.
     pub look: String,
+    pub shared: BTreeSet<Shared>,
     /// The look when the last click of the state and each key after it do nothing.
     pub dead_look: Option<String>,
     /// The way from the page to each element with a finding, by `place_key`.
@@ -745,6 +768,7 @@ pub fn capture(
     Ok(Capture {
         facts,
         look,
+        shared: page.shared,
         dead_look: None,
         ways,
         shapes: page.elements,

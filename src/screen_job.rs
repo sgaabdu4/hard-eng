@@ -8,6 +8,7 @@ use crate::owed::Why;
 use crate::project::{FILE, Project, ScreenApp};
 use crate::record::Evidence;
 use crate::report::{Location, Outcome};
+use crate::screen_frame::LEFT_OUT;
 use crate::screen_owed::{self, Before};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
@@ -425,7 +426,9 @@ impl Due {
                 locations: places,
             }
         };
-        if let (Some((store, under)), Outcome::Pass) = (&kept, &outcome) {
+        // A yes counts on its branch and until a later no, and neither is in the key.
+        let has_yes = text.lines().any(|line| line.starts_with(LEFT_OUT));
+        if let (Some((store, under)), Outcome::Pass, false) = (&kept, &outcome, has_yes) {
             store.save_report(under, text.as_bytes())?;
         }
         Ok(Some((job(outcome), false)))

@@ -5,6 +5,7 @@ use crate::screen::{
     is_route, judge,
 };
 use crate::screen_browser::NoBrowser;
+use crate::screen_frame::{self, LEFT_OUT, Lost, Seen};
 use crate::screen_moved::{Shapes, moved};
 use crate::screen_page::{
     self, AUDIT_TAGS, Answers, Asked, Audit, AuditParts, BLOCK_SCRIPT, Capture, LAST_TRY_SCRIPT,
@@ -546,7 +547,7 @@ impl fmt::Display for NotMeasured {
     }
 }
 
-fn screen_text(route: &str, state: Option<&str>, width: u32) -> String {
+pub(crate) fn screen_text(route: &str, state: Option<&str>, width: u32) -> String {
     match state {
         Some(state) => format!("{route} in state {state} at {width} px"),
         None => format!("{route} at {width} px"),
@@ -1022,6 +1023,10 @@ pub struct Outcome {
     moved: BTreeMap<Place, Vec<String>>,
     /// Each screen of the head that looks the same while its data waits and after it failed.
     pub no_error_view: Vec<Place>,
+    /// Each shared part of the site that a page of the head does not show, although it should.
+    pub lost: Vec<Lost>,
+    /// The new pages whose shared parts are not judged, for lack of pages beside them.
+    pub uncompared: Vec<String>,
 }
 
 impl Outcome {
@@ -1099,6 +1104,7 @@ struct Taken {
     looks: BTreeMap<Place, String>,
     shapes: BTreeMap<Place, Shapes>,
     no_error_view: Vec<Place>,
+    shared: Seen,
     measured: usize,
     stored: usize,
 }
@@ -1112,6 +1118,7 @@ impl Taken {
         }
         let place = (facts.route.clone(), facts.state.clone(), facts.width);
         self.shapes.insert(place.clone(), capture.shapes);
+        self.shared.insert(place.clone(), capture.shared);
         self.looks.insert(place, capture.look);
         self.found.push(facts);
     }
@@ -1186,6 +1193,8 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         moved,
         no_error_view: head.no_error_view,
         changed,
+        lost: screen_frame::lost(&base.shared, &head.shared),
+        uncompared: screen_frame::uncompared(&base.shared, &head.shared),
     })
 }
 
@@ -1828,7 +1837,11 @@ pub fn command(words: &[&str]) -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    measured(plan, None, None)
+    let project = screen_frame::Project {
+        root: ".".into(),
+        app: None,
+    };
+    measured(plan, None, &project)
 }
 
 /// The browser of a run with no `--browser`, where the pinned one is installed.
@@ -1845,8 +1858,12 @@ pub(crate) fn tool_ready() -> Result<(), tools::ToolsError> {
     installed.path(&store).map(drop)
 }
 
-/// Runs a plan and prints its report. `heading` is the first line of a report that has one. With the project of the apps, the memory booking gives as many browsers as there is room for, from what earlier runs used.
-pub(crate) fn measured(mut plan: Plan, heading: Option<&str>, root: Option<&Path>) -> ExitCode {
+/// Runs a plan and prints its report. `heading` is the first line of a report that has one. `project` is the one whose person answers. When its app was started by this program, the memory booking gives as many browsers as there is room for, from what earlier runs used.
+pub(crate) fn measured(
+    mut plan: Plan,
+    heading: Option<&str>,
+    project: &screen_frame::Project,
+) -> ExitCode {
     // The browser starts from the folder of the tool, so its path must not depend on the present folder.
     plan.browser = plan
         .browser
@@ -1883,10 +1900,10 @@ pub(crate) fn measured(mut plan: Plan, heading: Option<&str>, root: Option<&Path
             return ExitCode::FAILURE;
         }
     };
-    let ran = match root {
+    let ran = match &project.app {
         None => Ok(run(&plan, &tool, kept.as_ref())),
-        Some(root) => hold_daemons().and_then(|()| {
-            booking::run(root, BROWSERS, [""; 0], |lease| {
+        Some(_) => hold_daemons().and_then(|()| {
+            booking::run(&project.root, BROWSERS, [""; 0], |lease| {
                 let count = usize::try_from(lease.workers).unwrap_or(1);
                 Ok(run(&plan.clone().at_once(count), &tool, kept.as_ref()))
             })
@@ -1907,7 +1924,7 @@ pub(crate) fn measured(mut plan: Plan, heading: Option<&str>, root: Option<&Path
         println!("{heading}");
     }
     match ran {
-        Ok(outcome) => report(&plan, &outcome),
+        Ok(outcome) => report(&plan, &outcome, project),
         Err(stopped) => {
             for line in stopped.lines() {
                 eprintln!("hard-eng: {line}");
@@ -1922,7 +1939,7 @@ pub(crate) fn measured(mut plan: Plan, heading: Option<&str>, root: Option<&Path
     }
 }
 
-fn report(plan: &Plan, outcome: &Outcome) -> ExitCode {
+fn report(plan: &Plan, outcome: &Outcome, project: &screen_frame::Project) -> ExitCode {
     for one in &outcome.alone {
         println!("not compared with its own screen: {one}");
     }
@@ -1967,16 +1984,25 @@ fn report(plan: &Plan, outcome: &Outcome) -> ExitCode {
     if outcome.changed.is_empty() {
         println!("each screen looks the same as at the base");
     }
+    for route in &outcome.uncompared {
+        println!(
+            "screen: not judged: whether the new page {route} lacks the shared header, navigation or footer; to judge it, add --route for two pages of its section that the base has"
+        );
+    }
+    let frame = screen_frame::report(project, &outcome.lost);
+    for line in &frame.allowed {
+        println!("{LEFT_OUT}{line}");
+    }
     let old = outcome.judged.old_findings().len();
     let counts = format!(
         "{} screens measured now, {} taken from the store",
         outcome.measured, outcome.stored
     );
-    if !outcome.judged.blocks() {
+    let new = [outcome.new_lines(), frame.new].concat();
+    if new.is_empty() {
         println!("screen: {counts}, no new fault, {old} old");
         return ExitCode::SUCCESS;
     }
-    let new = outcome.new_lines();
     for line in &new {
         eprintln!("new: {line}");
     }
@@ -1984,6 +2010,9 @@ fn report(plan: &Plan, outcome: &Outcome) -> ExitCode {
         "screen: {counts}, {} new faults, {old} old. Fix each new fault.",
         new.len()
     );
+    if let Some(step) = frame.step {
+        eprintln!("{step}");
+    }
     ExitCode::FAILURE
 }
 

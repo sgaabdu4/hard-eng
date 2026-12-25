@@ -2,6 +2,7 @@ use crate::apps::{self, Config, Ready};
 use crate::booking::Hashing;
 use crate::git;
 use crate::screen::is_route;
+use crate::screen_frame::Project;
 use crate::screen_owed::{self, Owed};
 use crate::screen_run::{self, Plan};
 use crate::work::{CheckError, Tool, io};
@@ -482,6 +483,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
         .root
         .canonicalize()
         .unwrap_or_else(|_| config.root.clone());
+    let app = config.app.clone();
     let added: Vec<String> = asked.routes.into_keys().collect();
     let ended = bun().map_err(CheckError).and_then(|bun| {
         config.run(&bun, |ready: Ready| {
@@ -495,8 +497,12 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
                     "the commits changed while the apps were started, so the pages were chosen for others. Next step: run the same command again".into(),
                 ));
             }
+            let project = Project {
+                root,
+                app: Some(app),
+            };
             let mut measuring = Measuring(Some(std::thread::spawn(move || {
-                screen_run::measured(plan, Some(&heading), Some(&root))
+                screen_run::measured(plan, Some(&heading), &project)
             })));
             Ok(move || Ok(measuring.ended()))
         })

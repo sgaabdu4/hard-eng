@@ -235,6 +235,98 @@
     return box.width > 0 && box.height > 0 && (element.matches(CONTENT) || ownText(element) !== "");
   };
 
+  /** What cuts an element off by its style alone: nothing of it is painted. */
+  const isErased = (style) => {
+    const [, inset] = /^inset\(([^)]*)\)/.exec(style.clipPath) ?? [];
+    const sides = inset?.split(" round ")[0].split(" ").map((side) => (side.endsWith("%") ? parseFloat(side) : 0)) ?? [];
+    const [top = 0, right = top, bottom = top, left = right] = sides;
+    const isCutToNothing = top + bottom >= 100 || right + left >= 100 || /^circle\(0(px|%)?[ )]/.test(style.clipPath);
+    return isCutToNothing || /\bopacity\(0\)/.test(style.filter);
+  };
+  const root = document.scrollingElement ?? document.documentElement;
+  const cuts = (overflow) => overflow === "hidden" || overflow === "clip";
+  const isPageCut = [document.documentElement, document.body].some((one) => one && cuts(getComputedStyle(one).overflowX));
+  const WHOLE_PAGE = {
+    left: -scrollX,
+    top: -scrollY,
+    right: (isPageCut ? pageWidth : Math.max(root.scrollWidth, pageWidth)) - scrollX,
+    bottom: Math.max(root.scrollHeight, innerHeight) - scrollY,
+  };
+  const SCREEN = { left: 0, top: 0, right: pageWidth, bottom: innerHeight };
+  const within = (box, edge) => ({
+    left: Math.max(box.left, edge.left),
+    top: Math.max(box.top, edge.top),
+    right: Math.min(box.right, edge.right),
+    bottom: Math.min(box.bottom, edge.bottom),
+  });
+  /** The page scrolls in place of its body, unless both elements cut or scroll: then the body is a box of its own. */
+  const isBox = (style) => style.overflowX !== "visible" || style.overflowY !== "visible";
+  const isBodyABox = isBox(getComputedStyle(document.documentElement));
+  /** How far a person can scroll back to what lies before the start of a box, also in one that begins at its end. */
+  const wayBack = (at, style) => {
+    const isTurned = [style.flexDirection === "row-reverse" || style.direction === "rtl", style.flexDirection === "column-reverse"];
+    return {
+      x: cuts(style.overflowX) ? 0 : at.scrollLeft + (isTurned[0] ? at.scrollWidth - at.clientWidth : 0),
+      y: cuts(style.overflowY) ? 0 : at.scrollTop + (isTurned[1] ? at.scrollHeight - at.clientHeight : 0),
+    };
+  };
+  /** Whether a person can bring some of the element into view: it is on the page, and no box around it cuts all of it off. */
+  const isInView = (element) => {
+    let box = element.getBoundingClientRect();
+    let position = "static";
+    for (let at = element; at; at = at.assignedSlot ?? above(at)) {
+      const style = getComputedStyle(at);
+      if (isErased(style)) return false;
+      if (at === element) {
+        position = style.position;
+        continue;
+      }
+      if ((at === document.body && !isBodyABox) || at === document.documentElement) continue;
+      const isHolder = [style.transform, style.filter, style.perspective].some((value) => value !== "none");
+      const isPassed = position === "fixed" || (position === "absolute" && style.position === "static");
+      if (isPassed && !isHolder) continue;
+      position = style.position;
+      if (!isBox(style) || style.display === "inline") continue;
+      const outer = at.getBoundingClientRect();
+      const edge = { left: outer.left + at.clientLeft, top: outer.top + at.clientTop };
+      edge.right = edge.left + at.clientWidth;
+      edge.bottom = edge.top + at.clientHeight;
+      // A person can scroll to what lies past the end of a box that scrolls.
+      if (!cuts(style.overflowX) && box.left >= edge.right) box = { left: edge.left, right: edge.right, top: box.top, bottom: box.bottom };
+      if (!cuts(style.overflowY) && box.top >= edge.bottom) box = { left: box.left, right: box.right, top: edge.top, bottom: edge.bottom };
+      const back = wayBack(at, style);
+      if (box.right <= edge.left && box.right + back.x > edge.left) box = { left: edge.left, right: edge.right, top: box.top, bottom: box.bottom };
+      if (box.bottom <= edge.top && box.bottom + back.y > edge.top) box = { left: box.left, right: box.right, top: edge.top, bottom: edge.bottom };
+      box = within(box, edge);
+    }
+    const seen = within(box, position === "fixed" ? SCREEN : WHOLE_PAGE);
+    return seen.right - seen.left > 1 && seen.bottom - seen.top > 1;
+  };
+
+  /** A header or footer of an article or a section is content of the page and no part of the site. */
+  const sharedKind = (element) => {
+    const kind = kindOf(element);
+    if (!["header", "nav", "footer"].includes(kind)) return null;
+    const owners = kind === "nav" ? "article" : "article, section, aside";
+    for (let at = above(element); at && !element.hasAttribute("role"); at = above(at)) {
+      if (at.matches(owners)) return null;
+    }
+    return kind;
+  };
+  const shared = new Set();
+  const isInSharedPart = (element) => {
+    for (let at = element; at; at = at.assignedSlot ?? above(at)) {
+      if (sharedKind(at)) return true;
+    }
+    return false;
+  };
+  for (const element of everyElement.filter((one) => isInSharedPart(one) && isContent(one) && isInView(one))) {
+    for (let at = element; at; at = at.assignedSlot ?? above(at)) {
+      const kind = sharedKind(at);
+      if (kind) shared.add(kind);
+    }
+  }
+
   const visit = performance.getEntriesByType("navigation")[0];
   return JSON.stringify({
     status: visit?.responseStatus ?? 0,
@@ -244,6 +336,7 @@
     isBlank: !everyElement.some(isContent),
     look: await digestOf(everyElement.filter(isShown)),
     parts: partFacts,
+    shared: [...shared].sort(),
     places: targets.map(place),
     overflow,
     objects: window[Symbol.for("hard-eng")]?.objects ?? [],

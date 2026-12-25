@@ -30,7 +30,7 @@ fn counted_report(violations: &[Value], incomplete: &[Value], passes: usize) -> 
 
 fn page(change: impl Fn(&mut Value)) -> String {
     let mut page = json!({
-        "status": 200, "origin": ORIGIN, "path": "/a", "width": 390, "isBlank": false, "look": "d".repeat(64),
+        "status": 200, "origin": ORIGIN, "path": "/a", "width": 390, "isBlank": false, "look": "d".repeat(64), "shared": ["footer"],
         "parts": {
             "page": {"print": "ownContent", "elements": ["body-1"]},
             "footer": {"print": {"digest": "e".repeat(64)}, "elements": ["a-1", "a-2"]},
