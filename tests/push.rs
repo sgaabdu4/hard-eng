@@ -1890,6 +1890,8 @@ fn a_file_that_only_a_filter_of_the_person_changes_stops_no_push() -> Fine {
         true,
         &["stored pass"],
     );
+    // Git compares whole seconds, so only a file that was written later is surely read again.
+    write(&project.root, "logo.png", "the picture itself\n")?;
     has(&project.push("feature")?, false, &["differs from HEAD"]);
     write(
         &project.root,
