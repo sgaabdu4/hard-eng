@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "The whole check on GitHub answers sooner, because its tests run in 16 parts side by side.",
+  "scope": "The number of parts of the gate on the host, and the table of test times that makes them even. No test is left out, and the gate on one machine stays.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "each-test-once",
+      "text": "The parts together run every test one time, also with 16 parts and with a new test file.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_parts_together_run_every_test_one_time_also_of_a_new_file"
+      }
+    },
+    {
+      "id": "host-runs-all-parts",
+      "text": "The workflow starts each of the 16 parts, and the job gate needs all of them.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_gate_job_needs_every_part_and_the_parts_are_all_of_them"
+      }
+    },
+    {
+      "id": "even-parts",
+      "text": "By the measured times no part has much more work than another, unless one file alone is that long.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/gate.rs",
+        "test": "the_work_of_the_parts_is_even"
+      }
+    }
+  ]
+}
