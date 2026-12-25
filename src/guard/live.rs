@@ -598,7 +598,9 @@ impl Live {
             }
         } else {
             match script {
-                Some("-") | None if !call.files.is_empty() => self.given(call),
+                Some("-") | None if !(call.files.is_empty() && call.poured.is_empty()) => {
+                    self.given(call);
+                }
                 Some("-") => self.add(Script::Inline),
                 Some("eval" | "repl") if name == "deno" => self.add(Script::Inline),
                 Some("task") if name == "deno" => {
@@ -633,7 +635,8 @@ impl Live {
     }
 
     fn given(&mut self, call: &Call) {
-        let files = call.files.iter().map(|word| &*word.text);
+        let files = call.files.iter().chain(call.poured.iter());
+        let files = files.map(|word| &*word.text);
         let files = files.filter(|path| !path.starts_with("/dev/"));
         files.for_each(|path| self.file(path));
     }
@@ -794,7 +797,7 @@ fn packaged(
                 for call in &reading.calls {
                     let mut call = call.clone();
                     call.piped = reading.piped(call.at);
-                    call.files.extend(reading.poured(call.at));
+                    call.poured = reading.poured(call.at);
                     inner.see(&call);
                     texts.append(&mut inner.texts);
                 }

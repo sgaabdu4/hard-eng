@@ -1,8 +1,10 @@
+use super::braces::{self, Sign};
 use super::program;
 use ast_grep_core::tree_sitter::StrDoc;
 use ast_grep_language::SupportLang;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
+use std::ops::{Deref, Range};
 use std::rc::Rc;
 use tree_sitter::Node;
 
@@ -78,6 +80,14 @@ impl Word {
         }
     }
 
+    /// One word of both, as the shell reads them without a space.
+    pub(super) fn followed_by(&self, next: &Word) -> Word {
+        let mut word = self.clone();
+        word.add(next.clone());
+        word.source.push_str(&next.source);
+        word
+    }
+
     pub(super) fn is_known(&self) -> bool {
         !self.text.contains(RUN_TIME)
     }
@@ -87,15 +97,57 @@ impl Word {
     }
 }
 
+/// The first items of a list that the later commands of a pipe share, because a copy for each costs the square of its length.
+#[derive(Debug, Clone)]
+pub(super) struct Shared<T> {
+    all: Rc<[T]>,
+    count: usize,
+}
+
+impl<T> Default for Shared<T> {
+    fn default() -> Self {
+        Vec::new().into()
+    }
+}
+
+impl<T> From<Vec<T>> for Shared<T> {
+    fn from(all: Vec<T>) -> Self {
+        Shared {
+            count: all.len(),
+            all: all.into(),
+        }
+    }
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = [T];
+
+    fn deref(&self) -> &[T] {
+        self.all.get(..self.count).unwrap_or_default()
+    }
+}
+
+/// What the commands of one pipe give, each item with the place of its command.
+#[derive(Debug)]
+struct Given<T> {
+    places: Vec<usize>,
+    all: Rc<[T]>,
+}
+
+/// By the start of a pipe.
+type ByPipe<T> = RefCell<HashMap<usize, Given<T>>>;
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct Call {
     pub assignments: Vec<Word>,
     pub words: Vec<Word>,
     pub input: Vec<Word>,
     /// The words of each `echo` or `printf` that gives it a text through a pipe.
-    pub piped: Rc<[Vec<Word>]>,
-    /// The files that it reads through `<` or from `cat`.
+    pub piped: Shared<Vec<Word>>,
+    /// The files that it reads through `<`.
     pub files: Vec<Word>,
+    /// The files that it reads from `cat`.
+    pub poured: Shared<Word>,
     pub at: usize,
     /// Where the part ends that the shell reaches only when this `cd` has run.
     pub until: usize,
@@ -171,6 +223,8 @@ pub(super) struct Reading {
     pub locals: Vec<(Range<usize>, String)>,
     /// The declarations that write variables out, such as `export -p`.
     pub listings: Vec<Vec<Word>>,
+    printed: ByPipe<Vec<Word>>,
+    shown: ByPipe<Word>,
 }
 
 impl Reading {
@@ -181,35 +235,96 @@ impl Reading {
     }
 
     /// The words that `echo` or `printf` gives the program at a place through a pipe.
-    pub(super) fn piped(&self, at: usize) -> Rc<[Vec<Word>]> {
-        let given = self.before(at, &["echo", "printf"]);
-        given.map(|(words, _)| words.to_vec()).collect()
+    pub(super) fn piped(&self, at: usize) -> Shared<Vec<Word>> {
+        self.given_by_pipe(
+            at,
+            &self.printed,
+            &["echo", "printf", "cat"],
+            |words, call| {
+                let is_cat = call.words.iter().any(|word| program(&word.text) == "cat");
+                let given = if is_cat { &call.input } else { words };
+                Some(given.to_vec())
+                    .filter(|given| !given.is_empty())
+                    .into_iter()
+                    .collect()
+            },
+        )
     }
 
     /// The files that `cat` gives the program at a place through a pipe.
-    pub(super) fn poured(&self, at: usize) -> Vec<Word> {
-        let given = self.before(at, &["cat"]);
-        let named = |word: &&Word| !word.text.starts_with('-');
-        given
-            .flat_map(|(words, files)| words.iter().filter(named).chain(files))
-            .cloned()
-            .collect()
+    pub(super) fn poured(&self, at: usize) -> Shared<Word> {
+        self.given_by_pipe(at, &self.shown, &["cat"], |words, call| {
+            let named = |word: &&Word| !word.text.starts_with('-');
+            words
+                .iter()
+                .filter(named)
+                .chain(&call.files)
+                .cloned()
+                .collect()
+        })
     }
 
-    fn before(&self, at: usize, names: &[&str]) -> impl Iterator<Item = (&[Word], &[Word])> {
-        let pipes = self
-            .pipes
-            .iter()
-            .filter(move |(_, part)| part.contains(&at));
-        pipes.flat_map(move |(before, _)| {
-            self.calls.iter().filter_map(move |call| {
+    fn given_by_pipe<T: Clone>(
+        &self,
+        at: usize,
+        by_pipe: &ByPipe<T>,
+        names: &[&str],
+        take: fn(&[Word], &Call) -> Vec<T>,
+    ) -> Shared<T> {
+        let collect = |range: &Range<usize>| {
+            let mut found = Vec::new();
+            for call in self.calls.iter().filter(|call| range.contains(&call.at)) {
                 let is_own = |word: &&Word| program(&word.text) == "command";
                 let own = call.words.iter().take_while(is_own).count();
-                let (first, words) = call.words.get(own..)?.split_first()?;
-                let is_given = before.contains(&call.at) && names.contains(&program(&first.text));
-                is_given.then_some((words, &*call.files))
-            })
-        })
+                let words = call.words.get(own..).and_then(<[Word]>::split_first);
+                let words = words.filter(|(first, _)| names.contains(&program(&first.text)));
+                let taken = words.map(|(_, words)| take(words, call));
+                found.extend(taken.into_iter().flatten().map(|one| (call.at, one)));
+            }
+            found.sort_by_key(|(at, _)| *at);
+            found
+        };
+        let mut pipes = self.pipes.iter().filter(|(_, part)| part.contains(&at));
+        let Some((before, _)) = pipes.next() else {
+            return Shared::default();
+        };
+        let others: Vec<_> = pipes.collect();
+        if !others.is_empty() {
+            let all = std::iter::once(before).chain(others.into_iter().map(|(before, _)| before));
+            let all = all.flat_map(collect).map(|(_, one)| one);
+            return all.collect::<Vec<T>>().into();
+        }
+        let mut by_pipe = by_pipe.borrow_mut();
+        let given = by_pipe.entry(before.start).or_insert_with(|| {
+            let same = self.pipes.iter().map(|(before, _)| before);
+            let ends = same.filter(|one| one.start == before.start);
+            let end = ends.map(|one| one.end).max().unwrap_or(before.end);
+            let (places, all): (Vec<_>, Vec<_>) = collect(&(before.start..end)).into_iter().unzip();
+            Given {
+                places,
+                all: all.into(),
+            }
+        });
+        Shared {
+            all: Rc::clone(&given.all),
+            count: given.places.partition_point(|place| *place < before.end),
+        }
+    }
+
+    /// The shells that can read what the command at a place gives through a pipe.
+    pub(super) fn shells_after(&self, at: usize, shells: &[&str]) -> Vec<&Call> {
+        let is_shell = |call: &&Call| {
+            let first = call.words.first();
+            first.is_some_and(|first| shells.contains(&program(&first.text)))
+        };
+        let shells: Vec<_> = self.calls.iter().filter(is_shell).collect();
+        if shells.is_empty() {
+            return shells;
+        }
+        let parts = self.pipes.iter().filter(|(before, _)| before.contains(&at));
+        let parts: Vec<_> = parts.map(|(_, part)| part).collect();
+        let is_after = |call: &&Call| parts.iter().any(|part| part.contains(&call.at));
+        shells.into_iter().filter(is_after).collect()
     }
 
     pub(super) fn is_function(&self, name: &str) -> bool {
@@ -250,14 +365,136 @@ fn readable(source: &str) -> String {
     text
 }
 
+/// The text with each word in one piece that a backslash splits over two lines, when there is one.
+/// The grammar keeps the halves.
+pub(super) fn joined(source: &str) -> Option<String> {
+    let mut text = String::new();
+    let mut lines = source.split_inclusive('\n').peekable();
+    let mut is_changed = false;
+    while let Some(line) = lines.next() {
+        let start = line.strip_suffix("\\\n");
+        // Two backslashes stand for one, and join nothing.
+        let signs = |start: &str| start.len() - start.trim_end_matches('\\').len();
+        let is_open = |start: &&str| {
+            !start.is_empty() && !start.ends_with([' ', '\t']) && signs(start) % 2 == 0
+        };
+        let goes_on = |next: &&str| !next.starts_with([' ', '\t', '\n']);
+        match start
+            .filter(is_open)
+            .filter(|_| lines.peek().is_some_and(goes_on))
+        {
+            Some(start) => {
+                text.push_str(start);
+                is_changed = true;
+            }
+            None => text.push_str(line),
+        }
+    }
+    is_changed.then_some(text)
+}
+
+/// The text with each name in braces, when the grammar tears a word such as `$a/$b/c` in two at a bare sign.
+/// It keeps a word with braces whole.
+pub(super) fn whole(source: &str) -> Option<String> {
+    if source.matches('$').count() < 2 {
+        return None;
+    }
+    let doc = StrDoc::try_new(source, SupportLang::Bash).ok()?;
+    // To ask a node for the one above it costs a walk from the root.
+    let mut open = vec![(doc.tree.root_node(), "")];
+    let mut names = Vec::new();
+    let mut is_torn = false;
+    while let Some((node, above)) = open.pop() {
+        let from = node.end_byte();
+        match node.kind() {
+            "$" if above == "concatenation" => {
+                let length = name_length(source.get(from..)?);
+                is_torn |= length > 0;
+                names.extend((length > 0).then(|| from..from + length));
+            }
+            "simple_expansion" if above == "concatenation" => {
+                names.push(node.start_byte() + 1..from);
+            }
+            _ => {}
+        }
+        open.extend(children(node).into_iter().map(|next| (next, node.kind())));
+    }
+    names.sort_by_key(|name| name.start);
+    let mut text = String::new();
+    let mut at = 0;
+    for name in names {
+        let before = source.get(at..name.start)?;
+        at = name.end;
+        text.extend([before, "{", source.get(name)?, "}"]);
+    }
+    text.push_str(source.get(at..)?);
+    is_torn.then_some(text)
+}
+
+/// How many bytes at the start of a text are the name of a variable.
+fn name_length(text: &str) -> usize {
+    let is_part = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    if text.starts_with(|c: char| c.is_ascii_digit()) {
+        return 1;
+    }
+    text.find(|c| !is_part(c)).unwrap_or(text.len())
+}
+
+/// Where a text of the form `$'...'` ends, when its first byte stands at `from`.
+fn ansi_end(source: &str, from: usize) -> Option<usize> {
+    let mut signs = source.get(from..)?.char_indices().skip(2);
+    while let Some((at, sign)) = signs.next() {
+        match sign {
+            '\\' => {
+                signs.next();
+            }
+            '\'' => return Some(from + at + 1),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The first text of the form `$'...'` that the grammar reads past its end, as the shell reads it.
+/// The grammar takes the last sign of `$'\\'` for one of the text.
+fn past_its_end(doc: &StrDoc<SupportLang>, source: &str) -> Option<Range<usize>> {
+    let mut open = vec![doc.tree.root_node()];
+    while let Some(node) = open.pop() {
+        if node.kind() == "ansi_c_string"
+            && let Some(end) = ansi_end(source, node.start_byte())
+            && end < node.end_byte()
+        {
+            return Some(node.start_byte()..end);
+        }
+        open.extend(children(node).into_iter().rev());
+    }
+    None
+}
+
+/// The most texts of the form `$'...'` that are written in another way for the grammar.
+const MOST_REWRITTEN: usize = 100;
+
 pub(super) fn read(source: &str) -> Result<Reading, String> {
-    let source = readable(source);
+    let mut source = readable(source);
+    let mut doc = StrDoc::try_new(&source, SupportLang::Bash)?;
+    let may_be_misread = source.contains("$'") && source.contains("\\\\'");
+    let mut rounds = 0;
+    while may_be_misread && let Some(range) = past_its_end(&doc, &source) {
+        if rounds == MOST_REWRITTEN {
+            return Err("it holds too many texts of the form $'...'".into());
+        }
+        rounds += 1;
+        let text = source.get(range.clone()).unwrap_or_default();
+        let text = text.replace("\\\\", "\\x5c");
+        source.replace_range(range, &text);
+        doc = StrDoc::try_new(&source, SupportLang::Bash)?;
+    }
     let source = source.as_str();
-    let doc = StrDoc::try_new(source, SupportLang::Bash)?;
     let mut reader = Reader {
         source,
         reading: Reading::default(),
         added: HashMap::new(),
+        left: Cell::new(Some(braces::MOST_WORDS)),
     };
     let mut open = vec![doc.tree.root_node()];
     let mut nodes = Vec::new();
@@ -272,6 +509,9 @@ pub(super) fn read(source: &str) -> Result<Reading, String> {
         open.get_mut(from..).unwrap_or_default().reverse();
     }
     nodes.into_iter().for_each(|node| reader.visit(node));
+    if reader.left.get().is_none() {
+        return Err("its lists in braces make too many words".into());
+    }
     Ok(reader.reading)
 }
 
@@ -355,6 +595,8 @@ struct Reader<'s> {
     source: &'s str,
     reading: Reading,
     added: HashMap<usize, Call>,
+    /// How many words the lists in braces may still make; none after more than that.
+    left: Cell<Option<usize>>,
 }
 
 impl Reader<'_> {
@@ -396,8 +638,14 @@ impl Reader<'_> {
                 let is_list = node.child(0).is_some_and(|word| word.kind() == "for")
                     && parts.iter().any(|part| part.kind() == "in");
                 parts.retain(|part| LITERALS.contains(&part.kind()));
-                let values = parts.into_iter().map(|part| {
-                    let word = self.word(part);
+                let values = parts.into_iter().flat_map(|part| {
+                    let words = self.words(part);
+                    let is_list = words.len() != 1;
+                    words
+                        .into_iter()
+                        .chain(is_list.then(|| Word::plain(RUN_TEXT)))
+                });
+                let values = values.map(|word| {
                     let is_plain = !word.text.contains(['*', '?', '[', '{', RUN_TIME]);
                     let text = if is_plain { &word.text } else { RUN_TEXT };
                     word.with(text.to_owned())
@@ -511,7 +759,17 @@ impl Reader<'_> {
                     }
                 }
             }
-            "heredoc_redirect" => self.backticks(node),
+            "heredoc_redirect" => {
+                self.backticks(node);
+                // The grammar puts the rest of a pipe behind `<<EOF` into the redirect.
+                let rest = children(node).into_iter();
+                let rest = rest.filter(|part| part.kind() == "pipeline");
+                let from = node
+                    .parent()
+                    .map_or(node.start_byte(), |all| all.start_byte());
+                let pipes = rest.map(|part| (from..part.start_byte(), part.byte_range()));
+                self.reading.pipes.extend(pipes);
+            }
             _ if node.is_error() => self.unread(node),
             _ => {}
         }
@@ -628,8 +886,12 @@ impl Reader<'_> {
                 _ => {
                     // The grammar makes two words of `$a:$b-$c`.
                     let last = call.words.pop_if(|_| is_torn_off);
-                    let whole = last.map(|last| last.with(format!("{}{RUN_TIME}", last.text)));
-                    call.words.push(whole.unwrap_or_else(|| self.word(part)));
+                    // The grammar keeps the sign of `$"text"` apart.
+                    let last = last.filter(|last| last.source != "$" || part.kind() != "string");
+                    match last.map(|last| last.with(format!("{}{RUN_TIME}", last.text))) {
+                        Some(whole) => call.words.push(whole),
+                        None => call.words.extend(self.words(part)),
+                    }
                 }
             }
         }
@@ -741,12 +1003,12 @@ impl Reader<'_> {
                 "heredoc_body" => call.input.push(self.word(part)),
                 kind if !LITERALS.contains(&kind) => {}
                 _ if node.kind() == "herestring_redirect" => call.input.push(self.word(part)),
-                _ if node.kind() == "heredoc_redirect" => call.words.push(self.word(part)),
+                _ if node.kind() == "heredoc_redirect" => call.words.extend(self.words(part)),
                 _ => {
                     targets += 1;
                     let word = self.word(part);
                     if targets > 1 {
-                        call.words.push(word);
+                        call.words.extend(self.words(part));
                     } else if is_output {
                         self.reading.writes.push(Call {
                             words: vec![Word::plain("tee"), word],
@@ -775,8 +1037,8 @@ impl Reader<'_> {
         for part in children(node) {
             self.loose(at, part.start_byte());
             if LITERALS.contains(&part.kind()) {
-                let word = self.word(part).text;
-                self.reading.unread.push(word);
+                let words = self.words(part).into_iter().map(|word| word.text);
+                self.reading.unread.extend(words);
             }
             at = part.end_byte();
         }
@@ -837,7 +1099,54 @@ impl Reader<'_> {
         self.source.get(from..to).unwrap_or_default()
     }
 
+    /// The words that the shell makes of one word, by its lists in braces.
+    fn words(&self, node: Node<'_>) -> Vec<Word> {
+        let inner = Some(node).filter(|node| node.kind() == "command_name");
+        let whole = inner.and_then(|name| name.child(0)).unwrap_or(node);
+        if whole.kind() != "concatenation" {
+            return vec![self.word(node)];
+        }
+        let mut signs = Vec::new();
+        let from = node.start_byte();
+        // At the start of a command the grammar keeps the first brace apart.
+        if inner.is_some() && from > 0 && self.slice(from - 1, from) == "{" {
+            signs.push(Sign::Open);
+        }
+        for part in children(whole) {
+            match (part.kind(), self.slice(part.start_byte(), part.end_byte())) {
+                ("word", "{") => signs.push(Sign::Open),
+                ("word", "}") => signs.push(Sign::Close),
+                ("word", source) => {
+                    for (at, piece) in at_commas(source).into_iter().enumerate() {
+                        signs.extend((at > 0).then_some(Sign::Comma));
+                        let word = Word {
+                            text: unescaped(piece, None),
+                            ..Word::plain(piece)
+                        };
+                        signs.extend((!piece.is_empty()).then_some(Sign::Piece(word)));
+                    }
+                }
+                _ => signs.push(Sign::Piece(self.word(part))),
+            }
+        }
+        let has = |sign: fn(&Sign) -> bool| signs.iter().any(sign);
+        if !has(|sign| matches!(sign, Sign::Open)) || !has(|sign| matches!(sign, Sign::Comma)) {
+            return vec![self.word(node)];
+        }
+        let left = self.left.get().unwrap_or_default();
+        let made = braces::words(&signs, left);
+        let made_now = made.as_ref().map(Vec::len);
+        self.left
+            .set(made_now.and_then(|count| left.checked_sub(count)));
+        made.unwrap_or_default()
+    }
+
     fn word(&self, node: Node<'_>) -> Word {
+        self.word_in("", node)
+    }
+
+    /// The word of a node inside another one of this kind.
+    fn word_in(&self, above: &str, node: Node<'_>) -> Word {
         let source = self.slice(node.start_byte(), node.end_byte());
         let mut word = match node.kind() {
             "word" | "variable_name" | "subscript" => Word::plain(&unescaped(source, None)),
@@ -846,7 +1155,7 @@ impl Reader<'_> {
             "string" => self.joined(node, Some("\"$`\\")),
             "heredoc_body" => self.joined(node, Some("$`\\")),
             "translated_string" | "command_name" | "concatenation" => self.joined(node, None),
-            "simple_expansion" | "expansion" => self.variable(node, source),
+            "simple_expansion" | "expansion" => variable(above, source),
             "number" if node.child_count() == 0 => Word::plain(source),
             "command_substitution"
             | "process_substitution"
@@ -858,20 +1167,6 @@ impl Reader<'_> {
             _ => Word::plain(source),
         };
         word.source = source.to_owned();
-        word
-    }
-
-    fn variable(&self, node: Node<'_>, source: &str) -> Word {
-        let mut word = Word::plain(&RUN_TIME.to_string());
-        let name = source.strip_prefix('$').unwrap_or_default();
-        let name = within(name, "{", "}");
-        if name == "@" || name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-            let above = node.parent().map_or("", |above| above.kind());
-            word.parts.push(Part::Variable {
-                name: name.to_owned(),
-                quoted: matches!(above, "string" | "heredoc_body"),
-            });
-        }
         word
     }
 
@@ -891,12 +1186,39 @@ impl Reader<'_> {
                 "\"" => {}
                 "$" if node.kind() == "translated_string" => {}
                 "string_content" | "heredoc_content" => plain(part.start_byte(), at, &mut word),
-                _ => word.add(self.word(part)),
+                _ => word.add(self.word_in(node.kind(), part)),
             }
         }
         plain(at, node.end_byte(), &mut word);
         word
     }
+}
+
+fn variable(above: &str, source: &str) -> Word {
+    let mut word = Word::plain(&RUN_TIME.to_string());
+    let name = source.strip_prefix('$').unwrap_or_default();
+    let name = within(name, "{", "}");
+    let quoted = matches!(above, "string" | "heredoc_body");
+    // Without quotes `$*` gives the same words as `$@`.
+    let name = if name == "*" && !quoted { "@" } else { name };
+    if name == "@" || name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        word.parts.push(Part::Variable {
+            name: name.to_owned(),
+            quoted,
+        });
+    }
+    word
+}
+
+/// The parts between the commas that no backslash quotes.
+fn at_commas(source: &str) -> Vec<&str> {
+    let mut is_quoted = false;
+    let is_split = |c: char| {
+        let splits = c == ',' && !is_quoted;
+        is_quoted = c == '\\' && !is_quoted;
+        splits
+    };
+    source.split(is_split).collect()
 }
 
 /// The name that a word of an assignment starts with.
