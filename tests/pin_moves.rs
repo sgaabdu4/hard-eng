@@ -806,6 +806,10 @@ fn no_first_count_rises_with_no_moved_lock_or_above_the_run_of_the_base() -> Fin
         assert_eq!(old.code == Some(0), is_kept, "{}", old.text);
         Ok(())
     };
+    // The program that the older lock names, so this one gives it the command.
+    let older = world.xdg.join("hard-eng/programs").join("1".repeat(64));
+    fs::create_dir_all(&older)?;
+    fs::copy(env!("CARGO_BIN_EXE_hard-eng"), older.join("hard-eng"))?;
     world.whole()?;
     world.put(FILE, &raised)?;
     kept(false)?;
