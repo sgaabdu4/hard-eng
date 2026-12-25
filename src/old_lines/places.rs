@@ -5,7 +5,7 @@ use std::ops::Range;
 
 /// Both texts of a file. A line that stands one time on each side is an anchor: it is known which
 /// line it was. The lines that follow it on both sides, up or down, are known by their distance.
-pub(super) struct Places {
+pub(crate) struct Places {
     base: Vec<String>,
     head: Vec<String>,
     added: BTreeSet<u32>,
@@ -39,7 +39,7 @@ struct Known {
 type Claim = (usize, usize, usize);
 
 impl Places {
-    pub(super) fn new(base: &str, head: &str) -> Places {
+    pub(crate) fn new(base: &str, head: &str) -> Places {
         let added = git::inserted_lines(base, head);
         let (base, head) = (git::text_lines(base), git::text_lines(head));
         let was = only_ones(&base);
@@ -112,7 +112,7 @@ impl Places {
     /// The lines of the base commit that this line can be, or none for a line that the change
     /// added. More than one means that nobody can tell, such as in a row of equal blocks of which
     /// one went.
-    pub(super) fn of(&self, line: u32) -> Vec<u32> {
+    pub(crate) fn of(&self, line: u32) -> Vec<u32> {
         let index = usize::try_from(line).unwrap_or(usize::MAX).wrapping_sub(1);
         let number = |index: usize| u32::try_from(index + 1).unwrap_or(u32::MAX);
         if let Some(known) = self.known.get(&index) {

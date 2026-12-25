@@ -206,6 +206,17 @@ impl<'a> Reformatted<'a> {
         Ok(found)
     }
 
+    /// The formatted base text of each file that the change brought into the format.
+    pub(crate) fn tidied(
+        &self,
+        wanted: &BTreeSet<&str>,
+    ) -> Result<BTreeMap<String, String>, CheckError> {
+        let mut files = self.sides(wanted)?;
+        files.retain(|_, sides| sides.is_reformat());
+        let one = |(file, sides): (String, Rc<Sides>)| (file, sides.tidy.clone());
+        Ok(files.into_iter().map(one).collect())
+    }
+
     /// `None` when no file of `wanted` holds the format of the tool.
     pub(crate) fn narrowed(
         &self,
