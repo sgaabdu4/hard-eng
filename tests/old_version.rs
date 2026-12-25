@@ -84,6 +84,7 @@ fn old_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         write(folder, ".hooks/edited.py", "print('old')\n")?;
         let guide = "Run `python3 .hooks/hard-eng.py`.\n";
         write(folder, ".agents/skills/he/SKILL.md", guide)?;
+        write(folder, ".agents/skills/e2e/SKILL.md", guide)?;
         write(folder, "AGENTS.md", OLD_BLOCK)?;
         write(folder, ".github/workflows/pr-text.yml", PR_TEXT)?;
     }
@@ -96,11 +97,16 @@ fn old_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     write(
         &root,
         RECORD,
-        &format!("{{\"revision\": \"{revision}\", \"skills\": [\"he\", \"appwrite-backend\"]}}\n"),
+        &format!(
+            "{{\"revision\": \"{revision}\", \"skills\": [\"he\", \"e2e\", \"appwrite-backend\"]}}\n"
+        ),
     )?;
     write(&root, ".agents/skills/appwrite-backend/SKILL.md", "Rows.\n")?;
     fs::create_dir_all(root.join(".claude/skills"))?;
-    symlink("../../.agents/skills/he", root.join(".claude/skills/he"))?;
+    for skill in ["he", "e2e"] {
+        let link = root.join(".claude/skills").join(skill);
+        symlink(Path::new("../../.agents/skills").join(skill), link)?;
+    }
     write(&root, "hard-eng.gates.json", GATES)?;
     write(&root, ".claude/settings.json", SETTINGS)?;
     write(&root, ".githooks/post-merge", LAUNCHER)?;
@@ -136,7 +142,7 @@ fn an_older_version_is_refused_once_with_each_piece_of_it() -> Fine {
     for piece in [
         "- .hooks: 3 files",
         "- .agents/skills/he: 2 files",
-        "- .claude/skills: 1 file",
+        "- .claude/skills: 2 files",
         "- hard-eng.gates.json",
         "- .github/workflows/pr-text.yml",
         "- AGENTS.md: ",
@@ -193,7 +199,7 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
         "{guide}"
     );
     let push = fs::read_to_string(root.join(".git/hooks/pre-push"))?;
-    assert!(push.contains("hard-eng") && !push.contains(".hooks"));
+    assert!(push.contains("hard-eng") && !push.contains("rev-parse"));
     let project: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(root.join("hard-eng.json"))?)?;
     assert_eq!(project["base_branch"], "develop");
@@ -346,6 +352,7 @@ fn what_the_project_wrote_into_a_piece_of_the_older_version_stays_and_is_named()
     write(&root, ".claude/settings.json", &both)?;
     fs::remove_file(root.join(".claude/skills/he"))?;
     symlink("../../.agents/skills/mine", root.join(".claude/skills/he"))?;
+    write(&root, ".agents/skills/e2e/SKILL.md", "Mine too.\n")?;
     commit(&root, "Own parts")?;
     let out = install(&root, &["--replace-old"])?;
     let told = said(&out)?;
@@ -355,6 +362,7 @@ fn what_the_project_wrote_into_a_piece_of_the_older_version_stays_and_is_named()
         (".github/workflows/mine.yml", &own_job),
         (".semgrepignore", scan),
         (".claude/skills/he/SKILL.md", "Mine.\n"),
+        (".claude/skills/e2e/SKILL.md", "Mine too.\n"),
     ] {
         assert_eq!(fs::read_to_string(root.join(kept))?, text, "{kept}: {told}");
     }

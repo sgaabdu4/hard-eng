@@ -1,3 +1,4 @@
+use super::old_version::OLDER;
 use super::{InstallError, Target, failed, pin, read};
 use crate::git::{self, GitError, shell_word, shown};
 use std::fs;
@@ -8,8 +9,6 @@ const MARKER: &str = "# hard-eng pre-push";
 /// How the line of each version starts.
 const OURS: [&str; 2] = ["hard_eng=", "command -v hard-eng >/dev/null || "];
 const FILE: &str = "pre-push";
-/// The program of the older version. A clone shares its hooks between branches, and some still hold that version.
-const OLDER: &str = ".hooks/hard-eng.py";
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
 /// The options of `set` that may stand above the line of Hard Eng. `noexec` would skip that line.
 const LETTERS: &str = "aefhuvxCE";
@@ -48,6 +47,7 @@ fn line_of(prefix: &str) -> (String, String) {
     };
     let program = shell_word(&Path::new(prefix).join(pin::PROGRAM));
     let lock = shell_word(&Path::new(prefix).join(pin::LOCK));
+    // A clone shares its hooks between branches, and some can still hold the older version.
     let line = format!(
         "hard_eng={program}; [ -x \"$hard_eng\" ] || hard_eng=hard-eng; \
          if [ -f {OLDER} ] && [ ! -e {lock} ]; then hard_eng=python3; fi; \
