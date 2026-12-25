@@ -1212,6 +1212,7 @@ fn tabs_with_no_role_are_told_as_not_checked() -> Fine {
     let swap = "a.setAttribute('aria-pressed', false); two.setAttribute('aria-pressed', true); out.textContent = 'done plots';";
     let bare = pair(("", "", ""), swap);
     let roles = pair(("role=tablist", "role=tab", "role=tab"), swap);
+    let roles = roles.replace("aria-pressed", "aria-selected");
     let plain = pair(("", "", ""), "out.textContent = 'done plots';");
     let steps = [("/bare", TWO), ("/roles", TWO), ("/plain", TWO)];
     let told = compared(

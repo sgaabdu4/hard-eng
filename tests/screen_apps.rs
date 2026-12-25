@@ -1154,6 +1154,87 @@ fn a_changed_app_with_no_entry_gets_a_line_and_never_a_failure() -> Tested {
     Ok(())
 }
 
+/// A changed screen of a web app stops one time, with the entry to add. After that the entry decides.
+#[test]
+fn a_changed_screen_of_an_app_with_no_entry_stops_until_the_printed_entry_or_a_reason_is_there()
+-> Tested {
+    let named = "<link rel=stylesheet href=style.css><img alt=x src=pic.svg>";
+    let picture = "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>\n";
+    let project = Project::new(
+        "sa-stop",
+        &[
+            (
+                "web/package.json",
+                "{\"name\":\"web\",\"private\":true,\"scripts\":{\"start\":\"bun server.ts\"}}\n",
+            ),
+            ("web/server.ts", SERVER),
+            ("web/index.html", &page(named, "home")),
+            ("web/style.css", ".box { width: 100px }\n"),
+            ("web/pic.svg", picture),
+            ("web/tests/index.html", &page("", "test")),
+            ("web/README.md", "one\n"),
+        ],
+    )?;
+    let base = project.head()?;
+    project.commit(&[
+        ("web/README.md", "two\n"),
+        ("web/pic.svg", &picture.replace('9', "8")),
+        ("web/tests/index.html", &page("", "other test")),
+    ])?;
+    let still = project.verify(&base, "a")?;
+    still.says(0, &["has no entry in screens.apps for the app web, 1 page can show this change, first / because of web/pic.svg"], &[]);
+
+    project.commit(&[("web/style.css", ".box { width: 101px }\n")])?;
+    let stopped = project.verify(&base, "a")?;
+    let what = "web/style.css changes a screen, and no entry of hard-eng.json starts this app";
+    stopped.says(1, &[], &[what, "1 failed: screens"]);
+    let entry = stopped
+        .err
+        .split_once("verify again: ")
+        .and_then(|(_, rest)| rest.split_once(" An app that"))
+        .ok_or_else(|| format!("no entry in {}\n{}", stopped.out, stopped.err))?
+        .0;
+    assert_eq!(
+        entry,
+        r#"{"app":"web","words":["--start","bun run start"]}"#
+    );
+
+    let settings =
+        |entry: &str| format!(r#"{{"schema_version": 1, "screens": {{"apps": [{entry}]}}}}"#);
+    project.commit(&[("hard-eng.json", &settings(entry))])?;
+    let passed = project.verify(&base, "a")?;
+    passed.says(0, &[], &[]);
+    let lines: Vec<&str> = passed.out.lines().collect();
+    let apart = |line: &&&str| line.contains("no entry") && !line.contains("web/tests");
+    assert_eq!(lines.iter().find(apart), None);
+
+    let none = |reason: &str| settings(&format!(r#"{{"app": "web", "none": "{reason}"}}"#));
+    project.commit(&[("hard-eng.json", &none("it needs a private server"))])?;
+    let open = "not judged by screens: the entry of the app web in screens.apps turns the check off: it needs a private server";
+    project.verify(&base, "a")?.says(0, &[open], &[]);
+    project.write("hard-eng.json", &none("no"))?;
+    project
+        .verify(&base, "a")?
+        .says(1, &[], &["needs a reason of three words or more in none"]);
+    Ok(())
+}
+
+#[test]
+fn a_changed_screen_of_a_native_app_is_named_as_seen_by_no_check() -> Tested {
+    let row = |text: &str| {
+        format!(
+            "import SwiftUI\nstruct Row: View {{ var body: some View {{ Text(\"{text}\") }} }}\n"
+        )
+    };
+    let project = Project::new("sa-native", &[("ios/Row.swift", &row("a"))])?;
+    let base = project.head()?;
+    project.commit(&[("ios/Row.swift", &row("b"))])?;
+    let told = project.verify(&base, "a")?;
+    let line = "not judged by screens: 1 changed Flutter or native screen file, first ios/Row.swift: no check looks at them";
+    assert!(told.out.contains(line), "{}\n{}", told.out, told.err);
+    Ok(())
+}
+
 #[test]
 fn an_app_that_does_not_start_or_a_wrong_entry_is_no_pass() -> Tested {
     let project = Project::plain("sa-bad")?;

@@ -264,6 +264,8 @@ mod schema_step;
 mod screen;
 #[path = "../screen_apps.rs"]
 mod screen_apps;
+#[path = "../screen_axe.rs"]
+mod screen_axe;
 #[path = "../screen_browser.rs"]
 mod screen_browser;
 #[path = "../screen_flow.rs"]

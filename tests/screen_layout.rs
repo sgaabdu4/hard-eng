@@ -96,11 +96,11 @@ fn a_scroll_box_that_shows_less_than_its_first_row_is_new() -> Fine {
         ],
     )?;
     let two_rows = list_under_cards(570);
-    let closed = "<div style='max-height:0;overflow:auto'><ul><li>a</li><li>b</li><li>c</li></ul></div><p style='padding:16px'>more</p>";
+    let closed = "<div tabindex=0 style='max-height:0;overflow:auto'><ul><li>a</li><li>b</li><li>c</li></ul></div><p style='padding:16px'>more</p>";
     let terms = "<div style='height:100px;overflow-y:auto;padding:0 16px'><p style='height:300px'>one long text of terms</p></div>";
     // Sections, messages and fieldsets are no rows, however tall the first one is.
-    let chat = "<div style='height:500px;overflow-y:auto;padding:0 16px'><div style='height:900px'>a long answer</div><div>yes</div><div>no</div></div>";
-    let sections = "<div style='height:100vh;overflow-y:auto;padding:0 16px'><section style='height:950px'>one</section><section style='height:900px'>two</section><section style='height:900px'>three</section></div>";
+    let chat = "<div tabindex=0 style='height:500px;overflow-y:auto;padding:0 16px'><div style='height:900px'>a long answer</div><div>yes</div><div>no</div></div>";
+    let sections = "<div tabindex=0 style='height:100vh;overflow-y:auto;padding:0 16px'><section style='height:950px'>one</section><section style='height:900px'>two</section><section style='height:900px'>three</section></div>";
     assert_clean(
         &["1280"],
         &[

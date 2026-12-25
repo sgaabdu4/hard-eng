@@ -798,7 +798,7 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "eval --stdin settle",
         "eval --stdin late",
         "eval --stdin page",
-        "a11y --tags wcag2aa,wcag22aa",
+        "a11y --tags wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa",
         "eval --stdin page",
         "console",
         "errors",

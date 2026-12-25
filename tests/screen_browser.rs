@@ -485,7 +485,8 @@ fn an_old_fault_keeps_its_name_when_the_change_is_somewhere_else() -> Fine {
     ];
     let told = compared(&rows)?;
     assert_eq!(told.new_lines(), Vec::<String>::new());
-    assert_eq!(told.judged.old_findings().len(), rows.len());
+    // The button and the link have no name either.
+    assert_eq!(told.judged.old_findings().len(), rows.len() + 2);
     Ok(())
 }
 
