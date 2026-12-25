@@ -236,7 +236,7 @@ fn a_plan_may_name_files_that_the_work_adds_and_a_fault_stops_it() -> Tested {
 fn a_plan_names_each_test_that_its_file_does_not_hold_yet() -> Tested {
     let project = Project::new("plan-test-waits")?;
     let old = "packages/app/old.test.ts";
-    let python = "packages/app/test_total.py";
+    let other_language = "tests/total_test.go";
     let rows = [
         test_row("there", "test", old, "is old"),
         test_row("absent", "test", old, "is shown"),
@@ -254,14 +254,14 @@ fn a_plan_names_each_test_that_its_file_does_not_hold_yet() -> Tested {
     );
     told.lacks(&["row 1 ", "is shown"]);
     let rows = [
-        test_row("other", "test", python, "x"),
+        test_row("other", "test", other_language, "x"),
         test_row("pinned", "pin", old, "is new"),
     ];
     project.write(&[(CRITERIA, &criteria(&rows))])?;
     project.plan("plan")?.says(
         1,
         &[
-            &format!("row 1: {python} is not a test file that this command can read"),
+            &format!("row 1: {other_language} is not a test file that this command can read"),
             "row 2 (pinned): the base holds no test of this name in packages/app/old.test.ts",
         ],
     );

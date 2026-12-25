@@ -186,6 +186,8 @@ mod pipeline_write;
 mod plan;
 #[path = "../plan_dart.rs"]
 mod plan_dart;
+#[path = "../plan_python.rs"]
+mod plan_python;
 #[path = "../plan_run.rs"]
 mod plan_run;
 #[path = "../planted.rs"]
