@@ -5,6 +5,7 @@
     status: performance.getEntriesByType("navigation")[0]?.responseStatus ?? 0,
     origin: location.origin,
     open: kept.open,
+    soon: kept.soon.size,
     kept: JSON.stringify([all(localStorage), all(sessionStorage), kept.writes]),
   });
 })()

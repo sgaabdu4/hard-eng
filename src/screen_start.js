@@ -4,7 +4,8 @@
   const LONG = 10000;
   const KINDS = { SCRIPT: "script", STYLE: "stylesheet", LINK: "stylesheet", IMG: "image", IMAGE: "image", INPUT: "image" };
   const POLICIES = { script: "script", style: "stylesheet", img: "image", font: "font" };
-  const kept = { objects: [], refused: [], open: 0, writes: 0 };
+  const SOON_AFTER = 2000;
+  const kept = { objects: [], refused: [], open: 0, writes: 0, soon: new Set() };
   Object.defineProperty(window, Symbol.for("hard-eng"), { value: kept });
   // A sign-in can be written to the database of the page long after its last request.
   const count = (target, ends) => {
@@ -33,6 +34,21 @@
       return request;
     });
   }
+  // A page can save its sign-in from a timer.
+  const [timer, noTimer] = [window.setTimeout, window.clearTimeout];
+  window.setTimeout = (work, time, ...values) => {
+    if (!(time <= SOON_AFTER) || typeof work !== "function") return timer(work, time, ...values);
+    const id = timer((...all) => {
+      kept.soon.delete(id);
+      Reflect.apply(work, window, all);
+    }, time, ...values);
+    kept.soon.add(id);
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    kept.soon.delete(id);
+    noTimer(id);
+  };
   // The views of a page while its data does not come, or fails.
   const [view, at] = VIEW;
   if (view !== "" && location.pathname === at) {

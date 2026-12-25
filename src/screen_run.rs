@@ -64,6 +64,8 @@ const SHOWN_WAYS: usize = 5;
 const SIGN_IN_TIME: Duration = Duration::from_secs(10);
 /// A page that saves nothing more for this long has ended its sign-in.
 const QUIET_TIME: Duration = Duration::from_millis(500);
+/// How long a sign-in waits for the short timers of the page. A page that asks again and again always has one.
+const TIMER_TIME: Duration = Duration::from_millis(2500);
 const POLL_TIME: Duration = Duration::from_millis(100);
 const SETTINGS_FILE: &str = "settings.json";
 const START_FILE: &str = "start.js";
@@ -892,6 +894,9 @@ impl Browser<'_> {
             }
             let is_saved = now.digest != before.digest;
             let is_late = start.elapsed() > SIGN_IN_TIME;
+            if now.has_timer && start.elapsed() < TIMER_TIME {
+                last.1 = Instant::now();
+            }
             if is_saved && now.is_quiet && (is_late || last.1.elapsed() > QUIET_TIME) {
                 break;
             }

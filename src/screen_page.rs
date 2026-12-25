@@ -146,6 +146,7 @@ struct SavedData {
     status: u16,
     origin: String,
     open: u32,
+    soon: u32,
     kept: String,
 }
 
@@ -183,6 +184,8 @@ pub(crate) struct Saved {
     pub origin: String,
     /// No work of the page's own database is open.
     pub is_quiet: bool,
+    /// A timer of the page ends within two seconds.
+    pub has_timer: bool,
     pub digest: String,
 }
 
@@ -202,6 +205,7 @@ impl Saved {
             status: page.status,
             origin: page.origin,
             is_quiet: page.open == 0,
+            has_timer: page.soon > 0,
             digest: sha256_hex(all.join("\n").as_bytes()),
         })
     }
