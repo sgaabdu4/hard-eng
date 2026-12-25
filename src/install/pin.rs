@@ -439,13 +439,15 @@ fn owned_workflow(
         refuse_no_folder(root, folder)?;
     }
     let apple = on_mac.map(|steps| APPLE_TEXT.replace("@MAC_PACKAGES@", steps));
-    let (needs, env) = match &apple {
-        Some(_) => ("[stage, apple]", APPLE_ENV),
-        None => ("stage", " *env"),
+    // A workflow with a name that nothing uses is refused by the job `workflows`.
+    let (needs, shared, env) = match &apple {
+        Some(_) => ("[stage, apple]", "", APPLE_ENV),
+        None => ("stage", " &env", " *env"),
     };
     let body = WORKFLOW_TEXT
         .replace("@APPLE@", apple.as_deref().unwrap_or_default())
         .replace("@VERIFY_NEEDS@", needs)
+        .replace("@SHARED_ENV@", shared)
         .replace(" @VERIFY_ENV@", env)
         .replace("@BASE@", &serde_json::Value::from(base).to_string())
         .replace("@PACKAGES@", steps)
