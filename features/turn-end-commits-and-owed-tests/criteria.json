@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "outcome": "An agent hears at the end of its turn, and not only at the push, that its commit names Claude or a person's home folder, and the person no longer reads that tests are owed when they have passed.",
+  "scope": "Only the turn end changes. The rules on the words of a commit, the push and the check by hand stay. The turn end still starts no tests.",
+  "undo": "Revert the commits of this request. Nothing outside Git changes.",
+  "criteria": [
+    { "id": "refused-commit-blocks", "text": "A commit of the session that the push refuses for its words blocks the turn end one time with the step that repairs it, also beside a finding.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_commit_that_the_push_refuses_for_its_words_blocks_the_turn_end_that_made_it" } },
+    { "id": "only-commits", "text": "A session that only commits edits from before it hears of such words too.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_session_that_only_commits_older_edits_hears_of_words_that_the_push_refuses" } },
+    { "id": "fault-of-git", "text": "When Git cannot read the commits, the findings are still told and the turn end is no pass.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "a_fault_of_git_on_the_commits_hides_no_finding_and_is_no_pass" } },
+    { "id": "whole-branch-counts", "text": "Tests that passed for the whole branch are not told as owed in a session that goes on with it.",
+      "proof": { "kind": "test", "file": "tests/hook.rs", "test": "tests_that_passed_for_the_whole_branch_are_not_owed_by_a_session_that_goes_on_with_it" } },
+    { "id": "owed-stays", "text": "Tests that failed, or passed only for another base, are still told as owed.",
+      "proof": { "kind": "pin", "file": "tests/hook.rs", "test": "a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once" } }
+  ]
+}
