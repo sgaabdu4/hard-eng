@@ -3,11 +3,13 @@ use super::{Cause, join, manifest_dependencies, owner, packages, pick_with};
 use crate::git::{self, DetachedCheckout, TreeHasher};
 use crate::project::Project;
 use crate::test_calls;
+use crate::tools::sha256_hex;
 use crate::verify;
 use crate::work::{self, CheckError};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 use tree_sitter::{Node, Parser};
 
 type Paths = BTreeSet<String>;
@@ -345,7 +347,29 @@ pub(crate) fn imports_file(file: &str, source: &str, target: &str) -> bool {
     is_found || read.is_none()
 }
 
+/// The answers of this run by the hash of the text. The same text has the same answer, wherever its file lies.
+struct Once<T>(Mutex<BTreeMap<String, T>>);
+
+impl<T: Clone> Once<T> {
+    fn of(&self, source: &str, read: impl FnOnce(&str) -> T) -> T {
+        let held = || self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let name = sha256_hex(source.as_bytes());
+        if let Some(known) = held().get(&name) {
+            return known.clone();
+        }
+        let found = read(source);
+        held().insert(name, found.clone());
+        found
+    }
+}
+
+/// The names in the imports of a Dart file. One run asks for the same files several times, and to parse a file is slow.
 pub(crate) fn dart_uris(source: &str) -> Option<Vec<String>> {
+    static READ: Once<Option<Vec<String>>> = Once(Mutex::new(BTreeMap::new()));
+    READ.of(source, parsed_uris)
+}
+
+fn parsed_uris(source: &str) -> Option<Vec<String>> {
     let mut uris = Vec::new();
     visit(source, tree_sitter_dart::LANGUAGE.into(), |node| {
         if node.kind() == "uri" {
@@ -627,5 +651,23 @@ mod tests {
             }
         }
         assert_eq!(read("const a = & 1;\nimport(\"./e\");"), ["not read"]);
+    }
+
+    #[test]
+    fn one_run_reads_the_same_text_once() {
+        let known = Once(Mutex::new(BTreeMap::new()));
+        let reads = std::cell::Cell::new(0);
+        let read = |source: &str| {
+            known.of(source, |source| {
+                reads.set(reads.get() + 1);
+                parsed_uris(source)
+            })
+        };
+        let (one, two) = ("import 'a.dart';\n", "import 'b.dart';\nvoid main( {");
+        for _ in 0..3 {
+            assert_eq!(read(one), Some(vec!["a.dart".to_owned()]));
+            assert_eq!(read(two), None, "a text that cannot be read stays so");
+        }
+        assert_eq!(reads.get(), 2);
     }
 }
