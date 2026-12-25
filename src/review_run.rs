@@ -1323,7 +1323,7 @@ In another clone than the one that wrote the change, first run `git fetch` and `
 
 Reply with one JSON object and nothing else, in this form:
 {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[{EXAMPLE_FINDING}]}}
-With no defect, reply {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[]}}. `diff` is always this one text: it says which lines you read. Write for <end mark> the word that follows `End mark:` below the diff. It stands nowhere else. When you do not find it, you have only a part of this brief: say so, and give no reply in this form. `line` is a line of the file at {head}; leave it out when no line fits. `other_places` can be left out. To report an open point below again, add its number to the finding as \"point\":<number>.
+With no defect, reply {{\"diff\":\"{key}\",\"end\":\"<end mark>\",\"findings\":[]}}. `diff` is always this one text: it says which lines you read. Write for <end mark> the word that follows `End mark:` below the diff. It stands nowhere else. When you do not find it, you have only a part of this brief: say so, and give no reply in this form. When Git cannot run in your session, as inside another sandbox, say so, and give no reply in this form. `line` is a line of the file at {head}; leave it out when no line fits. `other_places` can be left out. To report an open point below again, add its number to the finding as \"point\":<number>.
 Write a file name from the top folder as in the list of changed files. In a name that is not in the list, write a byte outside A-Z a-z 0-9 / . _ - + @ ~ # = , ( ) [ ] {{ }} ! $ & ' and inner spaces as % and two upper-case hex digits.
 
 "
