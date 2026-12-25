@@ -44,6 +44,9 @@ pub const USAGE: &str = "usage: hard-eng screen --base <address> --head <address
 const NOT_JUDGED: &str =
     "Nothing was judged, so no screen passed. Fix each line above and run the same command again.";
 const ALSO_NEW: &str = "Not each screen was measured, so no screen passed. Fix each line above, also the new faults, and run the same command again.";
+/// The start of a line for screens that pass and may not show what they should.
+pub(crate) const UNPROVED: &str = "screen: not proved: ";
+const MOST_NAMED: usize = 3;
 pub(crate) const PAGE_HEIGHT: &str = "900";
 const CALL_TIME: Duration = Duration::from_secs(60);
 /// The time that the tool gets to end after its answer.
@@ -1959,6 +1962,22 @@ pub(crate) fn measured(
     }
 }
 
+/// The first screens in words, with the number of the others, or none for no screen.
+fn named(places: &[Place]) -> Option<String> {
+    let text = |(route, state, width): &Place| screen_text(route, state.as_deref(), *width);
+    let mut named: Vec<String> = places.iter().take(MOST_NAMED).map(text).collect();
+    match places.len() - named.len() {
+        0 => {}
+        1 => named.push("1 more screen".to_owned()),
+        more => named.push(format!("{more} more screens")),
+    }
+    let last = named.pop()?;
+    Some(match named.as_slice() {
+        [] => last,
+        named => format!("{} and {last}", named.join(", ")),
+    })
+}
+
 fn report(plan: &Plan, outcome: &Outcome, project: &screen_frame::Project) -> ExitCode {
     for one in &outcome.alone {
         println!("not compared with its own screen: {one}");
@@ -1982,18 +2001,17 @@ fn report(plan: &Plan, outcome: &Outcome, project: &screen_frame::Project) -> Ex
         let place = screen_text(route, state.as_deref(), *width);
         println!("looks different from the base: {place}{what}");
     }
-    for (route, state, width) in &outcome.no_error_view {
-        let place = screen_text(route, state.as_deref(), *width);
-        println!(
-            "not proved: {place}: the page looks as it does while its data waits, so its error view did not come or it has none"
-        );
-    }
-    for (route, state, width) in outcome.without_data() {
-        if !plan.told.see.contains_key(&route) {
-            let place = screen_text(&route, state.as_deref(), width);
-            println!(
-                "not proved: {place}: a request for data fails in both apps, so this can be the error view. Give the route a --see with an element of the full view"
-            );
+    let same = "the page looks as it does while its data waits, so its error view did not come or it has none";
+    let without = "a request for data fails in both apps, so this can be the error view. Give the route a --see with an element of the full view";
+    let has_no_see = |(route, ..): &Place| !plan.told.see.contains_key(route);
+    let without_data: Vec<Place> = outcome
+        .without_data()
+        .into_iter()
+        .filter(has_no_see)
+        .collect();
+    for (places, why) in [(&outcome.no_error_view, same), (&without_data, without)] {
+        if let Some(named) = named(places) {
+            println!("{UNPROVED}{named}: {why}");
         }
     }
     if plan.lists_old {
