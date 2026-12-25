@@ -378,3 +378,52 @@ fn a_test_in_a_folder_of_its_own_reaches_the_lines_of_a_function() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn a_file_with_a_name_of_deno_asks_for_deno_only_where_deno_runs_code() -> Tested {
+    let map = "{ \"imports\": {} }\n";
+    let own = "{ \"name\": \"@t/a\", \"exports\": \"./a.ts\" }\n";
+    let repo = project(
+        "deno-names",
+        &[
+            ("lib/package.json", "{ \"name\": \"lib\" }\n"),
+            ("static/import_map.json", map),
+            ("tool/deno.json", own),
+            ("tool/a.ts", "export const a = 1;\n"),
+        ],
+    )?;
+    fs::remove_dir_all(repo.data.join("hard-eng/tools/deno"))?;
+    write(&repo.root, "static/import_map.json", "{}\n")?;
+    write(&repo.root, "lib/deno.json", own)?;
+    write(&repo.root, "lib/deno.lock", "{}\n")?;
+    let heard = said(&repo, "check", 0)?;
+    assert!(!heard.contains("deno-types"), "{heard}");
+    fs::remove_file(repo.root.join("tool/deno.json"))?;
+    let heard = language_repo::run(&repo, "check")?;
+    let heard = String::from_utf8([heard.stdout, heard.stderr].concat())?;
+    has(
+        &heard,
+        &["deno-types (no-tool) run hard-eng tools install deno"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_list_of_imports_of_the_functions_counts_below_settings_for_tools() -> Tested {
+    let map = "{ \"imports\": { \"fees\": \"./pay/fees.ts\" } }\n";
+    let repo = project(
+        "deno-map",
+        &[
+            ("deno.json", "{ \"fmt\": { \"useTabs\": true } }\n"),
+            ("supabase/functions/import_map.json", map),
+            ("supabase/functions/pay/fees.ts", "export const fee = 1;\n"),
+            (PAY, PAY_TEXT),
+            (PRICE, PRICE_TEXT),
+            (TEST, TEST_TEXT),
+        ],
+    )?;
+    let sound = PAY_TEXT.replace("price(count) + fee", "fee + price(count)");
+    write(&repo.root, PAY, &sound)?;
+    passes(&repo, "check")?;
+    passes(&repo, "verify")
+}
