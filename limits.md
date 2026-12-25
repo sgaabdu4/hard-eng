@@ -1052,7 +1052,14 @@ An option of the rule leaves out correct code where it can. These findings are l
 - In a file that uses `Users`, `Teams`, `Storage`, `Messaging`, `Functions` or `Account`, the fields of that service count as known in the whole file.
 - A name that the query itself makes is refused too: the name of a sum or a count (`Query.sum('amount', 'total')` with `Query.orderDesc('total')`), the name of a join, and a field of an object in a list.
 - With no table in the config nothing is judged. Tests are not read.
-- Tables and columns of Supabase are not compared.
+
+## Limits of the queries of a Supabase project
+
+- Only a table in quotes behind a plain client is read: `supabase.from('orders')` or `this.db.from('orders')`. A query behind a call, such as `client.schema('other').from('things')`, behind a `!`, or with a table from a constant is passed over.
+- Only a text in single or double quotes is read, not one in backquotes. In a `select` an embedded table, a count and a sum are passed over, and so is an `order` that names another table.
+- `match`, `or`, `insert`, `update` and the names of functions are not judged. The type check judges them when the client is made with the generated types.
+- Tables of two schemas with the same name count as one table with the columns of both.
+- Dart is not read, because its client has no such types. Types that Git ignores are not found.
 
 ## Limits of the old findings
 

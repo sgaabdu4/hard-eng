@@ -23,7 +23,11 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "query-unknown-column",
-        "the config of the backend holds no column of this name, so the service refuses the query. Repair the name, or add the column to the config",
+        "the tables of the backend hold no column of this name, so the service refuses the query. Repair the name, or bring the column into the Appwrite config or the generated types",
+    ),
+    (
+        "query-unknown-table",
+        "the generated types of the backend hold no table or view of this name, so the service refuses the query. Repair the name, or make the types again from the database",
     ),
     (
         "settings-file",
