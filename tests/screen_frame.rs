@@ -7,13 +7,14 @@ use command::bun_dir;
 use copied::copy_tree;
 use hard_eng::screen_frame::{Lost, Seen, lost, uncompared};
 use hard_eng::screen_page::Shared;
+use hard_eng::work::tool_command;
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::net::{TcpListener, TcpStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::OnceLock;
 
@@ -185,8 +186,7 @@ impl Desk {
     }
 
     fn git(&self, args: &[&str]) -> Tested {
-        let out = Command::new("git")
-            .current_dir(&self.root)
+        let out = tool_command(Path::new("git"), &self.root)
             .args(args)
             .output()?;
         assert!(out.status.success(), "{out:?}");
@@ -236,9 +236,7 @@ impl Desk {
         let (record, _) = step.split_once("\nASK\n").ok_or("no end")?;
         let step = format!("hard-eng ask <<'ASK'\n{record}\nASK\n");
         let own = program()?;
-        let folder = std::path::Path::new(own.get_program())
-            .parent()
-            .ok_or("no folder")?;
+        let folder = Path::new(own.get_program()).parent().ok_or("no folder")?;
         let path = std::env::join_paths(std::iter::once(folder.to_owned()).chain(
             std::env::split_paths(&std::env::var_os("PATH").ok_or("no PATH")?),
         ))?;
