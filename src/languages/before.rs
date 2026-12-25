@@ -31,7 +31,7 @@ pub(super) struct Before {
 }
 
 /// Writes a file of the copy. A link there leads into the project, so nothing is written through one.
-fn put(root: &Path, path: &str, text: &[u8]) -> Result<(), CheckError> {
+pub(super) fn put(root: &Path, path: &str, text: &[u8]) -> Result<(), CheckError> {
     let is_link = |above: &Path| root.join(above).is_symlink();
     if Path::new(path).ancestors().any(is_link) {
         return Ok(());
