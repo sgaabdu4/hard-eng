@@ -46,16 +46,74 @@ pub(crate) fn runner(path: &str) -> Option<Runner> {
 
 /// Kinds of files that `runner` knows by their names, and kinds that hold no test in any language.
 const NO_OTHER_TEST: &[&str] = &[
-    "js", "jsx", "ts", "tsx", "mjs", "cjs", "mts", "cts", "dart", "py", "md", "mdx", "txt", "json",
-    "jsonc", "yaml", "yml", "toml", "lock", "html", "css", "scss", "xml", "csv", "svg", "png",
-    "jpg", "pdf",
+    "js",
+    "jsx",
+    "ts",
+    "tsx",
+    "mjs",
+    "cjs",
+    "mts",
+    "cts",
+    "dart",
+    "py",
+    "md",
+    "mdx",
+    "txt",
+    "json",
+    "jsonc",
+    "yaml",
+    "yml",
+    "toml",
+    "lock",
+    "html",
+    "css",
+    "scss",
+    "xml",
+    "csv",
+    "svg",
+    "png",
+    "jpg",
+    "pdf",
+    "snap",
+    "vue",
+    "svelte",
+    "astro",
+    "ipynb",
+    "pyi",
+    "ini",
+    "cfg",
+    "conf",
+    "env",
+    "properties",
+    "graphql",
+    "gql",
+    "proto",
+    "prisma",
+    "markdown",
+    "rst",
+    "adoc",
+    "log",
+    "htm",
+    "less",
+    "sass",
+    "plist",
+    "arb",
+    "tsv",
+    "gif",
+    "jpeg",
+    "webp",
+    "ico",
+    "patch",
+    "diff",
 ];
 
 /// Whether the file can hold tests in a language that nothing here reads, such as Rust, Swift or Go.
 pub(crate) fn is_unread(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     let kind = name.rsplit_once('.').map(|(_, kind)| kind.to_lowercase());
-    !is_test_file(path) && kind.is_some_and(|kind| !NO_OTHER_TEST.contains(&kind.as_str()))
+    !is_test_file(path)
+        && !name.starts_with('.')
+        && kind.is_some_and(|kind| !NO_OTHER_TEST.contains(&kind.as_str()))
 }
 
 /// Whether a text holds the name as a whole word. For a language with no reader nothing more is known.
