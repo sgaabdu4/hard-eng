@@ -695,7 +695,7 @@ fn collect(root: &Path, dir: &Path, into: &mut Vec<(String, Vec<u8>)>) -> Tested
 #[test]
 fn records_that_the_real_commands_write_in_gitlab_pass() -> Tested {
     let case = case_from(ready("gitlab-real")?, PIPELINE_FILE, |repo| {
-        Ok(fs::write(repo.root.join("NOTES.md"), "words, not code\n")?)
+        Ok(fs::write(repo.root.join("CHANGELOG.md"), "words, not code\n")?)
     })?;
     git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
     for (command, id) in [("check", CHECK_JOB), ("verify", VERIFY_JOB)] {
@@ -756,7 +756,7 @@ fn job_case(name: &str) -> Result<(Case, String), Box<dyn Error>> {
     let repo = ready(name)?;
     let pipeline_text = written(&repo)?;
     let case = case_from(repo, &pipeline_text, |repo| {
-        Ok(fs::write(repo.root.join("NOTES.md"), "words, not code\n")?)
+        Ok(fs::write(repo.root.join("CHANGELOG.md"), "words, not code\n")?)
     })?;
     git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
     Ok((case, pipeline_text))
