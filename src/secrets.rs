@@ -4,7 +4,7 @@ use crate::git::{self, Added, Earlier};
 use crate::named_value::{self, beside_its_name};
 use crate::plain;
 use crate::private::PrivateFolder;
-use crate::private_text;
+use crate::private_text::{self, Reads};
 use crate::report::{Location, Outcome};
 use crate::rule_cache;
 use crate::tools::sha256_hex;
@@ -1041,17 +1041,19 @@ fn database_addresses(
 /// writes, and a container has its own, so there only a session counts.
 /// Content with no lines, such as a built program, was not written by hand and is not read.
 fn private_texts(path: &str, text: &[u8], changed: Option<&BTreeSet<u32>>) -> Places {
-    let reads_paths = !is_test_code(path)
-        && !is_snapshot(path)
-        && !private_text::makes_a_machine(path)
-        && !private_text::is_kubernetes(path, text);
+    let is_made_up = is_test_code(path) || is_snapshot(path);
+    let reads = if is_made_up || private_text::makes_a_machine(path) {
+        Reads::None
+    } else if private_text::is_of_a_container(path, text) {
+        Reads::NoHome
+    } else {
+        Reads::All
+    };
     let lines = (1..).zip(text.split(|byte| *byte == b'\n'));
     lines
         .filter(|(number, _)| changed.is_some_and(|changed| changed.contains(number)))
         .filter_map(|(number, line)| Some((number, str::from_utf8(line).ok()?)))
-        .flat_map(|(number, line)| {
-            private_text::found(line, reads_paths).map(move |rule| (number, rule))
-        })
+        .flat_map(|(number, line)| private_text::found(line, reads).map(move |rule| (number, rule)))
         .map(|(number, rule)| (path.to_owned(), Some(number), rule.to_owned()))
         .collect()
 }
