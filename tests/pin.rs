@@ -655,8 +655,10 @@ fn a_formatter_of_the_project_changes_no_file_of_install() -> Tested {
     let project = Project::new("pin-formatted")?;
     project.install()?;
     let read = |name: &str| fs::read_to_string(project.root.join(name));
-    let block = read("AGENTS.md")?.replace("- `hard-eng install`", "\n- `hard-eng install`");
-    let block = block.replacen("installed packages and", "installed packages\n  and", 1);
+    let written = read("AGENTS.md")?;
+    let spaced = written.replacen("- `hard-eng verify", "\n- `hard-eng verify", 1);
+    let block = spaced.replacen("runs the tests that", "runs the tests\n  that", 1);
+    assert!(written != spaced && spaced != block, "{written}");
     write(&project.root, "AGENTS.md", &block)?;
     let flow = read(WORKFLOW)?.replace("\"develop\"", "'develop'");
     let (head, jobs) = flow.split_once("\njobs:\n").ok_or("no jobs")?;
@@ -665,11 +667,9 @@ fn a_formatter_of_the_project_changes_no_file_of_install() -> Tested {
     write(&project.root, WORKFLOW, &flow)?;
     let out = project.command(PROGRAM).arg("install").output()?;
     assert!(said(&out).contains("unchanged"), "{}", said(&out));
-    write(
-        &project.root,
-        "AGENTS.md",
-        &block.replace("writes this", "writes"),
-    )?;
+    let other = block.replacen("the change reaches", "the change", 1);
+    assert_ne!(other, block);
+    write(&project.root, "AGENTS.md", &other)?;
     let out = project.command(PROGRAM).arg("install").output()?;
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
     write(&project.root, "AGENTS.md", &block)?;

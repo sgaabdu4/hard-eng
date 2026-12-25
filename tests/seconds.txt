@@ -138,5 +138,7 @@
 4 pin_arrive
 27 screen_frame
 10 browser_helpers
+3 web_guide
+2 guides
 22 board
 30 eval_runner

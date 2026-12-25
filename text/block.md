@@ -1,18 +1,19 @@
 This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it. In the code that you change: fix faults at their cause, merge copies of that code, move code to its owner, one commit each.
-A workspace is a root package.json whose workspaces field finds a package, or with source and no such field. A Dart app is a root pubspec.yaml without package.json. decide, merge and batch need GITHUB_TOKEN.
-No `hard-eng` on PATH? Use `.he/hard-eng`.
 
-- `hard-eng install`: writes this and hooks.
-- `hard-eng check --base <commit>`: in a workspace with installed packages and a tsconfig.json in each TypeScript package reached: format, lint, types, switch-offs, rules, dead code. In a Dart app: dart analyze. Else: rules.
-- `hard-eng verify --base <commit>`: in a workspace with installed packages: tests reached packages.
-- `hard-eng faults --base <commit>`: in a workspace: faults no test sees.
-- `hard-eng format --base <commit>`: in a workspace: formats changed JS/TS.
-- `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges criteria. Moments: plan, verify (with regression tests).
-- `hard-eng jobs --base <commit>`: in a workspace or a Dart app: CI jobs, JSON.
-- `hard-eng units --base <commit>`: in a workspace with a deploy map: reached units, JSON.
-- `hard-eng impact --base <commit>`: in a workspace with a deploy map: reached packages, JSON.
-- `hard-eng decide --repo <owner>/<name> --pr <number>`: may it merge?
-- `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`: merges if decide allows: rebase, merge, squash.
-- `hard-eng batch --repo <owner>/<name> --pr <number> --pr <number>`: in a workspace: judges requests as one tree.
-- `hard-eng review --base <commit>`: in any Git repository: a brief; `--reply <file>` takes the reply.
-- `hard-eng tools install` gets tools; `hard-eng tools path <name>`: its path; `hard-eng packages refresh`: package faults; `hard-eng parts <job>`: design parts.
+- State as fact only what you read or ran in this session. Mark the rest "not checked", also in a text for another person.
+- While one item waits, finish each item that does not need it. The task ends at the delivery that the person named, not at the merge.
+- Do yourself what you can. Ask the person with `hard-eng ask`, only for a choice that changes the result, an access, a payment or a step that cannot be undone. `hard-eng answers --find <words>` shows what they said before.
+
+Before a step, run `hard-eng read <guide>` one time:
+
+- plan: more than documents that is over 3 files or 20 lines, has an added, deleted or renamed file, drops a test line, or touches settings, a script, lock file, migration or agent instruction.
+- build: before the first edit. tests, journeys, design, speed: when you work on that.
+- security: sign-in, rights, keys, payments, uploads, personal data. ai-calls: a call to a model. screens: a page, pop-up or card. web: a web page. makers: Supabase, Appwrite.
+- ship: before the review and the pull request. learn: a failure came twice or the person corrected you.
+- helpers: before you start another agent. research: before you recommend. commands: every command.
+
+Checks (no `hard-eng` on the PATH? Type `.he/hard-eng`):
+
+- `hard-eng check --base <commit>`: the turn-end check: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell, by the kind of project. It runs no test.
+- `hard-eng verify --base <commit>`: runs the tests that the change reaches.
+- `hard-eng format --base <commit>`: formats the changed files.
