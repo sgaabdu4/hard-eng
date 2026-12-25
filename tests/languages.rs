@@ -411,18 +411,19 @@ fn an_old_type_fault_in_a_file_that_the_change_does_not_touch_stops_nothing_and_
     has(&said(&repo, "check", 0)?, &[note]);
     write(&repo.root, "src/shop/old.py", old)?;
     write(&repo.root, "src/shop/new.py", "SIZE: int = 1\n")?;
-    let list = |place: &str| -> Tested {
-        write(&repo.root, place, "paint==2\n")?;
+    // No list pins a release, because a new package asks for the list of known faults.
+    let list = |place: &str, text: &str| -> Tested {
+        write(&repo.root, place, text)?;
         has(&said(&repo, "check", 0)?, &["1 old fault in files"]);
         Ok(fs::remove_file(repo.root.join(place))?)
     };
-    for place in [
-        "pyproject.toml",
-        "requirements/prod.txt",
-        "constraints.txt",
-        "Pipfile.lock",
-        "pdm.lock",
-        "setup.cfg",
+    for (place, text) in [
+        ("pyproject.toml", ""),
+        ("requirements/prod.txt", "paint>=2\n"),
+        ("constraints.txt", "paint==2\n"),
+        ("Pipfile.lock", "{\"default\": {}}\n"),
+        ("pdm.lock", "[metadata]\nlock_version = \"4.5\"\n"),
+        ("setup.cfg", "paint==2\n"),
     ] {
         if place == "pyproject.toml" {
             let newer = "[project]\nname = \"shop\"\nversion = \"2\"\n";
@@ -430,7 +431,7 @@ fn an_old_type_fault_in_a_file_that_the_change_does_not_touch_stops_nothing_and_
             has(&said(&repo, "check", 0)?, &["1 old fault in files"]);
             git(&repo.root, &["checkout", "-q", "--", place])?;
         } else {
-            list(place)?;
+            list(place, text)?;
         }
     }
     Ok(())
