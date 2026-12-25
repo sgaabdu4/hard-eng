@@ -1,9 +1,9 @@
 # Commands
 
-`<commit>` is the base: `origin/<base branch>`. Exit 0 is a pass; a job named as owed or not judged did not pass.
+`<commit>` is the base: `origin/<base branch>`. Exit 0 is a pass; a job owed or not judged did not pass.
 
 While you work:
-- `hard-eng check --base <commit>`: at turn end: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell. JavaScript, TypeScript, Deno, Python, Dart. Design: screens in hard-eng.json. A workspace needs installed packages and a tsconfig.json in each TypeScript package reached.
+- `hard-eng check --base <commit>`: at turn end: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell. JavaScript, TypeScript, Deno, Python, Dart, CSS syntax. Design: screens in hard-eng.json. A workspace needs installed packages and a tsconfig.json in each TypeScript package reached.
 - `hard-eng verify --base <commit>`: runs the tests that the change reaches (JavaScript, TypeScript, Deno, Python, Dart); names untested changed lines and what it cannot run. A workspace needs installed packages.
 - `hard-eng faults --base <commit>`: in a workspace: plants small faults in changed JavaScript and TypeScript lines, names those no test notices.
 - `hard-eng scripts --base <commit>`: slow: the project's build and browser scripts.
@@ -36,7 +36,7 @@ Shipping:
 - `hard-eng request closes <pull request address>`: closing lines of a release.
 - `hard-eng decide --repo <owner>/<name> --pr <number>`: says what the merge still lacks.
 - `hard-eng merge --repo <owner>/<name> --pr <number> --method <method>`: merges when decide allows it. Methods: rebase, merge, squash.
-- `hard-eng delivered --repo <owner>/<name> --pr <number>`: says if the base passed after the merge, and is live when `delivery` is set.
+- `hard-eng delivered --repo <owner>/<name> --pr <number>`: says if the base passed after the merge and is live when `delivery` is set.
 - `hard-eng batch --repo <owner>/<name> --pr <number> --pr <number>`: in a workspace: judges requests as one tree; never merges.
 What asks the host needs GITHUB_TOKEN; with `--gitlab <url>`, for decide and merge, GITLAB_TOKEN.
 - `hard-eng tidy`: removes finished worktrees, branches and containers; `--dry-run` names them.
@@ -53,7 +53,7 @@ The project:
 - `hard-eng setup`: once, makes a project fit for the checks.
 - `hard-eng whole`: judges all files.
 - `hard-eng tools install`: gets the pinned tools. `hard-eng tools path <name>`: its place
-- `hard-eng packages refresh`: gets the known package faults.
+- `hard-eng packages refresh`: gets known package faults.
 - `hard-eng push <remote> <url>`: only for the Git hook.
 
 For CI and scripts, as JSON:

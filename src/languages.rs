@@ -1,4 +1,4 @@
-//! The jobs of `check` for Python, shell scripts and workflow files. Each one starts a pinned program and reads its own report.
+//! The jobs of `check` for Python, shell scripts, stylesheets and workflow files. Each one starts a pinned program and reads its own report.
 
 mod actions;
 mod before;
@@ -19,6 +19,7 @@ mod python_whole;
 mod risky_code;
 mod shell;
 mod started_files;
+mod styles;
 mod switch_offs;
 mod workflows;
 
@@ -146,7 +147,7 @@ struct Kind {
     start: fn(&Run<'_>, &Files, &mut Tools<'_, '_>) -> Result<Told, CheckError>,
 }
 
-const KINDS: [Kind; 8] = [
+const KINDS: [Kind; 9] = [
     Kind {
         job: jobs::PY_FORMAT,
         reach: Reach::File,
@@ -204,6 +205,14 @@ const KINDS: [Kind; 8] = [
         is_wanted: shell::is_wanted,
         known: |_, _| None,
         start: shell::judge,
+    },
+    Kind {
+        job: jobs::STYLES,
+        reach: Reach::File,
+        tools: &[styles::TOOL],
+        is_wanted: |_, path| styles::is_sheet(path),
+        known: |_, _| None,
+        start: styles::judge,
     },
     Kind {
         job: jobs::RISKY_CODE,

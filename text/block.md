@@ -14,6 +14,6 @@ Before a step, run `hard-eng read <guide>` one time (no `hard-eng` on the PATH? 
 
 Checks:
 
-- `hard-eng check --base <commit>`: the turn-end check: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell, by the kind of project. It runs no test.
+- `hard-eng check --base <commit>`: the turn-end check: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell, styles, by the kind of project. It runs no test.
 - `hard-eng verify --base <commit>`: runs the tests that the change reaches.
 - `hard-eng format --base <commit>`: formats the changed files.
