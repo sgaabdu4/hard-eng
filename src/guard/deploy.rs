@@ -1,5 +1,5 @@
 use super::live::writes;
-use super::options::{Argument, Form, scan};
+use super::options::{Argument, Form, is_on, scan};
 use super::shell::{RUN_TIME, Word};
 use super::{Refusal, program};
 
@@ -169,8 +169,8 @@ pub(super) fn judge(first: &str, words: &[Word]) -> Option<Refusal> {
     let (name, words) = started(first, words)?;
     let tool = TOOLS.iter().find(|tool| tool.names.contains(&&*name))?;
     let is_local = |word: &Word| {
-        let (option, value) = word.text.split_once('=').unwrap_or((&word.text, ""));
-        LOCAL.contains(&option) && !["none", "false"].contains(&value)
+        let (option, value) = word.text.split_once('=').unwrap_or((&word.text, "true"));
+        LOCAL.contains(&option) && (is_on(value) || ["client", "server"].contains(&value))
             || word.text.contains("localhost")
             || word.text.contains("127.0.0.1")
     };

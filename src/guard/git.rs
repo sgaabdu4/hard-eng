@@ -143,6 +143,49 @@ pub(super) fn pushed_from(words: &[Word], cwd: &Path) -> Option<PathBuf> {
     Some(folder)
 }
 
+/// The words after `git submodule foreach`.
+fn for_each<'w>(subcommand: &Word, rest: &'w [Word]) -> Option<&'w [Word]> {
+    let (_, at) = scan(rest, Form::default(), true);
+    let is_each = subcommand.text == "submodule" && rest.get(at)?.text == "foreach";
+    let words = rest.get(at + 1..).filter(|_| is_each)?;
+    words.get(scan(words, Form::default(), true).1..)
+}
+
+/// The command that `git bisect run` or `git submodule foreach` starts by its words.
+pub(super) fn started(words: &[Word]) -> Option<&[Word]> {
+    let (_, at) = scan(words, GLOBAL, true);
+    let rest = words.get(at + 1..)?;
+    match (&*words.get(at)?.text, rest) {
+        ("bisect", [run, command @ ..]) if run.text == "run" => Some(command),
+        _ => for_each(words.get(at)?, rest).filter(|command| command.len() > 1),
+    }
+}
+
+/// The texts that `git rebase --exec` and `git submodule foreach` give to a shell.
+pub(super) fn texts(words: &[Word]) -> Vec<String> {
+    let (_, at) = scan(words, GLOBAL, true);
+    let rest = words.get(at + 1..).unwrap_or_default();
+    let Some(subcommand) = words.get(at) else {
+        return Vec::new();
+    };
+    if let Some([text]) = for_each(subcommand, rest) {
+        return vec![text.text.clone()];
+    }
+    let Some(form) = form("rebase").filter(|_| subcommand.text == "rebase") else {
+        return Vec::new();
+    };
+    let arguments = scan(rest, form, false).0.into_iter();
+    let texts = arguments.filter_map(|argument| match argument {
+        Argument::Value(name, text)
+            if name == "-x" || name.starts_with("--ex") && "--exec".starts_with(&*name) =>
+        {
+            Some(text.text)
+        }
+        _ => None,
+    });
+    texts.collect()
+}
+
 pub(super) fn form(subcommand: &str) -> Option<Form> {
     let (values, attached, long): (_, _, &'static [&'static str]) = match subcommand {
         "add" => ("", "", &["chmod", "pathspec-from-file"]),

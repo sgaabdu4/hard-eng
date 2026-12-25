@@ -1,7 +1,7 @@
 use super::Refusal;
 use super::deploy::names_production;
 use super::git::destination;
-use super::options::{Argument, Form, scan};
+use super::options::{Argument, Form, is_off, is_on, scan};
 use super::shell::{RUN_TIME, Word};
 use crate::deploy_start::is_deploy_name;
 
@@ -154,26 +154,26 @@ pub(super) fn judge(
     let words = rest.get(at + 1..).unwrap_or_default();
     if [("gh", "review"), ("glab", "approve")].contains(&(program, &second.text)) {
         let (arguments, _) = scan(words, REVIEW, false);
-        let has = |names: [&str; 2]| {
-            let mut arguments = arguments.iter();
-            arguments.any(|argument| match argument {
-                Argument::Flag(name) => names.contains(&&**name),
-                Argument::Value(name, value) => names.contains(&&**name) && value.text == "true",
-                _ => false,
-            })
+        let asks = |argument: &Argument| match argument {
+            Argument::Flag(name) => matches!(&**name, "--approve" | "-a"),
+            Argument::Value(name, value) => {
+                matches!(&**name, "--approve" | "-a") && !is_off(&value.text)
+            }
+            _ => false,
         };
-        let approves = program == "glab" || has(["--approve", "-a"]);
+        let approves = program == "glab" || arguments.iter().any(asks);
         let option = if program == "gh" { " --approve" } else { "" };
         let what = format!("{program} {group} {}{option}", second.text);
-        return (approves && !has(["--help", "-h"])).then(|| approve_refusal(program, &what));
+        return (approves && !arguments.iter().any(is_help))
+            .then(|| approve_refusal(program, &what));
     }
     if !merges.contains(&&*second.text) {
         return None;
     }
     let (arguments, _) = scan(words, MERGE, false);
     let harmless = |argument: &Argument| {
-        matches!(argument, Argument::Flag(name)
-            if matches!(&**name, "--help" | "-h") || name == "--disable-auto" && program == "gh")
+        is_help(argument)
+            || matches!(argument, Argument::Flag(name) if name == "--disable-auto" && program == "gh")
     };
     if arguments.iter().any(harmless) {
         return None;
@@ -182,6 +182,14 @@ pub(super) fn judge(
         program,
         &format!("{program} {group} {}", second.text),
     ))
+}
+
+fn is_help(argument: &Argument) -> bool {
+    match argument {
+        Argument::Flag(name) => matches!(&**name, "--help" | "-h"),
+        Argument::Value(name, value) => matches!(&**name, "--help" | "-h") && is_on(&value.text),
+        _ => false,
+    }
 }
 
 fn run(words: &[Word], input: &[Word], base: &dyn Fn() -> Vec<String>) -> Option<Refusal> {
@@ -563,16 +571,24 @@ fn shown(path: &str) -> String {
     path.replace(RUN_TIME, "<…>")
 }
 
+/// The names in the path of an address, without its `.` and `..` parts.
 pub(super) fn segments(path: &str) -> Vec<String> {
     let path = path.split(['?', '#']).next().unwrap_or_default();
     let path = match path.split_once("://") {
         Some((_, rest)) => rest.split_once('/').map_or("", |(_, path)| path),
         None => path,
     };
-    path.split('/')
-        .filter(|part| !part.is_empty())
-        .map(decoded)
-        .collect()
+    let mut parts = Vec::new();
+    for part in path.split('/').map(decoded) {
+        match part.as_str() {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    parts
 }
 
 fn decoded(part: &str) -> String {
@@ -635,6 +651,11 @@ fn without_strings(text: &str) -> String {
     out
 }
 
+/// What GraphQL ignores between two words, beside a comment.
+fn is_ignored(c: char) -> bool {
+    c.is_whitespace() || matches!(c, ',' | '\u{feff}')
+}
+
 /// Reads the text as it stands in the command, with the here-documents inside it.
 fn graphql(program: &str, texts: &[&Word]) -> Option<Refusal> {
     let event = texts.iter().any(|word| approves(word));
@@ -650,7 +671,7 @@ fn graphql(program: &str, texts: &[&Word]) -> Option<Refusal> {
             query
                 .split(**name)
                 .skip(1)
-                .any(|rest| rest.trim_start().starts_with('('))
+                .any(|rest| rest.trim_start_matches(is_ignored).starts_with('('))
         };
         if let Some(name) = MERGE_MUTATIONS
             .iter()

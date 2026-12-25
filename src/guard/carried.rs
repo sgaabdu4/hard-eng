@@ -1,5 +1,5 @@
 use super::shell::{Call, RUN_TIME, Reading, Word};
-use super::{Refusal, SHELLS, program, unwrap};
+use super::{Refusal, SHELLS, git, program, unwrap};
 
 /// Programs that only read or print the words after them.
 const READERS: [&str; 25] = [
@@ -40,6 +40,13 @@ pub(super) fn tails(reading: &Reading, call: &Call) -> Result<Vec<Call>, Refusal
         return Ok(Vec::new());
     };
     let name = program(&first.text);
+    let given = |words: &[Word]| Call {
+        words: words.to_vec(),
+        ..call.clone()
+    };
+    if name == "git" {
+        return Ok(git::started(words).map(given).into_iter().collect());
+    }
     let is_guarded = |name: &str| GUARDED.contains(&name) || SHELLS.contains(&name);
     let is_reader = READERS.contains(&name) || ELSEWHERE.contains(&name);
     if is_reader || is_guarded(name) || name.contains(RUN_TIME) || reading.is_function(name) {
@@ -64,9 +71,5 @@ pub(super) fn tails(reading: &Reading, call: &Call) -> Result<Vec<Call>, Refusal
             "The guard cannot read this command: more than {MOST} commands can start in the words of `{name}`. Give it fewer words."
         )));
     }
-    let given = |words: &[Word]| Call {
-        words: words.to_vec(),
-        ..call.clone()
-    };
     Ok(tails.into_iter().map(given).collect())
 }
