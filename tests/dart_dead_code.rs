@@ -10,6 +10,7 @@ use dart_project::{Files, Project};
 use std::error::Error;
 use std::fs;
 use std::os::unix::fs::symlink;
+use support::write;
 
 type Fine = Result<(), Box<dyn Error>>;
 
@@ -325,8 +326,25 @@ fn a_broken_manifest_of_another_package_stops_nothing() -> Fine {
     project.edit(&[
         ("old [1]/pubspec.yaml", "name: [\n"),
         ("old [1]/lib/x.dart", "int x = 1;\n"),
+        ("test/fixtures/bad/pubspec.yaml", "name: [\n"),
     ])?;
     project.commit()?;
+    project.edit(&[ALONE])?;
+    names(&project, &["lib/b.dart:1 ", "lib/c.dart:1 "])
+}
+
+#[test]
+fn a_package_beside_the_project_is_read_and_not_judged() -> Fine {
+    let user = "name: own\ndependencies:\n  dep:\n    path: ../dep\n";
+    let mut project = project("dart-dead-beside", CHAIN)?;
+    let dep = project.root.with_file_name("dep");
+    write(&dep, "pubspec.yaml", "name: dep\n")?;
+    write(&dep, "lib/dep.dart", "int dep() => 1;\n")?;
+    write(&dep, "lib/src/unused.dart", "int unused() => 1;\n")?;
+    project.edit(&[("pubspec.yaml", user)])?;
+    project.commit()?;
+    let all = project.check()?;
+    assert!(!all.contains("cannot be trusted"), "{all}");
     project.edit(&[ALONE])?;
     names(&project, &["lib/b.dart:1 ", "lib/c.dart:1 "])
 }
