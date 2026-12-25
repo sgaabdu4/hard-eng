@@ -53,7 +53,7 @@ fn holder<'a>(dirs: &HashSet<&'a str>, path: &str) -> Option<&'a str> {
 }
 
 /// The text from each quote to the next one of its kind on the line. A closing quote gives a text too.
-fn quoted(text: &str) -> impl Iterator<Item = (usize, &str)> {
+pub(crate) fn quoted(text: &str) -> impl Iterator<Item = (usize, &str)> {
     let quotes = text.match_indices(['"', '\'', '`']);
     quotes.filter_map(|(at, quote)| {
         let start = at + quote.len();

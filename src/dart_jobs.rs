@@ -3,6 +3,7 @@
 use crate::analyzer::Excluded;
 use crate::git::{self, Added, Change};
 use crate::graph;
+use crate::named_files::Readers;
 use crate::store::Store;
 use crate::work::{CheckError, has_dot_folder, has_modules_folder, is_own_source};
 use std::collections::{BTreeMap, BTreeSet};
@@ -83,6 +84,8 @@ pub(crate) struct Scope {
     outside: Arc<OnceLock<String>>,
     /// The changed files that name the packages.
     manifests: BTreeSet<String>,
+    /// Packages that are not picked and have tests that name a changed file by its path.
+    reading: BTreeSet<String>,
     pub(crate) lints: crate::dart_lints::Judged,
 }
 
@@ -297,6 +300,7 @@ impl Scope {
         let text = |file: &str| {
             git::read_project_file(files.root, file).and_then(|bytes| String::from_utf8(bytes).ok())
         };
+        let naming = naming(files, &scope);
         let packages = &scope.packages;
         let excluded = Excluded::new(files.root);
         scope.roots = starts(files, packages, &scope.picked, &excluded);
@@ -323,24 +327,35 @@ impl Scope {
                 scope.browser.insert(file.clone());
             }
         }
+        let mut others: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
         for file in files.listed {
-            let Some(dir) = owner(packages, file).filter(|dir| scope.picked.contains(*dir)) else {
+            let Some(dir) = owner(packages, file) else {
                 continue;
             };
+            let is_picked = scope.picked.contains(dir);
+            if !is_picked && naming.is_empty() {
+                continue;
+            }
             let on_device = is_dart(file)
                 && file.ends_with("_test.dart")
                 && is_below(&graph::join(dir, "integration_test"), file);
             if on_device {
-                scope.elsewhere.insert(file.clone());
+                if is_picked || naming.contains(file) {
+                    scope.elsewhere.insert(file.clone());
+                }
             } else if test_owner(packages, file).is_some() && git::is_project_file(files.root, file)
             {
                 if scope.is_data(file) {
-                    scope.data_tests.insert(file.clone());
+                    if is_picked || naming.contains(file) {
+                        scope.data_tests.insert(file.clone());
+                    }
                     continue;
                 }
                 let place = text(file).map_or(Place::Here, |text| platform::of(&text));
                 let tests = match place {
-                    Place::Here => scope.tests.entry(dir.clone()).or_default(),
+                    Place::Here if is_picked => scope.tests.entry(dir.clone()).or_default(),
+                    Place::Here => others.entry(dir.clone()).or_default(),
+                    _ if !is_picked && !naming.contains(file) => continue,
                     Place::Browser => &mut scope.elsewhere,
                     Place::OtherSystem => &mut scope.foreign,
                 };
@@ -358,6 +373,19 @@ impl Scope {
                 }
             }
             scope.tests.retain(|_, tests| !tests.is_empty());
+        }
+        let using = reach::using(files, packages, &manifests.names, &others, &naming);
+        for (dir, mut tests) in others {
+            let before = tests.len();
+            tests.retain(|test| using.as_ref().is_none_or(|using| using.contains(test)));
+            if tests.is_empty() {
+                continue;
+            }
+            if tests.len() != before {
+                scope.narrowed.insert(dir.clone());
+            }
+            scope.reading.insert(dir.clone());
+            scope.tests.insert(dir, tests);
         }
         let has_test = |dir: &String| {
             let now = files.listed.iter();
@@ -380,6 +408,11 @@ impl Scope {
         Ok(scope)
     }
 
+    /// The packages that a job starts in.
+    fn started(&self) -> impl Iterator<Item = &String> {
+        self.picked.union(&self.reading)
+    }
+
     fn is_data(&self, file: &str) -> bool {
         is_in(&self.data, file)
     }
@@ -392,7 +425,7 @@ impl Scope {
     /// Names the packages outside the repository in the key of a record. A change of them during the run ends the record.
     pub(crate) fn outside(&self, root: &Path, store: Option<&Store>) -> &str {
         self.outside.get_or_init(|| {
-            let packages: Vec<_> = self.picked.iter().map(|dir| root.join(dir)).collect();
+            let packages: Vec<_> = self.started().map(|dir| root.join(dir)).collect();
             format!("{:?}", crate::analyzer::outside_state(&packages, store))
         })
     }
@@ -490,6 +523,27 @@ fn refuse_orphans(
         )));
     }
     Ok(())
+}
+
+/// The Dart files of the packages that are not picked and name a changed file by its path.
+fn naming(files: &Files<'_>, scope: &Scope) -> BTreeSet<String> {
+    let changed: Vec<&str> = files.changes.iter().map(|one| one.path.as_str()).collect();
+    let mut owned: BTreeMap<&String, Vec<&String>> = BTreeMap::new();
+    for file in files.listed.iter().filter(|file| is_dart(file)) {
+        let dir = owner(&scope.packages, file);
+        if let Some(dir) = dir.filter(|dir| !scope.picked.contains(*dir)) {
+            owned.entry(dir).or_default().push(file);
+        }
+    }
+    let of = |(folder, own): (&String, Vec<&String>)| {
+        let readers = Readers {
+            root: files.root,
+            folder,
+            files: own,
+        };
+        readers.of(&changed)
+    };
+    owned.into_iter().flat_map(of).collect()
 }
 
 fn picked(
