@@ -903,9 +903,10 @@ fn analyzer_counts_success_failure_and_no_change() -> Fine {
         end.starts_with("0 passed here, 0 failed, 6 owed: switch-offs-added (run-stopped)"),
         "{end}"
     );
+    // The job of the format reads the Dart file at the same time, so the analyzer changes another one.
     dart_sdk::dart(
         &dart,
-        r#"echo >> test/data.dart
+        r#"echo >> notes.txt
 echo '{"version":1,"diagnostics":[]}'"#,
     )?;
     let moved = last(&run()?, 1, false);
@@ -921,6 +922,7 @@ echo '{"version":1,"diagnostics":[]}'"#,
         last(&shell(&repo, &repo.root, &path, replay)?, 1, false),
         "5 passed here, 1 failed: dart-analyze, 0 owed"
     );
+    fs::remove_file(repo.root.join("notes.txt"))?;
     fs::remove_file(repo.root.join("test/data.dart"))?;
     assert_eq!(last(&run()?, 0, true), EMPTY);
     Ok(())
