@@ -322,6 +322,21 @@ fn the_own_lines_of_a_project_follow_the_guide_and_stay_as_they_are() -> Tested 
     Ok(())
 }
 
+/// A project with a pinned program has no `hard-eng` on the `PATH`.
+#[test]
+fn a_guide_names_the_program_as_the_project_starts_it() -> Tested {
+    let root = project("guides-start")?;
+    assert!(passed(read(&["commands"], &root)?)?.contains("- `hard-eng check --base"));
+    fs::create_dir_all(root.join(".he"))?;
+    fs::write(root.join(".he/hard-eng"), "#!/bin/sh\n")?;
+    for name in ["commands", "build", "plan", "ship"] {
+        let text = passed(read(&[name], &root)?)?;
+        assert!(text.contains("`.he/hard-eng "), "{name}: {text}");
+        assert!(!text.contains("`hard-eng "), "{name}: {text}");
+    }
+    Ok(())
+}
+
 #[test]
 fn own_lines_that_cannot_be_shown_are_named_after_the_guide() -> Tested {
     let root = project("guides-unread")?;

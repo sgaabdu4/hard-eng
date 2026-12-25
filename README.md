@@ -2,7 +2,50 @@
 
 Hard Eng is one program that coding agents run inside a project. It decides which checks run, runs each one time, and keeps the proof.
 
-This branch is the from-scratch rebuild. It starts empty. The version that projects use today is on `develop` and `main` until the switch.
+## First steps
+
+In the top folder of a Git repository on GitHub, on a branch of its own, not the default branch. The machine needs `git`, `curl`, `gzip` and `sha256sum` or `shasum`. A project with an older Hard Eng starts with [Move from the old version](#move-from-the-old-version).
+
+```sh
+from=https://github.com/sgaabdu4/hard-eng/releases/latest/download
+mkdir -p .he && curl -fsSL "$from/hard-eng.lock" -o .he/hard-eng.lock && curl -fsSL "$from/fetch.sh" -o /tmp/fetch.sh
+sh /tmp/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng   # gets the program and compares its SHA-256
+git fetch origin && git remote set-head origin --auto             # Git then knows the default branch
+/tmp/hard-eng-first/hard-eng install                              # writes .he/, the hooks, the workflow and a block in AGENTS.md
+.he/hard-eng tools install                                        # gets the pinned tools, about a minute
+git add -A && git commit -m "Hard Eng"
+.he/hard-eng setup                                                # once: makes the project fit for the checks, and commits that
+.he/hard-eng check --base main                                    # format, lint, types, rules: no test
+.he/hard-eng verify --base main                                   # the tests that the change reaches
+git push -u origin HEAD                                           # the push hook asks for both proofs
+```
+
+`main` stands for the base branch of the project. Each command names its next step when something is missing. Then open a pull request: its checks `stage`, `check` and `verify` come from the workflow. A project with findings from before writes them down one time ([Old findings](#old-findings)), so that only new ones stop a change. Where this file writes `hard-eng <command>`, start it as `.he/hard-eng <command>`.
+
+## Move from the old version
+
+A project has the old version when `.hooks/hard-eng.py` is there. `install` refuses beside it. On a branch of its own:
+
+1. Read the names under `skills` in `.hooks/hard-eng-source.json`, and delete these skills in `.agents/skills/` and `.claude/skills/`. Then delete the rest that only the old version uses: `.hooks/`, `hard-eng.gates.json`, `hard-eng.debt.json`, `.codex/rules/hard-eng.rules`, and each workflow that starts `.hooks/`, such as `hard-eng.yml`, `ci.yml` and `pr-text.yml`. Jobs of your own in such a workflow go into another file first.
+2. Take its parts out of the files that are yours too: its block in `AGENTS.md`, the hook groups that start `.hooks/` in `.claude/settings.json`, `.codex/hooks.json` and `.agents/hooks.json`, and the entry `.hooks/**` in `.fallowrc.json`. `git grep -n -F .hooks/` names what is left. An entry of `tsconfig.json` can stay: `setup` moves it.
+3. In each clone delete its Git hooks `pre-push`, `post-checkout`, `post-merge` and `post-rewrite` from the folder that `git rev-parse --git-path hooks` prints. No commit holds them.
+4. Do the [first steps](#first-steps) through `setup`.
+5. Write down the findings of today. From then on only new ones stop a change, but for the three things after this list. `whole` ends with exit 1 when it finds something:
+
+   ```sh
+   .he/hard-eng packages refresh
+   .he/hard-eng whole
+   .he/hard-eng old start
+   git add hard-eng.old.json && git commit -m "Old findings"
+   ```
+
+6. Run `check`, `verify` and the push of the first steps, and open the pull request. In the rules of the branch on the host, ask for the checks `stage`, `check` and `verify` in place of `hard-eng`.
+
+Three things stop the push of this request also after `old start`, so repair them in it: findings in a workflow of your own that got a new name, because Git sees a new file; the type findings that `setup` tells you to repair first; and a package whose tests run less than 70% of its lines, when `setup` changed a file of it.
+
+These files of the old version do no harm. Delete them when nobody changed them: `.agents/biome.json`, `.agents/models.json`, `.claude/rules/model-roles.md`, `.claude/rules/subagents.md`, `.claude/output-styles/` and `.semgrepignore`. `PRODUCT.md` and `DESIGN.md` are your own text and stay.
+
+To go back, revert the merge of this request and put the old check into the branch rules again.
 
 ## Build and check
 
@@ -18,13 +61,13 @@ The command tests use a private `XDG_DATA_HOME` for each test. They take only th
 
 ## Get the program
 
-No release is published yet. The workflow `build` makes the program for `linux-x64` and `darwin-arm64` at each new head of the branch and keeps each build for 14 days as an artifact of its run. Each artifact holds the archive and a lock file.
+The releases of this repository hold the program. The workflow `build` also makes the program for `linux-x64` and `darwin-arm64` at each new head of the branch and keeps each build for 14 days as an artifact of its run. Each artifact holds the archive and a lock file.
 
 `release/fetch.sh <lock file> <program> [<archive>]` puts the program at `<program>`. It is a plain `sh` script and needs `curl`, `gzip` and `sha256sum` or `shasum`. The program itself needs `git`. A project keeps this script and the lock file in its repository; `.gitignore` names the folder of the program.
 
 ```sh
 sh fetch.sh hard-eng.lock .tools/hard-eng                        # from the address in the lock file
-sh fetch.sh hard-eng.lock .tools/hard-eng hard-eng-0.0.0-linux-x64.gz   # from a build on the disk, with no network
+sh fetch.sh hard-eng.lock .tools/hard-eng hard-eng-<version>-linux-x64.gz   # from a build on the disk, with no network
 .tools/hard-eng tools install
 ```
 
