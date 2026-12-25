@@ -2,6 +2,7 @@
 
 use crate::git::{self, Change, GitError};
 use crate::graph::join;
+use crate::untrusted_types;
 use crate::work::has_modules_folder;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
@@ -141,6 +142,11 @@ impl Layers {
             is_read
         });
         let mut parts: Vec<Part> = parts.into_iter().map(|(_, part)| part).collect();
+        // The program writes this file itself, so no layer has to hold it.
+        if let Some(own) = untrusted_types::place(root) {
+            let strict = parts.iter_mut().filter_map(|part| part.free.as_mut());
+            strict.for_each(|free| free.push(own.to_owned()));
+        }
         // A file takes the first layer that holds it, and the nearest settings count.
         parts.sort_by_key(|part| std::cmp::Reverse(part.folder.len()));
         Layers { parts, unread }
