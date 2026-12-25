@@ -222,6 +222,11 @@ impl Tokens {
                     .get(1..text.len().saturating_sub(1))
                     .unwrap_or_default();
                 let base = matches!(self, Self::WebBase);
+                let fixed = fixed_text(node);
+                let body = match fixed.get(1..fixed.len().saturating_sub(1)) {
+                    Some(fixed) if !base && !fixed.contains('<') => fixed,
+                    _ => body,
+                };
                 if body.contains('<') || (!base && body.trim_start().starts_with("style=")) {
                     let live = base && rendered(node);
                     let key = if base {
@@ -255,7 +260,7 @@ impl Tokens {
                             }
                         }
                     }
-                } else if matches!(self, Self::WebStyle) && class_list(p, node, body)? {
+                } else if !base && class_list(p, node, body)? {
                     out.push(0);
                 }
             }
@@ -471,6 +476,20 @@ fn rendered(node: &Node) -> bool {
     }
 }
 
+/// The text of a node with `$` in the place of each value that a template takes in.
+fn fixed_text(node: &Node) -> String {
+    let start = node.range().start;
+    let mut text = node.text().into_owned();
+    for value in node.children() {
+        if value.kind() == "template_substitution" {
+            let range = value.range();
+            let (from, to) = (range.start - start, range.end - start);
+            text.replace_range(from..to, &"$".repeat(to - from));
+        }
+    }
+    text
+}
+
 fn class_context<'a>(node: &Node<'a>) -> Option<Node<'a>> {
     node.ancestors().find(|n| {
         matches!(
@@ -542,6 +561,9 @@ fn class_list(p: &Patterns, node: &Node, body: &str) -> Result<bool> {
         {
             return Ok(false);
         }
+        if word.bytes().all(|byte| byte == b'$') {
+            continue;
+        }
         let key = if (factory && direct) || word.contains(['-', ':']) {
             "ui_atomic.TW_UTILITY"
         } else {
@@ -571,6 +593,14 @@ fn class_list(p: &Patterns, node: &Node, body: &str) -> Result<bool> {
     }
     for outer in node.ancestors() {
         match outer.kind().as_ref() {
+            // The method of a text, as in `text.trim()`, takes the text and gives it back.
+            "call_expression"
+                if outer.field("function").is_some_and(|function| {
+                    function.kind() == "member_expression"
+                        && function
+                            .field("object")
+                            .is_some_and(|text| text.range() == node.range())
+                }) => {}
             "jsx_attribute" | "call_expression" => return Ok(false),
             "literal_type"
             | "property_signature"

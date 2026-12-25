@@ -959,53 +959,6 @@ fn a_new_switch_off_in_the_shell_settings_blocks_and_an_old_one_is_counted() -> 
     )
 }
 
-#[test]
-fn the_evidence_names_each_rule_that_needs_the_screen_folders_of_the_project() -> Fine {
-    use hard_eng::rules::{Context, Engine};
-    let engine = Engine::embedded()?;
-    let extensions = [
-        "ts", "tsx", "js", "jsx", "py", "dart", "sh", "json", "arb", "html", "css", "yml", "rs",
-        "swift",
-    ];
-    let folders = ["src", "tests", "e2e", ".github/workflows"];
-    let paths: Vec<String> = folders
-        .iter()
-        .flat_map(|folder| extensions.map(|end| format!("{folder}/name.{end}")))
-        .collect();
-    let screens = Context {
-        ui: true,
-        ..Context::default()
-    };
-    let library = Context {
-        library: true,
-        ..screens
-    };
-    let mut unreached = engine.ids();
-    unreached.retain(|id| {
-        paths.iter().any(|path| {
-            !engine.reads(id, path, Context::default())
-                && (engine.reads(id, path, screens) || engine.reads(id, path, library))
-        })
-    });
-
-    let repo = ready("own-not-read")?;
-    put(&repo, PLANTED[1].path, PLANTED[1].good)?;
-    let ran = check(&repo)?;
-    assert_eq!(ran.result, Some(Outcome::Success), "{}", ran.said);
-    let tree = ws::single_entry(&repo.records)?.ok_or("no records")?;
-    let text = fs::read(tree.join("own-rules.evidence.json"))?;
-    let evidence: Value = serde_json::from_slice(&text)?;
-    let named: BTreeSet<String> = evidence["rules_not_read"]
-        .as_array()
-        .ok_or("no list")?
-        .iter()
-        .filter(|one| one["why"] == "the project names no screen folders")
-        .filter_map(|one| one["rule"].as_str().map(str::to_owned))
-        .collect();
-    assert_eq!(named, unreached);
-    Ok(())
-}
-
 fn listed(repo: &Repo) -> Result<Vec<String>, Box<dyn Error>> {
     let out = ws::hard_eng(&repo.root, &["jobs", "--base", &repo.base])?;
     let answer: Value = serde_json::from_slice(&out.stdout)?;
@@ -1826,6 +1779,7 @@ fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_re
     let rules = rule_files()?;
     let engine = hard_eng::rules::Engine::embedded_for(["sample.ts"])?;
     let mut wanted = BTreeMap::new();
+    let mut library = Vec::new();
     for rule in &rules {
         let mut places = Lines::new();
         for (number, bad) in rule.bad.iter().enumerate() {
@@ -1858,8 +1812,20 @@ fn check_reports_each_bad_example_of_every_rule_file_or_names_the_rule_as_not_re
             places.insert((path, rule.head.id.clone()), lines);
         }
         assert!(!places.is_empty(), "{} has no bad example", rule.name);
+        if rule.head.scope.as_deref() == Some("library") {
+            let folders = places.keys().filter_map(|(path, _)| path.split('/').nth(1));
+            library.extend(folders.map(|folder| format!("each/{folder}")));
+        }
         wanted.insert(rule.name.as_str(), places);
     }
+    library.sort_unstable();
+    library.dedup();
+    let screens = serde_json::json!({
+        "schema_version": 1,
+        "deploy_units": [],
+        "screens": {"pages": ["each"], "library": library},
+    });
+    put(&repo, "hard-eng.json", screens.to_string())?;
     check(&repo)?;
     let evidence = evidence(&repo)?;
     let (found, named) = (reported(&evidence)?, not_read(&evidence)?);

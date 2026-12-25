@@ -1823,20 +1823,15 @@ fn a_test_that_stands_under_a_condition_or_in_a_function_is_told() -> Tested {
 }
 
 #[test]
-fn a_rule_that_no_check_reads_proves_no_row() -> Tested {
-    let project = Project::new("plan-unread-rule")?;
+fn a_rule_for_screens_proves_a_row_with_no_entry_for_the_screens() -> Tested {
+    let project = Project::new("plan-screen-rule")?;
     for rule in ["ui-atomic-layers", "ui-typed-values"] {
         let row = format!(
             r#"{{"id":"ruled","text":"The layers hold","proof":{{"kind":"rule","rule":"{rule}"}}}}"#
         );
         project.commit(&[(CRITERIA, &criteria(&[row]))])?;
         for moment in ["plan", "verify"] {
-            project.plan(moment)?.says(
-                1,
-                &[&format!(
-                    "names the rule {rule}, which no check reads, because the project names no screen folders. Next step: prove the row with a test."
-                )],
-            );
+            project.plan(moment)?.says(0, &["1 rows"]);
         }
     }
     Ok(())

@@ -22,7 +22,7 @@
 11 review_run
 11 self_start
 11 trial
-10 own_rules
+22 own_rules
 10 plan_run
 5 plan_dart
 15 plan_python
