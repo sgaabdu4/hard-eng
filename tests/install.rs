@@ -2622,7 +2622,7 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
     let (any_repository, lines): (Vec<&str>, Vec<&str>) = lines
         .into_iter()
         .partition(|line| line.contains("in any Git repository"));
-    assert_eq!(lines.len(), 7, "{lines:?}");
+    assert_eq!(lines.len(), 8, "{lines:?}");
     for line in lines {
         let command = line
             .split_once("`hard-eng ")
