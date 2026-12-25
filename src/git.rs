@@ -1564,16 +1564,25 @@ pub(crate) fn text_lines(text: &str) -> Vec<String> {
 }
 
 /// The lines of a text that another form of it does not hold. Where the other form only has a line
-/// more, these are the lines on both sides of it.
+/// more, these are the lines on both sides of it. Lines are laid beside each other without their
+/// blanks, so a line does not stand beside an equal one of another depth.
 pub(crate) fn other_lines(text: &str, form: &str) -> BTreeSet<u32> {
     let (text, form) = (text.replace("\r\n", "\n"), form.replace("\r\n", "\n"));
     let text: Vec<_> = text.split_inclusive('\n').collect();
     let form: Vec<_> = form.split_inclusive('\n').collect();
+    let bare = |lines: &[&str]| -> Vec<String> {
+        let lines = lines.iter().map(|line| line.split_whitespace());
+        lines.map(Iterator::collect).collect()
+    };
     let mut found = BTreeSet::new();
-    for op in similar::TextDiff::from_slices(&text, &form).ops() {
+    for op in similar::capture_diff_slices(similar::Algorithm::Myers, &bare(&text), &bare(&form)) {
         let here = op.old_range();
         match op.tag() {
-            similar::DiffTag::Equal => {}
+            similar::DiffTag::Equal => {
+                let pairs = here.zip(op.new_range());
+                let other = pairs.filter(|(at, to)| text.get(*at) != form.get(*to));
+                found.extend(other.map(|(at, _)| at + 1));
+            }
             similar::DiffTag::Insert => {
                 let sides = [here.start, here.start + 1].into_iter();
                 found.extend(sides.filter(|line| (1..=text.len()).contains(line)));

@@ -127,6 +127,34 @@ const FORMATS: [(&str, &str, &str, bool); 9] = [
     ),
 ];
 
+const DEEP: &str = "declare function f(size: number): boolean;\n\nexport function one(): void {\n    f(1);\n    if (f(3)) {\n        f(1);\n        f(3);\n    }\n    f(3);\n}\n";
+
+/// A line with an indent of 2 is right, also when each old line has 4 for each step.
+#[test]
+fn a_new_line_in_a_file_with_another_indent_is_judged_by_its_own_depth() -> Fine {
+    let repo = project("lint-indent", DEEP)?;
+    let last = "    f(3);\n}\n";
+    for (line, passes) in [
+        ("  f(1);\n", true),
+        ("    f(1);\n", false),
+        ("  f(3);\n", true),
+        ("        f(3);\n", false),
+    ] {
+        fs::write(
+            repo.root.join(FILE),
+            DEEP.replace(last, &format!("{line}{last}")),
+        )?;
+        let (passed, said) = check(&repo)?;
+        assert_eq!(passed, passes, "{line}: {said}");
+    }
+    let base = "declare function f(size: number): void;\n\nf(2)  ;\nf(2);\nf(3);\n";
+    let repo = project("lint-equal", base)?;
+    repo.append(FILE, "f(3);\n")?;
+    let (passed, said) = check(&repo)?;
+    assert!(passed, "{said}");
+    Ok(())
+}
+
 #[test]
 fn a_file_with_no_good_format_on_the_base_commit_stops_only_for_the_lines_of_the_change() -> Fine {
     let mut repo = project("lint-format", WIDE)?;
