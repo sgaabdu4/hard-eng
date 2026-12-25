@@ -284,11 +284,20 @@ pub(crate) fn without_format(
 fn from_added(loaded: &Loaded, added: &git::Added) -> Result<Vec<Changed>, CheckError> {
     let packages = loaded.pick.packages();
     let mut found: BTreeMap<String, Changed> = BTreeMap::new();
+    let mut starts: BTreeMap<&str, BTreeSet<u32>> = BTreeMap::new();
     for line in added
         .lines
         .iter()
         .filter(|line| owes(loaded, &packages, &line.path))
     {
+        let path = line.path.as_str();
+        let start = starts.entry(path).or_insert_with(|| {
+            let text = loaded.text(path).unwrap_or_default();
+            crate::start_block::lines(path, &text)
+        });
+        if start.contains(&line.line) {
+            continue;
+        }
         found
             .entry(line.path.clone())
             .or_insert_with(|| Changed {
@@ -350,18 +359,6 @@ pub fn has_changed_source(loaded: &Loaded) -> Result<bool, CheckError> {
 }
 
 pub(crate) fn has_added_source(loaded: &Loaded, added: &git::Added) -> Result<bool, CheckError> {
-    let packages = loaded.pick.packages();
-    if added
-        .lines
-        .iter()
-        .any(|line| owes(loaded, &packages, &line.path))
-        || added
-            .unknown
-            .iter()
-            .any(|path| owes(loaded, &packages, path))
-    {
-        return Ok(true);
-    }
     Ok(!from_added(loaded, added)?.is_empty())
 }
 
