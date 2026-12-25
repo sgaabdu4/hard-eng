@@ -1206,6 +1206,251 @@ fn a_removed_python_test_that_does_not_end_any_more_is_a_finding() -> Tested {
 }
 
 #[test]
+fn a_removed_python_test_goes_with_what_the_change_took_away() -> Tested {
+    let files = [
+        (
+            "cli.py",
+            "def main(args: list[str]) -> str:\n    known = {\"list\": \"all\"}\n    if args[0] == \"export\":\n        return \"csv\"\n    return known.get(args[0], \"none\")\n",
+        ),
+        (
+            "test_cli.py",
+            "from cli import main\n\n\ndef test_list() -> None:\n    assert main([\"list\"]) == \"all\"\n    assert main([\"x\"]) == \"none\"\n",
+        ),
+        (
+            "test_export.py",
+            "from cli import main\n\n\ndef test_export() -> None:\n    assert main([\"export\"]) == \"csv\"\n",
+        ),
+        (
+            "item.py",
+            "class Item:\n    def __init__(self, **named: int) -> None:\n        for name in named:\n            if name not in {\"price\", \"size\"}:\n                raise TypeError(f\"Item() got unexpected keyword arguments: '{name}'\")\n        self.price = named[\"price\"]\n",
+        ),
+        (
+            "test_item.py",
+            "from item import Item\n\n\ndef test_price() -> None:\n    assert Item(price=1).price == 1\n    try:\n        Item(other=1)\n    except TypeError:\n        return\n    raise AssertionError\n",
+        ),
+        (
+            "test_size.py",
+            "from item import Item\n\n\ndef test_size() -> None:\n    assert Item(price=1, size=2).price == 1\n",
+        ),
+        (
+            "share.py",
+            "try:\n    from fast_sum import total\nexcept ImportError:\n    total = sum\n\n\ndef share(parts: list[int]) -> int:\n    return total(parts) // len(parts)\n",
+        ),
+        (
+            "test_share.py",
+            "from share import share\n\n\ndef test_whole() -> None:\n    assert share([2, 4]) == 3\n",
+        ),
+        (
+            "test_half.py",
+            "from share import share\n\n\ndef test_half() -> None:\n    assert share([1, 2]) == 1\n",
+        ),
+        (
+            "doors.py",
+            "class Shop:\n    def close(self) -> int:\n        return 1\n\n\nclass Door:\n    def close(self) -> int:\n        return 2\n\n    def lock(self) -> int:\n        return 3\n",
+        ),
+        (
+            "test_shop.py",
+            "from doors import Door, Shop\n\n\ndef test_shop() -> None:\n    assert Shop().close() == 1\n    assert Door().lock() == 3\n",
+        ),
+        (
+            "test_door.py",
+            "from doors import Door\n\n\ndef test_door() -> None:\n    assert Door().close() == 2\n",
+        ),
+        ("luck.py", "def luck() -> int:\n    return 1 + 1\n"),
+        (
+            "test_same.py",
+            "from luck import luck\n\n\ndef test_same() -> None:\n    assert luck() == 2\n",
+        ),
+        (
+            "test_luck.py",
+            "from pathlib import Path\n\nfrom luck import luck\n\nSEEN = Path(\"seen.log\")\nIS_BASE = \"1 + 1\" in Path(\"luck.py\").read_text()\n\n\ndef test_luck() -> None:\n    is_first = not SEEN.exists()\n    SEEN.write_text(\"one\")\n    assert luck() == 2\n    assert IS_BASE or not is_first\n",
+        ),
+    ];
+    let repo = project("py-removed-with", &files)?;
+    let gone = [
+        (
+            "cli.py",
+            Some(
+                "def main(args: list[str]) -> str:\n    known = {\"list\": \"all\"}\n    return known.get(args[0], \"none\")\n",
+            ),
+        ),
+        ("test_export.py", None),
+        (
+            "item.py",
+            Some(
+                "class Item:\n    def __init__(self, **named: int) -> None:\n        for name in named:\n            if name not in {\"price\"}:\n                raise TypeError(f\"Item() got unexpected keyword arguments: '{name}'\")\n        self.price = named[\"price\"]\n",
+            ),
+        ),
+        ("test_size.py", None),
+        (
+            "share.py",
+            Some(
+                "try:\n    from fast_sum import total\nexcept ImportError:\n    total = sum\n\n\ndef share(parts: list[int]) -> float:\n    return total(parts) / len(parts)\n",
+            ),
+        ),
+        (
+            "test_half.py",
+            Some(
+                "from share import share\n\n\ndef test_exact() -> None:\n    assert share([1, 2]) == 1.5\n",
+            ),
+        ),
+        (
+            "doors.py",
+            Some(
+                "class Shop:\n    def close(self) -> int:\n        return 1\n\n\nclass Door:\n    def lock(self) -> int:\n        return 3\n",
+            ),
+        ),
+        ("test_door.py", None),
+        ("luck.py", Some("def luck() -> int:\n    return 2 * 1\n")),
+        ("test_luck.py", None),
+    ];
+    change(&repo, &gone)?;
+    let heard = verify(&repo, 0)?;
+    has(
+        &heard,
+        &[
+            "because the change took away the lines with the text that they ask for: test_export.py:4 test_export",
+        ],
+    );
+    assert!(!heard.contains(TOLD), "{heard}");
+    let other = "def main(args: list[str]) -> str:\n    known = {\"list\": \"all\"}\n    if args[0] == \"export\":\n        return \"none\"\n    return known.get(args[0], \"none\")\n";
+    change(&repo, &[("cli.py", Some(other))])?;
+    has(&verify(&repo, 1)?, &["test_export.py:4 removed-test"]);
+    Ok(())
+}
+
+#[test]
+fn a_gone_name_a_same_title_or_a_comment_does_not_free_a_removed_python_test() -> Tested {
+    let files = [
+        (
+            "sum_one.py",
+            "def plus(one: int, two: int) -> int:\n    return one + two\n\n\ndef old() -> int:\n    return 1\n",
+        ),
+        (
+            "test_one_kept.py",
+            "from sum_one import plus\n\n\ndef test_kept_one() -> None:\n    assert plus(1, 1) == 2\n",
+        ),
+        (
+            "sum_two.py",
+            "def plus(one: int, two: int) -> int:\n    return one + two\n",
+        ),
+        (
+            "test_two_kept.py",
+            "from sum_two import plus\n\n\ndef test_kept_two() -> None:\n    assert plus(1, 1) == 2\n",
+        ),
+        (
+            "sum_three.py",
+            "def plus(one: int, two: int) -> int:\n    return one + two\n",
+        ),
+        (
+            "test_three_kept.py",
+            "from sum_three import plus\n\n\ndef test_kept_three() -> None:\n    assert plus(1, 1) == 2\n    assert plus(2, 2) == 4\n",
+        ),
+        (
+            "test_one.py",
+            "from sum_one import old, plus\n\n\ndef test_one() -> None:\n    assert plus(-1, -1) == -2\n\n\ndef test_old() -> None:\n    assert old() == 1\n",
+        ),
+        (
+            "test_two.py",
+            "from sum_two import plus\n\n\ndef test_both() -> None:\n    assert plus(-1, -1) == -2\n",
+        ),
+        (
+            "test_three.py",
+            "from sum_three import plus\n\n\ndef test_three() -> None:\n    assert plus(-1, -1) == -2\n",
+        ),
+    ];
+    let repo = project("py-removed-free", &files)?;
+    let broken = [
+        (
+            "sum_one.py",
+            Some("def plus(one: int, two: int) -> int:\n    return abs(one) + abs(two)\n"),
+        ),
+        (
+            "sum_two.py",
+            Some("def plus(one: int, two: int) -> int:\n    return abs(one) + abs(two)\n"),
+        ),
+        (
+            "sum_three.py",
+            Some("def plus(one: int, two: int) -> int:\n    return abs(one) + abs(two)\n"),
+        ),
+        ("test_one.py", None),
+        ("test_two.py", None),
+        (
+            "test_other.py",
+            Some("import json\n\n\ndef test_both() -> None:\n    assert json.loads(\"1\") == 1\n"),
+        ),
+        ("test_three.py", None),
+        (
+            "test_three_kept.py",
+            Some(
+                "from sum_three import plus\n\n\ndef test_kept_three() -> None:\n    assert plus(1, 1) == 2\n    assert plus(2, 2) == 4\n    # and no more\n",
+            ),
+        ),
+    ];
+    change(&repo, &broken)?;
+    let heard = verify(&repo, 1)?;
+    has(
+        &heard,
+        &[
+            "test_one.py:4 removed-test: test_one",
+            "test_two.py:4 removed-test: test_both",
+            "test_three.py:4 removed-test: test_three",
+        ],
+    );
+    assert!(!heard.contains("test_old:"), "{heard}");
+    Ok(())
+}
+
+#[test]
+fn removed_python_tests_that_start_in_no_copy_are_named_and_stop_nothing() -> Tested {
+    let shared = "import pytest\n\nfrom money import add\n\n\n@pytest.fixture\ndef two() -> int:\n    return add(1, 1)\n";
+    let old =
+        "from money import add\n\n\ndef test_two(two: int) -> None:\n    assert add(two, 1) == 3\n";
+    let files = [
+        (".gitignore", ".venv\n__pycache__\nlocal.txt\n"),
+        ("conftest.py", shared),
+        ("test_two.py", old),
+        ("test_money.py", &old.replace("test_two", "test_kept")),
+    ];
+    let repo = project("py-removed-copy", &files)?;
+    let renamed = |text: &str| text.replace("add", "plus");
+    let new = renamed(&old.replace("test_two", "test_three"));
+    let changes = [
+        ("money.py", renamed(MONEY)),
+        ("conftest.py", renamed(shared)),
+        (
+            "test_money.py",
+            renamed(&old.replace("test_two", "test_kept")),
+        ),
+        ("test_two.py", new),
+    ];
+    for (file, text) in &changes {
+        write(&repo.root, file, text)?;
+    }
+    let heard = verify(&repo, 0)?;
+    assert!(!heard.contains("removed-test"), "{heard}");
+    git(&repo.root, &["checkout", "-q", "--", "."])?;
+    write(&repo.root, "local.txt", "1\n")?;
+    let read = "from pathlib import Path\n\nONE = Path(\"local.txt\").read_text()\n";
+    write(&repo.root, "conftest.py", &format!("{read}{shared}"))?;
+    git(&repo.root, &["commit", "-qam", "read a local file"])?;
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let repo = Repo {
+        base: base.trim().to_owned(),
+        ..repo
+    };
+    let new = MONEY.replace("one + two", "two + one");
+    change(&repo, &[("money.py", Some(&new)), ("test_two.py", None)])?;
+    has(
+        &verify(&repo, 0)?,
+        &[
+            "these removed tests are not judged, because they do not start in a copy of the project with only the files that Git has: test_two.py:4 test_two",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
 fn a_folder_with_its_own_list_that_takes_code_from_the_root_is_tested_with_it() -> Tested {
     let main =
         "from common.util import double\n\n\ndef price(one: int) -> int:\n    return double(one)\n";
@@ -1363,6 +1608,28 @@ fn a_django_project_that_names_no_pytest_is_tested_like_its_own_command_does_it(
     has(&verify(&repo, 0)?, &["(2 jobs)"]);
     write(&repo.root, "shop/sums.py", &MONEY.replace('+', "-"))?;
     has(&verify(&repo, 1)?, &["shop/tests.py:9 test-failed"]);
+    Ok(())
+}
+
+#[test]
+fn a_django_project_in_a_folder_below_its_list_of_packages_is_tested() -> Tested {
+    let manage = "import os\n\nfrom site1 import ready\n\nready.SEEN.append(1)\n\nif __name__ == \"__main__\":\n    os.environ.setdefault(\"DJANGO_SETTINGS_MODULE\", \"site1.settings\")\n";
+    let test = "from django.test import SimpleTestCase\n\nfrom site1.ready import SEEN\nfrom site1.sums import add\n\n\nclass AddTest(SimpleTestCase):\n    def test_add(self):\n        self.assertEqual(add(1, 2), 3)\n        self.assertEqual(SEEN, [1])\n";
+    let files = [
+        ("mysite/manage.py", manage),
+        ("mysite/site1/__init__.py", ""),
+        ("mysite/site1/ready.py", "SEEN = []\n"),
+        ("mysite/site1/sums.py", MONEY),
+        ("mysite/site1/tests.py", test),
+    ];
+    let repo = project("py-django-below", &files)?;
+    without_packages(&repo)?;
+    install_package(&repo, &DJANGO)?;
+    let sums = "mysite/site1/sums.py";
+    write(&repo.root, sums, &MONEY.replace("one + two", "two + one"))?;
+    has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    write(&repo.root, sums, &MONEY.replace('+', "-"))?;
+    has(&verify(&repo, 1)?, &["mysite/site1/tests.py:8 test-failed"]);
     Ok(())
 }
 
