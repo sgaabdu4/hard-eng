@@ -395,7 +395,7 @@ fn a_file_with_a_name_of_deno_asks_for_deno_only_where_deno_runs_code() -> Teste
     fs::remove_dir_all(repo.data.join("hard-eng/tools/deno"))?;
     write(&repo.root, "static/import_map.json", "{}\n")?;
     write(&repo.root, "lib/deno.json", own)?;
-    write(&repo.root, "lib/deno.lock", "{}\n")?;
+    write(&repo.root, "lib/deno.lock", "{\"version\": \"5\"}\n")?;
     let heard = said(&repo, "check", 0)?;
     assert!(!heard.contains("deno-types"), "{heard}");
     fs::remove_file(repo.root.join("tool/deno.json"))?;
