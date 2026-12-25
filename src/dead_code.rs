@@ -320,7 +320,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         Language::React | Language::DartRules => Vec::new(),
     };
     let settings = match run.language {
-        Language::React => react_doctor::changed_settings(&run.changes),
+        Language::React => react_doctor::changed_settings(&run.root, &run.base, &run.changes)?,
         _ => Vec::new(),
     };
     let unread = [layers.unread, dart_layers.unread].concat();
@@ -518,9 +518,9 @@ fn at_base(
     Ok(Ok(before))
 }
 
-/// The installed packages of the project, in the checkout of the base. A link between two packages of
+/// The installed packages of the project, in the checkout of the base or in a copy. A link between two packages of
 /// the project keeps its text, so there it leads to the package of the base.
-fn link_modules(from: &Path, to: &Path) -> Result<(), CheckError> {
+pub(crate) fn link_modules(from: &Path, to: &Path) -> Result<(), CheckError> {
     let entries = match fs::read_dir(from) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
