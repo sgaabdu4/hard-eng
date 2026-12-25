@@ -1,5 +1,6 @@
 use super::tools::Source;
 use super::{actions, packages, program, tools, unread};
+use crate::foreign::is_in_skills;
 use crate::git;
 use serde::Deserialize;
 use std::collections::BTreeSet;
@@ -83,6 +84,12 @@ impl Found {
     }
 }
 
+/// A skill of agents belongs to the tool that installed it, and that tool writes its files again.
+fn own(mut files: Vec<String>) -> Vec<String> {
+    files.retain(|file| !is_in_skills(file));
+    files
+}
+
 /// The files of a commit, or the present ones.
 pub(super) struct Tree<'a> {
     root: &'a Path,
@@ -95,14 +102,14 @@ impl<'a> Tree<'a> {
         Ok(Tree {
             root,
             commit: None,
-            files: git::tree_files(root, "").map_err(|error| error.0)?,
+            files: own(git::tree_files(root, "").map_err(|error| error.0)?),
         })
     }
 
     pub(super) fn at(root: &'a Path, commit: String) -> Result<Tree<'a>, String> {
         Ok(Tree {
             root,
-            files: git::files_at(root, &commit, ".").map_err(|error| error.0)?,
+            files: own(git::files_at(root, &commit, ".").map_err(|error| error.0)?),
             commit: Some(commit),
         })
     }

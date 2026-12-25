@@ -1467,7 +1467,7 @@ enum Source {
 const GITLINK: &str = "160000";
 const SYMLINK: &str = "120000";
 
-fn text_lines(text: &str) -> Vec<String> {
+pub(crate) fn text_lines(text: &str) -> Vec<String> {
     text.replace("\r\n", "\n")
         .split_inclusive('\n')
         .map(|line| line.trim_end_matches('\n').to_owned())

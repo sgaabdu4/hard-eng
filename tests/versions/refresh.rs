@@ -88,6 +88,24 @@ fn each_direct_package_is_asked_one_time_and_no_other() -> Fine {
 }
 
 #[test]
+fn a_package_of_an_installed_skill_is_not_one_of_the_project() -> Fine {
+    let ground = project("skill", &[("own", "1.0.0")])?;
+    let manifest = r#"{"name": "one", "dependencies": {"foreign": "1.0.0"}}"#;
+    for folder in [".agents", ".claude", "docs/.codex"] {
+        ground.write(&format!("{folder}/skills/one/package.json"), manifest)?;
+    }
+    ground.commit("skills")?;
+    ground.answers("own", "1.0.0", &[("1.0.0", MIDNIGHT - 90 * DAY)])?;
+    let out = ground.refresh()?;
+    assert!(out.status.success(), "{}", said(&out));
+    let told = said(&ground.run(&[], READ)?);
+    assert!(!(said(&out) + &told).contains("skills"), "{told}");
+    let names: Vec<String> = ground.stored()?.names.into_keys().collect();
+    assert_eq!(names, ["package own"]);
+    Ok(())
+}
+
+#[test]
 fn a_package_that_only_the_default_branch_holds_is_asked_too() -> Fine {
     let ground = project("default", &[("old", "1.0.0"), ("both", "1.0.0")])?;
     ground.git(&["update-ref", "refs/remotes/origin/main", "HEAD"])?;

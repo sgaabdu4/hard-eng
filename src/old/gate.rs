@@ -1,0 +1,216 @@
+//! The question of `hard-eng check`: does this request clear enough of the old findings?
+
+use super::{Asked, FILE, NONE_LEFT, Start, asked_kind_owes, known, started, tell};
+use crate::check::Options;
+use crate::debt::Fault;
+use crate::git::{self, TreeHasher, shell_word};
+use crate::install::pin::LOCK;
+use crate::jobs;
+use crate::origin;
+use crate::pin;
+use crate::whole;
+use crate::work::{CheckError, Loaded, Summary, io};
+use std::path::{Path, PathBuf};
+
+/// `check` stops each finding of the change by itself, so a rule with no first count says nothing
+/// about this request. The list of known faults grows with the days, and no request can help that.
+pub(super) fn is_left_to_check(rule: &str, fault: Fault) -> bool {
+    match fault {
+        Fault::NoCohort { .. } => true,
+        Fault::AboveFirst { .. } => rule.split(' ').next() == Some(jobs::PACKAGES),
+        _ => false,
+    }
+}
+
+/// The findings that the question needs.
+#[derive(Default)]
+struct Needs {
+    of_base: bool,
+    of_present: bool,
+}
+
+/// If a check has a question for this file, from what it has read already. So a project with no old
+/// findings and the same program starts no Git for it.
+pub(crate) fn is_asked(loaded: &Loaded) -> bool {
+    let is_first = |path: &str| path.rsplit('/').next() == Some(FILE);
+    let is_ours = |path: &str| path == LOCK || is_first(path);
+    loaded.asked_base != loaded.base
+        || loaded.root.join(FILE).symlink_metadata().is_ok()
+        || loaded.changes.iter().any(|one| is_ours(&one.path))
+        || loaded.base_files.iter().any(|path| is_first(path))
+        // The project can have moved here from another folder.
+        || loaded.base_files.is_empty()
+}
+
+/// What Git alone answers.
+struct Early {
+    root: PathBuf,
+    from: String,
+    tip: String,
+    /// Why the new version of the program is refused.
+    refusal: Option<String>,
+    /// If this project or this request counts old findings.
+    has_counts: bool,
+}
+
+impl Early {
+    fn read(root: &Path, base: &str) -> Result<Early, CheckError> {
+        let root = root.canonicalize().map_err(io)?;
+        let git::Compared {
+            asked: tip, from, ..
+        } = git::compared(&root, base)?;
+        let has_counts = || {
+            if root.join(FILE).symlink_metadata().is_ok() {
+                return Ok(true);
+            }
+            let top = git::repository(&root)?;
+            let is_first = |path: &String| path.rsplit('/').next() == Some(FILE);
+            let has_first =
+                |rev: &str| git::files_at(&top, rev, ".").map(|all| all.iter().any(is_first));
+            Ok::<_, CheckError>(has_first(&from)? || tip != from && has_first(&tip)?)
+        };
+        let (refusal, has_counts) = (pin::refused(&root, &from), has_counts()?);
+        Ok(Early {
+            root,
+            from,
+            tip,
+            refusal,
+            has_counts,
+        })
+    }
+}
+
+/// None when nothing in this project or in this request counts old findings.
+fn needs(root: &Path, asked: &Asked, early: &Early) -> Result<Option<Needs>, CheckError> {
+    if !early.has_counts {
+        return Ok(None);
+    }
+    let Early {
+        from: base, tip, ..
+    } = early;
+    let has_present = root.join(FILE).symlink_metadata().is_ok();
+    let tree = TreeHasher::new(root).hash()?;
+    let of_base = Needs {
+        of_base: true,
+        ..Needs::default()
+    };
+    Ok(match started(root, base, tip, &tree)? {
+        Start::None if !has_present => None,
+        Start::None => Some(Needs {
+            of_present: true,
+            ..of_base
+        }),
+        Start::Later if !asked_kind_owes(root, asked, base, &tree)? => None,
+        Start::Later => Some(Needs::default()),
+        Start::Here(_) | Start::Moved(..) => match pin::is_moved(root, base) {
+            Ok(true) => Some(Needs {
+                of_present: true,
+                ..of_base
+            }),
+            Err(_) => Some(Needs::default()),
+            Ok(false) => Some(Needs {
+                of_present: asked_kind_owes(root, asked, base, &tree)?,
+                ..Needs::default()
+            }),
+        },
+    })
+}
+
+/// Adds the answer to a check that has passed. Only the check of the host runs a missing
+/// `hard-eng whole` by itself. On another machine the run is told, so no push waits for it.
+pub(crate) fn checked(
+    options: &Options,
+    summary: Summary,
+    whole: impl Fn(&Path) -> Options,
+) -> Result<Summary, CheckError> {
+    if !summary.passed || options.tools.is_turn_end {
+        return Ok(summary);
+    }
+    let early = Early::read(&options.root, &options.base)?;
+    if let Some(why) = &early.refusal {
+        let by = "the new version of the program";
+        return Ok(refused(by, vec![why.clone()]));
+    }
+    // Two good requests side by side count as one, and a merge cannot be repaired any more.
+    if early.has_counts && !origin::is_request(|name| std::env::var(name).ok()) {
+        let line = "old findings: only a request that is not merged yet is asked to clear some";
+        return Ok(with(summary, vec![line.into()]));
+    }
+    let asked = Asked::of_check(&options.root, &options.base);
+    let Some(needs) = needs(&early.root, &asked, &early)? else {
+        return Ok(summary);
+    };
+    let Early { root, from, .. } = early;
+    let is_host = origin::in_ci(&origin::current()?, std::env::var_os("CI"));
+    let base = git::tree_of(&root, &from)?;
+    let present = TreeHasher::new(&root).hash()?;
+    let wanted = [
+        (needs.of_base, base, true),
+        (needs.of_present, present, false),
+    ];
+    for (is_needed, tree, of_base) in wanted {
+        if !is_needed
+            || known(&root, &tree)?.is_some()
+            || git::files_at(&root, &tree, ".")?.is_empty()
+        {
+            continue;
+        }
+        if !is_host {
+            return Ok(with(summary, vec![not_known(&asked)]));
+        }
+        let stopped = if of_base {
+            pin::of_commit(&root, &from, |root| Ok(whole(&root)))?.err()
+        } else {
+            let run = whole::run(&whole(&root))?;
+            let is_stop = |line: &String| line.starts_with("stopped: ");
+            known(&root, &tree)?
+                .is_none()
+                .then(|| run.lines.into_iter().filter(is_stop).collect())
+        };
+        if let Some(mut lines) = stopped {
+            lines.push("it is not known what this request must clear of the old findings, because the run over the whole project is not complete".into());
+            return Ok(refused(OLD, lines));
+        }
+    }
+    let said = tell(&root, &asked)?;
+    if !said.is_free {
+        return Ok(refused(OLD, said.lines));
+    }
+    let told = said.lines.into_iter().filter(|line| {
+        ["This request ", "A request of the kind ", NONE_LEFT]
+            .iter()
+            .any(|start| line.starts_with(start))
+    });
+    Ok(with(
+        summary,
+        told.map(|line| format!("old findings: {line}")).collect(),
+    ))
+}
+
+fn not_known(asked: &Asked) -> String {
+    format!(
+        "old findings: it is not known here what this request must clear, and the check of the host counts it. To see it now: hard-eng whole{0}, then hard-eng old --base {1}{0}",
+        asked.root_flag(),
+        shell_word(Path::new(&asked.base))
+    )
+}
+
+/// The last line of a check tells its jobs, and it stays the last one.
+fn with(mut summary: Summary, lines: Vec<String>) -> Summary {
+    let last = summary.lines.len().saturating_sub(1);
+    summary.lines.splice(last..last, lines);
+    summary
+}
+
+const OLD: &str = "the old findings";
+
+fn refused(by: &str, mut lines: Vec<String>) -> Summary {
+    lines.insert(
+        0,
+        format!("hard-eng check: refused by {by}. Each job of the check passed"),
+    );
+    Summary {
+        passed: false,
+        lines,
+    }
+}

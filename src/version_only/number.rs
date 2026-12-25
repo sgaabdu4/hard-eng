@@ -10,6 +10,8 @@ enum Part {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     core: [u64; 3],
+    /// The numbers behind the third one, as in a Python lock file.
+    more: Vec<u64>,
     pre: Vec<Part>,
 }
 
@@ -18,6 +20,7 @@ impl Ord for Version {
         let is_release = |version: &Version| version.pre.is_empty();
         let by_core = self.core.cmp(&other.core);
         by_core
+            .then_with(|| self.more.cmp(&other.more))
             .then(is_release(self).cmp(&is_release(other)))
             .then_with(|| self.pre.cmp(&other.pre))
     }
@@ -66,13 +69,14 @@ impl Version {
         let core: Vec<u64> = core.split('.').map(number).collect::<Option<_>>()?;
         Some(Version {
             core: core.try_into().ok()?,
+            more: Vec::new(),
             pre,
         })
     }
 }
 
 /// A version of a lock file. A build number after `+` has no order, and a version of one or two
-/// numbers has zeros behind them.
+/// numbers has zeros behind them. One of Python can have more than three.
 pub(super) fn locked(text: &str) -> Option<Version> {
     let (version, build) = text.split_once('+').unwrap_or((text, "0"));
     if !build.split('.').all(is_word) {
@@ -81,9 +85,13 @@ pub(super) fn locked(text: &str) -> Option<Version> {
     Version::read(version).or_else(|| {
         let mut core = version.split('.').map(number).collect::<Option<Vec<_>>>()?;
         core.resize(core.len().max(3), 0);
-        let core = core.try_into().ok()?;
+        let mut more = core.split_off(3);
+        while more.last() == Some(&0) {
+            more.pop();
+        }
         Some(Version {
-            core,
+            core: core.try_into().ok()?,
+            more,
             pre: Vec::new(),
         })
     })
@@ -132,6 +140,63 @@ pub(super) fn rises(old: &str, new: &str, signs: &[&str]) -> Result<(), String> 
     Ok(())
 }
 
+/// A release of Python, which can have more or fewer numbers than three.
+fn release(text: &str) -> Option<Version> {
+    let is_plain = text.split('.').all(|part| number(part).is_some());
+    is_plain.then(|| locked(text)).flatten()
+}
+
+/// If the text is a version that `rises_in_python` can order.
+pub(super) fn is_of_python(text: &str) -> bool {
+    Version::read(text).is_some() || release(text).is_some()
+}
+
+/// As `rises` for the versions of one Python requirement. Beside the one that moves, each other
+/// bound stays, and the new version is below the upper one.
+pub(super) fn rises_in_python(old: &str, new: &str, signs: &[&str]) -> Result<(), String> {
+    let (was, is): (Vec<&str>, Vec<&str>) = (old.split(',').collect(), new.split(',').collect());
+    let mut moved = was.iter().zip(&is).filter(|(was, is)| was != is);
+    let (Some((from, to)), None, true) = (moved.next(), moved.next(), was.len() == is.len()) else {
+        return Err(format!("changes more than one version, {old} to {new}"));
+    };
+    let ((sign, low), (new_sign, high)) = (split(from, signs), split(to, signs));
+    let (Some(before), Some(after)) = (release(low), release(high)) else {
+        // A pre-release has its order with three numbers only.
+        return if was.len() == 1 {
+            rises(old, new, signs)
+        } else {
+            Err(format!(
+                "changes the range {old}, which the program cannot order"
+            ))
+        };
+    };
+    if sign != new_sign {
+        return Err(format!("changes the sign of the version, {old} to {new}"));
+    }
+    // `~=2.0` allows 2.9, and `~=2.0.0` does not.
+    if sign == "~=" && low.split('.').count() != high.split('.').count() {
+        return Err(format!("changes how many numbers {old} has, to {new}"));
+    }
+    if after <= before {
+        return Err(format!("does not move to a higher version, {old} to {new}"));
+    }
+    for bound in is.iter().filter(|bound| *bound != to) {
+        let (sign, edge) = split(bound, &["<=", "<", "!="]);
+        let edge = release(edge)
+            .ok_or_else(|| format!("has the bound {bound}, which the program cannot order"))?;
+        let is_inside = match sign {
+            "<" => after < edge,
+            "<=" => after <= edge,
+            "!=" => after != edge,
+            _ => false,
+        };
+        if !is_inside {
+            return Err(format!("moves out of the bound {bound}, {old} to {new}"));
+        }
+    }
+    Ok(())
+}
+
 pub(crate) const SIGNS: [&str; 3] = ["^", "~", ">="];
 
 #[derive(PartialEq)]
@@ -162,6 +227,7 @@ impl Bound {
 fn plain(core: [u64; 3]) -> Version {
     Version {
         core,
+        more: Vec::new(),
         pre: Vec::new(),
     }
 }
@@ -170,6 +236,7 @@ fn plain(core: [u64; 3]) -> Version {
 fn lowest(core: [u64; 3]) -> Version {
     Version {
         core,
+        more: Vec::new(),
         pre: vec![Part::Number(0)],
     }
 }
@@ -213,6 +280,7 @@ impl Partial {
     fn low(&self) -> Version {
         Version {
             core: [self.at(0), self.at(1), self.at(2)],
+            more: Vec::new(),
             pre: self.pre.clone(),
         }
     }

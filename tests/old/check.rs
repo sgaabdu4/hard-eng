@@ -1,0 +1,315 @@
+//! `hard-eng check` asks what a request owes.
+use super::{
+    FILE, Fine, Repo, Said, WAITS, commit, entries, fs, old, plain, put, start, started, waits,
+    whole,
+};
+use std::error::Error;
+
+const CI: &[(&str, &str)] = &[("CI", "true")];
+const REFUSED: &str = "hard-eng check: refused by the old findings. Each job of the check passed";
+
+fn check(repo: &Repo, base: &str, env: &[(&str, &str)]) -> Result<Said, Box<dyn Error>> {
+    let records = hard_eng::git::path_text(&repo.records)?.to_owned();
+    start(repo, &["check", "--base", base, "--records", &records], env)
+}
+
+/// More lines than a small change has, with no finding.
+fn work(repo: &Repo) -> Fine {
+    put(repo, "src/steps.py", &"step = 1\n".repeat(30))
+}
+
+#[test]
+fn a_request_that_clears_too_little_is_refused_on_the_host_and_one_that_clears_enough_is_not()
+-> Fine {
+    let repo = plain("check-owed")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = started(&repo)?;
+    work(&repo)?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.has(REFUSED), "{}", said.text);
+    assert!(
+        said.has("This request must clear 2 findings"),
+        "{}",
+        said.text
+    );
+    assert!(!said.holds("hard-eng check: pass"), "{}", said.text);
+
+    put(&repo, "tests/pages.py", &waits(1..=18))?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(1), "not counted: {}", said.text);
+    assert!(said.holds("Next step: hard-eng old count"), "{}", said.text);
+    assert_eq!(old(&repo, &["count", "--base", &base])?.code, Some(0));
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(
+        said.has("old findings: This request must clear 0 findings"),
+        "{}",
+        said.text
+    );
+    Ok(())
+}
+
+#[test]
+fn another_machine_starts_no_whole_run_and_uses_a_stored_one() -> Fine {
+    let repo = plain("check-local")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = started(&repo)?;
+    work(&repo)?;
+    let here = &[("CI", "")];
+    let said = check(&repo, &base, here)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(
+        said.holds("old findings: it is not known here what this request must clear"),
+        "{}",
+        said.text
+    );
+    whole(&repo)?;
+    let said = check(&repo, &base, here)?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.has(REFUSED), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_small_change_owes_nothing_and_a_project_with_no_first_counts_is_not_asked() -> Fine {
+    let repo = plain("check-small")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, "src/steps.py", "step = 1\n")?;
+    let before = commit(&repo)?;
+    work(&repo)?;
+    let said = check(&repo, &before, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    assert!(!said.holds("old finding"), "{}", said.text);
+
+    put(&repo, "src/steps.py", "step = 1\n")?;
+    let base = started(&repo)?;
+    put(&repo, "src/steps.py", "step = 2\n")?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let line = "old findings: A request of the kind small owes nothing.";
+    assert!(said.holds(line), "{}", said.text);
+    put(&repo, FILE, &entries(&[(WAITS, 99, 0)]))?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(1), "raised by hand: {}", said.text);
+    Ok(())
+}
+
+#[test]
+fn the_host_counts_the_base_commit_itself_for_a_request_that_brings_the_first_counts() -> Fine {
+    let repo = plain("check-brings")?;
+    put(&repo, "tests/pages.py", &waits(1..=10))?;
+    let base = commit(&repo)?;
+    for (first, code) in [(10, 0), (11, 1)] {
+        put(&repo, FILE, &entries(&[(WAITS, first, 0)]))?;
+        fs::remove_dir_all(repo.xdg.join("hard-eng/store")).or_else(|error| {
+            match error.kind() {
+                std::io::ErrorKind::NotFound => Ok(()),
+                _ => Err(error),
+            }
+        })?;
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(code), "{first}: {}", said.text);
+        assert!(!said.holds("not known"), "{}", said.text);
+    }
+    Ok(())
+}
+
+const PUSH: &[(&str, &str)] = &[
+    ("CI_PIPELINE_SOURCE", "push"),
+    ("CI", "true"),
+    ("GITLAB_CI", "true"),
+    ("CI_PROJECT_PATH", "group/project"),
+    ("CI_PIPELINE_ID", "1"),
+    ("CI_JOB_ID", "2"),
+    ("CI_JOB_NAME", "check"),
+    ("CI_COMMIT_SHA", "0123456789012345678901234567890123456789"),
+];
+const ONLY_REQUESTS: &str =
+    "old findings: only a request that is not merged yet is asked to clear some";
+
+fn write_count(repo: &Repo, first: usize, counted: u64) -> Result<String, Box<dyn Error>> {
+    put(repo, "tests/pages.py", &waits(first..=20))?;
+    put(repo, FILE, &entries(&[(WAITS, 20, counted)]))?;
+    commit(repo)
+}
+
+#[test]
+fn a_merge_is_not_refused_for_two_requests_that_paid_side_by_side() -> Fine {
+    let repo = plain("check-side")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    started(&repo)?;
+    // The first of the two, and then the state with both: Git joins the two equal counts.
+    let first = write_count(&repo, 3, 1)?;
+    write_count(&repo, 5, 1)?;
+    work(&repo)?;
+    let queue = [&PUSH[1..], &[("CI_PIPELINE_SOURCE", "merge_request_event")]].concat();
+    let train = [
+        &queue[..],
+        &[("CI_MERGE_REQUEST_EVENT_TYPE", "merge_train")],
+    ]
+    .concat();
+    for env in [PUSH, &train] {
+        let said = check(&repo, &first, env)?;
+        assert_eq!(said.code, Some(0), "{env:?}: {}", said.text);
+        assert!(said.holds(ONLY_REQUESTS), "{}", said.text);
+    }
+    // A request can still count itself.
+    let said = check(&repo, &first, &queue)?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.holds("Next step: hard-eng old count"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_release_with_several_requests_owes_what_they_owed_together() -> Fine {
+    let repo = plain("check-release")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = started(&repo)?;
+    work(&repo)?;
+    for (first, code) in [(7, 0), (6, 1)] {
+        write_count(&repo, first, 3)?;
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(code), "{first}: {}", said.text);
+        assert!(
+            !said.holds("is not that of the base commit"),
+            "{}",
+            said.text
+        );
+    }
+    Ok(())
+}
+
+/// The branch of a release took on the old findings, and its base has no first counts yet.
+#[test]
+fn a_release_that_brings_first_counts_with_counted_requests_holds_when_they_paid() -> Fine {
+    let repo = plain("check-release-first")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = commit(&repo)?;
+    work(&repo)?;
+    for (first, code) in [(5, 0), (4, 1)] {
+        write_count(&repo, first, 2)?;
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(code), "{first}: {}", said.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_project_with_no_old_finding_left_can_delete_the_file_and_counts_no_more() -> Fine {
+    let repo = plain("check-over")?;
+    put(&repo, "tests/pages.py", &waits(1..=2))?;
+    let base = started(&repo)?;
+    fs::remove_file(repo.root.join(FILE))?;
+    put(&repo, "tests/pages.py", &waits(1..=1))?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(1), "one is left: {}", said.text);
+    put(&repo, "tests/pages.py", &waits([]))?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+
+    put(&repo, FILE, &entries(&[(WAITS, 2, 10)]))?;
+    let base = commit(&repo)?;
+    work(&repo)?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let told = "old findings: No old finding is left, so hard-eng.old.json can be deleted";
+    assert!(said.has(told), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_request_owes_only_in_the_projects_that_it_touches() -> Fine {
+    let mut repo = plain("check-two")?;
+    let top = repo.root.clone();
+    let mut base = String::new();
+    for name in ["one", "two"] {
+        repo.root = top.join(name);
+        put(&repo, "tests/pages.py", &waits(1..=20))?;
+        base = started(&repo)?;
+    }
+    repo.root = top.join("one");
+    work(&repo)?;
+    for (name, code) in [("one", 1), ("two", 0)] {
+        repo.root = top.join(name);
+        let said = check(&repo, &base, CI)?;
+        assert_eq!(said.code, Some(code), "{name}: {}", said.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_request_that_only_moves_the_pin_of_an_action_owes_nothing() -> Fine {
+    const FLOW: &str = ".github/workflows/night.yml";
+    let flow = |digit: &str, tag: &str, step: &str| {
+        let commit = digit.repeat(40);
+        format!(
+            "name: night\non: workflow_dispatch\npermissions: {{}}\njobs:\n  one:\n    runs-on: ubuntu-latest\n    timeout-minutes: 5\n    steps:\n      - uses: actions/checkout@{commit} # {tag}\n        with:\n          persist-credentials: false\n      - run: {step}\n"
+        )
+    };
+    let repo = plain("check-action")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, FLOW, &flow("a", "v4.0.0", "true"))?;
+    let base = started(&repo)?;
+    let kind = |content: String| -> Result<Said, Box<dyn Error>> {
+        put(&repo, FLOW, &content)?;
+        old(&repo, &["--base", &base])
+    };
+    let said = kind(flow("b", "v4.1.0", "true"))?;
+    assert!(
+        said.holds("kind version-only owes nothing"),
+        "{}",
+        said.text
+    );
+    let good = flow("b", "v4.1.0", "true");
+    for other in [
+        flow("b", "v4.1.0", "false"),
+        flow("b", "v4.0.0", "true"),
+        flow("a", "v4.1.0", "true"),
+        flow("b", "v3.9.0", "true"),
+        flow("b", "v4.1.0-beta.1", "true"),
+        flow("a", "v4.0.0", "false"),
+        good.replace("actions/checkout@", "someone/checkout@"),
+        good.replace("actions/checkout@", "actions/checkout/more@"),
+    ] {
+        let said = kind(other)?;
+        assert!(!said.holds("version-only"), "{}", said.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_small_change_on_a_branch_that_is_behind_the_first_counts_is_not_asked() -> Fine {
+    let repo = plain("check-behind")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, "README.md", "one\n")?;
+    let before = commit(&repo)?;
+    let base = started(&repo)?;
+    super::super::ws::git(&repo.root, &["switch", "-qc", "behind", &before])?;
+    put(&repo, "README.md", "two\n")?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    work(&repo)?;
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    assert!(said.holds("came with a later commit"), "{}", said.text);
+    Ok(())
+}
+
+#[test]
+fn a_finding_of_a_rule_with_no_first_count_is_left_to_the_jobs() -> Fine {
+    let repo = plain("check-no-first")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    put(&repo, "tests/test_1.sh", "#!/bin/sh\nexit 0\n")?;
+    put(&repo, FILE, &entries(&[(WAITS, 20, 0)]))?;
+    let base = commit(&repo)?;
+    work(&repo)?;
+    write_count(&repo, 3, 1)?;
+    assert!(
+        whole(&repo)?.holds(super::SHELL),
+        "the other finding is there"
+    );
+    let said = check(&repo, &base, CI)?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    Ok(())
+}

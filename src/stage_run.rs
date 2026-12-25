@@ -400,8 +400,9 @@ fn archives(host: &Host, repo: &str, run: &Run, lines: &mut Vec<String>) {
 
 pub fn class_of(job: &str) -> Option<Class> {
     match job {
-        jobs::FORMAT | jobs::LINT | jobs::TYPES | jobs::ANALYZE => Some(Class::Tree),
-        jobs::SWITCH_OFFS
+        jobs::FORMAT | jobs::TYPES | jobs::ANALYZE => Some(Class::Tree),
+        jobs::LINT
+        | jobs::SWITCH_OFFS
         | jobs::OWN_RULES
         | jobs::DESIGN
         | jobs::SECRETS

@@ -15,6 +15,7 @@ use crate::push::{self, RemoteHead};
 use crate::question_card;
 use crate::service_call;
 use crate::tools::sha256_hex;
+use crate::versions;
 use crate::work::{Found, Summary, Told};
 use event::{Client, Event, Kind, Reply, Words};
 use state::{Last, Run, Slot, Subject};
@@ -213,10 +214,11 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
         )
     });
     Some(format!(
-        "Hard Eng: the base branch {base}.{}{}{}",
+        "Hard Eng: the base branch {base}.{}{}{}{}",
         open.unwrap_or_default(),
         gap.unwrap_or_default(),
-        blocked_write::start_line(&root).unwrap_or_default()
+        blocked_write::start_line(&root).unwrap_or_default(),
+        versions::start_line(&root).unwrap_or_default()
     ))
 }
 

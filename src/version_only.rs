@@ -20,6 +20,7 @@ mod yaml;
 
 use crate::git::{self, Edit, TreeHasher};
 use crate::plain::{self, Object};
+use crate::versions::actions;
 use crate::work::{CheckError, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -80,6 +81,7 @@ enum Format {
     UvLock,
     DenoSpec,
     DenoLock,
+    Actions,
 }
 
 pub(crate) fn split(path: &str) -> (&str, &str) {
@@ -104,6 +106,7 @@ fn format_of(path: &str) -> Option<Format> {
         name if name.starts_with("requirements") && name.ends_with(".txt") => {
             Some(Format::Requirements)
         }
+        _ if actions::is_read(path) => Some(Format::Actions),
         _ => None,
     }
 }
@@ -211,6 +214,7 @@ impl Format {
             Format::DenoSpec => judge(json, deno::spec),
             Format::DenoLock => judge(json, deno::lock),
             Format::Requirements => requirements::moves(before, after),
+            Format::Actions => actions::moves(before, after),
         }
     }
 }

@@ -10,6 +10,20 @@ pub fn in_ci(writer: &Writer, ci: Option<std::ffi::OsString>) -> bool {
         || ci.is_some_and(|value| !value.is_empty() && value != "false" && value != "0")
 }
 
+/// If this run judges a request that is not merged yet. A run of the host after a merge, in a queue
+/// or by hand is none, and a machine that says nothing about its run counts as one.
+pub fn is_request(get: impl Fn(&str) -> Option<String>) -> bool {
+    let holds = |name: &str, value: &str| get(name).as_deref() == Some(value);
+    if holds("GITHUB_ACTIONS", "true") {
+        return ["pull_request", "pull_request_target"]
+            .iter()
+            .any(|event| holds("GITHUB_EVENT_NAME", event));
+    }
+    !holds("GITLAB_CI", "true")
+        || holds("CI_PIPELINE_SOURCE", "merge_request_event")
+            && !holds("CI_MERGE_REQUEST_EVENT_TYPE", "merge_train")
+}
+
 pub fn current() -> Result<Writer, CheckError> {
     from_lookup(|name| match std::env::var(name) {
         Ok(value) => Ok(Some(value)),
