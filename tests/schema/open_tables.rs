@@ -402,3 +402,41 @@ fn a_folder_that_moves_brings_no_old_finding_back() -> Fine {
     assert_found(&repo, &["sql/b.sql:1 database-no-key"])?;
     Ok(())
 }
+
+#[test]
+fn a_column_named_like_a_word_of_postgres_makes_no_sqlite_database_one_of_postgres() -> Fine {
+    let repo = ready("sqlite-words")?;
+    let drizzle = "export default { dialect: \"sqlite\", out: \"./drizzle\" };\n";
+    put(&repo, "drizzle.config.ts", drizzle)?;
+    let policy = "create table n (body text, policy text);\n";
+    for (path, text) in [
+        ("a/one.sql", format!("pragma foreign_keys = on;\n{policy}")),
+        (
+            "b/two.sql",
+            "create table a (id integer primary key autoincrement);\ncreate table n (body text, schema text, serial text);\n".into(),
+        ),
+        ("db/sqlite.sql", "create table n (body text, security text);\n".into()),
+        ("drizzle/one.sql", policy.to_owned()),
+        ("drizzle/two.sql", "create table m (body json);\n".into()),
+    ] {
+        put(&repo, path, &text)?;
+    }
+    assert_found(&repo, &[])?;
+    put(
+        &repo,
+        "c/of_sqlite.sql",
+        "create table n (at timestamptz);\n",
+    )?;
+    put(
+        &repo,
+        "drizzle/two.sql",
+        "create schema app;\ncreate table m (a int);\n",
+    )?;
+    let wanted = [
+        "c/of_sqlite.sql:1 database-no-key",
+        "drizzle/one.sql:1 database-no-key",
+        "drizzle/two.sql:2 database-no-key",
+    ];
+    assert_found(&repo, &wanted)?;
+    Ok(())
+}
