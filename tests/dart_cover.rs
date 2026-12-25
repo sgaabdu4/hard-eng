@@ -196,6 +196,42 @@ fn an_unlisted_file_that_holds_no_code_is_not_a_finding() -> Fine {
     Ok(())
 }
 
+const PORT: &str = "abstract class Port {
+  Future<void> clear({bool includeFiles = false});
+}
+";
+
+const DISK: &str = "
+class Disk implements Port {
+  bool seen = true;
+  @override
+  Future<void> clear({bool includeFiles = false}) async {
+    seen = includeFiles;
+  }
+
+  int size({int each = 2}) {
+    return each;
+  }
+}
+";
+
+#[test]
+fn a_method_with_no_body_and_a_default_value_owes_no_line_and_an_uncalled_one_does() -> Fine {
+    let ran = record(&[(1, 1)], &[(1, 1)]).replace("lib/a.dart", "lib/other.dart");
+    let alone = all_of("dart-cover-port", PORT, &ran)?;
+    assert_eq!(alone.outcome, Outcome::Pass);
+
+    let both = format!("{PORT}{DISK}");
+    let lines = [(7, 1), (9, 1), (12, 0)];
+    let listed = record(&lines, &[(7, 1), (12, 0)]);
+    let listed = all_of("dart-cover-port-listed", &both, &listed)?;
+    let expected = named(&[(12, UNCOVERED), (13, UNCOVERED)]);
+    assert_eq!(places(&listed), expected);
+    let unlisted = all_of("dart-cover-port-unlisted", &both, &ran)?;
+    assert_eq!(places(&unlisted), named(&[(1, NOT_LOADED)]));
+    Ok(())
+}
+
 #[test]
 fn an_unlisted_file_with_code_that_dart_always_lists_stays_a_finding() -> Fine {
     for (number, code) in [
