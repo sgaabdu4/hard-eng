@@ -1790,14 +1790,56 @@ fn a_settings_file_that_git_is_told_to_read_decides_the_folder_trust_and_a_comma
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("dubious ownership"));
 
+    // These say who the person is and how to sign in, and no answer of Git follows from them.
+    let harmless = [
+        "user.name",
+        "Author.Email",
+        "committer.name",
+        "commit.gpgSign",
+        "tag.gpgsign",
+        "gpg.format",
+        "credential.https://example.invalid.helper",
+        "http.https://a.example.invalid/.extraHeader",
+        "url.https://token@example.invalid/.insteadOf",
+    ];
+    let count = harmless.len().to_string();
+    let keys: Vec<(String, &str)> = harmless
+        .iter()
+        .enumerate()
+        .flat_map(|(at, key)| {
+            let name = |start: &str| format!("GIT_CONFIG_{start}_{at}");
+            [(name("KEY"), *key), (name("VALUE"), "x")]
+        })
+        .collect();
+    let mut given = vec![("GIT_CONFIG_GLOBAL", file), ("GIT_CONFIG_COUNT", &count)];
+    given.extend(keys.iter().map(|(name, value)| (name.as_str(), *value)));
+    let out = jobs_with_git_env(&repo, &tools, &bare, &given)?;
+    assert!(out.status.success(), "{}", text(&out.stderr));
+
+    let last = [
+        ("GIT_CONFIG_KEY_1", "user.name"),
+        ("GIT_CONFIG_VALUE_1", "x"),
+    ];
     for (name, value) in [
         ("GIT_CONFIG_COUNT", "1"),
+        ("GIT_CONFIG_COUNT", "3"),
+        ("GIT_CONFIG_COUNT", "two"),
         ("GIT_CONFIG_PARAMETERS", "'safe.directory=*'"),
         ("GIT_CONFIG_KEY_0", "safe.directory"),
+        ("GIT_CONFIG_KEY_0", "Safe.Directory"),
+        ("GIT_CONFIG_KEY_0", "include.path"),
+        ("GIT_CONFIG_KEY_0", "includeIf.gitdir:/x.path"),
+        ("GIT_CONFIG_KEY_0", "core.worktree"),
+        ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
+        ("GIT_CONFIG_KEY_0", "diff.external"),
+        ("GIT_CONFIG_KEY_0", "commit.template"),
+        ("GIT_CONFIG_KEY_0", "user"),
+        ("GIT_CONFIG_KEY_0", "users.name"),
         ("GIT_CONFIG_VALUE_0", "*"),
     ] {
-        let out = jobs_with_git_env(&repo, &tools, &bare, &[(name, value)])?;
-        assert_eq!(out.status.code(), Some(1), "{name}");
+        let given = [&last[..], &[("GIT_CONFIG_GLOBAL", file), (name, value)]].concat();
+        let out = jobs_with_git_env(&repo, &tools, &bare, &given)?;
+        assert_eq!(out.status.code(), Some(1), "{name} {value}");
         let errors = text(&out.stderr);
         assert!(errors.contains(name), "{name}: {errors}");
         assert!(errors.contains("settings file"), "{name}: {errors}");
