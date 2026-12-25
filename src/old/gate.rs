@@ -255,7 +255,7 @@ fn with(mut summary: Summary, lines: Vec<String>) -> Summary {
 }
 
 const OLD: &str = "the old findings";
-const NO_BASE: &str = "this version cannot judge the base commit, so no first count rises, and a finding above the first counts must go in this request";
+const NO_BASE: &str = "this version cannot judge the base commit, so no first count rises, and a finding above what they still allow must go in this request";
 
 fn refused(by: &str, mut lines: Vec<String>) -> Summary {
     lines.insert(

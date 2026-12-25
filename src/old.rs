@@ -1010,7 +1010,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
                 .filter(|one| one.beyond() > 0)
                 .map(|one| {
                     format!(
-                        "{}: it is not known if {} in the present files is old",
+                        "{}: it is not known if this is old in the present files: {}",
                         crate::plain::one_line(&one.rule),
                         some(one.beyond(), "finding")
                     )
