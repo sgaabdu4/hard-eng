@@ -8,6 +8,7 @@ use crate::git::{self, Added, Change, Texts};
 use crate::jobs;
 use crate::local_backend;
 use crate::pin_files;
+use crate::query_columns;
 use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rule_exceptions;
@@ -54,6 +55,7 @@ pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
     }
     let is_known = DEPLOYS.contains(&rule)
         || environments::RULES.contains(&rule)
+        || query_columns::RULES.contains(&rule)
         || Engine::embedded().is_ok_and(|all| all.ids().contains(rule));
     is_known.then_some(NO_FILE)
 }
@@ -94,6 +96,9 @@ pub(crate) fn read_of(
         .filter(|rule| {
             if DEPLOYS.contains(&rule.as_str()) {
                 return has(&deploy_start::is_deploy_file);
+            }
+            if query_columns::RULES.contains(&rule.as_str()) {
+                return has(&query_columns::is_read);
             }
             if environments::RULES.contains(&rule.as_str()) {
                 return has(&environments::is_read);
@@ -184,6 +189,7 @@ pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
         || environments::reads(changes)
         || changes.iter().any(|one| schema_step::may_read(&one.path))
         || crate::plain_http::reads(changes)
+        || query_columns::reads(changes)
 }
 
 fn ending(path: &str) -> &str {
@@ -525,6 +531,7 @@ pub(crate) struct Judged {
     self_starts: self_start::Weighed,
     servers: server_lists::Weighed,
     settings: environments::Weighed,
+    queries: query_columns::Weighed,
     pinned: Vec<(String, String)>,
     let_through: Vec<String>,
     also: Vec<String>,
@@ -648,6 +655,7 @@ impl Judged {
         notes.extend(self.self_starts.notes());
         notes.extend(self.servers.notes());
         notes.extend(self.settings.notes());
+        notes.extend(self.queries.notes());
         let told = self.pinned.iter();
         notes.extend(told.map(|(file, why)| format!("{file}: {why}")));
         if self.old > 0 {
@@ -895,6 +903,12 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         judged.block(file, 1, rule);
     }
     judged.settings = settings;
+    let queries = query_columns::weigh(run.root, run.base, run.changes)?;
+    judged.old += queries.old;
+    for found in &queries.new {
+        judged.block(&found.file, found.line, found.rule);
+    }
+    judged.queries = queries;
     judged.pinned = pin_files::strange(run.root, run.base, run.changes)?;
     for (file, _) in judged.pinned.clone() {
         judged.block(&file, 1, pin_files::RULE);
