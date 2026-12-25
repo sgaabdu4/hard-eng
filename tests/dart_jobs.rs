@@ -562,6 +562,29 @@ fn resolved_packages_that_do_not_fit_the_manifest_or_the_lock_stop_each_dart_job
 }
 
 #[test]
+fn a_changed_file_with_tests_that_dart_never_starts_is_named() -> Fine {
+    let head = "import 'package:test/test.dart';\n\n";
+    let own = format!("{head}void main() {{\n  test('adds', () {{}});\n}}\n");
+    let helper = format!("{head}void all() {{\n  test('adds', () {{}});\n}}\n");
+    let edits = &[
+        ("test/more_tests.dart", own.as_str()),
+        ("test/helper.dart", &helper),
+    ];
+    let project = Project::new("dart-jobs-unnamed", APP, edits)?;
+    project.tests("project", "test/a_test.dart", true, "")?;
+    let said = project.run("verify", 1)?;
+    assert!(
+        said.contains("test/more_tests.dart this file holds tests that never run"),
+        "{said}"
+    );
+    assert!(!said.contains("test/helper.dart"), "{said}");
+    let user = format!("import 'more_tests.dart' as more;\n{own}");
+    write(&project.root, "test/a_test.dart", &user)?;
+    project.run("verify", 0)?;
+    Ok(())
+}
+
+#[test]
 fn hard_eng_format_writes_dart_files_too() -> Fine {
     let project = Project::new("dart-jobs-format", APP, &[("lib/a.dart", "int a = 1 ;\n")])?;
     let said = project.run("format", 0)?;
@@ -883,6 +906,18 @@ fn the_flutter_version_that_the_project_states_is_used_or_the_dart_jobs_stop() -
             "jobs:\n  a:\n    steps:\n      - uses: subosito/flutter-action@v2\n        with:\n          flutter-version: 3.47.x\n",
             true,
         ),
+        (
+            "env",
+            ".github/workflows/ci.yml",
+            "env:\n  OF_FLUTTER: 3.47.9\njobs:\n  a:\n    steps:\n      - with:\n          flutter-version: ${{ env.OF_FLUTTER }}\n",
+            true,
+        ),
+        (
+            "unknown",
+            ".github/workflows/ci.yml",
+            "env:\n  OF_FLUTTER: ${{ vars.X }}\na:\n  - flutter-version: ${{ env.OF_FLUTTER }}\n",
+            false,
+        ),
         ("same", ".fvmrc", r#"{"flutter": "3.50.4"}"#, false),
         ("channel", ".fvmrc", r#"{"flutter": "stable"}"#, false),
         (
@@ -956,12 +991,12 @@ fn an_added_dart_switch_off_is_refused_and_an_old_or_generated_one_is_not() -> F
         ),
         (
             "lib/e.dart",
-            "const text = 'ignore: this';\n// We ignore: nothing.\n",
+            "const text = 'ignore: this';\n// We ignore: nothing.\nconst head = '// ignore_for_file: x';\nfinal one = lead(solo: true);\n",
         ),
         ("test/helper.dart", "@Skip('later')\nlibrary;\n"),
         (
             "test/one.dart",
-            "void one() => test('a', () {}, solo: true);\n",
+            "void one() => test('a', () {}, solo: true);\nconst two = 'a'; // ignore: x\nconst three = \"it's\"; // ignore: x\n",
         ),
     ];
     let project = Project::new("dart-jobs-switch-offs", &base, edits)?;
@@ -974,6 +1009,8 @@ fn an_added_dart_switch_off_is_refused_and_an_old_or_generated_one_is_not() -> F
         "lib/c.dart:3",
         "test/helper.dart:1",
         "test/one.dart:1",
+        "test/one.dart:2",
+        "test/one.dart:3",
     ] {
         assert!(
             said.contains(&format!("{place} switch-off")),

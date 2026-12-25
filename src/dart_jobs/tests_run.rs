@@ -4,7 +4,7 @@ use crate::analyzer::{self, Sdk};
 use crate::booking;
 use crate::dart_added::{self, Narrowed};
 use crate::dart_cover;
-use crate::dart_test::{self, LOG, Lines, REPORT, Runner, Start, together};
+use crate::dart_test::{self, LCOV, LOG, Lines, REPORT, Runner, Start, together};
 use crate::git::{Added, Change};
 use crate::graph;
 use crate::jobs;
@@ -19,6 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 const LOST: &str = "this package had test files at the base and has none now";
+const UNNAMED: &str = "this file holds tests that never run, because its name does not end in _test.dart. Rename it, or import it in a test file";
 const HEAD: usize = 3;
 
 pub(crate) struct Ran<'a> {
@@ -129,6 +130,20 @@ fn said(log: &Path) -> String {
     let lines = text.lines().map(str::trim);
     let lines = lines.filter(|line| !line.is_empty() && seen.insert(*line));
     lines.take(HEAD).collect::<Vec<_>>().join(" ")
+}
+
+/// Each file comes in one step, so no reader finds a half one.
+fn move_evidence(from: &Path, to: &Path) -> Result<(), CheckError> {
+    fs::create_dir_all(to).map_err(io)?;
+    for name in [REPORT, LCOV, LOG] {
+        let source = from.join(name);
+        if source.is_file() {
+            let next = to.join(format!(".{name}-{}-{}", std::process::id(), work::unique()));
+            fs::copy(&source, &next).map_err(io)?;
+            fs::rename(&next, to.join(name)).map_err(io)?;
+        }
+    }
+    Ok(())
 }
 
 impl Ran<'_> {
@@ -253,6 +268,8 @@ impl Ran<'_> {
             .map(|file| inside(folder, file).to_owned());
         let files: Vec<String> = if is_all { Vec::new() } else { named.collect() };
         let alone = unit.is_alone.then_some("alone");
+        // Another run of the same state writes the same evidence at the same time.
+        let own = work::TempFolder::create("hard-eng-dart-test")?;
         let run = || {
             let units = std::iter::once(folder).chain(alone);
             let units = units.chain(is_joined.then_some("together"));
@@ -263,7 +280,7 @@ impl Ran<'_> {
                 let start = Start {
                     runner,
                     package,
-                    out,
+                    out: own.path(),
                     files: &files,
                     workers: lease.workers,
                     coverage: next.way == Way::Measured,
@@ -280,6 +297,7 @@ impl Ran<'_> {
             ));
             ran = run()?;
         }
+        move_evidence(own.path(), out)?;
         let mut aside = BTreeSet::new();
         if is_joined {
             let unsure = together::unsure(self.root, folder, &ran.report, &next.tests);
@@ -295,7 +313,7 @@ impl Ran<'_> {
         let mut outcome = self.judged(folder, &next, &aside, (&ran.report, ran.lines, ran.code));
         if let Outcome::Invalid(why) = &mut outcome {
             *why = format!("{why} ({})", graph::shown(folder));
-            let said = said(&out.join(LOG));
+            let said = said(&own.path().join(LOG));
             let has_start = String::from_utf8(ran.report.clone())
                 .is_ok_and(|text| text.contains(r#""type":"start""#));
             if !has_start && !said.is_empty() {
@@ -453,7 +471,13 @@ impl Ran<'_> {
             rule: Some(LOST.to_owned()),
             message: None,
         });
-        let lost: Vec<Location> = lost.collect();
+        let unnamed = self.scope.unnamed.iter().map(|file| Location {
+            file: file.clone(),
+            line: None,
+            rule: Some(UNNAMED.to_owned()),
+            message: None,
+        });
+        let lost: Vec<Location> = lost.chain(unnamed).collect();
         if !lost.is_empty() {
             let lost = Outcome::Findings {
                 count: lost.len(),
@@ -469,6 +493,9 @@ impl Ran<'_> {
                 for part in parts {
                     text.extend(format!("start in {}\n", graph::shown(&part.folder)).into_bytes());
                     text.extend(fs::read(&part.evidence).unwrap_or_default());
+                }
+                for file in &self.scope.unnamed {
+                    text.extend(format!("{UNNAMED}: {file}\n").into_bytes());
                 }
                 for dir in &self.scope.vanished {
                     text.extend(format!("{LOST}: {}\n", graph::shown(dir)).into_bytes());

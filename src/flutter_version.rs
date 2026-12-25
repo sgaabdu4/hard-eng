@@ -104,19 +104,41 @@ fn manifest_version(text: &str) -> Result<Option<String>, String> {
     Ok(version.and_then(Value::as_str).map(str::to_owned))
 }
 
-/// Each value of a key `flutter-version`, at any depth.
-fn collect(value: &Value, found: &mut BTreeSet<Option<String>>) {
+/// The value of `${{ env.NAME }}` in the nearest `env` around it, when that is plain text.
+fn filled<'a>(value: &'a str, around: &[&'a Value]) -> &'a str {
+    let inner = value.trim().strip_prefix("${{");
+    let inner = inner.and_then(|rest| rest.strip_suffix("}}"));
+    let Some(name) = inner.and_then(|inner| inner.trim().strip_prefix("env.")) else {
+        return value;
+    };
+    let mut nearest = around.iter().rev();
+    let found = nearest.find_map(|env| env.get(name));
+    found.and_then(Value::as_str).unwrap_or(value)
+}
+
+/// Each value of a key `flutter-version`, at any depth. `around` holds each `env` above it.
+fn collect<'a>(
+    value: &'a Value,
+    around: &mut Vec<&'a Value>,
+    found: &mut BTreeSet<Option<String>>,
+) {
     if let Some(entries) = value.as_mapping() {
+        let env = value.get("env");
+        around.extend(env);
         for (key, value) in entries {
             if key.as_str() == Some("flutter-version") {
-                found.insert(value.as_str().and_then(exact));
+                let stated = value.as_str().map(|value| filled(value, around));
+                found.insert(stated.and_then(exact));
             } else {
-                collect(value, found);
+                collect(value, around, found);
             }
+        }
+        if env.is_some() {
+            around.pop();
         }
     }
     for item in value.as_sequence().into_iter().flatten() {
-        collect(item, found);
+        collect(item, around, found);
     }
 }
 
@@ -141,7 +163,7 @@ fn in_workflows(top: &Path) -> Result<Option<Stated>, CheckError> {
         let Some(value) = text(&path)?.and_then(|text| yaml_serde::from_str(&text).ok()) else {
             continue;
         };
-        collect(&value, &mut versions);
+        collect(&value, &mut Vec::new(), &mut versions);
         if first.is_none() && !versions.is_empty() {
             first = Some(place(&path, top));
         }
