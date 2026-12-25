@@ -293,6 +293,21 @@ fn a_moved_case_is_not_removed_and_no_test_runs() -> Fine {
     Ok(())
 }
 
+/// The base stands as a person wrote it, and the change is what the formatter makes of it.
+#[test]
+fn a_case_that_only_gets_the_format_is_not_removed_and_no_test_runs() -> Fine {
+    let table = "test.each([[11, 1], [3, 2],])('price of %i', (count, want) => expect(price(count)).toBe(want))\n";
+    let single = "test.each([4])('it\\'s %i', count => { expect(price(count)).toBe(2) })\n";
+    let project = start("removed-format", &[table, single, BULK])?;
+    let table = "test.each([\n  [11, 1],\n  [3, 2],\n])(\"price of %i\", (count, want) => expect(price(count)).toBe(want));\n";
+    let single = "test.each([4])(\"it's %i\", (count) => {\n  expect(price(count)).toBe(2);\n});\n";
+    project.write("src/price.test.ts", &file(&[table, BULK]))?;
+    project.write("src/moved.test.ts", &file(&[single]))?;
+    let none = Tool::lazy(|| Err("no tool may start".to_owned()));
+    assert_eq!(judge(&project.root, &project.base, &none)?, Outcome::Pass);
+    Ok(())
+}
+
 #[test]
 fn a_copy_that_another_file_already_held_does_not_count_as_a_move() -> Fine {
     if ran_apart()? {
