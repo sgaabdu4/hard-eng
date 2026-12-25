@@ -151,13 +151,14 @@ fn every_change_reaches_the_top_folder_and_the_journeys() -> Tested {
         &[
             (".", "build", "7"),
             ("app-one", "build", "0"),
+            ("app-two", "build", "0"),
             ("journeys", "build", "0"),
             ("journeys", "test:ui", "0"),
         ],
     )?;
     let (code, told, started) = scripts(&repo)?;
     assert_eq!(code, Some(1), "{told}");
-    let wanted = "app-one build\n. build\njourneys test:ui\n";
+    let wanted = "app-two build\njourneys build\napp-one build\n. build\njourneys test:ui\n";
     assert_eq!(started, wanted, "{told}");
     assert!(
         told.contains("the project root: build did not end well"),
