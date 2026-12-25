@@ -315,13 +315,12 @@ fn answered(store: Option<&Store>, key: &str) -> Option<Vec<Advisory>> {
 }
 
 /// A stored fault list is newer than the last answer for a lock of this project, or that answer
-/// names a fault that must be repaired. Without a result store there is no last answer, so only a
-/// change of a lock file or package file counts.
+/// names a fault that must be repaired. Without a result store, as in CI, there is no last answer.
 pub(crate) fn is_due(root: &Path, store: Option<&Store>) -> bool {
     let is_stored = |list| matches!(list_state(list), Stored::Fresh(_));
-    let Some(store) = store.filter(|_| List::ALL.into_iter().any(is_stored)) else {
+    if !List::ALL.into_iter().any(is_stored) {
         return false;
-    };
+    }
     let Ok(files) = git::tree_files(root, ".") else {
         return false;
     };
@@ -334,7 +333,7 @@ pub(crate) fn is_due(root: &Path, store: Option<&Store>) -> bool {
             return false;
         };
         !lock.published.is_empty()
-            && answered(Some(store), &answer_key(&list, &text))
+            && answered(store, &answer_key(&list, &text))
                 .is_none_or(|known| known.iter().any(|one| start.is_late(one)))
     };
     let mut places = all_places(root, &files).into_iter();
