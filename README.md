@@ -18,13 +18,13 @@ The command tests use a private `XDG_DATA_HOME` for each test. They take only th
 
 ## Get the program
 
-No release is published yet. The workflow `build` makes the program for `linux-x64` and `darwin-arm64` at each new head of the branch and keeps each build for 14 days as an artifact of its run. Each artifact holds the archive and a lock file.
+A release on GitHub holds the program for `linux-x64` and `darwin-arm64`, `hard-eng.lock` and `fetch.sh`. The workflow `build` also makes the program for `linux-x64` and `darwin-arm64` at each new head of the branch and keeps each build for 14 days as an artifact of its run. Each artifact holds the archive and a lock file.
 
 `release/fetch.sh <lock file> <program> [<archive>]` puts the program at `<program>`. It is a plain `sh` script and needs `curl`, `gzip` and `sha256sum` or `shasum`. The program itself needs `git`. A project keeps this script and the lock file in its repository; `.gitignore` names the folder of the program.
 
 ```sh
 sh fetch.sh hard-eng.lock .tools/hard-eng                        # from the address in the lock file
-sh fetch.sh hard-eng.lock .tools/hard-eng hard-eng-0.0.0-linux-x64.gz   # from a build on the disk, with no network
+sh fetch.sh hard-eng.lock .tools/hard-eng hard-eng-0.1.0-linux-x64.gz   # from a build on the disk, with no network
 .tools/hard-eng tools install
 ```
 
