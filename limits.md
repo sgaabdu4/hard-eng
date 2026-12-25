@@ -912,6 +912,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - When a `.venv` has no coverage of its own, a `sitecustomize.py` of the project is not read during `py-test`, because the one that counts the lines of started programs comes first.
 - `py-whole` knows a name only as a word. A function with the name of another one that is used counts as used, and one that is reached only by a name put together at run time, such as `getattr(self, f"_run_{kind}")`, counts as unused.
 - `py-whole` judges no list of packages in `setup.py` or `setup.cfg`. A test that uses a package needs no entry for it in the list, because deptry leaves the folder `tests` out.
+- `py-whole` finds no circle that goes through an `__init__.py`.
 - `py-whole` needs about 5 seconds for a project of 450 Python files and about 1 second for one of 45, measured on 4 cores.
 - `py-types` starts for a changed `requirements.txt`, but not for a change that only touches a list with another name, such as `requirements/prod.txt`.
 - A change that only moves a submodule to another commit starts no `py-types`. With a changed Python file beside it, the job reads the new commit.

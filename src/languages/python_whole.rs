@@ -241,6 +241,11 @@ fn said_of(rule: &str, name: &str) -> String {
         "used-by-tests-only" => {
             format!("only tests use {name}. Delete it, or move it to the tests")
         }
+        "unused-variable" => {
+            format!(
+                "nothing uses {name}. Delete it, or start its name with _ where Python needs one"
+            )
+        }
         _ => format!("nothing uses {name}. Delete it"),
     }
 }

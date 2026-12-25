@@ -72,6 +72,10 @@ fn waits(numbers: impl IntoIterator<Item = usize>) -> String {
     for number in numbers {
         let _ = writeln!(text, "page.wait_for_timeout({number})");
     }
+    // A name that nothing uses is a finding of its own.
+    if !text.contains("page.") {
+        text.push_str("page.close()\n");
+    }
     text
 }
 
@@ -816,7 +820,7 @@ fn a_rule_with_no_first_count_stops_a_request_that_brings_the_file() -> Fine {
 fn shop(top: &Repo, place: &str, count: usize) -> Fine {
     for part in ["cart", "shelf", "till"] {
         let text: String = (0..9)
-            .map(|line| format!("{part}_{line} = \"{place} {line}\"\n"))
+            .map(|line| format!("print(\"{place} {part} {line}\")\n"))
             .collect();
         put(top, &format!("{place}/src/{part}.py"), &text)?;
     }
@@ -1251,7 +1255,7 @@ fn the_space_around_a_line_is_no_part_of_a_finding() -> Fine {
     let repo = plain("old-space")?;
     put(&repo, "tests/pages.py", &waits([1, 2]))?;
     let base = started(&repo)?;
-    let inside = "page = __import__(\"playwright\")\nif True:\n    page.wait_for_timeout(1)\n    page.wait_for_timeout(2)\n";
+    let inside = "page = __import__(\"playwright\")\nif page:\n    page.wait_for_timeout(1)\n    page.wait_for_timeout(2)\n";
     put(&repo, "tests/pages.py", inside)?;
     whole(&repo)?;
     let said = old(&repo, &["--base", &base])?;

@@ -124,6 +124,9 @@ fn waits(count: usize) -> String {
     for number in 1..=count {
         let _ = writeln!(text, "page.wait_for_timeout({number})");
     }
+    if count == 0 {
+        text.push_str("page.close()\n");
+    }
     text
 }
 

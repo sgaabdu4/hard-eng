@@ -900,7 +900,7 @@ fn a_script_outside_the_named_test_folders_is_not_started_and_a_test_there_is() 
             ("scripts/test_email.py", script),
         ],
     )?;
-    repo.append("money.py", "\n\nRATE = 2\n")?;
+    repo.append("money.py", "\n\nprint(2)\n")?;
     verify(&repo, 0)?;
     assert!(!repo.root.join("sent").exists());
     fs::remove_dir_all(&repo.records)?;
