@@ -44,6 +44,9 @@ const LINTED: [&str; 7] = [".html", ".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"
 /// Files that a tool wrote. The lint of React Doctor leaves them out by these names.
 const PACKED: [&str; 4] = [".global", ".iife", ".min", ".umd"];
 const WRITTEN_FOLDER: &str = "__generated__";
+const SCRIPTS: [&str; 6] = [".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"];
+/// A file that more files import is one of the basic parts of a project, and all of them are not read for it.
+const MOST_IMPORTERS: usize = 50;
 /// A larger file that is no code, such as a film, gets only a link in the copy.
 const COPIED_BYTES: u64 = 1 << 20;
 /// Files that change no finding.
@@ -138,6 +141,60 @@ fn is_linted(file: &str) -> bool {
     };
     let mut folders = file.split('/').rev().skip(1);
     !is_packed && !folders.any(|folder| folder == WRITTEN_FOLDER)
+}
+
+fn script_name(file: &str) -> Option<&str> {
+    let name = file.rsplit('/').next()?;
+    SCRIPTS.iter().find_map(|ending| name.strip_suffix(ending))
+}
+
+/// The files that a change can make faulty without a touch: the ones that import a changed file, and
+/// the pages below a changed layout. Only a package that the change touches has them.
+pub(crate) fn near(root: &Path, listed: &BTreeSet<String>, changes: &[Change]) -> BTreeSet<String> {
+    let packages = packages(root, listed.iter());
+    let changed: BTreeSet<&str> = changes.iter().map(|one| one.path.as_str()).collect();
+    let touched: BTreeSet<&String> = changes
+        .iter()
+        .filter(|change| script_name(&change.path).is_some())
+        .filter_map(|change| judged_by(&packages, change))
+        .collect();
+    let is_inside = |file: &String| {
+        !has_modules_folder(file)
+            && graph::owner(packages.iter(), file).is_some_and(|package| touched.contains(package))
+    };
+    let files: BTreeSet<String> = listed
+        .iter()
+        .filter(|file| is_inside(file))
+        .cloned()
+        .collect();
+    if files.is_empty() {
+        return files;
+    }
+    let layouts: Vec<&str> = changed
+        .iter()
+        .filter(|file| script_name(file) == Some("layout"))
+        .map(|file| file.rsplit_once('/').map_or("", |(folder, _)| folder))
+        .collect();
+    let is_below = |file: &str| {
+        script_name(file) == Some("page")
+            && layouts
+                .iter()
+                .any(|folder| above(file).any(|one| one == *folder))
+    };
+    let mut importers: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (from, to) in graph::script_edges(root, &files).imports {
+        if changed.contains(to.as_str()) {
+            importers.entry(to).or_default().insert(from);
+        }
+    }
+    let few = importers
+        .into_values()
+        .filter(|all| all.len() <= MOST_IMPORTERS);
+    let near = few
+        .flatten()
+        .chain(files.iter().filter(|file| is_below(file)).cloned());
+    near.filter(|file| !changed.contains(file.as_str()) && is_linted(file))
+        .collect()
 }
 
 /// React Doctor changes the comments of other linters in the files that it reads, and puts them back at
@@ -255,7 +312,7 @@ pub(crate) fn copy_settings(
 pub(crate) fn marked(
     (bun, program): (&Path, &Path),
     root: &Path,
-    changes: &[Change],
+    (changes, near): (&[Change], &BTreeSet<String>),
     files: &BTreeSet<String>,
     generated: &BTreeSet<String>,
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
@@ -282,11 +339,15 @@ pub(crate) fn marked(
             let rest = file.strip_prefix(package.as_str()).unwrap_or(file);
             rest.trim_start_matches('/').to_owned()
         };
+        let near = near.iter().map(String::as_str);
+        let near = near.filter(|file| graph::owner(packages.iter(), file) == Some(package));
         let linted: BTreeSet<String> = changed
             .iter()
+            .copied()
+            .chain(near)
             .filter(|file| is_linted(file))
-            .filter(|file| files.contains(**file) && git::is_project_file(root, file))
-            .map(|file| inside(file))
+            .filter(|file| files.contains(*file) && git::is_project_file(root, file))
+            .map(inside)
             .collect();
         let has_new_packages = changed
             .iter()
