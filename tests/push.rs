@@ -662,6 +662,12 @@ fn a_commit_that_names_claude_is_refused_where_the_settings_turn_that_off() -> F
         let made = project
             .command("git")?
             .args(["commit", "-q", "--allow-empty", "-m", "Say it"])
+            .envs([
+                ("GIT_AUTHOR_NAME", "A"),
+                ("GIT_AUTHOR_EMAIL", "a@example.com"),
+                ("GIT_COMMITTER_NAME", "A"),
+                ("GIT_COMMITTER_EMAIL", "a@example.com"),
+            ])
             .env(name, "noreply@anthropic.com")
             .output()?;
         has(&made, true, &[]);

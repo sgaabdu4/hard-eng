@@ -647,6 +647,12 @@ fn split_nul(bytes: &[u8]) -> Result<Vec<String>, GitError> {
 /// The name of the tree with no file. Git knows it in each repository without an object.
 pub(crate) const EMPTY_TREE: &str = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 
+/// If the checkout has a commit. A new repository has none.
+pub(crate) fn has_commit(root: &Path) -> Result<bool, GitError> {
+    let args = ["rev-parse", "--verify", "--quiet", "HEAD"];
+    Ok(git_output(root, &args, None)?.status.success())
+}
+
 pub fn resolve(root: &Path, rev: &str) -> Result<String, GitError> {
     let spec = format!("{rev}^{{commit}}");
     let args = ["rev-parse", "--verify", "--end-of-options", &spec];

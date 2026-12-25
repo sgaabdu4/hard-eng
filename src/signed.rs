@@ -100,6 +100,9 @@ fn repair(why: &str, from: &str) -> String {
 
 /// Why the commits of the files in `root` are refused.
 pub(crate) fn in_checkout(root: &Path, base: Option<&str>) -> Result<Option<String>, GitError> {
+    if base.is_none() && !git::has_commit(root)? {
+        return Ok(None);
+    }
     refused(root, (base, "HEAD"), &|| {
         Ok(std::fs::read(root.join(SETTINGS)).ok())
     })
