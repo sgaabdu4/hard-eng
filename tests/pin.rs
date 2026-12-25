@@ -691,7 +691,7 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
         "tools/pyproject.toml",
         "[project]\nname = \"tools\"\n",
     )?;
-    write(&project.root, "tools/requirements.txt", "")?;
+    write(&project.root, "tools/requirements.txt", "six==1.17.0\n")?;
     write(&project.root, "tools/one.py", "ONE = 1\n")?;
     let settings = |line: &str| {
         format!(
