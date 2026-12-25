@@ -3502,7 +3502,8 @@ fn hosted(
     git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
     let workflow_ref = format!("{REPO}/{WORKFLOW}@refs/pull/7/merge");
     let out = program()?
-        .args([command, "--base", &case.repo.base])
+        .args([command, "--base", &case.repo.base, "--records"])
+        .arg(&case.repo.records)
         .envs([
             ("GITHUB_ACTIONS", "true"),
             ("GITHUB_EVENT_NAME", event),
