@@ -3549,6 +3549,18 @@ pub(crate) fn branch_tips(root: &Path, branch: &str) -> Result<Vec<String>, GitE
     Ok(utf8(&out)?.lines().map(str::to_owned).collect())
 }
 
+/// Each point where the branch stood, the newest first, with the words that Git wrote about the move there.
+pub(crate) fn branch_moves(root: &Path, branch: &str) -> Result<Vec<(String, String)>, GitError> {
+    let name = format!("refs/heads/{branch}");
+    let args = ["reflog", "show", "--format=%H%x00%gs", &name, "--"];
+    let out = git(root, &args, None)?;
+    let moves = utf8(&out)?.lines().map(|line| {
+        let (tip, how) = line.split_once('\0').unwrap_or((line, ""));
+        (tip.to_owned(), how.to_owned())
+    });
+    Ok(moves.collect())
+}
+
 /// The commits that the tips reach and the base commit does not.
 pub(crate) fn commits_outside(
     root: &Path,
