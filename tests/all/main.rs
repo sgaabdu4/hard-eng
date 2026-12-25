@@ -194,6 +194,8 @@ mod python_tests;
 mod question_card;
 #[path = "../reached.rs"]
 mod reached;
+#[path = "../react.rs"]
+mod react;
 #[path = "../record.rs"]
 mod record;
 #[path = "../reformatted.rs"]
