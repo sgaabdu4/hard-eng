@@ -74,6 +74,8 @@ enum Pick {
     Name,
     /// The children of process 1 and of the kernel: whatever lost its own parent.
     Orphans,
+    /// Each process that the words do not name.
+    Others,
     Everything,
 }
 
@@ -87,7 +89,11 @@ pub(super) fn judge(reading: &Reading, call: &Call) -> Option<Refusal> {
         return None;
     }
     let pick = match name {
-        "pkill" => picked(words),
+        "pkill" => picked(words).or_else(|| {
+            let numbers = pick_arguments(words).into_iter().filter_map(by_number);
+            let mut found = numbers.filter_map(|value| found_by(reading, &value, call.at));
+            found.next().or_else(|| fed_by(reading, words, call.at))
+        }),
         "killall" => Some(Pick::Name),
         _ if names_everything(words) => Some(Pick::Everything),
         _ => {
@@ -99,6 +105,7 @@ pub(super) fn judge(reading: &Reading, call: &Call) -> Option<Refusal> {
     let why = match pick {
         Pick::Name => "picks processes by their name",
         Pick::Orphans => "picks the processes of every agent whose parent has ended",
+        Pick::Others => "picks every process but the ones that it names",
         Pick::Everything => "picks every process of this user",
     };
     Some(Refusal::Named(format!(
@@ -120,13 +127,26 @@ fn picked(words: &[Word]) -> Option<Pick> {
         matches!(argument, Argument::Value(name, value)
             if ["-P", "--parent"].contains(&&**name) && names_no_parent(value))
     };
-    let by_number = |argument: &Argument| matches!(argument, Argument::Value(name, _) if BY_NUMBER.contains(&&**name));
-    if arguments.iter().any(is_orphans) {
+    let is_turned = |argument: &Argument| {
+        matches!(argument, Argument::Flag(name)
+            if name == "-v" || name.len() > 3 && "--inverse".starts_with(&**name))
+    };
+    if arguments.iter().any(is_turned) {
+        Some(Pick::Others)
+    } else if arguments.iter().any(is_orphans) {
         Some(Pick::Orphans)
-    } else if arguments.iter().any(by_number) {
+    } else if arguments.into_iter().any(|one| by_number(one).is_some()) {
         None
     } else {
         Some(Pick::Name)
+    }
+}
+
+/// The number of an option that picks by one.
+fn by_number(argument: Argument) -> Option<Word> {
+    match argument {
+        Argument::Value(name, value) if BY_NUMBER.contains(&&*name) => Some(value),
+        _ => None,
     }
 }
 
