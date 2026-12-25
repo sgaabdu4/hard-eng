@@ -2,6 +2,7 @@
 //! functions, the test files that are too slow and the removed test cases that are still needed.
 
 use crate::booking;
+use crate::browser_helpers;
 use crate::covered::{self, Changed, project_path};
 use crate::foreign;
 use crate::git;
@@ -306,7 +307,11 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
     };
     let mut findings = Vec::new();
     for (package, files) in &production {
-        findings.extend(below_floor(loaded, package, files, &cover)?);
+        if below_floor(loaded, package, files, &cover)?.is_some() {
+            // Who uses each script of a test folder takes time to find, so it is asked only here.
+            let files = browser_helpers::without_test_scripts(loaded, files);
+            findings.extend(below_floor(loaded, package, &files, &cover)?);
+        }
     }
     let judged = with_changed_functions(loaded, &touched);
     if !judged.is_empty() {
