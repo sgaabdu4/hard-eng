@@ -80,6 +80,8 @@ const TEST_FOLDERS: [&str; 3] = ["test", "tests", "__tests__"];
 const LONGEST: usize = 300;
 /// For one rule and one file, in seconds.
 const TIME_LIMIT: &str = "--timeout=120";
+/// Judged function by function, 600 kB take 6 seconds, so only an endless expression needs more.
+const LONG_LIMIT: &str = "--timeout=40";
 /// The time of a rule that follows a value from one function into another one grows with the square of the functions.
 const LONG: usize = 100_000;
 const FOLLOWS: &str = "taint_intrafile: true";
@@ -520,7 +522,8 @@ fn scan(
             "--scan-unknown-extensions",
         ])
         .args(["--no-exclude-minified-files", "--max-target-bytes=0"])
-        .args([TIME_LIMIT, "--timeout-threshold=1"])
+        .arg(if is_long { LONG_LIMIT } else { TIME_LIMIT })
+        .arg("--timeout-threshold=1")
         .arg(format!("--jobs={}", tools.lease.workers));
     for name in group.rules {
         command.arg("--config").arg(rules.join(name));
