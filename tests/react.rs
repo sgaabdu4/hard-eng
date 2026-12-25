@@ -269,6 +269,67 @@ fn the_answer_of_the_base_belongs_to_the_changed_files() -> Fine {
     Ok(())
 }
 
+const LAYOUT: &str = "export const metadata = { title: \"Shop\" };\n\nexport default function Layout({ children }: { children: unknown }) {\n  return children;\n}\n";
+const PAGE: &str = "export default function Page() {\n  return <p>Shop</p>;\n}\n";
+const UNTITLED: &str = "react-doctor/nextjs-missing-metadata";
+
+/// A Next.js project whose layout gives the title of its page.
+fn shop(name: &str, more: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> {
+    let next = MANIFEST
+        .1
+        .replace("\"react\":", "\"next\": \"16.0.0\", \"react\":");
+    let mut base = vec![
+        ("package.json", next.as_str()),
+        ("src/app/shop/layout.tsx", LAYOUT),
+        ("src/app/shop/page.tsx", PAGE),
+    ];
+    base.extend(more);
+    project(name, &base, &[])
+}
+
+#[test]
+fn a_fault_that_a_layout_makes_in_its_page_is_named() -> Fine {
+    let project = shop("react-layout", &[("src/app/old/page.tsx", PAGE)])?;
+    let bare = LAYOUT.split_once("\n\n").ok_or("no parts")?.1;
+    project.edit(&[("src/app/shop/layout.tsx", bare)])?;
+    let all = project.check()?;
+    assert!(all.contains(UNTITLED), "{all}");
+    assert_eq!(places(&all).len(), 1, "{all}");
+    assert!(
+        places(&all)[0].starts_with("src/app/shop/page.tsx:"),
+        "{all}"
+    );
+    Ok(())
+}
+
+#[test]
+fn an_old_fault_in_a_file_that_imports_the_changed_one_stops_nothing() -> Fine {
+    let user = format!("import {{ Name }} from \"./name\";\n\nexport const Two = Name;\n{KEYED}");
+    let base = [
+        MANIFEST,
+        ("src/name.tsx", GOOD),
+        ("src/user.tsx", &user),
+        ("src/far.tsx", KEYED),
+    ];
+    let edit = format!("{GOOD}\nexport const more = 1;\n");
+    let all = project("react-importer", &base, &[("src/name.tsx", &edit)])?.check()?;
+    assert!(places(&all).is_empty(), "{all}");
+    assert!(all.contains("react: 1 old finding,"), "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_very_many_import_starts_no_reading_of_them() -> Fine {
+    let user = format!("import {{ Name }} from \"./name\";\n\nexport const Two = Name;\n{KEYED}");
+    let names: Vec<String> = (0..=50).map(|one| format!("src/user{one}.tsx")).collect();
+    let mut base = vec![MANIFEST, ("src/name.tsx", GOOD)];
+    base.extend(names.iter().map(|name| (name.as_str(), user.as_str())));
+    let edit = format!("{GOOD}\nexport const more = 1;\n");
+    let all = project("react-many", &base, &[("src/name.tsx", &edit)])?.check()?;
+    assert!(started(&all) && !all.contains("old finding"), "{all}");
+    Ok(())
+}
+
 /// Says with which words it was started.
 const STAND_IN: &str = r#"
 import { writeFileSync } from "node:fs";
