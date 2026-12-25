@@ -21,6 +21,22 @@ fn put(repo: &Repo, path: &str, body: &str) -> Fine {
     Ok(())
 }
 
+/// A project with good settings of each environment, so that only the functions can be wrong.
+fn project(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let repo = ready(name)?;
+    put(
+        &repo,
+        "environments/local.json",
+        r#"{"sentry": {"dsn": null, "environment": "local"}}"#,
+    )?;
+    put(
+        &repo,
+        "environments/production.json",
+        r#"{"sentry": {"dsn": "https://abc456@o1.ingest.sentry.io/12", "environment": "production"}}"#,
+    )?;
+    Ok(repo)
+}
+
 fn commit(repo: &mut Repo) -> Fine {
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "base"])?;
@@ -102,7 +118,7 @@ const ON_MEDIA: &str = "buckets.media.files.*.create";
 
 #[test]
 fn a_write_to_the_own_source_is_found_in_each_language() -> Fine {
-    let repo = ready("self-languages")?;
+    let repo = project("self-languages")?;
     let all = [
         ("js", &[ON_POSTS][..]),
         ("ts", &[ON_ROWS][..]),
@@ -184,7 +200,7 @@ fn each_event(repo: &Repo, events: &[&str], code: &str) -> Fine {
 
 #[test]
 fn each_form_of_an_event_that_a_write_fires_is_found() -> Fine {
-    let repo = ready("self-forms")?;
+    let repo = project("self-forms")?;
     let events = [
         "databases.main.collections.posts.documents.*",
         "databases.main.collections.posts.documents",
@@ -230,7 +246,7 @@ fn each_form_of_an_event_that_a_write_fires_is_found() -> Fine {
 
 #[test]
 fn an_event_that_no_write_fires_passes_and_an_unknown_form_is_named() -> Fine {
-    let repo = ready("self-other-forms")?;
+    let repo = project("self-other-forms")?;
     let events = [
         "databases.other.collections.posts.documents.*",
         "databases.main.collections.state.documents.*",
@@ -256,7 +272,7 @@ fn an_event_that_no_write_fires_passes_and_an_unknown_form_is_named() -> Fine {
 
 #[test]
 fn each_action_of_an_event_takes_only_the_writes_that_fire_it() -> Fine {
-    let repo = ready("self-pairs")?;
+    let repo = project("self-pairs")?;
     let code = "export default (t) => {\n  t.createRow('main', 'posts', 'a');\n  t.updateRow('main', 'posts', 'a');\n  t.upsertRow('main', 'posts', 'a');\n  t.decrementRowColumn('main', 'posts', 'a');\n  t.deleteRow('main', 'posts', 'a');\n};\n";
     let pairs = [
         ("create", &[2][..]),
@@ -282,7 +298,7 @@ fn each_action_of_an_event_takes_only_the_writes_that_fire_it() -> Fine {
 
 #[test]
 fn a_target_that_the_code_does_not_tell_is_named_and_passes() -> Fine {
-    let repo = ready("self-unknown")?;
+    let repo = project("self-unknown")?;
     let all = [
         ("body", &[ON_ROWS][..]),
         ("twice", &[ON_ROWS][..]),
@@ -337,7 +353,7 @@ fn a_target_that_the_code_does_not_tell_is_named_and_passes() -> Fine {
 
 #[test]
 fn a_function_that_writes_the_source_of_another_function_passes() -> Fine {
-    let repo = ready("self-two")?;
+    let repo = project("self-two")?;
     let other = "databases.main.collections.state.documents.*";
     put(
         &repo,
@@ -356,7 +372,7 @@ fn a_function_that_writes_the_source_of_another_function_passes() -> Fine {
 
 #[test]
 fn tests_generated_files_and_installed_modules_are_not_read() -> Fine {
-    let repo = ready("self-left-out")?;
+    let repo = project("self-left-out")?;
     put(&repo, CONFIG, &config(&[("a", &[ON_POSTS])]))?;
     let code = "export default (db) => db.createDocument('main', 'posts', 'a', {});\n";
     put(&repo, "functions/a/main.test.js", code)?;
@@ -374,7 +390,7 @@ fn tests_generated_files_and_installed_modules_are_not_read() -> Fine {
 
 #[test]
 fn an_old_write_is_counted_and_a_new_event_makes_it_new() -> Fine {
-    let mut repo = ready("self-old")?;
+    let mut repo = project("self-old")?;
     let file = "functions/a/main.js";
     let code = "export default (t) => {\n  t.updateRow('main', 'posts', 'a');\n  t.createRow('main', 'state', 'a');\n};\n";
     put(&repo, CONFIG, &config(&[("a", &[ON_ROWS])]))?;
@@ -404,7 +420,7 @@ fn an_old_write_is_counted_and_a_new_event_makes_it_new() -> Fine {
 
 #[test]
 fn a_function_folder_that_the_change_does_not_touch_is_not_judged() -> Fine {
-    let mut repo = ready("self-outside")?;
+    let mut repo = project("self-outside")?;
     let code = "export default (t) => t.updateRow('main', 'posts', 'a');\n";
     put(&repo, CONFIG, &config(&[("a", &[ON_ROWS]), ("b", &[])]))?;
     put(&repo, "functions/a/main.js", code)?;
@@ -421,7 +437,7 @@ fn a_function_folder_that_the_change_does_not_touch_is_not_judged() -> Fine {
 
 #[test]
 fn a_name_counts_when_one_constant_with_a_literal_holds_it() -> Fine {
-    let repo = ready("self-constants")?;
+    let repo = project("self-constants")?;
     let event = "databases.main.collections.posts.documents.*.create";
     let functions = [("ts", event), ("js", event), ("dart", event), ("py", event)];
     let listed: Vec<String> = functions
@@ -482,7 +498,7 @@ fn a_name_counts_when_one_constant_with_a_literal_holds_it() -> Fine {
 
 #[test]
 fn a_config_that_cannot_be_read_and_a_file_in_part_are_named() -> Fine {
-    let mut repo = ready("self-unread")?;
+    let mut repo = project("self-unread")?;
     put(&repo, CONFIG, "{\"functions\": [,]}\n")?;
     commit(&mut repo)?;
     put(&repo, "functions/a/main.js", "export default () => 1;\n")?;
