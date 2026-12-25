@@ -1,6 +1,7 @@
 #[cfg(target_os = "linux")]
 mod counted;
 mod dart_sdk;
+mod named;
 mod scratch;
 mod support;
 mod ws;
@@ -59,7 +60,7 @@ fn has(out: &Output, passes: bool, needles: &[&str]) {
 
 impl Project {
     fn command(&self, program: &str) -> Result<Command, Box<dyn Error>> {
-        let mut command = Command::new(program);
+        let mut command = named::named(program);
         command
             .current_dir(&self.root)
             .env("XDG_DATA_HOME", &self.xdg)
