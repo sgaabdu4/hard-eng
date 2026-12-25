@@ -104,6 +104,7 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
         &[
             ("hook", "answers the hooks of an agent client"),
             ("stage", "the first job of the workflow"),
+            ("apple", "builds and tests iPhone and Mac code, on a Mac"),
         ],
     ),
 ];

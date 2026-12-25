@@ -29,7 +29,7 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | branch-rules --repo <owner>/<name> [--base <branch>] | pipeline [--write] [--root <dir>] | fold --base <commit> [--preview] [--max <count>] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
 
 /// The usage of every command that an agent or a workflow calls.
-pub fn usages() -> [&'static str; 13] {
+pub fn usages() -> [&'static str; 14] {
     [
         USAGE,
         WHOLE_USAGE,
@@ -37,6 +37,7 @@ pub fn usages() -> [&'static str; 13] {
         crate::apps::USAGE,
         crate::screen_run::USAGE,
         crate::stage_run::USAGE,
+        crate::apple::USAGE,
         crate::screen_apps::USAGE,
         crate::old::USAGE,
         crate::pin::USAGE,
@@ -168,6 +169,9 @@ fn command(args: &[String]) -> ExitCode {
         ["eval", rest @ ..] => crate::evals_run::command(rest),
         ["stack", rest @ ..] => crate::stack::command(rest),
         ["screen", rest @ ..] => crate::screen_run::command(rest),
+        ["apple", rest @ ..] => crate::apple::command(rest, || {
+            pinned_bun()?.path().map_err(|error| error.to_string())
+        }),
         ["stage", rest @ ..] => crate::stage_run::command(
             rest,
             connect,
