@@ -24,27 +24,39 @@ const FEWEST_BESIDE: usize = 2;
 /// An app shows its own error pages at these routes, often with no menu.
 const ERROR_PAGES: [&str; 2] = ["/404", "/500"];
 
-fn trimmed(route: &str) -> &str {
-    route.strip_suffix('/').unwrap_or(route)
+/// A route with no query and no slash at its end. A query names no other page, and a slash in it no section.
+fn bare(route: &str) -> String {
+    let (before, query) = route.split_once('?').unwrap_or((route, ""));
+    let whole = match query.split_once('#') {
+        Some((_, hash)) => format!("{before}#{hash}"),
+        None => before.to_owned(),
+    };
+    whole.strip_suffix('/').unwrap_or(&whole).to_owned()
 }
 
 /// The route above a page, with no slash at its end. The start page has none.
-fn above(route: &str) -> Option<&str> {
-    trimmed(route).rsplit_once('/').map(|(above, _)| above)
+fn above(route: &str) -> Option<String> {
+    bare(route)
+        .rsplit_once('/')
+        .map(|(above, _)| above.to_owned())
+}
+
+fn is_error_page(route: &str) -> bool {
+    ERROR_PAGES.contains(&bare(route).as_str())
 }
 
 /// The plain pages of the base in the section of a new page, at its width.
 fn beside<'a>(base: &'a Seen, place: &Place) -> Vec<(&'a str, &'a BTreeSet<Shared>)> {
     let (route, _, width) = place;
-    let Some(section) = above(route).filter(|_| !ERROR_PAGES.contains(&trimmed(route))) else {
+    let Some(section) = above(route).filter(|_| !is_error_page(route)) else {
         return Vec::new();
     };
     base.iter()
         .filter(|((other, state, at), _)| {
             state.is_none()
                 && at == width
-                && !ERROR_PAGES.contains(&trimmed(other))
-                && (trimmed(other) == section || above(other) == Some(section))
+                && !is_error_page(other)
+                && (bare(other) == section || above(other).as_ref() == Some(&section))
         })
         .map(|((other, ..), shared)| (other.as_str(), shared))
         .collect()
@@ -87,8 +99,8 @@ pub fn uncompared(base: &Seen, head: &Seen) -> Vec<String> {
     let mut known: BTreeSet<Shared> = base.values().flatten().copied().collect();
     let pages = base
         .keys()
-        .filter(|(route, state, _)| state.is_none() && !ERROR_PAGES.contains(&trimmed(route)));
-    let pages: BTreeSet<&str> = pages.map(|(route, ..)| trimmed(route)).collect();
+        .filter(|(route, state, _)| state.is_none() && !is_error_page(route));
+    let pages: BTreeSet<String> = pages.map(|(route, ..)| bare(route)).collect();
     if known.is_empty() && pages.len() < FEWEST_BESIDE {
         known = Shared::ALL.into();
     }
@@ -104,9 +116,7 @@ pub fn uncompared(base: &Seen, head: &Seen) -> Vec<String> {
     let routes: BTreeSet<&String> = head
         .iter()
         .filter(|(place, shown)| {
-            is_new(base, place)
-                && !ERROR_PAGES.contains(&trimmed(&place.0))
-                && is_open(place, shown)
+            is_new(base, place) && !is_error_page(&place.0) && is_open(place, shown)
         })
         .map(|((route, ..), _)| route)
         .collect();

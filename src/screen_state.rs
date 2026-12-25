@@ -3,6 +3,7 @@ use crate::screen::is_route;
 use crate::screen_page::VIEWS;
 use crate::tools::sha256_hex;
 use std::collections::{BTreeMap, BTreeSet};
+use url::form_urlencoded;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
@@ -41,6 +42,17 @@ impl Step {
         };
         let given = serde_json::json!([element, value]).to_string();
         Some(FILL_SCRIPT.replace("GIVEN", &given))
+    }
+
+    /// The text with the name of the secret in the place of its value.
+    pub(crate) fn hidden(&self, text: &str) -> String {
+        let Self::FillSecret(_, name, Secret(value)) = self else {
+            return text.to_owned();
+        };
+        let written: String = form_urlencoded::byte_serialize(value.as_bytes()).collect();
+        text.replace(value.as_str(), name)
+            .replace(&written, name)
+            .replace(&written.replace('+', "%20"), name)
     }
 
     /// The words of the step for the key of a stored capture.

@@ -10,6 +10,9 @@
   };
   const MAIN = "main, [role=main], dialog, [role=dialog]";
   const UNSEEN = "iframe, frame, object, embed, canvas, video, audio";
+  const UNDRAWN = "script, style, template, noscript, link, meta";
+  /** A place says the same as the box, and the one that is not set follows the height of the page. */
+  const PLACES = /^(top|right|bottom|left|inset-.*)$/;
   const BUILD_ATTRIBUTES = /^(class|style|nonce|integrity|data-.*)$/;
   const digest = (text) => {
     let hash = 0xcbf29ce484222325n;
@@ -19,7 +22,12 @@
     return hash.toString(16).padStart(16, "0");
   };
   /** The browser makes the name of a blob anew at each opening. */
-  const steady = (text) => text.replaceAll(location.origin, "").replace(/blob:\/[0-9a-f-]{36}/g, "blob:");
+  const steady = (text) =>
+    text
+      .replaceAll(location.origin, "")
+      .replace(/blob:\/[0-9a-f-]{36}/g, "blob:")
+      // React numbers the parts of a page in the order in which its answers come.
+      .replace(/_[rR]_[0-9a-zA-Z]*_|[:\u00ab]r[0-9a-z]+[:\u00bb]/g, "react-id");
   const words = (text) => (text ?? "").replace(/\s+/g, " ").trim();
   const ownText = (element) =>
     words([...element.childNodes].filter((node) => node.nodeType === 3).map((node) => node.data).join(" "));
@@ -47,6 +55,8 @@
   const everyElement = [];
   const walk = (parent) => {
     for (const element of parent.children) {
+      // A script holds data of the page that can differ at each opening, and shows nothing.
+      if (element.matches(UNDRAWN)) continue;
       everyElement.push(element);
       if (element.shadowRoot) walk(element.shadowRoot);
       walk(element);
@@ -111,11 +121,15 @@
     members.get(part).push(element);
   }
 
+  const state = window[Symbol.for("hard-eng")];
+  if (state) state.names = places;
+  if (targets === "names") return "";
+
   const styleOf = (element, pseudo) => {
     const style = getComputedStyle(element, pseudo);
     if (pseudo && ["none", "normal"].includes(style.content)) return "";
     // A variable shows only through a property that uses it, and the browser lists variables in another order at each load.
-    const names = [...style].filter((name) => !name.startsWith("--"));
+    const names = [...style].filter((name) => !name.startsWith("--") && !PLACES.test(name));
     return names.map((name) => `${name}:${style.getPropertyValue(name)}`).join(";");
   };
   const partsOfLook = new Map();
@@ -133,7 +147,10 @@
     const size = [box.width, box.height];
     return [element.localName, attributes, ownText(element), element.value, element.checked, size, styles];
   };
+  // A resized page is read only for its faults, so it needs no digest of a look.
+  const isResized = targets === null;
   const digestOf = async (elements) => {
+    if (isResized) return "";
     const order = new Map(elements.map((element, at) => [element, at]));
     const text = steady(JSON.stringify(elements.map((element) => [order.get(above(element)), ownLook(element)])));
     const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
@@ -152,24 +169,38 @@
   };
   const partFacts = {};
   for (const [name, elements] of members) {
-    const names = elements.map((element) => places.get(element).element);
+    const names = [...elements.map((element) => places.get(element).element), "screen"];
     partFacts[name] = { print: await printOf(name, elements), elements: names };
   }
 
-  const find = (path) => {
-    let root = document;
+  const reach = (path, from) => {
+    let root = from;
     let element = null;
     for (const selector of [path].flat()) {
       element = root?.querySelector(selector) ?? null;
       root = element?.shadowRoot;
     }
+    return element;
+  };
+  /** True when the way to the element goes into a frame of another site, whose content is not the project's. */
+  const isForeign = (target) => {
+    let from = document;
+    for (const path of target.slice(0, -1)) {
+      const frame = reach(path, from);
+      if (frame?.contentDocument === null) return true;
+      from = frame?.contentDocument;
+    }
+    return false;
+  };
+  const find = (path) => {
+    const element = reach(path, document);
     return places.has(element) ? { ...places.get(element), way: way(element) } : null;
   };
   const place = (target) => {
     const [first, ...inner] = target;
     const outer = find(first);
-    if (!outer || inner.length === 0) return outer;
-    return { ...outer, element: `${outer.element}-in-${digest(JSON.stringify(inner))}` };
+    if (!outer || inner.length === 0) return outer && { ...outer, contrast: layout.contrast(reach(first, document)) };
+    return { ...outer, element: `${outer.element}-in-${digest(JSON.stringify(inner))}`, isForeign: isForeign(target), contrast: -1 };
   };
 
   const pageWidth = document.documentElement.clientWidth;
@@ -208,13 +239,112 @@
     const isCutOff = pixels > 1 && (element.matches(CONTROLS) || ownText(element) !== "") && !isLeftOut(element);
     return isCutOff ? pixels : 0;
   };
+  const chain = function* (element) {
+    for (let at = element; at && at !== document.body; at = above(at)) yield at;
+  };
+  /** A strip that moves without end shows each of its items in its turn. */
+  const moving = new Set(
+    document
+      .getAnimations()
+      .filter((one) => one.effect?.getComputedTiming().iterations === Infinity)
+      .filter((one) => one.effect.getKeyframes().some((frame) => ["transform", "translate"].some((name) => name in frame)))
+      .map((one) => one.effect.target),
+  );
+  const isHidden = (element) => {
+    const { clipPath, clip } = getComputedStyle(element);
+    return /^(inset\((50|100)%|circle\(0)/.test(clipPath) || /^rect\((0px|1px)/.test(clip);
+  };
+  /** A link to a place of this page that stands aside until it has the focus. */
+  const comesWithFocus = (element) => {
+    if (!element.matches('a[href^="#"]') || !["absolute", "fixed"].includes(getComputedStyle(element).position)) return false;
+    element.focus({ preventScroll: true });
+    const box = element.getBoundingClientRect();
+    element.blur();
+    return box.left >= 0 && box.right <= pageWidth;
+  };
+  /** A box that stands wholly beside the screen and is moved there, such as a closed drawer. */
+  const isParked = (element) => {
+    const box = element.getBoundingClientRect();
+    if (box.left < pageWidth && box.right > 0) return false;
+    const around = [...chain(element)].map((at) => getComputedStyle(at));
+    return around.some((one) => one.position === "fixed") && around.some((one) => one.transform !== "none" || one.translate !== "none");
+  };
+  /** One of the equal slides of a carousel, which a script moves by the style of their track. */
+  const isSlide = (element) =>
+    [...chain(element)].some((slide) => {
+      const track = slide.parentElement;
+      if (!track || !(track.style.transform || track.style.translate) || getComputedStyle(slide).flexShrink !== "0") return false;
+      const width = slide.getBoundingClientRect().width;
+      const alike = [...track.children].filter((one) => Math.abs(one.getBoundingClientRect().width - width) <= 1);
+      return alike.length > 1 && getComputedStyle(track).display === "flex" && width <= (track.parentElement ?? track).clientWidth;
+    });
+  /** A layer that lies on the same text and shows a part of it, such as stars that are half filled. */
+  const isCopy = (element) => {
+    if (ownText(element) === "" || getComputedStyle(element).position !== "absolute") return false;
+    const [first] = textRects(element);
+    return [...(element.parentElement?.children ?? [])].some((other) => {
+      const [its] = textRects(other);
+      return other !== element && ownText(other) === ownText(element) && first && its && Math.abs(its.left - first.left) <= 1 && Math.abs(its.top - first.top) <= 1;
+    });
+  };
+  const isMeant = (element) =>
+    [...chain(element)].some((at) => moving.has(at) || isHidden(at)) || isParked(element) || isSlide(element) || isCopy(element) || comesWithFocus(element);
+
+  const textRects = (element) =>
+    [...element.childNodes]
+      .filter((node) => node.nodeType === 3 && node.data.trim() !== "")
+      .flatMap((node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        return [...range.getClientRects()].filter((rect) => rect.width > 0 && rect.height > 0);
+      });
+  let inked;
+  const drawn = () => {
+    inked ??= everyElement.filter(isShown).flatMap((element) => {
+      const own = element.matches("img, svg, input, select, textarea, button") ? [element.getBoundingClientRect()] : [];
+      return [...textRects(element), ...own].map((rect) => ({ element, rect }));
+    });
+    return inked;
+  };
+  const isBordered = (element) => {
+    const style = getComputedStyle(element);
+    return parseFloat(style.borderRightWidth) >= 1 && style.borderRightStyle !== "none";
+  };
+  /** True when text that leaves its box is cut, stands on something else, or crosses a drawn border. */
+  const isHarm = (element) => {
+    const box = element.getBoundingClientRect();
+    const style = getComputedStyle(element);
+    const rects = textRects(element);
+    const past = rects.filter((rect) => rect.right > box.right + 1);
+    if (past.length === 0) return false;
+    if (style.overflowX !== "visible") return true;
+    const edge = edgeOf(element);
+    if (edge && past.some((rect) => rect.right > edge.right + 1)) return true;
+    for (let at = above(element); at && at !== document.body; at = above(at)) {
+      if (isBordered(at) && past.some((rect) => rect.right > at.getBoundingClientRect().right)) return true;
+    }
+    return drawn().some(
+      (other) =>
+        other.element !== element &&
+        !element.contains(other.element) &&
+        past.some((rect) => {
+          const across = Math.min(rect.right, other.rect.right) - Math.max(box.right, other.rect.left);
+          const down = Math.min(rect.bottom, other.rect.bottom) - Math.max(rect.top, other.rect.top);
+          return across > 1 && down > 4;
+        }),
+    );
+  };
+
+  // A heading of one long line may run into free space. Other text that leaves its box is too wide.
+  const HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
   const overflow = [];
   const told = new Map();
   for (const element of everyElement) {
     const outer = told.get(above(element)) ?? 0;
     told.set(element, outer);
     if (!isShown(element)) continue;
-    const edge = past(element);
+    const beyond = past(element);
+    const edge = beyond > 0 && isMeant(element) ? 0 : beyond;
     if (edge > 0 && outer >= edge) continue;
     if (edge > 0) {
       told.set(element, edge);
@@ -224,10 +354,12 @@
     const style = getComputedStyle(element);
     const extra = element.scrollWidth - element.clientWidth;
     const isCut = style.overflowX === "visible" || style.overflowX === "hidden" || style.overflowX === "clip";
-    if (extra > 1 && element.clientWidth > 1 && ownText(element) && isCut && style.textOverflow !== "ellipsis") {
+    if (extra > 1 && element.clientWidth > 1 && ownText(element) && isCut && style.textOverflow !== "ellipsis" && !isMeant(element) && (!element.closest(HEADINGS) || isHarm(element))) {
       overflow.push({ ...places.get(element), way: way(element), pixels: extra });
     }
   }
+
+  const layout = (LAYOUT)({ everyElement, places, way, above, isShown, ownText, pageWidth, moving });
 
   const CONTENT = "img, svg, canvas, video, iframe, input, select, textarea, button";
   const isContent = (element) => {
@@ -328,19 +460,32 @@
       if (kind) shared.add(kind);
     }
   }
+  /** A canvas that covers the page and is all that it shows: what it draws cannot be read. */
+  const isCanvasOnly = () => {
+    const shown = everyElement.filter(isContent).filter((element) => element !== document.body);
+    const covers = (element) => {
+      const box = element.getBoundingClientRect();
+      return element.localName === "canvas" && box.width * box.height >= innerWidth * innerHeight * 0.8;
+    };
+    return shown.some(covers) && shown.every((element) => element.localName === "canvas");
+  };
 
   const visit = performance.getEntriesByType("navigation")[0];
+  const lookOfPage = await digestOf(everyElement.filter(isShown));
   return JSON.stringify({
     status: visit?.responseStatus ?? 0,
     origin: location.origin,
     path: location.pathname + location.search,
+    hash: location.hash,
     width: innerWidth,
     isBlank: !everyElement.some(isContent),
-    look: await digestOf(everyElement.filter(isShown)),
+    isCanvas: isCanvasOnly(),
+    look: lookOfPage,
     parts: partFacts,
     shared: [...shared].sort(),
-    places: targets.map(place),
+    places: layout.withClicks(() => (targets ?? []).map(place)),
     overflow,
+    layout: layout.found,
     objects: window[Symbol.for("hard-eng")]?.objects ?? [],
     refused: window[Symbol.for("hard-eng")]?.refused ?? [],
     mayAskAgain: window[Symbol.for("hard-eng")]?.mayAskAgain ?? false,
