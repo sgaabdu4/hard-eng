@@ -1,7 +1,7 @@
 //! `hard-eng check` asks what a request owes.
 use super::{
-    FILE, Fine, Repo, Said, WAITS, commit, entries, fs, old, plain, put, start, started, waits,
-    whole,
+    FILE, Fine, Repo, Said, WAITS, commit, entries, fs, git, old, plain, put, start, started,
+    waits, whole,
 };
 use std::error::Error;
 
@@ -111,6 +111,47 @@ fn the_host_counts_the_base_commit_itself_for_a_request_that_brings_the_first_co
         let said = check(&repo, &base, CI)?;
         assert_eq!(said.code, Some(code), "{first}: {}", said.text);
         assert!(!said.holds("not known"), "{}", said.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn an_urgent_repair_waits_for_no_old_finding_and_a_large_change_owes_under_each_name() -> Fine {
+    let repo = plain("check-hotfix")?;
+    put(&repo, "tests/pages.py", &waits(1..=20))?;
+    let base = started(&repo)?;
+    let named = |branch| {
+        let request = [
+            ("CI_PIPELINE_SOURCE", "merge_request_event"),
+            ("CI_MERGE_REQUEST_SOURCE_BRANCH_NAME", branch),
+        ];
+        [&PUSH[1..], &request].concat()
+    };
+    work(&repo)?;
+    let said = check(&repo, &base, &named("hotfix/pay"))?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let said = check(&repo, &base, &named("fix/hotfix/pay"))?;
+    assert_eq!(said.code, Some(1), "{}", said.text);
+    // On the machine of a person the checked-out branch has the name.
+    git(&repo.root, &["switch", "-q", "-c", "hotfix/pay"])?;
+    whole(&repo)?;
+    let said = old(&repo, &["--base", &base])?;
+    assert_eq!(said.code, Some(0), "{}", said.text);
+    let kind = "the kind is hotfix, because the branch is hotfix/pay and the change is small enough for one (1 files, 30 lines)";
+    assert!(said.has(kind), "{}", said.text);
+
+    let six = |lines: usize| {
+        let more = (1..6).map(|number| (format!("src/part{number}.py"), 1));
+        more.chain([("src/steps.py".to_owned(), lines)])
+    };
+    for (extra, lines, code) in [(None, 195, 0), (None, 196, 1), (Some("src/last.py"), 1, 1)] {
+        for (file, lines) in six(lines).chain(extra.map(|file| (file.to_owned(), 1))) {
+            put(&repo, &file, &"step = 1\n".repeat(lines))?;
+        }
+        let said = check(&repo, &base, &named("hotfix/pay"))?;
+        assert_eq!(said.code, Some(code), "{extra:?} {lines}: {}", said.text);
+        let is_told = said.holds("So it owes as each other request");
+        assert_eq!(is_told, code == 1, "{}", said.text);
     }
     Ok(())
 }
