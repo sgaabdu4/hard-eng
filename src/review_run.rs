@@ -770,6 +770,19 @@ fn read_answer(file: &Path) -> Result<Answer, Refusal> {
         Err(error) => bad_reply(file, &error.to_string()),
         Ok(text) => Answer::from_json(&text).or_else(|fault| {
             let faults: Vec<String> = form::faults(&text).iter().map(|told| data(told)).collect();
+            // A reply with a brace is a wrong form, and an error text of the provider has none.
+            let first = text.lines().find(|line| !line.trim().is_empty());
+            if let Some(first) = first.filter(|_| !text.contains('{')) {
+                let first: String = first.trim().chars().take(200).collect();
+                return refuse(
+                    format!(
+                        "the reply {} is not recorded: it is no JSON, and it starts with {}",
+                        data(&shown(file)),
+                        data(&first)
+                    ),
+                    "when that is an error of the provider, such as a used-up limit or a missing sign-in, record it with the `hard-eng blocked` command on the last line of the brief. Else have the reviewer write the file again in the JSON form of the brief, and run the same command again.",
+                );
+            }
             if faults.is_empty() {
                 return bad_reply(file, &fault.to_string());
             }

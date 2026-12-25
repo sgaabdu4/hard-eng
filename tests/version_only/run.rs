@@ -68,7 +68,7 @@ fn a_change_beside_the_versions_makes_a_no_that_names_the_file() -> Fine {
         (
             "workflow",
             |repo| put(repo, ".github/workflows/ci.yml", "name: ci\n"),
-            format!(".github/workflows/ci.yml {other}"),
+            ".github/workflows/ci.yml is added, deleted or has another mode".into(),
         ),
         (
             "new",

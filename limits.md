@@ -942,9 +942,15 @@ An option of the rule leaves out correct code where it can. These findings are l
 
 ## Limits of the old findings
 
-- `check` does not ask for the old findings yet. `hard-eng old` only tells the numbers, and no gate refuses a request that clears too little.
+- `check` asks for the old findings only when its jobs passed. A request with a fault of its own sees what it owes on the next run.
+- The question of `check` in CI needs a run of `hard-eng whole` over the project for each request that owes. It takes as long as that run.
+- `check` cannot know a hotfix. One that is not small owes a tenth as each other request does.
+- Old findings of `js-lint` are looked up under the same path, or under the old one for a file that is only renamed. In a file that is renamed and changed each finding stops the change. A fault that the change moves to another file, or whose line it edits, is a finding of the change. So is one whose words change, such as another name in it.
+- When a block of equal lines goes and another one beside it changes, it is not always known which one is left. Then an old finding in it can stop the change. A function that goes while one with the same lines and another name comes counts as the same one, so its finding stays old.
+- `js-format` and `js-types` still judge a changed file and its package whole, so an old fault there stops the change.
 - Nothing stops a person who edits `hard-eng.old.json` in a commit of the base branch. `old --base` compares the present file only with that of the base commit.
-- Two branches from one base commit that both run `old count` write the same number, and Git joins them with no conflict. Two requests then count as one.
+- Two branches from one base commit that both run `old count` write the same number, and Git joins them with no conflict. Two requests then count as one. Nothing is refused after the merge.
+- A push to the base branch with no request, and a run that a person starts by hand, are never asked.
 - A request that renames the project folder and brings the first counts at the same time is not judged against the old folder. The new folder has no finding on the base commit, so each entry is refused. Bring the first counts before the rename.
 - A project that moves to or from the top folder of the repository does not count as renamed. From the top into a folder, each entry is refused, because that folder held no finding. To the top, the file counts as brought by the request, and it is compared with the findings of the whole base commit.
 - Git calls a file renamed when at least half of its content is the same. When a request renames a project and changes so much that half of the files or fewer count as renamed, the project does not count as renamed, and each entry is refused. The same is true for a project that is split, when the old folder keeps its `hard-eng.old.json`. When it is split into two new folders and the old one goes, both can get the first counts of the old one, so the two together can hold more findings than before.
@@ -967,7 +973,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 
 ## Limits of a new version of the program
 
-- No job of `check` or `verify` runs `hard-eng pin`, and nothing refuses a request that moves `.he/hard-eng.lock` without it. A workflow must run it.
+- No job of `check` or `verify` runs `hard-eng pin`. `check` refuses an older release, and in a project with a `hard-eng.old.json` also a moved `.he/hard-eng.lock` without the right first counts. In a project without that file nothing asks for a run of `pin`.
 - A first count that `pin --write` wrote before the request repaired those findings stays accepted, so it can allow more than the project holds. The tenth of each later request takes it down.
 - `.he/hard-eng.lock` is read in the folder of the project. A lock file in a folder above it is not seen.
 - An older release is refused only when the lock file of the base commit names a release of GitHub in the form of `release/join.sh`. For another address no version is known, and only a line says so. A request that names the same program at another address is no move, so an older one can follow it.
@@ -998,7 +1004,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - The new type settings can show type errors in old code. They stay for a person or an agent to repair, and they stop the first change in that package.
 - A file that a tool wrote stays judged when the base holds it without a known header or name. This also hits a tool that begins to write its header in a new version. Remove the file in one merged change and let the tool write it in the next one.
 - A tool's header on a new file is believed, also when a person wrote it. The file is then named, but nothing judges its format, its lint and its rules. So an old body that moves to such a new file while the old path stays, for example with `export * from`, leaves these checks.
-- Findings of the lint and of the rules in old code are not repaired. `check` counts those of the rules as old. A lint finding in a file stops the first change of that file.
+- Findings of the lint and of the rules in old code are not repaired. `check` counts those of the rules as old. A lint finding stops the first change of its file until the base commit has a `hard-eng.old.json`.
 - The format tool also rewrites CSS, GraphQL, HTML and Markdown inside tagged templates, such as `css` or `html` before a backtick. This changes the text that the program holds at run time. `setup` writes it like each other format, so read the diff of those templates.
 - Setup writes the files only when each new text is known, and a commit follows at once. When a write, the commit or a hook fails, or a signal stops the run, each file gets its old text back. A file that someone changes in that time keeps the change and is named. Only a kill that no program can catch leaves changed files with no commit.
 - A file that the format tool cannot read, for example one with a syntax error, stays as it is and is named. The other files still get their commit, and the exit code is 1.
@@ -1298,7 +1304,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `pubspec.lock` does not say which package needs which one. So the program cannot know why a package comes or goes, and answers no.
 - A change of `sdks` or `environment` of a Dart package, of `requires-python` or of a Rust edition is a no.
 - Known lock versions are 1 to 3 for `bun.lock`, 3 and 4 for `Cargo.lock`, 1 for `uv.lock` and 5 for `deno.lock`. A change of the lock version is a no.
-- A version of two or four numbers in a package file is a no when it changes. In a lock file a version of one or two numbers has zeros behind it. A build number after `+` has no order, so a move of the build number alone is a no.
+- A version of two or four numbers in a package file is a no when it changes, but not in a Python file. There a pre-release such as `1.2rc1` is a no, and so is a range whose upper part moves. In a lock file a version of one or two numbers has zeros behind it. A build number after `+` has no order, so a move of the build number alone is a no.
 - A requirement of Python with an epoch or a pre-release in the form `1.0rc1` cannot be ordered, and a change of one is a no.
 - The dependency lists of `pyproject.toml` are compared in their order. A list in another order is a no when the names at one place differ.
 - In `requirements*.txt` only `==` can move, and the lines are compared in their order. Another file name, such as `constraints.txt`, is not read.

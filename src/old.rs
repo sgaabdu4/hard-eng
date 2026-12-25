@@ -2,6 +2,7 @@
 //! request must clear.
 
 mod first;
+mod gate;
 mod others;
 mod renew;
 mod set;
@@ -10,6 +11,7 @@ use crate::debt::{self, Cohort, Estimate, Fault, Inputs, Kind, Row};
 use crate::git::{self, TreeHasher, shell_word};
 use crate::install::pin::LOCK;
 use crate::pin;
+use crate::small_change::{parts, small};
 use crate::version_only::{self, Answer};
 use crate::whole::some;
 use crate::work::{CheckError, io};
@@ -21,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 pub(crate) use first::FILE;
+pub(crate) use gate::{checked, is_asked};
 pub(crate) use renew::{Fate, Judged, fitting, judge, wanted};
 pub(crate) use set::{Place, Set};
 use set::{Stored, stored, stored_of};
@@ -28,10 +31,12 @@ use set::{Stored, stored, stored_of};
 const USAGE: &str = "usage: hard-eng old --base <commit> [--root <dir>] [--kind ordinary|small|version-only|hotfix] | old start [--root <dir>] | old count --base <commit> [--root <dir>]";
 const TOLD: usize = 20;
 const NO_RUN: &str = "no finished run of hard-eng whole is stored for";
+const NONE_LEFT: &str = "No old finding is left";
 const VERSION_ONLY: &str = "version-only";
+const SMALL: &str = "small";
 const KINDS: [(&str, Kind); 4] = [
     ("ordinary", Kind::Ordinary),
-    ("small", Kind::Small),
+    (SMALL, Kind::Small),
     (VERSION_ONLY, Kind::VersionOnly),
     ("hotfix", Kind::Hotfix),
 ];
@@ -48,6 +53,8 @@ struct Asked {
     base: String,
     /// None when the program finds the kind by itself.
     kind: Option<&'static str>,
+    /// The caller is `hard-eng check`, which judges the findings of the change itself.
+    is_check: bool,
 }
 
 /// The lines for the person, and whether nothing must go.
@@ -146,6 +153,7 @@ fn parse(words: &[&str]) -> Option<Asked> {
         root: PathBuf::from(root.unwrap_or(".")),
         base: base.unwrap_or_default().to_owned(),
         kind,
+        is_check: false,
     })
 }
 
@@ -162,6 +170,19 @@ impl Asked {
             return Ok(*found);
         }
         let edits = git::edits_between(root, base, tree)?;
+        let own = git::prefix(root)?;
+        if !edits.is_empty() && !edits.iter().any(|edit| edit.path.starts_with(&own)) {
+            lines.push(format!(
+                "the kind is {SMALL}, because this change touches no file of this project"
+            ));
+            return Ok((SMALL, Kind::Small));
+        }
+        // With no changed file the caller asks what the next request owes, and a check has no request.
+        let is_asked = self.is_check || !edits.is_empty();
+        if let Some(why) = small(&edits, &parts(root, tree, &edits)?).filter(|_| is_asked) {
+            lines.push(format!("the kind is {SMALL}, because this is {why}"));
+            return Ok((SMALL, Kind::Small));
+        }
         let Answer::Yes(moves) = version_only::between(root, edits, base, tree)? else {
             return Ok(("ordinary", Kind::Ordinary));
         };
@@ -170,6 +191,16 @@ impl Asked {
             some(len(&moves), "move")
         ));
         Ok((VERSION_ONLY, Kind::VersionOnly))
+    }
+
+    fn of_check(root: &Path, base: &str) -> Asked {
+        Asked {
+            act: Act::Tell,
+            root: root.to_owned(),
+            base: base.to_owned(),
+            kind: None,
+            is_check: true,
+        }
     }
 
     /// The flag that names the same project in another command.
@@ -184,6 +215,11 @@ impl Asked {
     fn base_flag(&self) -> String {
         format!(" --base {}", shell_word(Path::new(&self.base)))
     }
+}
+
+fn asked_kind_owes(root: &Path, asked: &Asked, base: &str, tree: &str) -> Result<bool, CheckError> {
+    let (_, kind) = asked.kind(root, base, tree, &mut Vec::new())?;
+    Ok(kind.owes())
 }
 
 fn short(id: &str) -> &str {
@@ -341,6 +377,36 @@ fn counted_once_more(cohorts: &[Cohort]) -> Vec<Cohort> {
         ..one.clone()
     });
     raised.collect()
+}
+
+/// The first counts of the present files before their last request, when they hold at least one
+/// request more than those of the base commit. A release brings several requests at once, and one
+/// that also moves the version can bring a rule that no request has counted yet.
+fn before_last(cohorts: &[Cohort], present: &[Cohort], is_renewed: bool) -> Option<Vec<Cohort>> {
+    let is_one = |(old, new): (&Cohort, &Cohort)| (&old.rule, old.first) == (&new.rule, new.first);
+    let pairs = || cohorts.iter().zip(present);
+    let mut raised = pairs().map(|(old, new)| new.counted > old.counted);
+    let is_raised = if is_renewed {
+        raised.any(|is_raised| is_raised) && pairs().all(|(old, new)| new.counted >= old.counted)
+    } else {
+        raised.all(|is_raised| is_raised)
+    };
+    let is_same = cohorts.len() == present.len() && pairs().all(is_one);
+    let before = pairs().map(|(old, new)| {
+        if new.counted > old.counted {
+            before_last_of(new)
+        } else {
+            new.clone()
+        }
+    });
+    (is_same && is_raised).then(|| before.collect())
+}
+
+fn before_last_of(one: &Cohort) -> Cohort {
+    Cohort {
+        counted: one.counted.saturating_sub(1),
+        ..one.clone()
+    }
 }
 
 /// The first counts of the base commit and those of the present files.
@@ -646,7 +712,8 @@ fn make_base(asked: &Asked, base: &str, place: &str) -> Vec<String> {
 
 /// A request that brings the first counts may count no finding that the base commit does not have,
 /// and may bring no finding that they do not hold.
-fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, flag: &str) -> Said {
+fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, asked: &Asked) -> Said {
+    let flag = asked.root_flag();
     let mut lines = Vec::new();
     let mut next = None;
     if let Some(set) = of_base {
@@ -660,16 +727,10 @@ fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, flag: &str) -
                     one.first
                 ));
             }
-            if one.counted > 0 {
-                lines.push(format!(
-                    "{rule}: counted is {}, and no request has counted yet",
-                    one.counted
-                ));
-            }
         }
         if !lines.is_empty() {
             next = Some(format!(
-                "Next step: write into {FILE} at most the counts of the base commit with counted 0, and no entry for a rule with 0 findings there"
+                "Next step: write into {FILE} at most the counts of the base commit and no entry for a rule with 0 findings there"
             ));
         }
     } else {
@@ -680,8 +741,29 @@ fn brought(present: &[Cohort], of_base: Option<&Set>, now: Stored, flag: &str) -
     match now {
         Stored::Set(set) => {
             let rows = estimated("the present files", Kind::Ordinary, present, &set).rows;
-            let not_old = rows.iter().filter(|(_, row)| row.is_err());
+            let is_not_old = |rule: &str, row: &Row| {
+                row.is_err_and(|fault| !asked.is_check || !gate::is_left_to_check(rule, fault))
+            };
+            let not_old = rows.iter().filter(|(rule, row)| is_not_old(rule, row));
             let not_old: Vec<String> = not_old.map(|(rule, row)| row_text(rule, row)).collect();
+            // Each request that counted on another branch, such as before a release, has paid.
+            let last: Vec<Cohort> = present
+                .iter()
+                .filter(|one| one.counted > 0)
+                .map(before_last_of)
+                .collect();
+            let paid = estimated("the present files", Kind::Ordinary, &last, &set).rows;
+            let owed = last.iter().filter_map(|one| paid.get_key_value(&one.rule));
+            let owed: Vec<String> = owed
+                .filter(|(_, row)| must_go(row) > 0)
+                .map(|(rule, row)| row_text(rule, row))
+                .collect();
+            if !owed.is_empty() {
+                lines.extend(owed);
+                next.get_or_insert(format!(
+                    "Next step: clear what must go, or write counted 0, then hard-eng whole{flag}"
+                ));
+            }
             if !not_old.is_empty() {
                 lines.extend(not_old);
                 next.get_or_insert(format!(
@@ -776,7 +858,7 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
             });
         }
         (Start::None, Some(present)) => {
-            let said = brought(present, of_base.as_ref(), stored(root, &tree)?, &flag);
+            let said = brought(present, of_base.as_ref(), stored(root, &tree)?, asked);
             lines.extend(said.lines);
             return Ok(Said {
                 lines,
@@ -850,9 +932,43 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         }
     };
     let is_same = present.as_ref() == Some(&cohorts);
-    let is_counted = present.as_ref() == Some(&counted_once_more(&cohorts));
+    let raised = present
+        .as_deref()
+        .and_then(|present| before_last(&cohorts, present, is_renewed));
+    // A rule that no request counted since the base commit has nothing to pay here.
+    let counted: BTreeSet<String> = cohorts
+        .iter()
+        .zip(present.iter().flatten())
+        .filter(|(old, new)| new.counted > old.counted)
+        .map(|(old, _)| old.rule.clone())
+        .collect();
+    let is_counted = raised.is_some();
+    let is_one_more = raised.as_ref() == Some(&cohorts);
+    let cohorts = raised.unwrap_or(cohorts);
     let count = format!("hard-eng old count{}{flag}", asked.base_flag());
     let is_kept = is_same || is_counted;
+    let over = of_present.as_ref().and_then(|now| {
+        let rows = estimated(&base, kind, &cohorts, now).rows;
+        // A finding of a rule with no first count was never an old one.
+        let is_over = rows.values().all(|row| match row {
+            Ok(row) => row.now == 0,
+            Err(fault) => asked.is_check && matches!(fault, Fault::NoCohort { .. }),
+        });
+        (is_over && !rows.is_empty()).then_some(rows)
+    });
+    // With nothing left the file has no more use, so it may go and nobody has to count any more.
+    if let Some(rows) = over
+        && (is_kept || present.as_ref().is_none_or(Vec::is_empty))
+    {
+        lines.extend(rows.iter().map(|(rule, row)| row_text(rule, row)));
+        lines.push("This request must clear 0 findings".into());
+        lines.push(format!("{NONE_LEFT}, so {FILE} can be deleted"));
+        lines.push("Next step: none".into());
+        return Ok(Said {
+            lines,
+            is_free: true,
+        });
+    }
     if !is_kept {
         lines.push(format!(
             "{FILE} is not that of the base commit, and it does not count one request more. This command writes it from the base commit: {count}"
@@ -873,15 +989,26 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     let estimate = estimated(&base, kind, &cohorts, now);
     lines.extend(estimate.rows.iter().map(|(rule, row)| row_text(rule, row)));
     let (sum, must) = dues(&estimate);
-    let is_paid = estimate
-        .rows
-        .values()
-        .all(|row| row.is_ok_and(|row| row.must_go == 0));
+    let is_old = estimate.rows.iter().all(|(rule, row)| match row {
+        Ok(_) => true,
+        Err(fault) => asked.is_check && gate::is_left_to_check(rule, *fault),
+    });
+    let is_paid = is_old && estimate.rows.values().all(|row| must_go(row) == 0);
     let is_known = of_present.is_some();
+    let unpaid: u64 = estimate
+        .rows
+        .iter()
+        .filter(|(rule, _)| counted.contains(*rule))
+        .map(|(_, row)| must_go(row))
+        .sum();
+    // Each request that a release brings has paid. A single one more is not asked here.
+    let is_unpaid = !kind.owes()
+        && is_kept
+        && !(is_same || is_one_more)
+        && !(is_known && is_old && unpaid == 0);
     // The first counts of a new version are those of the base commit, so what is above them is of
     // this request, and the next one could not pass with it.
-    let is_open =
-        is_renewed && !kind.owes() && (!is_known || estimate.rows.values().any(Result::is_err));
+    let is_open = is_renewed && !kind.owes() && !(is_known && is_old);
     lines.push(if kind.owes() && is_known {
         format!("This request must clear {must}")
     } else if kind.owes() {
@@ -894,6 +1021,13 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
             &format!("The next request that owes must clear {must}"),
         )
     });
+    let is_last = |row: &Row| {
+        row.as_ref()
+            .is_ok_and(|row| row.allowed == 0 && row.must_go > 0)
+    };
+    if kind.owes() && estimate.rows.values().any(is_last) {
+        lines.push("This is the last step for a rule with allowed 0. A request that only clears its old findings can land first, and then this one owes nothing for it".into());
+    }
     let others = if kind.owes() && !is_paid {
         Others::read(root, (&base, &tip), of_base.as_ref())
     } else {
@@ -910,11 +1044,16 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
         lines.push(others.head(now));
         lines.extend(cut(told));
     }
-    lines.push(if !kind.owes() && is_kept && !is_open {
+    lines.push(if !kind.owes() && is_kept && !is_open && !is_unpaid {
         "Next step: none".into()
     } else if !is_known {
         format!("Next step: hard-eng whole{flag}")
-    } else if kind.owes() && !is_paid || is_open {
+    } else if is_unpaid && unpaid > 0 && !is_open {
+        format!(
+            "Next step: clear {} that the counted requests had to clear, then hard-eng whole{flag}",
+            some(unpaid, "finding")
+        )
+    } else if kind.owes() && !is_paid || is_open || is_unpaid {
         let clear = if sum > 0 && !is_open {
             format!("clear {}", some(sum, "finding"))
         } else {
@@ -928,7 +1067,12 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     });
     Ok(Said {
         lines,
-        is_free: is_kept && !is_open && ((is_known && is_paid) || !kind.owes()),
+        // A request that pays and does not count would leave the next one with nothing to clear.
+        is_free: if kind.owes() {
+            is_known && is_paid && if asked.is_check { is_counted } else { is_kept }
+        } else {
+            is_kept && !is_open && !is_unpaid
+        },
     })
 }
 

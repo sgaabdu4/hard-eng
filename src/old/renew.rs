@@ -1,5 +1,4 @@
 //! The first counts of a request that moves the program to another version.
-use super::counted_once_more;
 use super::first;
 use super::set::Set;
 use crate::debt::{self, Cohort};
@@ -130,26 +129,31 @@ pub(crate) fn wanted(judged: &[Judged]) -> Vec<Cohort> {
     judged.iter().filter_map(Judged::wanted).collect()
 }
 
-/// The first counts that the present file stands for, when it holds what this version gives, also
-/// with one request more. Else none.
+/// The first counts that the present file stands for, when it holds what this version gives. A
+/// release brings counted requests from before and after the move, so each rule has its own number.
 pub(crate) fn fitting(judged: &[Judged], present: &[Cohort]) -> Option<Vec<Cohort>> {
-    let fits = |is_raised: bool| -> Option<Vec<Cohort>> {
-        let of = |rule: &str| present.iter().find(|one| one.rule == rule);
-        let mut found = Vec::new();
-        for one in judged {
-            let held = one.may_be().into_iter().find(|may| {
-                let may = may.as_slice();
-                let raised = counted_once_more(may);
-                of(&one.rule)
-                    == if is_raised {
-                        raised.first()
-                    } else {
-                        may.first()
-                    }
-            })?;
-            found.extend(held);
-        }
-        (found.len() == present.len()).then_some(found)
-    };
-    fits(false).or_else(|| fits(true))
+    let mut found = Vec::new();
+    for one in judged {
+        let of_now = present.iter().find(|now| now.rule == one.rule);
+        let holds = |may: &Cohort| {
+            let now = of_now.filter(|now| now.counted >= may.counted)?;
+            // The entry of the base file, with or without requests counted on it, is no new count.
+            let is_of_base = one
+                .held
+                .as_ref()
+                .is_some_and(|held| now.first == held.first && now.counted >= held.counted);
+            // A release can count a rule again after its first requests cleared some.
+            let is_restarted = one.fate == Fate::Counted && now.first < may.first && !is_of_base;
+            (now.first == may.first || is_restarted).then(|| Cohort {
+                first: now.first,
+                ..may.clone()
+            })
+        };
+        let held = one.may_be().into_iter().find_map(|may| match may {
+            Some(may) => holds(&may).map(Some),
+            None => of_now.is_none().then_some(None),
+        })?;
+        found.extend(held);
+    }
+    (found.len() == present.len()).then_some(found)
 }

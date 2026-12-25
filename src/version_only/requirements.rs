@@ -1,5 +1,5 @@
 use super::hash::is_of_python;
-use super::number::{Version, rises};
+use super::number;
 use super::tables::Moved;
 use std::collections::BTreeSet;
 
@@ -72,7 +72,7 @@ fn pin(line: &str) -> Option<Pin<'_>> {
     };
     let (name, version) = requirement.split_once("==")?;
     let (name, version) = (name.trim(), version.trim());
-    if !is_package(name) || Version::read(version).is_none() {
+    if !is_package(name) || !number::is_of_python(version) {
         return None;
     }
     let words: Vec<&str> = rest.split_whitespace().collect();
@@ -103,7 +103,7 @@ fn moved(was: &Pin<'_>, is: &Pin<'_>) -> Result<Option<Moved>, String> {
             Err(format!("changes a hash of {name}, and its version stays"))
         };
     }
-    rises(was.version, is.version, &[]).map_err(|why| format!("{name} {why}"))?;
+    number::rises_in_python(was.version, is.version, &[]).map_err(|why| format!("{name} {why}"))?;
     if was.hashes.is_empty() != is.hashes.is_empty() {
         return Err(format!("adds or removes the hashes of {name}"));
     }

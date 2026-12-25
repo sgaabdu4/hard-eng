@@ -83,11 +83,28 @@ fn what_a_person_writes_during_a_move_stays_and_is_named() -> Fine {
         let out = shop.run(&["move"])?;
         let all = said(&out);
         assert_eq!(out.status.code(), Some(2), "{all}");
-        let why =
-            "another program changed package.json during it, so that file keeps its text of now";
+        let why = "another program changed package.json during it, so what stands there now stays";
         assert!(all.contains(why), "{number}: {all}");
         assert!(shop.read("package.json")?.contains("my work"), "{all}");
     }
+    Ok(())
+}
+
+#[test]
+fn each_file_that_a_person_changed_or_deleted_during_a_move_is_named() -> Fine {
+    let root = one(r#""a": "^1.0.0""#);
+    let shop = shop("back-persons", &[("package.json", &root)])?;
+    shop.own_lock("app", &one(r#""a": "^1.0.0""#))?;
+    shop.refreshed()?;
+    shop.before_bun(
+        "if [ \"$1\" = install ] && [ ! -e \"$here/starts\" ]; then echo > \"$here/starts\"; top=$(git rev-parse --show-toplevel); echo >> \"$top/app/package.json\"; rm \"$top/package.json\"; exit 1; fi",
+    )?;
+    let out = shop.run(&["move"])?;
+    let all = said(&out);
+    assert_eq!(out.status.code(), Some(2), "{all}");
+    let why = "another program changed app/package.json, package.json during it";
+    assert!(all.contains(why), "{all}");
+    assert!(shop.read("package.json").is_err(), "{all}");
     Ok(())
 }
 

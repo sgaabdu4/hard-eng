@@ -456,7 +456,7 @@ Claude Code reads the MCP servers of a project from `.mcp.json`, Codex from `.co
 
 ## Old findings
 
-`hard-eng old` tells how many of the findings that a project had at its start the next request must clear. The rule: after each request that owes, a tenth of the first count of each rule must be gone, rounded so that a small count falls due late. After ten such requests nothing is allowed. No other command refuses a change for it yet.
+`hard-eng old` tells how many of the findings that a project had at its start the next request must clear. The rule: after each request that owes, a tenth of the first count of each rule must be gone, rounded so that a small count falls due late. After ten such requests nothing is allowed, and the text names that last step, so a request that only clears old findings can land first. `hard-eng check` asks for it too.
 
 The steps of a project:
 
@@ -486,9 +486,9 @@ What `old --base` tells:
 - At most 20 findings with place and rule, those of a rule that owes first. Then the next command.
 - When something must go: what each other local branch cleared, see below.
 - A rule with no first count, or with more findings than its first count, is named. Those findings are not old.
-- The first counts are read from the base commit. A request that brings the file owes nothing when three things are true: no first count in it is higher than what the stored run of the base commit holds, no `counted` in it is above 0, and in the stored run of the present files each rule has a first count and is not above it. A finding of `secrets` or `switch-offs-added` never has one. When one of the three is not true, or when one of the two runs is not stored, the exit code is 1 and the text says why.
+- The first counts are read from the base commit. A request that brings the file owes nothing when three things are true: no first count in it is higher than what the stored run of the base commit holds, the present files hold no more than each `counted` in it allows, as in a release from a branch that has counted already, and in the stored run of the present files each rule has a first count and is not above it. A finding of `secrets` or `switch-offs-added` never has one. When one of the three is not true, or when one of the two runs is not stored, the exit code is 1 and the text says why.
 - When the project folder was renamed, the first counts of the old folder hold, and a line says so. It counts as renamed when the base commit has no file in the present folder, and Git shows more than half of the present files as renamed from one other folder, each with the same path below it. A file whose content stood at the same path in more than one folder of the base commit does not count, because Git can name any one of them. That folder must not hold the file any more. When more than one folder gave files and none gave more than half, or when only such shared files are left, the exit code is 1 and the text names them. In each other case the project did not move, and a folder that the base commit does not have held no finding. When only a later commit of the base has the file, the text says to bring the branch up to date, and the exit code is 1.
-- A `hard-eng.old.json` that is neither that of the base commit nor that with one request more is named, and the exit code is 1. A request that moves `.he/hard-eng.lock` is judged as the next section says. `old count` writes it again from the base commit.
+- A `hard-eng.old.json` that is neither that of the base commit nor that with one or more requests more is named, and the exit code is 1. A request that moves `.he/hard-eng.lock` is judged as the next section says. `old count` writes it again from the base commit.
 - With no stored run of the present files it is not known what an ordinary request must clear, and the exit code is 1. The lines then show the numbers of the base commit.
 
 **Other branches.** Two branches of one project can each owe a cut, and then both repair the same lines. So when something must go, `old --base` reads the local branches whose last commit is not in the base, also those of other worktrees. For each it compares the stored findings of the base commit with those of the last commit of the branch:
@@ -504,9 +504,23 @@ What `old --base` tells:
 - It reads the 20 branches with the newest commits and counts the rest. The own branch is not named. With no other branch the output is the same as without this part.
 - It is advice. The numbers of what must go and the exit code do not follow it. It opens no connection, so a request of the host with no local branch is not seen.
 
-`--kind` is `ordinary`, `small`, `version-only` or `hotfix`. With no `--kind` the program finds out if the change only moves versions, as `hard-eng version-only` does. When it does, the kind is `version-only`, and a line says so. Each other change is `ordinary`. A `--kind version-only` for a change that does more ends with exit code 2 and names the file and the reason. The program does not judge the words `small` and `hotfix`. Only an ordinary request owes. For the others the text says that nothing is owed, and what the next request that owes must clear. Such a request does not run `old count`.
+`--kind` is `ordinary`, `small`, `version-only` or `hotfix`. With no `--kind` the program finds it out. A change that needs no review because it is small, by the rule of the merge decision, is `small`. A change that only moves versions, as `hard-eng version-only` judges it, is `version-only`. A line says so. Each other change is `ordinary`. A `--kind version-only` for a change that does more ends with exit code 2 and names the file and the reason. The program does not judge the words `small` and `hotfix` of a caller. Only an ordinary request owes. For the others the text says that nothing is owed, and what the next request that owes must clear. Such a request does not run `old count`.
 
 Exit code 0 means that nothing must go. Exit code 1 means that something must go, or that it is not known. Exit code 2 means wrong words, or a kind that the change does not have.
+
+What `hard-eng check` does with the old findings, once a project has a `hard-eng.old.json`:
+
+- After its jobs passed, it asks the same question as `hard-eng old --base`, with the kind that the program finds. A request that clears too little, or that changes `hard-eng.old.json` in another way than `old count`, is refused with those lines and exit code 1. `check` passes no `--kind`, so a hotfix that is not small owes its tenth.
+- In CI it runs `hard-eng whole` by itself when no finished run is stored, over the present files and, for a request that brings the first counts or moves `.he/hard-eng.lock`, also over the base commit. When that run is not complete, the request is refused.
+- On another machine it never starts that run, so no push waits for it. It uses a stored run, or says that the host counts it.
+- It refuses a `.he/hard-eng.lock` that names an older release than that of the base commit, or one of which it is not known which is newer, and one that is damaged or deleted when the base commit has a good one, also in a project with no `hard-eng.old.json`.
+- At a turn end it does not ask. After a merge, in a merge queue and in a release run it only says that nothing is asked: two requests that paid side by side count as one, and nobody can repair a merge. On GitHub only the events `pull_request` and `pull_request_target` ask, and on GitLab a merge request that is in no merge train. A machine that names no event asks.
+- A request owes in a project only when it changes a file of that project. One that only moves versions, also those of actions, owes nothing.
+- A request that brings several counted requests at once, such as a release, holds when the count of the findings is not above what the last of them allows.
+- When no old finding is left, nothing is asked any more, and a line says that `hard-eng.old.json` can be deleted.
+- When the first counts came with a later commit of the base, a request that owes must first be brought up to date. One that owes nothing passes.
+- A rule with no first count is left to the jobs of `check`, which stop each finding of the change by themselves. So are faults of packages above their first count, because the list of known faults grows with the days.
+- `js-lint` judges a changed file whole. A finding counts as old when the base commit has the same rule with the same words on that very line. A line that stands one time in the file is known by its text, and the lines beside it by their distance to it. Where nobody can tell which of several equal lines it was, each of them must have had the finding. Such findings stop nothing: one line gives their number and names the first three. Every other finding stops, also one that the change causes on a line that it did not touch. This holds only when the base commit has a `hard-eng.old.json`. Without it each finding of a changed file stops, because nothing would ask for the old ones.
 
 When the project has a `hard-eng.old.json`, `hard-eng whole` prints one more line: what the next request that owes must clear.
 
@@ -545,7 +559,7 @@ What `--write` changes:
 - It writes only in a request that moves the program of `.he/hard-eng.lock`.
 - A finding of the jobs `secrets` and `switch-offs-added` is never old. Clear it in the request.
 - A finding of `js-format` or `js-types` gets no first count here. Faults of a new format tool or of type settings are repaired in the same request: `hard-eng setup`, then `hard-eng whole`.
-- A finding of `js-lint` gets a first count. `check` still judges a changed file whole for this job, so such a finding stops the first change of its file, and a line says so.
+- A finding of `js-lint` gets a first count. Once that is in the base commit, such a finding on a line that a change did not add stops no change of its file.
 
 `hard-eng old --base` accepts these first counts under the same three conditions: the lock file moves, the running program is the one that it names, and a finished run of that program over the base commit is stored. Each entry must be what `pin` writes. Such a request owes nothing, but it needs a finished run of its present files, and a finding above these counts is of the request and must go. The next request that owes must clear a tenth.
 
@@ -622,10 +636,11 @@ The answer is yes only when each changed file is one of these, and no file is ad
 | `pyproject.toml`, `uv.lock` | the dependency lists of the project and the groups, and the packages of a registry |
 | `Cargo.toml`, `Cargo.lock` | the dependency tables, also of the workspace and of a target, and the crates of a registry |
 | `requirements*.txt` | lines of the form `name==x.y.z` with their hashes |
+| files in `.github/workflows`, `action.yml` | the pins of actions in the form `owner/name@<commit> # <tag>`, when the commit and the tag both move, and the tag is a higher release |
 | `deno.json`, `deno.jsonc`, `deno.lock` | `imports` with a `jsr:` or `npm:` address, and the packages |
 
 - Both sides are read with a strict parser and compared as data. So quotes, white space and the order of names do not matter. A name that stands two times is refused. A comment that changes is a no.
-- A version in a package file moves from `x.y.z` to a higher `x.y.z` with the same sign: none, `^`, `~` or `>=`. Cargo has `=` too, and Python has `==`, `>=` and `~=`. The order is by number, so 1.10.0 is higher than 1.9.0. A pre-release is taken only when the old version was one. Each other value, such as `*`, `latest`, `workspace:`, a Git address or a range of two parts, must stay.
+- A version in a package file moves from `x.y.z` to a higher `x.y.z` with the same sign: none, `^`, `~` or `>=`. Cargo has `=` too, and Python has `==`, `>=` and `~=`. The order is by number, so 1.10.0 is higher than 1.9.0. A pre-release is taken only when the old version was one. Each other value, such as `*`, `latest`, `workspace:`, a Git address or a range of two parts, must stay. In a Python file a version can have more or fewer than three numbers, and in a range of more parts, such as `>=1.0.0,<2.0.0`, the lower one can move below the upper one.
 - No package is added to a package file or removed from it. Each other field, such as a script, stays as it was.
 - In a lock file a package can come or go, because another package needs it or needs it no longer. In `bun.lock`, `uv.lock`, `Cargo.lock` and `deno.lock` each package of the new lock must be needed from the project on. In `pubspec.lock` no package can come or go.
 - A package that moves stays on its registry. A hash that changes while its version stays is a no. In each lock file a new version with the hash of any package of the old lock is a no too. In `requirements*.txt` a line that moves is compared with its own old hashes only.
@@ -656,7 +671,7 @@ For a change with any other file `decide` looks at the names of the changed file
 
 For a scheduler of any host this is one line: `git fetch origin && hard-eng versions refresh && hard-eng versions`. The program writes no schedule.
 
-**What is read.** The direct packages of each `package.json` with its `bun.lock`, with the ones of catalogs and overrides. The actions that files in `.github/workflows` and each `action.yml` pin as `owner/name@<commit> # <tag>`. The tools of a `tools.lock.json` in the form of this program. The program of a `.he/hard-eng.lock`, by the release in its addresses. A file of Dart, Rust, Python, Deno or GitLab gets a line `not read`. `refresh` reads the default branch of `origin` too, as it was fetched, when `origin/HEAD` is set.
+**What is read.** The direct packages of each `package.json` with its `bun.lock`, with the ones of catalogs and overrides. The actions that files in `.github/workflows` and each `action.yml` pin as `owner/name@<commit> # <tag>`. The tools of a `tools.lock.json` in the form of this program. The program of a `.he/hard-eng.lock`, by the release in its addresses. A file of Dart, Rust, Python, Deno or GitLab gets a line `not read`. A file of a skill that a tool installed for agents, such as below `.agents/skills`, is left out, because the project does not own it. `refresh` reads the default branch of `origin` too, as it was fetched, when `origin/HEAD` is set.
 
 **When a version is due.** The words count from the day of the copy, not from now, so the same copy and the same files always give the same lines.
 
@@ -1205,7 +1220,7 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 
 **Not judged.** A turn end checks nothing when the tree is the one that was stored at the start of the session. The first such turn end of a session tells the person that Hard Eng saw no change in the folder and checked nothing, with the command for work in another folder or clone; a later one gives no answer. `SessionStart` stores it, with the commit of `HEAD`, in the `turn-starts` folder when `source` is `startup` or `clear`; in Antigravity, at each start. With no stored start, each turn end is judged. A session that goes on without one, as after `resume`, stores only the commit, so that a later push of its commits to the base branch hides nothing. When a rebase is not finished, or the index holds conflicts that are not resolved, nothing is checked and the person is told so once. When `background_tasks` names a `subagent`, `workflow` or `teammate`, a failure is told to the person and does not block, because the helper can be in the middle of an edit. After it, a failure blocks by the rule above.
 
-**Session start.** The agent gets one line with the base branch. When the last stored result is a failure on the same tree, the line also has the count of its findings and the command that shows them. It runs no check and no update.
+**Session start.** The agent gets one line with the base branch. When the last stored result is a failure on the same tree, the line also has the count of its findings and the command that shows them. When a newer release of Hard Eng is out for 7 days, one sentence names both versions and the step. It comes from the copy of the last `hard-eng versions refresh`, with no question to a host. It runs no check and no update.
 
 In a clone with a remote whose pre-push hook does not run `hard-eng`, the line says so with the step `hard-eng install`, and where install would refuse, the line has its reason. It writes nothing.
 

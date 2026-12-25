@@ -91,6 +91,8 @@ pub(super) struct Before<'a> {
     texts: BTreeMap<String, String>,
     /// The last text of each file that this program wrote.
     written: RefCell<BTreeMap<String, String>>,
+    /// The files whose last write by this program failed.
+    cut: RefCell<BTreeSet<String>>,
     dirty: BTreeMap<String, Option<Vec<u8>>>,
 }
 
@@ -116,6 +118,7 @@ impl<'a> Before<'a> {
             root,
             texts: files.into_iter().map(text).collect::<Result<_, _>>()?,
             written: RefCell::default(),
+            cut: RefCell::default(),
             dirty: dirty(root)?,
         })
     }
@@ -130,8 +133,13 @@ impl<'a> Before<'a> {
         if folder_of_lock(file).is_some() {
             return false;
         }
-        let Ok(now) = std::fs::read(self.root.join(file)) else {
+        // A write of this program that failed leaves a cut file.
+        if self.cut.borrow().contains(file) {
             return false;
+        }
+        let now = match std::fs::read(self.root.join(file)) {
+            Ok(now) => now,
+            Err(error) => return error.kind() == std::io::ErrorKind::NotFound,
         };
         let written = self.written.borrow();
         let known = [self.texts.get(file), written.get(file)];
@@ -144,8 +152,11 @@ impl<'a> Before<'a> {
                 "{file} was changed by another program during the move"
             ));
         }
-        std::fs::write(self.root.join(file), text)
-            .map_err(|error| format!("{file} cannot be written: {}", error.kind()))?;
+        if let Err(error) = std::fs::write(self.root.join(file), text) {
+            self.cut.borrow_mut().insert(file.to_owned());
+            return Err(format!("{file} cannot be written: {}", error.kind()));
+        }
+        self.cut.borrow_mut().remove(file);
         let mut written = self.written.borrow_mut();
         written.insert(file.to_owned(), text.to_owned());
         Ok(())
@@ -195,9 +206,11 @@ impl<'a> Before<'a> {
         if let Some(why) = failed.first() {
             return Err(format!("a move failed, and {why}. {REPAIR}"));
         }
-        if let Some((file, _)) = others.first() {
+        if !others.is_empty() {
+            let names: Vec<&str> = others.iter().map(|(file, _)| file.as_str()).collect();
+            let names = names.join(", ");
             return Err(format!(
-                "a move failed, and another program changed {file} during it, so that file keeps its text of now. {REPAIR}"
+                "a move failed, and another program changed {names} during it, so what stands there now stays. {REPAIR}"
             ));
         }
         let now = dirty(self.root)?;
