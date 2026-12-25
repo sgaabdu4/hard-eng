@@ -650,6 +650,7 @@ fn a_direct_merge_is_refused() -> Tested {
             "for n in 1 2 3; do gh pr merge \"$n\" --squash; done",
             "gh pr list --json number -q '.[].number' | xargs -I{} gh pr merge {} --squash",
             "gh pr merge 5 <<< y",
+            "gh api graphql -f query='mutation { mergePullRequest,(input: {}) { clientMutationId } }'",
             "gh pr merge 5 --body \"$(cat <<'EOF'\nDone\nEOF\n)\"",
             "/opt/homebrew/bin/gh pr merge 5",
             "\"gh\" 'pr' \"merge\" 5",
@@ -1429,6 +1430,8 @@ fn many_values_do_not_slow_the_guard() -> Tested {
         (format!("x {}", "git add a ".repeat(45)), false),
         (format!("{}a", "a|xargs kill|".repeat(400)), false),
         (format!("{}a", "echo a|sh|".repeat(500)), false),
+        (format!("{}a", "cat a | ".repeat(3_000)), false),
+        (format!("{}a", "echo $A/$B/$C | ".repeat(1_000)), false),
         (
             format!(
                 "{}{}python3 - $a $b <<'E'\n{}\nE\ndone; done",
@@ -3098,4 +3101,263 @@ fn a_write_to_a_live_database_through_the_command_of_the_host_is_refused() -> Te
         Some("changes what runs outside this machine"),
     );
     judge("deploy-data", &rows)
+}
+
+#[test]
+fn an_option_that_a_value_switches_counts_as_the_program_reads_it() -> Tested {
+    let mut rows = all(
+        &[
+            "gh pr review 5 --approve=1",
+            "gh pr review 5 --approve=T",
+            "gh pr review 5 --approve=TRUE",
+            "gh pr review 5 -a=t",
+            "gh pr review 5 --approve=\"$yes\"",
+        ],
+        Some(APPROVE),
+    );
+    rows.extend(all(
+        &["gh pr merge 5 -h=false", "gh pr merge 5 -sh=0"],
+        Some(MERGE),
+    ));
+    rows.extend(all(
+        &[
+            "fly deploy --help=0",
+            "wrangler deploy --dry-run=no",
+            "kubectl apply -f x.yml --context prod --dry-run=none",
+        ],
+        Some(DEPLOY),
+    ));
+    rows.extend(all(
+        &[
+            "gh pr review 5 --approve=0 --comment -b x",
+            "gh pr review 5 -a=false --comment -b x",
+            "gh pr merge 5 -h=true",
+            "gh pr merge -h",
+            "wrangler deploy --dry-run=true",
+            "kubectl apply -f x.yml --context prod --dry-run=client",
+        ],
+        None,
+    ));
+    judge("switched", &rows)
+}
+
+#[test]
+fn a_list_in_braces_is_judged_by_the_words_that_it_makes() -> Tested {
+    let mut rows = all(
+        &[
+            "git push {--no-verify,origin}",
+            "git push --no-{verify,progress} origin feature",
+            "git push {{--no-verify,origin},feature}",
+            "git {push,--no-verify}",
+            "git commit {-n,-m} x",
+        ],
+        Some(SKIP),
+    );
+    rows.extend(all(
+        &[
+            "gh pr {merge,5}",
+            "gh pr merge {5,--squash}",
+            "{,gh} pr merge 5",
+            "gh api {-X,PUT} repos/a/b/pulls/5/merge",
+            "bash {-c,\"gh pr merge 5\"}",
+        ],
+        Some(MERGE),
+    ));
+    rows.extend(all(
+        &[
+            "git push origin {+main,x}",
+            "git push -f origin {feature,main}",
+            "for b in {feature,main}; do git push -f origin $b; done",
+        ],
+        Some(BASE),
+    ));
+    rows.push(("vercel {--prod,--yes}", Some(DEPLOY)));
+    rows.push(("{gh,pr,merge,5}", Some(UNREAD)));
+    let many = format!("git push {}", "{a,b}".repeat(12));
+    rows.push((&many, Some(HIDDEN)));
+    rows.extend(all(
+        &[
+            "git add src/{a,b}.ts",
+            "git diff main -- {src,tests}/a.ts",
+            "git log HEAD@{1} HEAD^{}",
+            "git stash show stash@{0}",
+            "git push origin HEAD^{}",
+            "git push -f origin {feature,other}",
+            "git push {-u,origin,feature}",
+            "git commit -m '{-n,x}'",
+            "git commit -m \"{-n,x}\"",
+            "git commit -m \\{-n,x\\}",
+            "git commit -m x{-n}",
+            "git commit -m {a\\,-n}",
+            "mkdir -p src/{a,b/{c,d}}",
+            "cp x{,.bak}",
+            "touch {1..100}",
+            "echo {git,push,--no-verify}",
+            "docker run -v {a,b} x",
+            "find . -name '*.ts' -exec echo {} +",
+        ],
+        None,
+    ));
+    judge("braces", &rows)
+}
+
+#[test]
+fn a_shell_that_is_started_in_another_form_is_judged() -> Tested {
+    let mut rows = all(
+        &[
+            "bash +x -c 'git push --no-verify'",
+            "bash -e +o posix -c 'git push --no-verify'",
+            "bash /dev/fd/0 <<< 'git push --no-verify'",
+            "bash /proc/self/fd/0 <<< 'git push --no-verify'",
+            "source /dev/stdin <<'EOF'\ngit push --no-verify\nEOF",
+            ". /dev/fd/0 <<< 'git push --no-verify'",
+            "echo 'git push --no-verify' | source /dev/stdin",
+            "git bisect run git push --no-verify",
+            "git bisect run sh -c 'git push --no-verify'",
+            "git rebase --exec 'git push --no-verify' main",
+            "git rebase -x 'npm test && git push --no-verify' main",
+            "git submodule foreach 'git push --no-verify'",
+            "git submodule --quiet foreach --recursive git push --no-verify",
+        ],
+        Some(SKIP),
+    );
+    rows.extend(all(
+        &[
+            "bash +x run.sh",
+            "bash +o posix run.sh git push --no-verify",
+            "source ./env.sh <<< 'git push --no-verify'",
+            "source .venv/bin/activate",
+            "git bisect run npm test",
+            "git bisect start",
+            "git rebase --exec 'npm test' main",
+            "git rebase -x 'cargo test' --onto main a b",
+            "git submodule foreach 'git status'",
+            "git submodule foreach git pull origin main",
+            "git submodule update --init",
+        ],
+        None,
+    ));
+    judge("other-shell", &rows)
+}
+
+#[test]
+fn a_word_is_split_and_joined_as_the_shell_does_it() -> Tested {
+    let mut rows = all(
+        &[
+            "git${IFS}push${IFS}--no-verify",
+            "git push$IFS--no-verify",
+            "git push --no-\\\nverify",
+            "git pu\\\nsh --no-verify",
+            "git push $\"--no-verify\"",
+            "echo $'a\\\\'; git push --no-verify; echo 'b'",
+            "echo $'\\\\'\ngit push --no-verify\necho 'x'",
+            "echo $'a'; echo $'b\\\\' $'\\'\\\\'; git push --no-verify; echo 'c'",
+            "x=$'\\\\'; bash -c $'echo $\\'\\\\\\\\\\'; git push --no-verify; echo \\'c\\''",
+            "git push --f\\\n\\\norce --no-ver\\\nify",
+            "push() { git push $*; }; push --no-verify origin",
+        ],
+        Some(SKIP),
+    );
+    rows.push(("gh$IFS\"pr\"$IFS\"merge\" 5", Some(MERGE)));
+    rows.extend(all(
+        &[
+            "git push \\\n  origin feature",
+            "echo $'a\\\\'; git push origin feature; echo 'b --no-verify'",
+            "echo $'it\\'s git push --no-verify'",
+            "echo 'a\\\\'; echo 'git push --no-verify'",
+            "git commit -m $'one\\\\'",
+            "echo a\\\\\ngit status",
+            "git commit -m 'one \\\ntwo'",
+            "cat > run.sh <<'EOF'\nnode a.js \\\n  --no-verify\nEOF",
+            "cat > a.mk <<'EOF'\nA = b\\\nEOF\ngit status",
+            "push() { git push $*; }; push origin feature",
+            "echo $\"git push --no-verify\"",
+            "OLD=$IFS; IFS=,; git push origin feature; IFS=$OLD",
+        ],
+        None,
+    ));
+    judge("split-words", &rows)
+}
+
+#[test]
+fn a_path_of_several_variables_without_quotes_is_read_as_one_word() -> Tested {
+    let mut rows = all(
+        &[
+            "gh api -X PUT repos/$R/pulls/$N/merge",
+            "gh api -X PUT repos/$O/$R/pulls/$N/merge",
+            "gh api -X PUT $B/pulls/$N/merge -f merge_method=squash",
+            "for n in 1 2; do gh api -X PUT repos/$R/pulls/$n/merge; done",
+            "N=5; D=$X/$Y/$Z gh api -X PUT repos/$O/$R/pulls/$N/merge",
+        ],
+        Some(MERGE),
+    );
+    rows.extend(all(
+        &[
+            "gh api -X DELETE repos/$O/$R/branches/$B/protection",
+            "gh api -X DELETE repos/$O/$R/rulesets/$ID",
+        ],
+        Some(RULES),
+    ));
+    rows.push((
+        "gh api -X DELETE repos/$O/$R/git/refs/heads/$B",
+        Some(DELETE_UNNAMED),
+    ));
+    rows.push((
+        "gh api repos/$O/$R/statuses/$S -f state=success",
+        Some("the result of a check on the host by hand"),
+    ));
+    rows.push(("A=x; B=y; C=main; git push -f origin $A/$B:$C", Some(BASE)));
+    rows.push(("A=x; git push -f origin $A/$B/$C", Some(FORCE)));
+    rows.extend(all(
+        &[
+            "gh api repos/$O/$R/pulls/$N/merge",
+            "gh api repos/$O/$R/issues/$N/comments -f body=x",
+            "gh api -X PATCH repos/$O/$R/pulls/$N -f title=x",
+            "echo $A/$B/$C '$A/$B/$C'",
+        ],
+        None,
+    ));
+    judge("torn-path", &rows)
+}
+
+#[test]
+fn a_command_that_another_program_gives_to_a_shell_is_judged() -> Tested {
+    let mut rows = all(
+        &[
+            "cat <<EOF | bash\ngit push --no-verify\nEOF",
+            "X=\"git push --no-verify\"; echo \"$X\" | bash",
+            "bash <(echo git push --no-verify)",
+            "source <(echo git push --no-verify)",
+            "bash -c \"$(echo git push --no-verify)\"",
+            "node -e \"require('child_process').execSync('git push --no-verify')\"",
+            "python3 -c \"import subprocess; subprocess.run(['git', 'push', '--no-verify'])\"",
+            "perl -e \"system('git push --no-verify')\"",
+        ],
+        Some(SKIP),
+    );
+    rows.extend(all(
+        &[
+            "cat <<EOF | bash\ngit push origin feature\nEOF",
+            "cat <<EOF | grep x\ngit push --no-verify\nEOF",
+            "X=\"git push --no-verify\"; echo \"$X\" | wc -c",
+            "bash <(echo git status)",
+            "python3 -c \"print('git push --no-verify')\"",
+            "node -e \"require('child_process').execSync('git status')\"",
+        ],
+        None,
+    ));
+    judge("given-to-a-shell", &rows)
+}
+
+#[test]
+fn a_path_with_dots_is_the_path_that_the_host_gets() -> Tested {
+    let mut rows = all(
+        &[
+            "gh api -X PUT repos/a/b/pulls/./5/merge",
+            "gh api -X PUT repos/a/b/contents/../pulls/5/merge",
+        ],
+        Some(MERGE),
+    );
+    rows.push(("gh api repos/a/b/contents/../pulls/5", None));
+    judge("dots", &rows)
 }

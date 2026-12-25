@@ -1,3 +1,4 @@
+mod braces;
 mod carried;
 mod deploy;
 mod fed;
@@ -89,6 +90,9 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
         if !seen.insert((text.clone(), is_temporary, starter, before.clone())) {
             continue;
         }
+        let other = [shell::joined(&text), shell::whole(&text)];
+        let other = other.into_iter().flatten();
+        texts.extend(other.map(|text| (text, is_temporary, starter, before.clone())));
         staging.is_temporary = is_temporary;
         let reading = match shell::read(&text) {
             Ok(reading) => reading,
@@ -112,13 +116,14 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
                 return Some(refusal.text());
             }
             let piped = reading.piped(call.at);
+            let poured = reading.poured(call.at);
             for mut made in values::calls(&reading, call, &mut left) {
                 if let Some(refusal) = record::judge(&made) {
                     return Some(refusal.text());
                 }
                 staging.see(&reading, (call, &made), starter, place.is_whole);
                 made.piped.clone_from(&piped);
-                made.files.extend(reading.poured(call.at));
+                made.poured.clone_from(&poured);
                 let (mut inner, mut inner_carried) = (Vec::new(), Vec::new());
                 let carried = match carried::tails(&reading, &made) {
                     Ok(carried) => carried,
@@ -129,6 +134,20 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
                     live.see(carried);
                 }
                 live.see(&made);
+                // A value that the pipe itself does not show.
+                if let Some((first, words)) = made.words.split_first()
+                    && ["echo", "printf"].contains(&program(&first.text))
+                {
+                    let start = before.at(&effects, call.at, cwd);
+                    for shell in reading.shells_after(call.at, &SHELLS) {
+                        let mut shell = shell.clone();
+                        shell.piped = vec![words.to_vec()].into();
+                        let given = shell_texts(shell.words.get(1..).unwrap_or_default(), &shell);
+                        let given = given.into_iter();
+                        texts
+                            .extend(given.map(|text| (text, is_temporary, starter, start.clone())));
+                    }
+                }
                 let mut here = before.at(&effects, call.at, cwd);
                 if std::iter::once(&made).chain(&carried).any(starts_elsewhere) {
                     here = here.moved();
@@ -287,7 +306,10 @@ fn judge(
     let piped = (is_fed && takes_text).then(|| call.piped.concat());
     let input = piped.as_ref().unwrap_or(&call.input);
     let found = match name {
-        "git" => return git::judge(words, overridden, base),
+        "git" => {
+            texts.extend(git::texts(words));
+            return git::judge(words, overridden, base);
+        }
         "gh" | "glab" => host::judge(if name == "gh" { "gh" } else { "glab" }, words, input, base)
             .or_else(|| {
                 around
@@ -296,6 +318,25 @@ fn judge(
             }),
         _ if SHELLS.contains(&name) => {
             texts.extend(shell_texts(words, &call));
+            texts.extend(words.iter().flat_map(printed_texts));
+            None
+        }
+        _ if let Some(flags) = code_flags(name) => {
+            texts.extend(code_texts(words, flags));
+            None
+        }
+        "source" | "."
+            if words
+                .first()
+                .is_some_and(|word| word.source.starts_with("<(")) =>
+        {
+            texts.extend(words.iter().flat_map(printed_texts));
+            None
+        }
+        "source" | "." if words.first().is_some_and(is_input) => {
+            let piped = call.piped.iter().flat_map(|words| piped_texts(words));
+            texts.extend(call.input.last().map(|word| word.text.clone()));
+            texts.extend(piped);
             None
         }
         "eval" => {
@@ -323,6 +364,70 @@ fn judge(
     found.or_else(|| overridden.then(|| git::override_refusal("")))
 }
 
+/// What `echo` or `printf` in `<(...)` or `$(...)` gives a shell.
+fn printed_texts(word: &Word) -> Vec<String> {
+    let source = word.source.trim_matches('"');
+    let inner = source.strip_prefix("<(").or(source.strip_prefix("$("));
+    let inner = inner.and_then(|inner| inner.strip_suffix(')'));
+    let reading = inner.and_then(|inner| shell::read(inner).ok());
+    let calls = reading.map(|reading| reading.calls).unwrap_or_default();
+    let words = calls.iter().filter_map(|call| call.words.split_first());
+    let printed = words.filter(|(first, _)| ["echo", "printf"].contains(&program(&first.text)));
+    printed.flat_map(|(_, words)| piped_texts(words)).collect()
+}
+
+/// The options that hold a program text of another language.
+fn code_flags(name: &str) -> Option<&'static [&'static str]> {
+    match name {
+        "node" | "bun" => Some(&["-e", "-p", "--eval", "--print"]),
+        "perl" | "ruby" => Some(&["-e"]),
+        _ if name.starts_with("python") => Some(&["-c"]),
+        _ => None,
+    }
+}
+
+/// The texts in quotes of a program that can start a command, each alone and all as one command.
+fn code_texts(words: &[Word], flags: &[&str]) -> Vec<String> {
+    const STARTS: [&str; 9] = [
+        "system(",
+        "exec(",
+        "execSync(",
+        "execFile",
+        "spawn",
+        "popen(",
+        "Popen(",
+        "run(",
+        "call(",
+    ];
+    let at = words.iter().position(|word| flags.contains(&&*word.text));
+    let Some(code) = at.and_then(|at| words.get(at + 1)) else {
+        return Vec::new();
+    };
+    if !STARTS.iter().any(|start| code.text.contains(start)) {
+        return Vec::new();
+    }
+    let mut texts = Vec::new();
+    let mut open: Option<(char, String)> = None;
+    let mut signs = code.text.chars();
+    while let Some(sign) = signs.next() {
+        match &mut open {
+            Some((quote, text)) if sign == *quote => {
+                texts.push(std::mem::take(text));
+                open = None;
+            }
+            Some((_, text)) if sign == '\\' => text.extend(signs.next()),
+            Some((_, text)) => text.push(sign),
+            None => {
+                open = ['"', '\'', '`']
+                    .contains(&sign)
+                    .then(|| (sign, String::new()))
+            }
+        }
+    }
+    texts.push(texts.join(" "));
+    texts
+}
+
 /// The texts that a shell can run: its own, or each that a pipe can give it.
 fn shell_texts(words: &[Word], call: &Call) -> Vec<String> {
     let own = shell_text(words, &call.input);
@@ -343,7 +448,17 @@ fn shell_text(words: &[Word], input: &[Word]) -> Option<String> {
         long: &["rcfile", "init-file"],
         ..Form::default()
     };
-    let (options, at) = options::scan(words, form, true);
+    let (mut options, mut at) = options::scan(words, form, true);
+    // `+x` and `+o posix` switch an option of the shell off, and more options can follow.
+    while let Some(word) = words.get(at)
+        && word.text.starts_with('+')
+    {
+        options.extend(word.text.contains('c').then(|| Argument::Flag("-c".into())));
+        at += 1 + usize::from(word.text.ends_with(['o', 'O']));
+        let (more, next) = options::scan(words.get(at..).unwrap_or_default(), form, true);
+        options.extend(more);
+        at += next;
+    }
     let has = |letter: &str| {
         options
             .iter()
@@ -353,11 +468,15 @@ fn shell_text(words: &[Word], input: &[Word]) -> Option<String> {
     if has("-c") {
         return operand.map(|word| word.text.clone());
     }
-    let is_input = |word: &Word| ["-", "/dev/stdin"].contains(&&*word.text);
-    if operand.is_none_or(is_input) || has("-s") {
+    if operand.is_none_or(|word| word.text == "-" || is_input(word)) || has("-s") {
         return input.last().map(|word| word.text.clone());
     }
     None
+}
+
+/// Whether a file name stands for the input of the command.
+fn is_input(word: &Word) -> bool {
+    ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"].contains(&&*word.text)
 }
 
 /// What `echo` or `printf` can give a shell: its words as one line, and each word alone.
