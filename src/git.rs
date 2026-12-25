@@ -1595,6 +1595,42 @@ pub(crate) fn renamed(
         .collect())
 }
 
+/// The path and the text at `base` of each file in `wanted` that the base holds, also under another name.
+pub(crate) fn before(
+    root: &Path,
+    base: &str,
+    wanted: &BTreeSet<&str>,
+) -> Result<BTreeMap<String, (String, Option<String>)>, GitError> {
+    if wanted.is_empty() || base == EMPTY_TREE {
+        return Ok(BTreeMap::new());
+    }
+    let entries = raw_entries(root, base)?;
+    let held: Vec<&Entry> = entries
+        .iter()
+        .filter(|entry| wanted.contains(entry.path.as_str()))
+        .filter(|entry| entry.src_sha.contains(|digit| digit != '0') && entry.src_mode != GITLINK)
+        .collect();
+    let ids: Vec<&str> = held.iter().map(|entry| entry.src_sha.as_str()).collect();
+    let olds = blobs(root, &ids)?;
+    let mut found: BTreeMap<_, _> = held
+        .iter()
+        .zip(olds)
+        .map(|(entry, old)| {
+            let path = entry.path.clone();
+            (path.clone(), (path, String::from_utf8(old).ok()))
+        })
+        .collect();
+    let fresh: BTreeSet<&str> = wanted
+        .iter()
+        .filter(|path| !found.contains_key(**path))
+        .copied()
+        .collect();
+    if !fresh.is_empty() && entries.iter().any(|entry| entry.status == 'D') {
+        found.extend(renamed(root, base, &TreeHasher::new(root).hash()?, &fresh)?);
+    }
+    Ok(found)
+}
+
 /// The base text of each file in `wanted` that a deleted file became: one with the same text, or else
 /// one that gave it at least half of its lines.
 pub(crate) fn moved_texts(

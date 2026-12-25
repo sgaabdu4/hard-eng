@@ -69,7 +69,7 @@ pub(crate) fn run(options: &Options) -> Result<Summary, CheckError> {
         .into_iter()
         .filter(|file| work::is_own_source(&root, file))
         .collect();
-    let split = Split::of(&root, &sources)?;
+    let split = Split::of(&root, git::EMPTY_TREE, &sources)?;
     let note = split.note();
     let texts: Texts = split
         .judged

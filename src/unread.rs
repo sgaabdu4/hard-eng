@@ -14,6 +14,7 @@ const TOOL: &str = "with no types job, a setting that a tool reads";
 const NO_ANALYZER: &str = "with no analyzer, no Dart package owns it";
 const NOT_ANALYZED: &str = "with no analyzer, the analyzer did not run";
 const NO_FORMAT: &str = "with no format, written by a tool or marked";
+const NO_LINT: &str = "with no lint, written by a tool";
 const ONLY_SECRETS: &str = "read only by the secret scan";
 const NO_JOB: &str = "read by no job";
 const FOREIGN: &str = "installed for agents and left to their tool";
@@ -29,6 +30,7 @@ pub(crate) struct Unread {
 impl Unread {
     pub(crate) fn of(
         root: &Path,
+        base: &str,
         changes: &[Change],
         ran: &[(&'static str, Outcome)],
     ) -> Result<Unread, CheckError> {
@@ -43,9 +45,15 @@ impl Unread {
         let refused = refused_packages(types, &packages);
         let sources = work::lintable(root, changes);
         let mut found = Unread::default();
+        let split = Split::of(root, base, &sources)?;
         if told(jobs::FORMAT).is_some() {
-            for file in Split::of(root, &sources)?.left {
-                found.leave(NO_FORMAT, &file);
+            for file in &split.left {
+                found.leave(NO_FORMAT, file);
+            }
+        }
+        if told(jobs::LINT).is_some() {
+            for file in &split.by_tool.written {
+                found.leave(NO_LINT, file);
             }
         }
         let sources: BTreeSet<String> = sources.into_iter().collect();

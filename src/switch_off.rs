@@ -1,0 +1,528 @@
+use crate::code::{self, Code, DEPTH, Index, TESTS, WRAPPERS, below, children, field};
+use crate::git::{self, AddedLine, GitError};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::Path;
+use tree_sitter::{Node, Tree};
+
+const COMMENTS: [&str; 7] = [
+    "eslint-disable",
+    "oxlint-disable",
+    "oxfmt-ignore",
+    "prettier-ignore",
+    "biome-ignore",
+    "@ts-ignore",
+    "@ts-expect-error",
+];
+const CALLS: [&str; 7] = [
+    ".only(",
+    ".only.each(",
+    ".skip(",
+    ".skip.each(",
+    ".skipIf(",
+    ".todoIf(",
+    ".fixme(",
+];
+const WORDS: [&str; 5] = ["only", "skip", "skipIf", "todoIf", "fixme"];
+/// The compiler reads this name in each letter case, unlike its other comments.
+const ANY_CASE: &str = "@ts-nocheck";
+/// On a test runner object these expect the test to fail.
+const EXPECTED_FAILURES: [&str; 4] = [".fail(", ".fails(", ".fails.each(", ".fails.for("];
+const TEST_OBJECTS: [&str; 2] = ["test", "it"];
+/// `failing` turns a test only on a chain that starts at one of these or at another name of a test function.
+const RUNNERS: [&str; 3] = ["test", "it", "describe"];
+const CONDITIONAL_RUNS: [&str; 3] = ["test.if(", "it.if(", "describe.if("];
+pub(crate) const RULES: &str = "analysis_options.yaml";
+/// A word of a path, a module or a name that belongs to tests.
+const OF_TESTS: [&str; 15] = [
+    "test",
+    "tests",
+    "testing",
+    "e2e",
+    "spec",
+    "fixture",
+    "fixtures",
+    "playwright",
+    "vitest",
+    "jest",
+    "mocha",
+    "jasmine",
+    "ava",
+    "cypress",
+    "uvu",
+];
+/// A word of a call that can give a test.
+const MAKES_TESTS: [&str; 5] = ["extend", "require", "describe", "suite", "runner"];
+/// The type of a running test.
+const RUNNING: [&str; 3] = ["TestContext", "TestInfo", "Mocha"];
+
+/// The added lines that switch a check or a test off.
+pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l AddedLine> {
+    let mut found = Vec::new();
+    let mut calls: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
+    let mut turned: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
+    for &line in added {
+        let text = &line.text;
+        if line.path.ends_with(".dart") {
+            found.extend(is_dart_switch_off(text).then_some(line));
+        } else if COMMENTS.iter().any(|word| text.contains(word))
+            || text.to_ascii_lowercase().contains(ANY_CASE)
+            || is_conditional(text)
+            || expects_failure(text)
+        {
+            found.push(line);
+        } else {
+            // Read in test files only: product code can have a member with this name.
+            if text.contains("failing") && crate::verify::is_test_file(&line.path) {
+                turned.entry(&line.path).or_default().push(line);
+            }
+            if CALLS.iter().any(|call| text.contains(call)) {
+                calls.entry(&line.path).or_default().push(line);
+            }
+        }
+    }
+    for (path, lines) in calls {
+        found.extend(of_a_test(root, path, lines));
+    }
+    for (path, lines) in turned {
+        found.extend(of_a_runner(root, path, lines));
+    }
+    found.sort_by_key(|line| (&line.path, line.line));
+    found.dedup_by_key(|line| (&line.path, line.line));
+    found
+}
+
+/// The rules that the settings of the Dart analyzer switch off under `errors`. None when the text is no YAML.
+fn ignored_rules(text: &[u8]) -> Option<BTreeSet<String>> {
+    let settings: yaml_serde::Value = yaml_serde::from_slice(text).ok()?;
+    let errors = settings.get("analyzer").and_then(|one| one.get("errors"));
+    let entries = errors.and_then(yaml_serde::Value::as_mapping);
+    let is_off = |value: &yaml_serde::Value| {
+        let is_word =
+            |text: &str| text.eq_ignore_ascii_case("ignore") || text.eq_ignore_ascii_case("false");
+        value.as_str().is_some_and(is_word) || value.as_bool() == Some(false)
+    };
+    Some(
+        entries
+            .into_iter()
+            .flatten()
+            .filter(|(_, value)| is_off(value))
+            .filter_map(|(rule, _)| rule.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+/// The added lines that switch off a rule which the base does not switch off.
+pub(crate) fn newly_ignored<'l>(
+    root: &Path,
+    base: &str,
+    file: &str,
+    added: &[&'l AddedLine],
+) -> Result<Vec<&'l AddedLine>, GitError> {
+    let lines: Vec<&AddedLine> = added
+        .iter()
+        .copied()
+        .filter(|line| line.path == file)
+        .collect();
+    let old = git::file_at(root, base, file)?;
+    let before = old.and_then(|text| ignored_rules(&text));
+    let now = git::read_project_file(root, file).and_then(|text| ignored_rules(&text));
+    let (before, now) = (before.unwrap_or_default(), now.unwrap_or_default());
+    let place = |rule: &String| {
+        let names = |line: &&&AddedLine| line.text.contains(rule.as_str());
+        lines.iter().find(names).or(lines.first()).copied()
+    };
+    let mut found: Vec<&AddedLine> = now.difference(&before).filter_map(place).collect();
+    found.sort_by_key(|line| line.line);
+    Ok(found)
+}
+
+/// A comment that a Dart tool obeys, or a form that leaves other tests out.
+fn is_dart_switch_off(text: &str) -> bool {
+    let is_comment = text.match_indices("//").any(|(at, _)| {
+        let is_address = text.get(..at).is_some_and(|before| before.ends_with(':'));
+        let comment = text.get(at..).filter(|_| !is_address).unwrap_or_default();
+        let words = comment.trim_start_matches('/').trim_start();
+        [
+            "ignore:",
+            "ignore_for_file:",
+            "dart format off",
+            "coverage:ignore",
+        ]
+        .iter()
+        .any(|form| words.starts_with(form))
+    });
+    is_comment || text.contains("@Skip(") || text.contains("solo: true")
+}
+
+fn read(root: &Path, path: &str) -> Option<(String, Tree)> {
+    let text =
+        git::read_project_file(root, path).and_then(|bytes| String::from_utf8(bytes).ok())?;
+    let tree = code::tree(path, &text)?;
+    Some((text, tree))
+}
+
+/// A file that the grammar does not read in full keeps the answer of the line alone.
+fn of_a_test<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l AddedLine> {
+    let Some((text, tree)) = read(root, path) else {
+        return lines;
+    };
+    let top = tree.root_node();
+    let index = Index::new(top, &text);
+    let code = Code {
+        root: top,
+        text: &text,
+        index: &index,
+    };
+    let is_of_tests = is_of_tests(code, path);
+    let mut rows: HashMap<usize, bool> = HashMap::new();
+    for member in below(top) {
+        let word = field(member, "property").filter(|_| member.kind() == "member_expression");
+        if let Some(word) = word.filter(|word| WORDS.contains(&code.said(*word))) {
+            let is_off = rows.entry(word.start_position().row).or_default();
+            *is_off = *is_off || switches_off(code, member, is_of_tests);
+        }
+    }
+    lines
+        .into_iter()
+        .filter(|line| {
+            let row = usize::try_from(line.line).unwrap_or(1).saturating_sub(1);
+            rows.get(&row).copied().unwrap_or_default()
+        })
+        .collect()
+}
+
+fn is_name(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '$'
+}
+
+fn expects_failure(text: &str) -> bool {
+    EXPECTED_FAILURES.iter().any(|form| {
+        text.match_indices(form).any(|(at, _)| {
+            let before = text.get(..at).unwrap_or_default();
+            let chain = before.rsplit(|c| !is_name(c) && c != '.').next();
+            let object = chain.and_then(|chain| chain.split('.').next());
+            object.is_some_and(|object| TEST_OBJECTS.contains(&object))
+        })
+    })
+}
+
+/// The lines on which `failing` is taken from a test function. A file that the grammar does not read
+/// in full keeps the answer of the line alone.
+fn of_a_runner<'l>(root: &Path, path: &str, lines: Vec<&'l AddedLine>) -> Vec<&'l AddedLine> {
+    let Some((text, tree)) = read(root, path) else {
+        return lines
+            .into_iter()
+            .filter(|line| names_failing(&line.text))
+            .collect();
+    };
+    let top = tree.root_node();
+    let index = Index::new(top, &text);
+    let code = Code {
+        root: top,
+        text: &text,
+        index: &index,
+    };
+    let runners = runners(code);
+    let rows: BTreeSet<usize> = below(top)
+        .into_iter()
+        .filter_map(|node| turned(code, node, &runners))
+        .map(|word| word.start_position().row)
+        .collect();
+    lines
+        .into_iter()
+        .filter(|line| {
+            let row = usize::try_from(line.line).unwrap_or(1).saturating_sub(1);
+            rows.contains(&row)
+        })
+        .collect()
+}
+
+/// The names of test functions in this file: the usual ones, what a module of tests or of fixtures
+/// gives, and each name that takes one of these.
+fn runners<'t>(code: Code<'t>) -> BTreeSet<&'t str> {
+    let all = below(code.root);
+    let mut names: BTreeSet<&str> = RUNNERS.into();
+    let of_tests = all.iter().filter(|node| {
+        node.kind() == "import_statement"
+            && field(**node, "source").is_some_and(|from| says(code.said(from), &OF_TESTS))
+    });
+    for node in of_tests.flat_map(|import| below(*import)) {
+        let local = match node.kind() {
+            "import_specifier" => field(node, "alias").or_else(|| field(node, "name")),
+            "identifier" => node
+                .parent()
+                .filter(|parent| matches!(parent.kind(), "import_clause" | "namespace_import"))
+                .map(|_| node),
+            _ => None,
+        };
+        names.extend(local.map(|local| code.said(local)));
+    }
+    let given: Vec<(Node, Node)> = all
+        .iter()
+        .filter(|node| node.kind() == "variable_declarator")
+        .filter_map(|node| Some((field(*node, "name")?, field(*node, "value")?)))
+        .collect();
+    for _ in 0..DEPTH {
+        for (name, value) in &given {
+            if starts_at(code, *value, &names) {
+                let bound = below(*name).into_iter().filter(|part| {
+                    matches!(
+                        part.kind(),
+                        "identifier" | "shorthand_property_identifier_pattern"
+                    )
+                });
+                names.extend(bound.map(|part| code.said(part)));
+            }
+        }
+    }
+    names
+}
+
+/// Whether the first name of a value is a test function, or the value loads a module of tests.
+fn starts_at(code: Code<'_>, node: Node<'_>, names: &BTreeSet<&str>) -> bool {
+    let from = |name: &str| field(node, name).is_some_and(|one| starts_at(code, one, names));
+    match node.kind() {
+        "identifier" => names.contains(code.said(node)),
+        "member_expression" | "subscript_expression" => from("object"),
+        "call_expression" => {
+            let loads = field(node, "function")
+                .is_some_and(|called| matches!(code.said(called), "require" | "import"));
+            let module = code::arguments(node).first().copied();
+            loads && module.is_some_and(|module| says(code.said(module), &OF_TESTS))
+                || from("function")
+        }
+        "ternary_expression" => from("consequence") || from("alternative"),
+        "binary_expression" => from("left") || from("right"),
+        kind if kind == "await_expression" || WRAPPERS.contains(&kind) => node
+            .named_child(0)
+            .is_some_and(|inner| starts_at(code, inner, names)),
+        _ => false,
+    }
+}
+
+/// The word `failing`, when this node takes it from a test function.
+fn turned<'t>(code: Code<'t>, node: Node<'t>, names: &BTreeSet<&str>) -> Option<Node<'t>> {
+    let is_word = |word: &Node<'t>| code.said(*word).trim_matches(['"', '\'', '`']) == "failing";
+    let (word, object) = match node.kind() {
+        "member_expression" => (field(node, "property"), field(node, "object")),
+        "subscript_expression" => (field(node, "index"), field(node, "object")),
+        "variable_declarator" => (taken(node, "name"), field(node, "value")),
+        "assignment_expression" => (taken(node, "left"), field(node, "right")),
+        _ => return None,
+    };
+    let word = match node.kind() {
+        "variable_declarator" | "assignment_expression" => word.and_then(|pattern| {
+            children(pattern)
+                .into_iter()
+                .map(|part| {
+                    field(part, "key")
+                        .or_else(|| field(part, "left"))
+                        .unwrap_or(part)
+                })
+                .find(is_word)
+        }),
+        _ => word.filter(is_word),
+    };
+    word.filter(|_| object.is_some_and(|object| starts_at(code, object, names)))
+}
+
+/// The pattern that takes parts out of an object.
+fn taken<'t>(node: Node<'t>, side: &str) -> Option<Node<'t>> {
+    field(node, side).filter(|pattern| pattern.kind() == "object_pattern")
+}
+
+fn names_failing(text: &str) -> bool {
+    let is_member = text.match_indices(".failing").any(|(at, found)| {
+        let after = text.get(at + found.len()..).unwrap_or_default();
+        !after.starts_with(is_name)
+    });
+    let is_key = ["[\"failing\"]", "['failing']", "[`failing`]"]
+        .iter()
+        .any(|key| text.contains(key));
+    let is_taken_out = text.split_once("} =").is_some_and(|(names, from)| {
+        let from = from.trim_start().split(|c| !is_name(c)).next();
+        from.is_some_and(|from| TEST_OBJECTS.contains(&from) || from == "describe")
+            && names.split(|c| !is_name(c)).any(|name| name == "failing")
+    });
+    is_member || is_key || is_taken_out
+}
+
+fn is_conditional(text: &str) -> bool {
+    CONDITIONAL_RUNS.iter().any(|form| {
+        text.match_indices(form).any(|(at, _)| {
+            text.get(..at)
+                .is_none_or(|before| !before.ends_with(is_name))
+        })
+    })
+}
+
+/// Whether a part of the text is one of the words, also inside a name such as `dbTest`.
+fn says(text: &str, words: &[&str]) -> bool {
+    let mut broken = String::new();
+    for letter in text.chars() {
+        if letter.is_uppercase() && broken.ends_with(char::is_lowercase) {
+            broken.push(' ');
+        }
+        broken.push(letter);
+    }
+    let broken = broken.to_lowercase();
+    let mut parts = broken.split(|letter: char| !letter.is_alphanumeric());
+    parts.any(|part| words.contains(&part))
+}
+
+/// Whether the file is a test or a helper of tests: by its path, a module that it loads, a word of a test runner or the type of a running test.
+fn is_of_tests(code: Code<'_>, path: &str) -> bool {
+    says(path, &OF_TESTS)
+        || below(code.root).into_iter().any(|node| match node.kind() {
+            "import_statement" | "export_statement" => {
+                field(node, "source").is_some_and(|from| says(code.said(from), &OF_TESTS))
+            }
+            "call_expression" => {
+                let called = field(node, "function").map_or("", |called| code.said(called));
+                matches!(called, "require" | "import")
+                    && code::arguments(node)
+                        .first()
+                        .is_some_and(|from| says(code.said(*from), &OF_TESTS))
+            }
+            "identifier" | "type_identifier" => {
+                let word = code.said(node);
+                let is_named_in_import = || {
+                    node.parent()
+                        .is_some_and(|part| part.kind() == "import_specifier")
+                };
+                RUNNING.contains(&word)
+                    || TESTS.contains(&word)
+                        && !is_named_in_import()
+                        && code.parameter(node).is_none()
+                        && !code.is_bound(node)
+            }
+            _ => false,
+        })
+}
+
+fn switches_off<'t>(code: Code<'t>, member: Node<'t>, is_of_tests: bool) -> bool {
+    field(member, "object").is_some_and(|object| {
+        code.is_test(object)
+            || code.is_running_test(object)
+            || is_of_tests && !is_own_thing(code, member, object)
+    })
+}
+
+/// In a file of tests: `ctl.skip(id)` with at most one value, on a name that the file only gives an object, a `new` or a call,
+/// when nothing in it belongs to tests and the file never calls the name.
+fn is_own_thing<'t>(code: Code<'t>, member: Node<'t>, object: Node<'t>) -> bool {
+    let is_plain_call = matches!(code.property(member), Some("skip" | "only"))
+        && member.parent().is_some_and(|call| {
+            let given = code::arguments(call);
+            field(call, "function") == Some(member)
+                && given.len() < 2
+                && !given.into_iter().any(code::is_function)
+        });
+    let object = bare(object);
+    let first = code.named(code.said(object), code.root).first();
+    let Some(first) = first.filter(|_| is_plain_call && object.kind() == "identifier") else {
+        return false;
+    };
+    let is_in_reach = |declaration: Node<'t>| {
+        let block = code::ancestors(declaration).find(|node| node.kind().ends_with("block"));
+        block.is_none_or(|block| code::ancestors(object).any(|outer| outer == block))
+    };
+    code.parameter(object).is_none()
+        && !code.once("a test or bound by a pattern", *first, || {
+            code.named(code.said(object), code.root)
+                .iter()
+                .any(|name| is_called_or_in_pattern(code, *name))
+        })
+        && code.declared(object).is_some_and(is_in_reach)
+        && given(code, object).is_some_and(|values| {
+            !values.is_empty() && values.into_iter().all(|value| is_product(code, value))
+        })
+        && !declared_type(code, object).is_some_and(|one| is_from_tests(code, one))
+}
+
+fn declared_type<'t>(code: Code<'t>, name: Node<'t>) -> Option<Node<'t>> {
+    code.declared(name)
+        .and_then(|declaration| field(declaration, "type"))
+}
+
+/// The node without the parentheses and the non-null marks around it.
+fn bare(node: Node<'_>) -> Node<'_> {
+    let mut node = node;
+    while let Some(inner) = node.named_child(0).filter(|_| {
+        matches!(
+            node.kind(),
+            "parenthesized_expression" | "non_null_expression"
+        )
+    }) {
+        node = inner;
+    }
+    node
+}
+
+/// Each value that the declared name gets: the one of its declaration, and for a `let` each assignment too.
+fn given<'t>(code: Code<'t>, name: Node<'t>) -> Option<Vec<Node<'t>>> {
+    let declaration = code.declared(name)?;
+    let is_let = declaration
+        .parent()
+        .and_then(|list| list.child(0))
+        .is_some_and(|word| word.kind() == "let");
+    if !is_let {
+        return code.value(name).map(|value| vec![value]);
+    }
+    let mut values: Vec<_> = field(declaration, "value").into_iter().collect();
+    for one in code.uses(declaration, field(declaration, "name")?) {
+        let parent = one.parent()?;
+        let changes = parent.kind() == "update_expression"
+            || (parent.kind().contains("assignment") || parent.kind() == "for_in_statement")
+                && field(parent, "left") == Some(one);
+        if changes {
+            let right = field(parent, "right").filter(|_| parent.kind() == "assignment_expression");
+            values.push(right?);
+        }
+    }
+    values.retain(|value| !matches!(code.said(*value), "null" | "undefined"));
+    Some(values)
+}
+
+fn is_product<'t>(code: Code<'t>, value: Node<'t>) -> bool {
+    let mut inner = value;
+    while let Some(next) = inner
+        .named_child(0)
+        .filter(|_| inner.kind() == "await_expression" || WRAPPERS.contains(&inner.kind()))
+    {
+        inner = next;
+    }
+    matches!(
+        inner.kind(),
+        "object" | "new_expression" | "call_expression"
+    ) && !is_from_tests(code, value)
+}
+
+/// Whether a word in this part belongs to tests or can give a test, also in a type.
+fn is_from_tests<'t>(code: Code<'t>, part: Node<'t>) -> bool {
+    let is_mock = |node: Node<'t>| {
+        code.said(node) == "jest"
+            && node
+                .parent()
+                .and_then(|member| code.property(member))
+                .is_some_and(|word| matches!(word, "fn" | "spyOn"))
+    };
+    below(part).into_iter().any(|node| {
+        let word = code.said(node);
+        node.kind().contains("identifier")
+            && !is_mock(node)
+            && (says(word, &OF_TESTS) || says(word, &MAKES_TESTS) || code.is_test(node))
+    })
+}
+
+fn is_called_or_in_pattern<'t>(code: Code<'t>, name: Node<'t>) -> bool {
+    let mut name = name;
+    while let Some(outer) = name.parent().filter(|outer| bare(*outer) != *outer) {
+        name = outer;
+    }
+    name.parent().is_some_and(|parent| {
+        field(parent, "function") == Some(name)
+            || parent.kind().ends_with("_pattern")
+            || parent.kind() == "member_expression" && code.is_test(parent)
+    })
+}
