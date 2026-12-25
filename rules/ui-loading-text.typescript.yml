@@ -31,6 +31,9 @@ bad:
       </p>;
     path: src/a.tsx
     lines: [2]
+  - source: 'const a = <p>Loading...</p>;'
+    path: src/a.stories.shell.tsx
+    lines: [1]
 good:
   - source: 'const a = <Skeleton aria-label="Loading" />;'
     path: src/a.tsx
@@ -42,3 +45,5 @@ near:
       <span className="sr-only">Loading</span>
       <p>{t("Loading...")}</p></>;
     path: src/a.tsx
+  - source: 'const a = <p>Loading...</p>;'
+    path: src/a.stories.tsx

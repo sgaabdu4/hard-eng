@@ -6,7 +6,7 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 pub(super) type Site = (String, String, String, String, String, String, Vec<u32>);
 /// Rules that the pinned hooks lack or have in a wider form, by rule and language. They have no reference answer.
-const OWN_RULES: [(&str, &str); 11] = [
+const OWN_RULES: [(&str, &str); 15] = [
     ("sentry-dsn-in-source", "typescript"),
     ("sentry-dsn-in-source", "javascript"),
     ("sentry-dsn-in-source", "python"),
@@ -18,6 +18,10 @@ const OWN_RULES: [(&str, &str); 11] = [
     ("real-clock-tests", "python"),
     ("ui-loading-text", "javascript"),
     ("ui-loading-text", "typescript"),
+    ("hot-path-await-in-loop", "javascript"),
+    ("hot-path-await-in-loop", "typescript"),
+    ("ui-index-react-key", "javascript"),
+    ("ui-index-react-key", "typescript"),
 ];
 
 pub(super) type Case = (String, String, String, String, String);
