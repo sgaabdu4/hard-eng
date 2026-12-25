@@ -1496,9 +1496,13 @@ fn a_wrong_point_is_declined_and_after_three_looks_the_person_is_asked() -> Test
     let declined = project.look(&base, &["--decline", "1", "--reason", reason])?;
     declined.says(0, &["hard-eng look: clean"], &[]);
     project.commit(&[("a.html", &page("", &format!("<p>{shows}</p><p>Save</p>")))])?;
-    project
-        .look(&base, &[])?
-        .says(0, &["declined, do not name it again", reason], &[]);
+    for last in ["Pay", "Send"] {
+        project.commit(&[("a.html", &page("", &format!("<p>{shows}</p><p>{last}</p>")))])?;
+        let brief = project.look(&base, &[])?;
+        brief.says(0, &["declined, do not name it again", reason], &[]);
+        let clean = project.reads(&base, &brief, shows, "")?;
+        clean.says(0, &["hard-eng look: clean"], &[]);
+    }
     Ok(())
 }
 
@@ -1527,5 +1531,44 @@ fn the_pictures_show_a_changed_part_inside_a_scroll_area_and_name_it_by_its_word
         assert_eq!(files.len(), 2, "{line} {files:?}");
         assert_ne!(fs::read(&files[0])?, fs::read(&files[1])?);
     }
+    Ok(())
+}
+
+#[test]
+fn two_pages_share_a_look_only_when_the_same_change_shows_on_both() -> Tested {
+    let project = Project::plain("sa-lks")?;
+    let put = |top: &str, a: &str, b: &str| {
+        project.commit(&[
+            (
+                "a.html",
+                &page("", &format!("{top}<h1>Orders</h1><p>{a}</p>")),
+            ),
+            (
+                "b.html",
+                &page("", &format!("{top}<h1>People</h1><p>{b}</p>")),
+            ),
+        ])
+    };
+    project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let base = put("", "Your order for the week", "All of your people here")?;
+    put("", "Your order for the day", "ERR_7 undefined of null")?;
+    let brief = project.look(&base, &[])?;
+    brief.says(0, &["2 screens of HEAD"], &[]);
+    let top = "<header>One new line for all pages</header>";
+    put(top, "Your order for the week", "All of your people here")?;
+    let brief = project.look(&base, &[])?;
+    let shared = "the same change, not shown again: /b.html at 390 px";
+    brief.says(0, &["1 screen of HEAD", shared], &[]);
+    Ok(())
+}
+
+#[test]
+fn a_look_where_the_app_cannot_run_names_the_question_for_the_person() -> Tested {
+    let project = Project::plain("sa-lkn")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    project.commit(&[("server.ts", "throw new Error('no key');\n")])?;
+    let tree = git(&project.root, &["rev-parse", "HEAD^{tree}"])?;
+    let way_on = format!("the act merge-without-look and the scope {tree}");
+    project.look(&base, &[])?.says(1, &[], &[&way_on]);
     Ok(())
 }
