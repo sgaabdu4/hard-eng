@@ -2,15 +2,15 @@
 //! judged from the records of `check` and `verify` with a secret scan of its history, or by the scan alone.
 
 use crate::git::{self, Added, AddedLine, Edit, MergeBaseError, TreeHasher, shell_word};
-use crate::jobs::{self, Expected};
+use crate::jobs;
+use crate::of_tree::OfTree;
 use crate::private::PrivateFolder;
 use crate::project::Project;
-use crate::record::Record;
 use crate::report::{Location, Outcome};
 use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
-use crate::tools::{self, sha256_hex};
-use crate::work::{self, CheckError, Summary, io};
+use crate::tools::sha256_hex;
+use crate::work::{CheckError, Summary, io};
 use crate::{cli, forms, hook, owed, plain, plan_owed, project, secrets, signed, stored_proof};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -699,37 +699,12 @@ impl Push<'_> {
                 differ.first().map_or("", String::as_str)
             )));
         }
-        let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
-        let own = work::own_records(&data, &self.full);
-        let dir = own.join(&tree);
-        let loaded = work::load(&self.full, &base.id)?;
-        let mut expected = jobs::expected(&loaded)?;
-        // A Mac of the workflow answers this one after the push.
-        expected.retain(|item| item.job != jobs::APPLE);
-        if expected.is_empty() {
+        let named = (self.root != Path::new(".")).then_some(self.root);
+        let found = OfTree::read(&self.full, &tree, &base.id, named)?;
+        if found.lines.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }
-        let records = self.records(&expected, &dir, &base.id);
-        let named = (self.root != Path::new(".")).then_some(self.root);
-        // The files are what the record names by its tree, so the key inside it is not compared.
-        let keys: BTreeMap<String, Option<String>> = expected
-            .iter()
-            .map(|item| {
-                let record = records.get(&item.job).and_then(|found| found.as_ref().ok());
-                let key = record.map_or_else(String::new, |record| record.inputs.clone());
-                (item.job.clone(), Some(key))
-            })
-            .collect();
-        let mut lines = owed::ledger(&expected, &records, &keys, &tree, &base.id, named, None);
-        for line in &mut lines {
-            if matches!(line.state, owed::State::Passed | owed::State::Failed)
-                && !work::is_of_this_build(&dir, &line.job)
-                && let Some(command) = owed::command(&line.job, &base.id, named, None)
-            {
-                let why = owed::Why::NotCounted;
-                line.state = owed::State::Owed { why, command };
-            }
-        }
+        let lines = &found.lines;
         let open: Vec<&owed::Line> = lines
             .iter()
             .filter(|line| line.state != owed::State::Passed)
@@ -757,14 +732,14 @@ impl Push<'_> {
         } else {
             ""
         };
-        let mut refused = branch.refused(&owed::end_line(&lines));
+        let mut refused = branch.refused(&owed::end_line(lines));
         if base.is_empty_remote {
             refused.lines.push(format!(
                 "{} has no branch known here, so the whole tree is judged.",
                 self.remote
             ));
         }
-        if work::has_records_elsewhere(&data, &own, &tree) {
+        if found.are_elsewhere {
             refused.lines.push(format!(
                 "These files have results of another folder of the repository, and those do not count here. Run the commands in {}.",
                 git::shown(&self.full)
@@ -775,29 +750,6 @@ impl Push<'_> {
             commands.join(" and ")
         ));
         Ok(refused)
-    }
-
-    /// The records of the tree. A record that names another commit of the same base counts for it.
-    fn records(
-        &self,
-        expected: &[Expected],
-        dir: &Path,
-        base: &str,
-    ) -> BTreeMap<String, Result<Record, String>> {
-        let mut found = BTreeMap::new();
-        for item in expected {
-            let Some(mut record) = work::read_record(dir, &item.job) else {
-                continue;
-            };
-            if let Ok(record) = &mut record
-                && git::compared(&self.full, &record.subject.base)
-                    .is_ok_and(|named| named.from == base)
-            {
-                base.clone_into(&mut record.subject.base);
-            }
-            found.insert(item.job.clone(), record);
-        }
-        found
     }
 }
 
