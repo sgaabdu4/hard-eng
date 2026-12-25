@@ -1501,3 +1501,31 @@ fn a_wrong_point_is_declined_and_after_three_looks_the_person_is_asked() -> Test
         .says(0, &["declined, do not name it again", reason], &[]);
     Ok(())
 }
+
+#[test]
+fn the_pictures_show_a_changed_part_inside_a_scroll_area_and_name_it_by_its_words() -> Tested {
+    let project = Project::plain("sa-lkv")?;
+    let list = |more: &str| {
+        let rows = "<p>One row of the long list</p>".repeat(60);
+        let area = "<div style='height:300px;overflow:auto'>";
+        page(
+            "",
+            &format!("<h1>Orders</h1>{area}{rows}{more}{rows}</div>"),
+        )
+    };
+    let base = project.commit(&[
+        ("hard-eng.json", &one_app(".", "server.ts")),
+        ("a.html", &list("")),
+    ])?;
+    project.commit(&[("a.html", &list("<h2>Late orders</h2>"))])?;
+    let brief = project.look(&base, &[])?;
+    let named = "changed over the base: h2 \"Late orders\" is new";
+    brief.says(0, &[named], &[]);
+    assert!(!brief.out.contains("have no picture here"), "{}", brief.out);
+    for line in ["  now: ", "  base: "] {
+        let files = pictures(&brief, line)?;
+        assert_eq!(files.len(), 2, "{line} {files:?}");
+        assert_ne!(fs::read(&files[0])?, fs::read(&files[1])?);
+    }
+    Ok(())
+}

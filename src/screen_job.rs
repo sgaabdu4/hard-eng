@@ -313,6 +313,39 @@ impl<'a> Look<'a> {
     }
 }
 
+/// The command that starts both states of one app and compares their pages.
+fn started(
+    program: &Path,
+    loaded: &Loaded,
+    entry: &ScreenApp,
+    before: Option<&ScreenApp>,
+) -> Command {
+    let mut command = Command::new(program);
+    command.arg("screen").arg("--root").arg(&loaded.root);
+    command.args(["--from", &loaded.asked_base]);
+    if entry.app != "." {
+        command.args(["--app", &entry.app]);
+    }
+    if let Some([build, start]) = before.map(ScreenApp::commands) {
+        for (flag, words) in [("--base-start", start), ("--base-build", build)] {
+            command.args(words.into_iter().flat_map(|words| [flag, words]));
+        }
+    }
+    command.args(&entry.words);
+    command
+}
+
+/// Each app with a page that the change can alter, and its command.
+pub(crate) fn commands(loaded: &Loaded) -> Result<Vec<(String, Command)>, CheckError> {
+    let program = std::env::current_exe().map_err(io)?;
+    let due = Look::new(loaded, "", None).entries()?;
+    let one = |Entry { now, before }: &Entry| {
+        let command = started(&program, loaded, now, before.as_ref());
+        (now.app.clone(), command)
+    };
+    Ok(due.iter().map(one).collect())
+}
+
 impl Due {
     pub(crate) fn key(&self) -> &str {
         &self.key
@@ -369,18 +402,7 @@ impl Due {
         let program = std::env::current_exe().map_err(io)?;
         let (mut text, mut places, mut stops) = (String::new(), Vec::new(), Vec::new());
         for Entry { now: entry, before } in &self.entries {
-            let mut command = Command::new(&program);
-            command.arg("screen").arg("--root").arg(&loaded.root);
-            command.args(["--from", &loaded.asked_base]);
-            if entry.app != "." {
-                command.args(["--app", &entry.app]);
-            }
-            if let Some([build, start]) = before.as_ref().map(ScreenApp::commands) {
-                for (flag, words) in [("--base-start", start), ("--base-build", build)] {
-                    command.args(words.into_iter().flat_map(|words| [flag, words]));
-                }
-            }
-            command.args(&entry.words);
+            let command = started(&program, loaded, entry, before.as_ref());
             let out = Hashing::output(command).map_err(io)?;
             let said = [&out.stdout, &out.stderr].map(|part| escaped_output(part));
             let [told, wrong] = &said;

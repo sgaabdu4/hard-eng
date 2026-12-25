@@ -683,6 +683,7 @@ For a merge request of GitLab, add `--gitlab <https url of the instance>`, give 
 - `review-missing`: no such round is stored. `review-outdated`: the last round read another tree or base, and the line names the commit that it read. `review-open`: the round has open must-fix points. `review-unreadable`: a stored file is damaged, and the line names each one.
 - A small change needs no review: at most 3 files and 20 added and removed lines, no added, deleted or renamed file, no binary file, no change of a file mode, no protected path and no removed line in a test file. Only source code and Markdown can be small: settings, lock files, scripts, rules, criteria files, dot folders and instructions for agents always need a review. A change of Markdown files only needs none either, except for a protected file, a file that an instruction file takes in and a file inside a package below the top folder. The lists are in `src/small_change.rs`. The `allow` line says when this rule was used. An open must-fix point of the last round refuses a small change too, also when that round read an older commit, and so does a damaged file.
 - A change of versions only needs no review when every changed file is a `package.json` or the `bun.lock` of the project, because the job `packages` judges each package that this lock brings. The `allow` line says `not needed for a change of versions only (N packages; faults and age are judged by the job packages)`. All jobs stay due, and an open must-fix point or a damaged file refuses such a change too. See "A change of versions only".
+- `look-missing` and `look-open`: when the job `screens` is due, a separate reader must have looked at each changed screen, with no open point (see "The look at a changed screen").
 - A yes of the person can stand in for a review that is missing, outdated or damaged, never for one whose last round has open points. It is a question of the kind `act` with the act `merge-without-review` and the tree of the head commit (`git rev-parse <head>^{tree}`) as its scope (see Questions and answers). The `allow` line names the question and the words. An answer by the standing rule does not count.
 
 **Proofs of the head.** Each criteria file of the project that the pull request adds or edits must hold as `hard-eng plan --moment verify` judges it: a file named `criteria.json`, or another `.json` file with a `criteria` list and a `schema_version`. A stored result counts for the same files at the head, the same base commit, criteria file and program, so a branch that is joined into one commit with the same files keeps its proof. A criteria file that the change writes with other white space only is not judged again. With none, the program judges the file in a scratch worktree and starts no test. `proof-failed` names the first fault, and `proof-missing` says that a regression row still needs its run. `proof-failed` also names a landed criteria file whose content the change leaves as it is while it renames or removes a test of one of its rows. A pull request with no criteria file is not refused for that, and the `allow` line says so.
@@ -1516,6 +1517,7 @@ Both forms judge in the same way:
 - The findings of a page and its look come from one state: a page that changes while it is measured is measured again, at most three times.
 - An answer of the browser tool that is lost is asked again one time, by a new opening of the page. A state is opened again only with `--steps-keep-data`.
 - The answer names each screen that looks different from the base, also when it has no new fault, and up to five of its elements: new or gone first, then another size, a move and another look. An element inside one that is named is left out. A move of one pixel counts. A CSS variable counts only by what a property that uses it shows.
+- `--pictures <folder>` writes pictures of each screen that looks different, from the head commit and from the base, and the list `pictures.json`. `hard-eng look` uses it.
 - `--views` adds two views to each route: `data-waits`, where no answer to `fetch` or `XMLHttpRequest` comes, and `data-fails`, where each fails. They are held to the rules of the full page, and only the failed requests and the errors of scripts are no fault there. A page that sets a timer after the failure can ask again, so it is opened once more and gets time until 4.5 seconds after its last try, at most 15. When it then looks different, that is the view `data-fails-late`, and both are judged. When `data-fails` then still looks like `data-waits`, the answer says that the error view is not proved. A view that looks like the full page is left out. A view that is blank at HEAD and not at the base stops the run.
 - `--old` names each old fault. With `--from HEAD` and a `--route` it lists what a page has before the work begins.
 - When a request for data fails in both apps and the route has no `--see`, the answer says that the page can be the error view.
@@ -1547,6 +1549,24 @@ A project names each web app in the list `apps` of `screens` in `hard-eng.json`:
 - When the entry of the base starts the app with other words, the base app gets those, and each page is due.
 - A commit that is made while the job runs fails it, because `screen` then compared another commit.
 - For a changed web app that no entry names, `verify` prints a line that starts with `not judged by screens`, with the number of pages and the first one, or with the reason why its pages cannot be named. It looks at the changed packages and at the nearest folder above each changed file that has a `package.json` or an `index.html`. It still passes.
+
+### The look at a changed screen
+
+`hard-eng look --base <commit>` has a separate reader look at each screen that the change alters. It is for the apps of the list above, and `decide` and `merge` ask for it when the job `screens` is due. The program starts no model: the session that wrote the change hands the printed brief to a new session, which writes no code and only answers.
+
+1. `hard-eng look --base <commit>` starts both apps of each entry, as the job does, and takes pictures of each screen that looks different: from the head commit and from the base, at most four views of the size of the window: the screen as it opens, and then each place where something changed, also inside a scroll area. When a screen has a fault that the job refuses, it stops there. Such a screen is not finished, and no reader gets it.
+2. The brief names the pictures, what changed on each screen, eight rules (among them `purpose`, `one action`, `crowded` and `words`) and the JSON form of the reply. The reader writes down four words or more that stand on the page, so a reply without a look is refused.
+3. `hard-eng look --base <commit> --reply <file>` stores the reply. With no open point the answer is `hard-eng look: clean`, exit 0. Else it is `hard-eng look: repair`, exit 1, with one line for each point.
+4. Repair, commit and run the command again. `--decline <number> --reason <text>` settles a point that is wrong.
+
+So that this ends:
+
+- A screen that shows the same as at its last look is not asked again, also after a new commit, and a commit of documents only keeps all looks.
+- A second look at a screen answers the open points and gets the declined ones with their reasons. It can name a new point only with the part that changed since the last look.
+- When a screen had three looks and still has a point, the answer says to ask the person.
+- Two screens of one width with the same list of changes, such as a new header on each page, get one look.
+
+`decide` refuses with `look-missing` or `look-open`. A yes of the person to the act `merge-without-look`, with the tree of the head commit as its scope, stands in for the look. The looks and pictures are in `looks` of the data folder of this machine, which only its account can open.
 
 ## Pages that a change owes
 

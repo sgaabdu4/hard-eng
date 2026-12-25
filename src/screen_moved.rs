@@ -1,5 +1,5 @@
 //! What is not the same on one screen of both apps, so that a person knows where to look first.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Each element that is shown, by its way: its box as `left,top,width,height`, a space, and the digest of its look.
 pub(crate) type Shapes = BTreeMap<String, String>;
@@ -156,6 +156,61 @@ fn pairs<'a>(base: &'a Shapes, head: &'a Shapes) -> Pairs<'a> {
     pairs
 }
 
+/// The elements of the head that are new, have another size or look different, and for the base those that stood there, both from the top of the page. An element around another one of these is left out.
+pub(crate) fn changed_ways(base: &Shapes, head: &Shapes) -> (Vec<String>, Vec<String>) {
+    let looks = |shapes: &Shapes, way: &str| {
+        shape(shapes.get(way)?).map(|one| (one.size, one.look.to_owned()))
+    };
+    let pairs = pairs(base, head);
+    let (mut now, mut old): (BTreeSet<&str>, BTreeSet<&str>) = (BTreeSet::new(), BTreeSet::new());
+    for (from, way) in &pairs.same {
+        if looks(base, from) != looks(head, way) {
+            old.insert(from);
+            now.insert(way);
+        }
+    }
+    let below = |shapes: &mut dyn Iterator<Item = &'_ String>, holder: &str| -> Vec<String> {
+        let start = format!("{holder} > ");
+        let is_in = |way: &&String| *way == holder || way.starts_with(&start);
+        shapes.filter(is_in).cloned().collect()
+    };
+    let new: Vec<String> = pairs
+        .new
+        .iter()
+        .flat_map(|way| below(&mut head.keys(), way))
+        .collect();
+    now.extend(new.iter().map(String::as_str));
+    old.extend(&pairs.gone);
+    for way in &pairs.new {
+        let before =
+            |(_, other): &&(&str, &str)| above(other) == above(way) && number(other) < number(way);
+        let nearest = pairs.same.iter().filter(before);
+        old.extend(
+            nearest
+                .max_by_key(|(_, other)| number(other))
+                .map(|(from, _)| *from),
+        );
+    }
+    (in_order(head, &now), in_order(base, &old))
+}
+
+/// The inner ones of these elements, from the top of the page.
+fn in_order(shapes: &Shapes, ways: &BTreeSet<&str>) -> Vec<String> {
+    let mut outer = BTreeSet::new();
+    for way in ways {
+        let mut holder = above(way);
+        while !holder.is_empty() && outer.insert(holder) {
+            holder = above(holder);
+        }
+    }
+    let inner = ways.iter().filter(|way| !outer.contains(*way));
+    let mut placed: Vec<([i64; 2], &str)> = inner
+        .filter_map(|way| Some((shape(shapes.get(*way)?)?.place, *way)))
+        .collect();
+    placed.sort_by_key(|([left, top], way)| (*top, *left, *way));
+    placed.into_iter().map(|(_, way)| way.to_owned()).collect()
+}
+
 /// The elements that came, went or changed size, then those that moved, then those that only look different. Of a chain of elements with one cause, only the outer or the inner end is named.
 pub(crate) fn moved(base: &Shapes, head: &Shapes) -> Vec<String> {
     // A capture with no list of its elements names nothing.
@@ -220,7 +275,7 @@ pub(crate) fn moved(base: &Shapes, head: &Shapes) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Shapes, moved};
+    use super::{Shapes, changed_ways, moved};
 
     fn shapes(rows: &[(&str, &str)]) -> Shapes {
         let own = |(way, shape): &(&str, &str)| ((*way).to_owned(), (*shape).to_owned());
@@ -299,5 +354,36 @@ mod tests {
         let told = moved(&shapes(&base[..1]), &shapes(&[&base[..1], &many].concat()));
         assert_eq!(told.len(), 6);
         assert_eq!(told[5], "and 3 more");
+    }
+
+    #[test]
+    fn the_changed_elements_of_both_apps_stand_in_the_order_of_the_page() {
+        let base = [
+            ("body", "0,0,390,100 a"),
+            ("body > p:nth-child(1)", "0,0,100,20 a"),
+            ("body > p:nth-child(2)", "0,20,100,20 b"),
+            ("body > p:nth-child(3)", "0,40,100,20 c"),
+        ];
+        let head = [
+            ("body", "0,0,390,190 a"),
+            ("body > p:nth-child(1)", "0,0,100,20 a"),
+            ("body > div:nth-child(2)", "0,20,100,90 d"),
+            ("body > div:nth-child(2) > b:nth-child(1)", "0,60,50,20 a"),
+            ("body > div:nth-child(2) > b:nth-child(2)", "0,30,50,20 a"),
+            ("body > p:nth-child(3)", "0,110,100,20 b"),
+            ("body > p:nth-child(4)", "0,130,100,40 c"),
+        ];
+        let (now, old) = changed_ways(&shapes(&base), &shapes(&head));
+        assert_eq!(
+            now,
+            [
+                "body > div:nth-child(2) > b:nth-child(2)",
+                "body > div:nth-child(2) > b:nth-child(1)",
+                "body > p:nth-child(4)",
+            ]
+        );
+        assert_eq!(old, ["body > p:nth-child(1)", "body > p:nth-child(3)"]);
+        let (all, none) = changed_ways(&Shapes::new(), &shapes(&base));
+        assert_eq!((all.len(), none.len()), (3, 0));
     }
 }

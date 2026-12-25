@@ -1,3 +1,5 @@
+pub(crate) mod pictures;
+
 use crate::booking::{self, Hashing};
 use crate::forms::is_digest;
 use crate::screen::{
@@ -210,6 +212,8 @@ pub struct Plan {
     browsers: usize,
     lists_old: bool,
     has_views: bool,
+    /// Where the pictures of the changed screens go.
+    pictures: Option<PathBuf>,
 }
 
 impl Plan {
@@ -222,6 +226,7 @@ impl Plan {
         let mut keep_flags = 0;
         let mut lists_old = false;
         let mut has_views = false;
+        let mut pictures = None;
         let mut rest = words.iter();
         while let Some(word) = rest.next() {
             let step: Option<(&'static str, MakeStep)> = match *word {
@@ -273,6 +278,13 @@ impl Plan {
             }
             if *word == "--old" {
                 lists_old = true;
+                continue;
+            }
+            if *word == "--pictures" {
+                pictures = rest.next().map(PathBuf::from);
+                if pictures.is_none() {
+                    bad.push(BadWord::NoValue("--pictures"));
+                }
                 continue;
             }
             if *word == "--views" {
@@ -388,6 +400,7 @@ impl Plan {
                 browsers: 1,
                 lists_old,
                 has_views,
+                pictures,
             }),
             _ => {
                 bad.sort_unstable();
@@ -1147,7 +1160,7 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
         let head = take(App::Head, &plan.head);
         (base.join(), head)
     });
-    let base = base.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+    let mut base = base.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
     let mut head = head?;
     let is_old = |one: &NotMeasured| {
         let same = |old: &NotMeasured| {
@@ -1180,12 +1193,19 @@ pub fn run(plan: &Plan, tool: &Path, kept: Option<&Kept<'_>>) -> Result<Outcome,
     };
     let moved = changed.iter().map(what).collect();
     let facts = Facts {
-        head: head.found,
-        base: base.found,
+        head: std::mem::take(&mut head.found),
+        base: std::mem::take(&mut base.found),
     };
     let screens = Screens::new(&facts).map_err(Stopped::Refused)?;
+    let judged = judge(&screens);
+    if let Some(folder) = &plan.pictures
+        && judged.new_findings().is_empty()
+    {
+        pictures::take(plan, tool, folder, &changed, (&base, &head))
+            .map_err(|error| Stopped::NoFolder(error.to_string()))?;
+    }
     Ok(Outcome {
-        judged: judge(&screens),
+        judged,
         alone: base.alone,
         measured: base.measured + head.measured,
         stored: base.stored + head.stored,

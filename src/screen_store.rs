@@ -13,15 +13,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const FORMAT: &str = "hard-eng-screen 7";
 
-/// Files of a screen check that only choose what is measured, or judge what was.
+/// Files of a screen check that only choose what is measured, judge what was, or take the pictures for a look.
 #[cfg(test)]
-const OTHERS: [&str; 6] = [
+const OTHERS: [&str; 8] = [
     "screen_apps.rs",
     "screen_job.rs",
     "screen_frame.rs",
     "screen_moved.rs",
     "screen_owed",
     "screen_owed.rs",
+    "screen_run",
+    "screen_views.js",
 ];
 
 /// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.

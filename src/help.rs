@@ -28,6 +28,10 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
                 "review",
                 "a brief for a separate reviewer, and the answer to it",
             ),
+            (
+                "look",
+                "pictures of the changed screens for a separate reader, and the answer",
+            ),
             ("read", "the guides for an agent"),
         ],
     ),
