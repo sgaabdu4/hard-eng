@@ -2103,6 +2103,22 @@ fn a_rename_that_leaves_the_old_name_to_another_declaration_owes_a_dart_test() -
             "import 'a.dart';\n\nclass B extends A {\n  int size() => 2;\n}\n",
         ),
         (
+            "mixin",
+            (
+                "mixin M {\n  int size() => 2;\n}\n",
+                "mixin M {\n  int own() => 2;\n}\n",
+            ),
+            "import 'a.dart';\n\nclass A {\n  int size() => 1;\n}\n\nclass B extends A with M {}\n\nint f(B b) => b.size();\n",
+        ),
+        (
+            "beside-mixin",
+            (
+                "class A {\n  int size() => 1;\n}\n\nint f(A a) => a.size();\n",
+                "class A {\n  int own() => 1;\n}\n\nint f(A a) => a.own();\n",
+            ),
+            "import 'a.dart';\n\nmixin M {\n  int size() => 2;\n}\n\nclass B extends A with M {}\n",
+        ),
+        (
             "other-file",
             (
                 "class A {\n  int size() => 1;\n}\n",
@@ -2227,6 +2243,21 @@ fn a_whole_rename_owes_no_dart_test_when_the_old_name_lives_on_elsewhere() -> Fi
         ),
     ];
     check_renames(cases, false)
+}
+
+#[test]
+fn a_rename_in_a_long_chain_of_conditions_is_judged_in_time() -> Fine {
+    let chain = |name: &str| {
+        let arms: Vec<String> = (0..300)
+            .map(|at| format!("if ({name} == {at}) {{\n    print({name});\n  }}"))
+            .collect();
+        format!("void f(int {name}) {{\n  {}\n}}\n", arms.join(" else "))
+    };
+    let start = std::time::Instant::now();
+    assert!(!owes_after("chain", (&chain("rate"), &chain("own")), "")?);
+    let took = start.elapsed();
+    assert!(took.as_secs() < 8, "{took:?}");
+    Ok(())
 }
 
 /// `feed` holds tests that read files of the web package, of a folder with no package and of another Dart package.
