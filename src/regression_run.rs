@@ -5,11 +5,11 @@ use crate::dart_replay;
 use crate::git;
 use crate::graph;
 use crate::jobs;
+use crate::languages::python_replay;
 use crate::prepared::{Copies, Digests, Prepared};
 use crate::regression::{BaseFacts, CommitFacts, Run, Runs, Side, State, prove};
 use crate::report::{self, CaseEnd, Ended};
-use crate::test_calls::is_test_file;
-use crate::test_calls::{self, Calls};
+use crate::test_calls::{self, Calls, Runner, is_test_file};
 use crate::work::{self, CheckError, Tool, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -225,20 +225,20 @@ pub(crate) struct Answer {
 
 impl Ask {
     pub(crate) fn needs_bun(&self) -> bool {
-        [&self.replay_file, &self.head_file]
-            .iter()
-            .any(|file| !test_calls::is_dart(file))
+        self.needs(Runner::Bun)
     }
 
-    fn needs_dart(&self) -> bool {
+    fn needs(&self, runner: Runner) -> bool {
         [&self.replay_file, &self.head_file]
             .iter()
-            .any(|file| test_calls::is_dart(file))
+            .any(|file| test_calls::runner(file) == Some(runner))
     }
 }
 
 /// What starts the tests of each language that an ask names.
 struct Runners<'a> {
+    /// The project on the disk.
+    root: &'a Path,
     bun: Option<&'a Tool>,
     dart: Option<Sdk>,
 }
@@ -247,22 +247,26 @@ impl Runners<'_> {
     /// `refused` says why a Dart file has no packages.
     fn start<'a>(
         &self,
-        root: &Path,
+        prepared: &Prepared,
         commit: &str,
         lease: &Booking<'_>,
         files: &BTreeSet<&'a str>,
         refused: &BTreeMap<&str, String>,
     ) -> Result<BTreeMap<&'a str, Seen>, CheckError> {
-        let (darts, scripts): (BTreeSet<&'a str>, BTreeSet<&'a str>) =
-            files.iter().partition(|file| test_calls::is_dart(file));
+        let root = prepared.root();
+        let scripts = of_runner(files, Runner::Bun);
         let mut seen = match self.bun {
             Some(bun) if !scripts.is_empty() => run_files(root, commit, bun, lease, &scripts)?,
             _ => BTreeMap::new(),
         };
+        for file in of_runner(files, Runner::Pytest) {
+            let end = python_replay::run_file(self.root, prepared, commit, file, lease)?;
+            seen.insert(file, end);
+        }
         let Some(sdk) = &self.dart else {
             return Ok(seen);
         };
-        for file in darts {
+        for file in of_runner(files, Runner::Dart) {
             let end = match refused.get(file) {
                 Some(why) => Err(Stop::NotRun(format!(
                     "the commit {commit} cannot be tested: {why}"
@@ -273,6 +277,13 @@ impl Runners<'_> {
         }
         Ok(seen)
     }
+}
+
+fn of_runner<'a>(files: &BTreeSet<&'a str>, runner: Runner) -> BTreeSet<&'a str> {
+    let files = files.iter().copied();
+    files
+        .filter(|file| test_calls::runner(file) == Some(runner))
+        .collect()
 }
 
 pub(crate) type Seen = Result<Vec<Ended>, Stop>;
@@ -293,12 +304,12 @@ pub(crate) fn run(
     bun: Option<&Tool>,
     asks: &[Ask],
 ) -> Result<Vec<Answer>, CheckError> {
-    let dart = if asks.iter().any(Ask::needs_dart) {
+    let dart = if asks.iter().any(|ask| ask.needs(Runner::Dart)) {
         Some(analyzer::dart_sdk(root, None)?)
     } else {
         None
     };
-    let runners = Runners { bun, dart };
+    let runners = Runners { root, bun, dart };
     let (mut answers, unbuilt) = attempt(root, head, &runners, asks, None)?;
     let stopped: Vec<usize> = (0..answers.len())
         .filter(|at| answers.get(*at).is_some_and(did_not_start))
@@ -376,15 +387,14 @@ fn attempt(
             };
             let seen = match prepared {
                 Ok(prepared) => {
-                    let (darts, scripts): (BTreeSet<&str>, _) =
-                        files.iter().partition(|file| test_calls::is_dart(file));
+                    let scripts = of_runner(&files, Runner::Bun);
                     let missing = built::missing(prepared.root(), &scripts);
+                    let darts = of_runner(&files, Runner::Dart);
                     let refused = match &runners.dart {
                         Some(sdk) => dart_replay::resolve(root, &prepared, sdk, lease, &darts)?,
                         None => BTreeMap::new(),
                     };
-                    let run =
-                        |files: &_| runners.start(prepared.root(), commit, lease, files, &refused);
+                    let run = |files: &_| runners.start(&prepared, commit, lease, files, &refused);
                     if let Some(copies) = second {
                         copies.write(prepared.root())?;
                         let start = |command| lease.output(command);

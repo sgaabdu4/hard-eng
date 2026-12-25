@@ -114,7 +114,7 @@ pub(crate) fn test_fault(calls: Calls, file: &str) -> Option<String> {
     let what = match calls {
         Calls::One(_) => return None,
         Calls::None => {
-            "holds no test of this name. Next step: add the test, or write proof.test as the title stands in the test or it call (one literal text), or with the title of each group around it, as group > test."
+            "holds no test of this name. Next step: add the test, or write proof.test as the title stands in the test or it call (one literal text), or with the title of each group around it, as group > test. In Python it is the name of the test function, or TestClass > test_name."
         }
         Calls::Failing => {
             "marks this test with failing, so a pass of it means a fault. Next step: write it as a plain test."
@@ -239,7 +239,7 @@ pub(crate) fn can_be_left_out(file: &str) -> String {
 
 pub(crate) fn language_fault(file: &str) -> String {
     format!(
-        "{file} is not a test file that this command can read. Next step: name a file that ends in .test, .spec, _test or _spec and then .js, .jsx, .ts, .tsx, .mjs, .cjs, .mts or .cts, or a Dart file that ends in _test.dart below a folder test."
+        "{file} is not a test file that this command can read. Next step: name a file that ends in .test, .spec, _test or _spec and then .js, .jsx, .ts, .tsx, .mjs, .cjs, .mts or .cts, a Dart file that ends in _test.dart below a folder test, or a Python file such as test_total.py."
     )
 }
 

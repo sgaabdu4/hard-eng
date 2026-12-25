@@ -109,7 +109,7 @@ pub(super) struct Found {
 pub(super) struct Installed {
     pub(super) environment: PathBuf,
     pub(super) packages: Vec<PathBuf>,
-    linked: Vec<PathBuf>,
+    pub(super) linked: Vec<PathBuf>,
 }
 
 fn folders(dir: &Path) -> Vec<PathBuf> {
