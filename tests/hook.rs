@@ -2326,6 +2326,125 @@ fn tests_that_passed_for_the_whole_branch_are_not_owed_by_a_session_that_goes_on
 }
 
 #[test]
+fn a_commit_that_the_push_refuses_for_its_words_blocks_the_turn_end_that_made_it() -> Tested {
+    let repo = workspace("hook-signed")?;
+    let root = &repo.root;
+    let off = "{\"attribution\": {\"commit\": \"\", \"pr\": \"\"}}\n";
+    write(root, ".claude/settings.json", off)?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "settings"])?;
+    name_the_base(root)?;
+    git(root, &["switch", "-q", "-c", "task"])?;
+    let line = "Co-Authored-By: Claude <noreply@anthropic.com>";
+    let words = format!("Say it\n\n{line}");
+    repo.append(LIST, "\nexport const before = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", &words])?;
+
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    repo.append(MONEY, "\nexport const own = 1;\n")?;
+    let reply = session.turn_end()?;
+    assert_eq!(reply["decision"], Value::Null, "from before: {reply}");
+
+    git(root, &["commit", "-q", "-a", "-m", &words])?;
+    let id = git(root, &["rev-parse", "HEAD"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(id.get(..12).ok_or("an id")?), "{reason}");
+    assert!(reason.contains(line), "{reason}");
+    assert!(reason.contains("git commit --amend"), "{reason}");
+    assert!(!reason.contains("(1 more such"), "{reason}");
+    assert!(session.told()?.contains("still fails"), "blocks once");
+    git(root, &["commit", "-q", "--amend", "-m", "Say it"])?;
+    assert_eq!(session.turn_end()?, Value::Null, "after the named step");
+
+    let file = root.join(MONEY);
+    let was = fs::read_to_string(&file)?;
+    fs::write(&file, format!("{was}\nexport const   both = 1;\n"))?;
+    git(root, &["commit", "-q", "-a", "-m", "Say it again"])?;
+    assert!(session.blocked()?.contains("money.ts format"));
+    git(root, &["commit", "-q", "--amend", "-m", &words])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(line), "beside a finding: {reason}");
+    assert!(reason.contains("money.ts format"), "{reason}");
+
+    fs::write(&file, format!("{was}\nexport const both = 1;\n"))?;
+    git(root, &["commit", "-q", "-a", "--amend", "-m", &words])?;
+    let reason = session.blocked()?;
+    assert!(
+        reason.contains(line) && !reason.contains("format"),
+        "{reason}"
+    );
+    fs::write(&file, format!("{was}\nexport const   other = 1;\n"))?;
+    git(root, &["commit", "-q", "-a", "--amend", "-m", "Say it"])?;
+    let reason = session.blocked()?;
+    assert!(
+        !reason.contains("The same failure again"),
+        "the finding was gone in between: {reason}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_session_that_only_commits_older_edits_hears_of_words_that_the_push_refuses() -> Tested {
+    let repo = workspace("hook-signed-only")?;
+    let root = &repo.root;
+    let off = "{\"attribution\": {\"commit\": \"\", \"pr\": \"\"}}\n";
+    write(root, ".claude/settings.json", off)?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "settings"])?;
+    name_the_base(root)?;
+    let older = "Say it\n\nClaude-Session: https://claude.ai/code/session_1";
+    git(root, &["commit", "-q", "--allow-empty", "-m", older])?;
+    repo.append(MONEY, "\nexport const own = 1;\n")?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    assert!(session.told()?.contains("saw no change"));
+    let line = "Co-Authored-By: Claude <noreply@anthropic.com>";
+    git(
+        root,
+        &["commit", "-q", "-a", "-m", &format!("Say it\n\n{line}")],
+    )?;
+    let reason = session.blocked()?;
+    assert!(
+        reason.contains(line) && !reason.contains("more such"),
+        "{reason}"
+    );
+    assert!(session.told()?.contains("still fails"), "blocks once");
+    git(root, &["commit", "-q", "--amend", "-m", "Say it"])?;
+    assert_eq!(session.turn_end()?, Value::Null, "after the named step");
+    Ok(())
+}
+
+#[test]
+fn a_fault_of_git_on_the_commits_hides_no_finding_and_is_no_pass() -> Tested {
+    let repo = workspace("hook-signed-fault")?;
+    let root = &repo.root;
+    let mut session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    let file = root.join(MONEY);
+    let was = fs::read_to_string(&file)?;
+    fs::write(&file, format!("{was}\nexport const   own = 1;\n"))?;
+    git(root, &["commit", "-q", "-a", "-m", "own"])?;
+    let path = std::env::var("PATH")?;
+    let bin = repo.xdg.join("failing");
+    let script = format!(
+        "#!/bin/sh\ncase \"$*\" in *--format=%H%n%ae*) echo 'fatal: planted' >&2; exit 128 ;; esac\nPATH='{path}'\nexec git \"$@\"\n"
+    );
+    stub(&bin, "git", &script)?;
+    session.env = vec![(
+        "PATH",
+        format!("{}:{path}", hard_eng::git::path_text(&bin)?).into(),
+    )];
+    let reason = session.blocked()?;
+    assert!(reason.contains("money.ts format"), "{reason}");
+    assert!(reason.contains("fatal: planted"), "{reason}");
+    fs::write(&file, format!("{was}\nexport const own = 1;\n"))?;
+    let reason = session.blocked()?;
+    assert!(reason.contains("fatal: planted"), "no pass: {reason}");
+    Ok(())
+}
+
+#[test]
 fn a_fault_that_a_merge_of_the_base_brings_is_no_work_of_the_session() -> Tested {
     let repo = workspace("hook-merged-base")?;
     let root = &repo.root;
@@ -2403,8 +2522,8 @@ fn each_hook_starts_a_fixed_number_of_git_programs_in_a_clone_and_in_a_worktree(
                 2,
                 started(&|| guard("git push --force origin x"))?,
             ),
-            ("a turn end", 5, started(&|| session.turn_end())?),
-            ("a second turn end", 5, started(&|| session.turn_end())?),
+            ("a turn end", 6, started(&|| session.turn_end())?),
+            ("a second turn end", 6, started(&|| session.turn_end())?),
         ] {
             counts.push((what, most, ran.len()));
             println!("{what} in the {name}: {ran:#?}");
