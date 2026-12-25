@@ -71,10 +71,15 @@
     const purpose = asked.get("purpose") ?? asked.get("sec-purpose");
     return searchParams.has("_rsc") || asked.has("next-router-prefetch") || purpose === "prefetch";
   };
+  /** The engine and the fonts that a page fetches, as a Flutter page does, are parts of its program and no data. */
+  const isProgram = (input) =>
+    /\.(wasm|m?js|woff2?|ttf|otf)$|\/(Asset|Font)Manifest\.(bin|json|bin\.json)$/.test(new URL(input?.url ?? input, location.href).pathname);
   window.fetch = (input, init) => {
     const signal = init?.signal ?? input?.signal;
     let isFree = signal?.aborted;
+    let isPart = false;
     try {
+      isPart = isProgram(input);
       isFree ||= isPrefetch(input, init);
     } catch {
       // The browser answers an address that it cannot read.
@@ -101,6 +106,10 @@
           )
           .finally(end);
       };
+      if (isPart) {
+        start();
+        return;
+      }
       const one = hand(start, () => failed(new TypeError("Failed to fetch")));
       signal?.addEventListener(
         "abort",
