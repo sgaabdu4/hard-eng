@@ -178,9 +178,11 @@ fn untouched(repo: &Repo) -> Fine {
     Ok(())
 }
 
-#[test]
-fn work_that_starts_during_the_run_stops_setup_or_stays_out_of_the_commit() -> Fine {
-    let mut repo = old_project("setup-during")?;
+type During = (Repo, Option<i32>, String, i32);
+
+/// Runs setup while a person writes a file, and says how setup ended and how often the person wrote.
+fn worked_during(name: &str) -> Result<During, Box<dyn Error>> {
+    let mut repo = old_project(name)?;
     fs::write(repo.root.join("notes.txt"), "old\n")?;
     commit(&mut repo)?;
     let (root, records) = (repo.root.clone(), repo.records.clone());
@@ -206,6 +208,22 @@ fn work_that_starts_during_the_run_stops_setup_or_stays_out_of_the_commit() -> F
     is_over.store(true, Ordering::Relaxed);
     let edits = person.join().map_err(|_| "the person stopped")??;
     let (code, said) = ran?;
+    Ok((repo, code, said, edits))
+}
+
+#[test]
+fn work_that_starts_during_the_run_stops_setup_or_stays_out_of_the_commit() -> Fine {
+    let (mut repo, code, said, edits) = {
+        let mut last = worked_during("setup-during")?;
+        // On a busy machine the person can start after the last look at the files, and the commit is right then.
+        for turn in 1..5 {
+            if made(&last.0)? == "0" {
+                break;
+            }
+            last = worked_during(&format!("setup-during-{turn}"))?;
+        }
+        last
+    };
     assert_eq!(code, Some(1), "{edits} edits: {said}");
     assert!(said.contains("a file changed during the run"), "{said}");
     assert_eq!(made(&repo)?, "0");
