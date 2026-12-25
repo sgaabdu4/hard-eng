@@ -710,6 +710,36 @@ fn hash_files(files: &[(String, PathBuf)]) -> Result<String, ToolsError> {
     Ok(hex(&hasher.finalize()))
 }
 
+/// What proves the files of an installed tool.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Proof {
+    Content,
+    /// The last reading counts while the size, the times and the inode of each file are the same.
+    Stats,
+}
+
+impl Proof {
+    pub(crate) fn of(is_turn_end: bool) -> Proof {
+        if is_turn_end {
+            Proof::Stats
+        } else {
+            Proof::Content
+        }
+    }
+
+    pub(crate) fn path(
+        self,
+        lock: &Lock,
+        name: &str,
+        platform: &str,
+        data: &Path,
+    ) -> Result<PathBuf, ToolsError> {
+        let store =
+            (self == Proof::Stats).then(|| crate::store::Store::new(crate::store::results(data)));
+        verified(lock, name, platform, data, store.as_ref())
+    }
+}
+
 pub(crate) fn verified(
     lock: &Lock,
     name: &str,

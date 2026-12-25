@@ -22,6 +22,7 @@ use crate::reformatted::Reformatted;
 use crate::report::{Location, Outcome};
 use crate::store::Store;
 use crate::supply::{self, Answer};
+use crate::tools::Proof;
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -46,6 +47,7 @@ pub(crate) struct Run<'a> {
     /// Each file that Git lists.
     pub(crate) listed: &'a BTreeSet<String>,
     pub(crate) store: Option<&'a Store>,
+    pub(crate) proof: Proof,
 }
 
 /// A run beside the other jobs of `check`. No return leaves it behind.
@@ -65,6 +67,7 @@ pub(crate) struct Own {
     pub(crate) added: Arc<Added>,
     pub(crate) listed: BTreeSet<String>,
     pub(crate) store: Option<Store>,
+    pub(crate) proof: Proof,
 }
 
 impl Started {
@@ -79,6 +82,7 @@ impl Started {
                 added: &own.added,
                 listed: &own.listed,
                 store: own.store.as_ref(),
+                proof: own.proof,
             })
         })))
     }
@@ -421,7 +425,7 @@ fn answer(run: &Run<'_>, kind: &Kind) -> Result<(Answer, Vec<Kept>), CheckError>
     }
     let mut programs = Vec::new();
     for name in kind.tools {
-        match supply::installed(name) {
+        match supply::installed_by(name, run.proof) {
             Ok(program) => programs.push((*name, program)),
             Err(said) => {
                 let owed = Answer::Owed {
