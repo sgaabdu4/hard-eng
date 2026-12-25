@@ -4,7 +4,7 @@ This codebase is yours: what it's for and how it's built are your call, and you'
 - While one item waits, finish each item that does not need it. The task ends at the delivery that the person named, not at the merge.
 - Do yourself what you can. Ask the person with `hard-eng ask`, only for a choice that changes the result, an access, a payment or a step that cannot be undone. `hard-eng answers --find <words>` shows what they said before.
 
-Before a step, run `hard-eng read <guide>` one time:
+Before a step, run `hard-eng read <guide>` one time (no `hard-eng` on the PATH? Type `.he/hard-eng`):
 
 - plan: more than documents that is over 3 files or 20 lines, has an added, deleted or renamed file, drops a test line, or touches settings, a script, lock file, migration or agent instruction.
 - build: before the first edit. tests, journeys, design, speed: when you work on that.
@@ -12,7 +12,7 @@ Before a step, run `hard-eng read <guide>` one time:
 - ship: before the review and the pull request. learn: a failure came twice or the person corrected you.
 - helpers: before you start another agent. research: before you recommend. commands: every command.
 
-Checks (no `hard-eng` on the PATH? Type `.he/hard-eng`):
+Checks:
 
 - `hard-eng check --base <commit>`: the turn-end check: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell, by the kind of project. It runs no test.
 - `hard-eng verify --base <commit>`: runs the tests that the change reaches.
