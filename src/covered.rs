@@ -181,7 +181,12 @@ pub(crate) fn unnamed_configs<'a>(
 
 pub(crate) fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bool {
     let is_foreign = crate::foreign::is_foreign(&loaded.root, path);
+    // Nothing loads a file that only declares types.
+    let is_declaration = [".d.ts", ".d.mts", ".d.cts"]
+        .iter()
+        .any(|end| path.ends_with(end));
     counted(packages, path)
+        && !is_declaration
         && !is_foreign
         && !loaded.tool_configs.contains(path)
         && !loaded

@@ -265,6 +265,11 @@ fn a_changed_source_file_that_no_test_loads_is_refused() -> Result<(), Box<dyn E
 #[test]
 fn a_changed_file_with_no_executable_line_is_not_refused() -> Result<(), Box<dyn Error>> {
     let repo = ready("covered-types-only")?;
+    put(
+        &repo.root,
+        "packages/shared/src/global.d.ts",
+        "declare global {\n  interface Window {\n    dataLayer: unknown[];\n  }\n}\n\nexport {};\n",
+    )?;
     fs::write(
         repo.root.join("packages/shared/src/shapes.ts"),
         "export type Shape = { readonly sides: number };\n\nexport interface Named {\n  readonly name: string;\n}\n",
