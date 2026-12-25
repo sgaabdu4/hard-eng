@@ -320,7 +320,8 @@ pub(super) fn judge(
         }
         let [mut before, mut now] = sides.texts(&paths)?;
         for texts in [&mut before, &mut now] {
-            texts.retain(|path, text| !dumps::is_dump(path, text.as_bytes()));
+            // A dump among the migrations runs as one of them.
+            texts.retain(|path, text| is_schema(path) || !dumps::is_dump(path, text.as_bytes()));
         }
         let dialect = if schemas.is_some() {
             Some(Dialect::Postgres)

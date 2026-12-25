@@ -559,7 +559,7 @@ A new type is no finding when it holds each old value: a longer `varchar` or `te
 | `database-idle-policy` | A policy on a table whose row level security is off |
 | `database-no-key` | A stored table with no primary key. A temporary, unlogged or inherited table, a partition, a copy with `INCLUDING ALL` and `SQLite` are free |
 
-The open schemas are `public` and the ones in `[api] schemas` of `supabase/config.toml`, or `config.json` and `config.jsonc`. A config file that cannot be read is a finding, `schema-unread`. The SQL files of tests, rollback files and database dumps do not count.
+The open schemas are `public` and the ones in `[api] schemas` of `supabase/config.toml`, or `config.json` and `config.jsonc`. A config file that cannot be read is a finding, `schema-unread`. The SQL files of tests, rollback files and database dumps outside a migration folder do not count.
 
 ### When a removal passes
 
