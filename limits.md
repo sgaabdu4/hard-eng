@@ -1042,7 +1042,9 @@ An option of the rule leaves out correct code where it can. These findings are l
 ## Limits of the queries of a Supabase project
 
 - Only a table in quotes behind a plain client is read: `supabase.from('orders')` or `this.db.from('orders')`. A query behind a call, such as `client.schema('other').from('things')`, behind a `!`, or with a table from a constant is passed over.
-- Only a text in single or double quotes is read, not one in backquotes. In a `select` an embedded table, a count and a sum are passed over, and so is an `order` that names another table.
+- Only a text in single or double quotes is read, not one in backquotes. In a `select` an embedded table, a count and a sum are passed over, and so is an `order` that names another table or takes its options from a variable.
+- A client of another schema is known only when this file makes it, with `.schema('private')` or the option `schema`. A client that another file makes this way, or the client of a second project that has no types, stops for each table that the types do not hold. So does another kit that asks as `knex.from('invoices').select()` does.
+- `from` names no table when the next call is not `select`, `insert`, `update`, `upsert` or `delete`, because buckets and other kits have a `from` too.
 - `match`, `or`, `insert`, `update` and the names of functions are not judged. The type check judges them when the client is made with the generated types.
 - Tables of two schemas with the same name count as one table with the columns of both.
 - Dart is not read, because its client has no such types. Types that Git ignores are not found.

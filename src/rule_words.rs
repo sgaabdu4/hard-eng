@@ -23,7 +23,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "query-unknown-column",
-        "the tables of the backend hold no column of this name, so the service refuses the query. Repair the name, or bring the column into the Appwrite config or the generated types",
+        "the tables of the backend hold no column of this name, so the service refuses the query. Repair the name, or bring the column into the file that lists the tables: the config of Appwrite, or the types that Supabase makes from the database",
     ),
     (
         "query-unknown-table",
