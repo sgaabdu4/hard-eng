@@ -39,7 +39,7 @@ const SKIPPED: [&str; 6] = [
 const NOT_READ: &str = "Dart Decimate does not read a folder of this name, so nothing here is checked. Give the folder another name";
 /// The tool looks for these only in `lib/` of the folder in which it starts.
 const TOP_ONLY: [&str; 3] = [
-    "dart-decimate/unused-export",
+    EXPORT,
     "dart-decimate/unused-type",
     "dart-decimate/private-type-leak",
 ];
@@ -47,6 +47,7 @@ const TOP_ONLY: [&str; 3] = [
 const TWICE: &str = "dart-decimate/duplicate-export";
 /// The usual way to give an app a setting when it is built.
 const SETTING: &str = "dart-decimate/feature-flag";
+const EXPORT: &str = "dart-decimate/unused-export";
 const LAYER: &str = "dart-decimate/boundary-violation";
 const NO_LAYER: &str = "boundary-coverage";
 pub(crate) const PACKAGE_LIST: &str = ".dart_tool/package_config.json";
@@ -511,6 +512,7 @@ fn read(
             || sources.links.contains(&finding.path)
             || PACKAGES.contains(&finding.rule_id.as_str())
             || [TWICE, SETTING].contains(&finding.rule_id.as_str())
+            || finding.rule_id == EXPORT && is_started_by_system(root, finding)
             || sources.unlisted.uses(finding)
             || finding.kind == NO_LAYER && !sources.layers.needs_one(&finding.path)
         {
@@ -535,6 +537,20 @@ fn read(
         add(&mut marked, place, mark, words);
     }
     Ok(marked)
+}
+
+/// The native side of an app calls a function with this annotation by its name.
+fn is_started_by_system(root: &Path, finding: &Finding) -> bool {
+    let bytes = git::read_project_file(root, &finding.path).unwrap_or_default();
+    let text = String::from_utf8(bytes).unwrap_or_default();
+    let first = usize::try_from(finding.line).map_or(0, |line| line.saturating_sub(1));
+    let annotations = text.lines().skip(first).map(str::trim_start);
+    annotations
+        .take_while(|line| line.starts_with('@'))
+        .any(|line| {
+            let line = line.replace('"', "'");
+            line.starts_with("@pragma('vm:entry-point'")
+        })
 }
 
 fn complex(report: &Report, finding: &Finding) -> Result<Mark, String> {
