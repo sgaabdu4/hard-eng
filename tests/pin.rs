@@ -1153,3 +1153,42 @@ fn each_prepare_step_gets_the_repository_variables_that_the_project_names() -> T
     project.refused("prepare_variables needs commands in prepare")?;
     Ok(())
 }
+
+#[test]
+fn a_file_of_install_that_git_ignores_is_written_and_named() -> Tested {
+    let names = [
+        ".claude/settings.json",
+        ".codex/hooks.json",
+        ".agents/hooks.json",
+        "AGENTS.md",
+    ];
+    let line = |name: &str| {
+        format!(
+            "Git ignores {name}, so no other clone would get it. Next step: take out the line that `git check-ignore -v {name}` names."
+        )
+    };
+    for (folder, is_pinned) in [("pin-hidden", true), ("pin-hidden-path", false)] {
+        let project = Project::new(folder)?;
+        if !is_pinned {
+            fs::remove_dir_all(project.root.join(".he"))?;
+        }
+        write(
+            &project.root,
+            ".gitignore",
+            ".claude/\n.codex/\n.agents/\nAGENTS.md\n",
+        )?;
+        for _ in 0..2 {
+            let told = project.installed()?;
+            for name in names {
+                assert!(told.contains(&line(name)), "{name}: {told}");
+                assert!(project.root.join(name).is_file(), "{name}");
+            }
+        }
+        project.git(&["add", "-f", "AGENTS.md", ".claude/settings.json"])?;
+        let told = project.installed()?;
+        for (name, is_named) in names.into_iter().zip([false, true, true, false]) {
+            assert_eq!(told.contains(&line(name)), is_named, "{name}: {told}");
+        }
+    }
+    Ok(())
+}
