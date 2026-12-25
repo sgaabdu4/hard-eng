@@ -28,7 +28,7 @@ use std::process::ExitCode;
 use std::time::SystemTime;
 use words::safe;
 
-const USAGE: &str = "usage: hard-eng versions [--base <commit>] [--root <dir>] | versions refresh [--root <dir>] | versions move [<name> ...] [--actions] [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng versions [--base <commit>] [--root <dir>] | versions refresh [--root <dir>] | versions move [<name> ...] [--actions] [--root <dir>]";
 const NOT_KNOWN: u8 = 2;
 
 struct Asked {

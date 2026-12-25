@@ -1,7 +1,7 @@
 //! `hard-eng learn`: the record of this branch, an answer on a cause that came again, and a fault that reached the base branch.
 
 use crate::approval::{date, now};
-use crate::cli::WHOLE_USAGE;
+use crate::cli::usage_of;
 use crate::hook::repeat;
 use crate::learn::{Answer, Escaped};
 use crate::learn_store::Book;
@@ -48,9 +48,7 @@ struct Fault<'a> {
 /// Exit 1: a cause that was seen twice has no answer. Exit 2: wrong use, or nothing is known.
 pub(crate) fn command(words: &[&str]) -> ExitCode {
     let Some(Args { root, words }) = parse(words) else {
-        let forms = WHOLE_USAGE.split(" | ");
-        let forms: Vec<_> = forms.filter(|form| form.starts_with("learn")).collect();
-        eprintln!("usage: hard-eng {}", forms.join(" | "));
+        eprintln!("usage: hard-eng {}", usage_of("learn"));
         return ExitCode::from(2);
     };
     let done = match words {
