@@ -300,6 +300,12 @@ impl Project {
     }
 
     /// The `base_branch` field. The file is optional, and here its deploy map is too.
+    /// Whether `verify` opens an app of this project in a browser.
+    pub(crate) fn has_screened_app(&self) -> bool {
+        let screens = self.screens.as_ref();
+        screens.is_some_and(|screens| screens.apps.iter().any(|app| app.none.is_none()))
+    }
+
     pub fn base_branch(root: &Path) -> Result<Option<String>, ProjectError> {
         Ok(Project::optional(root)?.and_then(|project| project.base_branch))
     }

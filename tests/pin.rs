@@ -572,7 +572,7 @@ fn the_written_workflow_is_the_one_that_the_program_reads() -> Tested {
     project.installed()?;
     let text = project.read(WORKFLOW)?;
     assert!(
-        !["@BASE@", "@PACKAGES@", "@SCRIPTS@"]
+        !["@BASE@", "@PACKAGES@", "@SCRIPTS@", "@BROWSER"]
             .iter()
             .any(|left| text.contains(left))
     );
@@ -735,6 +735,62 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
     Ok(())
 }
 
+#[test]
+fn a_machine_without_a_browser_gets_the_pinned_one_when_the_project_names_an_app_with_screens()
+-> Tested {
+    let project = Project::new("pin-browser")?;
+    let flow = |screens: &str| {
+        let settings =
+            format!("{{ \"schema_version\": 1, \"base_branch\": \"develop\"{screens} }}\n");
+        write(&project.root, "hard-eng.json", &settings)?;
+        let out = project.command(PROGRAM).arg("install").output()?;
+        assert!(out.status.success(), "{}", said(&out));
+        project.read(WORKFLOW)
+    };
+    let browser = "chrome-headless-shell";
+    let reason = "{\"app\": \"docs\", \"none\": \"holds no page yet\"}";
+    for screens in [
+        String::new(),
+        format!(", \"screens\": {{\"apps\": [{reason}]}}"),
+    ] {
+        let text = flow(&screens)?;
+        assert!(!text.contains(browser), "{screens}: {text}");
+    }
+    let app = "{\"app\": \"web\", \"words\": [\"--start\", \"bun run start\"]}";
+    let text = flow(&format!(", \"screens\": {{\"apps\": [{reason}, {app}]}}"))?;
+    let step = "        run: .he/hard-eng tools install\n      - name: Install the pinned browser where the machine has none\n        shell: bash\n        run: ";
+    // One in the job that fills the cache, one in the steps that check and verify share.
+    assert_eq!(text.matches(step).count(), 2, "{text}");
+    let caches = |key: &str| {
+        text.matches(&format!("key: {key}-${{{{ runner.os }}}}"))
+            .count()
+    };
+    let own = "hard-eng-screens-${{ runner.environment }}";
+    assert_eq!((caches("hard-eng"), caches(own)), (0, 3), "{text}");
+    let line = text.split(step).nth(1).and_then(|rest| rest.lines().next());
+    let line = line.ok_or("no step")?;
+    let programs = project.dir.join("machine");
+    executable(
+        &project.root.join(LAUNCHER),
+        b"#!/bin/sh\necho \"asked $*\"\n",
+    )?;
+    let run = || {
+        let mut shell = Command::new("/bin/bash");
+        shell.args(["-e", "-c", line]).current_dir(&project.root);
+        shell.env("PATH", &programs).output()
+    };
+    let out = run()?;
+    assert_eq!(said(&out), "asked tools install chrome-headless-shell\n");
+    executable(&programs.join("google-chrome"), b"#!/bin/sh\n")?;
+    let out = run()?;
+    assert!(
+        out.status.success() && !said(&out).contains("asked"),
+        "{}",
+        said(&out)
+    );
+    Ok(())
+}
+
 /// What `check` says about the change since HEAD.
 fn checked(project: &Project) -> Result<(Option<i32>, String), Box<dyn Error>> {
     let out = command::program()?
@@ -761,6 +817,11 @@ fn check_passes_each_form_of_the_workflow_that_install_writes() -> Tested {
                 ("tools/requirements.txt", "attrs==25.4.0\n"),
                 ("tools/one.py", "ONE = 1\n"),
             ],
+        ),
+        (
+            "screens",
+            ", \"screens\": {\"apps\": [{\"app\": \".\", \"words\": [\"--start\", \"bun run start\"]}]}",
+            vec![("package.json", web)],
         ),
         (
             "dart",
