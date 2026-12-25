@@ -16,34 +16,45 @@ const PLAYWRIGHT: [&str; 2] = ["@playwright/test", "playwright"];
 pub(crate) fn run(options: &Options<Tools>) -> Result<Summary, CheckError> {
     let root = &options.root;
     let loaded = work::load(root, &options.base)?;
-    let touched = loaded.pick.packages();
-    let mut touched: BTreeSet<String> = touched.into_iter().map(str::to_owned).collect();
+    let picked = loaded.pick.packages();
+    let picked: BTreeSet<String> = picked.into_iter().map(str::to_owned).collect();
+    let all = graph::packages(root);
+    let mut touched = picked.clone();
     // A package can load what the build of another one makes.
-    let built = graph::with_dependencies(root, &touched).unwrap_or_else(|_| touched.clone());
-    let mut built = built;
+    let mut built = graph::with_dependencies(root, &picked).unwrap_or_else(|_| picked.clone());
+    let mut played = BTreeSet::new();
     // The graph leaves out the top folder of a project with workspaces, and its scripts can start anything.
     if !loaded.changes.is_empty() {
-        touched.insert(ONE_PACKAGE.to_owned());
-        built.insert(ONE_PACKAGE.to_owned());
+        let top = ONE_PACKAGE.to_owned();
+        touched.insert(top.clone());
+        built.insert(top);
+        played.extend(
+            all.iter()
+                .filter(|dir| names_playwright(root, dir))
+                .cloned(),
+        );
     }
-    let mut played = touched.clone();
-    if !loaded.changes.is_empty() {
-        let all = graph::packages(root).into_iter();
-        played.extend(all.filter(|dir| names_playwright(root, dir)));
+    played.extend(touched.iter().cloned());
+    let has_test = |dir: &String| {
+        let mut tests = SCRIPTS.iter().filter(|script| is_test(script));
+        tests.any(|script| has_script(root, dir, script))
+    };
+    // Such a journey opens an app that it does not name.
+    if played.difference(&picked).any(has_test) {
+        built.extend(all);
     }
     let bun = &options.tools.bun.path()?;
     let (mut ran, mut failed) = (Vec::new(), Vec::new());
     let mut has_browsers = false;
     for script in SCRIPTS {
-        let is_test = script.starts_with("test:");
         let from = match script {
             BUILD => &built,
-            _ if is_test => &played,
+            _ if is_test(script) => &played,
             _ => &touched,
         };
         let has = |dir: &&String| has_script(root, dir, script);
         let owners: Vec<&String> = from.iter().filter(has).collect();
-        if is_test
+        if is_test(script)
             && !has_browsers
             && std::env::var_os("CI").is_some()
             && let Some(dir) = owners.iter().find(|dir| {
@@ -116,6 +127,10 @@ fn start(root: &Path, bun: &Path, dir: &str, words: &[&str]) -> Result<bool, Che
         .status()
         .map_err(work::bun_error)?;
     Ok(status.success())
+}
+
+fn is_test(script: &str) -> bool {
+    script.starts_with("test:")
 }
 
 fn has_script(root: &Path, dir: &str, script: &str) -> bool {
