@@ -90,9 +90,9 @@ rules:
       # The name of a field or of a setting is no secret.
       - metavariable-regex:
           metavariable: $NAME
-          regex: (?i)^(?!.*(identifier|name|url|label|title|placeholder|hint|icon|image|path|header|field|screen|event|route)$)
+          regex: (?i)^(?!.*(identifier|name|url|label|title|placeholder|hint|icon|image|path|header|field|screen|event|route|endpoint)$)
       # `accessTokenKey = "com.example.accessToken"` holds the name of a place and no secret.
-      - pattern-not-regex: '(?i)(secret|password|passwd|api_?key|private_?key|access_?token|auth_?token)[a-z_]+\s*(:\s*String\s*)?=\s*"[a-z._/\-]*(secret|passw|token|api[._\-]?key|private[._\-]?key)[a-z._/\-]*"'
+      - pattern-not-regex: '(?i)(password|passwd|access_?token|auth_?token)[a-z_]+\s*(:\s*String\s*)?=\s*"(?=[a-z]*[._/\-])[a-z._/\-]*(passw|token)[a-z._/\-]*"'
       - metavariable-regex:
           metavariable: $VALUE
           regex: '[A-Za-z0-9+/=_.\-]{16,}'
@@ -107,11 +107,12 @@ rules:
       - metavariable-regex:
           metavariable: $KEY
           regex: '(?i)"[^"]*(password|passwd|secret|token|api_?key|private_?key)[^"]*"'
-      # A count, or whether something was shown, is no secret.
+      # A count, a date, or whether something was shown, is no secret.
       - metavariable-regex:
           metavariable: $KEY
-          regex: '"(?!(max|min)([A-Z][a-z]+)*Tokens"|(max|min)(_[a-z]+)*_tokens"|[^"]*(Shown|Seen|Hint|Count|Limit|Enabled|_shown|_seen|_hint|_count|_limit|_enabled)")'
-      # A yes, a no and an empty value hold no secret.
+          regex: '"(?!(max|min)([A-Z][a-z]+)*Tokens"|(max|min)(_[a-z]+)*_tokens"|[^"]*(Shown|Seen|Hint|Count|Limit|Enabled|Date|Expiry|Expires|ExpiresAt|Lifetime|Changed|Updated|_shown|_seen|_hint|_count|_limit|_enabled|_date|_expiry|_expires|_expires_at|_lifetime|_changed|_updated)")'
+      # A yes, a no, an empty value, a number and a date hold no secret.
+      - pattern-not-regex: '\.(set|setValue)\(\s*(\d|Date\()'
       - pattern-not: "UserDefaults.standard.$SET(true, ...)"
       - pattern-not: "UserDefaults.standard.$SET(false, ...)"
       - pattern-not: "UserDefaults.standard.$SET(nil, ...)"
