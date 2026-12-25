@@ -1564,9 +1564,10 @@ So that this ends:
 - A screen that shows the same as at its last look is not asked again, also after a new commit, and a commit of documents only keeps all looks.
 - A second look at a screen answers the open points and gets the declined ones with their reasons. It can name a new point only with the part that changed since the last look.
 - When a screen had three looks and still has a point, the answer says to ask the person.
-- Two screens of one width with the same list of changes, such as a new header on each page, get one look.
+- Two screens of one width on which the same elements changed in the same way, such as a new header on each page, get one look.
+- A page that shows a clock or data of the moment looks different at each start, so each commit asks for its look again. Give the app a fixed time and fixed data for the check.
 
-`decide` refuses with `look-missing` or `look-open`. A yes of the person to the act `merge-without-look`, with the tree of the head commit as its scope, stands in for the look. The looks and pictures are in `looks` of the data folder of this machine, which only its account can open.
+`decide` refuses with `look-missing` or `look-open`. A yes of the person to the act `merge-without-look`, with the tree of the head commit as its scope, stands in for the look, for example when the app cannot run on this machine. The looks and pictures are in `looks` of the data folder of this machine, which only its account can open.
 
 ## Pages that a change owes
 

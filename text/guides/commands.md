@@ -17,7 +17,7 @@ While you work:
 Screens:
 - `hard-eng apps --base <commit> --start <words> -- <program>`: runs a program with base and change side by side.
 - `hard-eng screen --base <address> --head <address> --route <path> --width <pixels>`: captures and measures both.
-- `hard-eng look --base <commit>`: of finished, committed screens: prints a brief with pictures for a separate reader. `--reply <file>` stores the answer, `--decline <point> --reason <text>` closes a wrong point.
+- `hard-eng look --base <commit>`: of finished, committed screens: a brief with pictures for a separate reader. `--reply <file>` stores the answer, `--decline <point> --reason <text>` closes a wrong point.
 - `hard-eng parts <job>`: parts and templates for a job in plain words.
 
 Questions and answers:

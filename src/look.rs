@@ -194,8 +194,9 @@ impl Change {
             if !out.status.success() {
                 eprint!("{}", crate::check::escaped_output(&out.stderr));
                 return Err(fault(format!(
-                    "the screens of {app} are not ready for a look. Next step: repair what stands above, commit it, and then run {} again.",
-                    self.again
+                    "the screens of {app} are not ready for a look. Next step: repair what stands above, commit it, and then run {} again. {}",
+                    self.again,
+                    no_look_here(&self.tree)
                 )));
             }
             if !list.exists() {
@@ -218,6 +219,7 @@ impl Change {
                         && one.name.app == name.app
                         && !picture.moved.is_empty()
                         && one.picture.moved == picture.moved
+                        && one.picture.change == picture.change
                         && one.picture.left_out == 0
                 };
                 let like = screens.iter().find(same).map(|one| one.name.clone());
@@ -241,6 +243,13 @@ impl Change {
             screens,
         })
     }
+}
+
+/// The way on where the app or its browser cannot run.
+fn no_look_here(tree: &str) -> String {
+    format!(
+        "Only when the app cannot run on this machine, show the person why, and ask with hard-eng ask: a question of the kind act, with the act {WITHOUT_LOOK} and the scope {tree}."
+    )
 }
 
 fn parse(words: &[&str]) -> Option<Args> {
@@ -388,7 +397,8 @@ pub(crate) fn unsettled(root: &Path, base: &str, head: &str) -> Result<Option<Re
         return Ok(None);
     }
     let next = format!(
-        "in a working tree of the head commit, run hard-eng look --base {base}, and do what it prints."
+        "in a working tree of the head commit, run hard-eng look --base {base}, and do what it prints. {}",
+        no_look_here(&tree)
     );
     let state = shelf::read(root)?;
     let mut held = state.taken(&tree, &start);

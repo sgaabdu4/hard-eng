@@ -3,8 +3,9 @@ use super::{
     App, Browser, Entry, NotMeasured, Place, Plan, Shown, Taken, Why, asked, browser_path, moved,
     screen_page,
 };
-use crate::screen_moved::{Shapes, changed_ways};
+use crate::screen_moved::{Shapes, changed_ways, changes_text};
 use crate::screen_page::said;
+use crate::tools::sha256_hex;
 use crate::work::{CheckError, io};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -30,6 +31,8 @@ pub(crate) struct Pictured {
     pub text: String,
     /// What is not the same as at the base.
     pub moved: Vec<String>,
+    /// The digest of each changed element with what it showed and shows.
+    pub change: String,
     pub shapes: Shapes,
     /// Each element with its tag and its first words.
     pub names: BTreeMap<String, String>,
@@ -191,6 +194,7 @@ pub(super) fn take(
             look: look.clone(),
             text: new.text,
             names: new.names,
+            change: sha256_hex(changes_text(before.unwrap_or(&Shapes::new()), &shapes).as_bytes()),
             moved: before.map_or_else(Vec::new, |before| moved(before, &shapes)),
             shapes,
             head: new.files,
