@@ -10,7 +10,11 @@ const NEW: &str = "2099-01-01T00:00:00Z";
 const MORE_IGNORED: &str = "dist/\n.cache/\nPods/\nDerivedData/\ntest-results/\nplaywright-report/\n.next/\n.venv/\n.gradle/\n";
 
 /// A repository with these tracked files, and a merged worktree for each branch.
-fn world(name: &str, tracked: &[&str], branches: &[&str]) -> Result<(World, Vec<PathBuf>), Box<dyn Error>> {
+fn world(
+    name: &str,
+    tracked: &[&str],
+    branches: &[&str],
+) -> Result<(World, Vec<PathBuf>), Box<dyn Error>> {
     let world = World::new(name)?;
     for one in tracked {
         world.write(&world.host, one, "{}\n")?;
@@ -42,6 +46,7 @@ fn keeps(world: &World, tree: &Path, file: &str, named: &str) -> Tested {
     let out = world.tidy_from(&world.main, &["--dry-run"])?;
     out.kept(tree, named)?;
     out.kept(tree, "copy what you need")?;
+    out.kept(tree, "delete by hand what is not needed")?;
     Ok(fs::remove_file(tree.join(file))?)
 }
 
@@ -68,7 +73,12 @@ fn an_ordinary_folder_name_counts_only_beside_a_file_of_its_tool() -> Tested {
         return Err("not two worktrees".into());
     };
     for (at, (word, _)) in cases.iter().enumerate() {
-        keeps(&world, bare, &format!("{word}/own.txt"), &format!("{word}/own.txt"))?;
+        keeps(
+            &world,
+            bare,
+            &format!("{word}/own.txt"),
+            &format!("{word}/own.txt"),
+        )?;
         world.write(tooled, &format!("with{at}/{word}/made.o"), "made\n")?;
     }
     world.tidy()?.gone(tooled)?;
@@ -114,8 +124,19 @@ fn data_and_a_file_of_a_person_in_a_tool_folder_keep_the_worktree() -> Tested {
         world.write(tree, "web/build/deep/made.o", "made\n")?;
         keeps(&world, tree, &file, &file)?;
     }
-    keeps(&world, tree, "web/build/App.dSYM/Contents/Info.plist", "web/build/App.dSYM")?;
-    keeps(&world, tree, "web/.next/uploads/u.png", "web/.next/uploads/u.png")?;
+    keeps(
+        &world,
+        tree,
+        "web/build/App.dSYM/Contents/Info.plist",
+        "web/build/App.dSYM",
+    )?;
+    fs::remove_dir_all(tree.join("web/build/App.dSYM"))?;
+    keeps(
+        &world,
+        tree,
+        "web/.next/uploads/u.png",
+        "web/.next/uploads/u.png",
+    )?;
     // The good twins.
     for name in [
         "web/build/.env.example",
@@ -136,7 +157,12 @@ fn installed_packages_are_asked_at_their_top_only() -> Tested {
     let (world, trees) = world("tidy-safe-packages", &["Podfile"], &["installed"])?;
     let tree = trees.first().ok_or("no worktree")?;
     for folder in ["node_modules", ".venv", "Pods", ".dart_tool", ".gradle"] {
-        for name in ["pkg/cacert.pem", "pkg/test.key", "pkg/sample.db", "pkg/.env"] {
+        for name in [
+            "pkg/cacert.pem",
+            "pkg/test.key",
+            "pkg/sample.db",
+            "pkg/.env",
+        ] {
             world.write(tree, &format!("{folder}/{name}"), "of a package\n")?;
         }
     }
@@ -156,7 +182,11 @@ fn installed_packages_are_asked_at_their_top_only() -> Tested {
 
 #[test]
 fn what_the_main_checkout_has_is_not_lost_and_what_is_not_read_is_kept() -> Tested {
-    let (world, trees) = world("tidy-safe-copy", &["package.json"], &["copy", "shut", "many"])?;
+    let (world, trees) = world(
+        "tidy-safe-copy",
+        &["package.json"],
+        &["copy", "shut", "many"],
+    )?;
     let [copy, shut, many] = &trees[..] else {
         return Err("not three worktrees".into());
     };
@@ -169,7 +199,8 @@ fn what_the_main_checkout_has_is_not_lost_and_what_is_not_read_is_kept() -> Test
     for name in ["a.db", "b.db", "c.db", "d.db"] {
         world.write(many, &format!("build/{name}"), "only here\n")?;
     }
-    let mode = |mode| fs::set_permissions(shut.join("build/shut"), fs::Permissions::from_mode(mode));
+    let mode =
+        |mode| fs::set_permissions(shut.join("build/shut"), fs::Permissions::from_mode(mode));
     mode(0o000)?;
     let out = world.tidy();
     mode(0o755)?;
@@ -184,7 +215,11 @@ fn what_the_main_checkout_has_is_not_lost_and_what_is_not_read_is_kept() -> Test
 
 #[test]
 fn a_script_that_is_older_than_the_build_or_stands_alone_keeps_the_worktree() -> Tested {
-    let (world, trees) = world("tidy-safe-scripts", &["package.json"], &["older", "alone", "made"])?;
+    let (world, trees) = world(
+        "tidy-safe-scripts",
+        &["package.json"],
+        &["older", "alone", "made"],
+    )?;
     let [older, alone, made] = &trees[..] else {
         return Err("not three worktrees".into());
     };
@@ -223,11 +258,17 @@ fn a_docker_server_of_another_machine_is_not_asked() -> Tested {
         out.kept(done, "DOCKER_HOST")?;
     }
     assert!(
-        world.calls().iter().all(|call| call.starts_with("context inspect ")),
+        world
+            .calls()
+            .iter()
+            .all(|call| call.starts_with("context inspect ")),
         "{:?}",
         world.calls()
     );
-    fs::write(world.docker.join("endpoint"), "unix:///run/user/1/docker.sock\n")?;
+    fs::write(
+        world.docker.join("endpoint"),
+        "unix:///run/user/1/docker.sock\n",
+    )?;
     world.tidy()?.gone(done)?;
     assert!(world.calls().contains(&"rm c1".to_owned()));
     Ok(())

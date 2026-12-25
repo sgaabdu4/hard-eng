@@ -4,6 +4,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::tidy_doubt::{self, INSTALLED};
 use crate::tidy_git;
 
 /// Folders that a tool makes again. A name that a person can give to own work is not here.
@@ -81,20 +82,17 @@ impl Places<'_> {
             found.push(name.to_owned());
             return;
         };
-        if is_made(name, kind.is_dir(), sources) {
-            return;
+        let has_tool = |folder: &Path| tidy_doubt::has_its_tool(self.tree, folder);
+        match is_made(name, kind.is_dir(), sources, &has_tool) {
+            Some(Made::File) => return,
+            Some(Made::Below(folder)) => return self.look_for_own(&folder, name, found),
+            None => {}
         }
         if kind.is_dir() {
-            let Ok(entries) = fs::read_dir(&path).and_then(Iterator::collect::<Result<Vec<_>, _>>)
-            else {
+            let Some(names) = inside(&path, name) else {
                 found.push(name.to_owned());
                 return;
             };
-            let mut names: Vec<PathBuf> = entries
-                .iter()
-                .map(|one| name.join(one.file_name()))
-                .collect();
-            names.sort();
             for inner in names {
                 self.look(&inner, sources, found);
             }
@@ -107,6 +105,58 @@ impl Places<'_> {
         };
         if !is_kept {
             found.push(name.to_owned());
+        }
+    }
+
+    /// What of `name`, in the tool folder `folder`, can be a file of a person.
+    fn look_for_own(&self, folder: &Path, name: &Path, found: &mut Vec<PathBuf>) {
+        for script in tidy_doubt::hand_scripts(self.tree, folder) {
+            if script.starts_with(name) {
+                self.keep(&script, found);
+            }
+        }
+        let installed = name
+            .ancestors()
+            .find(|one| is_installed(one) && one.starts_with(folder));
+        match installed {
+            Some(top) if top != name && name.parent() != Some(top) => {}
+            _ => self.walk(name, found),
+        }
+    }
+
+    fn keep(&self, name: &Path, found: &mut Vec<PathBuf>) {
+        let is_new = found.len() < NAMED && !found.iter().any(|one| one == name);
+        if is_new && !self.is_in_main(name) {
+            found.push(name.to_owned());
+        }
+    }
+
+    /// No link is followed, and what is not read is kept.
+    fn walk(&self, name: &Path, found: &mut Vec<PathBuf>) {
+        if found.len() >= NAMED {
+            return;
+        }
+        let path = self.tree.join(name);
+        let Ok(kind) = fs::symlink_metadata(&path).map(|one| one.file_type()) else {
+            found.push(name.to_owned());
+            return;
+        };
+        let is_symbols = name
+            .extension()
+            .is_some_and(|end| end.eq_ignore_ascii_case("dsym"));
+        if kind.is_dir() && !is_symbols {
+            let Some(mut names) = inside(&path, name) else {
+                found.push(name.to_owned());
+                return;
+            };
+            if is_installed(name) {
+                names.retain(|one| !self.tree.join(one).is_dir());
+            }
+            for inner in names {
+                self.walk(&inner, found);
+            }
+        } else if !kind.is_symlink() && tidy_doubt::is_personal(name) {
+            self.keep(name, found);
         }
     }
 
@@ -154,22 +204,58 @@ fn source_folders(tracked: &[PathBuf]) -> HashSet<PathBuf> {
         .collect()
 }
 
-fn is_made(name: &Path, is_folder: bool, sources: &HashSet<PathBuf>) -> bool {
-    let is_tool_folder = |folder: &Path| {
+/// The names of the folder, in order. None when it is not read.
+fn inside(path: &Path, name: &Path) -> Option<Vec<PathBuf>> {
+    let entries = fs::read_dir(path)
+        .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+        .ok()?;
+    let mut names: Vec<PathBuf> = entries
+        .iter()
+        .map(|one| name.join(one.file_name()))
+        .collect();
+    names.sort();
+    Some(names)
+}
+
+fn is_installed(folder: &Path) -> bool {
+    let last = folder.file_name().and_then(OsStr::to_str);
+    last.is_some_and(|one| INSTALLED.contains(&one))
+}
+
+#[derive(Debug, PartialEq)]
+enum Made {
+    /// A file that its name alone gives away.
+    File,
+    /// In or at this folder of a tool, the outermost one.
+    Below(PathBuf),
+}
+
+fn is_made(
+    name: &Path,
+    is_folder: bool,
+    sources: &HashSet<PathBuf>,
+    has_tool: &dyn Fn(&Path) -> bool,
+) -> Option<Made> {
+    let is_tool_folder = |folder: &&Path| {
         let last = folder.file_name().and_then(OsStr::to_str);
         last.is_some_and(|one| FOLDERS.contains(&one) || OTHER_FOLDERS.contains(&one))
-            && !sources.contains(folder)
+            && !sources.contains(*folder)
+            && has_tool(folder)
     };
-    if name.ancestors().skip(1).any(is_tool_folder) {
-        return true;
-    }
-    if is_folder {
-        return is_tool_folder(name);
+    let outer = name
+        .ancestors()
+        .skip(usize::from(!is_folder))
+        .filter(is_tool_folder)
+        .last();
+    if let Some(folder) = outer {
+        return Some(Made::Below(folder.to_owned()));
     }
     let last = name.file_name().and_then(OsStr::to_str);
-    last.is_some_and(|last| {
-        FILES.contains(&last) || ENDINGS.iter().any(|ending| last.ends_with(ending))
-    })
+    let is_file = !is_folder
+        && last.is_some_and(|last| {
+            FILES.contains(&last) || ENDINGS.iter().any(|ending| last.ends_with(ending))
+        });
+    is_file.then_some(Made::File)
 }
 
 #[test]
@@ -194,7 +280,7 @@ fn a_tool_folder_name_counts_for_folders_without_own_files_only() {
         ("scripts/build/node_modules/a", false, true),
         ("dist/app.js", false, true),
     ] {
-        let found = is_made(Path::new(name), is_folder, &sources);
+        let found = is_made(Path::new(name), is_folder, &sources, &|_| true).is_some();
         assert_eq!(found, wanted, "{name}");
     }
 }

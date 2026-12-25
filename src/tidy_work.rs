@@ -146,7 +146,7 @@ fn checkout(places: &Places<'_>, prefix: &Path) -> Result<(), Why> {
                 "it holds ignored files that only it has: {}",
                 names(prefix, &lost)
             ),
-            "copy what you need to the main checkout and delete the rest",
+            "copy what you need to the main checkout, and delete by hand what is not needed",
         ))
     }
 }

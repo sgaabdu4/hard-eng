@@ -3,6 +3,7 @@ use crate::plain::one_line;
 use crate::tidy_compose;
 use crate::tidy_git::Tree;
 use crate::tidy_name::Names;
+use crate::tidy_work::{Why, why};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::io::Read;
@@ -36,6 +37,13 @@ struct Settings {
 
 #[derive(Default, Deserialize)]
 #[serde(rename_all = "PascalCase")]
+struct Host {
+    #[serde(default)]
+    auto_remove: bool,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
 struct Mount {
     r#type: String,
     #[serde(default)]
@@ -48,6 +56,8 @@ struct Container {
     id: String,
     image: String,
     config: Settings,
+    #[serde(default)]
+    host_config: Host,
     #[serde(default)]
     mounts: Vec<Mount>,
 }
@@ -62,6 +72,18 @@ impl Container {
             let folder = Path::new(folder);
             folder == tree || folder.canonicalize().is_ok_and(|real| real == tree)
         })
+    }
+
+    /// Volumes with no name of their own, which Docker made for this container.
+    fn unnamed(&self) -> impl Iterator<Item = &str> {
+        self.mounts
+            .iter()
+            .filter(|mount| {
+                mount.r#type == "volume"
+                    && mount.name.len() == 64
+                    && mount.name.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .map(|mount| mount.name.as_str())
     }
 
     fn no_file_names_it(&self, tree: &Path) -> Result<(), String> {
@@ -98,11 +120,14 @@ struct Left {
 pub(crate) struct Stacks {
     projects: Vec<String>,
     containers: Vec<String>,
+    /// No volume is deleted. These are of this worktree alone, as far as names tell.
     volumes: Vec<String>,
     networks: Vec<String>,
     older: Vec<String>,
     shared: Vec<String>,
     left: Vec<Left>,
+    /// Why the worktree stays, when stopping a container would delete data.
+    pub(crate) refused: Option<Why>,
     /// Each container that Docker has, with its image.
     pub(crate) images: BTreeMap<String, String>,
 }
@@ -116,6 +141,23 @@ impl Stacks {
         &self.containers
     }
 
+    /// Each volume of the removed containers, with the command that removes it.
+    pub(crate) fn volumes_that_stay(&self) -> Vec<String> {
+        let mine = [
+            ("tidy deletes no volume", &self.volumes),
+            ("they are older than the worktree", &self.older),
+        ];
+        let others = self
+            .left
+            .iter()
+            .map(|left| (left.why.as_str(), &left.volumes));
+        mine.into_iter()
+            .chain(others)
+            .filter(|(_, names)| !names.is_empty())
+            .map(|(why, names)| stay("volume", why, names, "nothing needs their data"))
+            .collect()
+    }
+
     pub(crate) fn told(&self) -> Vec<String> {
         let mut told = Vec::new();
         let count = |all: &[String], one: &str| {
@@ -124,29 +166,21 @@ impl Stacks {
         };
         if !self.projects.is_empty() {
             told.push(format!(
-                "of the compose project {}, {}, {} and {} are removed",
+                "of the compose project {}, {} and {} are removed",
                 self.projects.join(", "),
                 count(&self.containers, "container"),
-                count(&self.volumes, "volume"),
                 count(&self.networks, "network"),
             ));
         }
-        if !self.older.is_empty() {
-            told.push(format!(
-                "these volumes stay, because they are older than the worktree: {}",
-                self.older.join(", ")
-            ));
-        }
+        told.extend(self.volumes_that_stay());
         for left in &self.left {
-            for (kind, names) in [("volume", &left.volumes), ("network", &left.networks)] {
-                if !names.is_empty() {
-                    told.push(format!(
-                        "these {kind}s stay, because {}: {}. Next step: `docker {kind} rm {}` removes them when no checkout needs them",
-                        left.why,
-                        names.join(", "),
-                        names.join(" "),
-                    ));
-                }
+            if !left.networks.is_empty() {
+                told.push(stay(
+                    "network",
+                    &left.why,
+                    &left.networks,
+                    "no checkout needs them",
+                ));
             }
         }
         for project in &self.shared {
@@ -156,6 +190,14 @@ impl Stacks {
         }
         told
     }
+}
+
+fn stay(kind: &str, why: &str, names: &[String], when: &str) -> String {
+    format!(
+        "these {kind}s stay, because {why}: {}. Next step: `docker {kind} rm {}` removes them when {when}",
+        names.join(", "),
+        names.join(" "),
+    )
 }
 
 impl Docker {
@@ -267,6 +309,33 @@ impl Docker {
             .map_err(|error| format!("what docker {} printed cannot be read: {error}", what[0]))
     }
 
+    /// Refuses a server of another machine. Equal folders there are not this worktree, and the
+    /// question reads only the settings of this machine.
+    pub(crate) fn refuse_elsewhere(&self) -> Result<(), Why> {
+        const HOST: [&str; 4] = [
+            "context",
+            "inspect",
+            "--format",
+            "{{.Endpoints.docker.Host}}",
+        ];
+        let told = self.lines(&HOST).map_err(|problem| {
+            why(
+                format!("it is not known which server docker asks: {problem}"),
+                "repair that, then run `hard-eng tidy` again",
+            )
+        })?;
+        if matches!(told.as_slice(), [one] if one.starts_with("unix://")) {
+            return Ok(());
+        }
+        Err(why(
+            format!(
+                "the Docker server {} is not on this machine, so it is not asked",
+                one_line(&told.join(" "))
+            ),
+            "set DOCKER_HOST or `docker context use` to the server of this machine and run `hard-eng tidy` again, or run `git worktree remove` when no container works in it",
+        ))
+    }
+
     /// Asks only. `made` is when the worktree was made, in seconds since 1970.
     pub(crate) fn stacks(&self, tree: &Path, made: i64) -> Result<Stacks, String> {
         let ids = self.lines(&["ps", "--all", "--quiet", "--no-trunc"])?;
@@ -329,14 +398,21 @@ impl Docker {
             }
             for one in containers {
                 stacks.containers.push(one.id.clone());
-                let unnamed = |mount: &&Mount| {
-                    mount.r#type == "volume"
-                        && mount.name.len() == 64
-                        && mount.name.bytes().all(|byte| byte.is_ascii_hexdigit())
-                };
+                // Docker deletes the unnamed volumes of a container that removes itself.
+                if one.host_config.auto_remove && one.unnamed().next().is_some() {
+                    stacks.refused = Some(why(
+                        format!(
+                            "a container of the compose project {project} removes itself with its volumes when it stops"
+                        ),
+                        format!(
+                            "copy what you need from it, stop it with `docker stop {}`, then run `hard-eng tidy` again",
+                            one.id
+                        ),
+                    ));
+                }
                 // No other checkout can name an unnamed volume of its own container.
-                for mount in one.mounts.iter().filter(unnamed) {
-                    volumes.insert(mount.name.clone(), None);
+                for name in one.unnamed() {
+                    volumes.insert(name.to_owned(), None);
                 }
             }
         }
@@ -367,7 +443,6 @@ impl Docker {
         for (verbs, names) in [
             (&["stop"][..], &stacks.containers),
             (&["rm"], &stacks.containers),
-            (&["volume", "rm"], &stacks.volumes),
             (&["network", "rm"], &stacks.networks),
         ] {
             if !names.is_empty() {

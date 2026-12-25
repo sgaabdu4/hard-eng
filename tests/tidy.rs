@@ -217,7 +217,7 @@ fn an_ignored_file_goes_only_when_a_tool_makes_it_again_or_the_main_checkout_has
     for name in ["Cargo.toml", "package.json", "packages/x/package.json"] {
         world.write(&world.host, name, "{}\n")?;
     }
-    world.commit(&world.host, "tools.txt", "tools\n")?;
+    world.commit(&world.host, "tool-files.txt", "tools\n")?;
     world.push_host()?;
     world.fetch()?;
     let tools = world.merged("tools")?;

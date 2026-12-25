@@ -187,6 +187,7 @@ pub mod test_rules;
 mod tidy;
 mod tidy_compose;
 mod tidy_docker;
+mod tidy_doubt;
 mod tidy_git;
 mod tidy_ignored;
 mod tidy_live;

@@ -364,11 +364,22 @@ enum Fate {
 struct Run {
     repository: Repository,
     docker: Option<Docker>,
-    /// Why Docker did not answer. It is asked one time in a run.
-    silent: Option<String>,
+    /// Why Docker is not used. That is found one time in a run.
+    silent: Option<Why>,
     is_dry: bool,
     images: BTreeMap<String, String>,
     gone: BTreeSet<String>,
+}
+
+/// A worktree that stays after its containers went still says which volumes are left.
+fn with_volumes(mut fate: Fate, stacks: &Stacks) -> Fate {
+    if let Fate::Kept(kept) | Fate::Failed(kept) = &mut fate {
+        for line in stacks.volumes_that_stay() {
+            kept.what.push_str("; ");
+            kept.what.push_str(&line);
+        }
+    }
+    fate
 }
 
 fn made_at(admin: &Path) -> Result<i64, Why> {
@@ -385,14 +396,18 @@ impl Run {
             return Ok(Stacks::default());
         };
         let made = made_at(&done.admin)?;
-        let answer = match &self.silent {
-            Some(problem) => Err(problem.clone()),
-            None => docker.stacks(&done.path, made),
-        };
-        let stacks = answer.map_err(|problem| {
-            self.silent = Some(problem.clone());
-            why(problem, "start Docker, then run `hard-eng tidy` again")
-        })?;
+        if let Some(silent) = &self.silent {
+            return Err(silent.clone());
+        }
+        let answer = docker.refuse_elsewhere().and_then(|()| {
+            docker
+                .stacks(&done.path, made)
+                .map_err(|problem| why(problem, "start Docker, then run `hard-eng tidy` again"))
+        });
+        let stacks = answer.inspect_err(|silent| self.silent = Some(silent.clone()))?;
+        if let Some(refused) = stacks.refused {
+            return Err(refused);
+        }
         self.images.extend(stacks.images.clone());
         Ok(stacks)
     }
@@ -439,14 +454,17 @@ impl Run {
             && !stacks.is_empty()
         {
             docker.remove(stacks).map_err(|problem| {
-                failed(problem, "repair that, then run `hard-eng tidy` again")
+                with_volumes(
+                    failed(problem, "repair that, then run `hard-eng tidy` again"),
+                    stacks,
+                )
             })?;
         }
         let done = self.repository.look_again(tree).map_err(|mut kept| {
             if !stacks.is_empty() {
                 kept.what.push_str("; its containers are already removed");
             }
-            Fate::Kept(kept)
+            with_volumes(Fate::Kept(kept), stacks)
         })?;
         let emptied = tidy_work::empty_submodules(&done.path, &done.admin)
             .map_err(|problem| failed(problem, "repair that, then run `hard-eng tidy` again"))?;
@@ -595,6 +613,13 @@ fn after_merge_with(table: &Path, folder: &Path, head: &str, base: &str) -> Opti
         main: checkout.as_deref(),
         linked: &canonical,
     };
+    if let Err(mounted) = tidy_mount::refuse_mount(table, &top) {
+        line.push_str(&format!(
+            " It stays while {}. Next step: {}.",
+            mounted.what, mounted.next
+        ));
+        return Some(line);
+    }
     match tidy_work::lost_ignored(&places) {
         Ok(lost) if lost.is_empty() => {}
         Ok(lost) => line.push_str(&format!(
