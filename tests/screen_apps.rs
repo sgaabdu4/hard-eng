@@ -1606,7 +1606,7 @@ fn the_review_and_the_look_are_both_read_before_the_first_repair() -> Tested {
     // The repair comes too early: the screens of this change were never looked at.
     project.commit(&[("a.html", &row("Save Send Copy Print"))])?;
     let early = project.command(&["review", "--base", &base])?;
-    early.says(1, &[], &["had no look yet", &look]);
+    early.says(1, &[], &["still need a look", &look]);
     let brief = project.look(&base, &[])?;
     let shows = "Your order for the week";
     let told = project.reads(&base, &brief, shows, CROWDED)?;
@@ -1614,6 +1614,26 @@ fn the_review_and_the_look_are_both_read_before_the_first_repair() -> Tested {
     assert!(!told.out.contains("repair nothing yet"), "{}", told.out);
     let next = project.command(&["review", "--base", &base])?;
     next.says(0, &["Review brief: round 2 of "], &[]);
+    Ok(())
+}
+
+/// A base is mostly typed as the name of a branch, and the told commands keep that name.
+#[test]
+fn a_base_that_is_a_branch_name_asks_for_the_look_and_then_lets_the_review_start() -> Tested {
+    let project = Project::plain("sa-name")?;
+    project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    git(&project.root, &["branch", "trunk"])?;
+    project.commit(&[("a.html", &page("", "<p>Your order for the week</p>"))])?;
+    let look = "hard-eng look --base trunk";
+    let told = review(&project, "trunk", WRONG)?;
+    told.says(1, &["repair nothing yet", look], &[]);
+    project.commit(&[("a.html", &page("", "<p>Your order for today</p>"))])?;
+    let next = || project.command(&["review", "--base", "trunk"]);
+    next()?.says(1, &[], &["still need a look", look]);
+    project
+        .look("trunk", &[])?
+        .says(0, &["1 screen of HEAD"], &[]);
+    next()?.says(0, &["Review brief: round 2 of "], &[]);
     Ok(())
 }
 
@@ -1642,7 +1662,7 @@ fn a_look_with_points_names_the_review_that_is_still_owed() -> Tested {
     project.commit(&[("a.html", &row("Save"))])?;
     project
         .look(&base, &[])?
-        .says(1, &[], &["had no review yet", &step]);
+        .says(1, &[], &["still needs a review", &step]);
     // The brief is printed, so a reader that cannot answer does not lock the look.
     project.command(&["review", "--base", &base])?;
     project
@@ -1664,7 +1684,7 @@ fn a_look_that_was_tried_and_could_not_be_taken_lets_the_next_review_start() -> 
     ])?;
     project
         .command(&["review", "--base", &base])?
-        .says(1, &[], &["had no look yet"]);
+        .says(1, &[], &["still need a look"]);
     project
         .look(&base, &[])?
         .says(1, &[], &["are not ready for a look"]);
