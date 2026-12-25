@@ -18,14 +18,17 @@ header, main {{ display: block; padding: 16px }} .bone {{ height: 20px; margin: 
     )
 }
 
-/// An app with one document for each route, and the list of rows for each address that ends in `.json`.
+/// An app with one document for each route, and the list of rows for each address that ends in `.json`, `.wasm` or `.ttf`.
 /// An address that starts with `/slow` answers late.
 pub fn app(pages: Vec<(&'static str, String)>) -> Result<String, std::io::Error> {
     serve(move |path| {
         if path.starts_with("/slow") {
             std::thread::sleep(Duration::from_millis(1800));
         }
-        if path.ends_with(".json") {
+        if [".json", ".wasm", ".ttf"]
+            .iter()
+            .any(|end| path.ends_with(end))
+        {
             return Reply::ok(ROWS);
         }
         let found = pages.iter().find(|(route, _)| *route == path);
