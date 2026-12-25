@@ -221,3 +221,54 @@ fn only_a_part_that_is_a_dialog_or_a_frame_stands_for_one() -> Fine {
     assert_eq!(ran.found(), told, "{}", ran.said);
     Ok(())
 }
+
+#[test]
+fn a_helper_of_the_tests_an_example_and_a_written_file_are_no_page() -> Fine {
+    let folders = json!({ "library": [UI, "app/lib/ui"] });
+    let files = [
+        ("packages/shared/src/ui/dialog.tsx", DIALOG),
+        ("app/lib/ui/app_scaffold.dart", FRAME),
+    ];
+    let repo = based("design-own-aside", &folders, &files)?;
+    let page = FRAME.replace("AppScaffold", "Page");
+    let drawn = view("    <div role=\"dialog\">a</div>\n");
+    for path in [
+        "app/test/helpers/pump_app.dart",
+        "app/integration_test/robots/page.dart",
+        "app/example/lib/main.dart",
+        "app/widgetbook/lib/main.dart",
+        "app/lib/screens/page.g.dart",
+        "app/lib/screens/page.freezed.dart",
+    ] {
+        put(&repo, path, &page)?;
+    }
+    for path in [
+        "packages/app-one/test/helpers/render.tsx",
+        "packages/app-one/e2e/robot.tsx",
+        "e2e/app/robot.tsx",
+        "packages/app-one/src/__fixtures__/page.tsx",
+    ] {
+        put(&repo, path, &drawn)?;
+    }
+    let ran = check(&repo)?;
+    assert_eq!(ran.found(), Vec::<String>::new(), "{}", ran.said);
+
+    // Below the folder of the source, such a name is the name of a page.
+    let pages = ["app/lib/example/page.dart", "app/lib/test/page.dart"];
+    for path in pages {
+        put(&repo, path, &page)?;
+    }
+    let views = [
+        "packages/app-one/app/test/page.tsx",
+        "packages/app-one/example/view.tsx",
+        "packages/app-one/src/app/e2e/view.tsx",
+    ];
+    for path in views {
+        put(&repo, path, &drawn)?;
+    }
+    let ran = check(&repo)?;
+    let mut wanted = pages.map(|path| format!("{path}:3 own-frame")).to_vec();
+    wanted.extend(views.map(|path| format!("{path}:3 own-dialog")));
+    assert_eq!(ran.found(), wanted, "{}", ran.said);
+    Ok(())
+}
