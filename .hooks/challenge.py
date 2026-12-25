@@ -26,6 +26,7 @@ from plans import default_branch_point
 from process_group import run_in_group
 
 TIMEOUT_SECONDS = 1800
+ANY_AGENT = "any agent"
 VERDICTS = {"VERDICT: clean": "clean", "VERDICT: findings": "findings"}
 TASK = (
     "Adversarially review {target}. "
@@ -392,9 +393,9 @@ def earlier_reviews(
     common: Path | None = None,
     *,
     join: str = "",
-    include_once: bool = False,
+    own: str = "",
 ) -> list[tuple[str, str, str]]:
-    """(commit, reviewer, text) of each completed review since this branch was made, newest first."""
+    """(commit, reviewer, text) of each completed review since this branch was made, newest first; one that counts for its run only needs `own` to name its reviewer, or to be `ANY_AGENT`."""
     from challenge_tree import JOIN_COVER, related_join_review
 
     common = common or common_dir(root)
@@ -417,7 +418,7 @@ def earlier_reviews(
                 not record["outcome"].startswith("not done")
                 and text.is_file()
                 and record["output"] not in seen
-                and (include_once or not record.get("once"))
+                and (not record.get("once") or own in (ANY_AGENT, record["reviewer"]))
                 and (
                     related_join_review(root, revision, join, commit, covered)
                     if join
@@ -481,7 +482,10 @@ def prompt_for(
     revision: str,
     common: Path | None = None,
     branch: str | None = None,
+    *,
+    own: str = "",
 ) -> str:
+    """The task of one round; `own` names the working agent when a session of it reviews, which also gets the earlier reviews by that agent that count for their run only."""
     from challenge_bundle import (
         BUNDLE_INTRO,
         HISTORY,
@@ -506,9 +510,8 @@ def prompt_for(
         point = review_tree(branch) or point
     tree = review_tree(branch)
     inherited = inherited_tips(branch) if tree else None
-    reviews = earlier_reviews(
-        root, revision, common, join=branch if tree and branch else ""
-    )
+    join = branch if tree and branch else ""
+    reviews = earlier_reviews(root, revision, common, join=join, own=own)
     texts = changed_plan_texts(root, tree or branch or point, revision)
     declined = [*declined_in(texts), *decided_in(texts)]
     closing, patches, listed = closing_scope(root, reviews, revision, branch)
@@ -568,20 +571,14 @@ def prompt_for(
         )
     elif bundle:
         prompt += BUNDLE_INTRO.format(nonce=nonce, fence=fence, block=bundle)
-    print(
-        f"Earlier reviews passed: {kept}; plan decisions passed: {decided}; "
-        f"focus starts at {last[:12]}"
+    from challenge_memory import say_passed, whole_reason
+
+    say_passed(
+        (kept, len(reviews), decided, len(declined)),
+        last,
+        whole,
+        whole_reason(root, reviews, (revision, point, join), common),
     )
-    if kept < len(reviews) or decided < len(declined) or not whole:
-        newest = (
-            ""
-            if whole
-            else "; the newest review was cut, so the focus is the whole change"
-        )
-        print(
-            f"Cut for size: {len(reviews) - kept} older reviews, "
-            f"{len(declined) - decided} older decisions{newest}"
-        )
     return prompt
 
 
@@ -592,6 +589,8 @@ def review(
     revision: str,
     common: Path | None = None,
     branch: str | None = None,
+    *,
+    own: str = "",
 ) -> tuple[str, str, list[str]]:
     """Run the reviewer and return its outcome, output and any closing points."""
     point = base or branch or default_branch_point(root)
@@ -607,7 +606,7 @@ def review(
             "",
             [],
         )
-    prompt = prompt_for(root, point, revision, common, branch)
+    prompt = prompt_for(root, point, revision, common, branch, own=own)
     argv = command(reviewer, prompt, root)
     if problem := too_long(reviewer, max(argv, key=len)):
         return problem, "", []
@@ -651,7 +650,13 @@ def review(
         reason = quiet.reason() or failure_text(result.stdout, result.stderr)
         return f"not done: {reviewer} exited {result.returncode}: {reason}", "", []
     outcome, closing = checked_verdict(
-        root, reviewer, (revision, branch), CUT_MARK in prompt, result.stdout, common
+        root,
+        reviewer,
+        (revision, branch),
+        CUT_MARK in prompt,
+        result.stdout,
+        common,
+        own=own,
     )
     return outcome, result.stdout, closing
 
@@ -728,10 +733,11 @@ def challenge(root: Path, base: str | None, host: str | None) -> int:
     else:
         reasons: list[str] = []
         outcome, output = "", ""
+        span = (start, revision, common, covers)
         for candidate in candidates:
             reviewer = candidate
             outcome, output, closing = review(
-                root, candidate, start, revision, common, covers
+                root, candidate, *span, own=current if candidate == current else ""
             )
             if not unavailable(outcome, candidate):
                 if candidate == current:
@@ -817,6 +823,8 @@ def save(
         record["closing"] = "yes"
     history = None
     if outcome == "findings":
+        from challenge_memory import fix_history
+
         history = fix_history(root, revision, covers)
         last = history[0][0] if history else ""
         record["origins"] = finding_origins(root, reviewed, last, result[1])
@@ -853,6 +861,7 @@ def say_fix(
     if outcome != "findings":
         return 0 if outcome == "clean" else 1
     from challenge_label import OLD_RECORD, repair_advice
+    from challenge_memory import fix_history
 
     if earlier is None:
         earlier = fix_history(root, revision, str(record.get("covers") or ""))
@@ -873,17 +882,6 @@ def blocking_files(root: Path, lines: list[tuple[str, str, bool]]) -> set[str]:
     return {
         undotted(root, place).rpartition(":")[0] for place, _, blocks in lines if blocks
     }
-
-
-def fix_history(
-    root: Path, revision: str, covers: str | None
-) -> list[tuple[str, str, str]]:
-    from challenge_tree import conflicted_join, review_tree
-
-    join = (covers or "") if review_tree(covers) else ""
-    return earlier_reviews(
-        root, revision, join=join, include_once=conflicted_join(covers)
-    )
 
 
 def undotted(root: Path, place: str) -> str:
