@@ -127,6 +127,8 @@ pub(super) struct Old {
     /// The other files with the lines that still name it.
     named: Vec<String>,
     commands: Vec<String>,
+    /// The commands with a list of allowed licences, whole.
+    licences: Vec<String>,
     checks: Vec<String>,
     revision: Option<String>,
     top: PathBuf,
@@ -344,7 +346,9 @@ impl Old {
                     let rest = command.strip_prefix(start);
                     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
                 });
-                if !command.is_empty() && !is_common && !command.contains(OLDER) {
+                if is_common && checks_licences(&command) {
+                    self.licences.push(format!("{folder}: {command}"));
+                } else if !command.is_empty() && !is_common && !command.contains(OLDER) {
                     self.commands.push(format!("{folder}: {}", short(&command)));
                 }
             }
@@ -524,6 +528,12 @@ impl Old {
                 listed(&left)
             ));
         }
+        if !self.licences.is_empty() {
+            said.push_str(&format!(
+                "\nThis version checks no licences of packages, so nothing does the work of these commands any more. Next step: when you need the check, run each one in a workflow of your own:{}",
+                listed(&self.licences)
+            ));
+        }
         if !self.commands.is_empty() {
             said.push_str(&format!(
                 "\nThe older version ran these commands of the project. See that something still runs each one that you need:{}",
@@ -538,6 +548,17 @@ impl Old {
         }
         said
     }
+}
+
+/// The job `packages` looks for known holes only, and no job reads a list of licences.
+fn checks_licences(command: &str) -> bool {
+    let mut words = command.split(' ');
+    words.next() == Some("osv-scanner")
+        && words.any(|word| {
+            let name = word.split('=').next().unwrap_or(word);
+            matches!(name, "--licenses" | "-licenses")
+                || name.starts_with("--experimental-licenses")
+        })
 }
 
 fn refuse_open_work(root: &Path) -> Result<(), InstallError> {
