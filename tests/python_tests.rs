@@ -6,6 +6,7 @@ mod ws;
 
 use hard_eng::record::Outcome;
 use hard_eng::verify::Reports;
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -1864,5 +1865,93 @@ fn an_edited_row_of_a_python_test_is_a_new_row_also_with_a_value_that_another_ro
         let heard = verify(&repo, 0).map_err(|why| format!("{now}: {why}"))?;
         assert!(!heard.contains("removed-test"), "{now}: {heard}");
     }
+    Ok(())
+}
+
+#[test]
+fn the_start_of_a_python_script_needs_no_test_when_it_only_calls_one_function() -> Tested {
+    let code = "import asyncio\nimport sys\n\n\ndef main(words: object = None) -> int:\n    return 0\n\n\nasync def later() -> int:\n    return 0\n\n\n";
+    let named = "if __name__ == \"__main__\":\n";
+    let free = [
+        "    main()\n",
+        "    sys.exit(main())\n",
+        "    raise SystemExit(main(sys.argv[1:]))\n",
+        "    # Starts it.\n    asyncio.run(later())\n",
+        "    sys.stdout.write(str(main(words=[sys.argv[0], \"b\", -1])))\n",
+        "    sys.exit(\n        main(\n            sys.argv[1],\n        )\n    )\n",
+    ];
+    let mut starts: Vec<(String, Vec<u32>)> = free
+        .iter()
+        .map(|body| (format!("{named}{body}"), Vec::new()))
+        .collect();
+    starts.push(("if '__main__' == __name__: main()\n".to_owned(), Vec::new()));
+    let owed = [
+        ("    words = sys.argv\n    main(words)\n", vec![14, 15]),
+        ("    main(1 if sys.argv else 2)\n", vec![14]),
+        ("    main() or main()\n", vec![14]),
+        ("    main(lambda: 1)\n", vec![14]),
+        ("    main([one for one in sys.argv])\n", vec![14]),
+        ("    main(f\"{sys.argv}\")\n", vec![14]),
+        ("    main(*sys.argv)\n", vec![14]),
+        ("    if sys.argv:\n        main()\n", vec![14, 15]),
+        ("    raise ValueError(main())\n", vec![14]),
+    ];
+    starts.extend(
+        owed.into_iter()
+            .map(|(body, lines)| (format!("{named}{body}"), lines)),
+    );
+    let more = [
+        (
+            "if __name__ == \"__main__\" and sys.argv:\n    main()\n",
+            14,
+        ),
+        ("if __name__ == \"__mp_main__\":\n    main()\n", 14),
+        ("if main():\n    main()\n", 14),
+    ];
+    starts.extend(more.map(|(start, line)| (start.to_owned(), vec![line])));
+
+    let repo = project("py-start", &[])?;
+    let mut test = String::from("import asyncio\n");
+    for number in 0..starts.len() {
+        test.push_str(&format!("\nimport run_{number}\n"));
+    }
+    test.push_str("\n\ndef test_all() -> None:\n");
+    for (number, (start, _)) in starts.iter().enumerate() {
+        write(
+            &repo.root,
+            &format!("run_{number}.py"),
+            &format!("{code}{start}"),
+        )?;
+        test.push_str(&format!(
+            "    assert run_{number}.main() == asyncio.run(run_{number}.later())\n"
+        ));
+    }
+    write(&repo.root, "test_run.py", &test)?;
+    let said = verify(&repo, 1)?;
+    let told: BTreeSet<&str> = said
+        .lines()
+        .filter_map(|line| line.split_once(" not-covered").map(|(place, _)| place))
+        .collect();
+    let places = starts.iter().enumerate().flat_map(|(number, (_, lines))| {
+        lines
+            .iter()
+            .map(move |line| format!("run_{number}.py:{line}"))
+    });
+    let wanted: BTreeSet<String> = places.collect();
+    assert_eq!(told, wanted.iter().map(String::as_str).collect(), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_python_start_that_no_test_loads_is_free_and_the_code_beside_it_is_not() -> Tested {
+    let start = "\n\nif __name__ == \"__main__\":\n    main()\n";
+    let main = "def main() -> int:\n    return 0\n";
+    let repo = project("py-start-alone", &[("run.py", main)])?;
+    write(&repo.root, "run.py", &format!("{main}{start}"))?;
+    verify(&repo, 0)?;
+    let changed = main.replace('0', "1");
+    write(&repo.root, "run.py", &format!("{changed}{start}"))?;
+    let wanted = "run.py:2 not-covered: no test reaches this line";
+    has(&verify(&repo, 1)?, &[wanted]);
     Ok(())
 }
