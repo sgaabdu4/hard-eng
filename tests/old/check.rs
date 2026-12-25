@@ -15,7 +15,13 @@ fn check(repo: &Repo, base: &str, env: &[(&str, &str)]) -> Result<Said, Box<dyn 
 
 /// More lines than a small change has, with no finding.
 fn work(repo: &Repo) -> Fine {
-    put(repo, "src/steps.py", &"step = 1\n".repeat(30))
+    put(
+        repo,
+        "src/steps.py",
+        &(0..30)
+            .map(|step| format!("print({step})\n"))
+            .collect::<String>(),
+    )
 }
 
 #[test]
@@ -75,16 +81,16 @@ fn another_machine_starts_no_whole_run_and_uses_a_stored_one() -> Fine {
 fn a_small_change_owes_nothing_and_a_project_with_no_first_counts_is_not_asked() -> Fine {
     let repo = plain("check-small")?;
     put(&repo, "tests/pages.py", &waits(1..=20))?;
-    put(&repo, "src/steps.py", "step = 1\n")?;
+    put(&repo, "src/steps.py", "print(1)\n")?;
     let before = commit(&repo)?;
     work(&repo)?;
     let said = check(&repo, &before, CI)?;
     assert_eq!(said.code, Some(0), "{}", said.text);
     assert!(!said.holds("old finding"), "{}", said.text);
 
-    put(&repo, "src/steps.py", "step = 1\n")?;
+    put(&repo, "src/steps.py", "print(1)\n")?;
     let base = started(&repo)?;
-    put(&repo, "src/steps.py", "step = 2\n")?;
+    put(&repo, "src/steps.py", "print(2)\n")?;
     let said = check(&repo, &base, CI)?;
     assert_eq!(said.code, Some(0), "{}", said.text);
     let line = "old findings: A request of the kind small owes nothing.";

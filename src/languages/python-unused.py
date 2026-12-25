@@ -54,6 +54,10 @@ FOUND_NAMES = {
 }
 # The functions that a cloud service starts, with the count of what it hands over.
 STARTED = {("handler", 2), ("lambda_handler", 2), ("main", 1)}
+# A class with one of these above it, or a dataclass, is also read as a whole: by a loop, by a text or by `asdict`.
+READ_WHOLE = {"Enum", "Flag", "IntEnum", "IntFlag", "NamedTuple", "StrEnum", "TypedDict"}
+# The way Python leaves a `with` hands over three values.
+LEAVES = {"__exit__", "__aexit__"}
 LOWEST = 60
 FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
@@ -68,6 +72,14 @@ def last_name(node):
 
 def is_handed_over(node):
     return any(last_name(one) not in PLAIN for one in node.decorator_list)
+
+
+def is_data(node):
+    return any(last_name(one) == "dataclass" for one in node.decorator_list)
+
+
+def arguments(node):
+    return [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs, node.args.vararg, node.args.kwarg]
 
 
 def is_setter(node):
@@ -112,6 +124,45 @@ def main():
         above = () if name in seen else classes.get(name, ())
         return any(is_found(one, (*seen, name)) for one in above)
 
+    def has_above(name, wanted, seen=()):
+        if name in wanted:
+            return True
+        above = () if name in seen else classes.get(name, ())
+        return any(has_above(one, wanted, (*seen, name)) for one in above)
+
+    # The methods that a class of the project prescribes, by a Protocol, or as an abstract or a plain method above.
+    methods = defaultdict(set)
+    prescribed = set()
+    called, named = set(), defaultdict(int)
+    for tree in trees.values():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call):
+                called.add(id(node.func))
+            if isinstance(node, ast.ClassDef):
+                own = {one.name for one in node.body if isinstance(one, FUNCTIONS)}
+                methods[node.name] |= own
+                if "Protocol" in classes[node.name]:
+                    prescribed |= own
+    # A function that is named and not called there is handed over, so another part says what it gets.
+    for tree in trees.values():
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name | ast.Attribute) and isinstance(node.ctx, ast.Load) and id(node) not in called:
+                named[last_name(node)] += 1
+
+    def is_prescribed(owner, method):
+        if method.name in LEAVES | prescribed or any(last_name(one) == "abstractmethod" for one in method.decorator_list):
+            return True
+        above, seen = list(classes[owner.name]), set()
+        while above:
+            name = above.pop()
+            if name in seen:
+                continue
+            seen.add(name)
+            if method.name in methods[name]:
+                return True
+            above += classes.get(name, ())
+        return False
+
     # The names on these lines are used by another program: the first line, the last one, and the name or none for each.
     lines = defaultdict(list)
     private = {}
@@ -120,6 +171,12 @@ def main():
             if isinstance(node, ast.ClassDef):
                 if is_foreign(node.name):
                     lines[path].append((node.lineno + 1, node.end_lineno, None))
+                if is_data(node) or has_above(node.name, READ_WHOLE):
+                    fields = (one for one in node.body if isinstance(one, ast.Assign | ast.AnnAssign))
+                    lines[path] += [(one.lineno, one.end_lineno, None) for one in fields]
+                for one in node.body:
+                    if isinstance(one, FUNCTIONS) and is_prescribed(node, one):
+                        lines[path] += [(arg.lineno, arg.lineno, arg.arg) for arg in arguments(one) if arg]
                 if is_found(node.name):
                     lines[path].append((node.lineno, node.lineno, node.name))
             # What is written into another object can be read by the code that made it, as `mock.return_value`.
@@ -135,9 +192,9 @@ def main():
             if is_handed:
                 lines[path].append((node.lineno, node.lineno, node.name))
             if isinstance(node, FUNCTIONS):
-                given = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]
+                given = [one for one in arguments(node) if one]
                 is_test = path in tests and node.name.startswith("test")
-                if is_handed or is_test:
+                if is_handed or is_test or named[node.name]:
                     lines[path] += [(one.lineno, one.lineno, one.arg) for one in given]
                 if (node.name, len(given)) in STARTED and node in tree.body:
                     lines[path].append((node.lineno, node.lineno, node.name))
