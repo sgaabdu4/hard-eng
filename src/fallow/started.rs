@@ -1,13 +1,15 @@
 //! Files that a text of the project starts, and no import: a command in a compose file, an entry of a bundler, a worker.
 
 use crate::git;
+use crate::graph::walk;
 use crate::test_calls::parsed;
 use crate::tsc;
 use crate::work::{base_name, has_modules_folder};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::Path;
-use tree_sitter::Node;
+use tree_sitter::{Node, Tree};
 
 /// Texts with commands or entries. A guide only talks about a file.
 const ENDINGS: [&str; 23] = [
@@ -144,13 +146,21 @@ pub(crate) fn started(
         let Some(text) = read(root, &file) else {
             continue;
         };
-        let is_wanted = |wanted: &&String| {
-            let named = named(&file, &text, base_name(wanted));
-            named
-                .into_iter()
-                .any(|path| leads(all, &file, path, wanted))
-        };
-        let new: Vec<String> = left.iter().filter(is_wanted).cloned().collect();
+        // Many files can have one name, and the text is parsed one time for all of them.
+        let tree = OnceCell::new();
+        let mut by_name: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+        for wanted in &left {
+            by_name.entry(base_name(wanted)).or_default().push(wanted);
+        }
+        let mut new = Vec::new();
+        for (name, wanted) in by_name {
+            let paths = named(&file, &text, name, &tree);
+            let is_wanted = |wanted: &&&String| {
+                let mut paths = paths.iter();
+                paths.any(|path| leads(all, &file, path, wanted))
+            };
+            new.extend(wanted.iter().filter(is_wanted).map(|one| (*one).clone()));
+        }
         for one in new {
             left.remove(&one);
             found.insert(one.clone(), file.clone());
@@ -193,17 +203,22 @@ fn places<'t>(text: &'t str, name: &'t str) -> impl Iterator<Item = Range<usize>
     })
 }
 
-/// Each path in the text that ends with this name and that the text starts.
-fn named<'t>(file: &str, text: &'t str, name: &str) -> Vec<&'t str> {
+/// Each path in the text that ends with this name and that the text starts. `tree` keeps the parsed text for the next name.
+fn named<'t>(
+    file: &str,
+    text: &'t str,
+    name: &str,
+    tree: &OnceCell<Option<Tree>>,
+) -> BTreeSet<&'t str> {
     let mut places = places(text, name).peekable();
     if places.peek().is_none() {
-        return Vec::new();
+        return BTreeSet::new();
     }
     let is_source = tsc::is_source(file);
-    let tree = is_source.then(|| parsed(file, text).ok()).flatten();
     let is_start = |place: &Range<usize>| {
         if is_source {
-            tree.as_ref()
+            tree.get_or_init(|| parsed(file, text).ok())
+                .as_ref()
                 .is_some_and(|tree| starts_in_code(text, tree.root_node(), place))
         } else {
             let parts = (text.get(..place.start), text.get(place.clone()));
@@ -212,7 +227,13 @@ fn named<'t>(file: &str, text: &'t str, name: &str) -> Vec<&'t str> {
     };
     places
         .filter(is_start)
-        .filter_map(|place| text.get(place))
+        .filter_map(|place| {
+            let path = text.get(place.clone())?;
+            // `$PROJECT_DIR/src/run.ts`: the variable holds a folder.
+            let is_variable = text.get(..place.start)?.ends_with('$');
+            let rest = path.find('/').and_then(|at| path.get(at..));
+            Some(rest.filter(|_| is_variable).unwrap_or(path))
+        })
         .collect()
 }
 
@@ -224,6 +245,11 @@ fn is_comment(line: &str) -> bool {
 
 /// Whether a command before the path runs it, over the ends of lines too, or a key says that it is an entry.
 fn starts_in_settings(before: &str, path: &str) -> bool {
+    // `${PROJECT_DIR}/src/run.ts`
+    let before = match before.strip_suffix('}').and_then(|rest| rest.rfind("${")) {
+        Some(at) => before.get(..at).unwrap_or(before),
+        None => before,
+    };
     let line = before.rsplit('\n').next().unwrap_or(before);
     if is_comment(line) {
         return false;
@@ -261,54 +287,113 @@ fn starts_in_settings(before: &str, path: &str) -> bool {
 }
 
 /// Whether the whole string at `place` is an argument of a call that starts files, or the value of a key for one.
+/// It can stand in a constant first.
 fn starts_in_code(text: &str, root: Node<'_>, place: &Range<usize>) -> bool {
-    let words = |node: Node<'_>| text.get(node.byte_range()).unwrap_or_default();
     let Some(mut node) = root.descendant_for_byte_range(place.start, place.end) else {
         return false;
     };
     while !matches!(node.kind(), "string" | "template_string") {
-        match node.parent() {
-            Some(parent) if parent.byte_range().len() <= place.len() + 2 => node = parent,
-            _ => return false,
-        }
+        let Some(parent) = node.parent() else {
+            return false;
+        };
+        node = parent;
     }
-    if node.byte_range() != (place.start - 1..place.end + 1) {
+    let is_whole = node.byte_range() == (place.start - 1..place.end + 1);
+    if !is_whole && !is_after_folder(text, node, place) {
         return false;
     }
+    match use_of(text, node) {
+        Use::Start => true,
+        Use::Nothing => false,
+        Use::Named(name) => {
+            let mut is_started = false;
+            let read = walk(root, &mut |node| {
+                let is_name = matches!(node.kind(), "identifier" | "shorthand_property_identifier")
+                    && text.get(node.byte_range()) == Some(name);
+                is_started |= is_name && matches!(use_of(text, node), Use::Start);
+                Some(())
+            });
+            read.is_some() && is_started
+        }
+    }
+}
+
+/// `${import.meta.dir}/run.ts`: only the folder of the file stands before the path.
+fn is_after_folder(text: &str, node: Node<'_>, place: &Range<usize>) -> bool {
+    const FOLDERS: [&str; 4] = [
+        "import.meta.dir",
+        "import.meta.dirname",
+        "__dirname",
+        "process.cwd()",
+    ];
+    let before = text.get(node.start_byte()..place.start);
+    let folder = before
+        .and_then(|before| before.strip_prefix("`${"))
+        .and_then(|before| before.strip_suffix('}'));
+    node.kind() == "template_string"
+        && node.end_byte() == place.end + 1
+        && folder.is_some_and(|folder| FOLDERS.contains(&folder))
+}
+
+enum Use<'t> {
+    Start,
+    /// The value of a constant with this name.
+    Named(&'t str),
+    Nothing,
+}
+
+fn use_of<'t>(text: &'t str, mut node: Node<'_>) -> Use<'t> {
+    let field = |node: Node<'_>, name: &str| {
+        let part = node.child_by_field_name(name);
+        part.and_then(|part| text.get(part.byte_range()))
+            .unwrap_or_default()
+    };
+    let own = text.get(node.byte_range()).unwrap_or_default();
+    if node.kind() == "shorthand_property_identifier" && CODE_KEYS.contains(&own) {
+        return Use::Start;
+    }
+    // In an object only a key for a start counts: `entrypoints: { main: "src/run.ts" }`.
+    let mut is_in_object = false;
     while let Some(parent) = node.parent() {
         match parent.kind() {
             "array" | "arguments" | "parenthesized_expression" | "as_expression" => {}
+            "object" => is_in_object = true,
             "pair" => {
-                let key = parent
-                    .child_by_field_name("key")
-                    .map(words)
-                    .unwrap_or_default();
-                return CODE_KEYS.contains(&key.trim_matches(['"', '\'']));
+                if CODE_KEYS.contains(&field(parent, "key").trim_matches(['"', '\''])) {
+                    return Use::Start;
+                }
+                if is_in_object {
+                    return Use::Nothing;
+                }
             }
-            "call_expression" | "new_expression" => {
-                let field = if parent.kind() == "new_expression" {
-                    "constructor"
+            "variable_declarator" if !is_in_object => {
+                let is_value = parent.child_by_field_name("value") == Some(node);
+                let is_name = parent
+                    .child_by_field_name("name")
+                    .is_some_and(|name| name.kind() == "identifier");
+                return if is_value && is_name {
+                    Use::Named(field(parent, "name"))
                 } else {
-                    "function"
+                    Use::Nothing
                 };
-                let called = parent
-                    .child_by_field_name(field)
-                    .map(words)
-                    .unwrap_or_default();
+            }
+            "call_expression" | "new_expression" if !is_in_object => {
+                let is_new = parent.kind() == "new_expression";
+                let called = field(parent, if is_new { "constructor" } else { "function" });
                 let last = called.rsplit('.').next().unwrap_or(called);
                 if STARTS.contains(&last) || called.ends_with("serviceWorker.register") {
-                    return true;
+                    return Use::Start;
                 }
                 if !["URL", "join", "resolve", "fileURLToPath"].contains(&last) {
-                    return false;
+                    return Use::Nothing;
                 }
             }
             "member_expression" => {}
-            _ => return false,
+            _ => return Use::Nothing,
         }
         node = parent;
     }
-    false
+    Use::Nothing
 }
 
 fn is_end(file: &str, path: &str) -> bool {
@@ -402,9 +487,15 @@ mod tests {
             "[program:w]\ncommand=bun src/run.ts",
             "* * * * * bun src/run.ts",
             "- run: ./src/run.ts",
+            "\"command\": \"bun $PROJECT_DIR/src/run.ts\"",
+            "\"command\": \"bun ${PROJECT_DIR}/src/run.ts\"",
             "#!/bin/sh\n./src/run.ts\n",
         ] {
-            assert_eq!(named("a.yml", text, "run.ts").len(), 1, "{text}");
+            assert_eq!(
+                named("a.yml", text, "run.ts", &OnceCell::new()).len(),
+                1,
+                "{text}"
+            );
         }
         for text in [
             "  # bun src/run.ts",
@@ -420,7 +511,10 @@ mod tests {
             "node -v && cp src/run.ts dist",
             "bun install; cp src/run.ts dist",
         ] {
-            assert!(named("a.yml", text, "run.ts").is_empty(), "{text}");
+            assert!(
+                named("a.yml", text, "run.ts", &OnceCell::new()).is_empty(),
+                "{text}"
+            );
         }
     }
 
@@ -436,8 +530,17 @@ mod tests {
             "Bun.spawn({ cmd: [\"bun\", \"src/run.ts\"] });",
             "fork(path.join(dir, \"src/run.ts\"));",
             "module.exports = { apps: [{ script: \"src/run.ts\" }] };",
+            "const path = \"src/run.ts\";\nBun.spawn([\"bun\", path]);",
+            "const entrypoints = [\"src/run.ts\"];\nBun.build({ entrypoints });",
+            "const files = [\"src/run.ts\"];\nBun.build({ entrypoints: files });",
+            "Bun.build({ entrypoints: { main: \"src/run.ts\" } });",
+            "new Worker(`${import.meta.dir}/src/run.ts`);",
         ] {
-            assert_eq!(named("a.ts", text, "run.ts").len(), 1, "{text}");
+            assert_eq!(
+                named("a.ts", text, "run.ts", &OnceCell::new()).len(),
+                1,
+                "{text}"
+            );
         }
         for text in [
             "const note = \"see src/run.ts there\";",
@@ -445,9 +548,15 @@ mod tests {
             "mock.module(\"./src/run.ts\", () => ({}));",
             "const names = [\"src/run.ts\"];",
             "readFileSync(\"src/run.ts\");",
+            "const path = \"src/run.ts\";\nreadFileSync(path);\nBun.spawn([\"ls\"]);",
+            "const path = { a: \"src/run.ts\" };\nBun.spawn([path]);",
+            "new Worker(`see ${name}/src/run.ts`);",
             "spawn(\"cat\", { note: \"src/run.ts\" });",
         ] {
-            assert!(named("a.ts", text, "run.ts").is_empty(), "{text}");
+            assert!(
+                named("a.ts", text, "run.ts", &OnceCell::new()).is_empty(),
+                "{text}"
+            );
         }
     }
 }
