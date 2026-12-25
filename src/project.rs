@@ -26,6 +26,9 @@ pub struct Project {
     /// Repository variables, never secrets, that each command of `prepare` gets.
     #[serde(default)]
     pub prepare_variables: Vec<String>,
+    /// The environments of the project, with `local` as one of them. Each has `environments/<name>.json`.
+    #[serde(default)]
+    pub environments: Vec<String>,
     /// The one SDK version that the hosted machine installs for the Dart packages.
     #[serde(default, deserialize_with = "flutter")]
     pub flutter: Option<String>,
@@ -125,6 +128,14 @@ fn screens<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<Screens>,
 }
 
 /// `x.y.z` and nothing else, as the archives of an SDK name a stable version.
+/// A name such as `staging` or `qa-2`.
+pub(crate) fn is_environment(name: &str) -> bool {
+    name.starts_with(|sign: char| sign.is_ascii_lowercase())
+        && name
+            .chars()
+            .all(|sign| sign.is_ascii_lowercase() || sign.is_ascii_digit() || sign == '-')
+}
+
 pub(crate) fn is_release(text: &str) -> bool {
     let is_number = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
     text.split('.').count() == 3 && text.split('.').all(is_number)
@@ -321,6 +332,21 @@ impl Project {
             )));
         }
         project.check_variables()?;
+        let mut seen = BTreeSet::new();
+        if let Some(name) = project
+            .environments
+            .iter()
+            .find(|name| !is_environment(name) || !seen.insert(name.as_str()))
+        {
+            return Err(ProjectError(format!(
+                "environments holds {name:?}, and each entry is one name, once, of small letters, digits and `-`"
+            )));
+        }
+        if !project.environments.is_empty() && !seen.contains("local") {
+            return Err(ProjectError(
+                "environments needs `local`, the settings of a developer's machine".into(),
+            ));
+        }
         if project.flutter.is_some() && project.dart.is_some() {
             return Err(ProjectError(
                 "it names both flutter and dart, and a Flutter SDK holds its own Dart, so name one"

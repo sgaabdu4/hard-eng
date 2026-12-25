@@ -1,6 +1,7 @@
 use crate::by_tool::ByTool;
 use crate::deploy_change::{Before, Weighed};
 use crate::deploy_start;
+use crate::environments;
 use crate::file_length;
 use crate::foreign;
 use crate::git::{self, Added, Change, Texts};
@@ -50,8 +51,9 @@ pub(crate) fn why_not_read(rule: &str) -> Option<&'static str> {
     if NOT_READ.iter().any(is_named) {
         return Some(NOT_READ_WHY);
     }
-    let is_known =
-        DEPLOYS.contains(&rule) || Engine::embedded().is_ok_and(|all| all.ids().contains(rule));
+    let is_known = DEPLOYS.contains(&rule)
+        || environments::RULES.contains(&rule)
+        || Engine::embedded().is_ok_and(|all| all.ids().contains(rule));
     is_known.then_some(NO_FILE)
 }
 
@@ -91,6 +93,9 @@ pub(crate) fn read_of(
         .filter(|rule| {
             if DEPLOYS.contains(&rule.as_str()) {
                 return has(&deploy_start::is_deploy_file);
+            }
+            if environments::RULES.contains(&rule.as_str()) {
+                return has(&environments::is_read);
             }
             ids.contains(rule)
                 && !NOT_READ.iter().any(|(name, _)| name == rule)
@@ -173,6 +178,7 @@ pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
             .iter()
             .any(|change| !change.deleted && file_length::is_sized(root, &change.path))
         || local_backend::reads(changes)
+        || environments::reads(changes)
 }
 
 fn ending(path: &str) -> &str {
@@ -511,6 +517,7 @@ struct Judged {
     deploys: Weighed,
     self_starts: self_start::Weighed,
     servers: server_lists::Weighed,
+    settings: environments::Weighed,
     pinned: Vec<(String, String)>,
 }
 
@@ -604,6 +611,7 @@ impl Judged {
         notes.extend(self.deploys.notes());
         notes.extend(self.self_starts.notes());
         notes.extend(self.servers.notes());
+        notes.extend(self.settings.notes());
         let told = self.pinned.iter();
         notes.extend(told.map(|(file, why)| format!("{file}: {why}")));
         if self.old > 0 {
@@ -830,6 +838,12 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
         &mut judged.findings,
         &mut judged.files,
     )?;
+    let settings = environments::weigh(run.root, run.base, run.changes)?;
+    judged.old += settings.old;
+    for (file, rule) in settings.places() {
+        judged.block(file, 1, rule);
+    }
+    judged.settings = settings;
     judged.pinned = pin_files::strange(run.root, run.base, run.changes)?;
     for (file, _) in judged.pinned.clone() {
         judged.block(&file, 1, pin_files::RULE);

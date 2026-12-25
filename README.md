@@ -1147,6 +1147,20 @@ The job `own-rules` gives the finding `no-local-backend` when a project has an a
 
 The rule cannot read every way from a job to a file, such as a `conftest.py` of pytest, a `preload` in `bunfig.toml` or a `$(SUPABASE) start` in a `Makefile`. So it also reads each file of the repository for a start of the backend. When a file names one, no job is seen to reach it and a job runs a test runner or a script, the job names the backend, the file and these jobs as not judged and does not block. Documents, lock files, comment lines, CI files, `package.json`, the backend files and a file that only a package script leads to do not count for this. It gives `compose-fixed-name` for a fault above in a compose file of the change. The job reads files only.
 
+## Settings of each environment
+
+A project keeps the open settings of each environment in `environments/<name>.json`, such as `local`, `staging` and `production`. The job `own-rules` compares these files when a change touches one of them, a CI file, the config of a host, `hard-eng.json`, `trello.json` or a `.env` file. It names a setting and never its value. A fault that the base has too stops nothing.
+
+- `settings-missing`: a setting stands in one file and not in another, also inside a list. So a setting that was added for the test site and forgotten for production stops the change.
+- `settings-type`: one setting has two kinds of value, such as a number and a text. `null` fits each kind but a list and an object.
+- `settings-value`: a hosted environment has a value that is `null`, empty, a text to replace such as `TODO`, the own machine as the host, or an address that cannot be read. `production` has a key for tests, or another environment the key of the live service.
+- `settings-shared`: production uses the same address, domain, project or public key as another environment. One service with one address for all, such as `endpoint`, is no fault when an id beside it, such as `projectId`, differs.
+- `settings-secret`: a name or a value is a secret. Secrets belong into the CI or a `.env.local` that Git ignores.
+- `settings-file`: a file is missing, is a link, is no plain JSON object, or has a name twice. `local` and `production` are needed, `staging` too with a `trello.json`, and each environment that the project deploys to. A `.env.staging` beside the folder and a `.env.local` in Git are named as well.
+- `error-tracker`: each hosted environment needs the address of an error tracker, a Sentry DSN such as `sentry.dsn`, with `environment` beside it set to the name of the file. In `local` that address is `null`.
+
+A project with no such folder is asked for these files and the error tracker from its first deploy on: a job with `environment: production` or `staging` on GitHub or GitLab, a run of `notarytool`, or a `vercel.json`, `wrangler.toml`, `codemagic.yaml`, `*.iss` or Appwrite config with functions or sites. A project with other environments lists them in `hard-eng.json`, with `local` as one of them: `"environments": ["local", "staging"]`.
+
 ## Stage job list
 
 `src/stage.rs` decides, for each job of a stage, run, covered or refused. The stages are task request, base push, release request and release push. Only a record of an earlier stage can cover a job, and only such records count as duplicates. The newest attempt of a run is read from every observation of that run, and an older attempt never covers. A zero attempt in any observation of a run makes every observation of that run unusable. A job's identity hashes its name, class, definition digest, tools digest and tree. A Diff job's identity also hashes the base.

@@ -367,8 +367,22 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
 }
 
 pub(super) fn settings(base: &str) -> String {
+    settings_with(base, &[])
+}
+
+/// With the names of the environments, when the project has its own list of them.
+pub(super) fn settings_with(base: &str, environments: &[String]) -> String {
     let base = serde_json::Value::from(base);
-    format!("{{\n  \"schema_version\": 1,\n  \"base_branch\": {base}\n}}\n")
+    let names: Vec<String> = environments
+        .iter()
+        .map(|name| serde_json::Value::from(name.as_str()).to_string())
+        .collect();
+    let more = if names.is_empty() {
+        String::new()
+    } else {
+        format!(",\n  \"environments\": [{}]", names.join(", "))
+    };
+    format!("{{\n  \"schema_version\": 1,\n  \"base_branch\": {base}{more}\n}}\n")
 }
 
 /// One step of the workflow. A line that fails ends it.

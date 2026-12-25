@@ -14,6 +14,34 @@ const RULES: &[(&str, &str)] = &[
         "the journey writes through the backend. Do this step in the page, or move it to the setup",
     ),
     (
+        "error-tracker",
+        "the errors of this environment reach nobody, or stand under another name. The note of this job names the setting",
+    ),
+    (
+        "settings-file",
+        "the file does not fit the settings of the project. The note of this job says why",
+    ),
+    (
+        "settings-missing",
+        "another environment has a setting that this file lacks, so the site can break after the deploy. Add each one that the note of this job names, with the value of this environment",
+    ),
+    (
+        "settings-secret",
+        "a settings file holds a secret. Move it into the CI or a `.env.local` that Git ignores, and make a new one, because the old one is known now",
+    ),
+    (
+        "settings-shared",
+        "production uses the same place as another environment. Give it one of its own, as the note of this job says",
+    ),
+    (
+        "settings-type",
+        "one setting has two kinds of value. Write it with the same kind in each environment",
+    ),
+    (
+        "settings-value",
+        "the value cannot work in this environment. The note of this job names the setting",
+    ),
+    (
         "deploy-repeats",
         "the push of this commit already deployed there. Leave the job out for a request that comes from the work branch, for example with `github.head_ref != 'develop'`",
     ),
