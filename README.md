@@ -6,6 +6,8 @@ Hard Eng is one program that coding agents run inside a project. It decides whic
 
 In the top folder of a Git repository on GitHub, on a branch of its own, not the default branch. The machine needs `git`, `curl`, `gzip` and `sha256sum` or `shasum`. A project with an older Hard Eng starts with [Move from the old version](#move-from-the-old-version).
 
+First install the project's own packages, for example with `bun install`. A script of the project such as `prepare` can set the folder of the Git hooks (`core.hooksPath`), and `install` writes the push hook into the folder that is set at that moment. When a project sets such a folder in the repository, such as `.githooks`, commit the `pre-push` in it. Else a push in each other clone runs no check.
+
 ```sh
 from=https://github.com/sgaabdu4/hard-eng/releases/latest/download
 mkdir -p .he && curl -fsSL "$from/hard-eng.lock" -o .he/hard-eng.lock && curl -fsSL "$from/fetch.sh" -o /tmp/fetch.sh
@@ -26,7 +28,7 @@ git push -u origin HEAD                                           # the push hoo
 
 A project has the old version when `.hooks/hard-eng.py` is there. On a branch of its own, with no open change:
 
-1. Do the [first steps](#first-steps) up to `install`, and give it one more word: `/tmp/hard-eng-first/hard-eng install --replace-old`. It takes the old version out, puts this one in, and lists what it took. It leaves each file and each line that is your own. When it cannot install, it puts everything back.
+1. Do the [first steps](#first-steps) up to `install`, the project's own packages first, and give it one more word: `/tmp/hard-eng-first/hard-eng install --replace-old`. It takes the old version out, puts this one in, and lists what it took. It leaves each file and each line that is your own. When it cannot install, it puts everything back.
 2. Repair what it lists as left for you, by file and line. See that something still runs each command of yours that it names: `check` and `verify` run the tests, types and lint of each package, and not your own scripts. A script folder with tests needs a `package.json` with a name, listed in `workspaces`, or no job runs them.
 3. Give `hard-eng.json` what its last lines ask for, such as the exact Dart or Flutter version, and run `.he/hard-eng install` again, which then writes the workflow.
 4. Go on with the first steps, from `tools install` through `setup`.
