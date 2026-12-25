@@ -1017,7 +1017,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A fetch that is killed can leave a folder `.hard-eng-fetch.*` beside the program. A stop signal is answered when the running download ends.
 - The workflow starts each build from its file. The download from an address is tested with a stand-in and was tried by hand on Linux only.
 - Two Linux builds of one commit in the same folder of one machine were equal byte for byte. Builds on two machines or in two folders, and two Mac builds, were not compared.
-- The version is `0.0.0` in each build that is no release, so only the SHA-256 tells two such builds apart.
+- A build that is no release has the version number of the last release or of the next one, so only the SHA-256 tells two such builds apart.
 
 ## Limits of the pinned program
 
