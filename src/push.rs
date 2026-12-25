@@ -111,6 +111,32 @@ impl<'a> Update<'a> {
         let name = self.remote.strip_prefix("refs/heads/")?;
         (!is_none(self.commit)).then_some(name)
     }
+
+    /// The branch that the remote holds already, and that gets another commit or is deleted.
+    fn changed(&self) -> Option<&'a str> {
+        let name = self.remote.strip_prefix("refs/heads/")?;
+        (!is_none(self.remote_commit)).then_some(name)
+    }
+}
+
+/// Refuses each direct change of a base branch, also a forced one and one by a person.
+fn of_a_base(updates: &[Update<'_>], bases: &[String]) -> Option<Summary> {
+    let lines: Vec<String> = updates
+        .iter()
+        .filter_map(|update| {
+            let name = update.changed()?;
+            let is_base = bases.iter().any(|base| base == name);
+            is_base.then(|| if is_none(update.commit) {
+                format!("hard-eng push: {name}: refused, this deletes the base branch. Next step: leave that branch in place.")
+            } else {
+                format!("hard-eng push: {name}: refused, this changes the base branch with no pull request. Next step: run `git switch -c <task branch>`, push that branch and open a pull request.")
+            })
+        })
+        .collect();
+    (!lines.is_empty()).then_some(Summary {
+        passed: false,
+        lines,
+    })
 }
 
 fn passed(line: String) -> Summary {
@@ -131,12 +157,35 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
         .iter()
         .filter_map(|update| Some((update, update.branch()?)))
         .collect();
+    let full = root.canonicalize();
+    let is_of_origin = remote == "origin";
+    let changes = updates.iter().any(|update| update.changed().is_some());
+    let mut work = None;
+    if let Ok(full) = &full
+        && (changes || is_of_origin && !branches.is_empty())
+    {
+        let default = git::origin_default(full)?;
+        work = match &default {
+            Some(default) => Work::of(full, default)?,
+            None => None,
+        };
+        let own = match is_of_origin {
+            true => None,
+            false if git::has_remote(full, remote)? => git::remote_default(full, remote)?,
+            false => None,
+        };
+        let base = work.as_ref().map(|work| work.named.clone()).or(default);
+        let bases: Vec<String> = base.into_iter().chain(own).collect();
+        if let Some(refused) = of_a_base(&updates, &bases) {
+            return Ok(refused);
+        }
+    }
     if branches.is_empty() {
         return Ok(passed(
             "hard-eng push: no branch gets a commit, so nothing is judged".into(),
         ));
     }
-    let full = root.canonicalize().map_err(|error| {
+    let full = full.map_err(|error| {
         CheckError(format!(
             "the project folder {} is not in the checked-out files: {error}. Next step: check out a branch that holds it, or, when the project is gone, take its line out of the pre-push hook, {AGAIN}",
             git::shown(root)
@@ -149,7 +198,7 @@ fn run(root: &Path, remote: &str, refs: &str) -> Result<Summary, CheckError> {
         root,
         top: git::repository(&full)?,
         default: Default::of(&full, remote, is_all_new)?,
-        work: Work::of(&full, remote)?,
+        work: work.filter(|_| is_of_origin),
         full,
         remote,
     };
@@ -245,13 +294,7 @@ struct Work {
 }
 
 impl Work {
-    fn of(root: &Path, remote: &str) -> Result<Option<Self>, CheckError> {
-        if remote != "origin" {
-            return Ok(None);
-        }
-        let Some(default) = git::origin_default(root)? else {
-            return Ok(None);
-        };
+    fn of(root: &Path, default: &str) -> Result<Option<Self>, CheckError> {
         let names = |rev: &str| -> Result<Option<String>, git::GitError> {
             let file = git::file_at(root, rev, project::FILE)?;
             let text = file.and_then(|file| String::from_utf8(file).ok());
@@ -272,11 +315,11 @@ impl Work {
             },
         };
         // A proto branch is pushed with no rule, so it is the base of nothing.
-        let named = named.filter(|named| *named != default && !is_proto(named));
+        let named = named.filter(|named| named != default && !is_proto(named));
         Ok(named.map(|named| {
             let tip = git::resolve(root, &format!("refs/remotes/origin/{named}")).ok();
             Self {
-                default,
+                default: default.to_owned(),
                 named,
                 tip,
             }
