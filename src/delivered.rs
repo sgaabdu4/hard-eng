@@ -4,6 +4,7 @@ use crate::forms::is_object_id;
 use crate::git;
 use crate::host::{Host, Job, MergedPull, Run};
 use crate::jobs;
+use crate::live_version;
 use crate::work::CheckError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
@@ -318,6 +319,65 @@ impl Judge<'_> {
         ))
     }
 
+    /// If each command of `delivery` sees the merge commit live, or a later commit that holds it.
+    fn live(&mut self, why: String) -> Result<Told, CheckError> {
+        let base = self.merged.base.clone();
+        let steps = live_version::steps(self.config, &base)?;
+        if steps.is_empty() {
+            self.say(format!(
+                "not-looked-at: hard-eng.json names no command in `delivery` for {base}, so nothing looked at the live version"
+            ));
+        }
+        let mut seen = Vec::new();
+        for step in steps {
+            let name = step.name.escape_default();
+            let live = live_version::seen(self.config, &step, &self.merged.commit)?;
+            let fault = match &live {
+                Ok(live) => self.not_live(live)?,
+                Err(fault) => Some(fault.clone()),
+            };
+            if let Some(fault) = fault {
+                return Ok((
+                    State::Failed,
+                    format!(
+                        "{why}, but the live version is not proved by {name}: {fault}. Next step: look at the run of the deploy. When it still runs, run this command again after its end"
+                    ),
+                ));
+            }
+            seen.push(format!("{name} sees {} live", live.unwrap_or_default()));
+        }
+        Ok((State::Passed, [vec![why], seen].concat().join("; ")))
+    }
+
+    fn not_live(&mut self, live: &str) -> Result<Option<String>, CheckError> {
+        let merge = self.merged.commit.clone();
+        if live == merge {
+            return Ok(None);
+        }
+        self.here(&merge)?;
+        self.here(live)?;
+        let root = &self.config.root;
+        let holds = |commit: &str, older: &str| {
+            git::merge_base(root, older, commit).is_ok_and(|found| found == older)
+        };
+        if !holds(live, &merge) {
+            return Ok(Some(format!(
+                "the commit {live} is live, and it does not hold the merge commit {merge}"
+            )));
+        }
+        let base = &self.merged.base;
+        let tip = git::resolve(root, &format!("refs/remotes/origin/{base}"));
+        if !tip.is_ok_and(|tip| holds(&tip, live)) {
+            return Ok(Some(format!(
+                "the commit {live} is live, and `origin/{base}` of this checkout does not hold it. When it is new there: git fetch origin {base}"
+            )));
+        }
+        let Landed { changed, back, .. } = self.landed(live)?;
+        Ok((!back.is_empty() && back.len() == changed.len()).then(|| {
+            format!("the commit {live} is live, and it holds the paths of the pull request as they were before the merge")
+        }))
+    }
+
     fn paths(&mut self) -> Result<Vec<String>, CheckError> {
         if let Some(paths) = &self.paths {
             return Ok(paths.clone());
@@ -430,6 +490,7 @@ fn run(config: &Config, host: &Host) -> Result<Told, CheckError> {
                 named.join(", ")
             )));
         }
+        return judge.live(why);
     }
     Ok((state, why))
 }
