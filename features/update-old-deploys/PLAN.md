@@ -1,6 +1,6 @@
 # Let a project that deploys without a Sentry address, or on each merge, take an update
 
-Status: Ready
+Status: Complete
 
 ## Outcome + scope
 
@@ -29,15 +29,15 @@ Decision: an environment file fix beside an update still has to settle the Sentr
 
 ## Acceptance + steps
 
-- [ ] Regression: an update records a deploy that the base already has with no DSN → `tests/test_debt_deploys.py::test_an_update_records_a_deploy_the_base_already_has_with_no_dsn`; fixed file `.hooks/debt_rules.py`
-- [ ] Regression: an update records a release on each merge and stops a second job → `tests/test_debt_deploys.py::test_an_update_records_a_release_on_each_merge_and_stops_a_second_job`; fixed files `.hooks/debt.py` and `.hooks/debt_rules.py`
-- [ ] Regression: the release finding of a default branch with another name is recorded → `tests/test_debt_deploys.py::test_an_update_records_the_release_of_a_default_branch_with_another_name`; fixed file `.hooks/debt_rules.py`
-- [ ] Regression: a second deploy with no DSN is new beside a recorded one → `tests/test_debt_deploys.py::test_a_second_deploy_with_no_dsn_is_new_beside_a_recorded_one`; fixed file `.hooks/debt_rules.py`
-- [ ] Logic: an update that removes the DSN itself is stopped → `tests/test_debt_deploys.py::test_an_update_that_removes_the_dsn_itself_is_stopped`
-- [ ] Logic: a change that removes the DSN after the update is stopped → `tests/test_debt_deploys.py::test_a_change_that_removes_the_dsn_after_the_update_is_stopped`
-- [ ] Logic: an update that adds a release on each merge itself is stopped → `tests/test_debt_deploys.py::test_an_update_that_adds_a_release_on_each_merge_itself_is_stopped`
-- [ ] Logic: a stored secret is still never recorded → `tests/test_debt_deploys.py::test_a_stored_secret_is_still_never_recorded_beside_a_deploy` and `tests/test_debt_schedule.py::test_secret_env_config_findings_are_never_recorded`
-- [ ] Logic: a deploy that the base lacks is never old debt → `tests/test_strict_refusals.py::test_check_fails_the_project_and_a_deploy_the_base_lacks_is_never_old_debt`
+- [x] Regression: an update records a deploy that the base already has with no DSN → `tests/test_debt_deploys.py::test_an_update_records_a_deploy_the_base_already_has_with_no_dsn`; fixed file `.hooks/debt_rules.py`
+- [x] Regression: an update records a release on each merge and stops a second job → `tests/test_debt_deploys.py::test_an_update_records_a_release_on_each_merge_and_stops_a_second_job`; fixed files `.hooks/debt.py` and `.hooks/debt_rules.py`
+- [x] Regression: the release finding of a default branch with another name is recorded → `tests/test_debt_deploys.py::test_an_update_records_the_release_of_a_default_branch_with_another_name`; fixed file `.hooks/debt_rules.py`
+- [x] Regression: a second deploy with no DSN is new beside a recorded one → `tests/test_debt_deploys.py::test_a_second_deploy_with_no_dsn_is_new_beside_a_recorded_one`; fixed file `.hooks/debt_rules.py`
+- [x] Logic: an update that removes the DSN itself is stopped → `tests/test_debt_deploys.py::test_an_update_that_removes_the_dsn_itself_is_stopped`
+- [x] Logic: a change that removes the DSN after the update is stopped → `tests/test_debt_deploys.py::test_a_change_that_removes_the_dsn_after_the_update_is_stopped`
+- [x] Logic: an update that adds a release on each merge itself is stopped → `tests/test_debt_deploys.py::test_an_update_that_adds_a_release_on_each_merge_itself_is_stopped`
+- [x] Logic: a stored secret is still never recorded → `tests/test_debt_deploys.py::test_a_stored_secret_is_still_never_recorded_beside_a_deploy` and `tests/test_debt_schedule.py::test_secret_env_config_findings_are_never_recorded`
+- [x] Logic: a deploy that the base lacks is never old debt → `tests/test_strict_refusals.py::test_check_fails_the_project_and_a_deploy_the_base_lacks_is_never_old_debt`
 
 ## Baseline + execution
 
@@ -56,12 +56,12 @@ N/A — no screen; the change is in the record of old findings.
 
 ## Verification
 
-Result: Pending
-Evidence: Pending.
+Result: Passed
+Evidence: The first three Regression tests and the test of a second deploy fail on the test commit and pass with the fix. On Linux, Python 3.13, with the CI variables set, each test file on its own: the 36 files of the debt record, of joins and of the environment rules, and each file that names a changed module, gave 2104 passed and 1 failed. The failure is `test_a_reftable_clone_still_names_its_default_branch`: the Git 2.43 of this machine cannot make a reftable clone, and the test is untouched. Real projects: on copies of the 20 blocked projects, the update commit with the repaired files was recorded and then judged as CI judges it. All 20 pass, each with its one to three old lines in the record. Two things were assumed there: that the files come from a verified release, because the repair has none yet, and the gates of those projects were left out. On one of them the gates ran too, and `adopt --update` recorded the update. Independent review: clean in its one round, by a separate session that tried to get a new finding recorded inside an update, while a record waits and after it.
 E2E: N/A — no user journey.
 Real service: N/A — no outside service called.
 AI calls: N/A — no AI call.
-Retro: Pending.
+Retro: (1) A new rule was marked as never recordable, although only the owner can settle it, so its own update could not merge → `tests/test_debt_deploys.py::test_an_update_records_a_deploy_the_base_already_has_with_no_dsn` holds the first case and `test_an_update_records_a_release_on_each_merge_and_stops_a_second_job` the second. (2) The trial of the last release compared projects without judging an update pull request, so nobody saw the stop → None — the trial on copies now records and judges the update commit. (3) Three old tests asserted that such a finding is never recordable → None — two keep their meaning through `env_blocking_finding`, one changed on purpose.
 
 Delivery target: Merge
 Delivery: Pending — required remote proof.
