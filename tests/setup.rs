@@ -675,10 +675,12 @@ fn a_new_settings_file_keeps_the_root_settings_that_bun_reads() -> Fine {
     let above = "{ \"compilerOptions\": { \"strict\": true, \"noEmit\": true, \"module\": \"ESNext\", \"moduleResolution\": \"bundler\", \"target\": \"ES2022\", \"types\": [], \"composite\": true, \"rootDir\": \"util\", \"declaration\": true, \"isolatedDeclarations\": true, \"noImplicitAny\": false, \"jsx\": \"react\", \"paths\": { \"#util/*\": [\"./util/*\"], \"#own/*\": [\"./packages/shared/own/*\"] } }, \"files\": [\"util/two.ts\"], \"exclude\": [\"packages\"] }\n";
     support::write(&repo.root, "tsconfig.json", above)?;
     commit(&mut repo)?;
-    let lock = hard_eng::tools::embedded_lock()?;
-    let data = hard_eng::tools::data_dir_from_env()?;
-    let platform = hard_eng::tools::platform().ok_or("no platform")?;
-    let bun = hard_eng::tools::binary_path(&lock, "bun", platform, &data)?;
+    let bun = fs::read_dir(ws::command::bun_dir()?)?
+        .filter_map(Result::ok)
+        .find(|entry| entry.path().is_dir())
+        .ok_or("the pinned Bun is not installed")?
+        .path()
+        .join("bun");
     let run = || -> Result<String, Box<dyn Error>> {
         let mut command = hard_eng::work::tool_command(&bun, &repo.root);
         let out = command.arg("packages/shared/tools/four.ts").output()?;
