@@ -12,12 +12,39 @@ const TABLES: &str = r#"{"projectId": "demo", "tables": [
   {"$id": "people", "columns": [{"key": "fullName"}]}
 ]}"#;
 
+const TYPES_FILE: &str = "src/database.types.ts";
+const TYPES: &str = r#"export type Json = string | { [key: string]: Json | undefined }
+
+export type Database = {
+  __InternalSupabase: { PostgrestVersion: "13.0.4" }
+  public: {
+    Tables: {
+      orders: {
+        Row: { id: string; status: string; "first name": string | null }
+        Insert: { id?: string; draft?: string }
+        Relationships: []
+      }
+      people: {
+        Row: {
+          id: string
+          fullName: string
+        }
+      }
+    }
+    Views: {
+      open_orders: { Row: { id: string | null } }
+    }
+    Enums: { [_ in never]: never }
+  }
+}
+"#;
+
 /// The findings as `file:line rule`, with the name that the job tells beside it.
 fn found(project: &Project) -> Result<Vec<String>, Box<dyn Error>> {
     let said = project.check()?;
     let notes: Vec<&str> = said
         .lines()
-        .filter(|line| line.starts_with("own-rules: ") && line.contains("Query."))
+        .filter(|line| line.starts_with("own-rules: "))
         .collect();
     let places = said
         .lines()
@@ -206,5 +233,150 @@ fn an_old_query_stops_nothing_when_the_first_tables_come() -> Tested {
         let new = "src/new.ts:1 query-unknown-column stage";
         assert_eq!(found(&project)?, [new], "{name}");
     }
+    Ok(())
+}
+
+fn typed(name: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> {
+    let types = [(TYPES_FILE, TYPES)];
+    Project::new(name, &[&types, files].concat())
+}
+
+#[test]
+fn a_query_of_a_table_or_column_that_the_generated_types_lack_is_refused() -> Tested {
+    let project = typed("query-typed-unknown", &[])?;
+    let file = "src/orders.ts";
+    for (text, line, rule, name) in [
+        ("supabase.from('order').select('id');", 1, "table", "order"),
+        ("this.db.from('state');", 1, "table", "state"),
+        (
+            "db.from('orders').select('id, colour');",
+            1,
+            "column",
+            "colour",
+        ),
+        (
+            "db.from('orders').select('id, label:state');",
+            1,
+            "column",
+            "state",
+        ),
+        (
+            "db.from('orders').select('id, state::text');",
+            1,
+            "column",
+            "state",
+        ),
+        (
+            "db.from('orders').select('meta->kind');",
+            1,
+            "column",
+            "meta",
+        ),
+        (
+            "db.from('orders').select('id, people(id), total');",
+            1,
+            "column",
+            "total",
+        ),
+        // Only what a row gives can be asked for.
+        ("db.from('orders').select('draft');", 1, "column", "draft"),
+        (
+            "db.from('open_orders').select('status');",
+            1,
+            "column",
+            "status",
+        ),
+        (
+            "const { data } = await db\n  .from(\"orders\")\n  .select(\"id\") // all\n  .eq(\"state\", 1);",
+            4,
+            "column",
+            "state",
+        ),
+        (
+            "db.from('orders').insert({}).select('id').order('at');",
+            1,
+            "column",
+            "at",
+        ),
+        (
+            "db.from('orders').select('id').not('state', 'is', null);",
+            1,
+            "column",
+            "state",
+        ),
+        (
+            "db.from('orders').delete().in(/* c */ 'state', []);",
+            1,
+            "column",
+            "state",
+        ),
+    ] {
+        project.clean()?;
+        project.write(file, &format!("{text}\n"))?;
+        let wanted = format!("{file}:{line} query-unknown-{rule} {name}");
+        assert_eq!(found(&project)?, [wanted], "{text}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_query_that_the_generated_types_hold_or_that_cannot_be_read_passes() -> Tested {
+    let project = typed("query-typed-known", &[])?;
+    let file = "src/orders.ts";
+    for text in [
+        "db.from('orders').select('id, label:status, people(name), buyer:people!inner(age)').eq('status', 1).order('id');",
+        "db.from('orders').select('*, count()').eq('people.name', 'x');",
+        "db.from('open_orders').select('id');",
+        "db.from('orders').select('id, people(fullName)').order('fullName', { referencedTable: 'people' });",
+        "db.from('orders').select(FIELDS).eq(field, 1); db.from(table).select('state');",
+        "db.from('orders').select('sta' + 'te'); db.from('ord' + kind);",
+        "db.storage.from('photos').upload(path, file); Buffer.from('text'); Array.from('abc');",
+        "client.schema('other').from('things').select('state');",
+        "const code = \"db.from('order')\"; // db.from('order')",
+        "const { data } = await db.from('orders').select('id')\nconst on = list.contains('active')\nconst b = rows.filter('open')",
+        "const names = (await db.from('orders').select('id')).data.filter('open');",
+    ] {
+        project.clean()?;
+        project.write(file, &format!("{text}\n"))?;
+        assert!(found(&project)?.is_empty(), "{text}");
+    }
+    project.clean()?;
+    project.write("src/orders.test.ts", "db.from('order');\n")?;
+    assert!(found(&project)?.is_empty(), "a test");
+    fs::remove_file(project.root.join(TYPES_FILE))?;
+    project.write(file, "db.from('order');\n")?;
+    assert!(found(&project)?.is_empty(), "no table is known");
+    Ok(())
+}
+
+#[test]
+fn new_types_stop_the_code_that_asks_for_what_they_lost() -> Tested {
+    let query = "export const a = db.from('people').select('fullName');\n";
+    let old = ("src/old.ts", "export const a = db.from('order');\n");
+    let project = typed("query-typed-removed", &[("src/a.ts", query), old])?;
+    project.write(
+        TYPES_FILE,
+        &TYPES.replace("fullName: string", "name: string"),
+    )?;
+    let removed = "src/a.ts:1 query-unknown-column fullName";
+    assert_eq!(found(&project)?, [removed]);
+    project.write(
+        TYPES_FILE,
+        &TYPES.replace("      people: {", "      persons: {"),
+    )?;
+    assert_eq!(found(&project)?, ["src/a.ts:1 query-unknown-table people"]);
+    project.clean()?;
+    project.write("src/old.ts", &format!("// A line.\n{}", old.1))?;
+    assert!(found(&project)?.is_empty(), "an old query");
+    // The first types of a project make no query new, and neither does a move of them.
+    let first = Project::new("query-typed-first", &[old])?;
+    first.write(TYPES_FILE, TYPES)?;
+    assert!(found(&first)?.is_empty(), "the first types");
+    project.clean()?;
+    fs::remove_file(project.root.join(TYPES_FILE))?;
+    project.write("src/types/db.ts", TYPES)?;
+    assert!(found(&project)?.is_empty(), "moved types");
+    project.write("src/new.ts", "db.from('stage');\n")?;
+    assert_eq!(found(&project)?, ["src/new.ts:1 query-unknown-table stage"]);
     Ok(())
 }
