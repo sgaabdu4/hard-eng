@@ -1008,7 +1008,7 @@ Measured in December 2026 with the release build, on a 4 core Linux machine (loa
 
 ## Batch
 
-`hard-eng batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>]` judges two or more approved pull requests as one joined tree, so that one check run on the host can answer for all of them. It merges nothing and writes nothing to the host. It works in a workspace.
+`hard-eng batch --repo <owner>/<name> --pr <number> --pr <number> [--pr <number> ...] [--root <dir>] [--early]` judges two or more approved pull requests as one joined tree, so that one check run on the host can answer for all of them. It merges nothing and writes nothing to the host. It works in a workspace.
 
 - It makes the decision of `hard-eng decide` for each pull request. A pull request that is refused, that is a draft, that has no expected check job or that has another base branch than the first one stops the batch. Every such pull request is told in one run, by number.
 - The base is the commit that the host names as the tip of the shared base branch. The clone must hold it and each head.
@@ -1020,6 +1020,8 @@ Measured in December 2026 with the release build, on a 4 core Linux machine (loa
 - The checks of a pull request on the host ran only the packages that it reaches. So the program runs every package of its tree too, before it blames another pull request or keeps it alone. One that fails there stops the batch with `fails-alone`.
 - A failed install, a run of `verify` or `check` that stops and a missing record are `no-answer`, never a failure of a pull request. A tool that is killed inside such a run is different: see the limits. The line gives the commands that show the reason.
 - A joined tree with no test file in any package has no test that can fail. It stays when `js-types` passes, and the line `no-test` says that no test ran.
+
+**Before the approval.** With `--early` the command only joins, so the checks of the joined tree can run on the host while each pull request is still reviewed. A fault that only the join shows is then found early. It takes each open pull request into the same base branch, also a draft and one whose checks failed or still run. It makes no decision and runs no check here. The answer names the pull requests in the joined tree and those that Git cannot join, with the files. To stack a new pull request on one that is still in its checks, name that one first. The joined pull request needs its own review and checks as every other one.
 
 The answer names who stays and who is set aside, with the jobs or the paths and with whom. A cause that is not proved is told as possible. The last step is a `git commit-tree` command that makes one commit of the joined tree, with the base and the kept heads as parents. A person pushes it as a new branch and opens one pull request for it.
 
