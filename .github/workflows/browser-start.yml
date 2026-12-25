@@ -1,0 +1,27 @@
+name: browser-start
+
+on:
+  push:
+    branches: [proto/browser-start]
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: start
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Start the pinned browser as install writes it
+        run: |
+          from=https://github.com/sgaabdu4/hard-eng/releases/download/hard-eng-0.1.0
+          curl -fsSLO "$from/hard-eng.lock"
+          curl -fsSLO "$from/fetch.sh"
+          sh fetch.sh hard-eng.lock ./hard-eng
+          sysctl kernel.apparmor_restrict_unprivileged_userns || true
+          time ./hard-eng tools install chrome-headless-shell
+          time ./hard-eng tools install chrome-headless-shell
+          browser=$(./hard-eng tools path chrome-headless-shell)
+          "$browser" --dump-dom 'data:text/html,<p>started</p>' || echo "ended with $?"
+          du -sh ~/.local/share/hard-eng/tools
