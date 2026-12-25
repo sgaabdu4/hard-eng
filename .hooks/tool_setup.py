@@ -75,7 +75,7 @@ TOOL_VERSIONS: dict[str, str] = {
     "biome": "2.6.12",
     "bun": "1.5.0",
     "dart-decimate": "0.0.82",
-    "deno": "2.9.9",
+    "deno": "2.9.10",
     "fallow": "3.59.1",
     "gitleaks": "8.30.1",
     "jscpd": "5.4.4",
