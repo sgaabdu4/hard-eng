@@ -3,6 +3,8 @@
 use super::impact::{literal, relative, script_grammar, visit};
 use crate::work::has_modules_folder;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 use tree_sitter::Node;
 
 const PLAYWRIGHT: &str = "@playwright/test";
@@ -41,27 +43,29 @@ pub(crate) fn played<'a>(
     read: impl Fn(&str) -> Option<String>,
 ) -> BTreeSet<String> {
     let tests: BTreeSet<&String> = tests.collect();
-    let mut todo: Vec<String> = tests.iter().map(|file| (*file).clone()).collect();
+    let mut todo: BTreeSet<String> = tests.iter().map(|file| (*file).clone()).collect();
     let mut seen = BTreeSet::new();
     let mut takers: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut reached = Vec::new();
-    while let Some(file) = todo.pop() {
-        if !seen.insert(file.clone()) {
-            continue;
-        }
-        let Some(found) = read(&file).and_then(|text| sources(&file, &text)) else {
-            continue;
-        };
-        if found.has_other_runner {
-            continue;
-        }
-        for spec in &found.named {
-            if spec == PLAYWRIGHT {
-                reached.push(file.clone());
+    while !todo.is_empty() {
+        let texts: Vec<(String, String)> = std::mem::take(&mut todo)
+            .into_iter()
+            .filter(|file| seen.insert(file.clone()))
+            .filter_map(|file| read(&file).map(|text| (file, text)))
+            .collect();
+        for (file, found) in all_sources(&texts) {
+            if found.has_other_runner {
+                continue;
             }
-            for helper in relative(files, &file, spec).into_iter().flatten() {
-                takers.entry(helper.clone()).or_default().push(file.clone());
-                todo.push(helper);
+            for spec in &found.named {
+                if spec == PLAYWRIGHT {
+                    reached.push(file.to_owned());
+                }
+                for helper in relative(files, file, spec).into_iter().flatten() {
+                    let file = file.to_owned();
+                    takers.entry(helper.clone()).or_default().push(file);
+                    todo.insert(helper);
+                }
             }
         }
     }
@@ -73,6 +77,32 @@ pub(crate) fn played<'a>(
     }
     played.retain(|file| tests.contains(file));
     played
+}
+
+/// Each file is read by one thread alone, and the threads take the next file from one list.
+fn all_sources(texts: &[(String, String)]) -> Vec<(&str, Sources)> {
+    let next = AtomicUsize::new(0);
+    let work = || {
+        let mut found = Vec::new();
+        while let Some((file, text)) = texts.get(next.fetch_add(1, Ordering::Relaxed)) {
+            found.extend(sources(file, text).map(|sources| (file.as_str(), sources)));
+        }
+        found
+    };
+    let threads = thread::available_parallelism().map_or(1, usize::from);
+    thread::scope(|scope| {
+        let others: Vec<_> = (1..threads.min(texts.len()))
+            .map(|_| scope.spawn(work))
+            .collect();
+        let mut found = work();
+        for other in others {
+            match other.join() {
+                Ok(more) => found.extend(more),
+                Err(stopped) => std::panic::resume_unwind(stopped),
+            }
+        }
+        found
+    })
 }
 
 fn sources(file: &str, text: &str) -> Option<Sources> {

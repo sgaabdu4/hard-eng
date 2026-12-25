@@ -688,7 +688,12 @@ fn attempt(
         .then(|| own_key(&context, jobs::SECRETS))
         .flatten();
     // On the first run the key of the secrets waits for the reading that runs beside the jobs.
+    let has_packages = expected.iter().any(|item| item.job == jobs::PACKAGES);
     let keep = |report: &[u8]| {
+        // With no other job left, the end of this run reads the files anyway and stores the report.
+        if !has_packages && others.is_over() && beside.iter().all(dead_code::Beside::is_over) {
+            return;
+        }
         let key = if is_first && context.fault().is_none() {
             own_key(&context, jobs::SECRETS)
         } else {
@@ -777,25 +782,32 @@ fn attempt(
             }
         }
     }
+    let has_entry = finished
+        .iter()
+        .any(|(_, hit, entry)| !hit && entry.is_some());
+    let types = finished.iter().find(|(job, ..)| job.name == jobs::TYPES);
+    let read = match types {
+        Some((_, false, _)) => context.read_by(&compiled),
+        // A stored result and a change with no types read no file now.
+        _ => Some(BTreeSet::new()),
+    };
+    // Both read the state after the last job, so neither waits for the other.
+    let (tree, look) = std::thread::scope(|scope| {
+        let is_due = !is_tree_checked && !finished.is_empty();
+        let tree = is_due.then(|| scope.spawn(|| hasher.hash()));
+        let look = has_entry.then(|| context.look_again(read.as_ref()));
+        (tree.map(git::joined), look)
+    });
     if let Some((job, ..)) = finished.last()
-        && !is_tree_checked
-        && hasher.hash()? != context.tree
+        && let Some(tree) = tree
+        && tree? != context.tree
     {
         let mut stopped = changed(job.name, ledger);
         stopped.lines.splice(0..0, lines);
         return Ok(stopped);
     }
-    if finished
-        .iter()
-        .any(|(_, hit, entry)| !hit && entry.is_some())
-    {
-        let types = finished.iter().find(|(job, ..)| job.name == jobs::TYPES);
-        let read = match types {
-            Some((_, false, _)) => context.read_by(&compiled),
-            // A stored result and a change with no types read no file now.
-            _ => Some(BTreeSet::new()),
-        };
-        match context.look_again(read.as_ref())? {
+    if let Some(look) = look {
+        match look? {
             // No job counts beside a refusal, so another run would only say less.
             Look::Back if refusal.is_some() => {}
             Look::Back if may_start_early => {

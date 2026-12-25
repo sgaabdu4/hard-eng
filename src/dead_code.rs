@@ -95,6 +95,10 @@ impl Beside {
         Beside(Some(std::thread::spawn(move || stored_or_run(&due))))
     }
 
+    pub(crate) fn is_over(&self) -> bool {
+        self.0.as_ref().is_none_or(JoinHandle::is_finished)
+    }
+
     pub(crate) fn answer(mut self) -> Result<Option<Answer>, CheckError> {
         let failed = |_| CheckError("the job for dead code stopped".to_owned());
         let job = self.0.take();
