@@ -210,6 +210,18 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
     found
 }
 
+/// Whether the command holds a `git push` that sends something.
+pub(crate) fn pushes(command: &str) -> bool {
+    command.contains("push")
+        && programs(command).iter().any(|words| {
+            let has = |word: &str| words.iter().any(|held| held == word);
+            words.first().is_some_and(|first| program(first) == "git")
+                && has("push")
+                && !has("--dry-run")
+                && !has("-n")
+        })
+}
+
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ash", "ksh"];
 const PROGRAMS: [&str; 3] = ["git", "gh", "glab"];
 
