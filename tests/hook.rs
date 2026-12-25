@@ -1442,16 +1442,17 @@ fn is_running(pid: &str) -> Result<bool, Box<dyn Error>> {
     Ok(!state.trim().is_empty() && !state.trim().starts_with('Z'))
 }
 
-fn stops_in_time(session: &Session, pids: &Path) -> Result<String, Box<dyn Error>> {
+/// `limit`: the seconds that this turn end waits.
+fn stops_in_time(session: &Session, pids: &Path, limit: u64) -> Result<String, Box<dyn Error>> {
     let started = std::time::Instant::now();
     let told = session.told()?;
     let took = started.elapsed();
-    assert!(took >= Duration::from_secs(10), "{took:?}");
-    assert!(took < Duration::from_secs(40), "{took:?}");
-    assert!(
-        told.starts_with("hard-eng check did not finish in 10 seconds, so nothing is known about this turn end. This is not a pass. "),
-        "{told}"
+    assert!(took >= Duration::from_secs(limit), "{took:?}");
+    assert!(took < Duration::from_secs(limit + 30), "{took:?}");
+    let start = format!(
+        "hard-eng check did not finish in {limit} seconds, so nothing is known about this turn end. This is not a pass. "
     );
+    assert!(told.starts_with(&start), "{told}");
     let named = fs::read_to_string(pids)?;
     assert!(named.lines().count() >= 2, "{named}");
     for pid in named.lines() {
@@ -1471,7 +1472,7 @@ fn a_check_that_takes_too_long_is_stopped_with_its_programs_and_is_no_pass() -> 
     let (root, data, path) = dart("hook-slow", &slow)?;
     let mut session = Session::new(Client::Claude, &root, &data);
     session.env = vec![("PATH", path)];
-    let told = stops_in_time(&session, &pids)?;
+    let told = stops_in_time(&session, &pids, 20)?;
     let base = git(&root, &["rev-parse", "HEAD"])?;
     let root = hard_eng::git::shell_word(&root.canonicalize()?);
     let command = format!("run `hard-eng check --base {base} --root {root}`");
@@ -1520,6 +1521,26 @@ fn an_sdk_that_changes_after_the_analyzer_of_a_first_run_gets_none_of_its_answer
     session.id = "next".into();
     session.turn_end()?;
     assert_eq!(fs::read_to_string(&mark)?.lines().count(), 2);
+    Ok(())
+}
+
+/// The analyzer of a big app needs about ten seconds, and a turn end with no answer helps nobody.
+#[test]
+fn a_dart_change_gets_its_answer_after_the_time_that_other_changes_have() -> Tested {
+    let finding = json!({ "version": 1, "diagnostics": [{
+        "code": "unused", "severity": "WARNING", "type": "STATIC_WARNING",
+        "location": { "file": "lib/main.dart", "range": {
+            "start": { "offset": 0, "line": 1, "column": 1 },
+            "end": { "offset": 1, "line": 1, "column": 2 },
+        }},
+        "problemMessage": "unused",
+    }]});
+    let script = format!("#!/bin/sh\nsleep 11\necho '{finding}'\nexit 2\n");
+    let (root, data, path) = dart("hook-dart-long", &script)?;
+    let mut session = Session::new(Client::Claude, &root, &data);
+    session.env = vec![("PATH", path)];
+    let reason = session.blocked()?;
+    assert!(reason.contains("lib/main.dart:1 unused"), "{reason}");
     Ok(())
 }
 
@@ -1573,8 +1594,8 @@ fn a_check_that_cannot_go_on_still_prints_the_findings_it_has() -> Tested {
 }
 
 const OUT_OF_TIME: &str =
-    "hard-eng check did not finish in 10 seconds, so nothing is known about this turn end.";
-const NOT_AGAIN: &str = "hard-eng check did not finish in 10 seconds at an earlier turn end with these files, so it was not started again. This is not a pass.";
+    "hard-eng check did not finish in 20 seconds, so nothing is known about this turn end.";
+const NOT_AGAIN: &str = "hard-eng check did not finish in time at an earlier turn end with these files, so it was not started again. This is not a pass.";
 
 /// A Dart app whose analyzer notes each start and does not end until the flag file exists.
 fn slow_app(name: &str) -> Result<(PathBuf, Session, PathBuf, PathBuf), Box<dyn Error>> {
@@ -1681,7 +1702,7 @@ fn a_git_that_hangs_is_stopped_too() -> Tested {
     )?;
     let mut session = Session::new(Client::Codex, &root, &data);
     session.env = vec![("PATH", bin)];
-    let told = stops_in_time(&session, &pids)?;
+    let told = stops_in_time(&session, &pids, 10)?;
     assert!(
         told.contains("run `hard-eng check --base <commit> --root "),
         "{told}"

@@ -1794,7 +1794,7 @@ const NEW_HOOKS: &str = r#"{
           {
             "type": "command",
             "command": "hard-eng hook",
-            "timeout": 20
+            "timeout": 40
           }
         ]
       }
@@ -2008,7 +2008,7 @@ const OWN_STOP: &str = r#"            {
                     {
                         "type": "command",
                         "command": "hard-eng hook",
-                        "timeout": 20
+                        "timeout": 40
                     }
                 ]
             }"#;
@@ -2253,7 +2253,7 @@ const NEW_ANTIGRAVITY: &str = r#"{
       {
         "type": "command",
         "command": "hard-eng hook",
-        "timeout": 20
+        "timeout": 40
       }
     ]
   }
