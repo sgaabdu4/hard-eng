@@ -12,8 +12,8 @@ const WORKFLOWS: &str = ".github/workflows";
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Stated {
     /// Its parts, of which the last can be left open: `3.47` and `3.47.x` take each patch.
-    version: String,
-    file: String,
+    pub(crate) version: String,
+    pub(crate) file: String,
 }
 
 /// The numbers of an exact version, or none for a channel, a range or an expression.
@@ -30,7 +30,7 @@ fn exact(text: &str) -> Option<String> {
 }
 
 impl Stated {
-    fn fits(&self, installed: &str) -> bool {
+    pub(crate) fn fits(&self, installed: &str) -> bool {
         installed == self.version
             || self.version.split('.').count() == 2
                 && installed

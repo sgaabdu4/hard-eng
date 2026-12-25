@@ -34,7 +34,7 @@ const SETTINGS: [&str; 7] = [
 ];
 /// A package below a folder of this name is data of a test, often broken on purpose.
 const DATA: [&str; 3] = ["test", "tests", "fixtures"];
-const SECTIONS: [&str; 3] = ["dependencies", "dev_dependencies", "dependency_overrides"];
+pub(crate) const SECTIONS: [&str; 3] = ["dependencies", "dev_dependencies", "dependency_overrides"];
 /// The libraries that the Dart virtual machine does not have.
 const BROWSER_LIBRARIES: [&str; 11] = [
     "dart:html",
@@ -103,7 +103,7 @@ fn name(file: &str) -> &str {
     file.rsplit('/').next().unwrap_or(file)
 }
 
-fn is_below(dir: &str, path: &str) -> bool {
+pub(crate) fn is_below(dir: &str, path: &str) -> bool {
     dir.is_empty()
         || path
             .strip_prefix(dir)
@@ -147,7 +147,7 @@ fn test_owner<'a>(packages: &'a BTreeSet<String>, file: &str) -> Option<&'a Stri
     crate::dart_test::is_test_file(inside).then_some(dir)
 }
 
-fn read_manifest(root: &Path, dir: &str) -> Result<Value, CheckError> {
+pub(crate) fn read_manifest(root: &Path, dir: &str) -> Result<Value, CheckError> {
     let file = graph::join(dir, PUBSPEC);
     let unread = |why: &str| {
         CheckError(format!(
