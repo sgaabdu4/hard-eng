@@ -5,6 +5,7 @@ use crate::jobs;
 use crate::look;
 use crate::record::{Kind, Record, read_archive};
 use crate::settled_review::{Settled, settle};
+use crate::signed;
 use crate::work::{CheckError, TempFolder};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -141,13 +142,13 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
     let base = git::resolve(&config.root, &first.base.sha)?;
     let head_tree = git::tree_of(&config.root, &head)?;
     if let Err(reason) = host.judge_changed(config, &base, &head)? {
-        let settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
+        let settled = settle_request(config, &first, &base, &head)?;
         return Ok(early(reason, settled, &head, &base));
     }
     let expected = expected_jobs(config, &head, &base)?;
 
     if expected.is_empty() {
-        let settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
+        let settled = settle_request(config, &first, &base, &head)?;
         let last = match host.pull(config)? {
             Ok(last) => last,
             Err(reason) => return Ok(early(reason, settled, &head, &base)),
@@ -179,7 +180,7 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         let (found, jobs) = match host.run(config, &head)? {
             Ok(read) => read,
             Err(reason) => {
-                let settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
+                let settled = settle_request(config, &first, &base, &head)?;
                 return Ok(early(reason, settled, &head, &base));
             }
         };
@@ -202,7 +203,7 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         }
         _ => BTreeMap::new(),
     };
-    let mut settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
+    let mut settled = settle_request(config, &first, &base, &head)?;
     if expected.iter().any(|job| job == jobs::SCREENS) {
         settled
             .unsettled
@@ -232,6 +233,25 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         jobs: expected,
         settled,
     })
+}
+
+/// What this machine and the texts of the request tell about it.
+fn settle_request(
+    config: &Config,
+    first: &Pull,
+    base: &str,
+    head: &str,
+) -> Result<Settled, CheckError> {
+    let mut settled = settle(&config.root, base, head, first.head.git_ref.as_deref())?;
+    let text = first.body.as_deref().unwrap_or_default();
+    let named = [
+        signed::at(&config.root, Some(base), head)?,
+        signed::in_request(&config.root, head, text)?,
+    ];
+    settled
+        .unsettled
+        .extend(named.into_iter().flatten().map(Reason::NamesClaude));
+    Ok(settled)
 }
 
 fn expected_jobs(config: &Config, head: &str, base: &str) -> Result<Vec<String>, CheckError> {
