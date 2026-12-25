@@ -4,14 +4,32 @@ use super::{Kind, PACKAGE, PROJECT, Place, Side, below};
 use crate::dart_jobs;
 use crate::graph::join;
 use crate::work::has_modules_folder;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 const MANIFEST: &str = "pubspec.yaml";
 /// The settings of Hard Eng that change what the Mac builds with.
 const BUILD: [&str; 4] = ["flutter", "xcode_settings", "prepare", "prepare_variables"];
 
-/// Whether a change of this file can change what the Mac says.
-pub(super) fn is_reached(side: &Side<'_>, place: &Place, path: &str) -> bool {
+/// Whether a change of one of these files can change what the Mac says.
+pub(super) fn is_reached(side: &Side<'_>, place: &Place, changed: &[&str]) -> bool {
+    let beside = match place.kind {
+        Kind::Runner { .. } => shared(side, &place.folder),
+        Kind::Package { .. } => taken(side, &place.folder),
+    };
+    let used = OnceCell::new();
+    let used = || used.get_or_init(|| plugins(side, place.app()));
+    changed
+        .iter()
+        .any(|path| is_taken(side, place, path, (&beside, &used)))
+}
+
+fn is_taken<'u>(
+    side: &Side<'_>,
+    place: &Place,
+    path: &str,
+    (beside, used): (&BTreeSet<String>, &dyn Fn() -> &'u BTreeSet<String>),
+) -> bool {
     if path.ends_with(".md") || has_modules_folder(path) {
         return false;
     }
@@ -26,7 +44,7 @@ pub(super) fn is_reached(side: &Side<'_>, place: &Place, path: &str) -> bool {
                 || top.starts_with("Package.")
                 || top == ".swift-format"
         });
-        return is_own || taken(side, &place.folder).iter().any(is_in);
+        return is_own || beside.iter().any(is_in);
     };
     if below(&place.folder, path).is_some() {
         return true;
@@ -38,19 +56,17 @@ pub(super) fn is_reached(side: &Side<'_>, place: &Place, path: &str) -> bool {
     {
         return true;
     }
-    if shared(side, &place.folder).iter().any(is_in) {
+    if beside.iter().any(is_in) {
         return true;
     }
     let native = path.match_indices('/').filter_map(|(at, _)| {
-        let (plugin, name) = path.get(..at)?.rsplit_once('/')?;
+        let part = path.get(..at)?;
+        let (plugin, name) = part.rsplit_once('/').unwrap_or(("", part));
         ([platform, "darwin"].contains(&name) && side.listed.contains(&join(plugin, MANIFEST)))
             .then_some(plugin)
     });
     let native: Vec<&str> = native.collect();
-    !native.is_empty() && {
-        let used = plugins(side, app);
-        native.iter().any(|plugin| used.contains(*plugin))
-    }
+    native.iter().any(|plugin| used().contains(*plugin))
 }
 
 /// Whether the settings of Hard Eng give the Mac another build than those of the base.
@@ -132,16 +148,19 @@ fn plugins(side: &Side<'_>, app: &str) -> BTreeSet<String> {
     found
 }
 
+/// The paths of files, groups and packages in the text of an Xcode project.
+pub(super) fn named_paths(text: &str) -> impl Iterator<Item = &str> {
+    let named = text.split("ath = ").skip(1);
+    named.filter_map(|rest| Some(rest.split([';', '\n']).next()?.trim().trim_matches('"')))
+}
+
 /// The files and folders outside this one that the Xcode project names, such as `macos/Runner/Native` in the one of `ios`.
 /// The groups of the project decide where such a path starts, so each folder above counts.
 fn shared(side: &Side<'_>, folder: &str) -> BTreeSet<String> {
     let text = side.text(&join(folder, PROJECT));
-    let named = text.split("ath = ").skip(1).filter_map(|rest| {
-        let value = rest.split([';', '\n']).next()?.trim().trim_matches('"');
-        value
-            .starts_with("../")
-            .then(|| value.trim_start_matches("../"))
-    });
+    let named = named_paths(&text)
+        .filter(|path| path.starts_with("../"))
+        .map(|path| path.trim_start_matches("../"));
     let named: BTreeSet<&str> = named.filter(|name| !name.is_empty()).collect();
     let mut found = BTreeSet::new();
     for name in named {

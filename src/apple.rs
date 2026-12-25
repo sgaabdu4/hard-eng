@@ -153,7 +153,7 @@ fn package(side: &Side<'_>, swift: &[&String], manifest: &str) -> Option<Place> 
         } else if below("Sources", rest).is_some()
             || taken
                 .iter()
-                .any(|one| !is_package(one) && below(one, path).is_some())
+                .any(|one| (one == folder || !is_package(one)) && below(one, path).is_some())
         {
             place.sources.insert((*path).clone());
         }
@@ -215,11 +215,7 @@ fn asked(loaded: &Loaded, starters: &BTreeSet<String>) -> Result<Asked, CheckErr
         .filter(|path| **path != SETTINGS || reach::is_other_build(&base, &read))
         .map(String::as_str)
         .collect();
-    reached.retain(|place| {
-        changed
-            .iter()
-            .any(|path| reach::is_reached(&side, place, path))
-    });
+    reached.retain(|place| reach::is_reached(&side, place, &changed));
     Ok(Asked { reached, lost })
 }
 
@@ -235,7 +231,15 @@ fn changed(loaded: &Loaded) -> Result<Vec<String>, CheckError> {
 }
 
 /// What this change needs of `verify`, or none. Only the workflow that install writes has a job on a Mac.
-pub(crate) fn due(loaded: &Loaded) -> Result<Option<Asked>, CheckError> {
+pub(crate) fn due(loaded: &Loaded) -> Result<Option<&Asked>, CheckError> {
+    if let Some(known) = loaded.apple.get() {
+        return Ok(known.as_ref());
+    }
+    let found = found(loaded)?;
+    Ok(loaded.apple.get_or_init(|| found).as_ref())
+}
+
+fn found(loaded: &Loaded) -> Result<Option<Asked>, CheckError> {
     let has_swift = loaded.listed.iter().any(|path| is_swift(path));
     if !has_swift || loaded.is_unchanged() || !pin::is_written(&loaded.root) {
         return Ok(None);

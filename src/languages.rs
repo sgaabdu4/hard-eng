@@ -585,7 +585,7 @@ pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<python_tests::Verifi
         verified = python_tests::run(loaded, dir, &added)?;
     }
     if let Some(asked) = apple::due(loaded)? {
-        verified.jobs.extend(apple::job(&asked, dir)?);
+        verified.jobs.extend(apple::job(asked, dir)?);
     }
     Ok(verified)
 }
