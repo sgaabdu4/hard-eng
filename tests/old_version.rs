@@ -34,7 +34,7 @@ const GATES: &str = r#"{
     { "name": "borders", "command": ["bun", "run", "borders"] }
   ] }],
   "shared": [],
-  "shipping": { "base": "develop", "checks": ["Gate"], "delivery": [] }
+  "shipping": { "base": "develop", "environments": ["local", "staging"], "checks": ["Gate"], "delivery": [] }
 }
 "#;
 const PR_TEXT: &str = "on: pull_request\njobs:\n  pr-text:\n    runs-on: ubuntu-latest\n    steps:\n      - run: python3 .hooks/pr_text.py\n";
@@ -203,6 +203,10 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
     let project: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(root.join("hard-eng.json"))?)?;
     assert_eq!(project["base_branch"], "develop");
+    assert_eq!(
+        project["environments"],
+        serde_json::json!(["local", "staging"])
+    );
     for line in [
         "- .hooks: 2 files",
         "- .hooks/edited.py: this project changed or added it",
