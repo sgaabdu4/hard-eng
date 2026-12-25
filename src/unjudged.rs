@@ -41,6 +41,11 @@ const LANGUAGES: [(&str, &[&str]); 16] = [
     ("Vue", &["vue"]),
 ];
 
+pub(crate) fn language(ending: &str) -> Option<&'static str> {
+    let holds = |(_, endings): &&(&str, &[&str])| endings.contains(&ending);
+    LANGUAGES.iter().find(holds).map(|(name, _)| *name)
+}
+
 /// A picked package that holds only JavaScript and no compiler settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Untyped {

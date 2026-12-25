@@ -571,6 +571,7 @@ dependencies = [
  "configparser",
  "fancy-regex",
  "flate2",
+ "globset",
  "jsonc-parser",
  "nix",
  "process-wrap",
@@ -586,6 +587,7 @@ dependencies = [
  "sha2",
  "signal-hook",
  "similar",
+ "sqlparser",
  "tar",
  "toml",
  "tree-sitter",
@@ -1367,6 +1369,15 @@ name = "smallvec"
 version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
+
+[[package]]
+name = "sqlparser"
+version = "0.64.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92e0d273b4f8ddd14a35ed36862acbc9cc96cec578e36ee1881a9d42e0e0f2c8"
+dependencies = [
+ "log",
+]
 
 [[package]]
 name = "stable_deref_trait"

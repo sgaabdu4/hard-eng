@@ -169,6 +169,8 @@ pub(super) struct Reading {
     pub pipes: Vec<(Range<usize>, Range<usize>)>,
     /// Where a declaration keeps a variable inside its function.
     pub locals: Vec<(Range<usize>, String)>,
+    /// The declarations that write variables out, such as `export -p`.
+    pub listings: Vec<Vec<Word>>,
 }
 
 impl Reading {
@@ -330,6 +332,21 @@ fn holds_until(mut node: Node<'_>) -> usize {
     usize::MAX
 }
 
+/// Whether a declaration names no variable to set and so writes variables out.
+fn lists(parts: &[(bool, Word)]) -> bool {
+    let mut words = parts.iter().map(|(_, word)| &*word.text);
+    let command = words.next().unwrap_or_default();
+    let rest: Vec<&str> = words.collect();
+    let has = |letter: char| {
+        let mut flags = rest.iter().filter(|word| word.starts_with('-'));
+        flags.any(|flag| flag.contains(letter))
+    };
+    ["export", "declare", "typeset"].contains(&command)
+        && !has('f')
+        && !has('F')
+        && (has('p') || rest.iter().all(|word| word.starts_with('-')))
+}
+
 fn children(node: Node<'_>) -> Vec<Node<'_>> {
     node.children(&mut node.walk()).collect()
 }
@@ -450,6 +467,10 @@ impl Reader<'_> {
             }
             "declaration_command" => {
                 let parts = self.glued(node);
+                if lists(&parts) {
+                    let words = parts.iter().map(|(_, word)| word.clone()).collect();
+                    self.reading.listings.push(words);
+                }
                 let shapes = |word: &Word| {
                     word.text.starts_with('-') && !["-r", "-x", "-g"].contains(&&*word.text)
                 };

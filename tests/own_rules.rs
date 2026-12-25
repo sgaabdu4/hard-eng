@@ -1301,7 +1301,7 @@ fn the_output_stays_short_when_many_files_are_not_fully_read() -> Fine {
     }
     assert_eq!(
         own[10],
-        "own-rules: 20 more such files, listed in own-rules.evidence.json"
+        "own-rules: 20 more like these, listed in own-rules.evidence.json"
     );
     assert!(
         own[11].starts_with("own-rules: 30 files not judged in full, "),

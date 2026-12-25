@@ -3,7 +3,7 @@ use crate::own_format::Split;
 use crate::report::Outcome;
 use crate::whole::some;
 use crate::work::{self, CheckError};
-use crate::{covered, foreign, git, graph, jobs, languages, own_rules};
+use crate::{covered, foreign, git, graph, jobs, languages, own_rules, schema_step};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -59,16 +59,16 @@ impl Unread {
         let sources: BTreeSet<String> = sources.into_iter().collect();
         let answered =
             |job: &str| matches!(told(job), Some(Outcome::Pass | Outcome::Findings { .. }));
-        for path in changes
-            .iter()
-            .filter(|one| !one.deleted)
-            .map(|one| &one.path)
-        {
+        let present = changes.iter().filter(|one| !one.deleted);
+        let paths = present.map(|one| &one.path);
+        let named = schema_step::in_named_folders(root, paths.clone())?;
+        for path in paths {
             if foreign::is_foreign(root, path) {
                 found.leave(FOREIGN, path);
                 continue;
             }
-            let is_ruled = told(jobs::OWN_RULES).is_some() && own_rules::is_ruled(root, path);
+            let is_ruled = told(jobs::OWN_RULES).is_some()
+                && (own_rules::is_ruled(root, path) || named.contains(path.as_str()));
             let is_dart = path.ends_with(".dart");
             let has_analyzer = told(jobs::ANALYZE).is_some();
             let is_script = sources.contains(path);

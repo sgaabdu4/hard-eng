@@ -455,8 +455,20 @@ pub(crate) fn ignored_files(root: &Path) -> Result<Vec<String>, GitError> {
         .collect())
 }
 
+/// The object of each file that `rev` holds under `root`, from one start of Git.
+pub(crate) fn blob_ids(root: &Path, rev: &str) -> Result<BTreeMap<String, String>, GitError> {
+    split_nul(&git(root, &["ls-tree", "-r", "-z", rev, "--"], None)?)?
+        .iter()
+        .filter_map(|record| {
+            let (meta, path) = record.split_once('\t')?;
+            let (_, id) = meta.split_once(" blob ")?;
+            Some(Ok((path.to_owned(), id.to_owned())))
+        })
+        .collect()
+}
+
 /// The bytes of each blob, in the order of `ids`, from one start of Git.
-fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
+pub(crate) fn blobs(root: &Path, ids: &[&str]) -> Result<Vec<Vec<u8>>, GitError> {
     if ids.is_empty() {
         return Ok(Vec::new());
     }
