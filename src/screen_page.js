@@ -69,11 +69,14 @@
 
   const parts = new Map();
   const partCounts = new Map();
+  const insideMain = new WeakMap();
+  /** Each answer is kept for the elements inside, so that a deep page stays cheap. */
   const isInMain = (element) => {
-    for (let at = above(element); at; at = above(at)) {
-      if (at.matches(MAIN)) return true;
+    if (!insideMain.has(element)) {
+      const outer = above(element);
+      insideMain.set(element, outer !== null && (outer.matches(MAIN) || isInMain(outer)));
     }
-    return false;
+    return insideMain.get(element);
   };
   const kindOf = (element) => {
     if (element === document.body) return "page";
