@@ -24,12 +24,12 @@ git push -u origin HEAD                                           # the push hoo
 
 ## Move from the old version
 
-A project has the old version when `.hooks/hard-eng.py` is there. `install` refuses beside it. On a branch of its own:
+A project has the old version when `.hooks/hard-eng.py` is there. On a branch of its own, with no open change:
 
-1. Read the names under `skills` in `.hooks/hard-eng-source.json`, and delete these skills in `.agents/skills/` and `.claude/skills/`. Then delete the rest that only the old version uses: `.hooks/`, `hard-eng.gates.json`, `hard-eng.debt.json`, `.codex/rules/hard-eng.rules`, and each workflow that starts `.hooks/`, such as `hard-eng.yml`, `ci.yml` and `pr-text.yml`. Jobs of your own in such a workflow go into another file first.
-2. Take its parts out of the files that are yours too: its block in `AGENTS.md`, the hook groups that start `.hooks/` in `.claude/settings.json`, `.codex/hooks.json` and `.agents/hooks.json`, and the entry `.hooks/**` in `.fallowrc.json`. `git grep -n -F .hooks/` names what is left. An entry of `tsconfig.json` can stay: `setup` moves it.
-3. In each clone delete its Git hooks `pre-push`, `post-checkout`, `post-merge` and `post-rewrite` from the folder that `git rev-parse --git-path hooks` prints. No commit holds them.
-4. Do the [first steps](#first-steps) through `setup`.
+1. Do the [first steps](#first-steps) up to `install`, and give it one more word: `/tmp/hard-eng-first/hard-eng install --replace-old`. It takes the old version out, puts this one in, and lists what it took. It leaves each file and each line that is your own. When it cannot install, it puts everything back.
+2. Repair what it lists as left for you, by file and line. See that something still runs each command of yours that it names: `check` and `verify` run the tests, types and lint of each package, and not your own scripts. A script folder with tests needs a `package.json` with a name, listed in `workspaces`, or no job runs them.
+3. Give `hard-eng.json` what its last lines ask for, such as the exact Dart or Flutter version, and run `.he/hard-eng install` again, which then writes the workflow.
+4. Go on with the first steps, from `tools install` through `setup`.
 5. Write down the findings of today. From then on only new ones stop a change, but for the three things after this list. `whole` ends with exit 1 when it finds something:
 
    ```sh
@@ -43,7 +43,9 @@ A project has the old version when `.hooks/hard-eng.py` is there. `install` refu
 
 Three things stop the push of this request also after `old start`, so repair them in it: findings in a workflow of your own that got a new name, because Git sees a new file; the type findings that `setup` tells you to repair first; and a package whose tests run less than 70% of its lines, when `setup` changed a file of it.
 
-These files of the old version do no harm. Delete them when nobody changed them: `.agents/biome.json`, `.agents/models.json`, `.claude/rules/model-roles.md`, `.claude/rules/subagents.md`, `.claude/output-styles/` and `.semgrepignore`. `PRODUCT.md` and `DESIGN.md` are your own text and stay.
+In each other clone, run `.he/hard-eng install` once after the pull: it puts the new hook of Git in place of the old ones. A branch or worktree that still holds the old version can be pushed at all times, because the hook then starts that version.
+
+The agent rules in `.claude/rules/` and `.agents/models.json` came with the old version too and stay. Delete them when you do not use them. `PRODUCT.md` and `DESIGN.md` are your own text and stay.
 
 To go back, revert the merge of this request and put the old check into the branch rules again.
 
