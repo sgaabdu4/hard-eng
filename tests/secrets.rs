@@ -1450,6 +1450,7 @@ fn a_path_of_the_machine_that_a_container_or_ci_file_makes_is_no_finding()
         ("docs/web.md", &pod, 2),
         ("kubeconfig.yaml", &config, 2),
         ("kubeconfig.yaml", &noted, 2),
+        ("kubeconfig.yaml", &of(&start("\"Config\"")), 2),
         ("other.yaml", &no_kind, 2),
         ("other.yaml", &no_version, 2),
     ] {
