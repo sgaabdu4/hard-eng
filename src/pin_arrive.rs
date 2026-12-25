@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 
-const USAGE: &str =
+pub(crate) const USAGE: &str =
     "usage: hard-eng pin move <lock file> --into <new folder> [--base <branch>] [--root <dir>]";
 /// The last lines of each stream of a program that failed. The reason stands there.
 const TOLD: usize = 12;

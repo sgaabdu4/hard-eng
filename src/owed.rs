@@ -69,7 +69,7 @@ pub fn command(
 ) -> Option<String> {
     let host = jobs::host_job(job)?;
     let base = crate::git::shell_word(Path::new(base));
-    let program = crate::install::pin::program(root.unwrap_or(Path::new(".")));
+    let program = crate::start::program(root.unwrap_or(Path::new(".")));
     let mut text = format!("{program} {host} --base {base}");
     for (flag, path) in [("--root", root), ("--records", records_dir)] {
         if let Some(path) = path {

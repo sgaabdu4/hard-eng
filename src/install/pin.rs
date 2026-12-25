@@ -28,15 +28,15 @@ const HOSTED: &str = "linux-x64";
 const GITLAB: &str = ".gitlab-ci.yml";
 
 /// These commands are about the pin itself, or run in no project.
-const FREE: [&str; 4] = ["--version", "install", "pin", "versions"];
-
-/// How a printed command starts the program of this project.
-pub(crate) fn program(root: &Path) -> String {
-    if fs::symlink_metadata(root.join(PROGRAM)).is_err() {
-        return "hard-eng".into();
-    }
-    shell_word(&root.strip_prefix(".").unwrap_or(root).join(PROGRAM))
-}
+const FREE: [&str; 7] = [
+    "--version",
+    "help",
+    "--help",
+    "-h",
+    "install",
+    "pin",
+    "versions",
+];
 
 /// Gives the command to the program that the lock file of the project names, when another one was started.
 /// `None` where this program is the right one.
@@ -71,7 +71,7 @@ pub(crate) fn start_pinned(words: &[&str]) -> Option<ExitCode> {
         .collect();
     eprintln!(
         "hard-eng: {LOCK} names another version of the program than this one, and that one does not start: {why}. Next step: run `{} {}`, which fetches it.",
-        self::program(root),
+        crate::start::program(root),
         asked.join(" ")
     );
     Some(ExitCode::FAILURE)

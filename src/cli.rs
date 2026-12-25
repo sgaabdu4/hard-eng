@@ -3,6 +3,7 @@ use crate::decide;
 use crate::decision::Decision;
 use crate::git::shell_word;
 use crate::gitlab;
+use crate::help;
 use crate::host::{self, Host, is_repo_name};
 use crate::install;
 use crate::jobs;
@@ -28,7 +29,7 @@ pub(crate) const USAGE: &str = "usage: hard-eng --version | tools install [<name
 pub(crate) const WHOLE_USAGE: &str = "whole [--root <dir>] [--records <dir>] | setup [--root <dir>] [--records <dir>] | push [--root <dir>] <remote> <url> | delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>] | branch-rules --repo <owner>/<name> [--base <branch>] | pipeline [--write] [--root <dir>] | fold --base <commit> [--preview] [--max <count>] [--root <dir>] | request write|check --base <branch> [--file <body>] [--root <dir>] | request closes <pull request address> | rows --ids <file> --before <file> [--after <file>] | eval --base <commit>|--feature <name> [--marks <file>] [--root <dir>] | tidy [--root <dir>] [--dry-run] | service --base <commit> --file <criteria> --row <id> [--root <dir>] | stack [--root <dir>] [--app <dir>] [--wait <seconds>] [--stop] [-- <program> [<word>]...] | learn [--root <dir>] | learn --cause <id> --assumed <text> --seen <text> --result <text> [--root <dir>] | learn --escaped --rule <job or rule> --file <path> --missed-by <job> --now-by <test file or rule> [--root <dir>]";
 
 /// The usage of every command that an agent or a workflow calls.
-pub fn usages() -> [&'static str; 6] {
+pub fn usages() -> [&'static str; 13] {
     [
         USAGE,
         WHOLE_USAGE,
@@ -36,10 +37,20 @@ pub fn usages() -> [&'static str; 6] {
         crate::apps::USAGE,
         crate::screen_run::USAGE,
         crate::stage_run::USAGE,
+        crate::screen_apps::USAGE,
+        crate::old::USAGE,
+        crate::pin::USAGE,
+        crate::pin_arrive::USAGE,
+        crate::version_only::USAGE,
+        crate::versions::USAGE,
+        crate::blocked_write::USAGE,
     ]
 }
 
-pub fn run(args: &[String]) -> ExitCode {
+/// `typed` is the word that started the program.
+pub fn run(typed: Option<&str>, args: &[String]) -> ExitCode {
+    let words: Vec<&str> = args.iter().map(String::as_str).collect();
+    crate::start::began(typed, &words);
     crate::clean_run::recorded(|| command(args))
 }
 
@@ -50,6 +61,14 @@ fn command(args: &[String]) -> ExitCode {
         return ended;
     }
     match words.as_slice() {
+        ["help" | "--help" | "-h"] => {
+            println!("{}", help::list());
+            ExitCode::SUCCESS
+        }
+        ["help", command] | [command, "--help" | "-h"] if help::is_command(command) => {
+            println!("{}", help::of(command).unwrap_or_default());
+            ExitCode::SUCCESS
+        }
         ["--version"] => {
             println!("hard-eng {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
@@ -158,7 +177,7 @@ fn command(args: &[String]) -> ExitCode {
             },
         ),
         ["request", rest @ ..] => crate::request::command(rest),
-        ["review", rest @ ..] => crate::review_run::command(rest, USAGE),
+        ["review", rest @ ..] => crate::review_run::command(rest),
         ["rows", rest @ ..] => crate::rows::command(rest),
         ["read", rest @ ..] => crate::guides::command(rest),
         ["ask" | "answers", ..] => crate::approval::command(&words),
@@ -189,8 +208,16 @@ fn command(args: &[String]) -> ExitCode {
             Path::new(dir),
             format!("hard-eng install --root {}", shell_word(Path::new(dir))),
         ),
-        _ => {
-            eprintln!("{USAGE} | {WHOLE_USAGE}");
+        [] => {
+            eprintln!("{}", help::list());
+            ExitCode::from(2)
+        }
+        [command, ..] if help::is_command(command) => {
+            eprintln!("usage: hard-eng {}", usage_of(command));
+            ExitCode::from(2)
+        }
+        ["help", word, ..] | [word, ..] => {
+            eprintln!("{}", help::unknown(word));
             ExitCode::from(2)
         }
     }
@@ -322,12 +349,13 @@ fn parse_job_args(words: &[&str], allow_records: bool) -> Option<JobArgs> {
     })
 }
 
-pub(crate) fn usage_of(command: &str) -> &'static str {
-    USAGE
-        .split(" | ")
-        .chain(WHOLE_USAGE.split(" | "))
-        .find(|form| form.split(' ').next() == Some(command))
-        .unwrap_or(USAGE)
+/// The forms of one command, in one line.
+pub(crate) fn usage_of(command: &str) -> String {
+    let forms = help::forms(command);
+    if forms.is_empty() {
+        return command.to_owned();
+    }
+    forms.join(" | ")
 }
 
 fn run_job_command<T>(
@@ -379,7 +407,7 @@ fn run_plan(
     plan: fn(&std::path::Path, &str) -> Result<serde_json::Value, work::CheckError>,
 ) -> ExitCode {
     let Some(args) = parse_job_args(words, false) else {
-        eprintln!("{USAGE}");
+        eprintln!("usage: hard-eng {}", usage_of("jobs"));
         return ExitCode::from(2);
     };
     match plan(&args.root, &args.base) {
@@ -650,7 +678,10 @@ fn run_decide(words: &[&str]) -> ExitCode {
     let (config, address) = match parse_witnessed(words, "decide") {
         Ok(parsed) => parsed,
         Err(problem) => {
-            eprintln!("hard-eng: {problem}\n{USAGE}");
+            eprintln!(
+                "hard-eng: {problem}\nusage: hard-eng {}",
+                usage_of("decide")
+            );
             return ExitCode::from(2);
         }
     };

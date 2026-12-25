@@ -28,7 +28,7 @@ pub(crate) use renew::{Fate, Judged, fitting, judge, wanted};
 pub(crate) use set::{Place, Set};
 use set::{Stored, stored, stored_of};
 
-const USAGE: &str = "usage: hard-eng old --base <commit> [--root <dir>] [--kind ordinary|small|version-only|hotfix] | old start [--root <dir>] | old count --base <commit> [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng old --base <commit> [--root <dir>] [--kind ordinary|small|version-only|hotfix] | old start [--root <dir>] | old count --base <commit> [--root <dir>]";
 const TOLD: usize = 20;
 const NO_RUN: &str = "no finished run of hard-eng whole is stored for";
 const NONE_LEFT: &str = "No old finding is left";

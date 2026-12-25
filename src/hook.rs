@@ -14,6 +14,7 @@ use crate::project::Project;
 use crate::push::{self, RemoteHead};
 use crate::question_card;
 use crate::service_call;
+use crate::start;
 use crate::tools::sha256_hex;
 use crate::versions;
 use crate::work::{Found, Summary, Told};
@@ -43,8 +44,9 @@ pub fn command(check: Check) -> ExitCode {
     match read.and_then(|_| event::read(&text)) {
         Ok(event) => {
             let reply = event.and_then(|event| {
-                let client = event.client;
-                answer(event, check)?.json(client)
+                let (client, cwd) = (event.client, event.cwd.clone());
+                let reply = answer(event, check)?;
+                reply.named(&start::program_near(&cwd)).json(client)
             });
             if let Some(reply) = reply {
                 println!("{reply}");
@@ -580,7 +582,7 @@ impl Progress {
     fn command(&self) -> String {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let base = seen.1.as_deref().unwrap_or("<commit>");
-        let program = crate::install::pin::program(seen.0.as_deref().unwrap_or(Path::new(".")));
+        let program = crate::start::program(seen.0.as_deref().unwrap_or(Path::new(".")));
         let root = seen.0.as_ref().map(|root| git::shell_word(root));
         let root = root.map(|root| format!(" --root {root}"));
         format!("{program} check --base {base}{}", root.unwrap_or_default())
