@@ -15,6 +15,10 @@ const IGNORED: &str = "node_modules/\nbuild/\ntarget/\ncoverage/\n.dart_tool/\n_
 const DOCKER: &str = r#"#!/bin/sh
 state='@STATE@'
 printf '%s\n' "$*" >> "$state/calls"
+if [ "$1 $2" = "context inspect" ]; then
+    if [ -f "$state/endpoint" ]; then /bin/cat "$state/endpoint"; else echo unix:///var/run/docker.sock; fi
+    exit 0
+fi
 [ -f "$state/hang" ] && exec /bin/sleep 30
 if [ -f "$state/fail" ]; then echo 'Cannot connect to the Docker daemon' >&2; exit 1; fi
 for last; do :; done
@@ -24,7 +28,7 @@ case "$1 $2" in
     "inspect "*) /bin/cat "$state/containers.json" ;;
     "volume ls") [ -f "$state/volumes-$project" ] && /bin/cat "$state/volumes-$project" ;;
     "volume inspect") /bin/cat "$state/volumes.json" ;;
-    "volume rm") if [ -f "$state/busy-volume" ]; then echo 'volume is in use' >&2; exit 1; fi ;;
+    "network rm") if [ -f "$state/busy-network" ]; then echo 'network is in use' >&2; exit 1; fi ;;
     "network ls") [ -f "$state/networks-$project" ] && /bin/cat "$state/networks-$project" ;;
     "stop "*) [ -f "$state/on-stop" ] && . "$state/on-stop" ;;
 esac
@@ -388,6 +392,15 @@ impl World {
         Ok(fs::write(file, serde_json::to_vec(&all)?)?)
     }
 
+    /// The container was started with `--rm`, so Docker removes it when it stops.
+    pub fn removes_itself(&self, id: &str) -> Tested {
+        let file = self.docker.join("containers.json");
+        let mut all: Vec<serde_json::Value> = serde_json::from_slice(&fs::read(&file)?)?;
+        let one = all.iter_mut().find(|one| one["Id"] == id);
+        one.ok_or("no such container")?["HostConfig"] = serde_json::json!({"AutoRemove": true});
+        Ok(fs::write(file, serde_json::to_vec(&all)?)?)
+    }
+
     /// The volumes and the networks that carry the label of one compose project.
     pub fn project(&self, name: &str, volumes: &[&str], networks: &[&str]) -> Tested {
         let lines = |names: &[&str]| {
@@ -433,6 +446,8 @@ impl World {
             .env("PATH", &self.bin)
             .env("HOME", self.top.join("home"))
             .env_remove("XDG_CONFIG_HOME")
+            .env_remove("DOCKER_HOST")
+            .env_remove("DOCKER_CONTEXT")
             .env("TMPDIR", self.top.join("tmp"))
             .output()?;
         let stdout = String::from_utf8(out.stdout)?;
