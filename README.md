@@ -1052,6 +1052,27 @@ A root `package.json` without a `workspaces` field makes the project root the on
 - A project with no JavaScript or TypeScript file, at the base and now, is not such a package, because a `package.json` that only installs tools says nothing about the code. The next section holds for it.
 - When the project gets workspaces, a source file that no package owns is refused by name, because its checks and tests would vanish. A file such as `eslint.config.js` at the root may stay. A folder that keeps its source and loses all its tests in the same change is a finding of `js-test`, in both directions and also when the base has no `package.json`.
 
+## iPhone and Mac code
+
+Swift code builds only on a Mac, so the workflow gives it a job there. `.he/hard-eng install` adds the jobs `apple-plan` and `apple` to `.github/workflows/ci.yml` for a project with one of these:
+
+- A Flutter app whose `ios` or `macos` folder holds Swift code of its own. The files that `flutter create` writes, unchanged, and generated files do not count.
+- A Swift package (`Package.swift`) with tests in `Tests`.
+
+`apple-plan` runs on a cheap machine and starts the Mac only when the change reaches that code: a file of the platform folder, `pubspec.yaml` or `pubspec.lock` of the app or of a workspace above it, the native folders of a plugin of the project, or a file beside it that the Xcode project takes. The Mac then runs `hard-eng apple --base <commit>`, which you can also run on your own Mac:
+
+- the format of the changed Swift files, with `swift format lint --strict`;
+- copied code that has one end in a changed file;
+- the locked pods with `pod install --deployment`, or the locked versions of a package;
+- the build and the tests. In an app a warning of its own code stops the build. A skipped or missing test run is no pass.
+- The tests must run 70% of the lines. Below that, a changed file with too few tested lines is a finding, and in an app so is a changed file that no test loads. A file that the change does not touch is only told.
+
+`verify` waits for the Mac and has the job `apple`, which passes only when the Mac passed. On your machine `verify` says `apple (needs-a-mac)`, and a push does not wait for it. A request does: `decide` asks for its record.
+
+- The repository variable `CI_MACOS_RUNS_ON` names the Mac, such as `["self-hosted", "macos"]`. Without it a public repository takes the Mac of GitHub, which is free there. In a private one that Mac costs minutes, each counted ten times, so there `apple-plan` fails until the variable names a machine. The value `"macos-latest"` takes the Mac of GitHub.
+- `"xcode_settings": ["RUNNER_ENTITLEMENTS=DebugCoverage"]` in `hard-eng.json` gives build settings to each `xcodebuild`. A setting that changes warnings is refused.
+- `prepare` runs on the Mac too.
+
 ## A project in another language, and what no job judges
 
 A project whose root is no JavaScript package, for example in Python, Rust or Swift, needs no setting. It has no root `package.json`, or one that only installs tools.
@@ -1067,7 +1088,7 @@ In each project, `check` names what no type job and no test job judges, with a c
 | `not judged by any job: the older Hard Eng` | `.hooks/` holds a program of the older Hard Eng, and the change holds a file of that folder. See the next section |
 | `not judged by any job: skills of agents` | The change holds a file of a skill of an agent. See the next section |
 | `not judged by tests: Python` | A changed Python file, because no job runs Python tests yet |
-| `not judged by types or tests: <language>` | A changed file is in a language that only the rules read, or JavaScript or TypeScript that no package owns |
+| `not judged by types or tests: <language>` | A changed file is in a language that only the rules read, or JavaScript or TypeScript that no package owns. Swift that the job `apple` judges is not named |
 | `not judged by any job: <language>` | The rules do not read that language either, such as Go or Ruby |
 | `not judged by types: <package>` | A picked package holds JavaScript, no TypeScript file and no `tsconfig.json`. Format, lint and tests still judge it |
 
@@ -1214,6 +1235,8 @@ The same command works on a push to a release branch, with that branch as `--bas
 `hard-eng install` writes the hook:
 
 - The file is the `pre-push` in the folder of `core.hooksPath`, or in the hooks folder of Git. With husky it is `.husky/pre-push`. Install never changes `core.hooksPath`.
+- A new clone has no hook of its own yet. In a project that pins the program, the start of a session, a `git push` of an agent, `check`, `verify` and `setup` write it. An agent whose hook cannot be written is stopped at the push, with the reason. `check`, `verify` and `setup` write only into the folder of Git, and name a hook that is missing in a tracked folder.
+- While `core.hooksPath` is not set and the project tracks files in `.githooks` or `.husky`, install writes the hook there too, because the packages of the project can point Git at that folder later. Commit it.
 - Install writes one line, marked `# hard-eng pre-push`. The line starts `.he/hard-eng` of the project, or `hard-eng` on the `PATH`, and stops the push when there is neither. It gives the lines of refs to `hard-eng push`, and gives the same lines to the commands below it.
 - A new hook is `#!/bin/sh` and that line. A hook that Git tracks gets the line below its `#!` line, and its other lines stay. A hook of your own that Git does not track is refused with the line to add. An older line of Hard Eng is replaced.
 - Install refuses, and changes no file, for a hook that is not executable or is no POSIX shell script, a line below other commands, a link on the way to the file, and a hooks folder outside the repository that does not hold the line, and then it names the folder and the file that sets it. Above the line only a comment, `set` with plain options, `export` and `PATH=` may stand, each with a plain value: no second command, `$(...)`, redirection, single quote or backslash. A hook outside the repository that holds the line is judged in the same way.
@@ -1318,7 +1341,7 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 
 **Session start.** The agent gets one line with the base branch. When the last stored result is a failure on the same tree, the line also has the count of its findings and the command that shows them. When a newer release of Hard Eng is out for 7 days, one sentence names both versions and the step. It comes from the copy of the last `hard-eng versions refresh`, with no question to a host. It runs no check and no update.
 
-In a clone with a remote whose pre-push hook does not run `hard-eng`, the line says so with the step `hard-eng install`, and where install would refuse, the line has its reason. It writes nothing.
+In a clone with a remote whose pre-push hook does not run `hard-eng`, the program writes the hook when the project pins its version, and the line names the file. In a project without that pin, and where install would refuse, the line has the reason and the step `hard-eng install`.
 
 **Guard.** The guard reads a command with the Bash grammar and looks at the program that each simple command starts, never at words in an argument, a search pattern or the text of a here-document. It looks in lists, pipes, subshells, substitutions, loops and functions, through `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `sudo`, `xargs`, `setsid`, `stdbuf`, `ionice` and `caffeinate`, in the last words of a program that it does not know, and in literal text that a shell or `eval` runs or that `echo` or `printf` pipes into a shell. It refuses:
 

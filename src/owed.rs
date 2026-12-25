@@ -27,6 +27,7 @@ pub enum Why {
     NoReleaseTime,
     NoRules,
     NotCommitted,
+    NeedsMac,
     NeedsJob(String),
     Unreadable(String),
 }
@@ -47,6 +48,7 @@ impl Why {
             Self::NoList => "no-list",
             Self::NoRules => "no-rules",
             Self::NotCommitted => "not-committed",
+            Self::NeedsMac => "needs-a-mac",
             Self::OldList => "old-list",
             Self::NoReleaseTime => "no-release-time",
             Self::NeedsJob(_) => "needs-job",
@@ -77,6 +79,14 @@ pub fn command(
         }
     }
     Some(text)
+}
+
+/// No command here can give this answer.
+pub(crate) fn on_mac() -> State {
+    State::Owed {
+        why: Why::NeedsMac,
+        command: "the workflow of the pull request runs it on a Mac".into(),
+    }
 }
 
 fn judge(
@@ -125,6 +135,9 @@ pub fn ledger(
                 command: "no command exists yet".into(),
             };
         };
+        if job == jobs::APPLE && !records.contains_key(job) {
+            return on_mac();
+        }
         if let Some(need) = jobs::needs(job)
             && expected.iter().any(|item| item.job == need)
             && verdict(need) != Ok(State::Passed)
@@ -158,7 +171,8 @@ pub fn end_line(lines: &[Line]) -> String {
                     Why::NeedsJob(name) => format!("{} {name}", why.word()),
                     _ => why.word().to_owned(),
                 };
-                let run = if *why == Why::NoHost { "" } else { "run " };
+                let is_told = matches!(why, Why::NoHost | Why::NeedsMac);
+                let run = if is_told { "" } else { "run " };
                 let run = format!("{run}{command}");
                 let job = format!("{} ({reason})", line.job);
                 match owed.iter_mut().find(|(known, _)| *known == run) {

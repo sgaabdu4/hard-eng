@@ -591,6 +591,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - The words of the last message are not read. An agent that promises to look again later, with nothing set to wake its session, is not stopped. A list of phrases was tried on messages that its writer had not seen: it found 0 of 60 empty promises and stopped 1 of 160 honest messages.
 - A guess that is written as a fact, a task that ends before what the person asked for, and work that stops while other work is open are not found: no field of the client says it.
 - Before the first push, "no branch of `origin`" means none that this clone knows. In a clone that never fetched a remote with branches, the turn end judges the whole tree.
+- A clone in which no agent and no command of Hard Eng ever ran has no pre-push hook, so a push by hand from it is judged only on GitHub.
 - The session start reads only whether the pre-push hook holds the line of Hard Eng. It does not run the hook, and it says nothing for a project folder with no remote.
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart package. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away blocks once in a session.
 - A test counts the Git programs that each hook starts, in a clone and in a linked worktree. It does not count opened files or the time, and no command measures a hook of two versions against each other.
@@ -866,6 +867,9 @@ An option of the rule leaves out correct code where it can. These findings are l
 ## Limits of what no job judges
 
 - A project in another language than Python has no type job, and no such project has a test job yet. Its check can pass while its code does not build.
+- An Xcode project that belongs to no Flutter app, such as that of a Capacitor app, gets no build and no tests, and neither does a Swift package without a folder `Tests`. Their files are named. On GitLab no Swift code is built.
+- `apple-plan` does not know the files that a Flutter newer than this program writes into a new app, so it can start a Mac that then finds nothing to judge.
+- Whether a Swift file holds code that runs is read from its words. A file with only types or protocols owes no test.
 - A comment `// @ts-check` in a JavaScript file does not make the type job run. Only the settings files are read.
 - The names of the languages come from the endings of the changed files. A file with an ending outside that list, such as `.sql` or `.lua`, is not named.
 - A folder with its own `package.json` below a root that is no package is not found as a project. Its changed files are named. Run the program with `--root <folder>` for it.
