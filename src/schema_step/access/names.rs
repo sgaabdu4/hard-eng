@@ -44,7 +44,7 @@ pub(super) fn invoker(code: &Code<'_>, open: usize) -> Option<bool> {
     }
     let mut found = None;
     for part in code.list(open + 1..code.close(open)) {
-        if code.word(part.start) != "SECURITY_INVOKER" {
+        if code.ident(part.start).as_deref() != Some("security_invoker") {
             continue;
         }
         let said = (part.start + 1..part.end).rev().find_map(|at| {
