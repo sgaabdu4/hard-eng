@@ -2745,10 +2745,11 @@ fn a_repeated_check_reads_the_old_files_of_each_kind_in_one_start() -> Fine {
 }
 
 #[test]
-fn a_repeated_check_starts_git_seventeen_times() -> Fine {
+fn a_repeated_check_starts_git_eighteen_times() -> Fine {
     let (out, calls) = check_again("again-all", ":")?;
     assert!(out.status.success(), "{}", say(&out));
-    assert_eq!(calls.len(), 17, "{calls:#?}");
+    // One of them reads the messages of the new commits.
+    assert_eq!(calls.len(), 18, "{calls:#?}");
     Ok(())
 }
 
@@ -2772,7 +2773,7 @@ fn a_file_that_changes_after_the_last_stored_result_voids_the_check() -> Fine {
     assert!(said.contains("a file changed during the run"), "{said}");
     assert_eq!(
         calls.len(),
-        17,
+        18,
         "a tool ran, so the results were not stored ones: {calls:#?}"
     );
     Ok(())
