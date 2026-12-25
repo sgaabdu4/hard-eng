@@ -7,10 +7,10 @@ use crate::foreign;
 use crate::git;
 use crate::graph;
 use crate::jobs;
+use crate::own_format::Split;
 use crate::removed_tests;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::risk::{self, Cover};
-use crate::rules;
 use crate::store::{Lookup, Store};
 use crate::supply;
 use crate::test_calls;
@@ -94,7 +94,7 @@ pub(crate) fn key(
         tools::platform().ok_or_else(|| CheckError("this platform has no pinned tools".into()))?;
     let pin = tools::pin(&lock, TOOL, platform).map_err(failed)?;
     let mut parts = vec![
-        "hard-eng test-rules 3".to_owned(),
+        "hard-eng test-rules 4".to_owned(),
         test_key.to_owned(),
         loaded.base.clone(),
         loaded.diff_identity.clone(),
@@ -172,8 +172,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
             packages,
             findings,
             files,
-            left,
-            broken,
+            told,
         } => {
             let findings: Vec<Value> = findings
                 .into_iter()
@@ -186,7 +185,7 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
                     })
                 })
                 .collect();
-            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: left, BROKEN: broken });
+            let body = json!({ "judged_packages": packages, "findings": findings, LEFT: told.left, BROKEN: told.broken, UNLOADED: told.unloaded, UNREAD: told.unread });
             fs::write(&evidence, body.to_string()).map_err(io)?;
             (read_evidence(&evidence), files)
         }
@@ -208,6 +207,8 @@ pub(crate) fn run(inputs: &Inputs<'_>) -> Result<Answer, CheckError> {
 
 const LEFT: &str = "faults_not_planted_for_removed_tests";
 const BROKEN: &str = "removed_tests_that_fail_against_the_new_code";
+const UNLOADED: &str = "removed_tests_that_do_not_load_against_the_new_code";
+const UNREAD: &str = "changed_test_files_that_cannot_be_read";
 
 /// What the job tells beside its findings.
 fn said(evidence: &Path) -> Option<String> {
@@ -216,19 +217,31 @@ fn said(evidence: &Path) -> Option<String> {
     let left = (left > 0).then(|| {
         format!("the removed tests run much code, so {left} of its faults were not planted")
     });
-    let broken = body.get(BROKEN).and_then(Value::as_array);
-    let broken: Vec<&str> = broken
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-        .collect();
-    let broken = (!broken.is_empty()).then(|| {
-        format!(
-            "these removed tests fail against the new code, and they ran no changed line of code: {}",
-            broken.join(", ")
-        )
-    });
-    let parts: Vec<String> = left.into_iter().chain(broken).collect();
+    let named = |(key, words): (&str, &str)| {
+        let names = body.get(key).and_then(Value::as_array);
+        let names: Vec<&str> = names
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        (!names.is_empty()).then(|| format!("{words}: {}", names.join(", ")))
+    };
+    let lists = [
+        (
+            BROKEN,
+            "these removed tests fail against the new code, and they ran no changed line of code",
+        ),
+        (
+            UNLOADED,
+            "these removed tests do not load against the new code, so they are not judged",
+        ),
+        (
+            UNREAD,
+            "the base text of these test files cannot be read, so no test that left them is judged",
+        ),
+    ];
+    let lists = lists.into_iter().filter_map(named);
+    let parts: Vec<String> = left.into_iter().chain(lists).collect();
     (!parts.is_empty()).then(|| format!("{}: {}", jobs::TEST_RULES, parts.join("; ")))
 }
 
@@ -260,8 +273,7 @@ enum Judgement {
         packages: usize,
         findings: Vec<Location>,
         files: Vec<String>,
-        left: usize,
-        broken: Vec<String>,
+        told: removed_tests::Told,
     },
     NotProven(String),
     Owed {
@@ -285,7 +297,7 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
             &read
         }
     };
-    let touched = touched_files(loaded, changed);
+    let touched = touched_files(loaded, changed)?;
     let mut wanted: BTreeSet<String> = production.values().flatten().cloned().collect();
     wanted.extend(touched.keys().cloned());
     let mut cover: Cover = match covered::listed_lines(&loaded.root, reports, &wanted) {
@@ -326,7 +338,7 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
         if let Outcome::Findings { locations, .. } = &scored {
             let named = locations.iter().map(|place| place.file.as_str()).collect();
             if let Some(changed) = covered::without_format(loaded, inputs.bun, &named)? {
-                scored = score(&touched_files(loaded, &changed))?;
+                scored = score(&touched_files(loaded, &changed)?)?;
             }
         }
         match scored {
@@ -339,19 +351,41 @@ fn judge(inputs: &Inputs<'_>, reports: &[(String, PathBuf)]) -> Result<Judgement
         Ok(slow) => findings.extend(slow),
         Err(why) => return Ok(Judgement::NotProven(why)),
     }
-    let removed = removed_tests::judge_loaded(loaded, inputs.bun)?;
-    match removed.outcome {
+    let reported = match reported(inputs) {
+        Ok(reported) => reported,
+        Err(why) => return Ok(Judgement::NotProven(why)),
+    };
+    let told = removed_tests::judge_loaded(loaded, inputs.bun, Some(&reported))?;
+    match &told.outcome {
         Outcome::Pass => {}
-        Outcome::Findings { locations, .. } => findings.extend(locations),
-        Outcome::Invalid(why) => return Ok(Judgement::NotProven(why)),
+        Outcome::Findings { locations, .. } => findings.extend(locations.iter().cloned()),
+        Outcome::Invalid(why) => return Ok(Judgement::NotProven(why.clone())),
     }
     Ok(Judgement::Judged {
         packages: packages.len(),
         findings,
         files: wanted.into_iter().collect(),
-        left: removed.left,
-        broken: removed.broken,
+        told,
     })
+}
+
+/// The lines of the test cases that ran or were skipped, for each test file of the run.
+fn reported(inputs: &Inputs<'_>) -> Result<removed_tests::Reported, String> {
+    let none = |file: &String| (file.clone(), BTreeSet::new());
+    let mut found: removed_tests::Reported = inputs.tests.iter().map(none).collect();
+    for start in inputs.starts {
+        let text = fs::read_to_string(&start.junit)
+            .map_err(|error| format!("a JUnit report cannot be read: {error}"))?;
+        for case in report::junit_ended(&text)? {
+            let file = case
+                .file
+                .and_then(|file| project_path(&start.folder, &file));
+            if let (Some(file), Some(line)) = (file, case.line) {
+                found.entry(file).or_default().insert(line);
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The packages that own a changed, added or deleted file and have tests.
@@ -367,11 +401,10 @@ fn changed_packages<'a>(loaded: &'a Loaded, tests: &BTreeSet<String>) -> BTreeSe
         .collect()
 }
 
-/// The bytes of a file of the project that a person writes, and `None` for any other file.
-fn written(root: &Path, file: &str) -> Option<Vec<u8>> {
-    let bytes = git::read_project_file(root, file)?;
-    let is_generated = str::from_utf8(&bytes).is_ok_and(|text| rules::is_generated(file, text));
-    (!is_generated).then_some(bytes)
+/// The files of the project that a person writes.
+fn written(root: &Path, base: &str, mut files: Vec<String>) -> Result<Vec<String>, CheckError> {
+    files.retain(|file| git::is_project_file(root, file));
+    Ok(Split::of(root, base, &files)?.judged)
 }
 
 fn production_files<'a>(
@@ -396,26 +429,51 @@ fn production_files<'a>(
                     && !foreign::is_foreign(&loaded.root, file)
                     && covered::counted(&one, file)
                     && !settings.contains(*file)
-                    && written(&loaded.root, file).is_some()
             })
             .cloned()
             .collect();
-        found.insert(*package, files);
+        found.insert(*package, written(&loaded.root, &loaded.base, files)?);
     }
     Ok(found)
 }
 
 /// The production files that the change touched.
-fn touched_files(loaded: &Loaded, changed: &[Changed]) -> Touched {
-    changed
-        .iter()
-        .filter(|item| written(&loaded.root, &item.file).is_some())
+fn touched_files(loaded: &Loaded, changed: &[Changed]) -> Result<Touched, CheckError> {
+    let files = changed.iter().map(|item| item.file.clone()).collect();
+    let files: BTreeSet<String> = written(&loaded.root, &loaded.base, files)?
+        .into_iter()
+        .collect();
+    let written = changed.iter().filter(|item| files.contains(&item.file));
+    Ok(written
         .map(|item| {
             let is_all = item.unknown || item.repair.is_some();
-            let lines = (!is_all).then(|| item.lines.iter().copied().collect());
+            let lines = (!is_all).then(|| {
+                let bytes = git::read_project_file(&loaded.root, &item.file);
+                let code = bytes.and_then(|bytes| code_lines(&item.file, &bytes));
+                let holds_code = |line: &u32| code.as_ref().is_none_or(|code| code.contains(line));
+                item.lines.iter().copied().filter(holds_code).collect()
+            });
             (item.file.clone(), lines)
         })
-        .collect()
+        .collect())
+}
+
+/// The lines with something other than a comment. `None`: the file cannot be parsed.
+fn code_lines(file: &str, source: &[u8]) -> Option<BTreeSet<u32>> {
+    let tree = tree_of(file, source)?;
+    let mut found = BTreeSet::new();
+    let mut waiting = vec![tree.root_node()];
+    while let Some(node) = waiting.pop() {
+        if node.kind() == "comment" {
+            continue;
+        }
+        if node.child_count() == 0 {
+            let row = |row: usize| u32::try_from(row + 1).unwrap_or(u32::MAX);
+            found.extend(row(node.start_position().row)..=row(node.end_position().row));
+        }
+        waiting.extend(node.children(&mut node.walk()));
+    }
+    Some(found)
 }
 
 fn below_floor(
@@ -432,7 +490,7 @@ fn below_floor(
             hit += lines.values().filter(|hits| **hits > 0).count();
             continue;
         }
-        let Some(bytes) = written(&loaded.root, file) else {
+        let Some(bytes) = git::read_project_file(&loaded.root, file) else {
             return Err(CheckError(format!("{file} changed during the run")));
         };
         let count = statement_lines(file, &bytes);
@@ -565,7 +623,7 @@ fn holds_changed_function(file: &str, source: &[u8], lines: Option<&BTreeSet<u32
 /// The touched files in which a changed line lies in a function.
 fn with_changed_functions(loaded: &Loaded, touched: &Touched) -> BTreeSet<String> {
     let holds = |(file, lines): &(&String, &Option<BTreeSet<u32>>)| {
-        written(&loaded.root, file)
+        git::read_project_file(&loaded.root, file)
             .is_some_and(|bytes| holds_changed_function(file, &bytes, lines.as_ref()))
     };
     touched

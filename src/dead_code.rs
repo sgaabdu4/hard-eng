@@ -4,7 +4,9 @@ use crate::booking;
 use crate::dart_decimate;
 use crate::dart_layers;
 use crate::dart_lints;
-use crate::fallow::{self, Marked, Place};
+use crate::fallow::aged::Ages;
+use crate::fallow::started::started;
+use crate::fallow::{self, Marked, Place, Places, UNUSED_FILE};
 use crate::git::{self, Change, DetachedCheckout};
 use crate::jobs;
 use crate::layers;
@@ -54,6 +56,10 @@ impl Language {
 const LAYERS: &str = "changed_layers";
 /// The settings files whose layers are not read.
 const UNREAD_LAYERS: &str = "unread_layers";
+/// The changed files that a tool wrote.
+const WRITTEN: &str = "changed_files_of_a_tool";
+/// The unused files that a text starts, each with that text.
+const STARTED: &str = "files_that_a_text_starts";
 const MODULES: &str = "node_modules";
 /// Files that Fallow does not read.
 const UNREAD: [&str; 7] = [".dart", ".go", ".md", ".py", ".rs", ".sql", ".txt"];
@@ -185,7 +191,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .map(|layers| format!(" {layers}"))
         .collect();
     let judged = booking::run(&run.root, name, BTreeSet::<&str>::new(), |lease| {
-        let start = |root: &Path, files: &BTreeSet<String>| {
+        let start = |root: &Path, files: &BTreeSet<String>, starts: &BTreeSet<String>| {
             let is_source = |file: &str| match run.language {
                 Language::Script => tsc::is_source(file) && !has_modules_folder(file),
                 Language::Dart | Language::DartRules => file.ends_with(".dart"),
@@ -200,9 +206,13 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             let generated = Split::of(root, &run.base, &all)?.left.into_iter().collect();
             let output = |command| lease.output(command);
             match run.language {
-                Language::Script => {
-                    fallow::marked(&program, root, (&sources, &generated), &layers, output)
-                }
+                Language::Script => fallow::marked(
+                    &program,
+                    root,
+                    (&sources, &generated),
+                    (&layers, starts),
+                    output,
+                ),
                 Language::Dart => {
                     let (packages, data) = crate::dart_jobs::folders(files.iter());
                     let is_link = |file: &&String| {
@@ -230,52 +240,44 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                 }
             }
         };
-        let now = match start(&run.root, &run.listed)? {
+        let now = match start(&run.root, &run.listed, &none)? {
             Ok(now) => now,
             Err(why) => return Ok(Err(why)),
         };
         // With no finding there is nothing to compare, so the base needs no checkout.
-        if now.is_empty() || run.base_files.is_empty() {
-            let fresh = now.keys().cloned().collect();
-            return Ok(Ok((now, fresh, true)));
-        }
-        let Ok(before) = at_base(run, &stated, start)? else {
-            // A repair of a base that Fallow cannot read must be able to pass.
-            let changed: BTreeSet<&str> = run
-                .changes
-                .iter()
-                .map(|change| change.path.as_str())
-                .collect();
-            let fresh = now.keys().filter(|place| changed.contains(&*place.0));
-            let fresh = fresh.cloned().collect();
-            return Ok(Ok((now, fresh, false)));
-        };
-        let files: BTreeSet<&str> = now.keys().map(|place| place.0.as_str()).collect();
-        let moved = if run.changes.iter().any(|change| change.deleted) {
-            git::renamed(&run.root, &run.base, &run.tree, &files)?
+        let before = if now.is_empty() || run.base_files.is_empty() {
+            Some(Marked::new())
         } else {
+            at_base(run, &stated, |root, files| start(root, files, &none))?.ok()
+        };
+        let fresh = fresh(run, &now, before.as_ref())?;
+        // An old unused file can be one that a text starts, and it can use what the change adds.
+        let unused = now.keys().filter(|place| place.2 == UNUSED_FILE);
+        let unused: BTreeSet<String> = unused.map(|place| place.0.clone()).collect();
+        let by = if unused.is_empty() || fresh.is_empty() {
             BTreeMap::new()
+        } else {
+            started(&run.root, &run.listed, &unused)
         };
-        let from = |file: &str| moved.get(file).map_or(file, |(from, _)| from).to_owned();
-        let mut texts: BTreeMap<String, [String; 2]> = BTreeMap::new();
-        let more = |file: &str, copy: &str| {
-            if !texts.contains_key(file) {
-                let old = git::file_at(&run.root, &run.base, &from(file))?;
-                let both = [old, git::read_project_file(&run.root, file)];
-                texts.insert(file.to_owned(), both.map(plain));
-            }
-            let [old, new] = &texts[file];
-            let count = |text: &str| text.matches(copy).count();
-            Ok(match count(new) {
-                // The tool shows it in another form, so nothing proves that it is old.
-                0 => usize::MAX,
-                now => now.saturating_sub(count(old)),
-            })
+        if by.is_empty() {
+            return Ok(Ok((now, fresh, before.is_some(), Vec::new())));
+        }
+        let starts: BTreeSet<String> = by.keys().cloned().collect();
+        let is_fresh = |file: &str| {
+            let mut places = fresh.iter();
+            places.any(|place| place.0 == file && place.2 == UNUSED_FILE)
         };
-        let fresh = fallow::fresh(&now, &before, from, more)?;
-        Ok(Ok((now, fresh, true)))
+        let told = by.iter().filter(|(file, _)| is_fresh(file));
+        let told: Vec<String> = told.map(|(file, by)| format!("{file} (by {by})")).collect();
+        // What these files import is used too, so Fallow judges once more with them as a start.
+        let now = match start(&run.root, &run.listed, &starts)? {
+            Ok(now) => now,
+            Err(why) => return Ok(Err(why)),
+        };
+        let fresh = self::fresh(run, &now, before.as_ref())?;
+        Ok(Ok((now, fresh, before.is_some(), told)))
     })?;
-    let (now, fresh, is_base_read) = match judged {
+    let (now, fresh, is_base_read, started) = match judged {
         Ok(judged) => judged,
         Err(why) => return refused(run, why),
     };
@@ -291,7 +293,18 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         Language::DartRules => Vec::new(),
     };
     let unread = [layers.unread, dart_layers.unread].concat();
-    let body = json!({ "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread });
+    let is_script = |file: &str| {
+        run.language == Language::Script && tsc::is_source(file) && !has_modules_folder(file)
+    };
+    let changed: Vec<String> = run
+        .changes
+        .iter()
+        .filter(|change| is_script(&change.path))
+        .filter(|change| run.listed.contains(&change.path))
+        .map(|change| change.path.clone())
+        .collect();
+    let written = Split::of(&run.root, &run.base, &changed)?.left;
+    let body = json!({ WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
@@ -300,9 +313,18 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
     })
 }
 
-fn plain(bytes: Option<Vec<u8>>) -> String {
-    let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
-    text.map_or(String::new(), |text| fallow::plain(&text))
+/// The findings that the base does not have. `before`: none when the base could not be read.
+fn fresh(run: &Run, now: &Marked, before: Option<&Marked>) -> Result<Places, CheckError> {
+    let Some(before) = before else {
+        // A repair of a base that Fallow cannot read must be able to pass.
+        let changed: BTreeSet<&str> = run.changes.iter().map(|one| one.path.as_str()).collect();
+        let places = now.keys().filter(|place| changed.contains(&*place.0));
+        return Ok(places.cloned().collect());
+    };
+    if run.base_files.is_empty() {
+        return Ok(now.keys().cloned().collect());
+    }
+    Ages::new(&run.root, &run.base, &run.tree, &run.changes)?.fresh(now, before)
 }
 
 fn shown(all: &Marked, place: &Place) -> Value {
@@ -338,8 +360,18 @@ fn note_of(name: &str, report: &[u8]) -> Option<String> {
         UNREAD_LAYERS,
         "the layers of this file cannot be read, so no import is judged by them",
     );
+    let written = of_files(
+        WRITTEN,
+        "a tool wrote these changed files, so only their use is judged",
+    );
+    let started = of_files(
+        STARTED,
+        "no code uses these files, and they count as used because a text starts them",
+    );
     let notes: Vec<String> = old_note(name, &body)
         .into_iter()
+        .chain(started)
+        .chain(written)
         .chain(changed)
         .chain(unread)
         .collect();
