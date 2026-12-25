@@ -28,7 +28,9 @@ const SETTINGS: &str = r#"{
 "#;
 const GATES: &str = r#"{
   "packages": [{ "path": "app", "checks": [
-    { "name": "tests", "command": ["bun", "test"] },
+    { "name": "tests", "command": ["bun", "test", "--parallel"] },
+    { "name": "own", "command": ["./run.sh"] },
+    { "name": "deno", "command": ["deno", "task", "y"] },
     { "name": "borders", "command": ["bun", "run", "borders"] }
   ] }],
   "shared": [],
@@ -82,6 +84,8 @@ fn old_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         write(folder, ".hooks/edited.py", "print('old')\n")?;
         let guide = "Run `python3 .hooks/hard-eng.py`.\n";
         write(folder, ".agents/skills/he/SKILL.md", guide)?;
+        write(folder, "AGENTS.md", OLD_BLOCK)?;
+        write(folder, ".github/workflows/pr-text.yml", PR_TEXT)?;
     }
     commit(&source, "The older version")?;
     git(
@@ -98,9 +102,7 @@ fn old_project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     fs::create_dir_all(root.join(".claude/skills"))?;
     symlink("../../.agents/skills/he", root.join(".claude/skills/he"))?;
     write(&root, "hard-eng.gates.json", GATES)?;
-    write(&root, "AGENTS.md", OLD_BLOCK)?;
     write(&root, ".claude/settings.json", SETTINGS)?;
-    write(&root, ".github/workflows/pr-text.yml", PR_TEXT)?;
     write(&root, ".githooks/post-merge", LAUNCHER)?;
     commit(&root, "Install the older version")?;
     write(&root, ".github/workflows/deploy.yml", DEPLOY)?;
@@ -316,5 +318,123 @@ fn a_push_from_a_branch_with_the_older_version_starts_that_version() -> Fine {
     write(&root, ".he/hard-eng.lock", "one\n")?;
     let told = said(&push()?)?;
     assert!(!told.contains("old ["), "{told}");
+    Ok(())
+}
+
+/// Everything that the older version may not take with it: what the project wrote into a piece of it.
+#[test]
+fn what_the_project_wrote_into_a_piece_of_the_older_version_stays_and_is_named() -> Fine {
+    let root = old_project("own-parts")?;
+    let own_step = format!("{PR_TEXT}      - run: |\n          sh deploy.sh\n");
+    write(&root, ".github/workflows/hard-eng.yml", &own_step)?;
+    let own_job =
+        format!("{PR_TEXT}  mine:\n    runs-on: x\n    steps:\n      - run: sh mine.sh\n");
+    write(&root, ".github/workflows/mine.yml", &own_job)?;
+    let rule = "- Never call the bank.\n";
+    let block = OLD_BLOCK.replace(
+        "\n\n<!-- hard-eng:end",
+        &format!("\n{rule}\n<!-- hard-eng:end"),
+    );
+    write(&root, "AGENTS.md", &block)?;
+    let scan = "# replace Semgrep's default test exclusions\nmine/\n";
+    write(&root, ".semgrepignore", scan)?;
+    let both = SETTINGS.replace(
+        "\"command\": \"python3 \\\"$(git",
+        "\"command\": \"sh first.sh\" }, { \"type\": \"command\", \"command\": \"python3 \\\"$(git",
+    );
+    assert_ne!(both, SETTINGS);
+    write(&root, ".claude/settings.json", &both)?;
+    fs::remove_file(root.join(".claude/skills/he"))?;
+    symlink("../../.agents/skills/mine", root.join(".claude/skills/he"))?;
+    commit(&root, "Own parts")?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    for (kept, text) in [
+        (".github/workflows/hard-eng.yml", own_step.as_str()),
+        (".github/workflows/mine.yml", &own_job),
+        (".semgrepignore", scan),
+        (".claude/skills/he/SKILL.md", "Mine.\n"),
+    ] {
+        assert_eq!(fs::read_to_string(root.join(kept))?, text, "{kept}: {told}");
+    }
+    let settings = fs::read_to_string(root.join(".claude/settings.json"))?;
+    assert!(
+        settings.contains("sh first.sh") && !settings.contains(".hooks/"),
+        "{settings}"
+    );
+    let rules = fs::read_to_string(root.join("AGENTS.md"))?;
+    assert!(
+        rules.contains(rule) && !rules.contains("python3"),
+        "{rules}"
+    );
+    for word in [
+        ".github/workflows/hard-eng.yml: this project wrote into it: `sh deploy.sh`",
+        "first `- Never call the bank.`",
+        "- app: ./run.sh",
+        "- app: deno task y",
+    ] {
+        assert!(told.contains(word), "{word} in: {told}");
+    }
+    assert!(!root.join(".github/workflows/pr-text.yml").exists());
+    Ok(())
+}
+
+#[test]
+fn the_older_version_is_back_when_this_one_cannot_be_installed() -> Fine {
+    let root = old_project("way-back")?;
+    write(&root, "CLAUDE.md", "My own rules.\n")?;
+    commit(&root, "Own rules")?;
+    let hooks = || -> Result<Vec<(PathBuf, String)>, Box<dyn Error>> {
+        let mut all = Vec::new();
+        for entry in fs::read_dir(root.join(".git/hooks"))? {
+            let path = entry?.path();
+            let text = fs::read_to_string(&path)?;
+            all.push((path, text));
+        }
+        all.sort();
+        Ok(all)
+    };
+    let before = hooks()?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(1), "{told}");
+    assert!(
+        told.contains("CLAUDE.md") && told.contains("Nothing is changed"),
+        "{told}"
+    );
+    assert_eq!(git(&root, &["status", "--porcelain"])?, "", "{told}");
+    assert_eq!(hooks()?, before);
+    Ok(())
+}
+
+#[test]
+fn an_install_in_a_folder_below_leaves_the_older_version_at_the_top() -> Fine {
+    let root = old_project("below")?;
+    fs::create_dir(root.join("app"))?;
+    let out = install(&root, &["--root", "app"])?;
+    let told = said(&out)?;
+    assert!(!told.contains("took out"), "{told}");
+    assert_eq!(
+        fs::read_to_string(root.join(".git/hooks/post-merge"))?,
+        LAUNCHER
+    );
+    Ok(())
+}
+
+#[test]
+fn a_record_that_names_no_commit_is_refused() -> Fine {
+    let root = old_project("no-commit")?;
+    write(
+        &root,
+        RECORD,
+        "{\"revision\": \"develop\", \"skills\": [\"he\"]}\n",
+    )?;
+    commit(&root, "Another record")?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(1), "{told}");
+    assert!(told.contains("it is no commit"), "{told}");
+    assert_eq!(git(&root, &["status", "--porcelain"])?, "");
     Ok(())
 }
