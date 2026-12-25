@@ -1,3 +1,4 @@
+use crate::dart_jobs::DATA;
 use crate::git::{self, Added};
 use crate::report::{self, LcovError, Location, Outcome};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,10 +39,17 @@ fn in_package<'a>(packages: &BTreeSet<String>, path: &'a str) -> Option<&'a str>
         .min_by_key(|rest| rest.len())
 }
 
+/// A package in a folder of test data only helps tests, and no report lists it.
+fn is_helper(path: &str, rest: &str) -> bool {
+    let dir = path.strip_suffix(rest).unwrap_or_default();
+    dir.split('/').any(|part| DATA.contains(&part))
+}
+
 pub fn counted(packages: &BTreeSet<String>, path: &str) -> bool {
     path.ends_with(".dart")
-        && in_package(packages, path)
-            .is_some_and(|rest| !TEST_FOLDERS.iter().any(|folder| rest.starts_with(folder)))
+        && in_package(packages, path).is_some_and(|rest| {
+            !is_helper(path, rest) && !TEST_FOLDERS.iter().any(|folder| rest.starts_with(folder))
+        })
 }
 
 pub fn judge(

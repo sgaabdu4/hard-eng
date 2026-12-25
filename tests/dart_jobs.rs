@@ -532,6 +532,9 @@ fn a_helper_package_among_the_tests_that_a_package_names_starts_its_tests() -> F
     project.tests("project", "test/a_test.dart", false, "")?;
     let said = project.run("verify", 1)?;
     assert!(said.contains("test/a_test.dart"), "{said}");
+    project.tests("project", "test/a_test.dart", true, "")?;
+    let said = project.run("verify", 0)?;
+    assert!(!said.contains("dart-lines-covered)"), "{said}");
     Ok(())
 }
 
@@ -612,6 +615,16 @@ fn a_changed_file_with_tests_that_dart_never_starts_is_named() -> Fine {
     let user = format!("import 'more_tests.dart' as more;\n{own}");
     write(&project.root, "test/a_test.dart", &user)?;
     project.run("verify", 0)?;
+    write(&project.root, "test/a_test.dart", &own)?;
+    project.run("verify", 1)?;
+    let user = "import '../test/more_tests.dart' as more;\nvoid main() => more.main();\n";
+    write(&project.root, "integration_test/all_test.dart", user)?;
+    project.run("verify", 0)?;
+    fs::remove_file(project.root.join("integration_test/all_test.dart"))?;
+    let named = "filename: '*_tests.dart'\n";
+    write(&project.root, "dart_test.yaml", named)?;
+    let said = project.run("verify", 0)?;
+    assert!(!said.contains("never run"), "{said}");
     Ok(())
 }
 
@@ -1025,9 +1038,10 @@ fn an_added_dart_switch_off_is_refused_and_an_old_or_generated_one_is_not() -> F
             "const text = 'ignore: this';\n// We ignore: nothing.\nconst head = '// ignore_for_file: x';\nfinal one = lead(solo: true);\n",
         ),
         ("test/helper.dart", "@Skip('later')\nlibrary;\n"),
+        ("test/lib/two_test.dart", "final a = [\n  solo: true,\n];\n"),
         (
             "test/one.dart",
-            "void one() => test('a', () {}, solo: true);\nconst two = 'a'; // ignore: x\nconst three = \"it's\"; // ignore: x\n",
+            "void one() => test('a', () {}, solo: true);\nconst two = 'a'; // ignore: x\nconst three = \"it's\"; // ignore: x\nconst four = 4; /* it's */ // ignore: x\nfinal five = '${m[\"it's\"]}'; // ignore: x\n",
         ),
     ];
     let project = Project::new("dart-jobs-switch-offs", &base, edits)?;
@@ -1042,6 +1056,9 @@ fn an_added_dart_switch_off_is_refused_and_an_old_or_generated_one_is_not() -> F
         "test/one.dart:1",
         "test/one.dart:2",
         "test/one.dart:3",
+        "test/one.dart:4",
+        "test/lib/two_test.dart:2",
+        "test/one.dart:5",
     ] {
         assert!(
             said.contains(&format!("{place} switch-off")),
