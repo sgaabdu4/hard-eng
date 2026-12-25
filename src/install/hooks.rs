@@ -22,7 +22,7 @@ const NAME: &str = "hard-eng";
 const SHORT: u32 = 10;
 
 fn turn_end_seconds() -> String {
-    (hook::LIMIT * 2).as_secs().to_string()
+    (hook::DART_LIMIT * 2).as_secs().to_string()
 }
 
 /// The command of the project's own program, or of the one on the PATH.
