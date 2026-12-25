@@ -18,6 +18,8 @@ The files `local.json`, `production.json`, `prod.json` and `live.json`, and any 
 
 Run a payment only in the test mode of the provider. A call that only reads public data, such as a currency rate, needs no test account. After the run, delete the records that the run made, unless the user said to keep them.
 
+While a plan of the change is Draft or Ready, the full and the static `check` list the changed calls that they know by the name of a client, with file and line. The list helps you to plan the run before the push; a call that it does not name needs the run too.
+
 The Verification section of the plan has one `Real service:` line, in one of three forms:
 
 - `Required — <service>: <the calls that will run>` is valid until Complete.

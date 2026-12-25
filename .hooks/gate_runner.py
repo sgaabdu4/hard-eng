@@ -667,8 +667,9 @@ def check(
     import plans
     import process_group
     from ci_setup import push_base, require_ci_base
-    from debt import checked_rules, judged_late, judging_job, refused_at_end, show_held
+    from debt import judged_late, judging_job, refused_at_end, show_held
     from reports import quick_groups
+    from static_rules import change_rules
 
     if gate is not None:
         from check_scope import refuse_reader
@@ -735,11 +736,12 @@ def check(
                 ROOT, base, plan_stage, quick, verify_plan
             )
             part = ci_jobs.shard_scope(shard) == "part"
-            rules: tuple[set[str], list[str]] = (set(), [])
-            if not (part or (joining and judged_by_rest(ROOT, base))):
-                rules = checked_rules(ROOT, base, shard != "merge", quick, stage)
-                changed_file_rules(rules[0], quick, verify_plan)
-            plans.validate_records(ROOT, base)
+            skip = part or (joining and judged_by_rest(ROOT, base))
+            rules = change_rules(
+                (ROOT, base, shard != "merge", stage),
+                (skip, quick, static),
+                lambda names: changed_file_rules(names, quick, verify_plan),
+            )
             before_gates(groups, quick, base)
             stop_keeping("listings", "records")
             if shard != "merge":
@@ -774,20 +776,9 @@ def check(
 
 
 def changed_file_rules(changed: set[str], quick: bool, verify_plan: bool) -> None:
-    """The quick check scans the changed sources for backend query names and dropped replies, which the full check scans in the whole-project pass; only the full check reads the test projects of the changed plans."""
-    if quick:
-        from project_files import UNOWNED
-        from source_scan import reply_candidates
+    from static_rules import changed_rules
 
-        if own := reply_candidates(ROOT, sorted(changed), UNOWNED):
-            from changed_scans import scan_refusal
-
-            scan_refusal(ROOT, own)
-    elif verify_plan:
-        from plan_runs import cited_proof_check, staging_skip_check
-
-        staging_skip_check(ROOT, changed)
-        cited_proof_check(ROOT, changed)
+    changed_rules(ROOT, changed, quick, verify_plan)
 
 
 def judge_settings(

@@ -411,6 +411,16 @@ def nothing_to_review(root: Path) -> bool:
     return True
 
 
+def say_round(
+    root: Path, revision: str, point: tuple[str | None, str | None], host: str
+) -> None:
+    """Tell the working session how much of the change the next round reads."""
+    from challenge_memory import round_note
+
+    if size := round_note(root, revision, asked_start(root, point), point[1], host):
+        print(size)
+
+
 def ask(root: Path, base: str | None, host: str | None) -> int:
     current = host_for(host)
     if at_branch_point(root, base):
@@ -450,6 +460,7 @@ def ask(root: Path, base: str | None, host: str | None) -> int:
 
         print(waiting(revision, sent))
     else:
+        say_round(root, revision, point, current)
         folder = store(root, revision).parent
         print(ASK.format(state=note + NOT_TAKEN, folder=folder, **said))
     return 1
@@ -485,14 +496,31 @@ def task_problem(root: Path, asked: dict[str, object], mine: dict[str, str]) -> 
     return ""
 
 
-def review_text(root: Path, asked: dict[str, object]) -> str:
+def same_agent(asked: dict[str, object], marks: dict[str, str]) -> bool:
+    """Whether the session with these marks runs the agent of the asking session."""
+    asker = asked["asker"] if isinstance(asked["asker"], dict) else {}
+    return reviewer_of(marks, asker) == asked["host"]
+
+
+def own_agent(asked: dict[str, object], marks: dict[str, str]) -> str:
+    """The asking agent's name when the session with these marks runs that agent, else empty."""
+    return str(asked["host"]) if same_agent(asked, marks) else ""
+
+
+def asked_start(root: Path, point: tuple[str | None, str | None]) -> str:
+    """The commit that the review of a request starts from."""
+    if start := point[0] or point[1] or default_branch_point(root):
+        return start
+    raise refusal("the branch point cannot be found")
+
+
+def review_text(root: Path, asked: dict[str, object], *, own: str = "") -> str:
     """The review task of a request, made from the review records of this Git folder."""
-    start, covers = asked_point(asked)
-    point = start or covers or default_branch_point(root)
-    if point is None:
-        raise refusal("the branch point cannot be found")
+    covers = asked_point(asked)[1]
+    point = asked_start(root, asked_point(asked))
     with contextlib.redirect_stdout(io.StringIO()):
-        return prompt_for(root, point, str(asked["revision"]), branch=covers or point)
+        revision = str(asked["revision"])
+        return prompt_for(root, point, revision, branch=covers or point, own=own)
 
 
 def task(root: Path, token: str) -> int:
@@ -502,7 +530,8 @@ def task(root: Path, token: str) -> int:
         raise refusal(problem)
     from challenge_bundle import CUT_MARK
 
-    prompt = str(asked.get("prompt") or review_text(root, asked))
+    own = own_agent(asked, mine)
+    prompt = str(asked.get("prompt") or review_text(root, asked, own=own))
     taken = json.dumps(
         {
             **asked,
@@ -565,13 +594,18 @@ def reviewer_of(mine: dict[str, str], theirs: dict[str, str]) -> str:
 
 
 def checked(
-    root: Path, asked: dict[str, object], cut: bool, text: str
+    root: Path,
+    asked: dict[str, object],
+    cut: bool,
+    text: str,
+    marks: dict[str, str],
 ) -> tuple[str, list[str]]:
-    """The outcome and closing points of a handed-in review; a review with no exact verdict, or of a cut diff that was not read, is refused."""
+    """The outcome and closing points of a review handed in by the session with these marks; a review with no exact verdict, or of a cut diff that was not read, is refused."""
     from challenge_bundle import checked_verdict
 
     reviewed = (str(asked["revision"]), asked_point(asked)[1])
-    outcome, closing = checked_verdict(root, "the review", reviewed, cut, text)
+    own = own_agent(asked, marks)
+    outcome, closing = checked_verdict(root, "the review", reviewed, cut, text, own=own)
     if outcome.endswith("no exact VERDICT line"):
         raise ValueError(
             "challenge: the last line of the review is no exact VERDICT line; hand "
@@ -620,7 +654,7 @@ def answer(root: Path, token: str, text: str) -> int:
     if asked.get("snapshot") != snapshot(root):
         path.write_text(json.dumps({**asked, "closed": CHANGED}))
         raise refusal(CHANGED)
-    result = checked(root, asked, asked.get("cut") is True, text)
+    result = checked(root, asked, asked.get("cut") is True, text, mine)
     if "away" in asked:
         from challenge_away import hand_over
 

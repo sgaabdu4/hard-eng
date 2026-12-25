@@ -9,6 +9,7 @@ from types import ModuleType
 import pytest
 from test_browser import Site, session
 from test_ui_loading_browser import BONES, FILL, HEADER, MAIN, ROWS, write_site
+from ui_measure import LIMITS
 
 PLOTS = HEADER + MAIN.replace("BODY", ROWS)
 BOOTED = (
@@ -113,6 +114,8 @@ def test_a_server_slow_only_on_its_first_data_reply_gives_no_fetch_waterfall(
         serve(handler)
 
     monkeypatch.setattr(Site, "do_GET", answer)
+    # The slow reply takes most of the shipped wait, and a busy machine takes the rest.
+    monkeypatch.setitem(LIMITS, "settle_ms", 60_000)
     chain = (
         "const get = (step) => fetch(`/rows.json?step=${step}`).then((reply) => reply.json());"
         " get(1).then((rows) => Promise.all([get(2), get(3)])).then(() => get(4))"

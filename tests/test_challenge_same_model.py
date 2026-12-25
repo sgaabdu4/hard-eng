@@ -255,7 +255,7 @@ def same_model_findings(branch: Path) -> tuple[str, str]:
     return head, point
 
 
-def test_a_same_model_review_of_a_big_change_is_not_an_earlier_review_for_the_next_run(
+def test_a_same_model_review_of_a_big_change_is_no_evidence_for_another_agent(
     branch: Path,
 ) -> None:
     big(branch)

@@ -43,6 +43,7 @@ REVIEW_INPUTS = frozenset(
         ".hooks/challenge_carry.py",
         ".hooks/challenge_host.py",
         ".hooks/challenge_label.py",
+        ".hooks/challenge_memory.py",
         ".hooks/challenge_quiet.py",
         ".hooks/challenge_tree.py",
         ".hooks/models.py",

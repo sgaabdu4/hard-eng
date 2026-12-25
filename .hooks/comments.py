@@ -874,13 +874,14 @@ def validate_rules(
     screens: bool = True,
     full: bool = False,
     stage: str | None = None,
+    hold: bool = False,
 ) -> set[str]:
-    """The full check leaves changed-line findings to the whole-project pass, which holds them all, so one run lists everything; the local Complete check adds a failed UI evidence step to those findings (#944)."""
-    if not full:
+    """The full check leaves changed-line findings to the whole-project pass, which holds them all, so one run lists everything; `hold` lets a static run list each rule group too (#1893); the local Complete check adds a failed UI evidence step to those findings (#944)."""
+    if not full and not hold:
         validate_comments(root, base)
     in_ci = os.environ.get("GITHUB_ACTIONS") or os.environ.get("CI")
     if not (full and screens and stage == "Complete" and not in_ci):
-        return validate_suppressions(root, base, screens, full)
+        return validate_suppressions(root, base, screens, full, hold)
     from local_ui_proof import local_ui_proof_problem
 
     found: list[str] = []
@@ -896,7 +897,11 @@ def validate_rules(
 
 
 def validate_suppressions(
-    root: Path, base: str | None, screens: bool = True, full: bool = False
+    root: Path,
+    base: str | None,
+    screens: bool = True,
+    full: bool = False,
+    hold: bool = False,
 ) -> set[str]:
     joins: dict[str, list[int]] = {}
     files: set[str] = set()
@@ -957,41 +962,36 @@ def validate_suppressions(
             root, changed, added, diff_point, removed, renames, times=times
         )
         print(times.line(), flush=True)
-    if refusals and not full:
+    hold = hold or full
+    if refusals and not hold:
         raise RuleFindings(refusals, changed)
-    if not full:
-        from changed_scans import text_rule_refusal
-        from env_config import env_config_quick_check
+    from changed_scans import quick_rules
 
-        text_rule_refusal(root, added, removed, point)
-        env_config_quick_check(root, added, changed, base=point)
-    late_checks(
-        changed,
-        full,
-        []
-        if empty
-        else [
+    checks: list[Callable[[], object]] = (
+        [] if full else quick_rules(root, added, removed, changed, point)
+    )
+    if not empty:
+        checks += [
             lambda: ui_source_check(root, added),
             lambda: instruction_lint(root, added, changed),
             lambda: screens and text_walls_check(root, point, joins, added, removed),
-        ],
-        refusals,
-    )
+        ]
+    late_checks(changed, hold, checks, refusals)
     return changed
 
 
 def late_checks(
     changed: set[str],
-    full: bool,
+    hold: bool,
     checks: list[Callable[[], object]],
     found: list[str],
 ) -> None:
-    """The quick check stops at the first refusal; the full check runs every check and raises their refusals, after the earlier ones in `found`, together as rule findings, which wait for the gates (#944)."""
+    """The quick check stops at the first refusal; the full and the static check (`hold`) run every check and raise their refusals, after the earlier ones in `found`, together as rule findings, which wait for the gates (#944)."""
     for run in checks:
         try:
             run()
         except ValueError as error:
-            if not full:
+            if not hold:
                 raise
             found.append(str(error))
     if found:
