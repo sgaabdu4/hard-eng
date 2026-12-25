@@ -48,6 +48,9 @@ esac
     ),
 ];
 
+/// The parts that the host runs side by side.
+const PARTS: usize = 16;
+
 struct World {
     dir: PathBuf,
 }
@@ -167,7 +170,7 @@ fn the_parts_together_run_every_test_one_time_also_of_a_new_file() -> Tested {
     tests.push("new_file::works".into());
     let world = world_of("gate-parts", &tests)?;
     tests.sort();
-    for count in [1, 2, 4, 9] {
+    for count in [1, 2, 9, 16] {
         let mut ran: Vec<String> = world.parts(count)?.concat();
         ran.sort();
         assert_eq!(ran, tests, "{count} parts");
@@ -192,7 +195,7 @@ fn the_one_program_holds_every_test_file() -> Tested {
 fn the_work_of_the_parts_is_even() -> Tested {
     let known = seconds()?;
     let loads: Vec<u32> = world_of("gate-even", &one_test_of_each(&test_files()?))?
-        .parts(6)?
+        .parts(PARTS)?
         .iter()
         .map(|names| {
             let of = |name: &String| {
@@ -207,7 +210,7 @@ fn the_work_of_the_parts_is_even() -> Tested {
         .collect();
     let longest = known.iter().map(|(_, seconds)| *seconds).max();
     let most = loads.iter().copied().max();
-    let even = loads.iter().sum::<u32>() / 6;
+    let even = loads.iter().sum::<u32>() / u32::try_from(PARTS)?;
     assert!(
         most <= longest.max(Some(even + even / 5)),
         "{loads:?} seconds"
@@ -241,6 +244,10 @@ fn a_part_that_is_not_there_and_unknown_words_are_refused_before_any_test() -> T
         &["tests", "1/4"],
         &["tests", "0/4", "programs"],
         &["tests", "5/4", "programs"],
+        &["tests", "17/16", "programs"],
+        &["tests", "10/9", "programs"],
+        &["tests", "01/16", "programs"],
+        &["tests", "1/100", "programs"],
         &["tests", "1/4", "programs", "more"],
         &["build"],
         &["build", ""],
@@ -473,12 +480,12 @@ fn the_gate_job_needs_every_part_and_the_parts_are_all_of_them() -> Tested {
     let parts = jobs["tests"]["strategy"]["matrix"]["part"]
         .as_array()
         .ok_or("no parts")?;
-    let counted: Vec<Value> = (1..=parts.len()).map(Value::from).collect();
+    let counted: Vec<Value> = (1..=PARTS).map(Value::from).collect();
     assert_eq!(*parts, counted);
     let steps = |job: &str| jobs[job]["steps"].as_array().cloned().unwrap_or_default();
     let run = format!(
         "./gate.sh tests ${{{{ matrix.part }}}}/{} \"$RUNNER_TEMP/programs\"",
-        parts.len()
+        PARTS
     );
     assert!(steps("tests").iter().any(|step| step["run"] == json!(run)));
     for run in ["./gate.sh lint", "./gate.sh library"] {

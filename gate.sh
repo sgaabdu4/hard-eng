@@ -194,7 +194,7 @@ case "$#:${1:-}:${2:-}" in
     1:lint:) lint ;;
     1:library:) library ;;
     2:build:?*) build "$2" ;;
-    3:tests:[1-9]/[1-9])
+    3:tests:[1-9]/[1-9] | 3:tests:[1-9]/[1-9][0-9] | 3:tests:[1-9][0-9]/[1-9][0-9])
         part=${2%/*}
         parts=${2#*/}
         if [ "$part" -gt "$parts" ]; then
