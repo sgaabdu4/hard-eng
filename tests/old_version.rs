@@ -12,7 +12,7 @@ type Fine = Result<(), Box<dyn Error>>;
 
 const RECORD: &str = ".hooks/hard-eng-source.json";
 const LAUNCHER: &str = "#!/usr/bin/env sh\nexec python3 \"$(git rev-parse --show-toplevel)/.hooks/hard-eng.py\" pre-push\n";
-const OLD_BLOCK: &str = "<!-- hard-eng:start -->\n\n# Agent Rules\n\n- Run `python3 .hooks/hard-eng.py`.\n\n<!-- hard-eng:end -->\n\n# Mine\n";
+const OLD_BLOCK: &str = "<!-- hard-eng:start -->\n\n# Agent Rules\n\n- Rule: run `python3 .hooks/hard-eng.py`.\n\n<!-- hard-eng:end -->\n\n# Mine\n";
 const SETTINGS: &str = r#"{
   "outputStyle": "Mine",
   "hooks": {
@@ -195,7 +195,7 @@ fn one_command_takes_the_older_version_out_and_keeps_what_is_the_projects() -> F
     assert!(!settings.contains(".hooks/"), "{settings}");
     let guide = fs::read_to_string(root.join("AGENTS.md"))?;
     assert!(
-        guide.ends_with("# Mine\n") && !guide.contains("# Agent Rules"),
+        guide.ends_with("# Mine\n") && !guide.contains("hard-eng.py"),
         "{guide}"
     );
     let push = fs::read_to_string(root.join(".git/hooks/pre-push"))?;
