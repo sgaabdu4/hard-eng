@@ -2,6 +2,7 @@
 //! judged from the records of `check` and `verify` with a secret scan of its history, or by the scan alone.
 
 use crate::git::{self, Added, AddedLine, Edit, MergeBaseError, TreeHasher, shell_word};
+use crate::install::old_version;
 use crate::jobs;
 use crate::of_tree::OfTree;
 use crate::private::PrivateFolder;
@@ -295,23 +296,27 @@ struct Work {
 
 impl Work {
     fn of(root: &Path, default: &str) -> Result<Option<Self>, CheckError> {
-        let names = |rev: &str| -> Result<Option<String>, git::GitError> {
-            let file = git::file_at(root, rev, project::FILE)?;
-            let text = file.and_then(|file| String::from_utf8(file).ok());
-            Ok(text.and_then(|text| project::named_base(&text)))
+        let text = |rev: &str, name: &str| -> Result<Option<String>, git::GitError> {
+            let file = git::file_at(root, rev, name)?;
+            Ok(file.and_then(|file| String::from_utf8(file).ok()))
         };
+        let names = |rev: &str| -> Result<Option<String>, git::GitError> {
+            Ok(text(rev, project::FILE)?.and_then(|text| project::named_base(&text)))
+        };
+        let landed = format!("refs/remotes/origin/{default}");
         // The file of the pushed branch could name that branch itself, and nothing would be left.
-        let named = match names(&format!("refs/remotes/origin/{default}"))? {
+        let named = match names(&landed)? {
             Some(named) => Some(named),
             // Before the first release only the work branch holds the field, and there it names itself.
+            // The first push of a move finds the name in the older settings that the default branch holds.
             None => match names("HEAD")? {
-                Some(own)
-                    if names(&format!("refs/remotes/origin/{own}")).ok().flatten()
-                        == Some(own.clone()) =>
-                {
-                    Some(own)
+                Some(own) => {
+                    let itself = names(&format!("refs/remotes/origin/{own}")).ok().flatten();
+                    let older = text(&landed, old_version::GATES)?;
+                    let older = older.and_then(|text| old_version::named_base(&text));
+                    [itself, older].contains(&Some(own.clone())).then_some(own)
                 }
-                _ => None,
+                None => None,
             },
         };
         // A proto branch is pushed with no rule, so it is the base of nothing.

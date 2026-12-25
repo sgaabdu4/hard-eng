@@ -16,7 +16,7 @@ const FOLDER: &str = ".hooks/";
 pub(super) const OLDER: &str = ".hooks/hard-eng.py";
 /// It names the commit of the older version that is installed, and its skills.
 const RECORD: &str = ".hooks/hard-eng-source.json";
-const GATES: &str = "hard-eng.gates.json";
+pub(crate) const GATES: &str = "hard-eng.gates.json";
 const SOURCE: &str = "https://github.com/sgaabdu4/hard-eng";
 /// Settings and records that only the older version reads. They differ in each project.
 const STATE: [&str; 4] = [
@@ -581,6 +581,13 @@ fn refuse_open_work(root: &Path) -> Result<(), InstallError> {
 
 fn listed(lines: &[String]) -> String {
     lines.iter().map(|line| format!("\n- {line}")).collect()
+}
+
+/// The base branch that this text of the older settings names.
+pub(crate) fn named_base(text: &str) -> Option<String> {
+    let gates: Value = serde_json::from_str(text).ok()?;
+    let base = gates.pointer("/shipping/base")?;
+    base.as_str().map(str::to_owned)
 }
 
 fn text(root: &Path, name: &str) -> Option<String> {
