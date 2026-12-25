@@ -144,6 +144,8 @@ mod lint_rules;
 mod live_data;
 #[path = "../local_backend.rs"]
 mod local_backend;
+#[path = "../lost_checks.rs"]
+mod lost_checks;
 #[path = "../made_images.rs"]
 mod made_images;
 #[path = "../merge.rs"]
