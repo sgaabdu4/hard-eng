@@ -20,6 +20,7 @@ use crate::tools::{Proof, sha256_hex};
 use crate::tsc;
 use crate::work::{CheckError, Job, TempFolder, has_modules_folder, identity, io};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::ErrorKind;
@@ -58,6 +59,7 @@ impl Language {
 
 /// The settings files whose layers the change also changes.
 const LAYERS: &str = "changed_layers";
+const TOO_LARGE: &str = "too_large";
 /// The settings files whose layers are not read.
 const UNREAD_LAYERS: &str = "unread_layers";
 /// The settings files of React Doctor that the change also changes.
@@ -206,6 +208,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         Language::React => react_doctor::near(&run.root, &run.listed, &run.changes),
         _ => BTreeSet::new(),
     };
+    let too_large = RefCell::new(Vec::new());
     let read_too = (!near.is_empty()).then(|| json!(near));
     let stated = [layers.setting(), dart_layers.setting(), read_too];
     let stated: String = stated
@@ -239,14 +242,21 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                     (&layers, starts),
                     output,
                 ),
-                Language::React => react_doctor::marked(
-                    (&bun, &program),
-                    root,
-                    (&run.changes, &near),
-                    files,
-                    &generated,
-                    output,
-                ),
+                Language::React => {
+                    let mut left = Vec::new();
+                    let marked = react_doctor::marked(
+                        (&bun, &program),
+                        root,
+                        (&run.changes, &near),
+                        files,
+                        (&generated, &mut left),
+                        output,
+                    );
+                    if root == run.root {
+                        too_large.replace(left);
+                    }
+                    marked
+                }
                 Language::Dart => {
                     let (packages, data) = crate::dart_jobs::folders(files.iter());
                     let is_link = |file: &&String| {
@@ -342,7 +352,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .map(|change| change.path.clone())
         .collect();
     let written = Split::of(&run.root, &run.base, &changed)?.left;
-    let body = json!({ WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings });
+    let body = json!({ WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings, TOO_LARGE: too_large.into_inner() });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
@@ -402,6 +412,10 @@ fn note_of(name: &str, report: &[u8]) -> Option<String> {
         UNREAD_LAYERS,
         "the layers of this file cannot be read, so no import is judged by them",
     );
+    let too_large = of_files(
+        TOO_LARGE,
+        "React Doctor did not compare all files for copied markup, because one is too large",
+    );
     let written = of_files(
         WRITTEN,
         "a tool wrote these changed files, so only their use is judged",
@@ -417,6 +431,7 @@ fn note_of(name: &str, report: &[u8]) -> Option<String> {
         .chain(changed)
         .chain(settings)
         .chain(unread)
+        .chain(too_large)
         .collect();
     (!notes.is_empty()).then(|| notes.join("\n"))
 }
