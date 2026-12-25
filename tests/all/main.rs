@@ -1,3 +1,5 @@
+#[path = "../apple.rs"]
+mod apple;
 #[path = "../approval.rs"]
 mod approval;
 #[path = "../apps.rs"]

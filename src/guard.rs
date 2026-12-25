@@ -218,18 +218,29 @@ pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
         let calls = shell::read(&text).map(|reading| reading.calls);
         for mut call in calls.unwrap_or_default() {
             let mut inner = Vec::new();
-            unwrap(&mut call, &mut inner);
+            let mut start = here.clone();
+            for option in unwrap(&mut call, &mut inner) {
+                if let Argument::Value(flag, folder) = option
+                    && matches!(&*flag, "-C" | "--chdir")
+                {
+                    start.push(&folder.text);
+                }
+            }
             let Some((first, rest)) = call.words.split_first() else {
                 continue;
             };
             match program(&first.text) {
-                "cd" => here.extend(rest.last().map(|word| &word.text)),
-                "git" => found.extend(git::pushed_from(rest, &here)),
+                "cd" | "pushd" => here.extend(rest.last().map(|word| &word.text)),
+                "git" => found.extend(git::pushed_from(rest, &start)),
                 name if SHELLS.contains(&name) => inner.extend(shell_text(rest, &call.input)),
                 _ => {}
             }
             texts.extend(inner.into_iter().map(|text| (text, here.clone())));
         }
+    }
+    // Words that the shell fills in can lead back to the folder where the command starts.
+    if !found.is_empty() && !found.iter().any(|one| one == cwd) {
+        found.push(cwd.to_owned());
     }
     found
 }
