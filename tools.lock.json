@@ -918,6 +918,101 @@
           "content_sha256": "ba8793d224d8dca3aa47162ecf10665d69e97356dfbe7938f8ab5e8c1f949ddc"
         }
       }
+    },
+    "click": {
+      "version": "8.5.1",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+          "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+          "root": "",
+          "binary": "click/__init__.py",
+          "content_sha256": "11fb780b9b1967605088f4364a72d3dcb0fabebd64c9989ca12026f691da552d"
+        },
+        "darwin-arm64": {
+          "url": "https://files.pythonhosted.org/packages/31/7d/164b7ffc8624fe9efb4221bf9af485d5c1e41b9ae118045d2b6dc5457d8b/click-8.5.1-py3-none-any.whl",
+          "sha256": "8bb5376d2006950386f8c6427613334a2acadc5f559cb80e638d00b4df957e37",
+          "root": "",
+          "binary": "click/__init__.py",
+          "content_sha256": "11fb780b9b1967605088f4364a72d3dcb0fabebd64c9989ca12026f691da552d"
+        }
+      }
+    },
+    "deptry": {
+      "version": "0.25.1",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://files.pythonhosted.org/packages/72/9c/6f6f9125bac74b5d5d2af89536cbdb3fa159b6466aa097b74e7e85e8e030/deptry-0.25.1-cp310-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl",
+          "sha256": "14bfcc28b4326ed8c6abb30691b19077d4ef8613cfba6c37ef5b1f471775bf6f",
+          "root": "",
+          "binary": "deptry/__init__.py",
+          "content_sha256": "3051b5ec99728e377e2f4d151ef500b7243fb0bcd327c554dc9416d4d920a698"
+        },
+        "darwin-arm64": {
+          "url": "https://files.pythonhosted.org/packages/fe/a9/511477a8f0ae4f6021d68a80bdca77e7ffb0722008dc24ee5d9ef49f5c88/deptry-0.25.1-cp310-abi3-macosx_11_0_arm64.whl",
+          "sha256": "c67c666d916ef12013c0772e40d78be0f21577a495d8d99ec5fcb18c332d393d",
+          "root": "",
+          "binary": "deptry/__init__.py",
+          "content_sha256": "8137e817995aa53f6ee90f0e13dac5887f2814e8f1dab68648ced0be8aec7009"
+        }
+      }
+    },
+    "jscpd": {
+      "version": "5.4.4",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://registry.npmjs.org/jscpd-linux-x64-musl/-/jscpd-linux-x64-musl-5.4.4.tgz",
+          "sha256": "ef07b354791ca5c47ec466c46a30d83a8ae0e78ea39d53e4db561bc1c987b07a",
+          "root": "package/",
+          "binary": "bin/jscpd",
+          "content_sha256": "7196396650544a9c67d4bff879a067c658a4891e6f45747f9f875db32b1b8fda"
+        },
+        "darwin-arm64": {
+          "url": "https://registry.npmjs.org/jscpd-darwin-arm64/-/jscpd-darwin-arm64-5.4.4.tgz",
+          "sha256": "4b3490cbb0ea42731e814dc3483e5e272fd3858128854d8db635f2fe4afa25fc",
+          "root": "package/",
+          "binary": "bin/jscpd",
+          "content_sha256": "9ca26714c9fbdb695e27353d16cb82e525183620a3e6452d6d5555d72742cd81"
+        }
+      }
+    },
+    "requirements-parser": {
+      "version": "0.13.1",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://files.pythonhosted.org/packages/bb/f9/15b44d5e4401b0013bbcefe3c09d7bfddcce28cc3d41b1d3077bcedf5b1f/requirements_parser-0.13.1-py3-none-any.whl",
+          "sha256": "6e385663eb32589d16e5b22bb6e5251a57908e73803ffff438b53cd6ea2056e0",
+          "root": "",
+          "binary": "requirements/__init__.py",
+          "content_sha256": "8c3a5341cdda81d5071e7f5b3531ee009de319089485c19a4f07638b46a4f7cf"
+        },
+        "darwin-arm64": {
+          "url": "https://files.pythonhosted.org/packages/bb/f9/15b44d5e4401b0013bbcefe3c09d7bfddcce28cc3d41b1d3077bcedf5b1f/requirements_parser-0.13.1-py3-none-any.whl",
+          "sha256": "6e385663eb32589d16e5b22bb6e5251a57908e73803ffff438b53cd6ea2056e0",
+          "root": "",
+          "binary": "requirements/__init__.py",
+          "content_sha256": "8c3a5341cdda81d5071e7f5b3531ee009de319089485c19a4f07638b46a4f7cf"
+        }
+      }
+    },
+    "vulture": {
+      "version": "2.16",
+      "platforms": {
+        "linux-x64": {
+          "url": "https://files.pythonhosted.org/packages/f5/be/f935130312330614811dae2ea9df3f395f6d63889eb6c2e68c14507152ee/vulture-2.16-py3-none-any.whl",
+          "sha256": "6e0f1c312cef1c87856957e5c2ca9608834a7c794c2180477f30bf0e4cc58eee",
+          "root": "",
+          "binary": "vulture/__init__.py",
+          "content_sha256": "62b98228a55dea7c826e1ca4ba46fa4c74286e2103562904cb04dda773594659"
+        },
+        "darwin-arm64": {
+          "url": "https://files.pythonhosted.org/packages/f5/be/f935130312330614811dae2ea9df3f395f6d63889eb6c2e68c14507152ee/vulture-2.16-py3-none-any.whl",
+          "sha256": "6e0f1c312cef1c87856957e5c2ca9608834a7c794c2180477f30bf0e4cc58eee",
+          "root": "",
+          "binary": "vulture/__init__.py",
+          "content_sha256": "62b98228a55dea7c826e1ca4ba46fa4c74286e2103562904cb04dda773594659"
+        }
+      }
     }
   }
 }
