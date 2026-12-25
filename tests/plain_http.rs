@@ -44,7 +44,24 @@ fn places(said: &str) -> Vec<&str> {
 
 #[test]
 fn a_hosted_address_in_an_environment_file_is_https() -> Fine {
-    let repo = ready("http-planted")?;
+    let mut repo = ready("http-planted")?;
+    // The base holds each file, so what else its settings lack is old and only an address is new.
+    for (path, body) in [
+        (
+            "environments/production.json",
+            "{\n  \"api\": \"\",\n  \"safe\": \"\",\n  \"escaped\": \"\"\n}\n",
+        ),
+        ("environments/staging.json", "{ \"api\": \"\" }\n"),
+        ("environments/local.json", "{ \"api\": \"\" }\n"),
+        ("apps/web/.env.production", "SENTRY_DSN=\n"),
+        (".env.development", "A=\n"),
+        (".env.local", "A=\n"),
+    ] {
+        put(&repo, path, body)?;
+    }
+    git(&repo.root, &["add", "-A", "-f"])?;
+    git(&repo.root, &["commit", "-q", "-m", "base"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     put(
         &repo,
         "environments/production.json",
