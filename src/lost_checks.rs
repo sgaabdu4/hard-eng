@@ -59,6 +59,8 @@ const WEAK_WITH_NOT: [&str; 3] = ["toBeNull", "toBeUndefined", "toThrow"];
 struct Check {
     form: String,
     text: String,
+    /// The value that it asks about.
+    subject: String,
     is_weak: bool,
     is_looped: bool,
     /// How many values it compares.
@@ -71,6 +73,8 @@ struct Unit {
     /// The title as it is written.
     name: String,
     line: u32,
+    /// Whether a loop makes more than one test of it.
+    is_table: bool,
     checks: Vec<Check>,
 }
 
@@ -247,9 +251,17 @@ pub(crate) fn lost(texts: &[Texts], is_gone: &dyn Fn(&str) -> bool) -> Vec<Lost>
             continue;
         }
         let mut gone = extra(&old.checks, &new.checks);
-        gone.retain(|check| !words(&check.text).any(is_gone) && !spare.has_equal(check));
-        let wider: usize = added.iter().map(|check| check.weight - 1).sum();
-        let missing = fewer.saturating_sub(wider).min(gone.len());
+        let is_said = |check: &Check| {
+            let mut now = new.checks.iter().filter(|other| !other.is_weak);
+            check.is_weak && now.any(|other| other.subject == check.subject)
+        };
+        gone.retain(|check| {
+            !is_said(check) && !words(&check.text).any(is_gone) && !spare.has_equal(check)
+        });
+        // One check of a list or an object can say what more than one said.
+        let less = |is_strong| values(&gone, is_strong).saturating_sub(values(&added, is_strong));
+        let less = less(true).max(less(false));
+        let missing = fewer.min(less).min(gone.len());
         if spare.cover(is.0, missing) < missing {
             found.push(Lost {
                 file: names[is.0].to_owned(),
@@ -288,6 +300,12 @@ fn strong(checks: &[Check]) -> usize {
     checks.iter().filter(|check| !check.is_weak).count()
 }
 
+/// How many values the checks compare, or only the strong ones of them.
+fn values(checks: &[&Check], is_strong: bool) -> usize {
+    let counted = checks.iter().filter(|check| !is_strong || !check.is_weak);
+    counted.map(|check| check.weight).sum()
+}
+
 fn first(gone: &[&Check]) -> String {
     let text = gone.first().map_or("", |check| check.text.as_str());
     let words: Vec<&str> = text.split_whitespace().collect();
@@ -311,10 +329,12 @@ fn said(new: &Unit, gone: &[&Check], before: usize) -> String {
 struct Spare {
     /// The files that hold each new form.
     equal: BTreeMap<String, Vec<usize>>,
-    /// How many more strong checks the new tests and the grown ones of each file hold.
+    /// How many more values the strong checks of the new tests and the grown ones of each file compare.
     files: Vec<usize>,
     helpers: usize,
 }
+
+const MANY: usize = 10_000;
 
 impl Spare {
     fn of(olds: &[Read], news: &[Read], pairs: &[(At, At)]) -> Spare {
@@ -328,8 +348,13 @@ impl Spare {
             helpers += strong(&new.loose).saturating_sub(strong(&old.loose));
             let grown = new.units.iter().enumerate().map(|(number, unit)| {
                 let was = pairs.iter().find(|(_, is)| *is == (at, number));
-                let was = was.map_or(0, |(was, _)| strong(&olds[was.0].units[was.1].checks));
-                strong(&unit.checks).saturating_sub(was)
+                let was = was.map(|(was, _)| &olds[was.0].units[was.1]);
+                if was.is_none() && unit.is_table && strong(&unit.checks) > 0 {
+                    // Each row is a test, and the rows can come from anywhere.
+                    return MANY;
+                }
+                let all = |unit: &Unit| values(&unit.checks.iter().collect::<Vec<_>>(), true);
+                all(unit).saturating_sub(was.map_or(0, all))
             });
             files.push(grown.sum::<usize>() + new.throws.saturating_sub(old.throws));
         }
@@ -444,6 +469,7 @@ fn read(file: &str, text: &str) -> Option<Read> {
                 title: plain(name),
                 name: name.trim_matches(['"', '\'', '`']).to_owned(),
                 line,
+                is_table: ancestors(node).any(|one| is_loop(one, &said)),
                 checks: Vec::new(),
             });
         }
@@ -555,6 +581,22 @@ fn is_check<'t>(node: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> bool {
     }
 }
 
+fn is_loop<'t>(node: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> bool {
+    let is_each = |(last, _)| matches!(last, "forEach" | "map");
+    LOOPS.contains(&node.kind()) || is_call(node) && called(node, said).is_some_and(is_each)
+}
+
+/// Whether the text is the same in each run, such as `true` or `1`.
+fn is_fixed(node: Node<'_>) -> bool {
+    let kind = node.kind();
+    matches!(
+        kind,
+        "true" | "false" | "boolean_literal" | "none" | "null" | "integer" | "float"
+    ) || kind.contains("number")
+        || kind.contains("integer_literal")
+        || kind.contains("string") && node.named_child_count() <= 1
+}
+
 /// The check with the words that follow it, such as `.not.toBe(1)`.
 fn check<'t>(node: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> Check {
     let mut whole = node;
@@ -582,28 +624,32 @@ fn check<'t>(node: Node<'_>, said: &impl Fn(Node<'_>) -> &'t str) -> Check {
     let is_compared = arguments
         .first()
         .is_some_and(|one| one.kind().contains("binary") || one.kind().contains("comparison"));
-    let is_weak = !is_compared
-        && (WEAK.contains(&last) && !is_not
-            || is_not && WEAK_WITH_NOT.contains(&last)
-            || WEAK.contains(&expected)
-            || WEAK.contains(&name))
+    let is_any = text.contains("(expect.anything())") || text.contains("(expect.any(Object))");
+    let is_always = match node.kind() {
+        "assert_statement" => node.named_child(0).is_some_and(is_fixed),
+        "call_expression" => arguments.first().is_some_and(|one| is_fixed(*one)),
+        _ => false,
+    };
+    let is_weak = is_any
+        || is_always
+        || !is_compared
+            && (WEAK.contains(&last) && !is_not
+                || is_not && WEAK_WITH_NOT.contains(&last)
+                || WEAK.contains(&expected)
+                || WEAK.contains(&name))
         || node.kind() == "assert_statement"
             && node.named_child(0).is_some_and(|one| {
                 matches!(one.kind(), "identifier" | "attribute")
                     || said(one).trim_end().ends_with("is not None")
                         && one.kind() == "comparison_operator"
             });
-    let is_loop = |one: &Node<'_>| {
-        LOOPS.contains(&one.kind())
-            || is_call(*one)
-                && called(*one, said).is_some_and(|(last, _)| matches!(last, "forEach" | "map"))
-    };
     let mut around = ancestors(whole).take_while(|one| titled(*one, said, &TESTS).is_none());
     Check {
         form: plain(text),
         text: text.to_owned(),
+        subject: arguments.first().map_or(text, |one| said(*one)).to_owned(),
         is_weak,
-        is_looped: around.any(|one| is_loop(&one)),
+        is_looped: around.any(|one| is_loop(one, said)),
         weight: weight(whole),
     }
 }
@@ -621,9 +667,11 @@ fn weight(node: Node<'_>) -> usize {
                     | "object"
                     | "dictionary"
                     | "set_or_map_literal"
+                    | "record_literal"
             )
         };
-        let is_value = one.kind() == "pair" && !field(*one, "value").is_some_and(is_box);
+        let is_value = one.kind() == "shorthand_property_identifier"
+            || one.kind() == "pair" && !field(*one, "value").is_some_and(is_box);
         is_value
             || !is_box(*one)
                 && one.parent().is_some_and(|parent| {
@@ -711,6 +759,40 @@ mod tests {
                 dart("expect(a, 1); expect(b, 2);"),
                 dart("expect(a, 1);"),
             ),
+            // The other check is another one, not one of more values.
+            (
+                SCRIPT,
+                script("expect(a).toEqual([1, 2, 3]); expect(b).toBe(6);"),
+                script("expect(a).toEqual([1, 2, 4]);"),
+            ),
+            (
+                SCRIPT,
+                script("expect(a).toEqual({ a: 1, b: 2 }); expect(b).toBe(6);"),
+                script("expect(a).toEqual({ a: 1, b: 3 });"),
+            ),
+            (
+                PYTHON,
+                python("assert a == [1, 2, 3]; assert b == 6"),
+                python("assert a == [1, 2, 4]"),
+            ),
+            (
+                DART,
+                dart("expect(a, [1, 2, 3]); expect(b, 6);"),
+                dart("expect(a, [1, 2, 4]);"),
+            ),
+            // These pass with any value.
+            (
+                SCRIPT,
+                script("expect(a).toBe(1);"),
+                script("expect(true).toBe(true);"),
+            ),
+            (
+                SCRIPT,
+                script("expect(a).toEqual({ a: 1 });"),
+                script("expect(a).toEqual(expect.any(Object));"),
+            ),
+            (PYTHON, python("assert a == 1"), python("assert True")),
+            (DART, dart("expect(a, 1);"), dart("expect(true, isTrue);")),
             (DART, dart("expect(a, 1);"), dart("expect(a, isNotNull);")),
             (
                 DART,
@@ -787,12 +869,39 @@ mod tests {
                 dart("expect(a, 1); expect(b, 2);"),
                 dart("expect([a, b], [1, 2]);"),
             ),
+            (
+                DART,
+                dart("expect(a, 1); expect(b, 2);"),
+                dart("expect((a, b), (1, 2));"),
+            ),
+            (
+                SCRIPT,
+                script(two),
+                script("expect({ a, b }).toEqual(wanted);"),
+            ),
+            // A stronger check of the same value stays.
+            (
+                SCRIPT,
+                script("expect(a).toBeDefined(); expect(a).toBe(1);"),
+                script("expect(a).toBe(1);"),
+            ),
             (DART, dart("expect(a, 1);"), dart("expect(a, 2);")),
             (DART, dart("expect(gone, 1);"), "void main() {}\n".into()),
         ];
         for (file, old, new) in cases {
             assert_eq!(count(&[text(file, &old, &new)]), 0, "{old}{new}");
         }
+    }
+
+    #[test]
+    fn dart_tests_that_become_one_pass() {
+        let old = "void main() { test('one', () { expect(f(1), 1); }); test('two', () { expect(f(2), 4); }); }\n";
+        let table = "void main() { for (final (a, b) in [(1, 1), (2, 4)]) { test('of $a', () { expect(f(a), b); }); } }\n";
+        let list = "void main() { test('both', () { expect([f(1), f(2)], [1, 4]); }); }\n";
+        let one = "void main() { test('both', () { expect(g(1), 1); }); }\n";
+        assert_eq!(count(&[text(DART, old, table)]), 0);
+        assert_eq!(count(&[text(DART, old, list)]), 0);
+        assert_eq!(count(&[text(DART, old, one)]), 1);
     }
 
     #[test]
