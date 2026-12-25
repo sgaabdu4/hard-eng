@@ -1233,7 +1233,7 @@ In each project, `check` names what no type job and no test job judges, with a c
 |---|---|
 | `not judged by any job: the older Hard Eng` | `.hooks/` holds a program of the older Hard Eng, and the change holds a file of that folder. See the next section |
 | `not judged by any job: skills of agents` | The change holds a file of a skill of an agent. See the next section |
-| `not judged by tests: Python` | A changed Python file, because no job runs Python tests yet |
+| `not judged by tests: Deno` | A changed file of Deno code holds a test, and Deno runs no file with that name |
 | `not judged by types or tests: <language>` | A changed file is in a language that only the rules read, or JavaScript or TypeScript that no package owns. Swift that the job `apple` judges is not named |
 | `not judged by any job: <language>` | The rules do not read that language either, such as Go or Ruby |
 | `not judged by types: <package>` | A picked package holds JavaScript, no TypeScript file and no `tsconfig.json`. Format, lint and tests still judge it |
