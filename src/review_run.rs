@@ -1,6 +1,7 @@
 mod error_text;
 mod form;
 mod part;
+mod size;
 mod stored;
 mod written;
 
@@ -644,20 +645,20 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 && life.decided(&change)?.0.step == Step::Clean
                 && is_documents_since(&change.top, &round.head, &change.head)?
                 // An open point on this very HEAD asks for a round, as the merge decision says.
-                && !matches!(stored::elsewhere(&change)?, Elsewhere::Open(_))
+                && !matches!(stored::elsewhere(&change, &objects)?, Elsewhere::Open(_))
             {
                 let mut left_out = left_out;
                 let read = Change {
                     head: round.head.clone(),
                     ..change.clone()
                 };
-                if let Elsewhere::Open(rounds) = stored::elsewhere(&read)? {
+                if let Elsewhere::Open(rounds) = stored::elsewhere(&read, &objects)? {
                     told_rounds(&mut left_out, &rounds, &change);
                 }
                 return Ok((told_documents(life, &round.head, &change, &left_out), true));
             }
             let mut left_out = left_out;
-            match stored::elsewhere(&change)? {
+            match stored::elsewhere(&change, &objects)? {
                 Elsewhere::Clean(held) if !is_open => {
                     noted(blocked_write::answered(&change.top, &change.branch));
                     let left_out = change.left_out(&record.lives, record.lives.len());
@@ -672,9 +673,15 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                     let left_out = change.left_out(&record.lives, record.lives.len());
                     return Ok((told_landed(&name, &change, &left_out), true));
                 }
+                Elsewhere::Parts(lives) if !is_open => {
+                    noted(blocked_write::answered(&change.top, &change.branch));
+                    let left_out = change.left_out(&record.lives, record.lives.len());
+                    return Ok((told_parts(&lives, &change, &left_out), true));
+                }
                 Elsewhere::Open(rounds) => told_rounds(&mut left_out, &rounds, &change),
                 _ => {}
             }
+            size::refuse_large(&change, &objects, life.as_ref(), args)?;
             let waits = |found: Result<Option<String>, CheckError>| match found {
                 Ok(None) => Ok(()),
                 Ok(Some(why)) => Err(Refusal(why)),
@@ -907,6 +914,21 @@ fn told_landed(name: &str, change: &Change, left_out: &str) -> String {
         &mut out,
         "Next step: go on with this HEAD; a new commit needs a review.",
     );
+    out
+}
+
+/// The answer for a HEAD whose parts were each read in a review of its own.
+fn told_parts(lives: &[Life], change: &Change, left_out: &str) -> String {
+    let mut out = format!(
+        "hard-eng review: clean\nHead: {}\nClean reviews of its parts read each line of this change, {}.\n",
+        change.head,
+        change.diff()
+    );
+    for life in lives {
+        told_declines(&mut out, &life.history);
+    }
+    out.push_str(left_out);
+    out.push_str("Next step: the review of this HEAD is done; a new commit needs a new round.\n");
     out
 }
 

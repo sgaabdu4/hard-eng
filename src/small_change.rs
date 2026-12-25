@@ -58,6 +58,14 @@ pub(crate) fn is_test(path: &str) -> bool {
     words.any(|word| word == "IT" || holds(TEST_WORDS, &word.to_lowercase()))
 }
 
+/// Code of the product: no test, no settings and no text.
+pub(crate) fn is_code(path: &str) -> bool {
+    let path_in_small = path.to_lowercase();
+    let name = path_in_small.rsplit('/').next().unwrap_or_default();
+    let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
+    kind != "md" && holds(SOURCES, kind) && !is_test(path)
+}
+
 /// The parts of a project whose Markdown can be more than a text for people.
 #[derive(Debug, Default)]
 pub struct Parts {

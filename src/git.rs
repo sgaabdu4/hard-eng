@@ -3251,6 +3251,10 @@ pub(crate) struct ChangedText {
 }
 
 impl ChangedText {
+    pub(crate) fn before(&self) -> &str {
+        &self.before
+    }
+
     pub(crate) fn added(&self) -> BTreeSet<u32> {
         let source = Source::Changed(self.before.clone(), self.text.clone());
         let lines = source_lines(&source).unwrap_or_default();
@@ -4676,6 +4680,40 @@ impl ObjectGit {
         let rows = out.split(|byte| *byte == b'\n');
         let count = rows.filter(|row| row.ends_with(b" missing")).count();
         Ok((count > 0).then(|| format!("{count} file contents")))
+    }
+
+    /// The tree of `from` with the state that these files have in `to`. A path that is not UTF-8 is left out.
+    pub(crate) fn tree_with(
+        &self,
+        from: &str,
+        to: &str,
+        paths: &BTreeSet<&str>,
+    ) -> Result<String, GitError> {
+        let mut rows = Vec::new();
+        for (entry, sha) in changed_entries(self.command(), from, to)? {
+            let Some(name) = name_of(&entry.path).filter(|_| paths.contains(entry.path.as_str()))
+            else {
+                continue;
+            };
+            // Git takes the mode 0 as the word to remove the file.
+            let mode = if entry.status == 'D' {
+                "0"
+            } else {
+                &entry.dst_mode
+            };
+            rows.extend_from_slice(format!("{mode} {sha}\t{name}\0").as_bytes());
+        }
+        let index = self.folder.path().join("part-index");
+        let command = || {
+            let mut command = self.command();
+            command.env("GIT_INDEX_FILE", &index);
+            command
+        };
+        finished(command(), &["read-tree", from])?;
+        let args = ["update-index", "-z", "--index-info"];
+        let fed = booking::fed(command().args(args), rows).map_err(cannot_start)?;
+        succeeded(&args, fed)?;
+        written_id(command(), &["write-tree"])
     }
 
     /// The whole text of a change. No attribute file can hide a text file as binary here.
