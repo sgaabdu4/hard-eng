@@ -30,6 +30,11 @@ if [ "$2" = analyze ]; then
   cat "$HOME/answer"
   exit 0
 fi
+case "$1" in --packages=*)
+  grep -q broken lib/i18n/en.i18n.json && { echo "File: lib/i18n/en.i18n.json" >&2; exit 255; }
+  { echo "/// Built on $(date +%N)"; cat lib/i18n/*.i18n.json; } > lib/i18n/strings.g.dart
+  exit 0 ;;
+esac
 mkdir -p .dart_tool/test .dart_tool/pub/bin .dart_tool/hooks_runner/own
 date +%N > .dart_tool/hooks_runner/own/.lock
 date +%N > .dart_tool/test/incremental_kernel
@@ -1509,6 +1514,83 @@ fn a_test_with_a_package_that_can_start_a_program_or_read_a_file_always_starts()
     project.run("verify", 0)?;
     let words = fs::read_to_string(project.home().join("words.project"))?;
     assert!(words.trim_end().ends_with(four), "{words}");
+    Ok(())
+}
+
+const SLANG_APP: Named = &[
+    ("pubspec.yaml", "name: own\ndependencies:\n  slang: any\n"),
+    (".gitignore", ".dart_tool/\n*.g.dart\n"),
+    ("lib/a.dart", "int a() => 0;\n"),
+    ("lib/i18n/en.i18n.json", "{\"portal\": 1}\n"),
+];
+const STRINGS: &str = "lib/i18n/strings.g.dart";
+
+fn translated(name: &str, edits: Named) -> Result<Project, Box<dyn Error>> {
+    let project = Project::new(name, SLANG_APP, edits)?;
+    let slang = r#"{"name":"slang","rootUri":"../../slang","packageUri":"lib/"},{"name":"own""#;
+    let list = CONFIG.replace(r#"{"name":"own""#, slang);
+    write(&project.root, ".dart_tool/package_config.json", &list)?;
+    fs::create_dir_all(project.root.with_file_name("slang"))?;
+    Ok(project)
+}
+
+fn runs_slang(project: &Project) -> Result<usize, Box<dyn Error>> {
+    let starts = project.starts()?;
+    Ok(starts
+        .iter()
+        .filter(|line| line.contains("slang.dart"))
+        .count())
+}
+
+#[test]
+fn a_translation_that_the_generated_file_does_not_hold_stops_check() -> Fine {
+    let edits = [
+        ("lib/i18n/en.i18n.json", "{\"other\": 1}\n"),
+        (STRINGS, "/// Built on 1\n{\"portal\": 1}\n"),
+    ];
+    let project = translated("dart-jobs-slang-old", &edits)?;
+    let said = project.run("check", 1)?;
+    assert!(said.contains(STRINGS), "{said}");
+    assert!(said.contains("Run `dart run slang` in"), "{said}");
+    let kept = fs::read_to_string(project.root.join(STRINGS))?;
+    assert_eq!(
+        kept, "/// Built on 1\n{\"portal\": 1}\n",
+        "check writes nothing"
+    );
+
+    write(&project.root, STRINGS, "/// Built on 2\n{\"other\": 1}\n")?;
+    project.starts()?;
+    project.run("check", 0)?;
+    assert_eq!(runs_slang(&project)?, 1);
+    write(&project.root, "lib/a.dart", "int a() => 2;\n")?;
+    write(&project.root, STRINGS, "/// Built on 3\n{\"other\": 1}\n")?;
+    project.run("check", 0)?;
+    assert_eq!(runs_slang(&project)?, 0, "the pass is known");
+    write(&project.root, STRINGS, "/// Built on 3\n{\"portal\": 1}\n")?;
+    project.run("check", 1)?;
+    Ok(())
+}
+
+#[test]
+fn a_formatted_translation_file_fits_and_a_missing_one_is_left_to_the_analyzer() -> Fine {
+    let edits = [
+        ("lib/a.dart", "int a() => 1;\n"),
+        ("lib/i18n/en.i18n.json", "{\"portal\": 1;}\n"),
+        (STRINGS, "/// Built on 1\n{\"portal\": 1 ;}\n"),
+    ];
+    let project = translated("dart-jobs-slang-format", &edits)?;
+    project.run("check", 0)?;
+    let edits = [("lib/a.dart", "int a() => 1;\n")];
+    translated("dart-jobs-slang-missing", &edits)?.run("check", 0)?;
+    Ok(())
+}
+
+#[test]
+fn translations_that_slang_cannot_read_stop_check_with_its_words() -> Fine {
+    let edits = [("lib/i18n/en.i18n.json", "{broken\n"), (STRINGS, "{}\n")];
+    let project = translated("dart-jobs-slang-broken", &edits)?;
+    let said = project.run("check", 1)?;
+    assert!(said.contains("File: lib/i18n/en.i18n.json"), "{said}");
     Ok(())
 }
 

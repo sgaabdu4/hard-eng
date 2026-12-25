@@ -430,6 +430,311 @@ fn a_text_that_hides_a_finding_is_named_in_code_and_not_in_a_record() -> Fine {
     Ok(())
 }
 
+const DEEP: &str = "packages/shared/src/deep.ts";
+const APP: &str = "packages/app-two/package.json";
+
+fn circle(from: &str, to: &str) -> String {
+    format!(
+        "import {{ {to} }} from \"./{to}\";\n\nexport function {from}(n: number): number {{\n  return n > 0 ? {to}(n - 1) : 0;\n}}\n"
+    )
+}
+
+/// The text of the finding holds the names of all files of the circle.
+#[test]
+fn an_old_circle_stays_old_when_one_of_its_files_moves() -> Fine {
+    let mut project = Project::new("dead-circle-moved")?;
+    let file = |name: &str| format!("packages/shared/src/{name}.ts");
+    project.write(&file("ping"), &circle("ping", "pong"))?;
+    project.write(&file("pong"), &circle("pong", "ping"))?;
+    project.write(INDEX, &used(&["ping"])?)?;
+    project.commit()?;
+    let head = &project.repo.root;
+    fs::rename(head.join(file("pong")), head.join(file("a-pong")))?;
+    project
+        .repo
+        .edit(&file("ping"), |text| text.replace("./pong", "./a-pong"))?;
+    project.passes()?;
+    project.write(&file("king"), &circle("king", "kong"))?;
+    project.write(&file("kong"), &circle("kong", "king"))?;
+    project.write(INDEX, &used(&["ping", "king"])?)?;
+    project.names(&["packages/shared/src/king.ts:1 fallow/circular-dependency"])
+}
+
+#[test]
+fn the_first_use_of_an_old_unused_file_names_only_its_new_exports() -> Fine {
+    let mut project = Project::new("dead-first-use")?;
+    let export = |name: &str| format!("export function {name}(): number {{\n  return 1;\n}}\n");
+    let hidden = "function third(): number {\n  return 3;\n}\n\nconsole.log(third());\n";
+    project.write(LONELY, &(export("first") + &export("second") + hidden))?;
+    project.commit()?;
+    project.write(
+        "packages/shared/src/lonely.test.ts",
+        "import { expect, test } from \"bun:test\";\nimport { first } from \"./lonely\";\n\ntest(\"one\", () => {\n  expect(first()).toBe(1);\n});\n",
+    )?;
+    project.passes()?;
+    project.repo.edit(LONELY, |text| {
+        text.replace("function third", "export function third")
+    })?;
+    project.names(&[&format!("{LONELY}:7 fallow/unused-export")])
+}
+
+/// Splitting a big file moves its old copies and its old complex functions.
+#[test]
+fn an_old_copy_and_an_old_complex_function_stay_old_in_a_file_of_their_own() -> Fine {
+    let mut project = Project::new("dead-split")?;
+    let file = |name: &str| format!("packages/shared/src/{name}.ts");
+    let keep = |name: &str| format!("export const {name} = 2;\n");
+    let deep = long("deep", 25).replace("total +=", "total -=");
+    project.write(&file("one"), &long("one", 9))?;
+    project.write(&file("two"), &(keep("TWO") + &long("two", 9)))?;
+    project.write(DEEP, &(keep("DEEP") + &deep))?;
+    let index = |deep: &str, two: &str| -> Result<String, Box<dyn Error>> {
+        Ok(used(&["one"])?
+            + &format!(
+                "export {{ DEEP }} from \"./deep\";\nexport {{ deep }} from \"./{deep}\";\nexport {{ TWO }} from \"./two\";\nexport {{ two }} from \"./{two}\";\n"
+            ))
+    };
+    project.write(INDEX, &index("deep", "two")?)?;
+    project.commit()?;
+    project.write(&file("two"), &keep("TWO"))?;
+    project.write(&file("second"), &long("two", 9))?;
+    project.write(DEEP, &keep("DEEP"))?;
+    project.write(&file("steps"), &deep)?;
+    project.write(INDEX, &index("steps", "second")?)?;
+    project.passes()?;
+    // One old place answers for one new place, and only when nothing grew.
+    project.write(&file("third"), &long("third", 9))?;
+    let more = deep.replace(
+        "  return",
+        "  if (n > 99) {\n    total -= 1;\n  }\n  return",
+    );
+    project.write(&file("steps"), &more)?;
+    let third = "export { third } from \"./third\";\n";
+    project.write(INDEX, &(index("steps", "second")? + third))?;
+    let (lines, _) = project.judged()?;
+    let count = |rule: &str| lines.iter().filter(|line| line.contains(rule)).count();
+    assert_eq!(count("fallow/code-duplication"), 1, "{lines:#?}");
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.starts_with("packages/shared/src/steps.ts:1 fallow/high-")),
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
+/// The build of an app puts these in. No code imports them.
+#[test]
+fn a_package_that_only_a_build_reads_is_used_when_its_framework_is_there() -> Fine {
+    let mut project = Project::new("dead-native")?;
+    // The packages are made up, so no lock file can hold them.
+    fs::remove_file(project.repo.root.join("bun.lock"))?;
+    project.commit()?;
+    let named = |names: &[&str]| -> Fine {
+        for name in names {
+            let folder = project.repo.root.join("node_modules").join(name);
+            fs::create_dir_all(&folder)?;
+            let manifest = format!("{{ \"name\": \"{name}\", \"version\": \"1.0.0\" }}");
+            fs::write(folder.join("package.json"), manifest)?;
+            fs::write(folder.join("index.js"), "module.exports = {};\n")?;
+        }
+        project.repo.edit(APP, |text| {
+            let mut manifest: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+            for name in names {
+                manifest["dependencies"][name] = "1.0.0".into();
+            }
+            format!("{manifest:#}\n")
+        })
+    };
+    let native = ["@capacitor/android", "expo-updates", "sharp"];
+    named(&native)?;
+    let (lines, _) = project.judged()?;
+    for name in native {
+        assert!(lines.iter().any(|line| line.contains(name)), "{lines:#?}");
+    }
+    git(&project.repo.root, &["checkout", "--", "."])?;
+    let frameworks = ["@capacitor/core", "expo", "next"];
+    named(&frameworks)?;
+    project.write(
+        "packages/app-two/src/start.ts",
+        "import * as core from \"@capacitor/core\";\nimport * as expo from \"expo\";\nimport * as next from \"next\";\n\nexport const start: unknown[] = [core, expo, next];\n",
+    )?;
+    project.repo.append(
+        "packages/app-two/src/index.ts",
+        "export { start } from \"./start\";\n",
+    )?;
+    named(&native)?;
+    named(&["expo-camera"])?;
+    let (lines, _) = project.judged()?;
+    let unused: Vec<&String> = lines
+        .iter()
+        .filter(|line| line.contains("unused-dep"))
+        .collect();
+    assert!(
+        unused.len() == 1 && unused[0].contains("expo-camera"),
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
+/// A command, an entry of a bundler and a worker name a file by its path.
+#[test]
+fn a_file_that_a_text_starts_is_used_and_so_is_what_it_imports() -> Fine {
+    let project = Project::new("dead-started")?;
+    let mail = "packages/shared/src/mail.ts";
+    project.write(mail, "import { send } from \"./post\";\n\nsend();\n")?;
+    project.write(
+        "packages/shared/src/post.ts",
+        "export function send(): void {\n  console.log(1);\n}\n\nexport const spare = 1;\n",
+    )?;
+    let unused = |name: &str| format!("packages/shared/src/{name}.ts:1 fallow/unused-file");
+    let start = |text: &str| project.write("compose.yaml", text);
+    start("services:\n  mail:\n    # bun packages/shared/src/mail.ts\n    image: bun\n")?;
+    project.write(
+        "docs/plan.json",
+        "{ \"command\": \"bun test\", \"fixes\": [\"packages/shared/src/mail.ts\"] }\n",
+    )?;
+    project.write("notes.md", "Start `packages/shared/src/mail.ts` by hand.\n")?;
+    project.names(&[&unused("mail"), &unused("post")])?;
+    start("services:\n  mail:\n    command: bun packages/shared/src/mail.ts\n")?;
+    // Now Fallow reads the file, so it also sees the export that nothing uses.
+    project.names(&["packages/shared/src/post.ts:5 fallow/unused-export"])?;
+    project.repo.edit("packages/shared/src/post.ts", |text| {
+        text.replace("\nexport const spare = 1;\n", "")
+    })?;
+    project.passes()
+}
+
+#[test]
+fn a_started_file_starts_others_and_keeps_its_helpers_after_it_landed() -> Fine {
+    let mut project = Project::new("dead-started-later")?;
+    let file = |name: &str| format!("packages/shared/src/{name}.ts");
+    let build = "void Bun.build({ entrypoints: [\"./packages/shared/src/client.ts\"] });\n";
+    project.write(&file("build"), build)?;
+    project.write(&file("client"), "console.log(1);\n")?;
+    project.write("Makefile", "all:\n\tbun packages/shared/src/build.ts\n")?;
+    project.passes()?;
+    let out = said(&project.check()?);
+    let told = "packages/shared/src/build.ts (by Makefile), packages/shared/src/client.ts (by packages/shared/src/build.ts)";
+    assert!(out.contains(told), "{out}");
+    project.commit()?;
+    project.write(&file("post"), "export const post = 1;\n")?;
+    let client = "import { post } from \"./post\";\n\nconsole.log(post);\n";
+    project.write(&file("client"), client)?;
+    project.passes()?;
+    // Two files that only start each other are both unused.
+    let other =
+        |name: &str| format!("void Bun.spawn([\"bun\", \"packages/shared/src/{name}.ts\"]);\n");
+    project.write(&file("left"), &other("right"))?;
+    project.write(&file("right"), &other("left"))?;
+    let unused = |name: &str| format!("packages/shared/src/{name}.ts:1 fallow/unused-file");
+    let circle = "packages/shared/src/left.ts:1 fallow/circular-dependency";
+    project.names(&[&unused("left"), &unused("right"), circle])
+}
+
+/// Many functions have no name, so one that goes is no reason for another one to come.
+#[test]
+fn a_complex_function_with_no_name_is_old_elsewhere_only_with_its_code() -> Fine {
+    let mut project = Project::new("dead-nameless")?;
+    let file = |name: &str| format!("packages/shared/src/{name}.ts");
+    let deep = long("deep", 25).replace("total +=", "total -=");
+    let nameless =
+        |code: &str| code.replacen("export function deep", "export default function ", 1);
+    let index = |name: &str| -> Result<String, Box<dyn Error>> {
+        Ok(used(&["one"])? + &format!("export {{ default as deep }} from \"./{name}\";\n"))
+    };
+    project.write(&file("one"), "export const one = 1;\n")?;
+    project.write(DEEP, &nameless(&deep))?;
+    project.write(INDEX, &index("deep")?)?;
+    project.commit()?;
+    let keep = "export const kept = 1;\n";
+    project.write(DEEP, keep)?;
+    project.write(
+        &file("steps"),
+        &(keep.replace("kept", "more") + &nameless(&deep)),
+    )?;
+    let all = "export { kept } from \"./deep\";\nexport { more } from \"./steps\";\n";
+    project.write(INDEX, &(index("steps")? + all))?;
+    project.passes()?;
+    let other = deep.replace("total -=", "total *=");
+    project.write(
+        &file("steps"),
+        &(keep.replace("kept", "more") + &nameless(&other)),
+    )?;
+    let (lines, _) = project.judged()?;
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("steps.ts:2 fallow/high-")),
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_worker_and_an_entry_in_code_are_used() -> Fine {
+    let project = Project::new("dead-worker")?;
+    let app = |name: &str| format!("packages/app-two/{name}");
+    project.write(
+        &app("public/sw.js"),
+        "self.addEventListener(\"fetch\", () => {});\n",
+    )?;
+    project.write(&app("src/client.ts"), "document.title = \"x\";\n")?;
+    let start = |text: &str| project.write(&app("src/start.ts"), text);
+    project
+        .repo
+        .append(&app("src/index.ts"), "export { start } from \"./start\";\n")?;
+    start("export function start(): void {\n  // \"/sw.js\" and \"./src/client.ts\"\n}\n")?;
+    project.names(&[
+        "packages/app-two/public/sw.js:1 fallow/unused-file",
+        "packages/app-two/src/client.ts:1 fallow/unused-file",
+    ])?;
+    start(
+        "export function start(): void {\n  void navigator.serviceWorker.register(\"/sw.js\");\n  void Bun.build({ entrypoints: [\"./packages/app-two/src/client.ts\"] });\n}\n",
+    )?;
+    project.passes()
+}
+
+/// Supabase writes no header into its file of types.
+#[test]
+fn the_types_of_supabase_are_no_finding_and_the_changed_file_is_told() -> Fine {
+    let types = "export type Json = string | Json[]\n\nexport type Database = {\n  public: {\n    Tables: {\n      notes: {\n        Row: {\n          id: string\n        }\n      }\n    }\n  }\n}\n\nexport type Enums = \"a\"\n";
+    let project = Project::new("dead-supabase")?;
+    let write = |name: &str| -> Fine {
+        project.write(&format!("packages/shared/src/{name}.ts"), types)?;
+        project.write(
+            "packages/shared/src/notes.ts",
+            &format!("import type {{ Database }} from \"./{name}\";\n\nexport const notes: Database[] = [];\n"),
+        )?;
+        project.write(INDEX, &used(&["notes"])?)
+    };
+    write("database.types")?;
+    project.passes()?;
+    let out = said(&project.check()?);
+    let told = "dead-code: a tool wrote these changed files, so only their use is judged: packages/shared/src/database.types.ts";
+    assert!(out.contains(told), "{out}");
+    let by_hand = "\nexport function hand(x: string): unknown {\n  return eval(x);\n}\n";
+    project
+        .repo
+        .append("packages/shared/src/database.types.ts", by_hand)?;
+    let out = said(&project.check()?);
+    assert!(!out.contains(told), "{out}");
+    assert!(out.contains("eval"), "{out}");
+    fs::remove_file(
+        project
+            .repo
+            .root
+            .join("packages/shared/src/database.types.ts"),
+    )?;
+    write("shapes")?;
+    let (lines, _) = project.judged()?;
+    assert!(
+        lines.iter().any(|line| line.contains("'Enums'")),
+        "{lines:#?}"
+    );
+    Ok(())
+}
+
 const LAYERS: &str = r#"{
   // The parts of this package, from the outside in.
   "ignorePatterns": ["tools/**"],
