@@ -1592,7 +1592,7 @@ fn without_an_answer_of_git_only_the_two_usual_base_branches_are_guarded() -> Te
     for (command, answered, silent) in rows {
         for (env, refused) in [
             (&[][..], answered),
-            (&[("GIT_CONFIG_COUNT", "0")], silent),
+            (&[("GIT_CONFIG_COUNT", "1")], silent),
             (&[("PATH", "/nowhere")], silent),
         ] {
             let found = answer_with(&claude(command, &root), Some(&root), env)?;

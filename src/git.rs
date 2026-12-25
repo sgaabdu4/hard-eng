@@ -3,7 +3,7 @@ use crate::forms;
 use crate::private::PrivateFolder;
 use crate::project::Project;
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Component, Path, PathBuf};
@@ -76,21 +76,80 @@ const PROBE_KEPT: [&str; 6] = [
     "GIT_CONFIG_NOSYSTEM",
 ];
 
+/// The sections of settings that say who the person is and how to sign in. A machine in the cloud
+/// gives them to each command this way. The answers that the program reads do not follow from them,
+/// and its own calls of Git do not get them.
+const OF_THE_PERSON: [&str; 7] = [
+    "user",
+    "author",
+    "committer",
+    "credential",
+    "gpg",
+    "http",
+    "url",
+];
+
 fn refuse_command_scope() -> Result<(), GitError> {
-    for (name, _) in std::env::vars_os() {
-        let bytes = name.as_encoded_bytes();
-        let command_scope = bytes == b"GIT_CONFIG_COUNT"
-            || bytes == b"GIT_CONFIG_PARAMETERS"
-            || bytes.starts_with(b"GIT_CONFIG_KEY_")
-            || bytes.starts_with(b"GIT_CONFIG_VALUE_");
-        if command_scope {
-            return Err(GitError(format!(
-                "{} is set, and it puts settings in git's command scope, which the program does not read for the folder trust verdict. Next step: unset it, and put safe.directory into a settings file (git config --global --add safe.directory <folder>).",
-                bytes.escape_ascii()
-            )));
+    let given: BTreeMap<OsString, OsString> = std::env::vars_os()
+        .filter(|(name, _)| name.as_encoded_bytes().starts_with(b"GIT_CONFIG_"))
+        .collect();
+    command_scope_fault(&given).map_or(Ok(()), |fault| {
+        Err(GitError(format!(
+            "{fault}, and a setting in a variable of Git can change its answers, so the program takes only the name of the person and the sign-in from there. Next step: unset it, and put the setting into a settings file (git config --global <name> <value>). To trust a folder: git config --global --add safe.directory <folder>."
+        )))
+    })
+}
+
+fn command_scope_fault(given: &BTreeMap<OsString, OsString>) -> Option<String> {
+    const KEY: &str = "GIT_CONFIG_KEY_";
+    const VALUE: &str = "GIT_CONFIG_VALUE_";
+    let has =
+        |start: &str, number: &str| given.contains_key(OsStr::new(&format!("{start}{number}")));
+    for (name, value) in given {
+        let shown = name.as_encoded_bytes().escape_ascii();
+        // Git ends too when it cannot read one of these as text.
+        let Some(text) = name.to_str() else {
+            return Some(format!("{shown} is set"));
+        };
+        if text == "GIT_CONFIG_PARAMETERS" {
+            return Some(format!("{text} is set"));
+        }
+        if let Some(number) = text.strip_prefix(KEY) {
+            let key = value.to_str().and_then(|key| key.split_once('.'));
+            let Some((section, rest)) = key else {
+                return Some(format!("{text} names no setting"));
+            };
+            // What stands between the two can hold a password, so no message shows it.
+            let last = rest.rsplit('.').next().unwrap_or(rest);
+            let (section, last) = (section.to_lowercase(), last.to_lowercase());
+            let signs = ["commit", "tag"].contains(&section.as_str())
+                && rest.eq_ignore_ascii_case("gpgsign");
+            if !signs && !OF_THE_PERSON.contains(&section.as_str()) {
+                return Some(format!(
+                    "{text} sets {}.{}",
+                    section.escape_debug(),
+                    last.escape_debug()
+                ));
+            }
+            if !has(VALUE, number) {
+                return Some(format!("{text} has no value"));
+            }
+        } else if let Some(number) = text.strip_prefix(VALUE) {
+            if !has(KEY, number) {
+                return Some(format!("{text} has no key"));
+            }
+        } else if text == "GIT_CONFIG_COUNT" {
+            let count: Option<usize> = value.to_str().and_then(|count| count.parse().ok());
+            // A count is never larger than the number of variables, so this ends soon.
+            let is_whole = count.is_some_and(|count| {
+                count <= given.len() && (0..count).all(|at| has(KEY, &at.to_string()))
+            });
+            if !is_whole {
+                return Some(format!("{text} does not fit the settings beside it"));
+            }
         }
     }
-    Ok(())
+    None
 }
 
 #[derive(Clone)]
