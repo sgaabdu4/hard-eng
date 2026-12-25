@@ -107,8 +107,42 @@ jobs:
           PLATFORM: ${{ matrix.platform }}
         run: release/day.sh "$RUNNER_TEMP/packed/hard-eng-$PLATFORM.lock" "$RUNNER_TEMP/packed/"*.gz tests/fixtures/ts-workspace
 
+  # The first check of an app and the ends of its turns with a real Flutter, as on the machine of a person.
+  flutter-day:
+    needs: pack
+    if: ${{ !cancelled() }}
+    runs-on: macos-15
+    timeout-minutes: 15
+    env:
+      ARCHIVE: https://storage.googleapis.com/flutter_infra_release/releases/stable/macos/flutter_macos_arm64_3.50.4-stable.zip
+      ARCHIVE_SHA256: 1a2b7f8d79929ac65234d9e779f88be6f7ef94b1244abd694637c371ed72f8ed
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: release
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: hard-eng-darwin-arm64
+          path: ${{ runner.temp }}/packed
+      - name: Install Flutter
+        run: |
+          curl --fail --silent --show-error --retry 3 --output "$RUNNER_TEMP/flutter.zip" "$ARCHIVE"
+          echo "$ARCHIVE_SHA256  $RUNNER_TEMP/flutter.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/flutter.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/flutter/bin" >>"$GITHUB_PATH"
+      - name: Install the tools
+        run: |
+          program="$RUNNER_TEMP/tools/hard-eng"
+          release/fetch.sh "$RUNNER_TEMP/packed/hard-eng-darwin-arm64.lock" "$program" "$RUNNER_TEMP/packed/"*.gz
+          "$program" tools install
+      - name: Walk a day of work through a new app
+        run: |
+          flutter create --platforms=ios --org com.example "$RUNNER_TEMP/app"
+          release/day.sh "$RUNNER_TEMP/packed/hard-eng-darwin-arm64.lock" "$RUNNER_TEMP/packed/"*.gz "$RUNNER_TEMP/app"
+
   draft:
-    needs: [pack, mac-tests, clean-machine]
+    needs: [pack, mac-tests, clean-machine, flutter-day]
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
