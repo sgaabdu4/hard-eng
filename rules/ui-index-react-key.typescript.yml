@@ -11,6 +11,44 @@ rule:
         stopBy: {kind: arrow_function}
         kind: arrow_function
         all:
+          - has:
+              field: parameters
+              has:
+                has: {field: pattern, kind: identifier, pattern: $AT}
+                follows:
+                  regex: '^,$'
+                  follows:
+                    has: {field: pattern, kind: identifier, pattern: $ITEM}
+                    follows: {regex: '^\($'}
+          - has:
+              field: body
+              has: &id
+                stopBy: end
+                kind: member_expression
+                all:
+                  - has: {field: object, kind: identifier, pattern: $ITEM}
+                  - has: {field: property, regex: '^(?:id|_id|uuid)$'}
+          - not:
+              has:
+                field: body
+                any:
+                  - &other
+                    any:
+                      - any:
+                          - kind: ternary_expression
+                          - kind: if_statement
+                          - kind: switch_statement
+                          - kind: binary_expression
+                          - kind: unary_expression
+                          - kind: variable_declarator
+                          - {kind: call_expression, has: {field: function, regex: '^Boolean$'}}
+                          - {kind: jsx_attribute, has: {kind: property_identifier, regex: '^key$'}}
+                        has: *id
+                      - kind: arrow_function
+                        any: [{has: {field: parameter, kind: identifier, pattern: $ITEM}}, {has: {field: parameters, has: {has: {field: pattern, kind: identifier, pattern: $ITEM}}}}]
+                      - {kind: if_statement, has: {field: condition, has: {stopBy: end, kind: identifier, pattern: $ITEM}}}
+                      - regex: '\?\.(?:id|_id|uuid)\b'
+                  - has: {stopBy: end, all: [*other]}
           - inside:
               kind: arguments
               inside:
@@ -24,71 +62,38 @@ rule:
                         field: object
                         not:
                           any:
-                            - kind: array
-                            - regex: '^[A-Z][A-Z0-9_]*$'
-          - any:
-              - all:
-                  - has:
-                      field: parameters
-                      has:
-                        has: {field: pattern, kind: identifier, pattern: $AT}
-                        follows:
-                          regex: '^,$'
-                          follows:
-                            has: {field: pattern, kind: identifier, pattern: $ITEM}
-                            follows: {regex: '^\($'}
-                  - has:
-                      field: body
-                      has: &id
-                        stopBy: end
-                        kind: member_expression
-                        all:
-                          - has: {field: object, kind: identifier, pattern: $ITEM}
-                          - has: {field: property, regex: '^(?:id|_id|uuid)$'}
-                  - not:
-                      has:
-                        field: body
-                        any:
-                          - &choice
-                            any:
-                              - kind: ternary_expression
-                              - kind: if_statement
-                              - kind: binary_expression
-                            has: *id
-                          - has: {stopBy: end, all: [*choice]}
-              - all:
-                  - has:
-                      field: parameters
-                      has:
-                        has: {field: pattern, kind: identifier, pattern: $AT}
-                        follows:
-                          regex: '^,$'
-                          follows:
-                            has: {field: pattern, kind: object_pattern, has: {regex: '^(?:id|_id|uuid)(?:$|:)'}}
-                            follows: {regex: '^\($'}
-                  - not:
-                      has:
-                        field: body
-                        any:
-                          - &choice2
-                            any:
-                              - kind: ternary_expression
-                              - kind: if_statement
-                              - kind: binary_expression
-                            has: {stopBy: end, kind: identifier, regex: '^(?:id|_id|uuid)$'}
-                          - has: {stopBy: end, all: [*choice2]}
+                            - regex: '\b[A-Z][A-Z0-9_]+\b|^\(?\[|\.concat\(|^Array\.|\bChildren\b'
+                            - &fixed
+                              kind: identifier
+                              pattern: $LIST
+                              inside:
+                                stopBy: end
+                                has:
+                                  any:
+                                    - &list
+                                      kind: lexical_declaration
+                                      has:
+                                        kind: variable_declarator
+                                        all:
+                                          - has: {field: name, kind: identifier, pattern: $LIST}
+                                          - has:
+                                              field: value
+                                              regex: '^(?:useMemo\(\(\)\s*=>\s*|new Set\(|Object\.freeze\()?\(?\[\s*[^\]\s.]'
+                                    - kind: export_statement
+                                      has: *list
+                            - has: {stopBy: end, all: [*fixed]}
 ---
 bad:
   - source: |-
-      const a = users.map((user, index) => (
+      const tabs = [{ id: 1 }], a = users.map((user, index) => (
         <li key={index} data-id={user.id}>{user.name}</li>
       ));
-      const b = users.map(({ id, name }, at) => <Row key={at} user={id} name={name} />);
+      const b = users.map((user, at) => <Row key={at} user={user._id} name={user.name} />);
       const c = users.map((user, index) => {
-        const name = user._id;
-        return <li key={index}>{name}</li>;
+        open(user.id);
+        return <li key={index}>{user.name}</li>;
       });
-      const d = page.users.map((user, index) => <li key={index}>{user.uuid}</li>);
+      const d = page.users.map((user, index) => <li key={index}><a onClick={() => open(user.uuid)}>{user.name}</a></li>);
     path: src/a.tsx
     lines: [2, 4, 7, 9]
 good:
@@ -99,27 +104,49 @@ near:
       const a = names.map((name, index) => <li key={index}>{name}</li>);
       const b = users.map((user, index) => <li key={user.id} data-at={index}>{user.name}</li>);
       const c = users.map((user, index) => <li key={`${user.id}-${index}`}>{user.id}</li>);
-      const d = cells.map(({ width }, index) => <i key={index} style={{ width }} />);
       const e = users.map((user, i) => <b key={user.id}>{user.lines.map((line, i) => <i key={i}>{line}</i>)}</b>);
       const f = users.map((user, index) => <Row at={index} user={user.id} />);
-      const g = rows.map((row, i) => row.id ? <Saved key={row.id} /> : <Draft key={i} row={row} />);
+      const g = rows.map((row, i) => row.id ? <Saved id={row.id} /> : <Draft key={i} row={row} />);
       const h = rows.map((row, i) => {
         if (!row.id) return <Draft key={i} />;
-        return <Saved key={row.id} />;
+        return <Saved row={row} />;
       });
       const j = rows.map((row, i) => <tr key={row.id}>{cells.map((cell) => <td key={i}>{cell}</td>)}</tr>);
       const k = TABS.map((tab, i) => <li key={i} id={tab.id} />);
       const l = [{ id: 1 }, { id: 2 }].map((tab, i) => <li key={i} id={tab.id} />);
-      const m = rows.map(({ id, name }, i) => <Row key={i} name={id ?? name} />);
-      const r = rows.map(({ id, name }, i) => id ? <Saved key={id} /> : <Draft key={i} name={name} />);
-      const s = rows.map(({ id }, i) => {
-        if (!id) return <Draft key={i} />;
-        return <Saved key={id} />;
+      const tabs = [{ id: "a" }, { id: "b" }];
+      const m = tabs.map((tab, i) => <li key={i} id={tab.id} />);
+      export const kinds = [{ id: "a" }] as const;
+      const mm = kinds.map((kind, i) => <li key={i} id={kind.id} />);
+      const mo = tabs.slice(1).map((tab, i) => <li key={i} id={tab.id} />);
+      const memo = useMemo(() => [{ id: "a" }], []);
+      const mp = memo.map((tab, i) => <li key={i} id={tab.id} />);
+      const n = CONFIG.TABS.slice(0, 2).map((tab, i) => <li key={i} id={tab.id} />);
+      const o = logos.concat(logos).map((logo, i) => <img key={i} alt={logo.id} />);
+      const oo = React.Children.map(children, (child, i) => <Row key={i} id={child.id} />);
+      const p = rows.map((row, i) => <Row key={row.id}><Fade key={i}>{row.name}</Fade></Row>);
+      const q = rows.map((row, i) => <Row key={i} name={row.id ?? "none"} />);
+      const r = rows.map((row, i) => <Row key={i} isNew={!row.id} />);
+      const s = rows.map((row, i) => <Row key={i} isNew={Boolean(row.id)} />);
+      const t = rows.map((row, i) => <Row key={i} id={row?.id} />);
+      const u = rows.map((row, i) => {
+        switch (row.id) {
+          case 0:
+            return <Draft key={i} />;
+        }
       });
-      const t = rows.map((row, i) => <Row key={i} name={row.id ?? "none"} />);
-      const u = rows.map(({ id }, i) => <Row key={at} id={id} />);
-      const n = users.map((index, user) => <li key={index}>{index.id}</li>);
-      const o = users.each((user, index) => <li key={index}>{user.id}</li>);
-      const p = users.map((user, index) => <li key={index}>{other.id}</li>);
-      const q = users.map((user, index) => <li key={index}>{user.name}</li>);
+      const va = rows.map((row, i) => {
+        if (row.type === "text") return <p key={i}>{row.text}</p>;
+        return <Picture key={i} from={row.id} />;
+      });
+      const v = rows.map((row, i) => {
+        const id = row.id;
+        return id === 0 ? <Draft key={i} /> : <Saved row={row} />;
+      });
+      const w = groups.map((item, i) => <ul key={i}>{item.items.map((item) => <li title={item.id} />)}</ul>);
+      const x = users.map((index, user) => <li key={index}>{index.id}</li>);
+      const y = users.each((user, index) => <li key={index}>{user.id}</li>);
+      const z = users.map((user, index) => <li key={index}>{other.id}</li>);
+      const aa = users.map((user, index) => <li key={at}>{user.id}</li>);
+      const ab = users.map((user, index) => <li key={index}>{user.name}</li>);
     path: src/a.tsx

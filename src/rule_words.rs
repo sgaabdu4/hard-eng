@@ -39,7 +39,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "hot-path-await-in-loop",
-        "each pass waits for a read that needs nothing of the pass before. Read the list with one request, or start the reads together with a limit",
+        "each pass waits for its own read. Read the list with one request, or start the reads together with a limit",
     ),
     (
         "hot-path-bool-array",
@@ -183,7 +183,7 @@ const RULES: &[(&str, &str)] = &[
     ),
     (
         "ui-index-react-key",
-        "the key is the place in the list, so a row keeps the state of another one after a sort or a removal. Use the id of the item",
+        "the key is the place in the list, so a row can keep the state of another one after a sort or a removal. Use the id of the item in the key",
     ),
     (
         "ui-loading-text",
