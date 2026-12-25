@@ -412,3 +412,67 @@ fn a_release_that_is_not_whole_is_never_joined() -> Tested {
     fs::remove_file(&mac)?;
     refused("hard-eng-1.2.3", "there is no")
 }
+
+#[test]
+fn each_package_of_the_program_brings_its_license_text() -> Tested {
+    let dir = scratch::scratch("release-licenses")?;
+    let bin = dir.join("bin");
+    fs::create_dir(&bin)?;
+    executable(&bin.join("cargo"), "#!/bin/sh\ncat packages.json\n")?;
+    executable(&bin.join("rustc"), "#!/bin/sh\necho rust\n")?;
+    let library = dir.join("rust/share/doc/rust");
+    fs::create_dir_all(&library)?;
+    let library = library.join("COPYRIGHT-library.html");
+    for (name, file) in [("one", "LICENSE-MIT"), ("two", "Cargo.toml")] {
+        fs::create_dir(dir.join(name))?;
+        fs::write(dir.join(name).join(file), format!("text of {name}\n"))?;
+    }
+    let package = |name: &str, license: &str, source: &str| {
+        let manifest = dir.join(name).join("Cargo.toml");
+        format!(
+            r#"{{"name":"{name}","version":"1.0.0","license":"{license}","repository":null,"authors":["Ann"],"source":{source},"manifest_path":"{}"}}"#,
+            manifest.to_str().unwrap_or_default()
+        )
+    };
+    let write = |of_two: &str| -> Result<(Option<i32>, String), Box<dyn Error>> {
+        let all = [
+            package("one", "Apache-2.0", "\"registry\""),
+            package("two", of_two, "\"registry\""),
+            package("own", "", "null"),
+        ];
+        let all = format!("{{\"packages\":[{}]}}", all.join(","));
+        fs::write(dir.join("packages.json"), all)?;
+        let path = std::env::var_os("PATH").ok_or("missing PATH")?;
+        let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&path));
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("release/licenses.sh");
+        let out = Command::new("sh")
+            .arg(script)
+            .arg("all.txt")
+            .current_dir(&dir)
+            .env("PATH", std::env::join_paths(dirs)?)
+            .output()?;
+        Ok((out.status.code(), String::from_utf8(out.stderr)?))
+    };
+    let (code, said) = write("ISC")?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("two 1.0.0 holds no license text"), "{said}");
+    assert!(!dir.join("all.txt").exists());
+    let (code, said) = write("MIT")?;
+    assert_eq!(code, Some(1), "{said}");
+    assert!(said.contains("holds no license text at"), "{said}");
+    assert!(!dir.join("all.txt").exists());
+    fs::write(&library, "<p>Its &lt;people&#62; &amp; you</p>\n")?;
+    assert_eq!(write("MIT")?, (Some(0), String::new()));
+    let all = fs::read_to_string(dir.join("all.txt"))?;
+    for part in [
+        "==== one 1.0.0",
+        "text of one",
+        "==== two 1.0.0",
+        "Copyright (c) Ann",
+        "\nIts <people> & you\n",
+    ] {
+        assert!(all.contains(part), "{part}: {all}");
+    }
+    assert!(!all.contains("own"), "{all}");
+    Ok(())
+}
