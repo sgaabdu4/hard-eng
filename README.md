@@ -461,11 +461,12 @@ Six of the own rules read the code of screens, with no entry in `hard-eng.json`.
 | `ui-disclosure-part` | a `<details>` or another disclosure made by hand outside the shared parts |
 | `ui-atomic-layers` | a lower part that imports a higher one, such as an atom that imports an organism |
 | `ui-typed-values` | a colour or a size that is typed in the file and is no token of the project |
-| `ui-loading-states` | a loading branch that shows no skeleton |
+| `ui-loading-states` | a loading branch that shows no skeleton, or that hides the header, the navigation or the title of its page |
 
 - The first three leave the shared parts free. These are the folders in `screens.library`. When it names none, they are the folders `ui`, `atoms`, `molecules`, `organisms` and `design-system`, and `widgets`, `components` and `templates` below a folder such as `core`, `shared` or `common`. A folder of whole screens inside them, such as `pages`, `routes` or `features`, is none.
-- `ui-typed-values` leaves out a colour name such as `text-gray-700` when a stylesheet of the project sets `--color-gray-700` or its Tailwind settings hold it.
-- `ui-loading-states` leaves out a loading view whose part draws the skeleton, also in another file, and a condition with an `||` whose other side does not wait for data.
+- `ui-typed-values` leaves out a colour name such as `text-gray-700` when a stylesheet of the project sets `--color-gray-700` or its Tailwind settings hold it. Mail of React Email or MJML and a picture of `ImageResponse` cannot read a token, so there a copy of the value of a token is free too.
+- `ui-loading-states` reads the view that is shown while data loads, also behind two conditions such as `isLoading || !data`, and the `loading.tsx` of a Next.js route. The view is free when it, or a part in it, draws a skeleton, also in another file, or when it holds only plain tags with a look and no text. It leaves out a condition with an `||` whose other side does not wait for data, and a busy mark in a button.
+- A Dart file that imports the packages `pdf` or `printing` draws paper and no screen.
 - A plain `&` in the text of a page does not hide the page from the own rules.
 
 ## The design library
