@@ -169,9 +169,7 @@ pub(super) struct Code {
 
 fn add(node: &Node<'_>, start: u32, lines: &mut BTreeMap<u32, u32>) {
     let kind = node.kind();
-    let is_text =
-        kind == "expression_statement" && node.children().all(|child| child.kind() == "string");
-    if kind == "comment" || is_text {
+    if kind == "comment" || is_own_text(node) {
         return;
     }
     let number = |line: usize| u32::try_from(line + 1).unwrap_or(u32::MAX);
@@ -222,14 +220,24 @@ fn inner<'r>(node: &Node<'r>) -> Vec<Node<'r>> {
         .collect()
 }
 
+/// A text of its own, which Python reads and drops.
+fn is_own_text(node: &Node<'_>) -> bool {
+    node.kind() == "expression_statement" && node.children().all(|child| child.kind() == "string")
+}
+
 /// `if __name__ == "__main__":`, which holds only when Python starts the file itself, never in a test that loads it.
 fn is_start(node: &Node<'_>) -> bool {
-    let Some(asked) = node
+    let Some(mut asked) = node
         .field("condition")
         .filter(|_| node.kind() == "if_statement")
     else {
         return false;
     };
+    while asked.kind() == "parenthesized_expression"
+        && let Some(one) = inner(&asked).pop()
+    {
+        asked = one;
+    }
     let is_name = |one: &Node<'_>| one.text() == "__name__";
     let is_main = |one: &Node<'_>| {
         one.kind() == "string" && one.text().trim_matches(['"', '\'']) == "__main__"
@@ -248,8 +256,12 @@ fn started<'r>(node: &Node<'r>) -> Vec<Node<'r>> {
     let parts: Vec<Node<'r>> = parts
         .filter(|one| ["block", "elif_clause", "else_clause"].contains(&one.kind().as_ref()))
         .collect();
+    let steps = |body: &Node<'r>| -> Vec<Node<'r>> {
+        let steps = inner(body).into_iter();
+        steps.filter(|one| !is_own_text(one)).collect()
+    };
     if let [body] = parts.as_slice()
-        && let [only] = inner(body).as_slice()
+        && let [only] = steps(body).as_slice()
         && let [value] = inner(only).as_slice()
     {
         let is_exit = || {
@@ -274,7 +286,7 @@ fn started<'r>(node: &Node<'r>) -> Vec<Node<'r>> {
 /// A value with no logic in it: `main(sys.argv[1:])`.
 fn hands_on(node: &Node<'_>) -> bool {
     match node.kind().as_ref() {
-        "identifier" | "integer" | "float" | "true" | "false" | "none" => true,
+        "identifier" | "integer" | "float" | "true" | "false" | "none" | "ellipsis" => true,
         "string" => !node.dfs().any(|part| part.kind() == "interpolation"),
         "unary_operator" => node
             .field("argument")
@@ -284,8 +296,12 @@ fn hands_on(node: &Node<'_>) -> bool {
         | "attribute"
         | "await"
         | "call"
+        | "concatenated_string"
+        | "dictionary"
         | "list"
+        | "pair"
         | "parenthesized_expression"
+        | "set"
         | "slice"
         | "subscript"
         | "tuple" => inner(node).iter().all(hands_on),
