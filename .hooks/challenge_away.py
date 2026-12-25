@@ -22,6 +22,7 @@ from challenge_host import (
     request_file,
     requests,
     review_text,
+    same_agent,
     session_marks,
     snapshot,
     task,
@@ -33,6 +34,8 @@ from plans import default_branch_point
 VIA = "host session on another machine"
 SAME_AGENT = "a session of the same agent reviewed on another machine"
 TOKEN = re.compile(r"[0-9a-f]{16}")
+# The parts of the task for a session of the asking agent.
+SAME = "same_agent"
 REQUEST, ANSWER = "review request", "review answer"
 SENT = (
     "Independent review at {revision}: open. Its request is in {path}.\n"
@@ -87,14 +90,28 @@ def outside(root: Path, path: Path) -> Path:
     return path
 
 
-def last_reviewed(root: Path, revision: str, asked: dict[str, object]) -> str:
+def last_reviewed(
+    root: Path, revision: str, asked: dict[str, object], *, own: str
+) -> str:
     """The commit of the newest earlier review, which the notice of a cut diff can name."""
     from challenge_tree import review_tree
 
     covers = asked_point(asked)[1]
     join = covers if covers and review_tree(covers) else ""
-    reviews = earlier_reviews(root, revision, join=join)
+    reviews = earlier_reviews(root, revision, join=join, own=own)
     return reviews[0][0] if reviews else ""
+
+
+def task_parts(
+    root: Path, revision: str, asked: dict[str, object], *, own: str
+) -> dict[str, object]:
+    """The review task for a session of the asking agent (`own` names it) or of another one (`own` is empty), whether its diff is cut, and the commit that a cut diff starts at."""
+    from challenge_bundle import CUT_MARK
+
+    prompt = review_text(root, asked, own=own)
+    cut = CUT_MARK in prompt
+    since = last_reviewed(root, revision, asked, own=own) if cut else ""
+    return {"prompt": prompt, "cut": cut, "cut_since": since}
 
 
 def send(root: Path, name: str) -> int:
@@ -113,11 +130,11 @@ def send(root: Path, name: str) -> int:
         raise ValueError(
             f"challenge: this session has no open request for {revision}; run `{COMMAND}` first"
         )
-    from challenge_bundle import CUT_MARK
-
     asked = mine[0]
-    prompt = review_text(root, asked)
-    cut = CUT_MARK in prompt
+    other, own = (
+        task_parts(root, revision, asked, own=agent)
+        for agent in ("", str(asked["host"]))
+    )
     held = sealed(
         {
             "kind": REQUEST,
@@ -126,8 +143,9 @@ def send(root: Path, name: str) -> int:
             "covers": asked["covers"],
             "asker": asked["asker"],
             "host": asked["host"],
-            "cut_since": last_reviewed(root, revision, asked) if cut else "",
-            "prompt": prompt,
+            "cut_since": other["cut_since"],
+            "prompt": other["prompt"],
+            SAME: own,
         }
     )
     try:
@@ -140,7 +158,8 @@ def send(root: Path, name: str) -> int:
     sent = {
         "digest": held["digest"],
         "path": str(path),
-        "cut": cut,
+        "cut": other["cut"],
+        SAME: own["cut"],
         "snapshot": snapshot(root),
     }
     here.write_text(json.dumps({**asked, "sent": sent}))
@@ -179,7 +198,10 @@ def take(root: Path, name: str) -> int:
             "this clone has another branch point than the request; fetch the default "
             "branch first"
         )
-    since = str(held["cut_since"])
+    own = held.get(SAME)
+    if isinstance(own, dict) and same_agent(asked, session_marks()):
+        asked.update(prompt=own["prompt"], cut_since=own["cut_since"])
+    since = str(asked["cut_since"])
     if since and not known(root, since):
         raise refusal(
             f"the diff of this review is cut and starts at {since}, which this clone "
@@ -203,7 +225,7 @@ def hand_over(
     """Write the checked answer of the reviewing session next to the request file."""
     # Only the asking checkout knows which findings of a later round count. A round with none is clean, so a cut diff needs the line of a clean review here for each verdict.
     body = text.rstrip().rpartition("\n")[0]
-    checked(root, asked, asked["cut"] is True, f"{body}\nVERDICT: clean")
+    checked(root, asked, asked["cut"] is True, f"{body}\nVERDICT: clean", mine)
     path = Path(str(asked["away"]))
     held = sealed(
         {
@@ -254,7 +276,8 @@ def receive(root: Path, name: str) -> int:
     if not told_apart(asked["asker"], reviewer):
         raise ValueError(f"challenge: {UNTOLD}")
     text = str(held["text"])
-    result = checked(root, asked, sent["cut"] is True, text)
+    cut = sent.get(SAME) if same_agent(asked, reviewer) else sent["cut"]
+    result = checked(root, asked, cut is True, text, reviewer)
     path.unlink()
     record_answer(root, asked, reviewer, (*result, text), (VIA, SAME_AGENT))
     revision = str(asked["revision"])
