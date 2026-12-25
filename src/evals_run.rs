@@ -8,6 +8,11 @@ use std::process::ExitCode;
 
 const EVAL: &str = "hard-eng-eval.json";
 const RECORD: &str = "hard-eng-eval-record.json";
+
+/// If this program wrote the file, with the marks of a run.
+pub(crate) fn is_record(path: &str) -> bool {
+    path.rsplit('/').next() == Some(RECORD)
+}
 const SHORT: usize = 32;
 const AGAIN: &str = "Next step: repair it and run the same command again.";
 

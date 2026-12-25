@@ -382,6 +382,21 @@ fn a_service_row_with_no_run_on_record_is_named_with_the_command_that_proves_it(
 }
 
 #[test]
+fn a_big_change_with_no_plan_is_told_before_its_pull_request() -> Fine {
+    let (project, _) = workspace("push-no-plan")?;
+    let money = "packages/shared/src/money.ts";
+    project.append(money, "// more\n")?;
+    project.commit_all("small")?;
+    let said_of = |out: &std::process::Output| said(out).contains("no plan yet");
+    assert!(!said_of(&project.push("feature")?));
+    project.commit("packages/shared/src/more.ts", "export const more = 1;\n")?;
+    let named = "no plan yet: the change is big, because it adds, deletes or renames packages/shared/src/more.ts";
+    let out = project.push("feature")?;
+    has(&out, false, &[named, "`hard-eng read plan`"]);
+    Ok(())
+}
+
+#[test]
 fn a_changed_criteria_file_without_a_stored_proof_is_named_and_stops_no_push() -> Fine {
     let (mut project, _) = workspace("push-proof")?;
     let money = "packages/shared/src/money.ts";
