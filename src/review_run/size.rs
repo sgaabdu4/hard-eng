@@ -1,5 +1,7 @@
+use super::joined::{Reached, reached, state};
 use super::part::{Read, read_on_start};
-use super::{Args, Change, Life, Refusal, line, refuse, root_flag, stored};
+use super::stored::{self, open_points};
+use super::{Args, Change, Life, Record, Refusal, Round, line, refuse, root_flag};
 use crate::git::{self, GitError, ObjectGit, shell_word};
 use crate::rules;
 use crate::small_change::is_code;
@@ -111,19 +113,54 @@ pub(super) fn refuse_large(
             Some(_) => git::unnamed_commit(top, &at, Some(start))?,
         };
     }
-    let read = stored::read_trees(change)?;
-    let parts = parts(change, objects, &from, &read)?;
+    let records = stored::records(top)?.unwrap_or_default();
+    let read = reached(top, &records, start, head)?;
+    let unread = read.unread();
+    let mut parts = parts(change, objects, &from, &read)?;
+    let count = parts.len();
+    let mut left = Vec::new();
+    let mut open = BTreeSet::new();
+    for part in parts {
+        if !part.sizes.keys().any(|path| unread.contains(path)) {
+            continue;
+        }
+        match reader_of(&records, &part) {
+            None => left.push(part),
+            Some((_, life)) if open_points(life).map_err(Refusal)? == 0 => {}
+            Some((branch, _)) if git::resolve(top, &format!("refs/heads/{branch}")).is_ok() => {
+                open.insert(branch);
+            }
+            Some(_) => left.push(part),
+        }
+    }
+    parts = left;
+    if parts.is_empty() && open.is_empty() {
+        // The clean parts do not join to HEAD, so the rest is what no join of them holds.
+        let tree = objects.tree_with(start, read.nearest().iter())?;
+        let from = git::unnamed_commit(top, &tree, Some(start))?;
+        parts = by_files(objects, top, &from, head)?;
+    }
     let mut out = format!(
         "this change has {} new lines of code, and one review reads at most {MOST_NEW}, because a reviewer misses more in a larger one. Tests, generated files and lines that only moved do not count",
         total(&whole)
     );
-    if parts.first().is_some_and(|part| part.from != *start) {
+    if from != *start || parts.len() < count || !read.nearest().is_empty() {
         out.push_str(". What is read already is left out below");
     }
-    let mut steps = String::from(
-        "give each part to a separate reviewer session of its own, all at the same time. The commands of a part make a folder for it and print its brief. Their reviews count together for the whole branch, so it can land as one.\n",
-    );
+    let mut steps = String::new();
+    if !parts.is_empty() {
+        steps.push_str("give each part to a separate reviewer session of its own, all at the same time. The commands of a part make a folder for it and print its brief. Their reviews count together for the whole branch, so it can land as one.\n");
+    }
     let place = place_of(change)?;
+    for branch in open {
+        line(
+            &mut steps,
+            &format!(
+                "The review of the branch {} has an open must-fix point. Finish it there first.",
+                git::escaped(branch.as_bytes())
+            ),
+        );
+    }
     let mut number = 0;
     for part in &parts {
         let (name, tip) = loop {
@@ -178,6 +215,27 @@ pub(super) fn refuse_large(
     refuse(out, &steps)
 }
 
+/// The branch and the rounds that read this part, also when its repair came after that.
+fn reader_of<'a>(records: &'a [Record], part: &Part) -> Option<(&'a str, &'a Life)> {
+    let lives = records.iter().flat_map(|record| {
+        record
+            .lives
+            .iter()
+            .map(|life| (record.branch.as_str(), life))
+    });
+    let is_of = |round: &Round| round.start == part.from && round.head == part.to;
+    let mut found: Vec<_> = lives
+        .filter(|(_, life)| life.rounds.iter().any(is_of))
+        .collect();
+    let open = found
+        .iter()
+        .position(|(_, life)| open_points(life).map_or(true, |points| points > 0));
+    match open {
+        Some(place) => Some(found.swap_remove(place)),
+        None => found.pop(),
+    }
+}
+
 /// The folder of the project below the top of the repository.
 fn place_of(change: &Change) -> Result<String, GitError> {
     Ok(git::prefix(&change.root)?.trim_end_matches('/').to_owned())
@@ -214,13 +272,13 @@ fn parts(
     change: &Change,
     objects: &ObjectGit,
     from: &str,
-    read: &BTreeSet<String>,
+    read: &Reached,
 ) -> Result<Vec<Part>, Refusal> {
     let Change { top, head, .. } = change;
     let mut commits = git::history(top, from, head)?;
     let mut start = from.to_owned();
     for (place, (commit, _)) in commits.iter().enumerate().rev() {
-        if read.contains(&objects.tree_of(commit)?) {
+        if read.holds(objects, &change.start, commit)? {
             start.clone_from(commit);
             commits.drain(..=place);
             break;
@@ -295,6 +353,7 @@ fn by_files(objects: &ObjectGit, top: &Path, from: &str, to: &str) -> Result<Vec
     }
     let mut parts = Vec::new();
     let mut before = from.to_owned();
+    let files = state(objects, from, to)?;
     let mut taken = BTreeSet::new();
     let count = groups.len();
     for (place, sizes) in groups.into_iter().enumerate() {
@@ -302,8 +361,8 @@ fn by_files(objects: &ObjectGit, top: &Path, from: &str, to: &str) -> Result<Vec
         let tree = if place + 1 == count {
             objects.tree_of(to)?
         } else {
-            let paths = taken.iter().map(String::as_str).collect();
-            objects.tree_with(from, to, &paths)?
+            let files = files.iter().filter(|(path, _)| taken.contains(*path));
+            objects.tree_with(from, files)?
         };
         let commit = git::unnamed_commit(top, &tree, Some(&before))?;
         parts.push(Part {
