@@ -1,3 +1,4 @@
+use super::part::{Read, read_on_start};
 use super::{Args, Change, Life, Refusal, line, refuse, root_flag, stored};
 use crate::git::{self, GitError, ObjectGit, shell_word};
 use crate::rules;
@@ -46,9 +47,11 @@ fn sizes(top: &Path, objects: &ObjectGit, from: &str, to: &str) -> Result<Sizes,
     let mut gone: BTreeMap<String, usize> = BTreeMap::new();
     let patch = objects.patch(from, to)?;
     let mut is_content = false;
-    for row in String::from_utf8_lossy(&patch).split('\n') {
-        is_content = !row.starts_with("diff --git ") && (is_content || row.starts_with("@@ "));
-        if let Some(row) = row.strip_prefix('-').filter(|_| is_content) {
+    for row in patch.split(|byte| *byte == b'\n') {
+        is_content = !row.starts_with(b"diff --git ") && (is_content || row.starts_with(b"@@ "));
+        let row = row.strip_prefix(b"-").filter(|_| is_content);
+        // Only a line of text can stand again in a file of code.
+        if let Some(row) = row.and_then(|row| std::str::from_utf8(row).ok()) {
             *gone.entry(plain(row)).or_default() += 1;
         }
     }
@@ -96,11 +99,17 @@ pub(super) fn refuse_large(
         return Ok(());
     }
     let mut from = start.clone();
-    if let Some(round) = life.and_then(|life| life.rounds.last()) {
-        if !is_large(&sizes(top, objects, &round.head, head)?) {
+    if let Some(round) = life.and_then(|life| life.rounds.last())
+        && let Read::At { from: at, moved } = read_on_start(change, objects, round)?
+    {
+        if !is_large(&sizes(top, objects, &at, head)?) {
             return Ok(());
         }
-        from.clone_from(&round.head);
+        from = match moved {
+            None => at,
+            // The read change on its new place is a tree, and a part starts at a commit.
+            Some(_) => git::unnamed_commit(top, &at, Some(start))?,
+        };
     }
     let read = stored::read_trees(change)?;
     let parts = parts(change, objects, &from, &read)?;
@@ -115,7 +124,6 @@ pub(super) fn refuse_large(
         "give each part to a separate reviewer session of its own, all at the same time. The commands of a part make a folder for it and print its brief. Their reviews count together for the whole branch, so it can land as one.\n",
     );
     let place = place_of(change)?;
-    let folder = top.file_name().unwrap_or_default().to_string_lossy();
     let mut number = 0;
     for part in &parts {
         let (name, tip) = loop {
@@ -127,7 +135,9 @@ pub(super) fn refuse_large(
                 break (name, tip);
             }
         };
-        let into = top.with_file_name(format!("{folder}-{}", name.replace('/', "-")));
+        let mut folder = top.file_name().unwrap_or_default().to_owned();
+        folder.push(format!("-{}", name.replace('/', "-")));
+        let into = top.with_file_name(folder);
         let files = part.sizes.len();
         line(
             &mut steps,

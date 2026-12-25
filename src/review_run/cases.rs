@@ -1,0 +1,196 @@
+use super::{Change, Life, Refusal, data, line, refuse, told};
+use crate::plan_text;
+use crate::regression::{Side, State};
+use crate::regression_run::{self, Ask, History};
+use crate::review::Point;
+use crate::work::Tool;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+use std::fs;
+use std::num::NonZeroU32;
+
+/// What shows the fault of a must-fix point, so that the next reader does not have to look for it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Case {
+    pub point: NonZeroU32,
+    pub shown_by: ShownBy,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum ShownBy {
+    Test {
+        /// From the folder of the project.
+        file: String,
+        title: String,
+        /// The test failed on the code before the repair. Set after the first run.
+        #[serde(default)]
+        has_failed: bool,
+        /// The last head on which it passed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        passed: Option<String>,
+    },
+    /// Why no test can show it. The next reviewer judges these words.
+    Words(String),
+}
+
+fn case_of(life: &Life, point: NonZeroU32) -> Option<&Case> {
+    life.cases.iter().find(|case| case.point == point)
+}
+
+/// Keeps the case of an open must-fix point in the place of an earlier one.
+pub(super) fn keep(life: &mut Life, case: Case) -> Result<(), Refusal> {
+    let is_open = || life.blocking().iter().any(|open| open.number == case.point);
+    if case_of(life, case.point).is_none() && !is_open() {
+        return refuse(
+            format!(
+                "point {} is no open must-fix point of the last round",
+                case.point
+            ),
+            "give the number of an open must-fix point.",
+        );
+    }
+    life.cases.retain(|other| other.point != case.point);
+    life.cases.push(case);
+    Ok(())
+}
+
+/// Each open must-fix point needs a case, and the test of each case, also of a round before, passes on HEAD.
+pub(super) fn run(
+    life: &mut Life,
+    change: &Change,
+    bun: impl FnOnce() -> Result<Tool, String>,
+) -> Result<(), Refusal> {
+    let bare: Vec<Point> = life
+        .blocking()
+        .into_iter()
+        .filter(|point| case_of(life, point.number).is_none())
+        .collect();
+    if let Some(first) = bare.first() {
+        let named: Vec<String> = bare.iter().map(|point| point.number.to_string()).collect();
+        let again = &change.again;
+        return refuse(
+            format!(
+                "nothing shows yet that the must-fix {} {} is repaired",
+                if bare.len() == 1 { "point" } else { "points" },
+                named.join(", ")
+            ),
+            &format!(
+                "for each one commit a test that fails before the repair, then the repair, and run `{again} --case {} --test <file> --title <title of the test>`. When no test can show it, run `{again} --case {} --reason <text>`, and say how you saw it. Then run `{again}`.",
+                first.number, first.number
+            ),
+        );
+    }
+    let mut faults = Vec::new();
+    let mut asks = Vec::new();
+    for case in &life.cases {
+        let ShownBy::Test {
+            file,
+            title,
+            has_failed,
+            passed,
+        } = &case.shown_by
+        else {
+            continue;
+        };
+        if *has_failed && passed.as_ref() == Some(&change.head) {
+            continue;
+        }
+        let names = BTreeSet::from([title.as_str()]);
+        let commit = if *has_failed {
+            Some(change.head.clone())
+        } else {
+            let history = History::read(&change.root, &change.start, &change.head, &names)
+                .map_err(|error| Refusal(error.0))?;
+            history.first_with(title, file)
+        };
+        match commit {
+            Some(commit) => asks.push((
+                case.point,
+                *has_failed,
+                Ask {
+                    commit,
+                    name: title.clone(),
+                    replay_file: file.clone(),
+                    head_file: file.clone(),
+                },
+            )),
+            None => faults.push((case.point, format!(
+                "no commit of this branch brings the test {} in {}. Next step: commit a new test that fails, and after it the repair",
+                data(title),
+                data(file)
+            ))),
+        }
+    }
+    if !asks.is_empty() {
+        let root = fs::canonicalize(&change.root).map_err(|error| Refusal(error.to_string()))?;
+        let bun = bun().map_err(Refusal)?;
+        let wanted: Vec<Ask> = asks.iter().map(|(.., ask)| ask.clone()).collect();
+        let answers = regression_run::run(&root, &change.head, &bun, &wanted)
+            .map_err(|error| Refusal(error.0))?;
+        for ((point, is_known, ask), answer) in asks.into_iter().zip(answers) {
+            let holds = match &answer.state {
+                State::Proved => true,
+                // The old code is not asked again, so both sides are HEAD here.
+                State::Failed(runs) => {
+                    is_known && !runs.iter().any(|(side, _)| *side == Side::Head)
+                }
+                State::Owed(_) => false,
+            };
+            if !holds {
+                let lines = plan_text::run_lines(&answer.state, &ask.commit, &answer.copies);
+                faults.extend(
+                    lines
+                        .into_iter()
+                        .chain(answer.causes)
+                        .map(|line| (point, line)),
+                );
+                continue;
+            }
+            for case in &mut life.cases {
+                if let ShownBy::Test {
+                    has_failed, passed, ..
+                } = &mut case.shown_by
+                    && case.point == point
+                {
+                    *has_failed = true;
+                    *passed = Some(change.head.clone());
+                }
+            }
+        }
+    }
+    if faults.is_empty() {
+        return Ok(());
+    }
+    faults.sort();
+    faults.dedup();
+    let mut out =
+        String::from("the cases of the points do not all hold on HEAD, so no reviewer is asked:\n");
+    for (point, fault) in faults {
+        line(&mut out, &format!("Point {point}: {fault}"));
+    }
+    Err(Refusal(format!(
+        "{out}Then commit, and run `{}` again.",
+        change.again
+    )))
+}
+
+/// The words of a brief on what shows the repair of a point.
+pub(super) fn told_case(out: &mut String, life: &Life, point: NonZeroU32) {
+    match case_of(life, point).map(|case| &case.shown_by) {
+        Some(ShownBy::Test { file, title, .. }) => told(
+            out,
+            "case",
+            &format!(
+                "the test {title:?} in {file} failed before the repair and passes now. Judge whether it shows this fault"
+            ),
+        ),
+        Some(ShownBy::Words(words)) => told(
+            out,
+            "no test",
+            &format!("{words} (Judge whether a test could show this fault)"),
+        ),
+        None => {}
+    }
+}
