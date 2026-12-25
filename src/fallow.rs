@@ -344,6 +344,8 @@ pub(crate) fn all_read(diagnostics: &[Diagnostic], root: Option<&Path>) -> Resul
         root.is_some_and(|root| match one.kind.as_str() {
             "node-modules-missing" => one.path == "node_modules" && installs_nothing(root),
             "glob-matched-no-package-json" => is_left_over(root, &one.path),
+            // The settings name each such folder with a judged file.
+            "undeclared-workspace" => true,
             _ => false,
         })
     };
@@ -620,6 +622,7 @@ fn names(folder: &Path) -> Result<Vec<String>, CheckError> {
 /// hidden folders out by their name. A folder beside it stays out, as that of a skill. `starts` are
 /// the files that a text starts.
 pub(crate) fn settings(
+    root: &Path,
     text: &str,
     files: &BTreeSet<String>,
     starts: &BTreeSet<String>,
@@ -640,7 +643,29 @@ pub(crate) fn settings(
         .chain(starts.iter().map(|file| literal(file)))
         .collect();
     settings["entry"] = starts.into();
+    let own: Vec<String> = own_packages(root, files)
+        .iter()
+        .map(|one| literal(one))
+        .collect();
+    if !own.is_empty() {
+        settings["workspaces"] = serde_json::json!({ "patterns": own });
+    }
     Ok(settings.to_string())
+}
+
+/// Each folder above the files with a manifest. One that the workspaces do not name, such as the package of a supplier
+/// or an example, is a package of its own for Fallow too, so nobody must add it to the workspaces.
+fn own_packages(root: &Path, files: &BTreeSet<String>) -> BTreeSet<String> {
+    let folders: BTreeSet<&str> = files
+        .iter()
+        .flat_map(|file| Path::new(file).ancestors().skip(1))
+        .filter_map(Path::to_str)
+        .filter(|folder| !folder.is_empty())
+        .collect();
+    let has_manifest =
+        |folder: &&str| git::is_project_file(root, &format!("{folder}/package.json"));
+    let own = folders.into_iter().filter(has_manifest);
+    own.map(str::to_owned).collect()
 }
 
 /// A pattern for this path alone.
@@ -732,7 +757,7 @@ pub(crate) fn marked(
     if let Some(setting) = layers_setting {
         own_settings["boundaries"] = setting;
     }
-    let read = self::settings(&own_settings.to_string(), &sources, starts)?;
+    let read = self::settings(root, &own_settings.to_string(), &sources, starts)?;
     fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
     let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
