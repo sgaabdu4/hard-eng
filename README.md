@@ -1303,12 +1303,18 @@ A project keeps the open settings of each environment in `environments/<name>.js
 
 A project with no such folder is asked for these files and the error tracker from its first deploy on: a job with `environment: production` or `staging` on GitHub or GitLab, a run of `notarytool`, or a `vercel.json`, `wrangler.toml`, `codemagic.yaml`, `*.iss` or Appwrite config with functions or sites. A project with other environments lists them in `hard-eng.json`, with `local` as one of them: `"environments": ["local", "staging"]`.
 
-## Queries of an Appwrite project
+## Queries of the backend
 
-The job `own-rules` compares the queries of the Appwrite kits in Dart, TypeScript and JavaScript with the tables of `appwrite.config.json` or `appwrite.json`. It judges each changed source, and each source when the change touches the config, so a column that is taken away stops while code still asks for it. A query that the base has too stops nothing, also when it moved to another file.
+The job `own-rules` compares the queries in the code with the tables of the project:
 
-- `query-unknown-column`: a query such as `Query.equal('state', ...)` or `Query.select([...])` names a column that no table holds. The service refuses such a query.
-- `query-too-long`: a query with its values written out is longer than the 4096 signs that the service takes.
+- The queries of the Appwrite kits in Dart, TypeScript and JavaScript, with the tables of `appwrite.config.json` or `appwrite.json`.
+- The queries of the Supabase client in TypeScript and JavaScript, such as `db.from('orders').select('id')`, with the types that `supabase gen types` writes (the file with `export type Database = {`).
+
+It judges each changed source, and each source when the change touches the config or the types, so a column that is taken away stops while code still asks for it. A query that the base has too stops nothing, also when it moved to another file.
+
+- `query-unknown-column`: a query names a column that no table of the Appwrite config holds, or that its own Supabase table does not hold. The service refuses such a query.
+- `query-unknown-table`: a Supabase query names a table or view that the types do not hold.
+- `query-too-long`: an Appwrite query with its values written out is longer than the 4096 signs that the service takes.
 
 ## Stage job list
 

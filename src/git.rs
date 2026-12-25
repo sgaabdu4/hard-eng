@@ -1118,6 +1118,30 @@ fn present(root: &Path, paths: impl Iterator<Item = String>) -> Vec<String> {
     paths
 }
 
+/// The files of the project, tracked or new, that hold this text.
+pub(crate) fn paths_with(root: &Path, text: &str) -> Result<Vec<String>, GitError> {
+    let args = [
+        "grep",
+        "--untracked",
+        "-l",
+        "-z",
+        "--no-color",
+        "--fixed-strings",
+        "-e",
+        text,
+        "--",
+        ".",
+    ];
+    let output = git_output(root, &args, None)?;
+    if output.status.code() == Some(1) && output.stdout.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(present(
+        root,
+        split_nul(&succeeded(&args, output)?)?.into_iter(),
+    ))
+}
+
 /// The files that Git leaves out by a rule and whose name fits `pattern`.
 pub(crate) fn ignored_paths(root: &Path, pattern: &str) -> Result<Vec<String>, GitError> {
     let out = git(

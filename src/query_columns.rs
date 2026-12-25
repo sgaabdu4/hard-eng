@@ -1,6 +1,9 @@
-//! Queries of the Appwrite kits against the tables of the project's own config. The service refuses a query that names a column it does not hold.
+//! Queries of the Appwrite kits against the tables of the project's own config, and those of the Supabase client against the generated types. The service refuses a query that names a column it does not hold.
+mod supabase;
+
 use crate::foreign;
 use crate::git::{self, Change};
+use crate::plain;
 use crate::tsc;
 use crate::work::{CheckError, has_modules_folder};
 use serde_json::Value;
@@ -10,7 +13,8 @@ use tree_sitter::{Node, Parser};
 
 pub(crate) const UNKNOWN: &str = "query-unknown-column";
 pub(crate) const LONG: &str = "query-too-long";
-pub(crate) const RULES: [&str; 2] = [UNKNOWN, LONG];
+pub(crate) const NO_TABLE: &str = "query-unknown-table";
+pub(crate) const RULES: [&str; 3] = [UNKNOWN, LONG, NO_TABLE];
 
 const CONFIGS: [&str; 2] = ["appwrite.config.json", "appwrite.json"];
 const TABLES: [(&str, &str); 2] = [("tables", "columns"), ("collections", "attributes")];
@@ -102,8 +106,15 @@ pub(crate) struct Found {
     pub(crate) file: String,
     pub(crate) line: u32,
     pub(crate) rule: &'static str,
-    method: String,
-    name: String,
+    /// What is wrong, for the person. The same words in the base make an old finding.
+    said: String,
+}
+
+/// Where the tables of a project are written.
+#[derive(Clone, Copy)]
+enum Backend {
+    Appwrite,
+    Supabase,
 }
 
 fn is_config(path: &str) -> bool {
@@ -236,6 +247,10 @@ fn grammar(file: &str) -> tree_sitter::Language {
     }
 }
 
+fn line(node: &Node<'_>) -> u32 {
+    u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
+}
+
 fn names<'t>(root: Node<'t>) -> Vec<Node<'t>> {
     let mut found = Vec::new();
     let mut waiting = vec![root];
@@ -310,13 +325,19 @@ fn judged(file: &str, text: &str, columns: &BTreeSet<String>) -> Vec<Found> {
             continue;
         };
         let mut add = |rule, name: String| {
-            let line = u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX);
+            let name = plain::one_line(&name);
+            let said = if rule == LONG {
+                format!("Query.{method} on `{name}` is longer than {LONGEST} signs")
+            } else {
+                format!(
+                    "Query.{method} names `{name}`, which no table of the Appwrite config holds"
+                )
+            };
             found.push(Found {
                 file: file.to_owned(),
-                line,
+                line: line(node),
                 rule,
-                method: method.to_owned(),
-                name,
+                said,
             });
         };
         if method == SELECT {
@@ -360,10 +381,58 @@ fn judged(file: &str, text: &str, columns: &BTreeSet<String>) -> Vec<Found> {
     found
 }
 
-fn all(texts: &Texts, columns: &BTreeSet<String>) -> Vec<Found> {
-    let each = texts.iter();
-    each.flat_map(|(file, text)| judged(file, text, columns))
-        .collect()
+impl Backend {
+    fn is_schema(self, path: &str, text: &str) -> bool {
+        match self {
+            Self::Appwrite => is_config(path),
+            Self::Supabase => tsc::is_source(path) && supabase::has_types(text),
+        }
+    }
+
+    fn asks(self, path: &str, text: &str) -> bool {
+        match self {
+            Self::Appwrite => text.contains(CLASS),
+            Self::Supabase => tsc::is_source(path) && supabase::asks(text),
+        }
+    }
+
+    fn schemas(self, root: &Path) -> Result<Vec<String>, git::GitError> {
+        match self {
+            Self::Appwrite => {
+                let mut paths = git::tree_paths(root, ".")?;
+                paths.retain(|path| is_config(path));
+                Ok(paths)
+            }
+            Self::Supabase => {
+                let mut paths = git::paths_with(root, supabase::TYPES)?;
+                paths.retain(|path| tsc::is_source(path) && !has_modules_folder(path));
+                Ok(paths)
+            }
+        }
+    }
+
+    /// The faults of the sources. With no table in `schemas` those of `other` count.
+    fn judged(self, sources: &Texts, schemas: &Texts, other: &Texts) -> Vec<Found> {
+        let each = sources.iter();
+        match self {
+            Self::Appwrite => {
+                let columns = columns(schemas).or_else(|| columns(other));
+                let Some(columns) = columns else {
+                    return Vec::new();
+                };
+                each.flat_map(|(file, text)| judged(file, text, &columns))
+                    .collect()
+            }
+            Self::Supabase => {
+                let tables = supabase::tables(schemas).or_else(|| supabase::tables(other));
+                let Some(tables) = tables else {
+                    return Vec::new();
+                };
+                each.flat_map(|(file, text)| supabase::judged(file, text, &tables))
+                    .collect()
+            }
+        }
+    }
 }
 
 pub(crate) fn is_read(path: &str) -> bool {
@@ -382,66 +451,87 @@ pub(crate) struct Weighed {
 }
 
 pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weighed, CheckError> {
-    let failed = |error: git::GitError| CheckError(error.0);
-    let now = |path: &str| String::from_utf8(git::read_project_file(root, path)?).ok();
-    let holds = |text: &String| text.contains(CLASS);
-    let changed: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
-    let has_config = reads(changes);
+    let mut all = Weighed::default();
     let mut texts = Texts::new();
-    for path in changed.iter().filter(|path| is_source(root, path)) {
-        texts.extend(
-            now(path)
-                .filter(holds)
-                .map(|text| ((*path).to_owned(), text)),
-        );
+    for change in changes.iter().filter(|change| is_read(&change.path)) {
+        texts.extend(present(root, &change.path).map(|text| (change.path.clone(), text)));
     }
-    if texts.is_empty() && !has_config {
+    for backend in [Backend::Appwrite, Backend::Supabase] {
+        let one = weigh_one(backend, root, (base, changes), &texts)
+            .map_err(|error| CheckError(error.0))?;
+        all.new.extend(one.new);
+        all.old += one.old;
+    }
+    Ok(all)
+}
+
+fn present(root: &Path, path: &str) -> Option<String> {
+    String::from_utf8(git::read_project_file(root, path)?).ok()
+}
+
+/// `now` holds the changed files.
+fn weigh_one(
+    backend: Backend,
+    root: &Path,
+    (base, changes): (&str, &[Change]),
+    now: &Texts,
+) -> Result<Weighed, git::GitError> {
+    let changed: BTreeSet<&str> = changes.iter().map(|change| change.path.as_str()).collect();
+    let asks = |path: &str, text: &str| {
+        is_source(root, path) && !backend.is_schema(path, text) && backend.asks(path, text)
+    };
+    let has_schema = matches!(backend, Backend::Appwrite) && reads(changes)
+        || now.iter().any(|(path, text)| backend.is_schema(path, text));
+    let mut sources = now.clone();
+    sources.retain(|path, text| asks(path, text));
+    if sources.is_empty() && !has_schema {
         return Ok(Weighed::default());
     }
-    let mut configs = Texts::new();
-    for path in git::tree_paths(root, ".").map_err(failed)? {
-        if is_config(&path) {
-            configs.extend(now(&path).map(|text| (path, text)));
-        } else if has_config && is_source(root, &path) && !changed.contains(path.as_str()) {
-            texts.extend(now(&path).filter(holds).map(|text| (path, text)));
+    let mut schemas = Texts::new();
+    for path in backend.schemas(root)? {
+        let text = present(root, &path).filter(|text| backend.is_schema(&path, text));
+        schemas.extend(text.map(|text| (path, text)));
+    }
+    if has_schema {
+        for path in git::tree_paths(root, ".")? {
+            if !changed.contains(path.as_str()) && is_source(root, &path) {
+                let text = present(root, &path).filter(|text| asks(&path, text));
+                sources.extend(text.map(|text| (path, text)));
+            }
         }
     }
-    let Some(present) = columns(&configs) else {
-        return Ok(Weighed::default());
-    };
-    let mut found = all(&texts, &present);
+    let mut found = backend.judged(&sources, &schemas, &Texts::new());
     found.retain(|one| {
-        !texts
+        !sources
             .get(&one.file)
             .is_some_and(|text| crate::tool_output::is_generated(&one.file, text))
     });
     if found.is_empty() {
         return Ok(Weighed::default());
     }
-    let mut before = [texts, configs];
+    let mut before = [sources, schemas.clone()];
     for held in &mut before {
         held.retain(|path, _| !changed.contains(path.as_str()));
     }
-    let paths = changed
-        .iter()
-        .filter(|path| is_config(path) || is_source(root, path));
-    for path in paths {
-        let bytes = git::file_at(root, base, path).map_err(failed)?;
+    for path in changed.iter().filter(|path| is_read(path)) {
+        let bytes = git::file_at(root, base, path)?;
         let Some(text) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
             continue;
         };
-        let [sources, configs] = &mut before;
-        let held = if is_config(path) { configs } else { sources };
-        held.insert((*path).to_owned(), text);
+        let [sources, schemas] = &mut before;
+        if backend.is_schema(path, &text) {
+            schemas.insert((*path).to_owned(), text);
+        } else if is_source(root, path) {
+            sources.insert((*path).to_owned(), text);
+        }
     }
-    let [sources, configs] = &before;
     // The first tables of a project make no query new.
-    let mut left = all(sources, &columns(configs).unwrap_or(present));
+    let [sources, base_schemas] = &before;
+    let mut left = backend.judged(sources, base_schemas, &schemas);
     // The same query in the same file is old, and so is one that moved from another file.
     let mut take = |one: &Found, in_file: bool| {
         let at = left.iter().position(|it| {
-            (it.rule, &it.method, &it.name) == (one.rule, &one.method, &one.name)
-                && (!in_file || it.file == one.file)
+            (it.rule, &it.said) == (one.rule, &one.said) && (!in_file || it.file == one.file)
         });
         at.map(|at| left.swap_remove(at)).is_some()
     };
@@ -456,23 +546,7 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
 
 impl Weighed {
     pub(crate) fn notes(&self) -> Vec<String> {
-        let told = |one: &Found| {
-            let Found {
-                file,
-                line,
-                method,
-                name,
-                ..
-            } = one;
-            let name = crate::plain::one_line(name);
-            if one.rule == LONG {
-                format!("{file}:{line}: Query.{method} on `{name}` is longer than {LONGEST} signs")
-            } else {
-                format!(
-                    "{file}:{line}: Query.{method} names `{name}`, which no table of the Appwrite config holds"
-                )
-            }
-        };
+        let told = |one: &Found| format!("{}:{}: {}", one.file, one.line, one.said);
         self.new.iter().map(told).collect()
     }
 }
