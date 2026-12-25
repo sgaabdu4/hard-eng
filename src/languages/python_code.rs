@@ -67,7 +67,7 @@ pub(super) fn is_script(root: &Path, folder: &str, places: &[String], path: &str
     can_be_script && !has_test(root, path)
 }
 
-fn has_test(root: &Path, path: &str) -> bool {
+pub(super) fn has_test(root: &Path, path: &str) -> bool {
     let Some(text) = text_of(root, path) else {
         return true;
     };

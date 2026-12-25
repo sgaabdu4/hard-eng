@@ -1121,6 +1121,8 @@ fn a_request_in_python_is_followed_to_a_shell_a_redirect_and_a_page() -> Tested 
     let repo = project("lang-followed-python", &[])?;
     let bad = include_str!("fixtures/risky/bad.py.txt");
     assert_eq!(risky(&repo, "server.py", bad)?, marked(bad));
+    // A page for laboratory tests, with no test in it.
+    assert_eq!(risky(&repo, "lab/tests.py", bad)?, marked(bad));
     let good = include_str!("fixtures/risky/good.py.txt");
     assert_eq!(risky(&repo, "server.py", good)?, Vec::<String>::new());
     let parts = include_str!("fixtures/risky/parts.py.txt");
@@ -1220,7 +1222,7 @@ fn data_for_search_engines_with_each_bracket_escaped_is_no_open_html() -> Tested
 #[test]
 fn a_log_line_that_only_speaks_of_a_password_passes_and_one_that_shows_it_does_not() -> Tested {
     let repo = project("lang-log", &[])?;
-    let text = "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef told(user: str, password: str, given: str) -> None:\n    logger.info(\"password reset asked for user %s\", user)\n    logger.info(\"password reset asked for user %s\", password)  # python-logger-credential-disclosure\n    logger.info(\"the password: %s\", given)  # python-logger-credential-disclosure\n    logger.info(\"password for %s is %s\", user, given)  # python-logger-credential-disclosure\n    logger.info(\"password for %s: %s\", user, given)  # python-logger-credential-disclosure\n    logger.info(\"asked for the password of %s\", DATA[\"password\"])  # python-logger-credential-disclosure\n    logger.info(\"the api key: %s\", os.getenv(\"SHOP_API_KEY\"))  # python-logger-credential-disclosure\n    logger.info(\"password reset for %s, id=%s\", user, given)\n    logger.info(\"the token count for %s is %s\", user, given)\n";
+    let text = "import logging\n\nlogger = logging.getLogger(__name__)\n\n\ndef told(user: str, password: str, given: str) -> None:\n    logger.info(\"password reset asked for user %s\", user)\n    logger.info(\"password reset asked for user %s\", password)  # python-logger-credential-disclosure\n    logger.info(\"the password: %s\", given)  # python-logger-credential-disclosure\n    logger.info(\"password for %s is %s\", user, given)  # python-logger-credential-disclosure\n    logger.info(\"password for %s: %s\", user, given)  # python-logger-credential-disclosure\n    logger.info(\"password for user %s is %s\", user, given)  # python-logger-credential-disclosure\n    logger.info(\"asked for the password of %s\", DATA[\"password\"])  # python-logger-credential-disclosure\n    logger.info(\"the api key: %s\", os.getenv(\"SHOP_API_KEY\"))  # python-logger-credential-disclosure\n    logger.info(\"password reset for %s, id=%s\", user, given)\n    logger.info(\"the token count for %s is %s\", user, given)\n";
     assert_eq!(risky(&repo, "app.py", text)?, marked(text));
     Ok(())
 }
