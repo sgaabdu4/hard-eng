@@ -1027,6 +1027,14 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A folder `environments/` with no `<name>.json` in it, such as one of Terraform, is left alone.
 - A finding stands at the first line of the file, because a missing setting has no line.
 
+## Limits of the queries of an Appwrite project
+
+- A column counts as known when any table holds it, because the code does not say in one place which table a query is for. So a query that names a column of another table passes.
+- Only a name that is written in the query is read. A name from a constant, a variable or a text that is put together is passed over.
+- In a file that uses `Users`, `Teams`, `Storage`, `Messaging`, `Functions` or `Account`, the fields of that service count as known in the whole file.
+- With no table in the config nothing is judged. Tests are not read.
+- Tables and columns of Supabase are not compared.
+
 ## Limits of the old findings
 
 - `py-lint`, `py-types`, `shell` and `workflows` leave an old finding out only when the base has the same rule with the same words on that very line. Two numbers in the words can change: a place, and a measure such as `(61 > 50)`. So a function that was too long before can grow, and only one that crosses the limit stops. A finding of a file that the base cannot be asked for, such as one with a syntax fault there, stops.
