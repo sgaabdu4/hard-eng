@@ -14,12 +14,17 @@ use crate::whole;
 use crate::work::{CheckError, Loaded, Summary, io};
 use std::path::{Path, PathBuf};
 
+/// The list of known faults grows with the days, and no request can help that.
+pub(super) fn grows(rule: &str) -> bool {
+    rule.split(' ').next() == Some(jobs::PACKAGES)
+}
+
 /// `check` stops each finding of the change by itself, so a rule with no first count says nothing
-/// about this request. The list of known faults grows with the days, and no request can help that.
+/// about this request.
 pub(super) fn is_left_to_check(rule: &str, fault: Fault) -> bool {
     match fault {
         Fault::NoCohort { .. } => true,
-        Fault::AboveFirst { .. } => rule.split(' ').next() == Some(jobs::PACKAGES),
+        Fault::AboveFirst { .. } => grows(rule),
         _ => false,
     }
 }
@@ -155,7 +160,7 @@ pub(crate) fn checked(
         let line = "old findings: only a request that is not merged yet is asked to clear some";
         return Ok(with(summary, vec![line.into()]));
     }
-    let asked = Asked::of_check(&options.root, &options.base);
+    let mut asked = Asked::of_check(&options.root, &options.base);
     let Some(needs) = needs(&early.root, &asked, &early)? else {
         return Ok(summary);
     };
@@ -174,6 +179,7 @@ pub(crate) fn checked(
             known(&root, tree).map(|set| set.is_some())
         }
     };
+    let mut unjudged = Vec::new();
     for (is_needed, tree, of_base) in wanted {
         if !is_needed || has_answer(&tree, of_base)? || git::files_at(&root, &tree, ".")?.is_empty()
         {
@@ -182,8 +188,12 @@ pub(crate) fn checked(
         if !is_host {
             return Ok(with(summary, vec![not_known(&asked)]));
         }
+        let is_moved = of_base && !needs.is_first;
         let stopped = if of_base {
-            pin::of_commit(&root, &from, |root| Ok(whole(&root)))?.err()
+            match pin::of_commit(&root, &from, |root| Ok(whole(&root))) {
+                Err(CheckError(why)) if is_moved => Some(vec![why]),
+                ran => ran?.err(),
+            }
         } else {
             let run = whole::run(&whole(&root))?;
             let is_stop = |line: &String| line.starts_with("stopped: ");
@@ -194,13 +204,20 @@ pub(crate) fn checked(
         if let Some(mut lines) = stopped
             && !has_answer(&tree, of_base)?
         {
+            if is_moved {
+                asked.is_base_unjudged = true;
+                lines.push(NO_BASE.into());
+                unjudged = lines;
+                continue;
+            }
             lines.push("it is not known what this request must clear of the old findings, because the run over the whole project is not complete".into());
             return Ok(refused(OLD, lines));
         }
     }
     let said = tell(&root, &asked)?;
     if !said.is_free {
-        return Ok(refused(OLD, said.lines));
+        unjudged.extend(said.lines);
+        return Ok(refused(OLD, unjudged));
     }
     let told = said.lines.into_iter().filter(|line| {
         ["This request ", "A request of the kind ", NONE_LEFT]
@@ -209,7 +226,16 @@ pub(crate) fn checked(
     });
     Ok(with(
         summary,
-        told.map(|line| format!("old findings: {line}")).collect(),
+        unjudged
+            .into_iter()
+            .chain(told)
+            .map(|line| {
+                format!(
+                    "old findings: {}",
+                    line.trim_start_matches("old findings: ")
+                )
+            })
+            .collect(),
     ))
 }
 
@@ -229,6 +255,7 @@ fn with(mut summary: Summary, lines: Vec<String>) -> Summary {
 }
 
 const OLD: &str = "the old findings";
+const NO_BASE: &str = "this version cannot judge the base commit, so no first count rises, and a finding above the first counts must go in this request";
 
 fn refused(by: &str, mut lines: Vec<String>) -> Summary {
     lines.insert(
