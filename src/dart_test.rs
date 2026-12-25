@@ -36,6 +36,7 @@ pub const REPORT: &str = "dart-test.report.jsonl";
 pub const LCOV: &str = "dart-test.lcov.info";
 pub const LOG: &str = "dart-test.output.txt";
 
+#[derive(Clone, Copy)]
 pub enum Runner<'a> {
     Dart(&'a Path),
     Flutter(&'a Path),
@@ -185,6 +186,21 @@ pub struct Tally {
 pub struct Report {
     pub tally: Tally,
     pub outcome: Outcome,
+}
+
+/// With coverage Dart sometimes loses the process of a test file before it starts. Seen in 3 of 45 runs of a small
+/// package with four workers on a busy machine. The file did not run, so the report says nothing about it.
+pub(crate) fn lost_a_process(report: &[u8]) -> bool {
+    const LOST: [&str; 2] = [
+        "Connection closed before full header was received",
+        "Connection reset by peer",
+    ];
+    let is_lost = |line: &str| {
+        line.contains(r#""error":"Failed to load "#)
+            && line.contains("uri = http://127.0.0.1:")
+            && LOST.iter().any(|words| line.contains(words))
+    };
+    std::str::from_utf8(report).is_ok_and(|text| text.lines().any(is_lost))
 }
 
 pub fn is_test_file(in_package: &str) -> bool {

@@ -253,23 +253,33 @@ impl Ran<'_> {
             .map(|file| inside(folder, file).to_owned());
         let files: Vec<String> = if is_all { Vec::new() } else { named.collect() };
         let alone = unit.is_alone.then_some("alone");
-        let units = std::iter::once(folder).chain(alone);
-        let units = units.chain(is_joined.then_some("together"));
-        let ran = booking::run_tests(self.root, jobs::DART_TEST, units, |lease| {
-            if unit.is_alone {
-                lease.workers = 1;
-            }
-            let start = Start {
-                runner,
-                package,
-                out,
-                files: &files,
-                workers: lease.workers,
-                coverage: next.way == Way::Measured,
-                together: is_joined,
-            };
-            dart_test::run(&start, |command| lease.output(command))
-        })?;
+        let run = || {
+            let units = std::iter::once(folder).chain(alone);
+            let units = units.chain(is_joined.then_some("together"));
+            booking::run_tests(self.root, jobs::DART_TEST, units, |lease| {
+                if unit.is_alone {
+                    lease.workers = 1;
+                }
+                let start = Start {
+                    runner,
+                    package,
+                    out,
+                    files: &files,
+                    workers: lease.workers,
+                    coverage: next.way == Way::Measured,
+                    together: is_joined,
+                };
+                dart_test::run(&start, |command| lease.output(command))
+            })
+        };
+        let mut ran = run()?;
+        if dart_test::lost_a_process(&ran.report) {
+            work::stat(&format!(
+                "dart-test {}: Dart lost a test process, so all start again",
+                graph::shown(folder)
+            ));
+            ran = run()?;
+        }
         let mut aside = BTreeSet::new();
         if is_joined {
             let unsure = together::unsure(self.root, folder, &ran.report, &next.tests);

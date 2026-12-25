@@ -1901,6 +1901,7 @@ Each start gives `--suppress-analytics`, because Dart otherwise writes a client 
 - A failed, errored or skipped test is a finding, with its file, line and name. An error that arrives after a test completed fails that test.
 - The run is invalid when the report has no start or no final done event, when a test has no result, when it holds no test, when a test file cannot load, when a test file that was asked for has no test case, when it names an unknown event or protocol, or when the done event, the group counts or the exit code disagree with the tests.
 - Every line of the report file of `dart test` is an event; any other line makes the run invalid. `flutter test` prints its report between other text, so there a line that is no event is left out. With both tools a test names only groups that the report lists, no group comes twice, and each group holds exactly its stated count of tests.
+- With coverage Dart sometimes loses the process of a test file before the file starts (`Connection closed before full header was received`). Then all tests of that start run one more time, and only the second result counts.
 - A test that passes on a retry is passed. From protocol 0.1.2 each `testDone` event must say if the test was retried. Before that (Flutter stable) the retry line of the runner after an error says so; an error and a success result without it make the run invalid.
 
 `dart_cover::judge` gives the changed lines that no test reaches, per file. A changed Dart file outside `test/`, `integration_test/`, `test_driver/` and `hook/` is judged.
