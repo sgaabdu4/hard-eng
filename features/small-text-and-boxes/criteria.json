@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "outcome": "A change that brings text too small to read, a button whose words break into two lines, or content that nobody can scroll to stops before it lands.",
+  "scope": "hard-eng screen measures eight more things on a page that it opens already, and names only what the base does not have. The other page checks stay as they are.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "small-text",
+      "text": "Text under eleven pixels is a new fault.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "text_under_eleven_pixels_is_new"
+      }
+    },
+    {
+      "id": "button-words",
+      "text": "A button whose words break into two lines is a new fault.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "a_button_whose_words_break_into_two_lines_is_new"
+      }
+    },
+    {
+      "id": "lost-end",
+      "text": "A list whose last part no scroll brings into view is a new fault.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "a_list_whose_last_part_no_scroll_brings_into_view_is_new"
+      }
+    },
+    {
+      "id": "cut-text",
+      "text": "Text that a box cuts off with no scroll is a new fault.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "text_that_a_box_cuts_off_with_no_scroll_is_new"
+      }
+    },
+    {
+      "id": "scroll-in-scroll",
+      "text": "A scroll box inside another one of the same way is a new fault.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "a_scroll_box_inside_another_one_of_the_same_way_is_new"
+      }
+    },
+    {
+      "id": "late-picture",
+      "text": "A picture with no size that pushes the text is a new fault.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_boxes.rs",
+        "test": "a_picture_with_no_size_that_pushes_the_text_is_new"
+      }
+    }
+  ]
+}
