@@ -937,6 +937,58 @@ fn a_folder_with_its_own_package_outside_the_workspaces_is_judged_as_one() -> Fi
     ])
 }
 
+/// Fallow never calls an export of the entry file of a package unused, so a folder becomes no package by a manifest alone.
+#[test]
+fn a_manifest_inside_a_package_or_with_no_name_hides_no_unused_export() -> Fine {
+    let mut project = Project::new("dead-marker-package")?;
+    let text = fs::read_to_string(project.repo.root.join(INDEX))?;
+    let uses = "export { one } from \"./deep/index\";\nexport { two } from \"./named/index\";\n";
+    project.write(INDEX, &[&text, uses].concat())?;
+    let own = "import { part } from \"./part/index\";\n\nexport const all = [part];\n";
+    for (folder, manifest, file, text) in [
+        (
+            "packages/shared/src/deep",
+            r#"{ "type": "module" }"#,
+            "index.ts",
+            "export const one = 1;\n",
+        ),
+        (
+            "packages/shared/src/named",
+            r#"{ "name": "named" }"#,
+            "index.ts",
+            "export const two = 2;\n",
+        ),
+        (
+            "vendor/rates",
+            r#"{ "name": "rates", "main": "start.ts" }"#,
+            "start.ts",
+            own,
+        ),
+        (
+            "vendor/rates/part",
+            r#"{ "name": "part" }"#,
+            "index.ts",
+            "export const part = 3;\n",
+        ),
+    ] {
+        project.write(&format!("{folder}/package.json"), manifest)?;
+        project.write(&format!("{folder}/{file}"), text)?;
+    }
+    project.commit()?;
+    project.repo.append(LIST, "\n// one more line\n")?;
+    project.passes()?;
+    let places = [
+        "packages/shared/src/deep/index.ts",
+        "packages/shared/src/named/index.ts",
+        "vendor/rates/part/index.ts",
+    ];
+    for place in places {
+        project.repo.append(place, "export const spare = 1;\n")?;
+    }
+    let wanted = places.map(|place| format!("{place}:2 fallow/unused-export"));
+    project.names(&wanted.each_ref().map(String::as_str))
+}
+
 #[test]
 fn a_script_in_a_hidden_folder_is_read_and_is_not_called_unused() -> Fine {
     let project = Project::new("dead-dot-folder")?;
