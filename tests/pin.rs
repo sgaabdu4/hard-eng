@@ -1,3 +1,4 @@
+mod command;
 mod scratch;
 mod support;
 
@@ -713,14 +714,15 @@ fn the_workflow_installs_python_packages_and_runs_what_the_project_names() -> Te
     Ok(())
 }
 
-/// What `check` says about the change since HEAD, with the tools of this machine.
+/// What `check` says about the change since HEAD.
 fn checked(project: &Project) -> Result<(Option<i32>, String), Box<dyn Error>> {
-    let mut check = project.command(PROGRAM);
-    match std::env::var_os("XDG_DATA_HOME") {
-        Some(data) => check.env("XDG_DATA_HOME", data),
-        None => check.env_remove("XDG_DATA_HOME"),
-    };
-    let out = check.args(["check", "--base", "HEAD"]).output()?;
+    let out = command::program()?
+        .current_dir(&project.root)
+        .env("PATH", PATH)
+        .env_remove("GIT_DIR")
+        .env_remove("CLAUDE_PROJECT_DIR")
+        .args(["check", "--base", "HEAD"])
+        .output()?;
     Ok((out.status.code(), said(&out)))
 }
 
