@@ -384,6 +384,95 @@ fn a_repair_after_the_count_was_written_leaves_the_count() -> Fine {
     Ok(())
 }
 
+/// A release brings the new version and the requests after it at once.
+#[test]
+fn a_release_with_a_moved_version_and_several_counted_requests_owes_what_they_owed() -> Fine {
+    let base = entries(&[(WAITS, 20, 0)]);
+    let world = World::new("pin-release", &[(PAGES, &waits(20)), (FILE, &base)])?;
+    world.put(LOCK, &newer()?)?;
+    world.pin(&["--write"])?.ends(0);
+    for (left, counted, code) in [(16, 2, 0), (17, 2, 1)] {
+        world.put(PAGES, &waits(left))?;
+        world.put(FILE, &entries(&[(WAITS, 20, counted)]))?;
+        world.whole()?;
+        world.old()?.ends(code);
+    }
+    // The new version found more on the base commit than the file allowed, and the first requests
+    // cleared some before the rule was counted again.
+    let less = entries(&[(WAITS, 4, 0)]);
+    let world = World::new("pin-restarted", &[(PAGES, &waits(20)), (FILE, &less)])?;
+    world.put(LOCK, &newer()?)?;
+    world.pin(&["--write"])?.ends(0);
+    assert_eq!(world.held()?, entries(&[(WAITS, 20, 0)]));
+    for (first, left, code) in [(18, 15, 0), (18, 16, 1), (21, 15, 1)] {
+        world.put(PAGES, &waits(left))?;
+        world.put(FILE, &entries(&[(WAITS, first, 2)]))?;
+        world.whole()?;
+        let said = world.old()?;
+        assert_eq!(said.code, Some(code), "{first} {left}: {}", said.text);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_release_with_a_request_counted_before_the_moved_version_asks_each_rule_for_its_own() -> Fine {
+    let vars = |count: usize| -> String {
+        let lines = (1..=count).map(|number| format!("export var wide{number} = {number};\n"));
+        lines.collect()
+    };
+    let both = |vars: u64, waits: u64| entries(&[(VAR, 20, vars), (WAITS, 20, waits)]);
+    let base = entries(&[(VAR, 4, 0), (WAITS, 20, 0)]);
+    let files = [
+        ("README.md", "# Pages\n"),
+        ("a.js", &vars(20)),
+        (PAGES, &waits(20)),
+        (FILE, &base),
+    ];
+    let world = World::new("pin-between", &files)?;
+    world.put(LOCK, &newer()?)?;
+    world.pin(&["--write"])?.ends(0);
+    assert_eq!(world.held()?, both(0, 0));
+    for (left, counted, code) in [
+        ((20, 16), (0, 2), 0),
+        ((20, 17), (0, 2), 1),
+        ((20, 14), (1, 3), 1),
+        ((18, 14), (1, 3), 0),
+        ((19, 14), (0, 3), 0),
+    ] {
+        world.put("a.js", &vars(left.0))?;
+        world.put(PAGES, &waits(left.1))?;
+        let held = both(counted.0, counted.1);
+        world.put(FILE, &held)?;
+        world.whole()?;
+        let said = world.old()?;
+        assert_eq!(said.code, Some(code), "{left:?} {counted:?}: {}", said.text);
+        assert_eq!(said.has("Next step: none"), code == 0, "{}", said.text);
+        world.pin(&["--write"])?.ends(0);
+        assert_eq!(world.held()?, held, "the paid counts stay");
+    }
+    // A request that owes pays for each rule.
+    let said = world.run(&["old", "--base", "HEAD", "--kind", "ordinary"])?;
+    said.ends(1);
+    Ok(())
+}
+
+#[test]
+fn a_damaged_or_deleted_lock_is_refused_also_with_no_first_counts() -> Fine {
+    let world = World::new("pin-damaged", &[("src/a.py", "one = 1\n")])?;
+    world.put(LOCK, &older_release("1.10.0")?)?;
+    world.commit()?;
+    world.put("src/a.py", "one = 2\n")?;
+    world.put(LOCK, &(older_release("1.10.0")? + "more\n"))?;
+    let said = world.run(&["check", "--base", "HEAD"])?;
+    said.ends(1);
+    assert!(said.text.contains(LOCK), "{}", said.text);
+    fs::remove_file(world.root.join(LOCK))?;
+    let said = world.run(&["check", "--base", "HEAD"])?;
+    said.ends(1);
+    assert!(said.text.contains(LOCK), "{}", said.text);
+    Ok(())
+}
+
 #[test]
 fn a_file_that_git_ignores_and_counts_of_a_later_base_are_refused() -> Fine {
     let world = World::new("pin-ignored", &[(PAGES, &waits(1)), (".gitignore", FILE)])?;
@@ -429,6 +518,8 @@ fn a_finding_that_the_request_repairs_needs_no_first_count() -> Fine {
 fn an_older_release_than_that_of_the_base_is_refused() -> Fine {
     let rows = entries(&[(WAITS, 1, 0)]);
     let world = World::new("pin-older", &[(PAGES, &waits(1)), (FILE, &rows)])?;
+    world.put(LOCK, &newer()?)?;
+    world.run(&["install"])?.ends(0);
     world.put(LOCK, &older_release("1.10.0")?)?;
     world.commit()?;
     world.whole()?;
@@ -440,6 +531,21 @@ fn an_older_release_than_that_of_the_base_is_refused() -> Fine {
     let said = world.old()?;
     said.ends(1);
     said.shows(&[why]);
+    let checked = world.run(&["check", "--base", "HEAD"])?;
+    checked.ends(1);
+    checked.shows(&[
+        "hard-eng check: refused by the new version of the program. Each job of the check passed",
+        why,
+    ]);
+    for content in [Some(older_release("1.10.0")? + "more\n"), None] {
+        match content {
+            Some(content) => world.put(LOCK, &content)?,
+            None => fs::remove_file(world.root.join(LOCK))?,
+        }
+        let checked = world.run(&["check", "--base", "HEAD"])?;
+        checked.ends(1);
+        assert!(checked.text.contains(LOCK), "{}", checked.text);
+    }
     world.put(LOCK, &newer_release("1.11.0")?)?;
     let said = world.pin(&["--write"])?;
     said.ends(0);
@@ -677,7 +783,7 @@ fn a_fault_of_the_format_is_repaired_in_the_request_and_never_counted() -> Fine 
     said.shows(&[
         "js-format format: now 1, no first count, so none is allowed: new with this version",
         "js-format and js-types are never counted as old here. Repair them in this request: hard-eng setup, then hard-eng whole",
-        "js-lint judges a changed file whole, so these stop the first change of each file named here",
+        "with their first count in the base commit, js-lint counts these as old in a changed file, and until then they stop its first change",
     ]);
     let held = entries(&[(VAR, 1, 0), (README, 1, 1)]);
     assert_eq!(world.held()?, held);

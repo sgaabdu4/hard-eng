@@ -1,3 +1,5 @@
+mod check;
+mod lint;
 mod others;
 
 use std::error::Error;
@@ -177,7 +179,7 @@ fn a_second_equal_line_is_a_second_finding_and_no_first_count_rises() -> Fine {
     assert_eq!(fs::read_to_string(repo.root.join(FILE))?, held);
     put(&repo, "tests/pages.py", &waits([10, 20, 20]))?;
     whole(&repo)?;
-    let said = old(&repo, &["--base", &base])?;
+    let said = old(&repo, &["--base", &base, "--kind", "ordinary"])?;
     assert_eq!(said.code, Some(1), "{}", said.text);
     assert!(
         said.has("against the base: 0 findings gone, 1 new"),
@@ -484,6 +486,9 @@ fn one_ten_and_twenty_five_findings_are_gone_after_ten_requests() -> Fine {
             "{}",
             said.text
         );
+        let is_last = (0..3).any(|at| allowed[at] == 0 && must[at] > 0);
+        let told = said.holds("A request that only clears its old findings can land first");
+        assert_eq!(told, is_last, "{}", said.text);
         assert_eq!(said.code, Some(1), "{}", said.text);
         now = allowed;
         findings(&repo, now)?;
@@ -1363,7 +1368,7 @@ fn a_changed_file_of_first_counts_is_named_and_written_again_from_the_base() -> 
     let line = format!(
         "{FILE} is not that of the base commit, and it does not count one request more. This command writes it from the base commit: hard-eng old count --base {base}"
     );
-    for content in [entries(&[(WAITS, 9, 0)]), entries(&[(WAITS, 2, 2)])] {
+    for content in [entries(&[(WAITS, 9, 0)]), entries(&[(WAITS, 3, 1)])] {
         put(&repo, FILE, &content)?;
         whole(&repo)?;
         for kind in ["ordinary", "hotfix"] {

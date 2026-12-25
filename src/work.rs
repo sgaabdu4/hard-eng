@@ -1118,6 +1118,8 @@ pub(crate) struct RunLedger {
     pub(crate) not_run: std::collections::BTreeSet<&'static str>,
     /// Lines that a run prints whether it passes or not.
     pub(crate) told: Vec<String>,
+    /// If the check has to ask for the old findings when its jobs passed.
+    pub(crate) asks_old: bool,
 }
 
 /// The answer of a command whose own jobs pass on a tree where a job of another command failed.

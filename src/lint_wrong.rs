@@ -1,9 +1,8 @@
 use crate::code::{ancestors, is_function};
+use crate::react_use::{self, Reader};
 use crate::test_calls::parsed;
-use crate::{git, react_use};
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
 use tree_sitter::{Node, Tree};
 
 const TYPES: [&str; 3] = ["button", "submit", "reset"];
@@ -25,16 +24,16 @@ type Names<'t, 's> = HashMap<usize, HashMap<&'s str, Option<Node<'t>>>>;
 type Judge = for<'t, 's> fn(Node<'t>, &'s str, &mut Names<'t, 's>) -> Option<bool>;
 
 /// The lint report without the findings that call correct code a fault and that no option of their rule can leave out.
-/// `None`: the report stays as it is.
-pub(crate) fn without_wrong(root: &Path, report: &[u8]) -> Option<Vec<u8>> {
+/// `read` gives the files of the report. `None`: the report stays as it is.
+pub(crate) fn without_wrong(read: Reader<'_>, report: &[u8]) -> Option<Vec<u8>> {
     let mut report: Value = serde_json::from_slice(report).ok()?;
     let findings = report["diagnostics"].as_array_mut()?;
     let before = findings.len();
-    let wrong = wrong_places(root, findings);
+    let wrong = wrong_places(read, findings);
     let mut places = 0..;
     findings.retain(|finding| {
         let place = places.next().unwrap_or_default();
-        !wrong.contains(&place) && !react_use::is_wrong(root, finding)
+        !wrong.contains(&place) && !react_use::is_wrong(read, finding)
     });
     let left_out = before - findings.len();
     if left_out == 0 {
@@ -45,7 +44,7 @@ pub(crate) fn without_wrong(root: &Path, report: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// The places in the list of the wrong findings. Each file is read and parsed once.
-fn wrong_places(root: &Path, findings: &[Value]) -> HashSet<usize> {
+fn wrong_places(read: Reader<'_>, findings: &[Value]) -> HashSet<usize> {
     let mut files: BTreeMap<&str, Vec<(usize, Judge, &Value)>> = BTreeMap::new();
     for (place, finding) in findings.iter().enumerate() {
         let judge: Judge = match finding["code"].as_str().unwrap_or_default() {
@@ -62,7 +61,7 @@ fn wrong_places(root: &Path, findings: &[Value]) -> HashSet<usize> {
     }
     let mut wrong = HashSet::new();
     for (file, list) in files {
-        let bytes = git::read_project_file(root, file);
+        let bytes = read(file);
         let Some(source) = bytes.and_then(|bytes| String::from_utf8(bytes).ok()) else {
             continue;
         };

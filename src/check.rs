@@ -384,6 +384,7 @@ fn attempt(
             ],
         });
     }
+    ledger.asks_old = crate::old::is_asked(&loaded);
     let lintable = work::lintable(&loaded.root, &loaded.changes);
     let format = Split::of(&loaded.root, &loaded.base, &lintable)?;
     let hasher = TreeHasher::new(&loaded.root);
@@ -923,6 +924,7 @@ fn attempt(
         }
     }
     notes.extend(context.format.notes());
+    notes.extend(crate::old_lint::note(&context.dir.join(LINT_REPORT)));
     let (label, end) = match refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &context.tree),
@@ -1664,7 +1666,10 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
     }
     let evidence = context.dir.join(LINT_REPORT);
     let format = Format::BunLint(files.len());
-    let mut kept = lint_wrong::without_wrong(&context.root, &run.stdout);
+    let mut kept = lint_wrong::without_wrong(
+        &|file| git::read_project_file(&context.root, file),
+        &run.stdout,
+    );
     if let Some(own) = without_format_only(context, kept.as_ref().unwrap_or(&run.stdout))? {
         kept = Some(own);
     }
@@ -1672,6 +1677,23 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
     let mut outcome = report::read(&format, run.code, &evidence);
     if kept.is_some() && run.code == Some(1) && !matches!(outcome, Outcome::Findings { .. }) {
         outcome = report::read(&format, Some(0), &evidence);
+    }
+    // Without first counts nothing would ever ask for the old ones, so each finding stops.
+    if let Outcome::Findings { locations, .. } = &outcome
+        && git::file_at(&context.root, &context.base, crate::old::FILE)?.is_some()
+        && let Some(left) = crate::old_lint::without_old(
+            &context.root,
+            &context.base,
+            &context.changes,
+            (&fs::read(&evidence).map_err(io)?, locations),
+            |folder, files| base_lint(context, lease, folder, files),
+        )?
+    {
+        fs::write(&evidence, left).map_err(io)?;
+        outcome = match report::read(&format, Some(1), &evidence) {
+            found @ Outcome::Findings { .. } => found,
+            _ => report::read(&format, Some(0), &evidence),
+        };
     }
     Ok(Job {
         name: NAME,
@@ -1731,6 +1753,35 @@ fn format_only_note(evidence: &Path) -> Option<String> {
         jobs::LINT,
         some(count("files")?, "file"),
         some(count("findings")?, "finding")
+    ))
+}
+
+fn base_lint(
+    context: &Context<'_>,
+    lease: &Booking<'_>,
+    folder: &Path,
+    files: &[String],
+) -> Result<Outcome, CheckError> {
+    let mut command = work::tool_command(&context.bun.path()?, folder);
+    command
+        .args(LINT_ARGS)
+        .arg(context.dir.join(LINT_FILE))
+        .args(LINT_OUTPUT)
+        .arg(format!("--threads={}", lease.workers))
+        .args(work::path_args(files));
+    let output = lease.output(command).map_err(work::bun_error)?;
+    let report = context.dir.join("js-lint.base.json");
+    // A finding that this job leaves out on the base commit is none there.
+    let read = |file: &str| {
+        let found = git::file_at(&context.root, &context.base, file);
+        found.ok().flatten()
+    };
+    let kept = lint_wrong::without_wrong(&read, &output.stdout);
+    fs::write(&report, kept.as_ref().unwrap_or(&output.stdout)).map_err(io)?;
+    Ok(report::read(
+        &Format::BunLint(files.len()),
+        output.status.code(),
+        &report,
     ))
 }
 

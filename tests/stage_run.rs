@@ -2794,7 +2794,7 @@ fn only_the_known_jobs_are_named() {
 fn a_job_whose_answer_depends_on_the_base_is_a_diff_job_and_every_other_known_job_is_a_tree_job() {
     let classes = [
         ("js-format", Class::Tree),
-        ("js-lint", Class::Tree),
+        ("js-lint", Class::Diff),
         ("switch-offs-added", Class::Diff),
         ("own-rules", Class::Diff),
         ("js-types", Class::Tree),
@@ -4213,7 +4213,7 @@ fn base_workflow() -> Value {
         "run": "if [ \"$COMMAND\" = check ]; then cargo run --locked -- tools install; else for tool in bun agent-browser dart-decimate fallow flutter_skill_lints; do cargo run --locked -- tools install \"$tool\"; done; fi"
     });
     let download = json!({
-        "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+        "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
         "with": {"name": "rule-cases", "path": "${{ runner.temp }}/rule-changes"}
     });
     let keep = json!({
@@ -4391,7 +4391,7 @@ fn base_workflow() -> Value {
                         }
                     },
                     {
-                        "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+                        "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
                         "with": {
                             "name": "programs",
                             "path": "${{ runner.temp }}/programs"
@@ -4462,7 +4462,7 @@ fn base_workflow() -> Value {
                         "run": "echo \"proved ${PROVED:-not asked}, lint $LINT, build $BUILD, tests $TESTS, check $CHECK, verify $VERIFY\"\nwanted=success\nif test \"$EVENT\" = push && test \"$PROVED\" = yes; then wanted=skipped; fi\ntest \"$LINT\" = \"$wanted\"\ntest \"$BUILD\" = \"$wanted\"\ntest \"$TESTS\" = \"$wanted\"\n# The host counts a skipped job as passed. Only a push may skip these two, when the stage job covers them.\ncovered() {\n  test \"$EVENT\" = push && test \"$1\" = skipped && test \"$STAGE\" = success || return 1\n  test \"$2\" = covered || test \"$2\" = nothing\n}\ntest \"$CHECK\" = success || covered \"$CHECK\" \"$STAGE_CHECK\"\ntest \"$VERIFY\" = success || covered \"$VERIFY\" \"$STAGE_VERIFY\"\n"
                     },
                     {
-                        "uses": "actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c",
+                        "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
                         "if": "needs.proved.outputs.proved != 'yes'",
                         "with": {
                             "name": "rule-cases",

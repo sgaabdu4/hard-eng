@@ -1,7 +1,7 @@
 //! Which versions fell behind, told from a dated copy of what the registries said. No job reads it.
 
 mod above;
-mod actions;
+pub(crate) mod actions;
 mod age;
 mod bun;
 mod holds;
@@ -102,6 +102,11 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
 }
 
 /// The second in Unix time. A test gives its own.
+/// One sentence for the start of a session, when this project fell behind Hard Eng itself.
+pub(crate) fn start_line(root: &Path) -> Option<String> {
+    program::start_line(root)
+}
+
 fn now() -> Result<u64, String> {
     #[cfg(debug_assertions)]
     if let Ok(given) = std::env::var("HARD_ENG_TEST_NOW") {

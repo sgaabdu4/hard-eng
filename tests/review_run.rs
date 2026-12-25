@@ -526,6 +526,16 @@ fn a_reply_counts_only_for_the_diff_of_its_brief_and_once() -> Tested {
 }
 
 #[test]
+fn an_error_text_of_the_provider_is_shown_with_the_step_that_records_it() -> Tested {
+    let lab = Lab::new("review-error-text")?;
+    let said = lab.reply("\nClaude AI usage limit reached\nmore")?;
+    said.refuses("it is no JSON, and it starts with");
+    said.refuses("Claude AI usage limit reached");
+    said.refuses("record it with the `hard-eng blocked` command on the last line of the brief");
+    Ok(())
+}
+
+#[test]
 fn a_reply_that_cannot_be_read_records_no_round() -> Tested {
     let lab = Lab::new("review-bad-reply")?;
     for bad in [
