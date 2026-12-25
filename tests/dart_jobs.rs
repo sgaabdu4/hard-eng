@@ -1586,6 +1586,73 @@ fn a_formatted_translation_file_fits_and_a_missing_one_is_left_to_the_analyzer()
 }
 
 #[test]
+fn a_changed_text_or_name_of_texts_ends_a_known_pass() -> Fine {
+    let edits = [(STRINGS, "/// Built on 1\n{\"portal\": 1}\n")];
+    let project = translated("dart-jobs-slang-known", &edits)?;
+    write(&project.root, "lib/a.dart", "int a() => 1;\n")?;
+    project.run("check", 0)?;
+    write(&project.root, "lib/i18n/en.i18n.json", "{\"later\": 1}\n")?;
+    let said = project.run("check", 1)?;
+    assert!(said.contains("old-translations"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_written_file_that_stays_after_a_new_output_name_stops_check() -> Fine {
+    let edits = [
+        ("slang.yaml", "output_file_name: other.g.dart\n"),
+        ("lib/i18n/en.i18n.json", "{\"later\": 1}\n"),
+        (
+            "lib/i18n/older.g.dart",
+            "/// Generated file. Do not edit.\n/// To regenerate, run: `dart run slang`\n",
+        ),
+    ];
+    let project = translated("dart-jobs-slang-renamed", &edits)?;
+    let said = project.run("check", 1)?;
+    assert!(said.contains("lib/i18n/older.g.dart"), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_package_with_slang_and_no_texts_of_its_own_is_not_judged() -> Fine {
+    let edits = [
+        ("lib/a.dart", "int a() => 1;\n"),
+        ("lib/i18n/en.i18n.json", ""),
+        ("inner/pubspec.yaml", "name: inner\n"),
+        ("inner/lib/en.i18n.json", "{\"portal\": 1}\n"),
+    ];
+    let project = translated("dart-jobs-slang-inner", &edits)?;
+    fs::remove_file(project.root.join("lib/i18n/en.i18n.json"))?;
+    project.run("check", 0)?;
+    assert_eq!(runs_slang(&project)?, 0);
+    Ok(())
+}
+
+#[test]
+fn texts_with_random_names_are_told_and_not_judged() -> Fine {
+    let settings = "obfuscation:\n  enabled: true\n";
+    let edits = [
+        ("slang.yaml", settings),
+        ("lib/i18n/en.i18n.json", "{\"later\": 1}\n"),
+        (STRINGS, "{\"portal\": 1}\n"),
+    ];
+    let project = translated("dart-jobs-slang-random", &edits)?;
+    let said = project.run("check", 0)?;
+    assert!(
+        said.contains("not judged by dart-analyze: the translations"),
+        "{said}"
+    );
+    write(
+        &project.root,
+        "slang.yaml",
+        &format!("{settings}  secret: abc\n"),
+    )?;
+    let said = project.run("check", 1)?;
+    assert!(said.contains("old-translations"), "{said}");
+    Ok(())
+}
+
+#[test]
 fn translations_that_slang_cannot_read_stop_check_with_its_words() -> Fine {
     let edits = [("lib/i18n/en.i18n.json", "{broken\n"), (STRINGS, "{}\n")];
     let project = translated("dart-jobs-slang-broken", &edits)?;
