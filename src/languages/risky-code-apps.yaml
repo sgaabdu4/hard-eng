@@ -92,7 +92,7 @@ rules:
           metavariable: $NAME
           regex: (?i)^(?!.*(identifier|name|url|label|title|placeholder|hint|icon|image|path|header|field|screen|event|route|endpoint)$)
       # `accessTokenKey = "com.example.accessToken"` holds the name of a place and no secret.
-      - pattern-not-regex: '(?i)(password|passwd|access_?token|auth_?token)[a-z_]+\s*(:\s*String\s*)?=\s*"(?=[a-z]*[._/\-])[a-z._/\-]*(passw|token)[a-z._/\-]*"'
+      - pattern-not-regex: '(?i)(password|passwd|access_?token|auth_?token)[a-z_]*(key|id|tag|account|service)\s*(:\s*String\s*)?=\s*"(?=[a-z]*[._/\-])[a-z._/\-]*(passw|token)[a-z._/\-]*"'
       - metavariable-regex:
           metavariable: $VALUE
           regex: '[A-Za-z0-9+/=_.\-]{16,}'
