@@ -51,6 +51,21 @@ pub fn current() -> Result<Writer, CheckError> {
     })
 }
 
+/// The default branch as the host tells it to a run. A checkout of the host has no `origin/HEAD`.
+pub(crate) fn default_branch() -> Option<String> {
+    let get = |name| std::env::var(name).ok();
+    if get("GITLAB_CI").as_deref() == Some("true") {
+        return get("CI_DEFAULT_BRANCH");
+    }
+    if get("GITHUB_ACTIONS").as_deref() != Some("true") {
+        return None;
+    }
+    let event = std::fs::read(get("GITHUB_EVENT_PATH")?).ok()?;
+    let event: serde_json::Value = serde_json::from_slice(&event).ok()?;
+    let branch = event["repository"]["default_branch"].as_str()?;
+    Some(branch.to_owned())
+}
+
 /// The branch whose push started this run on GitHub.
 pub(crate) fn pushed_branch() -> Option<String> {
     let is = |name: &str, value: &str| std::env::var(name).is_ok_and(|found| found == value);
