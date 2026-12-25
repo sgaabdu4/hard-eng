@@ -4,6 +4,7 @@ use crate::forms;
 use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::named_commits::{self, Named};
+use crate::outside;
 use crate::own_rules;
 use crate::plan_text;
 use crate::prepared::Copied;
@@ -353,6 +354,8 @@ impl Verifying<'_> {
         }
         lines.extend(self.own_commits());
         let rows = reading.rows().len();
+        let services = service::rows(&reading, self.text);
+        lines.extend(outside::lines(self.root, self.base, self.file, &services));
         lines.push(if is_blocked {
             "hard-eng plan: the criteria file has faults. Fix the lines above, then run the same command again.".into()
         } else {

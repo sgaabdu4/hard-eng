@@ -49,6 +49,14 @@ pub(crate) fn sentences<'l>(line: &'l str, ends: &[char], closers: &str) -> Vec<
 }
 
 pub(crate) fn object(text: &str) -> Result<Object, String> {
+    match value(text)? {
+        Some(Value::Object(object)) => Ok(object),
+        _ => Err("it holds no object".into()),
+    }
+}
+
+/// The one value of `text`, with the same limits as for an object. `None` stands for no value.
+pub(crate) fn value(text: &str) -> Result<Option<Value>, String> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     if text.contains(['\u{2028}', '\u{2029}']) {
         return Err("it holds the character U+2028 or U+2029".into());
@@ -74,11 +82,10 @@ pub(crate) fn object(text: &str) -> Result<Object, String> {
         }
         end = next;
     }
-    match parsed.value.map(|value| plain_value(text, &value)) {
-        Some(Ok(Value::Object(object))) => Ok(object),
-        Some(Err(why)) => Err(why),
-        _ => Err("it holds no object".into()),
-    }
+    parsed
+        .value
+        .map(|value| plain_value(text, &value))
+        .transpose()
 }
 
 fn plain_value(text: &str, value: &ast::Value<'_>) -> Result<Value, String> {

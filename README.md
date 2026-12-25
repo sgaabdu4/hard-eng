@@ -509,6 +509,66 @@ Claude Code reads the MCP servers of a project from `.mcp.json`, Codex from `.co
 - `server-lists-differ`: a server is missing in one of the lists, goes to another address, or starts another version of the same package. A line below the finding names the server and the file, and no value of the entry but the package. A server that one client must not get stays in its list, switched off: `enabled = false` for Codex, `"disabled": true` for Antigravity, and its name in `disabledMcpjsonServers` of `.claude/settings.json` for Claude Code.
 - Install writes no server into these files. A server with a sign-in asks for it once in each client.
 
+## Schema steps
+
+A deploy that runs a changed schema can delete rows. So `own-rules` also reads each changed schema file and compares it with the base. It starts no tool and reads no database.
+
+| Rule | What it finds |
+| --- | --- |
+| `schema-removes-data` | A database, table, column, materialized view or bucket of stored data goes. Or a type, schema or domain goes with `CASCADE`, or `TRUNCATE` runs, or `DELETE` with no `WHERE` |
+| `schema-changes-type` | A column gets a type that cannot hold each old value, or its old type is not known |
+| `schema-breaks-old-code` | Old code that still runs fails: a rename, a new required column with no default, an old column that becomes required, or a `MODIFY` that takes the default of a required column |
+| `migration-changed` | A migration that the base holds is edited, renamed or deleted. A database that ran it never runs it again. A folder of migrations that moved whole, with the same names and text, is no change |
+| `schema-unread` | A part that can remove data cannot be read |
+
+The way through is to add the new shape beside the old one, move the code and the data, and remove the old one in a later change. A table that the change itself makes, or a temporary table of the same file, can be dropped or altered. So can a materialized view that the same file makes again.
+
+A new type is no finding when it holds each old value: a longer `varchar` or `text`, a wider integer of the same sign, a `numeric` with more digits, a MySQL `enum` that keeps its values, or a column that can now be `NULL`. The old type comes from the earlier statements of the same folder. A new type is compared with the type before the change.
+
+### When a removal passes
+
+A column, attribute, table, collection or bucket may go when no file names it, and no last definition in the migrations. This holds for the SQL statements and for an Appwrite file, and for a rebuild of an `SQLite` table that leaves a column out. The check asks the whole repository twice: the base, which is the code that runs now, and the present tree. So there are two steps. First take each use out in a change of its own. Then remove the thing.
+
+- A name is a word, or a run of words, of an identifier, without regard to case, `_` and `-`. So `user_name` is in `userName`, `user-name` and `getUserNameById`, and `id` is not in `width`. An Appwrite table or bucket counts by its `$id` and by its `name` as an identifier. A two-way relation counts by the keys of both sides. When a whole table goes, only the names of the table count.
+- A word behind `\` or `%` is also read without the escape, so `\nnick`, `\u002cnick`, `%2Cnick` and `%snick` name `nick`.
+- An identifier that is exactly the name of a column, table or bucket that stays holds no shorter name. So `nick` may go while `nick_name` is a column and the code says `nickName`. Any other longer identifier, such as `find_by_nick`, is a use.
+- Each file counts: code, tests, seeds, SQL outside the folders of migrations, schema files of an ORM, JSON and YAML. These do not count: the Appwrite config files and the files of their `includes`, the migrations with their journals and snapshots, Markdown, reStructuredText and AsciiDoc, lock files, the type files that a tool writes from the schema, and files that Git ignores. But the functions, sites and webhooks of a config file count, without the roles and scopes of a function.
+- The last definition of each function, procedure, view, trigger, policy, rule and event of the migrations folder runs on its own, so it is a use of what it names. So are a generated column, the expression or `WHERE` of an index, and a foreign key of another table. A view that takes a table with `*` uses each of its columns in PostgreSQL, but not a column that was dropped before the view was made. A routine behind a `DELIMITER` line is read up to the stated delimiter. A definition with no name has the name that the database gives it, such as `people_id_idx1`, or `posts_ibfk_1` in a folder of MySQL. An index on an expression is the exception: the check can give it another name than PostgreSQL does. The base and the change are read in run order, and a definition that is dropped no longer counts. Put a new definition without the name into a migration, or drop the old one there. The same change may do that. `CASCADE` passes nothing that such a definition names. What stands on a dropped table goes with it, and `CASCADE` takes the triggers of a dropped function and the functions of a dropped schema. The `CREATE TABLE` and `ALTER TABLE` of the table itself are no use.
+- An Appwrite table may not go while a relation of a table that stays still points at it.
+- A database dump that a tool writes, such as `db/schema.sql` of `dbmate` or a `structure.sql`, is no use. It is known by the first lines of `pg_dump` or `mysqldump`, or by the mark of `dbmate`, and it holds no rows.
+- The type files of a tool are known by their text, not by their name: the TypeScript file of `supabase gen types`, and the files of `appwrite types` for TypeScript, JavaScript and Dart, by their header. Such a tool writes a column again until it is gone. A file that holds other code beside the types is a use.
+- A removal of a thing that is used blocks. The finding gives the first two places and the count, and the definition that names it with its migration and line.
+- A removal of a thing with no use is no finding. A note names it and says that its stored values are gone after the push. When the same change makes the thing again, the note says that it is emptied.
+- A database, a schema, a type, a domain, a materialized view, a partition, `TRUNCATE`, `DELETE` with no `WHERE`, a changed type and an edited migration never pass. No approval changes that.
+
+### Which files are read
+
+- **Appwrite:** `appwrite.config.json`, `appwrite.json` and the file of one more environment such as `appwrite.staging.config.json`, anywhere in the project, with the files that their `includes` name. Databases, tables and collections, columns and attributes, and buckets are matched by `$id`, columns by `key`. A table and a collection are the same thing, so a change from one name to the other is no finding. A file that goes is no finding when another config file of the same project holds its content.
+- **SQL:** each `*.sql` file in a folder `migrations` at any depth, in a folder that a D1 binding of a `wrangler` file names, and in a folder `drizzle` with a `meta/_journal.json`. Also each Flyway file `V<version>__<words>.sql` in a folder `db/migration`.
+- The grammar is PostgreSQL. It is SQLite when a D1 binding names the folder, or the journal or `migration_lock.toml` says so. It is MySQL when the journal or the lock file says so, or the file has names in backticks. Migrations of SQL Server are named and not judged.
+- Migrations run in the order of their paths, with each number read as a number. Then `down.sql` and `*.down.sql` run, backwards. In one file of dbmate or goose, the down part does not run.
+- Each statement is read alone, so one that cannot be read hides no other. It is named with its line. When its first word is `DROP`, `ALTER`, `TRUNCATE` or `DELETE`, it also blocks, but for a few that hold no row. The body of a function is no statement of the migration.
+- A table of `SQLite` is changed by a new table, a copy of the rows, a drop and a rename. The old table can also be renamed first and dropped at the end. This passes when the copy takes every row and every old column, and no later statement of the file removes them from the new table. A column that the new table no longer has is a removal of that column. The old columns come from the earlier statements of the same folder. When they are not known, the rebuild is named as not judged.
+- `whole` judges against no base, where each migration is old history, so it gives no finding of these rules. It still names what it cannot read.
+
+## Recordings and addresses
+
+The job `own-rules` also reads settings and CI files of the project. It starts no tool and runs none of them.
+
+`no-failure-recording` means that a failed end-to-end run leaves nothing to read.
+
+- A changed `playwright.config.*` in any folder sets `use.trace` to a value that keeps the trace of a failure: `on`, `retain-on-failure`, `retain-on-first-failure` or `retain-on-failure-and-retries`, or `on-first-retry` or `on-all-retries` with `retries` above 0. Each entry of `projects` that overrides it does the same. A condition on `process.env.CI` counts by its CI branch.
+- A job of GitHub or GitLab runs the suite when a command is `playwright test`, also through a package script, a script file of the repository or a composite action. A journey of `flutter drive`, or of `flutter test` on `integration_test`, counts too.
+- On GitHub, a later step of the job uploads the output with `actions/upload-artifact` and a condition that is true after a failed test, such as `if: failure()`, `always()` or `!cancelled()`. The path holds `test-results` or the set `outputDir`. When the `html` or `blob` reporter is on, the folder of that report has the traces too (`playwright-report`, `blob-report`, or the set `outputFolder`, `outputDir` or `outputFile`), so it alone is enough, as `test-results` alone is. A run on CI with no `reporter` set writes no such report.
+- On GitLab, the job sets `artifacts` with those paths, `when: on_failure` or `always`, `expire_in` of at most 7 days and `access: developer`, `maintainer` or `none`, because a trace can hold a sign-in. An `exclude` that matches the traces, such as `**/*.zip` or `**/trace.zip`, is a finding. GitLab matches it against each file path, so `*.zip` alone leaves only zip files of the root out.
+- A Flutter journey writes its report or log to a file, with `--file-reporter` or a redirect, and the job keeps that file in the same way.
+- A job that reads a stored secret is named and not blocked for its browser output, because `workflow-secret-upload` forbids that upload. A named report file passes both rules. On GitLab a job counts as one that can hold a secret when it has `secrets`, `id_tokens` or `identity`, when a command writes out its environment (`printenv`, `env`, `export -p`, `set`, `declare`), or when a `$` name anywhere in the job can be secret, also in what `default` and the top of the file give it. These names cannot: `HOME`, `PATH`, `PWD`, a predefined GitLab variable of the list in `src/recordings/predefined.txt`, and a variable whose value the YAML states. A value that `rules` set counts beside the other values of its name. Each other name can, also a `CI_` or `GITLAB_` name of the project. `workflow-secret-upload` keeps its refusal for such a job.
+- A finding of a job blocks when the change holds a file that states the job: the workflow, the pipeline file, an included file, a composite action or a script file. Any other is old.
+
+`plain-http-address` means that a settings file of an environment names a hosted address with `http://`. These files are `.env`, `.env.<name>`, `.env.example`, `*.env` and the files below a folder `environments`. The environment `local` is left out. So are addresses of this machine, of private and link-local ranges, names with no dot, names that end in `.local`, `.svc`, `.test`, `.localhost`, `.internal`, `.example` or `.invalid`, the example domains, and the addresses that name a document format.
+
+A part that the program cannot read or follow gives a line `own-rules:` that names it.
+
 ## A check of a whole project
 
 `hard-eng whole` judges every file of a project, not only a change. It is for the first run in a project and for a run each night. No other check starts it, so an old finding stops nobody.
@@ -1057,6 +1117,24 @@ The run passes with exit code 0, a report in this form, at least one call and ea
 **Who asks.** `plan --moment plan` accepts the row. `plan --moment verify`, and with it `hard-eng decide` and `hard-eng merge`, refuse while the record is missing, failed or stale, and print the command to run. `check`, `verify`, a push and the opening of a pull request never ask, so a row with a later `due` holds only the merge. A `due` in the past with no record changes only the words of the refusal. A row that the base holds unchanged needs no run, and its line says `unchanged since the base, no run needed`. A row that only the default branch or the base branch of the project holds unchanged needs none either, and its line says so. A result that `--moment verify` stored does not hide a missing or stale record.
 
 `hard-eng decide` also names what a change takes away from the proofs, and refuses nothing for it: a row of the base whose test is gone from its file and that no row of the head stands for, and a `regression` row of an earlier commit of the branch that is gone now or has another kind. A plan that is removed after its work landed, while its tests stay, is not named.
+
+## The list of outside calls
+
+`hard-eng plan --moment plan` lists calls to outside services that the change adds or edits, with file and line, so the real run is known from the start. It names the `hard-eng service` command. It is a list and blocks nothing. The list can miss calls, and a change with no list is no proof that it has none.
+
+The program reads the syntax tree of the changed JavaScript and TypeScript files:
+
+- `fetch`, `axios`, `ky`, `got`, `ofetch` and the like count when the address is an outside host or a setting such as `process.env.API_URL`. A base address in `create`, in `defaults.baseURL` or in the options of the call counts too. A path of the app itself and this machine do not.
+- A call on a client of a package counts when the package is in `src/outside/packages.json`, such as `stripe`, `resend`, `openai`, `@aws-sdk/*` or `@supabase/supabase-js`. A call that only makes a client or a value does not.
+
+A host is printed only when the file shows it to its end: a `/`, a `?` or a `#` follows it, or the text stops there, with at most a port in digits between. In each other case the line says `an address built from parts` and prints nothing of it. A user part or a query is never printed, with one exception: a `let` that takes its own old value in an unusual form keeps the host of the first value, see [limits.md](limits.md). This machine is known by its host, also with a port that the file does not show. A call that only moved is not listed. A call whose `const` changed in the same file is. Tests, mocks, fixtures and the script of a `service` row are left out. At most 20 calls are listed, then a count.
+
+These are named as not judged:
+
+- an address that cannot be read, also a name that is changed by `+=`, `||=`, destructuring or `for of`, and a call or a value that is built too deep;
+- a script that cannot be parsed, is over 1000000 bytes or is generated;
+- a changed file of Astro, C, C++, C#, Dart, Elixir, Go, Java, Kotlin, PHP, Python, Ruby, Rust, Shell, Svelte, Swift or Vue, and a script with no ending that starts with `#!`;
+- each other changed file that holds an address of an outside host, such as SQL, HTML or YAML. Prose, JSON, TOML, XML, style sheets, lock files, `.env` files and license files are not named.
 
 ## A project of one package
 
