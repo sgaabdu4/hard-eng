@@ -212,7 +212,10 @@ const CHECK_WORDS: [(&str, &[&str]); 11] = [
     ("rules", &[jobs::OWN_RULES, jobs::RISKY_CODE]),
     ("secrets", &[jobs::SECRETS]),
     ("packages", &[jobs::PACKAGES]),
-    ("dead code", &[jobs::DEAD_CODE, jobs::DART_DEAD_CODE]),
+    (
+        "dead code",
+        &[jobs::DEAD_CODE, jobs::DART_DEAD_CODE, jobs::PY_WHOLE],
+    ),
     ("design", &[jobs::DESIGN]),
     ("workflows", &[jobs::WORKFLOWS]),
     ("shell", &[jobs::SHELL]),
@@ -2740,6 +2743,7 @@ fn the_lines_of_check_verify_and_format_hold_in_python_and_dart_projects() -> Te
                 jobs::PY_FORMAT,
                 jobs::PY_LINT,
                 jobs::PY_TYPES,
+                jobs::PY_WHOLE,
                 jobs::PY_TEST,
                 jobs::PY_COVERED,
             ][..],
@@ -2778,8 +2782,8 @@ fn the_lines_of_check_verify_and_format_hold_in_python_and_dart_projects() -> Te
             assert!(line.contains(language), "{command}: {line}");
         }
     }
-    // The part that the guide leaves out for a language has no job there, also when its packages change.
-    assert!(guide.contains("JavaScript, TypeScript, Python, Dart, but no dead code of Python."));
+    // The parts that the guide leaves out for a language have no job there, also when its packages change.
+    assert!(!guide.contains("but no "));
     for (kind, lock, excepted) in [
         (
             &python,

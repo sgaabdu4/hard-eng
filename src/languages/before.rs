@@ -31,7 +31,7 @@ pub(crate) struct OldTexts(Mutex<Option<Arc<Texts>>>);
 pub(super) struct Texts {
     pub(super) held: BTreeMap<String, Vec<u8>>,
     /// Each new file that a deleted one became, with the path and the text of that one.
-    moved: BTreeMap<String, (String, Option<String>)>,
+    pub(super) moved: BTreeMap<String, (String, Option<String>)>,
 }
 
 pub(super) fn old_texts(run: &Run<'_>) -> Result<Arc<Texts>, CheckError> {

@@ -63,7 +63,7 @@ fn names<const N: usize>(all: [&str; N]) -> BTreeSet<String> {
 }
 
 const BAD: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
-const GOOD: &str = "def valid(text: str) -> bool:\n    return bool(text)\n";
+const GOOD: &str = "def valid(text: str) -> bool:\n    return bool(text)\n\n\nvalid(\"\")\n";
 
 #[test]
 fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tested {
@@ -89,7 +89,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     let owed = said(&repo, "verify", 0)?;
     assert!(owed.contains("no test ran, because the project has no JavaScript package"));
     assert!(
-        owed.contains("secrets (no-record), py-format (no-record), py-lint (no-record), py-types (no-record), risky-code (no-record) run hard-eng check"),
+        owed.contains("secrets (no-record), py-format (no-record), py-lint (no-record), py-types (no-record), py-whole (no-record), risky-code (no-record) run hard-eng check"),
         "{owed}"
     );
     let heard = said(&repo, "check", 0)?;
@@ -116,7 +116,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
     }
     let owed = said(&repo, "verify", 0)?;
     assert!(
-        owed.contains("\n7 passed here, 0 failed, 0 owed\n"),
+        owed.contains("\n8 passed here, 0 failed, 0 owed\n"),
         "{owed}"
     );
     assert_eq!(
@@ -126,6 +126,7 @@ fn the_rules_judge_a_project_with_no_package_and_each_language_is_named() -> Tes
             "py-format",
             "py-lint",
             "py-types",
+            "py-whole",
             "risky-code",
             "secrets",
             "switch-offs-added"
