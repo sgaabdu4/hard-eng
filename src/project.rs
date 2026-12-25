@@ -284,12 +284,13 @@ impl Project {
                 && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
                 && !name.starts_with("GITHUB_")
                 && !name.starts_with("RUNNER_")
+                && !["BASE_SHA", "COMMAND"].contains(&name)
         };
         let mut seen = BTreeSet::new();
         let mut names = self.prepare_variables.iter();
         if let Some(name) = names.find(|name| !is_name(name) || !seen.insert(*name)) {
             return Err(ProjectError(format!(
-                "prepare_variables holds {name:?}, and each entry is the name of a repository variable, once, such as API_URL: capital letters, digits and _, with no GITHUB_ or RUNNER_ at its start"
+                "prepare_variables holds {name:?}, and each entry is the name of a repository variable, once, such as API_URL: capital letters, digits and _, with no GITHUB_ or RUNNER_ at its start, and not BASE_SHA or COMMAND"
             )));
         }
         Ok(())
