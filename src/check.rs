@@ -20,6 +20,7 @@ use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outc
 use crate::store::{Lookup, Store};
 use crate::supply::Answer;
 use crate::switch_off;
+use crate::test_retries;
 use crate::tools;
 use crate::tsc;
 use crate::verify::owns;
@@ -2186,6 +2187,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
             })
         }
     };
+    let retries = test_retries::added(&context.root, &all.lines);
     let scripts: Vec<&AddedLine> = added
         .iter()
         .copied()
@@ -2195,6 +2197,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .into_iter()
         .chain(ignored)
         .map(found("switch-off"))
+        .chain(retries.iter().copied().map(found("test-retry")))
         .chain(markers.iter().map(found("left-over-conflict-marker")))
         .chain(unknown)
         .collect();
@@ -2215,6 +2218,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .iter()
         .copied()
         .chain(&markers)
+        .chain(retries.iter().copied())
         .map(|line| format!("{}:{}:{}", line.path, line.line, line.text))
         .collect();
     Ok(Job {

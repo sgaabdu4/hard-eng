@@ -218,6 +218,10 @@ const RULES: &[(&str, &str)] = &[
         "this line switches a check off. Remove it and repair what the check reports",
     ),
     (
+        "test-retry",
+        "a failed test starts again, so a fault that shows from time to time passes. Remove the retry and repair the test or the code",
+    ),
+    (
         "test-not-run",
         "no command names or finds this test. Add it to a command that a check runs, or remove it",
     ),
