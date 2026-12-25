@@ -477,6 +477,20 @@ fn a_change_that_takes_the_judge_of_swift_code_away_does_not_pass() -> Tested {
             Some("apple"),
             "apple/Runner/Own.swift",
         ),
+        (
+            "apple-lost-renamed",
+            PACKAGE.to_vec(),
+            "Tests",
+            None,
+            "Sources/Core/two.swift",
+        ),
+        (
+            "apple-moved-renamed",
+            app.clone(),
+            "ios",
+            Some("apple"),
+            "apple/Runner/Own2.swift",
+        ),
     ] {
         let world = World::new(name, &files)?;
         match to {
@@ -516,6 +530,33 @@ fn swift_code_can_go_with_all_that_judges_it() -> Tested {
         "path = AppDelegate.swift;\n",
     )?;
     world.git(&["commit", "-qa", "--amend", "-m", "change"])?;
+    let out = world.verify(Some("skipped"), true)?;
+    assert!(out.status.success(), "{}", said(&out));
+
+    // The file moves to where the project still finds it, or to a package that the app builds.
+    for (to, text) in [
+        (
+            "macos/Runner/Own.swift",
+            "path = ../macos/Runner/Own.swift;\n",
+        ),
+        ("packages/native/ios/Own.swift", "path = MyOwn.swift;\n"),
+    ] {
+        write(&world.root, "ios/Runner.xcodeproj/project.pbxproj", text)?;
+        write(&world.root, to, SCENE)?;
+        world.git(&["add", "-A"])?;
+        world.git(&["commit", "-qa", "--amend", "-m", "change"])?;
+        let out = world.verify(Some("skipped"), true)?;
+        assert!(!said(&out).contains(OWN.0), "{to}: {}", said(&out));
+        assert!(!said(&out).contains("takes away"), "{to}: {}", said(&out));
+        world.git(&["rm", "-q", "-f", to])?;
+    }
+
+    let mut files = app(&[OWN]);
+    files.push(("server/Own.swift", SCENE));
+    let world = World::new("apple-last-other", &files)?;
+    world.git(&["rm", "-rq", "ios"])?;
+    write(&world.root, "server/Own.swift", "// another\n")?;
+    world.commit("change")?;
     let out = world.verify(Some("skipped"), true)?;
     assert!(out.status.success(), "{}", said(&out));
 
@@ -578,6 +619,26 @@ fn code_that_the_build_takes_from_another_folder_asks_for_a_mac() -> Tested {
     ] {
         let (said, output) = world.plan("hard-eng.json", &text)?;
         assert_eq!(output, format!("mac={on_mac}\n"), "{text}: {said}");
+    }
+
+    let world = World::new(
+        "apple-outside-example",
+        &[
+            (
+                "pubspec.yaml",
+                "name: native\nenvironment:\n  sdk: ^3.9.0\n",
+            ),
+            (
+                "example/pubspec.yaml",
+                "name: example\nenvironment:\n  sdk: ^3.9.0\ndependencies:\n  native:\n    path: ../\n",
+            ),
+            ("example/ios/Runner.xcodeproj/project.pbxproj", "one\n"),
+            ("example/ios/Runner/Own.swift", SCENE),
+        ],
+    )?;
+    for path in ["ios/Classes/one.swift", "darwin/Classes/one.swift"] {
+        let (said, output) = world.plan(path, "// another\n")?;
+        assert_eq!(output, "mac=true\n", "{path}: {said}");
     }
 
     let mut files = PACKAGE.to_vec();
@@ -678,6 +739,13 @@ fn a_change_that_switches_a_check_of_swift_code_off_is_refused() -> Tested {
         ),
         ("one.xcscheme", "skipped = \"YES\"\n", true),
         ("two.xcscheme", "skipped = \"NO\"\n", false),
+        (
+            "Tests/CoreTests/f.swift",
+            "XCTExpectFailure(\"later\")\n",
+            true,
+        ),
+        ("ios/Pods/One/g.swift", "throw XCTSkip(\"later\")\n", false),
+        ("two.xctestplan", "\"enabled\" : false,\n", true),
         ("one.xctestplan", "\"skippedTests\" : [\n", true),
     ] {
         write(&world.root, path, text)?;

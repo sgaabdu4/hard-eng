@@ -1388,6 +1388,17 @@ fn a_push_that_starts_in_another_folder_gets_the_hook_of_its_project() -> Tested
         assert!(project.root.join(HOOK).exists(), "{command}");
         fs::remove_file(project.root.join(HOOK))?;
     }
+    for command in [
+        "cd \"$(git rev-parse --show-toplevel)\" && git push",
+        "(cd /tmp && ls); git push",
+        "cd .git && ls && cd - && git push",
+        "git -C \"$PWD\" push",
+        "env -C . git push",
+    ] {
+        project.guard(command)?;
+        assert!(project.root.join(HOOK).exists(), "{command}");
+        fs::remove_file(project.root.join(HOOK))?;
+    }
     Ok(())
 }
 
