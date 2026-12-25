@@ -488,6 +488,7 @@ rules:
               regex: ^[`"'](/[^/]|https?://[^/?#$"'`]+[/?#])
       - patterns:
           - pattern: $START + $REST
+          - pattern-not: $START += $REST
           - metavariable-regex:
               metavariable: $START
               regex: ^(?!["'`][^"'`]*["'`]$)(?!.*://["'`]$)
@@ -498,6 +499,12 @@ rules:
           - metavariable-regex:
               metavariable: $TEXT
               regex: ^`\$\{[^}]*\}(?!://)
+          - pattern-not-inside: |
+              const $START = "https://";
+              ...
+          - pattern-not-inside: |
+              const $START = "http://";
+              ...
           - focus-metavariable: $REST
       - patterns:
           - pattern: "`...${$START}...${$REST}...`"

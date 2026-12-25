@@ -778,7 +778,6 @@ pub(super) fn judge(
             ..Removed::default()
         });
     }
-    let again = failing.len();
     // A test that fails now and then fails by chance, so it has to fail twice.
     head = match start("removed-failing", &changed.root, &failing)? {
         Ok(said) => said,
@@ -852,18 +851,20 @@ pub(super) fn judge(
         told
     };
     let all = tell(&failing, &ran);
-    if all.findings.is_empty() || again == 1 || failing.len() > ALONE {
+    if all.findings.is_empty() || failing.len() > ALONE {
         return Ok(all);
     }
     // The lines of all together do not say which test ran them, so each one that is held back runs alone.
     let mut told = Removed::default();
     for case in &failing {
         let case = std::slice::from_ref(case);
-        let ran = match start("removed-alone", &changed.root, case)? {
-            Ok(said) => said.lines,
+        let said = match start("removed-alone", &changed.root, case)? {
+            Ok(said) => said,
             Err(_) => return Ok(all),
         };
-        told.join(tell(case, &ran));
+        if case.iter().any(|case| is_broken(&said, case)) {
+            told.join(tell(case, &said.lines));
+        }
     }
     Ok(told)
 }

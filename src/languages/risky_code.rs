@@ -1,3 +1,4 @@
+use super::python_code::has_test;
 use super::{Files, NAMED, Run, Told, Tools, agrees, report, text_of};
 use crate::git;
 use crate::report::Location;
@@ -115,17 +116,18 @@ fn ending(path: &str) -> &str {
 }
 
 /// Made-up faults are the work of a test.
-fn is_test(path: &str) -> bool {
+fn is_test(root: &Path, path: &str) -> bool {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
     is_test_file(path)
-        || ["conftest.py", "tests.py"].contains(&name)
+        || name == "conftest.py"
+        || name == "tests.py" && has_test(root, path)
         || name.starts_with("test_")
         || name.ends_with("_test.py")
         || folders.split('/').any(|one| TEST_FOLDERS.contains(&one))
 }
 
 pub(super) fn is_judged(root: &Path, path: &str) -> bool {
-    !is_test(path) && GROUPS.iter().any(|group| (group.has)(root, path))
+    !is_test(root, path) && GROUPS.iter().any(|group| (group.has)(root, path))
 }
 
 #[derive(Deserialize)]
@@ -416,9 +418,14 @@ fn names_no_secret(code: &str) -> bool {
         SECRETS.iter().any(|word| {
             text.match_indices(word).any(|(at, _)| {
                 let after = text.get(at + word.len()..).unwrap_or_default();
-                let owner = after
-                    .strip_prefix(" for %s")
-                    .or(after.strip_prefix(" of %s"));
+                // Whose it is: "password for user %s is %s".
+                let is_owner = |words: &str| {
+                    [" for ", " of "].iter().any(|one| words.starts_with(one))
+                        && words.split_whitespace().count() < 4
+                };
+                let owner = after.split_once("%s");
+                let owner = owner.filter(|(words, _)| is_owner(words));
+                let owner = owner.map(|(_, rest)| rest);
                 let value = owner.unwrap_or(after);
                 let value = value.strip_prefix(" is ").unwrap_or(value);
                 let next = value.trim_start_matches([' ', ':', '=', '\'', '"', '(', '[']);
