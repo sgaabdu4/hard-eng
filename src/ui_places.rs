@@ -6,6 +6,7 @@ use crate::git;
 use crate::project::{Project, Screens};
 use crate::report::Location;
 use crate::rules::{Context, Engine};
+use crate::ui_loading;
 use crate::work::CheckError;
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,13 +39,9 @@ const SHARED: [&str; 6] = [
 const SCREENS: [&str; 7] = [
     "screens", "screen", "pages", "page", "routes", "views", "features",
 ];
+const SETTINGS: [&str; 2] = ["tailwind.config.*", "*/tailwind.config.*"];
 const COLOURS: &str = "ui-typed-values";
 const LOADING: &str = "ui-loading-states";
-const SKELETON: [&str; 3] = ["keleton", "himmer", "animate-pulse"];
-/// How many parts deep a loading view is followed.
-const DEPTH: u8 = 2;
-/// How far below its condition a loading view can start.
-const REACH: usize = 3;
 
 /// The screen folders of a project, without the files that only a finding needs.
 #[derive(Default)]
@@ -80,6 +77,7 @@ impl Places {
         Context {
             ui: draws(path, text) || under(&self.0.pages, path) || under(&self.0.library, path),
             library,
+            pdf_part: ending(path) == "dart" && prints(text),
             ..Context::default()
         }
     }
@@ -99,6 +97,29 @@ fn draws(path: &str, text: &str) -> bool {
             .any(|name| text.contains(&format!("import {name}"))),
         _ => false,
     }
+}
+
+/// A Dart file that draws a printed page.
+fn prints(text: &str) -> bool {
+    text.lines().any(|line| {
+        let named = line
+            .trim_start()
+            .strip_prefix("import")
+            .map(str::trim_start);
+        named.is_some_and(|name| {
+            let name = name.trim_start_matches(['"', '\'']);
+            name.starts_with("package:pdf/") || name.starts_with("package:printing/")
+        })
+    })
+}
+
+/// Mail and drawn pictures cannot read the tokens of the project, so they hold copies of them.
+fn holds_copies(text: &str) -> bool {
+    ["@react-email/", "mjml", "next/og", "@vercel/og"]
+        .iter()
+        .any(|name| {
+            text.contains(&format!("from \"{name}")) || text.contains(&format!("from '{name}"))
+        })
 }
 
 /// What other files of the project say about a finding, read when the first finding asks for it.
@@ -129,7 +150,10 @@ impl Beyond {
         let has = |rule: &str| found.iter().any(|it| it.rule.as_deref() == Some(rule));
         let is_script = parts::script(path).is_some();
         let typed = if is_script && has(COLOURS) {
-            let known = with_tokens(text, self.colours()?);
+            let mut known = with_tokens(text, self.colours()?);
+            if holds_copies(text) {
+                known = without_copies(&known, &self.values()?);
+            }
             let scan = engine
                 .scan_with_context([(path, known.as_str(), places.context(path, text))])
                 .map_err(CheckError)?;
@@ -144,18 +168,35 @@ impl Beyond {
         } else {
             None
         };
+        let has_view = ui_loading::can_wait(path, text)
+            && engine.reads(LOADING, path, places.context(path, text));
+        let waiting = if has_view {
+            let of_rule = found
+                .iter()
+                .filter(|it| it.rule.as_deref() == Some(LOADING));
+            let lines = of_rule.filter_map(|it| it.line).collect();
+            Some(ui_loading::lines(self, path, text, lines)?)
+        } else {
+            None
+        };
         let mut kept = Vec::new();
         for place in found {
             let line = place.line.unwrap_or(1);
             let is_free = match place.rule.as_deref() {
                 Some(COLOURS) => typed.as_ref().is_some_and(|lines| !lines.contains(&line)),
-                Some(LOADING) if is_script => self.shows_shapes(text, line)?,
+                Some(LOADING) if waiting.is_some() => true,
                 _ => false,
             };
             if !is_free {
                 kept.push(place);
             }
         }
+        kept.extend(waiting.into_iter().flatten().map(|line| Location {
+            file: path.to_owned(),
+            line: Some(line),
+            rule: Some(LOADING.to_owned()),
+            message: None,
+        }));
         Ok(kept)
     }
 
@@ -173,66 +214,29 @@ impl Beyond {
         for file in git::files_now_holding(&self.root, "--color-", &styles)? {
             names.extend(theme_colours(&self.read(&file)));
         }
-        let settings = ["tailwind.config.*", "*/tailwind.config.*"];
-        for file in git::files_now_holding(&self.root, "colors", &settings)? {
+        for file in git::files_now_holding(&self.root, "colors", &SETTINGS)? {
             names.extend(config_colours(&file, &self.read(&file)));
         }
         Ok(self.colours.get_or_init(|| names))
     }
 
-    /// Whether the view of a loading branch draws a skeleton in a part of this file or of another one,
-    /// or its condition also holds when nothing loads.
-    fn shows_shapes(&self, text: &str, line: u32) -> Result<bool, CheckError> {
-        let at = usize::try_from(line).unwrap_or(1).saturating_sub(1);
-        let lines: Vec<&str> = text.lines().skip(at).take(REACH).collect();
-        if lines
-            .first()
-            .is_some_and(|first| is_mixed(first) || is_loaded(first))
-        {
-            return Ok(true);
+    /// The colours and the lengths that the token files define.
+    fn values(&self) -> Result<BTreeSet<String>, CheckError> {
+        let mut found = BTreeSet::new();
+        for file in git::files_now_holding(&self.root, "--", &["*.css", "*.scss", "*.less"])? {
+            let text = self.read(&file);
+            let named = text.split("--").skip(1);
+            let set = named.filter_map(|rest| rest.split_once(':')?.1.split([';', '}']).next());
+            found.extend(set.flat_map(values));
         }
-        let branch = lines.join("\n");
-        if draws_nothing(&branch) {
-            let body = declaration_at(text, at).unwrap_or(text);
-            return Ok(!["</", "/>"].iter().any(|tag| body.contains(tag)));
+        for file in git::files_now_holding(&self.root, "theme", &SETTINGS)? {
+            found.extend(values(&self.read(&file)));
         }
-        let Some((_, name)) = first_part(&branch) else {
-            return Ok(false);
-        };
-        // The rule itself knows a skeleton by the name of its part, so such a finding has another cause.
-        Ok(!has_shapes(name) && self.draws_shapes(text, name, DEPTH)?)
-    }
-
-    fn draws_shapes(&self, text: &str, name: &str, depth: u8) -> Result<bool, CheckError> {
-        if has_shapes(name) {
-            return Ok(true);
-        }
-        let mut texts = vec![text.to_owned()];
-        if body_of(text, name).is_none() {
-            texts = self.declaring(name)?;
-        }
-        for text in &texts {
-            let Some(body) = body_of(text, name) else {
-                continue;
-            };
-            if has_shapes(body) {
-                return Ok(true);
-            }
-            if depth > 1 {
-                let mut rest = body;
-                while let Some((before, inner)) = first_part(rest) {
-                    if self.draws_shapes(text, inner, depth - 1)? {
-                        return Ok(true);
-                    }
-                    rest = rest.get(before.len() + 1..).unwrap_or_default();
-                }
-            }
-        }
-        Ok(false)
+        Ok(found)
     }
 
     /// The text of each script that declares a part of this name.
-    fn declaring(&self, name: &str) -> Result<Vec<String>, CheckError> {
+    pub(crate) fn declaring(&self, name: &str) -> Result<Vec<String>, CheckError> {
         if let Some(known) = self.declared.borrow().get(name) {
             return Ok(known.clone());
         }
@@ -248,63 +252,12 @@ impl Beyond {
     }
 }
 
-fn has_shapes(text: &str) -> bool {
-    SKELETON.iter().any(|word| text.contains(word))
-}
-
-fn is_name(c: char) -> bool {
+pub(crate) fn is_name(c: char) -> bool {
     c.is_ascii_alphanumeric() || matches!(c, '_' | '$')
 }
 
-/// An `||` with a side that is neither a loading test nor a test for no data.
-fn is_mixed(line: &str) -> bool {
-    let condition = line.split(" ? ").next().unwrap_or(line);
-    let sides: Vec<&str> = condition.split("||").collect();
-    let is_waiting = |side: &&str| {
-        ["oading", "ending", "null", "undefined"]
-            .iter()
-            .any(|word| side.contains(word))
-            || side.contains('!')
-    };
-    sides.len() > 1 && !sides.iter().all(is_waiting)
-}
-
-/// The first part that JSX text draws, with the text before its tag.
-fn first_part(text: &str) -> Option<(&str, &str)> {
-    text.match_indices('<').find_map(|(at, _)| {
-        let rest = text.get(at + 1..)?;
-        let name = rest.split(|c| !is_name(c)).next()?;
-        let is_part = name.starts_with(|c: char| c.is_ascii_uppercase());
-        (is_part && !matches!(name, "Suspense" | "React" | "Fragment"))
-            .then(|| Some((text.get(..at)?, name)))?
-    })
-}
-
-/// `if (!isLoading)` starts the branch that shows what has arrived.
-fn is_loaded(line: &str) -> bool {
-    line.trim_start()
-        .strip_prefix("if (!")
-        .and_then(|rest| rest.split_once(')'))
-        .is_some_and(|(name, _)| name.chars().all(|c| is_name(c) || c == '.'))
-}
-
-/// The branch gives `null` or the like back in the place of a view.
-fn draws_nothing(branch: &str) -> bool {
-    let starts = ["return", " ? ", "fallback={"];
-    let views = starts
-        .iter()
-        .filter_map(|start| Some((branch.find(start)?, start.len())));
-    let view = views.min().and_then(|(at, len)| branch.get(at + len..));
-    view.is_some_and(|view| {
-        let view = view.trim_start_matches(|c: char| c.is_whitespace() || c == '(');
-        ["null", "false", "undefined"]
-            .iter()
-            .any(|word| view.starts_with(word))
-    })
-}
-
-/// Each declaration at the start of a line, with its first line and its text up to the next one.
-fn declarations(text: &str) -> Vec<(String, usize, &str)> {
+/// Each declaration at the start of a line, with its text up to the next one.
+fn declarations(text: &str) -> Vec<(String, &str)> {
     let declares = |line: &str| {
         let mut words = line.split(|c| !is_name(c)).filter(|word| !word.is_empty());
         words
@@ -315,30 +268,25 @@ fn declarations(text: &str) -> Vec<(String, usize, &str)> {
     };
     let mut starts = Vec::new();
     let mut at = 0;
-    for (number, line) in text.split_inclusive('\n').enumerate() {
+    for line in text.split_inclusive('\n') {
         if !line.starts_with([' ', '\t'])
             && let Some(name) = declares(line)
         {
-            starts.push((name, number, at));
+            starts.push((name, at));
         }
         at += line.len();
     }
-    let ends: Vec<usize> = starts.iter().skip(1).map(|one| one.2).chain([at]).collect();
+    let ends: Vec<usize> = starts.iter().skip(1).map(|one| one.1).chain([at]).collect();
     starts
         .into_iter()
         .zip(ends)
-        .filter_map(|((name, number, from), end)| Some((name, number, text.get(from..end)?)))
+        .filter_map(|((name, from), end)| Some((name, text.get(from..end)?)))
         .collect()
 }
 
-fn declaration_at(text: &str, line: usize) -> Option<&str> {
-    let mut all = declarations(text).into_iter().rev();
-    all.find(|one| one.1 <= line).map(|one| one.2)
-}
-
-fn body_of<'t>(text: &'t str, name: &str) -> Option<&'t str> {
+pub(crate) fn body_of<'t>(text: &'t str, name: &str) -> Option<&'t str> {
     let mut all = declarations(text).into_iter();
-    all.find(|one| one.0 == name).map(|one| one.2)
+    all.find(|one| one.0 == name).map(|one| one.1)
 }
 
 /// `gray-700` of `--color-gray-700: #334455;`.
@@ -408,4 +356,47 @@ fn with_tokens(text: &str, colours: &BTreeSet<String>) -> String {
         }
     }
     known
+}
+
+fn is_part_of_value(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '#' | '.')
+}
+
+/// `aabbcc` of `#ABC`, and `24px` of `1.5rem`.
+fn value(word: &str) -> Option<String> {
+    let word = word.to_ascii_lowercase();
+    if let Some(digits) = word.strip_prefix('#') {
+        let is_colour =
+            matches!(digits.len(), 3 | 4 | 6 | 8) && digits.chars().all(|c| c.is_ascii_hexdigit());
+        let times = if digits.len() < 5 { 2 } else { 1 };
+        let whole = digits.chars().flat_map(|c| std::iter::repeat_n(c, times));
+        return is_colour.then(|| whole.collect());
+    }
+    let (number, times) = match word.strip_suffix("rem") {
+        Some(number) => (number, 16.0),
+        None => (word.strip_suffix("px")?, 1.0),
+    };
+    let length = number.parse::<f64>().ok()? * times;
+    (length > 0.0).then(|| format!("{length}px"))
+}
+
+fn values(text: &str) -> Vec<String> {
+    let words = text.split(|c| !is_part_of_value(c));
+    words.filter_map(value).collect()
+}
+
+/// The text with a `0` in the place of each value that a token holds too.
+fn without_copies(text: &str, known: &BTreeSet<String>) -> String {
+    let mut plain = String::with_capacity(text.len());
+    for part in text.split_inclusive(|c| !is_part_of_value(c)) {
+        let word = part.trim_end_matches(|c| !is_part_of_value(c));
+        match value(word) {
+            Some(value) if known.contains(&value) => {
+                plain.push('0');
+                plain.push_str(part.get(word.len()..).unwrap_or_default());
+            }
+            _ => plain.push_str(part),
+        }
+    }
+    plain
 }

@@ -218,6 +218,7 @@ mod tidy_work;
 pub mod tool_output;
 pub mod tools;
 pub mod tsc;
+mod ui_loading;
 mod ui_places;
 mod unjudged;
 mod unlisted;
