@@ -8,7 +8,7 @@ use crate::record::{Outcome, Record};
 use crate::store::{self, Store};
 use crate::tools::{data_dir_from_env, sha256_hex};
 use crate::unjudged;
-use crate::work::{self, KEPT_ENV};
+use crate::work::{self, Branch, KEPT_ENV};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -271,6 +271,12 @@ impl Subject<'_> {
             (kept, list, dart, passed),
         );
         Some(sha256_hex(format!("{parts:?}").as_bytes()))
+    }
+
+    /// The whole branch from this base commit, of which this check judges a later part.
+    pub(super) fn branch(&self, whole: &str) -> Option<Branch> {
+        let records = work::own_records(&data_dir_from_env().ok()?, self.root).join(self.tree);
+        Some(Branch::find(self.root, records, whole))
     }
 
     /// The names of the jobs that no turn end starts and that have no passed record for these files, for this base or the whole branch, and the line for the person.

@@ -2184,6 +2184,114 @@ fn a_run_whose_results_count_for_nothing_gives_the_push_none() -> Fine {
     Ok(())
 }
 
+impl Project {
+    /// What the hook answers to one event of a session of Claude Code.
+    fn event(&self, name: &str) -> Result<String, Box<dyn Error>> {
+        let input = serde_json::json!({
+            "session_id": "later",
+            "transcript_path": "/transcripts/abc123.jsonl",
+            "cwd": self.root,
+            "permission_mode": "default",
+            "hook_event_name": name,
+            "source": "startup",
+            "stop_hook_active": false,
+            "last_assistant_message": "Done.",
+            "background_tasks": [],
+            "session_crons": [],
+        });
+        let out = self.push_with(&["hook"], &input.to_string())?;
+        has(&out, true, &[]);
+        Ok(said(&out))
+    }
+
+    fn base_of(&self, job: &str) -> Result<String, Box<dyn Error>> {
+        let tree = git(&self.root, &["rev-parse", "HEAD^{tree}"])?;
+        let file = self.records.join(tree).join(format!("{job}.json"));
+        let record = hard_eng::record::Record::from_json(&fs::read_to_string(file)?)?;
+        Ok(record.subject.base)
+    }
+}
+
+const BODY: &str = "packages/shared/src/money.ts";
+
+/// A branch with a commit from before the session and one of the session. Gives the commit at which the session started.
+fn with_older_work(name: &str) -> Result<(Project, String), Box<dyn Error>> {
+    let (project, _) = workspace(name)?;
+    has(&project.install()?, true, &[]);
+    project.compiled_rules()?;
+    project.commit_all("set up")?;
+    change_with_a_marking_test(&project)?;
+    let start = project.head()?;
+    project.event("SessionStart")?;
+    project.edit(BODY, |money| {
+        money.replace("return -value;", "return value * -1;")
+    })?;
+    project.commit_all("of the session")?;
+    Ok((project, start))
+}
+
+#[test]
+fn a_turn_end_that_judges_only_its_session_keeps_the_pass_of_the_whole_branch() -> Fine {
+    let (mut project, start) = with_older_work("push-after-turn-end")?;
+    let whole = project.base.clone();
+    let path = program_on_path()?;
+    let words = ["push", "origin", "feature"];
+    project.check_in_the_shell_that_pushes("check")?;
+    project.check_in_the_shell_that_pushes("verify")?;
+
+    let told = project.event("Stop")?;
+    assert!(told.contains("judged only what changed since"), "{told}");
+    assert!(!told.contains("Still owed"), "{told}");
+    assert_eq!(project.base_of("js-types")?, whole);
+    let pushed = project.git_push(&words, &path)?;
+    has(&pushed, true, &["hard-eng push: feature: pass"]);
+    assert_eq!(project.remote_branch("feature")?, project.head()?);
+    assert_eq!(project.event("Stop")?, "", "the same files");
+
+    project.0.base = start;
+    has(&project.run("verify")?, true, &["0 failed, 0 owed"]);
+    Ok(())
+}
+
+#[test]
+fn a_fault_at_a_turn_end_takes_the_pass_of_the_whole_branch_away() -> Fine {
+    let (project, start) = with_older_work("push-after-fault")?;
+    let path = program_on_path()?;
+    let push = || project.git_push(&["push", "origin", "feature"], &path);
+    project.check_in_the_shell_that_pushes("check")?;
+    project.check_in_the_shell_that_pushes("verify")?;
+
+    let types = project.root.join("node_modules/@types");
+    let kept = project.root.with_file_name("kept");
+    fs::rename(&types, &kept)?;
+    let blocked = project.event("Stop")?;
+    assert!(blocked.contains("\"decision\":\"block\""), "{blocked}");
+    assert_eq!(project.base_of("js-types")?, start);
+    has(
+        &push()?,
+        false,
+        &["0 failed, 1 owed: js-types (other-base)"],
+    );
+    fs::rename(&kept, &types)?;
+    let passed = project.event("Stop")?;
+    assert!(!passed.contains("\"decision\""), "{passed}");
+    has(
+        &push()?,
+        false,
+        &["0 failed, 1 owed: js-types (other-base)"],
+    );
+    project.check_in_the_shell_that_pushes("check")?;
+
+    project.append(BODY, "\nexport const   dirty = 1;\n")?;
+    project.commit_all("a fault")?;
+    assert!(project.event("Stop")?.contains("money.ts format"));
+    has(&push()?, false, &["js-format (other-base)"]);
+    has(&project.run("check")?, false, &["money.ts format"]);
+    has(&push()?, false, &[" failed: js-format"]);
+    assert_eq!(project.remote_branch("feature")?, "");
+    Ok(())
+}
+
 /// `main` names `develop` as the base branch, and `develop` holds a key that `main` does not.
 fn working_on_develop(name: &str, field: &str) -> Result<Project, Box<dyn Error>> {
     let mut project = plain(name)?;
