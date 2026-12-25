@@ -14,6 +14,7 @@ mod staging;
 mod values;
 mod wait;
 
+pub(crate) use live::writes as writes_rows;
 use live::{Ask, Live};
 pub use live::{Packed, Script};
 use options::{Argument, Form};
@@ -63,6 +64,8 @@ pub struct Place<'p> {
     pub has: &'p dyn Fn(&str, &str) -> bool,
     /// Why a script is not the one of the base branch.
     pub unmerged: &'p dyn Fn(Option<&str>, &Script) -> Option<String>,
+    /// Why a merged script has no trial, with the names of the base branches.
+    pub untried: &'p dyn Fn(&[String], &Script) -> Option<String>,
 }
 
 /// The first refusal of a shell command.
@@ -175,6 +178,7 @@ pub(crate) fn refusal_in(command: &str, place: &Place, cwd: Option<&Path>) -> Op
             let mut each = bases.iter();
             each.find_map(|base| (place.unmerged)(Some(base), script))
         },
+        untried: &|script| (place.untried)(&base(), script),
     };
     if let Some(refusal) = live.refusal(&ask)
         && (place.is_project)()

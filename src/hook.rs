@@ -10,6 +10,7 @@ use crate::git::{self, GitError};
 use crate::guard;
 use crate::install::{self, PushHookGap, START};
 use crate::live_data;
+use crate::live_run;
 use crate::project::Project;
 use crate::push::{self, RemoteHead};
 use crate::question_card;
@@ -115,6 +116,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 packaged: &|wanted| live_data::packaged(&event.cwd, wanted),
                 has: &|folder, name| live_data::is_live(&event.cwd.join(folder), name, &bases),
                 unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
+                untried: &|bases, script| live_run::untried(&event.cwd, bases, script),
             };
             guard::refusal_in(command, &place, Some(&event.cwd))
                 .or_else(|| {

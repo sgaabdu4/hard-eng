@@ -49,7 +49,46 @@ fn project(name: &str) -> Result<PathBuf, Box<dyn Error>> {
     git(&root, &["update-ref", base, "HEAD"])?;
     support::write(&root, ".env.production", "URL=x\n")?;
     support::write(&root, "local/own.ts", "export {};\n")?;
+    tried(&root)?;
     Ok(root)
+}
+
+fn live(root: &Path, words: &[&str]) -> Result<(Option<i32>, String), Box<dyn Error>> {
+    let mut child = command::program()?;
+    let out = child.arg("live").args(words).current_dir(root).output()?;
+    let text = [out.stdout, out.stderr].concat();
+    Ok((out.status.code(), String::from_utf8(text)?))
+}
+
+/// Stores a trial for each script that the project has now, so that only the merge is judged.
+fn tried(root: &Path) -> Tested {
+    let backup = scratch::scratch("live-backup")?.join("rows.json");
+    std::fs::write(&backup, "[]\n")?;
+    let backup = backup.to_str().ok_or("path")?;
+    for script in [
+        "scripts/fix.ts",
+        "scripts/fix.js",
+        "scripts/fix.py",
+        "scripts/sitemap.mjs",
+        "packages/api/scripts/fix.ts",
+        "bun test",
+    ] {
+        if script == "bun test" || root.join(script).is_file() {
+            let (code, text) = live(root, &["--script", script, "--reads"])?;
+            assert_eq!(code, Some(0), "{text}");
+        }
+    }
+    let words = [
+        "--script",
+        "scripts/fix.sql",
+        "--rows",
+        "1",
+        "--backup",
+        backup,
+    ];
+    let (code, text) = live(root, &words)?;
+    assert_eq!(code, Some(0), "{text}");
+    Ok(())
 }
 
 fn reason(command: &str, cwd: &Path) -> Result<Option<String>, Box<dyn Error>> {
@@ -321,6 +360,7 @@ fn workspace(name: &str) -> Result<PathBuf, Box<dyn Error>> {
         &["update-ref", "refs/remotes/origin/develop", "HEAD"],
     )?;
     support::write(&root, "config/.env.production", "URL=x\n")?;
+    tried(&root)?;
     Ok(root)
 }
 
@@ -374,6 +414,7 @@ fn with_scripts(name: &str, scripts: &str) -> Result<PathBuf, Box<dyn Error>> {
         &root,
         &["update-ref", "refs/remotes/origin/develop", "HEAD"],
     )?;
+    tried(&root)?;
     Ok(root)
 }
 
@@ -629,4 +670,140 @@ fn a_production_file_that_the_base_holds_gives_bun_no_live_values() -> Tested {
     git(&root, &["checkout", "-q", "--", ".env.production"])?;
     support::write(&root, ".env.production.local", "URL=y\n")?;
     judge(&root, &runs, Some("`.env.production.local`"))
+}
+
+/// A project whose merged script no trial covers yet: its text is new.
+fn untried(name: &str) -> Result<PathBuf, Box<dyn Error>> {
+    let root = project(name)?;
+    merge(&root, "scripts/fix.ts", "export const now = 1;\n")?;
+    Ok(root)
+}
+
+fn merge(root: &Path, file: &str, text: &str) -> Tested {
+    support::write(root, file, text)?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "work"])?;
+    git(root, &["update-ref", "refs/remotes/origin/develop", "HEAD"])
+}
+
+const RUN: &str = "node --env-file=.env.production scripts/fix.ts";
+const PACKED: &str = "npm run fix-live";
+
+#[test]
+fn a_merged_script_needs_a_trial_and_a_backup_that_is_there() -> Tested {
+    let root = untried("live-trial")?;
+    judge(&root, &[RUN, PACKED], Some("changed after its trial"))?;
+    let backup = scratch::scratch("live-trial-rows")?.join("rows.json");
+    let named = backup.to_str().ok_or("path")?;
+    let words = [
+        "--script",
+        "scripts/fix.ts",
+        "--rows",
+        "12",
+        "--backup",
+        named,
+    ];
+    let (code, text) = live(&root, &words)?;
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("is not there or is empty"), "{text}");
+    std::fs::write(&backup, "")?;
+    assert_eq!(live(&root, &words)?.0, Some(1));
+    std::fs::write(&backup, "[{\"id\": 1}]\n")?;
+    let (code, text) = live(&root, &words)?;
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("a trial of 12 rows"), "{text}");
+    judge(&root, &[RUN, PACKED], None)?;
+    std::fs::write(&backup, "[]\n")?;
+    judge(&root, &[RUN, PACKED], Some("is gone or has another size"))?;
+    std::fs::remove_file(&backup)?;
+    judge(&root, &[RUN], Some("--backup <file>`"))
+}
+
+#[test]
+fn a_script_with_no_trial_gets_production_values_only_for_its_dry_run() -> Tested {
+    let root = project("live-dry")?;
+    merge(&root, "scripts/new.ts", "export {};\n")?;
+    let run = "node --env-file=.env.production scripts/new.ts";
+    let told = "no trial of `scripts/new.ts` is stored";
+    let dry = format!("{run} --dry-run");
+    judge(&root, &[run], Some(told))?;
+    judge(&root, &[&dry], None)?;
+    judge(&root, &[&format!("{dry}; {run}")], Some(told))?;
+    // From a folder below, the script is named from there or from the top.
+    for (folder, script) in [("scripts", "new.ts"), ("scripts", "scripts/new.ts")] {
+        let words = ["--script", script, "--reads"];
+        let (code, text) = live(&root.join(folder), &words)?;
+        assert_eq!(code, Some(0), "{text}");
+        assert!(text.contains("`scripts/new.ts`"), "{text}");
+    }
+    judge(&root, &[run], None)
+}
+
+#[test]
+fn a_file_of_statements_that_changes_rows_is_no_reading_script() -> Tested {
+    let root = project("live-statement-kind")?;
+    let (code, text) = live(&root, &["--script", "scripts/fix.sql", "--reads"])?;
+    assert_eq!(code, Some(1), "{text}");
+    merge(&root, "scripts/look.sql", "select id from a;\n")?;
+    let run = "source .env.production && psql \"$URL\" -f scripts/look.sql";
+    judge(&root, &[run], Some("no trial"))?;
+    let (code, text) = live(&root, &["--script", "scripts/look.sql", "--reads"])?;
+    assert_eq!(code, Some(0), "{text}");
+    judge(&root, &[run], None)
+}
+
+#[test]
+fn a_program_that_migrates_a_database_is_judged_as_a_script() -> Tested {
+    let root = project("live-migrate")?;
+    let runs = [
+        "npx dotenv -e .env.production -- prisma migrate deploy",
+        "npx dotenv -e .env.production -- npx prisma db push",
+        "npx dotenv -e .env.production -- prisma migrate dev",
+        "source .env.production && bunx prisma db execute --file a.sql",
+    ];
+    judge(&root, &runs, Some("no trial of `prisma` is stored"))?;
+    let free = [
+        "npx dotenv -e .env.production -- prisma generate",
+        "npx dotenv -e .env.local -- prisma migrate deploy",
+        "npx prisma migrate deploy",
+    ];
+    judge(&root, &free, None)?;
+    let (code, text) = live(&root, &["--script", "prisma", "--reads"])?;
+    assert_eq!(code, Some(0), "{text}");
+    judge(&root, &runs, None)?;
+    support::write(&root, "scripts/fix.ts", "export const a = 1;\n")?;
+    judge(&root, &runs, Some("not committed"))
+}
+
+#[test]
+fn an_older_version_of_a_merged_script_does_not_run() -> Tested {
+    let root = project("live-behind")?;
+    merge(&root, "scripts/fix.ts", "export const now = 1;\n")?;
+    git(&root, &["checkout", "-q", "--detach", "HEAD^"])?;
+    judge(&root, &[RUN], Some("is an older version"))
+}
+
+#[test]
+fn a_wrong_live_command_line_is_refused_with_its_usage() -> Tested {
+    let root = project("live-words")?;
+    for words in [
+        &["--script", "scripts/fix.ts"][..],
+        &[
+            "--script",
+            "scripts/fix.ts",
+            "--rows",
+            "many",
+            "--backup",
+            "a",
+        ],
+        &["--script", "", "--reads"],
+        &["--reads"],
+    ] {
+        let (code, text) = live(&root, words)?;
+        assert_eq!(code, Some(2), "{words:?} {text}");
+        assert!(text.contains("usage: hard-eng live --script"), "{text}");
+    }
+    let (code, text) = live(&root, &["--script", "scripts/none.ts", "--reads"])?;
+    assert_eq!(code, Some(1), "{text}");
+    Ok(())
 }

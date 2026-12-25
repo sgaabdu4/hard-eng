@@ -91,6 +91,10 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
             ("service", "runs one criterion against the real service"),
             ("eval", "judges the record of an AI feature"),
             ("rows", "compares rows of live data before and after"),
+            (
+                "live",
+                "stores the trial and the backup of a script for live data",
+            ),
             ("versions", "which versions are behind, and moves them"),
             ("version-only", "says if a change only moves versions"),
             (

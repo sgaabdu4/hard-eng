@@ -44,6 +44,8 @@ What asks the host needs GITHUB_TOKEN; with `--gitlab <url>`, for decide and mer
 
 Live data:
 - `hard-eng rows --ids <file> --before <file> [--after <file>]`: names rows outside the list that a data change touched.
+- `hard-eng live --script <path> --rows <count> --backup <file>`: stores the trial and backup of a script for live data.
+- `hard-eng live --script <path> --reads`: stores that it only reads.
 
 The project:
 - `hard-eng install`: writes the AGENTS.md block and the hooks.
