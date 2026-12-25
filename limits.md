@@ -346,6 +346,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - An entry that a change adds for an app that the base already has is not tried before a page of that app changes. The base app gets the same words then. So a command that starts the app lands first, and the entry that names it after it.
 - The turn end does not ask for the job `screens`, because both apps start from commits and a turn can end with edits.
 - `verify` compares the pages with the browser that it finds. A stored pass does not void when only that browser changes.
+- A pinned browser in the cache of the tools comes before a Chrome of the machine. Where machines of your own share that cache and AppArmor stops the pinned one on one of them, its screen check does not start there. The text of the stop names the step.
 - Projects keep their own Playwright tests. `screen` uses only agent-browser, and no command turns a Playwright test into one of agent-browser.
 - A step that moves to another path ends the measure of its state, so the measures of a view change below see only views that keep the path, such as tabs and `#/` routes, or steps that come back.
 - A header or navigation that changes its own size is not told as moved. A menu under the main content that is not fixed or sticky goes where the content ends, so it is not compared. A bar that is back where it stood before the check scrolled is not told as moved. A change of the page width is read from the scroll bar that one view has and the other has not, at 1024 px and up, because the browser hides scroll bars.
