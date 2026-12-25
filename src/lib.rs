@@ -48,6 +48,7 @@ pub mod dart_format;
 mod dart_jobs;
 mod dart_layers;
 pub mod dart_lints;
+mod dart_names;
 pub mod dart_test;
 mod dead_code;
 pub mod debt;
