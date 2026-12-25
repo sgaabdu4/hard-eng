@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const MOST_FILES: usize = 3;
-pub(crate) const MOST_LINES: usize = 20;
+const MOST_LINES: usize = 20;
 /// A file of another kind, such as settings, a lock file or a script, always gets a review.
 const SOURCES: &str = "c cc cjs cpp cs css dart go h html java js jsx kt less md mjs php py rb rs scss \
     svelte swift ts tsx vue";
@@ -263,7 +263,7 @@ pub fn is_documents(edits: &[Edit], parts: &Parts) -> bool {
     !edits.is_empty() && edits.iter().all(|edit| is_document(edit, parts))
 }
 
-pub(crate) fn is_guarded(edit: &Edit, parts: &Parts) -> bool {
+fn is_guarded(edit: &Edit, parts: &Parts) -> bool {
     is_protected(&edit.path) || parts.takes_in(&edit.path)
 }
 
@@ -275,9 +275,11 @@ fn needs_plan_alone(edit: &Edit, parts: &Parts) -> bool {
     let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
     let mut folders = folder.split('/');
     let has_folder = folders.any(|one| one.starts_with('.') || holds(PLANNED_FOLDERS, one));
+    let is_supabase = folder == "supabase" || folder.ends_with("/supabase");
     let is_requirements = name.starts_with("requirements") && kind == "txt";
     has_folder
         || is_requirements
+        || is_supabase && matches!(name, "config.toml" | "config.jsonc")
         || matches!(kind, "sql" | "lock" | "lockb")
         || holds(PLANNED_NAMES, name)
         || kind == "md" && is_protected(&edit.path)

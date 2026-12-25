@@ -15,6 +15,7 @@ use crate::reformatted::Reformatted;
 use crate::report::{self, Location, Outcome};
 use crate::screen_job::{self, Look};
 use crate::store::{Lookup, Output, Store};
+use crate::stored_proof;
 use crate::test_rules;
 use crate::work::{
     self, INSTALL_STEPS, Job, Stamp, describe, has_modules_folder, identity, io, write_record,
@@ -431,6 +432,22 @@ pub fn run(options: &Options) -> Result<Summary, CheckError> {
 }
 
 pub fn run_as(
+    options: &Options,
+    writer: Writer,
+    ci: Option<std::ffi::OsString>,
+) -> Result<Summary, CheckError> {
+    let is_hosted = origin::judges_request(&writer);
+    let mut summary = run_jobs(options, writer, ci)?;
+    if is_hosted && summary.passed {
+        let bun = &options.tools.bun;
+        let (holds, lines) = stored_proof::judge_on_host(&options.root, &options.base, bun)?;
+        summary.passed = holds;
+        summary.lines.splice(0..0, lines);
+    }
+    Ok(summary)
+}
+
+fn run_jobs(
     options: &Options,
     writer: Writer,
     ci: Option<std::ffi::OsString>,
