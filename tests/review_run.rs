@@ -1007,14 +1007,21 @@ fn a_round_with_another_base_loses_no_stored_round() -> Tested {
     let decline = ["--decline", "1", "--reason", "The base has it too."];
     lab.review(&decline)?.is(1, "new round needed");
     lab.commit("c.txt", "c\n")?;
-    lab.reply_on("HEAD~1", NONE)?.is(0, "clean");
     let brief = lab.review(&[])?;
     brief.is_brief(2);
     assert!(brief.out.contains("Declined point 1 (must fix) a.txt:1\n"));
+    lab.reply_on("HEAD~1", NONE)?.is(0, "clean");
+    // The three rounds are now parts of the whole change.
+    let whole = lab.review(&[])?;
+    whole.is(0, "clean");
+    assert!(whole.out.contains("reviews of its parts"), "{whole:?}");
+    assert!(whole.out.contains("Declined point 1 (must fix) a.txt:1\n"));
+    lab.commit("a.txt", "second\n")?;
     let said = lab.reply(NONE)?;
     said.is(0, "clean");
     assert!(said.out.contains("Declined point 1 (must fix) a.txt:1\n"));
-    lab.review_on("HEAD~1", &[])?.is(0, "clean");
+    // The rounds for the other base are still there.
+    lab.review_on("HEAD~2", &[])?.is_brief(2);
     Ok(())
 }
 
@@ -2709,5 +2716,247 @@ fn a_clean_round_holds_when_the_base_changed_another_line_of_the_same_file() -> 
         lines("TWO", "LATE")
     );
     lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+/// As many lines of code, each with a word of its own.
+fn code(name: &str, count: u32) -> String {
+    (0..count)
+        .map(|line| format!("export const {name}{line} = {line};\n"))
+        .collect()
+}
+
+/// The commands that a refusal prints for one part.
+struct Printed {
+    told: String,
+    folder: PathBuf,
+    base: String,
+}
+
+/// Makes the folder of each part with the printed command.
+fn parts(said: &Said) -> Result<Vec<Printed>, Box<dyn Error>> {
+    let mut found = Vec::new();
+    let (_, steps) = said.err.split_once("Next step: ").ok_or("no step")?;
+    for part in steps.split("\nPart ").skip(1) {
+        let mut commands = part.split('`').skip(1).step_by(2);
+        let mut command = commands.next().ok_or("no command")?;
+        if command.starts_with("git ") {
+            let ran = std::process::Command::new("bash")
+                .args(["-c", command])
+                .status()?;
+            assert!(ran.success(), "{command}");
+            command = commands.next().ok_or("no review command")?;
+        }
+        let words: Vec<&str> = command.split(' ').collect();
+        let after = |flag: &str| {
+            let at = words.iter().position(|word| *word == flag)?;
+            words.get(at + 1).map(|word| (*word).to_owned())
+        };
+        found.push(Printed {
+            told: part.lines().next().unwrap_or_default().to_owned(),
+            base: after("--base").ok_or("no base")?,
+            folder: after("--root").ok_or("no folder")?.into(),
+        });
+    }
+    Ok(found)
+}
+
+impl Lab {
+    fn on_part(&self, part: &Printed, more: &[&str]) -> Result<Said, Box<dyn Error>> {
+        let folder = hard_eng::git::path_text(&part.folder)?;
+        let args = ["review", "--base", &part.base, "--root", folder];
+        self.start(&[&args[..], more].concat())
+    }
+
+    fn reply_on_part(&self, part: &Printed, json: &str) -> Result<Said, Box<dyn Error>> {
+        let brief = self.on_part(part, &[])?;
+        assert_eq!(brief.code, Some(0), "{brief:?}");
+        let (_, rest) = brief
+            .out
+            .split_once("in this form:\n{\"diff\":\"")
+            .ok_or("no form")?;
+        let key = rest.split('"').next().unwrap_or_default();
+        write(&self.replies, "part.json", &with_key(key, json))?;
+        let file = self.replies.join("part.json");
+        self.on_part(part, &["--reply", hard_eng::git::path_text(&file)?])
+    }
+}
+
+/// A branch with four commits of 150 new lines, and a test beside the first one.
+fn large(name: &str) -> Result<Lab, Box<dyn Error>> {
+    let lab = Lab::new(name)?;
+    for file in ["one", "two", "three", "four"] {
+        write(&lab.root, &format!("src/{file}/a.ts"), &code(file, 150))?;
+        if file == "one" {
+            write(&lab.root, "src/one/a.test.ts", &code("tested", 900))?;
+        }
+        lab.git(&["add", "-A"])?;
+        lab.git(&["commit", "-q", "-m", file])?;
+    }
+    Ok(lab)
+}
+
+#[test]
+fn a_change_too_large_for_one_review_is_read_in_parts_that_count_together() -> Tested {
+    let lab = large("review-parts")?;
+    let said = lab.review(&[])?;
+    said.refuses("this change has 600 new lines of code, and one review reads at most 400");
+    let found = parts(&said)?;
+    let told: Vec<&str> = found.iter().map(|part| part.told.as_str()).collect();
+    assert_eq!(
+        told,
+        [
+            "1, 300 new lines of code in 4 files: src/one, src/two, the top folder",
+            "2, 300 new lines of code in 2 files: src/four, src/three",
+        ]
+    );
+    let [first, second] = &found[..] else {
+        return Err("not two parts".into());
+    };
+    let brief = lab.on_part(second, &[])?;
+    assert!(brief.out.contains("+export const three0 = 0;"), "{brief:?}");
+    assert!(!brief.out.contains("+export const two0 = 0;"), "{brief:?}");
+    // The parts are read in any order, and one alone is not the whole.
+    lab.reply_on_part(second, NONE)?.is(0, "clean");
+    lab.review(&[])?.refuses("600 new lines");
+    lab.reply_on_part(first, NONE)?.is(0, "clean");
+    let whole = lab.review(&[])?;
+    whole.is(0, "clean");
+    assert!(whole.out.contains("reviews of its parts"), "{whole:?}");
+    // The next commit is the only part that is left.
+    lab.commit("src/five.ts", &code("five", 20))?;
+    let said = lab.review(&[])?;
+    said.refuses("What is read already is left out below");
+    let [last] = &parts(&said)?[..] else {
+        return Err(format!("not one part: {said:?}").into());
+    };
+    assert!(last.told.starts_with("3, 20 new lines"), "{}", last.told);
+    lab.reply_on_part(last, NONE)?.is(0, "clean");
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested {
+    let lab = large("review-parts-open")?;
+    let found = parts(&lab.review(&[])?)?;
+    let [first, second] = &found[..] else {
+        return Err("not two parts".into());
+    };
+    lab.reply_on_part(first, &must_fix("src/one/a.ts"))?
+        .is(1, "repair");
+    lab.reply_on_part(second, NONE)?.is(0, "clean");
+    lab.review(&[])?.refuses("600 new lines");
+    // A second look at the same part under another name does not hide the open point.
+    let folder = hard_eng::git::path_text(&first.folder)?;
+    lab.git(&["-C", folder, "switch", "-q", "-c", "another-name"])?;
+    lab.reply_on_part(first, NONE)?.is(0, "clean");
+    lab.review(&[])?.refuses("600 new lines");
+    lab.git(&["-C", folder, "switch", "-q", "work-part-1"])?;
+    write(&first.folder, "src/one/a.ts", &code("mended", 150))?;
+    lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "repair"])?;
+    lab.reply_on_part(first, NONE)?.is(0, "clean");
+    lab.git(&["cherry-pick", "work-part-1"])?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn the_review_of_a_part_holds_after_the_part_before_it_landed() -> Tested {
+    for way in ["merge", "squash"] {
+        let lab = large(&format!("review-parts-{way}"))?;
+        for part in parts(&lab.review(&[])?)? {
+            lab.reply_on_part(&part, NONE)?.is(0, "clean");
+        }
+        lab.git(&["switch", "-q", "main"])?;
+        lab.commit("other.txt", "from another branch\n")?;
+        if way == "merge" {
+            lab.git(&["merge", "-q", "--no-ff", "-m", "land", "work-part-1"])?;
+        } else {
+            lab.git(&["merge", "-q", "--squash", "work-part-1"])?;
+            lab.git(&["commit", "-q", "-m", "land"])?;
+        }
+        lab.git(&["switch", "-q", "work"])?;
+        lab.git(&["merge", "-q", "-m", "join", "main"])?;
+        lab.review(&[])?.is(0, "clean");
+    }
+    Ok(())
+}
+
+#[test]
+fn one_commit_or_a_joined_history_is_cut_by_files_with_each_test_beside_its_code() -> Tested {
+    let lab = large("review-parts-files")?;
+    lab.git(&["reset", "-q", "--soft", "main"])?;
+    lab.git(&["commit", "-q", "-m", "one commit"])?;
+    let check = |lab: &Lab| -> Tested {
+        let found = parts(&lab.review(&[])?)?;
+        assert_eq!(found.len(), 2);
+        for part in &found {
+            lab.reply_on_part(part, NONE)?.is(0, "clean");
+        }
+        let brief = |part: &Printed| lab.git(&["diff", "--name-only", &part.base, "HEAD"]);
+        assert!(brief(found.last().ok_or("no part")?)?.contains("src/two/a.ts"));
+        lab.review(&[])?.is(0, "clean");
+        Ok(())
+    };
+    check(&lab)?;
+    let lab = large("review-parts-joined")?;
+    lab.git(&["switch", "-q", "main"])?;
+    lab.commit("other.txt", "from another branch\n")?;
+    lab.git(&["switch", "-q", "work"])?;
+    lab.git(&["merge", "-q", "-m", "join", "main"])?;
+    lab.commit("src/five.ts", &code("five", 20))?;
+    check(&lab)
+}
+
+#[test]
+fn only_new_code_counts_to_the_size_and_one_file_is_never_cut() -> Tested {
+    let lab = Lab::new("review-size-counts")?;
+    lab.git(&["switch", "-q", "main"])?;
+    for file in ["src/old.ts", "src/gone.ts", "src/wide.ts"] {
+        let name = file.replace(['/', '.'], "_");
+        write(&lab.root, file, &code(&name, 500))?;
+    }
+    lab.commit("base.txt", "two\n")?;
+    lab.git(&["switch", "-q", "-c", "counts"])?;
+    // Moved with one new line, removed, written in another format, a test, settings and generated code.
+    fs::remove_file(lab.root.join("src/old.ts"))?;
+    let moved = format!("{}export const mine = 1;\n", code("src_old_ts", 500));
+    write(&lab.root, "lib/new.ts", &moved)?;
+    fs::remove_file(lab.root.join("src/gone.ts"))?;
+    let wide = code("src_wide_ts", 500).replace(" = ", "\n  =\n  ");
+    write(&lab.root, "src/wide.ts", &wide)?;
+    write(&lab.root, "src/new.test.ts", &code("tested", 500))?;
+    write(&lab.root, "data/rows.json", &"[\n]\n".repeat(500))?;
+    let made = format!("// @generated\n{}", code("made", 500));
+    write(&lab.root, "src/made.ts", &made)?;
+    lab.commit("src/single.ts", &code("single", 380))?;
+    lab.review(&[])?.is_brief(1);
+    lab.commit("src/more.ts", &code("more", 30))?;
+    lab.review(&[])?.refuses("411 new lines of code");
+    let lab = Lab::new("review-size-one-file")?;
+    lab.commit("src/single.ts", &code("single", 900))?;
+    lab.review(&[])?.is_brief(1);
+    Ok(())
+}
+
+#[test]
+fn a_large_change_after_a_first_round_is_read_in_parts_from_there() -> Tested {
+    let lab = Lab::new("review-size-later")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.commit("src/one.ts", &code("one", 300))?;
+    lab.commit("src/two.ts", &code("two", 300))?;
+    let found = parts(&lab.review(&[])?)?;
+    assert_eq!(found.len(), 2);
+    for part in &found {
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+    }
+    lab.review(&[])?.is(0, "clean");
+    // A repair after a round of a change that was small enough then goes on as before.
+    let lab = Lab::new("review-size-repair")?;
+    lab.commit("src/one.ts", &code("one", 390))?;
+    lab.reply(&must_fix("src/one.ts"))?.is(1, "repair");
+    lab.commit("src/two.ts", &code("two", 50))?;
+    lab.review(&[])?.is_brief(2);
     Ok(())
 }
