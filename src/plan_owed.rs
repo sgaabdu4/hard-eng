@@ -17,6 +17,24 @@ use std::path::Path;
 pub(crate) const NEXT: &str =
     "run `hard-eng read plan`, and commit the criteria file that it describes with the change.";
 
+pub(crate) fn told(why: &str, next: &str) -> String {
+    format!(
+        "the change is big, because {why}, and no criteria file of it says what it does and how that is proved. Next step: {next}"
+    )
+}
+
+/// The refusal of a run of the host for a request that is not merged. The merge button of the host asks only its
+/// own runs, so `decide` alone does not stop it.
+pub(crate) fn refused_on_host(root: &Path, base: &str) -> Result<Option<String>, CheckError> {
+    let head = git::resolve(root, "HEAD")?;
+    let Ok(start) = git::merge_base(root, base, &head) else {
+        return Ok(None);
+    };
+    let edits = git::edits_between(root, &start, &head)?;
+    let why = missing(root, (&start, &head), edits)?;
+    Ok(why.map(|why| format!("plan-missing: {}", told(&why, NEXT))))
+}
+
 /// What makes the change from `start` to `head` need a plan that it does not have, or none.
 /// `edits` are those of the whole repository, because one plan can cover two projects of it.
 pub(crate) fn missing(

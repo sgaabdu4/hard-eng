@@ -14,6 +14,7 @@ use crate::lint_wrong;
 use crate::origin;
 use crate::own_format::Split;
 use crate::own_rules;
+use crate::plan_owed;
 use crate::record::{Evidence, Writer};
 use crate::reformatted::{self, Reformatted};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
@@ -365,6 +366,8 @@ pub(crate) fn run_checks(
         Some(path) if !in_ci => Some(Store::new(work::absolute(path)?)),
         _ => None,
     };
+    let is_hosted = matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
+        && origin::is_request(|name| std::env::var(name).ok());
     let mut summary = attempt(options, &(writer, in_ci), store.as_ref(), ledger, true)?;
     // A turn end starts no Git program for this: the push judges the same commits.
     if !options.tools.is_turn_end {
@@ -381,6 +384,10 @@ pub(crate) fn run_checks(
             let line = format!("hard-eng check: {why}, then run the check again.");
             summary.lines.insert(0, line);
         }
+    }
+    if is_hosted && let Some(line) = plan_owed::refused_on_host(&options.root, &options.base)? {
+        summary.passed = false;
+        summary.lines.insert(0, line);
     }
     Ok(summary)
 }
