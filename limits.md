@@ -398,7 +398,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - A box that scrolls can hide what a change pushed out of view: only a scroll box under 200 px high and lower than its first row is a finding. A cut is judged for menus, controls and whole lines of text, not for pictures.
 - Cut text is not told in a box with a button near it that opens the rest, in a line clamp, in a popup, in what `aria-hidden` leaves out, or in a box up to 40 px high.
 - A row with no sign is judged only as a list item with one control, in a list of two such rows or more. A link to another part of the page, a control that only changes its own state, and a list in a navigation, a header, a footer, a menu or a side bar that marks the open page are left out.
-- Two square blocks that touch are not told, and a small gap is not either: full bands, rows and panes stand like that on many sound pages.
+- Two square blocks that touch are not told, nor two bands over the whole width, a block under 24 px high or wide, or a small gap: bands, rows and panes stand like that on many sound pages.
 - A picture that comes late is judged on the first screen, by a layout that takes all pictures with no size away at once. A web font that comes late is not tried.
 - A button with more than 40 letters, a link in a line of text and a button whose parts are laid out below each other can stand on two lines.
 - Two open windows are found by `showModal` or by the role `dialog` with `aria-modal`. An `alertdialog` over a window is a short question and passes. A window that names no role is not seen. A window that is inert or wholly off the screen is closed, and a box that only holds another window is the same one.
