@@ -92,17 +92,20 @@ fn command(args: &[String]) -> ExitCode {
                 let writer = crate::origin::current()?;
                 let summary = check::run_checks(&own, writer, std::env::var_os("CI"), &mut ledger)
                     .or_else(|error| ledger.stopped(&own, error))?;
+                let told =
+                    |summary| crate::plan_owed::with_refusal(summary, &asked.root, &asked.base);
                 if !ledger.asks_old {
-                    return Ok(summary);
+                    return told(summary);
                 }
-                crate::old::checked(&own, summary, |root| {
+                let summary = crate::old::checked(&own, summary, |root| {
                     let tools = verify::Tools {
                         store: None,
                         ..bun_tools(&asked.tools)
                     };
                     let records = asked.records.join("whole");
                     options(root, crate::git::EMPTY_TREE, records, tools)
-                })
+                })?;
+                told(summary)
             }))
         }
         ["verify", rest @ ..] => crate::clean_store::after(run_job_command(
