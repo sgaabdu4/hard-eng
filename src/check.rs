@@ -366,8 +366,7 @@ pub(crate) fn run_checks(
         Some(path) if !in_ci => Some(Store::new(work::absolute(path)?)),
         _ => None,
     };
-    let is_hosted = matches!(writer, Writer::CiRun { .. } | Writer::GitlabJob { .. })
-        && origin::is_request(|name| std::env::var(name).ok());
+    let is_hosted = origin::judges_request(&writer);
     let mut summary = attempt(options, &(writer, in_ci), store.as_ref(), ledger, true)?;
     // A turn end starts no Git program for this: the push judges the same commits.
     if !options.tools.is_turn_end {

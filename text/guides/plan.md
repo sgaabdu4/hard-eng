@@ -4,7 +4,7 @@ A plan is one file, `features/<name>/criteria.json`. Write no other plan.
 
 A small change needs none: documents only, or at most 3 files and 20 changed lines, with no added, deleted or renamed file, no removed test line, and no settings, script, lock file, migration or agent instruction.
 
-Removing code that nobody can reach needs none and no new test: its tests go with it. `hard-eng check` (types) and a search for the name, also in texts, settings and routes, show that nothing used it, but not for a name built at run time.
+Removing code that nobody can reach needs a plan, no new test: name a test that stays. `hard-eng check` (types) and a search for the name, also in texts, settings and routes, show that nothing used it, but not for a name built at run time.
 
 ```json
 {

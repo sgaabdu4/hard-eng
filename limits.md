@@ -416,6 +416,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `decide` does not know who wrote a review reply or who declined a point.
 - A small change with no criteria file is not refused, also when it repairs a fault. The review has to ask for the test.
 - `plan-missing` asks only that a criteria file is there and holds. It does not know if its rows speak of this change; the review reads that. The merge button of the host asks for it only where the job `check` is a required check.
+- The merge button of the host asks for the proof of a repair only where the job `verify` is a required check, and never for the runs of a service row: those are kept on the machine that ran them, and `decide` asks for them.
 - The first pull request with the lock file of this program needs no plan, whatever else it holds.
 - A criteria file outside the folder of `--root` is not judged.
 - The small-change rule knows a sensitive file by its path only. A change of up to 20 lines in code for sign-in, permissions or payments counts as small, and so does a build or test setting in a source file whose name does not show it. A line can have any length.

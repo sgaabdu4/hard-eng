@@ -6,7 +6,7 @@ use crate::install::{self, pin::LOCK};
 use crate::old;
 use crate::plan_run;
 use crate::review_run::written_by_install;
-use crate::small_change::{self, Parts, small_beside_tests};
+use crate::small_change::{self, small_beside_tests};
 use crate::stored_proof;
 use crate::version_only::{self, Answer};
 use crate::work::CheckError;
@@ -61,9 +61,6 @@ pub(crate) fn missing(
     let Err(why) = small_beside_tests(&edits, &parts) else {
         return Ok(None);
     };
-    if is_removal(&edits, &parts) {
-        return Ok(None);
-    }
     let moves = version_only::between(root, edits, start, head)?;
     Ok((!matches!(moves, Answer::Yes(_))).then_some(why))
 }
@@ -138,22 +135,4 @@ fn not_written(
         !written.contains(&edit.path) && !name.is_some_and(is_own)
     });
     Ok(edits)
-}
-
-/// Code that goes with its tests, with the few lines that named it.
-fn is_removal(edits: &[Edit], parts: &Parts) -> bool {
-    let mut lines = (0, 0);
-    let mut has_code = false;
-    for edit in edits {
-        let Some((added, removed)) = edit.lines else {
-            return false;
-        };
-        let is_test = small_change::is_test(&edit.path);
-        if !edit.is_plain || small_change::is_guarded(edit, parts) || !edit.is_edit && added > 0 {
-            return false;
-        }
-        has_code |= !is_test && removed > 0;
-        lines = (lines.0 + added, lines.1 + removed);
-    }
-    has_code && lines.0 <= small_change::MOST_LINES && lines.0 < lines.1
 }
