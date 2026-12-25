@@ -352,3 +352,35 @@ fn each_react_rule_flags_its_bad_example_and_the_whole_list_passes_its_clean_one
     assert_eq!(report["diagnostics"], Value::Array(Vec::new()));
     Ok(())
 }
+
+/// For a step that is hard to undo, the W3C pattern of a dialog advises the focus on the least destructive button.
+/// React does that with `autoFocus`.
+#[test]
+fn a_dialog_and_a_sign_in_page_can_name_the_control_that_starts_with_the_focus()
+-> Result<(), Box<dyn Error>> {
+    let dir = scratch("lint-rules-start-focus")?;
+    fs::write(dir.join("list.json"), LINT_SETTINGS)?;
+    fs::write(
+        dir.join("a.tsx"),
+        "export function Confirm({ onCancel }: { onCancel: () => void }) {
+  return (
+    <div role=\"alertdialog\" aria-modal=\"true\" aria-label=\"Delete the list\">
+      <button type=\"button\" autoFocus onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
+  );
+}
+export const signIn = <input autoFocus aria-label=\"Mail\" autoComplete=\"username\" />;
+",
+    )?;
+    let out = Command::new(bun()?)
+        .current_dir(&dir)
+        .args(hard_eng::check::LINT_ARGS)
+        .args(["list.json", "--format", "json", "a.tsx"])
+        .output()?;
+    let report: Value = serde_json::from_slice(&out.stdout)?;
+    assert_eq!(report["number_of_files"], 1);
+    assert_eq!(report["diagnostics"], Value::Array(Vec::new()));
+    Ok(())
+}
