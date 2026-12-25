@@ -294,6 +294,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - After a kill, the browser can stay for about 2 minutes. The folder `hs-*` in the folder for temporary files stays, and a run that starts more than 24 hours later removes it.
 - A click that does nothing passes when a later step changes the page by itself, for example a key that the whole page hears, or a field that shows a list on focus.
 - `crypto.randomUUID`, `crypto.getRandomValues` and the clock keep their real values, because an app can need them for a sign-in. `Math.random` gives the same values at each opening, so an app that makes the id of a new entry with it sends the same id each time. A page that shows one of them is refused as not the same each time, and only when two captures of it are compared.
+- A change that only a CSS variable carries is not seen in a placeholder, a list marker, a hover style, a closed shadow root and a canvas that takes its colour from the variable.
 - The browser tool names ten elements for each fault rule, and `hard-eng screen` asks for the next ones after the last. No question reaches into a frame or a shadow tree, so a page that has more than ten elements with one fault inside of one frame or shadow tree is refused and not judged.
 - With `--see`, a request that is still open after 3 seconds is not waited for, so a part of the page that needs its answer is measured without it.
 - An image, a frame or a socket that waits for its answer is not part of the wait for requests. An image is waited for by its element.
