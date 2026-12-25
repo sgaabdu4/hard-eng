@@ -249,6 +249,27 @@ fn names<'t>(root: Node<'t>) -> Vec<Node<'t>> {
     found
 }
 
+/// The text with spaces in the place of its comments, so that each other sign keeps its place.
+fn without_comments(root: Node<'_>, text: &str) -> String {
+    let mut comments = Vec::new();
+    let mut waiting = vec![root];
+    while let Some(node) = waiting.pop() {
+        if node.kind().ends_with("comment") {
+            comments.push(node.byte_range());
+        } else {
+            waiting.extend(node.children(&mut node.walk()));
+        }
+    }
+    comments.sort_by_key(|range| range.start);
+    let mut clean = String::with_capacity(text.len());
+    for range in comments {
+        clean.push_str(text.get(clean.len()..range.start).unwrap_or_default());
+        clean.extend(std::iter::repeat_n(' ', range.end - clean.len()));
+    }
+    clean.push_str(text.get(clean.len()..).unwrap_or_default());
+    clean
+}
+
 /// A file that its grammar reads only in part is read too: a comment and a text still hold no name.
 fn judged(file: &str, text: &str, columns: &BTreeSet<String>) -> Vec<Found> {
     let mut found = Vec::new();
@@ -259,6 +280,8 @@ fn judged(file: &str, text: &str, columns: &BTreeSet<String>) -> Vec<Found> {
     let Some(tree) = parser.parse(text, None) else {
         return found;
     };
+    let clean = without_comments(tree.root_node(), text);
+    let text = clean.as_str();
     let names = names(tree.root_node());
     let said = |node: &Node<'_>| text.get(node.byte_range()).unwrap_or_default();
     let rest = |node: &Node<'_>| text.get(node.end_byte()..).unwrap_or_default();
@@ -300,7 +323,8 @@ fn judged(file: &str, text: &str, columns: &BTreeSet<String>) -> Vec<Found> {
             let mut rest = after(rest, "[").unwrap_or_default();
             while !rest.is_empty() && after(rest, "]").is_none() {
                 if let Some((name, next)) = quoted(rest, is_dart) {
-                    if let Some(name) = name.filter(|name| !is_known(name)) {
+                    let is_joined = next.trim_start().starts_with(['+', '\'', '"']);
+                    if let Some(name) = name.filter(|name| !is_joined && !is_known(name)) {
                         add(UNKNOWN, name);
                     }
                     rest = next;
@@ -336,12 +360,9 @@ fn judged(file: &str, text: &str, columns: &BTreeSet<String>) -> Vec<Found> {
     found
 }
 
-fn all(texts: &Texts, configs: &Texts) -> Vec<Found> {
-    let Some(columns) = columns(configs) else {
-        return Vec::new();
-    };
+fn all(texts: &Texts, columns: &BTreeSet<String>) -> Vec<Found> {
     let each = texts.iter();
-    each.flat_map(|(file, text)| judged(file, text, &columns))
+    each.flat_map(|(file, text)| judged(file, text, columns))
         .collect()
 }
 
@@ -385,7 +406,10 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
             texts.extend(now(&path).filter(holds).map(|text| (path, text)));
         }
     }
-    let mut found = all(&texts, &configs);
+    let Some(present) = columns(&configs) else {
+        return Ok(Weighed::default());
+    };
+    let mut found = all(&texts, &present);
     found.retain(|one| {
         !texts
             .get(&one.file)
@@ -411,7 +435,8 @@ pub(crate) fn weigh(root: &Path, base: &str, changes: &[Change]) -> Result<Weigh
         held.insert((*path).to_owned(), text);
     }
     let [sources, configs] = &before;
-    let mut left = all(sources, configs);
+    // The first tables of a project make no query new.
+    let mut left = all(sources, &columns(configs).unwrap_or(present));
     // The same query in the same file is old, and so is one that moved from another file.
     let mut take = |one: &Found, in_file: bool| {
         let at = left.iter().position(|it| {
