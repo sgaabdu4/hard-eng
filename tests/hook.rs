@@ -1385,6 +1385,18 @@ fn a_newer_fault_list_starts_no_scan_at_a_turn_end() -> Tested {
     Ok(())
 }
 
+/// Writes the record of a test job beside those of the only judged tree.
+fn record_of(records: &Path, job: &str, base: &str, result: &str) -> Tested {
+    let tree = ws::single_entry(records)?.ok_or("no records")?;
+    let mut record: Value =
+        serde_json::from_slice(&fs::read(tree.join("switch-offs-added.json"))?)?;
+    record["kind"]["job"] = job.into();
+    record["subject"]["base"] = base.into();
+    record["result"] = result.into();
+    fs::write(tree.join(format!("{job}.json")), record.to_string())?;
+    Ok(())
+}
+
 #[test]
 fn a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once() -> Tested {
     let repo = workspace("hook-stored-pass")?;
@@ -1413,18 +1425,7 @@ fn a_passed_turn_end_is_answered_without_a_check_and_names_the_owed_tests_once()
     assert_eq!(session.turn_end()?, Value::Null);
     assert!(records.exists(), "a check ran");
 
-    let tree = ws::single_entry(&records)?.ok_or("no records")?;
-    let record = |job: &str, base: &str, result: &str| -> Tested {
-        let mut record: Value =
-            serde_json::from_slice(&fs::read(tree.join("switch-offs-added.json"))?)?;
-        record["kind"]["job"] = job.into();
-        record["subject"]["base"] = base.into();
-        record["result"] = result.into();
-        Ok(fs::write(
-            tree.join(format!("{job}.json")),
-            record.to_string(),
-        )?)
-    };
+    let record = |job: &str, base: &str, result: &str| record_of(&records, job, base, result);
     record("js-test", &base, "success")?;
     assert_eq!(session.told()?, owed("changed-lines-covered, test-rules"));
     for (at, result) in [(&*base, "failure"), (&*"0".repeat(40), "success")] {
@@ -2280,6 +2281,47 @@ fn a_session_is_not_blocked_for_commits_that_stood_before_it() -> Tested {
         reason.contains("list.ts format"),
         "after a rewrite: {reason}"
     );
+    Ok(())
+}
+
+#[test]
+fn tests_that_passed_for_the_whole_branch_are_not_owed_by_a_session_that_goes_on_with_it() -> Tested
+{
+    let repo = workspace("hook-whole-branch")?;
+    let root = &repo.root;
+    let base = git(root, &["rev-parse", "HEAD"])?;
+    git(root, &["switch", "-q", "-c", "task"])?;
+    repo.append(LIST, "\nexport const before = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "before the session"])?;
+    let began = git(root, &["rev-parse", "HEAD"])?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    repo.append(MONEY, "\nexport const own = 1;\n")?;
+    let command = format!("hard-eng verify --base {base} --root ");
+    let told = session.told()?;
+    assert!(
+        told.contains("Still owed: js-test, changed-lines-covered, test-rules."),
+        "{told}"
+    );
+    assert!(told.contains(&command), "one run serves the push: {told}");
+
+    let records = repo.xdg.join("hard-eng/records");
+    record_of(&records, "js-test", &base, "success")?;
+    record_of(
+        &records,
+        "changed-lines-covered",
+        &"0".repeat(40),
+        "success",
+    )?;
+    record_of(&records, "test-rules", &base, "failure")?;
+    let told = session.told()?;
+    assert!(
+        told.contains("Still owed: changed-lines-covered, test-rules."),
+        "{told}"
+    );
+    record_of(&records, "changed-lines-covered", &base, "success")?;
+    record_of(&records, "test-rules", &began, "success")?;
+    assert_eq!(session.turn_end()?, Value::Null, "nothing is owed");
     Ok(())
 }
 

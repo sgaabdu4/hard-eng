@@ -201,6 +201,8 @@ const TOGETHER: usize = 4;
 pub(super) struct Subject<'a> {
     pub root: &'a Path,
     pub base: &'a str,
+    /// The base of the whole branch, which the push judges.
+    pub whole: &'a str,
     pub tree: &'a str,
 }
 
@@ -271,7 +273,7 @@ impl Subject<'_> {
         Some(sha256_hex(format!("{parts:?}").as_bytes()))
     }
 
-    /// The names of the jobs that no turn end starts and that have no passed record for these files and this base, and the line for the person.
+    /// The names of the jobs that no turn end starts and that have no passed record for these files, for this base or the whole branch, and the line for the person.
     pub(super) fn owed(&self, lines: &[String]) -> Option<(String, String)> {
         let (_, owed) = lines.last()?.split_once(" owed: ")?;
         let records =
@@ -279,7 +281,8 @@ impl Subject<'_> {
         let is_passed = |job: &str| {
             let text = fs::read_to_string(records.as_ref().ok()?.join(format!("{job}.json"))).ok();
             let record = Record::from_json(&text?).ok()?;
-            Some(record.subject.base == self.base && record.result == Outcome::Success)
+            let is_of_these = [self.base, self.whole].contains(&record.subject.base.as_str());
+            Some(is_of_these && record.result == Outcome::Success)
         };
         let jobs: Vec<&str> = [
             jobs::REACT,
@@ -298,7 +301,7 @@ impl Subject<'_> {
         .collect();
         let mut commands: Vec<String> = jobs
             .iter()
-            .filter_map(|job| owed::command(job, self.base, Some(self.root), None))
+            .filter_map(|job| owed::command(job, self.whole, Some(self.root), None))
             .map(|command| format!("`{command}`"))
             .collect();
         commands.dedup();

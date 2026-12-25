@@ -711,6 +711,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
     let subject = Subject {
         root: &root,
         base: &base,
+        whole: &merge_base,
         tree: &tree,
     };
     let mut earlier = None;
