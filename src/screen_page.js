@@ -361,6 +361,15 @@
     );
   };
 
+  const isClearFilter = (style) => /\bopacity\(0\)/.test(style.filter);
+  /** Whether a filter makes the element clear, such as the names that a Flutter page lays over its canvas for a screen reader. */
+  const undrawn = new Map();
+  const isUndrawn = (element) => {
+    if (!element) return false;
+    if (!undrawn.has(element)) undrawn.set(element, isClearFilter(getComputedStyle(element)) || isUndrawn(above(element)));
+    return undrawn.get(element);
+  };
+
   // A heading of one long line may run into free space. Other text that leaves its box is too wide.
   const HEADINGS = "h1, h2, h3, h4, h5, h6, [role=heading]";
   const overflow = [];
@@ -368,7 +377,7 @@
   for (const element of everyElement) {
     const outer = told.get(above(element)) ?? 0;
     told.set(element, outer);
-    if (!isShown(element)) continue;
+    if (!isShown(element) || isUndrawn(element)) continue;
     const beyond = past(element);
     const edge = beyond > 0 && isMeant(element) ? 0 : beyond;
     if (edge > 0 && outer >= edge) continue;
@@ -385,7 +394,7 @@
     }
   }
 
-  const layout = (LAYOUT)({ everyElement, places, way, above, isShown, ownText, pageWidth, moving });
+  const layout = (LAYOUT)({ everyElement, places, way, above, isShown, isUndrawn, ownText, pageWidth, moving });
 
   const CONTENT = "img, svg, canvas, video, iframe, input, select, textarea, button";
   const isContent = (element) => {
@@ -401,7 +410,7 @@
     const sides = inset?.split(" round ")[0].split(" ").map((side) => (side.endsWith("%") ? parseFloat(side) : 0)) ?? [];
     const [top = 0, right = top, bottom = top, left = right] = sides;
     const isCutToNothing = top + bottom >= 100 || right + left >= 100 || /^circle\(0(px|%)?[ )]/.test(style.clipPath);
-    return isCutToNothing || /\bopacity\(0\)/.test(style.filter);
+    return isCutToNothing || isClearFilter(style);
   };
   const root = document.scrollingElement ?? document.documentElement;
   const cuts = (overflow) => overflow === "hidden" || overflow === "clip";

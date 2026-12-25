@@ -1,5 +1,5 @@
 (page) => {
-  const { everyElement, places, way, above, isShown, ownText, pageWidth, moving } = page;
+  const { everyElement, places, way, above, isShown, isUndrawn, ownText, pageWidth, moving } = page;
   const NEAR = 4;
   const PANE = { width: 120, height: 60 };
   const SIDES = ["left", "right", "top", "bottom"];
@@ -78,7 +78,8 @@
         return [...range.getClientRects()].filter(hasArea);
       });
 
-  const shown = everyElement.filter((element) => element !== document.body && isSeen(element) && hasArea(box(element)));
+  const reachable = everyElement.filter((element) => element !== document.body && isSeen(element) && hasArea(box(element)));
+  const shown = reachable.filter((element) => !isUndrawn(element));
   const holds = (outer, element) => {
     for (let at = element; at; at = above(at)) if (at === outer) return true;
     return false;
@@ -86,7 +87,7 @@
   /** All that a person can see of a page: its texts, its pictures and the controls that draw a box. */
   const ink = [];
   for (const element of everyElement) {
-    if (!isSeen(element) || element.matches("script, style, noscript, option") || element.closest("svg svg, svg *")) continue;
+    if (!isSeen(element) || isUndrawn(element) || element.matches("script, style, noscript, option") || element.closest("svg svg, svg *")) continue;
     for (const rect of textRects(element)) ink.push({ element, rect, kind: "text" });
     if (element === document.body || !hasArea(box(element))) continue;
     if (element.matches(MEDIA)) ink.push({ element, rect: box(element), kind: "media" });
@@ -491,7 +492,7 @@
       if (element.matches("dialog *, [role=dialog] *, [aria-label*=breadcrumb i] a, a[rel~=up]")) return true;
       return isBackName(`${element.getAttribute("aria-label") ?? ""} ${element.getAttribute("title") ?? ""} ${element.textContent}`);
     };
-    if (!shown.some((element) => element.matches("a[href], button, [role=button]") && leads(element))) add(null, "noWayBack", 1);
+    if (!reachable.some((element) => element.matches("a[href], button, [role=button]") && leads(element))) add(null, "noWayBack", 1);
   };
 
   const hiddenSizes = () => {
