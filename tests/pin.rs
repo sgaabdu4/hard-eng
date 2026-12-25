@@ -538,6 +538,23 @@ fn the_printed_steps_for_a_missing_workflow_end_with_it() -> Tested {
 }
 
 #[test]
+fn the_guard_of_claude_code_waits_for_the_fetch_and_refuses_when_it_fails() -> Tested {
+    let project = Project::new("pin-guard")?;
+    project.installed()?;
+    let hooks: serde_json::Value = serde_json::from_str(&project.read(".claude/settings.json")?)?;
+    let handler = |event: &str| hooks["hooks"][event][0]["hooks"][0].clone();
+    let guard = handler("PreToolUse");
+    assert_eq!(guard["timeout"], 120, "{guard}");
+    assert_eq!(guard["onFailure"], "block", "{guard}");
+    assert_eq!(handler("SessionStart")["timeout"], 10, "{hooks}");
+    // The other clients document no such setting.
+    for name in [".codex/hooks.json", ".agents/hooks.json"] {
+        assert!(!project.read(name)?.contains("onFailure"), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn a_project_below_the_top_starts_its_own_program_and_gets_no_workflow() -> Tested {
     let project = Project::new("pin-below")?;
     let app = project.root.join("apps/one");
