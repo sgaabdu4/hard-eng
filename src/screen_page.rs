@@ -133,6 +133,11 @@ pub fn done(text: &str) -> Result<(), Unread> {
     data::<Value>(text).map(|_| ())
 }
 
+/// The text that a script gives.
+pub(crate) fn said(text: &str) -> Result<String, Unread> {
+    Ok(data::<EvalData>(text)?.result)
+}
+
 /// The field of a secret was found and filled.
 pub(crate) fn is_filled(text: &str) -> Result<(), Unread> {
     match data::<EvalData>(text)?.result.as_str() {

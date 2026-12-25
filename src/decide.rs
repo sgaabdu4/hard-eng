@@ -2,6 +2,7 @@ use crate::decision::{self, Decision, Facts, Found, Reason, RunFact, about_all};
 use crate::git::{self, DetachedCheckout};
 use crate::host::{self, Host, Pull};
 use crate::jobs;
+use crate::look;
 use crate::record::{Kind, Record, read_archive};
 use crate::settled_review::{Settled, settle};
 use crate::work::{CheckError, TempFolder};
@@ -201,7 +202,12 @@ pub fn run(config: &Config, host: &dyn Witness) -> Result<Outcome, CheckError> {
         }
         _ => BTreeMap::new(),
     };
-    let settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
+    let mut settled = settle(&config.root, &base, &head, first.head.git_ref.as_deref())?;
+    if expected.iter().any(|job| job == jobs::SCREENS) {
+        settled
+            .unsettled
+            .extend(look::unsettled(&config.root, &base, &head)?);
+    }
     let last = match host.pull(config)? {
         Ok(last) => last,
         Err(reason) => return Ok(early(reason, settled, &head, &base)),

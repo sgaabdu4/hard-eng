@@ -1,0 +1,419 @@
+//! `hard-eng look`: a separate reader looks at the pictures of each screen that a change alters, one time for each finished screen.
+mod brief;
+mod shelf;
+
+use crate::approval::{self, Answer};
+use crate::decision::Reason;
+use crate::git::{self, shell_word};
+use crate::record::decimal;
+use crate::review_run::is_documents_since;
+use crate::screen_job;
+use crate::screen_run::pictures::{LIST, Pictured};
+use crate::work::{CheckError, TempFolder, io, load};
+use serde::{Deserialize, Serialize};
+use shelf::{Shelf, State};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+/// The act of a yes that stands in for the look. Its scope is the tree of the head commit.
+pub(crate) const WITHOUT_LOOK: &str = "merge-without-look";
+/// After so many looks at one screen that still has a point, the person says how it goes on.
+const MOST_LOOKS: usize = 3;
+
+struct Args {
+    root: PathBuf,
+    base: String,
+    act: Act,
+}
+
+enum Act {
+    Show,
+    Reply(PathBuf),
+    Decline { point: u32, reason: String },
+}
+
+fn fault(what: impl Into<String>) -> CheckError {
+    CheckError(what.into())
+}
+
+/// One screen of one app, by what names it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Name {
+    pub app: String,
+    pub route: String,
+    pub state: Option<String>,
+    pub width: u32,
+}
+
+impl Name {
+    fn text(&self) -> String {
+        let of = if self.app == "." {
+            String::new()
+        } else {
+            format!(" of {}", self.app)
+        };
+        let screen = crate::screen_run::screen_text(&self.route, self.state.as_deref(), self.width);
+        format!("{screen}{of}")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Stand {
+    Open,
+    Gone,
+    Declined(String),
+}
+
+/// What the reader found on a screen.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Point {
+    number: u32,
+    rule: String,
+    place: String,
+    claim: String,
+    remedy: String,
+    stand: Stand,
+}
+
+/// One look at one state of a screen.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Look {
+    branch: String,
+    name: Name,
+    /// The digest of all that the screen showed.
+    look: String,
+    points: Vec<Point>,
+    /// How many looks at this screen in a row had a point, with this one.
+    rounds: usize,
+}
+
+impl Look {
+    fn open(&self) -> impl Iterator<Item = &Point> {
+        self.points
+            .iter()
+            .filter(|point| point.stand == Stand::Open)
+    }
+}
+
+/// A screen that the change alters, with its pictures in the folder `files`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Seen {
+    name: Name,
+    files: String,
+    picture: Pictured,
+    /// Another screen of the list with the same change, whose look is good for this one too.
+    like: Option<Name>,
+}
+
+/// The screens that one tree changes over one start of its diff.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Taken {
+    head: String,
+    tree: String,
+    start: String,
+    screens: Vec<Seen>,
+}
+
+struct Change {
+    root: PathBuf,
+    base: String,
+    start: String,
+    head: String,
+    tree: String,
+    branch: String,
+    again: String,
+}
+
+impl Change {
+    fn read(args: &Args) -> Result<Self, CheckError> {
+        let root = args.root.canonicalize().map_err(io)?;
+        let head = git::resolve(&root, "HEAD")?;
+        let branch = git::branch(&root)?.ok_or_else(|| {
+            fault("HEAD is detached, and the looks belong to a branch. Next step: run git switch -c <name>, and then the same command again.")
+        })?;
+        let base = git::resolve(&root, &args.base)?;
+        let start = git::merge_base(&root, &base, &head).map_err(|_| {
+            fault(format!(
+                "HEAD and --base {} have no single merge base. Next step: give the branch that this one started from as --base.",
+                args.base
+            ))
+        })?;
+        let again = format!(
+            "hard-eng look --base {}{}",
+            shell_word(Path::new(&args.base)),
+            if args.root == Path::new(".") {
+                String::new()
+            } else {
+                format!(" --root {}", shell_word(&args.root))
+            }
+        );
+        Ok(Self {
+            tree: git::tree_of(&root, &head)?,
+            root,
+            base,
+            start,
+            head,
+            branch,
+            again,
+        })
+    }
+
+    fn refuse_dirty(&self) -> Result<(), CheckError> {
+        git::refuse_hidden(&self.root)?;
+        let names = git::uncommitted(&self.root)?;
+        if names.is_empty() {
+            return Ok(());
+        }
+        let shown: Vec<String> = names.iter().take(5).cloned().collect();
+        Err(fault(format!(
+            "the working tree has changes that are in no commit, and the pictures are of commits: {}{}. Next step: commit these files or remove them, and then run {} again.",
+            shown.join(", "),
+            if names.len() > 5 { " and more" } else { "" },
+            self.again
+        )))
+    }
+
+    /// Starts both apps of each entry that is due and takes the pictures of the screens that look different.
+    fn take(&self, shelf: &Shelf) -> Result<Taken, CheckError> {
+        let loaded = load(&self.root, &self.base)?;
+        let mut screens: Vec<Seen> = Vec::new();
+        for (app, mut command) in screen_job::commands(&loaded)? {
+            let folder = TempFolder::create("he-look")?;
+            command.arg("--pictures").arg(folder.path());
+            eprintln!("look: both states of the app {app} are started and compared");
+            let _until_ended = crate::booking::Hashing::begin().map_err(io)?;
+            let out = crate::booking::Hashing::output(command).map_err(io)?;
+            let list = folder.path().join(LIST);
+            if !out.status.success() {
+                eprint!("{}", crate::check::escaped_output(&out.stderr));
+                return Err(fault(format!(
+                    "the screens of {app} are not ready for a look. Next step: repair what stands above, commit it, and then run {} again.",
+                    self.again
+                )));
+            }
+            if !list.exists() {
+                continue;
+            }
+            let taken: Vec<Pictured> = serde_json::from_slice(&fs::read(&list).map_err(io)?)
+                .map_err(|error| {
+                    fault(format!("the list of the pictures cannot be read: {error}"))
+                })?;
+            for picture in taken {
+                let name = Name {
+                    app: app.clone(),
+                    route: picture.route.clone(),
+                    state: picture.state.clone(),
+                    width: picture.width,
+                };
+                let same = |one: &&Seen| {
+                    one.like.is_none()
+                        && one.name.width == name.width
+                        && one.name.app == name.app
+                        && !picture.moved.is_empty()
+                        && one.picture.moved == picture.moved
+                        && one.picture.left_out == 0
+                };
+                let like = screens.iter().find(same).map(|one| one.name.clone());
+                let files = if like.is_none() {
+                    shelf.keep_files(folder.path(), &name, &picture)?
+                } else {
+                    String::new()
+                };
+                screens.push(Seen {
+                    name,
+                    files,
+                    picture,
+                    like,
+                });
+            }
+        }
+        Ok(Taken {
+            head: self.head.clone(),
+            tree: self.tree.clone(),
+            start: self.start.clone(),
+            screens,
+        })
+    }
+}
+
+fn parse(words: &[&str]) -> Option<Args> {
+    let (mut root, mut base) = (None, None);
+    let (mut reply, mut decline, mut reason) = (None, None, None);
+    let mut rest = words.iter();
+    while let Some(flag) = rest.next() {
+        let slot = match *flag {
+            "--root" => &mut root,
+            "--base" => &mut base,
+            "--reply" => &mut reply,
+            "--decline" => &mut decline,
+            "--reason" => &mut reason,
+            _ => return None,
+        };
+        let value = match *flag {
+            "--reason" => rest.next().copied()?,
+            _ => crate::cli::value_of(&mut rest)?,
+        };
+        if slot.replace(value.to_owned()).is_some() {
+            return None;
+        }
+    }
+    let act = match (reply, decline, reason) {
+        (None, None, None) => Act::Show,
+        (Some(file), None, None) => Act::Reply(file.into()),
+        (None, Some(point), Some(reason)) => Act::Decline {
+            point: decimal(&point)?.try_into().ok()?,
+            reason,
+        },
+        _ => return None,
+    };
+    Some(Args {
+        root: root.unwrap_or_else(|| ".".into()).into(),
+        base: base?,
+        act,
+    })
+}
+
+pub(crate) fn command(words: &[&str]) -> ExitCode {
+    let Some(args) = parse(words) else {
+        eprintln!("usage: hard-eng {}", crate::cli::usage_of("look"));
+        return ExitCode::from(2);
+    };
+    match run(&args) {
+        Ok((text, is_fine)) => {
+            let printed = crate::start::as_it_is(&text);
+            if is_fine && printed.is_ok() {
+                ExitCode::SUCCESS
+            } else {
+                ExitCode::FAILURE
+            }
+        }
+        Err(error) => {
+            eprintln!("hard-eng: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(args: &Args) -> Result<(String, bool), CheckError> {
+    let change = Change::read(args)?;
+    change.refuse_dirty()?;
+    let mut shelf = Shelf::open(&change.root)?;
+    let kept = shelf.state.taken(&change.tree, &change.start).cloned();
+    let taken = match (&args.act, kept) {
+        (_, Some(taken)) => taken,
+        (Act::Show, None) => {
+            let taken = change.take(&shelf)?;
+            shelf.state.keep(taken.clone());
+            shelf.save()?;
+            taken
+        }
+        (_, None) => {
+            return Err(fault(format!(
+                "no brief was printed for this commit. Next step: run {}.",
+                change.again
+            )));
+        }
+    };
+    match &args.act {
+        Act::Show => {}
+        Act::Reply(file) => {
+            let text = fs::read(file)
+                .map_err(|error| fault(format!("{} cannot be read: {error}", git::shown(file))))?;
+            let looks = brief::read(&change, &shelf.state, &taken, &text).map_err(|faults| {
+                fault(format!(
+                    "the reply is not stored: {}. Next step: give these lines to the same reader, and then run the same command again with the new reply.",
+                    faults.join("; ")
+                ))
+            })?;
+            shelf.state.looks.extend(looks);
+            shelf.save()?;
+        }
+        Act::Decline { point, reason } => {
+            if reason.split_whitespace().count() < 3 {
+                return Err(fault(
+                    "--reason must say in three words or more why the point is wrong",
+                ));
+            }
+            let looks = shelf.state.looks.iter_mut();
+            let points = looks.flat_map(|look| &mut look.points);
+            let mut declined = 0;
+            // A later look repeats an open point of the look before.
+            for one in points.filter(|one| one.number == *point && one.stand == Stand::Open) {
+                one.stand = Stand::Declined(reason.clone());
+                declined += 1;
+            }
+            if declined == 0 {
+                return Err(fault(format!("no open point has the number {point}")));
+            }
+            shelf.save()?;
+        }
+    }
+    Ok(brief::answer(&change, &shelf, &taken))
+}
+
+/// How one screen stands.
+enum Stands<'a> {
+    Clean,
+    Open(&'a Look),
+    /// It needs a look. With it, the last look at this screen on this branch.
+    Owed(Option<&'a Look>),
+}
+
+impl State {
+    fn stands(&self, seen: &Seen, branch: &str) -> Stands<'_> {
+        let of_screen = |look: &&Look| look.name == seen.name;
+        let newest = || self.looks.iter().rev().filter(of_screen);
+        match newest().find(|look| look.look == seen.picture.look) {
+            Some(look) if look.open().next().is_some() => Stands::Open(look),
+            Some(_) => Stands::Clean,
+            None => Stands::Owed(newest().find(|look| look.branch == branch)),
+        }
+    }
+}
+
+/// Why the looks do not let the head land, when its screens are to be compared.
+pub(crate) fn unsettled(root: &Path, base: &str, head: &str) -> Result<Option<Reason>, CheckError> {
+    let Ok(start) = git::merge_base(root, base, head) else {
+        return Ok(None);
+    };
+    let tree = git::tree_of(root, head)?;
+    if let Answer::Yes(_) = approval::find(root, WITHOUT_LOOK, &tree).map_err(CheckError)? {
+        return Ok(None);
+    }
+    let next = format!(
+        "in a working tree of the head commit, run hard-eng look --base {base}, and do what it prints."
+    );
+    let state = shelf::read(root)?;
+    let mut held = state.taken(&tree, &start);
+    if held.is_none() {
+        for one in state.taken.iter().rev().filter(|one| one.start == start) {
+            if is_documents_since(root, &one.head, head)? {
+                held = Some(one);
+                break;
+            }
+        }
+    }
+    let Some(taken) = held else {
+        return Ok(Some(Reason::LookMissing { next }));
+    };
+    let (mut points, mut owed) = (0, false);
+    for seen in taken.screens.iter().filter(|seen| seen.like.is_none()) {
+        match state.stands(seen, "") {
+            Stands::Clean => {}
+            Stands::Open(look) => points += look.open().count(),
+            Stands::Owed(_) => owed = true,
+        }
+    }
+    Ok(match (points, owed) {
+        (0, false) => None,
+        (0, true) => Some(Reason::LookMissing { next }),
+        _ => Some(Reason::LookOpen { points, next }),
+    })
+}

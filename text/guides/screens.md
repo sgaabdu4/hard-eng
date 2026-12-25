@@ -10,3 +10,5 @@ Nothing flashes or jumps between two screens:
 - An entrance plays one time, at the first arrival. A tap shows its effect at once. Respect reduced motion.
 
 Capture and measure the first screen that you built before you start the next one: a fault in a shared part is then repaired one time. `hard-eng screen` does it. Try it with the longest real value, with many rows and with none, on a phone and on a wide window.
+
+When all screens are finished, `hard-eng look --base <commit>` has a separate reader judge a picture of each one. The merge asks for it.

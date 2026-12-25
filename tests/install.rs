@@ -2648,6 +2648,11 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         .lines()
         .filter(|line| line.contains(" --base <commit>`"))
         .collect();
+    let (committed, lines): (Vec<&str>, Vec<&str>) = lines
+        .into_iter()
+        .partition(|line| line.contains("of finished, committed"));
+    assert_eq!(committed.len(), 1, "{committed:?}");
+    assert!(committed.concat().contains("`hard-eng look "));
     let (any_repository, lines): (Vec<&str>, Vec<&str>) = lines
         .into_iter()
         .partition(|line| line.contains("in any Git repository"));
@@ -2709,6 +2714,10 @@ fn each_base_command_line_holds_in_each_project_kind_that_it_names() -> Tested {
         ws::git(&kind.root, &["commit", "-q", "-m", "change"])?;
         let brief = ws::text(&run_line(kind, "review")?.stdout);
         assert!(brief.starts_with("Review brief: round 1 "), "{}", kind.name);
+        if kind.name != "empty-workspace" {
+            let looked = run_line(kind, "look")?;
+            assert_eq!(looked.status.code(), Some(0), "{}: {looked:?}", kind.name);
+        }
         let folded = run_line(kind, "fold")?;
         assert_eq!(folded.status.code(), Some(0), "{}: {folded:?}", kind.name);
     }

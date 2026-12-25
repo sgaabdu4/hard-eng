@@ -31,7 +31,8 @@ const OWN: [&str; 11] = [
 ];
 /// The flags that this form gives by itself.
 const GIVEN: [&str; 4] = ["--base", "--head", "--base-digest", "--head-digest"];
-const SHARED: [&str; 9] = [
+const SHARED: [&str; 10] = [
+    "--pictures",
     "--as",
     "--see",
     "--route",
