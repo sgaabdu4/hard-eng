@@ -242,7 +242,7 @@ fn is_action_file(path: &str) -> bool {
 pub(super) fn of(root: &Path, lost: &str) -> Vec<Location> {
     let mut folders = lost.split('/').rev().skip(1);
     let is_built = folders.any(|folder| BUILT.contains(&folder));
-    if root.join(lost).exists() || git::has_ignore_pattern(root, lost).unwrap_or(false) {
+    if root.join(lost).exists() {
         return Vec::new();
     }
     let mut files = Vec::new();
@@ -278,6 +278,10 @@ pub(super) fn of(root: &Path, lost: &str) -> Vec<Location> {
                 message: Some(format!("this starts {lost}, which the change took away")),
             }));
         }
+    }
+    // Git is asked last, because a change can take many files away and a start of Git is slow.
+    if !found.is_empty() && git::has_ignore_pattern(root, lost).unwrap_or(false) {
+        found.clear();
     }
     found
 }
