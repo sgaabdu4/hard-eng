@@ -1117,6 +1117,24 @@ pub fn tree_files(root: &Path, under: &str) -> Result<Vec<String>, GitError> {
         .collect())
 }
 
+/// When the first commit that this clone knows with the file was made, in seconds.
+pub(crate) fn first_commit_time(root: &Path, path: &str) -> Result<Option<i64>, GitError> {
+    let args = [
+        "log",
+        "--no-show-signature",
+        "--diff-filter=A",
+        "--format=%ct",
+        "HEAD",
+        "--",
+        path,
+    ];
+    let times = git(root, &args, None)?;
+    Ok(strict_text(&times, "a time")?
+        .lines()
+        .filter_map(|time| time.parse().ok())
+        .min())
+}
+
 pub fn files_at(root: &Path, rev: &str, under: &str) -> Result<Vec<String>, GitError> {
     let out = git(
         root,

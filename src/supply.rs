@@ -1,9 +1,12 @@
 use crate::booking;
 use crate::first_scan;
+use crate::foreign::is_foreign;
 use crate::git::{self, Added, Change, Passed};
+use crate::install::pin::LOCK as PROGRAM_LOCK;
 use crate::jobs;
+use crate::other_locks;
 use crate::owed::Why;
-use crate::packages::{self, Advisory, Lock, Package, Scanner, Stored};
+use crate::packages::{self, Advisory, List, Lock, Package, Scanner, Stored};
 use crate::reformatted::Reformatted;
 use crate::registry;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
@@ -13,7 +16,7 @@ use crate::store::{Lookup, Store};
 use crate::tools::{self, Proof, sha256_hex};
 use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Error;
@@ -70,12 +73,17 @@ pub(crate) fn has_new_text(changes: &[Change], passed: &[Passed]) -> bool {
     !passed.is_empty() || changes.iter().any(|change| !change.deleted)
 }
 
+/// A lock file of any language that this job reads.
+pub(crate) fn is_any_lock(path: &str) -> bool {
+    is_lock(path) || other_locks::format(path).is_some()
+}
+
 pub(crate) fn has_package_file(changes: &[Change]) -> bool {
     changes.iter().any(|change| is_of_packages(&change.path))
 }
 
 pub(crate) fn is_of_packages(path: &str) -> bool {
-    is_package_file(path) || is_lock(path)
+    is_package_file(path) || is_any_lock(path)
 }
 
 /// The lock of the root holds the packages of each workspace folder.
@@ -103,11 +111,95 @@ pub(crate) fn lock_folders(root: &Path, changes: &[Change]) -> BTreeSet<String> 
         })
         .map(str::to_owned)
         .collect();
-    // With no package file in the change a newer fault list is the reason, and it is for the root.
-    if !has_package_file(changes) || changed().any(is_package_file) {
+    if changed().any(is_package_file) {
         folders.insert(String::new());
     }
     folders
+}
+
+/// A place whose packages the job judges.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    /// The folder of a `bun.lock`.
+    Bun(String),
+    /// A lock file of another language.
+    Other(String),
+}
+
+impl Place {
+    fn of(path: &str) -> Option<Place> {
+        if is_lock(path) {
+            let folder = path.rsplit_once('/').map_or("", |(folder, _)| folder);
+            return Some(Place::Bun(folder.to_owned()));
+        }
+        other_locks::format(path).map(|_| Place::Other(path.to_owned()))
+    }
+
+    fn list(&self) -> List {
+        match self {
+            Place::Bun(_) => List::Npm,
+            Place::Other(path) => other_locks::format(path).map_or(List::Npm, |one| one.list()),
+        }
+    }
+
+    fn file(&self) -> String {
+        match self {
+            Place::Bun(folder) if folder.is_empty() => LOCK.to_owned(),
+            Place::Bun(folder) => format!("{folder}/{LOCK}"),
+            Place::Other(path) => path.clone(),
+        }
+    }
+
+    /// The lock and the text that the scanner gets. `None`: there is none, or it cannot be read.
+    fn known(&self, root: &Path) -> Option<(Lock, String)> {
+        match self {
+            Place::Bun(folder) => {
+                let root = folder_at(root, folder);
+                let text = packages::head_lock(&root).ok()??;
+                Some((packages::lock(&root, &text).ok()?, text))
+            }
+            Place::Other(path) => {
+                let text = String::from_utf8(git::read_project_file(root, path)?).ok()?;
+                let lock = other_locks::read(path, other_locks::format(path)?, &text).ok()?;
+                let text = scanned_text(&lock);
+                Some((lock, text))
+            }
+        }
+    }
+}
+
+fn scanned_text(lock: &Lock) -> String {
+    let packages = lock.published.iter();
+    let packages = packages.map(|one| (one.name.as_str(), one.version.as_str()));
+    lock.list.lock_text(packages)
+}
+
+/// The places that the change touches.
+fn changed_places(root: &Path, changes: &[Change]) -> BTreeSet<Place> {
+    let bun = lock_folders(root, changes).into_iter().map(Place::Bun);
+    let others = changes.iter().filter(|change| !change.deleted);
+    let others = others.filter_map(|change| match Place::of(&change.path) {
+        Some(Place::Other(path)) => Some(Place::Other(path)),
+        _ => None,
+    });
+    bun.chain(others).collect()
+}
+
+/// Each lock of the project. One in a folder of tests is made up, and one of an installed skill
+/// is not of this project.
+/// The one of the root counts also when Git ignores it.
+fn all_places(root: &Path, files: &[String]) -> BTreeSet<Place> {
+    let is_real = |path: &&String| !other_locks::is_made_up(path) && !is_foreign(root, path);
+    let real = files.iter().filter(is_real);
+    let own = root.join(LOCK).is_file().then(|| Place::Bun(String::new()));
+    real.filter_map(|path| Place::of(path)).chain(own).collect()
+}
+
+/// The lists that the check of this project can use.
+pub(crate) fn lists(root: &Path, changes: &[Change], files: &[String]) -> BTreeSet<List> {
+    let places = changed_places(root, changes).into_iter();
+    let places = places.chain(all_places(root, files));
+    places.map(|place| place.list()).collect()
 }
 
 pub(crate) fn folder_at(root: &Path, folder: &str) -> PathBuf {
@@ -134,19 +226,20 @@ pub(crate) fn list_folder() -> Result<PathBuf, String> {
 }
 
 /// The fault list that a check can use now.
-fn list_state() -> Stored {
+fn list_state(of: List) -> Stored {
     list_folder().map_or(Stored::None, |list| {
-        packages::stored(&list, SystemTime::now())
+        packages::stored(&list, of, SystemTime::now())
     })
 }
 
 /// It changes when an answer about packages can change with no change of a file.
 pub(crate) fn list_word() -> String {
-    match list_state() {
+    let words = List::ALL.map(|list| match list_state(list) {
         Stored::None => "none".to_owned(),
         Stored::Old => "old".to_owned(),
         Stored::Fresh(sha256) => sha256,
-    }
+    });
+    words.join(" ")
 }
 
 pub(crate) fn packages_key(key: &str) -> String {
@@ -211,7 +304,7 @@ fn scanner(name: &str, proof: Proof) -> Result<PathBuf, Owed> {
 fn answer_key(list: &str, lock: &str) -> String {
     let build = env!("PROGRAM_BUILD");
     let lock = sha256_hex(lock.as_bytes());
-    sha256_hex(format!("package faults 1 {build} {list} {lock}").as_bytes())
+    sha256_hex(format!("package faults 2 {build} {list} {lock}").as_bytes())
 }
 
 fn answered(store: Option<&Store>, key: &str) -> Option<Vec<Advisory>> {
@@ -221,21 +314,62 @@ fn answered(store: Option<&Store>, key: &str) -> Option<Vec<Advisory>> {
     }
 }
 
-/// The stored fault list is newer than the last answer for the lock of this project. Without a
-/// result store there is no last answer, so only a change of a lock file or package file counts.
+/// A stored fault list is newer than the last answer for a lock of this project, or that answer
+/// names a fault that must be repaired. Without a result store there is no last answer, so only a
+/// change of a lock file or package file counts.
 pub(crate) fn is_due(root: &Path, store: Option<&Store>) -> bool {
-    let (Some(store), Stored::Fresh(list)) = (store, list_state()) else {
+    let is_stored = |list| matches!(list_state(list), Stored::Fresh(_));
+    let Some(store) = store.filter(|_| List::ALL.into_iter().any(is_stored)) else {
         return false;
     };
-    let Ok(Some(text)) = packages::head_lock(root) else {
+    let Ok(files) = git::tree_files(root, ".") else {
         return false;
     };
-    packages::lock(root, &text).is_ok_and(|lock| !lock.published.is_empty())
-        && answered(Some(store), &answer_key(&list, &text)).is_none()
-        && program(PACKAGES_TOOL).is_ok()
+    let start = Start::of(root);
+    let is_open = |place: Place| {
+        let Stored::Fresh(list) = list_state(place.list()) else {
+            return false;
+        };
+        let Some((lock, text)) = place.known(root) else {
+            return false;
+        };
+        !lock.published.is_empty()
+            && answered(Some(store), &answer_key(&list, &text))
+                .is_none_or(|known| known.iter().any(|one| start.is_late(one)))
+    };
+    let mut places = all_places(root, &files).into_iter();
+    places.any(is_open) && program(PACKAGES_TOOL).is_ok()
 }
 
-type Start<'a> = &'a (dyn Fn(&Run<'_>) -> Result<Result<Answer, Owed>, CheckError> + 'a);
+/// When the project started with this program. An urgent fault that became public later blocks.
+struct Start<'a> {
+    root: &'a Path,
+    at: OnceCell<Option<i64>>,
+}
+
+impl Start<'_> {
+    fn of(root: &Path) -> Start<'_> {
+        Start {
+            root,
+            at: OnceCell::new(),
+        }
+    }
+
+    fn is_late(&self, fault: &Advisory) -> bool {
+        let published = fault.published.as_deref().filter(|_| fault.is_urgent());
+        let Some(published) = published.and_then(packages::unix_seconds) else {
+            return false;
+        };
+        let read = || {
+            git::first_commit_time(self.root, PROGRAM_LOCK)
+                .ok()
+                .flatten()
+        };
+        self.at.get_or_init(read).is_some_and(|at| at < published)
+    }
+}
+
+type Judge<'a> = &'a (dyn Fn(&Run<'_>) -> Result<Result<Answer, Owed>, CheckError> + 'a);
 
 /// `keep` stores the report of the secrets job.
 pub(crate) fn run(
@@ -243,7 +377,7 @@ pub(crate) fn run(
     reformatted: &Reformatted<'_>,
     keep: &dyn Fn(&[u8]),
 ) -> Result<Vec<Answer>, CheckError> {
-    let answer = |name: &'static str, start: Start<'_>| {
+    let answer = |name: &'static str, start: Judge<'_>| {
         let is_expected = run.expected.iter().any(|item| item.job == name);
         is_expected.then(|| {
             let answer: Result<_, CheckError> = start(run);
@@ -403,12 +537,30 @@ fn not_run(stopped: &RefCell<Option<CheckError>>, tool: &str, error: Error) -> S
 fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
     let (mut hit, mut packages) = (true, 0);
     let (mut old_faults, mut findings) = (BTreeSet::new(), Vec::new());
-    for folder in lock_folders(run.root, run.changes) {
-        let part = match judge_lock(run, &folder_at(run.root, &folder))? {
+    let start = Start::of(run.root);
+    let changed = changed_places(run.root, run.changes);
+    let mut places = changed.clone();
+    if !run.is_turn_end {
+        // The other locks change nothing, so they need a list that is there, and a form that is known.
+        let files = git::tree_files(run.root, ".").map_err(|error| CheckError(error.0))?;
+        places.extend(all_places(run.root, &files).into_iter().filter(|place| {
+            matches!(list_state(place.list()), Stored::Fresh(_)) && place.known(run.root).is_some()
+        }));
+    }
+    for place in places {
+        let (folder, part) = match &place {
+            Place::Bun(folder) => {
+                let root = folder_at(run.root, folder);
+                let is_changed = changed.contains(&place);
+                (folder.as_str(), judge_lock(run, &start, &root, is_changed)?)
+            }
+            Place::Other(path) => ("", judge_other(run, &start, path)?),
+        };
+        let part = match part {
             Ok(part) => part,
             Err(Unread::Owed(owed)) => return Ok(Err(owed)),
             Err(Unread::Refused(why)) => {
-                let why = in_folder(&folder, &why);
+                let why = in_folder(folder, &why);
                 let job = refused(run, jobs::PACKAGES, PACKAGES_REPORT, why)?;
                 let (hit, note) = (true, None);
                 return Ok(Ok(Answer::Done { job, hit, note }));
@@ -417,13 +569,15 @@ fn packages_job(run: &Run<'_>) -> Result<Result<Answer, Owed>, CheckError> {
         hit &= part.is_hit;
         packages += part.packages;
         old_faults.extend(part.judged.old);
-        let file = if folder.is_empty() {
-            LOCK.to_owned()
-        } else {
-            format!("{folder}/{LOCK}")
+        let line = |id: &str| match &place {
+            Place::Bun(_) => line_of(&part.text, id),
+            Place::Other(_) => {
+                let name = id.rsplit_once('@').map_or(id, |(name, _)| name);
+                other_locks::line_of(&part.text, place.list(), name)
+            }
         };
         for (id, rule) in &part.judged.found {
-            findings.push(json!({ "file": file, "line": line_of(&part.text, id), "rule": rule }));
+            findings.push(json!({ "file": place.file(), "line": line(id), "rule": rule }));
         }
     }
     let report = json!({
@@ -462,8 +616,86 @@ struct Part {
     is_hit: bool,
 }
 
+/// The list, when the lock needs one that is not there.
+fn needed_list(run: &Run<'_>, of: List) -> Result<String, Unread> {
+    match list_state(of) {
+        Stored::Fresh(list) => Ok(list),
+        Stored::Old => {
+            let said = "the list of known faults is older than 24 hours";
+            Err(Unread::Owed(refresh_owed(run, Why::OldList, said.into())))
+        }
+        Stored::None => {
+            let said = "there is no list of known faults on this machine";
+            Err(Unread::Owed(refresh_owed(run, Why::NoList, said.into())))
+        }
+    }
+}
+
+/// The known faults in a lock of another language. The age of a release is not asked there.
+fn judge_other(
+    run: &Run<'_>,
+    start: &Start<'_>,
+    path: &str,
+) -> Result<Result<Part, Unread>, CheckError> {
+    let refuse = |why: String| Ok(Err(Unread::Refused(why)));
+    let Some(format) = other_locks::format(path) else {
+        return refuse(format!("{path} is no lock that the program knows"));
+    };
+    let text = git::read_project_file(run.root, path).and_then(|text| String::from_utf8(text).ok());
+    let Some(text) = text else {
+        return refuse(format!("{path} is not a regular UTF-8 file"));
+    };
+    let head = match other_locks::read(path, format, &text) {
+        Ok(lock) => lock,
+        Err(why) => return refuse(why),
+    };
+    // With no readable base every package counts as new.
+    let base = match packages::base_text(run.root, run.base, path) {
+        Ok(text) => text.and_then(|text| other_locks::read(path, format, &text).ok()),
+        Err(why) => return refuse(why),
+    };
+    let base = base.unwrap_or_default();
+    let mut part = Part {
+        text,
+        packages: head.published.len(),
+        judged: Judged::default(),
+        is_hit: true,
+    };
+    let brings_new = !head.published.is_subset(&base.published);
+    let is_stored = matches!(list_state(format.list()), Stored::Fresh(_));
+    if head.published.is_empty() || !brings_new && !is_stored {
+        return Ok(Ok(part));
+    }
+    let list = match needed_list(run, format.list()) {
+        Ok(list) => list,
+        Err(unread) => return Ok(Err(unread)),
+    };
+    let after = match faults(run, &list, &scanned_text(&head), &head)? {
+        Ok((found, started)) => {
+            part.is_hit = !started;
+            found
+        }
+        Err(unread) => return Ok(Err(unread)),
+    };
+    let before = if after.is_empty() {
+        Vec::new()
+    } else {
+        match faults(run, &list, &scanned_text(&base), &base)? {
+            Ok((found, _)) => found,
+            Err(unread) => return Ok(Err(unread)),
+        }
+    };
+    part.judged.faults(&after, &before, start);
+    Ok(Ok(part))
+}
+
 /// `root` holds the lock: the project folder or a folder in it.
-fn judge_lock(run: &Run<'_>, root: &Path) -> Result<Result<Part, Unread>, CheckError> {
+fn judge_lock(
+    run: &Run<'_>,
+    start: &Start<'_>,
+    root: &Path,
+    is_changed: bool,
+) -> Result<Result<Part, Unread>, CheckError> {
     let refuse = |why: String| Ok(Err(Unread::Refused(why)));
     let known = |text: &str| packages::lock(root, text);
     let (text, head) = match packages::head_lock(root) {
@@ -476,7 +708,7 @@ fn judge_lock(run: &Run<'_>, root: &Path) -> Result<Result<Part, Unread>, CheckE
     };
     // A lock that Git ignores is in no change, so the base is asked each time. A change with no
     // package file brings no package, and only a newer fault list is the reason for this job.
-    let base_text = if has_package_file(run.changes) {
+    let base_text = if is_changed {
         match packages::base_lock(root, run.base) {
             Ok(text) => text.unwrap_or_default(),
             Err(why) => return refuse(why),
@@ -491,7 +723,7 @@ fn judge_lock(run: &Run<'_>, root: &Path) -> Result<Result<Part, Unread>, CheckE
     };
     let mut judged = Judged::default();
     let mut is_hit = true;
-    let state = list_state();
+    let state = list_state(List::Npm);
     // The same name and version on another host is another package.
     let is_new = |package: &Package| {
         !base.published.contains(package)
@@ -500,18 +732,9 @@ fn judge_lock(run: &Run<'_>, root: &Path) -> Result<Result<Part, Unread>, CheckE
     let brings_new = head.published.iter().any(is_new);
     let needs_list = brings_new || matches!(state, Stored::Fresh(_));
     if !head.published.is_empty() && needs_list {
-        let list = match state {
-            Stored::Fresh(list) => list,
-            Stored::Old => {
-                let said = "the list of known faults is older than 24 hours";
-                let owed = refresh_owed(run, Why::OldList, said.into());
-                return Ok(Err(Unread::Owed(owed)));
-            }
-            Stored::None => {
-                let said = "there is no list of known faults on this machine";
-                let owed = refresh_owed(run, Why::NoList, said.into());
-                return Ok(Err(Unread::Owed(owed)));
-            }
+        let list = match needed_list(run, List::Npm) {
+            Ok(list) => list,
+            Err(unread) => return Ok(Err(unread)),
         };
         let mut faults_of = |text: &str, lock: &Lock| -> Result<_, CheckError> {
             Ok(faults(run, &list, text, lock)?.map(|(found, started)| {
@@ -536,7 +759,7 @@ fn judge_lock(run: &Run<'_>, root: &Path) -> Result<Result<Part, Unread>, CheckE
                 Err(unread) => return Ok(Err(unread)),
             }
         };
-        judged.faults(&after, &before);
+        judged.faults(&after, &before, start);
         judged.young(young, &packages::fixed(&base, &before, &head, &after));
         if judged.found.is_empty() && !unknown.is_empty() {
             let said = format!(
@@ -606,7 +829,7 @@ fn faults(
         Err(owed) => return Ok(Err(Unread::Owed(owed))),
     };
     let folder = list_folder().map_err(CheckError)?;
-    if let Err(why) = packages::usable(&folder, SystemTime::now()) {
+    if let Err(why) = packages::usable(&folder, lock.list, SystemTime::now()) {
         return Ok(Err(Unread::Owed(refresh_owed(run, Why::NoList, why))));
     }
     let scanner = Scanner {
@@ -624,7 +847,7 @@ fn faults(
     if let Some(error) = stopped.into_inner() {
         return Err(error);
     }
-    if packages::stored(&folder, SystemTime::now()) != Stored::Fresh(list.to_owned()) {
+    if packages::stored(&folder, lock.list, SystemTime::now()) != Stored::Fresh(list.to_owned()) {
         let why = "the list of known faults changed during the run. Next step: run the same command again.";
         return Ok(Err(Unread::Refused(why.into())));
     }
@@ -638,6 +861,21 @@ fn faults(
     Ok(Ok((answer, true)))
 }
 
+fn late(fault: &Advisory) -> String {
+    let day = fault.published.as_deref().and_then(|time| time.get(..10));
+    let step = match &fault.release {
+        Some(release) => format!(
+            "move {} to {release} or later, also when only another package asks for it",
+            fault.package
+        ),
+        None => format!("take {} out", fault.package),
+    };
+    format!(
+        "{fault}. It is public since {}, after this project started with hard-eng, so it stops each change. Next step: {step}",
+        day.unwrap_or("a later day")
+    )
+}
+
 #[derive(Default)]
 struct Judged {
     /// The package and what is wrong with it.
@@ -647,8 +885,9 @@ struct Judged {
 
 impl Judged {
     /// A fault is old when the base has the same advisory for as many versions of the package. A
-    /// version that is new and can be malware is never old.
-    fn faults(&mut self, after: &[Advisory], before: &[Advisory]) {
+    /// version that is new and can be malware is never old, and neither is an urgent fault that
+    /// became public after the project started with this program.
+    fn faults(&mut self, after: &[Advisory], before: &[Advisory], start: &Start<'_>) {
         type Versions<'a> = BTreeMap<(&'a str, &'a str), Vec<&'a Advisory>>;
         fn grouped(all: &[Advisory]) -> Versions<'_> {
             let mut groups = Versions::new();
@@ -664,9 +903,11 @@ impl Judged {
             let is_more = now.len() > had.len();
             for one in now {
                 let is_new = !had.iter().any(|old| old.version == one.version);
+                let id = || format!("{}@{}", one.package, one.version);
                 if is_new && (is_more || one.malware) {
-                    let id = format!("{}@{}", one.package, one.version);
-                    self.found.insert((id, one.to_string()));
+                    self.found.insert((id(), one.to_string()));
+                } else if start.is_late(one) {
+                    self.found.insert((id(), late(one)));
                 } else {
                     self.old.insert(one.to_string());
                 }

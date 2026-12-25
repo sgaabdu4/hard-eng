@@ -21,16 +21,14 @@ use toml::value::{Datetime, Offset};
 const LOCK: &str = "bun.lock";
 const EMPTY_TREE_SHA256: &str = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321";
 const LIST_VARIABLE: &str = "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY";
-const LIST_FILE: &str = "osv-scalibr/npm/all.zip";
-const LIST_RECORD: &str = "npm.json";
 const LIST_INDEX: &str = "npm-names.json";
 const PROBE: &str = "probe";
 /// In seconds. A version that passes the release age is looked up in a list from after its release.
 pub const LIST_AGE_LIMIT: u64 = 86_400;
 /// In seconds. A project can ask for more than these three days, not for less.
 pub const RELEASE_AGE_FLOOR: u64 = 259_200;
-// A version with published advisories: a list that does not name it cannot be used.
-const KNOWN_BAD: (&str, &str) = ("flatmap-stream", "0.1.1");
+// Its advisories are about malware, so a scan of a part of the list can prove itself with it.
+const KNOWN_BAD: (&str, &str) = List::Npm.known_bad();
 // Embedded malicious code, its kinds, and hidden functionality.
 const MALWARE: [&str; 8] = [
     "CWE-506", "CWE-507", "CWE-508", "CWE-509", "CWE-510", "CWE-511", "CWE-512", "CWE-912",
@@ -52,6 +50,100 @@ const SECTIONS: [&str; 4] = [
     "optionalDependencies",
     "peerDependencies",
 ];
+
+/// The published list of known faults for the packages of one registry.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum List {
+    #[default]
+    Npm,
+    PyPi,
+    Pub,
+}
+
+impl List {
+    pub(crate) const ALL: [List; 3] = [List::Npm, List::PyPi, List::Pub];
+
+    /// The name in an advisory and in a report of the scanner.
+    const fn name(self) -> &'static str {
+        match self {
+            List::Npm => "npm",
+            List::PyPi => "PyPI",
+            List::Pub => "Pub",
+        }
+    }
+
+    fn file(self) -> PathBuf {
+        Path::new("osv-scalibr").join(self.name()).join("all.zip")
+    }
+
+    const fn record(self) -> &'static str {
+        match self {
+            List::Npm => "npm.json",
+            List::PyPi => "pypi.json",
+            List::Pub => "pub.json",
+        }
+    }
+
+    /// A version with published advisories: a list that does not name it cannot be used.
+    const fn known_bad(self) -> (&'static str, &'static str) {
+        match self {
+            List::Npm => ("flatmap-stream", "0.1.1"),
+            List::PyPi => ("jinja2", "2.4.1"),
+            List::Pub => ("http", "0.13.2"),
+        }
+    }
+
+    /// The name of the lock that the scanner gets.
+    const fn lock_name(self) -> &'static str {
+        match self {
+            List::Npm => LOCK,
+            List::PyPi => "requirements.txt",
+            List::Pub => "pubspec.lock",
+        }
+    }
+
+    /// The spelling under which a registry knows a package.
+    pub(crate) fn normal(self, name: &str) -> String {
+        if self != List::PyPi {
+            return name.to_owned();
+        }
+        let words = name.split(['-', '_', '.']).filter(|word| !word.is_empty());
+        words.collect::<Vec<_>>().join("-").to_lowercase()
+    }
+
+    /// A lock with only these packages, in the form that the scanner reads.
+    pub(crate) fn lock_text<'a>(
+        self,
+        packages: impl IntoIterator<Item = (&'a str, &'a str)>,
+    ) -> String {
+        let packages = packages.into_iter();
+        match self {
+            List::Npm => {
+                let entries: serde_json::Map<String, Value> = packages
+                    .map(|(name, version)| {
+                        let id = format!("{name}@{version}");
+                        (id.clone(), serde_json::json!([id, "", {}, "sha512-"]))
+                    })
+                    .collect();
+                serde_json::json!({"lockfileVersion": 2, "workspaces": {"": {}}, "packages": entries})
+                    .to_string()
+            }
+            List::PyPi => packages
+                .map(|(name, version)| format!("{name}=={version}\n"))
+                .collect(),
+            List::Pub => {
+                let entries: serde_json::Map<String, Value> = packages
+                    .map(|(name, version)| {
+                        let entry = serde_json::json!({"dependency": "transitive", "description": {"name": name, "url": "https://pub.dev"}, "source": "hosted", "version": version});
+                        (name.to_owned(), entry)
+                    })
+                    .collect();
+                // JSON is YAML too.
+                serde_json::json!({ "packages": entries }).to_string()
+            }
+        }
+    }
+}
 
 /// It passes only when nothing is found and nothing is left unproved.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -96,6 +188,7 @@ pub struct Lock {
     pub own: BTreeSet<String>,
     /// The host of each published package that comes from another registry than the public one.
     pub elsewhere: BTreeMap<Package, String>,
+    pub list: List,
 }
 
 pub fn lock(root: &Path, text: &str) -> Result<Lock, String> {
@@ -230,6 +323,24 @@ pub struct Advisory {
     pub release: Option<String>,
     /// The advisory is a record of malware, or it names no kind of fault and so can be one.
     pub malware: bool,
+    pub published: Option<String>,
+}
+
+/// The score of CVSS from which a fault counts as high.
+const HIGH: f64 = 7.0;
+
+impl Advisory {
+    /// A fault that must be repaired also when it became public only after the package landed.
+    pub(crate) fn is_urgent(&self) -> bool {
+        let score = self.severity.strip_prefix("CVSS ");
+        // The repair of malware is to take the package out.
+        self.id.starts_with("MAL-")
+            || self.release.is_some()
+                && match score.and_then(|score| score.parse::<f64>().ok()) {
+                    Some(score) => score >= HIGH,
+                    None => ["HIGH", "CRITICAL"].contains(&self.severity.as_str()),
+                }
+    }
 }
 
 impl fmt::Display for Advisory {
@@ -242,6 +353,7 @@ impl fmt::Display for Advisory {
             fixed: _,
             release,
             malware: _,
+            published: _,
         } = self;
         write!(out, "{package}@{version}: {id} ({severity}), ")?;
         match release {
@@ -273,7 +385,7 @@ struct Scanned {
     vulnerabilities: Vec<Vulnerability>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Named {
     name: String,
     #[serde(default)]
@@ -292,6 +404,8 @@ struct Group {
 #[derive(Deserialize)]
 struct Vulnerability {
     id: String,
+    #[serde(default)]
+    published: Option<String>,
     #[serde(default)]
     database_specific: Value,
     #[serde(default)]
@@ -315,21 +429,34 @@ struct Range {
     events: Vec<BTreeMap<String, Value>>,
 }
 
-fn affected_of<'a>(vulnerability: &'a Vulnerability, name: &str) -> Vec<&'a Affected> {
+fn affected_of<'a>(vulnerability: &'a Vulnerability, list: List, name: &str) -> Vec<&'a Affected> {
+    let name = list.normal(name);
     let affected = vulnerability.affected.iter().filter(|affected| {
         let package = affected.package.as_ref();
-        package.is_some_and(|package| package.name == name && package.ecosystem == "npm")
+        package.is_some_and(|package| {
+            list.normal(&package.name) == name && package.ecosystem == list.name()
+        })
     });
     affected.collect()
 }
 
 /// A range of commits says the same as the one of versions beside it, in words that no version has.
-fn repaired(version: &str, affected: &[&Affected], ranges: &[&Range]) -> Option<String> {
+fn repaired(
+    list: List,
+    version: &str,
+    affected: &[&Affected],
+    ranges: &[&Range],
+) -> Option<String> {
     let ranges = ranges.iter().filter(|range| range.kind != "GIT");
     let events: Vec<&Events> = ranges.map(|range| range.events.as_slice()).collect();
     let faulty = affected.iter().flat_map(|affected| &affected.versions);
     let faulty: Vec<&str> = faulty.map(String::as_str).collect();
-    repair::release(version, &events, &faulty)
+    let order = if list == List::PyPi {
+        repair::Order::Python
+    } else {
+        repair::Order::Semver
+    };
+    repair::release(order, version, &events, &faulty)
 }
 
 fn states_a_fix(ranges: &[&Range]) -> bool {
@@ -340,11 +467,12 @@ fn states_a_fix(ranges: &[&Range]) -> bool {
         })
 }
 
-fn can_be_malware(vulnerability: &Vulnerability) -> bool {
+/// Only the records of npm name the kind of each fault.
+fn can_be_malware(list: List, vulnerability: &Vulnerability) -> bool {
     let kinds = vulnerability.database_specific.get("cwe_ids");
     let kinds = kinds.and_then(Value::as_array).map(Vec::as_slice);
     vulnerability.id.starts_with("MAL-")
-        || kinds.is_none_or(|kinds| {
+        || kinds.map_or(list == List::Npm, |kinds| {
             let mut known = kinds.iter().map(Value::as_str);
             kinds.is_empty() || known.any(|kind| kind.is_none_or(|kind| MALWARE.contains(&kind)))
         })
@@ -365,6 +493,16 @@ fn severity(vulnerability: &Vulnerability, groups: &[Group]) -> String {
         None if vulnerability.id.starts_with("MAL-") => "malicious package".to_owned(),
         None => "unrated".to_owned(),
     }
+}
+
+/// The list of Python has most faults two times, and the advisory of GitHub says more.
+fn is_told_twice(list: List, vulnerability: &Vulnerability, scanned: &Scanned) -> bool {
+    let is_of_github = |id: &String| id.starts_with("GHSA-");
+    list == List::PyPi
+        && vulnerability.id.starts_with("PYSEC-")
+        && scanned.groups.iter().any(|group| {
+            group.ids.contains(&vulnerability.id) && group.ids.iter().any(is_of_github)
+        })
 }
 
 pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<Advisory> {
@@ -402,9 +540,12 @@ pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<
             name,
             version,
             ecosystem,
-        } = scanned.package;
+        } = scanned.package.clone();
         for vulnerability in &scanned.vulnerabilities {
-            let affected = affected_of(vulnerability, &name);
+            if is_told_twice(lock.list, vulnerability, &scanned) {
+                continue;
+            }
+            let affected = affected_of(vulnerability, lock.list, &name);
             let ranges: Vec<&Range> = affected.iter().flat_map(|one| &one.ranges).collect();
             found.insert(Advisory {
                 package: name.clone(),
@@ -412,12 +553,13 @@ pub fn read_advisories(report: &str, exit: Option<i32>, lock: &Lock) -> Checked<
                 id: vulnerability.id.clone(),
                 severity: severity(vulnerability, &scanned.groups),
                 fixed: states_a_fix(&ranges),
-                release: repaired(&version, &affected, &ranges),
-                malware: can_be_malware(vulnerability),
+                release: repaired(lock.list, &version, &affected, &ranges),
+                malware: can_be_malware(lock.list, vulnerability),
+                published: vulnerability.published.clone(),
             });
         }
-        if ecosystem == "npm" {
-            listed.insert((name, version));
+        if ecosystem == lock.list.name() {
+            listed.insert((lock.list.normal(&name), version));
         }
     }
     let wanted: BTreeSet<(&str, &str)> = lock
@@ -470,12 +612,13 @@ struct Record {
 
 impl Scanner<'_> {
     // The empty settings file replaces each osv-scanner.toml of the project.
-    fn command(&self, folder: &Path, list: &Path, mode: &[&str]) -> Command {
+    fn command(&self, folder: &Path, list: &Path, of: List, mode: &[&str]) -> Command {
+        let lock = format!("--lockfile={}", of.lock_name());
         let mut args = vec!["scan", "source"];
         args.extend(mode);
         args.extend([
             "--config=/dev/null",
-            "--lockfile=bun.lock",
+            &lock,
             "--format=json",
             "--all-packages",
         ]);
@@ -494,20 +637,20 @@ impl Scanner<'_> {
         command
     }
 
-    fn run(&self, folder: &Path, list: &Path, mode: &[&str]) -> Result<Output, String> {
-        self.command(folder, list, mode)
+    fn run(&self, folder: &Path, list: &Path, of: List, mode: &[&str]) -> Result<Output, String> {
+        self.command(folder, list, of, mode)
             .output()
             .map_err(|error| format!("the vulnerability scanner cannot start: {}", error.kind()))
     }
 
     fn read(&self, folder: &Path, list: &Path, lock: &Lock) -> Result<Checked<Advisory>, String> {
-        let run = self.run(folder, list, &["--offline"])?;
+        let run = self.run(folder, list, lock.list, &["--offline"])?;
         let report = String::from_utf8(run.stdout).unwrap_or_default();
         Ok(read_advisories(&report, run.status.code(), lock))
     }
 
     fn complete(&self, folder: &Path, list: &Path, lock: &Lock) -> Result<Vec<Advisory>, String> {
-        let run = self.run(folder, list, &["--offline"])?;
+        let run = self.run(folder, list, lock.list, &["--offline"])?;
         complete(run, lock)
     }
 
@@ -521,8 +664,13 @@ impl Scanner<'_> {
         if let Some(found) = self.faults_in_part(text, lock, &mut start)? {
             return Ok(found);
         }
-        let folder = lock_folder(text)?;
-        let command = self.command(folder.path(), &self.list_folder(), &["--offline"]);
+        let folder = lock_folder(lock.list, text)?;
+        let command = self.command(
+            folder.path(),
+            &self.list_folder(),
+            lock.list,
+            &["--offline"],
+        );
         complete(start(command)?, lock)
     }
 
@@ -534,8 +682,14 @@ impl Scanner<'_> {
         lock: &Lock,
         start: &mut impl FnMut(Command) -> Result<Output, String>,
     ) -> Result<Option<Vec<Advisory>>, String> {
+        // The other lists are short enough to be read whole.
+        if lock.list != List::Npm {
+            return Ok(None);
+        }
         let list = self.list_folder();
-        let Some(index) = record(&list).and_then(|record| index_of(&list, &record.sha256)) else {
+        let Some(index) =
+            record(&list, List::Npm).and_then(|record| index_of(&list, &record.sha256))
+        else {
             return Ok(None);
         };
         let other = lock.other.iter().map(|(name, _)| name.as_str());
@@ -543,16 +697,16 @@ impl Scanner<'_> {
         let own = lock.own.iter().map(String::as_str);
         let names = published.chain(other).chain(own).chain([KNOWN_BAD.0]);
         let names: BTreeSet<&str> = names.collect();
-        let folder = lock_folder(text)?;
+        let folder = lock_folder(List::Npm, text)?;
         let own = folder.path().join("list");
-        let target = own.join(LIST_FILE);
+        let target = own.join(List::Npm.file());
         target
             .parent()
             .map_or(Ok(()), fs::create_dir_all)
             .and_then(|()| probe_in(&folder.path().join(PROBE)))
             .map_err(|error| format!("the lock cannot be stored: {error}"))?;
-        fault_index::part(&list.join(LIST_FILE), &index, &names, &target)?;
-        let run = start(self.command(folder.path(), &own, &["--offline"]))?;
+        fault_index::part(&list.join(List::Npm.file()), &index, &names, &target)?;
+        let run = start(self.command(folder.path(), &own, List::Npm, &["--offline"]))?;
         let Some((run, listed)) = without_probe(run)? else {
             return Err("the vulnerability scan does not name the known bad package".into());
         };
@@ -574,21 +728,14 @@ fn index_of(list: &Path, sha256: &str) -> Option<Vec<u8>> {
     if let Some(index) = sealed::kept(&file, sha256) {
         return Some(index);
     }
-    let index = fault_index::build(&fs::read(list.join(LIST_FILE)).ok()?).ok()?;
+    let index = fault_index::build(&fs::read(list.join(List::Npm.file())).ok()?).ok()?;
     sealed::keep(&file, sha256, &index);
     Some(index)
 }
 
-fn probe_lock() -> String {
-    let (name, version) = KNOWN_BAD;
-    format!(
-        r#"{{"lockfileVersion": 2, "workspaces": {{"": {{}}}}, "packages": {{"{name}": ["{name}@{version}", "", {{}}, "sha512-probe"]}}}}"#
-    )
-}
-
 fn probe_in(folder: &Path) -> std::io::Result<()> {
     fs::create_dir_all(folder)?;
-    fs::write(folder.join(LOCK), probe_lock())
+    fs::write(folder.join(LOCK), List::Npm.lock_text([KNOWN_BAD]))
 }
 
 /// The run with only the report about the lock itself, and the npm packages that it lists. `None`:
@@ -644,6 +791,7 @@ fn without_probe(mut run: Output) -> Result<Option<(Output, BTreeSet<String>)>, 
 fn complete(run: Output, lock: &Lock) -> Result<Vec<Advisory>, String> {
     let published = Lock {
         published: lock.published.clone(),
+        list: lock.list,
         ..Lock::default()
     };
     let report = String::from_utf8(run.stdout).unwrap_or_default();
@@ -654,10 +802,10 @@ fn complete(run: Output, lock: &Lock) -> Result<Vec<Advisory>, String> {
     Ok(checked.found)
 }
 
-fn lock_folder(text: &str) -> Result<PrivateFolder, String> {
+fn lock_folder(list: List, text: &str) -> Result<PrivateFolder, String> {
     PrivateFolder::create(&git::temp_dir(), "hard-eng-lock")
         .and_then(|folder| {
-            fs::write(folder.path().join(LOCK), text)?;
+            fs::write(folder.path().join(list.lock_name()), text)?;
             Ok(folder)
         })
         .map_err(|error| format!("the lock cannot be stored: {error}"))
@@ -669,8 +817,8 @@ pub(crate) fn seconds(time: SystemTime) -> Result<u64, String> {
         .map_err(|_| "the clock of this machine is before 1970".to_owned())
 }
 
-fn record(list: &Path) -> Option<Record> {
-    serde_json::from_slice(&fs::read(list.join(LIST_RECORD)).ok()?).ok()
+fn record(list: &Path, of: List) -> Option<Record> {
+    serde_json::from_slice(&fs::read(list.join(of.record())).ok()?).ok()
 }
 
 /// What the record of the stored list says, without a read of the list.
@@ -681,8 +829,8 @@ pub(crate) enum Stored {
     Fresh(String),
 }
 
-pub(crate) fn stored(list: &Path, now: SystemTime) -> Stored {
-    let Some(record) = record(list).filter(|_| list.join(LIST_FILE).is_file()) else {
+pub(crate) fn stored(list: &Path, of: List, now: SystemTime) -> Stored {
+    let Some(record) = record(list, of).filter(|_| list.join(of.file()).is_file()) else {
         return Stored::None;
     };
     let age = seconds(now)
@@ -695,10 +843,10 @@ pub(crate) fn stored(list: &Path, now: SystemTime) -> Stored {
 }
 
 // The scanner takes a list with no entry, or with a broken one, and reports no advisory for it.
-pub(crate) fn usable(list: &Path, now: SystemTime) -> Result<(), String> {
+pub(crate) fn usable(list: &Path, of: List, now: SystemTime) -> Result<(), String> {
     const NONE: &str = "there is no local advisory list. Next step: download it.";
-    let record = record(list).ok_or(NONE)?;
-    let stored = fs::read(list.join(LIST_FILE)).map_err(|_| NONE)?;
+    let record = record(list, of).ok_or(NONE)?;
+    let stored = fs::read(list.join(of.file())).map_err(|_| NONE)?;
     if sha256_hex(&stored) != record.sha256 {
         return Err("the local advisory list is damaged. Next step: download it again.".into());
     }
@@ -713,28 +861,36 @@ pub(crate) fn usable(list: &Path, now: SystemTime) -> Result<(), String> {
     Ok(())
 }
 
-/// Downloads the advisory list of npm. It is the only step that sends a request for the check,
+/// Downloads an advisory list. It is the only step that sends a request for the check,
 /// and no name from a project goes with it.
-pub fn refresh(scanner: &Scanner, now: SystemTime) -> Result<(), String> {
+pub fn refresh(scanner: &Scanner, of: List, now: SystemTime) -> Result<(), String> {
     let list = scanner.list_folder();
     let new = PrivateFolder::create(&list, "new").map_err(not_stored)?;
-    download(scanner, &list, new.path(), now)
+    download(scanner, of, &list, new.path(), now)
 }
 
 fn not_stored(error: std::io::Error) -> String {
     format!("the advisory list cannot be stored: {error}")
 }
 
-fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Result<(), String> {
-    let (name, version) = KNOWN_BAD;
+fn download(
+    scanner: &Scanner,
+    of: List,
+    list: &Path,
+    new: &Path,
+    now: SystemTime,
+) -> Result<(), String> {
+    let (name, version) = of.known_bad();
     let probe = new.join(PROBE);
-    probe_in(&probe).map_err(not_stored)?;
+    fs::create_dir_all(&probe)
+        .and_then(|()| fs::write(probe.join(of.lock_name()), of.lock_text([(name, version)])))
+        .map_err(not_stored)?;
     let fetch = [
         "--offline-vulnerabilities",
         "--download-offline-databases",
         "--no-resolve",
     ];
-    let code = scanner.run(&probe, new, &fetch)?.status.code();
+    let code = scanner.run(&probe, new, of, &fetch)?.status.code();
     if code != Some(1) {
         let code = code.map_or_else(
             || "no exit code".to_owned(),
@@ -744,10 +900,19 @@ fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Resu
             "the advisory list cannot be downloaded: the vulnerability scanner ended with {code}"
         ));
     }
-    let stored = fs::read(new.join(LIST_FILE))
+    let stored = fs::read(new.join(of.file()))
         .map_err(|_| "the vulnerability scanner stored no list".to_owned())?;
+    let one = Lock {
+        published: BTreeSet::from([Package {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            integrity: String::new(),
+        }]),
+        list: of,
+        ..Lock::default()
+    };
     // The first run can report from memory, so the stored file is proved by a run of its own.
-    let checked = scanner.read(&probe, new, &lock(&probe, &probe_lock())?)?;
+    let checked = scanner.read(&probe, new, &one)?;
     let named = checked
         .found
         .iter()
@@ -762,15 +927,17 @@ fn download(scanner: &Scanner, list: &Path, new: &Path, now: SystemTime) -> Resu
         confirmed: seconds(now)?,
     })
     .map_err(|error| error.to_string())?;
-    let target = list.join(LIST_FILE);
+    let target = list.join(of.file());
     target
         .parent()
         .map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::rename(new.join(LIST_FILE), &target))
-        .and_then(|()| fs::write(list.join(LIST_RECORD), record))
+        .and_then(|()| fs::rename(new.join(of.file()), &target))
+        .and_then(|()| fs::write(list.join(of.record()), record))
         .map_err(not_stored)?;
     // The next check needs it. It makes it itself when it is missing.
-    index_of(list, &sha256_hex(&stored));
+    if of == List::Npm {
+        index_of(list, &sha256_hex(&stored));
+    }
     Ok(())
 }
 
@@ -799,7 +966,7 @@ pub fn advisories(scanner: &Scanner, root: &Path, now: SystemTime) -> Checked<Ad
         };
     }
     let list = scanner.list_folder();
-    usable(&list, now)
+    usable(&list, List::Npm, now)
         .and_then(|()| scanner.read(root, &list, &lock))
         .unwrap_or_else(not_proved)
 }
@@ -982,13 +1149,18 @@ pub(crate) fn unix_seconds(text: &str) -> Option<i64> {
 
 /// The text of `bun.lock` at the commit that HEAD shares with `base`, `None` when it has none.
 pub fn base_lock(root: &Path, base: &str) -> Result<Option<String>, String> {
+    base_text(root, base, LOCK)
+}
+
+/// `name` is a path in the project folder.
+pub(crate) fn base_text(root: &Path, base: &str, name: &str) -> Result<Option<String>, String> {
     let commit = git::compared(root, base).map_err(|error| error.0)?.from;
     let empty = if commit.len() == 64 {
         EMPTY_TREE_SHA256
     } else {
         git::EMPTY_TREE
     };
-    let wanted = format!("{}{LOCK}", git::prefix(root).map_err(|error| error.0)?);
+    let wanted = format!("{}{name}", git::prefix(root).map_err(|error| error.0)?);
     // Every line of a file is an added line against the empty tree.
     let mut files = git::added_between_matching(root, empty, &commit, |path| path == wanted)
         .map_err(|error| error.0)?;
@@ -997,7 +1169,7 @@ pub fn base_lock(root: &Path, base: &str) -> Result<Option<String>, String> {
         Some(Between::Added(lines)) => Ok(Some(
             lines.into_iter().map(|(_, line)| line + "\n").collect(),
         )),
-        Some(_) => Err(format!("{LOCK} of the base is not a text file")),
+        Some(_) => Err(format!("{name} of the base is not a text file")),
     }
 }
 
@@ -1086,8 +1258,8 @@ fn fixes(
     now: SystemTime,
 ) -> Result<BTreeSet<(String, String)>, String> {
     let list = scanner.list_folder();
-    usable(&list, now)?;
-    let folder = lock_folder(base_text)?;
+    usable(&list, List::Npm, now)?;
+    let folder = lock_folder(List::Npm, base_text)?;
     let before = scanner.complete(folder.path(), &list, base)?;
     let after = scanner.complete(root, &list, head)?;
     Ok(fixed(base, &before, head, &after))
