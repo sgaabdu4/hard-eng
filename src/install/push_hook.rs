@@ -8,6 +8,8 @@ const MARKER: &str = "# hard-eng pre-push";
 /// How the line of each version starts.
 const OURS: [&str; 2] = ["hard_eng=", "command -v hard-eng >/dev/null || "];
 const FILE: &str = "pre-push";
+/// The program of the older version. A clone shares its hooks between branches, and some still hold that version.
+const OLDER: &str = ".hooks/hard-eng.py";
 const SHELLS: [&str; 5] = ["sh", "bash", "dash", "zsh", "ksh"];
 /// The options of `set` that may stand above the line of Hard Eng. `noexec` would skip that line.
 const LETTERS: &str = "aefhuvxCE";
@@ -45,11 +47,14 @@ fn line_of(prefix: &str) -> (String, String) {
         (root, format!("{MARKER} {prefix}"))
     };
     let program = shell_word(&Path::new(prefix).join(pin::PROGRAM));
+    let lock = shell_word(&Path::new(prefix).join(pin::LOCK));
     let line = format!(
         "hard_eng={program}; [ -x \"$hard_eng\" ] || hard_eng=hard-eng; \
+         if [ -f {OLDER} ] && [ ! -e {lock} ]; then hard_eng=python3; fi; \
          command -v \"$hard_eng\" >/dev/null || {{ echo \"pre-push: hard-eng is not on PATH, so nothing is pushed. Install it or \
          put it on PATH, then push again.\" >&2; exit 1; }}; if hard_eng_refs=$(mktemp) && \
-         cat >\"$hard_eng_refs\" && \"$hard_eng\" push{root} \"$@\" <\"$hard_eng_refs\" && \
+         cat >\"$hard_eng_refs\" && if [ \"$hard_eng\" = python3 ]; then python3 {OLDER} pre-push; else \
+         \"$hard_eng\" push{root} \"$@\"; fi <\"$hard_eng_refs\" && \
          exec <\"$hard_eng_refs\" && rm -f \"$hard_eng_refs\"; then :; else \
          rm -f \"$hard_eng_refs\"; exit 1; fi {mark}"
     );
