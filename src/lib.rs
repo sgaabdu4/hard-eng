@@ -129,6 +129,7 @@ mod private_text;
 pub mod project;
 mod push;
 pub mod question_card;
+pub mod react_doctor;
 mod react_use;
 pub mod record;
 mod reformatted;

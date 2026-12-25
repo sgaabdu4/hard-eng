@@ -175,6 +175,8 @@ pub struct Loaded {
     names_playwright: OnceLock<bool>,
     untested: OnceLock<crate::covered::Untested>,
     pub(crate) dart: crate::dart_jobs::Scope,
+    /// The packages that name React.
+    pub(crate) react: BTreeSet<String>,
 }
 
 impl Loaded {
@@ -314,6 +316,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         changes: &changes,
         commit: &base,
     })?;
+    let react = crate::react_doctor::packages(&root, listed.iter());
     if !has_package {
         return Ok(Loaded {
             tool_configs: BTreeSet::new(),
@@ -339,6 +342,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
             names_playwright: OnceLock::new(),
             untested: OnceLock::new(),
             dart,
+            react,
         });
     }
     refuse_unsure(&pick)?;
@@ -380,6 +384,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         names_playwright: OnceLock::new(),
         untested: OnceLock::new(),
         dart,
+        react,
     })
 }
 

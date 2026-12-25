@@ -1,8 +1,8 @@
 mod scratch;
 
 use hard_eng::tools::{
-    Artifact, Fetch, Hop, Lock, Refused, Tool, ToolsError, binary_path, content_hash, data_dir,
-    embedded_lock, follow, install, install_all, parse_lock, sha256_hex, tried,
+    Artifact, Fetch, Hop, Lock, Part, Refused, Tool, ToolsError, binary_path, content_hash,
+    data_dir, embedded_lock, follow, install, install_all, parse_lock, sha256_hex, tried,
 };
 use scratch::scratch;
 use std::cell::Cell;
@@ -95,6 +95,8 @@ fn case(
         binary: "tool-bin".into(),
         content_sha256: content_sha256.to_owned(),
         bare: false,
+        into: String::new(),
+        more: Vec::new(),
     };
     let lock = Lock {
         schema: 1,
@@ -390,6 +392,7 @@ fn the_only_program_tools_are_the_pinned_releases() -> Result<(), Box<dyn Error>
             "pygments",
             "pyrefly",
             "pytest",
+            "react-doctor",
             "ruff",
             "semgrep-rules",
             "shellcheck",
@@ -661,6 +664,8 @@ fn two_tools(name: &str) -> Result<Case, Box<dyn Error>> {
                     binary: "tool-bin".into(),
                     content_sha256: single(b"#!/bin/sh\necho second tool\n")?,
                     bare: false,
+                    into: String::new(),
+                    more: Vec::new(),
                 },
             )]),
         },
@@ -1146,6 +1151,113 @@ fn an_archive_member_with_a_parent_path_is_refused_and_nothing_is_left_behind()
         Vec::<String>::new()
     );
     assert!(!case.data.join("tools/tool/escape").exists());
+    Ok(())
+}
+
+/// A tool of two archives, as a tool of the package registry with one package that it needs.
+fn two_part_case(name: &str) -> Result<Case, Box<dyn Error>> {
+    let mut case = case(name, b"", "", "")?;
+    let own = tar_gz_with("pack/cli.js", b"own\n", tar::EntryType::Regular)?;
+    let other = tar_gz_with("package/index.js", b"other\n", tar::EntryType::Regular)?;
+    let addresses = ["own-1.0.0.tgz", "other-2.0.0.tgz"].map(|file| {
+        let address = format!("https://downloads.example/{file}");
+        (address, case.source.with_file_name(file))
+    });
+    for ((address, file), bytes) in addresses.iter().zip([&own, &other]) {
+        fs::write(file, bytes)?;
+        case.fetch.files.insert(address.clone(), file.clone());
+    }
+    let tool = case.lock.tools.get_mut("tool").ok_or("no tool")?;
+    let artifact = Artifact {
+        url: addresses[0].0.clone(),
+        sha256: sha256_hex(&own),
+        root: "pack/".into(),
+        binary: "node_modules/own/cli.js".into(),
+        content_sha256: content_of(&[
+            ("node_modules/own/cli.js", b"own\n"),
+            ("node_modules/own/node_modules/other/index.js", b"other\n"),
+        ])?,
+        bare: false,
+        into: "node_modules/own/".into(),
+        more: vec![Part {
+            url: addresses[1].0.clone(),
+            sha256: sha256_hex(&other),
+            root: "package/".into(),
+            into: "node_modules/own/node_modules/other/".into(),
+        }],
+    };
+    tool.platforms = BTreeMap::from([(PLATFORM.to_owned(), artifact)]);
+    Ok(case)
+}
+
+#[test]
+fn a_tool_of_two_archives_gets_each_in_its_own_folder() -> Result<(), Box<dyn Error>> {
+    let case = two_part_case("tools-two-parts")?;
+    let done = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert_eq!(fs::read(&done.path)?, b"own\n");
+    let other = done.path.with_file_name("node_modules/other/index.js");
+    assert_eq!(fs::read(&other)?, b"other\n");
+    assert_eq!(case.fetch.calls.get(), 2);
+    install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch)?;
+    assert_eq!(case.fetch.calls.get(), 2);
+    fs::write(&other, "changed\n")?;
+    let found = binary_path(&case.lock, "tool", PLATFORM, &case.data);
+    assert!(
+        matches!(found, Err(ToolsError::Damaged { .. })),
+        "{found:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_wrong_second_archive_is_refused_and_nothing_is_left_behind() -> Result<(), Box<dyn Error>> {
+    let case = two_part_case("tools-two-parts-wrong")?;
+    let changed = tar_gz_with("package/index.js", b"bad\n", tar::EntryType::Regular)?;
+    fs::write(case.source.with_file_name("other-2.0.0.tgz"), changed)?;
+    let found = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch);
+    let is_other = |url: &str| url.ends_with("other-2.0.0.tgz");
+    assert!(
+        matches!(&found, Err(ToolsError::BadChecksum { url, .. }) if is_other(url)),
+        "{found:?}"
+    );
+    assert!(!case.data.join("tools/tool").exists());
+    Ok(())
+}
+
+#[test]
+fn a_part_of_a_tool_that_could_leave_its_folder_is_refused() -> Result<(), Box<dyn Error>> {
+    let sum = "a".repeat(64);
+    let lock = |part: &str| {
+        parse_lock(&format!(
+            r#"{{"schema":1,"tools":{{"tool":{{"version":"1.0.0","platforms":{{"linux-x64":{{"url":"https://a.example/a.tgz","sha256":"{sum}","root":"package/","into":"node_modules/tool/","binary":"node_modules/tool/cli.js","content_sha256":"{sum}","more":[{part}]}}}}}}}}}}"#
+        ))
+    };
+    let part = |url: &str, sum: &str, root: &str, into: &str| {
+        format!(r#"{{"url":"{url}","sha256":"{sum}","root":"{root}","into":"{into}"}}"#)
+    };
+    let url = "https://a.example/b.tgz";
+    lock(&part(url, &sum, "package/", "node_modules/b/"))?;
+    for bad in [
+        part(url, &sum, "package/", "../b/"),
+        part(url, &sum, "package/", "/b/"),
+        part(url, &sum, "package/", "node_modules/b"),
+        part(url, &sum, "package", "node_modules/b/"),
+        part(url, "abc", "package/", "node_modules/b/"),
+        part("https://a.example/b", &sum, "package/", "node_modules/b/"),
+    ] {
+        let found = lock(&bad);
+        assert!(
+            matches!(found, Err(ToolsError::BadLock(_))),
+            "{bad}: {found:?}"
+        );
+    }
+    let mut case = two_part_case("tools-two-parts-http")?;
+    let tool = case.lock.tools.get_mut("tool").ok_or("no tool")?;
+    let artifact = tool.platforms.get_mut(PLATFORM).ok_or("no platform")?;
+    artifact.more[0].url = "http://downloads.example/other-2.0.0.tgz".into();
+    let found = install(&case.lock, "tool", PLATFORM, &case.data, &case.fetch);
+    assert!(matches!(found, Err(ToolsError::NotHttps(_))), "{found:?}");
+    assert_eq!(case.fetch.calls.get(), 0);
     Ok(())
 }
 

@@ -1,0 +1,292 @@
+//! The job `react` through the real `check`, with the pinned React Doctor.
+
+mod command;
+mod dart_project;
+mod dart_sdk;
+mod scratch;
+mod support;
+
+use dart_project::{Files, Project, git, said};
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+
+type Fine = Result<(), Box<dyn Error>>;
+
+const MANIFEST: (&str, &str) = (
+    "package.json",
+    r#"{"name":"own","private":true,"dependencies":{"react":"19.3.1"}}"#,
+);
+const KEYED: &str = "export const List = ({ items }: { items: string[] }) => (
+  <ul>
+    {items.map((item, index) => (
+      <li key={index}>{item}</li>
+    ))}
+  </ul>
+);
+";
+const GOOD: &str = "export const Name = ({ name }: { name: string }) => <p>{name}</p>;\n";
+const KEY: &str = "react-doctor/no-array-index-as-key";
+
+/// The pinned React Doctor, as `hard-eng tools install react-doctor` put it into the data folder.
+fn doctor() -> Result<std::path::PathBuf, Box<dyn Error>> {
+    let version = hard_eng::react_doctor::VERSION;
+    let folder = command::bun_dir()?.with_file_name("react-doctor");
+    let program = folder
+        .join(version)
+        .join("node_modules/react-doctor/dist/cli.js");
+    if !program.is_file() {
+        return Err("run hard-eng tools install react-doctor first".into());
+    }
+    Ok(program)
+}
+
+/// A project whose packages are installed, because no other one has stored results.
+fn plain(name: &str, base: Files) -> Result<Project, Box<dyn Error>> {
+    let own = (".gitignore", "node_modules/\n");
+    let project = Project::new(name, &[&[own], base].concat())?;
+    let react = r#"{"name":"react","version":"19.3.1"}"#;
+    project.edit(&[("node_modules/react/package.json", react)])?;
+    Ok(project)
+}
+
+fn project(name: &str, base: Files, edits: Files) -> Result<Project, Box<dyn Error>> {
+    let project = plain(name, base)?;
+    project.tool("react-doctor", &doctor()?)?;
+    project.edit(edits)?;
+    Ok(project)
+}
+
+/// The places that the job names, each with its rule.
+fn places(all: &str) -> Vec<String> {
+    let lines = all.lines().filter(|line| line.ends_with("(react)"));
+    lines
+        .filter_map(|line| line.split_once(": ").map(|(place, _)| place.to_owned()))
+        .collect()
+}
+
+fn started(all: &str) -> bool {
+    all.contains("memory booking: starts, react project")
+}
+
+#[test]
+fn a_new_fault_is_named_and_an_old_one_is_counted() -> Fine {
+    let base = [MANIFEST, ("src/a.tsx", KEYED), ("src/far.tsx", KEYED)];
+    let moved = format!("{GOOD}\n{KEYED}");
+    let edits = [("src/a.tsx", moved.as_str()), ("src/b.tsx", KEYED)];
+    let project = project("react-new", &base, &edits)?;
+    let all = project.check()?;
+    assert_eq!(places(&all), [format!("src/b.tsx:4 {KEY}")], "{all}");
+    assert!(all.contains("react: 1 old finding"), "{all}");
+    project.edit(&[("src/b.tsx", GOOD)])?;
+    let all = project.check()?;
+    assert!(places(&all).is_empty() && started(&all), "{all}");
+    let trees = git(&project.root, &["worktree", "list", "--porcelain"])?;
+    assert_eq!(trees.matches("worktree ").count(), 1, "{trees}");
+    Ok(())
+}
+
+#[test]
+fn a_public_file_and_a_table_that_each_person_can_read_are_named() -> Fine {
+    let table = "create table public.notes (id uuid primary key, body text);\n";
+    let edits = [
+        ("public/debug.log", "a trace\n"),
+        ("supabase/migrations/1_notes.sql", table),
+    ];
+    let all = project("react-public", &[MANIFEST, ("src/a.tsx", GOOD)], &edits)?.check()?;
+    let wanted = [
+        "public/debug.log:1 react-doctor/public-debug-artifact",
+        "supabase/migrations/1_notes.sql:1 react-doctor/supabase-table-missing-rls",
+    ];
+    assert_eq!(places(&all), wanted, "{all}");
+    Ok(())
+}
+
+#[test]
+fn only_a_package_that_names_react_is_judged() -> Fine {
+    let none = ("package.json", r#"{"name":"own","private":true}"#);
+    let app = ("web/package.json", MANIFEST.1);
+    let edits = [("src/a.tsx", KEYED)];
+    let project = project("react-owner", &[none, app], &edits)?;
+    let all = project.check()?;
+    assert!(!started(&all) && places(&all).is_empty(), "{all}");
+    project.edit(&[("web/src/b.tsx", KEYED)])?;
+    let all = project.check()?;
+    assert_eq!(places(&all), [format!("web/src/b.tsx:4 {KEY}")], "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_comment_hides_no_finding() -> Fine {
+    let hidden = KEYED.replace(
+        "    {items",
+        "    {/* react-doctor-disable-next-line */}\n    {items",
+    );
+    let hidden = format!("/* react-doctor-disable */\n{hidden}");
+    let base = [MANIFEST, ("src/a.tsx", GOOD)];
+    let all = project("react-comment", &base, &[("src/b.tsx", &hidden)])?.check()?;
+    assert_eq!(places(&all), [format!("src/b.tsx:6 {KEY}")], "{all}");
+    Ok(())
+}
+
+#[test]
+fn the_same_state_starts_no_tool_again() -> Fine {
+    let base = [MANIFEST, ("src/a.tsx", GOOD)];
+    let project = project("react-stored", &base, &[("src/b.tsx", KEYED)])?;
+    assert!(started(&project.check()?));
+    let again = project.check()?;
+    assert!(!started(&again), "{again}");
+    assert_eq!(places(&again), [format!("src/b.tsx:4 {KEY}")], "{again}");
+    project.edit(&[("src/b.tsx", GOOD)])?;
+    assert!(started(&project.check()?));
+    Ok(())
+}
+
+#[test]
+fn settings_count_for_the_base_too_and_a_change_of_them_is_named() -> Fine {
+    let off = r#"{ "rules": { "react-doctor/no-array-index-as-key": "off" } }"#;
+    let base = [MANIFEST, ("doctor.config.json", off), ("src/a.tsx", KEYED)];
+    let changed = format!("{KEYED}\n{GOOD}");
+    let edits = [("src/a.tsx", changed.as_str()), ("src/b.tsx", KEYED)];
+    let project = project("react-settings", &base, &edits)?;
+    let all = project.check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
+    let told = "react: this change also changes the settings of React Doctor, so read that part: doctor.config.json";
+    assert!(!all.contains(told), "{all}");
+    project.edit(&[("doctor.config.json", "{}")])?;
+    let all = project.check()?;
+    assert!(all.contains(told), "{all}");
+    assert_eq!(places(&all), [format!("src/b.tsx:4 {KEY}")], "{all}");
+    assert!(all.contains("react: 1 old finding"), "{all}");
+    Ok(())
+}
+
+#[test]
+fn settings_that_are_a_program_are_refused_and_do_not_run() -> Fine {
+    let program = "import { writeFileSync } from \"node:fs\";\nwriteFileSync(\"ran\", \"\");\nexport default {};\n";
+    let edits = [("doctor.config.ts", program), ("src/a.tsx", GOOD)];
+    let project = project("react-program", &[MANIFEST], &edits)?;
+    let all = project.check()?;
+    let told = "doctor.config.ts is a program, and check runs no code of the project";
+    assert!(all.contains(told), "{all}");
+    assert!(!project.root.join("ran").exists());
+    Ok(())
+}
+
+#[test]
+fn a_missing_react_doctor_is_owed_with_the_command() -> Fine {
+    let project = plain("react-no-tool", &[MANIFEST])?;
+    project.edit(&[("src/a.tsx", GOOD)])?;
+    let all = project.check()?;
+    let step = "react: not run, react-doctor is not installed. Next step: run hard-eng tools install react-doctor";
+    assert!(all.contains(step), "{all}");
+    assert!(all.contains("react (no-tool)"), "{all}");
+    Ok(())
+}
+
+/// Says with which words it was started.
+const STAND_IN: &str = r#"
+import { writeFileSync } from "node:fs";
+const args = process.argv.slice(2);
+const out = args[args.indexOf("--json-out") + 1];
+const files = args.filter((arg) => arg.startsWith("./")).map((arg) => arg.slice(2));
+const judged = files.filter((file) => !file.includes("skip"));
+const finding = {
+  filePath: "package.json", plugin: "told", rule: "args", line: 1,
+  message: args.filter((arg) => !arg.startsWith("/")).join(" "),
+};
+const project = { complete: files.length > 0, analyzedFiles: judged, skippedChecks: [] };
+writeFileSync(out, JSON.stringify({
+  schemaVersion: 3, version: "VERSION", ok: true, error: null,
+  projects: [project], diagnostics: [finding],
+}));
+setInterval(() => {}, 1000);
+"#;
+
+fn told(name: &str, base: Files, edits: Files) -> Result<String, Box<dyn Error>> {
+    let project = plain(name, base)?;
+    let program = project.root.with_file_name("stand-in.mjs");
+    let version = hard_eng::react_doctor::VERSION;
+    fs::write(&program, STAND_IN.replace("VERSION", version))?;
+    project.tool("react-doctor", &program)?;
+    project.edit(edits)?;
+    project.check()
+}
+
+#[test]
+fn the_score_of_packages_is_asked_only_when_they_change() -> Fine {
+    let base = [("package.json", "{}\n"), ("web/package.json", MANIFEST.1)];
+    let all = told("react-no-score", &base, &[("web/src/a.tsx", GOOD)])?;
+    let lint = "./src/a.tsx --no-supply-chain --blocking warning --no-respect-inline-disables";
+    let rest = "--no-lint --scope full --no-supply-chain --blocking warning";
+    assert!(all.contains(lint) && all.contains(rest), "{all}");
+    let all = told(
+        "react-score",
+        &base[..1],
+        &[("web/package.json", MANIFEST.1)],
+    )?;
+    let rest = "--no-lint --scope full --blocking warning";
+    assert!(all.contains(rest) && !all.contains("./"), "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_react_doctor_leaves_out_fails_the_job() -> Fine {
+    let edits = [("src/skip.tsx", GOOD)];
+    let all = told("react-left-out", &[MANIFEST], &edits)?;
+    let why = "react-doctor did not judge src/skip.tsx";
+    assert!(all.contains(why), "{all}");
+    Ok(())
+}
+
+fn turn_end(project: &Project, session: &str) -> Result<String, Box<dyn Error>> {
+    let input = serde_json::json!({
+        "session_id": session,
+        "cwd": project.root,
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+    });
+    let file = project.root.with_file_name("input");
+    fs::write(&file, input.to_string())?;
+    let mut hook = project.program()?;
+    let hook = hook.arg("hook").stdin(fs::File::open(&file)?);
+    Ok(said(&hook.output()?))
+}
+
+#[test]
+fn a_turn_end_starts_no_react_doctor_and_uses_an_answer_that_is_there() -> Fine {
+    let block = hard_eng::install::marked_block();
+    let base = [MANIFEST, ("AGENTS.md", &block)];
+    let project = project("react-turn-end", &base, &[("src/a.tsx", KEYED)])?;
+    let main = "refs/remotes/origin/main";
+    git(&project.root, &["update-ref", main, "HEAD"])?;
+    let head = "refs/remotes/origin/HEAD";
+    git(&project.root, &["symbolic-ref", head, main])?;
+    let data = project.root.with_file_name("xdg/hard-eng");
+    let kingfisher = project.root.with_file_name("scanners/kingfisher");
+    let rules = hard_eng::secrets::rules_folder(&data, &kingfisher);
+    fs::create_dir_all(&rules)?;
+    fs::write(rules.join("rules.vscdb"), "")?;
+    command::link_tree(&command::bun_dir()?, &data.join("tools/bun"))?;
+    let all = turn_end(&project, "one")?;
+    assert!(!started(&all) && places(&all).is_empty(), "{all}");
+    assert_eq!(places(&project.check()?).len(), 1);
+    let all = turn_end(&project, "two")?;
+    assert!(!started(&all) && all.contains("\"block\""), "{all}");
+    assert!(all.contains(&format!("src/a.tsx:4 {KEY}")), "{all}");
+    Ok(())
+}
+
+#[test]
+fn the_start_of_react_doctor_is_held_by_the_lock() -> Fine {
+    let lock = hard_eng::tools::embedded_lock()?;
+    let tool = lock.tools.get("react-doctor").ok_or("no entry")?;
+    assert_eq!(tool.version, hard_eng::react_doctor::VERSION);
+    for artifact in tool.platforms.values() {
+        for part in &artifact.more {
+            assert!(part.url.starts_with("https://registry.npmjs.org/"));
+            assert!(Path::new(&part.into).starts_with("node_modules"));
+        }
+    }
+    Ok(())
+}

@@ -2802,6 +2802,7 @@ fn a_job_whose_answer_depends_on_the_base_is_a_diff_job_and_every_other_known_jo
         ("packages", Class::Diff),
         ("risky-code", Class::Diff),
         ("dead-code", Class::Diff),
+        ("react", Class::Diff),
         ("dart-analyze", Class::Tree),
         ("js-test", Class::Diff),
         ("changed-lines-covered", Class::Diff),

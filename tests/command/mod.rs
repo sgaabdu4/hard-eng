@@ -55,6 +55,7 @@ pub fn link_tools(tools: &Path) -> io::Result<()> {
         "pytest",
         "dart-decimate",
         "flutter_skill_lints",
+        "react-doctor",
     ] {
         let from = bun.with_file_name(name);
         if from.try_exists()? {

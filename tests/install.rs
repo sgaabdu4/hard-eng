@@ -201,7 +201,7 @@ fn tree(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Error>> {
 }
 
 /// The word of the texts for each part of `check`, with the jobs that it stands for.
-const CHECK_WORDS: [(&str, &[&str]); 11] = [
+const CHECK_WORDS: [(&str, &[&str]); 12] = [
     (
         "format",
         &[jobs::FORMAT, jobs::PY_FORMAT, jobs::DART_FORMAT],
@@ -213,6 +213,7 @@ const CHECK_WORDS: [(&str, &[&str]); 11] = [
     ("secrets", &[jobs::SECRETS]),
     ("packages", &[jobs::PACKAGES]),
     ("dead code", &[jobs::DEAD_CODE, jobs::DART_DEAD_CODE]),
+    ("React", &[jobs::REACT]),
     ("design", &[jobs::DESIGN]),
     ("workflows", &[jobs::WORKFLOWS]),
     ("shell", &[jobs::SHELL]),
