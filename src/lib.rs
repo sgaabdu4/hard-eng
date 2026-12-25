@@ -1,3 +1,18 @@
+/// Each text that the program prints goes through `start::told`, so these stand in for the macros of the same names.
+macro_rules! println {
+    () => { std::println!() };
+    ($($words:tt)*) => { std::println!("{}", $crate::start::told(std::format!($($words)*))) };
+}
+macro_rules! eprintln {
+    ($($words:tt)*) => { std::eprintln!("{}", $crate::start::told(std::format!($($words)*))) };
+}
+macro_rules! print {
+    ($($words:tt)*) => { std::print!("{}", $crate::start::told(std::format!($($words)*))) };
+}
+macro_rules! eprint {
+    ($($words:tt)*) => { std::eprint!("{}", $crate::start::told(std::format!($($words)*))) };
+}
+
 mod address;
 mod analyzer;
 pub mod approval;
@@ -64,6 +79,7 @@ pub mod gitlab;
 pub mod graph;
 pub mod guard;
 pub mod guides;
+mod help;
 mod hidden_errors;
 pub mod hook;
 pub mod host;
@@ -159,6 +175,7 @@ mod stack;
 pub mod stage;
 pub mod stage_host;
 pub mod stage_run;
+mod start;
 pub mod store;
 mod stored_proof;
 mod supply;

@@ -273,7 +273,10 @@ pub fn command(words: &[&str]) -> ExitCode {
     let (config, method, address) = match parse(words) {
         Ok(parsed) => parsed,
         Err(problem) => {
-            eprintln!("hard-eng: {problem}\n{}", cli::USAGE);
+            eprintln!(
+                "hard-eng: {problem}\nusage: hard-eng {}",
+                cli::usage_of("merge")
+            );
             return ExitCode::from(2);
         }
     };

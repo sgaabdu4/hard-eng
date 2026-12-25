@@ -36,7 +36,7 @@ const KINDS: [(&str, Kind); 5] = [
     ("silence", Kind::Silence),
 ];
 
-const USAGE: &str = "usage: hard-eng blocked <record file> | blocked [--base <commit>] [--root <dir>] | blocked --base <commit> --job <job> --cause <cause> [--provider <name>] [--root <dir>]";
+pub(crate) const USAGE: &str = "usage: hard-eng blocked <record file> | blocked [--base <commit>] [--root <dir>] | blocked --base <commit> --job <job> --cause <cause> [--provider <name>] [--root <dir>]";
 
 struct Args<'a> {
     root: Option<&'a str>,

@@ -28,7 +28,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::num::NonZeroU32;
 use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
@@ -65,15 +65,15 @@ fn refuse<T>(reason: impl Into<String>, next: &str) -> Result<T, Refusal> {
     Err(Refusal(format!("{}. Next step: {next}", reason.into())))
 }
 
-pub fn command(words: &[&str], usage: &str) -> ExitCode {
+pub fn command(words: &[&str]) -> ExitCode {
     let Some(args) = parse(words) else {
-        eprintln!("{usage}");
+        eprintln!("usage: hard-eng {}", crate::cli::usage_of("review"));
         return ExitCode::from(2);
     };
     match run(&args) {
         Ok((text, done)) => {
-            let mut out = io::stdout().lock();
-            let printed = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+            // The brief holds the diff of the project, so only its own commands are written for this project.
+            let printed = crate::start::as_it_is(&text);
             if done && printed.is_ok() {
                 ExitCode::SUCCESS
             } else {
@@ -138,6 +138,7 @@ struct Change {
     start: String,
     /// The command that shows the state of the review, also after the next commit of the branch.
     again: String,
+    program: String,
     root_flag: String,
 }
 
@@ -183,6 +184,7 @@ impl Change {
                 return Ok(Change {
                     root: root.to_owned(),
                     again: again(args, &fixed(&start)),
+                    program: program(args),
                     root_flag: root_flag(args),
                     top,
                     branch,
@@ -815,7 +817,11 @@ fn bad_reply<T>(file: &Path, why: &str) -> Result<T, Refusal> {
 
 fn again(args: &Args, base: &str) -> String {
     let base = shell_word(Path::new(base));
-    format!("hard-eng review --base {base}{}", root_flag(args))
+    format!("{} review --base {base}{}", program(args), root_flag(args))
+}
+
+fn program(args: &Args) -> String {
+    crate::start::program(Path::new(args.root.as_deref().unwrap_or(".")))
 }
 
 fn root_flag(args: &Args) -> String {
@@ -1189,7 +1195,8 @@ Write a file name from the top folder as in the list of changed files. In a name
     };
     let patch = without(patch, own);
     let last = format!(
-        "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`. When the reviewer stops with no reply, record why with `hard-eng blocked --base {} --job review --cause <cause> --provider <name>{}`.\n",
+        "\nEnd of the diff.\nEnd mark: {end}\nFor the session that wrote the change:\nNext step: give this whole brief to a separate reviewer session, save its reply outside the project folder, and run `{again} --reply <file>`. When the reviewer stops with no reply, record why with `{} blocked --base {} --job review --cause <cause> --provider <name>{}`.\n",
+        change.program,
         shell_word(Path::new(&change.asked)),
         change.root_flag
     );

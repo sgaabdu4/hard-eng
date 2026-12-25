@@ -1,3 +1,4 @@
+use crate::start;
 use serde::{Deserialize, Deserializer, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -258,6 +259,17 @@ pub(super) enum Reply {
 }
 
 impl Reply {
+    /// The same words with commands that can be typed.
+    pub(super) fn named(self, program: &str) -> Self {
+        let named = |words: String| start::named(&words, program);
+        match self {
+            Self::Deny(words) => Self::Deny(named(words)),
+            Self::Block(words) => Self::Block(named(words)),
+            Self::Tell(words) => Self::Tell(named(words)),
+            Self::Context(event, words) => Self::Context(event, named(words)),
+        }
+    }
+
     pub(super) fn json(self, client: Client) -> Option<Value> {
         Some(match (client, self) {
             (Client::ClaudeOrCodex, Reply::Deny(reason)) => json!({ "hookSpecificOutput": {

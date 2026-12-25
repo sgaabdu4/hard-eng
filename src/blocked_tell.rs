@@ -19,7 +19,9 @@ pub(crate) fn command(file: &Path) -> ExitCode {
 /// A text that nobody got is no good answer, so a code of 0 becomes 2.
 pub(crate) fn said(text: &str, code: u8) -> ExitCode {
     let mut out = io::stdout().lock();
-    let printed = out.write_all(text.as_bytes()).and_then(|()| out.flush());
+    let printed = out
+        .write_all(crate::start::told(text.to_owned()).as_bytes())
+        .and_then(|()| out.flush());
     ExitCode::from(if printed.is_err() && code == 0 {
         2
     } else {
