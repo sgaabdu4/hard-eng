@@ -93,7 +93,7 @@ pub enum Reason {
     ForbiddenVariable(Vec<String>),
     VariablesUnread(u16),
     OlderJob { record: String, run: u64 },
-    NamesClaude(String),
+    Worded(String),
     Eval(Fault),
 }
 
@@ -148,7 +148,7 @@ impl Reason {
             Reason::ForbiddenVariable(_) => "forbidden-variable",
             Reason::VariablesUnread(_) => "variables-unread",
             Reason::OlderJob { .. } => "older-attempt",
-            Reason::NamesClaude(_) => "names-claude",
+            Reason::Worded(_) => "text-refused",
             Reason::Eval(fault) => fault.word.text(),
         }
     }
@@ -200,7 +200,7 @@ impl Reason {
             Reason::ProofFailed { file, why } => format!("the criteria file {file} does not hold at the head commit: {why}"),
             Reason::ConfigElsewhere(file) => format!("the project takes its pipeline from {file:?}, and only .gitlab-ci.yml of this repository is read"),
             Reason::ConfigInvalid { commit, why } => format!("GitLab does not accept the pipeline configuration of commit {commit}: {why:?}"),
-            Reason::NamesClaude(why) => why.clone(),
+            Reason::Worded(why) => why.clone(),
             Reason::NotReady => "the host has not yet computed the commits of the merge request, or they disagree. Next step: wait a short time, then run the command again".into(),
             Reason::PipelineFault(faults) => format!("the pipeline configuration can weaken the jobs that judge. {}", faults.join(" ")),
             Reason::IncludeElsewhere(what) => format!("the pipeline configuration takes a part that the program cannot follow: {what:?}. Only local files of this repository and templates of GitLab are read"),
