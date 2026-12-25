@@ -97,6 +97,8 @@ fn refuse_command_scope() -> Result<(), GitError> {
 struct Repository {
     top: PathBuf,
     common: PathBuf,
+    /// The index of this working tree.
+    index: PathBuf,
 }
 
 static ACCEPTED: Mutex<BTreeMap<PathBuf, Repository>> = Mutex::new(BTreeMap::new());
@@ -176,6 +178,8 @@ fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
             "--show-toplevel",
             "--path-format=absolute",
             "--git-common-dir",
+            "--git-path",
+            "index",
         ],
     )?;
     if !output.status.success() {
@@ -194,12 +198,14 @@ fn accepted(program: &Path, root: &Path) -> Result<Repository, GitError> {
         )));
     }
     let mut paths = utf8(&output.stdout)?.lines();
-    let (Some(top), Some(common), None) = (paths.next(), paths.next(), paths.next()) else {
-        return Err(GitError("Git did not return two repository paths".into()));
+    let mut next = || paths.next();
+    let (Some(top), Some(common), Some(index), None) = (next(), next(), next(), next()) else {
+        return Err(GitError("Git did not return three repository paths".into()));
     };
     let repo = Repository {
         top: top.into(),
         common: common.into(),
+        index: index.into(),
     };
     if !repo.top.is_absolute() || !repo.common.is_absolute() {
         return Err(GitError(
@@ -630,14 +636,29 @@ fn raw_entries(root: &Path, base: &str) -> Result<Vec<Entry>, GitError> {
     Ok(entries.into_iter().map(|(entry, _)| entry).collect())
 }
 
-/// With no side it compares the staged state with the working tree.
+/// With no side it compares the staged state with the working tree. When a file only has a new time,
+/// this command writes the index anew, and no setting stops that without a wrong answer. So it gets a
+/// copy: the person can use Git beside it, and a killed run leaves no lock.
 fn compared_entries(root: &Path, sides: &[&str]) -> Result<Vec<(Entry, String)>, GitError> {
-    let out = git(
-        root,
-        &[&["diff", "--raw", "-z"], &DIFF_OPTIONS[..], sides, &["--"]].concat(),
-        None,
-    )?;
-    parse_entries(split_nul(&out)?)
+    let mut command = git_command(root)?;
+    let failed = |error: std::io::Error| GitError(format!("the index cannot be copied: {error}"));
+    let folder = PrivateFolder::create(&temp_dir(), "hard-eng-index-").map_err(failed)?;
+    let copy = folder.path().join("index");
+    let real = accepted(&trusted_git(root)?, root)?.index;
+    copy_index(&real, &copy).map_err(failed)?;
+    command.env("GIT_INDEX_FILE", &copy);
+    let args = [&["diff", "--raw", "-z"], &DIFF_OPTIONS[..], sides, &["--"]].concat();
+    parse_entries(split_nul(&finished(command, &args)?)?)
+}
+
+/// A clone with no index gets no copy.
+fn copy_index(real: &Path, copy: &Path) -> std::io::Result<()> {
+    // A plain copy would take over that nobody may write to the index.
+    let taken = fs::read(real).and_then(|bytes| fs::write(copy, bytes));
+    match taken.and_then(|()| keep_index_time(real, copy)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
+        _ => Ok(()),
+    }
 }
 
 /// Each entry with the object that the second side holds. `Entry` cannot hold it, because its debug text is part of the change identity.
@@ -3521,12 +3542,7 @@ pub(crate) fn blobs_here(
     let copy = folder.path().join("index");
     let real = git(root, &["rev-parse", "--git-path", "index"], None)?;
     let real = root.join(utf8(&real)?.trim());
-    // A plain copy would take over that nobody may write to the index.
-    let taken = fs::read(&real).and_then(|bytes| fs::write(&copy, bytes));
-    match taken.and_then(|()| keep_index_time(&real, &copy)) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(failed(error)),
-        _ => {}
-    }
+    copy_index(&real, &copy).map_err(failed)?;
     // The new texts go into a store of their own, so the one of the project can be read only.
     let objects = folder.path().join("objects");
     let real = git(root, &["rev-parse", "--git-path", "objects"], None)?;
