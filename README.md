@@ -1057,18 +1057,18 @@ Swift code builds only on a Mac, so the workflow gives it a job there. `.he/hard
 - A Flutter app whose `ios` or `macos` folder holds Swift code of its own. The files that `flutter create` writes, unchanged, and generated files do not count.
 - A Swift package (`Package.swift`) with tests in `Tests`.
 
-`apple-plan` runs on a cheap machine and starts the Mac only when the change reaches that code: a file of the platform folder, `pubspec.yaml` or `pubspec.lock` of the app or of a workspace above it, the native folders of a plugin of the project, or a file beside it that the Xcode project takes. The Mac then runs `hard-eng apple --base <commit>`, which you can also run on your own Mac:
+`apple-plan` runs on a cheap machine and starts the Mac only when the change reaches that code: a file of the platform folder, `pubspec.yaml` or `pubspec.lock` of the app or of a workspace above it, the native folders of a plugin of the project, a file or a package beside it that the Xcode project or `Package.swift` names, or the Flutter version, `prepare` or `xcode_settings` in `hard-eng.json`. The Mac then runs `hard-eng apple --base <commit>`, which you can also run on your own Mac:
 
 - the format of the changed Swift files, with `swift format lint --strict`;
 - copied code that has one end in a changed file;
 - the locked pods with `pod install --deployment`, or the locked versions of a package;
 - the build and the tests. In an app a warning of its own code stops the build. A skipped or missing test run is no pass.
-- The tests must run 70% of the lines. Below that, a changed file with too few tested lines is a finding, and in an app so is a changed file that no test loads. A file that the change does not touch is only told.
+- A coverage report that names no line of the code is a finding. The tests must run 70% of the lines. Below that, a changed file with too few tested lines is a finding, and in an app so is a changed file that no test loads. A file that the change does not touch is only told.
 
-`verify` waits for the Mac and has the job `apple`, which passes only when the Mac passed. On your machine `verify` says `apple (needs-a-mac)`, and a push does not wait for it. A request does: `decide` asks for its record.
+`verify` waits for the Mac and has the job `apple`, which passes only when the Mac passed. A change that takes away the Xcode project, the manifest or the folder `Tests` while the code stays is a finding of this job on each machine, and so is a project that still names a deleted file. On your machine `verify` says `apple (needs-a-mac)`, and a push does not wait for it. A request does: `decide` asks for its record.
 
-- The repository variable `CI_MACOS_RUNS_ON` names the Mac, such as `["self-hosted", "macos"]`. Without it a public repository takes the Mac of GitHub, which is free there. In a private one that Mac costs minutes, each counted ten times, so there `apple-plan` fails until the variable names a machine. The value `"macos-latest"` takes the Mac of GitHub.
-- `"xcode_settings": ["RUNNER_ENTITLEMENTS=DebugCoverage"]` in `hard-eng.json` gives build settings to each `xcodebuild`. A setting that changes warnings is refused.
+- The repository variable `CI_MACOS_RUNS_ON` names the Mac of a private repository, such as `["self-hosted", "macos"]`. A public one always takes the Mac of GitHub, which is free there, because a request from outside would run on yours. In a private one the Mac of GitHub costs minutes, each counted ten times, so there `apple-plan` fails until the variable names a machine. The value `"macos-latest"` takes the Mac of GitHub.
+- `"xcode_settings": ["RUNNER_ENTITLEMENTS=DebugCoverage"]` in `hard-eng.json` gives build settings to each `xcodebuild`. Only settings for signing are taken: `CODE_SIGN…`, `DEVELOPMENT_TEAM`, `PROVISIONING_PROFILE…`, `PRODUCT_BUNDLE_IDENTIFIER` and `…_ENTITLEMENTS`.
 - `prepare` runs on the Mac too.
 
 ## A project in another language, and what no job judges

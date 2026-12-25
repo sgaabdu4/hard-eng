@@ -169,7 +169,12 @@ pub(super) fn coverage(asked: &Coverage<'_>, lines: &BTreeMap<String, Lines>) ->
     judged
         .told
         .push(format!("{folder}: the tests run {run} of {all} lines"));
-    if sum.is_low() || all == 0 && asked.own.iter().any(|path| is_run(asked.root, path)) {
+    if all == 0 && asked.own.iter().any(|path| is_run(asked.root, path)) {
+        judged.findings.push(format!(
+            "{folder}: the coverage report names no line of this code, so no test is known to run it. Next step: let the tests load the code"
+        ));
+    }
+    if sum.is_low() {
         let low = |path: &&String| lines.get(*path).is_some_and(|one| one.is_low());
         let files: Vec<&String> = asked.changed.iter().filter(low).collect();
         for path in &files {
@@ -240,12 +245,13 @@ pub(super) fn simulator(text: &str) -> Result<String, String> {
     })
 }
 
-/// How many tests the JUnit reports of `swift test` name.
+/// How many tests ran, by the JUnit reports of `swift test`.
 pub(super) fn count_cases(texts: &[String]) -> usize {
     texts
         .iter()
-        .map(|text| text.matches("<testcase").count())
-        .sum()
+        .flat_map(|text| text.split("<testcase").skip(1))
+        .filter(|case| !case.contains("<skipped"))
+        .count()
 }
 
 #[derive(Deserialize)]

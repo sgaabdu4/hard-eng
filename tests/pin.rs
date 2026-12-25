@@ -1321,8 +1321,8 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
         assert!(told.contains(part), "{told}");
     }
     assert!(
-        !told.contains("install"),
-        "it refuses that hook too: {told}"
+        !told.contains("run `"),
+        "install refuses that hook too: {told}"
     );
     for other in [
         "git push origin change --dry-run",

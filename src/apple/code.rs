@@ -1,6 +1,5 @@
 //! What the text of a Swift file is.
 
-use crate::git;
 use crate::tools::sha256_hex;
 use std::collections::BTreeSet;
 use std::fs;
@@ -111,14 +110,12 @@ pub(super) fn installed(flutter: &Path) -> BTreeSet<String> {
 }
 
 /// Whether `flutter create` wrote this file and nobody changed its code.
-pub(super) fn is_starter(root: &Path, path: &str, more: &BTreeSet<String>) -> bool {
+pub(super) fn is_starter(path: &str, text: &str, more: &BTreeSet<String>) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    let text = git::read_project_file(root, path).and_then(|bytes| String::from_utf8(bytes).ok());
-    NAMES.contains(&name)
-        && text.is_some_and(|text| {
-            let own = fingerprint(&text);
-            RELEASED.contains(&own.as_str()) || more.contains(&own)
-        })
+    NAMES.contains(&name) && {
+        let own = fingerprint(text);
+        RELEASED.contains(&own.as_str()) || more.contains(&own)
+    }
 }
 
 /// Whether the file holds something that runs. One with types or protocols alone is in no coverage report.

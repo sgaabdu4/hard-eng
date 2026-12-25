@@ -2108,7 +2108,8 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         |path: &str| path.rsplit('/').next() == Some(switch_off::RULES) || is_shared(path);
     let is_dart = |path: &str| path.ends_with(".dart");
     let is_judged = |path: &str| {
-        let is_other = (is_dart(path) || is_rules(path)) && !work::has_modules_folder(path);
+        let is_other = (is_dart(path) || is_rules(path) || switch_off::is_of_swift(path))
+            && !work::has_modules_folder(path);
         work::is_own_source(&context.root, path)
             || is_other && !foreign::is_foreign(&context.root, path)
     };
