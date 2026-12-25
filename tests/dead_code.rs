@@ -497,6 +497,26 @@ fn a_new_file_that_no_layer_holds_is_named_only_in_a_package_that_asks_for_it() 
     Ok(())
 }
 
+/// `setup` writes this file at the top of a project, and nobody may edit it.
+#[test]
+fn the_type_file_of_setup_needs_no_layer() -> Fine {
+    const PLACE: &str = "untrusted-input.d.ts";
+    let mut project = Project::new("dead-layers-types")?;
+    let layers = LAYERS.replace("\"src/", "\"packages/shared/src/");
+    project.write(".fallowrc.json", &layers)?;
+    project.commit()?;
+    let of_place = |project: &Project| -> Result<usize, Box<dyn Error>> {
+        let (lines, _) = project.judged()?;
+        Ok(lines.iter().filter(|line| line.starts_with(PLACE)).count())
+    };
+    let types = include_str!("../text/untrusted-input.d.ts");
+    project.write(PLACE, types)?;
+    assert_eq!(of_place(&project)?, 0);
+    project.write(PLACE, &format!("{types}\ndeclare const more: string;\n"))?;
+    assert_eq!(of_place(&project)?, 1);
+    Ok(())
+}
+
 #[test]
 fn a_change_of_the_layers_is_told_and_new_layers_do_not_stop_old_imports() -> Fine {
     let mut project = Project::new("dead-layers-changed")?;
