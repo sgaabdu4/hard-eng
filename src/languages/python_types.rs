@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) const TOOL: &str = "pyrefly";
 const OWN_SETTINGS: &str = "pyrefly.toml";
-pub(super) const ENVIRONMENTS: [&str; 2] = [".venv", "venv"];
+pub(crate) const ENVIRONMENTS: [&str; 2] = [".venv", "venv"];
 /// How the packages of a project get into its folder, by the file that lists them.
 const INSTALLS: [(&str, &str); 3] = [
     ("uv.lock", "uv sync --all-extras --all-groups"),

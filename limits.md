@@ -1174,6 +1174,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A new finding of the request is seen only by its count for each rule. A repair of an old one and a new one of the same rule give the same number. `check` judges the added lines.
 - The request that renames the project folder cannot move the program too. `pin` takes a lock file that the request takes away as that of the old folder, so a request that deletes one project and adds another with a different program is refused as well. Two requests pass.
 - `pub get` does not get the settings `PUB_CACHE` and `PUB_HOSTED_URL` of the shell. A project that needs a private host of packages cannot be resolved on the base commit.
+- `pin` and `check` judge the base commit with the generated files and the Python packages that the project has now. In a request that also changes what they are made from, a finding there can be wrong. The counts of a rule can then be higher than the true ones, and each later request takes a tenth of them down; a finding on a changed line still stops by its own job. Or the request is refused, and the text says to bring that change in a request of its own.
 - `pin` names the run before it starts, and not each job of it. In a large project it takes minutes.
 - `tests/bun_forms.rs` shows the forms that it holds and no others. Another change of Bun is not seen.
 
