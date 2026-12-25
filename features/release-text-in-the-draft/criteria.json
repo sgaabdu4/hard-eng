@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "outcome": "The draft of a release has its whole text from the start, so nobody edits it by hand before it is published.",
+  "scope": "Version 0.1.1 with its text in release/notes.md, and the step of the workflow that makes the draft. A person still publishes it.",
+  "undo": "Revert the commits of this request before the tag is set.",
+  "criteria": [
+    { "id": "text-of-this-version", "text": "The text names the files and links of the version that the program has, and of no other.",
+      "proof": { "kind": "test", "file": "tests/pin.rs", "test": "the_text_of_the_release_is_for_this_version" } }
+  ]
+}

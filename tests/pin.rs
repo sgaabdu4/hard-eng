@@ -1750,3 +1750,23 @@ fn a_tracked_hook_that_git_does_not_run_stops_nothing() -> Tested {
     assert_eq!(project.guard("git push origin change")?, "");
     Ok(())
 }
+
+#[test]
+fn the_text_of_the_release_is_for_this_version() -> Tested {
+    let text = fs::read_to_string("release/notes.md")?;
+    let version = env!("CARGO_PKG_VERSION");
+    let named: Vec<&str> = text
+        .split("hard-eng-")
+        .skip(1)
+        .filter(|rest| rest.starts_with(|first: char| first.is_ascii_digit()))
+        .collect();
+    let others = named.iter().filter(|rest| {
+        let after = rest.strip_prefix(version);
+        after.is_none_or(|after| after.starts_with(|next: char| next.is_ascii_digit()))
+    });
+    assert!(
+        named.len() > 2 && others.count() == 0,
+        "{version}: {named:?}"
+    );
+    Ok(())
+}
