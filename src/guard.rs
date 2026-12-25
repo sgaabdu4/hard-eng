@@ -24,7 +24,7 @@ use shell::{Call, Word};
 use staging::{Staging, Starter};
 use std::cell::OnceCell;
 use std::collections::HashSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Why a command is refused, with the step to take.
 enum Refusal {
@@ -210,16 +210,28 @@ pub(crate) fn programs(command: &str) -> Vec<Vec<String>> {
     found
 }
 
-/// Whether the command holds a `git push` that sends something.
-pub(crate) fn pushes(command: &str) -> bool {
-    command.contains("push")
-        && programs(command).iter().any(|words| {
-            let has = |word: &str| words.iter().any(|held| held == word);
-            words.first().is_some_and(|first| program(first) == "git")
-                && has("push")
-                && !has("--dry-run")
-                && !has("-n")
-        })
+/// The folder of each `git push` in the command that sends something, as far as plain words name it.
+pub(crate) fn pushed_from(command: &str, cwd: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut texts = vec![(command.to_owned(), cwd.to_owned())];
+    while let Some((text, mut here)) = texts.pop() {
+        let calls = shell::read(&text).map(|reading| reading.calls);
+        for mut call in calls.unwrap_or_default() {
+            let mut inner = Vec::new();
+            unwrap(&mut call, &mut inner);
+            let Some((first, rest)) = call.words.split_first() else {
+                continue;
+            };
+            match program(&first.text) {
+                "cd" => here.extend(rest.last().map(|word| &word.text)),
+                "git" => found.extend(git::pushed_from(rest, &here)),
+                name if SHELLS.contains(&name) => inner.extend(shell_text(rest, &call.input)),
+                _ => {}
+            }
+            texts.extend(inner.into_iter().map(|text| (text, here.clone())));
+        }
+    }
+    found
 }
 
 const SHELLS: [&str; 6] = ["sh", "bash", "zsh", "dash", "ash", "ksh"];

@@ -568,7 +568,7 @@ fn answer_of(
 /// The jobs of `verify` that this change needs.
 pub(crate) fn wanted_tests(loaded: &Loaded) -> Vec<&'static str> {
     let mut wanted = python_tests::wanted(loaded);
-    wanted.extend(apple::is_due(loaded).then_some(jobs::APPLE));
+    wanted.extend((!matches!(apple::due(loaded), Ok(None))).then_some(jobs::APPLE));
     wanted
 }
 
@@ -584,8 +584,8 @@ pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<python_tests::Verifi
         let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
         verified = python_tests::run(loaded, dir, &added)?;
     }
-    if apple::is_due(loaded) {
-        verified.jobs.extend(apple::job(dir)?);
+    if let Some(asked) = apple::due(loaded)? {
+        verified.jobs.extend(apple::job(&asked, dir)?);
     }
     Ok(verified)
 }

@@ -1,6 +1,7 @@
 use super::Refusal;
 use super::options::{Argument, Form, scan};
 use super::shell::{RUN_TIME, Word};
+use std::path::{Path, PathBuf};
 
 const HOOKS_PATH: &str = "core.hookspath";
 
@@ -121,6 +122,25 @@ pub(super) fn judge(
         "config" => config(rest),
         _ => hook_skip(subcommand, rest),
     }
+}
+
+/// The folder of this command, when it is a push that sends something.
+pub(super) fn pushed_from(words: &[Word], cwd: &Path) -> Option<PathBuf> {
+    let (options, at) = scan(words, GLOBAL, true);
+    let (subcommand, rest) = words.get(at..)?.split_first()?;
+    let is_dry = |word: &Word| matches!(&*word.text, "-n" | "--dry-run");
+    if subcommand.text != "push" || rest.iter().any(is_dry) {
+        return None;
+    }
+    let mut folder = cwd.to_owned();
+    for option in &options {
+        if let Argument::Value(name, value) = option
+            && &**name == "-C"
+        {
+            folder.push(&value.text);
+        }
+    }
+    Some(folder)
 }
 
 pub(super) fn form(subcommand: &str) -> Option<Form> {
