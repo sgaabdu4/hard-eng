@@ -214,8 +214,11 @@ def test_a_note_that_cannot_be_made_refuses_nothing(paying: tuple[Path, str]) ->
     assert screens_note(root, "0" * 39 + "1") == ""
 
 
-def test_a_change_with_no_look_names_each_changed_screen(tmp_path: Path) -> None:
+def test_a_change_with_no_look_names_each_changed_screen(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from ahead_notes import screens_note
 
+    clear_ci(monkeypatch)
     root = route_plans(tmp_path / "work", ("/account", "/settings"))
     assert "/account, /settings." in screens_note(root)
