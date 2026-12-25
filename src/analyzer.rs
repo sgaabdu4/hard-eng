@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Output;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 mod excluded;
 mod formatter;
@@ -169,6 +170,26 @@ pub(crate) fn dart_sdk(root: &Path, store: Option<&Store>) -> Result<Sdk, CheckE
     Err(CheckError(
         "Dart SDK unavailable. Put flutter or dart on PATH.".into(),
     ))
+}
+
+/// Reads the imports of the Dart files of the app on all processors, so that `directives` finds them known.
+fn read_ahead(app: &Path) {
+    let files = git::tree_files(app, ".").unwrap_or_default();
+    let next = AtomicUsize::new(0);
+    let work = || {
+        while let Some(file) = files.get(next.fetch_add(1, Ordering::Relaxed)) {
+            if file.ends_with(".dart")
+                && let Ok(source) = fs::read_to_string(app.join(file))
+            {
+                let _ = crate::graph::dart_uris(&source);
+            }
+        }
+    };
+    std::thread::scope(|scope| {
+        for _ in 0..std::thread::available_parallelism().map_or(1, usize::from) {
+            scope.spawn(work);
+        }
+    });
 }
 
 /// Each file that was followed, with the folder of the list that gave its names their meaning.
@@ -621,6 +642,9 @@ impl Run<'_> {
         }
         let mut refusal = None;
         let mut seen = BTreeSet::new();
+        if store.is_some() && key.is_ok() {
+            read_ahead(root);
+        }
         let after = |file: &Path, packages: &Packages| {
             if store.is_some() && refusal.is_none() {
                 refusal = directives(file, root, packages, &mut seen).err();

@@ -194,6 +194,9 @@ impl Run {
     }
 }
 
+/// The Dart packages whose inputs are read at the same time.
+const TOGETHER: usize = 4;
+
 /// What a check of one project reads.
 pub(super) struct Subject<'a> {
     pub root: &'a Path,
@@ -231,7 +234,7 @@ impl Subject<'_> {
         let store = Store::new(store::results(&data));
         let records = work::own_records(&data, self.root).join(self.tree);
         let (base, tree) = (self.base, self.tree);
-        let key = |dir: String| {
+        let key = |dir: &String| {
             let root = if dir.is_empty() {
                 self.root.to_owned()
             } else {
@@ -240,7 +243,19 @@ impl Subject<'_> {
             analyzer::failure_key(self.root, &root, base, tree, &store, &records, is_strict)
         };
         let roots = crate::dart_jobs::roots(self.root).ok()?;
-        roots.into_iter().map(key).collect()
+        // Each key only reads, so a few packages take their turn side by side.
+        let mut keys = Vec::new();
+        for roots in roots.chunks(TOGETHER) {
+            let some: Option<Vec<_>> = std::thread::scope(|scope| {
+                let started: Vec<_> = roots.iter().map(|dir| scope.spawn(|| key(dir))).collect();
+                started
+                    .into_iter()
+                    .map(|package| package.join().ok()?)
+                    .collect()
+            });
+            keys.extend(some?);
+        }
+        Some(keys)
     }
 
     fn named(&self, digest: &str, dart: &[String]) -> Option<String> {
