@@ -1011,3 +1011,59 @@ fn wrong_words_give_the_form_of_the_command() -> Fine {
     }
     Ok(())
 }
+
+const REQUEST: &str = "pull_request";
+
+impl World {
+    /// `check` of the present files, as the workflow runs it for this event.
+    fn check(&self, base: &str, event: &str) -> Result<Said, Box<dyn Error>> {
+        let head = git(&self.root, &["rev-parse", "HEAD"])?;
+        let records = self.xdg.join("check");
+        let mut world = World {
+            root: self.root.clone(),
+            xdg: self.xdg.clone(),
+            env: self.env.clone(),
+        };
+        let env = [
+            ("CI", "true"),
+            ("GITHUB_ACTIONS", "true"),
+            ("GITHUB_EVENT_NAME", event),
+            (
+                "GITHUB_WORKFLOW_REF",
+                "o/r/.github/workflows/ci.yml@refs/heads/main",
+            ),
+            ("GITHUB_RUN_ID", "1"),
+            ("GITHUB_RUN_ATTEMPT", "1"),
+            ("GITHUB_SHA", &head),
+        ];
+        let env = env.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        world.env.extend(env);
+        let records = hard_eng::git::path_text(&records)?;
+        world.run(&["check", "--base", base, "--records", records])
+    }
+}
+
+/// The counts of the base commit need its settings, and the new version takes only the repaired ones.
+#[test]
+fn repaired_settings_and_the_new_version_pass_together_in_a_project_with_old_counts() -> Fine {
+    let bad = "{ \"schema_version\": 1, \"of_before\": true }\n";
+    let rows = entries(&[(WAITS, 10, 0), (README, 1, 0)]);
+    let files = [(PAGES, &*waits(10)), (FILE, &*rows), ("hard-eng.json", bad)];
+    for (name, repaired) in [
+        ("pin-repaired", Some("{ \"schema_version\": 1 }\n")),
+        ("pin-removed", None),
+    ] {
+        let world = World::new(name, &files)?;
+        world.put(LOCK, &newer()?)?;
+        match repaired {
+            Some(text) => world.put("hard-eng.json", text)?,
+            None => fs::remove_file(world.root.join("hard-eng.json"))?,
+        }
+        world.run(&["install"])?.ends(0);
+        let said = world.check("HEAD", REQUEST)?;
+        said.ends(0);
+        let line = "hard-eng pin: this version refuses the hard-eng.json of the base commit, so it judges that commit with the present one";
+        assert!(said.text.contains(line), "{}", said.text);
+    }
+    Ok(())
+}

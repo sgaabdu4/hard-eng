@@ -12,6 +12,7 @@ use crate::jobs;
 use crate::old::{self, Fate, Judged, Set};
 use crate::plain::one_line;
 use crate::prepared::Prepared;
+use crate::project::{FILE as SETTINGS, Project};
 use crate::review_run::written_by_install;
 use crate::tools::{platform, sha256_hex};
 use crate::verify::Tools;
@@ -20,6 +21,7 @@ use crate::whole::{self, some};
 use crate::work::{CheckError, io, tool_command};
 use crate::{analyzer, dart_format, dart_jobs};
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Output};
 
@@ -520,6 +522,29 @@ fn others(root: &Path, from: &str, tree: &str) -> Result<u64, CheckError> {
     Ok(u64::try_from(count).unwrap_or(u64::MAX))
 }
 
+/// The base commit can hold settings that this version refuses. Then they are those of now, which
+/// this request repairs, else no request could ever move the version.
+fn settings_of_now(root: &Path, place: &Path) -> Result<bool, CheckError> {
+    let is_refused = |root: &Path| Project::optional(root).is_err();
+    if !is_refused(place) || is_refused(root) {
+        return Ok(false);
+    }
+    let to = place.join(SETTINGS);
+    match fs::read(root.join(SETTINGS)) {
+        Ok(text) => fs::write(to, text).map_err(io)?,
+        Err(_) => fs::remove_file(to).map_err(io)?,
+    }
+    println!(
+        "hard-eng pin: this version refuses the {SETTINGS} of the base commit, so it judges that commit with the present one"
+    );
+    Ok(true)
+}
+
+fn has_only_other_settings(place: &Path) -> Result<bool, CheckError> {
+    let changed = git::changes(place, "HEAD")?;
+    Ok(changed.iter().all(|change| change.path == SETTINGS))
+}
+
 /// The findings of the base commit by this program, from its own checkout. The inner error holds
 /// the lines of the jobs that stopped.
 pub(crate) fn of_commit(
@@ -542,6 +567,8 @@ pub(crate) fn of_commit(
         resolve(prepared.root(), commit, |get| lease.output(get))?;
         Ok::<_, CheckError>(prepared)
     })?;
+    let place = prepared.root();
+    let takes_settings = settings_of_now(root, place)?;
     println!("hard-eng pin: runs hard-eng whole there. In a large project this takes some minutes");
     let summary = whole::run(&Options {
         root: prepared.root().to_owned(),
@@ -552,10 +579,17 @@ pub(crate) fn of_commit(
             ..options.tools
         },
     })?;
+    let judged = TreeHasher::new(place).hash()?;
+    if takes_settings && has_only_other_settings(place)? {
+        // The findings of the base commit are kept under its own tree, where `check` looks.
+        if let Some(set) = old::known(root, &judged)? {
+            set.save(root, &tree)?;
+        }
+    }
     if let Some(set) = old::known(root, &tree)? {
         return Ok(Ok(set));
     }
-    let has_changed = TreeHasher::new(prepared.root()).hash()? != tree;
+    let has_changed = judged != tree && !takes_settings;
     let is_why =
         |line: &String| line.starts_with("stopped: ") || line.starts_with("old findings: ");
     let mut lines: Vec<String> = summary.lines.into_iter().filter(is_why).collect();
