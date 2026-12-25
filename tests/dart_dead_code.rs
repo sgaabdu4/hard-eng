@@ -359,6 +359,62 @@ fn an_unused_public_name_in_a_package_below_is_named() -> Fine {
 }
 
 #[test]
+fn a_package_with_no_entry_and_an_export_for_two_platforms_stop_nothing() -> Fine {
+    let mut project = project("dart-dead-kit", CHAIN)?;
+    let export = "export 'src/stub.dart' if (dart.library.io) 'src/io.dart';\n";
+    project.edit(&[
+        ("kit/pubspec.yaml", "name: kit\n"),
+        ("kit/lib/src/part.dart", "int part() => 1;\n"),
+        ("two/pubspec.yaml", "name: two\n"),
+        ("two/lib/src/stub.dart", "int two() => 1;\n"),
+        ("two/lib/src/io.dart", "int two() => 2;\n"),
+        ("two/lib/two.dart", "int one() => 1;\n"),
+        ("lib/src/stub.dart", "int two() => 1;\n"),
+        ("lib/src/io.dart", "int two() => 2;\n"),
+    ])?;
+    project.commit()?;
+    project.edit(&[("two/lib/two.dart", export), ("lib/two.dart", export)])?;
+    let all = project.check()?;
+    assert!(!all.contains("cannot be trusted"), "{all}");
+    assert!(!all.contains("duplicate-export"), "{all}");
+    project.commit()?;
+    project.edit(&[ALONE])?;
+    names(&project, &["lib/b.dart:1 ", "lib/c.dart:1 "])
+}
+
+#[test]
+fn an_installed_skill_with_dart_files_is_not_judged() -> Fine {
+    let mut project = project("dart-dead-skill", CHAIN)?;
+    let copied =
+        "int long(int a) {\n  final b = a + 1;\n  final c = b * 2;\n  print(c);\n  return c;\n}\n"
+            .repeat(9);
+    project.edit(&[
+        (".agents/skills/app/templates/lib/more.dart", &copied),
+        (".agents/skills/app/templates/lib/again.dart", &copied),
+        (".agents/skills/app/build/made.dart", "int a = 1;\n"),
+        ("jobs/work/pubspec.yaml", "name: work\n"),
+        ("jobs/work/.claude/skills/own/lib/more.dart", &copied),
+        ("jobs/work/lib/work.dart", "int work() => 1;\n"),
+    ])?;
+    let all = project.check()?;
+    assert!(!all.contains("cannot be trusted"), "{all}");
+    assert!(!all.contains("dart-decimate/"), "{all}");
+    project.commit()?;
+    project.edit(&[ALONE])?;
+    names(&project, &["lib/b.dart:1 ", "lib/c.dart:1 "])
+}
+
+#[test]
+fn a_setting_of_the_build_is_no_finding() -> Fine {
+    let project = project("dart-dead-setting", CHAIN)?;
+    let setting = "import 'a.dart';\n\nconst isTrial = bool.fromEnvironment('TRIAL');\n\nvoid main() => print(isTrial ? 0 : first());\n";
+    project.edit(&[("lib/main.dart", setting)])?;
+    let all = project.check()?;
+    assert!(!all.contains("dart-decimate/"), "{all}");
+    Ok(())
+}
+
+#[test]
 fn a_package_beside_the_project_is_read_and_not_judged() -> Fine {
     let user = "name: own\ndependencies:\n  dep:\n    path: ../dep\n";
     let mut project = project("dart-dead-beside", CHAIN)?;

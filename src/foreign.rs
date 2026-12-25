@@ -13,11 +13,21 @@ const HOOKS: &str = ".hooks/";
 /// Programs of the older Hard Eng, which stand in `.hooks/` at the root.
 const OLDER: [&str; 4] = ["hard-eng.py", "failures.py", "polling.py", "previews.py"];
 
-pub(crate) fn is_in_skills(path: &str) -> bool {
-    let parts: Vec<&str> = path.split('/').collect();
-    parts.windows(3).any(
+fn skills_at(parts: &[&str]) -> Option<usize> {
+    parts.windows(3).position(
         |three| matches!(three, [agent, folder, _] if AGENTS.contains(agent) && *folder == SKILLS),
     )
+}
+
+pub(crate) fn is_in_skills(path: &str) -> bool {
+    skills_folder(path).is_some()
+}
+
+/// The folder of installed skills that holds the path, with a slash at its end.
+pub(crate) fn skills_folder(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let at = skills_at(&parts)?;
+    Some(parts.get(..at + 2)?.join("/") + "/")
 }
 
 fn holds_older(root: &Path) -> bool {
