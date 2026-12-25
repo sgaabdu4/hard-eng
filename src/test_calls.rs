@@ -165,12 +165,16 @@ pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
     parser
         .set_language(&grammar.into())
         .map_err(|_| NotParsed)?;
-    let mut tree = parser.parse(source, None).ok_or(NotParsed)?;
+    let tree = parser.parse(source, None).ok_or(NotParsed)?;
     if !tree.root_node().has_error() {
         return Ok(tree);
     }
-    let mut bytes = without_import_calls(source).into_bytes();
-    tree = parser.parse(&bytes, None).ok_or(NotParsed)?;
+    without_ands(&mut parser, without_import_calls(source).into_bytes()).ok_or(NotParsed)
+}
+
+/// The tree of a script when each bare `&` in the text or in an attribute of its JSX is another byte, and none when it has another error.
+pub(crate) fn without_ands(parser: &mut Parser, mut bytes: Vec<u8>) -> Option<Tree> {
+    let mut tree = parser.parse(&bytes, None)?;
     for _ in 0..MOST_ROUNDS {
         let errors = errors(&tree);
         let is_and = |at: &usize| bytes.get(*at) == Some(&b'&');
@@ -194,11 +198,9 @@ pub(crate) fn parsed(file: &str, source: &str) -> Result<Tree, NotParsed> {
                 *byte = b'_';
             }
         }
-        tree = parser.parse(&bytes, None).ok_or(NotParsed)?;
+        tree = parser.parse(&bytes, None)?;
     }
-    (!tree.root_node().has_error())
-        .then_some(tree)
-        .ok_or(NotParsed)
+    (!tree.root_node().has_error()).then_some(tree)
 }
 
 /// A name of the same length stands for each `import("…")`. It is right as a value and as the start of a type.
