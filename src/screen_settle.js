@@ -67,6 +67,7 @@
     if (holdAtBest(animation, times) === 0) animation.play();
   };
 
+  await window[Symbol.for("hard-eng")]?.timersDone?.();
   const LOAD_TIME = 10000;
   const SEEK_TIME = 2000;
   const isAwaited = (image) => {

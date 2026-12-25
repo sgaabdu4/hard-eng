@@ -32,7 +32,9 @@ pub(super) fn is_native(path: &str, source: &[u8]) -> bool {
         "swift" => visit(source, SupportLang::Swift.get_ts_language(), |node| {
             if node.kind() == "import_declaration" {
                 let word = source.get(node.byte_range())?;
-                is_screen |= word.contains("SwiftUI") || word.contains("UIKit");
+                is_screen |= ["SwiftUI", "UIKit", "AppKit"]
+                    .iter()
+                    .any(|kit| word.contains(kit));
             }
             Some(())
         }),

@@ -1,5 +1,6 @@
 use crate::forms::is_digest;
 use crate::screen::CaptureFacts;
+use crate::screen_flow::HOLD_SCRIPT;
 use crate::screen_page::{
     AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SAVED_SCRIPT, SETTLE_SCRIPT, START_SCRIPT,
     Shared, is_way,
@@ -27,11 +28,16 @@ const OTHERS: [&str; 8] = [
 ];
 
 /// All that takes, reads or keeps a capture. A change of any other file of this program leaves the stored captures good.
-const SOURCES: [(&str, &str); 13] = [
+const SOURCES: [(&str, &str); 18] = [
     ("screen.rs", include_str!("screen.rs")),
     ("screen_block.js", BLOCK_SCRIPT),
     ("screen_browser.rs", include_str!("screen_browser.rs")),
     ("screen_fill.js", include_str!("screen_fill.js")),
+    ("screen_flow.js", include_str!("screen_flow.js")),
+    ("screen_flow.rs", include_str!("screen_flow.rs")),
+    ("screen_hold.js", HOLD_SCRIPT),
+    ("screen_layout.js", include_str!("screen_layout.js")),
+    ("screen_layout.rs", include_str!("screen_layout.rs")),
     ("screen_page.js", PAGE_SCRIPT),
     ("screen_page.rs", include_str!("screen_page.rs")),
     ("screen_run.rs", include_str!("screen_run.rs")),
@@ -98,6 +104,8 @@ pub struct Shown<'a> {
     pub width: u32,
     pub sign_in: Option<&'a SignIn>,
     pub see: &'a [String],
+    /// The other widths that the open page is resized to.
+    pub ends: &'a [u32],
 }
 
 #[derive(Serialize, Deserialize)]
@@ -144,6 +152,7 @@ impl KeptApp<'_> {
         }
         line(&["height", crate::screen_run::PAGE_HEIGHT]);
         line(&["width", &shown.width.to_string()]);
+        line(&["ends", &format!("{:?}", shown.ends)]);
         line(&["route", shown.route]);
         if let Some((name, steps)) = shown.state {
             line(&[

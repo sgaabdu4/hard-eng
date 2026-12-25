@@ -294,7 +294,7 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 
 ## Screen limits
 
-- An animation that never comes to rest is held at one moment. A page that a script keeps changing is refused only when two captures of it are compared: both apps have a digest, or the page is a state of the head.
+- An animation that never comes to rest is held at one moment. A timer of a page script runs only for the first second of its chain and a frame for five, so what a page shows later than that is not judged. A held timer that waits 10 seconds or less is told; an interval that first runs after 1 s is not. The time that a page reads stands still between its timers and frames, unless one task reads it for more than 50 ms or none of them has run for 300 ms. A frame of another document has its own time. A change by a chain of promises or messages is not stopped: such a page is refused when the audit reads it in parts, or when two captures of it are compared. `Date.now()` follows the same time; `new Date()` with no value keeps the real one.
 - The last `--see` of a sign-in proves the sign-in and not that each page of the role may be seen. A page that the role may not open is found only by the `--see` of its route.
 - While a page is open, another account of the same machine can read it through the debugging port of the browser, with the value of `--fill-secret` and the cookie of the sign-in. The port listens only on this machine, and the browser tool opens it at each start.
 - A sign-in runs again for each screen, so an app that limits the number of sign-ins can refuse some. A sign-in at an address of another service is not tried by any test.
@@ -318,10 +318,18 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - A yes to a page without a shared part holds as long as its branch has that name. With `--base` and `--head` no app is known, so a yes for a page holds for each app of the project that has a page with that address.
 - When some screen cannot be measured, the lost shared parts of the others are told only by the next run.
 - A picture that only a video, a canvas or a frame shows is not in the comparison with the base. Media are stopped at their start, for which the check waits up to two seconds. A picture from a `blob:` address counts by its size only.
+- An error on the console is told only by its digest, because its text can hold anything. A failed request is told with its address and never with the query.
+- A request for data that gets 401 on a page with no `--sign-in` is told and does not block when the base has no such page, because an app asks that way who is signed in.
+- A route is stored and printed as it is written, with its query and its hash, so it must hold no secret. A hash is read only where it starts with `#/`.
+- An element with a fault keeps the fault old when equal elements come or go before it. So when one of two equal elements is mended and the other gets a fault that is as bad or less, no new fault is told.
+- A column of text with a line that is too long is one fault for its part, with the width of the column. So a second long line in a column that is as wide or narrower is not told.
+- A box smaller than 120 by 60 px, such as an alert of one line or a table cell, is not judged for content against its border.
+- A control that stands on a border or fills its pane is judged by its text, and a field by its padding. So a filled button that a lost padding pushes against a border is not told when its text keeps its room.
+- Text below a fixed bar that no scroll frees is found only when the bar is or holds a header, a footer or a navigation, and only where the page itself scrolls.
 - An error text or object that holds a time, an id or a port is new in each run.
 - The browser tool keeps only the last messages. An error with more than about 1,000 messages after it is lost.
 - Of an object in an error, the first 2,000 parts and 10,000 characters count.
-- A WebSocket that fails and a worker script that is missing are not told.
+- A WebSocket that fails and a worker script that is missing are not told. The page is not waited for until its workers have loaded.
 - Code that the page makes from a text, and that its policy refuses, is told only by the error that the page itself shows.
 - With `--from`, each page that the change owes is measured, and no flag leaves one out. So a page that cannot be opened stops the run: one that answers with an error status at HEAD, or one that sends the visitor to another address, also after a `--sign-in`. The form with two addresses measures the routes that the caller picks.
 - With `--from`, the address that a refusal prints for a page such as `/posts/[id]` is made up, and the app can have no page there. One address covers such a page, whatever the other addresses show.
@@ -335,6 +343,16 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - The turn end does not ask for the job `screens`, because both apps start from commits and a turn can end with edits.
 - `verify` compares the pages with the browser that it finds. A stored pass does not void when only that browser changes.
 - Projects keep their own Playwright tests. `screen` uses only agent-browser, and no command turns a Playwright test into one of agent-browser.
+- A step that moves to another path ends the measure of its state, so the measures of a view change below see only views that keep the path, such as tabs and `#/` routes, or steps that come back.
+- A header or navigation that changes its own size is not told as moved. A menu under the main content that is not fixed or sticky goes where the content ends, so it is not compared. A bar that is back where it stood before the check scrolled is not told as moved. A change of the page width is read from the scroll bar that one view has and the other has not, at 1024 px and up, because the browser hides scroll bars.
+- A page of a menu counts as not opened at its top only for a link in a header or navigation that stays on screen, on the first visit of that view. A link to a part of a page that then shows that part is not judged. A second tap is judged only for a view transition of 120 ms and more.
+- An entrance counts only on a return, from opacity 0.3 or less, for more than 200 ms, on 30 % of the main content. Motion that a script draws frame by frame is not read.
+- A list counts as blank only when a step leaves all rows but one as they were.
+- A sent word is not gone when a tab panel, a `<details>` or a part that a control names still holds it, because a person can open it.
+- The page as it is sent and a frame that the start builds again are read only on a page that asks for data and has no steps. To read the sent page, the program asks the app for its address once more.
+- Press feedback and a hard swap between pages are not judged: each is a matter of design. Two reads in a line are told only as a chain of loading views, because a measure cannot see if the second read needs the first answer. No measure compares a value that a page shows with the value that it sends, because the two are written in other forms.
+- A long task names its script only when no timer, frame callback or answer of `fetch` of the page starts it, because the program wraps them, so the browser sees the program there.
+- An answer with no rows is not tried as a further take: it opens the page once more, which takes about 2 s.
 
 ## Pages that a change owes
 
@@ -351,6 +369,35 @@ The job `design` runs for a project whose `hard-eng.json` names screen folders.
 - A stylesheet in Sass or Less, one that the CSS parser cannot read in full, and markup of Svelte, Vue or Astro that the HTML parser cannot read in full count each file whose name they hold. A name written with escapes is not seen.
 - A content folder of Astro is known from `src/content/`, `src/data/` and a `base` written in quotes in the content settings.
 - A Kotlin screen is found by the text `@Composable`, because no grammar of Kotlin is built in.
+- A width that the page is only resized to shows no fault that a script makes there at load, and no contrast or touch size is read there. With `--width` no other width is read.
+- Content that stands against a background colour with no drawn border is not judged. A divider counts only when one pane draws it as its border.
+- The way back from a page of one item is a link to a parent address, also to the plural of its last word, a button or link named back, close or cancel in English, a breadcrumb or a dialog. Back to top, a cancel that names the item, such as Cancel order, and controls in a cookie or consent notice, an alert or a status are no way back. An address that ends in a name, not a number or id, is not taken for one item.
+- A page with an element in a shadow tree that has more than ten faults of one audit rule under it is not measured.
+- The height of a bar, its buttons and its side gaps are judged only in `header`, `footer`, `nav`, a toolbar and their roles. Boxed icons and cramped buttons are judged only in a bar that is at least 80% as wide as the page and not inside `main`, `article`, `section`, `aside` or a dialog, so a page head there is not judged. Boxed icons are not judged in a footer or in a bar in the lower half of the screen.
+- Only requests of `fetch` and `XMLHttpRequest` are held. Data that a socket, a worker or a script tag brings is not held, so its loading view is not read.
+- A request that the page starts more than 1.5 seconds after it is loaded, with no request before it, is not waited for.
+- The requests of a frame are never held, so a loading view inside a frame is not read.
+- A later opening is known as another page by its status, its address, its headings with no numbers, and a password field. A sign-in page at the same address with status 200, a shared heading and no password field is not told apart. A held opening is compared by its headings only when it asks for no data.
+- A loading view is read at the first width of each screen size only, not on a resized page. A state is judged step by step, and its loading views are those of its steps.
+- A late control counts only when what stood there moves by more than 4 px and stands still without it, or when the control covers the middle of it, at the same address. A control in a list row or among like blocks is taken for data.
+- A step that opens another document has nothing to compare before and after it.
+- Without `--steps-keep-data` a state is judged standing and resized only: no fault of its steps in time, and no fault that only a resized page shows. A page behind a sign-in is opened and signed in again for each loading view and for each fault of a resized page.
+- A header or tab that moves is judged only when the step is a click and the page did not scroll. A header or navigation inside the main content counts as content here, apart from a tab list. A button that stands under a list that grew or shrank by as much, or under the part that its `aria-controls` names, is not judged.
+- A slow tap or long task blocks only when five takes in a row show it. One that shows in fewer takes is printed and does not block. Any other fault of a step blocks only when a second take shows it too.
+- A movement that is endless and evenly paced, or endless and at most 48 px wide, is taken as a sign of work when less motion is asked. Motion that a script makes is not read.
+- Key frames are read for elements that carry them when the page stands still. Transitions and animations that a script makes are not read.
+- A contrast that the audit cannot decide is computed only for a text of two letters or digits or more, over plain colours and whole gradients. On a picture, a frosted or see-through surface, a text with a shadow, or a painted box that the code cannot place, it is told in one line and does not block. Where on a gradient a text stands is not read: when some of its colours are fine behind the text and others are not, the contrast is told and does not block.
+- A heading that is longer than its box is too wide only when it is cut, stands on something else or crosses a drawn right border. A strip that moves without end and text hidden by a clip are not judged. A fixed box that a transform moved wholly off the screen, such as a closed drawer, and the slides of a carousel whose track is moved by its own style are not too wide.
+- A heading counts as adrift only below a block of text of two lines or more. Text counts as covered only where an opaque box or other text is painted over it, and not under a fixed or sticky box or a popup. A box that scrolls inside the page is scrolled to each line up and down, not sideways. The other face of a card that hides its back, the same text laid on itself and round pictures of one size that overlap are meant so.
+- See-through text is judged only on the first screen, with 80 or more characters. Hidden visibility is not judged, because a layout keeps room with it. A part that ends less than 100 px above the fold is left out, because it can fade in when it is scrolled to.
+- A heading that does not open its fold-away section is found with no click, because a click can write data. The small button must be open, or name its part in `aria-controls`. When a script listens for clicks on the whole page, with no React, the heading can be covered by it, and nothing is found.
+- Side gaps of a bar are compared only when the bar pushes its items to both ends, centres them or gives its two sides another padding.
+- A page that differs in one of three captures is judged by the two that are the same, and a line tells it.
+- A box that scrolls can hide what a change pushed out of view: only a scroll box under 200 px high and lower than its first row is a finding. A cut is judged for menus and controls, not for pictures or plain text.
+- Two open windows are found by `showModal` or by the role `dialog` with `aria-modal`. An `alertdialog` over a window is a short question and passes. A window that names no role is not seen. A window that is inert or wholly off the screen is closed, and a box that only holds another window is the same one.
+- The main button of a window is its only filled button with words, or else its only submit button. A chosen row or a switch is no main button, and a button that a box scrolls out of view is none while other buttons stay in view below that box. It is judged up to a width of 480 px, and a window with two of them is not judged. A long form with its button at the end is a finding too: keep the button in view.
+- What the audit finds inside a frame of another site is left out. The frame itself is judged by its own box.
+- A fold-away header is tapped only for up to ten small buttons with no text. A card inside a card, corner sizes, the fill of a chosen row, sizes of sibling buttons and parts that differ between pages are not judged: each is a matter of design.
 
 ## React rules of the lint
 

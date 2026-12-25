@@ -43,7 +43,6 @@ const SHARED: [&str; 10] = [
     "--hover",
     "--press",
 ];
-const WIDTHS: [&str; 3] = ["390", "768", "1280"];
 /// The time that the browsers get to close after the apps have failed or a signal has come.
 const CLOSING: Duration = Duration::from_secs(10);
 const STEP: Duration = Duration::from_millis(50);
@@ -83,7 +82,6 @@ struct Words<'a> {
     routes: BTreeSet<String>,
     own: BTreeSet<&'a str>,
     given: BTreeSet<&'a str>,
-    has_width: bool,
     has_browser: bool,
     keeps_data: bool,
 }
@@ -106,7 +104,6 @@ impl<'a> Words<'a> {
                 if flag == "--route" {
                     read.routes.extend(one.get(1).map(|route| (*route).into()));
                 }
-                read.has_width |= flag == "--width";
                 read.has_browser |= flag == "--browser";
                 read.keeps_data |= flag == "--steps-keep-data";
                 read.measure.extend(one);
@@ -153,11 +150,6 @@ impl<'a> Words<'a> {
         words.extend(&self.measure);
         for route in routes {
             words.extend(["--route", route]);
-        }
-        if !self.has_width {
-            for width in WIDTHS {
-                words.extend(["--width", width]);
-            }
         }
         if let Some([base, head]) = digests {
             words.extend(["--base-digest", base, "--head-digest", head]);

@@ -67,6 +67,7 @@ fn shown<'a>(plan: &'a Plan, (route, state, width): &'a Place) -> Option<Shown<'
         width: *width,
         sign_in: plan.told.sign_in(route),
         see: plan.told.see.get(route).map_or(&[], Vec::as_slice),
+        ends: &[],
     })
 }
 
@@ -141,7 +142,7 @@ pub(super) fn take(
             App::Base => &plan.base,
             App::Head => &plan.head,
         };
-        let browser = Browser::new(app, 0, tool, plan.browser.as_deref())?;
+        let browser = Browser::new(app, 0, tool, plan.browser.as_deref(), plan.is_data_kept)?;
         let mut pages = Vec::new();
         for (at, place) in changed.iter().enumerate() {
             let is_there = app == App::Head || base.looks.contains_key(place);

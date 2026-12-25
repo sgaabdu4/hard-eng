@@ -1,4 +1,5 @@
 use crate::forms::{is_digest, is_name, is_path};
+pub use crate::screen_layout::Rule;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -60,6 +61,13 @@ pub enum Fault {
     TouchSpace { element: String, pixels: u32 },
     /// The audit could not decide this check, so it proves nothing.
     Undecided { element: String, check: Check },
+    /// A measure of the standing page. `resized` is the width that the open page was resized to before it.
+    Layout {
+        element: String,
+        rule: Rule,
+        amount: u32,
+        resized: Option<u32>,
+    },
     /// The digest of the message. The part is the script that raised it.
     ConsoleError { digest: String },
     /// The digest of the address and the result. The status is 0 when no answer came.
@@ -79,6 +87,8 @@ pub enum RequestKind {
     Font,
     Page,
     Data,
+    /// A request for data that gets 401 on a page with no sign-in, such as the question who is signed in.
+    SignedOut,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -95,6 +105,7 @@ enum Kind {
     TouchSize,
     TouchSpace,
     Undecided(Check),
+    Layout(Rule, Option<u32>),
     ConsoleError,
 }
 
@@ -108,6 +119,12 @@ impl Finding {
             Fault::TouchSize { element, .. } => (element, Kind::TouchSize),
             Fault::TouchSpace { element, .. } => (element, Kind::TouchSpace),
             Fault::Undecided { element, check } => (element, Kind::Undecided(*check)),
+            Fault::Layout {
+                element,
+                rule,
+                resized,
+                ..
+            } => (element, Kind::Layout(*rule, *resized)),
             Fault::ConsoleError { digest } | Fault::FailedRequest { digest, .. } => {
                 (digest, Kind::ConsoleError)
             }
@@ -115,10 +132,42 @@ impl Finding {
         (&self.part, name, kind)
     }
 
+    /// The same element with the same rule, so the judge would count it twice.
+    pub(crate) fn is_same(&self, other: &Finding) -> bool {
+        self.key() == other.key()
+    }
+
+    /// Told to the person and never blocks.
+    fn is_told(&self) -> bool {
+        matches!(self.fault, Fault::Layout { rule, .. } if rule.is_told())
+    }
+
+    fn is_signed_out(&self) -> bool {
+        matches!(
+            self.fault,
+            Fault::FailedRequest {
+                kind: RequestKind::SignedOut,
+                ..
+            }
+        )
+    }
+
+    /// A contrast that neither the audit nor the page script could tell.
+    pub(crate) fn is_unchecked(&self) -> bool {
+        matches!(
+            self.fault,
+            Fault::Layout {
+                rule: Rule::ContrastUnchecked,
+                ..
+            }
+        )
+    }
+
     /// A larger number is a worse fault.
     fn harm(&self) -> i64 {
         match self.fault {
             Fault::Overflow { pixels, .. } => i64::from(pixels),
+            Fault::Layout { amount, .. } => i64::from(amount),
             Fault::Contrast { ratio, .. } => -i64::from(ratio),
             Fault::TouchSize { pixels, .. } | Fault::TouchSpace { pixels, .. } => {
                 -i64::from(pixels)
@@ -221,7 +270,7 @@ fn judge_captures(side: Side, captures: &[CaptureFacts], refused: &mut Vec<Refus
             };
             refused.push(Refused { place, why });
         };
-        let is_route = is_route(&facts.route);
+        let is_route = is_address(&facts.route);
         let is_state = facts.state.as_deref().is_none_or(is_name);
         for (is_good, field, why) in [
             (is_route, Field::Route, Why::Form),
@@ -277,7 +326,8 @@ fn judge_findings(side: Side, capture: usize, facts: &CaptureFacts, refused: &mu
             | Fault::Contrast { element, .. }
             | Fault::TouchSize { element, .. }
             | Fault::TouchSpace { element, .. }
-            | Fault::Undecided { element, .. } => (is_name(element), FindingField::Element),
+            | Fault::Undecided { element, .. }
+            | Fault::Layout { element, .. } => (is_name(element), FindingField::Element),
             Fault::ConsoleError { digest } | Fault::FailedRequest { digest, .. } => {
                 (is_digest(digest), FindingField::Digest)
             }
@@ -286,7 +336,7 @@ fn judge_findings(side: Side, capture: usize, facts: &CaptureFacts, refused: &mu
             refuse(field, Why::Form);
         }
         let is_amount = match finding.fault {
-            Fault::Overflow { pixels, .. } => pixels > 0,
+            Fault::Overflow { pixels: amount, .. } | Fault::Layout { amount, .. } => amount > 0,
             Fault::Contrast { ratio, .. } => CONTRAST_RANGE.contains(&ratio),
             Fault::TouchSize { .. }
             | Fault::TouchSpace { .. }
@@ -317,6 +367,20 @@ pub(crate) fn is_route(text: &str) -> bool {
             .is_some_and(is_path)
 }
 
+/// The path of an address, and its query and hash with their marks. A hash starts with `#/`, as routers in the browser write it: a `#` alone can stand in the name of a folder.
+pub(crate) fn split_address(text: &str) -> (&str, &str) {
+    let path = text.split('?').next().unwrap_or_default();
+    let path = path.split_once("#/").map_or(path, |(path, _)| path);
+    (path, text.strip_prefix(path).unwrap_or_default())
+}
+
+/// A route, with or without a query and a hash. So two views of one page are two screens.
+pub(crate) fn is_address(text: &str) -> bool {
+    let (path, rest) = split_address(text);
+    let is_end = |c: char| c.is_ascii_alphanumeric() || "-._~!$&()*+,;=:@/?%#".contains(c);
+    is_route(path) && !matches!(rest, "?" | "#") && rest.chars().all(is_end)
+}
+
 fn has_measured(capture: &CaptureFacts, finding: &Finding) -> bool {
     let (part, name, kind) = finding.key();
     capture
@@ -329,6 +393,7 @@ fn has_measured(capture: &CaptureFacts, finding: &Finding) -> bool {
 pub struct Judged {
     new: Vec<New>,
     old: Vec<Seen>,
+    told: Vec<Seen>,
 }
 
 /// A finding at the head, with the capture that shows it.
@@ -344,6 +409,8 @@ pub struct Seen {
 pub struct New {
     pub seen: Seen,
     pub cause: Cause,
+    /// The same finding at the base, when the head only makes it worse.
+    pub was: Option<Finding>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -375,6 +442,10 @@ impl Judged {
 
     pub fn old_findings(&self) -> &[Seen] {
         &self.old
+    }
+
+    pub fn told(&self) -> &[Seen] {
+        &self.told
     }
 
     pub fn blocks(&self) -> bool {
@@ -482,8 +553,8 @@ impl<'a> Base<'a> {
     }
 }
 
-/// The faults at the base of elements that the head does not show: part, tag, kind and harm.
-type Gone<'a> = Vec<(&'a str, &'a str, Kind, i64)>;
+/// A fault at the base of an element that the head does not show, and that no head fault stands for yet.
+type Gone<'a> = Vec<(Key<'a>, i64)>;
 
 /// The tag in the name of an element. The rest of the name is a digest of its words.
 fn tag(element: &str) -> Option<&str> {
@@ -499,19 +570,12 @@ fn tag(element: &str) -> Option<&str> {
 }
 
 impl<'a> Capture<'a> {
-    fn gone(&self, head: &CaptureFacts) -> Gone<'a> {
+    fn gone(&self, head: &CaptureFacts, used: &BTreeSet<Key<'a>>) -> Gone<'a> {
         let faults = self.facts.findings.iter();
-        let gone = faults.filter(|finding| !has_measured(head, finding));
-        gone.filter_map(renamed).collect()
+        let gone = faults.filter(|one| !has_measured(head, one) && !used.contains(&one.key()));
+        gone.map(|one| (one.key(), one.harm())).collect()
     }
-}
 
-fn renamed(finding: &Finding) -> Option<(&str, &str, Kind, i64)> {
-    let (part, element, kind) = finding.key();
-    Some((part, tag(element)?, kind, finding.harm()))
-}
-
-impl Capture<'_> {
     /// How the base shows the element of a head finding, and nothing when it does not show it.
     fn read(&self, finding: &Finding) -> Option<Reading> {
         has_measured(self.facts, finding).then(|| match self.harms.get(&finding.key()) {
@@ -520,6 +584,54 @@ impl Capture<'_> {
             Some(_) => Reading::Same,
         })
     }
+
+    /// The head findings that the base has on an equal element, whatever its number: an equal element that comes before moves the numbers. Each base finding stands for one of them, the worst first. The second set names those base findings.
+    fn matched<'h>(&self, head: &'h CaptureFacts) -> (BTreeSet<Key<'h>>, BTreeSet<Key<'a>>) {
+        let mut left: BTreeMap<Key<'_>, Vec<(i64, bool, Key<'a>)>> = BTreeMap::new();
+        for finding in &self.facts.findings {
+            let key = finding.key();
+            if key.2 != Kind::ConsoleError {
+                let is_gone = !has_measured(head, finding);
+                let all = left.entry(unnumbered(key)).or_default();
+                all.push((finding.harm(), is_gone, key));
+            }
+        }
+        left.values_mut().for_each(|all| all.sort_unstable());
+        let mut open: Vec<_> = head
+            .findings
+            .iter()
+            .map(|one| (one.harm(), one.key()))
+            .collect();
+        open.sort_unstable_by(|one, other| other.cmp(one));
+        let (mut old, mut used) = (BTreeSet::new(), BTreeSet::new());
+        for (harm, key) in open {
+            let Some(all) = left.get_mut(&unnumbered(key)) else {
+                continue;
+            };
+            // The least one that is as bad leaves the worse ones for worse faults.
+            if let Some(at) = all.iter().position(|one| one.0 >= harm) {
+                used.insert(all.remove(at).2);
+                old.insert(key);
+            }
+        }
+        (old, used)
+    }
+}
+
+/// The page script writes `li-0123456789abcdef` for the first element of a name and `li-0123456789abcdef-2` for the second.
+fn unnumbered(key: Key<'_>) -> Key<'_> {
+    let (part, element, kind) = key;
+    let is_digest_end = |text: &str| {
+        let end = text.rsplit('-').next().unwrap_or_default();
+        end.len() == 16 && end.bytes().all(|byte| byte.is_ascii_hexdigit())
+    };
+    let name = element
+        .rsplit_once('-')
+        .filter(|(name, number)| {
+            is_digest_end(name) && number.len() < 16 && number.bytes().all(|b| b.is_ascii_digit())
+        })
+        .map_or(element, |(name, _)| name);
+    (part, name, kind)
 }
 
 impl<'a> Shared<'a> {
@@ -594,15 +706,22 @@ pub fn judge(screens: &Screens) -> Judged {
     let mut judged = Judged {
         new: Vec::new(),
         old: Vec::new(),
+        told: Vec::new(),
     };
     for capture in &facts.head {
         let near = base.near(capture);
+        let (old, used) = near.map(|one| one.matched(capture)).unwrap_or_default();
         let mut gone = near
             .filter(|one| one.facts.state == capture.state)
-            .map(|one| one.gone(capture))
+            .map(|one| one.gone(capture, &used))
             .unwrap_or_default();
         for finding in &capture.findings {
             let cause = match near.and_then(|one| one.read(finding)) {
+                _ if old.contains(&finding.key()) => None,
+                // The base fault of this number stands for another head fault.
+                Some(Reading::Same) if finding.key().2 != Kind::ConsoleError => {
+                    Some(Cause::CleanAtBase)
+                }
                 Some(reading) => cause_of(reading),
                 None => base
                     .elsewhere(capture, finding)
@@ -614,21 +733,42 @@ pub fn judge(screens: &Screens) -> Judged {
                 width: capture.width,
                 finding: finding.clone(),
             };
+            if finding.is_told() || near.is_none() && finding.is_signed_out() {
+                judged.told.push(seen);
+                continue;
+            }
             match cause {
-                Some(cause) => judged.new.push(New { seen, cause }),
+                Some(cause) => {
+                    let was = near
+                        .filter(|_| cause == Cause::WorseThanBase)
+                        .and_then(|one| one.facts.findings.iter().find(|old| old.is_same(finding)))
+                        .cloned();
+                    judged.new.push(New { seen, cause, was });
+                }
                 None => judged.old.push(seen),
             }
         }
     }
     judged.new.sort_unstable();
     judged.old.sort_unstable();
+    judged.told.sort_unstable();
     judged
 }
 
-/// An element with other words has another name. It has an old fault when one element of its tag is gone with the same fault, and each one that is gone counts one time.
+/// An element with other words has another name, and a part with another label or place has too. The old fault is then that of an element that is gone: the same one in another part, or one of its tag in its part. Each one that is gone counts one time.
 fn is_renamed(gone: &mut Gone<'_>, finding: &Finding) -> bool {
-    let now = renamed(finding);
-    let at = gone.iter().position(|one| Some(*one) == now);
+    let now @ (part, element, kind) = finding.key();
+    let (harm, Some(tagged)) = (finding.harm(), tag(element)) else {
+        return false;
+    };
+    let is_moved = |(old, was): &(Key<'_>, i64)| {
+        unnumbered(*old).1 == unnumbered(now).1 && old.2 == kind && *was >= harm
+    };
+    let is_reworded = |(old, was): &(Key<'_>, i64)| {
+        old.0 == part && tag(old.1) == Some(tagged) && old.2 == kind && *was == harm
+    };
+    let at = gone.iter().position(is_moved);
+    let at = at.or_else(|| gone.iter().position(is_reworded));
     at.map(|at| gone.swap_remove(at)).is_some()
 }
 
@@ -638,4 +778,44 @@ fn cause_of(reading: Reading) -> Option<Cause> {
         Reading::Better => Some(Cause::WorseThanBase),
         Reading::Same => None,
     }
+}
+
+/// The width that showed the fault.
+fn shown_at(seen: &Seen) -> u32 {
+    match seen.finding.fault {
+        Fault::Layout {
+            resized: Some(width),
+            ..
+        } => width,
+        _ => seen.width,
+    }
+}
+
+/// One fault for all widths that show it: the finding with the most harm, and the widths.
+pub(crate) fn by_fault<'a, T>(
+    all: impl IntoIterator<Item = &'a T>,
+    seen: impl Fn(&'a T) -> &'a Seen,
+) -> Vec<(&'a T, BTreeSet<u32>)> {
+    let mut found = BTreeMap::new();
+    for one in all {
+        let shown = seen(one);
+        let (part, element, kind) = shown.finding.key();
+        let kind = match kind {
+            Kind::Layout(rule, _) => Kind::Layout(rule, None),
+            other => other,
+        };
+        let key = (&shown.route, &shown.state, part, element, kind);
+        let (worst, widths) = found.entry(key).or_insert_with(|| (one, BTreeSet::new()));
+        widths.insert(shown_at(shown));
+        if shown.finding.harm() > seen(worst).finding.harm() {
+            *worst = one;
+        }
+    }
+    found.into_values().collect()
+}
+
+/// The widths as a line names them.
+pub(crate) fn width_list(widths: &BTreeSet<u32>) -> String {
+    let all: Vec<String> = widths.iter().map(ToString::to_string).collect();
+    all.join(", ")
 }
