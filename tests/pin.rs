@@ -79,6 +79,7 @@ impl Project {
             .current_dir(&self.root)
             .env("PATH", PATH)
             .env("XDG_DATA_HOME", self.dir.join("data"))
+            .env_remove("CI")
             .env_remove("GIT_DIR")
             .env_remove("CLAUDE_PROJECT_DIR");
         command
