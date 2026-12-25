@@ -1039,6 +1039,19 @@ fn an_id_or_a_hash_under_the_name_of_an_id_is_no_finding() -> Result<(), Box<dyn
         assert!(is_found(path, front, "q7Rt2LmXv9Zk4BnWc8")?, "{path}");
         assert!(is_found(path, front, &format!("{base64}{hash}"))?, "{path}");
     }
+    // A key in an address of such a file is no hash of a package.
+    let podspec = "    :podspec: https://repo.acme.example/a.podspec?access_token=";
+    for (path, front) in [
+        ("ios/Podfile.lock", podspec),
+        ("ios/Podfile.lock", "    :git: https://auth:"),
+        (
+            "functions/deno.lock",
+            "    \"https://repo.acme.example/a.ts?token=",
+        ),
+    ] {
+        assert!(is_found(path, front, hash)?, "{path}");
+        assert!(is_found(path, front, short)?, "{path}");
+    }
     // The public half of a web push key is a point: 65 bytes, the first is 4. Each visitor gets it.
     let public = format!("BB1O9l62{}Vrz8JtA", "aZ9_-x7Q".repeat(9));
     let private = "7KKsbnv8Ct0uxADAa6mvCJkUrsZWfkY4TiOFM2Wm4G0";
@@ -2191,6 +2204,39 @@ fn rules_are_compiled_and_used_also_below_a_folder_that_a_group_may_write()
         assert_eq!(rules.mode() & 0o777, 0o600, "{mode:o}");
         assert_eq!(fs::metadata(&used)?.mode() & 0o022, 0, "{mode:o}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_scan_in_an_open_folder_keeps_the_rules_that_it_compiled() -> Result<(), Box<dyn Error>> {
+    let root = fs::canonicalize(scratch("secrets-kept-rules")?)?;
+    let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    let kept = root.join("kept");
+    fs::create_dir(&kept)?;
+    set(&kept, 0o775)?;
+    let mut given = Vec::new();
+    // The second one is made again, because the scanner refuses a file that others may write.
+    for (at, mode) in [0o600, 0o666, 0o600].into_iter().enumerate() {
+        let temp = root.join(format!("temp-{at}"));
+        fs::create_dir(&temp)?;
+        rule_cache::with_rules(&kept, &temp, |folder| {
+            let rules = folder.join("one.vscdb");
+            given.push(rules.exists());
+            if !rules.exists() {
+                fs::write(&rules, "rules").map_err(|error| error.to_string())?;
+                set(&rules, mode).map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        })?;
+        if at == 0 {
+            set(&kept.join("one.vscdb"), 0o666)?;
+        }
+    }
+    assert_eq!(given, [false, false, false]);
+    let temp = root.join("temp-last");
+    fs::create_dir(&temp)?;
+    let has = |folder: &Path| Ok(folder.join("one.vscdb").exists());
+    assert!(rule_cache::with_rules(&kept, &temp, has)?);
     Ok(())
 }
 
