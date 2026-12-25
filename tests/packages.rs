@@ -1,8 +1,8 @@
 mod scratch;
 
 use hard_eng::packages::{
-    Advisory, Checked, LIST_AGE_LIMIT, Package, RELEASE_AGE_FLOOR, ReleaseAge, Scanner, Young,
-    advisories, base_lock, lock, read_advisories, read_release, refresh, release_age, young,
+    Advisory, Checked, LIST_AGE_LIMIT, List, Package, RELEASE_AGE_FLOOR, ReleaseAge, Scanner,
+    Young, advisories, base_lock, lock, read_advisories, read_release, refresh, release_age, young,
 };
 use hard_eng::work::{tool_command, unique};
 use scratch::scratch;
@@ -52,6 +52,15 @@ fn package(name: &str, version: &str) -> Package {
     }
 }
 
+fn published(id: &str) -> Option<&'static str> {
+    let report: &'static str = FOUND;
+    let entry = report
+        .split("\"id\": \"")
+        .find(|part| part.starts_with(id))?;
+    let time = entry.split("\"published\": \"").nth(1)?;
+    time.split('"').next()
+}
+
 fn advisory(package: &str, version: &str, id: &str, severity: &str) -> Advisory {
     Advisory {
         package: package.to_owned(),
@@ -65,6 +74,7 @@ fn advisory(package: &str, version: &str, id: &str, severity: &str) -> Advisory 
             _ => None,
         },
         malware: package == "flatmap-stream",
+        published: published(id).map(str::to_owned),
     }
 }
 
@@ -124,7 +134,7 @@ impl Project {
             program: &program,
             list: &self.list(),
         };
-        Ok(refresh(&scanner, at(now))?)
+        Ok(refresh(&scanner, List::Npm, at(now))?)
     }
 
     fn scanned(&self, now: u64) -> Result<Checked<Advisory>, Box<dyn Error>> {
@@ -527,7 +537,7 @@ fn a_scanner_that_is_absent_is_no_pass() -> Result<(), Box<dyn Error>> {
         &advisories(&scanner, &project.root, at(NOW)),
         "cannot start",
     );
-    assert!(refresh(&scanner, at(NOW)).is_err());
+    assert!(refresh(&scanner, List::Npm, at(NOW)).is_err());
     Ok(())
 }
 
