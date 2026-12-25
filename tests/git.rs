@@ -2,8 +2,8 @@ mod scratch;
 mod support;
 
 use hard_eng::git::{
-    AddedLine, Change, Mode, Selection, TreeHasher, added_lines, changes, first_parents,
-    is_project_file, resolve, select, tree_files,
+    AddedLine, Change, Mode, Selection, TreeHasher, added_lines, changes, changes_with_identity,
+    first_parents, is_project_file, resolve, select, tree_files,
 };
 use scratch::scratch;
 use std::error::Error;
@@ -346,6 +346,26 @@ fn changes_list_edited_deleted_and_untracked_files() -> Result<(), Box<dyn Error
             change("gone.ts", true)
         ]
     );
+    Ok(())
+}
+
+#[test]
+fn a_new_file_that_is_staged_or_committed_keeps_the_identity_of_the_change()
+-> Result<(), Box<dyn Error>> {
+    let dir = repo("git-identity-staged")?;
+    let base = git(&dir, &["rev-parse", "HEAD"])?.trim().to_owned();
+    write(&dir, "a.ts", "changed\n")?;
+    let edited = changes_with_identity(&dir, &base)?.1;
+    write(&dir, "new.ts", "new\n")?;
+    let untracked = changes_with_identity(&dir, &base)?;
+    assert_ne!(untracked.1, edited);
+    git(&dir, &["add", "new.ts"])?;
+    assert_eq!(changes_with_identity(&dir, &base)?, untracked);
+    git(&dir, &["add", "a.ts"])?;
+    git(&dir, &["commit", "-qm", "both"])?;
+    assert_eq!(changes_with_identity(&dir, &base)?, untracked);
+    write(&dir, "other.ts", "new\n")?;
+    assert_ne!(changes_with_identity(&dir, &base)?.1, untracked.1);
     Ok(())
 }
 
