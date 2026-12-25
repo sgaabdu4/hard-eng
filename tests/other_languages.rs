@@ -323,7 +323,7 @@ fn a_refused_digest_ends_a_run_with_no_package_as_failed() -> Tested {
 #[test]
 fn a_healthy_dart_app_names_the_languages_that_its_analyzer_does_not_read() -> Tested {
     let repo = dart_app("other-dart-names")?;
-    write(&repo.root, "lib/a.dart", "void b() {}\n")?;
+    write(&repo.root, "lib/a.dart", "int a() => 1;\n")?;
     assert!(!check_with_dart(&repo, 0)?.contains("not judged"));
     write(&repo.root, "tool/a.py", GOOD)?;
     write(&repo.root, "web/a.js", "export const a = 1;\n")?;
