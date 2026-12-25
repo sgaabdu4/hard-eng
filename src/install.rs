@@ -155,21 +155,25 @@ pub fn install(root: &Path, command: &str, replaces_old: bool) -> Result<Outcome
         next: format!("{}, then run `{command}` again.", error.next),
         ..error
     };
-    let old = match old_version::find(root).map_err(|error| again(command, error))? {
-        Some(old) if old.is_in_tree() && !replaces_old => return Err(old.refusal(command)),
-        Some(old) => old
-            .take_out(root)
-            .map_err(|error| again(&format!("{command} {}", old_version::FLAG), error))?,
-        None => String::new(),
+    let Some(mut old) = old_version::find(root).map_err(|error| again(command, error))? else {
+        return apply(root).map_err(|error| again(command, error));
     };
-    match apply(root) {
-        Ok(outcome) => Ok(Outcome { old, ..outcome }),
-        Err(error) if old.is_empty() => Err(again(command, error)),
-        Err(error) => {
-            let reason = format!("{old}\nThis version is not in yet: {}", error.reason);
-            Err(again(command, InstallError { reason, ..error }))
-        }
+    if old.is_in_tree() && !replaces_old {
+        return Err(old.refusal(command));
     }
+    let command = if old.is_in_tree() {
+        format!("{command} {}", old_version::FLAG)
+    } else {
+        command.to_owned()
+    };
+    let weighed = old.weigh(root);
+    let way_back = weighed.and_then(|()| old_version::WayBack::of(&old, root));
+    let way_back = way_back.map_err(|error| again(&command, error))?;
+    let done = old.take_out(root).and_then(|said| {
+        let done = apply(root)?;
+        Ok(Outcome { old: said, ..done })
+    });
+    done.map_err(|error| again(&command, way_back.go(root, error)))
 }
 
 fn apply(root: &Path) -> Result<Outcome, InstallError> {

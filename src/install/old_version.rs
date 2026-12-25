@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const FLAG: &str = "--replace-old";
 const FOLDER: &str = ".hooks/";
+pub(super) const OLDER: &str = ".hooks/hard-eng.py";
 /// It names the commit of the older version that is installed, and its skills.
 const RECORD: &str = ".hooks/hard-eng-source.json";
 const GATES: &str = "hard-eng.gates.json";
@@ -36,6 +37,17 @@ const SKILL_LINKS: &str = ".claude/skills/";
 const KEPT_SKILLS: [&str; 2] = ["appwrite-backend", "building-flutter-apps"];
 const WORKFLOWS: &str = ".github/workflows/";
 const JOBS: [&str; 3] = ["hard-eng", "pr-text", "remove-claude-footer"];
+/// The further jobs of its workflow in a project with many tests.
+const SHARDS: [&str; 2] = ["checks", "tests"];
+/// The files of its own repository that hold each line it ever wrote into a workflow or a rule file.
+const TEMPLATES: [&str; 4] = [
+    ".github/hard-eng.yml",
+    ".github/workflows/hard-eng.yml",
+    ".github/workflows/pr-text.yml",
+    RULES,
+];
+const RULES: &str = "AGENTS.md";
+const RULE_FILES: [&str; 2] = [RULES, "CLAUDE.md"];
 const START: &str = "<!-- hard-eng:start -->\n";
 const END: &str = "<!-- hard-eng:end -->";
 const SCAN_RULE: &str = "replace Semgrep's default test exclusions";
@@ -65,8 +77,35 @@ const SIGNS: [&str; 7] = [
 /// `setup` writes this file in its new place and changes the settings that name it.
 const TYPES: &str = "untrusted-input.d.ts";
 const HISTORY: [&str; 2] = ["features/", ".agents/learning/"];
-/// The first words of a command that is of the project and that no job here starts by itself.
-const PROGRAMS: [&str; 5] = ["bash", "node", "python3", "sh", "uv"];
+/// The starts of the commands that the older version wrote for each project. A job of this version does their work.
+const COMMON: [&str; 26] = [
+    "actionlint",
+    "biome",
+    "bun install",
+    "bun outdated",
+    "bun test",
+    "dart analyze",
+    "dart format",
+    "dart pub",
+    "dart test",
+    "dart-decimate",
+    "fallow",
+    "flutter analyze",
+    "flutter pub",
+    "flutter test",
+    "gitleaks",
+    "osv-scanner",
+    "pyrefly",
+    "pytest",
+    "react-doctor",
+    "ruff",
+    "semgrep",
+    "shellcheck",
+    "tsc",
+    "uv lock",
+    "uv sync",
+    "zizmor",
+];
 
 /// What the older version left in a project.
 #[derive(Default)]
@@ -84,6 +123,37 @@ pub(super) struct Old {
     top: PathBuf,
 }
 
+/// What the older version published at the commit that is installed.
+struct Published {
+    /// By path, the object of each file.
+    objects: BTreeMap<String, String>,
+    /// The lines of its templates.
+    lines: BTreeSet<String>,
+}
+
+impl Published {
+    fn holds(&self, line: &str) -> bool {
+        let line = line.trim();
+        line.is_empty() || self.lines.contains(line)
+    }
+
+    /// The steps of a workflow that the older version did not write.
+    fn own_steps(&self, workflow: &str) -> Vec<String> {
+        let workflow = parsed_workflow(workflow);
+        let jobs = workflow.get("jobs").and_then(Value::as_object);
+        let jobs: Vec<&Value> = jobs.into_iter().flat_map(|jobs| jobs.values()).collect();
+        let steps = jobs.iter().filter_map(|job| job.get("steps")?.as_array());
+        let all = jobs.iter().copied().chain(steps.flatten());
+        let mut own = Vec::new();
+        for step in all {
+            let word = |name: &str| step.get(name).and_then(Value::as_str).unwrap_or_default();
+            own.extend(Some(word("uses")).filter(|uses| !self.holds(uses)));
+            own.extend(word("run").lines().filter(|line| !self.holds(line)));
+        }
+        own.into_iter().map(|line| short(line.trim())).collect()
+    }
+}
+
 /// `None` where nothing of the older version is left. A clone can hold its Git hooks after the project moved.
 pub(super) fn find(root: &Path) -> Result<Option<Old>, InstallError> {
     let Ok(place) = root.canonicalize() else {
@@ -92,17 +162,18 @@ pub(super) fn find(root: &Path) -> Result<Option<Old>, InstallError> {
     let Ok(top) = git::repository(&place) else {
         return Ok(None);
     };
+    // The project above this folder still uses the hooks of Git.
+    if top != place && top.join(OLDER).is_file() {
+        return Ok(None);
+    }
     let paths = git::tree_paths(&place, "").map_err(failed)?;
     let workflows: Vec<&String> = paths
         .iter()
         .filter(|path| is_old_workflow(&place, path))
         .collect();
     let is_there = |name: &str| paths.iter().any(|path| path == name);
-    let is_in_tree = !workflows.is_empty()
-        || [RECORD, ".hooks/hard-eng.py", GATES]
-            .into_iter()
-            .any(is_there);
-    let git_hooks = launchers(&place, is_in_tree)?;
+    let is_in_tree = !workflows.is_empty() || [RECORD, OLDER, GATES].into_iter().any(is_there);
+    let git_hooks = launchers(&top, is_in_tree)?;
     let mut old = Old {
         git_hooks,
         top,
@@ -146,7 +217,7 @@ impl Old {
                 || of_skill(path, SKILLS) == Some(true)
                 || OWN.contains(&path.as_str())
                 || STATE.contains(&path.as_str())
-                || of_skill(path, SKILL_LINKS) == Some(true) && root.join(path).is_symlink()
+                || of_skill(path, SKILL_LINKS) == Some(true) && is_skill_link(root, path)
                 || is_scan_rule(root, path)
             {
                 self.files.push(path.clone());
@@ -156,32 +227,63 @@ impl Old {
         self.revision = revision.and_then(Value::as_str).map(str::to_owned);
     }
 
-    /// Leaves each file that is not, byte for byte, the one of the installed older version.
-    fn keep_changed(&mut self, root: &Path) -> Result<(), InstallError> {
+    /// Leaves each file that is not, byte for byte, the one of the installed older version, and each line of the project in a file of both.
+    fn keep_own(&mut self, root: &Path) -> Result<(), InstallError> {
+        let theirs = published(self.revision.as_deref().unwrap_or_default())?;
+        let ours = git::objects_at(root, "HEAD").map_err(failed)?;
         let is_copy = |path: &String| {
             [FOLDER, SKILLS]
                 .iter()
                 .any(|folder| path.starts_with(folder))
                 || OWN.contains(&path.as_str())
         };
-        let (copies, others): (Vec<_>, Vec<_>) = std::mem::take(&mut self.files)
-            .into_iter()
-            .partition(|path| is_copy(path) && !STATE.contains(&path.as_str()));
-        self.files = others;
-        if copies.is_empty() {
-            return Ok(());
-        }
-        let theirs = published(self.revision.as_deref().unwrap_or_default())?;
-        let ours = git::objects_at(root, "HEAD").map_err(failed)?;
-        for path in copies {
-            if ours
-                .get(&path)
-                .is_some_and(|own| theirs.get(&path) == Some(own))
-            {
-                self.files.push(path);
-            } else {
+        for path in std::mem::take(&mut self.files) {
+            let is_same = || {
+                let own = ours.get(&path);
+                own.is_some() && theirs.objects.get(&path) == own
+            };
+            if path.starts_with(WORKFLOWS) {
+                let own = theirs.own_steps(&text(root, &path).unwrap_or_default());
+                if let Some(first) = own.first() {
+                    self.named.push(format!(
+                        "{path}: this project wrote into it: `{first}`. Move what you need into a workflow of its own, then take this one out"
+                    ));
+                    continue;
+                }
+            } else if is_copy(&path) && !STATE.contains(&path.as_str()) && !is_same() {
                 self.changed.push(path);
+                continue;
             }
+            self.files.push(path);
+        }
+        let stays = |link: &String| {
+            let skill = link.strip_prefix(SKILL_LINKS);
+            let text = skill.map(|skill| format!("{SKILLS}{skill}/SKILL.md"));
+            text.is_some_and(|text| self.changed.contains(&text))
+        };
+        let (_, files) = std::mem::take(&mut self.files)
+            .into_iter()
+            .partition::<Vec<_>, _>(stays);
+        self.files = files;
+        for name in RULE_FILES {
+            let held = text(root, name).unwrap_or_default();
+            let Some((before, block, after)) = block_of(&held) else {
+                continue;
+            };
+            let own: String = block
+                .split_inclusive('\n')
+                .filter(|line| !theirs.holds(line))
+                .collect();
+            let Some(first) = own.lines().next() else {
+                continue;
+            };
+            self.named.push(format!(
+                "{name}: this project wrote rules into the older block, and they stay, first `{}`",
+                short(first.trim())
+            ));
+            self.files.retain(|path| path != name);
+            self.edits
+                .insert(name.to_owned(), format!("{before}{own}\n{after}"));
         }
         self.files.sort();
         Ok(())
@@ -216,17 +318,13 @@ impl Old {
             for check in list(&package, "checks") {
                 let command: Vec<String> =
                     list(&check, "command").iter().filter_map(words).collect();
-                let [first, rest @ ..] = command.as_slice() else {
-                    continue;
-                };
-                let is_script = first == "bun" && rest.first().is_some_and(|word| word == "run");
-                if is_script || PROGRAMS.contains(&first.as_str()) {
-                    let command = command.join(" ");
-                    let mut short: String = command.chars().take(LONGEST).collect();
-                    if short.len() < command.len() {
-                        short.push_str(" ...");
-                    }
-                    self.commands.push(format!("{folder}: {short}"));
+                let command = command.join(" ");
+                let is_common = COMMON.iter().any(|start| {
+                    let rest = command.strip_prefix(start);
+                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+                });
+                if !command.is_empty() && !is_common && !command.contains(OLDER) {
+                    self.commands.push(format!("{folder}: {}", short(&command)));
                 }
             }
         }
@@ -241,15 +339,16 @@ impl Old {
 
     fn plan_edits(&mut self, root: &Path, paths: &[String]) -> Result<(), InstallError> {
         for name in [hooks::CLAUDE, hooks::CODEX, hooks::ANTIGRAVITY] {
-            if let Some(text) = text(root, name)
+            if !root.join(name).is_symlink()
+                && let Some(text) = text(root, name)
                 && let Some(new) = hooks::without_old(name, &text)?
             {
                 self.edits.insert(name.to_owned(), new);
             }
         }
-        for name in ["AGENTS.md", "CLAUDE.md", ".gitignore", ROLES] {
-            let Some(old) = text(root, name).filter(|_| paths.iter().any(|path| path == name))
-            else {
+        for name in RULE_FILES.into_iter().chain([".gitignore", ROLES]) {
+            let is_file = !root.join(name).is_symlink() && paths.iter().any(|path| path == name);
+            let Some(old) = text(root, name).filter(|_| is_file) else {
                 continue;
             };
             let new = match name {
@@ -258,8 +357,10 @@ impl Old {
                     .filter(|line| line.trim() != ".git/")
                     .collect(),
                 ROLES => between(&old, OVERLAY, ")").unwrap_or_else(|| old.clone()),
-                _ => between(&old, START, END)
-                    .map_or_else(|| old.clone(), |text| text.trim_start().to_owned()),
+                _ => block_of(&old).map_or_else(
+                    || old.clone(),
+                    |(before, _, after)| format!("{before}{after}"),
+                ),
             };
             if new.trim().is_empty() {
                 self.files.push(name.to_owned());
@@ -341,34 +442,39 @@ impl Old {
                 listed(&self.pieces())
             ),
             next: format!(
-                "on a branch with no open change, run `{command} {FLAG}`. It takes these out, installs this version, and names what is left for you. A file whose text this project changed stays. The revert of that one commit brings the older version back."
+                "on a branch with no open change, run `{command} {FLAG}`. It takes these out, installs this version, and names what is left for you. A file whose text this project changed stays. The revert of that one commit brings the older version back, and a push from a branch that holds it starts it."
             ),
         }
     }
 
-    /// Takes each piece out. Gives what the person must know.
-    pub(super) fn take_out(mut self, root: &Path) -> Result<String, InstallError> {
-        if self.is_in_tree() {
-            let open = git::uncommitted(root).map_err(failed)?;
-            let open: Vec<String> = open
-                .into_iter()
-                .filter(|path| !path.starts_with(".he/"))
-                .collect();
-            if !open.is_empty() {
-                return Err(InstallError::new(
-                    format!(
-                        "these files have changes that are in no commit, so no revert could bring the older version back as it was:{}\n",
-                        listed(&open)
-                    ),
-                    "commit them, or put them away".into(),
-                ));
-            }
-            self.keep_changed(root)?;
+    /// Reads what must stay. Changes nothing, and refuses where no revert could bring the older version back.
+    pub(super) fn weigh(&mut self, root: &Path) -> Result<(), InstallError> {
+        if !self.is_in_tree() {
+            return Ok(());
         }
+        let open = git::uncommitted(root).map_err(failed)?;
+        let open: Vec<String> = open
+            .into_iter()
+            .filter(|path| !path.starts_with(".he/"))
+            .collect();
+        if !open.is_empty() {
+            return Err(InstallError::new(
+                format!(
+                    "these files have changes that are in no commit, so no revert could bring the older version back as it was:{}\n",
+                    listed(&open)
+                ),
+                "commit them, or put them away".into(),
+            ));
+        }
+        self.keep_own(root)
+    }
+
+    /// Takes each piece out. Gives what the person must know.
+    pub(super) fn take_out(&self, root: &Path) -> Result<String, InstallError> {
         let failed = |name: &str, error: &io::Error| {
             InstallError::new(
                 format!("cannot take out {name}: {error}."),
-                "repair that fault, bring the files back with `git restore .`".into(),
+                "repair that fault".into(),
             )
         };
         for name in &self.files {
@@ -408,7 +514,7 @@ impl Old {
         left.extend(self.named.iter().cloned());
         if !left.is_empty() {
             said.push_str(&format!(
-                "\nLeft for you, because these files are yours and still name the older version:{}",
+                "\nLeft for you, because you wrote it or it still names the older version:{}",
                 listed(&left)
             ));
         }
@@ -443,39 +549,86 @@ fn between(text: &str, start: &str, end: &str) -> Option<String> {
     Some(format!("{before}{after}"))
 }
 
-/// By path, the object of each file of the older version at this commit of it.
-fn published(revision: &str) -> Result<BTreeMap<String, String>, InstallError> {
-    let read = || -> Result<BTreeMap<String, String>, GitError> {
+/// The text before the block of the older version, the block, and the text after it.
+fn block_of(text: &str) -> Option<(&str, &str, &str)> {
+    let (before, rest) = text.split_once(START)?;
+    let (block, after) = rest.split_once(END)?;
+    Some((before, block, after.trim_start()))
+}
+
+fn short(line: &str) -> String {
+    let mut short: String = line.chars().take(LONGEST).collect();
+    if short.len() < line.len() {
+        short.push_str(" ...");
+    }
+    short
+}
+
+/// The files of the older version at this commit of it.
+fn published(revision: &str) -> Result<Published, InstallError> {
+    let read = || -> Result<Published, GitError> {
         let folder = TempFolder::create("hard-eng-old").map_err(|error| GitError(error.0))?;
         let place = folder.path();
-        let source = source();
-        for words in [
-            vec!["init", "--quiet"],
-            vec![
-                "fetch",
-                "--quiet",
-                "--depth=1",
-                "--filter=blob:none",
-                &source,
-                revision,
-            ],
-        ] {
+        let start = |words: &[&str]| -> Result<(), GitError> {
             let mut command = git::plain_command(place)?;
-            let done = command.args(&words).output();
+            // A server that says nothing for this time ends the wait.
+            command.args(["-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30"]);
+            let done = command.args(words).output();
             let done = done.map_err(|error| GitError(error.to_string()))?;
-            if !done.status.success() {
-                return Err(GitError(git::escaped(&done.stderr).trim().to_owned()));
+            if done.status.success() {
+                return Ok(());
             }
+            Err(GitError(git::escaped(&done.stderr).trim().to_owned()))
+        };
+        start(&["init", "--quiet"])?;
+        start(&["remote", "add", "origin", &source()])?;
+        let few = ["--quiet", "--depth=1", "--filter=blob:none"];
+        start(&[&["fetch"], few.as_slice(), &["origin", revision]].concat())?;
+        let objects = git::objects_at(place, "FETCH_HEAD")?;
+        let there: Vec<&str> = TEMPLATES
+            .into_iter()
+            .filter(|name| objects.contains_key(*name))
+            .collect();
+        if !there.is_empty() {
+            start(
+                &[
+                    &["checkout", "--quiet", "FETCH_HEAD", "--"],
+                    there.as_slice(),
+                ]
+                .concat(),
+            )?;
         }
-        git::objects_at(place, "FETCH_HEAD")
+        let texts: Vec<String> = there.iter().filter_map(|name| text(place, name)).collect();
+        let lines = texts.iter().flat_map(|text| text.lines()).map(|line| {
+            let line = line.trim();
+            let line = line
+                .strip_prefix("- ")
+                .filter(|rest| rest.contains(": "))
+                .unwrap_or(line);
+            let line = ["run: ", "uses: "]
+                .iter()
+                .find_map(|word| line.strip_prefix(word))
+                .unwrap_or(line);
+            line.split(" # v").next().unwrap_or(line).to_owned()
+        });
+        Ok(Published {
+            lines: lines.collect(),
+            objects,
+        })
     };
-    read().map_err(|error| {
+    let is_commit = revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit());
+    let read = if is_commit {
+        read()
+    } else {
+        Err(GitError("it is no commit".into()))
+    };
+    read.map_err(|error| {
         InstallError::new(
             format!(
-                "the files of the older version, commit {revision:?} of {SOURCE}, cannot be read, so it is not known which of them this project changed: {}.",
+                "the files of the older version, commit {revision:?} of {SOURCE}, cannot be read, so it is not known what this project wrote itself: {}.",
                 error.0
             ),
-            format!("get a connection to GitHub, and see that {RECORD} names that commit"),
+            format!("get a connection to GitHub, and see that {RECORD} is there and names that commit"),
         )
     })
 }
@@ -488,7 +641,7 @@ fn source() -> String {
     SOURCE.into()
 }
 
-/// A workflow that starts the older version and does nothing else.
+/// A workflow with no other jobs than those of the older version.
 fn is_old_workflow(root: &Path, path: &str) -> bool {
     let Some(text) = path
         .strip_prefix(WORKFLOWS)
@@ -497,9 +650,24 @@ fn is_old_workflow(root: &Path, path: &str) -> bool {
     else {
         return false;
     };
-    let workflow = yaml_serde::from_str::<Value>(&text).unwrap_or_default();
+    let workflow = parsed_workflow(&text);
     let jobs = workflow.get("jobs").and_then(Value::as_object);
-    jobs.is_some_and(|jobs| jobs.keys().all(|job| JOBS.contains(&job.as_str())))
+    jobs.is_some_and(|jobs| {
+        let mut names = jobs.keys().map(String::as_str);
+        names.clone().any(|job| JOBS.contains(&job))
+            && names.all(|job| JOBS.contains(&job) || SHARDS.contains(&job))
+    })
+}
+
+fn parsed_workflow(text: &str) -> Value {
+    yaml_serde::from_str(text).unwrap_or_default()
+}
+
+/// A link of the older version from this name to its own skill of the same name.
+fn is_skill_link(root: &Path, path: &str) -> bool {
+    let skill = path.strip_prefix(SKILL_LINKS).unwrap_or(path);
+    fs::read_link(root.join(path))
+        .is_ok_and(|target| target.ends_with(Path::new(SKILLS).join(skill)))
 }
 
 fn is_scan_rule(root: &Path, path: &str) -> bool {
@@ -513,6 +681,11 @@ fn launchers(root: &Path, is_in_tree: bool) -> Result<Vec<PathBuf>, InstallError
     let mut folders = vec![git::common_dir(root).map_err(failed)?.join("hooks")];
     if is_in_tree {
         folders.extend([".githooks", ".husky"].map(|name| root.join(name)));
+        let set = git::hooks_path(root).map_err(failed)?;
+        let set = set.map(|set| root.join(set));
+        folders.extend(set.filter(|set| set.starts_with(root)));
+        folders.sort();
+        folders.dedup();
     }
     let mut found = Vec::new();
     for folder in folders {
@@ -565,4 +738,90 @@ fn remove(root: &Path, name: &str) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// How the project gets back what `take_out` took, when this version cannot be installed.
+pub(super) struct WayBack {
+    /// The hooks of Git, and the ones of the project beside them. `None`: no such file.
+    hooks: Vec<(PathBuf, Option<Hook>)>,
+    has_settings: bool,
+    is_in_tree: bool,
+}
+
+enum Hook {
+    Link(PathBuf),
+    File(Vec<u8>, fs::Permissions),
+}
+
+impl WayBack {
+    pub(super) fn of(old: &Old, root: &Path) -> Result<WayBack, InstallError> {
+        let paths = old.git_hooks.iter();
+        let mut hooks = Vec::new();
+        for path in paths.flat_map(|hook| [hook.clone(), beside(hook)]) {
+            let held = || -> io::Result<Option<Hook>> {
+                let found = match fs::symlink_metadata(&path) {
+                    Ok(found) => found,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                if found.is_symlink() {
+                    return fs::read_link(&path).map(|to| Some(Hook::Link(to)));
+                }
+                fs::read(&path).map(|text| Some(Hook::File(text, found.permissions())))
+            };
+            let hook = held().map_err(|error| unreadable(&shown(&path), &error))?;
+            hooks.push((path, hook));
+        }
+        Ok(WayBack {
+            hooks,
+            has_settings: root.join(project::FILE).exists(),
+            is_in_tree: old.is_in_tree(),
+        })
+    }
+
+    /// The fault, with word on what is back.
+    pub(super) fn go(self, root: &Path, error: InstallError) -> InstallError {
+        let done = self.walk(root);
+        let said = match &done {
+            Ok(()) => "Nothing is changed: the older version is there as before.".to_owned(),
+            Err(why) => format!(
+                "Bringing the older version back failed too: {why}. `git -C {} restore .` brings its files back.",
+                git::shell_word(root)
+            ),
+        };
+        InstallError {
+            reason: format!("{} {said}", error.reason.trim_end()),
+            ..error
+        }
+    }
+
+    fn walk(&self, root: &Path) -> Result<(), String> {
+        let told = |error: io::Error| error.to_string();
+        if self.is_in_tree {
+            if !self.has_settings && root.join(project::FILE).exists() {
+                fs::remove_file(root.join(project::FILE)).map_err(told)?;
+            }
+            let mut command = git::plain_command(root).map_err(|error| error.0)?;
+            command.args(["restore", "--source=HEAD", "--worktree", "--", "."]);
+            let done = command.arg(":(exclude).he").output().map_err(told)?;
+            if !done.status.success() {
+                return Err(git::escaped(&done.stderr).trim().to_owned());
+            }
+        }
+        for (path, hook) in &self.hooks {
+            match fs::remove_file(path) {
+                Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(told(error)),
+                _ => {}
+            }
+            match hook {
+                None => {}
+                Some(Hook::Link(to)) => std::os::unix::fs::symlink(to, path).map_err(told)?,
+                Some(Hook::File(text, mode)) => {
+                    fs::write(path, text).map_err(told)?;
+                    fs::set_permissions(path, mode.clone()).map_err(told)?;
+                }
+            }
+        }
+        Ok(())
+    }
 }
