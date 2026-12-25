@@ -39,14 +39,125 @@ fn an_old_line_in_a_changed_file_is_counted_also_from_a_stored_result() -> Fine 
 }
 
 #[test]
-fn an_old_line_stops_as_long_as_the_project_has_no_first_counts() -> Fine {
+fn an_old_line_is_counted_also_when_the_project_has_no_first_counts() -> Fine {
     let mut repo = project("lint-no-counts", OLD)?;
     git(&repo.root, &["rm", "-q", super::FILE])?;
     git(&repo.root, &["commit", "-qm", "none"])?;
     repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
     repo.append(FILE, "export const size = 8;\n")?;
     let (passed, said) = check(&repo)?;
-    assert!(!passed && said.contains("count.ts:2 "), "{said}");
+    assert!(passed && said.contains(NOTE), "{said}");
+    Ok(())
+}
+
+/// `hard-eng format` writes the whole file, so an old line gets another number and another text.
+#[test]
+fn an_old_line_of_a_file_that_the_change_brings_into_the_format_is_counted() -> Fine {
+    let wide = OLD.replace("  ", "        ").replace(" = 1", "  =  1");
+    let repo = project("lint-reformat", &format!("\n\n{wide}"))?;
+    let both = format!("{OLD}\nexport const size = 8;\n");
+    fs::write(repo.root.join(FILE), &both)?;
+    let (passed, said) = check(&repo)?;
+    assert!(passed && said.contains(NOTE), "{said}");
+    fs::write(repo.root.join(FILE), both.replace("const size", "var size"))?;
+    let (passed, said) = check(&repo)?;
+    let is_right = said.contains("count.ts:6") && !said.contains("count.ts:2 eslint(no-var): ");
+    assert!(!passed && is_right, "{said}");
+    Ok(())
+}
+
+const WIDE: &str = "export const one  =  1;\nexport const two = 2;\nexport const three  =  3;\n";
+const LEFT: &str = "js-format: 1 file without the standard format on the base commit, and the lines of this change have it: packages/shared/src/count.ts";
+
+/// The case, the file on the base commit, the file of now and if the check passes.
+const FORMATS: [(&str, &str, &str, bool); 9] = [
+    (
+        "another line",
+        WIDE,
+        "export const one  =  1;\nexport const two = 22;\nexport const three  =  3;\n",
+        true,
+    ),
+    (
+        "a line less",
+        WIDE,
+        "export const one  =  1;\nexport const three  =  3;\n",
+        true,
+    ),
+    (
+        "one repaired",
+        WIDE,
+        "export const one = 1;\nexport const two = 2;\nexport const three  =  3;\n",
+        true,
+    ),
+    (
+        "a bad line more",
+        WIDE,
+        "export const one  =  1;\nexport const two = 2;\nexport const three  =  3;\nexport const four  =  4;\n",
+        false,
+    ),
+    (
+        "a bad line edited",
+        WIDE,
+        "export const one  =  11;\nexport const two = 2;\nexport const three  =  3;\n",
+        false,
+    ),
+    (
+        "a bad line copied",
+        WIDE,
+        "export const one  =  1;\nexport const two = 2;\nexport const three  =  3;\nexport const { a  } = { a: 1 };\n",
+        false,
+    ),
+    (
+        "a good line made bad",
+        WIDE,
+        "export const one  =  1;\nexport const two  = 2;\nexport const three  =  3;\n",
+        false,
+    ),
+    (
+        "a good file",
+        "export const one = 1;\n",
+        "export const one  = 1;\n",
+        false,
+    ),
+    (
+        "other line ends",
+        WIDE,
+        "export const one  =  1;\r\nexport const two = 22;\r\nexport const three  =  3;\r\n",
+        false,
+    ),
+];
+
+#[test]
+fn a_file_with_no_good_format_on_the_base_commit_stops_only_for_the_lines_of_the_change() -> Fine {
+    let mut repo = project("lint-format", WIDE)?;
+    for (name, before, now, passes) in FORMATS {
+        fs::write(repo.root.join(FILE), before)?;
+        git(&repo.root, &["commit", "-qam", name, "--allow-empty"])?;
+        repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+        fs::write(repo.root.join(FILE), now)?;
+        for run in ["first", "stored"] {
+            let (passed, said) = check(&repo)?;
+            assert_eq!(passed, passes, "{name}, {run}: {said}");
+            assert_eq!(said.contains(LEFT), passes, "{name}, {run}: {said}");
+        }
+    }
+    Ok(())
+}
+
+/// The braces make the old line one that needs an indent, and the change did that.
+#[test]
+fn a_line_that_the_change_puts_into_a_block_with_no_indent_stops() -> Fine {
+    let old = "export function one(size: number): number {\n  let count  =  size;\n  count += 1;\n  return count;\n}\n";
+    let repo = project("lint-block", old)?;
+    let step = "  count += 1;\n";
+    repo.edit(FILE, |text| {
+        text.replace(step, &format!("  if (size > 1) {{\n{step}  }}\n"))
+    })?;
+    let (passed, said) = check(&repo)?;
+    assert!(
+        !passed && !said.contains("js-format: 1 file without"),
+        "{said}"
+    );
     Ok(())
 }
 

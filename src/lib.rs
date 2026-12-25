@@ -86,6 +86,8 @@ mod model_values;
 mod named_commits;
 mod named_value;
 mod old;
+mod old_format;
+mod old_lines;
 mod old_lint;
 pub mod origin;
 pub mod owed;
