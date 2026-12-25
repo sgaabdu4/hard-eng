@@ -88,7 +88,8 @@ excludes host names in stored class lists.
 In a class attribute or a call to `cn`, `clsx`, `classNames` or
 `twMerge`, one utility counts even beside a template substitution
 or an unrecognised token. Elsewhere the remaining words must be
-simple class names. Two utilities count, or
+simple class names, and a substitution that stands alone does not count
+as a word. Two utilities count, or
 one with a variant prefix or a size on a sized property. A list with
 custom names needs at least two utilities and a scale or prefix.
 Type positions and property keys are excluded. A literal `className`
