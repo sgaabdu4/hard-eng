@@ -146,6 +146,7 @@ pub mod project;
 mod push;
 mod query_columns;
 pub mod question_card;
+pub mod react_doctor;
 mod react_use;
 pub mod record;
 mod recordings;

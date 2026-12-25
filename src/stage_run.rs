@@ -392,6 +392,7 @@ pub fn class_of(job: &str) -> Option<Class> {
         | jobs::STYLES
         | jobs::RISKY_CODE
         | jobs::DEAD_CODE
+        | jobs::REACT
         | jobs::TEST
         | jobs::COVERED
         | jobs::TEST_RULES

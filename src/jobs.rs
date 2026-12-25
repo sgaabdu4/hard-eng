@@ -3,6 +3,7 @@ use crate::dead_code;
 use crate::design;
 use crate::languages;
 use crate::own_rules;
+use crate::react_doctor;
 use crate::screen_job;
 use crate::supply;
 use crate::verify;
@@ -38,6 +39,7 @@ pub const SHELL: &str = "shell";
 pub const STYLES: &str = "styles";
 pub const RISKY_CODE: &str = "risky-code";
 pub const DEAD_CODE: &str = "dead-code";
+pub const REACT: &str = "react";
 pub const DART_DEAD_CODE: &str = "dart-dead-code";
 pub const DART_LINT: &str = "dart-lint";
 pub const TEST: &str = "js-test";
@@ -50,7 +52,7 @@ pub const SCREENS: &str = "screens";
 /// The answer of the job on a Mac.
 pub const APPLE: &str = "apple";
 
-pub const ALL: [&str; 33] = [
+pub const ALL: [&str; 34] = [
     FORMAT,
     LINT,
     SWITCH_OFFS,
@@ -73,6 +75,7 @@ pub const ALL: [&str; 33] = [
     STYLES,
     RISKY_CODE,
     DEAD_CODE,
+    REACT,
     ANALYZE,
     TEST,
     COVERED,
@@ -93,8 +96,8 @@ pub const STAGE_HOST: &str = "stage";
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | DEAD_CODE
-        | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | PY_WHOLE | DENO_TYPES | WORKFLOWS
-        | SHELL | STYLES | RISKY_CODE | DART_FORMAT | DART_DEAD_CODE | DART_LINT => {
+        | REACT | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | PY_WHOLE | DENO_TYPES
+        | WORKFLOWS | SHELL | STYLES | RISKY_CODE | DART_FORMAT | DART_DEAD_CODE | DART_LINT => {
             Some(CHECK_HOST)
         }
         TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED
@@ -175,6 +178,7 @@ pub(crate) fn planned(
         (STYLES, others.contains(&STYLES)),
         (RISKY_CODE, others.contains(&RISKY_CODE)),
         (DEAD_CODE, loaded.has_package && dead_code::reads(changes)),
+        (REACT, react_doctor::reads(changes, &loaded.react)),
         (TEST, has_tests),
         (COVERED, has_changed_source),
         (TEST_RULES, has_tests),

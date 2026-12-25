@@ -12,6 +12,7 @@ use crate::jobs;
 use crate::layers;
 use crate::owed::Why;
 use crate::own_format::Split;
+use crate::react_doctor;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::store::{Lookup, Store};
 use crate::supply::{self, Answer};
@@ -30,6 +31,7 @@ use std::thread::JoinHandle;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Language {
     Script,
+    React,
     Dart,
     DartRules,
 }
@@ -38,6 +40,7 @@ impl Language {
     pub(crate) fn job(self) -> &'static str {
         match self {
             Self::Script => jobs::DEAD_CODE,
+            Self::React => jobs::REACT,
             Self::Dart => jobs::DART_DEAD_CODE,
             Self::DartRules => jobs::DART_LINT,
         }
@@ -46,6 +49,7 @@ impl Language {
     fn tool(self) -> &'static str {
         match self {
             Self::Script => "fallow",
+            Self::React => react_doctor::TOOL,
             Self::Dart => "dart-decimate",
             Self::DartRules => dart_lints::TOOL,
         }
@@ -56,6 +60,8 @@ impl Language {
 const LAYERS: &str = "changed_layers";
 /// The settings files whose layers are not read.
 const UNREAD_LAYERS: &str = "unread_layers";
+/// The settings files of React Doctor that the change also changes.
+const SETTINGS: &str = "changed_settings";
 /// The changed files that a tool wrote.
 const WRITTEN: &str = "changed_files_of_a_tool";
 /// The unused files that a text starts, each with that text.
@@ -155,23 +161,35 @@ fn stored(run: &Run) -> Result<Option<Answer>, CheckError> {
 
 fn run(run: &Run) -> Result<Answer, CheckError> {
     let (name, tool) = (run.language.job(), run.language.tool());
+    let lacks = |said: String, tool: &str| {
+        Ok(Answer::Owed {
+            name,
+            why: Why::NoTool,
+            said,
+            command: format!("hard-eng tools install {tool}"),
+        })
+    };
     let program = match supply::program_by(tool, run.proof) {
         Ok(program) => program,
-        Err(said) => {
-            return Ok(Answer::Owed {
-                name,
-                why: Why::NoTool,
-                said,
-                command: format!("hard-eng tools install {tool}"),
-            });
-        }
+        Err(said) => return lacks(said, tool),
     };
+    // React Doctor is a script, so the pinned Bun starts it.
+    let bun = match run.language {
+        Language::React => match supply::installed_by("bun", run.proof) {
+            Ok(bun) => bun,
+            Err(said) => return lacks(said, "bun"),
+        },
+        _ => PathBuf::new(),
+    };
+    let changed: BTreeSet<&str> = run.changes.iter().map(|one| one.path.as_str()).collect();
     let unlisted = match run.language {
         Language::Dart => {
             let packages = crate::dart_jobs::folders(run.listed.iter()).0;
             dart_decimate::Unlisted::of(&run.root, &packages)?
         }
-        Language::Script | Language::DartRules => dart_decimate::Unlisted::default(),
+        Language::Script | Language::React | Language::DartRules => {
+            dart_decimate::Unlisted::default()
+        }
     };
     // The base is judged by the present layers too, so a new rule stops no old import.
     let none = BTreeSet::new();
@@ -194,6 +212,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         let start = |root: &Path, files: &BTreeSet<String>, starts: &BTreeSet<String>| {
             let is_source = |file: &str| match run.language {
                 Language::Script => tsc::is_source(file) && !has_modules_folder(file),
+                Language::React => tsc::is_source(file) && changed.contains(file),
                 Language::Dart | Language::DartRules => file.ends_with(".dart"),
             };
             let sources: BTreeSet<String> = files
@@ -211,6 +230,14 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                     root,
                     (&sources, &generated),
                     (&layers, starts),
+                    output,
+                ),
+                Language::React => react_doctor::marked(
+                    (&bun, &program),
+                    root,
+                    &run.changes,
+                    files,
+                    &generated,
                     output,
                 ),
                 Language::Dart => {
@@ -290,7 +317,11 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
     let layers_changed = match run.language {
         Language::Script => layers::changed(&run.root, &run.base, &run.changes)?,
         Language::Dart => dart_layers::changed(&run.root, &run.base, &run.changes)?,
-        Language::DartRules => Vec::new(),
+        Language::React | Language::DartRules => Vec::new(),
+    };
+    let settings = match run.language {
+        Language::React => react_doctor::changed_settings(&run.changes),
+        _ => Vec::new(),
     };
     let unread = [layers.unread, dart_layers.unread].concat();
     let is_script = |file: &str| {
@@ -304,7 +335,7 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .map(|change| change.path.clone())
         .collect();
     let written = Split::of(&run.root, &run.base, &changed)?.left;
-    let body = json!({ WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread });
+    let body = json!({ WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
@@ -356,6 +387,10 @@ fn note_of(name: &str, report: &[u8]) -> Option<String> {
         LAYERS,
         "this change also changes the layers of the project, so read that part",
     );
+    let settings = of_files(
+        SETTINGS,
+        "this change also changes the settings of React Doctor, so read that part",
+    );
     let unread = of_files(
         UNREAD_LAYERS,
         "the layers of this file cannot be read, so no import is judged by them",
@@ -373,6 +408,7 @@ fn note_of(name: &str, report: &[u8]) -> Option<String> {
         .chain(started)
         .chain(written)
         .chain(changed)
+        .chain(settings)
         .chain(unread)
         .collect();
     (!notes.is_empty()).then(|| notes.join("\n"))
@@ -408,6 +444,14 @@ fn dart_unlisted(run: &Run) -> Result<String, CheckError> {
     Ok(sha256_hex(format!("{named:?}").as_bytes()))
 }
 
+/// React Doctor judges the base only in the changed files, and by the present settings.
+fn react_state(run: &Run) -> String {
+    let packages = react_doctor::packages(&run.root, run.listed.iter());
+    let settings = react_doctor::settings(&run.root, &packages);
+    let changed: Vec<&str> = run.changes.iter().map(|one| one.path.as_str()).collect();
+    sha256_hex(format!("{changed:?} {settings:?}").as_bytes())
+}
+
 /// The findings of the base, from the store when they were asked for before.
 fn at_base(
     run: &Run,
@@ -416,6 +460,7 @@ fn at_base(
 ) -> Result<Result<Marked, String>, CheckError> {
     let unlisted = match run.language {
         Language::Script => String::new(),
+        Language::React => react_state(run),
         Language::Dart | Language::DartRules => dart_unlisted(run)?,
     };
     let key = run.installed.as_ref().map(|installed| {
@@ -443,12 +488,18 @@ fn at_base(
         let (from, to) = (run.root.join(package), root.join(package));
         if to.is_dir() {
             match run.language {
-                Language::Script => link_modules(&from.join(MODULES), &to.join(MODULES))?,
+                Language::Script | Language::React => {
+                    link_modules(&from.join(MODULES), &to.join(MODULES))?;
+                }
                 Language::Dart | Language::DartRules => {
                     dart_decimate::link_packages(&run.root, &root, package)?;
                 }
             }
         }
+    }
+    if run.language == Language::React {
+        let packages = react_doctor::packages(&run.root, run.listed.iter());
+        react_doctor::copy_settings(&run.root, &root, &packages)?;
     }
     if run.language == Language::DartRules {
         dart_lints::copy_unlisted(&run.root, &root, &run.lints)?;
