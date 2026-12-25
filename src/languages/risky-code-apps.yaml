@@ -1,0 +1,114 @@
+rules:
+  - id: dart-accept-invalid-certificate
+    message: >-
+      Each certificate is accepted here, also a false one, so somebody in the same network can read all
+      traffic. Remove the function, or compare the certificate with the one that you know.
+    severity: ERROR
+    languages: [dart]
+    pattern-either:
+      - pattern: $CLIENT.badCertificateCallback = (...) => true
+      - pattern: $CLIENT.badCertificateCallback = (...) { return true; }
+      - pattern: "$CALL(..., onBadCertificate: (...) => true, ...)"
+      - pattern: "$CALL(..., onBadCertificate: (...) { return true; }, ...)"
+  - id: dart-shell-process
+    message: >-
+      A shell reads this command, so a name with a sign such as `;` can start another program. Leave out
+      `runInShell` and give each word as one item of the list.
+    severity: ERROR
+    languages: [dart]
+    pattern-either:
+      - pattern: "Process.run(..., runInShell: true, ...)"
+      - pattern: "Process.runSync(..., runInShell: true, ...)"
+      - pattern: "Process.start(..., runInShell: true, ...)"
+  - id: swift-trust-every-server-certificate
+    message: >-
+      This function accepts each certificate of a server, also a false one, so somebody in the same network
+      can read all traffic. Ask `SecTrustEvaluateWithError` first, or leave the function out.
+    severity: ERROR
+    languages: [swift]
+    patterns:
+      - pattern-either:
+          - pattern: |
+              func $F(...) {
+                ...
+                $DONE(.useCredential, URLCredential(trust: $TRUST))
+                ...
+              }
+          - pattern: |
+              func $F(...) {
+                ...
+                return (.useCredential, URLCredential(trust: $TRUST))
+              }
+      - pattern-not-regex: SecTrustEvaluate
+  - id: swift-weak-hash
+    message: MD5 and SHA-1 are broken. Use SHA-256 or a stronger one.
+    severity: ERROR
+    languages: [swift]
+    pattern-either:
+      - pattern: CC_MD5(...)
+      - pattern: CC_SHA1(...)
+      - pattern: Insecure.MD5
+      - pattern: Insecure.SHA1
+  - id: swift-weak-cipher
+    message: DES, 3DES, RC4 and the ECB mode do not protect data. Use AES-GCM.
+    severity: ERROR
+    languages: [swift]
+    pattern-either:
+      - pattern: kCCAlgorithmDES
+      - pattern: kCCAlgorithm3DES
+      - pattern: kCCAlgorithmRC4
+      - pattern: kCCOptionECBMode
+  - id: swift-hardcoded-secret
+    message: >-
+      Each person who has the app can read this secret. Take it from the server or from the Keychain.
+    severity: ERROR
+    languages: [swift]
+    patterns:
+      - pattern-either:
+          - pattern: 'let $NAME = "$VALUE"'
+          - pattern: 'var $NAME = "$VALUE"'
+          - pattern: 'static let $NAME = "$VALUE"'
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i).*(secret|password|passwd|api_?key|private_?key|access_?token|auth_?token).*
+      # The name of a field or of a setting is no secret.
+      - metavariable-regex:
+          metavariable: $NAME
+          regex: (?i)^(?!.*(identifier|name|url|label|title|placeholder|hint)$)
+      - metavariable-regex:
+          metavariable: $VALUE
+          regex: '[A-Za-z0-9+/=_.\-]{16,}'
+  - id: swift-secret-in-user-defaults
+    message: UserDefaults keeps this secret in a plain file. Keep it in the Keychain.
+    severity: ERROR
+    languages: [swift]
+    patterns:
+      - pattern-either:
+          - pattern: "UserDefaults.standard.set(..., forKey: $KEY)"
+          - pattern: "UserDefaults.standard.setValue(..., forKey: $KEY)"
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: '(?i)"[^"]*(password|passwd|secret|token|api_?key|private_?key)[^"]*"'
+      # A count, or whether something was shown, is no secret.
+      - metavariable-regex:
+          metavariable: $KEY
+          regex: '(?i)"(?!(max|min)[^"]*tokens"|[^"]*(shown|seen|hint|count|limit|enabled)")'
+  - id: swift-keychain-always-accessible
+    message: >-
+      This Keychain item can be read while the device is locked. Use `kSecAttrAccessibleAfterFirstUnlock`
+      or a stricter value.
+    severity: ERROR
+    languages: [swift]
+    pattern-either:
+      - pattern: kSecAttrAccessibleAlways
+      - pattern: kSecAttrAccessibleAlwaysThisDeviceOnly
+  - id: swift-ats-allows-insecure-loads
+    message: >-
+      With this key the app loads plain HTTP, which anybody in the same network can read and change. Take the
+      key out. For a server in the local network use `NSAllowsLocalNetworking`.
+    severity: ERROR
+    languages: [generic]
+    paths:
+      include:
+        - "*.plist"
+    pattern-regex: '<key>(NSAllowsArbitraryLoads|NSAllowsArbitraryLoadsInWebContent|NSAllowsArbitraryLoadsForMedia|NSExceptionAllowsInsecureHTTPLoads)</key>\s*<true\s*/>'
