@@ -915,7 +915,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `py-whole` finds no circle that goes through an `__init__.py`.
 - `deno-types` sees a change of a file that Deno imports from outside its folder only when the change also touches a file that Deno runs. The next change there tells the fault.
 - A package from a private index needs the sign-in of the machine. `deno-types` and `deno-test` do not pass a token from the environment on.
-- A test of Deno with another name, such as `pay-test.ts`, is not run, as `deno test` does not find it.
+- A test of Deno with another name, such as `pay-test.ts`, is not run, as `deno test` does not find it. `verify` names it.
 - `deno-test` has no stored result yet, so each `verify` runs the tests of a reached folder again.
 - `py-whole` needs about 5 seconds for a project of 450 Python files and about 1 second for one of 45, measured on 4 cores.
 - `py-types` starts for a changed `requirements.txt`, but not for a change that only touches a list with another name, such as `requirements/prod.txt`.

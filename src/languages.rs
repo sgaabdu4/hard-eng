@@ -604,7 +604,9 @@ pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<python_tests::Verifi
     }
     let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
     let mut verified = python_tests::run(loaded, dir, &added)?;
-    verified.jobs.extend(deno_tests::run(loaded, dir, &added)?);
+    let of_deno = deno_tests::run(loaded, dir, &added)?;
+    verified.jobs.extend(of_deno.jobs);
+    verified.notes.extend(of_deno.notes);
     Ok(verified)
 }
 
