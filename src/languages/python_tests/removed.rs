@@ -49,6 +49,9 @@ const FOR_TESTS: [&str; 6] = [
     "unittest",
 ];
 
+/// How many names of lists are followed, one inside the other. A list can name itself.
+const LISTS_IN_LISTS: u8 = 4;
+
 /// One test function, with its classes in its name.
 #[derive(Clone)]
 struct Case {
@@ -57,7 +60,7 @@ struct Case {
     line: u32,
     /// Its code without its name and its list of cases, so a new title makes no new test.
     text: String,
-    /// The rows of its list of cases.
+    /// The rows of its lists of cases, each with the names of its values.
     rows: BTreeSet<String>,
     /// It stands below an `if` or another statement, so it can be left out.
     is_below: bool,
@@ -88,6 +91,69 @@ fn plain(node: &Node<'_, impl ast_grep_core::Doc>) -> String {
 
 fn number(line: usize) -> u32 {
     u32::try_from(line + 1).unwrap_or(u32::MAX)
+}
+
+/// The names of the values of a `parametrize`, and the part that holds its rows. Another decorator is all rows.
+fn table<'t, D: ast_grep_core::Doc>(mark: &Node<'t, D>) -> (String, Vec<Node<'t, D>>) {
+    let whole = || (String::new(), vec![mark.clone()]);
+    let call = mark.children().find(|one| one.kind() == "call");
+    let Some(call) = call.filter(|call| {
+        let called = call.field("function");
+        called.is_some_and(|called| called.text().ends_with("parametrize"))
+    }) else {
+        return whole();
+    };
+    let Some(given) = call.field("arguments") else {
+        return whole();
+    };
+    let given: Vec<_> = given
+        .children()
+        .filter(|one| one.is_named() && one.kind() != "comment")
+        .collect();
+    let value = |place: usize, word: &str| {
+        let named = given.iter().find_map(|one| {
+            let name = one.field("name")?;
+            (one.kind() == "keyword_argument" && name.text() == word).then(|| one.field("value"))?
+        });
+        let placed = given.get(place).cloned();
+        named.or_else(|| placed.filter(|one| one.kind() != "keyword_argument"))
+    };
+    let Some(rows) = value(1, "argvalues") else {
+        return whole();
+    };
+    let names = value(0, "argnames").map(|one| one.text().into_owned());
+    let names = names.unwrap_or_default();
+    // `"a, b"`, `("a", "b")` and `["a", "b"]` are the same names.
+    let words = names.split(|one: char| !one.is_alphanumeric() && one != '_');
+    let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+    (words.join(" "), vec![rows])
+}
+
+/// The rows of each list in a value. What stands inside a row is no row.
+fn put_rows<D: ast_grep_core::Doc>(
+    value: &Node<'_, D>,
+    lists: &BTreeMap<String, Node<'_, D>>,
+    depth: u8,
+    found: &mut Vec<String>,
+) {
+    let kind = value.kind();
+    if kind == "identifier" {
+        if let (Some(list), Some(depth)) = (lists.get(value.text().as_ref()), depth.checked_sub(1))
+        {
+            put_rows(list, lists, depth, found);
+        }
+        return;
+    }
+    let is_list = ["list", "tuple", "set"].contains(&kind.as_ref());
+    for one in value.children() {
+        if is_list && one.kind() != "list_splat" {
+            if one.is_named() && one.kind() != "comment" {
+                found.push(plain(&one));
+            }
+        } else {
+            put_rows(&one, lists, depth, found);
+        }
+    }
 }
 
 /// The tests of a file, without functions in other functions.
@@ -133,25 +199,22 @@ fn cases(file: &str, text: &str) -> Vec<Case> {
             .filter(|one| one.kind() == "decorated_definition");
         let first = marked.unwrap_or_else(|| node.clone());
         let marks = first.children().filter(|one| one.kind() == "decorator");
-        let marks: Vec<_> = marks
-            .flat_map(|one| one.dfs().collect::<Vec<_>>())
-            .collect();
-        let named = marks.iter().filter(|one| one.kind() == "identifier");
-        let named = named.filter_map(|one| lists.get(one.text().as_ref()));
-        let named = named.flat_map(|one| one.dfs().collect::<Vec<_>>());
-        let rows = marks.iter().cloned().chain(named);
-        let rows = rows
-            .filter(|one| ["list", "tuple"].contains(&one.kind().as_ref()))
-            .flat_map(|one| one.children().collect::<Vec<_>>())
-            .filter(|one| one.is_named() && one.kind() != "comment")
-            .map(|one| plain(&one));
+        let mut rows = BTreeSet::new();
+        for mark in marks {
+            let (names, values) = table(&mark);
+            let mut found = Vec::new();
+            for value in &values {
+                put_rows(value, &lists, LISTS_IN_LISTS, &mut found);
+            }
+            rows.extend(found.into_iter().map(|row| format!("{names}: {row}")));
+        }
         let body = node.field("body").map(|body| plain(&body));
         found.push(Case {
             file: file.to_owned(),
             name: names.join("::"),
             line: number(first.start_pos().line()),
             text: body.unwrap_or_default(),
-            rows: rows.collect(),
+            rows,
             is_below: node
                 .ancestors()
                 .any(|one| one.kind().ends_with("_statement")),
