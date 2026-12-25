@@ -1155,9 +1155,14 @@ fn a_python_test_that_pytest_finds_no_more_or_that_only_shares_its_name_is_remov
     let root = "from math import sqrt\n\n\ndef test_minus() -> None:\n    assert sqrt(4) == 2\n";
     let wanted = ["test_minus.py:4 removed-test: test_minus"];
     change(&repo, &[("money.py", Some(BROKEN))])?;
-    for hidden in [&slow, &class] {
+    for (hidden, line) in [(&slow, 7), (&class, 5)] {
         change(&repo, &[("test_minus.py", Some(hidden))])?;
-        has(&verify(&repo, 1)?, &wanted);
+        has(
+            &verify(&repo, 1)?,
+            &[&format!(
+                "test_minus.py:{line} test-left-out: test_minus: the change moved it"
+            )],
+        );
     }
     change(
         &repo,
