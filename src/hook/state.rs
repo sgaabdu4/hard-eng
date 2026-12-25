@@ -166,7 +166,7 @@ pub(super) struct Run {
 impl Run {
     /// When a run of these files last wrote a record, such as a check by hand.
     fn finished(&self) -> Option<SystemTime> {
-        let records = data_dir_from_env().ok()?.join("records").join(&self.tree);
+        let records = work::own_records(&data_dir_from_env().ok()?, &self.root).join(&self.tree);
         let written = JOBS.iter().filter_map(|job| {
             let record = fs::metadata(records.join(format!("{job}.json"))).ok()?;
             record.modified().ok()
@@ -211,7 +211,7 @@ impl Subject<'_> {
         if !is_strict && Disk::is_first(&top, &store) {
             return None;
         }
-        let records = data.join("records").join(self.tree);
+        let records = work::own_records(&data, self.root).join(self.tree);
         let disk = Disk::read(self.root, false, Some(&store), &[records]).ok()?;
         if is_strict {
             let loaded = work::load(self.root, self.base).ok()?;
@@ -229,7 +229,7 @@ impl Subject<'_> {
         }
         let data = data_dir_from_env().ok()?;
         let store = Store::new(store::results(&data));
-        let records = data.join("records").join(self.tree);
+        let records = work::own_records(&data, self.root).join(self.tree);
         let (base, tree) = (self.base, self.tree);
         let key = |dir: String| {
             let root = if dir.is_empty() {
@@ -259,7 +259,8 @@ impl Subject<'_> {
     /// The names of the jobs that no turn end starts and that have no passed record for these files and this base, and the line for the person.
     pub(super) fn owed(&self, lines: &[String]) -> Option<(String, String)> {
         let (_, owed) = lines.last()?.split_once(" owed: ")?;
-        let records = data_dir_from_env().map(|data| data.join("records").join(self.tree));
+        let records =
+            data_dir_from_env().map(|data| work::own_records(&data, self.root).join(self.tree));
         let is_passed = |job: &str| {
             let text = fs::read_to_string(records.as_ref().ok()?.join(format!("{job}.json"))).ok();
             let record = Record::from_json(&text?).ok()?;

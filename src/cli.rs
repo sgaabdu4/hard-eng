@@ -553,13 +553,12 @@ fn prepare_job<T>(
     resolve: fn(&Rc<Installed>) -> T,
 ) -> Result<work::Options<T>, String> {
     let installed = installed()?;
+    let own = || work::own_records(&installed.data, &args.root);
     Ok(work::Options {
         tools: resolve(&installed),
+        records: args.records.unwrap_or_else(own),
         root: args.root,
         base: args.base,
-        records: args
-            .records
-            .unwrap_or_else(|| installed.data.join("records")),
     })
 }
 

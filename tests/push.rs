@@ -822,6 +822,48 @@ fn a_secret_outside_the_project_folder_is_refused() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_result_of_another_folder_does_not_count_for_the_project() -> Fine {
+    let mut project = plain("push-another-folder")?;
+    for folder in ["site", "shop"] {
+        let file = format!("{folder}/app.py");
+        write(&project.root, &file, "def price() -> int:\n    return 1\n")?;
+    }
+    project.commit_all("two projects")?;
+    project.compiled_rules()?;
+    let base = project.publish_main()?;
+    let changed = "def price() -> int:\n    return 2\n";
+    write(&project.root, "site/app.py", changed)?;
+    write(&project.root, "shop/app.py", &format!("{changed}{PLANTED}"))?;
+    project.commit_all("change")?;
+
+    let run = |words: &[&str]| -> Result<Output, Box<dyn Error>> {
+        let mut command = project.command(env!("CARGO_BIN_EXE_hard-eng"))?;
+        Ok(command.args(words).output()?)
+    };
+    let refused = |folder: &str, why: &str| -> Fine {
+        let head = project.head()?;
+        let line = format!("HEAD {head} refs/heads/feature {NONE}\n");
+        let words = ["push", "--root", folder, "origin", "../origin.git"];
+        has(&project.push_with(&words, &line)?, false, &["refused", why]);
+        Ok(())
+    };
+    has(&run(&["check", "--base", &base])?, false, &["test.planted"]);
+    let site = ["check", "--base", &base, "--root", "site"];
+    has(&run(&site)?, true, &[]);
+    refused(".", "failed: secrets")?;
+    refused("shop", "secrets (no-record)")?;
+    refused("shop", "do not count here. Run the commands in ")?;
+
+    // The other way round: a finding of one folder is none of the other.
+    let shop = ["check", "--base", &base, "--root", "shop"];
+    has(&run(&shop)?, false, &["test.planted"]);
+    has(&run(&site)?, true, &[]);
+    refused("shop", "failed: secrets")?;
+    has(&run(&["check", "--base", &base])?, false, &["test.planted"]);
+    refused(".", "failed: secrets")
+}
+
 /// What `dart` says to `test`: one test passed, and it reached the first line of the app.
 const DART: &str = r#"if [ "$2" = analyze ]; then
   echo '{"version":1,"diagnostics":[]}'
