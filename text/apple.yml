@@ -1,0 +1,42 @@
+
+  apple-plan:
+    # A cheap machine says whether the change needs a Mac.
+    name: apple-plan
+    needs: stage
+    if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
+    timeout-minutes: 10
+    outputs:
+      mac: ${{ steps.plan.outputs.mac }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: See if the change reaches iPhone or Mac code
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          IS_PRIVATE: ${{ github.event.repository.private }}
+          MAC: ${{ vars.CI_MACOS_RUNS_ON }}
+        run: .he/hard-eng apple plan --base "$BASE_SHA"
+
+  apple:
+    name: apple
+    needs: apple-plan
+    if: ${{ !cancelled() && needs.apple-plan.result == 'success' && needs.apple-plan.outputs.mac == 'true' }}
+    runs-on: ${{ vars.CI_MACOS_RUNS_ON && fromJSON(vars.CI_MACOS_RUNS_ON) || 'macos-latest' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the pinned Bun
+        run: .he/hard-eng tools install bun
+@MAC_PACKAGES@      - name: Check format, copies, pods, build and tests
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: .he/hard-eng apple --base "$BASE_SHA"

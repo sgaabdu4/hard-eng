@@ -620,7 +620,9 @@ impl Push<'_> {
         let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
         let dir = data.join("records").join(&tree);
         let loaded = work::load(&self.full, &base.id)?;
-        let expected = jobs::expected(&loaded)?;
+        let mut expected = jobs::expected(&loaded)?;
+        // A Mac of the workflow answers this one after the push.
+        expected.retain(|item| item.job != jobs::APPLE);
         if expected.is_empty() {
             return self.scanned(branch, base, commit, "no job is owed for this change");
         }

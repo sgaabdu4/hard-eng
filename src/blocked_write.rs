@@ -248,7 +248,8 @@ impl Present {
                 refuse(error, next)
             }
         })?;
-        let expected = jobs::at(&root, base).or_else(|error| refuse(error.0, REPAIR))?;
+        let mut expected = jobs::at(&root, base).or_else(|error| refuse(error.0, REPAIR))?;
+        expected.retain(|item| item.job != jobs::APPLE);
         let settings = git::file_at(&root, &asked, SETTINGS)
             .or_else(|error| refuse(error, REPAIR))?
             .map_or_else(|| sha256_hex(b"no settings file"), |file| sha256_hex(&file));

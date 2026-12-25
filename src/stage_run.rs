@@ -395,7 +395,8 @@ pub fn class_of(job: &str) -> Option<Class> {
         | jobs::DART_LINT
         | jobs::DART_TEST
         | jobs::DART_COVERED
-        | jobs::SCREENS => Some(Class::Diff),
+        | jobs::SCREENS
+        | jobs::APPLE => Some(Class::Diff),
         _ => None,
     }
 }
