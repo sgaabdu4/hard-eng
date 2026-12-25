@@ -1,8 +1,9 @@
+use super::joined::reached;
 use super::{Change, Life, Loop, Point, Record, Refusal, Round, Step, decide, shelf_folder};
 use crate::git::{self, GitError, ObjectGit, TreeJoin};
 use crate::small_change::{is_documents, parts};
 use crate::tools::sha256_hex;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -83,87 +84,6 @@ fn held(root: &Path, records: &[Record], start: &str, tree: &str) -> Result<Vec<
     Ok(unsettled)
 }
 
-/// The rounds that changed no other file than this change does, each with whether it left a must-fix point open.
-fn within<'a>(
-    objects: &ObjectGit,
-    records: &'a [Record],
-    start: &str,
-    head: &str,
-) -> Result<Vec<(&'a Life, &'a Round, bool)>, GitError> {
-    let changed: BTreeSet<String> = objects.paths_between(start, head)?.into_iter().collect();
-    let mut found = Vec::new();
-    for life in records.iter().flat_map(|record| &record.lives) {
-        let Some(round) = life.rounds.last() else {
-            continue;
-        };
-        // Git can have lost the commits of an old round.
-        let Ok(paths) = objects.paths_between(&round.start, &round.head) else {
-            continue;
-        };
-        if !paths.is_empty() && paths.iter().all(|path| changed.contains(path)) {
-            let is_open = open_points(life).map_or(true, |points| points > 0);
-            found.push((life, round, is_open));
-        }
-    }
-    Ok(found)
-}
-
-/// The trees that clean rounds reach from the start of a change, when Git's own join puts one read diff on the
-/// other. When they reach the tree of HEAD, each line of the change was read. A part with an open must-fix point
-/// reaches nothing, also when another round found the same part clean.
-fn reached(
-    root: &Path,
-    records: &[Record],
-    start: &str,
-    head: &str,
-) -> Result<BTreeSet<String>, GitError> {
-    const MOST_JOINS: usize = 1_000;
-    let Ok(objects) = ObjectGit::open(root) else {
-        return Ok(BTreeSet::new());
-    };
-    let rounds = within(&objects, records, start, head)?;
-    let empty = git::empty_tree(root)?;
-    let goal = objects.tree_of(head)?;
-    let first = objects.tree_of(start)?;
-    let mut trees = BTreeSet::from([first.clone()]);
-    let mut waiting = vec![first];
-    let mut joins = 0;
-    while let Some(tree) = waiting.pop() {
-        let (mut clean, mut open) = (BTreeSet::new(), BTreeSet::new());
-        for (_, round, is_open) in &rounds {
-            joins += 1;
-            if joins > MOST_JOINS {
-                return Ok(trees);
-            }
-            if let Ok(TreeJoin::Tree(next)) =
-                objects.join_read(&empty, [&round.start, &tree, &round.head])
-            {
-                if *is_open { &mut open } else { &mut clean }.insert(next);
-            }
-        }
-        for next in clean.difference(&open) {
-            if trees.insert(next.clone()) {
-                waiting.push(next.clone());
-            }
-        }
-        if trees.contains(&goal) {
-            break;
-        }
-    }
-    Ok(trees)
-}
-
-/// The trees that the clean rounds of all branches reach from the start of this change.
-pub(super) fn read_trees(change: &Change) -> Result<BTreeSet<String>, Refusal> {
-    let Change {
-        top, start, head, ..
-    } = change;
-    Ok(match records(top)? {
-        Ok(records) => reached(top, &records, start, head)?,
-        Err(_) => BTreeSet::new(),
-    })
-}
-
 /// What the rounds of all branches say about the change of a HEAD that this branch has not read.
 pub(super) enum Elsewhere {
     Clean(Held),
@@ -175,7 +95,7 @@ pub(super) enum Elsewhere {
     Nothing,
 }
 
-pub(super) fn elsewhere(change: &Change, objects: &ObjectGit) -> Result<Elsewhere, Refusal> {
+pub(super) fn elsewhere(change: &Change) -> Result<Elsewhere, Refusal> {
     let Change {
         top, start, head, ..
     } = change;
@@ -191,13 +111,7 @@ pub(super) fn elsewhere(change: &Change, objects: &ObjectGit) -> Result<Elsewher
     Ok(match stored(top, start, head).map_err(Refusal)? {
         Stored::Clean => match found.pop() {
             Some(held) => Elsewhere::Clean(held),
-            None => Elsewhere::Parts(
-                within(objects, &records, start, head)?
-                    .into_iter()
-                    .filter(|(.., is_open)| !is_open)
-                    .map(|(life, ..)| life.clone())
-                    .collect(),
-            ),
+            None => Elsewhere::Parts(reached(top, &records, start, head)?.lives()),
         },
         Stored::Outdated {
             branch,
@@ -305,7 +219,7 @@ pub(crate) fn stored(root: &Path, start: &str, head: &str) -> Result<Stored, Str
         && outdated.is_none_or(|(.., points)| points == 0)
         && reached(root, &records, start, head)
             .map_err(fault)?
-            .contains(&tree)
+            .is_whole()
     {
         return Ok(Stored::Clean);
     }
@@ -346,7 +260,7 @@ pub(crate) fn is_documents_since(root: &Path, read: &str, head: &str) -> Result<
     Ok(is_documents(&edits, &parts(root, head, &edits)?))
 }
 
-fn open_points(life: &Life) -> Result<usize, String> {
+pub(super) fn open_points(life: &Life) -> Result<usize, String> {
     let history = life.history.clone();
     let files = BTreeMap::new();
     let decided = decide(&Loop { history, files })
@@ -359,7 +273,7 @@ fn open_points(life: &Life) -> Result<usize, String> {
 }
 
 /// The record of each branch, or each file that is not one.
-fn records(root: &Path) -> Result<Result<Vec<Record>, Vec<PathBuf>>, Refusal> {
+pub(super) fn records(root: &Path) -> Result<Result<Vec<Record>, Vec<PathBuf>>, Refusal> {
     let folder = shelf_folder(root)?;
     let unread = |error| Refusal(format!("{} cannot be read: {error}", git::shown(&folder)));
     let entries = match fs::read_dir(&folder) {

@@ -534,6 +534,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A file of `hard-eng install` that another version of the program wrote stands in the brief like each other file. The executable bit of a new one is not told.
 - The size of a change is counted in lines. A line that the change only moved counts as new when it was also edited, and a file that a tool wrote counts when no word in it says so. One file with thousands of new lines gets one brief, because no part cuts a file.
 - The parts of a change are put together by Git's own join. Two parts that are each right and do not work together are found by `check` and `verify`, not by a reviewer.
+- To put the parts together, the program tries at most 4,000 states of the files and 200 joins inside one file. A change that needs more counts as not read.
 - The program runs only the case of a point that Bun starts. For each other one it stores the words of the author, and the next reviewer judges them. A test that shows another fault than that of the point passes too: the brief asks the reviewer about it.
 - The end mark of a brief shows that the reviewer got the end of the brief, not that they read all of it. It is worked out from the diff text, so a reviewer who knows the rule could write it without the brief.
 - The program does not know which model read a change. A reply could state a name, but nothing would prove it, so the brief asks for none.

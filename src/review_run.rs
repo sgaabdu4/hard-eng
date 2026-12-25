@@ -1,5 +1,6 @@
 mod cases;
 mod form;
+mod joined;
 mod part;
 mod size;
 mod stored;
@@ -672,20 +673,20 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
                 && life.decided(&change)?.0.step == Step::Clean
                 && is_documents_since(&change.top, &round.head, &change.head)?
                 // An open point on this very HEAD asks for a round, as the merge decision says.
-                && !matches!(stored::elsewhere(&change, &objects)?, Elsewhere::Open(_))
+                && !matches!(stored::elsewhere(&change)?, Elsewhere::Open(_))
             {
                 let mut left_out = left_out;
                 let read = Change {
                     head: round.head.clone(),
                     ..change.clone()
                 };
-                if let Elsewhere::Open(rounds) = stored::elsewhere(&read, &objects)? {
+                if let Elsewhere::Open(rounds) = stored::elsewhere(&read)? {
                     told_rounds(&mut left_out, &rounds, &change);
                 }
                 return Ok((told_documents(life, &round.head, &change, &left_out), true));
             }
             let mut left_out = left_out;
-            match stored::elsewhere(&change, &objects)? {
+            match stored::elsewhere(&change)? {
                 Elsewhere::Clean(held) if !is_open => {
                     noted(blocked_write::answered(&change.top, &change.branch));
                     let left_out = change.left_out(&record.lives, record.lives.len());

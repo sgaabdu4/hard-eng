@@ -3856,6 +3856,39 @@ pub(crate) fn plain_path(name: &[u8]) -> String {
     parts.join("/")
 }
 
+/// The mode and the object of a path in one tree.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Side {
+    mode: String,
+    object: String,
+}
+
+impl Side {
+    /// No file, as Git writes it: only zeros, as many as `object` has signs.
+    fn absent(object: &str) -> Side {
+        Side {
+            mode: "000000".to_owned(),
+            object: "0".repeat(object.len()),
+        }
+    }
+
+    fn kind(&self) -> Option<&'static str> {
+        match self.mode.as_str() {
+            "000000" => None,
+            GITLINK => Some("commit"),
+            _ => Some("blob"),
+        }
+    }
+}
+
+/// One changed path of a diff.
+#[derive(Debug, Clone)]
+pub(crate) struct Sides {
+    pub(crate) path: String,
+    pub(crate) before: Side,
+    pub(crate) after: Side,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TreeJoin {
     Tree(String),
@@ -3992,26 +4025,71 @@ impl ObjectGit {
         Ok((count > 0).then(|| format!("{count} file contents")))
     }
 
-    /// The tree of `from` with the state that these files have in `to`. A path that is not UTF-8 is left out.
-    pub(crate) fn tree_with(
+    /// The changed files, each with its state before and after.
+    pub(crate) fn sides_between(&self, from: &str, to: &str) -> Result<Vec<Sides>, GitError> {
+        let entries = changed_entries(self.command(), from, to)?;
+        let sides = entries.into_iter().map(|(entry, object)| Sides {
+            path: entry.path,
+            before: Side {
+                mode: entry.src_mode,
+                object: entry.src_sha,
+            },
+            after: Side {
+                mode: entry.dst_mode,
+                object,
+            },
+        });
+        Ok(sides.collect())
+    }
+
+    /// Git's own join of one file, as `join_read` does it, or none for a conflict.
+    pub(crate) fn join_side(
+        &self,
+        empty: &str,
+        change: [&Side; 3],
+    ) -> Result<Option<Side>, GitError> {
+        const NAME: &str = "file";
+        let rows: String = change
+            .iter()
+            .map(|side| match side.kind() {
+                Some(kind) => format!("{} {kind} {}\t{NAME}\n\n", side.mode, side.object),
+                None => "\n".to_owned(),
+            })
+            .collect();
+        let args = ["mktree", "--batch"];
+        let fed =
+            booking::fed(self.command().args(args), rows.into_bytes()).map_err(cannot_start)?;
+        let out = succeeded(&args, fed)?;
+        let trees: Vec<&str> = utf8(&out)?.lines().collect();
+        let [from, onto, head] = trees[..] else {
+            return Err(GitError(
+                "git mktree gave not one tree for each side".into(),
+            ));
+        };
+        let TreeJoin::Tree(joined) = self.join_read(empty, [from, onto, head])? else {
+            return Ok(None);
+        };
+        let found = self.sides_between(empty, &joined)?;
+        Ok(match &found[..] {
+            [] => Some(Side::absent(&change[0].object)),
+            [file] if file.path == NAME => Some(file.after.clone()),
+            _ => None,
+        })
+    }
+
+    /// The tree of `from` with this state of these files. A path that is not UTF-8 is left out.
+    pub(crate) fn tree_with<'a>(
         &self,
         from: &str,
-        to: &str,
-        paths: &BTreeSet<&str>,
+        files: impl Iterator<Item = (&'a String, &'a Side)>,
     ) -> Result<String, GitError> {
-        let mut rows = Vec::new();
-        for (entry, sha) in changed_entries(self.command(), from, to)? {
-            let Some(name) = name_of(&entry.path).filter(|_| paths.contains(entry.path.as_str()))
-            else {
-                continue;
-            };
-            // Git takes the mode 0 as the word to remove the file.
-            let mode = if entry.status == 'D' {
-                "0"
-            } else {
-                &entry.dst_mode
-            };
-            rows.extend_from_slice(format!("{mode} {sha}\t{name}\0").as_bytes());
+        let mut rows = String::new();
+        for (path, side) in files {
+            if let Some(name) = name_of(path) {
+                // Git takes the mode 0 as the word to remove the file.
+                let mode = side.kind().map_or("0", |_| &side.mode);
+                rows.push_str(&format!("{mode} {}\t{name}\0", side.object));
+            }
         }
         let index = self.folder.path().join("part-index");
         let command = || {
@@ -4021,7 +4099,7 @@ impl ObjectGit {
         };
         finished(command(), &["read-tree", from])?;
         let args = ["update-index", "-z", "--index-info"];
-        let fed = booking::fed(command().args(args), rows).map_err(cannot_start)?;
+        let fed = booking::fed(command().args(args), rows.into_bytes()).map_err(cannot_start)?;
         succeeded(&args, fed)?;
         written_id(command(), &["write-tree"])
     }
