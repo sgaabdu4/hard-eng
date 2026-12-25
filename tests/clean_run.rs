@@ -411,7 +411,11 @@ fn interrupted(name: &str, test: &str) -> Result<(Repo, PathBuf, Duration), Box<
         .spawn()?;
     let started = find_started(&temp)?;
     let processes: Vec<i32> = started.split(' ').flat_map(str::parse).collect();
-    assert!(!processes.is_empty() && processes.iter().all(|pid| runs(*pid)));
+    assert!(!processes.is_empty());
+    // A process that starts another program in its place has no command line for a moment.
+    wait_for("each process", || {
+        processes.iter().all(|pid| runs(*pid)).then_some(())
+    })?;
     let begun = Instant::now();
     kill(Pid::from_raw(run.id().try_into()?), Signal::SIGTERM)?;
     let status = wait_for("the end of the run", || run.try_wait().ok().flatten());
