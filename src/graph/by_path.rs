@@ -1,9 +1,8 @@
 use super::join;
 use crate::covered::project_path;
 use crate::{git, tsc};
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -12,6 +11,21 @@ pub(crate) type ByPath = BTreeSet<(String, String)>;
 
 /// What stands after the `*` of a name, or none for a name without it, and the places that the name means.
 type Entry = (Option<String>, Vec<String>);
+
+/// Other kinds of file that can use a name of the settings.
+const NAMING: [&str; 10] = [
+    "vue", "svelte", "astro", "mdx", "css", "scss", "sass", "less", "pcss", "styl",
+];
+
+/// The modules that the compiler imports from a `jsxImportSource`.
+const RUNTIMES: [&str; 2] = ["jsx-runtime", "jsx-dev-runtime"];
+
+/// The names that the settings of one folder give: paths, and the modules of its JSX.
+#[derive(Default)]
+struct Given {
+    aliases: Vec<Rc<Aliases>>,
+    runtimes: BTreeSet<String>,
+}
 
 /// The `paths` of a settings file by what stands before the `*` of the name.
 #[derive(Default)]
@@ -48,6 +62,24 @@ fn quoted(text: &str) -> impl Iterator<Item = (usize, &str)> {
         let is_closed = rest.get(end..)?.starts_with(quote);
         is_closed.then_some((start + end, rest.get(..end)?))
     })
+}
+
+/// The text from each place where a word starts, for a file that writes a name without quotes.
+fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    let ends = |c: char| c.is_whitespace() || "\"'`();,<>".contains(c);
+    let mut before = ' ';
+    text.char_indices().filter_map(move |(at, c)| {
+        let is_start = (ends(before) || "~=[]{}:!|".contains(before)) && !ends(c);
+        before = c;
+        let word = text.get(at..).filter(|_| is_start)?.split(ends).next()?;
+        Some((text.len(), word))
+    })
+}
+
+fn runtimes(source: &str) -> impl Iterator<Item = String> {
+    RUNTIMES
+        .iter()
+        .map(move |module| format!("{source}/{module}"))
 }
 
 /// A path in parts, such as `"..", "..", "one"`. `end` is the place of the closing quote of the first part.
@@ -111,38 +143,149 @@ impl Aliases {
     }
 }
 
+/// The object of a settings file, which may hold comments and trailing commas.
+fn object(text: &str) -> Option<Map<String, Value>> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    match jsonc_parser::parse_to_serde_value(text, &Default::default()) {
+        Ok(Value::Object(object)) => Some(object),
+        _ => None,
+    }
+}
+
+fn option<'a>(config: &'a Map<String, Value>, name: &str) -> Option<&'a Value> {
+    config.get("compilerOptions")?.get(name)
+}
+
+/// The texts that lead on from a settings file. A list under `paths` is no use of what it lists,
+/// and a root file stands for every package, so what it refers to is none of theirs.
+fn leading(mut config: Map<String, Value>, is_owned: bool) -> Value {
+    config.remove("exclude");
+    config.remove("watchOptions");
+    if !is_owned {
+        config.remove("references");
+    }
+    let compiler = config.get_mut("compilerOptions");
+    if let Some(paths) = compiler.and_then(|options| options.get_mut("paths"))
+        && let Some(paths) = paths.as_object_mut()
+    {
+        // A name that starts with `*` is every bare import, which no list of names can follow.
+        paths.retain(|name, _| name.starts_with('*'));
+    }
+    Value::Object(config)
+}
+
 /// The names that the settings files give to paths. Files that take them from one base file share them.
 struct Settings<'a> {
-    place: tsc::Place<'a>,
+    root: &'a Path,
+    dirs: &'a HashSet<&'a str>,
+    files: &'a BTreeSet<String>,
     by_layer: HashMap<(String, String), Rc<Aliases>>,
     /// Several settings files take their layers from the same file, which is read one time.
-    texts: HashMap<String, Vec<u8>>,
+    texts: HashMap<String, Option<String>>,
+    named: Option<HashMap<String, String>>,
 }
 
 impl Settings<'_> {
-    fn aliases(&mut self, file: &str) -> Option<Rc<Aliases>> {
-        let (root, texts) = (self.place.root, &mut self.texts);
-        let mut bytes_of = |file: &str| {
-            if let Some(text) = texts.get(file) {
-                return Ok(text.clone());
+    /// Only the texts of settings files and of `package.json` are kept, which all end in `.json`.
+    fn text(&mut self, file: &str) -> Option<String> {
+        let root = self.root;
+        let read = || String::from_utf8(git::read_project_file(root, file)?).ok();
+        if !file.ends_with(".json") {
+            return read();
+        }
+        self.texts
+            .entry(file.to_owned())
+            .or_insert_with(read)
+            .clone()
+    }
+
+    /// The settings files of the package of the project that a base names.
+    fn of_package(&mut self, base: &str) -> Vec<String> {
+        let parts = if base.starts_with('@') { 2 } else { 1 };
+        let name: Vec<&str> = base.split('/').take(parts).collect();
+        if self.named.is_none() {
+            let mut named = HashMap::new();
+            for dir in self.dirs {
+                let manifest = self.text(&join(dir, "package.json"));
+                let manifest = manifest.and_then(|text| object(&text));
+                if let Some(name) = manifest.as_ref().and_then(|m| m.get("name")?.as_str()) {
+                    named.insert(name.to_owned(), (*dir).to_owned());
+                }
             }
-            let text = fs::read(root.join(file))?;
-            texts.insert(file.to_owned(), text.clone());
-            Ok(text)
+            self.named = Some(named);
+        }
+        let dir = self
+            .named
+            .iter()
+            .find_map(|named| named.get(&name.join("/")));
+        let Some(dir) = dir else {
+            return Vec::new();
         };
-        let layers = tsc::layers_in(&self.place, file, &mut bytes_of).ok()?;
-        let option = |name: &str| {
-            let mut layers = layers.iter();
-            layers.find_map(|(file, layer)| Some((file, layer.get("compilerOptions")?.get(name)?)))
-        };
-        let (from, entries) = option("paths")?;
-        let base = option("baseUrl")
-            .and_then(|(file, base)| project_path(folder_of(file), base.as_str()?));
-        let base = base.unwrap_or_else(|| folder_of(from).to_owned());
-        let entries = entries.as_object()?;
-        let held = self.by_layer.entry((from.clone(), base));
-        let new = |(_, base): &(String, String)| Rc::new(Aliases::of(base, entries));
-        Some(held.or_insert_with_key(new).clone())
+        let files = self.files.iter().filter(|file| file.ends_with(".json"));
+        let held = files.filter(|file| holder(self.dirs, file) == Some(dir));
+        let held = held.filter(|file| !file.ends_with("package.json"));
+        held.cloned().collect()
+    }
+
+    /// The settings file and each one of the project that it extends.
+    fn layers(&mut self, file: &str) -> Vec<(String, Map<String, Value>)> {
+        let mut layers = Vec::new();
+        let mut seen = HashSet::new();
+        let mut queue = vec![file.to_owned()];
+        while let Some(file) = queue.pop() {
+            if !seen.insert(file.clone()) {
+                continue;
+            }
+            let Some(config) = self.text(&file).and_then(|text| object(&text)) else {
+                continue;
+            };
+            let bases = match config.get("extends") {
+                Some(Value::Array(bases)) => bases.iter().collect(),
+                base => base.into_iter().collect::<Vec<_>>(),
+            };
+            for base in bases.into_iter().filter_map(Value::as_str) {
+                if !base.starts_with('.') {
+                    queue.extend(self.of_package(base));
+                    continue;
+                }
+                let Some(path) = project_path(folder_of(&file), base) else {
+                    continue;
+                };
+                let with_ending = format!("{path}.json");
+                let inside = join(&path, "tsconfig.json");
+                let mut found = [path, with_ending, inside].into_iter();
+                queue.extend(found.find(|path| self.text(path).is_some()));
+            }
+            layers.push((file, config));
+        }
+        layers
+    }
+
+    fn give(&mut self, file: &str, given: &mut Given) {
+        let layers = self.layers(file);
+        let sources = layers
+            .iter()
+            .filter_map(|(_, config)| option(config, "jsxImportSource")?.as_str());
+        given.runtimes.extend(sources.flat_map(runtimes));
+        let bases: Vec<String> = layers
+            .iter()
+            .filter_map(|(file, config)| {
+                let base = option(config, "baseUrl")?.as_str()?;
+                project_path(folder_of(file), base)
+            })
+            .collect();
+        for (from, config) in &layers {
+            let Some(entries) = option(config, "paths").and_then(Value::as_object) else {
+                continue;
+            };
+            let own = [folder_of(from).to_owned()];
+            let bases = if bases.is_empty() { &own[..] } else { &bases };
+            for base in bases {
+                let held = self.by_layer.entry((from.clone(), base.clone()));
+                let new = || Rc::new(Aliases::of(base, entries));
+                given.aliases.push(held.or_insert_with(new).clone());
+            }
+        }
     }
 }
 
@@ -167,51 +310,74 @@ pub(crate) fn by_path(
     if dirs.len() < 2 {
         return ByPath::new();
     }
-    let prefix = tsc::prefix(root);
     let mut settings = Settings {
-        place: tsc::Place {
-            root,
-            prefix: &prefix,
-        },
+        root,
+        dirs: &dirs,
+        files,
         by_layer: HashMap::new(),
         texts: HashMap::new(),
+        named: None,
     };
     let place = |file: &'_ str| holder(&dirs, file).map(str::to_owned);
-    let mut held: BTreeMap<String, Vec<Rc<Aliases>>> = BTreeMap::new();
+    let mut held: BTreeMap<String, Given> = BTreeMap::new();
     for file in files.iter().filter(|file| tsc::is_settings(file)) {
-        if let Some(aliases) = settings.aliases(file) {
-            let dir = place(file).unwrap_or_else(|| folder_of(file).to_owned());
-            held.entry(dir).or_default().push(aliases);
-        }
+        let dir = place(file).unwrap_or_else(|| folder_of(file).to_owned());
+        settings.give(file, held.entry(dir).or_default());
     }
-    let aliases_of = |dir: &str| {
+    let given_to = |dir: &str| {
         let mut folder = dir;
         while !files.contains(&join(folder, "tsconfig.json")) && !folder.is_empty() {
             folder = folder_of(folder);
         }
         let above = held.get(folder).filter(|_| folder != dir);
         let mut seen = HashSet::new();
-        let lists = held.get(dir).into_iter().chain(above).flatten();
-        let lists = lists.filter(|one| seen.insert(Rc::as_ptr(one)));
-        lists.cloned().collect::<Vec<_>>()
+        let mut given = Given::default();
+        for one in held.get(dir).into_iter().chain(above) {
+            let new = one
+                .aliases
+                .iter()
+                .filter(|one| seen.insert(Rc::as_ptr(one)));
+            given.aliases.extend(new.cloned());
+            given.runtimes.extend(one.runtimes.iter().cloned());
+        }
+        given
+    };
+    let is_naming = |file: &str| {
+        let ending = file.rsplit_once('.').map(|(_, ending)| ending);
+        ending.is_some_and(|ending| NAMING.contains(&ending))
     };
     let is_read = |file: &&String| {
-        tsc::is_source(file) || tsc::is_settings(file) || file.ends_with("package.json")
+        tsc::is_source(file)
+            || tsc::is_settings(file)
+            || file.ends_with("package.json")
+            || is_naming(file)
     };
-    let mut own: HashMap<String, Vec<Rc<Aliases>>> = HashMap::new();
+    let mut own: HashMap<String, Given> = HashMap::new();
     // A file that no package owns stands for itself, so a path through it still leads on.
     let mut edges: BTreeMap<Node, BTreeSet<Node>> = BTreeMap::new();
     for file in files.iter().filter(is_read) {
-        let text = settings.texts.remove(file);
-        let text = text.or_else(|| git::read_project_file(root, file));
-        let Some(text) = text.and_then(|text| String::from_utf8(text).ok()) else {
+        let Some(mut text) = settings.text(file) else {
             continue;
         };
         let package = place(file);
         let dir = package.as_deref().unwrap_or(folder_of(file));
-        let aliases = own.entry(dir.to_owned()).or_insert_with(|| aliases_of(dir));
+        let given = own.entry(dir.to_owned()).or_insert_with(|| given_to(dir));
+        // A settings file that cannot be parsed is read like a script, which picks more.
+        if tsc::is_settings(file)
+            && let Some(config) = object(&text)
+        {
+            text = format!("{:#}", leading(config, package.is_some()));
+        }
         let mut places = Vec::new();
-        for (end, named) in quoted(&text) {
+        let comments = text.split("@jsxImportSource").skip(1);
+        let comments = comments.filter_map(|rest| rest.split_whitespace().next());
+        let modules: Vec<String> = comments
+            .flat_map(|source| runtimes(source.trim_end_matches("*/")))
+            .chain(given.runtimes.iter().cloned())
+            .collect();
+        let modules = modules.iter().map(|module| (text.len(), module.as_str()));
+        let bare = is_naming(file).then(|| words(&text)).into_iter().flatten();
+        for (end, named) in quoted(&text).chain(bare).chain(modules) {
             if named == ".." {
                 places.extend(project_path(folder_of(file), &parted(&text, end)));
             } else if named.starts_with('.')
@@ -227,7 +393,7 @@ pub(crate) fn by_path(
             if named.contains('/') && holder(&dirs, named).is_some() {
                 places.push(named.to_owned());
             }
-            for one in aliases.iter() {
+            for one in &given.aliases {
                 one.places(named, &mut places);
             }
         }
