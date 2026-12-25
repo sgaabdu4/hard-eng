@@ -486,7 +486,7 @@ fn a_project_that_gets_no_workflow_is_told_why() -> Tested {
             fs::remove_file(project.root.join("package.json"))?;
             write(&project.root, "pubspec.yaml", "name: app\n")
         },
-        "no Dart or Flutter",
+        r#"name the version in hard-eng.json: "dart": "3.13.1""#,
     )
 }
 
@@ -836,5 +836,277 @@ fn a_launcher_that_git_holds_without_its_execute_bit_is_named_with_the_command()
     );
     let (_, told) = checked(&project)?;
     assert!(!told.contains(STRANGE), "{told}");
+    Ok(())
+}
+
+const FLUTTER_APP: &str = "name: app\ndependencies:\n  flutter:\n    sdk: flutter\n";
+
+fn settings(more: &str) -> String {
+    format!("{{ \"schema_version\": 1, \"base_branch\": \"develop\"{more} }}\n")
+}
+
+/// The names of the steps of one job, and the text that each runs.
+fn steps_of(project: &Project, job: &str) -> Result<Vec<(String, String)>, Box<dyn Error>> {
+    let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    let steps = written.pointer(&format!("/jobs/{job}/steps"));
+    let text = |step: &Value, key: &str| {
+        let value = step.get(key).and_then(Value::as_str);
+        value.unwrap_or_default().to_owned()
+    };
+    let steps = steps.and_then(Value::as_array).ok_or("no steps")?;
+    Ok(steps
+        .iter()
+        .map(|step| (text(step, "name"), text(step, "run")))
+        .collect())
+}
+
+/// What the step with this name runs, or nothing when the job has no such step.
+fn run_of(project: &Project, name: &str) -> Result<String, Box<dyn Error>> {
+    let found = steps_of(project, "check")?
+        .into_iter()
+        .find(|step| step.0 == name);
+    Ok(found.map(|step| step.1).unwrap_or_default())
+}
+
+const GET: &str = "Get the Dart packages of the project";
+
+#[test]
+fn a_project_with_dart_packages_gets_the_sdk_and_the_packages_before_the_other_steps() -> Tested {
+    let project = Project::new("pin-mixed")?;
+    for (name, text) in [
+        ("functions/x/pubspec.yaml", "name: x\n"),
+        ("functions/x/pubspec.lock", "packages: {}\n"),
+        (
+            "functions/x/part/pubspec.yaml",
+            "name: part\nresolution: workspace\n",
+        ),
+        ("tools/a b/pubspec.yaml", "name: spaced\n"),
+        ("tools/a b/pubspec.lock", "packages: {}\n"),
+        (".claude/one/pubspec.yaml", FLUTTER_APP),
+        (".hooks/pubspec.yaml", FLUTTER_APP),
+        ("build/out/pubspec.yaml", FLUTTER_APP),
+        ("node_modules/n/pubspec.yaml", FLUTTER_APP),
+        (".gitignore", "node_modules/\ntools/a b/pubspec.lock\n"),
+    ] {
+        write(&project.root, name, text)?;
+    }
+    let more = ", \"dart\": \"3.13.1\", \"prepare\": [\"dart run one\"]";
+    write(&project.root, "hard-eng.json", &settings(more))?;
+    project.git(&["add", "-A"])?;
+    project.installed()?;
+    for job in ["stage", "check", "verify"] {
+        let names: Vec<String> = steps_of(&project, job)?.into_iter().map(|s| s.0).collect();
+        let order = [
+            "Install Dart 3.13.1",
+            GET,
+            "Install the project's locked packages without lifecycle scripts",
+            "Prepare the project",
+        ];
+        let places: Vec<_> = order
+            .iter()
+            .map(|wanted| names.iter().position(|name| name == wanted))
+            .collect();
+        assert!(places.iter().all(Option::is_some), "{job}: {names:?}");
+        assert!(places.is_sorted(), "{job}: {names:?}");
+    }
+    assert_eq!(
+        run_of(&project, GET)?,
+        "(cd -- functions/x && dart pub get --enforce-lockfile)\n(cd -- 'tools/a b' && dart pub get)\n"
+    );
+    let sdk = run_of(&project, "Install Dart 3.13.1")?;
+    for part in [
+        "https://storage.googleapis.com/dart-archive/channels/stable/release/3.13.1/sdk",
+        "sha256sum -c",
+        "curl -fsSL --retry 3",
+        "\"$GITHUB_PATH\"",
+    ] {
+        assert!(sdk.contains(part), "{part}: {sdk}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_package_that_needs_flutter_gets_flutter_also_through_a_member_or_a_path() -> Tested {
+    let project = Project::new("pin-flutter")?;
+    fs::remove_file(project.root.join("package.json"))?;
+    for (name, text) in [
+        ("pubspec.yaml", "name: all\nworkspace:\n  - packages/ui\n"),
+        ("packages/ui/pubspec.yaml", FLUTTER_APP),
+        (".fvmrc", "{\"flutter\": \"3.47.9\"}\n"),
+    ] {
+        write(&project.root, name, text)?;
+    }
+    project.installed()?;
+    assert_eq!(run_of(&project, GET)?, "(cd -- . && flutter pub get)\n");
+    let sdk = run_of(&project, "Install Flutter 3.47.9")?;
+    for part in [
+        "releases_linux.json",
+        "3.47.9",
+        "sha256sum -c",
+        "\"$GITHUB_PATH\"",
+    ] {
+        assert!(sdk.contains(part), "{part}: {sdk}");
+    }
+
+    fs::remove_dir_all(project.root.join("packages"))?;
+    for (name, text) in [
+        (
+            "pubspec.yaml",
+            "name: all\ndependencies:\n  ui:\n    path: test/ui\n",
+        ),
+        ("test/ui/pubspec.yaml", FLUTTER_APP),
+    ] {
+        write(&project.root, name, text)?;
+    }
+    project.installed()?;
+    assert_eq!(run_of(&project, GET)?, "(cd -- . && flutter pub get)\n");
+    write(&project.root, "test/ui/pubspec.yaml", "name: ui\n")?;
+    project.installed()?;
+    assert_eq!(run_of(&project, GET)?, "(cd -- . && dart pub get)\n");
+    write(
+        &project.root,
+        "pubspec.lock",
+        "packages: {}\nsdks:\n  dart: \">=3.0.0\"\n  flutter: \">=3.0.0\"\n",
+    )?;
+    project.installed()?;
+    assert_eq!(
+        run_of(&project, GET)?,
+        "(cd -- . && flutter pub get --enforce-lockfile)\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_dart_project_with_no_one_version_gets_no_workflow_and_is_told_the_next_step() -> Tested {
+    let project = Project::new("pin-version")?;
+    write(&project.root, "app/pubspec.yaml", FLUTTER_APP)?;
+    let flutter = r#"name the version in hard-eng.json: "flutter": "3.47.9""#;
+    let check = |wanted: &str| -> Tested {
+        let told = project.installed()?;
+        assert!(told.contains(wanted), "{wanted}: {told}");
+        assert!(!project.root.join(WORKFLOW).exists(), "{told}");
+        Ok(())
+    };
+    check(flutter)?;
+    write(&project.root, ".fvmrc", "{\"flutter\": \"stable\"}\n")?;
+    write(
+        &project.root,
+        "pubspec.yaml",
+        "name: all\nenvironment:\n  flutter: \">=3.47.9\"\n",
+    )?;
+    check(flutter)?;
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings(", \"dart\": \"3.13.1\""),
+    )?;
+    check(flutter)?;
+    write(&project.root, ".fvmrc", "{\"flutter\": \"3.44.0\"}\n")?;
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings(", \"flutter\": \"3.47.9\""),
+    )?;
+    check(".fvmrc states Flutter 3.44.0")?;
+
+    for (field, value) in [
+        ("flutter", "\"3.47\""),
+        ("flutter", "\"3.47.x\""),
+        ("flutter", "\"v3.47.9\""),
+        ("flutter", "\"3.47.9-0.1.pre\""),
+        ("flutter", "\"stable\""),
+        ("flutter", "null"),
+        ("dart", "3"),
+        ("dart", "\"^3.13.1\""),
+    ] {
+        let more = format!(", \"{field}\": {value}");
+        write(&project.root, "hard-eng.json", &settings(&more))?;
+        let wanted = format!("{field} is {value}, and it takes one exact stable version");
+        project.refused(&wanted)?;
+    }
+    let both = ", \"flutter\": \"3.47.9\", \"dart\": \"3.13.1\"";
+    write(&project.root, "hard-eng.json", &settings(both))?;
+    project.refused("names both flutter and dart")?;
+
+    fs::remove_file(project.root.join(".fvmrc"))?;
+    write(
+        &project.root,
+        "pubspec.yaml",
+        "name: all\nenvironment:\n  flutter: 3.47.9\n",
+    )?;
+    write(&project.root, "hard-eng.json", &settings(""))?;
+    project.installed()?;
+    assert!(!run_of(&project, "Install Flutter 3.47.9")?.is_empty());
+    Ok(())
+}
+
+/// The written step in bash, with a stand-in for curl that hands out a list and an archive.
+#[test]
+fn the_flutter_step_takes_only_a_listed_archive_with_its_checksum() -> Tested {
+    let project = Project::new("pin-flutter-step")?;
+    write(&project.root, "pubspec.yaml", FLUTTER_APP)?;
+    write(
+        &project.root,
+        "hard-eng.json",
+        &settings(", \"flutter\": \"3.47.9\""),
+    )?;
+    project.installed()?;
+    let step = run_of(&project, "Install Flutter 3.47.9")?;
+    let made = project.dir.join("made");
+    executable(&made.join("flutter/bin/flutter"), b"#!/bin/sh\n")?;
+    let packed = project.dir.join("flutter.tar.xz");
+    let out = project
+        .command("tar")
+        .args([
+            "-cJf",
+            path_text(&packed)?,
+            "-C",
+            path_text(&made)?,
+            "flutter",
+        ])
+        .output()?;
+    assert!(out.status.success(), "{}", said(&out));
+    let sum = sha256(&fs::read(&packed)?);
+    let list = project.dir.join("list.json");
+    let dir = path_text(&project.dir)?;
+    let curl = format!(
+        "#!/bin/sh\nwhile [ $# -gt 1 ]; do if [ \"$1\" = -o ]; then to=$2; fi; shift; done\ncase $1 in *.json) cp '{dir}/list.json' \"$to\" ;; */stable/one.tar.xz) cp '{dir}/flutter.tar.xz' \"$to\" ;; *) exit 22 ;; esac\n"
+    );
+    executable(&project.dir.join("bin/curl"), curl.as_bytes())?;
+    let run = |version: &str, sum: &str| -> Result<(bool, String, String), Box<dyn Error>> {
+        let entry = serde_json::json!({"releases": [{
+            "version": version, "channel": "stable", "dart_sdk_arch": "x64",
+            "archive": "stable/one.tar.xz", "sha256": sum,
+        }]});
+        fs::write(&list, entry.to_string())?;
+        let name = format!("temp-{version}-{}", sum.get(..4).unwrap_or(sum));
+        let temp = project.dir.join(name);
+        fs::create_dir_all(&temp)?;
+        let added = temp.join("path");
+        let path = format!("{}:{PATH}", path_text(&project.dir.join("bin"))?);
+        let out = project
+            .command("bash")
+            .args(["--noprofile", "--norc", "-eo", "pipefail", "-c", &step])
+            .env("PATH", path)
+            .env("HOME", &temp)
+            .env("RUNNER_TEMP", &temp)
+            .env("GITHUB_PATH", &added)
+            .output()?;
+        let added = fs::read_to_string(added).unwrap_or_default();
+        let wanted = format!("{}/flutter/bin\n", path_text(&temp)?);
+        assert!(added.is_empty() || added == wanted, "{added}");
+        Ok((out.status.success(), said(&out), added))
+    };
+    let (passed, told, added) = run("3.47.9", &sum)?;
+    assert!(passed && !added.is_empty(), "{told}");
+    let (passed, told, added) = run("3.47.8", &sum)?;
+    assert!(!passed && added.is_empty(), "{told}");
+    assert!(
+        told.contains("Flutter 3.47.9 is no stable x64 release"),
+        "{told}"
+    );
+    let (passed, told, added) = run("3.47.9", &"0".repeat(64))?;
+    assert!(!passed && added.is_empty(), "{told}");
+    assert!(told.contains("FAILED"), "{told}");
     Ok(())
 }
