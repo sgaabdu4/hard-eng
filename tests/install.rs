@@ -2785,7 +2785,7 @@ fn the_lines_of_check_verify_and_format_hold_in_python_and_dart_projects() -> Te
             assert!(line.contains(language), "{command}: {line}");
         }
     }
-    // The parts that the guide leaves out for a language have no job there, also when its packages change.
+    // The guide leaves out no part, and a job of another language stays away, also when the packages change.
     assert!(!guide.contains("but no "));
     for (kind, lock, excepted) in [
         (
