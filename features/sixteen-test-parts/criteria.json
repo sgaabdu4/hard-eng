@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "outcome": "A request to this repository hears of a failing test sooner, and its whole check on the host ends sooner.",
+  "scope": "The host runs the test files in 16 parts instead of 8, and the table of test times is measured again. Which tests run, their order and the rules of the job `gate` stay.",
+  "undo": "Revert the commits of this request. Nothing outside Git changes.",
+  "criteria": [
+    { "id": "each-test-one-time", "text": "With 16 parts each test runs in exactly one part, also a test of a file that no list names yet.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_parts_together_run_every_test_one_time_also_of_a_new_file" } },
+    { "id": "sixteen-on-the-host", "text": "The workflow starts exactly the parts 1 to 16, and the job `gate` needs all of them.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_gate_job_needs_every_part_and_the_parts_are_all_of_them" } },
+    { "id": "even-parts", "text": "By the table of times no part has much more work than the others, unless one file alone is longer.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "the_work_of_the_parts_is_even" } },
+    { "id": "wrong-part", "text": "A part that is not there, such as 17 of 16, is refused before any test.",
+      "proof": { "kind": "test", "file": "tests/gate.rs", "test": "a_part_that_is_not_there_and_unknown_words_are_refused_before_any_test" } }
+  ]
+}
