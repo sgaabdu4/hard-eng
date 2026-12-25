@@ -86,7 +86,7 @@ fn is_public_push_key(value: &str) -> bool {
 }
 
 /// The hash of a package, as a tool writes it in a lock file: in hex digits, or in base64 for 32, 48
-/// or 64 bytes. `Podfile.lock`, `deno.lock` and `go.sum` have it beside the name of the package, and
+/// or 64 bytes. `Podfile.lock`, `deno.lock`, `go.sum` and `go.work.sum` have it beside the name of the package, and
 /// a package can be named `auth`. It is a whole value: a key in an address has no blank before it.
 fn is_sum(path: &str, front: &str, value: &str) -> bool {
     let front = front.strip_suffix('"').unwrap_or(front);
@@ -98,7 +98,7 @@ fn is_sum(path: &str, front: &str, value: &str) -> bool {
     let is_base64 = [(43, 44), (64, 64), (86, 88)].contains(&(signs.len(), value.len()))
         && signs.bytes().all(is_sign);
     is_whole
-        && ["Podfile.lock", "deno.lock", "go.sum"].contains(&name)
+        && ["Podfile.lock", "deno.lock", "go.sum", "go.work.sum"].contains(&name)
         && (is_id(value) || is_base64)
 }
 
