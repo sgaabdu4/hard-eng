@@ -2842,6 +2842,40 @@ fn a_failing_or_fixme_form_and_a_no_check_comment_in_any_letter_case_switch_off(
 }
 
 #[test]
+fn an_added_retry_of_a_failed_test_is_refused_in_each_kind_of_file() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-test-retries")?;
+    let put = |path: &str, body: &str| -> Result<(), Box<dyn Error>> {
+        let place = repo.root.join(path);
+        fs::create_dir_all(place.parent().ok_or("no folder")?)?;
+        Ok(fs::write(place, body)?)
+    };
+    let test = "import { expect, test } from \"bun:test\";\n\nlet runs = 0;\ntest(\n  \"a\",\n  () => {\n    runs += 1;\n    expect(runs).toBe(3);\n  },\n  { retry: 5 },\n);\n";
+    put("packages/shared/src/again.test.ts", test)?;
+    put(
+        "packages/shared/src/load.ts",
+        "export const load = { retry: 5 };\n",
+    )?;
+    put("playwright.config.ts", "export default { retries: 2 };\n")?;
+    put("app/dart_test.yaml", "retry: 3\n")?;
+    put(
+        "app/test/a_test.dart",
+        "void main() {\n  test('a', () {}, retry: 3);\n}\n",
+    )?;
+    let run = "jobs:\n  a:\n    steps:\n      - run: bun test --retry 3\n      - run: curl --retry 3 https://a.test\n";
+    put(".github/workflows/again.yml", run)?;
+    let wanted = [
+        ".github/workflows/again.yml:4",
+        "app/dart_test.yaml:1",
+        "app/test/a_test.dart:2",
+        "packages/shared/src/again.test.ts:10",
+        "playwright.config.ts:1",
+    ];
+    let wanted = wanted.map(|place| format!("{place} test-retry"));
+    assert_eq!(switched(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
 fn an_added_conflict_marker_blocks_but_not_in_a_fenced_block_or_a_fixture_folder()
 -> Result<(), Box<dyn Error>> {
     let repo = ready("check-conflict-markers")?;
