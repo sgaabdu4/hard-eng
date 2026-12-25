@@ -3291,3 +3291,182 @@ fn a_changed_screen_lands_only_after_a_look_with_no_open_point_or_a_yes()
     judged(&case)?.allows("Review: ");
     Ok(())
 }
+
+type Change = fn(&Repo) -> Result<(), Box<dyn Error>>;
+const PLAN: &str = "plan-missing: ";
+const MONEY: &str = "packages/shared/src/money.ts";
+
+/// A pull request with this change on a base that holds the first files too.
+fn asked(name: &str, first: Change, change: Change) -> Result<Case, Box<dyn Error>> {
+    let repo = repo(name, false)?;
+    first(&repo)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(
+        &repo.root,
+        &["commit", "-q", "--allow-empty", "-m", "first"],
+    )?;
+    let case = case_from(repo, "", change)?;
+    let base = &case.repo.base;
+    git(&case.repo.root, &["checkout", "-q", "--detach", base])?;
+    Ok(case)
+}
+
+fn more_code(repo: &Repo) -> Result<(), Box<dyn Error>> {
+    write_all(
+        repo,
+        &[
+            ("packages/shared/src/gone.ts", &"// line\n".repeat(60)),
+            ("packages/shared/src/gone.test.ts", "// a test\n"),
+            ("packages/shared/messages/en.json", "{ \"a\": \"b\" }\n"),
+        ],
+    )
+}
+
+#[test]
+fn a_big_change_with_no_plan_is_refused_and_says_what_makes_it_big() -> Result<(), Box<dyn Error>> {
+    let cases: [(&str, Change, &str); 6] = [
+        (
+            "new",
+            |repo| write_all(repo, &[("packages/shared/src/more.ts", "// more\n")]),
+            "it adds, deletes or renames packages/shared/src/more.ts",
+        ),
+        (
+            "long",
+            |repo| repo.append(MONEY, &"// more\n".repeat(21)),
+            "it changes 1 files and 21 lines",
+        ),
+        (
+            "settings",
+            |repo| repo.append("hard-eng.json", "\n"),
+            "it changes hard-eng.json",
+        ),
+        (
+            "test-line",
+            |repo| write_all(repo, &[("packages/shared/src/gone.test.ts", "// other\n")]),
+            "it removes a line of the test file",
+        ),
+        (
+            "moved",
+            |repo| {
+                let from = "packages/shared/src/gone.ts";
+                git(&repo.root, &["mv", from, "packages/shared/src/kept.ts"]).map(|_| ())
+            },
+            "it adds, deletes or renames",
+        ),
+        (
+            "removal-and-more",
+            |repo| {
+                fs::remove_file(repo.root.join("packages/shared/src/gone.ts"))?;
+                repo.append(MONEY, &"// more\n".repeat(21))
+            },
+            "it adds, deletes or renames",
+        ),
+    ];
+    for (name, change, why) in cases {
+        let case = asked(&format!("decide-no-plan-{name}"), more_code, change)?;
+        case.review("[]")?;
+        let answer = judged(&case)?;
+        let line = answer.line(PLAN)?;
+        assert!(line.contains(why), "{name}: {line}");
+        assert!(line.contains("`hard-eng read plan`"), "{line}");
+    }
+    Ok(())
+}
+
+#[test]
+fn usual_work_that_is_not_big_needs_no_plan() -> Result<(), Box<dyn Error>> {
+    let cases: [(&str, Change); 6] = [
+        ("tested", |repo| {
+            repo.append(MONEY, "// more\n")?;
+            let test = "// a line of a test\n".repeat(60);
+            write_all(
+                repo,
+                &[
+                    ("packages/shared/src/new.test.ts", &test),
+                    ("NOTES.md", &"words\n".repeat(60)),
+                ],
+            )
+        }),
+        ("versions", |repo| bump(repo, "", "1.4.6")),
+        ("removal", |repo| {
+            fs::remove_file(repo.root.join("packages/shared/src/gone.ts"))?;
+            fs::remove_file(repo.root.join("packages/shared/src/gone.test.ts"))?;
+            repo.append(MONEY, "// more\n")
+        }),
+        ("words", |repo| {
+            write_all(
+                repo,
+                &[("packages/shared/messages/en.json", "{ \"a\": \"c\" }\n")],
+            )
+        }),
+        ("switch", |repo| {
+            write_all(
+                repo,
+                &[
+                    (".he/hard-eng.lock", "hard-eng-lock 1\n"),
+                    ("packages/shared/src/more.ts", "// more\n"),
+                ],
+            )
+        }),
+        ("plan", |repo| {
+            let rule = json!({"kind": "rule", "rule": "fixed-waits-tests"});
+            write_all(
+                repo,
+                &[
+                    (CRITERIA, &criteria(&rule)),
+                    ("packages/shared/src/more.ts", "// more\n"),
+                ],
+            )
+        }),
+    ];
+    for (name, change) in cases {
+        let case = asked(&format!("decide-plan-free-{name}"), more_code, change)?;
+        let answer = judged(&case)?;
+        assert!(!answer.err.contains(PLAN), "{name}: {}", answer.err);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_release_of_landed_work_needs_no_plan_of_its_own() -> Result<(), Box<dyn Error>> {
+    let case = asked("decide-plan-release", more_code, |repo| {
+        write_all(repo, &[("packages/shared/src/more.ts", "// more\n")])
+    })?;
+    judged(&case)?.line(PLAN)?;
+    let root = &case.repo.root;
+    git(
+        root,
+        &["update-ref", "refs/remotes/origin/develop", &case.head],
+    )?;
+    git(
+        root,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/develop",
+        ],
+    )?;
+    let answer = judged(&case)?;
+    assert!(!answer.err.contains(PLAN), "{}", answer.err);
+    fs::write(root.join("packages/shared/src/late.ts"), "// late\n")?;
+    let case = case.with_commit(&["-m", "late"])?;
+    let answer = judged(&case)?;
+    let line = answer.line(PLAN)?;
+    assert!(line.contains("late.ts"), "{line}");
+    Ok(())
+}
+
+#[test]
+fn only_a_yes_of_the_person_for_this_tree_stands_in_for_a_plan() -> Result<(), Box<dyn Error>> {
+    let case = asked("decide-plan-person", more_code, |repo| {
+        write_all(repo, &[("packages/shared/src/more.ts", "// more\n")])
+    })?;
+    case.review("[]")?;
+    let yes = |act: &str, scope: &str| act_question(act, scope, "act", ["Yes", "No"]);
+    answered(&case, &yes("merge-without-review", &case.tree), "yes")?;
+    answered(&case, &yes("merge-without-plan", &case.repo.base), "yes")?;
+    judged(&case)?.line(PLAN)?;
+    answered(&case, &yes("merge-without-plan", &case.tree), "yes")?;
+    judged(&case)?.allows("Plan: none; the person said \"yes\" to merge-without-plan");
+    Ok(())
+}
