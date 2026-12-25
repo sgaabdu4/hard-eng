@@ -337,6 +337,8 @@ fn the_brief_leads_to_a_clean_head_and_a_new_commit_ends_it() -> Tested {
     assert!(brief.first().ends_with(&head));
     assert!(brief.out.contains("\n+first\n"), "{brief:?}");
     assert!(brief.out.contains("\nChanged files:\n  a.txt\n"));
+    let sandbox = "When Git cannot run in your session, as inside another sandbox, say so, and give no reply in this form.";
+    assert!(brief.out.contains(sandbox), "{brief:?}");
     let command = "`hard-eng review --base main --reply <file>`";
     let last = brief.out.lines().next_back().unwrap_or_default();
     assert!(last.contains(command), "{last}");
