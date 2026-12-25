@@ -4,12 +4,13 @@ use crate::evals_run;
 use crate::git::{self, Edit};
 use crate::install::{self, pin::LOCK};
 use crate::old;
+use crate::origin;
 use crate::plan_run;
 use crate::review_run::written_by_install;
 use crate::small_change::{self, small_beside_tests};
 use crate::stored_proof;
 use crate::version_only::{self, Answer};
-use crate::work::CheckError;
+use crate::work::{CheckError, Summary};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -23,9 +24,23 @@ pub(crate) fn told(why: &str, next: &str) -> String {
     )
 }
 
-/// The refusal of a run of the host for a request that is not merged. The merge button of the host asks only its
-/// own runs, so `decide` alone does not stop it.
-pub(crate) fn refused_on_host(root: &Path, base: &str) -> Result<Option<String>, CheckError> {
+/// Adds the refusal to a run of the host for a request that is not merged, also when it already failed. The merge
+/// button of the host asks only its own runs, so `decide` alone does not stop it.
+pub(crate) fn with_refusal(
+    mut summary: Summary,
+    root: &Path,
+    base: &str,
+) -> Result<Summary, CheckError> {
+    if origin::judges_request(&origin::current()?)
+        && let Some(line) = refused_on_host(root, base)?
+    {
+        summary.passed = false;
+        summary.lines.insert(0, line);
+    }
+    Ok(summary)
+}
+
+fn refused_on_host(root: &Path, base: &str) -> Result<Option<String>, CheckError> {
     let head = git::resolve(root, "HEAD")?;
     let Ok(start) = git::merge_base(root, base, &head) else {
         return Ok(None);
