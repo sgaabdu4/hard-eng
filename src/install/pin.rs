@@ -22,6 +22,11 @@ const WORKFLOW_TEXT: &str = include_str!("../../text/ci.yml");
 const PACKAGES: &str = r#"      - name: Install the project's locked packages without lifecycle scripts
         run: '"$(.he/hard-eng tools path bun)" install --frozen-lockfile --ignore-scripts'
 "#;
+const SCRIPTS: &str = r#"      - name: Run the build and the browser tests of the project
+        env:
+          COMMAND: ${{ github.job }}
+@VARIABLES@        run: test "$COMMAND" != check || .he/hard-eng scripts --base "$BASE_SHA"
+"#;
 const UV: &str = "0.11.32";
 const BUN_ON_PATH: &str = r#"PATH="$(dirname "$(.he/hard-eng tools path bun)"):$PATH""#;
 const HOSTED: &str = "linux-x64";
@@ -352,7 +357,12 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
             lines.into_iter(),
         ));
     }
-    files.push(owned_workflow(root, &base, &steps)?);
+    let scripts = if is_there("package.json") {
+        SCRIPTS.replace("@VARIABLES@", &passed_on(&variables))
+    } else {
+        String::new()
+    };
+    files.push(owned_workflow(root, &base, &steps, &scripts)?);
     Ok((files, None))
 }
 
@@ -369,10 +379,7 @@ pub(super) fn step(name: &str, lines: impl Iterator<Item = String>) -> String {
 /// A step that gets these repository variables in its environment.
 fn step_with(name: &str, variables: &[String], lines: impl Iterator<Item = String>) -> String {
     let lines = lines.map(|line| format!("          {line}\n"));
-    let mut env: String = variables
-        .iter()
-        .map(|name| format!("          {name}: ${{{{ vars.{name} }}}}\n"))
-        .collect();
+    let mut env = passed_on(variables);
     if !env.is_empty() {
         env.insert_str(0, "        env:\n");
     }
@@ -382,14 +389,27 @@ fn step_with(name: &str, variables: &[String], lines: impl Iterator<Item = Strin
     )
 }
 
-fn owned_workflow(root: &Path, base: &str, steps: &str) -> Result<Target, InstallError> {
+fn passed_on(variables: &[String]) -> String {
+    variables
+        .iter()
+        .map(|name| format!("          {name}: ${{{{ vars.{name} }}}}\n"))
+        .collect()
+}
+
+fn owned_workflow(
+    root: &Path,
+    base: &str,
+    steps: &str,
+    scripts: &str,
+) -> Result<Target, InstallError> {
     let folders = [".github", ".github/workflows"];
     for folder in folders {
         refuse_no_folder(root, folder)?;
     }
     let body = WORKFLOW_TEXT
         .replace("@BASE@", &serde_json::Value::from(base).to_string())
-        .replace("@PACKAGES@", steps);
+        .replace("@PACKAGES@", steps)
+        .replace("@SCRIPTS@", scripts);
     let first_line = stamp(&body);
     let text = format!("{first_line}\n{body}");
     let path = root.join(WORKFLOW);

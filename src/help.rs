@@ -21,6 +21,10 @@ const GROUPS: [(&str, &[(&str, &str)]); 5] = [
                 "plants small faults and names each that no test finds",
             ),
             (
+                "scripts",
+                "runs the build and the browser tests of the project",
+            ),
+            (
                 "review",
                 "a brief for a separate reviewer, and the answer to it",
             ),
