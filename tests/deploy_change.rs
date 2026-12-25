@@ -1,6 +1,8 @@
+mod deployed;
 mod scratch;
 mod ws;
 
+use deployed::ready_to_deploy as ready;
 use hard_eng::record::Outcome;
 use std::error::Error;
 use std::fs;
@@ -22,21 +24,6 @@ fn put(repo: &Repo, path: &str, body: &str) -> Fine {
     }
     fs::write(file, body)?;
     Ok(())
-}
-
-/// A project with the settings of its environments, so that only the way to deploy is judged.
-fn ready(name: &str) -> Result<Repo, Box<dyn Error>> {
-    let mut repo = ws::ready(name)?;
-    for (at, name) in ["staging", "production"].into_iter().enumerate() {
-        let text = format!(
-            "{{\"sentry\": {{\"dsn\": \"https://abc@o1.ingest.sentry.io/{at}\", \"environment\": \"{name}\"}}}}\n"
-        );
-        put(&repo, &format!("environments/{name}.json"), &text)?;
-    }
-    let local = "{\"sentry\": {\"dsn\": null, \"environment\": \"local\"}}\n";
-    put(&repo, "environments/local.json", local)?;
-    commit(&mut repo)?;
-    Ok(repo)
 }
 
 fn commit(repo: &mut Repo) -> Fine {

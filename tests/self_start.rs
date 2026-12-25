@@ -1,10 +1,12 @@
+mod deployed;
 mod scratch;
 mod ws;
 
+use deployed::ready_to_deploy as ready;
 use hard_eng::record::Outcome;
 use std::error::Error;
 use std::fs;
-use ws::{Repo, git, ready, text};
+use ws::{Repo, git, text};
 
 type Fine = Result<(), Box<dyn Error>>;
 

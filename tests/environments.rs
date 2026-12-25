@@ -1,12 +1,10 @@
+mod bare;
 mod command;
 mod scratch;
 
-use scratch::scratch;
+use bare::{Project, Tested};
 use std::error::Error;
 use std::fs;
-use std::path::{Path, PathBuf};
-
-type Tested = Result<(), Box<dyn Error>>;
 
 const LOCAL: &str = "environments/local.json";
 const STAGING: &str = "environments/staging.json";
@@ -22,108 +20,34 @@ const GOOD: [(&str, &str); 3] = [
     (LIVE, LIVE_TEXT),
 ];
 
-struct Project {
-    root: PathBuf,
-    records: PathBuf,
-    base: String,
+/// The findings of these rules as `file rule`, and the lines of the job.
+fn judged(project: &Project) -> Result<(Vec<String>, String), Box<dyn Error>> {
+    let said = project.check()?;
+    let is_own = |rule: &str| rule.starts_with("settings-") || rule == "error-tracker";
+    let found = said
+        .lines()
+        .filter_map(|line| line.strip_suffix(" (own-rules)"))
+        .filter_map(|line| line.split_once(": ")?.0.split_once(":1 "))
+        .filter(|(_, rule)| is_own(rule))
+        .map(|(file, rule)| format!("{file} {rule}"))
+        .collect();
+    let notes: Vec<&str> = said
+        .lines()
+        .filter(|line| line.starts_with("own-rules: "))
+        .collect();
+    Ok((found, notes.join("\n")))
 }
 
-fn git(dir: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
-    let out = hard_eng::work::tool_command(Path::new("git"), dir)
-        .args(["-c", "user.name=fixture"])
-        .args(["-c", "user.email=fixture@example.invalid"])
-        .args(args)
-        .output()?;
-    if !out.status.success() {
-        return Err(format!("git {args:?}: {}", out.stderr.escape_ascii()).into());
+/// Writes one file on the good base, and compares what the job says about it.
+fn says(project: &Project, path: &str, text: &str, wanted: &[&str], words: &[&str]) -> Tested {
+    project.clean()?;
+    project.write(path, text)?;
+    let (found, notes) = judged(project)?;
+    assert_eq!(found, wanted, "{path} {text}\n{notes}");
+    for word in words {
+        assert!(notes.contains(word), "{path} {text}\n{word}\n{notes}");
     }
-    Ok(String::from_utf8(out.stdout)?.trim().to_owned())
-}
-
-impl Project {
-    /// The files are on the base branch.
-    fn new(name: &str, files: &[(&str, &str)]) -> Result<Project, Box<dyn Error>> {
-        let top = scratch(name)?;
-        let mut project = Project {
-            root: top.join("repo"),
-            records: top.join("records"),
-            base: String::new(),
-        };
-        fs::create_dir_all(&project.root)?;
-        git(&project.root, &["init", "-q"])?;
-        project.write("README.md", "A project.\n")?;
-        for (path, text) in files {
-            project.write(path, text)?;
-        }
-        project.commit()?;
-        Ok(project)
-    }
-
-    fn commit(&mut self) -> Tested {
-        git(&self.root, &["add", "-A"])?;
-        git(&self.root, &["commit", "-q", "-m", "base"])?;
-        self.base = git(&self.root, &["rev-parse", "HEAD"])?;
-        Ok(())
-    }
-
-    /// Back to the base.
-    fn clean(&self) -> Tested {
-        git(&self.root, &["reset", "-q", "--hard", &self.base])?;
-        git(&self.root, &["clean", "-qfd"])?;
-        Ok(())
-    }
-
-    fn write(&self, path: &str, text: &str) -> Tested {
-        let file = self.root.join(path);
-        fs::create_dir_all(file.parent().ok_or("no folder")?)?;
-        fs::write(file, text)?;
-        Ok(())
-    }
-
-    fn check(&self) -> Result<String, Box<dyn Error>> {
-        if self.records.exists() {
-            fs::remove_dir_all(&self.records)?;
-        }
-        let out = command::program()?
-            .args(["check", "--base", &self.base, "--records"])
-            .arg(&self.records)
-            .current_dir(&self.root)
-            .output()?;
-        let mut said = String::from_utf8(out.stdout)?;
-        said.push_str(&String::from_utf8(out.stderr)?);
-        assert!(self.records.exists(), "check judged nothing:\n{said}");
-        Ok(said)
-    }
-
-    /// The findings of these rules as `file rule`, and the lines of the job.
-    fn found(&self) -> Result<(Vec<String>, String), Box<dyn Error>> {
-        let said = self.check()?;
-        let is_own = |rule: &str| rule.starts_with("settings-") || rule == "error-tracker";
-        let found = said
-            .lines()
-            .filter_map(|line| line.strip_suffix(" (own-rules)"))
-            .filter_map(|line| line.split_once(": ")?.0.split_once(":1 "))
-            .filter(|(_, rule)| is_own(rule))
-            .map(|(file, rule)| format!("{file} {rule}"))
-            .collect();
-        let notes: Vec<&str> = said
-            .lines()
-            .filter(|line| line.starts_with("own-rules: "))
-            .collect();
-        Ok((found, notes.join("\n")))
-    }
-
-    /// Writes one file on the good base, and compares what the job says about it.
-    fn says(&self, path: &str, text: &str, wanted: &[&str], words: &[&str]) -> Tested {
-        self.clean()?;
-        self.write(path, text)?;
-        let (found, notes) = self.found()?;
-        assert_eq!(found, wanted, "{path} {text}\n{notes}");
-        for word in words {
-            assert!(notes.contains(word), "{path} {text}\n{word}\n{notes}");
-        }
-        Ok(())
-    }
+    Ok(())
 }
 
 #[test]
@@ -133,19 +57,23 @@ fn a_setting_that_was_forgotten_for_live_stops_the_change() -> Tested {
         r#""zoom": 3"#,
         r#""zoom": 3, "tiles": {"kind": "hidden-word-1", "size": 9}"#,
     );
-    project.says(
+    says(
+        &project,
         STAGING,
         &more,
         &[
             "environments/local.json settings-missing",
             "environments/production.json settings-missing",
         ],
-        &["own-rules: environments/production.json: lacks a setting that another environment has: map.tiles.kind, map.tiles.size"],
+        &[
+            "own-rules: environments/production.json: lacks a setting that another environment has: map.tiles.kind, map.tiles.size",
+        ],
     )?;
-    assert!(!project.found()?.1.contains("hidden-word-1"));
-    project.says(STAGING, &format!("{STAGING_TEXT}\n"), &[], &[])?;
+    assert!(!judged(&project)?.1.contains("hidden-word-1"));
+    says(&project, STAGING, &format!("{STAGING_TEXT}\n"), &[], &[])?;
     let odd = STAGING_TEXT.replace(r#""zoom": 3"#, r#""zoom": "3""#);
-    project.says(
+    says(
+        &project,
         STAGING,
         &odd,
         &["environments/production.json settings-type"],
@@ -162,12 +90,13 @@ fn an_old_gap_stops_nothing_and_a_new_one_beside_it_does() -> Tested {
     )?;
     let (kept, notes) = {
         project.write(STAGING, &format!("{STAGING_TEXT}\n"))?;
-        project.found()?
+        judged(&project)?
     };
     assert!(kept.is_empty(), "{kept:?}\n{notes}");
     assert!(notes.contains("old finding"), "{notes}");
     let more = STAGING_TEXT.replace(r#""zoom": 3"#, r#""zoom": 3, "tiles": true"#);
-    project.says(
+    says(
+        &project,
         STAGING,
         &more,
         &[
@@ -183,16 +112,18 @@ fn each_hosted_environment_needs_its_error_tracker() -> Tested {
     let project = Project::new("settings-tracker", &GOOD)?;
     let empty = LIVE_TEXT.replace(r#""https://abc456@o1.ingest.sentry.io/12""#, "\"off\"");
     let tracker = "environments/production.json error-tracker";
-    project.says(
+    says(
+        &project,
         LIVE,
         &empty,
         &[tracker],
         &["`environment` set to \"production\" beside it: sentry.dsn"],
     )?;
     let named = LIVE_TEXT.replace(r#""environment": "production""#, r#""environment": "live""#);
-    project.says(LIVE, &named, &[tracker], &["sentry.dsn"])?;
+    says(&project, LIVE, &named, &[tracker], &["sentry.dsn"])?;
     let slash = LIVE_TEXT.replace("sentry.io/12", "sentry.io/12/");
-    project.says(
+    says(
+        &project,
         LIVE,
         &slash,
         &[tracker],
@@ -200,7 +131,13 @@ fn each_hosted_environment_needs_its_error_tracker() -> Tested {
     )?;
     let sends = LOCAL_TEXT.replace("null", r#""https://abc@o1.ingest.sentry.io/9""#);
     let local = "environments/local.json error-tracker";
-    project.says(LOCAL, &sends, &[local], &["sends no errors: sentry.dsn"])
+    says(
+        &project,
+        LOCAL,
+        &sends,
+        &[local],
+        &["sends no errors: sentry.dsn"],
+    )
 }
 
 #[test]
@@ -212,7 +149,7 @@ fn a_project_that_deploys_needs_the_settings_and_the_error_tracker() -> Tested {
         "environments/production.json settings-file",
     ];
     let words = ["the job `ship` deploys to production, so environments/production.json needs"];
-    project.says(DEPLOY, DEPLOYS, &all, &words)?;
+    says(&project, DEPLOY, DEPLOYS, &all, &words)?;
     let named = DEPLOYS.replace(
         "environment: production",
         "environment:\n      name: ${{ github.ref == 'refs/heads/production' && 'staging' || 'preview' }}",
@@ -220,7 +157,7 @@ fn a_project_that_deploys_needs_the_settings_and_the_error_tracker() -> Tested {
     let (found, notes) = {
         project.clean()?;
         project.write(DEPLOY, &named)?;
-        project.found()?
+        judged(&project)?
     };
     assert!(notes.contains("deploys to staging"), "{notes}");
     assert!(
@@ -230,14 +167,16 @@ fn a_project_that_deploys_needs_the_settings_and_the_error_tracker() -> Tested {
     let notary = DEPLOYS
         .replace("    environment: production\n", "")
         .replace("./deploy.sh", "xcrun notarytool submit a.dmg --wait");
-    project.says(DEPLOY, &notary, &all, &words)?;
-    project.says(
+    says(&project, DEPLOY, &notary, &all, &words)?;
+    says(
+        &project,
         DEPLOY,
         &DEPLOYS.replace("environment: production", "environment: preview"),
         &[],
         &[],
     )?;
-    project.says(
+    says(
+        &project,
         "wrangler.toml",
         "name = \"a\"\n",
         &[
@@ -247,12 +186,24 @@ fn a_project_that_deploys_needs_the_settings_and_the_error_tracker() -> Tested {
         ],
         &[],
     )?;
-    project.says("tests/app/wrangler.toml", "name = \"a\"\n", &[], &[])?;
-    project.says("appwrite.config.json", "{\"projectId\": \"a\"}\n", &[], &[])?;
+    says(
+        &project,
+        "tests/app/wrangler.toml",
+        "name = \"a\"\n",
+        &[],
+        &[],
+    )?;
+    says(
+        &project,
+        "appwrite.config.json",
+        "{\"projectId\": \"a\"}\n",
+        &[],
+        &[],
+    )?;
     let gitlab = "stages: [ship]\nship:\n  stage: ship\n  environment: {name: production}\n  script: [./deploy.sh]\n";
     project.clean()?;
     project.write(".gitlab-ci.yml", gitlab)?;
-    let (_, notes) = project.found()?;
+    let (_, notes) = judged(&project)?;
     assert!(
         notes.contains(".gitlab-ci.yml: the job `ship` deploys to production"),
         "{notes}"
@@ -263,7 +214,8 @@ fn a_project_that_deploys_needs_the_settings_and_the_error_tracker() -> Tested {
 #[test]
 fn a_deploy_that_the_base_has_stops_no_change() -> Tested {
     let project = Project::new("settings-deploy-old", &[(DEPLOY, DEPLOYS)])?;
-    project.says(
+    says(
+        &project,
         DEPLOY,
         &DEPLOYS.replace("minutes: 5", "minutes: 6"),
         &[],
@@ -279,13 +231,14 @@ fn production_shares_no_place_with_another_environment() -> Tested {
         "https://app.example.com",
         "https://STAGING.example.com:443/",
     );
-    project.says(
+    says(
+        &project,
         LIVE,
         &url,
         &[shared],
         &["production.json: has one value with environments/staging.json: apiUrl"],
     )?;
-    assert!(!project.found()?.1.contains("staging.example.com"));
+    assert!(!judged(&project)?.1.contains("staging.example.com"));
     for (live, staging, local, is_shared) in [
         (
             r#""a": "https://x.supabase.co""#,
@@ -332,7 +285,7 @@ fn production_shares_no_place_with_another_environment() -> Tested {
         ] {
             project.write(path, &text.replacen('{', &format!("{{{more}, "), 1))?;
         }
-        let (found, notes) = project.found()?;
+        let (found, notes) = judged(&project)?;
         assert_eq!(
             found.iter().any(|one| one == shared),
             is_shared,
@@ -386,7 +339,7 @@ fn a_hosted_value_can_work_and_is_no_secret() -> Tested {
                 &base.replacen('{', &format!("{{\"{name}\": \"{more}\", "), 1),
             )?;
         }
-        let (found, notes) = project.found()?;
+        let (found, notes) = judged(&project)?;
         let live: Vec<&str> = found
             .iter()
             .filter_map(|one| one.strip_prefix("environments/production.json "))
@@ -420,28 +373,28 @@ fn the_folder_holds_one_plain_file_for_each_environment() -> Tested {
         (".env.staging", "A=1\n", "beside environments/"),
         ("app/.env.local", "A=1\n", "the settings of one machine"),
     ] {
-        project.says(path, text, &[&one(path)], &[words])?;
+        says(&project, path, text, &[&one(path)], &[words])?;
     }
     for path in [
         "environments/schema.json",
         "environments/a.schema.json",
         ".env.example",
     ] {
-        project.says(path, "{}\n", &[], &[])?;
+        says(&project, path, "{}\n", &[], &[])?;
     }
     project.clean()?;
     fs::remove_file(project.root.join(LIVE))?;
-    let (found, notes) = project.found()?;
+    let (found, notes) = judged(&project)?;
     assert_eq!(found, [one(LIVE)], "{notes}");
     assert!(notes.contains("`environments` of hard-eng.json"), "{notes}");
     project.write(
         "hard-eng.json",
         "{\"schema_version\": 1, \"environments\": [\"local\", \"staging\"]}\n",
     )?;
-    let (found, notes) = project.found()?;
+    let (found, notes) = judged(&project)?;
     assert!(found.is_empty(), "{notes}");
     project.write(LIVE, LIVE_TEXT)?;
-    let (found, notes) = project.found()?;
+    let (found, notes) = judged(&project)?;
     assert_eq!(found, [one(LIVE)], "{notes}");
     assert!(notes.contains("is not in the list"), "{notes}");
     Ok(())
@@ -454,6 +407,6 @@ fn a_folder_of_another_tool_is_left_alone() -> Tested {
         "settings-other",
         &[("environments/live/main.tf", "a = 1\n")],
     )?;
-    project.says("environments/live/main.tf", "a = 2\n", &[], &[])?;
-    project.says(".env.staging", "A=1\n", &[], &[])
+    says(&project, "environments/live/main.tf", "a = 2\n", &[], &[])?;
+    says(&project, ".env.staging", "A=1\n", &[], &[])
 }
