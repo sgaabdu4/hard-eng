@@ -330,10 +330,14 @@ pub(crate) fn makes_a_machine(path: &str) -> bool {
 pub(crate) fn is_of_a_container(path: &str, text: &[u8]) -> bool {
     let path = path.to_lowercase();
     let name = path.rsplit('/').next().unwrap_or_default();
-    let starts = |line: &[u8], word: &str| line.starts_with(word.as_bytes());
-    let has = |word: &str| {
+    let values = |name: &'static str| {
         text.split(|byte| *byte == b'\n')
-            .any(|line| starts(line, word))
+            .filter_map(move |line| line.strip_prefix(name.as_bytes()))
+    };
+    let is_config = |kind: &[u8]| {
+        let word = kind.split(|byte| *byte == b'#').next().unwrap_or_default();
+        let signs = word.iter().filter(|byte| !b" \t\r\"'".contains(byte));
+        signs.eq(b"Config")
     };
     let is_yaml = name.ends_with(".yml") || name.ends_with(".yaml");
     name == ".devcontainer.json"
@@ -341,7 +345,10 @@ pub(crate) fn is_of_a_container(path: &str, text: &[u8]) -> bool {
             .strip_suffix(".sh")
             .unwrap_or(name)
             .ends_with("entrypoint")
-        || is_yaml && has("apiVersion:") && has("kind:") && !has("kind: Config")
+        || is_yaml
+            && values("apiVersion:").next().is_some()
+            && values("kind:").next().is_some()
+            && !values("kind:").any(is_config)
 }
 
 fn word(text: &str) -> &str {
