@@ -2274,6 +2274,70 @@ fn a_base_branch_that_only_the_pushed_commits_name_changes_nothing() -> Fine {
     Ok(())
 }
 
+/// The move of a project from the older version, before any branch of `origin` holds `hard-eng.json`.
+/// `landed`: the base branch in the older settings on `main`.
+fn first_push_of_a_move(name: &str, landed: Option<&str>) -> Result<Project, Box<dyn Error>> {
+    let mut project = plain(name)?;
+    project.compiled_rules()?;
+    git(
+        &project.root,
+        &["rm", "-q", "--ignore-unmatch", "hard-eng.json"],
+    )?;
+    if let Some(base) = landed {
+        project.commit("hard-eng.gates.json", &older_settings(base))?;
+    }
+    project.publish_main()?;
+    git(&project.root, &["switch", "-q", "-c", "develop", "main"])?;
+    project.commit("src/key.py", PLANTED)?;
+    git(&project.root, &["push", "-q", "origin", "develop"])?;
+    git(&project.root, &["switch", "-q", "-C", "feature"])?;
+    Ok(project)
+}
+
+fn older_settings(base: &str) -> String {
+    format!("{{\"shipping\": {{\"base\": \"{base}\"}}}}\n")
+}
+
+fn named_by_the_move(base: &str) -> String {
+    format!("{{\"schema_version\": 1, \"base_branch\": \"{base}\", \"deploy_units\": []}}\n")
+}
+
+#[test]
+fn the_first_push_of_a_move_is_judged_against_the_base_of_the_landed_older_settings() -> Fine {
+    let project = first_push_of_a_move("push-move-landed", Some("develop"))?;
+    git(&project.root, &["rm", "-q", "hard-eng.gates.json"])?;
+    project.commit("hard-eng.json", &named_by_the_move("develop"))?;
+    let develop = git(&project.root, &["rev-parse", "origin/develop"])?;
+    let step = format!("hard-eng check --base {develop}");
+    has(&project.push("feature")?, false, &[&step]);
+    let out = project.push("proto/x")?;
+    has(&out, true, &[]);
+    has(&project.push("develop")?, false, &["develop: refused"]);
+    Ok(())
+}
+
+#[test]
+fn older_settings_that_the_pushed_commits_alone_hold_or_change_are_no_base() -> Fine {
+    for (name, landed, pushed) in [
+        ("push-move-claimed", None, "develop"),
+        ("push-move-changed", Some("main"), "develop"),
+        ("push-move-proto", Some("proto/y"), "proto/y"),
+    ] {
+        let project = first_push_of_a_move(name, landed)?;
+        git(&project.root, &["push", "-q", "origin", "develop:proto/y"])?;
+        if landed != Some(pushed) {
+            project.commit("hard-eng.gates.json", &older_settings(pushed))?;
+        }
+        project.commit("hard-eng.json", &named_by_the_move(pushed))?;
+        has(&project.push("proto/x")?, false, &["src/key.py:1"]);
+    }
+    let project = first_push_of_a_move("push-move-other", Some("develop"))?;
+    git(&project.root, &["push", "-q", "origin", "develop:trunk"])?;
+    project.commit("hard-eng.json", &named_by_the_move("trunk"))?;
+    has(&project.push("proto/x")?, false, &["src/key.py:1"]);
+    Ok(())
+}
+
 /// A filter in the settings of the person, where `git lfs install` writes it. It stores `stored` for
 /// `logo.png`, whatever the file on the disk holds. Gives the settings file.
 fn filtered_change(name: &str, stored: &str) -> Result<(Project, PathBuf), Box<dyn Error>> {
