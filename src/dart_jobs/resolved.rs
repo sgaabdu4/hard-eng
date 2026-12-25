@@ -46,7 +46,12 @@ fn refusal(sdk: &Sdk, dir: &Path) -> Result<Option<String>, CheckError> {
     }
     let said = crate::check::escaped_output(&done.stderr);
     let lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
-    Ok(Some(lines.take(HEAD).collect::<Vec<_>>().join(" ")))
+    let why = lines.take(HEAD).collect::<Vec<_>>().join(" ");
+    Ok(Some(if why.is_empty() {
+        "dart pub get names no reason.".to_owned()
+    } else {
+        why
+    }))
 }
 
 impl Scope {
