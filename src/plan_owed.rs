@@ -1,0 +1,141 @@
+//! A big change lands with a plan: a criteria file that the change adds or edits.
+
+use crate::evals_run;
+use crate::git::{self, Edit};
+use crate::install::{self, pin::LOCK};
+use crate::old;
+use crate::plan_run;
+use crate::review_run::written_by_install;
+use crate::small_change::{self, Parts, small_beside_tests};
+use crate::stored_proof;
+use crate::version_only::{self, Answer};
+use crate::work::CheckError;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// What an agent does about it.
+pub(crate) const NEXT: &str =
+    "run `hard-eng read plan`, and commit the criteria file that it describes with the change.";
+
+/// What makes the change from `start` to `head` need a plan that it does not have, or none.
+/// `edits` are those of the whole repository, because one plan can cover two projects of it.
+pub(crate) fn missing(
+    root: &Path,
+    (start, head): (&str, &str),
+    edits: Vec<Edit>,
+) -> Result<Option<String>, CheckError> {
+    let parts = small_change::parts(root, head, &edits)?;
+    if small_beside_tests(&edits, &parts).is_ok() {
+        return Ok(None);
+    }
+    let top = git::repository(root)?;
+    let Some(edits) = beside_plans(&top, start, head, edits)? else {
+        return Ok(None);
+    };
+    let place = format!("{}{LOCK}", git::prefix(root)?);
+    let is_pinned = |commit| git::file_at(&top, commit, &place).map(|lock| lock.is_some());
+    let is_first_version = is_pinned(head)? && !is_pinned(start)?;
+    if is_first_version {
+        return Ok(None);
+    }
+    let edits = not_landed(root, start, head, edits)?;
+    let edits = not_written(root, &top, (start, head), edits)?;
+    let Err(why) = small_beside_tests(&edits, &parts) else {
+        return Ok(None);
+    };
+    if is_removal(&edits, &parts) {
+        return Ok(None);
+    }
+    let moves = version_only::between(root, edits, start, head)?;
+    Ok((!matches!(moves, Answer::Yes(_))).then_some(why))
+}
+
+/// The edits beside those of landed criteria files and of the results of evals, or none for a change with a
+/// criteria file of its own. White space alone makes no plan.
+fn beside_plans(
+    top: &Path,
+    start: &str,
+    head: &str,
+    edits: Vec<Edit>,
+) -> Result<Option<Vec<Edit>>, CheckError> {
+    let names: Vec<String> = edits
+        .iter()
+        .filter(|edit| edit.path.ends_with(".json"))
+        .filter_map(|edit| git::name_of(&edit.path))
+        .collect();
+    let read = |commit| -> Result<BTreeMap<String, Vec<u8>>, CheckError> {
+        let texts = git::texts_at(top, commit, &names)?;
+        let is_plan = |(name, body): &(String, Vec<u8>)| stored_proof::is_criteria(name, body);
+        Ok(texts.into_iter().filter(is_plan).collect())
+    };
+    let (before, after) = (read(start)?, read(head)?);
+    let is_new = |(name, body): (&String, &Vec<u8>)| {
+        let same = |before: &Vec<u8>| stored_proof::says_the_same(before, body);
+        !before.get(name).is_some_and(same)
+    };
+    if after.iter().any(is_new) {
+        return Ok(None);
+    }
+    let is_left_out = |edit: &Edit| {
+        let is_plan = git::name_of(&edit.path)
+            .is_some_and(|name| before.contains_key(&name) || after.contains_key(&name));
+        is_plan || evals_run::is_record(&edit.path)
+    };
+    Ok(Some(
+        edits
+            .into_iter()
+            .filter(|edit| !is_left_out(edit))
+            .collect(),
+    ))
+}
+
+/// The edits beside those that landed on another branch, which had a request of their own.
+/// A file that differs from what landed counts with the lines that differ from it.
+fn not_landed(
+    root: &Path,
+    start: &str,
+    head: &str,
+    mut edits: Vec<Edit>,
+) -> Result<Vec<Edit>, CheckError> {
+    for landed in plan_run::landed_elsewhere(root, start, head)? {
+        let changed: BTreeSet<String> = edits.into_iter().map(|edit| edit.path).collect();
+        edits = git::edits_between(root, &landed, head)?;
+        edits.retain(|edit| changed.contains(&edit.path));
+    }
+    Ok(edits)
+}
+
+/// The edits beside those that a new version of this program writes.
+fn not_written(
+    root: &Path,
+    top: &Path,
+    commits: (&str, &str),
+    mut edits: Vec<Edit>,
+) -> Result<Vec<Edit>, CheckError> {
+    let folder = git::prefix(root)?;
+    let written = written_by_install(top, root, commits)?;
+    edits.retain(|edit| {
+        let name = edit.path.strip_prefix(&folder);
+        let is_own = |name: &str| name == old::FILE || install::is_of_pin(name);
+        !written.contains(&edit.path) && !name.is_some_and(is_own)
+    });
+    Ok(edits)
+}
+
+/// Code that goes with its tests, with the few lines that named it.
+fn is_removal(edits: &[Edit], parts: &Parts) -> bool {
+    let mut lines = (0, 0);
+    let mut has_code = false;
+    for edit in edits {
+        let Some((added, removed)) = edit.lines else {
+            return false;
+        };
+        let is_test = small_change::is_test(&edit.path);
+        if !edit.is_plain || small_change::is_guarded(edit, parts) || !edit.is_edit && added > 0 {
+            return false;
+        }
+        has_code |= !is_test && removed > 0;
+        lines = (lines.0 + added, lines.1 + removed);
+    }
+    has_code && lines.0 <= small_change::MOST_LINES && lines.0 < lines.1
+}

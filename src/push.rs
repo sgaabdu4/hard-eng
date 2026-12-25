@@ -1,7 +1,7 @@
 //! What the pre-push hook of Git runs. No test, lint or install starts here: each pushed branch is
 //! judged from the records of `check` and `verify` with a secret scan of its history, or by the scan alone.
 
-use crate::git::{self, Added, AddedLine, MergeBaseError, TreeHasher, shell_word};
+use crate::git::{self, Added, AddedLine, Edit, MergeBaseError, TreeHasher, shell_word};
 use crate::jobs::{self, Expected};
 use crate::private::PrivateFolder;
 use crate::project::Project;
@@ -11,7 +11,9 @@ use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
 use crate::tools::{self, sha256_hex};
 use crate::work::{self, CheckError, Summary, io};
-use crate::{cli, forms, hook, owed, plain, project, secrets, signed, stored_proof};
+use crate::{
+    cli, forms, hook, owed, plain, plan_owed, project, secrets, signed, stored_proof,
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -469,9 +471,16 @@ impl Push<'_> {
             return self.scanned(branch, &base, &commit, words);
         }
         let mut told = self.stored(branch, &base, &commit)?;
-        let owed = self
-            .bases(&base)
-            .and_then(|bases| stored_proof::owed_at_push(&self.full, &bases, &commit));
+        let bases = self.bases(&base);
+        match bases
+            .as_ref()
+            .map(|bases| self.plan_owed(bases, &commit, (&base.id, edits)))
+        {
+            Ok(Ok(line)) => told.lines.extend(line),
+            Ok(Err(error)) => told.lines.push(format!("no plan is looked for: {error}")),
+            Err(_) => {}
+        }
+        let owed = bases.and_then(|bases| stored_proof::owed_at_push(&self.full, &bases, &commit));
         match owed {
             Ok(lines) => told.lines.extend(lines),
             Err(error) => told.lines.push(format!(
@@ -502,6 +511,35 @@ impl Push<'_> {
         let mut seen = BTreeSet::new();
         found.retain(|one| seen.insert(one.clone()));
         Ok(found)
+    }
+
+    /// A pull request can be compared with each of these, so a plan is asked for only where each one asks.
+    fn plan_owed(
+        &self,
+        bases: &[String],
+        head: &str,
+        (from, edits): (&str, Vec<Edit>),
+    ) -> Result<Option<String>, CheckError> {
+        let Some(why) = plan_owed::missing(&self.full, (from, head), edits)? else {
+            return Ok(None);
+        };
+        let mut seen = BTreeSet::from([from.to_owned()]);
+        for base in bases {
+            let Ok(start) = git::merge_base(&self.full, base, head) else {
+                continue;
+            };
+            if !seen.insert(start.clone()) {
+                continue;
+            }
+            let edits = git::edits_between(&self.full, &start, head)?;
+            if plan_owed::missing(&self.full, (&start, head), edits)?.is_none() {
+                return Ok(None);
+            }
+        }
+        Ok(Some(format!(
+            "no plan yet: the change is big, because {why}. A merge needs a criteria file. Next step: {}",
+            plan_owed::NEXT
+        )))
     }
 
     fn too_long(

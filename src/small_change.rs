@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 const MOST_FILES: usize = 3;
-const MOST_LINES: usize = 20;
+pub(crate) const MOST_LINES: usize = 20;
 /// A file of another kind, such as settings, a lock file or a script, always gets a review.
 const SOURCES: &str = "c cc cjs cpp cs css dart go h html java js jsx kt less md mjs php py rb rs scss \
     svelte swift ts tsx vue";
@@ -18,6 +18,10 @@ const NAMED_AFTER: [&str; 2] = ["@", "mdc:"];
 /// A link can point below itself. Linux follows as many links of one name.
 const LINK_STEPS: usize = 40;
 const INSTRUCTION_FOLDERS: &str = "agents commands instructions prompts rules skills steering text";
+const PLANNED_FOLDERS: &str = "drizzle environments migrations";
+const PLANNED_NAMES: &str = "package.json pubspec.yaml pyproject.toml go.mod go.sum package-lock.json \
+    pnpm-lock.yaml deno.json deno.jsonc hard-eng.json schema.prisma schema.rb appwrite.json \
+    appwrite.config.json .gitlab-ci.yml";
 /// A path with one of these words between its signs or capitals is a test.
 const TEST_WORDS: &str = "acceptance conftest cy cypress e2e fixtures integration mocks playwright snap \
     snapshots spec specs test testdata testing tests unit";
@@ -40,7 +44,7 @@ fn is_protected(path: &str) -> bool {
         || kind == "md" && (holds(INSTRUCTIONS, name) || has(INSTRUCTION_FOLDERS))
 }
 
-fn is_test(path: &str) -> bool {
+pub(crate) fn is_test(path: &str) -> bool {
     let mut words = String::new();
     let mut is_after_small = false;
     for c in path.chars() {
@@ -259,6 +263,58 @@ pub fn is_documents(edits: &[Edit], parts: &Parts) -> bool {
     !edits.is_empty() && edits.iter().all(|edit| is_document(edit, parts))
 }
 
+pub(crate) fn is_guarded(edit: &Edit, parts: &Parts) -> bool {
+    is_protected(&edit.path) || parts.takes_in(&edit.path)
+}
+
+/// Files that build, run or steer more than their own lines show: one line of them needs a plan.
+/// Another settings file or script counts with its lines, although it always gets a review.
+fn needs_plan_alone(edit: &Edit, parts: &Parts) -> bool {
+    let path = edit.path.to_lowercase();
+    let (folder, name) = path.rsplit_once('/').unwrap_or(("", &path));
+    let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
+    let mut folders = folder.split('/');
+    let has_folder = folders.any(|one| one.starts_with('.') || holds(PLANNED_FOLDERS, one));
+    let is_requirements = name.starts_with("requirements") && kind == "txt";
+    has_folder
+        || is_requirements
+        || matches!(kind, "sql" | "lock" | "lockb")
+        || holds(PLANNED_NAMES, name)
+        || kind == "md" && is_protected(&edit.path)
+        || parts.takes_in(&edit.path)
+}
+
+/// Nothing for a change that is small beside its documents and its new test lines, or else what makes it big.
+pub(crate) fn small_beside_tests(edits: &[Edit], parts: &Parts) -> Result<(), String> {
+    let (mut files, mut lines) = (0, 0);
+    for edit in edits.iter().filter(|edit| !is_document(edit, parts)) {
+        let path = git::shown(Path::new(&edit.path));
+        let Some((added, removed)) = edit.lines.filter(|_| edit.is_plain) else {
+            return Err(format!("it changes {path}, which is not a text file"));
+        };
+        if needs_plan_alone(edit, parts) {
+            return Err(format!(
+                "it changes {path}, which can change more than its own lines"
+            ));
+        }
+        if is_test(&edit.path) && removed == 0 {
+            continue;
+        }
+        if !edit.is_edit {
+            return Err(format!("it adds, deletes or renames {path}"));
+        }
+        if is_test(&edit.path) && removed > added {
+            return Err(format!("it makes the test file {path} shorter"));
+        }
+        files += 1;
+        lines += added + removed;
+    }
+    if files > MOST_FILES || lines > MOST_LINES {
+        return Err(format!("it changes {files} files and {lines} lines"));
+    }
+    Ok(())
+}
+
 /// Why a change needs no review, or none for a change that needs one.
 pub fn small(edits: &[Edit], parts: &Parts) -> Option<String> {
     if edits.is_empty() {
@@ -271,8 +327,7 @@ pub fn small(edits: &[Edit], parts: &Parts) -> Option<String> {
     for edit in edits {
         let (added, removed) = edit.lines?;
         let is_smaller_test = removed > 0 && is_test(&edit.path);
-        let is_guarded = is_protected(&edit.path) || parts.takes_in(&edit.path);
-        if !edit.is_edit || !edit.is_plain || is_guarded || is_smaller_test {
+        if !edit.is_edit || !edit.is_plain || is_guarded(edit, parts) || is_smaller_test {
             return None;
         }
         lines += added + removed;
