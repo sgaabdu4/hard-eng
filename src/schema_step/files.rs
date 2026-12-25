@@ -187,7 +187,7 @@ fn named_folders(settings: &Object) -> Vec<String> {
         .collect()
 }
 
-fn joined(folder: &str, named: &str) -> String {
+pub(super) fn joined(folder: &str, named: &str) -> String {
     let parts = folder.split('/').chain(named.split('/'));
     let mut kept: Vec<&str> = Vec::new();
     for part in parts {

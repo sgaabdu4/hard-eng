@@ -1,5 +1,6 @@
 //! Which paths are schema files, in which order their migrations run, and which ones only moved.
 
+use super::is_supabase_config;
 use crate::work::has_modules_folder;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
@@ -114,9 +115,9 @@ pub(crate) fn is_schema(path: &str) -> bool {
 }
 
 /// `true` for each path whose change can be a finding. A `.sql` file in any folder counts, because
-/// a `wrangler` file can name that folder.
+/// a `wrangler` file can name that folder. The config of Supabase names the schemas that strangers reach.
 pub(crate) fn may_read(path: &str) -> bool {
-    is_schema(path) || is_sql(path)
+    is_schema(path) || is_sql(path) || is_supabase_config(path)
 }
 
 /// A rollback file runs only by hand.
@@ -126,7 +127,7 @@ pub(super) fn is_rollback(path: &str) -> bool {
 }
 
 /// The order of the paths, with each run of digits read as one number.
-fn natural(a: &str, b: &str) -> Ordering {
+pub(super) fn natural(a: &str, b: &str) -> Ordering {
     // Flyway ends a version with `__`, so `V1__x` comes before `V1_1__x`.
     let (first, second) = (a.replacen("__", "\u{1}", 1), b.replacen("__", "\u{1}", 1));
     let (mut left, mut right) = (first.as_str(), second.as_str());

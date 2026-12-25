@@ -525,6 +525,20 @@ The way through is to add the new shape beside the old one, move the code and th
 
 A new type is no finding when it holds each old value: a longer `varchar` or `text`, a wider integer of the same sign, a `numeric` with more digits, a MySQL `enum` that keeps its values, or a column that can now be `NULL`. The old type comes from the earlier statements of the same folder. A new type is compared with the type before the change.
 
+### Open tables, slow access rules and tables with no key
+
+`own-rules` also runs all SQL files of a database in their order, in memory, once as they were at the base and once as they are now. What the change brings is a finding. What the base already held is not.
+
+| Rule | What it finds |
+| --- | --- |
+| `database-open-table` | Supabase: a table in a schema that the API opens has no row level security, so strangers can read and change it. Also a change that turns it off, moves a table into such a schema or opens one more schema |
+| `database-open-view` | Supabase: a view without `security_invoker = true`, which passes by the row level security of its tables |
+| `database-slow-policy` | A policy that runs `auth.uid()`, `auth.jwt()` or `auth.role()` again for each row. `(select auth.uid())` runs once |
+| `database-idle-policy` | A policy on a table whose row level security is off |
+| `database-no-key` | A stored table with no primary key. A temporary, unlogged or inherited table, a partition, a copy with `INCLUDING ALL` and `SQLite` are free |
+
+The open schemas are `public` and the ones in `[api] schemas` of `supabase/config.toml`, or `config.json` and `config.jsonc`. A config file that cannot be read is a finding, `schema-unread`. The SQL files of tests, rollback files and database dumps do not count.
+
 ### When a removal passes
 
 A column, attribute, table, collection or bucket may go when no file names it, and no last definition in the migrations. This holds for the SQL statements and for an Appwrite file, and for a rebuild of an `SQLite` table that leaves a column out. The check asks the whole repository twice: the base, which is the code that runs now, and the present tree. So there are two steps. First take each use out in a change of its own. Then remove the thing.

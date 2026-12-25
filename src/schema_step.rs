@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
 
+mod access;
 mod appwrite;
 mod definitions;
 mod dumps;
@@ -17,6 +18,7 @@ mod pieces;
 mod tool_types;
 mod uses;
 
+pub(crate) use access::is_supabase_config;
 use folders::{Kind, is_rollback, is_sql, kind, kind_in, run_order};
 pub(crate) use folders::{is_schema, may_read};
 use pieces::Dialect;
@@ -434,6 +436,7 @@ pub(crate) fn judge(
     changes: &[Change],
     judged: &mut Judged,
 ) -> Result<(), CheckError> {
+    access::judge(root, base, changes, judged)?;
     let mut paths: BTreeSet<String> = changes.iter().map(|change| change.path.clone()).collect();
     paths.retain(|path| may_read(path) && !foreign::is_foreign(root, path));
     paths.extend(files::including(root, changes));

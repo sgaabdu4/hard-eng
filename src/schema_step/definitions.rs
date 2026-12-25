@@ -12,7 +12,7 @@ mod alter;
 mod create;
 mod drop;
 mod names;
-mod read;
+pub(super) mod read;
 
 pub(super) use names::shows_mysql;
 use read::{Code, Lines, is_blank};
