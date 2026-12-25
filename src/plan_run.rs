@@ -67,7 +67,7 @@ pub(crate) fn run_and_name_copies(
         rules,
     };
     let mut landings = vec![trees.landing(&root, &base, &config.file)?];
-    for commit in landed_elsewhere(&root, &base)? {
+    for commit in landed_elsewhere(&root, &base, &git::resolve(&root, "HEAD")?)? {
         landings.push(trees.landing(&root, &commit, &config.file)?);
     }
     let asked = git::resolve(&root, &config.base)?;
@@ -104,11 +104,14 @@ fn rules_named(text: &str) -> BTreeSet<String> {
     rules.map(str::to_owned).collect()
 }
 
-/// The newest commits of the default branch and of the base branch of the project that HEAD holds and the
+/// The newest commits of the default branch and of the base branch of the project that `head` holds and the
 /// base lacks. What they hold has passed its own request, so a release or a join does not prove it again.
 /// The project file of the base names the branch, so a change cannot name one for itself.
-pub(crate) fn landed_elsewhere(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
-    let head = git::resolve(root, "HEAD")?;
+pub(crate) fn landed_elsewhere(
+    root: &Path,
+    base: &str,
+    head: &str,
+) -> Result<Vec<String>, CheckError> {
     let project = git::file_at(root, base, "hard-eng.json")?
         .and_then(|bytes| String::from_utf8(bytes).ok())
         .and_then(|text| crate::project::named_base(&text));
@@ -117,7 +120,7 @@ pub(crate) fn landed_elsewhere(root: &Path, base: &str) -> Result<Vec<String>, C
         let Ok(tip) = git::resolve(root, &format!("refs/remotes/origin/{branch}")) else {
             continue;
         };
-        let Ok(shared) = git::merge_base(root, &tip, &head) else {
+        let Ok(shared) = git::merge_base(root, &tip, head) else {
             continue;
         };
         let is_in_base = git::merge_base(root, &shared, base).is_ok_and(|one| one == shared);

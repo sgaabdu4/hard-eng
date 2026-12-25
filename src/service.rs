@@ -72,7 +72,7 @@ pub(crate) fn rows<'a>(reading: &'a Reading, text: &str) -> Vec<ServiceRow<'a>> 
 /// The commits whose rows have landed: the base, and what `plan` counts as landed beside it.
 fn landed(root: &Path, base: &str) -> Result<Vec<String>, CheckError> {
     let base = git::compared(root, base)?.from;
-    let mut landed = plan_run::landed_elsewhere(root, &base)?;
+    let mut landed = plan_run::landed_elsewhere(root, &base, &git::resolve(root, "HEAD")?)?;
     landed.insert(0, base);
     Ok(landed)
 }
