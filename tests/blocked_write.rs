@@ -1098,8 +1098,10 @@ esac
         &["secrets, dart-analyze, dart-format, ", "waits: review\n"],
     );
     lab.passes("check")?;
-    lab.blocked(&[])?
-        .holds(1, &["done: ", ", dart-analyze, dart-format\n"]);
+    lab.blocked(&[])?.holds(
+        1,
+        &["done: ", ", dart-analyze, dart-format, dart-dead-code\n"],
+    );
     write(&lab.root, config, &list.to_string().replace("app", "other"))?;
     let told = lab.blocked(&[])?;
     let line = told
