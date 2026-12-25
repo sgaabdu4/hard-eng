@@ -318,7 +318,7 @@ impl Change {
     fn current(&self, lives: &[Life]) -> Result<usize, Option<String>> {
         let (mut counting, mut why) = (vec![], None);
         for (place, life) in lives.iter().enumerate() {
-            match self.ended(life) {
+            match self.ended(life, lives.get(place + 1..).unwrap_or_default()) {
                 Some(reason) => why = Some(reason),
                 None => counting.push((place, life)),
             }
@@ -339,7 +339,8 @@ impl Change {
     fn left_out(&self, lives: &[Life], used: usize) -> String {
         let mut out = String::new();
         let others = lives.iter().enumerate().filter(|(place, _)| *place != used);
-        for (_, life) in others {
+        for (place, life) in others {
+            let later = lives.get(place + 1..).unwrap_or_default();
             let Some(Round { head: read, .. }) = life.rounds.last() else {
                 continue;
             };
@@ -347,7 +348,7 @@ impl Change {
                 git::commits_outside(&self.top, &self.head, &[read])
                     .is_ok_and(|outside| !outside.contains(read))
             };
-            if life.blocking().is_empty() || !(is_held() || self.ended(life).is_none()) {
+            if life.blocking().is_empty() || !(is_held() || self.ended(life, later).is_none()) {
                 continue;
             }
             line(
@@ -362,12 +363,14 @@ impl Change {
     }
 
     /// The rounds of a life count while HEAD holds the newest read head, or while the branch pointed
-    /// at it and has held commits of its own at each point since then.
-    fn ended(&self, life: &Life) -> Option<String> {
+    /// at it and has held commits of its own at each point since then. An open must-fix point holds longer:
+    /// see `is_the_work_of`. `later` are the lives that started after this one.
+    fn ended(&self, life: &Life, later: &[Life]) -> Option<String> {
         let Change {
             top, base, head, ..
         } = self;
-        let read = &life.rounds.last()?.head;
+        let round = life.rounds.last()?;
+        let read = &round.head;
         let outside = |tips: &[&str]| git::commits_outside(top, base, tips);
         let lost = || {
             Some(format!(
@@ -383,17 +386,28 @@ impl Change {
             ));
         }
         if !outside(&[head]).is_ok_and(|own| own.contains(read)) {
-            let tips = git::branch_tips(top, &self.branch).unwrap_or_default();
-            let Some(place) = tips.iter().position(|tip| tip == read) else {
+            let moves = git::branch_moves(top, &self.branch).unwrap_or_default();
+            let Some(place) = moves.iter().position(|(tip, _)| tip == read) else {
                 return Some(format!(
                     "HEAD does not hold their last read head {read}, and the log that Git keeps of this branch does not name it"
                 ));
             };
-            let since: Vec<&str> = tips.iter().take(place + 1).map(String::as_str).collect();
-            let Ok(own) = outside(&since) else {
+            let since = || moves.iter().take(place + 1);
+            let tips: Vec<&str> = since().map(|(tip, _)| tip.as_str()).collect();
+            let Ok(own) = outside(&tips) else {
                 return lost();
             };
-            if !since.iter().all(|tip| own.contains(*tip)) {
+            let to_base: Vec<&str> = since()
+                .filter(|(tip, _)| !own.contains(tip))
+                .map(|(_, how)| how.as_str())
+                .collect();
+            let was_reset = to_base.iter().all(|how| how.starts_with("reset: "));
+            let is_kept = || {
+                !life.blocking().is_empty()
+                    && !self.is_judged(later)
+                    && self.is_the_work_of(round, was_reset)
+            };
+            if !to_base.is_empty() && !is_kept() {
                 return Some(format!(
                     "this branch stood at a commit of the base after their last read head {read}. If it did not start again there, check --base"
                 ));
@@ -403,6 +417,35 @@ impl Change {
             return lost();
         }
         None
+    }
+
+    /// Whether HEAD still brings what the round read, as after `git reset --soft` and one new commit: a file
+    /// just as it was read, or, where only `git reset` took the branch to the base, a change of the same file.
+    fn is_the_work_of(&self, round: &Round, was_reset: bool) -> bool {
+        let Ok(objects) = ObjectGit::open(&self.top) else {
+            return false;
+        };
+        let read = joined::state(&objects, &round.start, &round.head);
+        let now = joined::state(&objects, &self.start, &self.head);
+        read.is_ok_and(|read| {
+            now.is_ok_and(|now| {
+                read.iter().any(|(path, side)| {
+                    now.get(path)
+                        .is_some_and(|other| was_reset || other == side)
+                })
+            })
+        })
+    }
+
+    /// Whether one of these lives has a clean last round of a whole change of the branch over the base.
+    fn is_judged(&self, later: &[Life]) -> bool {
+        later.iter().any(|life| {
+            life.blocking().is_empty()
+                && life.rounds.last().is_some_and(|Round { start, .. }| {
+                    git::commits_outside(&self.top, &self.base, &[start])
+                        .is_ok_and(|outside| !outside.contains(start))
+                })
+        })
     }
 }
 

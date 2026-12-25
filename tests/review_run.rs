@@ -1061,6 +1061,60 @@ fn a_branch_that_starts_again_under_an_old_name_has_round_one() -> Tested {
 }
 
 #[test]
+fn an_open_point_stays_when_the_branch_is_put_together_again_from_its_base() -> Tested {
+    type Again = fn(&Lab) -> Tested;
+    let ways: [(&str, Again); 2] = [
+        ("reset", |lab| {
+            lab.git(&["reset", "-q", "--soft", "main"])?;
+            lab.git(&["commit", "-q", "-m", "one commit"])?;
+            Ok(())
+        }),
+        ("new-branch", |lab| {
+            lab.git(&["switch", "-q", "-C", "work", "main"])?;
+            lab.git(&["merge", "-q", "--squash", "work@{1}"])?;
+            lab.git(&["commit", "-q", "-m", "one commit"])?;
+            Ok(())
+        }),
+    ];
+    for (name, again) in ways {
+        let lab = Lab::new(&format!("review-open-again-{name}"))?;
+        if name == "new-branch" {
+            lab.commit("b.txt", "b\n")?;
+        }
+        lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+        lab.commit("a.txt", "second\n")?;
+        again(&lab)?;
+        let brief = lab.review(&[])?;
+        brief.is_brief(2);
+        let point = "\nPoint 1 (must fix) a.txt:1\n";
+        assert!(brief.out.contains(point), "{name}: {brief:?}");
+        lab.reply(NONE)?.is(0, "clean");
+        lab.review(&[])?.is(0, "clean");
+        lab.commit("c.txt", "c\n")?;
+        let brief = lab.review(&[])?;
+        brief.is_brief(3);
+        assert!(!brief.out.contains(point), "{name}: {brief:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_open_point_does_not_come_back_after_a_clean_round_of_new_work() -> Tested {
+    let lab = Lab::new("review-open-judged")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["reset", "-q", "--hard", "main"])?;
+    lab.commit("b.txt", "b\n")?;
+    let said = lab.reply(NONE)?;
+    said.is(0, "clean");
+    assert!(said.out.contains("Round: 1\n"), "{said:?}");
+    lab.commit("a.txt", "other work\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(!brief.out.contains("Point 1"), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn a_rewritten_branch_with_no_log_of_its_past_has_round_one() -> Tested {
     let lab = Lab::new("review-no-log")?;
     lab.reply(NONE)?.is(0, "clean");
@@ -3299,6 +3353,24 @@ fn the_next_reader_is_asked_only_when_the_test_of_each_point_holds() -> Tested {
     lab.show()?.refuses("Point 1: ");
     lab.commit(SUM, &sum("+").replace("a + b", "b + a"))?;
     lab.show()?.is_brief(3);
+    Ok(())
+}
+
+#[test]
+fn a_case_stays_with_its_point_after_a_squash_from_the_base() -> Tested {
+    let lab = project_with_point("review-case-squash")?;
+    lab.commit(SUM_TEST, &sum_test(TITLE, 5))?;
+    lab.commit(SUM, &sum("+"))?;
+    lab.case("1", TITLE)?;
+    lab.show()?.is_brief(2);
+    lab.git(&["reset", "-q", "--soft", "main"])?;
+    lab.git(&["commit", "-q", "-m", "one commit"])?;
+    let brief = lab.show()?;
+    brief.is_brief(2);
+    let told = format!("\n  case: the test \"{TITLE}\" in {SUM_TEST} failed before the repair");
+    assert!(brief.out.contains(&told), "{brief:?}");
+    lab.commit(SUM, &sum("*"))?;
+    lab.show()?.refuses("Point 1: ");
     Ok(())
 }
 
