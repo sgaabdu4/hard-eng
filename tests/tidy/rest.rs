@@ -15,6 +15,11 @@ fn a_repository_in_a_tool_folder_keeps_the_worktree() -> Tested {
             &format!("{folder}/.git"),
         )?;
     }
+    world.write(tree, "node_modules/.git/HEAD", "ref: refs/heads/own\n")?;
+    world
+        .tidy_from(&world.main, &["--dry-run"])?
+        .kept(tree, "node_modules/.git")?;
+    std::fs::remove_dir_all(tree.join("node_modules/.git"))?;
     let clone = tree.join("build/deep/clone");
     world.write(&clone, "made.o", "made\n")?;
     world.git(&clone, &["init", "-q"])?;
