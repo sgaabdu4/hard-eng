@@ -146,6 +146,50 @@ fn a_shell_fault_is_a_finding_in_a_script_with_and_without_an_ending() -> Tested
     Ok(())
 }
 
+#[test]
+fn a_stylesheet_with_a_syntax_error_is_a_finding_and_words_of_a_tool_and_another_format_pass()
+-> Tested {
+    const OLD: &str = ".old {\n  color red;\n}\n";
+    let repo = project("lang-styles", &[("old.css", OLD)])?;
+    write(
+        &repo.root,
+        "web/theme.css",
+        "@import \"tailwindcss\";\n@theme { --color-brand: #123456 }\n@utility tab-4 { tab-size: 4 }\n.a{@apply p-4 hover:bg-red-500/50;margin:--spacing(4)}\n",
+    )?;
+    write(
+        &repo.root,
+        "web/mix.scss",
+        "$gap: 4px;\n// note\n.a { @include m($gap...); &:hover { gap: $gap } }\n",
+    )?;
+    write(
+        &repo.root,
+        "web/mix.less",
+        "@gap: 4px;\n.b() { gap: @gap }\n.a { .b(); }\n",
+    )?;
+    write(
+        &repo.root,
+        "old.css",
+        &format!("{OLD}.new {{\n  gap: 0;\n}}\n"),
+    )?;
+    has(
+        &said(&repo, "check", 0)?,
+        &["styles: 1 old finding", "old.css:2 syntax"],
+    );
+    for (file, text, told) in [
+        ("web/open one.css", ".a {\n  color: red;\n", ":1 syntax"),
+        ("web/more.scss", ".a {\n  gap: 0;\n}\n}\n", ":4 syntax"),
+        ("web/colon.less", ".a {\n  gap 0;\n}\n", ":2 syntax"),
+    ] {
+        write(&repo.root, file, text)?;
+        has(
+            &said(&repo, "check", 1)?,
+            &[&format!("{file}{told}"), "(styles)"],
+        );
+        fs::remove_file(repo.root.join(file))?;
+    }
+    Ok(())
+}
+
 const PINNED: &str = "de0fac2e4500dabe0009e67214ff5f5447ce83dd";
 
 #[test]
