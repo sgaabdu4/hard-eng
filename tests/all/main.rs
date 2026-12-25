@@ -18,6 +18,8 @@ mod blocked_tell;
 mod blocked_write;
 #[path = "../branch_rules.rs"]
 mod branch_rules;
+#[path = "../browser_helpers.rs"]
+mod browser_helpers;
 #[path = "../bun_forms.rs"]
 mod bun_forms;
 #[path = "../check.rs"]
