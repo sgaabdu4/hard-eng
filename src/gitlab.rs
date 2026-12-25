@@ -92,6 +92,7 @@ struct MergeRequest {
     source_project_id: Option<u64>,
     target_project_id: u64,
     diff_refs: Option<DiffRefs>,
+    description: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -507,6 +508,7 @@ impl Witness for Gitlab {
                 sha: base,
                 repo: name(Some(found.target_project_id)),
             },
+            body: found.description,
         }))
     }
 

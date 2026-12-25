@@ -11,7 +11,7 @@ use crate::small_change::{is_documents, parts};
 use crate::supply::SecretScanner;
 use crate::tools::{self, sha256_hex};
 use crate::work::{self, CheckError, Summary, io};
-use crate::{cli, forms, hook, owed, plain, project, secrets, stored_proof};
+use crate::{cli, forms, hook, owed, plain, project, secrets, signed, stored_proof};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read;
@@ -405,6 +405,9 @@ impl Push<'_> {
             Ok(base) => base,
             Err(why) => return Ok(branch.refused(&why)),
         };
+        if let Some(why) = signed::at(&self.full, base.commit.as_deref(), &commit)? {
+            return Ok(branch.refused(&format!("{why}, {AGAIN}")));
+        }
         if branch.is_proto() {
             let words = "a proto branch, so only the secret scan of its added lines ran";
             return self.scanned(branch, &base, &commit, words);
