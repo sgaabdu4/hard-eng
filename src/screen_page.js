@@ -100,7 +100,9 @@
   /** The place of an element among its siblings, counted once for all of them until one moves. */
   const placeAmong = (element) => {
     const { children } = element.parentElement ?? element.getRootNode();
-    if (children[placesAmong.get(element)] !== element) [...children].forEach((child, place) => placesAmong.set(child, place));
+    // Without a place yet, `children[undefined]` would find an element by that id.
+    const isKnown = placesAmong.has(element) && children[placesAmong.get(element)] === element;
+    if (!isKnown) [...children].forEach((child, place) => placesAmong.set(child, place));
     return placesAmong.get(element);
   };
   /** The way to an element for a person: it holds no text of the page. */
