@@ -274,6 +274,8 @@ mod screen_flow;
 mod screen_frame;
 #[path = "../screen_layout.rs"]
 mod screen_layout;
+#[path = "../screen_menus.rs"]
+mod screen_menus;
 #[path = "../screen_owed.rs"]
 mod screen_owed;
 #[path = "../screen_page.rs"]
@@ -284,6 +286,8 @@ mod screen_rows;
 mod screen_run;
 #[path = "../screen_steps.rs"]
 mod screen_steps;
+#[path = "../screen_waits.rs"]
+mod screen_waits;
 #[path = "../secrets.rs"]
 mod secrets;
 #[path = "../self_start.rs"]
