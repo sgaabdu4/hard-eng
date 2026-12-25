@@ -459,8 +459,12 @@ def _local_look_problem(
 
 
 def _active_plan_texts(
-    root: Path, base: str | None, changed: set[str]
+    root: Path,
+    base: str | None,
+    changed: set[str],
+    stages: frozenset[str] = frozenset(),
 ) -> dict[str, str]:
+    """The text of each plan of the change that is no parent and has one of these stages; with none named, each one that the Complete check judges."""
     from change_size import judged_plans, unedited_plans
     from plan_parent import named_parents
     from plan_runs import open_run
@@ -476,7 +480,11 @@ def _active_plan_texts(
     return {
         name: text
         for name, text in texts.items()
-        if name not in parents and (plan_status(text) == "Complete" or open_run(text))
+        if name not in parents
+        and (
+            plan_status(text) in (stages or {"Complete"})
+            or (not stages and open_run(text))
+        )
     }
 
 
