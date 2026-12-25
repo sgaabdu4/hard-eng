@@ -233,13 +233,25 @@ pub(crate) fn not_run(file: &str) -> String {
 
 pub(crate) fn can_be_left_out(file: &str) -> String {
     format!(
-        "not seen in a run: the test in {file} stands under a condition, in a loop or in a function, so a run can leave it out with no word. Next step: look for its name in the output of bun test, or put it at the top of the file or in a group."
+        "not seen in a run: the test in {file} stands under a condition, in a loop or in a function, so a run can leave it out with no word. Next step: look for its name in the output of the test run, or put it at the top of the file or in a group."
     )
 }
 
 pub(crate) fn language_fault(file: &str) -> String {
     format!(
-        "{file} is not a test file that this command can read. Next step: name a file that ends in .test, .spec, _test or _spec and then .js, .jsx, .ts, .tsx, .mjs, .cjs, .mts or .cts."
+        "{file} is not a test file that this command can read. Next step: name a file that ends in .test, .spec, _test or _spec and then .js, .jsx, .ts, .tsx, .mjs, .cjs, .mts or .cts, or a Dart file that ends in _test.dart below a folder test."
+    )
+}
+
+pub(crate) fn needs_a_device(file: &str) -> String {
+    format!(
+        "not run: {file} needs a device, and no command of hard-eng starts one. Next step: run it yourself with flutter test, and tell the reviewer the result."
+    )
+}
+
+pub(crate) fn device_regression(file: &str) -> String {
+    format!(
+        "{file} needs a device, and a regression row needs a test that runs on the old code without one. Next step: write such a test below the folder test for this row, or give it the kind journey."
     )
 }
 
@@ -336,7 +348,7 @@ fn now(run: Run, copies: &Digests) -> String {
             return format!("the test fails, {}. Next step: finish the fix, or take what the test needs into the commit.", checkout(copies));
         }
         Run::DidNotStart => {
-            return format!("the test stops on an error before its check ends, {}. Next step: run the file with bun test in such a checkout to see the error, then fix it.", checkout(copies));
+            return format!("the test stops on an error before its check ends, {}. Next step: run the file alone in such a checkout to see the error, then fix it.", checkout(copies));
         }
         Run::Skipped => "the test is skipped. Next step: let it run.",
         Run::NotListed => {

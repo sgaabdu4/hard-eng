@@ -43,14 +43,7 @@ impl Prepared {
         bun: &Path,
         start: impl FnOnce(Command) -> std::io::Result<Output>,
     ) -> Result<Prepared, CheckError> {
-        let folder = private_folder()?;
-        let checkout = DetachedCheckout::new(root, &folder.path().join("tree"), commit)?;
-        let inner = checkout.path().join(git::prefix(root)?);
-        let prepared = Prepared {
-            checkout,
-            folder,
-            root: inner,
-        };
+        let prepared = Prepared::without_packages(root, commit)?;
         if !git::is_project_file(&prepared.root, "package.json") {
             return Ok(prepared);
         }
@@ -64,6 +57,17 @@ impl Prepared {
             )));
         }
         Ok(prepared)
+    }
+
+    pub(crate) fn without_packages(root: &Path, commit: &str) -> Result<Prepared, CheckError> {
+        let folder = private_folder()?;
+        let checkout = DetachedCheckout::new(root, &folder.path().join("tree"), commit)?;
+        let inner = checkout.path().join(git::prefix(root)?);
+        Ok(Prepared {
+            checkout,
+            folder,
+            root: inner,
+        })
     }
 
     /// A personal `.bunfig.toml` can leave packages out with exit 0. The files of `SIGN_IN` stay in use, `.npmrc` without such lines.
@@ -126,7 +130,9 @@ fn without_choices(text: &str) -> Option<String> {
     (kept.len() < text.lines().count()).then(|| format!("{}\n", kept.join("\n")))
 }
 
-const SOURCES: [&str; 9] = ["cjs", "cts", "js", "json", "jsx", "mjs", "mts", "ts", "tsx"];
+const SOURCES: [&str; 10] = [
+    "cjs", "cts", "dart", "js", "json", "jsx", "mjs", "mts", "ts", "tsx",
+];
 /// More than this is a build or a cache, and not the input of a test.
 const MOST_COPIES: usize = 2_000;
 const MOST_BYTES: u64 = 64 * 1024 * 1024;
@@ -134,6 +140,15 @@ const MOST_BYTES: u64 = 64 * 1024 * 1024;
 /// The source files of the project that Git ignores, in the order of their names. A new checkout has none of them.
 pub(crate) fn ignored_sources(root: &Path) -> Result<BTreeSet<String>, CheckError> {
     let mut found = git::ignored_files(root)?;
+    // What Flutter builds holds many files of these kinds, and no test reads them.
+    let is_built = |file: &String| {
+        file.match_indices("build/").any(|(at, _)| {
+            file.get(..at).is_some_and(|above| {
+                (above.is_empty() || above.ends_with('/'))
+                    && root.join(above).join("pubspec.yaml").is_file()
+            })
+        })
+    };
     found.retain(|file| {
         let is_source = file
             .rsplit_once('.')
@@ -142,6 +157,7 @@ pub(crate) fn ignored_sources(root: &Path) -> Result<BTreeSet<String>, CheckErro
         is_source
             && !is_hidden
             && !work::has_modules_folder(file)
+            && !is_built(file)
             && git::is_project_file(root, file)
     });
     Ok(found.into_iter().collect())

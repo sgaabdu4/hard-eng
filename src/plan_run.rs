@@ -10,8 +10,8 @@ use crate::prepared::Copied;
 use crate::regression::{self, BaseRowFacts, Choice, Facts, State, TestFacts};
 use crate::regression_run::{self, Ask, History, plain};
 use crate::service;
+use crate::test_calls::is_test_file;
 use crate::test_calls::{self, Calls};
-use crate::verify::is_test_file;
 use crate::work::{CheckError, Summary, Tool, has_modules_folder};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -445,7 +445,9 @@ impl Verifying<'_> {
         };
         rows.iter()
             .filter_map(|(at, row, test)| {
-                let line = if played.contains(&test.file) {
+                let line = if test_calls::needs_a_device(&test.file) {
+                    plan_text::needs_a_device(&test.file)
+                } else if played.contains(&test.file) {
                     plan_text::not_run(&test.file)
                 } else if text_of(self.root, &test.file).is_ok_and(|source| {
                     test_calls::can_be_left_out(&test.file, &source, &test.name)
@@ -530,6 +532,12 @@ impl Verifying<'_> {
                     let mut faults = test_fixes(fixes);
                     if !fixes.iter().any(|file| changed.contains(file)) {
                         faults.push(plan_text::OWN_FAULT.into());
+                    }
+                    if [&replay_file, &head_file]
+                        .iter()
+                        .any(|file| test_calls::needs_a_device(file))
+                    {
+                        faults.push(plan_text::device_regression(&head_file));
                     }
                     if !self.has_same_text(test, head, (&commit, &replay_file))? {
                         faults.push(plan_text::changed_test(&head_file, &commit));
@@ -702,6 +710,9 @@ impl Verifying<'_> {
         {
             faults.push(plan_text::played_regression(&test.file));
         }
+        if test_calls::needs_a_device(&test.file) {
+            faults.push(plan_text::device_regression(&test.file));
+        }
         Ok(faults)
     }
 
@@ -765,7 +776,12 @@ impl Verifying<'_> {
             return Ok(0);
         }
         let wanted: Vec<Ask> = asks.iter().map(|(_, ask)| ask.clone()).collect();
-        let answers = regression_run::run(self.root, head, &bun().map_err(CheckError)?, &wanted)?;
+        let bun = if wanted.iter().any(Ask::needs_bun) {
+            Some(bun().map_err(CheckError)?)
+        } else {
+            None
+        };
+        let answers = regression_run::run(self.root, head, bun.as_ref(), &wanted)?;
         let mut proved = 0;
         for ((name, ask), answer) in asks.iter().zip(answers) {
             if answer.state == State::Proved {
@@ -811,9 +827,9 @@ fn test_fixes(fixes: &[String]) -> Vec<String> {
     faults
 }
 
-/// What a test compares with or stands on. `bun test` and Jest give these folders their names.
+/// What a test compares with or stands on. `bun test`, Jest and the widget tests of Flutter give these folders their names.
 fn is_test_data(file: &str) -> bool {
-    let folders = ["__snapshots__", "__mocks__", "__fixtures__"];
+    let folders = ["__snapshots__", "__mocks__", "__fixtures__", "goldens"];
     file.ends_with(".snap") || file.split('/').any(|part| folders.contains(&part))
 }
 
