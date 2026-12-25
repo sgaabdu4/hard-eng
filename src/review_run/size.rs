@@ -1,0 +1,306 @@
+use super::{Args, Change, Life, Refusal, line, refuse, root_flag, stored};
+use crate::git::{self, GitError, ObjectGit, shell_word};
+use crate::rules;
+use crate::small_change::is_code;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// The most new lines of code for one review. A larger change is read in parts.
+///
+/// Of 103 first reviews of this program, 4 of 34 with at most 150 new lines had a must-fix point, and 41 of 69
+/// larger ones. The guide of Google calls 100 lines a usual size and 1000 lines too many.
+const MOST_NEW: usize = 400;
+/// A part names this many folders at most.
+const NAMED: usize = 4;
+
+/// The new lines of code of each changed file.
+type Sizes = BTreeMap<String, usize>;
+
+fn total(sizes: &Sizes) -> usize {
+    sizes.values().sum()
+}
+
+/// A line that the change removes in another place only moved, and so did one with other white space.
+fn plain(line: &str) -> String {
+    line.split_whitespace().collect()
+}
+
+/// The words of a text with no sign between them. A format tool changes only the rest.
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+fn sizes(top: &Path, objects: &ObjectGit, from: &str, to: &str) -> Result<Sizes, GitError> {
+    let mut sizes: Sizes = objects
+        .paths_between(from, to)?
+        .into_iter()
+        .map(|path| (path, 0))
+        .collect();
+    let mut texts = git::texts_between(top, from, to, is_code)?;
+    texts.retain(|file| !rules::is_generated(&file.path, &file.text));
+    texts.retain(|file| !words(file.before()).eq(words(&file.text)));
+    if texts.is_empty() {
+        return Ok(sizes);
+    }
+    let mut gone: BTreeMap<String, usize> = BTreeMap::new();
+    let patch = objects.patch(from, to)?;
+    let mut is_content = false;
+    for row in String::from_utf8_lossy(&patch).split('\n') {
+        is_content = !row.starts_with("diff --git ") && (is_content || row.starts_with("@@ "));
+        if let Some(row) = row.strip_prefix('-').filter(|_| is_content) {
+            *gone.entry(plain(row)).or_default() += 1;
+        }
+    }
+    for file in &texts {
+        let added = file.added();
+        let mut count = 0;
+        for (number, row) in (1..).zip(file.text.lines()) {
+            let row = plain(row);
+            if row.is_empty() || !added.contains(&number) {
+                continue;
+            }
+            match gone.get_mut(&row).filter(|left| **left > 0) {
+                Some(left) => *left -= 1,
+                None => count += 1,
+            }
+        }
+        sizes.insert(file.path.clone(), count);
+    }
+    Ok(sizes)
+}
+
+/// One review of a change that is too large for one: the commits that it reads, and its size.
+struct Part {
+    from: String,
+    to: String,
+    sizes: Sizes,
+}
+
+/// Refuses a change with more new code than one review reads well, with the parts to read in its place. One file is
+/// never cut. After a first round only the lines since then count.
+pub(super) fn refuse_large(
+    change: &Change,
+    objects: &ObjectGit,
+    life: Option<&Life>,
+    args: &Args,
+) -> Result<(), Refusal> {
+    let Change {
+        top, start, head, ..
+    } = change;
+    let is_large = |sizes: &Sizes| {
+        total(sizes) > MOST_NEW && sizes.values().filter(|size| **size > 0).count() > 1
+    };
+    let whole = sizes(top, objects, start, head)?;
+    if !is_large(&whole) {
+        return Ok(());
+    }
+    let mut from = start.clone();
+    if let Some(round) = life.and_then(|life| life.rounds.last()) {
+        if !is_large(&sizes(top, objects, &round.head, head)?) {
+            return Ok(());
+        }
+        from.clone_from(&round.head);
+    }
+    let read = stored::read_trees(change)?;
+    let parts = parts(change, objects, &from, &read)?;
+    let mut out = format!(
+        "this change has {} new lines of code, and one review reads at most {MOST_NEW}, because a reviewer misses more in a larger one. Tests, generated files and lines that only moved do not count",
+        total(&whole)
+    );
+    if parts.first().is_some_and(|part| part.from != *start) {
+        out.push_str(". What is read already is left out below");
+    }
+    let mut steps = String::from(
+        "give each part to a separate reviewer session of its own, all at the same time. The commands of a part make a folder for it and print its brief. Their reviews count together for the whole branch, so it can land as one.\n",
+    );
+    let place = place_of(change)?;
+    let folder = top.file_name().unwrap_or_default().to_string_lossy();
+    let mut number = 0;
+    for part in &parts {
+        let (name, tip) = loop {
+            number += 1;
+            let name = format!("{}-part-{number}", change.branch);
+            let tip = git::resolve(top, &format!("refs/heads/{name}")).ok();
+            // A branch of an earlier call is this part. Another commit there is another part.
+            if tip.as_ref().is_none_or(|tip| *tip == part.to) {
+                break (name, tip);
+            }
+        };
+        let into = top.with_file_name(format!("{folder}-{}", name.replace('/', "-")));
+        let files = part.sizes.len();
+        line(
+            &mut steps,
+            &format!(
+                "Part {number}, {} new lines of code in {files} {}: {}",
+                total(&part.sizes),
+                if files == 1 { "file" } else { "files" },
+                folders(&part.sizes)
+            ),
+        );
+        if tip.is_none() {
+            line(
+                &mut steps,
+                &format!(
+                    "  `git -C {} worktree add -q -b {} {} {}`",
+                    shell_word(top),
+                    shell_word(Path::new(&name)),
+                    shell_word(&into),
+                    part.to
+                ),
+            );
+        }
+        let flag = root_flag(&Args {
+            root: Some(git::path_text(&into.join(&place))?.to_owned()),
+            base: String::new(),
+            act: super::Act::Show,
+        });
+        line(
+            &mut steps,
+            &format!("  `hard-eng review --base {}{flag}`", part.from),
+        );
+    }
+    steps.push_str(&format!(
+        "Repair a point of a part with a new commit on the branch of that part, let the same reviewer read it, and take it into {} with `git cherry-pick <commit>`. When all parts are clean, run `{}` again.",
+        git::escaped(change.branch.as_bytes()),
+        super::again(args, &args.base)
+    ));
+    refuse(out, &steps)
+}
+
+/// The folder of the project below the top of the repository.
+fn place_of(change: &Change) -> Result<String, GitError> {
+    Ok(git::prefix(&change.root)?.trim_end_matches('/').to_owned())
+}
+
+/// The folders with the most new lines, or with the most files when no line of the part counts.
+fn folders(sizes: &Sizes) -> String {
+    let mut found: BTreeMap<&str, (usize, usize)> = BTreeMap::new();
+    for (path, size) in sizes {
+        let folder = path
+            .rsplit_once('/')
+            .map_or("the top folder", |(folder, _)| folder);
+        let (lines, files) = found.entry(folder).or_default();
+        *lines += size;
+        *files += 1;
+    }
+    let mut found: Vec<_> = found.into_iter().collect();
+    found.sort_by_key(|(folder, size)| (std::cmp::Reverse(*size), *folder));
+    let more = found.len().saturating_sub(NAMED);
+    let mut names: Vec<String> = found
+        .into_iter()
+        .take(NAMED)
+        .map(|(folder, _)| folder.to_owned())
+        .collect();
+    if more > 0 {
+        names.push(format!("{more} more"));
+    }
+    names.join(", ")
+}
+
+/// Whole commits in their order, as many in a part as fit. A commit that is too large alone, and a history with a
+/// join in it, is cut by files.
+fn parts(
+    change: &Change,
+    objects: &ObjectGit,
+    from: &str,
+    read: &BTreeSet<String>,
+) -> Result<Vec<Part>, Refusal> {
+    let Change { top, head, .. } = change;
+    let mut commits = git::history(top, from, head)?;
+    let mut start = from.to_owned();
+    for (place, (commit, _)) in commits.iter().enumerate().rev() {
+        if read.contains(&objects.tree_of(commit)?) {
+            start.clone_from(commit);
+            commits.drain(..=place);
+            break;
+        }
+    }
+    let mut last = &start;
+    let is_line = commits.iter().all(|(commit, parents)| {
+        let follows = matches!(&parents[..], [parent] if parent == last);
+        last = commit;
+        follows
+    });
+    if !is_line {
+        return by_files(objects, top, &start, head);
+    }
+    let mut parts: Vec<Part> = Vec::new();
+    let mut open: Option<Part> = None;
+    for (commit, _) in &commits {
+        let mut own = sizes(top, objects, &start, commit)?;
+        if total(&own) > MOST_NEW
+            && let Some(full) = open.take()
+        {
+            start.clone_from(&full.to);
+            parts.push(full);
+            own = sizes(top, objects, &start, commit)?;
+        }
+        if total(&own) > MOST_NEW {
+            parts.extend(by_files(objects, top, &start, commit)?);
+            start.clone_from(commit);
+        } else {
+            open = Some(Part {
+                from: start.clone(),
+                to: commit.clone(),
+                sizes: own,
+            });
+        }
+    }
+    parts.extend(open);
+    Ok(parts)
+}
+
+/// The name of a file with no ending and no word of a test, so a test goes with its code.
+fn stem(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let name = name.split('.').next().unwrap_or_default().to_lowercase();
+    let name = name.strip_prefix("test_").unwrap_or(&name);
+    let name = name.strip_suffix("_test").unwrap_or(name);
+    name.to_owned()
+}
+
+/// Parts of whole files, each a commit of its own on the one before. The last one has the files of `to`.
+fn by_files(objects: &ObjectGit, top: &Path, from: &str, to: &str) -> Result<Vec<Part>, Refusal> {
+    let all = sizes(top, objects, from, to)?;
+    let mut groups: Vec<Sizes> = Vec::new();
+    let mut open = Sizes::new();
+    for (path, size) in all.iter().filter(|(_, size)| **size > 0) {
+        if !open.is_empty() && total(&open) + size > MOST_NEW {
+            groups.push(std::mem::take(&mut open));
+        }
+        open.insert(path.clone(), *size);
+    }
+    groups.push(open);
+    for (path, size) in all.iter().filter(|(_, size)| **size == 0) {
+        let place = groups.iter().position(|group| {
+            group
+                .iter()
+                .any(|(code, size)| *size > 0 && stem(code) == stem(path))
+        });
+        let place = place.unwrap_or(groups.len() - 1);
+        if let Some(group) = groups.get_mut(place) {
+            group.insert(path.clone(), *size);
+        }
+    }
+    let mut parts = Vec::new();
+    let mut before = from.to_owned();
+    let mut taken = BTreeSet::new();
+    let count = groups.len();
+    for (place, sizes) in groups.into_iter().enumerate() {
+        taken.extend(sizes.keys().cloned());
+        let tree = if place + 1 == count {
+            objects.tree_of(to)?
+        } else {
+            let paths = taken.iter().map(String::as_str).collect();
+            objects.tree_with(from, to, &paths)?
+        };
+        let commit = git::unnamed_commit(top, &tree, Some(&before))?;
+        parts.push(Part {
+            from: std::mem::replace(&mut before, commit.clone()),
+            to: commit,
+            sizes,
+        });
+    }
+    Ok(parts)
+}
