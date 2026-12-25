@@ -665,6 +665,8 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A name that only native code or generated code outside the project uses can be named as unused.
 - When a generated Dart file that Git ignores is not on the disk, a file that only it imports is named as unused.
 - Of the layers of a project, `boundary_calls` is not read, and `preset` only in the settings at the root. A file with another `preset`, or one that cannot be parsed, is named as not read.
+- A public name in `lib/` outside `lib/src/`, or one that a file there exports, is never named as unused, also not in an app.
+- In a package below the top one, an unused public name passes when another package imports a file of the package and holds the same word anywhere.
 - An unused package in `pubspec.yaml` is not named. Plugins with native code, code generators, commands and rule sets are needed though no Dart file imports them, and the tool cannot tell them apart.
 - In a package without `publish_to: none`, a public member that nothing uses is not named. A class whose supertype cannot be read is left out as a whole.
 - Copied or complex code that moves to another file counts as new there, as in `dead-code`.

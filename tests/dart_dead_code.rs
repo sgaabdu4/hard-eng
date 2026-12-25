@@ -334,6 +334,31 @@ fn a_broken_manifest_of_another_package_stops_nothing() -> Fine {
 }
 
 #[test]
+fn an_unused_public_name_in_a_package_below_is_named() -> Fine {
+    let user = "name: own\ndependencies:\n  work:\n    path: jobs/work\n";
+    let mut project = project("dart-dead-below", CHAIN)?;
+    let used = "int used() => 1;\n";
+    project.edit(&[
+        ("pubspec.yaml", user),
+        ("jobs/work/pubspec.yaml", "name: work\npublish_to: none\n"),
+        (
+            "jobs/work/lib/main.dart",
+            "import 'src/env.dart';\nvoid main() => print(used());\n",
+        ),
+        ("jobs/work/lib/src/env.dart", used),
+    ])?;
+    project.commit()?;
+    let more = format!("{used}int spare() => 5;\n");
+    project.edit(&[("jobs/work/lib/src/env.dart", &more)])?;
+    names(&project, &["jobs/work/lib/src/env.dart:2 "])?;
+    let user = "import 'package:work/src/env.dart';\nvoid main() => print(spare());\n";
+    project.edit(&[("test/spare_test.dart", user)])?;
+    let all = project.check()?;
+    assert!(!all.contains("env.dart:2 "), "{all}");
+    Ok(())
+}
+
+#[test]
 fn a_package_beside_the_project_is_read_and_not_judged() -> Fine {
     let user = "name: own\ndependencies:\n  dep:\n    path: ../dep\n";
     let mut project = project("dart-dead-beside", CHAIN)?;

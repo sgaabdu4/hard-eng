@@ -1472,7 +1472,9 @@ The program tells the tool where the Dart code starts, so no settings of the pro
 
 A project can say which folder must not import which: `boundaries` in a `.dart-decimaterc`, at the root or in the folder of a package. The job names each new import against them as `dart-decimate/boundary-violation`. Each path counts from the folder of the file. An old import stops nothing, also when the layer is new. A change of the layers passes, and one line names the file, so that a person reads it.
 
-The report counts only when the tool read as many Dart files as the project has. It never reads a folder with the name `build` or `target`, so a Dart file there is the finding `dart-decimate/not-read`. The texts `dart-decimate-ignore` and `fallow-ignore` are findings themselves.
+The tool looks for unused public names only in `lib/` of the folder in which it starts, so the job starts this part once more in each package below. A name counts as used there when another package imports a file of the package and has the name as a word.
+
+The report counts only when the tool read as many Dart files as the project has. The files of a package outside the project, which a `pubspec.yaml` names by a path, are read with it and never judged. It never reads a folder with the name `build` or `target`, so a Dart file there is the finding `dart-decimate/not-read`. The texts `dart-decimate-ignore` and `fallow-ignore` are findings themselves.
 
 ### Risk: complex functions with too few tests
 
