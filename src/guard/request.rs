@@ -1,5 +1,5 @@
 use super::host::{API, segments};
-use super::options::{Argument, Form, scan};
+use super::options::{Argument, Form, is_off, scan};
 use super::shell::{self, Call, RUN_TIME, Word};
 use super::{SHELLS, program, shell_texts, starts_elsewhere, unwrap, values};
 use crate::git;
@@ -554,8 +554,7 @@ fn asked(program: &str, words: &[Word]) -> Option<Asked> {
             }
             Argument::Value(name, value) => match (is_gh, &*name) {
                 (_, "--draft" | "--wip") => {
-                    let off = ["false", "False", "FALSE", "f", "F", "0"];
-                    asked.draft |= creates && !off.contains(&&*value.text);
+                    asked.draft |= creates && !is_off(&value.text);
                 }
                 (true, "-b" | "--body") | (false, "-d" | "--description") => {
                     asked.bodies.push(Source::Text(value));

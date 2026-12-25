@@ -20,6 +20,16 @@ pub(super) enum Argument {
     Unreadable,
 }
 
+/// Whether a value surely switches its option on, as `--help=true` does.
+pub(super) fn is_on(value: &str) -> bool {
+    ["1", "t", "T", "true", "TRUE", "True"].contains(&value)
+}
+
+/// Whether a value surely switches its option off.
+pub(super) fn is_off(value: &str) -> bool {
+    ["0", "f", "F", "false", "FALSE", "False"].contains(&value)
+}
+
 /// The arguments up to the end, or up to the first operand and its place.
 pub(super) fn scan(words: &[Word], form: Form, stop: bool) -> (Vec<Argument>, usize) {
     let mut found = Vec::new();
@@ -92,6 +102,13 @@ fn group(word: &Word, next: Option<&Word>, form: Form, found: &mut Vec<Argument>
         let rest = letters.as_str();
         if form.attached.contains(letter) {
             found.push(Argument::Flag(name));
+            return false;
+        }
+        if !form.short_forms
+            && let Some(value) = rest.strip_prefix('=')
+            && !form.values.contains(letter)
+        {
+            found.push(Argument::Value(name, word.with(value.to_owned())));
             return false;
         }
         if form.values.contains(letter) {

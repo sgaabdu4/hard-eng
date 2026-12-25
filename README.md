@@ -1465,7 +1465,7 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 
 In a clone with a remote whose pre-push hook does not run `hard-eng`, the program writes the hook when the project pins its version, and the line names the file. In a project without that pin, and where install would refuse, the line has the reason and the step `hard-eng install`.
 
-**Guard.** The guard reads a command with the Bash grammar and looks at the program that each simple command starts, never at words in an argument, a search pattern or the text of a here-document. It looks in lists, pipes, subshells, substitutions, loops and functions, through `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `sudo`, `xargs`, `setsid`, `stdbuf`, `ionice` and `caffeinate`, in the last words of a program that it does not know, and in literal text that a shell or `eval` runs or that `echo` or `printf` pipes into a shell. It refuses:
+**Guard.** The guard reads a command with the Bash grammar and looks at the program that each simple command starts, never at words in an argument, a search pattern or the text of a here-document. It looks in lists, pipes, subshells, substitutions, loops and functions, through `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `sudo`, `xargs`, `setsid`, `stdbuf`, `ionice` and `caffeinate`, in the last words of a program that it does not know, in what `git rebase --exec`, `git bisect run` and `git submodule foreach` start, and in literal text that a shell or `eval` runs or that `echo`, `printf` or `cat <<EOF` gives a shell. It refuses:
 
 - a hook skip: `--no-verify` in each spelling that Git accepts, `-n` of `git commit` and `git am`, and `core.hooksPath` set for one command or saved. Saving a folder inside the repository, such as `.githooks`, passes;
 - a force push to, or a deletion of, `main`, `master` or the base branch, and one that does not name its branch, also through `gh api`, `glab api` or `gh repo sync --force`;
@@ -1483,7 +1483,7 @@ In a clone with a remote whose pre-push hook does not run `hard-eng`, the progra
 - a word that decides one of these and is built at run time, such as `gh pr $action`. A branch, message or number built at run time passes where it decides nothing;
 - a part that the grammar cannot read, when it holds `git`, `gh` or `glab` and after it a word that one of these refusals can follow from.
 
-When the same text gives the values of a variable, or of `"$@"` and `$1` to `$9` in a function, as plain text, the guard judges the command with the words that the shell would build, once for each combination of these values, and refuses it when one combination is refused. Another value counts as built at run time.
+When the same text gives the values of a variable, or of `"$@"` and `$1` to `$9` in a function, as plain text, the guard judges the command with the words that the shell would build, once for each combination of these values, and refuses it when one combination is refused. Another value counts as built at run time. A list in braces, such as `src/{a,b}`, gives the words that the shell makes of it. A list in braces, such as `src/{a,b}`, gives the words that the shell makes of it.
 
 The guard stops a mistake, not a person who wants to get past it: see [limits.md](limits.md). The branch rules of the host are the boundary.
 

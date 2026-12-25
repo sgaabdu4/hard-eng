@@ -251,7 +251,9 @@ impl Reading {
         let (is_sure, given) = self.given(name, at);
         let values = given.iter().flat_map(|one| &one.values);
         let mut found: Values = values.map(|value| vec![value.text.clone()]).collect();
-        if !is_sure {
+        if !is_sure && name == "IFS" && given.is_empty() {
+            found.insert(vec![SPACE.to_owned()]);
+        } else if !is_sure {
             found.extend(unknown());
         }
         found
