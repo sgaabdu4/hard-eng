@@ -3,6 +3,9 @@ mod command;
 mod scratch;
 mod tidy_world;
 
+#[path = "tidy/safe.rs"]
+mod safe;
+
 use std::error::Error;
 use std::fs::{self, File};
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -211,6 +214,12 @@ fn an_ignored_file_goes_only_when_a_tool_makes_it_again_or_the_main_checkout_has
     let same_env = world.merged("same-env")?;
     let link_in = world.merged("link-in")?;
     let link_out = world.merged("link-out")?;
+    for name in ["Cargo.toml", "package.json", "packages/x/package.json"] {
+        world.write(&world.host, name, "{}\n")?;
+    }
+    world.commit(&world.host, "tools.txt", "tools\n")?;
+    world.push_host()?;
+    world.fetch()?;
     let tools = world.merged("tools")?;
     let log = world.merged("log")?;
     let folder = world.merged("folder")?;
@@ -259,7 +268,7 @@ fn a_folder_with_tracked_files_is_no_tool_folder_by_its_name() -> Tested {
         world.write(&world.host, name, "kept in Git\n")?;
         world.git(&world.host, &["add", "-f", name])?;
     }
-    world.git(&world.host, &["commit", "-q", "-m", "folders"])?;
+    world.commit(&world.host, "Cargo.toml", "[workspace]\n")?;
     world.push_host()?;
     world.fetch()?;
     let own_env = world.merged("own-env")?;
@@ -637,6 +646,7 @@ fn the_containers_of_a_removed_worktree_go_with_their_volumes_and_networks() -> 
                 "volume ls ",
                 "volume inspect ",
                 "network ls ",
+                "context inspect ",
             ]
             .iter()
             .any(|question| call.starts_with(question))
@@ -650,17 +660,21 @@ fn the_containers_of_a_removed_worktree_go_with_their_volumes_and_networks() -> 
     for wanted in [
         "stop c1 c2".to_owned(),
         "rm c1 c2".to_owned(),
-        format!("volume rm {anonymous} wt-done_data"),
         "network rm wt-done_default".to_owned(),
     ] {
         assert!(calls.contains(&wanted), "{wanted:?} not in {calls:?}");
     }
     assert!(
-        !calls.iter().any(|call| call.starts_with("volume rm")
-            && (call.contains("wt-done_old") || call.contains("outside"))),
+        !calls.iter().any(|call| call.starts_with("volume rm")),
         "{calls:?}"
     );
-    assert!(out.out.contains("wt-done_old"), "{}", out.all);
+    for words in [
+        format!("`docker volume rm {anonymous} wt-done_data`"),
+        "`docker volume rm wt-done_old`".to_owned(),
+    ] {
+        assert!(out.out.contains(&words), "{words:?} not in {}", out.all);
+    }
+    assert!(!out.out.contains("outside"), "{}", out.all);
     assert!(
         out.out.contains("1 image") && out.out.contains("docker image prune"),
         "{}",
@@ -724,9 +738,11 @@ fn a_docker_that_does_not_answer_or_refuses_keeps_the_worktree() -> Tested {
     world.containers(&[("c1", "sha256:one", "wt-done", &done, &[])])?;
     world.project("wt-done", &["wt-done_data"], &[])?;
     world.volumes(&[("wt-done_data", NEW)])?;
-    fs::write(world.docker.join("busy-volume"), "")?;
+    world.project("wt-done", &["wt-done_data"], &["wt-done_default"])?;
+    fs::write(world.docker.join("busy-network"), "")?;
     let out = world.tidy()?;
-    out.kept(&done, "volume is in use")?;
+    out.kept(&done, "network is in use")?;
+    out.kept(&done, "`docker volume rm wt-done_data`")?;
     assert!(world.has_branch("done")?);
     assert_eq!(out.code, Some(1), "{}", out.all);
     world.no_docker()?;
@@ -879,7 +895,7 @@ fn a_docker_that_does_not_answer_is_asked_one_time_in_a_run() -> Tested {
     let out = world.tidy()?;
     out.kept(&first, "Cannot connect")?;
     out.kept(&second, "Cannot connect")?;
-    assert_eq!(world.calls().len(), 1, "{:?}", world.calls());
+    assert_eq!(world.calls().len(), 2, "{:?}", world.calls());
     Ok(())
 }
 
@@ -919,10 +935,11 @@ fn a_volume_of_the_main_checkout_with_the_same_project_name_stays() -> Tested {
     out.gone(&done)?;
     stays(&world, &["infra_db", "infra_default"]);
     let calls = world.calls();
-    for wanted in ["rm c1".to_owned(), format!("volume rm {anonymous}")] {
-        assert!(calls.contains(&wanted), "{wanted:?} not in {calls:?}");
-    }
+    stays(&world, &[&anonymous]);
+    assert!(calls.contains(&"rm c1".to_owned()), "{calls:?}");
+    let unnamed = format!("`docker volume rm {anonymous}`");
     for words in [
+        unnamed.as_str(),
         "compose project infra",
         "`docker volume rm infra_db`",
         "`docker network rm infra_default`",
@@ -1025,9 +1042,11 @@ fn the_folder_name_counts_in_the_form_that_compose_makes_of_it() -> Tested {
     let out = world.tidy()?;
     out.gone(&odd)?;
     let calls = world.calls();
-    for wanted in ["volume rm wttwox-1_data", "network rm wttwox-1_default"] {
-        assert!(calls.iter().any(|call| call == wanted), "{calls:?}");
-    }
+    stays(&world, &["wttwox-1_data"]);
+    let own = "network rm wttwox-1_default";
+    assert!(calls.iter().any(|call| call == own), "{calls:?}");
+    let command = "`docker volume rm wttwox-1_data`";
+    assert!(out.out.contains(command), "{}", out.all);
     Ok(())
 }
 
@@ -1230,13 +1249,11 @@ fn a_name_in_the_compose_files_keeps_the_named_volumes_and_networks() -> Tested 
         out.gone(tree)?;
         let (data, network) = (format!("wt-{branch}_data"), format!("wt-{branch}_default"));
         if ["inner-name", "plain-env"].contains(branch) {
-            for wanted in [format!("volume rm {data}"), format!("network rm {network}")] {
-                let is_there = calls.iter().any(|call| {
-                    let (verb, name) = wanted.rsplit_once(' ').unwrap_or_default();
-                    call.starts_with(verb) && call.split(' ').any(|word| word == name)
-                });
-                assert!(is_there, "{wanted:?} not in {calls:?}\n{}", out.all);
-            }
+            stays(&world, &[&data]);
+            let removed = calls.iter().any(|call| {
+                call.starts_with("network rm ") && call.split(' ').any(|word| word == network)
+            });
+            assert!(removed, "{network} not in {calls:?}\n{}", out.all);
         } else {
             stays(&world, &[&data, &network]);
             for command in [
