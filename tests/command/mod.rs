@@ -1,4 +1,5 @@
 use hard_eng::work::TempFolder;
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -74,6 +75,8 @@ pub fn program() -> io::Result<Command> {
         static DATA: io::Result<TempFolder> = data();
     }
     let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    // As from the `PATH`: a start by a path puts that path into each printed command.
+    std::os::unix::process::CommandExt::arg0(&mut command, "hard-eng");
     DATA.with(|data| {
         let dir = data.as_ref().map_err(|e| io::Error::other(e.to_string()))?;
         command.env("XDG_DATA_HOME", dir.path());

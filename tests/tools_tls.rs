@@ -1,3 +1,4 @@
+mod named;
 mod own;
 mod scratch;
 
@@ -161,7 +162,7 @@ impl Proxy {
         data: &Path,
         certificates: Option<&Path>,
     ) -> Result<Output, Box<dyn Error>> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+        let mut command = named::named(env!("CARGO_BIN_EXE_hard-eng"));
         command
             .args(["tools", "install"])
             .env("XDG_DATA_HOME", data);
