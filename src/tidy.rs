@@ -5,6 +5,7 @@ use crate::project::Project;
 use crate::tidy_docker::{Docker, Stacks};
 use crate::tidy_git::{self, Tree};
 use crate::tidy_ignored::Places;
+use crate::tidy_mount;
 use crate::tidy_work::{self, Why, names, unread, why};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -75,6 +76,8 @@ struct Repository {
     long_lived: Vec<String>,
     base: Result<Base, Why>,
     removed: BTreeSet<PathBuf>,
+    /// The table of what is mounted.
+    mounts: PathBuf,
 }
 
 /// The base branch is found as the hooks find it, in the main checkout.
@@ -164,6 +167,7 @@ fn open(root: &Path) -> Result<Repository, Why> {
         long_lived,
         base,
         removed: BTreeSet::new(),
+        mounts: tidy_mount::TABLE.into(),
     })
 }
 
@@ -289,6 +293,7 @@ impl Repository {
 
     fn assess(&self, tree: &Tree) -> Result<Finished, Why> {
         let path = self.place(tree)?;
+        tidy_mount::refuse_mount(&self.mounts, &path)?;
         let admin = tidy_work::git_folder(&path, &self.common)?;
         let base = self.base.as_ref().map_err(Why::clone)?;
         if tree.head.bytes().all(|byte| byte == b'0') {
@@ -553,9 +558,13 @@ fn run(asked: &Asked) -> Result<bool, Why> {
     Ok(is_clean)
 }
 
+pub(crate) fn after_merge(folder: &Path, head: &str, base: &str) -> Option<String> {
+    after_merge_with(Path::new(tidy_mount::TABLE), folder, head, base)
+}
+
 /// The line that `merge` adds when it was started in a linked worktree whose work is merged.
 /// A worktree that stands on a commit of the base before the merge holds none of that work.
-pub(crate) fn after_merge(folder: &Path, head: &str, base: &str) -> Option<String> {
+fn after_merge_with(table: &Path, folder: &Path, head: &str, base: &str) -> Option<String> {
     let top = git::repository(folder).ok()?.canonicalize().ok()?;
     let trees = tidy_git::trees(&top).ok()?;
     let (main, linked) = trees.split_first()?;
@@ -596,3 +605,7 @@ pub(crate) fn after_merge(folder: &Path, head: &str, base: &str) -> Option<Strin
     }
     Some(line)
 }
+
+#[cfg(test)]
+#[path = "tidy_mount_tests.rs"]
+mod mount_tests;

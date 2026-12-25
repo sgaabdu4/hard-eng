@@ -190,6 +190,7 @@ mod tidy_docker;
 mod tidy_git;
 mod tidy_ignored;
 mod tidy_live;
+mod tidy_mount;
 mod tidy_name;
 mod tidy_work;
 pub mod tool_output;
