@@ -10,7 +10,7 @@ use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::rule_cache;
 use crate::secrets;
 use crate::store::{Lookup, Store};
-use crate::tools::{self, sha256_hex};
+use crate::tools::{self, Proof, sha256_hex};
 use crate::work::{self, CheckError, Job, has_modules_folder, identity, io};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -153,6 +153,10 @@ pub(crate) fn packages_key(key: &str) -> String {
 
 /// The program of a tool. The error is the text for the person.
 pub(crate) fn program(name: &str) -> Result<PathBuf, String> {
+    program_by(name, Proof::Content)
+}
+
+pub(crate) fn program_by(name: &str, proof: Proof) -> Result<PathBuf, String> {
     #[cfg(debug_assertions)]
     if let Some(dir) = std::env::var_os("HARD_ENG_TEST_SCANNERS") {
         let program = PathBuf::from(dir).join(name);
@@ -161,11 +165,15 @@ pub(crate) fn program(name: &str) -> Result<PathBuf, String> {
             .then_some(program)
             .ok_or_else(|| format!("{name} is not installed"));
     }
-    installed(name)
+    installed_by(name, proof)
 }
 
 /// The pinned program of a tool in the data folder. The error is the text for the person.
 pub(crate) fn installed(name: &str) -> Result<PathBuf, String> {
+    installed_by(name, Proof::Content)
+}
+
+pub(crate) fn installed_by(name: &str, proof: Proof) -> Result<PathBuf, String> {
     let failed = |error: tools::ToolsError| match error {
         tools::ToolsError::NotInstalled { tool, version } => {
             format!("{tool} {version} is not installed")
@@ -178,7 +186,7 @@ pub(crate) fn installed(name: &str) -> Result<PathBuf, String> {
     let lock = tools::embedded_lock().map_err(failed)?;
     let platform = tools::platform().ok_or("this platform has no pinned tools")?;
     let data = tools::data_dir_from_env().map_err(failed)?;
-    tools::binary_path(&lock, name, platform, &data).map_err(failed)
+    proof.path(&lock, name, platform, &data).map_err(failed)
 }
 
 /// Work that an installed tool needs one time on a machine.
@@ -190,8 +198,8 @@ pub(crate) fn prepare(name: &str, program: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn scanner(name: &str) -> Result<PathBuf, Owed> {
-    program(name).map_err(|said| Owed {
+fn scanner(name: &str, proof: Proof) -> Result<PathBuf, Owed> {
+    program_by(name, proof).map_err(|said| Owed {
         why: Why::NoTool,
         said,
         command: format!("hard-eng tools install {name}"),
@@ -271,7 +279,7 @@ fn secrets_job(
             return Ok(Ok(Answer::Done { job, hit, note }));
         }
     }
-    let scanner = match SecretScanner::find(run.is_turn_end)? {
+    let scanner = match SecretScanner::find(run.is_turn_end, Proof::of(run.is_turn_end))? {
         Ok(scanner) => scanner,
         Err(owed) => return Ok(Err(owed)),
     };
@@ -326,8 +334,8 @@ pub(crate) struct SecretScanner {
 
 impl SecretScanner {
     /// With `needs_rules` it is owed while the rules are not compiled, which takes about a minute.
-    pub(crate) fn find(needs_rules: bool) -> Result<Result<Self, Owed>, CheckError> {
-        let program = match scanner(SECRETS_TOOL) {
+    pub(crate) fn find(needs_rules: bool, proof: Proof) -> Result<Result<Self, Owed>, CheckError> {
+        let program = match scanner(SECRETS_TOOL, proof) {
             Ok(program) => program,
             Err(owed) => return Ok(Err(owed)),
         };
@@ -591,7 +599,7 @@ fn faults(
     if let Some(answer) = answered(run.store, &key) {
         return Ok(Ok((answer, false)));
     }
-    let program = match scanner(PACKAGES_TOOL) {
+    let program = match scanner(PACKAGES_TOOL, Proof::of(run.is_turn_end)) {
         Ok(program) => program,
         Err(owed) => return Ok(Err(Unread::Owed(owed))),
     };

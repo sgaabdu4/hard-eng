@@ -133,10 +133,7 @@ fn command(args: &[String]) -> ExitCode {
                 base,
                 records: None,
             };
-            let options = prepare_job(args, |installed| verify::Tools {
-                is_turn_end: true,
-                ..bun_tools(installed)
-            })?;
+            let options = prepare_job(args, |installed| tools_for(installed, true))?;
             let mut ledger = crate::work::RunLedger::telling(found);
             let writer = crate::origin::current().map_err(|error| error.to_string())?;
             check::run_checks(&options, writer, std::env::var_os("CI"), &mut ledger)
@@ -387,8 +384,9 @@ struct Installed {
 }
 
 impl Installed {
-    fn path(&self, name: &str) -> Result<PathBuf, String> {
-        tools::binary_path(&self.lock, name, self.platform, &self.data)
+    fn path(&self, name: &str, proof: tools::Proof) -> Result<PathBuf, String> {
+        proof
+            .path(&self.lock, name, self.platform, &self.data)
             .map_err(|error| error.to_string())
     }
 
@@ -400,12 +398,20 @@ impl Installed {
 }
 
 fn bun_tools(installed: &Rc<Installed>) -> verify::Tools {
+    tools_for(installed, false)
+}
+
+fn tools_for(installed: &Rc<Installed>, is_turn_end: bool) -> verify::Tools {
+    let proof = tools::Proof::of(is_turn_end);
     let pinned = Rc::clone(installed);
     let resolved = Rc::clone(installed);
     verify::Tools {
-        bun: work::Tool::pinned(move || resolved.path("bun"), move || pinned.pin("bun")),
+        bun: work::Tool::pinned(
+            move || resolved.path("bun", proof),
+            move || pinned.pin("bun"),
+        ),
         store: Some(crate::store::results(&installed.data)),
-        is_turn_end: false,
+        is_turn_end,
     }
 }
 
