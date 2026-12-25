@@ -153,6 +153,19 @@ fn a_test_that_a_command_can_run_is_not_named() -> Fine {
         ("tox.ini", "commands = pytest\n"),
         ("pyproject.toml", "[tool.poe.tasks]\ntest = 'pytest'\n"),
         ("tools/all.py", "import test_board\n"),
+        (
+            ".github/workflows/ci.yml",
+            include_str!("../../text/ci.yml"),
+        ),
+        (
+            ".github/workflows/main.yml",
+            "run: .he/hard-eng verify --base main\n",
+        ),
+        (".gitlab-ci.yml", include_str!("../../text/gitlab-ci.yml")),
+        (
+            "package.json",
+            "{\"scripts\": {\"test\": \"sh .he/hard-eng verify --base main\"}}\n",
+        ),
         ("ci.yaml", "run: python manage.py test\n"),
         (".mise.toml", "[tasks]\ntest = 'hatch test'\n"),
         ("scripts/unit_test.sh", "#!/bin/sh\npytest\n"),
@@ -172,6 +185,13 @@ fn a_test_that_a_command_can_run_is_not_named() -> Fine {
         found.retain(|line| line.starts_with("tests/"));
         assert_eq!(found, [""; 0], "{file}");
     }
+    // `verify` starts no test in shell.
+    let shell = [
+        ("tests/test_release.sh", "exit 0\n"),
+        ("Makefile", "test:\n\t.he/hard-eng verify\n"),
+    ];
+    let named = ["tests/test_release.sh missing test-not-run"];
+    assert_eq!(missing("missing-run-verify-shell", &shell)?, named);
     let shell = [
         ("tests/test_release.sh", "exit 0\n"),
         (
@@ -259,6 +279,14 @@ fn a_word_that_starts_no_test_leaves_the_test_named() -> Fine {
             "\"\"\"Not for pytest.\"\"\"\n# It doesn't start pytest\nimport pytest\n",
         ),
         ("Makefile", "lint:\n\tshellcheck scripts/*.sh\n"),
+        (
+            "Makefile",
+            "# hard-eng verify\nverify:\n\t.he/hard-eng check\n",
+        ),
+        (
+            "scripts/check.sh",
+            ".he/hard-eng \"$COMMAND\"\n.he/hard-eng.lock check\n",
+        ),
         ("Makefile", "push:\n\tdocker rmi one:latest*\n"),
         (
             "tests/test_other.py",
