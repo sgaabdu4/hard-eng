@@ -1619,7 +1619,11 @@ fn a_rule_that_only_a_later_release_holds_is_refused_and_a_test_can_name_it() ->
 #[test]
 fn a_commit_that_a_rebase_replaced_is_no_word_for_a_criteria_file() -> Tested {
     let project = Project::new("plan-lost-commit")?;
-    let first = project.commit(&[("notes.txt", "one\n")])?;
+    let mut first = project.commit(&[("notes.txt", "one\n")])?;
+    // About one short name in 70 has no letter, and such a word is a plain number.
+    while first.bytes().take(9).all(|byte| byte.is_ascii_digit()) {
+        first = project.commit(&[("notes.txt", &format!("after {first}\n"))])?;
+    }
     git(
         &project.top,
         &["commit", "-q", "--amend", "-m", "another text"],
