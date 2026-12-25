@@ -258,11 +258,48 @@ fn a_new_version_that_cannot_install_tells_its_reason_and_leaves_nothing() -> Fi
     let world = World::new("arrive-install")?;
     let fails = "#!/bin/sh\necho 'a notice'\necho 'AGENTS.md has two blocks' >&2\nexit 1\n";
     world.release("1.3.0", fails)?;
-    world.refused(&["failed on the base commit", "  AGENTS.md has two blocks"])?;
+    world.refused(&[
+        "cannot start here, so nothing is kept",
+        "  AGENTS.md has two blocks",
+    ])?;
     assert!(!world.new_folder().exists());
     world.release("1.3.0", WRITES)?;
     let (code, said) = world.moved(&[])?;
     assert_eq!(code, Some(0), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_project_file_that_the_new_version_refuses_is_repaired_on_the_branch_of_the_move() -> Fine {
+    let world = World::new("arrive-repair")?;
+    let judges = "#!/bin/sh\n[ \"$1\" = install ] || exit 0\nif grep -q old AGENTS.md; then echo 'AGENTS.md has an old word' >&2; exit 1; fi\necho made > made.txt\n";
+    world.release("1.3.0", judges)?;
+    let (code, said) = world.moved(&[])?;
+    assert_eq!(code, Some(1), "{said}");
+    for told in [
+        "  AGENTS.md has an old word",
+        NEW,
+        "make one commit of all of it",
+    ] {
+        assert!(said.contains(told), "{told}: {said}");
+    }
+    let place = world.new_folder();
+    assert_eq!(world.git(&place, &["branch", "--show-current"])?, NEW);
+    let base = world.git(&place, &["rev-parse", "HEAD"])?;
+    assert_eq!(base, world.git(&world.root, &["rev-parse", "origin/main"])?);
+    let new = fs::read_to_string(world.dir.join("release.lock"))?;
+    assert_eq!(fs::read_to_string(place.join(LOCK))?, new);
+
+    fs::write(place.join("AGENTS.md"), "new\n")?;
+    let installed = world
+        .command("sh", &place)
+        .args([LAUNCHER, "install"])
+        .output()?;
+    assert!(installed.status.success());
+    world.git(&place, &["add", "-A"])?;
+    world.git(&place, &["commit", "-q", "-m", "Move"])?;
+    let changed = world.git(&place, &["diff", "--name-only", "HEAD~1"])?;
+    assert_eq!(changed, ".he/hard-eng.lock\nAGENTS.md\nmade.txt");
     Ok(())
 }
 
