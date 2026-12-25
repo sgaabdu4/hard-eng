@@ -20,7 +20,7 @@ pub(super) const TOOLS: [&str; 2] = [SCANNER, RULES];
 const SCRIPTS: [&str; 8] = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"];
 const DOCKER: [&str; 2] = ["dockerfile", "containerfile"];
 /// The files that one start of the scanner reads, with the folders of their rules.
-const GROUPS: [Group; 5] = [
+const GROUPS: [Group; 6] = [
     Group {
         has: |_, path| ending(path) == "py",
         rules: &["python"],
@@ -46,6 +46,11 @@ const GROUPS: [Group; 5] = [
         rules: &["yaml"],
         own: None,
     },
+    Group {
+        has: is_app,
+        rules: &[],
+        own: Some(OWN_APPS),
+    },
 ];
 /// The pinned packs follow no request into a database command that is built apart, and into few addresses.
 const OWN_SCRIPTS: (&str, &str) = ("risky-code-scripts.yaml", include_str!("risky-code.yaml"));
@@ -54,6 +59,32 @@ const OWN_PYTHON: (&str, &str) = (
     "risky-code-python.yaml",
     include_str!("risky-code-python.yaml"),
 );
+/// The pinned packs hold no rule for Dart, for Swift or for the settings of an app of Apple.
+const OWN_APPS: (&str, &str) = ("risky-code-apps.yaml", include_str!("risky-code-apps.yaml"));
+/// Each own rule for an app needs one of these words, in small letters. Most files have none, and then no scan is owed.
+const APP_WORDS: [(&str, &[&str]); 3] = [
+    ("dart", &["badcertificate", "runinshell"]),
+    (
+        "swift",
+        &[
+            "urlcredential",
+            "cc_md5",
+            "cc_sha1",
+            "insecure",
+            "kccalgorithm",
+            "kccoptionecbmode",
+            "ksecattraccessiblealways",
+            "secret",
+            "passw",
+            "token",
+            "apikey",
+            "api_key",
+            "privatekey",
+            "private_key",
+        ],
+    ),
+    ("plist", &["nsallowsarbitraryloads", "insecurehttploads"]),
+];
 /// The pinned packs know the modules of Node only by their older names, such as `path` for `node:path`.
 const NODE: [(&str, &str); 2] = [("\"node:", "\""), ("'node:", "'")];
 const COPIES: &str = "risky-code-copies";
@@ -76,7 +107,13 @@ const LEFT_OUT: [&str; 4] = [
 ];
 /// Two rules of one name in one folder. The scanner drops one of them and goes on.
 const DROPPED: &str = "Duplicated rule id";
-const TEST_FOLDERS: [&str; 3] = ["test", "tests", "__tests__"];
+const TEST_FOLDERS: [&str; 5] = [
+    "test",
+    "tests",
+    "__tests__",
+    "integration_test",
+    "test_driver",
+];
 const LONGEST: usize = 300;
 /// For one rule and one file, in seconds.
 const TIME_LIMIT: &str = "--timeout=120";
@@ -92,6 +129,13 @@ struct Group {
     rules: &'static [&'static str],
     /// The name and the text of the own rules for these files.
     own: Option<(&'static str, &'static str)>,
+}
+
+impl Group {
+    /// Whether a rule follows a value from one function into another one.
+    fn follows(&self) -> bool {
+        self.own.is_some_and(|(_, text)| text.contains(FOLLOWS))
+    }
 }
 
 /// `Dockerfile`, `Dockerfile.dev` and `web.dockerfile`.
@@ -113,6 +157,16 @@ fn is_kubernetes(root: &Path, path: &str) -> bool {
         && text_of(root, path).is_some_and(|text| has(&text, "apiVersion:") && has(&text, "kind:"))
 }
 
+fn is_app(root: &Path, path: &str) -> bool {
+    let words = APP_WORDS.iter().find(|(own, _)| *own == ending(path));
+    words.is_some_and(|(_, words)| {
+        text_of(root, path).is_some_and(|text| {
+            let text = text.to_ascii_lowercase();
+            words.iter().any(|word| text.contains(word))
+        })
+    })
+}
+
 fn ending(path: &str) -> &str {
     path.rsplit_once('.').map_or("", |(_, ending)| ending)
 }
@@ -125,7 +179,10 @@ fn is_test(root: &Path, path: &str) -> bool {
         || name == "tests.py" && has_test(root, path)
         || name.starts_with("test_")
         || name.ends_with("_test.py")
-        || folders.split('/').any(|one| TEST_FOLDERS.contains(&one))
+        || folders.split('/').any(|one| {
+            // Xcode and Swift name a folder of tests such as `RunnerTests`.
+            TEST_FOLDERS.contains(&one) || ending(path) == "swift" && one.ends_with("Tests")
+        })
 }
 
 pub(super) fn is_judged(root: &Path, path: &str) -> bool {
@@ -255,7 +312,7 @@ fn key(root: &Path, path: &str) -> Option<String> {
     let content = sha256_hex(&git::read_project_file(root, path)?);
     let build = env!("PROGRAM_BUILD");
     Some(sha256_hex(
-        format!("risky code 3\n{build}\n{content}\n{path}").as_bytes(),
+        format!("risky code 4\n{build}\n{content}\n{path}").as_bytes(),
     ))
 }
 
@@ -345,7 +402,7 @@ pub(super) fn judge(
     let mut new = BTreeMap::new();
     for group in &GROUPS {
         let own = left.iter().filter(|path| (group.has)(run.root, path));
-        let is_long = |path: &&String| group.own.is_some() && is_long(run.root, path);
+        let is_long = |path: &&String| group.follows() && is_long(run.root, path);
         let (long, short): (Vec<&String>, Vec<&String>) = own.partition(is_long);
         for (own, is_long) in [(short, false), (long, true)] {
             if own.is_empty() {
