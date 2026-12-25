@@ -1107,6 +1107,145 @@ fn a_removed_python_test_that_the_new_code_breaks_is_a_finding() -> Tested {
 }
 
 #[test]
+fn a_deleted_name_in_the_imports_frees_only_the_python_tests_that_use_it() -> Tested {
+    let more = format!("{MONEY}{SUBTRACT}");
+    let old = "import extra\nfrom money import add, subtract as less\nfrom samples import SMALL\n\n\ndef test_less() -> None:\n    assert less(3, 1) == 2\n\n\ndef test_extra() -> None:\n    assert extra.SIZE == 1\n\n\ndef test_minus() -> None:\n    assert add(SMALL, SMALL) == -2\n";
+    let repo = project(
+        "py-removed-import",
+        &[
+            ("money.py", &more),
+            ("extra.py", "SIZE = 1\n"),
+            ("shop.py", "import extra\n\nSIZE = extra.SIZE\n"),
+            ("samples.py", "SMALL = -1\n"),
+            ("test_old.py", old),
+        ],
+    )?;
+    let gone = [
+        ("extra.py", None),
+        ("shop.py", Some("SIZE = 1\n")),
+        ("samples.py", None),
+        ("test_old.py", None),
+        (
+            "test_shop.py",
+            Some("import shop\n\n\ndef test_size() -> None:\n    assert shop.SIZE == 1\n"),
+        ),
+    ];
+    change(&repo, &gone)?;
+    change(&repo, &[("money.py", Some(MONEY))])?;
+    assert!(!verify(&repo, 0)?.contains("removed-test"));
+    change(&repo, &[("money.py", Some(BROKEN))])?;
+    let heard = verify(&repo, 1)?;
+    has(&heard, &["test_old.py:14 removed-test: test_minus"]);
+    for freed in ["test_less", "test_extra"] {
+        assert!(!heard.contains(freed), "{freed} in {heard}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_python_test_that_pytest_finds_no_more_or_that_only_shares_its_name_is_removed() -> Tested {
+    let repo = project("py-removed-hidden", &[("test_minus.py", MINUS)])?;
+    let one = "\n\n\ndef test_one() -> None:\n    assert add(1, 0) == 1\n";
+    let slow = format!(
+        "import os\n\nfrom money import add\n\nif os.environ.get(\"SLOW\"):\n\n    def test_minus() -> None:\n        assert add(-1, -1) == -2{one}"
+    );
+    let class = format!(
+        "from money import add\n\n\nclass Minus:\n    def test_minus(self) -> None:\n        assert add(-1, -1) == -2{one}"
+    );
+    let root = "from math import sqrt\n\n\ndef test_minus() -> None:\n    assert sqrt(4) == 2\n";
+    let wanted = ["test_minus.py:4 removed-test: test_minus"];
+    change(&repo, &[("money.py", Some(BROKEN))])?;
+    for hidden in [&slow, &class] {
+        change(&repo, &[("test_minus.py", Some(hidden))])?;
+        has(&verify(&repo, 1)?, &wanted);
+    }
+    change(
+        &repo,
+        &[("test_minus.py", None), ("test_root.py", Some(root))],
+    )?;
+    has(&verify(&repo, 1)?, &wanted);
+    // The same test in a class that pytest reads is only moved.
+    let moved = MINUS.replace(
+        "def test_minus() -> None:\n    assert",
+        "class TestMinus:\n    def test_minus(self) -> None:\n        assert",
+    );
+    let right = "def add(one: int, two: int) -> int:\n    return two + one\n";
+    let files = [
+        ("money.py", Some(right)),
+        ("test_root.py", Some(moved.as_str())),
+    ];
+    change(&repo, &files)?;
+    assert!(!verify(&repo, 0)?.contains("removed-test"));
+    Ok(())
+}
+
+#[test]
+fn a_python_test_that_loses_rows_in_any_form_is_removed() -> Tested {
+    let test = |before: &str, rows: &str| {
+        format!(
+            "import pytest\n\nfrom money import add\n\n{before}\n@pytest.mark.parametrize(\"one\", {rows})\ndef test_twice(one: int) -> None:\n    assert add(one, one) == one * 2\n"
+        )
+    };
+    let named = |rows: &str| test(&format!("ROWS = {rows}\n\n"), "ROWS");
+    let cases = [
+        (test("", "[1, 2, -1]"), test("", "[1, 3]"), 6),
+        (test("", "(1, 2, -1)"), test("", "(1, 2)"), 6),
+        (named("[1, 2, -1]"), named("[1, 2]"), 8),
+    ];
+    let mut repo = project("py-removed-rows", &[])?;
+    let start = repo.base.clone();
+    for (old, now, line) in cases {
+        git(&repo.root, &["reset", "-q", "--hard", &start])?;
+        write(&repo.root, "test_twice.py", &old)?;
+        commit(&mut repo)?;
+        change(
+            &repo,
+            &[("money.py", Some(BROKEN)), ("test_twice.py", Some(&now))],
+        )?;
+        let wanted = format!("test_twice.py:{line} removed-test: test_twice");
+        has(&verify(&repo, 1)?, &[&wanted]);
+        change(&repo, &[("money.py", Some(MONEY))])?;
+        assert!(!verify(&repo, 0)?.contains("removed-test"));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_removed_python_test_of_a_parent_class_or_below_an_own_decorator_is_found() -> Tested {
+    let parent = "from money import add\n\n\nclass Contract:\n    def test_plus(self) -> None:\n        assert add(1, 1) == 2\n\n    def test_minus(self) -> None:\n        assert add(-1, -1) == -2\n\n\nclass TestAdd(Contract):\n    pass\n";
+    let kept = parent.replace(
+        "\n    def test_minus(self) -> None:\n        assert add(-1, -1) == -2\n",
+        "",
+    );
+    let again = "def again(test):\n    def run() -> None:\n        test()\n\n    return run\n";
+    let below = MINUS
+        .replace("from money", "from again import again\nfrom money")
+        .replace("def test_minus", "@again\ndef test_minus");
+    let repo = project(
+        "py-removed-places",
+        &[
+            ("test_parent.py", parent),
+            ("again.py", again),
+            ("test_below.py", &below),
+        ],
+    )?;
+    let files = [
+        ("money.py", Some(BROKEN)),
+        ("test_parent.py", Some(kept.as_str())),
+        ("test_below.py", None),
+    ];
+    change(&repo, &files)?;
+    has(
+        &verify(&repo, 1)?,
+        &[
+            "test_parent.py:8 removed-test: test_minus",
+            "test_below.py:5 removed-test: test_minus",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
 fn a_removed_python_test_whose_function_gives_nothing_now_is_a_finding() -> Tested {
     let old = "class Cart:\n    total = 3\n\n\ndef cart(size: int) -> Cart | None:\n    if size > 1:\n        return Cart()\n    found = Cart()\n    found.total = size\n    return found\n";
     let new = "class Cart:\n    count = 3\n\n\ndef cart(size: int) -> Cart | None:\n    if size > 1:\n        return None\n    return Cart()\n";
