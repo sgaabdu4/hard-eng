@@ -299,3 +299,99 @@ fn a_switch_off_in_a_comment_or_in_the_settings_hides_nothing() -> Tested {
     );
     Ok(())
 }
+
+#[test]
+fn a_field_that_is_read_as_a_whole_and_a_parameter_that_another_part_asks_for_are_used() -> Tested {
+    let repo = shop("whole-usual", &[])?;
+    let usual = r#""""Holds the rows."""
+
+import json
+import signal
+import sys
+from abc import ABC, abstractmethod
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from enum import Enum
+from types import TracebackType
+from typing import NamedTuple, Protocol, Self, TypedDict
+
+
+class Row(TypedDict):
+    first_name: str
+
+
+class Color(Enum):
+    RED = "red"
+    BLUE = "blue"
+
+
+@dataclass
+class Box:
+    wide: int
+
+
+class Size(NamedTuple):
+    tall: int
+    deep: int
+
+
+class Store(Protocol):
+    def save(self, key: str, value: str) -> None: ...
+
+
+class Base(ABC):
+    @abstractmethod
+    def draw(self, scale: int) -> None:
+        """Draw it."""
+
+
+class Dot(Base):
+    def draw(self, scale: int) -> None:
+        print("dot")
+
+
+class Empty:
+    def save(self, key: str, value: str) -> None:
+        print("nothing")
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, kind: type[BaseException] | None, error: BaseException | None, trace: TracebackType | None) -> None:
+        print("closed")
+
+
+def stop(signum: int, frame: object) -> None:
+    sys.exit(0)
+
+
+def show(number: int, name: str) -> None:
+    print(name)
+
+
+def each(call: Callable[[int, str], None], store: Store) -> None:
+    call(1, "one")
+    store.save("a", "b")
+
+
+signal.signal(signal.SIGTERM, stop)
+row: Row = json.loads(sys.argv[2])
+print(row["first_name"], Color(sys.argv[1]), json.dumps(asdict(Box(1))))
+one, two = Size(1, 2)
+print(one, two)
+Dot().draw(1)
+with Empty() as empty:
+    each(show, empty)
+"#;
+    write(&repo.root, "src/shop/rows.py", usual)?;
+    let heard = language_repo::run(&repo, "check")?;
+    let heard = String::from_utf8([heard.stdout, heard.stderr].concat())?;
+    assert!(!heard.contains("nothing uses"), "{heard}");
+    let more = "\n\nclass Plain:\n    size: int = 1\n\n\ndef lone(text: str, extra: int) -> None:\n    print(text)\n\n\nlone(\"a\", 1)\nprint(Plain())\n";
+    write(&repo.root, "src/shop/rows.py", &format!("{usual}{more}"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["nothing uses size", "nothing uses extra"],
+    );
+    Ok(())
+}

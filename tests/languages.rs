@@ -205,7 +205,7 @@ fn the_files_that_install_writes_for_a_pinned_program_have_no_finding() -> Teste
     }
     has(
         &said(&repo, "check", 0)?,
-        &["5 passed here, 0 failed, 0 owed"],
+        &["4 passed here, 0 failed, 0 owed"],
     );
     Ok(())
 }
@@ -973,7 +973,7 @@ fn a_risky_setup_of_a_server_is_a_finding_in_each_kind_of_file() -> Tested {
     write(&repo.root, "Dockerfiles.txt", docker)?;
     has(
         &said(&repo, "check", 0)?,
-        &["5 passed here, 0 failed, 0 owed"],
+        &["4 passed here, 0 failed, 0 owed"],
     );
     Ok(())
 }

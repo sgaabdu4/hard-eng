@@ -155,7 +155,7 @@ fn plain(name: &str) -> Result<Project, Box<dyn Error>> {
     write(
         &project.root,
         "src/app.py",
-        "def price() -> int:\n    return 1\n",
+        "def price() -> int:\n    return 1\n\n\nprice()\n",
     )?;
     git(&project.root, &["init", "-q", "-b", "main"])?;
     project.commit_all("base")?;
@@ -535,7 +535,10 @@ fn a_secret_that_only_the_resolution_of_a_merge_holds_is_refused() -> Fine {
     let mut project = plain("push-merge-secret")?;
     project.compiled_rules()?;
     project.publish_main()?;
-    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
+    project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     git(&project.root, &["switch", "-q", "-c", "other", "main"])?;
     project.commit("src/list.py", "ITEMS = []\n")?;
     git(&project.root, &["switch", "-q", "feature"])?;
@@ -626,7 +629,10 @@ fn a_remote_with_an_unknown_default_branch_is_refused_with_the_step() -> Fine {
     let project = plain("push-no-remote-head")?;
     git(&project.root, &["push", "-q", "origin", "main"])?;
     git(&project.root, &["switch", "-q", "-c", "feature"])?;
-    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
+    project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     has(
         &project.push("feature")?,
         false,
@@ -662,7 +668,10 @@ fn more_than_100_commits_since_the_base_are_refused_with_the_count() -> Fine {
 fn a_proto_branch_needs_no_result_and_its_added_secrets_are_still_refused() -> Fine {
     let mut project = plain("push-proto")?;
     project.publish_main()?;
-    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
+    project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     has(
         &project.push("proto/price")?,
         false,
@@ -694,7 +703,10 @@ fn only_the_first_part_proto_turns_the_rules_off() -> Fine {
     let mut project = plain("push-proto-names")?;
     project.compiled_rules()?;
     let base = project.publish_main()?;
-    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
+    project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     for branch in [
         "fix/proto-x",
         "feature/proto/x",
@@ -719,7 +731,10 @@ fn only_the_first_part_proto_turns_the_rules_off() -> Fine {
 fn a_deleted_ref_and_a_ref_that_is_no_branch_are_not_judged() -> Fine {
     let mut project = plain("push-no-branch")?;
     project.publish_main()?;
-    let head = project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
+    let head = project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     let lines =
         format!("(delete) {NONE} refs/heads/old {head}\nrefs/tags/v1 {head} refs/tags/v1 {NONE}\n");
     has(&project.push_lines(&lines)?, true, &["no branch"]);
@@ -732,7 +747,10 @@ fn a_deleted_ref_and_a_ref_that_is_no_branch_are_not_judged() -> Fine {
 fn a_commit_that_is_not_checked_out_is_refused_with_the_step() -> Fine {
     let mut project = plain("push-other-branch")?;
     project.publish_main()?;
-    let other = project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
+    let other = project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     git(&project.root, &["switch", "-q", "main"])?;
     let line = format!("refs/heads/feature {other} refs/heads/feature {NONE}\n");
     has(
@@ -771,7 +789,7 @@ fn a_secret_outside_the_project_folder_is_refused() -> Fine {
     write(
         &project.root,
         "site/app.py",
-        "def price() -> int:\n    return 1\n",
+        "def price() -> int:\n    return 1\n\n\nprice()\n",
     )?;
     project.commit_all("site")?;
     project.compiled_rules()?;
@@ -785,7 +803,10 @@ fn a_secret_outside_the_project_folder_is_refused() -> Fine {
         has(&command.args(words).output()?, true, &[]);
         Ok(())
     };
-    project.commit("site/app.py", "def price() -> int:\n    return 2\n")?;
+    project.commit(
+        "site/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     check(&project)?;
     has(&push_of_site(&project)?, false, &["other/key.txt:1"]);
 
@@ -918,7 +939,10 @@ fn a_checkout_without_the_shared_commit_is_told_to_fetch_it() -> Fine {
     project.commit("README.md", "# Shop\n\nTwo.\n")?;
     git(&project.root, &["push", "-q", "origin", "feature"])?;
     git(&project.root, &["switch", "-q", "main"])?;
-    project.commit("src/app.py", "def price() -> int:\n    return 3\n")?;
+    project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 3\n\n\nprice()\n",
+    )?;
     git(&project.root, &["push", "-q", "origin", "main"])?;
     let root = project.root.with_file_name("shallow");
     let url = format!(
@@ -955,7 +979,10 @@ fn a_result_for_another_commit_of_the_same_base_counts() -> Fine {
     git(&project.root, &["switch", "-q", "-c", "ahead", "main"])?;
     project.0.base = project.commit("README.md", "# Shop\n\nAhead.\n")?;
     git(&project.root, &["switch", "-q", "feature"])?;
-    project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
+    project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     project.passed("check")?;
     has(&project.push("feature")?, true, &["stored pass"]);
     Ok(())
@@ -967,7 +994,7 @@ fn a_secret_that_another_text_of_the_same_line_replaces_is_refused() -> Fine {
     project.compiled_rules()?;
     project.publish_main()?;
     project.commit("src/key.py", PLANTED)?;
-    project.commit("src/key.py", "token = input()\n")?;
+    project.commit("src/key.py", "token = input()\nprint(token)\n")?;
     has(&project.run("check")?, false, &["src/key.py:1"]);
     has(&project.push("feature")?, false, &["1 failed: secrets"]);
     Ok(())
@@ -1002,7 +1029,10 @@ fn a_commit_for_two_branches_is_judged_one_time_and_each_name_by_its_rules() -> 
     let mut project = plain("push-two-names")?;
     project.compiled_rules()?;
     project.publish_main()?;
-    let head = project.commit("src/app.py", "def price() -> int:\n    return 2\n")?;
+    let head = project.commit(
+        "src/app.py",
+        "def price() -> int:\n    return 2\n\n\nprice()\n",
+    )?;
     let line = |name: &str| format!("HEAD {head} refs/heads/{name} {NONE}\n");
     let both = format!("{}{}", line("proto/a"), line("feature"));
     has(&project.push_lines(&both)?, false, &["feature: refused"]);
@@ -1289,7 +1319,7 @@ fn a_project_folder_that_git_ignores_gets_no_hook() -> Fine {
     write(
         &project.root,
         "site/app.py",
-        "def price() -> int:\n    return 1\n",
+        "def price() -> int:\n    return 1\n\n\nprice()\n",
     )?;
     let program = env!("CARGO_BIN_EXE_hard-eng");
     let words = ["install", "--root", "site"];
@@ -1982,7 +2012,7 @@ fn a_file_that_only_a_filter_of_the_person_changes_stops_no_push() -> Fine {
     write(
         &project.root,
         "src/app.py",
-        "def price() -> int:\n    return 3\n",
+        "def price() -> int:\n    return 3\n\n\nprice()\n",
     )?;
     has(
         &push_as_the_person(&project, &settings)?,
@@ -2026,14 +2056,14 @@ fn a_file_that_only_the_own_ignore_list_of_the_person_hides_is_no_part_of_the_pu
         Ok(())
     };
     write(&project.root, "src/local_rate.py", "RATE = 3\n")?;
-    commit("from local_rate import RATE\n\nPRICE = RATE\n")?;
+    commit("from local_rate import RATE\n\nprint(RATE)\n")?;
     project.passed("check")?;
     let named = ["differs from HEAD", "src/local_rate.py", ".gitignore"];
     has(&push_as_the_person(&project, &settings)?, false, &named);
 
     // The folder view of a Mac writes this file, and no program of a project reads it.
     fs::remove_file(project.root.join("src/local_rate.py"))?;
-    commit("PRICE = 3\n")?;
+    commit("print(3)\n")?;
     write(&project.root, "src/.DS_Store", "view\n")?;
     project.passed("check")?;
     has(
