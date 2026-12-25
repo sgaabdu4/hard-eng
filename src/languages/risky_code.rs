@@ -107,13 +107,8 @@ const LEFT_OUT: [&str; 4] = [
 ];
 /// Two rules of one name in one folder. The scanner drops one of them and goes on.
 const DROPPED: &str = "Duplicated rule id";
-const TEST_FOLDERS: [&str; 5] = [
-    "test",
-    "tests",
-    "__tests__",
-    "integration_test",
-    "test_driver",
-];
+const TEST_FOLDERS: [&str; 3] = ["test", "tests", "__tests__"];
+const DART_TEST_FOLDERS: [&str; 2] = ["integration_test", "test_driver"];
 const LONGEST: usize = 300;
 /// For one rule and one file, in seconds.
 const TIME_LIMIT: &str = "--timeout=120";
@@ -174,15 +169,30 @@ fn ending(path: &str) -> &str {
 /// Made-up faults are the work of a test.
 fn is_test(root: &Path, path: &str) -> bool {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
-    is_test_file(path)
-        || name == "conftest.py"
-        || name == "tests.py" && has_test(root, path)
-        || name.starts_with("test_")
-        || name.ends_with("_test.py")
-        || folders.split('/').any(|one| {
-            // Xcode and Swift name a folder of tests such as `RunnerTests`.
-            TEST_FOLDERS.contains(&one) || ending(path) == "swift" && one.ends_with("Tests")
-        })
+    let in_folder = |is_one: &dyn Fn(&str) -> bool| folders.split('/').any(is_one);
+    if is_test_file(path) || in_folder(&|one| TEST_FOLDERS.contains(&one)) {
+        return true;
+    }
+    match ending(path) {
+        "dart" => {
+            name.ends_with("_test.dart") || in_folder(&|one| DART_TEST_FOLDERS.contains(&one))
+        }
+        // An app can have a folder such as `LabTests`, so the file must be a test too.
+        "swift" => {
+            in_folder(&|one| one == "Tests")
+                || in_folder(&|one| one.ends_with("Tests"))
+                    && text_of(root, path).is_some_and(|text| {
+                        text.contains("import XCTest") || text.contains("import Testing")
+                    })
+        }
+        "plist" => false,
+        _ => {
+            name == "conftest.py"
+                || name == "tests.py" && has_test(root, path)
+                || name.starts_with("test_")
+                || name.ends_with("_test.py")
+        }
+    }
 }
 
 pub(super) fn is_judged(root: &Path, path: &str) -> bool {

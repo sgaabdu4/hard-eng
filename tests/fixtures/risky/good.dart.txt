@@ -13,6 +13,10 @@ Future<void> open(HttpClient client, String pin, String name) async {
     }
     return false;
   };
+  client.badCertificateCallback = (cert, host, port) {
+    if (cert.pem != pin) return false;
+    return true;
+  };
   await SecureSocket.connect('shop.example', 443, onBadCertificate: (cert) => cert.pem == pin);
   await Process.run('ls', [name]);
   await Process.run('ls', [name], runInShell: false);

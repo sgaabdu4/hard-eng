@@ -1133,7 +1133,13 @@ fn a_flutter_app_that_trusts_each_certificate_or_starts_a_shell_is_a_finding() -
     assert_eq!(risky(&repo, "lib/open.dart", bad)?, marked(bad));
     let good = include_str!("fixtures/risky/good.dart.txt");
     assert_eq!(risky(&repo, "lib/open.dart", good)?, Vec::<String>::new());
-    for test in ["test/open.dart", "integration_test/open.dart"] {
+    let own = marked(bad);
+    assert_eq!(risky(&repo, "lib/test_connection.dart", bad)?, own);
+    for test in [
+        "test/open.dart",
+        "integration_test/open.dart",
+        "lib/open_test.dart",
+    ] {
         assert_eq!(risky(&repo, test, bad)?, Vec::<String>::new(), "{test}");
     }
     Ok(())
@@ -1149,8 +1155,18 @@ fn an_iphone_app_with_open_trust_weak_ciphers_or_a_secret_in_the_open_is_a_findi
         risky(&repo, "ios/Runner/Open.swift", good)?,
         Vec::<String>::new()
     );
-    for test in ["ios/RunnerTests/Open.swift", "Tests/ShopTests/Open.swift"] {
-        assert_eq!(risky(&repo, test, bad)?, Vec::<String>::new(), "{test}");
+    for app in [
+        "ios/Runner/LabTests/Open.swift",
+        "ios/Runner/test_api.swift",
+    ] {
+        assert_eq!(risky(&repo, app, bad)?, marked(bad), "{app}");
+    }
+    let test = format!("{bad}import XCTest\n");
+    for (path, text) in [
+        ("ios/RunnerTests/Open.swift", test.as_str()),
+        ("Tests/Shop/Open.swift", bad),
+    ] {
+        assert_eq!(risky(&repo, path, text)?, Vec::<String>::new(), "{path}");
     }
     Ok(())
 }
