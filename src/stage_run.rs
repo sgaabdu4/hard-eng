@@ -26,37 +26,8 @@ fn tool_lock(top: &Path, tree: &str) -> &'static str {
 
 const WALK: usize = 1000;
 const UNPROVED: &str = "though the merged request was up to date, changed the project and passed";
-const USAGE: &str =
+pub(crate) const USAGE: &str =
     "usage: hard-eng stage --root <project> --base <commit> --base-branch <name> [--keep <dir>]";
-const KNOWN: [&str; 27] = [
-    jobs::FORMAT,
-    jobs::LINT,
-    jobs::SWITCH_OFFS,
-    jobs::OWN_RULES,
-    jobs::DESIGN,
-    jobs::TYPES,
-    jobs::SECRETS,
-    jobs::PACKAGES,
-    jobs::PY_FORMAT,
-    jobs::PY_LINT,
-    jobs::PY_TYPES,
-    jobs::PY_TEST,
-    jobs::PY_COVERED,
-    jobs::WORKFLOWS,
-    jobs::SHELL,
-    jobs::RISKY_CODE,
-    jobs::DEAD_CODE,
-    jobs::ANALYZE,
-    jobs::TEST,
-    jobs::COVERED,
-    jobs::TEST_RULES,
-    jobs::DART_FORMAT,
-    jobs::DART_DEAD_CODE,
-    jobs::DART_LINT,
-    jobs::DART_TEST,
-    jobs::DART_COVERED,
-    jobs::SCREENS,
-];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Fault {
@@ -574,7 +545,7 @@ pub fn limits() -> Limits {
 pub fn known_jobs(names: &[String]) -> Option<Vec<&'static str>> {
     names
         .iter()
-        .map(|name| KNOWN.into_iter().find(|known| known == name))
+        .map(|name| jobs::ALL.into_iter().find(|known| known == name))
         .collect()
 }
 

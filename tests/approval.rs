@@ -916,6 +916,14 @@ fn answers_are_found_by_their_words_the_newest_first() -> Tested {
             .0
             .starts_with("No question")
     );
+    let (unquoted, passed) = desk.run(&["answers", "--find", "DO", "not"], "")?;
+    assert!(passed, "{unquoted}");
+    assert_eq!(unquoted, found);
+    assert!(
+        desk.run(&["answers", "--find", "do", "grid"], "")?
+            .0
+            .starts_with("No question")
+    );
     Ok(())
 }
 

@@ -43,6 +43,36 @@ pub const DART_TEST: &str = "dart-test";
 pub const DART_COVERED: &str = "dart-lines-covered";
 pub const SCREENS: &str = "screens";
 
+pub const ALL: [&str; 27] = [
+    FORMAT,
+    LINT,
+    SWITCH_OFFS,
+    OWN_RULES,
+    DESIGN,
+    TYPES,
+    SECRETS,
+    PACKAGES,
+    PY_FORMAT,
+    PY_LINT,
+    PY_TYPES,
+    PY_TEST,
+    PY_COVERED,
+    WORKFLOWS,
+    SHELL,
+    RISKY_CODE,
+    DEAD_CODE,
+    ANALYZE,
+    TEST,
+    COVERED,
+    TEST_RULES,
+    DART_FORMAT,
+    DART_DEAD_CODE,
+    DART_LINT,
+    DART_TEST,
+    DART_COVERED,
+    SCREENS,
+];
+
 pub const CHECK_HOST: &str = "check";
 pub const VERIFY_HOST: &str = "verify";
 pub const STAGE_HOST: &str = "stage";

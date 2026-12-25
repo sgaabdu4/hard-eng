@@ -334,6 +334,19 @@ fn starts(event: &Event) -> Result<Vec<PathBuf>, NoProject> {
     Ok(same.into_iter().chain([cwd]).collect())
 }
 
+/// The project that the hooks would take for a folder: none when no folder up to the top of its
+/// Git repository holds the block.
+pub(crate) fn project_of(folder: &Path) -> Result<Option<PathBuf>, String> {
+    let found = real(folder)
+        .map_err(NoProject::from)
+        .and_then(|folder| nearest(&[folder]));
+    match found {
+        Ok(root) => Ok(Some(root)),
+        Err(NoProject::Outside(_)) => Ok(None),
+        Err(NoProject::Unread(why)) => Err(why),
+    }
+}
+
 fn project(event: &Event) -> Result<PathBuf, NoProject> {
     nearest(&starts(event)?)
 }
