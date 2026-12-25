@@ -23,14 +23,16 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 pub(crate) use first::FILE;
-pub(crate) use gate::{checked, is_asked};
+pub(crate) use gate::{checked, is_asked, runs_whole};
 pub(crate) use renew::{Fate, Judged, fitting, judge, wanted};
 pub(crate) use set::{Place, Set};
-use set::{Stored, stored, stored_of};
+use set::{Stored, stored, stored_but_types, stored_of};
 
 pub(crate) const USAGE: &str = "usage: hard-eng old --base <commit> [--root <dir>] [--kind ordinary|small|version-only|hotfix] | old start [--root <dir>] | old count --base <commit> [--root <dir>]";
 const TOLD: usize = 20;
 const NO_RUN: &str = "no finished run of hard-eng whole is stored for";
+const NO_TYPES: &str =
+    "js-types did not judge all of the base commit, because its type settings are refused";
 const NONE_LEFT: &str = "No old finding is left";
 const VERSION_ONLY: &str = "version-only";
 const SMALL: &str = "small";
@@ -425,6 +427,21 @@ pub(crate) fn ground(root: &Path, base: &str, tip: &str) -> Result<Ground, Check
     })
 }
 
+/// What a run over the whole project knows.
+pub(crate) enum Found<'a> {
+    All(&'a Set),
+    /// Only js-types did not judge all of it, because the project refuses to be compiled as it is.
+    AllButTypes(&'a Set),
+    Part,
+}
+
+/// Enough to ask if a first count is that of the base commit: a finding of js-types that is not
+/// known there only makes the answer stricter.
+pub(crate) fn is_ground_known(root: &Path, tree: &str) -> Result<bool, CheckError> {
+    let but_types = || stored_but_types(&git::prefix(root)?, tree);
+    Ok(known(root, tree)?.is_some() || but_types()?.is_some())
+}
+
 /// The findings of the last finished run of this program over this tree.
 pub(crate) fn known(root: &Path, tree: &str) -> Result<Option<Set>, CheckError> {
     Ok(match stored(root, tree)? {
@@ -808,11 +825,20 @@ fn tell(root: &Path, asked: &Asked) -> Result<Said, CheckError> {
     // A folder that the base commit does not have held no finding.
     let is_new =
         !place.is_empty() && git::files_at(&git::repository(root)?, &base, &place)?.is_empty();
-    let found = if is_new {
+    let mut found = if is_new {
         Stored::Set(Set::default())
     } else {
         stored_of(&place, &base_tree)?
     };
+    // The request that brings the first counts often brings the first good type settings too.
+    if matches!(
+        (&found, &start, &present),
+        (Stored::None, Start::None, Some(_))
+    ) && let Some(set) = stored_but_types(&place, &base_tree)?
+    {
+        lines.push(format!("{NO_TYPES}, so a first count of it can be refused"));
+        found = Stored::Set(set);
+    }
     let of_base = match found {
         Stored::Set(set) => {
             lines.push(format!(
@@ -1089,11 +1115,14 @@ fn why(none: Stored, place: &str) -> String {
 
 /// Stores the findings of a finished run, and gives the line about the old ones for its end.
 /// `set` is none when a job stopped, and then nothing is stored.
-pub(crate) fn after_whole(root: &Path, tree: &str, set: Option<&Set>) -> Option<String> {
+pub(crate) fn after_whole(root: &Path, tree: &str, found: &Found<'_>) -> Option<String> {
     let line = |said: String| Some(format!("old findings: {said}"));
-    if let Some(set) = set
-        && let Err(error) = set.save(root, tree)
-    {
+    let (set, saved) = match found {
+        Found::All(set) => (Some(set), set.save(root, tree)),
+        Found::AllButTypes(set) => (None, set.save_but_types(root, tree)),
+        Found::Part => (None, Ok(())),
+    };
+    if let Err(error) = saved {
         return line(format!("the findings of this run are not stored: {error}"));
     }
     let cohorts = match here(root) {

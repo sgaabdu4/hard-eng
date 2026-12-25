@@ -1,6 +1,8 @@
 //! The question of `hard-eng check`: does this request clear enough of the old findings?
 
-use super::{Asked, FILE, NONE_LEFT, Start, asked_kind_owes, known, started, tell};
+use super::{
+    Asked, FILE, NONE_LEFT, Start, asked_kind_owes, is_ground_known, known, started, tell,
+};
 use crate::check::Options;
 use crate::debt::Fault;
 use crate::git::{self, TreeHasher, shell_word};
@@ -26,6 +28,8 @@ pub(super) fn is_left_to_check(rule: &str, fault: Fault) -> bool {
 #[derive(Default)]
 struct Needs {
     of_base: bool,
+    /// The request brings the first counts.
+    is_first: bool,
     of_present: bool,
 }
 
@@ -97,6 +101,7 @@ fn needs(root: &Path, asked: &Asked, early: &Early) -> Result<Option<Needs>, Che
     Ok(match started(root, base, tip, &tree)? {
         Start::None if !has_present => None,
         Start::None => Some(Needs {
+            is_first: true,
             of_present: true,
             ..of_base
         }),
@@ -114,6 +119,20 @@ fn needs(root: &Path, asked: &Asked, early: &Early) -> Result<Option<Needs>, Che
             }),
         },
     })
+}
+
+/// If `check` of this change runs `hard-eng whole` for the old findings, which reads the list of
+/// known faults too.
+pub(crate) fn runs_whole(root: &Path, base: &str) -> Result<bool, CheckError> {
+    let early = Early::read(root, base)?;
+    if early.refusal.is_some()
+        || !early.has_counts
+        || !origin::is_request(|name| std::env::var(name).ok())
+    {
+        return Ok(false);
+    }
+    let needs = needs(&early.root, &Asked::of_check(root, base), &early)?;
+    Ok(needs.is_some_and(|needs| needs.of_base || needs.of_present))
 }
 
 /// Adds the answer to a check that has passed. Only the check of the host runs a missing
@@ -148,10 +167,15 @@ pub(crate) fn checked(
         (needs.of_base, base, true),
         (needs.of_present, present, false),
     ];
+    let has_answer = |tree: &str, of_base: bool| {
+        if of_base && needs.is_first {
+            is_ground_known(&root, tree)
+        } else {
+            known(&root, tree).map(|set| set.is_some())
+        }
+    };
     for (is_needed, tree, of_base) in wanted {
-        if !is_needed
-            || known(&root, &tree)?.is_some()
-            || git::files_at(&root, &tree, ".")?.is_empty()
+        if !is_needed || has_answer(&tree, of_base)? || git::files_at(&root, &tree, ".")?.is_empty()
         {
             continue;
         }
@@ -167,7 +191,9 @@ pub(crate) fn checked(
                 .is_none()
                 .then(|| run.lines.into_iter().filter(is_stop).collect())
         };
-        if let Some(mut lines) = stopped {
+        if let Some(mut lines) = stopped
+            && !has_answer(&tree, of_base)?
+        {
             lines.push("it is not known what this request must clear of the old findings, because the run over the whole project is not complete".into());
             return Ok(refused(OLD, lines));
         }
