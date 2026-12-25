@@ -146,6 +146,37 @@ fn a_generated_file_a_file_of_types_and_a_tool_settings_file_are_not_counted() -
     Ok(())
 }
 
+/// A test can start such a script with Node, so no report shows its lines.
+#[test]
+fn a_script_of_a_test_folder_counts_for_the_floor_only_when_the_product_uses_it() -> Fine {
+    let project = |name: &str, run: &str, script: &str| {
+        let files = [
+            ("run.ts", format!("{run}{}", lines(6))),
+            ("run.test.ts", test_of("run")),
+            (script, lines(14).replace("const a", "const b")),
+        ];
+        let repo = app_two(name, &files)?;
+        touch(&repo, "packages/app-two/src/run.test.ts")?;
+        Ok::<Repo, Box<dyn Error>>(repo)
+    };
+    passes(&project("rules-floor-script", "", "tests/npm/tool.ts")?)?;
+    let used = "export type { b1 } from \"./tests/npm/tool\";\n";
+    let used = project("rules-floor-script-used", used, "tests/npm/tool.ts")?;
+    let source = project("rules-floor-script-source", "", "npm/tool.ts")?;
+    for repo in [used, source] {
+        let found = refused(&repo)?;
+        let [one] = found.as_slice() else {
+            return Err(format!("{found:?}").into());
+        };
+        assert!(
+            one.starts_with("packages/app-two/package.json:1 cover-floor: the tests run 6 of 20 ")
+                && one.contains("npm/tool.ts (test-rules)"),
+            "{one}"
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn deleted_tests_that_leave_too_little_cover_are_named() -> Fine {
     let repo = app_two(
