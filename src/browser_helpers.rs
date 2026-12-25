@@ -5,6 +5,8 @@ use crate::graph::{
 };
 use crate::verify::is_test_file;
 use crate::work::{Loaded, has_modules_folder};
+use serde_json::Value;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -66,9 +68,47 @@ fn stem(file: &str) -> &str {
     name.rsplit_once('.').map_or(name, |(stem, _)| stem)
 }
 
+struct Script {
+    text: String,
+    /// What the file imports, read one time and only when a name in the text asks for it. The second part is false when an import cannot be read.
+    imports: OnceCell<(Vec<String>, bool)>,
+}
+
+impl Script {
+    fn new(text: String) -> Self {
+        let imports = OnceCell::new();
+        Self { text, imports }
+    }
+
+    fn imports(&self, file: &str) -> &(Vec<String>, bool) {
+        let text = &self.text;
+        let is_config = is_browser_config(file);
+        self.imports.get_or_init(|| {
+            let mut specs = Vec::new();
+            let read = graph::visit(text, script_grammar(file), |node| {
+                let named = if is_config && node.kind() == "string" {
+                    text.get(node.byte_range()).map(literal)
+                } else {
+                    script_spec(text, node)
+                }?;
+                specs.extend(named.map(str::to_owned));
+                Some(())
+            });
+            (specs, read.is_some())
+        })
+    }
+}
+
 struct Users<'a> {
     loaded: &'a Loaded,
-    scripts: BTreeMap<&'a str, String>,
+    scripts: BTreeMap<&'a str, Script>,
+    /// The users of each file that was asked for. Many helpers have the same ones.
+    known: RefCell<BTreeMap<String, Vec<&'a str>>>,
+    /// Whether Playwright runs each file that was asked for.
+    played: RefCell<BTreeMap<String, bool>>,
+    /// The packages that each folder may import from outside the project.
+    foreign: RefCell<BTreeMap<String, Vec<String>>>,
+    own: BTreeSet<String>,
     pages: Vec<String>,
     /// The folder of each manifest with the fields that hand files out.
     manifests: Vec<(&'a str, String)>,
@@ -79,6 +119,10 @@ impl<'a> Users<'a> {
         let mut users = Self {
             loaded,
             scripts: BTreeMap::new(),
+            known: RefCell::default(),
+            played: RefCell::default(),
+            foreign: RefCell::default(),
+            own: BTreeSet::new(),
             pages: Vec::new(),
             manifests: Vec::new(),
         };
@@ -88,15 +132,23 @@ impl<'a> Users<'a> {
             .filter(|file| !has_modules_folder(file))
         {
             if graph::is_script(file) {
-                users
-                    .scripts
-                    .extend(loaded.text(file).map(|text| (file.as_str(), text)));
+                users.scripts.extend(
+                    loaded
+                        .text(file)
+                        .map(|text| (file.as_str(), Script::new(text))),
+                );
             } else if PAGES.iter().any(|end| file.ends_with(end)) {
                 users.pages.extend(loaded.text(file));
             } else if let Some(dir) = file.strip_suffix("package.json") {
                 let fields = loaded.text(file).and_then(|text| handed_out(&text));
                 users.manifests.extend(fields.map(|fields| (dir, fields)));
             }
+        }
+        for dir in &loaded.head_packages {
+            let text = loaded.text(&join(dir, "package.json"));
+            let manifest = text.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+            let name = manifest.and_then(|manifest| Some(manifest["name"].as_str()?.to_owned()));
+            users.own.extend(name);
         }
         users
     }
@@ -117,8 +169,8 @@ impl<'a> Users<'a> {
             if self.is_handed_out(&target) {
                 return false;
             }
-            for (&file, text) in &self.scripts {
-                if seen.contains(file) || !self.uses(file, text, &target) {
+            for file in self.users_of(&target) {
+                if seen.contains(file) {
                     continue;
                 }
                 let is_test = is_test_file(file)
@@ -131,7 +183,36 @@ impl<'a> Users<'a> {
                 pending.push(file.to_owned());
             }
         }
-        has_config || !self.loaded.played(seen.iter()).is_empty()
+        has_config || self.is_any_played(&seen)
+    }
+
+    fn is_any_played(&self, files: &BTreeSet<String>) -> bool {
+        let mut known = self.played.borrow_mut();
+        let new: Vec<&String> = files
+            .iter()
+            .filter(|file| !known.contains_key(*file))
+            .collect();
+        let played = self.loaded.played(new.iter().copied());
+        known.extend(
+            new.into_iter()
+                .map(|file| (file.clone(), played.contains(file))),
+        );
+        files.iter().any(|file| known.get(file) == Some(&true))
+    }
+
+    fn users_of(&self, target: &str) -> Vec<&'a str> {
+        if let Some(users) = self.known.borrow().get(target) {
+            return users.clone();
+        }
+        let all = self.scripts.iter();
+        let users: Vec<&'a str> = all
+            .filter(|(file, script)| self.uses(file, script, target))
+            .map(|(file, _)| *file)
+            .collect();
+        self.known
+            .borrow_mut()
+            .insert(target.to_owned(), users.clone());
+        users
     }
 
     fn is_handed_out(&self, target: &str) -> bool {
@@ -159,12 +240,14 @@ impl<'a> Users<'a> {
     }
 
     /// A name that an alias can turn into the target counts as its use, and so does an import that cannot be read.
-    fn uses(&self, file: &str, text: &str, target: &str) -> bool {
+    fn uses(&self, file: &str, script: &Script, target: &str) -> bool {
+        let text = &script.text;
         let name = stem(target);
         let folder = target.rsplit_once('/').map_or("", |(folder, _)| folder);
         let folder = folder.rsplit('/').next().unwrap_or(folder);
         let is_index = name == "index";
-        if !text.contains(name) && !(is_index && (text.contains(folder) || text.contains("\"."))) {
+        let is_folder = || [folder, "\".", "'."].iter().any(|one| text.contains(one));
+        if !text.contains(name) && !(is_index && is_folder()) {
             return false;
         }
         let is_named = |spec: &str| {
@@ -184,40 +267,33 @@ impl<'a> Users<'a> {
             (is_file || is_index && last == folder) && !self.is_package(file, spec)
         };
         let is_config = is_browser_config(file);
-        let mut is_found = false;
-        let read = graph::visit(text, script_grammar(file), |node| {
-            let named = if is_config && node.kind() == "string" {
-                text.get(node.byte_range()).map(literal)
-            } else {
-                script_spec(text, node)
-            }?;
-            is_found |= named
-                .is_some_and(|spec| is_named(spec) || is_config && is_beside(file, spec, target));
-            Some(())
-        });
-        is_found || read.is_none()
+        let (specs, is_read) = script.imports(file);
+        let mut specs = specs.iter();
+        !is_read || specs.any(|spec| is_named(spec) || is_config && is_beside(file, spec, target))
     }
 
     /// Whether a manifest above the file asks for the package from outside the project.
     fn is_package(&self, file: &str, spec: &str) -> bool {
-        let own = |name: &str| {
-            self.loaded.head_packages.iter().any(|dir| {
-                let text = self.loaded.text(&join(dir, "package.json"));
-                text.and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-                    .is_some_and(|manifest| manifest["name"] == name)
-            })
-        };
         spec.starts_with("node:")
             || spec.starts_with("bun:")
-            || Path::new(file)
+            || self.foreign_of(file).iter().any(|name| {
+                let rest = spec.strip_prefix(name.as_str());
+                rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+    }
+
+    fn foreign_of(&self, file: &str) -> Vec<String> {
+        let folder = file.rsplit_once('/').map_or("", |(folder, _)| folder);
+        let mut known = self.foreign.borrow_mut();
+        let names = known.entry(folder.to_owned()).or_insert_with(|| {
+            Path::new(folder)
                 .ancestors()
-                .skip(1)
                 .filter_map(Path::to_str)
                 .flat_map(|dir| dependencies(&self.loaded.root, dir))
-                .any(|name| {
-                    let rest = spec.strip_prefix(name.as_str());
-                    rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) && !own(&name)
-                })
+                .filter(|name| !self.own.contains(name))
+                .collect()
+        });
+        names.clone()
     }
 }
 
@@ -228,7 +304,7 @@ fn is_beside(file: &str, spec: &str, target: &str) -> bool {
 }
 
 fn handed_out(manifest: &str) -> Option<String> {
-    let manifest: serde_json::Value = serde_json::from_str(manifest).ok()?;
+    let manifest: Value = serde_json::from_str(manifest).ok()?;
     let fields = HANDED_OUT.iter().filter_map(|field| manifest.get(field));
     let fields: Vec<String> = fields.map(ToString::to_string).collect();
     (!fields.is_empty()).then(|| fields.join(" "))
