@@ -23,6 +23,24 @@ echo "$sum  $RUNNER_TEMP/flutter.tar.xz" | sha256sum -c -
 tar --no-same-owner -xf "$RUNNER_TEMP/flutter.tar.xz" -C "$RUNNER_TEMP"
 echo "$RUNNER_TEMP/flutter/bin" >>"$GITHUB_PATH"
 "$RUNNER_TEMP/flutter/bin/flutter" --disable-analytics"#;
+const FLUTTER_MAC: &str = r#"releases=https://storage.googleapis.com/flutter_infra_release/releases
+place="${RUNNER_TOOL_CACHE:-$RUNNER_TEMP}/hard-eng-flutter-@VERSION@"
+if [ ! -x "$place/flutter/bin/flutter" ]; then
+  case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=x64 ;; esac
+  curl -fsSL --retry 3 -o "$RUNNER_TEMP/flutter-releases.json" "$releases/releases_macos.json"
+  found=$(jq -r --arg arch "$arch" 'first(.releases[] | select(.version == "@VERSION@" and .channel == "stable" and (.dart_sdk_arch // "x64") == $arch)) | .sha256 + " " + .archive' "$RUNNER_TEMP/flutter-releases.json")
+  if [ -z "$found" ]; then echo "Flutter @VERSION@ is no stable $arch release in $releases/releases_macos.json" >&2; exit 1; fi
+  read -r sum archive <<<"$found"
+  curl -fsSL --retry 3 -o "$RUNNER_TEMP/flutter.zip" "$releases/$archive"
+  echo "$sum  $RUNNER_TEMP/flutter.zip" | shasum -a 256 -c -
+  rm -rf "$place" "$place.new"
+  mkdir -p "$place.new"
+  unzip -q "$RUNNER_TEMP/flutter.zip" -d "$place.new"
+  rm "$RUNNER_TEMP/flutter.zip"
+  mv "$place.new" "$place"
+fi
+echo "$place/flutter/bin" >>"$GITHUB_PATH"
+"$place/flutter/bin/flutter" --disable-analytics"#;
 const DART: &str = r#"release=https://storage.googleapis.com/dart-archive/channels/stable/release/@VERSION@/sdk
 zip=dartsdk-linux-x64-release.zip
 curl -fsSL --retry 3 -o "$RUNNER_TEMP/$zip" "$release/$zip"
@@ -32,11 +50,18 @@ unzip -q "$RUNNER_TEMP/$zip" -d "$RUNNER_TEMP"
 echo "$RUNNER_TEMP/dart-sdk/bin" >>"$GITHUB_PATH"
 "$RUNNER_TEMP/dart-sdk/bin/dart" --disable-analytics"#;
 
+/// The steps for the machine of `check` and `verify`, and those for a Mac.
+#[derive(Default)]
+pub(super) struct Steps {
+    pub(super) linux: String,
+    pub(super) mac: String,
+}
+
 /// Nothing for a project with no Dart package, or why the steps cannot be written.
 pub(super) fn steps(
     root: &Path,
     project: Option<&Project>,
-) -> Result<Result<String, String>, InstallError> {
+) -> Result<Result<Steps, String>, InstallError> {
     let files: BTreeSet<String> = git::tree_files(root, ".")
         .map_err(failed)?
         .into_iter()
@@ -65,15 +90,25 @@ pub(super) fn steps(
         gets.push(format!("(cd -- {place} && {tool} pub get{enforce})"));
     }
     if gets.is_empty() {
-        return Ok(Ok(String::new()));
+        return Ok(Ok(Steps::default()));
     }
     let (name, text, version) = match chosen(root, project, has_flutter) {
         Ok(chosen) => chosen,
         Err(why) => return Ok(Err(why)),
     };
-    let lines = text.lines().map(|line| line.replace("@VERSION@", &version));
-    let sdk = step(&format!("Install {name} {version}"), lines);
-    Ok(Ok(sdk + &step(GET, gets.into_iter())))
+    let install = |text: &str| {
+        let lines = text.lines().map(|line| line.replace("@VERSION@", &version));
+        step(&format!("Install {name} {version}"), lines)
+    };
+    let get = step(GET, gets.into_iter());
+    // A project with Dart packages alone has no app for a Mac.
+    let mac = if has_flutter {
+        install(FLUTTER_MAC) + &get
+    } else {
+        String::new()
+    };
+    let linux = install(text) + &get;
+    Ok(Ok(Steps { linux, mac }))
 }
 
 /// The SDK, the script that installs it and the one version that the project names.

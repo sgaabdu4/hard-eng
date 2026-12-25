@@ -34,6 +34,9 @@ pub struct Project {
     pub flutter: Option<String>,
     #[serde(default, deserialize_with = "dart")]
     pub dart: Option<String>,
+    /// Build settings that each `xcodebuild` of the hosted Mac gets, such as `CODE_SIGNING_ALLOWED=NO`.
+    #[serde(default, deserialize_with = "xcode_settings")]
+    pub xcode_settings: Vec<String>,
     pub deploy_units: Vec<DeployUnit>,
 }
 
@@ -159,6 +162,29 @@ fn flutter<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, 
 
 fn dart<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Option<String>, D::Error> {
     release("dart", from)
+}
+
+/// A setting that would take a check of the program away is refused.
+fn xcode_settings<'de, D: serde::Deserializer<'de>>(from: D) -> Result<Vec<String>, D::Error> {
+    let given = Vec::<String>::deserialize(from)?;
+    let is_name = |name: &str| {
+        let is_own = name.starts_with("HARD_ENG_") || name.contains("WARNINGS");
+        !name.is_empty()
+            && !is_own
+            && name
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+    };
+    let is_setting = |text: &String| {
+        text.split_once('=')
+            .is_some_and(|(name, value)| is_name(name) && !value.chars().any(char::is_control))
+    };
+    match given.iter().find(|text| !is_setting(text)) {
+        Some(bad) => Err(serde::de::Error::custom(format!(
+            "xcode_settings holds {bad:?}, and each one is NAME=VALUE with a name in capital letters that changes no warning"
+        ))),
+        None => Ok(given),
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
