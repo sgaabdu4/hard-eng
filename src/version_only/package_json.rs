@@ -78,6 +78,19 @@ pub(super) fn differs(manifest: &Object, held: &Object) -> Option<&'static str> 
     })
 }
 
+/// Bun writes the override of a range as `{ ".": "1.2.2" }`, which says the same as the text alone.
+fn short(overrides: &mut Map<String, Value>) {
+    for value in overrides.values_mut() {
+        let own = match value.as_object() {
+            Some(inner) if inner.len() == 1 => inner.get(".").filter(|own| own.is_string()),
+            _ => None,
+        };
+        if let Some(own) = own.cloned() {
+            *value = own;
+        }
+    }
+}
+
 /// The same for the tables that Bun takes from the package file at the root. It reads
 /// `resolutions` only when there are no `overrides`, and `$name` is the range of that dependency.
 /// A catalog in `workspaces`, also an empty one, hides each catalog at the top.
@@ -107,6 +120,14 @@ pub(super) fn root_differs(manifest: &Object, lock: &Object) -> Option<&'static 
         ("catalogs", given("catalogs")),
     ];
     rows.into_iter()
-        .find(|(name, wanted)| *wanted != table(lock, name))
+        .find(|(name, wanted)| {
+            let mut held = table(lock, name);
+            let mut wanted = wanted.clone();
+            if *name == "overrides" {
+                short(&mut held);
+                short(&mut wanted);
+            }
+            wanted != held
+        })
         .map(|(name, _)| name)
 }

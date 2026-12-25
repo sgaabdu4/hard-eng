@@ -1,0 +1,165 @@
+//! An old fault of js-lint in a changed file is counted, and each fault of the change stops it.
+use super::super::ws::{Repo, git, ready, text};
+use super::{Fine, entries};
+use std::error::Error;
+use std::fs;
+
+const FILE: &str = "packages/shared/src/count.ts";
+const OLD: &str = "export function one(): number {\n  var count = 1;\n  return count;\n}\n";
+const NOTE: &str = "js-lint: 1 old finding on lines that this change did not add, with the same finding there on the base commit: ";
+
+fn project(name: &str, content: &str) -> Result<Repo, Box<dyn Error>> {
+    let mut repo = ready(name)?;
+    fs::write(repo.root.join(FILE), content)?;
+    fs::write(
+        repo.root.join(super::FILE),
+        entries(&[("js-lint no-var", 1, 0)]),
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "old"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    Ok(repo)
+}
+
+fn check(repo: &Repo) -> Result<(bool, String), Box<dyn Error>> {
+    let out = repo.run("check")?;
+    Ok((out.status.success(), text(&out.stdout) + &text(&out.stderr)))
+}
+
+#[test]
+fn an_old_line_in_a_changed_file_is_counted_also_from_a_stored_result() -> Fine {
+    let repo = project("lint-old", OLD)?;
+    repo.append(FILE, "export const size = 8;\n")?;
+    for run in ["first", "stored"] {
+        let (passed, said) = check(&repo)?;
+        assert!(passed && said.contains(NOTE), "{run}: {said}");
+        assert!(said.contains(&format!("{FILE}:2 ")), "{run}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_old_line_stops_as_long_as_the_project_has_no_first_counts() -> Fine {
+    let mut repo = project("lint-no-counts", OLD)?;
+    git(&repo.root, &["rm", "-q", super::FILE])?;
+    git(&repo.root, &["commit", "-qm", "none"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    repo.append(FILE, "export const size = 8;\n")?;
+    let (passed, said) = check(&repo)?;
+    assert!(!passed && said.contains("count.ts:2 "), "{said}");
+    Ok(())
+}
+
+#[test]
+fn the_same_rule_on_an_added_line_stops_and_only_that_line_is_named() -> Fine {
+    let repo = project("lint-added", OLD)?;
+    repo.append(FILE, "export var size = 8;\n")?;
+    let (passed, said) = check(&repo)?;
+    let is_right = said.contains("count.ts:5") && !said.contains("count.ts:2 eslint(no-var): ");
+    assert!(!passed && is_right && said.contains(NOTE), "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_second_copy_of_the_old_line_stops() -> Fine {
+    let repo = project("lint-copy", OLD)?;
+    repo.append(
+        FILE,
+        "\nexport function two(): number {\n  var count = 1;\n  return count;\n}\n",
+    )?;
+    let (passed, said) = check(&repo)?;
+    let is_right = said.contains("count.ts:7") && !said.contains("count.ts:2 eslint(no-var): ");
+    assert!(!passed && is_right, "{said}");
+    Ok(())
+}
+
+#[test]
+fn a_fault_that_the_change_causes_on_a_line_that_it_did_not_touch_stops() -> Fine {
+    let content =
+        "export function one(): number {\n  let count = 1;\n  count += 1;\n  return count;\n}\n";
+    let repo = project("lint-caused", content)?;
+    repo.edit(FILE, |text| text.replace("  count += 1;\n", ""))?;
+    let (passed, said) = check(&repo)?;
+    let is_right = said.contains("count.ts:2") && said.contains("prefer-const");
+    assert!(
+        !passed && is_right && !said.contains("old finding"),
+        "{said}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_file_that_is_only_renamed_keeps_its_old_findings_and_a_copy_brings_them_again() -> Fine {
+    const NEW: &str = "packages/shared/src/number.ts";
+    let repo = project("lint-renamed", OLD)?;
+    git(&repo.root, &["mv", FILE, NEW])?;
+    let (passed, said) = check(&repo)?;
+    assert!(passed && said.contains(NOTE), "{said}");
+    // Beside the renamed file a second one with the same text is of this change.
+    fs::write(repo.root.join("packages/shared/src/other.ts"), OLD)?;
+    let (passed, said) = check(&repo)?;
+    assert!(!passed && said.contains("other.ts:2"), "{said}");
+    fs::remove_file(repo.root.join("packages/shared/src/other.ts"))?;
+    repo.append(NEW, "export var size = 8;\n")?;
+    let (passed, said) = check(&repo)?;
+    assert!(!passed && said.contains("number.ts:2 "), "{said}");
+    Ok(())
+}
+
+const TWO: &str = "export function one(): number {\n  let count = 1;\n  count += 1;\n  return count;\n}\n\nexport function two(): number {\n  let count = 1;\n  return count;\n}\n";
+
+/// The old finding goes with its own line, and the same line in the function `one` gets a new one.
+#[test]
+fn a_new_finding_on_an_equal_line_does_not_take_the_place_of_the_old_one() -> Fine {
+    let repo = project("lint-place", TWO)?;
+    repo.append(FILE, "export const size = 8;\n")?;
+    let (passed, said) = check(&repo)?;
+    assert!(passed && said.contains("1 old finding"), "{said}");
+    let step = "  count += 1;\n";
+    let both = TWO.replace(step, "").replacen(
+        "two(): number {\n  let count = 1;\n",
+        "two(): number {\n  let count = 1;\n  count += 1;\n",
+        1,
+    );
+    let only_one = both.split("\nexport function two").next();
+    for content in [both.as_str(), only_one.ok_or("no first function")?] {
+        fs::write(repo.root.join(FILE), content)?;
+        let (passed, said) = check(&repo)?;
+        let is_named = said.contains("count.ts:2 ") && said.contains("prefer-const");
+        assert!(!passed && is_named, "{content}: {said}");
+        assert!(!said.contains("old finding"), "{said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_finding_that_says_something_else_on_the_same_line_stops() -> Fine {
+    let content = "function load(): { data: number; error: number } {\n  return { data: 1, error: 2 };\n}\n\nexport function pick(): number {\n  const { data, error } = load();\n  return data;\n}\n";
+    let repo = project("lint-words", content)?;
+    repo.append(FILE, "export const size = 8;\n")?;
+    // The job `js-types` has a finding there too.
+    let (_, said) = check(&repo)?;
+    assert!(said.contains("js-lint: 1 old finding"), "{said}");
+    repo.edit(FILE, |text| text.replace("return data;", "return error;"))?;
+    let (passed, said) = check(&repo)?;
+    let is_named = said.contains("count.ts:6 eslint(no-unused-vars): ");
+    assert!(!passed && is_named, "{said}");
+    assert!(!said.contains("old finding"), "{said}");
+    Ok(())
+}
+
+/// `check` leaves out a hook finding in a file without React, so the base commit has none either.
+#[test]
+fn a_hook_finding_that_comes_with_react_is_not_old() -> Fine {
+    let content = "import { useState } from \"./tiny.js\";\n\nexport function useSize(isOn: boolean): number {\n  if (isOn) {\n    return useState(0);\n  }\n  return 0;\n}\n";
+    let repo = project("lint-react", content)?;
+    repo.append(FILE, "export const size = 8;\n")?;
+    let (_, said) = check(&repo)?;
+    assert!(!said.contains("rules-of-hooks"), "{said}");
+    repo.edit(FILE, |text| text.replace("./tiny.js", "react"))?;
+    let (passed, said) = check(&repo)?;
+    let is_named = said.contains("count.ts:5 ") && said.contains("rules-of-hooks");
+    assert!(!passed && is_named, "{said}");
+    assert!(!said.contains("old finding"), "{said}");
+    Ok(())
+}

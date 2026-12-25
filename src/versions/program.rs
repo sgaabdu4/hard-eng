@@ -1,11 +1,15 @@
 //! The program that a lock file of Hard Eng names, by the release in its addresses.
-use super::rule::{Known, order};
+use super::rule::{Known, LATE, order};
+use super::store::{self, Stored};
 use super::tell::date;
 use super::tools::Source;
 use super::tree::{Found, From, Held, Kind, Tree};
+use crate::git;
 use crate::install::pin::LOCK;
 use crate::pin;
+use crate::plain::one_line;
 use crate::work::has_modules_folder;
+use std::path::Path;
 
 const NAME: &str = "hard-eng";
 const DAY: u64 = 86_400;
@@ -73,5 +77,33 @@ pub(super) fn age(held: &Held, known: &Known) -> Option<String> {
         held.file,
         named(&held.version),
         named(latest)
+    ))
+}
+
+/// One sentence for the start of a session, when a newer release is out for 7 days. It asks no
+/// host: a release that an old copy names is still newer.
+pub(super) fn start_line(root: &Path) -> Option<String> {
+    let text = String::from_utf8(git::read_project_file(root, LOCK)?).ok()?;
+    let (_, version) = pin::release(&pin::builds(&text).ok()?).ok()?;
+    let Stored::Copy(copy) = store::read(&store::file(root).ok()?) else {
+        return None;
+    };
+    let key = format!("{} {NAME}", Kind::Tool.word());
+    let known = copy.names.get(&key)?.as_ref().ok()?;
+    let (own, latest) = (order(&version)?, order(known.latest.as_deref()?)?);
+    let now = super::now().ok()?;
+    // Releases can come more often than each week, so the newest one alone can always be too young.
+    let late = known.releases.iter().filter_map(|(name, since)| {
+        let (order, since) = (order(name)?, (*since)?);
+        let is_late = since.saturating_add(LATE) <= now;
+        let is_offered = order.is_release() && order > own && order <= latest;
+        (is_late && is_offered).then_some((order, name, since))
+    });
+    let (_, newest, since) = late.max_by(|one, other| one.0.cmp(&other.0))?;
+    Some(format!(
+        " This project is on Hard Eng {}, and {} is out since {}. Next step: get `hard-eng.lock` of that release, and run `hard-eng pin move <that file> --into <new folder>`, which makes a commit for a request of its own.",
+        one_line(&version),
+        one_line(newest),
+        date(since / DAY)
     ))
 }

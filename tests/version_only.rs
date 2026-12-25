@@ -255,7 +255,7 @@ fn a_file_that_is_no_edited_package_file_makes_a_no() {
     let other = "is no package file or lock file that the program can judge";
     for path in [
         "src/a.ts",
-        ".github/workflows/ci.yml",
+        ".github/dependabot.yml",
         "node_modules/a/package.json",
         "package-lock.json",
         "yarn.lock",

@@ -22,7 +22,7 @@ struct Use<'a> {
     rest: &'a str,
 }
 
-fn is_read(file: &str) -> bool {
+pub(crate) fn is_read(file: &str) -> bool {
     let (folder, name) = split(file);
     match name.rsplit_once('.') {
         Some((stem, "yml" | "yaml")) => folder == FOLDER || stem == "action",
@@ -105,6 +105,54 @@ pub(super) fn moved(text: &str, to: &BTreeMap<&str, (&str, &str)>) -> Option<Str
     }
     Some(moved)
 }
+
+/// The pins that move between two texts of one file, or why the files differ in more.
+pub(crate) fn moves(before: &str, after: &str) -> Result<Vec<(String, String, String)>, String> {
+    const YAML: &str = "cannot be read as YAML";
+    let (old, new) = (uses(before).ok_or(YAML)?, uses(after).ok_or(YAML)?);
+    let mut moved = Vec::new();
+    let (mut old_rest, mut new_rest) = (before, after);
+    for (one, other) in old.iter().zip(&new).rev() {
+        if (one.value, one.rest) == (other.value, other.rest) {
+            continue;
+        }
+        let path = |one: &Use<'_>| one.value.split_once('@').map(|(path, _)| path.to_owned());
+        let (Some((name, was, from)), Some((_, is, to))) = (pin(one), pin(other)) else {
+            return Err("changes an action that has no full pin".into());
+        };
+        let note = |one: &Use<'_>, tag: &str| one.rest.replacen(tag, "", 1);
+        if path(one) != path(other) || note(one, from) != note(other, to) {
+            return Err("changes an action or its comment in more than the version".into());
+        }
+        if (was == is) != (from == to) {
+            return Err(format!("moves only the commit or only the tag of {name}"));
+        }
+        let (Some(low), Some(high)) = (order(from), order(to)) else {
+            return Err(format!("has a tag of {name} that the program cannot order"));
+        };
+        if high <= low || low.is_release() && !high.is_release() {
+            return Err(format!(
+                "does not move {name} to a higher release, {from} to {to}"
+            ));
+        }
+        let behind = |text: &'_ str, one: &Use<'_>| {
+            text.get(one.rest_at + one.rest.len()..).map(str::to_owned)
+        };
+        if behind(old_rest, one) != behind(new_rest, other) {
+            return Err(MORE.into());
+        }
+        moved.push((name.to_owned(), from.to_owned(), to.to_owned()));
+        old_rest = old_rest.get(..one.at).unwrap_or_default();
+        new_rest = new_rest.get(..other.at).unwrap_or_default();
+    }
+    if old.len() != new.len() || old_rest != new_rest {
+        return Err(MORE.into());
+    }
+    moved.reverse();
+    Ok(moved)
+}
+
+const MORE: &str = "changes more than the version of an action";
 
 /// Each `uses:` of a step or a job. A comment and the text of a script have no place in the tree.
 fn uses(text: &str) -> Option<Vec<Use<'_>>> {

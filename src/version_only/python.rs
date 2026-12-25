@@ -1,6 +1,6 @@
 use super::graph_lock::{self, Edge, Node};
 use super::hash::is_of_python;
-use super::number::rises;
+use super::number::rises_in_python;
 use super::requirements::is_package;
 use super::tables::{Moved, fields, objects};
 use crate::plain::Object;
@@ -36,7 +36,7 @@ fn list(place: &str, old: &Value, new: &Value, moved: &mut Vec<Moved>) -> Done {
         if from == to {
             continue;
         }
-        rises(&from, &to, &SIGNS).map_err(|why| format!("{name} in {place} {why}"))?;
+        rises_in_python(&from, &to, &SIGNS).map_err(|why| format!("{name} in {place} {why}"))?;
         moved.push((name, from, to));
     }
     Ok(())
@@ -206,7 +206,7 @@ fn is_moved(field: &str, old: &Value, new: &Value) -> bool {
                 old.len() == new.len() && old.iter().zip(new).all(|(was, is)| same("", was, is))
             }
             (Value::String(old), Value::String(new)) => {
-                name == "specifier" && rises(old, new, &SIGNS).is_ok()
+                name == "specifier" && rises_in_python(old, new, &SIGNS).is_ok()
             }
             _ => false,
         }

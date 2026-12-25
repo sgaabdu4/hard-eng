@@ -1,4 +1,3 @@
-use crate::git;
 use crate::test_calls::{NotParsed, parsed};
 use serde_json::Value;
 use std::path::Path;
@@ -37,29 +36,32 @@ const REACT_ONLY: [&str; 27] = [
 const RULE: &str = "react-hooks(rules-of-hooks)";
 const NAMED: &str = "React Hook \"use\" ";
 
+/// The bytes of a file by its path in the project.
+pub(crate) type Reader<'a> = &'a dyn Fn(&str) -> Option<Vec<u8>>;
+
 /// A React finding in code that has no React, or a hook finding about a function `use` that is not
-/// the one of React, such as the last step of a test fixture.
-pub(crate) fn is_wrong(root: &Path, finding: &Value) -> bool {
-    is_without_react(root, finding).unwrap_or(false) || is_other_use(root, finding).unwrap_or(false)
+/// the one of React, such as the last step of a test fixture. `read` gives the files of the report.
+pub(crate) fn is_wrong(read: Reader<'_>, finding: &Value) -> bool {
+    is_without_react(read, finding).unwrap_or(false) || is_other_use(read, finding).unwrap_or(false)
 }
 
-fn is_without_react(root: &Path, finding: &Value) -> Option<bool> {
+fn is_without_react(read: Reader<'_>, finding: &Value) -> Option<bool> {
     let (plugin, rule) = finding["code"].as_str()?.split_once('(')?;
     if !plugin.starts_with("react") || !REACT_ONLY.contains(&rule.trim_end_matches(')')) {
         return Some(false);
     }
     let file = finding["filename"].as_str()?;
-    let source = String::from_utf8(git::read_project_file(root, file)?).ok()?;
+    let source = String::from_utf8(read(file)?).ok()?;
     let names_react = source.contains("\"react\"") || source.contains("'react'");
-    Some(!names_react && !has_react(root, file)?)
+    Some(!names_react && !has_react(read, file)?)
 }
 
 /// Whether the nearest `package.json` above the file names `react`.
-fn has_react(root: &Path, file: &str) -> Option<bool> {
+fn has_react(read: Reader<'_>, file: &str) -> Option<bool> {
     let mut folders = Path::new(file).ancestors().skip(1);
     let bytes = folders.find_map(|folder| {
         let manifest = folder.join("package.json");
-        git::read_project_file(root, manifest.to_str()?)
+        read(manifest.to_str()?)
     })?;
     let manifest: Value = serde_json::from_slice(&bytes).ok()?;
     let tables = [
@@ -75,12 +77,12 @@ fn has_react(root: &Path, file: &str) -> Option<bool> {
     )
 }
 
-fn is_other_use(root: &Path, finding: &Value) -> Option<bool> {
+fn is_other_use(read: Reader<'_>, finding: &Value) -> Option<bool> {
     if finding["code"] != RULE || !finding["message"].as_str()?.starts_with(NAMED) {
         return Some(false);
     }
     let file = finding["filename"].as_str()?;
-    let source = String::from_utf8(git::read_project_file(root, file)?).ok()?;
+    let source = String::from_utf8(read(file)?).ok()?;
     let start = usize::try_from(finding["labels"][0]["span"]["offset"].as_u64()?).ok()?;
     let callee = source.get(start..)?.split('(').next()?.trim();
     is_of_react(file, &source, callee).ok().map(|found| !found)

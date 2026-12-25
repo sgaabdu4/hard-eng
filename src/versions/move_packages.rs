@@ -7,6 +7,7 @@ use super::moves::{Before, Step, Why};
 use super::refresh::cut;
 use super::rule::{AGE, order};
 use super::tree::{From, Tree};
+use crate::booking::Hold;
 use crate::packages::tool;
 use crate::supply;
 use crate::version_only::{Answer, joined, of_work, split};
@@ -18,6 +19,7 @@ const LOCK: &str = "bun.lock";
 const SETTINGS: &str = "bunfig.toml";
 /// The last lines of Bun that are shown.
 const SHOWN: usize = 20;
+const INTERRUPTED: &str = "interrupted between two steps, and git status shows what moved";
 
 pub(super) fn lock(folder: &str) -> String {
     joined(folder, LOCK)
@@ -45,6 +47,8 @@ pub(super) fn run(root: &Path, steps: &[Step<'_>]) -> Result<Vec<Option<Why>>, S
     if bun::is_interrupted() {
         return Err("interrupted, and nothing was changed".into());
     }
+    // One hold over all steps, so a signal between two of them also ends with its words.
+    let hold = Hold::begin().map_err(|error| format!("signal setup: {}", error.kind()))?;
     let stop = |step: &Step| stops.get(step.folder).cloned().flatten();
     let free: Vec<&Step> = steps.iter().filter(|step| stop(step).is_none()).collect();
     let mut failed = match free.as_slice() {
@@ -52,15 +56,28 @@ pub(super) fn run(root: &Path, steps: &[Step<'_>]) -> Result<Vec<Option<Why>>, S
         free => attempt(root, &bun, free)?,
     };
     let (is_done, is_alone) = (failed.is_none(), free.len() == 1);
+    // When the common try ran out of time, its own words say so.
+    let untried = match bun::is_out_of_time() {
+        true => failed.clone(),
+        false => Some(vec![
+            "not tried alone, because the install of another package was stopped at its time limit"
+                .to_owned(),
+        ]),
+    };
     let one = |step: &Step<'_>| match stop(step) {
         Some(why) => Ok(Some(vec![why])),
         None if is_done => Ok(None),
         None if is_alone => Ok(failed.take()),
         // Each one alone would wait as long again.
-        None if bun::is_out_of_time() => Ok(failed.clone()),
+        None if bun::is_out_of_time() => Ok(untried.clone()),
+        None if hold.has_signal() => Err(INTERRUPTED.into()),
         None => attempt(root, &bun, &[step]),
     };
-    steps.iter().map(one).collect()
+    let done = steps.iter().map(one).collect::<Result<_, _>>()?;
+    match hold.end() {
+        true => Err(INTERRUPTED.into()),
+        false => Ok(done),
+    }
 }
 
 /// An error means that the tree could not be put back.

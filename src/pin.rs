@@ -174,6 +174,26 @@ fn from_base() -> String {
     format!("Next step: take {LOCK} from the base branch")
 }
 
+/// Why the program of the lock file may not follow that of the base commit. A lock file that went
+/// or that cannot be read is refused too, when the base commit has a good one.
+pub(crate) fn refused(root: &Path, base: &str) -> Option<String> {
+    let Locks { before, after, .. } = match seen(root, base) {
+        Ok(Seen::Both(locks)) => locks,
+        Ok(Seen::Still(_)) => return None,
+        Err(why) => {
+            let there = git::file_at(root, base, LOCK).ok().flatten()?;
+            return read_builds(there).is_ok().then_some(why);
+        }
+    };
+    let does_move = moves(&before, &after);
+    does_move
+        .and_then(|does_move| match does_move {
+            true => refuse_older(&before, &after),
+            false => Ok(()),
+        })
+        .err()
+}
+
 /// The repository and the version of the one release that all lines name.
 pub(crate) fn release(builds: &Builds) -> Result<(String, String), String> {
     let mut found = BTreeSet::new();
@@ -502,7 +522,7 @@ fn others(root: &Path, from: &str, tree: &str) -> Result<u64, CheckError> {
 
 /// The findings of the base commit by this program, from its own checkout. The inner error holds
 /// the lines of the jobs that stopped.
-fn of_commit(
+pub(crate) fn of_commit(
     root: &Path,
     commit: &str,
     options: impl FnOnce(PathBuf) -> Result<Options, String>,
@@ -644,7 +664,7 @@ fn told(
         if one.fate == Fate::Cleared {
             lines.push("  repaired in this request, by the stored run of the present files".into());
         } else if is_of(&one.rule, jobs::LINT) {
-            lines.push("  js-lint judges a changed file whole, so these stop the first change of each file named here".into());
+            lines.push("  with their first count in the base commit, js-lint counts these as old in a changed file, and until then they stop its first change".into());
         }
     }
     let own: Vec<String> = judged

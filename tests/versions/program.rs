@@ -3,7 +3,8 @@ use super::ground::{DAY, Fine, Ground, MIDNIGHT, READ, ground, said, stamp, text
 use serde_json::json;
 use std::error::Error;
 use std::fs;
-use std::process::Output;
+use std::io::Write as _;
+use std::process::{Output, Stdio};
 
 fn release(version: &str, age: u64) -> serde_json::Value {
     json!({ "tag_name": format!("hard-eng-{version}"), "draft": false, "prerelease": false, "published_at": stamp(MIDNIGHT - age * DAY) })
@@ -15,6 +16,19 @@ fn two(seen: &Seen, _: u16) -> Reply {
         "/repos/o/he/releases?per_page=100&page=1" => {
             Reply::json(&json!([release("1.2.0", 9), release("1.1.0", 40)]))
         }
+        _ => Reply::missing(),
+    }
+}
+
+/// The newest release is too young, and the one before it is not.
+fn often(seen: &Seen, _: u16) -> Reply {
+    match seen.target.as_str() {
+        "/repos/o/he/releases/latest" => Reply::json(&release("1.3.0", 2)),
+        "/repos/o/he/releases?per_page=100&page=1" => Reply::json(&json!([
+            release("1.3.0", 2),
+            release("1.2.0", 9),
+            release("1.1.0", 40)
+        ])),
         _ => Reply::missing(),
     }
 }
@@ -167,5 +181,62 @@ fn a_lock_that_names_no_single_release_is_named_and_not_read() -> Fine {
     ground.git(&["add", "-f", "node_modules/a/.he/hard-eng.lock"])?;
     let out = ground.run(&[], READ)?;
     assert!(!said(&out).contains("hard-eng.lock"), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
+fn a_session_start_names_a_newer_release_that_is_out_for_a_week() -> Fine {
+    let ground = ground("program-start")?;
+    ground.write(".he/hard-eng.lock", &of("1.1.0"))?;
+    let settings = r#"{"schema_version": 1, "base_branch": "main"}"#;
+    ground.write("hard-eng.json", settings)?;
+    ground.write("AGENTS.md", "<!-- hard-eng:start -->\n")?;
+    let start = |now: u64| -> Result<String, Box<dyn Error>> {
+        let event = json!({
+            "hook_event_name": "SessionStart",
+            "session_id": "s",
+            "source": "startup",
+            "transcript_path": "/transcripts/s.jsonl",
+            "cwd": ground.root,
+        });
+        let mut hook = ground.command(&[], now)?;
+        // The hook takes the place of the command `versions`.
+        let program = hook.get_program().to_owned();
+        let mut asked = std::process::Command::new(program);
+        for (name, value) in hook.get_envs() {
+            match value {
+                Some(value) => asked.env(name, value),
+                None => asked.env_remove(name),
+            };
+        }
+        hook = asked;
+        let mut child = hook
+            .arg("hook")
+            .env("CLAUDE_PROJECT_DIR", &ground.root)
+            .current_dir(&ground.root)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?;
+        let mut stdin = child.stdin.take().ok_or("no input")?;
+        stdin.write_all(event.to_string().as_bytes())?;
+        drop(stdin);
+        Ok(said(&child.wait_with_output()?))
+    };
+    let line = "This project is on Hard Eng 1.1.0, and 1.2.0 is out since 2026-12-15. Next step: ";
+    let before = start(READ)?;
+    assert!(before.contains("the base branch"), "{before}");
+    assert!(!before.contains("This project is on"), "{before}");
+    told(&ground, two)?;
+    let late = start(READ)?;
+    assert!(late.contains(line), "{late}");
+    told(&ground, often)?;
+    let late = start(READ)?;
+    assert!(late.contains(line), "{late}");
+    let young = start(MIDNIGHT - 3 * DAY)?;
+    assert!(!young.contains("This project is on"), "{young}");
+    ground.write(".he/hard-eng.lock", &of("1.2.0"))?;
+    let newest = start(READ)?;
+    assert!(!newest.contains("This project is on"), "{newest}");
     Ok(())
 }

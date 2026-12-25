@@ -111,6 +111,23 @@ fn a_move_of_versions_of_a_python_project_is_a_yes() {
             ],
         ),
         yes(
+            "the lower part of a range",
+            &[(TOP, "wide>=1.0.0,<2.0.0", "wide>=1.10.0,<2.0.0")],
+            &["py/pyproject.toml: wide >=1.0.0,<2.0.0 -> >=1.10.0,<2.0.0"],
+        ),
+        yes(
+            "a version of four parts",
+            &[
+                (LOCKED, "version = \"3.9\"", "version = \"3.9.0.20261104\""),
+                (
+                    LOCKED,
+                    "30/idna-3.9-py3-none-any.whl\", hash = \"sha256:«d1»\"",
+                    "31/idna-3.9.0.20261104-py3-none-any.whl\", hash = \"sha256:«d2»\"",
+                ),
+            ],
+            &["py/uv.lock: idna 3.9 -> 3.9.0.20261104"],
+        ),
+        yes(
             "a version of two parts in the lock, and one package comes",
             &[
                 (LOCKED, "version = \"3.9\"", "version = \"3.10\""),
@@ -165,7 +182,22 @@ fn another_change_of_a_python_project_file_is_a_no() {
         no(
             "a range of two parts",
             &[(TOP, "<2.0.0", "<3.0.0")],
-            "py/pyproject.toml wide in project dependencies changes the value >=1.0.0,<2.0.0, which is no plain version of three numbers",
+            "py/pyproject.toml wide in project dependencies changes the range >=1.0.0,<2.0.0, which the program cannot order",
+        ),
+        no(
+            "both parts of a range",
+            &[(TOP, ">=1.0.0,<2.0.0", ">=1.1.0,<3.0.0")],
+            "py/pyproject.toml wide in project dependencies changes more than one version, >=1.0.0,<2.0.0 to >=1.1.0,<3.0.0",
+        ),
+        no(
+            "a lower part above the upper one",
+            &[(TOP, ">=1.0.0,<2.0.0", ">=2.0.0,<2.0.0")],
+            "py/pyproject.toml wide in project dependencies moves out of the bound <2.0.0, >=1.0.0,<2.0.0 to >=2.0.0,<2.0.0",
+        ),
+        no(
+            "how many numbers a compatible release has",
+            &[(TOP, "orjson~=3.9.10", "orjson~=3.10")],
+            "py/pyproject.toml orjson in project optional-dependencies fast changes how many numbers ~=3.9.10 has, to ~=3.10",
         ),
         no(
             "an address",
@@ -308,17 +340,17 @@ fn another_change_of_a_python_lock_is_a_no() {
             "py/uv.lock moves idna to a lower version",
         ),
         no(
-            "a version of four parts",
+            "a pre-release in the form of Python",
             &[
                 &FLASK[..],
                 &[
-                    (LOCKED, "version = \"3.9\"", "version = \"3.9.1.1\""),
-                    (LOCKED, "idna-3.9", "idna-3.9.1.1"),
+                    (LOCKED, "version = \"3.9\"", "version = \"3.9.1rc1\""),
+                    (LOCKED, "idna-3.9", "idna-3.9.1rc1"),
                     (LOCKED, "sha256:«d1»", "sha256:«d0»"),
                 ],
             ]
             .concat(),
-            "py/uv.lock has the version idna@3.9.1.1, which the program cannot order",
+            "py/uv.lock has the version idna@3.9.1rc1, which the program cannot order",
         ),
     ];
     judge_rows(&PROJECT, &[], rows);

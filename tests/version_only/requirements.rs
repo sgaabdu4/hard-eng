@@ -33,6 +33,11 @@ fn a_move_of_pins_of_a_requirements_file_is_a_yes() {
             &["requirements.txt: flask 3.0.0 -> 3.0.10"],
         ),
         yes(
+            "four numbers",
+            &[(TOP, "3.0.0", "3.0.0.20261104")],
+            &["requirements.txt: flask 3.0.0 -> 3.0.0.20261104"],
+        ),
+        yes(
             "extras, a marker and a comment that stay",
             &[(TOP, "security] == 2.31.0", "security]==2.32.0")],
             &["requirements.txt: Requests[socks, security] 2.31.0 -> 2.32.0"],
@@ -134,9 +139,9 @@ fn another_change_of_a_requirements_file_is_a_no() {
             line("urllib3>=1.27"),
         ),
         no(
-            "a version of two parts",
-            &[(TOP, "idna==3.4", "idna==3.5")],
-            line("idna==3.5"),
+            "a pre-release in the form of Python",
+            &[(TOP, "idna==3.4", "idna==3.5rc1")],
+            line("idna==3.5rc1"),
         ),
         no(
             "the index",

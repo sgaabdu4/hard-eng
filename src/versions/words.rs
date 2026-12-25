@@ -43,7 +43,13 @@ fn address(rest: &str) -> String {
     let host = host.rsplit_once('@').map_or(host, |(_, host)| host);
     // A login with a slash ends the host too early. The name of a package starts with the sign.
     let is_login = |(at, _): (usize, &str)| !path.get(..at).is_some_and(|left| left.ends_with('/'));
-    if path.match_indices('@').any(is_login) {
+    // A password that ends with a slash leaves its start where a port stands.
+    let has_port = |port: &str| port.bytes().all(|byte| byte.is_ascii_digit());
+    let is_cut = host.contains(':') && !host.ends_with(']') && path.contains('@') && {
+        let port = host.rsplit(':').next().unwrap_or_default();
+        !has_port(port)
+    };
+    if is_cut || path.match_indices('@').any(is_login) {
         return HIDDEN.to_owned();
     }
     let shown = path.split(['?', '#']).next().unwrap_or_default();
@@ -66,6 +72,7 @@ mod tests {
             "https://u:12/SECRET@h",
             "https://SECRET/en@h",
             "https://u:SECRET@h?key=SECRET",
+            "https://u:SECRET/@h",
             "'https://a/b?x=https://u:SECRET@h/c'",
             "https://u:SECREThttps://x@h",
         ] {
@@ -75,6 +82,7 @@ mod tests {
         for line in [
             "GET https://npm.test/@scope/tool/-/tool-1.0.0.tgz failed",
             "docker://alpine:3 and a@b",
+            "GET http://localhost:4873/@scope/tool failed",
         ] {
             assert_eq!(safe(line), line);
         }

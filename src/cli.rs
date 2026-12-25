@@ -47,7 +47,31 @@ fn command(args: &[String]) -> ExitCode {
         ["packages", "refresh", rest @ ..] => crate::refresh::command(rest),
         ["tools", "path", name] => finish(tools_path(name)),
         ["check", rest @ ..] => {
-            crate::clean_store::after(run_job_command("check", rest, true, bun_tools, check::run))
+            crate::clean_store::after(run_job_command("check", rest, true, Rc::clone, |asked| {
+                let options = |root: &Path, base: &str, records, tools| work::Options {
+                    root: root.to_owned(),
+                    base: base.to_owned(),
+                    records,
+                    tools,
+                };
+                let records = asked.records.clone();
+                let own = options(&asked.root, &asked.base, records, bun_tools(&asked.tools));
+                let mut ledger = work::RunLedger::default();
+                let writer = crate::origin::current()?;
+                let summary = check::run_checks(&own, writer, std::env::var_os("CI"), &mut ledger)
+                    .or_else(|error| ledger.stopped(&own, error))?;
+                if !ledger.asks_old {
+                    return Ok(summary);
+                }
+                crate::old::checked(&own, summary, |root| {
+                    let tools = verify::Tools {
+                        store: None,
+                        ..bun_tools(&asked.tools)
+                    };
+                    let records = asked.records.join("whole");
+                    options(root, crate::git::EMPTY_TREE, records, tools)
+                })
+            }))
         }
         ["verify", rest @ ..] => crate::clean_store::after(run_job_command(
             "verify",

@@ -415,3 +415,23 @@ fn an_install_script_stays_with_its_package_and_a_new_one_is_a_no() {
     let why = "bun.lock brings a@1.1.0 with an install script, and no version of it had one";
     assert_eq!(judged("", "script"), Err(why.to_owned()));
 }
+
+/// Bun writes the override of a range into its lock with a dot, and the package file has the text.
+#[test]
+fn an_override_of_a_range_is_the_same_in_the_form_of_the_lock() {
+    let tables = |value: &str| {
+        format!(r#""catalog": {{ "delta": "^1.0.0" }}, "overrides": {{ "gone@<1.2.2": {value} }}"#)
+    };
+    let (short, long) = (tables(r#""1.2.2""#), tables(r#"{ ".": "1.2.2" }"#));
+    let files = |held: &str| {
+        [
+            file("package.json", &manifest(&short), &manifest(&short)),
+            file("bun.lock", &lock(&long, OLD), &lock(held, HIGHER)),
+        ]
+    };
+    let moved = vec!["bun.lock: delta 1.6.0 is new".to_owned()];
+    assert_eq!(said(judge(&files(&long))), Ok(moved));
+    let other = tables(r#"{ ".": "1.2.3" }"#);
+    let why = said(judge(&files(&other))).err().unwrap_or_default();
+    assert!(why.contains("does not hold the overrides"), "{why}");
+}
