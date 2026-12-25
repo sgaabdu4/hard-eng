@@ -12,6 +12,7 @@ use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::rule_exceptions;
 use crate::rules::{self, Context, Engine, PartialFile, Reading};
+use crate::schema_step;
 use crate::self_start;
 use crate::server_lists;
 use crate::work::{CheckError, Job, has_modules_folder, identity, io};
@@ -155,7 +156,8 @@ pub(crate) fn is_ruled(root: &Path, path: &str) -> bool {
         && !foreign::is_foreign(root, path)
         && (rules::reading(path).is_some()
             || server_lists::is_list(path)
-            || pin_files::is_one(path))
+            || pin_files::is_one(path)
+            || schema_step::is_schema(path))
 }
 
 fn ruled<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a str> {
@@ -170,6 +172,7 @@ fn languages<'a>(root: &Path, changes: &'a [Change]) -> impl Iterator<Item = &'a
     paths.filter(move |path| is_ruled(root, path))
 }
 
+/// A deleted schema file counts too, because its removal is a finding.
 pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
     // A lost file of the pin is a finding too.
     ruled(root, changes).next().is_some()
@@ -179,6 +182,8 @@ pub(crate) fn reads(root: &Path, changes: &[Change]) -> bool {
             .any(|change| !change.deleted && file_length::is_sized(root, &change.path))
         || local_backend::reads(changes)
         || environments::reads(changes)
+        || changes.iter().any(|one| schema_step::may_read(&one.path))
+        || crate::plain_http::reads(changes)
 }
 
 fn ending(path: &str) -> &str {
@@ -508,8 +513,10 @@ impl Fresh {
 }
 
 #[derive(Default)]
-struct Judged {
+pub(crate) struct Judged {
     findings: BTreeSet<(String, u32, String)>,
+    /// The words of the findings that do not take those of their rule.
+    said: BTreeMap<(String, u32, String), BTreeSet<String>>,
     old: usize,
     files: Vec<String>,
     unread: Vec<Value>,
@@ -519,12 +526,32 @@ struct Judged {
     servers: server_lists::Weighed,
     settings: environments::Weighed,
     pinned: Vec<(String, String)>,
+    let_through: Vec<String>,
+    also: Vec<String>,
 }
 
 impl Judged {
     fn block(&mut self, file: &str, line: u32, rule: &str) {
         self.findings
             .insert((file.to_owned(), line, rule.to_owned()));
+    }
+
+    pub(crate) fn report(&mut self, file: &str, line: u32, rule: &str, said: String) {
+        self.block(file, line, rule);
+        let place = (file.to_owned(), line, rule.to_owned());
+        self.said.entry(place).or_default().insert(said);
+    }
+
+    /// A removal of stored data that passes, each one with a note of its own.
+    pub(crate) fn let_through(&mut self, said: String) {
+        self.let_through.push(said);
+    }
+
+    /// A line of a schema file that was not judged, where `why` starts with what happened to it.
+    pub(crate) fn named(&mut self, file: &str, line: u32, why: &str) {
+        let place = json!({ "file": file, "first": line, "last": line, "why": why });
+        self.unread.push(place);
+        self.files.push(format!("{file}:{line} {why}"));
     }
 
     fn skip(&mut self, file: &str, why: &'static str) {
@@ -554,6 +581,14 @@ impl Judged {
                 }
             }
         }
+    }
+
+    fn add(&mut self, found: crate::recordings::Found) {
+        for finding in found.findings {
+            self.report(&finding.file, finding.line, finding.rule, finding.message);
+        }
+        self.old += found.old;
+        self.also.extend(found.notes);
     }
 
     /// `was_read` tells that the base file was read in full, so the change itself made the part unreadable.
@@ -598,10 +633,11 @@ impl Judged {
 
     fn notes(&self) -> Vec<String> {
         let mut notes: Vec<String> = self.files.iter().take(NOTED_FILES).cloned().collect();
+        notes.extend(self.also.iter().cloned());
         if let Some(more) = self.files.len().checked_sub(NOTED_FILES)
             && more > 0
         {
-            notes.push(format!("{more} more such files, listed in {EVIDENCE}"));
+            notes.push(format!("{more} more like these, listed in {EVIDENCE}"));
         }
         for (why, files) in &self.not_judged {
             let first = files.first().map_or("", String::as_str);
@@ -621,6 +657,7 @@ impl Judged {
                 self.old
             ));
         }
+        notes.extend(self.let_through.iter().cloned());
         notes
             .into_iter()
             .map(|note| format!("{}: {note}", jobs::OWN_RULES))
@@ -631,7 +668,19 @@ impl Judged {
         let findings: Vec<Value> = self
             .findings
             .iter()
-            .map(|(file, line, rule)| json!({ "file": file, "line": line, "rule": rule }))
+            .flat_map(|key| {
+                let (file, line, rule) = key;
+                let place = json!({ "file": file, "line": line, "rule": rule });
+                let Some(words) = self.said.get(key) else {
+                    return vec![place];
+                };
+                let worded = words.iter().map(|said| {
+                    let mut place = place.clone();
+                    place["message"] = json!(said);
+                    place
+                });
+                worded.collect()
+            })
             .collect();
         let not_judged: Vec<Value> = self
             .not_judged
@@ -757,7 +806,9 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     let before_starts = self_start::Before::of(run.root, run.base, run.changes, &run.texts);
     let servers = server_lists::weigh(run.root, run.base, run.changes)?;
     let [texts, mut bases] = read(&mut run, &engine, &mut judged)?;
-    let Scanned { found, partial } = scan(&engine, &texts)?;
+    schema_step::judge(run.root, run.base, run.changes, &mut judged)?;
+    let Scanned { mut found, partial } = scan(&engine, &texts)?;
+    crate::recordings::drop_open_uploads(run.root, run.tree, &mut found)?;
     let mut fresh = Fresh::of(run.added);
     let named: BTreeSet<&str> = found
         .iter()
@@ -848,6 +899,12 @@ pub(crate) fn job(mut run: Run<'_>) -> Result<(Job, Vec<String>), CheckError> {
     for (file, _) in judged.pinned.clone() {
         judged.block(&file, 1, pin_files::RULE);
     }
+    judged.add(crate::recordings::judge(run.root, run.tree, run.changes)?);
+    judged.add(crate::plain_http::judge(
+        run.root,
+        run.changes,
+        |file, line| fresh.has(file, line),
+    ));
     let body = judged.body(texts.len());
     Ok((written(&run, &body)?, judged.notes()))
 }
@@ -895,9 +952,10 @@ fn placed(dir: &Path, report: &[u8], inputs: String) -> Result<Job, CheckError> 
             rule: Some("rule".into()),
         }),
     });
+    let outcome = report::read(&spec, Some(0), &evidence);
     Ok(Job {
         name: jobs::OWN_RULES,
-        outcome: report::read(&spec, Some(0), &evidence),
+        outcome,
         skipped: false,
         inputs,
         evidence,

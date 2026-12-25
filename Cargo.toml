@@ -28,6 +28,7 @@ ast-grep-language = { version = "0.51.4", default-features = false, features = [
 configparser = "3.3.1"
 fancy-regex = "0.21.0"
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
+globset = { version = "0.4.22", default-features = false }
 jsonc-parser = { version = "0.34.2", features = ["cst", "serde"] }
 nix = { version = "0.32.0", features = ["fs", "poll", "process", "signal", "user"] }
 process-wrap = { version = "11.1.0", default-features = false, features = ["std", "propagate-thread-death"] }
@@ -41,6 +42,7 @@ serde_json = { version = "1.0.157", features = ["raw_value"] }
 sha2 = "0.11.3"
 signal-hook = "0.4.6"
 similar = { version = "3.3.0", default-features = false, features = ["text"] }
+sqlparser = { version = "0.64.0", default-features = false, features = ["std"] }
 tar = { version = "0.4.47", default-features = false }
 toml = { version = "1.2.3", default-features = false, features = ["parse", "serde", "std"] }
 tree-sitter = "0.27.3"

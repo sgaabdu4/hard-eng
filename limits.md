@@ -524,6 +524,34 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A run that is killed can leave the folder of its report in the temporary folder. Only the same user can open it.
 - A person or a program that writes a file in `services/` of the data folder with the right digests is not told apart from the program.
 
+## Limits of the list of outside calls
+
+- It is a list only, and it can miss calls. It does not prove that there are none. A call that it names and that has no `service` row is asked for by nothing, and `merge` refuses only a row with no record.
+- It reads JavaScript and TypeScript. The README says which other files are named as not judged.
+- A client is followed from an import in the same file, or from a file that a relative import names. It is not seen behind a path alias, a package of the project or a function that returns it, through a re-export (`export * from`), through `import * as` or a `require` of an own file, through `module.exports =`, in an object (`clients.stripe`), as a part of a client (`const { auth } = supabase`), after `??=`, or as a parameter of a type such as `Databases`.
+- Not listed: `new WebSocket`, `EventSource`, `sendBeacon`, `XMLHttpRequest`, `got.paginate`, a package loaded from jsdelivr, deno.land or `esm.sh/v135/`, and a name of an import map. The address of a `new Pool` of `undici` is not read.
+- A package that is not in the table, a database driver, `http` of Node.js and a socket are not listed.
+- A host with no dot, such as `http://billing`, is taken for a service beside the app and not listed.
+- An address is read from a literal, a setting or a value of the same file. A `fetch` with another address is named as not judged, also when it goes to the app itself. Options in a name (`axios.get("/d", config)`), a spread of options (`axios({ ...config, url })`, `axios.get("/d", { ...config })`), also one that holds an outside `baseURL`, and defaults that another file sets are not read. A spread in `create` is named.
+- A `fetch` that the file declares itself counts only with an outside address, so a `fetch` that is handed in and gets an unread address is silent.
+- Calls that make a client or a value are known by their names in the table. A call with such a name that sends something is not listed.
+- Names of clients are read for a whole file, so a parameter with the name of a client counts as that client.
+- Only calls that are written in a changed file are listed. These changes list nothing: an address or a `const` that another file holds, the base address of a client when the host stays, and a value that is computed (`const body = build(order)`).
+- A call counts as moved when a changed or removed file held the same words with the same address and constants at the base.
+- A release or a join lists again the calls that landed on the default branch since the base.
+- A chain or a value of more than 500 steps, a template of more than 2000 parts and a text of more than 10000 bytes are not read. Such a call or its address is named as not judged.
+- The addresses of one file have one budget of work. When it is used up, each further address in that file is named as not judged.
+- A `+` chain or a template that can be more than 64 texts is not read from that part on.
+- A host that a value follows with no `/` between, as in `API + path`, is not printed. The same holds for a port that the file does not show. The line says `an address built from parts`.
+- A changed `let` that a call reads lists nothing when the call did not change.
+- A `let` that is later given its own old value in a form such as `u = u.concat(..)`, `(u as string) + ..`, `u! + ..`, `c ? u + .. : u`, `[u, ..].join("")`, or through a second `const`, still prints the host of its first value. So a key that was written as a host, with the `@` added later, is printed as the host.
+- `(flag ? fetch : other)(url)` and `fetch.call(null, url)` are not listed, and `axios` from another address than `esm.sh` or `npm:` is not followed.
+- Another name for `fetch` or `axios` is not followed, so these list nothing: `const f = fetch`, `options.fetch ?? fetch`, `fetch.bind(globalThis)`, `const h = axios`, `const { get } = axios` and `import { create } from "axios"`.
+- In a file with very many long chains, a call past the words that are compared is named as built too deep, and the check of such a file takes some seconds.
+- A UTF-16 file or another file with a zero byte is not named, also when it holds an address.
+- A changed script that is a symlink or is not UTF-8 is named with those that cannot be parsed.
+- A file of another kind is named by the addresses in its text. So a comment with a link names it, and `curl "$URL"` in a YAML file does not.
+
 ## Review command limits
 
 - `hard-eng review` cannot know who wrote a reply. The session that made the change can write the reply itself, and it can decline its own points; the output names each declined point with its reason.
@@ -1049,6 +1077,49 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `pin` names the run before it starts, and not each job of it. In a large project it takes minutes.
 - `tests/bun_forms.rs` shows the forms that it holds and no others. Another change of Bun is not seen.
 
+## Limits of schema steps
+
+- A removal passes only when no use of the thing is found. There is no way to approve one.
+- The base counts as the code that runs now. A base that is not deployed yet, and an installed app of an older version, are not seen.
+- A name that is put together at run time, such as `"user_" + field`, is not seen. A use in another repository that shares the database, or in a submodule, is not seen. A call that never names a column, such as `SELECT *`, is no use.
+- A name that a library makes from another one is not seen: a plural, a prefix, or a table name from the name of a class.
+- The names in a function, procedure, view, trigger or policy of the migrations are read as words. So a column also stays while one of them names a column of the same name in another table. Only in a policy, trigger or rule of that other table is a name with its table in front, such as `posts.nick`, no use.
+- A constraint of the table itself and a plain index go with their column without a finding, also one that covers more columns, although PostgreSQL drops it without a word.
+- Not seen in the migrations: code that a statement stores by a call, such as `cron.schedule`, or builds as a string; a definition that holds the old name of a renamed table or column; a foreign key that names no column, for the key column of its table; and the definitions of another migrations folder. A publication with a list of columns, such as `FOR TABLE people (id, nick)`, is not read, and `CASCADE` takes the table out of it. A definition inside a `DO` block counts, and only a plain `DROP` takes it away.
+- A common name such as `name`, `id` or `title` is nearly always in some file, so such a column stays until its table goes. A table with a common name, such as `events` or `sessions`, stays too: one comment in any file is enough. A display name of one Appwrite table or bucket that is a common word does the same.
+- A longer identifier that holds the old name keeps it in use, such as `find_by_nick` or `nickNames`, unless it is exactly the name of a thing that stays. Only the schema of the change tells which names stay: the config files that changed, and the migrations of each folder with a changed file. A comment that names the thing is a use too.
+- Only the type files of `supabase gen types` for TypeScript and of `appwrite types` for TypeScript, JavaScript and Dart are no use. The files of `appwrite types` for PHP, Kotlin, Swift, Java and C#, the SDK of `appwrite generate` and the types of each other tool are a use. So is a types file with one more statement, such as a type added by hand, a `Constants` that holds more than written values, and a file that the check cannot parse. A change by hand inside the types is not seen, and a file written by hand in the form of `supabase gen types` is taken for its output.
+- A database dump is known by the first lines of `pg_dump` or `mysqldump`, or by the mark of `dbmate`. A dump without them, such as a `structure.sql` of SQLite or one written with `--skip-comments`, is a use, and so is a dump that holds rows. A change by hand inside a dump is not seen.
+- Code that `sqlc` and like tools generate runs, so it is a use.
+- A type of an argument with a schema in front, such as `extensions.citext`, is another type than `citext`. So CREATE OR REPLACE with the other spelling does not take the old function away.
+- A file with the first lines of `pg_dump` whose rows a `DO` block puts in is taken for a dump.
+- `MySQL` before 9 and `MariaDB` ignore a `REFERENCES` behind its column. The check takes it for a foreign key, and only the name `<table>_<column>_fkey` drops it.
+- A name behind an escape is read for escapes that start with `\` or `%`. Another code, such as `=2C` in mail, hides it.
+- A terminal colour in a text, such as `\033[1m` before the name, hides the name.
+- A name whose own letter is written as a code, such as `\u006eick`, or that a line continuation cuts, is not seen.
+- A binary file, which has a zero byte near its start and is no file that a rule reads, is not looked at. A link is not followed. A text file that cannot be read counts as a use. A file with other bytes than UTF-8 is searched, but a name with letters outside ASCII is found only in UTF-8 and UTF-16 with a byte-order mark.
+- A larger `size` of an Appwrite column is no finding. Appwrite CLI versions before 26 delete such a column on a push and make it again, so its values go.
+- When a column of the base table has no `key`, a new required column of that table is named and does not block, because it may be the same column.
+- A standalone Dart app gets only the analyzer, so its config files and migrations are not read.
+- Only SQL files and Appwrite config files are read. A migration written in code, for example with Django, Rails, Alembic, Knex or TypeORM, is not judged, and neither is a schema file of an ORM such as `schema.prisma`. SQL outside the folders of migrations, such as a `schema.sql`, is not read.
+- A `drizzle` folder with no `meta/_journal.json` is named and not judged, also when it holds a folder for each migration. A `wrangler` file that names the folder makes it judged.
+- Migrations of SQL Server are not judged. They are known by `provider = "sqlserver"` in `migration_lock.toml`, or by a name `[dbo].` in a changed file. Each new file there is named. An edit of an old one is still a finding.
+- In a folder `db/migration` only the Flyway files `V<version>__<words>.sql` are read. A repeatable `R__` file runs again after each edit and is not judged.
+- A `DO` block is named and not judged, also when it drops a table. What a function does when a statement calls it is not seen.
+- Not findings: `UPDATE`, a `DELETE` whose `WHERE` matches every row, a new constraint, `DROP DEFAULT`, a renamed view or enum value, `DROP SEQUENCE`, and `DROP TYPE` or `DROP SCHEMA` with no `CASCADE`. But a MySQL schema is a database, so its drop is a finding. In Appwrite: `min`, `max`, `default`, `twoWayKey`, `onDelete`, indexes, permissions and the settings of a bucket.
+- A few valid statements that the parser does not know are named and do not block, also when old code can depend on what they change. These are `ALTER DOMAIN`, `ALTER TYPE ... ADD ATTRIBUTE`, the identity steps of `ALTER COLUMN` with `DROP IDENTITY`, `RENAME INDEX`, `DROP CHECK`, `COMMENT`, `ENGINE` and `CONVERT TO` of an `ALTER TABLE`, `ALTER GROUP`, `ALTER SYSTEM`, and `ALTER` or `DROP` of a server, user mapping, foreign data wrapper, language or operator.
+- A `DROP` or an `ALTER` of an index, a view, a function, a procedure, a trigger, a policy, a publication, a role and a few like them is taken from its first two words and not parsed. So are `PRAGMA`, a new owner and a few steps of `ALTER` that change no stored row.
+- The parser does not know each statement. A valid one that it cannot read, such as `ALTER TABLE t SET SCHEMA s`, blocks when it starts with `DROP`, `ALTER`, `TRUNCATE` or `DELETE`, and there is no switch-off.
+- The old type of a column comes from the earlier statements of its folder. A change from a type that they do not tell is a finding. So is each change between two kinds of types that is not in the README, also one that loses nothing, such as an enum of PostgreSQL to `text`. A new collation is not seen.
+- A MySQL folder with no backticks, journal or `migration_lock.toml` is read as PostgreSQL, so a `DROP SCHEMA` there passes, and the body of a routine there ends at its first `;`.
+- Not seen: `PREPARE` with `EXECUTE`, and a statement in a `/*! ... */` comment of MySQL. A `psql` line such as `\i other.sql` is named, and what it runs is not read. A `MERGE` that can delete rows is named and not judged.
+- A name is compared without the schema `public` or `main`. Two databases whose migrations share one folder count as one.
+- A rebuild of an `SQLite` table is judged by the names of the columns. A new type, a new `NOT NULL` or a lost constraint of the new table is not seen. A copy of the rows through a temporary table is a finding.
+- `DROP TABLE IF EXISTS` before `CREATE TABLE` of the same name is a finding, also in the first migration of a project. So is a `DROP` or a `DELETE` of a table that the change makes only with `IF NOT EXISTS`, when no earlier migration made it.
+- Each edit of a migration that the base holds is a finding, also of a comment. A file in a folder `migrations` is a migration, also when it is made for a test.
+- A change that only deletes a file of `includes` gets no finding. The Appwrite CLI cannot read such a config.
+- A statement of more than 50,000 tokens is not parsed.
+
 ## Limits of the setup
 
 - `setup` formats JavaScript and TypeScript files and sets type settings. In a standalone Dart app it does neither.
@@ -1427,6 +1498,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `--escaped` does not check that the fault was in the file of `--file`, that the file of `--now-by` is a test or that it finds the fault. A rule of the Dart analyzer and a TypeScript code are no known rule. No command asks for `--escaped` yet.
 - The records are files of one user. Another program of this user can write them, and the digest shows damage only.
 
+<<<<<<< HEAD
 ## Limits of the web guides
 
 - The search compares words, with common endings cut off. It knows no meaning and no synonym, but for two: what `pop-up` and `sidebar` find is followed by the guides of `dialog popover` and of `navigation drawer`. A word that stands only in the text of a guide finds nothing. `reorder a list` puts the guide for a changing sort order first and not the drag guide, and `view transition` puts the guide for transitions in one document below five other transition guides.
@@ -1467,3 +1539,24 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A key or token is known only when it is the board's or the tracker's own, or has a well-known form. The content of an attached file is not read.
 - An empty list from Trello is a right answer, so one sent by mistake reads as nothing new. `check` reads ten minutes back; a clock that is further ahead loses comments.
 - Nothing runs on macOS in the gate, so the macOS forms of `date` are untested.
+=======
+
+## Recording and address limits
+
+- The rules run where `own-rules` runs, so a standalone Dart app is not judged.
+- The CI files are read only when the change holds a `.yml` or `.yaml` file. A change of a package script alone that makes an old job run the suite is not seen until a CI file changes.
+- GitHub workflows and `.gitlab-ci.yml` are read. No other host is.
+- A workflow of another repository and an include that is no file of this repository are named and not judged. When a GitLab pipeline has such an include, no job of it is judged for its recording, because the include can change any job, and `workflow-secret-upload` keeps its refusal for each. An action of another repository is not looked into, so a suite that it starts is not seen, and an upload that it makes does not count.
+- A run is found by its words: `playwright test`, `flutter drive` and `flutter test` with `integration_test`, through `npm`, `pnpm`, `yarn`, `bun`, `turbo`, `concurrently`, `start-server-and-test`, shell script files and composite actions. A Makefile, a script in another language, `nx` and a command that a variable holds are not followed.
+- `yarn workspaces foreach` counts in each package that has the script: its `--include` and `--exclude` are not read. An `exclude` of GitLab counts when it names a kept file, ends in `**` or matches a trace, so one that leaves out other file types of a kept folder is not seen. A trace is asked as `<folder>/<any name>/trace.zip`, `<HTML report>/data/<hash>.zip` or `<blob report>/report.zip`, so an exclude that names only some test folders is not seen, and neither is one of an output folder that cannot be read, or a `!` path of GitHub that leaves out zip files.
+- A filter of a package manager that is not a package name or a folder takes each package that has the script. When the folder of a command is known only at the run, each package with that script counts.
+- A setting is read from the text of the file and of the files of the repository that it imports. A computed value is a finding only when nothing in the text shows a trace. A factory of another package counts by the objects that its call states.
+- The variables `PLAYWRIGHT_BLOB_OUTPUT_DIR`, `PLAYWRIGHT_BLOB_OUTPUT_FILE` and `PLAYWRIGHT_BLOB_OUTPUT_NAME` move a blob report and are not read, and neither is its `fileName` option.
+- A `--trace` or `--retries` of a command is not read. The settings file alone has to keep the trace.
+- The report of the `html` or `blob` reporter passes alone only when each branch of the setting writes one. When the place of that report cannot be read, any upload of the job passes.
+- A job that reads a value that can be secret keeps no browser output that this program can ask for. On GitLab a name that the script itself sets counts as one. A test that reads a secret from its environment with no `$` name in the YAML is not seen, and neither is a program that writes its environment out by its own code, or a setting of the project that replaces a value of the YAML.
+- A variable of the project that stands only in a `rules: if:` of a GitLab job counts as read, so the upload stays refused although no script sees the value in the YAML.
+- The list of predefined variables of GitLab is a copy of its reference of December 2026. A newer one counts as possibly secret until the list holds it. So do the short tokens of a runner and a trigger, `KUBECONFIG`, `CHAT_INPUT`, the trigger payloads and the variables of integrations and Auto DevOps.
+- A condition that only the run can tell, such as one on the branch, is named and not judged.
+- An address is read line by line. A value that is split over lines, built from parts or written with no `http://` is not seen. A comment at the end of a line is left out only after a space.
+>>>>>>> d13fa32ea (Describe the recording and address rules and what they do not judge)

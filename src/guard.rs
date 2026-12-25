@@ -11,6 +11,7 @@ mod request;
 mod settings;
 mod shell;
 mod staging;
+mod started;
 mod values;
 mod wait;
 
@@ -23,6 +24,7 @@ pub(crate) use shell::RUN_TIME;
 pub(crate) use shell::is_pair;
 use shell::{Call, Word};
 use staging::{Staging, Starter};
+pub(crate) use started::{Started, started};
 use std::cell::OnceCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
