@@ -134,7 +134,7 @@ pub(crate) fn date(at: u64) -> String {
     format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
 }
 
-const USAGE: &str = "usage: hard-eng ask < <record> | ask --id <id> | ask --standing | ask --standing-off | answers [--find <words>] | answers --id <id> | answers --act <act> --scope <scope>";
+pub(crate) const USAGE: &str = "usage: hard-eng ask < <record> | ask --id <id> | ask --standing | ask --standing-off | answers [--find <words>] | answers --id <id> | answers --act <act> --scope <scope>";
 
 pub(crate) fn command(words: &[&str]) -> ExitCode {
     let done = match words {
@@ -143,7 +143,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
         ["ask", "--standing-off"] => standing_off(),
         ["ask", "--id", id] => stored(id).and_then(|(_, asked)| ask(&asked.question)),
         ["answers"] => list(""),
-        ["answers", "--find", words] => list(words),
+        ["answers", "--find", words @ ..] if !words.is_empty() => list(&words.join(" ")),
         ["answers", "--id", id] => stored(id).and_then(|(shelf, asked)| {
             Ok(match shelf.state(&asked)? {
                 State::Answered(reply) => {

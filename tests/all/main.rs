@@ -116,6 +116,8 @@ mod git_between;
 mod graph;
 #[path = "../guard.rs"]
 mod guard;
+#[path = "../guides.rs"]
+mod guides;
 #[path = "../hidden_errors.rs"]
 mod hidden_errors;
 #[path = "../hook.rs"]
@@ -280,5 +282,7 @@ mod verify;
 mod version_only;
 #[path = "../versions.rs"]
 mod versions;
+#[path = "../web_guide.rs"]
+mod web_guide;
 #[path = "../whole.rs"]
 mod whole;

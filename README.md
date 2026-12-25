@@ -1172,6 +1172,17 @@ A formatter may also change the blank lines and line ends of the block in `AGENT
 
 Install refuses a lock file that names another program than the one that runs, so the written files always fit the pin. A new version is: the new lock file in place of the old one, then `.he/hard-eng install`. Without a lock file, install does what it did before, and the hooks take `hard-eng` from the `PATH`.
 
+## Guides for agents
+
+`hard-eng read` lists the guides that lie in the program, each with the moment when an agent reads it. `hard-eng read <guide> [--root <dir>]` prints one. The block in `AGENTS.md` names the guides and holds no guide text, so a session pays only for what its task needs. No guide is copied into a project.
+
+- Each guide is one file in `text/guides/`. Its name, its moment and its byte limit stand in `src/guides.rs`. A guide over its limit, a file with no limit and a line over 600 bytes fail the gate. A longer line is cut by the search tools of agents.
+- A guide holds what no check can decide. A rule that a check holds is not written there a second time, because the finding names the repair.
+- Each `hard-eng` command in the block or a guide must be one that the program takes, with its flags. The guard must not refuse a command of a text. Tests hold both.
+- A project keeps its own lines for a guide in `.agents/guides/<guide>.md`, at most 2,048 bytes. They are printed after the guide under `Lines of this project:`. Without `--root`, `read` takes the project as the hooks do: the nearest folder up to the top of the Git repository whose `AGENTS.md` holds the block, and else the current folder. Neither install nor a new version writes that file. When it cannot be shown (a symbolic link, no plain file, too long, not UTF-8), the guide is printed, the reason goes to the error output and the exit is 1. A file in that folder with the name of no guide is named on the error output, and the exit stays 0.
+- `hard-eng read web` shows the areas of the web guides and names their licence, `hard-eng read web <words>` the eight guides that fit best, and `hard-eng read <area>/<guide>` prints one.
+- `hard-eng read makers` and `hard-eng read makers <words>` do the same for the guides of Supabase and Appwrite.
+
 ## Agent hooks
 
 Install writes one command, `hard-eng hook`, for events of [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks) and [Antigravity](https://antigravity.google/docs/hooks): `SessionStart` and `PreToolUse` with a timeout of 10 seconds, and `Stop` with a timeout of 40 seconds. Claude Code and Codex also get `UserPromptSubmit` and `PostToolUse`, and Claude Code gets `PostToolUseFailure`, each with a timeout of 10 seconds. The matcher of `PostToolUse` is `AskUserQuestion|mcp__.*` for Claude Code and `mcp__.*` for Codex, and the one of `PostToolUseFailure` is `mcp__.*`, so the hook starts for no other tool. The matcher of `PreToolUse` is `Bash` in Codex, `Bash|Monitor|PowerShell|AskUserQuestion|Artifact` in Claude Code and `run_command` in Antigravity. `SessionStart` has no matcher, so it runs for each source. `hard-eng` has to be on the `PATH` of the client. The command reads the JSON of the event on standard input and acts by `hook_event_name`. Another event or another tool gets no answer. Input that is not such JSON ends with exit code 2 and the reason on standard error.
@@ -1636,6 +1647,38 @@ Measured on 24 December 2026 with the release build of the program, the real too
 A check with no change since the last one took 54 to 64 milliseconds. A change of a package file with a new list took 1.3 seconds in all, median of four, and 8.4 seconds with the whole list. The first run with no compiled rules took 48 seconds. `packages refresh` took 15 seconds. A trace of a check with both jobs, before the first scan was added, showed no network socket, and the check passed in a network namespace with no interface.
 
 Measured before the jobs were joined: the secrets check took 2.3 seconds for one changed file, 3.1 seconds for 325 files and 19 seconds for a packed file at the limit of 64 MiB, against 0.1 and 0.4 seconds for betterleaks alone on three and 325 files, and the first run on a machine took about 40 to 70 seconds more, because Kingfisher compiles its rules once; the advisory check 6 seconds with the local list, which it reads whole, and the list download with its proof 14 seconds; the release age check 15.6 seconds for 217 new packages, so about 72 milliseconds for each package that a change adds, and about 11 seconds more when a young version takes the place of another, for the two scans of the exemption.
+
+## Web guides
+
+The program holds Chrome's Modern Web Guidance, so a session with no network can read it and no project holds a copy. Upstream licenses the guide content under CC-BY 4.0 and the software code under Apache-2.0, and says that parts of the text come from MDN Web Docs and from W3C, WHATWG and IETF specifications. `hard-eng read web/LICENSE` prints the makers, both licences, the sources and the note on the changes. `src/web_guide.rs` lists the guides, finds them by words and gives one by its exact name, such as `ui-components/dialog`. Only a name or a one-line description makes a guide fit; the text of the guides that fit sets their order. Nothing is unpacked before it is asked.
+
+`text/library/guides.zip` holds the guides, their licences and the lists of one-line descriptions, those of the web guides and of the maker guides apart. `text/library/SOURCE.json` names each upstream repository with its commit, the licence of its content and of its code, the licence file, and the SHA-256 of the archive and of each file. The text of a web guide comes from `GoogleChrome/modern-web-guidance`, the published form, and the descriptions from `GoogleChrome/modern-web-guidance-src`. Guides that upstream tells an agent to fetch with `npx` name `hard-eng read` instead, and a package address with no exact version says `EXACT_VERSION`. Each guide that was changed says so at its end. The script stops, and names the guide, when an address that `import` or `src` loads is not an example and names no exact package version. It also stops when the licence section of an upstream README says something else.
+
+```sh
+python3 -I text/library/update.py               # the same commits, the same bytes
+python3 -I text/library/update.py --newest      # move every commit to the newest one and rebuild
+python3 -I text/library/update.py --behind 14   # change nothing; say which source is behind
+```
+
+`--behind <days>` looks at the history of each source. A source is behind when a change after its pinned commit touches a file that goes into the program, or one that states its licence, and the oldest such change reached the upstream branch at least that many days ago. It then exits 1 and names the source and the command that moves it. It exits 0 with one line when no source is, and 2 with the reason when it cannot know, such as with no network. `.github/workflows/guides.yml` runs it with 14 days once a week. It opens no pull request.
+
+## Maker guides
+
+The program holds the guides that two makers publish for agents: Supabase (`supabase/agent-skills`, MIT) and Appwrite (`appwrite/agent-skills`, BSD-3-Clause). `hard-eng read <name>` prints `supabase/supabase`, `supabase/postgres-best-practices`, `supabase-postgres/<rule>`, `appwrite/<language>` or `appwrite/cli`, and `supabase/LICENSE` or `appwrite/LICENSE` prints a licence. Changelogs, feedback files, files whose name starts with `_` and the guides of Appwrite's review service are left out.
+
+Each guide starts with one line: where it conflicts with a guide or rule of Hard Eng, Hard Eng wins. The front matter of the upstream file is gone. `update.py` changes these orders by fixed rules, and a guide that it changed says so at its end:
+
+- A test query and a trial of a schema change run on a local or test database, never on a live one.
+- An Appwrite Zero project, or any other new project, is made only after the person said yes. Upstream says to make one without asking.
+- `npx appwrite-cli@latest` is `appwrite`, the CLI at an exact version, and `npx expo install` is `npm exec --no -- expo install`, which starts only an installed package.
+- A moving version (`+`, the branch `main`) says `EXACT_VERSION`.
+- The order to send feedback about the skill, the links to files that are not here and the name of a command that the guard refuses are gone.
+
+A rule that matches nothing stops the update. So does what no rule changed: an address that a script loads with no exact version, a runner of an unpinned tool, a pipe into a shell, an order to install a skill or to send feedback, a command that the guard refuses or a relative link.
+
+## Board add-on
+
+[addons/board](addons/board/README.md) is a skill with a script that runs a project's Trello board: an agent answers card comments, hands work to worker agents and moves cards with proof. It is not part of the `hard-eng` program, and only a project with a `trello.json` needs it. Its README says how to install it, and [its limits](limits.md#limits-of-the-board-add-on) say what it does not catch.
 
 ## Limits
 
