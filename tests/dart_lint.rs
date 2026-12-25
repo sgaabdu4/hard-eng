@@ -26,7 +26,8 @@ const STAND_IN: &str = r#"#!/usr/bin/python3
 import json, os, re, sys
 asked = json.load(sys.stdin)
 with open("RUNS", "a") as runs:
-    print("run", file=runs)
+    print(*(one.split("/project/")[-1].split("/tree/")[-1] for one in asked.get("files", ["whole"])), file=runs)
+assert os.path.isdir(asked["store"]), "no store"
 assert os.path.isfile(asked["sdk"] + "/version"), "no SDK"
 files, findings, ignored = [], [], []
 for root in asked["roots"]:
@@ -34,8 +35,12 @@ for root in asked["roots"]:
         below[:] = [one for one in below if not one.startswith(".")]
         for file in sorted(os.path.join(folder, name) for name in names if name.endswith(".dart")):
             text = open(file).read()
+            if "GONE" in text:
+                sys.exit(file + " names a missing file")
             if "MISSING" in text and not os.path.isfile(file[:-4] + "g.dart"):
                 sys.exit(file + " needs a generated file")
+            if file not in asked.get("files", [file]):
+                continue
             files.append(file)
             for at, line in enumerate(text.splitlines(), 1):
                 found = re.search(r"(BAD|HID) (\w+)", line)
@@ -293,5 +298,208 @@ fn a_run_that_left_a_file_out_or_judged_nothing_is_no_pass() -> Fine {
             && all.contains("needs a generated file"),
         "{all}"
     );
+    Ok(())
+}
+
+/// The files that each run was asked for.
+fn asked(project: &Project) -> Result<Vec<String>, Box<dyn Error>> {
+    let runs = fs::read_to_string(project.root.with_file_name("runs"))?;
+    Ok(runs.lines().map(str::to_owned).collect())
+}
+
+/// An app in which `user` and `test/user_test.dart` reach `model`, and `other` and `kit/far` do not.
+const APP: Files = &[
+    PUBSPEC,
+    NAMED,
+    (".gitignore", ".dart_tool/\n*.g.dart\n"),
+    ("lib/main.dart", "import 'package:own/other.dart';\n"),
+    ("lib/model.dart", "class Model {} // BAD avoid_null_bang\n"),
+    ("lib/user.dart", "export 'model.dart';\n"),
+    (
+        "lib/page.dart",
+        "import 'package:own/user.dart';\npart 'page_part.dart';\n",
+    ),
+    (
+        "lib/page_part.dart",
+        "part of page;\n// BAD avoid_null_bang\n",
+    ),
+    (
+        "lib/other.dart",
+        "int other() => 1; // BAD avoid_null_bang\n",
+    ),
+    (
+        "test/user_test.dart",
+        "import 'package:own/user.dart';\nvoid main() {}\n",
+    ),
+    (
+        "test/other_test.dart",
+        "import '../lib/other.dart';\nvoid main() {}\n",
+    ),
+];
+
+#[test]
+fn only_the_files_that_an_edit_can_touch_are_judged_now_and_at_the_base() -> Fine {
+    let edit = (
+        "lib/model.dart",
+        "class Model {} // BAD avoid_null_bang\n\nint a = 1;\n",
+    );
+    let project = project("dart-lint-touched", APP, &[edit])?;
+    let all = project.check()?;
+    assert_eq!(places(&all), Vec::<String>::new(), "{all}");
+    let wanted = "lib/main.dart lib/model.dart lib/page.dart lib/page_part.dart lib/user.dart test/user_test.dart";
+    assert_eq!(asked(&project)?, [wanted, wanted], "{all}");
+    let told = "dart-lint: 2 old findings in the 6 files that this change can touch, the base has them too";
+    assert!(all.contains(told), "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_file_that_a_changed_file_no_longer_names_is_judged_with_all_that_it_names() -> Fine {
+    let edit = ("test/user_test.dart", "void main() {}\n");
+    let project = project("dart-lint-lost", APP, &[edit])?;
+    let all = project.check()?;
+    let wanted = "lib/main.dart lib/model.dart lib/user.dart test/user_test.dart";
+    assert_eq!(
+        asked(&project)?.first().map(String::as_str),
+        Some(wanted),
+        "{all}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_deleted_test_makes_the_file_of_its_name_judged() -> Fine {
+    let base = [
+        PUBSPEC,
+        NAMED,
+        ("lib/a/one.dart", "int one = 1; // BAD avoid_null_bang\n"),
+        ("lib/b.dart", "int b = 1;\n"),
+        ("lib/main.dart", "int c = 1;\n"),
+        ("test/a/one_test.dart", "void main() {}\n"),
+        ("test/b_test.dart", "void main() {}\n"),
+    ];
+    let project = project("dart-lint-deleted", &base, &[])?;
+    fs::remove_file(project.root.join("test/a/one_test.dart"))?;
+    let all = project.check()?;
+    let runs = asked(&project)?;
+    let now = "lib/a/one.dart lib/main.dart";
+    assert_eq!(runs, [now, &format!("{now} test/a/one_test.dart")], "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_change_that_can_touch_every_file_judges_all_of_them() -> Fine {
+    let fine = (
+        "lib/other.dart",
+        "int other() => 2; // BAD avoid_null_bang\n",
+    );
+    let whole: [(&str, Files); 7] = [
+        (
+            "pubspec",
+            &[("pubspec.yaml", "name: own\nversion: 1.0.0\n"), fine],
+        ),
+        ("settings", &[("build.yaml", "targets: {}\n"), fine]),
+        ("unread", &[("lib/other.dart", "import 'a\n")]),
+        (
+            "missing",
+            &[("lib/other.dart", "import 'none.dart'; // GONE\n")],
+        ),
+        (
+            "scheme",
+            &[("lib/other.dart", "import 'file:///a.dart';\n")],
+        ),
+        ("folder", &[("lib/new/a.dart", "int a = 1;\n")]),
+        ("percent", &[("lib/other.dart", "import 'us%65r.dart';\n")]),
+    ];
+    for (name, edits) in whole {
+        let project = project(&format!("dart-lint-whole-{name}"), APP, edits)?;
+        let all = project.check()?;
+        let runs = asked(&project)?;
+        assert!(
+            runs.iter().all(|run| run == "whole") && !runs.is_empty(),
+            "{name}: {runs:?} {all}"
+        );
+        let is_refused = all.contains("names a missing file");
+        assert_eq!(is_refused, name == "missing", "{name}: {all}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_new_file_that_an_unchanged_file_already_names_judges_all_files() -> Fine {
+    let base = [
+        PUBSPEC,
+        NAMED,
+        ("lib/a.dart", "import 'late.dart';\n"),
+        ("lib/b.dart", "int b = 1; // BAD avoid_null_bang\n"),
+    ];
+    let project = project(
+        "dart-lint-late",
+        &base,
+        &[("lib/late.dart", "int l = 1;\n")],
+    )?;
+    let all = project.check()?;
+    assert_eq!(asked(&project)?, ["whole", "whole"], "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_link_in_the_way_of_an_import_judges_all_files() -> Fine {
+    let project = project("dart-lint-link", APP, &[("shared/x.dart", "int x = 1;\n")])?;
+    std::os::unix::fs::symlink("../shared", project.root.join("lib/shared"))?;
+    project.edit(&[(
+        "lib/other.dart",
+        "import 'shared/x.dart'; // BAD avoid_null_bang\n",
+    )])?;
+    let all = project.check()?;
+    assert!(asked(&project)?.iter().all(|run| run == "whole"), "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_change_in_one_package_reaches_the_other_one_that_imports_it() -> Fine {
+    let list = r#"{"configVersion":2,"packages":[{"name":"kit","rootUri":"../../kit","packageUri":"lib/"}]}"#;
+    let base = [
+        ("analysis_options.yaml", NAMED.1),
+        (
+            "app/pubspec.yaml",
+            "name: app\ndependencies:\n  kit:\n    path: ../kit\n",
+        ),
+        ("app/.dart_tool/package_config.json", list),
+        ("app/lib/a.dart", "import 'package:kit/k.dart';\n"),
+        ("app/lib/b.dart", "int b = 1;\n"),
+        ("app/lib/c.dart", "int c = 1;\n"),
+        ("kit/pubspec.yaml", "name: kit\n"),
+        ("kit/lib/k.dart", "int k = 1;\n"),
+        ("kit/lib/z.dart", "int z = 1;\n"),
+    ];
+    let edit = ("kit/lib/k.dart", "int k = 2; // BAD avoid_null_bang\n");
+    let project = project("dart-lint-two", &base, &[edit])?;
+    let all = project.check()?;
+    assert_eq!(
+        places(&all),
+        ["kit/lib/k.dart:1 flutter_skill_lints/avoid_null_bang"],
+        "{all}"
+    );
+    let first = asked(&project)?.first().cloned().unwrap_or_default();
+    assert_eq!(first, "app/lib/a.dart kit/lib/k.dart", "{all}");
+    Ok(())
+}
+
+#[test]
+fn a_known_answer_for_the_whole_base_serves_a_smaller_question() -> Fine {
+    let project = project("dart-lint-known", APP, &[("build.yaml", "targets: {}\n")])?;
+    project.check()?;
+    project.edit(&[(
+        "lib/model.dart",
+        "class Model {} // BAD avoid_null_bang\nint a = 1;\n",
+    )])?;
+    project.check()?;
+    fs::remove_file(project.root.join("build.yaml"))?;
+    let all = project.check()?;
+    let runs = asked(&project)?;
+    let whole = runs.iter().filter(|run| *run == "whole").count();
+    assert_eq!((runs.len(), whole), (3, 2), "{runs:?} {all}");
+    assert_eq!(places(&all), Vec::<String>::new(), "{all}");
     Ok(())
 }

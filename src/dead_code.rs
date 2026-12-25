@@ -70,6 +70,8 @@ const WRITTEN: &str = "changed_files_of_a_tool";
 const UNBUILT: &str = "changed_files_of_an_unbuilt_package";
 /// The unused files that a text starts, each with that text.
 const STARTED: &str = "files_that_a_text_starts";
+/// How many files the tool was asked for, when the change cannot touch the other ones.
+const ASKED: &str = "asked_files";
 const MODULES: &str = "node_modules";
 /// Files that Fallow does not read.
 const UNREAD: [&str; 7] = [".dart", ".go", ".md", ".py", ".rs", ".sql", ".txt"];
@@ -200,6 +202,20 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         .map(|layers| format!(" {layers}"))
         .collect();
     let unbuilt = RefCell::new(Unbuilt::new());
+    let asked = match run.language {
+        // The first counts of old findings need all files.
+        Language::DartRules if !run.base_files.is_empty() => {
+            let files = crate::dart_jobs::Files {
+                root: &run.root,
+                listed: &run.listed,
+                base: &run.base_files,
+                changes: &run.changes,
+                commit: &run.base,
+            };
+            crate::dart_jobs::touched(&files, &run.packages)?
+        }
+        _ => None,
+    };
     let judged = booking::run(&run.root, name, BTreeSet::<&str>::new(), |lease| {
         let start = |root: &Path, files: &BTreeSet<String>, starts: &BTreeSet<String>| {
             let is_source = |file: &str| match run.language {
@@ -273,9 +289,12 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
                 }
                 Language::DartRules => {
                     let sdk = run.sdk.as_deref().unwrap_or(Path::new(""));
-                    dart_lints::marked(
-                        &program, root, sdk, &run.lints, &sources, &generated, output,
-                    )
+                    let sources = dart_lints::Sources {
+                        files: &sources,
+                        generated: &generated,
+                        asked: asked.as_ref(),
+                    };
+                    dart_lints::marked(&program, root, sdk, &run.lints, &sources, output)
                 }
             }
         };
@@ -287,7 +306,10 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
         let before = if now.is_empty() || run.base_files.is_empty() {
             Some(Marked::new())
         } else {
-            at_base(run, &stated, |root, files| start(root, files, &none))?.ok()
+            at_base(run, &stated, asked.as_ref(), |root, files| {
+                start(root, files, &none)
+            })?
+            .ok()
         };
         let fresh = fresh(run, &now, before.as_ref())?;
         // An old unused file can be one that a text starts, and it can use what the change adds.
@@ -369,7 +391,9 @@ fn run(run: &Run) -> Result<Answer, CheckError> {
             format!("{file} ({}: {entry})", graph::join(&folder, "package.json"))
         })
         .collect();
-    let body = json!({ UNBUILT: told, WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings, TOO_LARGE: too_large.into_inner() });
+    let is_present = |file: &&String| run.listed.contains(*file);
+    let count = asked.map(|asked| asked.iter().filter(is_present).count());
+    let body = json!({ UNBUILT: told, WRITTEN: written, STARTED: started, "old": old.len(), "old_findings": old, "findings": findings, "is_base_read": is_base_read, ASKED: count, LAYERS: layers_changed, UNREAD_LAYERS: unread, SETTINGS: settings, TOO_LARGE: too_large.into_inner() });
     let report = body.to_string();
     Ok(Answer::Done {
         job: placed(run, report.as_bytes())?,
@@ -459,10 +483,17 @@ fn old_note(name: &str, body: &Value) -> Option<String> {
             "{name}: the base could not be read, so it is not known if findings in files that did not change are old: {old}"
         ));
     }
+    let among = match body.get(ASKED).and_then(Value::as_u64) {
+        None => String::new(),
+        Some(1) => " in the 1 file that this change can touch".to_owned(),
+        Some(files) => format!(" in the {files} files that this change can touch"),
+    };
     match old {
         0 => None,
-        1 => Some(format!("{name}: 1 old finding, the base has it too")),
-        old => Some(format!("{name}: {old} old findings, the base has them too")),
+        1 => Some(format!("{name}: 1 old finding{among}, the base has it too")),
+        old => Some(format!(
+            "{name}: {old} old findings{among}, the base has them too"
+        )),
     }
 }
 
@@ -490,10 +521,11 @@ fn react_state(run: &Run) -> String {
     sha256_hex(format!("{changed:?} {settings:?}").as_bytes())
 }
 
-/// The findings of the base, from the store when they were asked for before.
+/// The findings of the base, from the store when they were asked for before. `asked`: the files of a smaller question.
 fn at_base(
     run: &Run,
     layers: &str,
+    asked: Option<&BTreeSet<String>>,
     start: impl Fn(&Path, &BTreeSet<String>) -> Result<Result<Marked, String>, CheckError>,
 ) -> Result<Result<Marked, String>, CheckError> {
     let unlisted = match run.language {
@@ -513,11 +545,27 @@ fn at_base(
             .as_bytes(),
         )
     });
-    if let (Some(store), Some(key)) = (&run.store, &key)
-        && let Lookup::Report(report) = store.lookup(key)
-        && let Ok(before) = serde_json::from_slice::<Vec<_>>(&report)
+    let known = |key: &Option<String>| {
+        let Lookup::Report(report) = run.store.as_ref()?.lookup(key.as_ref()?) else {
+            return None;
+        };
+        let before = serde_json::from_slice::<Vec<_>>(&report).ok()?;
+        Some(before.into_iter().collect::<Marked>())
+    };
+    if let Some(mut before) = known(&key) {
+        let is_asked =
+            |file: &str| !file.ends_with(".dart") || asked.is_none_or(|asked| asked.contains(file));
+        before.retain(|place, _| is_asked(&place.0));
+        return Ok(Ok(before));
+    }
+    let key = match asked {
+        Some(asked) => key.map(|key| sha256_hex(format!("{key} {asked:?}").as_bytes())),
+        None => key,
+    };
+    if asked.is_some()
+        && let Some(before) = known(&key)
     {
-        return Ok(Ok(before.into_iter().collect()));
+        return Ok(Ok(before));
     }
     let folder = TempFolder::create("hard-eng-base")?;
     let checkout = DetachedCheckout::new(&run.root, &folder.path().join("tree"), &run.base)?;

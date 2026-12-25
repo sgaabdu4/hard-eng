@@ -19,10 +19,12 @@ mod reach;
 pub(crate) mod resolved;
 mod starts;
 mod tests_run;
+mod touched;
 mod uses;
 use platform::Place;
 pub(crate) use resolved::is_member;
 pub(crate) use tests_run::{Ran, merged, run};
+pub(crate) use touched::touched;
 
 const PUBSPEC: &str = "pubspec.yaml";
 const MANIFEST: &str = "package.json";
