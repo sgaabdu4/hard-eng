@@ -351,10 +351,10 @@ pub(crate) fn report(project: &Project, all: &[Lost]) -> Report {
 mod tests {
     use super::{Item, Project, read_items, record, records, task};
     use crate::approval;
-    use crate::work::TempFolder;
+    use crate::work::{TempFolder, tool_command};
     use std::collections::BTreeSet;
     use std::error::Error;
-    use std::process::Command;
+    use std::path::Path;
 
     fn all(pages: usize, long: &str) -> BTreeSet<Item> {
         let routes = (0..pages).map(|page| format!("/{long}{page}"));
@@ -371,9 +371,8 @@ mod tests {
     #[test]
     fn a_question_names_its_app_and_each_page_one_time() -> Result<(), Box<dyn Error>> {
         let folder = TempFolder::create("frame-app")?;
-        let made = Command::new("git")
+        let made = tool_command(Path::new("git"), folder.path())
             .args(["init", "-q", "-b", "task/one"])
-            .current_dir(folder.path())
             .status()?;
         assert!(made.success());
         let of = |app: Option<&str>| {
