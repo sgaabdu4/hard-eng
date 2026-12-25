@@ -6,7 +6,7 @@ use crate::git;
 use crate::graph;
 use crate::work::{CheckError, TempFolder, io};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -36,6 +36,13 @@ const SKIPPED: [&str; 6] = [
     "target",
 ];
 const NOT_READ: &str = "Dart Decimate does not read a folder of this name, so nothing here is checked. Give the folder another name";
+/// The tool looks for these only in `lib/` of the folder in which it starts.
+const TOP_ONLY: [&str; 4] = [
+    "dart-decimate/unused-export",
+    "dart-decimate/unused-type",
+    "dart-decimate/private-type-leak",
+    "dart-decimate/duplicate-export",
+];
 const LAYER: &str = "dart-decimate/boundary-violation";
 const NO_LAYER: &str = "boundary-coverage";
 pub(crate) const PACKAGE_LIST: &str = ".dart_tool/package_config.json";
@@ -87,6 +94,11 @@ struct Action {
     target_symbol: Option<String>,
 }
 
+fn words(text: &str) -> impl Iterator<Item = String> + '_ {
+    let is_word = |char: char| char.is_alphanumeric() || char == '_' || char == '$';
+    text.split(move |char| !is_word(char)).map(str::to_owned)
+}
+
 /// What the Dart files that Git leaves out name. The tool does not read them.
 #[derive(Default)]
 pub(crate) struct Unlisted {
@@ -112,9 +124,7 @@ impl Unlisted {
             let Ok(text) = String::from_utf8(bytes) else {
                 continue;
             };
-            let is_word = |char: char| char.is_alphanumeric() || char == '_' || char == '$';
-            let words = text.split(|char| !is_word(char));
-            found.words.extend(words.map(str::to_owned));
+            found.words.extend(words(&text));
             if text.lines().any(|line| line.starts_with("part of ")) {
                 continue;
             }
@@ -133,16 +143,44 @@ impl Unlisted {
         Ok(found)
     }
 
-    /// Whether a name that the tool calls unused is a word there.
     fn uses(&self, finding: &Finding) -> bool {
-        let symbol = |action: &Action| {
-            let symbol = action.target_symbol.as_ref()?;
-            let name = symbol.rsplit('.').next()?;
-            Some(self.words.contains(name))
-        };
-        let is_use = ["/unused-", "/unrendered-"];
-        is_use.iter().any(|rule| finding.rule_id.contains(rule))
-            && finding.actions.iter().filter_map(symbol).any(|is| is)
+        is_named(&self.words, finding)
+    }
+}
+
+/// Whether a name that the tool calls unused is one of the words.
+fn is_named(words: &BTreeSet<String>, finding: &Finding) -> bool {
+    let symbol = |action: &Action| {
+        let symbol = action.target_symbol.as_ref()?;
+        let name = symbol.rsplit('.').next()?;
+        Some(words.contains(name))
+    };
+    let is_use = ["/unused-", "/unrendered-"];
+    is_use.iter().any(|rule| finding.rule_id.contains(rule))
+        && finding.actions.iter().filter_map(symbol).any(|is| is)
+}
+
+/// The words of all Dart files outside a package, when one of them imports a file of that package.
+fn words_outside(root: &Path, dir: &str, files: &BTreeSet<String>) -> BTreeSet<String> {
+    let name = crate::dart_jobs::manifest(root, dir)
+        .ok()
+        .and_then(|it| it.0);
+    let by_name = name.map(|name| format!("package:{name}/"));
+    let folder = dir.rsplit('/').next().unwrap_or(dir);
+    let by_path = format!("{folder}/lib/");
+    let inside = format!("{dir}/");
+    let texts: Vec<String> = files
+        .iter()
+        .filter(|file| !file.starts_with(&inside))
+        .filter_map(|file| String::from_utf8(git::read_project_file(root, file)?).ok())
+        .collect();
+    let is_user = |text: &String| {
+        text.contains(&by_path) || by_name.as_ref().is_some_and(|name| text.contains(name))
+    };
+    if texts.iter().any(is_user) {
+        texts.iter().flat_map(|text| words(text)).collect()
+    } else {
+        BTreeSet::new()
     }
 }
 
@@ -327,23 +365,62 @@ pub(crate) fn marked(
     if let Some(layers) = sources.layers.setting() {
         own_settings["boundaries"] = layers;
     }
-    fs::write(&settings, own_settings.to_string()).map_err(io)?;
-    let mut run = |words: &[&str]| {
-        let mut command = crate::work::tool_command(program, root);
+    let mut run = |dir: &str, words: &[&str], stated: &Value| {
+        fs::write(&settings, stated.to_string()).map_err(io)?;
+        let mut command = crate::work::tool_command(program, &root.join(dir));
         command
             .args(words)
             .args(["--format", "json", "--config"])
             .arg(&settings);
         output(command).map_err(io)
     };
-    let done = run(&["check"])?;
+    let mut below = Vec::new();
+    for dir in sources.packages {
+        let library = graph::join(dir, "lib/");
+        let is_top = dir.is_empty() || dir.starts_with("lib/");
+        if is_top || !files.iter().any(|file| file.starts_with(&library)) {
+            continue;
+        }
+        let inside = format!("{dir}/");
+        let within = |all: &mut dyn Iterator<Item = &String>| -> Vec<String> {
+            all.filter_map(|one| one.strip_prefix(&inside))
+                .map(str::to_owned)
+                .collect()
+        };
+        let ignored = broken
+            .iter()
+            .filter_map(|one| one.strip_prefix(&inside))
+            .map(|one| literal(one) + "**")
+            .collect::<Vec<_>>();
+        let stated =
+            json!({ "ignorePatterns": ignored, "cli": { "entry": within(&mut entries.iter()) } });
+        let done = run(dir, &["dead-code"], &stated)?;
+        let own = within(&mut files.iter()).len();
+        match read_below(done.status.code(), &done.stdout, own) {
+            Ok(mut found) => {
+                for one in &mut found {
+                    one.path = graph::join(dir, &one.path);
+                }
+                if !found.is_empty() {
+                    let used = words_outside(root, dir, &files);
+                    found.retain(|one| !is_named(&used, one));
+                }
+                below.extend(found);
+            }
+            Err(why) => return Ok(Err(format!("{why}, in {dir}"))),
+        }
+    }
+    let done = run("", &["check"], &own_settings)?;
     let said = str::from_utf8(&done.stdout).unwrap_or_default();
     let count = files.len() + links.len();
     let outside = match counted(said) {
-        Some(judged) if judged > count => outside(&run(&["list", "--files"])?.stdout),
+        Some(judged) if judged > count => {
+            outside(&run("", &["list", "--files"], &own_settings)?.stdout)
+        }
         _ => 0,
     };
-    match read(root, done.status.code(), said, count + outside, sources) {
+    let code = done.status.code();
+    match read(root, (code, said), count + outside, below, sources) {
         Ok(read) => marked.extend(read),
         Err(why) => return Ok(Err(why)),
     }
@@ -367,11 +444,28 @@ fn is_outside(file: &str) -> bool {
     Path::new(file).is_absolute()
 }
 
+/// The findings of a package below the top one that the run of the whole project does not have.
+fn read_below(code: Option<i32>, text: &[u8], files: usize) -> Result<Vec<Finding>, String> {
+    let report: Report = serde_json::from_slice(text)
+        .map_err(|_| "Dart Decimate gave no report that can be read".to_owned())?;
+    if report.schema_version != SCHEMA || !matches!(code, Some(0 | 1)) {
+        return Err("Dart Decimate did not finish".to_owned());
+    }
+    if report.summary.files < files {
+        return Err(format!(
+            "Dart Decimate judged {} of the {files} Dart files",
+            report.summary.files
+        ));
+    }
+    let is_own = |one: &Finding| TOP_ONLY.contains(&one.rule_id.as_str()) && !is_outside(&one.path);
+    Ok(report.findings.into_iter().filter(is_own).collect())
+}
+
 fn read(
     root: &Path,
-    code: Option<i32>,
-    text: &str,
+    (code, text): (Option<i32>, &str),
     files: usize,
+    below: Vec<Finding>,
     sources: &Sources<'_>,
 ) -> Result<Marked, String> {
     if !matches!(code, Some(0 | 1)) {
@@ -398,7 +492,7 @@ fn read(
     }
     let mut marked = Marked::new();
     copies(root, &report, sources, &mut marked)?;
-    for finding in &report.findings {
+    for finding in report.findings.iter().chain(&below) {
         if finding.rule_id == COPY
             || is_outside(&finding.path)
             || finding.rule_id != DEAD_FILE && sources.generated.contains(&finding.path)
