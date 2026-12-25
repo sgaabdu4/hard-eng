@@ -1,6 +1,7 @@
 use crate::covered;
 use crate::git::{self, DetachedCheckout};
 mod cases;
+mod form;
 mod gone;
 
 use crate::graph::{self, Edges};
