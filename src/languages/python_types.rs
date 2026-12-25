@@ -1,4 +1,4 @@
-use super::before::Before;
+use super::before::{Before, put};
 use super::python::{
     MANIFEST, follow_format, is_source, lowest, manifest, names_version, projects, takes_from,
     takes_from_root,
@@ -664,7 +664,7 @@ fn leave_old(
         follow_format(run, &mut old, tools, "types-before")?;
     }
     for was in old.files.values().filter(|was| was.is_changed) {
-        fs::write(copy.path().join(&was.path), &was.text).map_err(io)?;
+        put(copy.path(), &was.path, was.text.as_bytes())?;
     }
     let start = Start {
         owner: now.owner,

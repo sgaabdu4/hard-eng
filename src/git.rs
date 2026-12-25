@@ -1512,26 +1512,40 @@ pub(crate) fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
         .collect()
 }
 
+/// The numbers of the lines of `old`, from 0, that stand in `now` too, in the same order.
+fn kept(old: &[&str], now: &[&str]) -> BTreeSet<usize> {
+    let diff = similar::TextDiff::from_slices(old, now);
+    let same = diff
+        .iter_all_changes()
+        .filter(|change| change.tag() == similar::ChangeTag::Equal);
+    same.filter_map(|change| change.old_index()).collect()
+}
+
 /// `base` with each part in the form of `tidy` that `now` has in that form. A change can bring a part of a file into the format.
 pub(crate) fn blended(base: &str, tidy: &str, now: &str) -> String {
-    let now: BTreeSet<&str> = now.lines().filter(|line| !line.trim().is_empty()).collect();
-    let (old, new): (Vec<_>, Vec<_>) = (
-        base.split_inclusive('\n').collect(),
-        tidy.split_inclusive('\n').collect(),
-    );
+    fn parts(text: &str) -> Vec<&str> {
+        text.split_inclusive('\n').collect()
+    }
+    let (old, new, now) = (parts(base), parts(tidy), parts(now));
+    let (in_old, in_new) = (kept(&old, &now), kept(&new, &now));
     let diff = similar::TextDiff::from_slices(&old, &new);
     let mut text = String::new();
     for step in diff.ops() {
-        let was = old.get(step.old_range()).unwrap_or_default();
-        let is = new.get(step.new_range()).unwrap_or_default();
-        // A line that both forms have tells nothing.
-        let own = |lines: &[&str], others: &[&str]| {
-            let own = lines.iter().filter(|line| !others.contains(line));
-            let own = own.map(|line| line.trim_end_matches('\n'));
-            own.filter(|line| now.contains(line)).count()
+        let is_full =
+            |all: &[&str], at: &usize| all.get(*at).is_some_and(|line| !line.trim().is_empty());
+        let was: Vec<usize> = step.old_range().filter(|at| is_full(&old, at)).collect();
+        let is: Vec<usize> = step.new_range().filter(|at| is_full(&new, at)).collect();
+        let count = |all: &[usize], held: &BTreeSet<usize>| {
+            all.iter().filter(|at| held.contains(at)).count()
         };
-        let is_tidy = own(is, was) > own(was, is);
-        text.extend(if is_tidy { is } else { was }.iter().copied());
+        let stayed = count(&was, &in_old);
+        // A part that is there as it was stays, also when another place has lines of its tidy form.
+        let part = if stayed < was.len() && count(&is, &in_new) > stayed {
+            new.get(step.new_range())
+        } else {
+            old.get(step.old_range())
+        };
+        text.extend(part.unwrap_or_default().iter().copied());
     }
     text
 }
