@@ -744,6 +744,7 @@ def print_result(
     root: Path, head: str, point: str, record: dict[str, object], path: Path, note: str
 ) -> None:
     """What a look run tells the agent: the outcome and record path, then the PR block of a clean run or the Fail items and the advice `note` of a findings run."""
+    from ahead_notes import screens_note
     from challenge_label import stop_line
     from look_dispute import findings_lines
     from look_passes import findings_rounds, read_notice
@@ -754,6 +755,8 @@ def print_result(
         print(f"Paste this into the PR body:\n{block_text(record)}")
         read_notice(root, head, point, record)
         print(EDIT_COST)
+        if ahead := screens_note(root):
+            print(ahead)
     elif record["outcome"] == "findings":
         if stop := stop_line(findings_rounds(root, head, point), "look"):
             print(stop)

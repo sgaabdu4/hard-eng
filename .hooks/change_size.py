@@ -858,6 +858,13 @@ def deferred_stage(
             from real_service import record_problems
 
             records += record_problems(root, base)
+    from gate_schedule import STATIC_RUN
+
+    if stage != "Complete" and (not quick or STATIC_RUN.is_set()):
+        from ahead_notes import say_ahead
+
+        point = base or default_branch_point(root) or "HEAD"
+        say_ahead(root, base, changed_files(root, point) or set())
     try:
         return judged_stage(root, base, stage, quick=quick), records
     except ScopeError:

@@ -1,6 +1,7 @@
 """Backend query names and silent reply drops in the sources that `source_scan.reply_candidates` picked: a local check passes the changed ones, and the full check in CI every owned one. The quick check also applies here the full check's one-file text rules to changed files."""
 
 import re
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
 
 QUERY_MARK = re.compile(r"Query\.|\.\s*from\(\s*['\"]")
@@ -67,6 +68,22 @@ def refuse(kinds: list[tuple[str, list[str]]]) -> None:
 def scan_refusal(root: Path, own: dict[str, str]) -> None:
     """The quick check refuses a changed source that names an unknown backend field or drops a failed reply."""
     refuse(scan_kinds(root, own))
+
+
+def quick_rules(
+    root: Path,
+    added: dict[str, list[tuple[int, str]]],
+    removed: dict[str, list[tuple[int, str]]],
+    changed: set[str],
+    base: str,
+) -> list[Callable[[], object]]:
+    """The rules that the quick check reads from the changed files alone, in the order that it runs them."""
+    from env_config import env_config_quick_check
+
+    return [
+        lambda: text_rule_refusal(root, added, removed, base),
+        lambda: env_config_quick_check(root, added, changed, base=base),
+    ]
 
 
 def text_rule_refusal(

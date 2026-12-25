@@ -185,6 +185,18 @@ def missing_text(
     )
 
 
+def group_keys(
+    plan_routes: dict[str, tuple[str, ...]], split: bool
+) -> list[tuple[str, ...]]:
+    """The routes of each group: one group for each plan, or with `split` one for each listed route."""
+    if split:
+        listed = dict.fromkeys(
+            route for found in plan_routes.values() for route in found
+        )
+        return [(route,) for route in listed]
+    return [group for group in dict.fromkeys(plan_routes.values()) if group] or [()]
+
+
 def _route_groups(
     root: Path,
     evidence: Path,
@@ -195,14 +207,7 @@ def _route_groups(
     new_findings: NewFindings,
 ) -> tuple[RouteGroup, ...]:
     """Each route group with the plans that name it, judged on its own, so one refusal can name every group that lacks a clean capture; a shared library change makes each listed route its own group, as the library rule needs a capture of each."""
-    keys: list[tuple[str, ...]]
-    if split:
-        listed = dict.fromkeys(
-            route for found in plan_routes.values() for route in found
-        )
-        keys = [(route,) for route in listed]
-    else:
-        keys = [group for group in dict.fromkeys(plan_routes.values()) if group] or [()]
+    keys = group_keys(plan_routes, split)
     groups: list[RouteGroup] = []
     for routes, name in zip(keys, capture_names(keys), strict=True):
         clean, problem = _local_browser_proof(
