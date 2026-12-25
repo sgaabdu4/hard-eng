@@ -266,6 +266,8 @@ mod screen;
 mod screen_apps;
 #[path = "../screen_axe.rs"]
 mod screen_axe;
+#[path = "../screen_boxes.rs"]
+mod screen_boxes;
 #[path = "../screen_browser.rs"]
 mod screen_browser;
 #[path = "../screen_flow.rs"]
