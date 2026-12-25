@@ -210,6 +210,8 @@ mod push;
 mod python_tests;
 #[path = "../python_whole.rs"]
 mod python_whole;
+#[path = "../query_columns.rs"]
+mod query_columns;
 #[path = "../question_card.rs"]
 mod question_card;
 #[path = "../reached.rs"]
