@@ -170,6 +170,9 @@ fn an_urgent_fault_that_became_public_after_the_start_blocks_each_change_until_i
                 &[&wanted, "Next step: move", &format!("{file}:")],
             );
         }
+        // A machine of CI keeps no answer.
+        let ci = repo.run_with_env("check", &[("CI", "true")])?;
+        has(&ci, false, &[&wanted]);
         store_list_of(&repo.xdg, list, NONE_KNOWN, 0)?;
         has(&repo.run("check")?, true, &[]);
     }
