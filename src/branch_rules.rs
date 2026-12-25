@@ -617,7 +617,7 @@ permissions: {{}}
 jobs:
   release-source:
     name: release source
-    runs-on: ubuntu-24.04
+    runs-on: ${{{{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}}}
     timeout-minutes: 5
     steps:
       - name: Only the work base and hotfix branches of this repository enter the default branch

@@ -17,7 +17,7 @@ jobs:
   stage:
     name: stage
     if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 15
     outputs:
       check: ${{ steps.stage.outputs.check }}
@@ -60,7 +60,7 @@ jobs:
     name: tools
     if: github.event_name == 'push'
     continue-on-error: true
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,7 +82,7 @@ jobs:
     name: check
     needs: stage
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.check != 'covered' && needs.stage.outputs.check != 'nothing')) }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env: &env
       BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -131,7 +131,7 @@ jobs:
     name: verify
     needs: stage
     if: ${{ !cancelled() && (github.event_name != 'push' || needs.stage.result != 'success' || (needs.stage.outputs.verify != 'covered' && needs.stage.outputs.verify != 'nothing')) }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private && vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-24.04' }}
     timeout-minutes: 30
     env: *env
     steps: *steps
