@@ -197,14 +197,14 @@ fn command(args: &[String]) -> ExitCode {
         ["ask" | "answers", ..] => crate::approval::command(&words),
         ["parts", job @ ..] => crate::design_find::command(job),
         ["hook", "fill-analyzer"] => crate::hook::fill(),
-        ["hook"] => crate::hook::command(|root, base, found| {
+        ["hook"] => crate::hook::command(|root, base, found, branch| {
             let args = JobArgs {
                 root,
                 base,
                 records: None,
             };
             let options = prepare_job(args, |installed| tools_for(installed, true))?;
-            let mut ledger = crate::work::RunLedger::telling(found);
+            let mut ledger = crate::work::RunLedger::telling(found, branch);
             let writer = crate::origin::current().map_err(|error| error.to_string())?;
             check::run_checks(&options, writer, std::env::var_os("CI"), &mut ledger)
                 .or_else(|error| ledger.stopped(&options, error))

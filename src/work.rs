@@ -16,7 +16,7 @@ use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{OnceLock, PoisonError};
+use std::sync::{Arc, OnceLock, PoisonError};
 
 pub const INSTALL_STEPS: &str = "run hard-eng tools install, then bun install --frozen-lockfile";
 const BUNFIG: &str = "bunfig.toml";
@@ -990,10 +990,7 @@ pub(crate) fn store_reason(dir: &Path, reason: Option<&str>) -> Result<(), Check
     if let Some(why) = reason {
         return fs::write(path, why.replace(['\n', '\r'], " ")).map_err(io);
     }
-    match fs::remove_file(path) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(error)),
-        _ => Ok(()),
-    }
+    remove(&path)
 }
 
 pub fn unique() -> u128 {
@@ -1073,6 +1070,66 @@ pub struct Stamp<'a> {
     pub changes: &'a [Change],
     /// False when the run says that its results count for nothing.
     pub counts: bool,
+    /// The whole branch, when the run judges only a later part of it.
+    pub(crate) branch: Option<&'a Branch>,
+}
+
+/// The branch of a turn end that judges only what its session changed.
+#[derive(Clone)]
+pub struct Branch {
+    root: PathBuf,
+    dir: PathBuf,
+    base: String,
+    bases: Arc<OnceLock<BTreeSet<String>>>,
+}
+
+impl Branch {
+    /// `base` is the base commit of the whole branch, and `dir` holds the records of the tree. The search runs beside the caller.
+    pub(crate) fn find(root: &Path, dir: PathBuf, base: &str) -> Branch {
+        let branch = Branch {
+            root: root.to_owned(),
+            dir,
+            base: base.to_owned(),
+            bases: Arc::default(),
+        };
+        let beside = branch.clone();
+        std::thread::spawn(move || beside.bases().len());
+        branch
+    }
+
+    /// The other commits of the base branch that a stored pass of the whole branch names.
+    fn bases(&self) -> &BTreeSet<String> {
+        self.bases.get_or_init(|| {
+            let is_whole = |base: &String| {
+                git::compared(&self.root, base).is_ok_and(|named| named.from == self.base)
+            };
+            let passes = crate::jobs::ALL
+                .iter()
+                .filter_map(|job| read_record(&self.dir, job)?.ok())
+                .filter(|record| record.result == Verdict::Success);
+            let bases: BTreeSet<String> = passes.map(|record| record.subject.base).collect();
+            let others = bases.into_iter().filter(|base| *base != self.base);
+            others.filter(is_whole).collect()
+        })
+    }
+
+    pub(crate) fn is_base(&self, base: &str) -> bool {
+        base == self.base || self.bases().contains(base)
+    }
+
+    /// Whether the stored result of the job is a pass of the whole branch that this build wrote for these files.
+    fn has_pass(&self, stamp: &Stamp<'_>, job: &str) -> bool {
+        is_of_this_build(stamp.dir, job)
+            && read_record(stamp.dir, job).is_some_and(|found| {
+                found.is_ok_and(|record| {
+                    record.result == Verdict::Success
+                        && record.subject.tree == stamp.tree
+                        && record.subject.base != stamp.base
+                        && matches!(&record.kind, Kind::CheckJob { job: name } if name == job)
+                        && self.is_base(&record.subject.base)
+                })
+            })
+    }
 }
 
 pub fn write_record(stamp: &Stamp<'_>, job: &Job) -> Result<Record, CheckError> {
@@ -1115,16 +1172,35 @@ pub fn write_record_with(
     let text = record
         .to_json()
         .map_err(|error| CheckError(format!("a record cannot be written: {error}")))?;
+    let beside = stamp.dir.join(format!("{}.json", beside(job.name)));
+    let is_later_part = stamp.counts && record.result != Verdict::Failure;
+    if let Some(branch) = stamp.branch.filter(|_| is_later_part)
+        && branch.has_pass(stamp, job.name)
+    {
+        fs::write(beside, &text).map_err(io)?;
+        return Ok(record);
+    }
+    remove(&beside)?;
     let mark = stamp.dir.join(build_file(job.name));
     fs::write(stamp.dir.join(format!("{}.json", job.name)), &text).map_err(io)?;
     if stamp.counts {
         fs::write(mark, build_mark(&text)).map_err(io)?;
-    } else if let Err(error) = fs::remove_file(mark)
-        && error.kind() != std::io::ErrorKind::NotFound
-    {
-        return Err(io(error));
+    } else {
+        remove(&mark)?;
     }
     Ok(record)
+}
+
+fn remove(path: &Path) -> Result<(), CheckError> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(io(error)),
+        _ => Ok(()),
+    }
+}
+
+/// The name of the result of a later part of the branch, beside the pass of the whole branch.
+fn beside(job: &str) -> String {
+    format!(".{job}.session")
 }
 
 // Beside the record and not in it, so the form of a record does not change. A host leaves hidden files out.
@@ -1261,15 +1337,18 @@ pub(crate) struct RunLedger {
     pub(crate) told: Vec<String>,
     /// If the check has to ask for the old findings when its jobs passed.
     pub(crate) asks_old: bool,
+    /// The whole branch, when the run judges only a later part of it.
+    pub(crate) branch: Option<Branch>,
 }
 
 /// The answer of a command whose own jobs pass on a tree where a job of another command failed.
 pub(crate) const FAILED: &str = "a job of another command failed";
 
 impl RunLedger {
-    pub(crate) fn telling(found: Found) -> RunLedger {
+    pub(crate) fn telling(found: Found, branch: Option<Branch>) -> RunLedger {
         RunLedger {
             found,
+            branch,
             ..RunLedger::default()
         }
     }
@@ -1280,7 +1359,7 @@ impl RunLedger {
         let mut told = found.lock().unwrap_or_else(PoisonError::into_inner);
         told.findings.clear();
         drop(told);
-        *self = Self::telling(found);
+        *self = Self::telling(found, self.branch.take());
     }
 
     pub(crate) fn plan(&mut self, base: &str, expected: Vec<crate::jobs::Expected>) {
@@ -1400,7 +1479,17 @@ impl RunLedger {
 
     pub(crate) fn prior(&mut self, dir: &Path, name: &str, key: String) {
         self.keys.insert(name.into(), Some(key));
-        if let Some(record) = read_record(dir, name) {
+        let is_asked = |found: &Result<Record, String>| {
+            let record = found.as_ref();
+            record.is_ok_and(|record| record.subject.base == self.base)
+        };
+        let mut found = read_record(dir, name);
+        if !found.as_ref().is_some_and(is_asked)
+            && let Some(later) = read_record(dir, &beside(name)).filter(is_asked)
+        {
+            found = Some(later);
+        }
+        if let Some(record) = found {
             self.records.insert(name.into(), record);
         }
     }
@@ -1467,6 +1556,87 @@ impl RunLedger {
 #[cfg(test)]
 mod prior_tests {
     use super::*;
+
+    #[test]
+    fn a_later_part_of_the_branch_takes_a_stored_pass_away_only_when_it_is_no_pass()
+    -> Result<(), CheckError> {
+        let folder = TempFolder::create("record-part")?;
+        let dir = folder.path();
+        let writer = Writer::DeveloperMachine {};
+        let write = |base: &str, outcome: Outcome, skipped: bool, counts: bool| {
+            let branch = Branch::find(dir, dir.to_owned(), "whole");
+            let stamp = Stamp {
+                writer: &writer,
+                dir,
+                tree: "tree",
+                base,
+                changes: &[],
+                counts,
+                branch: (base == "later").then_some(&branch),
+            };
+            let job = Job {
+                name: crate::jobs::LINT,
+                outcome,
+                skipped,
+                evidence: dir.join("report"),
+                inputs: "key".into(),
+            };
+            write_record(&stamp, &job).map(|record| record.subject.base)
+        };
+        let prior = |base: &str| {
+            let mut ledger = RunLedger {
+                base: base.into(),
+                ..RunLedger::default()
+            };
+            ledger.prior(dir, crate::jobs::LINT, "key".into());
+            let found = ledger.records.remove(crate::jobs::LINT);
+            found
+                .and_then(Result::ok)
+                .map(|record| (record.subject.base, record.result))
+        };
+        let passed = |base: &str| Some((base.to_owned(), Verdict::Success));
+        let fault = || Outcome::Invalid("fault".into());
+
+        for skipped in [false, true] {
+            write("whole", Outcome::Pass, false, true)?;
+            assert_eq!(write("later", Outcome::Pass, skipped, true)?, "later");
+            assert_eq!(prior("whole"), passed("whole"), "skipped {skipped}");
+            let later = if skipped {
+                Verdict::Skipped
+            } else {
+                Verdict::Success
+            };
+            assert_eq!(prior("later"), Some(("later".into(), later)));
+        }
+        write("later", fault(), false, true)?;
+        let failed = Some(("later".to_owned(), Verdict::Failure));
+        assert_eq!((prior("whole"), prior("later")), (failed.clone(), failed));
+        write("later", Outcome::Pass, false, true)?;
+        assert_eq!(
+            prior("whole"),
+            passed("later"),
+            "a repaired fault is no pass of the branch"
+        );
+
+        write("whole", Outcome::Pass, false, true)?;
+        write("later", Outcome::Pass, false, true)?;
+        write("whole", fault(), false, true)?;
+        let failed = Some(("whole".to_owned(), Verdict::Failure));
+        assert_eq!(prior("later"), failed, "an older pass came back");
+
+        write("whole", Outcome::Pass, false, true)?;
+        write("later", Outcome::Pass, false, false)?;
+        assert_eq!(
+            prior("whole"),
+            passed("later"),
+            "a result that does not count"
+        );
+        assert!(!is_of_this_build(dir, crate::jobs::LINT));
+        write("older", Outcome::Pass, false, true)?;
+        write("later", Outcome::Pass, false, true)?;
+        assert_eq!(prior("older"), passed("later"), "a pass of another base");
+        Ok(())
+    }
 
     #[test]
     fn a_non_regular_record_is_rejected_before_reading() -> Result<(), CheckError> {
