@@ -182,7 +182,8 @@ fn is_test(root: &Path, path: &str) -> bool {
             in_folder(&|one| one == "Tests")
                 || in_folder(&|one| one.ends_with("Tests"))
                     && text_of(root, path).is_some_and(|text| {
-                        text.contains("import XCTest") || text.contains("import Testing")
+                        let imports = ["import XCTest", "import Testing", "@testable import"];
+                        imports.iter().any(|one| text.contains(one))
                     })
         }
         "plist" => false,

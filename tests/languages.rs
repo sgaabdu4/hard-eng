@@ -1162,8 +1162,10 @@ fn an_iphone_app_with_open_trust_weak_ciphers_or_a_secret_in_the_open_is_a_findi
         assert_eq!(risky(&repo, app, bad)?, marked(bad), "{app}");
     }
     let test = format!("{bad}import XCTest\n");
+    let mocks = format!("@testable import Runner\n{bad}");
     for (path, text) in [
         ("ios/RunnerTests/Open.swift", test.as_str()),
+        ("ios/RunnerTests/Mocks.swift", mocks.as_str()),
         ("Tests/Shop/Open.swift", bad),
     ] {
         assert_eq!(risky(&repo, path, text)?, Vec::<String>::new(), "{path}");
