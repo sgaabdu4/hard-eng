@@ -1915,6 +1915,111 @@ fn a_fault_that_the_session_pushed_to_the_base_branch_still_blocks() -> Tested {
     Ok(())
 }
 
+/// The branch of a colleague with a commit that fails the check, on the remote only.
+fn branch_of_theirs(theirs: &Path) -> Tested {
+    git(theirs, &["switch", "-q", "-c", "feat"])?;
+    write(
+        theirs,
+        "packages/shared/src/theirs.ts",
+        "export const   theirs = 1;\n",
+    )?;
+    git(theirs, &["add", "-A"])?;
+    git(theirs, &["commit", "-q", "-m", "theirs"])?;
+    git(theirs, &["push", "-q", "origin", "feat"])?;
+    Ok(())
+}
+
+#[test]
+fn a_session_that_goes_to_a_branch_of_another_person_is_blocked_only_for_its_own_work() -> Tested {
+    let (repo, theirs) = with_remote("hook-their-branch")?;
+    let root = &repo.root;
+    branch_of_theirs(&theirs)?;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    git(root, &["fetch", "-q"])?;
+    git(root, &["switch", "-q", "feat"])?;
+    let told = session.told()?;
+    assert!(
+        told.contains("not the commits of the branch that came from the remote"),
+        "{told}"
+    );
+
+    let blocks_own = |case: &str| -> Tested {
+        let reason = session.blocked()?;
+        assert!(reason.contains("money.ts format"), "{case}: {reason}");
+        assert!(!reason.contains("theirs.ts"), "{case}: {reason}");
+        Ok(())
+    };
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    blocks_own("in the working files")?;
+    git(root, &["commit", "-q", "-a", "-m", "mine"])?;
+    repo.append(LIST, "\nexport const more = 1;\n")?;
+    blocks_own("committed")?;
+    git(root, &["push", "-q", "origin", "feat"])?;
+    repo.append(LIST, "\nexport const again = 1;\n")?;
+    blocks_own("pushed")?;
+
+    // The colleague goes on after the fault of the session.
+    git(&theirs, &["pull", "-q", "--ff-only", "origin", "feat"])?;
+    write(
+        &theirs,
+        "packages/shared/src/later.ts",
+        "export const later = 1;\n",
+    )?;
+    git(&theirs, &["add", "-A"])?;
+    git(&theirs, &["commit", "-q", "-m", "later"])?;
+    git(&theirs, &["push", "-q", "origin", "feat"])?;
+    git(root, &["pull", "-q", "--ff-only", "origin", "feat"])?;
+    blocks_own("under a later commit of the colleague")
+}
+
+#[test]
+fn work_of_the_session_that_a_remote_branch_holds_still_blocks() -> Tested {
+    let (repo, theirs) = with_remote("hook-own-on-remote")?;
+    let root = &repo.root;
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    let is_blocked = |case: &str| -> Tested {
+        let reason = session.blocked()?;
+        assert!(reason.contains("money.ts format"), "{case}: {reason}");
+        Ok(())
+    };
+    git(root, &["switch", "-q", "-c", "mine"])?;
+    repo.append(MONEY, "\nexport const   mine = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", "mine"])?;
+    git(root, &["push", "-q", "-u", "origin", "mine"])?;
+    is_blocked("a branch that the session made")?;
+
+    // Another branch of the remote holds the commit too, and this clone fetched it from there.
+    git(&theirs, &["fetch", "-q"])?;
+    git(
+        &theirs,
+        &["push", "-q", "origin", "origin/mine:refs/heads/copy"],
+    )?;
+    git(root, &["fetch", "-q"])?;
+    repo.append(LIST, "\nexport const next = 1;\n")?;
+    is_blocked("fetched under another name")?;
+
+    // A commit of a helper in a worktree: only the push says whose it is.
+    let helper = repo.xdg.join("helper");
+    let at = hard_eng::git::path_text(&helper)?;
+    git(root, &["stash", "-q"])?;
+    git(root, &["worktree", "add", "-q", "-b", "help", at, "main"])?;
+    write(
+        &helper,
+        "packages/shared/src/help.ts",
+        "export const   help = 1;\n",
+    )?;
+    git(&helper, &["add", "-A"])?;
+    git(&helper, &["commit", "-q", "-m", "help"])?;
+    git(&helper, &["push", "-q", "origin", "help"])?;
+    git(root, &["worktree", "remove", "--force", at])?;
+    git(root, &["switch", "-q", "help"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains("help.ts format"), "{reason}");
+    Ok(())
+}
+
 #[test]
 fn a_push_of_commits_from_before_the_session_blames_only_those_of_the_session() -> Tested {
     let (repo, _) = with_remote("hook-pushed-older")?;
