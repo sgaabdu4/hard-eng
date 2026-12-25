@@ -1336,3 +1336,168 @@ fn a_lost_part_of_one_app_is_asked_for_that_app() -> Tested {
     told.says(1, &[], &["the footer is gone", asked]);
     Ok(())
 }
+
+impl Project {
+    fn look(&self, base: &str, more: &[&str]) -> Result<Told, Box<dyn Error>> {
+        let words = [&["look", "--base", base], more].concat();
+        let out = self.program_in(&self.root, &words)?.output()?;
+        self.nothing_is_left()?;
+        Ok(Told {
+            code: out.status.code(),
+            out: String::from_utf8(out.stdout)?,
+            err: String::from_utf8(out.stderr)?,
+        })
+    }
+
+    /// The reader answers a brief with the rest of its one screen.
+    fn reads(
+        &self,
+        base: &str,
+        brief: &Told,
+        shows: &str,
+        rest: &str,
+    ) -> Result<Told, Box<dyn Error>> {
+        let (_, mark) = brief
+            .out
+            .split_once("The mark of this brief is ")
+            .ok_or_else(|| format!("no brief in:\n{}\n{}", brief.out, brief.err))?;
+        let (mark, _) = mark.split_once('.').ok_or("no mark")?;
+        let reply = self.top.path().join("reply.json");
+        fs::write(
+            &reply,
+            format!(r#"{{"look":"{mark}","screens":[{{"screen":1,"shows":"{shows}"{rest}}}]}}"#),
+        )?;
+        self.look(base, &["--reply", reply.to_str().ok_or("no name")?])
+    }
+}
+
+/// The files that a line of a brief names.
+fn pictures(brief: &Told, line: &str) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let found = brief.out.lines().find_map(|one| one.strip_prefix(line));
+    let files = found.ok_or_else(|| format!("no {line:?} in:\n{}", brief.out))?;
+    Ok(files.split(' ').map(PathBuf::from).collect())
+}
+
+const CROWDED: &str = r#","points":[{"rule":"crowded","place":"the row of buttons","claim":"five equal buttons hide the one to press","remedy":"keep Save filled and the others plain"}]"#;
+
+#[test]
+fn a_changed_screen_is_looked_at_one_time_and_a_repair_only_for_what_it_changed() -> Tested {
+    let project = Project::plain("sa-look")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    project.commit(&[("README.md", "two\n")])?;
+    let none = project.look(&base, &[])?;
+    none.says(
+        0,
+        &["hard-eng look: clean", "No screen looks different"],
+        &[],
+    );
+    assert!(
+        !project.started()?,
+        "an app was started for a change of no page"
+    );
+
+    let row = |last: &str| page("", &format!("<p>Your order for the week</p><p>{last}</p>"));
+    project.commit(&[("a.html", &row("Save Send Copy Print Share"))])?;
+    let brief = project.look(&base, &[])?;
+    brief.says(
+        0,
+        &[
+            "1 screen of HEAD",
+            "Screen 1: /a.html at 390 px",
+            "3. crowded: ",
+        ],
+        &[],
+    );
+    for line in ["  now: ", "  base: "] {
+        for file in pictures(&brief, line)? {
+            assert_eq!(fs::read(file)?.get(1..4), Some(&b"PNG"[..]));
+        }
+    }
+
+    let unseen = project.reads(&base, &brief, "words that are not there", "")?;
+    unseen.says(1, &[], &["\"shows\" of screen 1 must be 4 words or more"]);
+    let shows = "Your order for the week";
+    let other = CROWDED.replace("crowded", "ugly");
+    let unknown = project.reads(&base, &brief, shows, &other)?;
+    unknown.says(1, &[], &["\"ugly\" of screen 1 is no rule"]);
+    let stored = project.reads(&base, &brief, shows, CROWDED)?;
+    let point = "/a.html at 390 px, point 1 (crowded): the row of buttons";
+    stored.says(1, &["hard-eng look: repair", point], &[]);
+    project.started()?;
+    project.look(&base, &[])?.says(1, &[point], &[]);
+    assert!(!project.started()?, "the same commit was taken again");
+
+    project.commit(&[("a.html", &row("Save"))])?;
+    let second = project.look(&base, &[])?;
+    second.says(
+        0,
+        &[
+            "  looked at before: ",
+            "changed since that look",
+            "open point 1 (crowded)",
+        ],
+        &[],
+    );
+    let gone = r#","answers":[{"point":1,"is_gone":true,"seen":"one button is left"}]"#;
+    let more = format!("{gone}{CROWDED}");
+    let again = project.reads(&base, &second, shows, &more)?;
+    again.says(
+        1,
+        &[],
+        &["screen 1 was looked at before, so a new point needs"],
+    );
+    let silent = project.reads(&base, &second, shows, "")?;
+    silent.says(1, &[], &["screen 1 needs one answer to point 1"]);
+    let clean = project.reads(&base, &second, shows, gone)?;
+    clean.says(0, &["hard-eng look: clean", "The one screen"], &[]);
+
+    // Another commit that leaves the screen as it is asks nobody.
+    project.commit(&[("a.html", &format!("{}<!-- same -->", row("Save")))])?;
+    project
+        .look(&base, &[])?
+        .says(0, &["hard-eng look: clean"], &[]);
+
+    // A screen with a fault is not finished, so no reader gets it.
+    project.commit(&[("a.html", &row("<img src=/none.png alt=a>"))])?;
+    project
+        .look(&base, &[])?
+        .says(1, &[], &["new: ", "are not ready for a look"]);
+    Ok(())
+}
+
+#[test]
+fn a_wrong_point_is_declined_and_after_three_looks_the_person_is_asked() -> Tested {
+    let project = Project::plain("sa-lk3")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let shows = "Your order for the week";
+    for turn in 1..=3 {
+        project.commit(&[(
+            "a.html",
+            &page("", &format!("<p>{shows}</p><p>Save {turn}</p>")),
+        )])?;
+        let brief = project.look(&base, &[])?;
+        let rest = if turn == 1 {
+            CROWDED.to_owned()
+        } else {
+            r#","answers":[{"point":1,"is_gone":false,"seen":"the same row"}]"#.to_owned()
+        };
+        let told = project.reads(&base, &brief, shows, &rest)?;
+        told.says(1, &["hard-eng look: repair"], &[]);
+        assert_eq!(
+            told.out.contains("merge-without-look"),
+            turn == 3,
+            "{}",
+            told.out
+        );
+    }
+    let short = project.look(&base, &["--decline", "1", "--reason", "no"])?;
+    short.says(1, &[], &["three words or more"]);
+    let reason = "The person chose these buttons on Monday";
+    let declined = project.look(&base, &["--decline", "1", "--reason", reason])?;
+    declined.says(0, &["hard-eng look: clean"], &[]);
+    project.commit(&[("a.html", &page("", &format!("<p>{shows}</p><p>Save</p>")))])?;
+    project
+        .look(&base, &[])?
+        .says(0, &["declined, do not name it again", reason], &[]);
+    Ok(())
+}

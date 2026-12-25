@@ -259,6 +259,7 @@ fn host_of(job: &str) -> &'static str {
         "test-rules",
         "dart-test",
         "dart-lines-covered",
+        "screens",
     ];
     if of_verify.contains(&job) {
         "verify"
@@ -3127,5 +3128,119 @@ fn a_service_row_is_refused_until_its_run_is_on_record_also_with_a_stored_proof(
     let lost = judged(&case)?;
     let line = lost.line("proof-failed: ")?;
     assert!(line.contains("is on record"), "{line}");
+    Ok(())
+}
+
+const SITE_SERVER: &str = r#"Bun.serve({
+  hostname: "127.0.0.1",
+  port: Number(process.env.PORT),
+  fetch: () => new Response(Bun.file("./index.html")),
+});
+"#;
+const SITE_SETTINGS: &str = r#"{"schema_version": 1, "screens": {"apps": [{"app": "site", "words": ["--start", "server.ts", "--width", "390", "--closed"]}]}}"#;
+
+fn site_page(text: &str) -> String {
+    format!(
+        "<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content='width=device-width'><title>t</title><link rel=icon href=data:,><main>{text}</main>"
+    )
+}
+
+/// The command `look` at the head commit, with the browser of the machine.
+fn look(case: &Case, more: &[&str]) -> Result<Answer, Box<dyn Error>> {
+    let root = &case.repo.root;
+    let mut command = program()?;
+    let data = command
+        .get_envs()
+        .find(|(name, _)| *name == "XDG_DATA_HOME")
+        .and_then(|(_, value)| value.map(PathBuf::from))
+        .ok_or("no data folder")?;
+    let tool = data.join("hard-eng/tools/agent-browser");
+    if !tool.exists() {
+        let from = ws::command::bun_dir()?.with_file_name("agent-browser");
+        ws::copy_tree(&from, &tool, true)?;
+    }
+    git(root, &["checkout", "-q", "-B", "looked", &case.head])?;
+    let out = command
+        .args(["look", "--base", &case.repo.base])
+        .args(more)
+        .current_dir(root)
+        .output()?;
+    git(root, &["checkout", "-q", "--detach", &case.repo.base])?;
+    Ok(Answer {
+        code: out.status.code(),
+        out: text(&out.stdout),
+        err: text(&out.stderr),
+    })
+}
+
+#[test]
+fn a_changed_screen_lands_only_after_a_look_with_no_open_point_or_a_yes()
+-> Result<(), Box<dyn Error>> {
+    let site = repo("de-look", false)?;
+    let file = |name: &str, body: &str| fs::write(site.root.join(name), body);
+    fs::create_dir(site.root.join("site"))?;
+    file("hard-eng.json", SITE_SETTINGS)?;
+    file(
+        "site/package.json",
+        "{\"name\":\"site\",\"private\":true}\n",
+    )?;
+    file("site/server.ts", SITE_SERVER)?;
+    file("site/index.html", &site_page("Your order"))?;
+    git(&site.root, &["add", "-A"])?;
+    git(&site.root, &["commit", "-q", "-m", "site"])?;
+    let page = site.root.join("site/index.html");
+    let case = case_from(site, "", |_| {
+        Ok(fs::write(&page, site_page("Your order for the week"))?)
+    })?;
+    assert!(
+        case.jobs.iter().any(|job| job == "screens"),
+        "{:?}",
+        case.jobs
+    );
+    let root = &case.repo.root;
+    git(root, &["checkout", "-q", "--detach", &case.repo.base])?;
+    case.review("[]")?;
+    judged(&case)?.line("look-missing: ")?;
+
+    let brief = look(&case, &[])?;
+    let marked = brief.out.split_once("The mark of this brief is ");
+    let (mark, _) = marked
+        .and_then(|(_, rest)| rest.split_once('.'))
+        .ok_or_else(|| format!("{}{}", brief.out, brief.err))?;
+    let reply = json!({"look": mark, "screens": [{
+        "screen": 1,
+        "shows": "Your order for the week",
+        "points": [{"rule": "purpose", "place": "the only line", "claim": "nobody can tell what to do here", "remedy": "name the next step"}],
+    }]});
+    let reply_file = root.join(".git/look.json");
+    fs::write(&reply_file, reply.to_string())?;
+    look(&case, &["--reply", ".git/look.json"])?;
+    let open = judged(&case)?;
+    assert!(
+        open.line("look-open: ")?.contains("1 open point."),
+        "{}",
+        open.err
+    );
+
+    look(
+        &case,
+        &["--decline", "1", "--reason", "This page only shows text"],
+    )?;
+    judged(&case)?.allows("Review: ");
+    fs::write(root.join("notes.md"), "words\n")?;
+    let case = case.with_commit(&["-m", "words"])?;
+    judged(&case)?.allows("Review: ");
+
+    git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
+    fs::write(
+        case.repo.root.join("site/index.html"),
+        site_page("Your order for today"),
+    )?;
+    let case = case.with_commit(&["-m", "today"])?;
+    case.review("[]")?;
+    judged(&case)?.line("look-missing: ")?;
+    let told = act_question("merge-without-look", &case.tree, "act", ["Yes", "No"]);
+    answered(&case, &told, "yes")?;
+    judged(&case)?.allows("Review: ");
     Ok(())
 }
