@@ -1223,7 +1223,30 @@ fn the_types_for_text_from_outside_move_out_of_the_folder_of_the_old_version() -
         settings.contains("\"../../untrusted-input.d.ts\""),
         "{settings}"
     );
+    // The change that setup makes passes, also when a tool of the project gives the file another format.
+    let of_place = |repo: &Repo| -> Result<Vec<String>, Box<dyn Error>> {
+        let out = repo.run("check")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        let named = said
+            .lines()
+            .filter(|line| line.starts_with(&format!("{PLACE}:")));
+        Ok(named.map(str::to_owned).collect())
+    };
     git(&repo.root, &["rm", "-r", "-q", ".hooks"])?;
+    assert_eq!(of_place(&repo)?, Vec::<String>::new());
+    fs::write(repo.root.join(PLACE), types.replace("  ", "\t"))?;
+    assert_eq!(of_place(&repo)?, Vec::<String>::new());
+    // Text of a person in it is judged.
+    fs::write(
+        repo.root.join(PLACE),
+        format!("{types}\ndeclare const open: any;\n"),
+    )?;
+    let named = of_place(&repo)?;
+    assert!(
+        named.iter().any(|line| line.contains("no-explicit-any")),
+        "{named:?}"
+    );
+    fs::write(repo.root.join(PLACE), types)?;
     commit(&mut repo)?;
     second_run_changes_nothing(&mut repo)?;
     fs::write(
