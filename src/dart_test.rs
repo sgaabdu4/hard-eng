@@ -1,6 +1,6 @@
 use crate::covered::in_folder;
 use crate::dart_format::resolved;
-use crate::report::{Location, Outcome};
+use crate::report::{CaseEnd, Ended, Location, Outcome};
 use crate::work::{self, CheckError, io};
 use serde::Deserialize;
 use serde_json::Value;
@@ -46,6 +46,7 @@ pub struct Start<'a> {
     /// The test files in the package, or none for all of them.
     pub files: &'a [String],
     pub workers: u64,
+    pub coverage: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -96,14 +97,17 @@ fn command(start: &Start<'_>, report: &Path, lcov: &Path) -> Command {
     }
     if flutter {
         command.args(["--no-version-check", "test", "--no-pub"]);
-        command.args(["--machine", "--coverage"]);
+        command.arg("--machine");
+        command.args(start.coverage.then_some("--coverage"));
     } else {
         command.args(["test", "--reporter=expanded"]);
         command.arg(joined("--file-reporter=json:", report));
     }
+    if start.coverage {
+        command.arg("--branch-coverage");
+        command.arg(joined("--coverage-path=", lcov));
+    }
     command
-        .arg("--branch-coverage")
-        .arg(joined("--coverage-path=", lcov))
         .arg(format!("--concurrency={}", start.workers))
         .args(start.files);
     command
@@ -226,6 +230,9 @@ struct Group {
     id: u64,
     #[serde(rename = "suiteID")]
     suite_id: u64,
+    /// With the names of the groups around it.
+    #[serde(default)]
+    name: Option<String>,
     test_count: usize,
 }
 
@@ -309,6 +316,16 @@ struct Entry {
     error: Option<String>,
     late: Option<Verdict>,
     again: bool,
+    /// For each exception that Flutter printed, whether it is a failed `expect`.
+    printed: Vec<bool>,
+}
+
+/// A failed `expect` of a widget test ends in the report as an error like any other. Only the printed text tells them apart.
+fn printed_exception(line: &str) -> Option<bool> {
+    let (kind, _) = line
+        .strip_prefix("The following ")?
+        .split_once(" was thrown")?;
+    Some(kind.strip_suffix(" object").unwrap_or(kind) == "TestFailure")
 }
 
 #[derive(Default)]
@@ -425,6 +442,7 @@ impl Run {
                     error: None,
                     late: None,
                     again: false,
+                    printed: Vec::new(),
                 };
                 if self.tests.insert(id, entry).is_some() {
                     return Err(format!("test {id} starts twice"));
@@ -471,6 +489,9 @@ impl Run {
                 let entry = self.entry(id)?;
                 entry.again |= entry.error.is_some()
                     && message.strip_prefix("Retry: ") == Some(entry.test.name.as_str());
+                entry
+                    .printed
+                    .extend(message.lines().filter_map(printed_exception));
             }
             Event::Debug {} => {}
         }
@@ -482,6 +503,57 @@ impl Run {
             .get_mut(&id)
             .ok_or_else(|| format!("an event names test {id}, which did not start"))
     }
+}
+
+/// Each test of the report with the titles of its groups, and how it ended.
+pub(crate) fn ended(report: &[u8], lines: Lines) -> Result<Vec<Ended>, String> {
+    let run = Run::parse(report, lines)?;
+    let mut cases = Vec::new();
+    for entry in run.tests.values() {
+        let Some(end) = &entry.end else { continue };
+        let kind = |name: &str| CaseEnd::Failed(Some(name.to_owned()));
+        let end = match entry.late.unwrap_or(end.result) {
+            Verdict::Success if end.hidden => continue,
+            Verdict::Success if end.skipped => CaseEnd::Skipped,
+            Verdict::Success => CaseEnd::Passed,
+            Verdict::Failure => kind("AssertionError"),
+            Verdict::Error => {
+                let is_late = |error: &String| error.starts_with("TimeoutException");
+                if entry.error.as_ref().is_some_and(is_late) {
+                    kind("TimeoutError")
+                } else if !entry.printed.is_empty() && entry.printed.iter().all(|check| *check) {
+                    kind("AssertionError")
+                } else {
+                    CaseEnd::Failed(None)
+                }
+            }
+        };
+        let mut around = "";
+        let mut groups = Vec::new();
+        let named = entry.test.group_ids.iter();
+        for name in named.filter_map(|id| run.groups.get(id)?.name.as_deref()) {
+            if !name.is_empty() {
+                groups.push(own_part(name, around).to_owned());
+                around = name;
+            }
+        }
+        cases.push(Ended {
+            file: None,
+            groups,
+            name: own_part(&entry.test.name, around).to_owned(),
+            line: entry.test.line,
+            end,
+        });
+    }
+    Ok(cases)
+}
+
+/// The name of a test or a group starts with the one of the group around it.
+fn own_part<'a>(name: &'a str, around: &str) -> &'a str {
+    let rest = name.strip_prefix(around).unwrap_or(name);
+    rest.strip_prefix(' ')
+        .filter(|_| !around.is_empty())
+        .unwrap_or(rest)
 }
 
 struct Package<'a> {

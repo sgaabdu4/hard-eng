@@ -49,6 +49,7 @@ mod dart_jobs;
 mod dart_layers;
 pub mod dart_lints;
 mod dart_names;
+mod dart_replay;
 pub mod dart_test;
 mod dead_code;
 pub mod debt;

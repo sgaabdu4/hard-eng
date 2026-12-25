@@ -13,7 +13,7 @@ use yaml_serde::Value;
 
 mod platform;
 mod reach;
-mod resolved;
+pub(crate) mod resolved;
 mod tests_run;
 mod uses;
 use platform::Place;

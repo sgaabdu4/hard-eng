@@ -15,7 +15,7 @@ use yaml_serde::Value;
 
 const MANIFESTS: [&str; 3] = [PUBSPEC, OVERRIDES, "pubspec.lock"];
 const HEAD: usize = 2;
-const PUB_VARIABLES: [&str; 2] = ["PUB_CACHE", "PUB_HOSTED_URL"];
+pub(crate) const PUB_VARIABLES: [&str; 2] = ["PUB_CACHE", "PUB_HOSTED_URL"];
 
 pub(super) fn manifests(changes: &[Change]) -> BTreeSet<String> {
     let paths = changes.iter().map(|change| &change.path);
@@ -48,14 +48,19 @@ fn refusal(sdk: &Sdk, dir: &Path) -> Result<Option<String>, CheckError> {
     if done.status.success() {
         return Ok(None);
     }
-    let said = crate::check::escaped_output(&done.stderr);
+    Ok(Some(first_lines(&done.stderr)))
+}
+
+/// The start of what pub says.
+pub(crate) fn first_lines(stderr: &[u8]) -> String {
+    let said = crate::check::escaped_output(stderr);
     let lines = said.lines().map(str::trim).filter(|line| !line.is_empty());
     let why = lines.take(HEAD).collect::<Vec<_>>().join(" ");
-    Ok(Some(if why.is_empty() {
+    if why.is_empty() {
         "dart pub get names no reason.".to_owned()
     } else {
         why
-    }))
+    }
 }
 
 impl Scope {

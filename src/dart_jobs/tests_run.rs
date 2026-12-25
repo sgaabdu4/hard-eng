@@ -200,6 +200,7 @@ impl Ran<'_> {
                 out: &out,
                 files: &unit.files,
                 workers: lease.workers,
+                coverage: true,
             };
             dart_test::run(&start, |command| lease.output(command))
         })?;
