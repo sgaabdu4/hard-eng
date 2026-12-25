@@ -188,20 +188,33 @@ pub(crate) fn judge_on_host(
     };
     let judged = judge_in(root, None, Some(bun), (base, &start, &head))?;
     let holds = judged.iter().all(|(_, fault)| fault.is_none());
-    let lines = judged.into_iter().map(|(file, fault)| {
+    let has_service = |file: &str| -> Result<bool, CheckError> {
+        let body = git::file_at(root, &head, &git::name_of(file).unwrap_or_default())?;
+        Ok(body.is_some_and(|body| std::str::from_utf8(&body).is_ok_and(service::has_rows)))
+    };
+    let mut lines = Vec::new();
+    for (file, fault) in judged {
         let why = match fault {
-            None => return format!("proof: the criteria file {file} holds"),
+            None => {
+                let but = if has_service(&file)? {
+                    ", but its service rows are not judged here: hard-eng decide asks for their runs"
+                } else {
+                    ""
+                };
+                lines.push(format!("proof: the criteria file {file} holds{but}"));
+                continue;
+            }
             Some(Fault::Fails(why) | Fault::TestGone(why)) => why,
             Some(Fault::Service(service::Owed { what, .. })) => what,
             Some(Fault::NotRun) => NO_RUN.into(),
         };
         let why = why.split(". Next step: ").next().unwrap_or_default();
-        format!(
+        lines.push(format!(
             "proof-failed: the criteria file {file} does not hold at the head commit: {why}. Next step: run `{}`, and repair what it prints.",
             words(base, &file)
-        )
-    });
-    Ok((holds, lines.collect()))
+        ));
+    }
+    Ok((holds, lines))
 }
 
 /// `place`: a folder of the project whose files are the ones of `head`. Without one a checkout is made.
@@ -257,6 +270,7 @@ fn judge_in(
             base: base.to_owned(),
             file: file.clone(),
             moment: Moment::Verify,
+            leaves_service: bun.is_some(),
         };
         if bun.is_none()
             && has_service
