@@ -91,40 +91,39 @@ impl Sides {
     pub(crate) fn is_format_only(&self) -> bool {
         self.head == self.tidy && self.head != self.base
     }
-}
 
-/// The lines of `added` that the text `old` does not hold. For each line text, the diff of `old` and `head`
-/// names the new ones when it has not more lines of it.
-pub(crate) fn real(old: &str, head: &str, added: &[&AddedLine]) -> Vec<AddedLine> {
-    let plain = head.replace("\r\n", "\n");
-    let lines: Vec<&str> = plain.split('\n').collect();
-    let mut new: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
-    for number in git::inserted_lines(old, head) {
-        let at = usize::try_from(number).unwrap_or(usize::MAX);
-        if let Some(text) = lines.get(at.saturating_sub(1)) {
-            new.entry(text).or_default().push(number);
+    /// For each line text, the diff with the formatted base decides when it has not more lines.
+    fn real(&self, added: &[&AddedLine]) -> Vec<AddedLine> {
+        let head = self.head.replace("\r\n", "\n");
+        let head: Vec<&str> = head.split('\n').collect();
+        let mut tidy: BTreeMap<&str, Vec<u32>> = BTreeMap::new();
+        for number in git::inserted_lines(&self.tidy, &self.head) {
+            let at = usize::try_from(number).unwrap_or(usize::MAX);
+            if let Some(text) = head.get(at.saturating_sub(1)) {
+                tidy.entry(text).or_default().push(number);
+            }
         }
-    }
-    let mut raw: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
-    for line in added {
-        raw.entry(&line.text).or_default().push(line);
-    }
-    let mut real = Vec::new();
-    for (text, lines) in raw {
-        let path = lines.first().map_or("", |line| line.path.as_str());
-        let numbers = new.remove(text).unwrap_or_default();
-        if numbers.len() > lines.len() {
-            real.extend(lines.into_iter().cloned());
-            continue;
+        let mut raw: BTreeMap<&str, Vec<&AddedLine>> = BTreeMap::new();
+        for line in added {
+            raw.entry(&line.text).or_default().push(line);
         }
-        real.extend(numbers.into_iter().map(|line| AddedLine {
-            path: path.to_owned(),
-            line,
-            text: text.to_owned(),
-        }));
+        let mut real = Vec::new();
+        for (text, lines) in raw {
+            let path = lines.first().map_or("", |line| line.path.as_str());
+            let numbers = tidy.remove(text).unwrap_or_default();
+            if numbers.len() > lines.len() {
+                real.extend(lines.into_iter().cloned());
+                continue;
+            }
+            real.extend(numbers.into_iter().map(|line| AddedLine {
+                path: path.to_owned(),
+                line,
+                text: text.to_owned(),
+            }));
+        }
+        real.sort_by_key(|line| line.line);
+        real
     }
-    real.sort_by_key(|line| line.line);
-    real
 }
 
 /// The added lines of a run without those that only the format changed, and the files that had one.
@@ -240,7 +239,7 @@ impl<'a> Reformatted<'a> {
         }
         for (file, added) in reformatted {
             if let Some(sides) = files.get(file) {
-                lines.extend(real(&sides.tidy, &sides.head, &added));
+                lines.extend(sides.real(&added));
             }
         }
         let added = Added {
@@ -253,16 +252,18 @@ impl<'a> Reformatted<'a> {
 
 #[test]
 fn more_lines_against_the_formatted_base_than_git_adds_keep_each_added_line() {
+    let sides = Sides {
+        base: "a\n".into(),
+        tidy: "b\n".into(),
+        head: "x\nx\n".into(),
+    };
     let line = |line| AddedLine {
         path: "a.ts".into(),
         line,
         text: "x".into(),
     };
     let lines = |added: &[&AddedLine]| -> Vec<u32> {
-        real("b\n", "x\nx\n", added)
-            .iter()
-            .map(|one| one.line)
-            .collect()
+        sides.real(added).iter().map(|one| one.line).collect()
     };
     assert_eq!(lines(&[&line(2)]), [2]);
     assert_eq!(lines(&[&line(1), &line(2)]), [1, 2]);

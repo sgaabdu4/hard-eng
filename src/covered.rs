@@ -2,7 +2,7 @@ use crate::booking::{self, Booking};
 use crate::git;
 use crate::graph;
 use crate::jobs;
-use crate::reformatted::{self, Reformatted};
+use crate::reformatted::Reformatted;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::rules;
 use crate::tsc;
@@ -371,7 +371,8 @@ enum Old {
     Indent,
 }
 
-/// The added lines without those of a blamed file that only got another indent.
+/// The added lines without those of a blamed file that only got another indent. A line stays when the file also got a
+/// new line with its text, because no comparison of texts tells which of the two is the new one.
 fn without_indent(
     loaded: &Loaded,
     reformatted: &Reformatted<'_>,
@@ -381,36 +382,33 @@ fn without_indent(
     if blamed.is_empty() {
         return Ok(None);
     }
+    let mut olds: BTreeMap<String, String> =
+        git::modified_texts(&loaded.root, &loaded.base, blamed)?;
+    olds.extend(reformatted.tidied(blamed)?);
     let plain = |text: &str| -> String {
         let lines = text.lines().map(|line| format!("{}\n", line.trim()));
         lines.collect()
     };
-    let mut olds: BTreeMap<String, String> =
-        git::modified_texts(&loaded.root, &loaded.base, blamed)?
-            .into_iter()
-            .collect();
-    olds.extend(reformatted.tidied(blamed)?);
-    let mut kept = added.clone();
-    for (file, old) in olds {
-        let Some(now) = loaded.text(&file) else {
+    let mut new: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+    for (file, old) in &olds {
+        let Some(now) = loaded.text(file) else {
             continue;
         };
-        if rules::has_own_line_ends(&old) || rules::has_own_line_ends(&now) {
+        if rules::has_own_line_ends(old) || rules::has_own_line_ends(&now) {
             continue;
         }
-        let (its, others): (Vec<_>, Vec<_>) =
-            kept.lines.into_iter().partition(|line| line.path == file);
-        let bare = |line: git::AddedLine| git::AddedLine {
-            text: line.text.trim().to_owned(),
-            ..line
-        };
-        let its: Vec<_> = its.into_iter().map(bare).collect();
-        kept.lines = others;
-        let its: Vec<_> = its.iter().collect();
-        kept.lines
-            .extend(reformatted::real(&plain(&old), &plain(&now), &its));
+        let now = plain(&now);
+        let lines = git::inserted(&plain(old), &now);
+        new.insert(file, lines.into_iter().map(|(_, text)| text).collect());
     }
-    Ok(Some(kept))
+    let is_new = |line: &&git::AddedLine| {
+        new.get(line.path.as_str())
+            .is_none_or(|texts| texts.contains(line.text.trim()))
+    };
+    Ok(Some(git::Added {
+        lines: added.lines.iter().filter(is_new).cloned().collect(),
+        unknown: added.unknown.clone(),
+    }))
 }
 
 /// The added lines without those that a file brought from its old place, or `None` when no blamed file moved.
