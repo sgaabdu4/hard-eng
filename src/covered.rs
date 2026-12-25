@@ -2,8 +2,9 @@ use crate::booking::{self, Booking};
 use crate::git;
 use crate::graph;
 use crate::jobs;
-use crate::reformatted::Reformatted;
+use crate::reformatted::{self, Reformatted};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
+use crate::rules;
 use crate::tsc;
 use crate::verify::is_test_file;
 use crate::work::{self, CheckError, Job, Loaded, has_modules_folder, identity, io};
@@ -362,6 +363,53 @@ pub(crate) fn has_added_source(loaded: &Loaded, added: &git::Added) -> Result<bo
     Ok(!from_added(loaded, added)?.is_empty())
 }
 
+/// Why an added line can be old code.
+#[derive(Clone, Copy)]
+enum Old {
+    Format,
+    Move,
+    Indent,
+}
+
+/// The added lines without those of a blamed file that only got another indent.
+fn without_indent(
+    loaded: &Loaded,
+    reformatted: &Reformatted<'_>,
+    added: &git::Added,
+    blamed: &BTreeSet<&str>,
+) -> Result<Option<git::Added>, CheckError> {
+    let plain = |text: &str| -> String {
+        let lines = text.lines().map(|line| format!("{}\n", line.trim()));
+        lines.collect()
+    };
+    let mut olds: BTreeMap<String, String> =
+        git::modified_texts(&loaded.root, &loaded.base, blamed)?
+            .into_iter()
+            .collect();
+    olds.extend(reformatted.tidied(blamed)?);
+    let mut kept = added.clone();
+    for (file, old) in olds {
+        let Some(now) = loaded.text(&file) else {
+            continue;
+        };
+        if rules::has_own_line_ends(&old) || rules::has_own_line_ends(&now) {
+            continue;
+        }
+        let (its, others): (Vec<_>, Vec<_>) =
+            kept.lines.into_iter().partition(|line| line.path == file);
+        let bare = |line: git::AddedLine| git::AddedLine {
+            text: line.text.trim().to_owned(),
+            ..line
+        };
+        let its: Vec<_> = its.into_iter().map(bare).collect();
+        kept.lines = others;
+        let its: Vec<_> = its.iter().collect();
+        kept.lines
+            .extend(reformatted::real(&plain(&old), &plain(&now), &its));
+    }
+    Ok(Some(kept))
+}
+
 /// The added lines without those that a file brought from its old place, or `None` when no blamed file moved.
 fn without_moved(
     loaded: &Loaded,
@@ -571,13 +619,15 @@ fn judge(
             let mut findings = uncovered(&changed, &listed, &mut required, &mut probe)?;
             let reformatted = Reformatted::new(&loaded.root, &loaded.base, bun);
             let mut added = added;
-            for by_move in [false, true] {
+            for old in [Old::Format, Old::Move, Old::Indent] {
                 let blamed = findings.iter().map(|(file, ..)| file.as_str()).collect();
-                let less = if by_move {
-                    without_moved(loaded, &added, &blamed)?
-                } else {
-                    let narrowed = reformatted.narrowed(&added, &blamed)?;
-                    narrowed.map(|narrowed| narrowed.added)
+                let less = match old {
+                    Old::Format => {
+                        let narrowed = reformatted.narrowed(&added, &blamed)?;
+                        narrowed.map(|narrowed| narrowed.added)
+                    }
+                    Old::Move => without_moved(loaded, &added, &blamed)?,
+                    Old::Indent => without_indent(loaded, &reformatted, &added, &blamed)?,
                 };
                 let Some(less) = less else { continue };
                 changed = from_added(loaded, &less)?;
