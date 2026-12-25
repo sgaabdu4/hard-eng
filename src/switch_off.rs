@@ -63,7 +63,7 @@ pub(crate) fn switch_offs<'l>(root: &Path, added: &[&'l AddedLine]) -> Vec<&'l A
     for &line in added {
         let text = &line.text;
         if line.path.ends_with(".dart") {
-            found.extend(is_dart_switch_off(text).then_some(line));
+            found.extend(is_dart_switch_off(text, is_in_lib(&line.path)).then_some(line));
         } else if is_of_swift(&line.path) {
             let is_target = line.path.ends_with(".xctestplan");
             found.extend(is_swift_switch_off(text, is_target).then_some(line));
@@ -143,10 +143,11 @@ pub(crate) fn newly_ignored<'l>(
 }
 
 /// A comment that a Dart tool obeys, or a form that leaves other tests out.
-fn is_dart_switch_off(text: &str) -> bool {
+fn is_dart_switch_off(text: &str, is_in_lib: bool) -> bool {
     let is_comment = text.match_indices("//").any(|(at, _)| {
-        let is_address = text.get(..at).is_some_and(|before| before.ends_with(':'));
-        let comment = text.get(at..).filter(|_| !is_address).unwrap_or_default();
+        let before = text.get(..at).unwrap_or_default();
+        let is_text = before.ends_with(':') || is_in_dart_text(before);
+        let comment = text.get(at..).filter(|_| !is_text).unwrap_or_default();
         let words = comment.trim_start_matches('/').trim_start();
         [
             "ignore:",
@@ -157,7 +158,35 @@ fn is_dart_switch_off(text: &str) -> bool {
         .iter()
         .any(|form| words.starts_with(form))
     });
-    is_comment || text.contains("@Skip(") || text.contains("solo: true")
+    // Product code can have a parameter with this name.
+    let is_call = !is_in_lib
+        || ["test(", "Widgets(", "group("]
+            .iter()
+            .any(|form| text.contains(form));
+    is_comment || text.contains("@Skip(") || is_call && text.contains("solo: true")
+}
+
+fn is_in_lib(path: &str) -> bool {
+    path.starts_with("lib/") || path.contains("/lib/")
+}
+
+/// Whether a text that began on the same line is still open after `before`. A line with a text of three quotes or a backslash counts as code, so nothing hides in it.
+fn is_in_dart_text(before: &str) -> bool {
+    if ["\"\"\"", "'''", "\\"]
+        .iter()
+        .any(|form| before.contains(form))
+    {
+        return false;
+    }
+    let mut open = None;
+    for char in before.chars().filter(|char| ['\'', '"'].contains(char)) {
+        match open {
+            None => open = Some(char),
+            Some(quote) if quote == char => open = None,
+            Some(_) => {}
+        }
+    }
+    open.is_some()
 }
 
 /// Swift code, or the settings of Xcode that choose the tests.

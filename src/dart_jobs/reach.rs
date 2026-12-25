@@ -11,6 +11,8 @@ use std::path::Path;
 const CONFIG: &str = "flutter_test_config.dart";
 /// A test that uses one of these can read a source file with no import.
 const READERS: [&str; 3] = ["dart:io", "dart:isolate", "dart:mirrors"];
+/// `spawnHybridUri` and `spawnHybridCode` start a file that no import names.
+const BY_ADDRESS: &str = "spawnHybrid";
 /// Packages that start no program and read no file of the project. A test that names another one can do both.
 const QUIET: [&str; 38] = [
     "async",
@@ -129,6 +131,9 @@ impl Reader<'_> {
     fn links(&self, file: &str) -> Option<Vec<String>> {
         let bytes = git::read_project_file(self.root, file)?;
         let source = String::from_utf8(bytes).ok()?;
+        if source.contains(BY_ADDRESS) {
+            return None;
+        }
         let uris = graph::dart_head(&source).or_else(|| graph::dart_uris(&source))?;
         let is_tester = |uri: &String| TESTERS.iter().any(|name| uri.starts_with(name));
         let is_of_a_test = self.is_wary && (!self.is_in_lib(file) || uris.iter().any(is_tester));
