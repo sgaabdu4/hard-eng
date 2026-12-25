@@ -282,6 +282,8 @@ mod screen_page;
 mod screen_rows;
 #[path = "../screen_run.rs"]
 mod screen_run;
+#[path = "../screen_steps.rs"]
+mod screen_steps;
 #[path = "../secrets.rs"]
 mod secrets;
 #[path = "../self_start.rs"]
