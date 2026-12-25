@@ -132,7 +132,10 @@ impl Places<'_> {
             .ancestors()
             .find(|one| is_installed(one) && one.starts_with(folder));
         match installed {
-            Some(top) if top != name && name.parent() != Some(top) => {}
+            // Git lists each name of a folder that ignores itself, the folders in it too.
+            Some(top)
+                if top != name && (name.parent() != Some(top) || self.tree.join(name).is_dir()) => {
+            }
             _ => self.walk(name, found),
         }
     }
