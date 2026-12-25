@@ -196,6 +196,8 @@ mod proved;
 mod push;
 #[path = "../python_tests.rs"]
 mod python_tests;
+#[path = "../python_whole.rs"]
+mod python_whole;
 #[path = "../question_card.rs"]
 mod question_card;
 #[path = "../reached.rs"]

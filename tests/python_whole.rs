@@ -1,0 +1,255 @@
+//! What a change adds to a whole Python project: unused code, copied code, files that import each other in a circle, and packages that the lists do not tell truly.
+
+mod command;
+mod language_repo;
+mod scratch;
+mod support;
+
+use language_repo::{Repo, git, has, project, said, workflow};
+use std::error::Error;
+use std::fs;
+use std::path::Path;
+use support::write;
+
+type Tested = Result<(), Box<dyn Error>>;
+
+const MANIFEST: &str = "[project]\nname = \"shop\"\nversion = \"1\"\nrequires-python = \">=3.12\"\ndependencies = [\"httpx\"]\n";
+const LOAD: &str = "\"\"\"Loads the prices.\"\"\"\n\nimport httpx\n\n\ndef load(address: str) -> str:\n    \"\"\"Give the text of the page.\"\"\"\n    return httpx.get(address)\n";
+const MAIN: &str = "\"\"\"Starts the shop.\"\"\"\n\nfrom shop.load import load\n\nload(\"https://example.invalid\")\n";
+const TOTAL: &str = "\n\ndef total(items: list[int]) -> int:\n    \"\"\"Add the items up.\"\"\"\n    result = 0\n    for item in items:\n        if item > 100:\n            result += item * 2\n        elif item > 50:\n            result += item + 7\n        elif item > 25:\n            result -= item - 3\n        else:\n            result += item\n    while result > 1000:\n        result = result // 2\n    if result % 2 == 0:\n        result = result + 1\n    return result\n\n\ntotal([1])\n";
+
+fn package(repo: &Repo, name: &str, needs: &str) -> Tested {
+    let mut lib = fs::read_dir(repo.root.join(".venv/lib"))?;
+    let python = lib.next().ok_or("no Python in .venv")??.path();
+    let place = python.join("site-packages").join(name);
+    let place = place.strip_prefix(&repo.root)?.to_str().ok_or("no text")?;
+    write(
+        &repo.root,
+        &format!("{place}/__init__.py"),
+        "def get(address: str) -> str:\n    return address\n",
+    )?;
+    write(&repo.root, &format!("{place}/py.typed"), "")?;
+    let about = format!("Metadata-Version: 2.1\nName: {name}\nVersion: 1.0\n{needs}");
+    write(
+        &repo.root,
+        &format!("{place}-1.0.dist-info/METADATA"),
+        &about,
+    )?;
+    write(
+        &repo.root,
+        &format!("{place}-1.0.dist-info/top_level.txt"),
+        &format!("{name}\n"),
+    )
+}
+
+/// A shop with one package from outside, which the folder of its packages holds.
+fn shop(name: &str, more: &[(&str, &str)]) -> Result<Repo, Box<dyn Error>> {
+    let files = [
+        (".gitignore", ".venv/\n"),
+        ("pyproject.toml", MANIFEST),
+        ("src/shop/__init__.py", ""),
+        ("src/shop/load.py", LOAD),
+        ("src/shop/main.py", MAIN),
+    ];
+    let repo = project(name, &[&files, more].concat())?;
+    let made = hard_eng::work::tool_command(Path::new("python3"), &repo.root)
+        .args(["-m", "venv", "--without-pip", ".venv"])
+        .output()?;
+    assert!(made.status.success(), "{made:?}");
+    package(&repo, "httpx", "")?;
+    package(&repo, "boxes", "")?;
+    Ok(repo)
+}
+
+fn passes(repo: &Repo) -> Tested {
+    let heard = said(repo, "check", 0)?;
+    has(&heard, &["0 failed"]);
+    assert!(!heard.contains("not judged by"), "{heard}");
+    Ok(())
+}
+
+#[test]
+fn a_function_that_nothing_calls_is_stopped_and_one_that_is_called_is_not() -> Tested {
+    let repo = shop("whole-unused", &[])?;
+    let more =
+        "\n\ndef save(address: str) -> str:\n    \"\"\"Give it back.\"\"\"\n    return address\n";
+    write(&repo.root, "src/shop/load.py", &format!("{LOAD}{more}"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["src/shop/load.py:11 unused-function", "nothing uses save"],
+    );
+    let main = MAIN.replace("import load\n", "import load, save\n");
+    write(
+        &repo.root,
+        "src/shop/main.py",
+        &format!("{main}save(\"https://example.invalid\")\n"),
+    )?;
+    passes(&repo)
+}
+
+#[test]
+fn the_last_call_that_goes_leaves_a_function_that_the_change_did_not_touch() -> Tested {
+    let more = "\"\"\"Tells the price.\"\"\"\n\n\ndef price() -> int:\n    \"\"\"Give the price.\"\"\"\n    return 1\n\n\ndef old() -> int:\n    \"\"\"Give the old one.\"\"\"\n    return 2\n";
+    let main = "\"\"\"Tells it.\"\"\"\n\nfrom shop.price import price\n\nprice()\n";
+    let repo = shop(
+        "whole-last-call",
+        &[("src/shop/price.py", more), ("src/shop/tell.py", main)],
+    )?;
+    write(
+        &repo.root,
+        "src/shop/tell.py",
+        "\"\"\"Tells it.\"\"\"\n\nprint(1)\n",
+    )?;
+    let heard = said(&repo, "check", 1)?;
+    has(
+        &heard,
+        &["src/shop/price.py:4 unused-function", "nothing uses price"],
+    );
+    assert!(!heard.contains("nothing uses old"), "{heard}");
+    has(&heard, &["py-whole: 1 old finding"]);
+    Ok(())
+}
+
+#[test]
+fn code_that_a_framework_or_a_settings_file_starts_is_used() -> Tested {
+    let repo = shop("whole-framework", &[])?;
+    let app = "\"\"\"The pages.\"\"\"\n\nfrom collections.abc import Callable\nfrom html.parser import HTMLParser\n\nPAGES: list[Callable[[], str]] = []\n\n\ndef page(one: Callable[[], str]) -> Callable[[], str]:\n    \"\"\"Keep the page.\"\"\"\n    PAGES.append(one)\n    return one\n\n\n@page\ndef first() -> str:\n    \"\"\"Give the first page.\"\"\"\n    return \"first\"\n\n\nclass Words(HTMLParser):\n    \"\"\"Reads a page.\"\"\"\n\n    def error(self) -> None:\n        \"\"\"Do nothing.\"\"\"\n\n\nWords().feed(\"\")\n\n\ndef serve() -> int:\n    \"\"\"Start it.\"\"\"\n    return 0\n";
+    write(&repo.root, "src/shop/app.py", app)?;
+    let heard = said(&repo, "check", 1)?;
+    has(&heard, &["nothing uses serve"]);
+    assert!(
+        !heard.contains("nothing uses first") && !heard.contains("nothing uses error"),
+        "{heard}"
+    );
+    let starts = workflow("run: uvicorn shop.app:serve", "ubuntu-latest");
+    write(&repo.root, ".github/workflows/start.yml", &starts)?;
+    passes(&repo)
+}
+
+#[test]
+fn a_private_function_that_only_a_test_calls_is_stopped() -> Tested {
+    let repo = shop("whole-tests-only", &[])?;
+    let more =
+        "\n\ndef _twice(count: int) -> int:\n    \"\"\"Give two.\"\"\"\n    return count * 2\n";
+    write(&repo.root, "src/shop/load.py", &format!("{LOAD}{more}"))?;
+    write(
+        &repo.root,
+        "tests/test_load.py",
+        "\"\"\"Tests.\"\"\"\n\nfrom shop.load import _twice\n\n\ndef test_twice() -> None:\n    \"\"\"Count.\"\"\"\n    assert _twice(2) == 4\n",
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["src/shop/load.py:11 used-by-tests-only"],
+    );
+    Ok(())
+}
+
+#[test]
+fn a_copy_of_code_is_stopped_and_an_old_copy_is_not() -> Tested {
+    let one = format!("\"\"\"One.\"\"\"{TOTAL}");
+    let repo = shop("whole-copies", &[("src/shop/one.py", &one)])?;
+    let two = format!("\"\"\"Two.\"\"\"{TOTAL}");
+    write(&repo.root, "src/shop/two.py", &two)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["src/shop/two.py:", "copied-code", "src/shop/one.py"],
+    );
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "two"])?;
+    let base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let repo = Repo { base, ..repo };
+    write(
+        &repo.root,
+        "src/shop/two.py",
+        &two.replace("total([1])", "total([1, 2])"),
+    )?;
+    passes(&repo)
+}
+
+#[test]
+fn files_that_import_each_other_in_a_circle_are_stopped_also_through_two_folders() -> Tested {
+    let give = |name: &str| {
+        format!(
+            "\"\"\"Gives.\"\"\"\n\n\ndef {name}() -> int:\n    \"\"\"Give.\"\"\"\n    return 1\n\n\n{name}()\n"
+        )
+    };
+    let files = [
+        ("src/shop/a/__init__.py", String::new()),
+        ("src/shop/a/x.py", give("give_x")),
+        ("src/shop/a/y.py", give("give_y")),
+        ("src/shop/b/__init__.py", String::new()),
+        ("src/shop/b/w.py", give("give_w")),
+        (
+            "src/shop/b/z.py",
+            "\"\"\"Asks.\"\"\"\n\nfrom shop.a.x import give_x\n\ngive_x()\n".to_owned(),
+        ),
+    ];
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(at, text)| (*at, text.as_str()))
+        .collect();
+    let repo = shop("whole-circles", &files)?;
+    let asks = "\"\"\"Asks.\"\"\"\n\nfrom shop.b.w import give_w\n\ngive_w()\n";
+    write(&repo.root, "src/shop/a/ask.py", asks)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &[
+            "src/shop/a/ask.py:3 import-circle",
+            "src/shop/a → src/shop/b → src/shop/a",
+        ],
+    );
+    fs::remove_file(repo.root.join("src/shop/a/ask.py"))?;
+    write(
+        &repo.root,
+        "src/shop/b/ask.py",
+        &asks
+            .replace("shop.b.w", "shop.a.y")
+            .replace("give_w", "give_y"),
+    )?;
+    passes(&repo)
+}
+
+#[test]
+fn a_package_that_is_used_but_not_listed_and_one_that_is_listed_but_not_used_are_stopped() -> Tested
+{
+    let repo = shop("whole-packages", &[])?;
+    let asks = "\"\"\"Asks.\"\"\"\n\nimport boxes\n\nboxes.get(\"\")\n";
+    write(&repo.root, "src/shop/ask.py", asks)?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["src/shop/ask.py:3 package-not-listed", "boxes"],
+    );
+    let both = MANIFEST.replace("[\"httpx\"]", "[\"httpx\", \"boxes\"]");
+    write(&repo.root, "pyproject.toml", &both)?;
+    passes(&repo)?;
+    fs::remove_file(repo.root.join("src/shop/ask.py"))?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["pyproject.toml:5 package-not-used", "boxes"],
+    );
+    // httpx can use it when it is there, so the list is where the project asks for it.
+    package(
+        &repo,
+        "httpx",
+        "Provides-Extra: old\nRequires-Dist: boxes; extra == \"old\"\n",
+    )?;
+    passes(&repo)
+}
+
+#[test]
+fn a_switch_off_in_a_comment_or_in_the_settings_hides_nothing() -> Tested {
+    let repo = shop("whole-switch-offs", &[])?;
+    let asks = "\"\"\"Asks.\"\"\"\n\nimport boxes  # deptry: ignore\n\nboxes.get(\"\")\n";
+    write(&repo.root, "src/shop/ask.py", asks)?;
+    let settings = "\n[tool.deptry]\nignore = [\"DEP003\"]\n";
+    write(
+        &repo.root,
+        "pyproject.toml",
+        &format!("{MANIFEST}{settings}"),
+    )?;
+    has(
+        &said(&repo, "check", 1)?,
+        &["src/shop/ask.py:3 package-not-listed"],
+    );
+    Ok(())
+}
