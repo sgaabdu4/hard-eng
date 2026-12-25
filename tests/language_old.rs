@@ -228,6 +228,7 @@ fn an_old_type_fault_stays_old_beside_lists_and_links_and_one_of_a_package_does_
         ("notes.txt", "One note for all of us.\n"),
         ("requirements.txt", "paint==1\n"),
         ("lib/one.py", "ONE = 1\n"),
+        (".tools/ruff.toml", "line-length = 90\n"),
     ];
     let mut repo = project("old-types-lists", &files)?;
     std::os::unix::fs::symlink("lib", repo.root.join("linked"))?;
@@ -240,6 +241,8 @@ fn an_old_type_fault_stays_old_beside_lists_and_links_and_one_of_a_package_does_
     edit(&repo, "tool.py", "MORE = 1", "MORE = 2")?;
     edit(&repo, "notes.txt", "One note", "Two notes")?;
     edit(&repo, "pyproject.toml", "\"1\"", "\"2\"")?;
+    fs::remove_file(repo.root.join(".tools/ruff.toml"))?;
+    write(&repo.root, ".program/tool.lock", "version 1\n")?;
     has(&said(&repo, "check", 0)?, &["py-types: 2 old findings"]);
     edit(&repo, "requirements.txt", "1", "2")?;
     let heard = said(&repo, "check", 1)?;
