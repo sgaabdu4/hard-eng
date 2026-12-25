@@ -110,6 +110,11 @@ impl World {
     /// Adds these files as one change and says what the plan answers.
     fn plan(&self, path: &str, text: &str) -> Result<(String, String), Box<dyn Error>> {
         write(&self.root, path, text)?;
+        self.planned()
+    }
+
+    /// What the plan answers to the files as they are now.
+    fn planned(&self) -> Result<(String, String), Box<dyn Error>> {
         self.commit("change")?;
         let output = self.dir.join("output");
         fs::write(&output, "")?;
@@ -118,6 +123,32 @@ impl World {
         let out = command.env("GITHUB_OUTPUT", &output).output()?;
         assert!(out.status.success(), "{}", said(&out));
         Ok((said(&out), fs::read_to_string(output)?))
+    }
+
+    /// Runs `verify` on the last commit, on GitHub with this result of the Mac, or here.
+    fn verify(&self, result: Option<&str>, hosted: bool) -> Result<Output, Box<dyn Error>> {
+        let mut command = self.command(PROGRAM);
+        command.args(["verify", "--base", "HEAD^"]);
+        command.arg("--records").arg(self.dir.join("records"));
+        if let Some(result) = result {
+            command.env("HARD_ENG_APPLE", result);
+        }
+        if hosted {
+            for (name, value) in [
+                ("GITHUB_ACTIONS", "true"),
+                ("GITHUB_SHA", "0123456789012345678901234567890123456789"),
+                ("GITHUB_RUN_ID", "7"),
+                ("GITHUB_RUN_ATTEMPT", "1"),
+                ("GITHUB_REPOSITORY", "one/app"),
+                (
+                    "GITHUB_WORKFLOW_REF",
+                    "one/app/.github/workflows/ci.yml@refs/pull/1/merge",
+                ),
+            ] {
+                command.env(name, value);
+            }
+        }
+        Ok(command.output()?)
     }
 
     fn workflow(&self) -> Result<Value, Box<dyn Error>> {
@@ -190,6 +221,12 @@ fn install_gives_a_project_with_its_own_apple_code_a_job_on_a_mac() -> Tested {
             assert_eq!(verify["needs"], serde_json::json!(["stage", "apple"]));
             assert_eq!(verify["env"]["HARD_ENG_APPLE"], "${{ needs.apple.result }}");
             assert_eq!(verify["env"]["BASE_SHA"], jobs["check"]["env"]["BASE_SHA"]);
+            // A public repository gives no request from outside to a machine of the owner.
+            let machine = jobs["apple"]["runs-on"].as_str().unwrap_or_default();
+            assert!(
+                machine.starts_with("${{ github.event.repository.private && "),
+                "{machine}"
+            );
         } else {
             assert_eq!(verify["needs"], "stage", "{name}");
             assert_eq!(verify["env"], jobs["check"]["env"], "{name}");
@@ -259,30 +296,7 @@ fn verify_takes_the_answer_of_the_mac_and_nothing_else_passes() -> Tested {
     let world = World::new("apple-verify", &PACKAGE)?;
     write(&world.root, "Sources/Core/one.swift", "// another\n")?;
     world.commit("change")?;
-    let verify = |result: Option<&str>, hosted: bool| -> Result<Output, Box<dyn Error>> {
-        let mut command = world.command(PROGRAM);
-        command.args(["verify", "--base", "HEAD^"]);
-        command.arg("--records").arg(world.dir.join("records"));
-        if let Some(result) = result {
-            command.env("HARD_ENG_APPLE", result);
-        }
-        if hosted {
-            for (name, value) in [
-                ("GITHUB_ACTIONS", "true"),
-                ("GITHUB_SHA", "0123456789012345678901234567890123456789"),
-                ("GITHUB_RUN_ID", "7"),
-                ("GITHUB_RUN_ATTEMPT", "1"),
-                ("GITHUB_REPOSITORY", "one/app"),
-                (
-                    "GITHUB_WORKFLOW_REF",
-                    "one/app/.github/workflows/ci.yml@refs/pull/1/merge",
-                ),
-            ] {
-                command.env(name, value);
-            }
-        }
-        Ok(command.output()?)
-    };
+    let verify = |result, hosted| world.verify(result, hosted);
     let here = verify(None, false)?;
     assert!(here.status.success(), "{}", said(&here));
     let wanted = "apple (needs-a-mac) the workflow of the pull request runs it on a Mac";
@@ -410,6 +424,9 @@ fn a_setting_of_the_project_reaches_xcode_and_takes_no_check_away() -> Tested {
     assert!(log.contains(" RUNNER_ENTITLEMENTS=DebugCoverage "), "{log}");
     for bad in [
         "HARD_ENG_STRICT_Runner=NO",
+        "PROJECT_NAME=x",
+        "OTHER_SWIFT_FLAGS=-no-warnings-as-errors",
+        "EXCLUDED_SOURCE_FILE_NAMES=Own.swift",
         "SWIFT_SUPPRESS_WARNINGS=YES",
         "-skip-testing:RunnerTests",
         "ONE",
@@ -421,6 +438,255 @@ fn a_setting_of_the_project_reaches_xcode_and_takes_no_check_away() -> Tested {
             "{bad}: {}",
             said(&out)
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_that_takes_the_judge_of_swift_code_away_does_not_pass() -> Tested {
+    let broken = "broken {{{\n";
+    let package = "Sources/Core/one.swift";
+    let app = app(&[OWN]);
+    for (name, files, gone, to, code) in [
+        ("apple-lost-tests", PACKAGE.to_vec(), "Tests", None, package),
+        (
+            "apple-moved-tests",
+            PACKAGE.to_vec(),
+            "Tests",
+            Some("Checks"),
+            package,
+        ),
+        (
+            "apple-lost-manifest",
+            PACKAGE.to_vec(),
+            "Package.swift",
+            None,
+            package,
+        ),
+        (
+            "apple-lost-project",
+            app.clone(),
+            "ios/Runner.xcodeproj",
+            None,
+            OWN.0,
+        ),
+        (
+            "apple-moved-app",
+            app.clone(),
+            "ios",
+            Some("apple"),
+            "apple/Runner/Own.swift",
+        ),
+    ] {
+        let world = World::new(name, &files)?;
+        match to {
+            Some(to) => world.git(&["mv", gone, to])?,
+            None => world.git(&["rm", "-rq", gone])?,
+        }
+        write(&world.root, code, broken)?;
+        world.commit("change")?;
+        for (result, hosted) in [
+            (Some("skipped"), true),
+            (Some("success"), true),
+            (None, false),
+        ] {
+            let out = world.verify(result, hosted)?;
+            assert!(!out.status.success(), "{name}: {}", said(&out));
+            assert!(said(&out).contains(code), "{name}: {}", said(&out));
+            assert!(said(&out).contains("Next step: "), "{name}: {}", said(&out));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn swift_code_can_go_with_all_that_judges_it() -> Tested {
+    let mut files = app(&[OWN]);
+    let project = files.iter_mut().find(|file| file.0.ends_with("pbxproj"));
+    project.ok_or("no project")?.1 = "path = Own.swift;\n";
+    let world = World::new("apple-last", &files)?;
+    world.git(&["rm", "-q", OWN.0])?;
+    world.commit("change")?;
+    let out = world.verify(Some("skipped"), true)?;
+    assert!(!out.status.success(), "{}", said(&out));
+    assert!(said(&out).contains("still names"), "{}", said(&out));
+    write(
+        &world.root,
+        "ios/Runner.xcodeproj/project.pbxproj",
+        "path = AppDelegate.swift;\n",
+    )?;
+    world.git(&["commit", "-qa", "--amend", "-m", "change"])?;
+    let out = world.verify(Some("skipped"), true)?;
+    assert!(out.status.success(), "{}", said(&out));
+
+    let world = World::new("apple-last-package", &PACKAGE)?;
+    world.git(&["rm", "-rq", "Package.swift", "Sources", "Tests"])?;
+    world.commit("change")?;
+    let out = world.verify(Some("skipped"), true)?;
+    assert!(out.status.success(), "{}", said(&out));
+    Ok(())
+}
+
+#[test]
+fn code_that_the_build_takes_from_another_folder_asks_for_a_mac() -> Tested {
+    let files = app(&[
+        OWN,
+        (
+            "ios/Runner.xcodeproj/project.pbxproj",
+            "path = ../macos/Runner/Native/Shared.swift;\nrelativePath = \"../Native Kit\";\n",
+        ),
+        (
+            "Native Kit/Package.swift",
+            "let package = Package(dependencies: [.package(path: \"../Deep\")])\n",
+        ),
+        ("Deep/Package.swift", "// one\n"),
+        (
+            "packages/native/pubspec.yaml",
+            "name: native\nenvironment:\n  sdk: ^3.9.0\ndependencies:\n  second: any\n",
+        ),
+        (
+            "packages/second/pubspec.yaml",
+            "name: second\nenvironment:\n  sdk: ^3.9.0\n",
+        ),
+        (
+            "packages/other/pubspec.yaml",
+            "name: other\nenvironment:\n  sdk: ^3.9.0\n",
+        ),
+    ]);
+    let world = World::new("apple-outside", &files)?;
+    for (path, on_mac) in [
+        ("Native Kit/Sources/one.swift", true),
+        ("Deep/Sources/one.swift", true),
+        ("packages/second/ios/one.swift", true),
+        ("packages/other/ios/one.swift", false),
+    ] {
+        let (said, output) = world.plan(path, "// another\n")?;
+        assert_eq!(output, format!("mac={on_mac}\n"), "{path}: {said}");
+    }
+    let settings = |more: &str| {
+        format!(
+            "{{\"schema_version\": 1, \"base_branch\": \"develop\", \"flutter\": \"3.47.9\"{more}}}\n"
+        )
+    };
+    for (text, on_mac) in [
+        (settings(""), false),
+        (
+            settings(", \"xcode_settings\": [\"CODE_SIGN_IDENTITY=-\"]"),
+            true,
+        ),
+        (settings("").replace("3.47.9", "3.47.8"), true),
+    ] {
+        let (said, output) = world.plan("hard-eng.json", &text)?;
+        assert_eq!(output, format!("mac={on_mac}\n"), "{text}: {said}");
+    }
+
+    let mut files = PACKAGE.to_vec();
+    files[0].1 = "let package = Package(dependencies: [.package(path: \"local/Core\")], targets: [.target(name: \"Lib\", path: \"Lib\")])\n";
+    files.push(("local/Core/Package.swift", "// one\n"));
+    let world = World::new("apple-outside-package", &files)?;
+    for path in ["Lib/one.swift", "local/Core/Sources/one.swift"] {
+        let (said, output) = world.plan(path, "// another\n")?;
+        assert_eq!(output, "mac=true\n", "{path}: {said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_that_a_step_of_the_workflow_wrote_asks_for_no_mac() -> Tested {
+    let world = World::new("apple-dirty", &app(&[OWN]))?;
+    write(&world.root, "lib/one.txt", "one\n")?;
+    world.commit("change")?;
+    write(&world.root, "pubspec.lock", "packages: {}\n")?;
+    write(&world.root, OWN.0, "// written by a tool\n")?;
+    let out = world.verify(Some("skipped"), true)?;
+    assert!(!said(&out).contains("the job `apple`"), "{}", said(&out));
+    Ok(())
+}
+
+/// A `swift` that writes these test cases and this coverage of the package.
+fn swift(world: &World, cases: &str, coverage: &str) -> Tested {
+    let path = |name: &str| -> Result<String, Box<dyn Error>> {
+        Ok(hard_eng::git::path_text(&world.dir.join(name))?.to_owned())
+    };
+    let coverage_file = path("coverage.json")?;
+    fs::write(&coverage_file, coverage)?;
+    world.fake("xcodebuild", "")?;
+    // Without `--parallel` the real program writes no report of XCTest.
+    world.fake(
+        "swift",
+        &format!(
+            "case \"$*\" in\n*--show-codecov-path*) echo '{coverage_file}' ;;\n*--parallel*--xunit-output*) for last; do :; done; echo '<testsuite>{cases}</testsuite>' >\"$last\" ;;\nesac"
+        ),
+    )
+}
+
+#[test]
+fn a_package_passes_only_with_a_test_that_ran_and_a_coverage_that_names_its_code() -> Tested {
+    let world = World::new("apple-package-run", &PACKAGE)?;
+    write(&world.root, "Tests/CoreTests/one.swift", "import XCTest\n")?;
+    let path = hard_eng::git::path_text(&world.root.join("Sources/Core/one.swift"))?.to_owned();
+    let lines = |run: u32| {
+        format!(
+            r#"{{"data":[{{"files":[{{"filename":"{path}","summary":{{"lines":{{"count":10,"covered":{run}}}}}}}]}}]}}"#
+        )
+    };
+    let one = "<testcase name=\"one\"></testcase>";
+    let skipped = "<testcase name=\"one\"><skipped /></testcase>";
+    for (cases, coverage, why) in [
+        (one, lines(9), None),
+        (skipped, lines(9), Some("no test ran")),
+        ("", lines(9), Some("no test ran")),
+        (one, "{\"data\":[]}".to_owned(), Some("names no line")),
+    ] {
+        swift(&world, cases, &coverage)?;
+        let mut command = world.command(PROGRAM);
+        let out = command.args(["apple", "--base", "HEAD"]).output()?;
+        assert_eq!(out.status.success(), why.is_none(), "{}", said(&out));
+        assert!(said(&out).contains(why.unwrap_or("pass")), "{}", said(&out));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_that_switches_a_check_of_swift_code_off_is_refused() -> Tested {
+    let world = World::new("apple-off", &PACKAGE)?;
+    for (path, text, is_off) in [
+        (
+            "Sources/Core/a.swift",
+            "// swift-format-ignore-file\n",
+            true,
+        ),
+        (
+            "Sources/Core/b.swift",
+            "Button(\"Go\") {}.disabled(isBusy)\n",
+            false,
+        ),
+        (
+            "Tests/CoreTests/c.swift",
+            "throw XCTSkip(\"later\")\n",
+            true,
+        ),
+        (
+            "Tests/CoreTests/d.swift",
+            "@Test(.disabled(\"later\")) func one() {}\n",
+            true,
+        ),
+        (
+            "Tests/CoreTests/e.swift",
+            "@Test(.enabled(if: false)) func one() {}\n",
+            true,
+        ),
+        ("one.xcscheme", "skipped = \"YES\"\n", true),
+        ("two.xcscheme", "skipped = \"NO\"\n", false),
+        ("one.xctestplan", "\"skippedTests\" : [\n", true),
+    ] {
+        write(&world.root, path, text)?;
+        let mut command = world.command(PROGRAM);
+        command.args(["check", "--base", "HEAD"]);
+        let out = command.output()?;
+        let is_told = said(&out).contains(&format!("{path}:1"));
+        assert_eq!(is_told, is_off, "{path}: {}", said(&out));
+        fs::remove_file(world.root.join(path))?;
     }
     Ok(())
 }
