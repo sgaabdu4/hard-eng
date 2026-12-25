@@ -2,22 +2,23 @@ use crate::forms::is_digest;
 use crate::screen::CaptureFacts;
 use crate::screen_page::{
     AUDIT_TAGS, BLOCK_SCRIPT, Capture, PAGE_SCRIPT, SAVED_SCRIPT, SETTLE_SCRIPT, START_SCRIPT,
-    is_way,
+    Shared, is_way,
 };
 use crate::screen_state::{SignIn, Step};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{KEPT_ENV, TOOL_ENV};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const FORMAT: &str = "hard-eng-screen 7";
 
-/// Files of a screen check that only choose what is measured.
+/// Files of a screen check that only choose what is measured, or judge what was.
 #[cfg(test)]
-const OTHERS: [&str; 5] = [
+const OTHERS: [&str; 6] = [
     "screen_apps.rs",
     "screen_job.rs",
+    "screen_frame.rs",
     "screen_moved.rs",
     "screen_owed",
     "screen_owed.rs",
@@ -102,6 +103,7 @@ pub struct Shown<'a> {
 struct Record {
     format: String,
     look: String,
+    shared: BTreeSet<Shared>,
     dead_look: Option<String>,
     ways: BTreeMap<String, String>,
     shapes: BTreeMap<String, String>,
@@ -189,6 +191,7 @@ impl KeptApp<'_> {
         is_asked.then_some(Capture {
             facts,
             look: record.look,
+            shared: record.shared,
             dead_look: record.dead_look,
             ways: record.ways,
             shapes: record.shapes,
@@ -201,6 +204,7 @@ impl KeptApp<'_> {
         let record = Record {
             format: FORMAT.into(),
             look: capture.look.clone(),
+            shared: capture.shared.clone(),
             dead_look: capture.dead_look.clone(),
             ways: capture.ways.clone(),
             shapes: capture.shapes.clone(),
