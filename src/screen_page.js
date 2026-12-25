@@ -362,11 +362,11 @@
   };
 
   const isClearFilter = (style) => /\bopacity\(0\)/.test(style.filter);
-  /** Whether a filter makes the element clear, such as the names that a Flutter page lays over its canvas for a screen reader. */
+  /** Whether the element is one of the names that a Flutter page lays over its canvas for a screen reader: a filter makes them clear. */
   const undrawn = new Map();
   const isUndrawn = (element) => {
     if (!element) return false;
-    if (!undrawn.has(element)) undrawn.set(element, isClearFilter(getComputedStyle(element)) || isUndrawn(above(element)));
+    if (!undrawn.has(element)) undrawn.set(element, (element.localName === "flt-semantics" && isClearFilter(getComputedStyle(element))) || isUndrawn(above(element)));
     return undrawn.get(element);
   };
 
