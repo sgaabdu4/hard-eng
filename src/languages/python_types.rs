@@ -563,11 +563,16 @@ fn packages_in(path: &str, text: &str) -> Option<String> {
     }
 }
 
+/// A hidden folder holds the files of a tool, such as the lock file of this program, and no list of packages of the project.
+fn is_of_a_tool(path: &str) -> bool {
+    path.starts_with('.') && path.contains('/')
+}
+
 /// The change names other packages. What is installed is that of now, so a fault that comes from a package counts as new then.
 fn lists_change(run: &Run<'_>) -> Result<bool, CheckError> {
     let lists = run.changes.iter().map(|change| &change.path);
     let lists: Vec<String> = lists
-        .filter(|path| changes_modules(run.root, path))
+        .filter(|path| changes_modules(run.root, path) && !is_of_a_tool(path))
         .cloned()
         .collect();
     let old = old_texts(run)?;
