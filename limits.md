@@ -371,7 +371,7 @@ The others have limits:
 - At a turn end the job does not run, so its findings come from `hard-eng check` and from GitHub.
 - The scores of packages come from Socket.dev. When it cannot be reached, nothing says so, and a stored answer keeps that.
 - Settings under `reactDoctor` in `package.json` can switch rules off. A change of them is named, but the base keeps its own.
-- A changed source file over 2 MB stops the check, because React Doctor then leaves out a part of its work.
+- When a package has a source file of more than 1,000,000 characters, React Doctor does not search all files for copied markup (`duplicate-jsx-subtree`). Then one line names the file, and all other rules still judge. `ignore.files` in `doctor.config.json` leaves the file out.
 - A few rules name the same fault as the lint or a rule of the program. Then two lines stand for one fault.
 - React Doctor reads a package with no `react` in its own `package.json` only as a part of the package above it.
 - Its license does not let anybody train or test AI models with its code, or sell it as a hosted service. The program holds no part of it: `hard-eng tools install` fetches it from its own address.

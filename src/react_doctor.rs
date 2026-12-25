@@ -49,6 +49,9 @@ const SCRIPTS: [&str; 6] = [".js", ".jsx", ".mjs", ".mts", ".ts", ".tsx"];
 const MOST_IMPORTERS: usize = 50;
 /// A larger file that is no code, such as a film, gets only a link in the copy.
 const COPIED_BYTES: u64 = 1 << 20;
+/// The search for copied markup, and how its report starts when a file or the project is too large for it.
+const COPIES: &str = "dead-code";
+const TOO_LARGE: &str = "Maintainability analysis was incomplete: ";
 /// Files that change no finding.
 const UNREAD: [&str; 4] = [".md", ".mdx", ".dart", ".py"];
 const TEST_FOLDERS: [&str; 5] = ["__fixtures__", "__tests__", "fixtures", "test", "tests"];
@@ -70,6 +73,8 @@ struct Project {
     complete: bool,
     analyzed_files: BTreeSet<String>,
     skipped_checks: Vec<String>,
+    #[serde(default)]
+    skipped_check_reasons: BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -308,13 +313,14 @@ pub(crate) fn copy_settings(
     Ok(())
 }
 
-/// The findings that the changed files can have, each package in its own runs.
+/// The findings that the changed files can have, each package in its own runs. `left` gets what is too large
+/// for the search for copied markup.
 pub(crate) fn marked(
     (bun, program): (&Path, &Path),
     root: &Path,
     (changes, near): (&[Change], &BTreeSet<String>),
     files: &BTreeSet<String>,
-    generated: &BTreeSet<String>,
+    (generated, left): (&BTreeSet<String>, &mut Vec<String>),
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Result<Marked, String>, CheckError> {
     let packages = packages(root, files.iter());
@@ -401,7 +407,14 @@ pub(crate) fn marked(
                 .env("REACT_DOCTOR_PARALLEL", "1");
             let done = output(command).map_err(io)?;
             let found = match read(&report, &done, (scan, &linted)) {
-                Ok(found) => found,
+                Ok((found, large)) => {
+                    let shown = |why: String| format!("{} ({why})", graph::shown(package));
+                    // Both scans say the same.
+                    if scan == Scan::Security {
+                        left.extend(large.into_iter().map(shown));
+                    }
+                    found
+                }
                 Err(why) => return Ok(Err(why)),
             };
             for one in found {
@@ -446,7 +459,7 @@ fn read(
     report: &Path,
     done: &Output,
     (scan, linted): (Scan, &BTreeSet<String>),
-) -> Result<Vec<Finding>, String> {
+) -> Result<(Vec<Finding>, Vec<String>), String> {
     let Ok(text) = fs::read(report) else {
         let said = str::from_utf8(&done.stderr).unwrap_or_default();
         let why = said.lines().find(|line| !line.trim().is_empty());
@@ -464,9 +477,16 @@ fn read(
         let why = report.error.unwrap_or_default();
         return Err(format!("{TOOL} did not end its work: {why}"));
     }
-    let skipped = report.projects.iter().flat_map(|one| &one.skipped_checks);
-    if let Some(name) = { skipped }.next() {
-        return Err(format!("{TOOL} left out its check {name}"));
+    let mut large = Vec::new();
+    for one in &report.projects {
+        for name in &one.skipped_checks {
+            let why = one.skipped_check_reasons.get(name);
+            let why = why.and_then(|why| why.strip_prefix(TOO_LARGE));
+            match why {
+                Some(why) if name == COPIES => large.push(why.trim_end_matches('.').to_owned()),
+                _ => return Err(format!("{TOOL} left out its check {name}")),
+            }
+        }
     }
     if report.projects.is_empty() {
         return Err(format!("{TOOL} judged no package"));
@@ -474,13 +494,17 @@ fn read(
     if scan == Scan::Lint {
         let is_judged = |file: &&String| {
             let mut projects = report.projects.iter();
-            projects.any(|one| one.complete && one.analyzed_files.contains(*file))
+            projects.any(|one| {
+                // Any other reason, such as a part of the lint that failed, leaves the file without proof.
+                let is_whole = one.complete || one.skipped_check_reasons.keys().eq([COPIES]);
+                is_whole && one.analyzed_files.contains(*file)
+            })
         };
         if let Some(file) = linted.iter().find(|file| !is_judged(file)) {
             return Err(format!("{TOOL} did not judge {file}"));
         }
     }
-    Ok(report.diagnostics)
+    Ok((report.diagnostics, large))
 }
 
 #[test]

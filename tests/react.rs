@@ -330,6 +330,63 @@ fn a_file_that_very_many_import_starts_no_reading_of_them() -> Fine {
     Ok(())
 }
 
+#[test]
+fn a_very_large_old_file_stops_no_change_and_is_named() -> Fine {
+    let large = format!(
+        "export const d = [\n{}];\n",
+        "  \"aaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n".repeat(32_000)
+    );
+    let base = [
+        MANIFEST,
+        ("public/worker.js", &large),
+        ("src/large.tsx", &large),
+    ];
+    let project = project("react-large", &base, &[("src/b.tsx", GOOD)])?;
+    let all = project.check()?;
+    assert!(started(&all) && places(&all).is_empty(), "{all}");
+    assert!(!all.contains("react: the result cannot"), "{all}");
+    assert!(
+        all.contains("did not compare all files for copied markup"),
+        "{all}"
+    );
+    assert!(all.contains("public/worker.js"), "{all}");
+    let more = format!("{large}{KEYED}");
+    project.edit(&[("src/b.tsx", KEYED), ("src/large.tsx", &more)])?;
+    let all = project.check()?;
+    let line = more.lines().count() - 3;
+    assert_eq!(
+        places(&all),
+        [
+            format!("src/b.tsx:4 {KEY}"),
+            format!("src/large.tsx:{line} {KEY}")
+        ],
+        "{all}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_new_copy_of_markup_that_has_old_copies_is_named_in_its_file() -> Fine {
+    let rows = (0..12).map(|one| {
+        format!("<li className=\"i{one}\">\n<b className=\"b{one}\">Name</b>\n<span>{{name}}</span>\n</li>\n")
+    });
+    let rows: String = rows.collect();
+    let text = |name: &str| {
+        format!(
+            "export function {name}({{ name }}: {{ name: string }}) {{\n  return (\n    <section className=\"a\">\n<ul className=\"l\">\n{rows}</ul>\n</section>\n  );\n}}\n"
+        )
+    };
+    let (one, two, three) = (text("One"), text("Two"), text("Three"));
+    let base = [MANIFEST, ("src/a.tsx", &one), ("src/b.tsx", &two)];
+    let all = project("react-copies", &base, &[("src/c.tsx", &three)])?.check()?;
+    assert_eq!(
+        places(&all),
+        ["src/c.tsx:3 react-doctor/duplicate-jsx-subtree"],
+        "{all}"
+    );
+    Ok(())
+}
+
 /// Says with which words it was started.
 const STAND_IN: &str = r#"
 import { writeFileSync } from "node:fs";
