@@ -1,0 +1,34 @@
+import { execSync } from "node:child_process";
+import { previewUrl, settings } from "@/lib/address";
+
+type Part = { params: Promise<{ file: string }> };
+
+export async function GET(request: Request, { params }: Part) {
+  await fetch(settings.endpoint);
+  await fetch(previewUrl());
+  execSync(`cat ${settings.path}`);
+  const { file } = await params;
+  await fetch(`https://a.example.com/${encodeURIComponent(file)}`);
+  return fetch(previewUrl(file));
+}
+
+export async function POST(request: Request, { params }: Part) {
+  const { file } = await params;
+  execSync(`cat ${file}`); // request-in-shell
+  return fetch(file); // request-in-address
+}
+
+export async function PUT(request, { params }) {
+  await fetch(settings.endpoint);
+  return fetch(params.file); // request-in-address
+}
+
+export async function PATCH(request: Request, { params: { file } }: { params: { file: string } }) {
+  await fetch(settings.endpoint);
+  return fetch(file); // request-in-address
+}
+
+export function DELETE(request: Request, { params: { id, file } }: Props) {
+  execSync(`cat ${settings.path}`);
+  return fetch(`https://${file}/x`); // request-in-address
+}

@@ -1119,6 +1119,14 @@ fn a_request_in_a_script_is_followed_to_a_shell_a_database_an_address_and_a_page
 }
 
 #[test]
+fn only_a_part_of_the_address_of_a_route_is_a_value_of_the_request() -> Tested {
+    let repo = project("lang-route", &[])?;
+    let route = include_str!("fixtures/risky/route.ts.txt");
+    assert_eq!(risky(&repo, "app/route.ts", route)?, marked(route));
+    Ok(())
+}
+
+#[test]
 fn a_request_in_python_is_followed_to_a_shell_a_redirect_and_a_page() -> Tested {
     let repo = project("lang-followed-python", &[])?;
     let bad = include_str!("fixtures/risky/bad.py.txt");
