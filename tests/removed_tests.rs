@@ -925,3 +925,203 @@ fn a_name_of_a_module_with_old_exports_is_not_gone() -> Fine {
     );
     Ok(())
 }
+
+const FROM_RATE: &str = "import { price } from \"./rate\";\n";
+
+/// The old test follows the function to its new file.
+#[test]
+fn a_function_that_moves_and_breaks_in_one_change_keeps_its_test() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let both = [PRICE, TAX].concat();
+    let project = Project::new(
+        "removed-moved-function",
+        &[
+            ("src/price.ts", &both),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+        ],
+    )?;
+    project.write("src/price.ts", TAX)?;
+    project.write("src/rate.ts", PRICE)?;
+    project.remove("src/price.test.ts")?;
+    let other = |cases: &[&str]| [HEAD, FROM_RATE, &cases.concat()].concat();
+    project.write("src/rate.test.ts", &other(&[BULK, LOOSE]))?;
+    let message = "edge price: no test that stays catches src/rate.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
+    project.write("src/rate.ts", &PRICE.replace("count > 10", "count >= 10"))?;
+    let message = "edge price: it fails against the new code, and no new or changed test runs the changed line src/rate.ts:1";
+    project.write("src/rate.test.ts", &other(&[BULK]))?;
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
+    let ten = "test(\"ten\", () => expect(price(10)).toBe(1));\n";
+    project.write("src/rate.test.ts", &other(&[BULK, ten]))?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
+/// The new test runs the changed line, but it would pass with any answer.
+#[test]
+fn a_new_test_that_checks_nothing_takes_no_place_of_a_test_that_breaks() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let project = start("removed-hollow", &[BULK, EDGE])?;
+    project.write("src/price.ts", &PRICE.replace("? 1 : 2", "? 3 : 4"))?;
+    let hollow = "test(\"new price\", () => {\n  price(11);\n  expect(true).toBe(true);\n});\n";
+    project.write("src/price.test.ts", &file(&[hollow]))?;
+    let found = judged(&project)?;
+    assert_eq!(found.len(), 2, "{found:?}");
+    let start = "bulk price: it fails against the new code, and no test notices a fault in the changed lines that it ran, such as src/price.ts:2:";
+    assert!(found[0].2.starts_with(start), "{found:?}");
+    Ok(())
+}
+
+const WAYS: &str = "export function next(state: number, kind: string) {\n  switch (kind) {\n    case \"add\":\n      return state + 1;\n    case \"reset\":\n      return 0;\n    default:\n      throw new Error(\"unknown\");\n  }\n}\n";
+
+/// The old test now runs the way for unknown kinds. It did not run it at the base, so nothing is lost there.
+#[test]
+fn a_case_of_a_removed_way_goes_although_no_test_runs_the_way_it_takes_now() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let case = |kind: &str, want: &str| {
+        format!("test(\"{kind}\", () => expect(next(1, \"{kind}\")).toBe({want}));\n")
+    };
+    let tests =
+        |cases: &[String]| [HEAD, "import { next } from \"./next\";\n", &cases.concat()].concat();
+    let (add, reset) = (case("add", "2"), case("reset", "0"));
+    let both = tests(&[add.clone(), reset]);
+    let project = Project::new(
+        "removed-way",
+        &[("src/next.ts", WAYS), ("src/next.test.ts", &both)],
+    )?;
+    let way = "    case \"reset\":\n      return 0;\n";
+    project.write("src/next.ts", &WAYS.replace(way, ""))?;
+    project.write("src/next.test.ts", &tests(&[add]))?;
+    assert_eq!(judged(&project)?, []);
+    // Here the case ran that way at the base too, and no other test does.
+    let more = "test(\"reset\", () => {\n  expect(() => next(1, \"none\")).toThrow();\n  expect(next(1, \"reset\")).toBe(0);\n});\n";
+    let both = tests(&[case("add", "2"), more.to_owned()]);
+    let project = Project::new(
+        "removed-way-tested",
+        &[("src/next.ts", WAYS), ("src/next.test.ts", &both)],
+    )?;
+    project.write("src/next.ts", &WAYS.replace(way, ""))?;
+    project.write("src/next.test.ts", &tests(&[case("add", "2")]))?;
+    let message = "reset: it fails against the new code, and no test that stays runs src/next.ts:5";
+    assert_eq!(judged(&project)?, [finding("src/next.test.ts", 4, message)]);
+    Ok(())
+}
+
+/// A generator writes this file, and Git does not hold it.
+#[test]
+fn code_that_git_ignores_is_there_when_the_tests_run_without_the_removed_one() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let limit = "import { limit } from \"./made/limit\";\n\nexport function price(count: number) {\n  return count > limit ? 1 : 2;\n}\n";
+    let project = Project::new(
+        "removed-ignored",
+        &[
+            (".gitignore", "node_modules\nmade\n"),
+            ("src/price.ts", limit),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+        ],
+    )?;
+    project.write("src/made/limit.ts", "export const limit = 10;\n")?;
+    project.write(
+        "src/price.test.ts",
+        &file(&[BULK, &EDGE.replace("edge", "last")]),
+    )?;
+    assert_eq!(judged(&project)?, []);
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    assert_eq!(judged(&project)?.len(), 1);
+    Ok(())
+}
+
+/// The words are the same, but `./price` is another module there.
+#[test]
+fn a_case_that_moves_beside_another_module_is_removed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let project = Project::new(
+        "removed-other-module",
+        &[
+            ("src/price.ts", PRICE),
+            ("lib/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+        ],
+    )?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    project.write("lib/price.test.ts", &file(&[EDGE]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
+    let there = file(&[EDGE]).replace("./price", "../src/price");
+    project.write("lib/price.test.ts", &there)?;
+    assert_eq!(judged(&project)?, []);
+    Ok(())
+}
+
+/// The index of a folder passes the function on, so two changed modules export it.
+#[test]
+fn a_case_of_a_function_that_moves_behind_an_index_is_removed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let other = "export const other = 1;\n";
+    let project = Project::new(
+        "removed-behind-index",
+        &[
+            ("src/price.ts", &format!("{PRICE}{other}")),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+        ],
+    )?;
+    project.write("src/price.ts", other)?;
+    std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+    project.write("src/price/rate.ts", PRICE)?;
+    let there = file(&[BULK]).replace("./price", "./index");
+    project.write("src/price/rate.test.ts", &there)?;
+    for index in [
+        "export { price } from \"./rate\";\n",
+        "import { price } from \"./rate\";\nexport { price };\n",
+    ] {
+        project.write("src/price/index.ts", index)?;
+        let found = judged(&project)?;
+        assert_eq!(found.len(), 1, "{index}: {found:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_and_sign_in_an_element_hides_no_removed_case_of_the_file() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let link = "const h = (kind: string, given: { href: string }) => kind + given.href;\ntest(\"link\", () => expect(<a href=\"/s?q=1&page=2\" />).toBe(\"a/s?q=1&page=2\"));\n";
+    let whole =
+        |cases: &[&str]| format!("/** @jsxRuntime classic */\n/** @jsx h */\n{}", file(cases));
+    let project = Project::new(
+        "removed-and-sign",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.tsx", &whole(&[BULK, EDGE, link])),
+        ],
+    )?;
+    project.write("src/price.test.tsx", &whole(&[BULK, link]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.tsx", 6, message)]
+    );
+    Ok(())
+}
