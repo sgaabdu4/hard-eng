@@ -97,7 +97,7 @@ impl Scope {
     ) -> Result<Option<String>, CheckError> {
         let mut places = BTreeSet::new();
         let mut asked = BTreeSet::new();
-        for dir in &self.picked {
+        for dir in self.started() {
             let mut above = Path::new(dir).ancestors().filter_map(Path::to_str);
             let list = |dir: &str| root.join(dir).join(analyzer::CONFIG);
             let Some(holder) = above.find(|dir| list(dir).is_file()) else {

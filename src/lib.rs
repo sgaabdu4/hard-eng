@@ -107,6 +107,7 @@ mod missing;
 mod model_calls;
 mod model_values;
 mod named_commits;
+mod named_files;
 mod named_value;
 mod old;
 mod old_format;
