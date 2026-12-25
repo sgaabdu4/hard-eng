@@ -15,7 +15,7 @@ use crate::push::{self, RemoteHead};
 use crate::question_card;
 use crate::service_call;
 use crate::tools::sha256_hex;
-use crate::work::{Found, Summary};
+use crate::work::{Found, Summary, Told};
 use event::{Client, Event, Kind, Reply, Words};
 use state::{Last, Run, Slot, Subject};
 use std::fs;
@@ -24,11 +24,13 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// How long a turn end waits for its check.
-pub(crate) const LIMIT: Duration = Duration::from_secs(10);
+const LIMIT: Duration = Duration::from_secs(10);
+/// The same when the change has Dart code: the analyzer alone needs about ten seconds in a big app.
+pub(crate) const DART_LIMIT: Duration = Duration::from_secs(20);
 
 type Check = fn(PathBuf, String, Found) -> Result<Summary, String>;
 
@@ -556,6 +558,10 @@ impl Progress {
         *seen = (Some(root.to_owned()), base.map(str::to_owned));
     }
 
+    fn told(&self) -> MutexGuard<'_, Told> {
+        self.found.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn command(&self) -> String {
         let seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let base = seen.1.as_deref().unwrap_or("<commit>");
@@ -651,12 +657,9 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         check(root.clone(), base.clone(), progress.found.clone())
     });
     if let Some(found) = earlier {
-        let what = format!(
-            "did not finish in {} seconds at an earlier turn end with these files, so it was not started again",
-            LIMIT.as_secs()
-        );
+        let what = "did not finish in time at an earlier turn end with these files, so it was not started again";
         return Some(Failure {
-            lines: vec![unfinished(&what, "", &found, &progress.command())],
+            lines: vec![unfinished(what, "", &found, &progress.command())],
             state: format!("out of time {base} {tree}"),
             same_files: false,
             answer: Answer::TellEachTime,
@@ -760,7 +763,13 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
     let (done, result) = mpsc::channel();
     let seen = progress.clone();
     let worker = std::thread::spawn(move || done.send(failure(&event, check, &seen)));
-    let failure = match result.recv_timeout(LIMIT) {
+    let mut limit = LIMIT;
+    let mut answer = result.recv_timeout(LIMIT);
+    if matches!(answer, Err(RecvTimeoutError::Timeout)) && progress.told().has_dart {
+        limit = DART_LIMIT;
+        answer = result.recv_timeout(DART_LIMIT - LIMIT);
+    }
+    let failure = match answer {
         Ok(Some(failure)) => failure,
         Ok(None) => {
             blocks.forget();
@@ -768,11 +777,7 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
         }
         Err(fault) => {
             // Read before the stop, so that a stopped job adds no line.
-            let found = progress
-                .found
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
+            let found = progress.told().findings.clone();
             let is_out_of_time = fault == RecvTimeoutError::Timeout && !booking::has_waited();
             booking::stop_tools(|| worker.is_finished());
             let run = progress.run.lock().unwrap_or_else(PoisonError::into_inner);
@@ -781,7 +786,7 @@ fn turn_end(event: Event, has_helper: bool, check: Check) -> Option<Reply> {
             }
             let what = match fault {
                 RecvTimeoutError::Timeout => {
-                    format!("did not finish in {} seconds", LIMIT.as_secs())
+                    format!("did not finish in {} seconds", limit.as_secs())
                 }
                 RecvTimeoutError::Disconnected => "ended with a fault of its own".into(),
             };

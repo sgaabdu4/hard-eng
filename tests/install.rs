@@ -2276,7 +2276,7 @@ fn install_writes_the_hooks_of_antigravity_in_its_own_form() -> Tested {
     support::write(&root, ANTIGRAVITY, &format!("{{\n{theirs}\n}}\n"))?;
     installed(&root)?;
     assert_eq!(read(&root, ANTIGRAVITY)?, both);
-    let older = both.replace("\"timeout\": 20", "\"timeout\": 600");
+    let older = both.replace("\"timeout\": 40", "\"timeout\": 600");
     let older = older.replace("\"run_command\",\n", "\"*\",\n");
     assert_ne!(older, both);
     support::write(&root, ANTIGRAVITY, &older)?;
@@ -2312,14 +2312,14 @@ fn a_wrapper_or_another_place_in_the_file_of_antigravity_leaves_no_second_hook()
         assert_eq!(guard.is_none(), is_wrapped, "{matcher}: {now}");
         assert_eq!(now.pointer("/hard-eng/SessionStart"), None, "{now}");
         assert_eq!(now["mine"]["Stop"], serde_json::json!([mine]), "{now}");
-        assert_eq!(now["hard-eng"]["Stop"][0]["timeout"], 20, "{now}");
+        assert_eq!(now["hard-eng"]["Stop"][0]["timeout"], 40, "{now}");
         assert_eq!(now["mine"]["PreToolUse"], text["mine"]["PreToolUse"]);
         assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
     }
     let mut off = serde_json::json!({ "mine": { "enabled": false, "Stop": [wrapped] } });
     support::write(&root, ANTIGRAVITY, &off.to_string())?;
     installed(&root)?;
-    assert_eq!(read_back()?["hard-eng"]["Stop"][0]["timeout"], 20);
+    assert_eq!(read_back()?["hard-eng"]["Stop"][0]["timeout"], 40);
     off["mine"]["enabled"] = true.into();
     support::write(&root, ANTIGRAVITY, &off.to_string())?;
     installed(&root)?;

@@ -1080,8 +1080,16 @@ pub fn describe(job: &Job) -> Vec<String> {
     }
 }
 
-/// The findings of the jobs that have ended, for a caller that can stop a run.
-pub(crate) type Found = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+/// What a run has told so far, for a caller that can stop it.
+#[derive(Default)]
+pub struct Told {
+    /// The findings of the jobs that have ended.
+    pub(crate) findings: Vec<String>,
+    /// The run owes a job of Dart.
+    pub(crate) has_dart: bool,
+}
+
+pub(crate) type Found = std::sync::Arc<std::sync::Mutex<Told>>;
 
 /// The record of a job in the folder of a tree, or none when no run wrote one.
 pub(crate) fn read_record(dir: &Path, name: &str) -> Option<Result<Record, String>> {
@@ -1126,11 +1134,16 @@ impl RunLedger {
     /// Forgets a run whose answers count for nothing, before the same run starts again.
     pub(crate) fn begin_again(&mut self) {
         let found = std::mem::take(&mut self.found);
-        found.lock().unwrap_or_else(PoisonError::into_inner).clear();
+        let mut told = found.lock().unwrap_or_else(PoisonError::into_inner);
+        told.findings.clear();
+        drop(told);
         *self = Self::telling(found);
     }
 
     pub(crate) fn plan(&mut self, base: &str, expected: Vec<crate::jobs::Expected>) {
+        let mut told = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        told.has_dart = expected.iter().any(|item| crate::jobs::is_dart(&item.job));
+        drop(told);
         self.base = base.into();
         self.expected = expected;
     }
@@ -1153,7 +1166,8 @@ impl RunLedger {
         if *outcome != Outcome::Pass {
             self.failed.insert(name);
         }
-        let mut found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut told = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = &mut told.findings;
         match outcome {
             Outcome::Pass => {}
             Outcome::Invalid(why) => {
@@ -1163,7 +1177,7 @@ impl RunLedger {
                 found.extend(locations.iter().map(|place| finding_line(name, place)));
             }
         }
-        drop(found);
+        drop(told);
         self.outcomes.push((name, outcome.clone()));
     }
 
@@ -1184,6 +1198,7 @@ impl RunLedger {
             self.found
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
+                .findings
                 .clone(),
         );
         lines.push(self.stopped_line(options));
