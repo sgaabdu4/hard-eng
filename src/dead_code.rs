@@ -15,7 +15,7 @@ use crate::own_format::Split;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
 use crate::store::{Lookup, Store};
 use crate::supply::{self, Answer};
-use crate::tools::sha256_hex;
+use crate::tools::{Proof, sha256_hex};
 use crate::tsc;
 use crate::work::{CheckError, Job, TempFolder, has_modules_folder, identity, io};
 use serde_json::{Value, json};
@@ -78,6 +78,7 @@ pub(crate) struct Run {
     pub(crate) listed: BTreeSet<String>,
     pub(crate) base_files: Vec<String>,
     pub(crate) store: Option<Store>,
+    pub(crate) proof: Proof,
     /// The key of the record, when it can be named.
     pub(crate) key: Option<String>,
     /// The digest of what is installed, for Dart only what stands outside the repository.
@@ -154,7 +155,7 @@ fn stored(run: &Run) -> Result<Option<Answer>, CheckError> {
 
 fn run(run: &Run) -> Result<Answer, CheckError> {
     let (name, tool) = (run.language.job(), run.language.tool());
-    let program = match supply::program(tool) {
+    let program = match supply::program_by(tool, run.proof) {
         Ok(program) => program,
         Err(said) => {
             return Ok(Answer::Owed {

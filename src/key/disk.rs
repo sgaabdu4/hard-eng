@@ -326,15 +326,27 @@ impl Disk {
             return Ok(old.digest);
         }
         current.digest = hash()?;
+        let mut is_steady = true;
         for ((_, file), entry) in files.iter().zip(&current.entries) {
-            if Some(stat(file)?) != entry.stat {
+            let now = stat(file)?;
+            if Some(&now) == entry.stat.as_ref() {
+                continue;
+            }
+            is_steady = false;
+            if !entry
+                .stat
+                .as_ref()
+                .is_some_and(|old| now.is_linked_copy_of(old))
+            {
                 return Err(ToolsError::Io(format!(
                     "{} changed while reading",
                     entry.path
                 )));
             }
         }
-        current.save(&path);
+        if is_steady {
+            current.save(&path);
+        }
         Ok(current.digest)
     }
 
@@ -1147,6 +1159,29 @@ mod tests {
             super::Disk::pin(root, &store, &files, || crate::tools::content_hash(root))?,
             crate::tools::content_hash(root)?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn pin_answers_but_keeps_nothing_when_a_file_gets_a_second_name_during_hashing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = crate::work::TempFolder::create("pin-link")?;
+        let sdk = folder.path().join("install");
+        fs::create_dir(&sdk)?;
+        let root = sdk.as_path();
+        let store = super::Store::new(folder.path().join("store"));
+        let file = root.join("sdk");
+        fs::write(&file, "bytes")?;
+        let files = [("sdk".to_owned(), file.clone())];
+        let digest = super::Disk::pin(root, &store, &files, || {
+            let hash = crate::tools::content_hash(root)?;
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            fs::hard_link(&file, folder.path().join("second"))
+                .map_err(|e| crate::tools::ToolsError::Io(e.to_string()))?;
+            Ok(hash)
+        })?;
+        assert_eq!(digest, crate::tools::content_hash(root)?);
+        assert!(!store.stats(root).with_extension("pin").exists());
         Ok(())
     }
 

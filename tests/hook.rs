@@ -273,6 +273,72 @@ fn a_failure_of_another_kind_on_the_same_tree_blocks_once_more() -> Tested {
 }
 
 #[test]
+fn a_turn_end_reads_a_tool_again_only_when_a_file_of_it_changed() -> Tested {
+    let repo = workspace("hook-tool-read")?;
+    write(&repo.root, "build.sh", "#!/bin/sh\necho one\n")?;
+    let tools = repo.xdg.join("hard-eng/tools");
+    let linked = tools.join("shellcheck");
+    fs::rename(&linked, tools.join("away"))?;
+    copy_tree(&tools.join("away"), &linked)?;
+    fs::remove_dir_all(tools.join("away"))?;
+    let version = fs::read_dir(&linked)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.is_dir())
+        .ok_or("no version of the tool")?;
+    let place = hard_eng::tools::sha256_hex(version.as_os_str().as_encoded_bytes());
+    let reading = repo.xdg.join(format!("hard-eng/install-stat/{place}.pin"));
+    std::thread::sleep(Duration::from_secs(3));
+
+    let session = Session::new(Client::Claude, &repo.root, &repo.xdg);
+    repo.run("check")?;
+    assert!(!reading.exists(), "a check by hand reads every byte");
+    write(&repo.root, "build.sh", "#!/bin/sh\necho two\n")?;
+    session.turn_end()?;
+    let first = fs::read(&reading)?;
+    std::thread::sleep(Duration::from_secs(1));
+    write(&repo.root, "build.sh", "#!/bin/sh\necho three\n")?;
+    session.turn_end()?;
+    assert_eq!(fs::read(&reading)?, first, "the tool was read again");
+
+    let program = fs::read_dir(&version)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .find(|path| path.is_file())
+        .ok_or("no program")?;
+    let times = fs::metadata(&program)?.modified()?;
+    let mut bytes = fs::read(&program)?;
+    *bytes.last_mut().ok_or("empty")? ^= 1;
+    fs::write(&program, bytes)?;
+    fs::File::options()
+        .write(true)
+        .open(&program)?
+        .set_modified(times)?;
+    write(&repo.root, "build.sh", "#!/bin/sh\necho four\n")?;
+    let reason = session.blocked()?;
+    assert!(
+        reason.contains("the installed files of shellcheck")
+            && reason.contains("do not match tools.lock.json"),
+        "{reason}"
+    );
+    Ok(())
+}
+
+fn copy_tree(from: &Path, to: &Path) -> Tested {
+    fs::create_dir_all(to)?;
+    for entry in fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_tree(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), &target)?;
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn each_session_is_blocked_for_itself() -> Tested {
     let (root, data) = plain("hook-sessions")?;
     for client in CLIENTS {
