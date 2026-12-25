@@ -2778,20 +2778,22 @@ fn the_lines_of_check_verify_and_format_hold_in_python_and_dart_projects() -> Te
             assert!(line.contains(language), "{command}: {line}");
         }
     }
-    // The parts that the guide leaves out for a language have no job there, also when its packages change.
-    assert!(guide.contains("but no packages of Python and Dart and no dead code of Python."));
+    // The part that the guide leaves out for a language has no job there, also when its packages change.
+    assert!(guide.contains("JavaScript, TypeScript, Python, Dart, but no dead code of Python."));
     for (kind, lock, excepted) in [
         (
             &python,
             "uv.lock",
-            &[jobs::PACKAGES, jobs::DEAD_CODE, jobs::DART_DEAD_CODE][..],
+            &[jobs::DEAD_CODE, jobs::DART_DEAD_CODE][..],
         ),
-        (&dart, "pubspec.lock", &[jobs::PACKAGES]),
+        (&dart, "pubspec.lock", &[]),
     ] {
         support::write(&kind.root, lock, "version = 1\n")?;
         let out = run_line(kind, "jobs")?;
         let said: Value = serde_json::from_slice(&out.stdout)?;
         let listed = said["jobs"].as_array().ok_or("no jobs")?;
+        let has_packages = listed.iter().any(|job| job["job"] == *jobs::PACKAGES);
+        assert!(has_packages, "{lock}: {listed:?}");
         for job in excepted {
             assert!(
                 listed.iter().all(|other| other["job"] != **job),
