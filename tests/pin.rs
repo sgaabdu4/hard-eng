@@ -1110,3 +1110,46 @@ fn the_flutter_step_takes_only_a_listed_archive_with_its_checksum() -> Tested {
     assert!(told.contains("FAILED"), "{told}");
     Ok(())
 }
+
+#[test]
+fn each_prepare_step_gets_the_repository_variables_that_the_project_names() -> Tested {
+    let project = Project::new("pin-variables")?;
+    let prepare = ", \"prepare\": [\"bun run one\", \"bun run two\"]";
+    let named = format!("{prepare}, \"prepare_variables\": [\"API_URL\", \"KEY_2\"]");
+    write(&project.root, "hard-eng.json", &settings(&named))?;
+    project.installed()?;
+    let written: Value = yaml_serde::from_str(&project.read(WORKFLOW)?)?;
+    let wanted = serde_json::json!({
+        "API_URL": "${{ vars.API_URL }}",
+        "KEY_2": "${{ vars.KEY_2 }}",
+    });
+    for job in ["stage", "check", "verify"] {
+        let steps = written.pointer(&format!("/jobs/{job}/steps"));
+        let steps = steps.and_then(Value::as_array).ok_or("no steps")?;
+        let named = |step: &&Value| step["name"] == "Prepare the project";
+        let prepared: Vec<&Value> = steps.iter().filter(named).collect();
+        assert_eq!(prepared.len(), 2, "{job}");
+        for step in &prepared {
+            assert_eq!(step["env"], wanted, "{job}");
+        }
+        let text = serde_json::to_string(steps)?;
+        assert_eq!(text.matches("vars.API_URL").count(), 2, "{job}: {text}");
+    }
+    for (names, why) in [
+        ("\"api\"", "prepare_variables holds \"api\""),
+        ("\"2_KEY\"", "prepare_variables holds \"2_KEY\""),
+        ("\"A-B\"", "prepare_variables holds \"A-B\""),
+        ("\"\"", "prepare_variables holds \"\""),
+        ("\"GITHUB_SHA\"", "prepare_variables holds \"GITHUB_SHA\""),
+        ("\"RUNNER_OS\"", "prepare_variables holds \"RUNNER_OS\""),
+        ("\"A\", \"A\"", "prepare_variables holds \"A\""),
+    ] {
+        let more = format!("{prepare}, \"prepare_variables\": [{names}]");
+        write(&project.root, "hard-eng.json", &settings(&more))?;
+        project.refused(why)?;
+    }
+    let alone = ", \"prepare_variables\": [\"API_URL\"]";
+    write(&project.root, "hard-eng.json", &settings(alone))?;
+    project.refused("prepare_variables needs commands in prepare")?;
+    Ok(())
+}
