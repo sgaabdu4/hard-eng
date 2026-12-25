@@ -443,6 +443,7 @@ fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
         (jobs::DART_COVERED, Some(jobs::DART_TEST)),
         (jobs::DESIGN, None),
         (jobs::SCREENS, None),
+        (jobs::APPLE, None),
     ];
     assert_eq!(
         names,
