@@ -1045,6 +1045,10 @@ fn the_measure_time_grows_in_line_with_the_page() -> Fine {
     let origin = app(vec![("/small", boxes(200)), ("/large", boxes(800))])?;
     let script = include_str!("../src/screen_page.js")
         .replace("LAYOUT", include_str!("../src/screen_layout.js").trim_end())
+        .replace(
+            "MORE_RULES",
+            include_str!("../src/screen_boxes.js").trim_end(),
+        )
         .replace("IS_LISTED", "false")
         .replace("TARGETS", "null");
     let timed = format!(
