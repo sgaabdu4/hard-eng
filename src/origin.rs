@@ -24,6 +24,19 @@ pub fn is_request(get: impl Fn(&str) -> Option<String>) -> bool {
             && !holds("CI_MERGE_REQUEST_EVENT_TYPE", "merge_train")
 }
 
+/// The branch that a run of the host for a request judges.
+pub(crate) fn request_branch(get: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let holds = |name: &str| get(name).as_deref() == Some("true");
+    let name = if holds("GITHUB_ACTIONS") {
+        "GITHUB_HEAD_REF"
+    } else if holds("GITLAB_CI") {
+        "CI_MERGE_REQUEST_SOURCE_BRANCH_NAME"
+    } else {
+        return None;
+    };
+    get(name).filter(|name| !name.is_empty())
+}
+
 pub fn current() -> Result<Writer, CheckError> {
     from_lookup(|name| match std::env::var(name) {
         Ok(value) => Ok(Some(value)),

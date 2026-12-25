@@ -36,11 +36,18 @@ const NO_TYPES: &str =
 const NONE_LEFT: &str = "No old finding is left";
 const VERSION_ONLY: &str = "version-only";
 const SMALL: &str = "small";
+const HOTFIX: &str = "hotfix";
+/// The begin of the name of a branch that repairs the live version. The host lets it into the
+/// branch of a release.
+const HOTFIX_BRANCH: &str = "hotfix/";
+/// More than this is no urgent repair.
+const HOTFIX_FILES: usize = 6;
+const HOTFIX_LINES: usize = 200;
 const KINDS: [(&str, Kind); 4] = [
     ("ordinary", Kind::Ordinary),
     (SMALL, Kind::Small),
     (VERSION_ONLY, Kind::VersionOnly),
-    ("hotfix", Kind::Hotfix),
+    (HOTFIX, Kind::Hotfix),
 ];
 
 enum Act {
@@ -185,6 +192,12 @@ impl Asked {
             lines.push(format!("the kind is {SMALL}, because this is {why}"));
             return Ok((SMALL, Kind::Small));
         }
+        if let Some((is_hotfix, line)) = hotfix(root, &edits)?.filter(|_| is_asked) {
+            lines.push(line);
+            if is_hotfix {
+                return Ok((HOTFIX, Kind::Hotfix));
+            }
+        }
         let Answer::Yes(moves) = version_only::between(root, edits, base, tree)? else {
             return Ok(("ordinary", Kind::Ordinary));
         };
@@ -217,6 +230,32 @@ impl Asked {
     fn base_flag(&self) -> String {
         format!(" --base {}", shell_word(Path::new(&self.base)))
     }
+}
+
+/// If a branch named `hotfix/...` is small enough to be one, and the line that says so. Its size
+/// must not grow by the repair of old findings, so the next request owes them.
+fn hotfix(root: &Path, edits: &[git::Edit]) -> Result<Option<(bool, String)>, CheckError> {
+    let named = crate::origin::request_branch(|name| std::env::var(name).ok());
+    let branch = named.map_or_else(|| git::branch(root), |named| Ok(Some(named)))?;
+    let Some(branch) = branch.filter(|name| name.starts_with(HOTFIX_BRANCH)) else {
+        return Ok(None);
+    };
+    let lines = edits.iter().filter_map(|edit| edit.lines);
+    let lines: usize = lines.map(|(added, removed)| added + removed).sum();
+    let files = edits.len();
+    let size = format!("{files} files, {lines} lines");
+    let branch = crate::plain::one_line(&branch);
+    let is_hotfix = files <= HOTFIX_FILES && lines <= HOTFIX_LINES;
+    let line = if is_hotfix {
+        format!(
+            "the kind is {HOTFIX}, because the branch is {branch} and the change is small enough for one ({size})"
+        )
+    } else {
+        format!(
+            "the branch is {branch}, but a {HOTFIX} has at most {HOTFIX_FILES} files and {HOTFIX_LINES} lines, and this change has {size}. So it owes as each other request"
+        )
+    };
+    Ok(Some((is_hotfix, line)))
 }
 
 fn asked_kind_owes(root: &Path, asked: &Asked, base: &str, tree: &str) -> Result<bool, CheckError> {
