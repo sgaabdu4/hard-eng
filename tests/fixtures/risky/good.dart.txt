@@ -1,0 +1,20 @@
+import 'dart:io';
+
+// client.badCertificateCallback = (cert, host, port) => true;
+const words = 'runInShell: true';
+
+Future<void> open(HttpClient client, String pin, String name) async {
+  client.badCertificateCallback = null;
+  client.badCertificateCallback = (cert, host, port) => false;
+  client.badCertificateCallback = (cert, host, port) => cert.pem == pin;
+  client.badCertificateCallback = (cert, host, port) {
+    if (cert.pem == pin) {
+      return true;
+    }
+    return false;
+  };
+  await SecureSocket.connect('shop.example', 443, onBadCertificate: (cert) => cert.pem == pin);
+  await Process.run('ls', [name]);
+  await Process.run('ls', [name], runInShell: false);
+  await Process.run('flutter', ['test'], runInShell: Platform.isWindows);
+}
