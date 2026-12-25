@@ -1026,6 +1026,7 @@ fn an_id_or_a_hash_under_the_name_of_an_id_is_no_finding() -> Result<(), Box<dyn
             short,
         ),
         ("go.sum", "cloud.google.com/go/auth v0.9.3 h1:", base64),
+        ("go.work.sum", "cloud.google.com/go/auth v0.9.3 h1:", base64),
         (
             "go.sum",
             "cloud.google.com/go/auth v0.9.3 ",
@@ -1117,7 +1118,6 @@ fn the_key_in_the_settings_file_of_firebase_is_no_finding() -> Result<(), Box<dy
         "android/app/google-services.json",
         "ios/App/GoogleService-Info.plist",
         "lib/firebase_options.dart",
-        "public/firebase-messaging-sw.js",
     ] {
         assert!(!is_found(path, rule)?, "{path}");
         assert!(is_found(path, PAT)?, "{path}");
@@ -1126,8 +1126,75 @@ fn the_key_in_the_settings_file_of_firebase_is_no_finding() -> Result<(), Box<dy
         "src/maps.ts",
         "my-google-services.json",
         "google-services.json/a.ts",
+        "public/firebase-messaging-sw.js",
     ] {
         assert!(is_found(path, rule)?, "{path}");
+    }
+    Ok(())
+}
+
+/// No build fills in this file, so the settings of the app stand in it. A person writes it, so
+/// another key of Google can stand there too.
+#[test]
+fn only_the_key_of_the_app_passes_in_the_worker_for_push_messages() -> Result<(), Box<dyn Error>> {
+    let project = Project::new("secrets-firebase-worker")?;
+    let rule = "betterleaks.gcp-api-key";
+    let key = ["AI", "zaq7Rt2LmXv9Zk4BnWc8aZ9x7Qf3Hs6DgY1e5Xu"].concat();
+    let is_found = |path: &str, front: &str, behind: &str| -> Result<bool, Box<dyn Error>> {
+        let source = format!("{front}{key}{behind}\n");
+        let line = front.split('\n').count();
+        let column = front.rsplit('\n').next().map_or(0, str::len) + 1;
+        fs::create_dir_all(project.root.join("public"))?;
+        project.write(path, source.as_bytes())?;
+        let number = u32::try_from(line)?;
+        let mut report: Value = serde_json::from_str(&answer(
+            &[("./n/0", number + 1)],
+            &[copy_size(source.as_bytes())],
+            1,
+        ))?;
+        let result = &mut report["runs"][0]["results"][0];
+        result["ruleId"] = rule.into();
+        let region = &mut result["locations"][0]["physicalLocation"]["region"];
+        region["startColumn"] = column.into();
+        region["endColumn"] = (column + key.len()).into();
+        project.answer("report.json", &report.to_string())?;
+        project.answer("report.exit", "200")?;
+        Ok(project.scan(&added(&[(path, number)], &[])) != Outcome::Pass)
+    };
+    let worker = "public/firebase-messaging-sw.js";
+    let start = "firebase.initializeApp({\n  apiKey: \"";
+    let end = "\",\n  projectId: \"demo\",\n  messagingSenderId: \"1\",\n});";
+    assert!(!is_found(worker, start, end)?);
+    assert!(!is_found(
+        worker,
+        "const app = { \"apiKey\": '",
+        "', messagingSenderId: '1', appId: '1' }"
+    )?);
+    for (path, front, behind) in [
+        ("public/sw.js", start, end),
+        (worker, "const mapsKey = \"", "\";"),
+        (
+            worker,
+            "const a = { apiKey: \"",
+            "\" };\nconst b = { projectId: \"a\", messagingSenderId: \"1\" };",
+        ),
+        (
+            worker,
+            "const a = { geminiKey: \"",
+            "\", projectId: \"a\", messagingSenderId: \"1\" };",
+        ),
+        (
+            worker,
+            "const a = { myapiKey: \"",
+            "\", projectId: \"a\", messagingSenderId: \"1\" };",
+        ),
+        (
+            worker,
+            "const a = { apiKey: \"",
+            "\", messagingSenderId: \"1\" };",
+        ),
+    ] {
+        assert!(is_found(path, front, behind)?, "{path} {front} {behind}");
     }
     Ok(())
 }
@@ -1136,11 +1203,11 @@ fn the_key_in_the_settings_file_of_firebase_is_no_finding() -> Result<(), Box<dy
 fn a_key_in_the_name_of_a_file_or_folder_is_found() -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-name")?;
     let key = planted();
-    let path = format!("ops/{key}/SG.{key}.txt");
+    let path = format!("ops/{key}/SG.{key}.tar.gz");
     fs::create_dir_all(project.root.join(&path).parent().ok_or("no folder")?)?;
     project.write(&path, b"a\n")?;
     // Some rules want a line end behind the key, and a key can hold a dot.
-    let name = format!("SG.{key}\nSG.{key}.txt\n{key}\n{path}\n");
+    let name = format!("SG.{key}\nSG.{key}.tar\nSG.{key}.tar.gz\n{key}\n{path}\n");
     let sizes = [copy_size(b"a\n"), copy_size(name.as_bytes())];
     project.answer("report.json", &answer(&[("./n/1", 2)], &sizes, 1))?;
     project.answer("report.exit", "200")?;
