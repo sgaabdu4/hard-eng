@@ -186,7 +186,10 @@ export async function j(req: any, res: any) { await axios({ url: "/x", baseURL: 
 export async function k(req: any, res: any) { const u = req.query.u; if (u.startsWith("http")) await fetch(u) } // request-in-address
 export async function l(req: any, res: any) { const u = req.query.u; if (!/^https/.test(u)) return; await fetch(u) } // request-in-address
 export async function m(req: any, res: any) { const u = req.query.u; log(u); await fetch(u) } // request-in-address
-export async function n(req: any, res: any) { let u = ""; u += req.query.u; await fetch(u) }
+export async function n(req: any, res: any) { let u = ""; u += req.query.u; await fetch(u) } // request-in-address
+export async function n2(req: any, res: any) { const scheme = "https://"; await fetch(`${scheme}${req.query.host}/x`) } // request-in-address
+export async function n3(req: any, res: any) { const root = "https://a.com"; await fetch(`${root}/${req.query.host}/x`) }
+export async function n4(req: any, res: any) { let u = "https://a.com/"; u += req.query.u; await fetch(u) }
 export async function o(req: any, res: any) { const u = req.query.u; if (!/^https:\/\/cdn\.example\.com\//.test(u)) return; await fetch(req.query.other) } // request-in-address
 export async function p(req: any, res: any) { await fetch(`https://${req.query.a}:${PORT}/x`) } // request-in-address
 export async function p2(req: any, res: any) { const id = req.query.a; const u = `${id}`; await fetch(u) } // request-in-address
