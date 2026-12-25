@@ -947,7 +947,9 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `check` cannot know a hotfix. One that is not small owes a tenth as each other request does.
 - Old findings of `js-lint` are looked up under the same path, or under the old one for a file that is only renamed. In a file that is renamed and changed each finding stops the change. A fault that the change moves to another file, or whose line it edits, is a finding of the change. So is one whose words change, such as another name in it.
 - When a block of equal lines goes and another one beside it changes, it is not always known which one is left. Then an old finding in it can stop the change. A function that goes while one with the same lines and another name comes counts as the same one, so its finding stays old.
-- `js-format` and `js-types` still judge a changed file and its package whole, so an old fault there stops the change.
+- `js-types` still judges the package of a changed file whole, so an old fault there stops the change.
+- In a file with no standard format on the base commit, a line that was wrong there and that the change gives a second reason, such as a deeper indent, stays old. The lines of the change around it are judged.
+- When a moved block with no name has equal ones beside it, or one more equal block comes, it is not always known which one is old. Then the old findings in it can stop the change.
 - Nothing stops a person who edits `hard-eng.old.json` in a commit of the base branch. `old --base` compares the present file only with that of the base commit.
 - Two branches from one base commit that both run `old count` write the same number, and Git joins them with no conflict. Two requests then count as one. Nothing is refused after the merge.
 - A push to the base branch with no request, and a run that a person starts by hand, are never asked.
@@ -1004,7 +1006,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - The new type settings can show type errors in old code. They stay for a person or an agent to repair, and they stop the first change in that package.
 - A file that a tool wrote stays judged when the base holds it without a known header or name. This also hits a tool that begins to write its header in a new version. Remove the file in one merged change and let the tool write it in the next one.
 - A tool's header on a new file is believed, also when a person wrote it. The file is then named, but nothing judges its format, its lint and its rules. So an old body that moves to such a new file while the old path stays, for example with `export * from`, leaves these checks.
-- Findings of the lint and of the rules in old code are not repaired. `check` counts those of the rules as old. A lint finding stops the first change of its file until the base commit has a `hard-eng.old.json`.
+- Findings of the lint and of the rules in old code are not repaired. `check` counts those of the rules as old. Those of the lint are old too on each line that a change leaves as it is.
 - The format tool also rewrites CSS, GraphQL, HTML and Markdown inside tagged templates, such as `css` or `html` before a backtick. This changes the text that the program holds at run time. `setup` writes it like each other format, so read the diff of those templates.
 - Setup writes the files only when each new text is known, and a commit follows at once. When a write, the commit or a hook fails, or a signal stops the run, each file gets its old text back. A file that someone changes in that time keeps the change and is named. Only a kill that no program can catch leaves changed files with no commit.
 - A file that the format tool cannot read, for example one with a syntax error, stays as it is and is named. The other files still get their commit, and the exit code is 1.

@@ -221,9 +221,14 @@ fn a_real_change_in_a_reformatted_file_counts_line_by_line() -> Fine {
     assert_eq!(places(&said, "switch-offs-added"), switched, "{said}");
     assert_eq!(places(&said, "own-rules"), [again], "{said}");
     assert_eq!(places(&said, "secrets"), [other], "{said}");
-    // The file has a change of its own, so the lint judges all of it.
-    let lint = places(&said, "js-lint");
-    assert!(lint.contains(&place(&repo, OLD, "if (b == 1)")?), "{said}");
+    // The file has a change of its own, so the lint judges all of it and names the old finding.
+    assert_eq!(places(&said, "js-lint"), [""; 0], "{said}");
+    let line = holding(&repo, OLD, "if (b == 1)")?;
+    assert!(said.contains("js-lint: 1 old finding on lines"), "{said}");
+    assert!(
+        line.iter().all(|line| said.contains(line.as_str())),
+        "{said}"
+    );
     assert!(!said.contains("no change but the format"), "{said}");
 
     let (passed, said) = run(&repo, "verify")?;
@@ -367,9 +372,10 @@ export const gap = `a  b`
     setup(&repo)?;
     assert!(passes(&repo, "check")?.contains(LEFT_OUT));
     repo.edit(OLD, |text| text.replace("`a  b`", "`a   b`"))?;
-    let (passed, said) = run(&repo, "check")?;
-    assert!(!passed, "{said}");
+    let said = passes(&repo, "check")?;
+    assert!(!said.contains(LEFT_OUT), "{said}");
     let loose = place(&repo, OLD, "a == 1")?;
-    assert_eq!(places(&said, "js-lint"), [loose], "{said}");
+    assert!(said.contains("js-lint: 1 old finding on lines"), "{said}");
+    assert!(said.contains(&loose), "{said}");
     Ok(())
 }
