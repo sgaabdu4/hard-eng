@@ -4,13 +4,15 @@ use flate2::Compression;
 use flate2::write::GzEncoder;
 use hard_eng::git::{Added, AddedLine};
 use hard_eng::report::{Location, Outcome};
-use hard_eng::secrets::{File, TIME_LIMIT, rules_hash, scan};
+use hard_eng::rule_cache;
+use hard_eng::secrets::{File, TIME_LIMIT, compile_rules, rules_folder, rules_hash, scan};
 use hard_eng::tools::sha256_hex;
 use scratch::scratch;
 use serde_json::{Value, json};
 use std::error::Error;
 use std::fs;
 use std::io::{Cursor, Write};
+use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use zip::ZipWriter;
@@ -1014,6 +1016,29 @@ fn an_id_or_a_hash_under_the_name_of_an_id_is_no_finding() -> Result<(), Box<dyn
             assert!(!is_found(code, front, value)?, "{front} {value}");
         }
     }
+    // A tool writes these lines again, with the name of a package and the hash of its files.
+    let base64 = "q7Rt2LmXv9Zk4BnWc8+aZ9x7Qf3Hs6DgY1/e5XuMpJ0=";
+    let sums = [
+        ("ios/Podfile.lock", "  FirebaseAuth: ", hash),
+        (
+            "functions/deno.lock",
+            "https://deno.land/x/djwt@v3.0.2/auth.ts: ",
+            short,
+        ),
+        ("go.sum", "cloud.google.com/go/auth v0.9.3 h1:", base64),
+        (
+            "go.sum",
+            "cloud.google.com/go/auth v0.9.3 ",
+            &format!("h1:{base64}"),
+        ),
+    ];
+    for (path, front, value) in sums {
+        fs::create_dir_all(project.root.join(path).parent().ok_or("no folder")?)?;
+        assert!(!is_found(path, front, value)?, "{path}");
+        assert!(is_found("conf.yml", front, value)?, "{path}");
+        assert!(is_found(path, front, "q7Rt2LmXv9Zk4BnWc8")?, "{path}");
+        assert!(is_found(path, front, &format!("{base64}{hash}"))?, "{path}");
+    }
     // The public half of a web push key is a point: 65 bytes, the first is 4. Each visitor gets it.
     let public = format!("BB1O9l62{}Vrz8JtA", "aZ9_-x7Q".repeat(9));
     let private = "7KKsbnv8Ct0uxADAa6mvCJkUrsZWfkY4TiOFM2Wm4G0";
@@ -1079,6 +1104,7 @@ fn the_key_in_the_settings_file_of_firebase_is_no_finding() -> Result<(), Box<dy
         "android/app/google-services.json",
         "ios/App/GoogleService-Info.plist",
         "lib/firebase_options.dart",
+        "public/firebase-messaging-sw.js",
     ] {
         assert!(!is_found(path, rule)?, "{path}");
         assert!(is_found(path, PAT)?, "{path}");
@@ -1096,15 +1122,19 @@ fn the_key_in_the_settings_file_of_firebase_is_no_finding() -> Result<(), Box<dy
 #[test]
 fn a_key_in_the_name_of_a_file_or_folder_is_found() -> Result<(), Box<dyn Error>> {
     let project = Project::new("secrets-name")?;
-    let path = format!("ops/{}/log.txt", planted());
+    let key = planted();
+    let path = format!("ops/{key}/SG.{key}.txt");
     fs::create_dir_all(project.root.join(&path).parent().ok_or("no folder")?)?;
     project.write(&path, b"a\n")?;
-    let sizes = [copy_size(b"a\n"), copy_size(format!("{path}\n").as_bytes())];
+    // Some rules want a line end behind the key, and a key can hold a dot.
+    let name = format!("SG.{key}\nSG.{key}.txt\n{key}\n{path}\n");
+    let sizes = [copy_size(b"a\n"), copy_size(name.as_bytes())];
     project.answer("report.json", &answer(&[("./n/1", 2)], &sizes, 1))?;
     project.answer("report.exit", "200")?;
     let outcome = project.scan(&added(&[(&path, 1)], &[]));
     let rule = format!("{PAT} in the name of the file or of a folder");
     assert_eq!(outcome, found(vec![at(&path, None, &rule)]));
+    assert_eq!(project.given("n/1")?.trim_ascii_start(), name.as_bytes());
     Ok(())
 }
 
@@ -2084,6 +2114,77 @@ fn a_scanner_that_fails_or_is_absent_is_no_pass_and_its_text_is_not_repeated()
     says(
         &project.scan(&added(&[("src/gone.ts", 1)], &[])),
         "src/gone.ts",
+    );
+    Ok(())
+}
+
+/// Compiles the rules as Kingfisher 2.23.0 does: only into a folder that is closed to others, and
+/// not below one that is open.
+const STRICT_SCANNER: &str = r#"#!/bin/bash
+[ "$1" = rules ] && { printf '[{"id":"betterleaks.generic-api-key","pattern":"key","confidence":"low","visible":true}]'; exit; }
+for arg in "$@"; do
+    case "$arg" in --rule-cache-dir=*) folder=${arg#*=} ;; esac
+done
+at=$folder
+while :; do
+    mode=$(ls -ld "$at" | cut -c 1-10)
+    case "$mode" in ?????w????|????????w?) [[ $mode = *[tT] && $at != "$folder" ]] || exit 0 ;; esac
+    [ "$at" = / ] && break
+    at=$(dirname "$at")
+done
+umask 077
+echo rules > "$folder/one.vscdb"
+"#;
+
+#[test]
+fn rules_are_compiled_and_used_also_below_a_folder_that_a_group_may_write()
+-> Result<(), Box<dyn Error>> {
+    let set = |path: &Path, mode| fs::set_permissions(path, fs::Permissions::from_mode(mode));
+    for (mode, is_direct) in [
+        (0o755, true),
+        (0o775, false),
+        (0o757, false),
+        (0o1777, true),
+    ] {
+        let root = fs::canonicalize(scratch(&format!("secrets-rule-folder-{mode:o}"))?)?;
+        let scanner = root.join("scanner");
+        fs::write(&scanner, STRICT_SCANNER)?;
+        set(&scanner, 0o755)?;
+        set(&root, 0o700)?;
+        let (data, temp) = (root.join("share/hard-eng"), root.join("temp"));
+        // The folder of this checkout can be open to a group too.
+        let is_closed = rule_cache::folder(&root.join("closed"), &root)?.ends_with("closed");
+        for folder in [&data, &temp] {
+            fs::create_dir_all(folder)?;
+        }
+        set(&temp, 0o700)?;
+        set(&root.join("share"), mode)?;
+        compile_rules(&scanner, &data)?;
+        let kept = rules_folder(&data, &scanner);
+        assert_eq!(fs::read(kept.join("one.vscdb"))?, b"rules\n", "{mode:o}");
+        let used = rule_cache::folder(&kept, &temp)?;
+        assert_eq!(used == kept, is_direct && is_closed, "{mode:o}");
+        // The second scan of one run takes the same folder.
+        assert_eq!(rule_cache::folder(&kept, &temp)?, used);
+        let rules = fs::metadata(used.join("one.vscdb"))?;
+        assert_eq!(rules.mode() & 0o777, 0o600, "{mode:o}");
+        assert_eq!(fs::metadata(&used)?.mode() & 0o022, 0, "{mode:o}");
+    }
+    Ok(())
+}
+
+#[test]
+fn rules_that_no_folder_can_hold_name_the_way_out() -> Result<(), Box<dyn Error>> {
+    let root = scratch("secrets-no-rule-folder")?;
+    let scanner = root.join("scanner");
+    fs::write(&scanner, STRICT_SCANNER.replace("echo rules >", "true"))?;
+    fs::set_permissions(&scanner, fs::Permissions::from_mode(0o755))?;
+    let Err(why) = compile_rules(&scanner, &root) else {
+        return Err("no rules, and no error".into());
+    };
+    assert!(
+        why.contains("left no compiled rules in ") && why.contains("Next step: "),
+        "{why}"
     );
     Ok(())
 }
