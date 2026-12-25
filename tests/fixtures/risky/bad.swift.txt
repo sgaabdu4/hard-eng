@@ -38,6 +38,8 @@ func sums(_ data: Data) {
 
 let apiKey = "made-up-value-of-a-key" // swift-hardcoded-secret
 let secretKey = "made-up-value-of-key-2" // swift-hardcoded-secret
+let jwtSecretKey = "my-made-up-secret-key" // swift-hardcoded-secret
+let apiKeyValue = "madeupapikeywithnodigit" // swift-hardcoded-secret
 struct Keys {
   static let accessToken = "made-up-value-of-a-token" // swift-hardcoded-secret
   private var clientSecret: String = "made-up-value-of-a-secret" // swift-hardcoded-secret
