@@ -279,7 +279,8 @@ fn a_push_with_stored_passes_does_the_work_of_its_limit_and_equal_runs_count_the
     assert_eq!(first.git.len(), second.git.len());
     let said = say(&push("git --version >/dev/null")?).unwrap_or_default();
     assert!(said.contains("--version"), "{said}");
-    let said = say(&push(BUSY)?).unwrap_or_default();
+    // Far over the limit, also on a machine that ends one such loop before the limit.
+    let said = say(&push(&BUSY.repeat(4))?).unwrap_or_default();
     assert!(said.contains("processor time"), "{said}");
     Ok(())
 }
