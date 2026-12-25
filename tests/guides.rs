@@ -176,6 +176,7 @@ fn refused_order(text: &str) -> Option<String> {
         packaged: &|_| Vec::new(),
         has: &|_, _| false,
         unmerged: &|_, _| None,
+        untried: &|_, _| None,
     };
     code(text)
         .into_iter()
