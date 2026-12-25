@@ -520,6 +520,13 @@ fn resolved_packages_that_do_not_fit_the_manifest_or_the_lock_stop_each_dart_job
     stops("Unable to satisfy.")?;
     fs::remove_file(&refused)?;
     passes()?;
+    fs::write(&refused, "Asked again.\n")?;
+    write(root, "lib/a.dart", "int a = 2;\n")?;
+    passes()?;
+    write(root, "pubspec.yaml", &format!("{manifest}  more: any\n"))?;
+    stops("Asked again.")?;
+    write(root, "pubspec.yaml", manifest)?;
+    fs::remove_file(&refused)?;
     let lock = |version: &str| {
         format!(
             "packages:\n  dep:\n    description: {{name: dep}}\n    source: hosted\n    version: \"{version}\"\n"

@@ -315,6 +315,12 @@ impl Packages {
 
     /// The plugins that the settings of the app name. The analyzer starts without them, so they are only told.
     pub(super) fn plugins(app: &Path, top: &Path) -> BTreeSet<String> {
+        let by_file = Self::plugins_by_file(app, top);
+        by_file.into_iter().flat_map(|(_, names)| names).collect()
+    }
+
+    /// The plugins that each settings file names, also through the files that it includes.
+    pub(super) fn plugins_by_file(app: &Path, top: &Path) -> Vec<(PathBuf, BTreeSet<String>)> {
         let packages = Self::read(app, top).ok();
         let above = app.ancestors().take_while(|dir| dir.starts_with(top));
         let first = above.map(|dir| dir.join(OPTIONS)).find(|path| there(path));
@@ -323,11 +329,12 @@ impl Packages {
             .into_iter()
             .filter(|file| Path::new(file).ends_with(OPTIONS) && !hidden(Path::new(file)))
             .map(|file| app.join(file));
-        let mut found = BTreeSet::new();
+        let mut by_file = Vec::new();
         for entry in first.into_iter().chain(below) {
+            let mut found = BTreeSet::new();
             let list_of = packages.as_ref().map(|packages| packages.of(&entry));
             let mut seen = BTreeSet::new();
-            let mut pending = vec![entry];
+            let mut pending = vec![entry.clone()];
             while let Some(path) = pending.pop() {
                 let Some(settings) = yaml(&path).ok().filter(|_| seen.insert(path.clone())) else {
                     continue;
@@ -343,8 +350,9 @@ impl Packages {
                     }));
                 }
             }
+            by_file.push((entry, found));
         }
-        found
+        by_file
     }
 }
 
