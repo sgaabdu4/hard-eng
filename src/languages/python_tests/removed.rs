@@ -1,6 +1,6 @@
 //! A Python test that is gone from the change and that fails against the new code. It can go when a new test runs the changed lines, or when what it calls is gone too.
 
-use super::{Python, Tests, is_own, lines_of, python, read};
+use super::{Collected, Python, Tests, is_own, lines_of, python, read};
 use crate::booking::Booking;
 use crate::git::{self, Change};
 use crate::languages::python_code::{code_of, is_code, is_test_file};
@@ -22,6 +22,7 @@ const TOLD: &str =
 const WENT: &str = "these removed tests fail against the new code, because the change took away the lines with the text that they ask for";
 /// The most tests that run alone.
 const ALONE: usize = 20;
+const HIDDEN: &str = "the change moved it to a place where pytest does not find it. Put it where it runs, for example in a class whose name starts with Test";
 /// The word of `stop` in the plug-in.
 const STOPPED: &str = "does not end";
 const UNSTARTED: &str = "these removed tests are not judged, because they do not start in a copy of the project with only the files that Git has";
@@ -58,6 +59,8 @@ struct Case {
     text: String,
     /// The rows of its list of cases.
     rows: BTreeSet<String>,
+    /// It stands below an `if` or another statement, so it can be left out.
+    is_below: bool,
     /// The modules that its file imports.
     uses: BTreeSet<String>,
 }
@@ -98,6 +101,15 @@ fn cases(file: &str, text: &str) -> Vec<Case> {
         (is_import && !FOR_TESTS.contains(&first)).then(|| module.to_owned())
     });
     let uses: BTreeSet<String> = imports.collect();
+    let root = tree.root();
+    let mut lists = BTreeMap::new();
+    for statement in root.children() {
+        if let Some(one) = statement.child(0).filter(|one| one.kind() == "assignment")
+            && let (Some(name), Some(value)) = (one.field("left"), one.field("right"))
+        {
+            lists.insert(name.text().into_owned(), value);
+        }
+    }
     let mut found = Vec::new();
     for node in tree.root().dfs() {
         let name = node.field("name").map(|name| name.text().into_owned());
@@ -121,12 +133,18 @@ fn cases(file: &str, text: &str) -> Vec<Case> {
             .filter(|one| one.kind() == "decorated_definition");
         let first = marked.unwrap_or_else(|| node.clone());
         let marks = first.children().filter(|one| one.kind() == "decorator");
-        let lists = marks.flat_map(|one| one.dfs().collect::<Vec<_>>());
-        let rows = lists
-            .filter(|one| one.kind() == "list")
+        let marks: Vec<_> = marks
+            .flat_map(|one| one.dfs().collect::<Vec<_>>())
+            .collect();
+        let named = marks.iter().filter(|one| one.kind() == "identifier");
+        let named = named.filter_map(|one| lists.get(one.text().as_ref()));
+        let named = named.flat_map(|one| one.dfs().collect::<Vec<_>>());
+        let rows = marks.iter().cloned().chain(named);
+        let rows = rows
+            .filter(|one| ["list", "tuple"].contains(&one.kind().as_ref()))
             .flat_map(|one| one.children().collect::<Vec<_>>())
             .filter(|one| one.is_named() && one.kind() != "comment")
-            .map(|one| one.text().into_owned());
+            .map(|one| plain(&one));
         let body = node.field("body").map(|body| plain(&body));
         found.push(Case {
             file: file.to_owned(),
@@ -134,6 +152,9 @@ fn cases(file: &str, text: &str) -> Vec<Case> {
             line: number(first.start_pos().line()),
             text: body.unwrap_or_default(),
             rows: rows.collect(),
+            is_below: node
+                .ancestors()
+                .any(|one| one.kind().ends_with("_statement")),
             uses: uses.clone(),
         });
     }
@@ -150,11 +171,8 @@ impl Tested {
     fn of(old: Vec<Case>, now: Vec<Case>) -> Tested {
         let same = |one: &Case, other: &Case| one.file == other.file && one.name == other.name;
         let is_new = |one: &Case| !old.iter().any(|old| same(old, one));
-        let lost_rows = |old: &Case, now: &Case| {
-            old.text == now.text
-                && old.rows.len() > now.rows.len()
-                && old.rows.is_superset(&now.rows)
-        };
+        let lost_rows =
+            |old: &Case, now: &Case| old.text == now.text && !now.rows.is_superset(&old.rows);
         // Many files have a `test_create`. One of the same name is the old one only when it is about the same code.
         let is_moved = |now: &Case, one: &Case| {
             now.text == one.text
@@ -167,7 +185,11 @@ impl Tested {
         };
         let is_known = |one: &&Case| {
             let mut old = old.iter();
-            old.any(|old| old.text == one.text && old.rows.is_superset(&one.rows))
+            // Another row in the place of two makes no new test.
+            old.any(|old| {
+                old.text == one.text
+                    && (old.rows.is_superset(&one.rows) || old.rows.len() > one.rows.len())
+            })
         };
         let written = now.iter().filter(|one| !is_known(one));
         Tested {
@@ -276,12 +298,12 @@ impl Bench<'_> {
     fn run(&self, python: Python, cases: &[Case]) -> Result<Result<Said, String>, CheckError> {
         let mut tests = Tests::new(self.root, self.dir.clone(), self.folder, python)?;
         tests.first.clone_from(&self.first);
-        let mut files: BTreeMap<&str, Vec<String>> = BTreeMap::new();
+        let mut files: BTreeMap<&str, BTreeMap<String, u32>> = BTreeMap::new();
         for case in cases {
             let inside = Path::new(&case.file).strip_prefix(self.folder).ok();
             let inside = inside.and_then(Path::to_str).unwrap_or(&case.file);
             let name = format!("{inside}::{}", case.name);
-            files.entry(&case.file).or_default().push(name);
+            files.entry(&case.file).or_default().insert(name, case.line);
         }
         let mut starts = Vec::new();
         for (at, (file, names)) in files.into_iter().enumerate() {
@@ -556,36 +578,92 @@ fn lost(loaded: &Loaded, before: &BTreeMap<String, Vec<u8>>) -> Lost {
     lost
 }
 
-/// The lines of an old test file that import a name which is gone, without that name. So only the tests that use it miss it.
-fn without_gone_imports(text: &str, lost: &Lost) -> String {
+/// The file of the project that a module name leads to.
+fn file_of<'a>(files: &BTreeSet<&'a String>, module: &str) -> Option<&'a String> {
+    let place = module.trim_start_matches('.').replace('.', "/");
+    let mut files = files.iter().copied();
+    files.find(|path| {
+        let path = path.strip_suffix(".py").unwrap_or(path);
+        let path = path.strip_suffix("/__init__").unwrap_or(path);
+        !place.is_empty()
+            && path
+                .strip_suffix(place.as_str())
+                .is_some_and(|rest| rest.is_empty() || rest.ends_with('/'))
+    })
+}
+
+/// The code of the project that a removed test can import, now and at the base.
+struct Code<'a> {
+    root: &'a Path,
+    now: BTreeSet<&'a String>,
+    old: BTreeSet<&'a String>,
+}
+
+impl Code<'_> {
+    fn has_lost(&self, module: &str) -> bool {
+        file_of(&self.now, module).is_none() && file_of(&self.old, module).is_some()
+    }
+
+    /// Another file can have lost the same word, so only the text of the module itself counts.
+    fn has_lost_name(&self, module: &str, name: &str, lost: &Lost) -> bool {
+        let is_file = |module: &str| file_of(&self.now, module);
+        if self.has_lost(module) {
+            return true;
+        }
+        if !lost.words.contains(name) || is_file(&format!("{module}.{name}")).is_some() {
+            return false;
+        }
+        let text = is_file(module).and_then(|path| text_of(self.root, path));
+        text.is_some_and(|text| !words("", &text).contains(name))
+    }
+}
+
+/// An old test file without the imports of what is gone, so only the tests that use it miss it. `cut` gets the names that the file has no more.
+fn without_gone_imports(
+    text: &str,
+    code: &Code<'_>,
+    lost: &Lost,
+    cut: &mut BTreeSet<String>,
+) -> String {
     let tree = AstGrep::new(text, SupportLang::Python);
     let mut cuts = Vec::new();
     for node in tree.root().dfs() {
-        if node.kind() != "import_from_statement" {
+        let is_from = node.kind() == "import_from_statement";
+        if !is_from && node.kind() != "import_statement" {
             continue;
         }
-        let module = node
-            .field("module_name")
-            .map(|name| name.text().into_owned());
-        let of_module = module.unwrap_or_default();
-        let is_gone = |name: &str| {
-            lost.words
-                .contains(name.split_whitespace().next().unwrap_or(name))
-        };
+        let module = node.field("module_name");
+        let module = module.map(|name| name.text().into_owned());
+        let module = module.unwrap_or_default();
         let names: Vec<String> = node
             .field_children("name")
             .map(|name| name.text().into_owned())
             .collect();
-        let kept: Vec<&String> = names.iter().filter(|name| !is_gone(name)).collect();
-        if names.is_empty() || kept.len() == names.len() {
+        let mut kept = Vec::new();
+        for name in &names {
+            let mut parts = name.split_whitespace();
+            let own = parts.next().unwrap_or(name);
+            let called = parts.nth(1).unwrap_or(own);
+            let is_gone = if is_from {
+                code.has_lost_name(&module, own, lost)
+            } else {
+                // `import a.b` also gives the name `a`, which can still be there.
+                !called.contains('.') && code.has_lost(own)
+            };
+            if is_gone {
+                cut.insert(called.to_owned());
+            } else {
+                kept.push(name.as_str());
+            }
+        }
+        if kept.len() == names.len() {
             continue;
         }
         let lines = node.text().matches('\n').count();
-        let kept: Vec<&str> = kept.into_iter().map(String::as_str).collect();
-        let new = if kept.is_empty() {
-            "pass".to_owned()
-        } else {
-            format!("from {of_module} import {}", kept.join(", "))
+        let new = match (kept.is_empty(), is_from) {
+            (true, _) => "pass".to_owned(),
+            (false, true) => format!("from {module} import {}", kept.join(", ")),
+            (false, false) => format!("import {}", kept.join(", ")),
         };
         cuts.push((node.range(), new + &"\n".repeat(lines)));
     }
@@ -598,6 +676,31 @@ fn without_gone_imports(text: &str, lost: &Lost) -> String {
     }
     found.push_str(text.get(at..).unwrap_or_default());
     found
+}
+
+/// The deleted files that no code imported but tests. A removed test runs with them, because without them it could never notice another fault.
+fn lost_helps<'a>(loaded: &Loaded, before: &'a BTreeMap<String, Vec<u8>>) -> BTreeSet<&'a String> {
+    let code = before
+        .iter()
+        .filter(|(path, _)| !is_help(path) && path.ends_with(".py"));
+    let mut imported = BTreeSet::new();
+    for (_, text) in code.clone() {
+        let tree = AstGrep::new(
+            std::str::from_utf8(text).unwrap_or_default(),
+            SupportLang::Python,
+        );
+        for node in tree.root().dfs() {
+            if ["import_statement", "import_from_statement"].contains(&node.kind().as_ref()) {
+                imported.extend(words("", &node.text()));
+            }
+        }
+    }
+    let is_one = |path: &&String| {
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let name = name.strip_suffix(".py").unwrap_or(name);
+        name != "__init__" && !imported.contains(name) && !loaded.listed.contains(*path)
+    };
+    code.map(|(path, _)| path).filter(is_one).collect()
 }
 
 /// Whether a test failed only because it names what the change took away.
@@ -669,6 +772,7 @@ fn finding(case: &Case, why: &str) -> Location {
 pub(super) fn judge(
     loaded: &Loaded,
     stay: &Tests<'_>,
+    collected: &Collected<'_>,
     is_mine: &dyn Fn(&str) -> bool,
     lease: &Booking<'_>,
 ) -> Result<Removed, CheckError> {
@@ -697,18 +801,59 @@ pub(super) fn judge(
             now.extend(cases(path, &text));
         }
     }
+    let (now, unfound): (Vec<Case>, Vec<Case>) = now
+        .into_iter()
+        .partition(|one| collected.has(&one.file, one.line, &one.name));
+    let hidden = unfound.iter().filter(|one| {
+        old.iter().any(|old| {
+            old.title() == one.title()
+                && old.text == one.text
+                && (old.name != one.name || old.is_below != one.is_below)
+        }) && !now.iter().any(|now| now.text == one.text)
+    });
+    let hidden: Vec<Location> = hidden
+        .map(|case| Location {
+            rule: Some("test-left-out".to_owned()),
+            ..finding(case, HIDDEN)
+        })
+        .collect();
+    if !hidden.is_empty() {
+        return Ok(Removed {
+            findings: hidden,
+            ..Removed::default()
+        });
+    }
     let tested = Tested::of(old, now);
     if tested.removed.is_empty() {
         return Ok(Removed::default());
     }
-    let lost = lost(loaded, &before);
+    let mut lost = lost(loaded, &before);
+    let lost_helps = lost_helps(loaded, &before);
+    let is_code = |path: &&String| path.ends_with(".py");
+    let code = Code {
+        root: &loaded.root,
+        now: loaded
+            .listed
+            .iter()
+            .chain(lost_helps.iter().copied())
+            .filter(is_code)
+            .collect(),
+        old: before.keys().filter(is_code).collect(),
+    };
+    let mut cut = BTreeSet::new();
     let mut helps: BTreeMap<String, Vec<u8>> = BTreeMap::new();
     for (path, bytes) in before.iter().filter(|(path, _)| is_help(path)) {
         let bytes = match std::str::from_utf8(bytes) {
-            Ok(text) => without_gone_imports(text, &lost).into_bytes(),
+            Ok(text) => without_gone_imports(text, &code, &lost, &mut cut).into_bytes(),
             Err(_) => bytes.clone(),
         };
         helps.insert(path.clone(), bytes);
+    }
+    lost.words.extend(cut);
+    for (path, bytes) in before.iter().filter(|(path, _)| lost_helps.contains(path)) {
+        let text = std::str::from_utf8(bytes).unwrap_or_default();
+        lost.said.extend(words(path, text));
+        helps.insert(path.clone(), bytes.clone());
     }
     let none = BTreeSet::new();
     let mut changed = place(loaded, wide, &none, helps.iter())?;
@@ -787,7 +932,8 @@ pub(super) fn judge(
     if failing.is_empty() {
         return Ok(Removed::default());
     }
-    let ran = head.lines;
+    let mut ran = head.lines;
+    ran.retain(|file, _| !lost_helps.contains(file));
     let new = if tested.written.is_empty() {
         Lines::new()
     } else {
