@@ -1186,6 +1186,7 @@ fn each_prepare_step_gets_the_repository_variables_that_the_project_names() -> T
         ("\"\"", "prepare_variables holds \"\""),
         ("\"GITHUB_SHA\"", "prepare_variables holds \"GITHUB_SHA\""),
         ("\"RUNNER_OS\"", "prepare_variables holds \"RUNNER_OS\""),
+        ("\"COMMAND\"", "prepare_variables holds \"COMMAND\""),
         ("\"A\", \"A\"", "prepare_variables holds \"A\""),
     ] {
         let more = format!("{prepare}, \"prepare_variables\": [{names}]");

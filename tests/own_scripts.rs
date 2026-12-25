@@ -5,6 +5,7 @@ use hard_eng::work::tool_command;
 use serde_json::{Map, Value, json};
 use std::error::Error;
 use std::fs;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 type Tested = Result<(), Box<dyn Error>>;
@@ -24,6 +25,16 @@ fn git(root: &Path, args: &[&str]) -> Result<String, Box<dyn Error>> {
     Ok(String::from_utf8(out.stdout)?.trim().to_owned())
 }
 
+fn scripts_of(package: &str, scripts: &[(&str, &str, &str)]) -> Map<String, Value> {
+    let up = if package == "." { ".." } else { "../../.." };
+    let own = scripts.iter().filter(|(of, ..)| *of == package);
+    own.map(|(_, script, ends)| {
+        let line = format!("echo {package} {script} >>{up}/log && exit {ends}");
+        ((*script).to_owned(), line.into())
+    })
+    .collect()
+}
+
 /// `consumer` needs `app-one`, which needs `shared`. Each script writes its name into a file beside the project.
 fn project(name: &str, scripts: &[(&str, &str, &str)]) -> Result<Repo, Box<dyn Error>> {
     let root = scratch::scratch(name)?.join("project");
@@ -32,21 +43,21 @@ fn project(name: &str, scripts: &[(&str, &str, &str)]) -> Result<Repo, Box<dyn E
         ("app-one", Some("shared")),
         ("app-two", None),
         ("consumer", Some("app-one")),
+        ("journeys", None),
     ];
-    let top = json!({"name": "top", "private": true, "workspaces": ["packages/*"]});
+    let top = scripts_of(".", scripts);
+    let top = json!({"name": "top", "private": true, "workspaces": ["packages/*"], "scripts": top});
     fs::create_dir_all(&root)?;
     fs::write(root.join("package.json"), top.to_string())?;
     for (package, needed) in needs {
-        let own = scripts.iter().filter(|(of, ..)| *of == package);
-        let own: Map<String, Value> = own
-            .map(|(_, script, ends)| {
-                let line = format!("echo {package} {script} >>../../../log && exit {ends}");
-                ((*script).to_owned(), line.into())
-            })
-            .collect();
+        let own = scripts_of(package, scripts);
         let needed = needed.map(|name| (format!("@t/{name}"), Value::from("workspace:*")));
         let needed: Map<String, Value> = needed.into_iter().collect();
-        let text = json!({"name": format!("@t/{package}"), "scripts": own, "dependencies": needed});
+        let mut text =
+            json!({"name": format!("@t/{package}"), "scripts": own, "dependencies": needed});
+        if package == "journeys" {
+            text["devDependencies"] = json!({"playwright": "1.0.0"});
+        }
         let folder = root.join("packages").join(package);
         fs::create_dir_all(&folder)?;
         fs::write(folder.join("package.json"), text.to_string())?;
@@ -62,11 +73,20 @@ fn project(name: &str, scripts: &[(&str, &str, &str)]) -> Result<Repo, Box<dyn E
 }
 
 fn scripts(repo: &Repo) -> Result<(Option<i32>, String, String), Box<dyn Error>> {
+    started(repo, false)
+}
+
+fn started(repo: &Repo, is_hosted: bool) -> Result<(Option<i32>, String, String), Box<dyn Error>> {
     let mut program = command::program()?;
-    let out = program
+    program
         .args(["scripts", "--base", &repo.base])
-        .current_dir(&repo.root)
-        .output()?;
+        .current_dir(&repo.root);
+    if is_hosted {
+        program.env("CI", "true");
+    } else {
+        program.env_remove("CI");
+    }
+    let out = program.output()?;
     let told = String::from_utf8([out.stdout, out.stderr].concat())?;
     let started = fs::read_to_string(repo.root.with_file_name("log")).unwrap_or_default();
     Ok((out.status.code(), told, started))
@@ -121,5 +141,41 @@ fn a_change_that_reaches_no_such_script_says_so() -> Tested {
     let (code, told, started) = scripts(&repo)?;
     assert_eq!((code, started.as_str()), (Some(0), ""), "{told}");
     assert!(told.contains("reaches no package with a script"), "{told}");
+    Ok(())
+}
+
+#[test]
+fn every_change_reaches_the_top_folder_and_the_journeys() -> Tested {
+    let repo = project(
+        "own-scripts-top",
+        &[
+            (".", "build", "7"),
+            ("app-one", "build", "0"),
+            ("journeys", "build", "0"),
+            ("journeys", "test:ui", "0"),
+        ],
+    )?;
+    let (code, told, started) = scripts(&repo)?;
+    assert_eq!(code, Some(1), "{told}");
+    let wanted = "app-one build\n. build\njourneys test:ui\n";
+    assert_eq!(started, wanted, "{told}");
+    assert!(
+        told.contains("the project root: build did not end well"),
+        "{told}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_hosted_run_gets_the_browsers_before_the_first_journey() -> Tested {
+    let repo = project("own-scripts-hosted", &[("journeys", "test:ui", "0")])?;
+    let bin = repo.root.join("packages/journeys/node_modules/.bin");
+    fs::create_dir_all(&bin)?;
+    let tool = bin.join("playwright");
+    fs::write(&tool, "#!/bin/sh\necho \"$@\" >>../../../log\n")?;
+    fs::set_permissions(&tool, fs::Permissions::from_mode(0o755))?;
+    let (code, told, log) = started(&repo, true)?;
+    assert_eq!(code, Some(0), "{told}");
+    assert_eq!(log, "install --with-deps\njourneys test:ui\n", "{told}");
     Ok(())
 }
