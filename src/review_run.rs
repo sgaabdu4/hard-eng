@@ -681,7 +681,7 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 ..
             } = &change;
             if is_open {
-                waits(find_first::look_before(root, asked, head))?;
+                waits(find_first::look_before(root, asked, start, head))?;
             }
             waits(find_first::unchecked(root, start, head))?;
             let own = written(&change, args)?;
@@ -927,7 +927,7 @@ fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, boo
         ),
     };
     let beside = if is_read && decided.step != Step::Clean {
-        find_first::look_beside(&change.root, &change.asked, &change.head)
+        find_first::look_beside(&change.root, &change.asked, &change.start, &change.head)
     } else {
         String::new()
     };
