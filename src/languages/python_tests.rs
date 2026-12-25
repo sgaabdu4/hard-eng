@@ -242,7 +242,14 @@ struct Python {
     is_of_machine: bool,
     brings_pytest: bool,
     /// The settings of a Django project that names no pytest.
-    django: Option<String>,
+    django: Option<Django>,
+}
+
+/// What `manage.py` of a Django project says.
+struct Django {
+    settings: String,
+    /// The folder of `manage.py`, seen from the project.
+    folder: String,
 }
 
 /// The pinned pytest and coverage with all that they start, for a project that names neither.
@@ -299,11 +306,27 @@ fn of_machine(root: &Path, folder: &str) -> Result<(PathBuf, u32), String> {
 }
 
 /// The settings that `manage.py` names.
-fn django_settings(root: &Path, folder: &str) -> Option<String> {
-    let text = text_of(root, &join(folder, "manage.py"))?;
-    let (_, rest) = text.split_once("DJANGO_SETTINGS_MODULE")?;
-    let named = rest.split(['"', '\'']).nth(2)?;
-    Some(named.to_owned())
+fn django_settings(root: &Path, folder: &str) -> Option<Django> {
+    let of = |place: &str| {
+        let text = text_of(root, &join(&join(folder, place), "manage.py"))?;
+        let (_, rest) = text.split_once("DJANGO_SETTINGS_MODULE")?;
+        Some(Django {
+            settings: rest.split(['"', '\'']).nth(2)?.to_owned(),
+            folder: place.to_owned(),
+        })
+    };
+    // `django-admin startproject shop` makes a folder for it below the list of packages.
+    let below = || {
+        let entries = fs::read_dir(root.join(folder)).into_iter().flatten();
+        let names = entries
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok());
+        let mut found = names
+            .filter(|name| !name.starts_with('.'))
+            .filter_map(|name| of(&name));
+        found.next().filter(|_| found.next().is_none())
+    };
+    of("").or_else(below)
 }
 
 fn python(root: &Path, folder: &str) -> Result<Python, String> {
@@ -513,7 +536,14 @@ impl<'a> Tests<'a> {
             command.env("COVERAGE_CORE", "sysmon");
         }
         let own = &self.python.own;
-        let paths = std::iter::once(&self.dir).chain(&self.first).chain(own);
+        let django = self.python.django.iter();
+        let django: Vec<PathBuf> = django
+            .map(|django| self.root.join(self.folder).join(&django.folder))
+            .collect();
+        let paths = std::iter::once(&self.dir)
+            .chain(&self.first)
+            .chain(&django)
+            .chain(own);
         if let Ok(paths) = std::env::join_paths(paths) {
             command.env("PYTHONPATH", paths);
         }
@@ -552,10 +582,10 @@ impl<'a> Tests<'a> {
         if !self.python.brings_pytest {
             command.env("HARD_ENG_PYTEST_PINNED", "1");
         }
-        if let Some(settings) = &self.python.django {
+        if let Some(django) = &self.python.django {
             command
-                .env("DJANGO_SETTINGS_MODULE", settings)
-                .env("HARD_ENG_DJANGO", "1");
+                .env("DJANGO_SETTINGS_MODULE", &django.settings)
+                .env("HARD_ENG_DJANGO", join(&django.folder, "manage.py"));
         }
         command
             .env(REPORT_VARIABLE, report)
