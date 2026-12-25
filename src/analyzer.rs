@@ -663,7 +663,7 @@ impl Run<'_> {
         let shown = crate::graph::shown(folder);
         let answer = translations.answer()?;
         let found = match &answer {
-            Answer::Fits { .. } | Answer::Moved => None,
+            Answer::Fits { .. } | Answer::Moved | Answer::Random => None,
             Answer::Old { first, count } => {
                 let files = match count {
                     1 => "this file does".to_owned(),
@@ -696,7 +696,13 @@ impl Run<'_> {
         Ok(Part {
             is_hit: matches!(answer, Answer::Fits { is_hit: true }),
             is_moved: matches!(answer, Answer::Moved),
-            unused: None,
+            unused: matches!(answer, Answer::Random).then(|| {
+                format!(
+                    "{}{}: the translations of {shown}, because `obfuscation` in the settings of slang has no `secret`, so each run writes other names",
+                    crate::unjudged::START,
+                    jobs::ANALYZE
+                )
+            }),
             job: Job {
                 name: jobs::ANALYZE,
                 inputs: String::new(),
@@ -756,6 +762,7 @@ impl Run<'_> {
         }
         for part in parts.iter().skip(roots.len()) {
             lines.extend(work::describe(&part.job));
+            notes.extend(part.unused.clone());
         }
         if flags(&sdk.0)?.1 {
             notes.extend(plugins(

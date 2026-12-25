@@ -16,6 +16,12 @@ pub(super) const SLANG: &str = "slang";
 const SETTINGS: [&str; 2] = ["slang.yaml", "build.yaml"];
 const PATTERN: &str = "input_file_pattern";
 const USUAL_PATTERN: &str = ".i18n.json";
+const FROM: &str = "input_directory";
+const HIDDEN_NAMES: &str = "obfuscation";
+/// The tool writes this into the first lines of its main file.
+const MARK: &str = "run: `dart run slang`";
+/// The tool does not look for texts in these folders.
+const UNREAD: [&str; 5] = ["build", ".dart_tool", ".fvm", ".flutter.git", ".symlinks"];
 /// The line that changes in each run of the tool.
 const TIME: &str = "/// Built on ";
 
@@ -32,6 +38,8 @@ pub(super) enum Answer {
         count: usize,
     },
     Unread(String),
+    /// The tool writes other names in each run, so no comparison tells anything.
+    Random,
     /// A translation file changed during the run.
     Moved,
 }
@@ -44,21 +52,34 @@ pub(super) fn packages(project: &Path) -> Result<Vec<String>, CheckError> {
     Ok(all.into_iter().filter(uses).collect())
 }
 
-fn setting<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
+fn setting<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     let map = value.as_mapping()?;
-    let own = map.get(name).and_then(Value::as_str);
+    let own = map.get(name);
     own.or_else(|| map.values().find_map(|value| setting(value, name)))
 }
 
-/// The end of the names of the translation files. The first settings file that is there counts, as for the tool.
-fn pattern(package: &Path) -> Result<String, String> {
-    let Some(name) = SETTINGS.iter().find(|name| package.join(name).is_file()) else {
-        return Ok(USUAL_PATTERN.to_owned());
-    };
-    let settings = yaml(&package.join(name)).map_err(|why| why.0)?;
-    Ok(setting(&settings, PATTERN)
-        .unwrap_or(USUAL_PATTERN)
-        .to_owned())
+struct Settings {
+    /// The end of the names of the translation files.
+    pattern: String,
+    /// A folder for the translation files is named. It can lie outside the package.
+    names_folder: bool,
+    is_random: bool,
+}
+
+/// The first settings file that is there counts, as for the tool.
+fn settings(package: &Path) -> Result<Settings, String> {
+    let name = SETTINGS.iter().find(|name| package.join(name).is_file());
+    let read = name.map(|name| yaml(&package.join(name)).map_err(|why| why.0));
+    let all = read.transpose()?.unwrap_or(Value::Null);
+    let pattern = setting(&all, PATTERN).and_then(Value::as_str);
+    let hidden = setting(&all, HIDDEN_NAMES);
+    let of = |name: &str| hidden.and_then(|one| one.as_mapping()?.get(name));
+    Ok(Settings {
+        pattern: pattern.unwrap_or(USUAL_PATTERN).to_owned(),
+        names_folder: setting(&all, FROM).is_some_and(|value| *value != Value::Null),
+        is_random: of("enabled") == Some(&Value::Bool(true))
+            && of("secret").is_none_or(|secret| *secret == Value::Null),
+    })
 }
 
 fn lasting(text: &str) -> String {
@@ -117,7 +138,10 @@ impl Translations<'_> {
     /// The settings and the translation files, from the project, because a package can read those of another folder.
     fn inputs(&self, pattern: &str) -> Result<BTreeMap<String, Vec<u8>>, CheckError> {
         let settings = SETTINGS.map(|name| crate::graph::join(self.folder, name));
-        let files = git::tree_paths(self.project, ".")?;
+        let mut files = git::tree_paths(self.project, ".")?;
+        let is_searched = |file: &String| !file.split('/').any(|part| UNREAD.contains(&part));
+        let ignored = git::ignored_paths(self.project, &format!("*{pattern}"))?;
+        files.extend(ignored.into_iter().filter(is_searched));
         let read = |file: String| Some((git::read_project_file(self.project, &file)?, file));
         Ok(files
             .into_iter()
@@ -154,10 +178,33 @@ impl Translations<'_> {
         !known.is_empty() && known.iter().all(is_same)
     }
 
+    /// The language version of the package, which decides how the formatter reads its files.
+    fn language(&self, list: &List) -> Option<String> {
+        let manifest = yaml(&self.package().join("pubspec.yaml")).ok()?;
+        let name = manifest.as_mapping()?.get("name")?.as_str()?;
+        let config = fs::read(list.holder().join(CONFIG)).ok()?;
+        let config: serde_json::Value = serde_json::from_slice(&config).ok()?;
+        let mut all = config["packages"].as_array()?.iter();
+        let own = all.find(|one| one["name"] == name)?;
+        own["languageVersion"].as_str().map(str::to_owned)
+    }
+
     /// A project can format these files too, so the format does not count.
-    fn formatted(&self, top: &Path, files: &Files) -> Result<Option<Files>, CheckError> {
+    fn formatted(
+        &self,
+        top: &Path,
+        files: &Files,
+        language: Option<&str>,
+    ) -> Result<Option<Files>, CheckError> {
         let bytes = |(file, text): (&String, &String)| (file.clone(), lasting(text).into_bytes());
         write(top, &files.iter().map(bytes).collect())?;
+        if let Some(language) = language {
+            let own =
+                serde_json::json!({ "name": "own", "rootUri": "../", "languageVersion": language });
+            let config = serde_json::json!({ "configVersion": 2, "packages": [own] });
+            let bytes = config.to_string().into_bytes();
+            write(top, &BTreeMap::from([(CONFIG.to_owned(), bytes)]))?;
+        }
         let output = booking::run(self.project, jobs::DART_FORMAT, [self.folder], |lease| {
             let mut command = work::tool_command(&self.sdk.dart(), top);
             command.args(["--suppress-analytics", "format", "--"]);
@@ -170,15 +217,53 @@ impl Translations<'_> {
         written(top).map(Some)
     }
 
+    /// Whether a text lies in this package and in none below it, or the settings name the folder of the texts.
+    fn has_texts(
+        &self,
+        settings: &Settings,
+        inputs: &BTreeMap<String, Vec<u8>>,
+    ) -> Result<bool, CheckError> {
+        let packages = crate::dart_jobs::packages(self.project)?;
+        let is_own = |file: &String| {
+            settings.names_folder
+                || crate::graph::owner(packages.iter(), file)
+                    .is_some_and(|owner| owner == self.folder)
+        };
+        let mut texts = inputs
+            .keys()
+            .filter(|file| file.ends_with(&settings.pattern));
+        Ok(texts.any(is_own))
+    }
+
+    /// The files that the tool wrote into this package at another place, as with older settings.
+    fn left_behind(&self) -> Result<Vec<String>, CheckError> {
+        let mut files = git::tree_paths(self.project, ".")?;
+        files.extend(git::ignored_paths(self.project, "*.dart")?);
+        let packages = crate::dart_jobs::packages(self.project)?;
+        let is_own = |file: &String| {
+            file.ends_with(".dart")
+                && !file.split('/').any(|part| UNREAD.contains(&part))
+                && crate::graph::owner(packages.iter(), file)
+                    .is_some_and(|owner| owner == self.folder)
+                && on_disk(self.project, file)
+                    .is_some_and(|text| text.lines().take(10).any(|line| line.contains(MARK)))
+        };
+        Ok(files.into_iter().filter(is_own).collect())
+    }
+
     pub(super) fn answer(&self) -> Result<Answer, CheckError> {
         let package = self.package();
-        let pattern = match pattern(&package) {
-            Ok(pattern) => pattern,
+        let settings = match settings(&package) {
+            Ok(settings) => settings,
             Err(why) => return Ok(Answer::Unread(why)),
         };
-        let inputs = self.inputs(&pattern)?;
-        if !inputs.keys().any(|file| file.ends_with(&pattern)) {
+        let pattern = &settings.pattern;
+        let inputs = self.inputs(pattern)?;
+        if !self.has_texts(&settings, &inputs)? {
             return Ok(Answer::Fits { is_hit: true });
+        }
+        if settings.is_random {
+            return Ok(Answer::Random);
         }
         let list = match List::read(&package, &git::repository(&package)?) {
             Ok(list) => list,
@@ -218,7 +303,7 @@ impl Translations<'_> {
         if fresh.is_empty() {
             return Ok(Answer::Unread("it wrote no Dart file".to_owned()));
         }
-        if self.inputs(&pattern)? != inputs {
+        if self.inputs(pattern)? != inputs {
             return Ok(Answer::Moved);
         }
         let now: Files = fresh
@@ -226,8 +311,15 @@ impl Translations<'_> {
             .filter_map(|file| Some((file.clone(), on_disk(self.project, file)?)))
             .collect();
         if now.is_empty() {
-            // The analyzer names a file that was never written.
-            return Ok(Answer::Fits { is_hit: false });
+            // The analyzer names a file that was never written, but not one that an older setting wrote elsewhere.
+            let left = self.left_behind()?;
+            return Ok(match left.first() {
+                Some(first) => Answer::Old {
+                    first: first.clone(),
+                    count: left.len(),
+                },
+                None => Answer::Fits { is_hit: false },
+            });
         }
         let differs = |left: &Files, right: &Files| -> Vec<String> {
             let is_same = |file: &String, text: &String| {
@@ -239,9 +331,11 @@ impl Translations<'_> {
             files.map(|(file, _)| file.clone()).collect()
         };
         let mut old = differs(&fresh, &now);
+        let language = self.language(&list);
+        let language = language.as_deref();
         if !old.is_empty()
-            && let Some(fresh) = self.formatted(&private.path().join("fresh"), &fresh)?
-            && let Some(now) = self.formatted(&private.path().join("now"), &now)?
+            && let Some(fresh) = self.formatted(&private.path().join("fresh"), &fresh, language)?
+            && let Some(now) = self.formatted(&private.path().join("now"), &now, language)?
         {
             old = differs(&fresh, &now);
         }
