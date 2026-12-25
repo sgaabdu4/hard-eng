@@ -722,24 +722,21 @@ pub fn compile_rules(scanner: &Path, data: &Path) -> Result<(), String> {
     write(temp.path(), RULES_FILE, RULES.as_bytes())?;
     write(temp.path(), first_scan::RULES_FILE, &first)?;
     write(temp.path(), "n/0", b"a\n")?;
-    let folder = rule_cache::folder(&kept, temp.path())?;
     // Both scans use the same compiled patterns. The second start is short, and it compiles them
     // too if a scanner ever tells the two sets apart.
     for own in [&ALL_RULES[..], &first_scan::FLAGS] {
-        let mut command = work::tool_command(scanner, temp.path());
-        command.args(FLAGS).args(own).arg(OWN_RULES);
-        within(
-            command.arg("./n").arg(rule_cache::flag(&folder)),
-            TIME_LIMIT,
-        )?;
+        rule_cache::with_rules(&kept, temp.path(), |folder| {
+            let mut command = work::tool_command(scanner, temp.path());
+            command.args(FLAGS).args(own).arg(OWN_RULES);
+            within(command.arg("./n").arg(rule_cache::flag(folder)), TIME_LIMIT)
+        })?;
     }
-    rule_cache::keep(&folder, &kept)?;
     if rule_cache::has_rules(&kept) {
         return Ok(());
     }
     Err(format!(
         "the scanner left no compiled rules in {}. It takes only a folder in which no other account can write, and the same for each folder above it. Next step: take that right from others there, or name another folder in TMPDIR",
-        git::shown(&folder)
+        git::shown(&kept)
     ))
 }
 
