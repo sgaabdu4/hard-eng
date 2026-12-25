@@ -49,6 +49,7 @@ pub(crate) struct Run<'a> {
     pub(crate) listed: &'a BTreeSet<String>,
     pub(crate) store: Option<&'a Store>,
     pub(crate) proof: Proof,
+    pub(crate) old: &'a before::OldTexts,
 }
 
 /// A run beside the other jobs of `check`. No return leaves it behind.
@@ -74,6 +75,7 @@ pub(crate) struct Own {
 impl Started {
     pub(crate) fn new(own: Own) -> Started {
         Started(Some(thread::spawn(move || {
+            let old = before::OldTexts::default();
             run(&Run {
                 root: &own.root,
                 dir: &own.dir,
@@ -84,6 +86,7 @@ impl Started {
                 listed: &own.listed,
                 store: own.store.as_ref(),
                 proof: own.proof,
+                old: &old,
             })
         })))
     }
@@ -606,16 +609,22 @@ pub(crate) fn format(loaded: &Loaded) -> Result<Option<Result<String, String>>, 
         ))
     })?;
     let place = TempFolder::create("hard-eng-format")?;
+    let tree = if changes.iter().any(|change| change.deleted) {
+        git::TreeHasher::new(root).hash()?
+    } else {
+        String::new()
+    };
     let run = Run {
         root,
         dir: place.path(),
         base: &loaded.base,
-        tree: "",
+        tree: &tree,
         changes,
         added: &Added::default(),
         listed: &git::tree_paths(root, "")?.into_iter().collect(),
         store: None,
         proof: Proof::Content,
+        old: &before::OldTexts::default(),
     };
     python::write_format(&run, &program, &files.judged).map(Some)
 }

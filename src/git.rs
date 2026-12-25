@@ -965,24 +965,21 @@ pub(crate) fn is_link_at(root: &Path, rev: &str, path: &str) -> Result<bool, Git
     Ok(out.starts_with(SYMLINK.as_bytes()))
 }
 
-/// The links under the project folder at a commit.
-pub(crate) fn links_at(root: &Path, rev: &str) -> Result<Vec<String>, GitError> {
-    paths_of_mode(root, rev, "120000")
-}
-
-/// The folders of submodules at a commit.
-pub(crate) fn submodules_at(root: &Path, rev: &str) -> Result<Vec<String>, GitError> {
-    paths_of_mode(root, rev, "160000")
-}
-
-fn paths_of_mode(root: &Path, rev: &str, mode: &str) -> Result<Vec<String>, GitError> {
+/// The links and the folders of submodules at a commit.
+pub(crate) fn links_and_submodules_at(
+    root: &Path,
+    rev: &str,
+) -> Result<(Vec<String>, Vec<String>), GitError> {
     let listing = git(root, &["ls-tree", "-r", "-z", rev], None)?;
-    let records = split_nul(&listing)?.into_iter();
-    let found = records.filter_map(|record| {
-        let (meta, path) = record.split_once('\t')?;
-        meta.starts_with(mode).then(|| path.to_owned())
-    });
-    Ok(found.collect())
+    let (mut links, mut submodules) = (Vec::new(), Vec::new());
+    for record in split_nul(&listing)? {
+        match record.split_once('\t') {
+            Some((meta, path)) if meta.starts_with(SYMLINK) => links.push(path.to_owned()),
+            Some((meta, path)) if meta.starts_with(GITLINK) => submodules.push(path.to_owned()),
+            _ => {}
+        }
+    }
+    Ok((links, submodules))
 }
 
 /// The links of a commit from the top of the repository, each with its target as it is written.

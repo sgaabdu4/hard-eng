@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// A larger file is linked into the copy, because no program here reads its settings from one.
 const COPIED: u64 = 256 * 1024;
@@ -21,6 +22,42 @@ pub(super) struct Was {
     pub(super) now: String,
     /// The change touches the file, so its place in the copy holds no link.
     pub(super) is_changed: bool,
+}
+
+/// The changed files as the base commit has them. The first job that needs them asks Git, for each other one too.
+#[derive(Default)]
+pub(crate) struct OldTexts(Mutex<Option<Arc<Texts>>>);
+
+pub(super) struct Texts {
+    pub(super) held: BTreeMap<String, Vec<u8>>,
+    /// Each new file that a deleted one became, with the path and the text of that one.
+    moved: BTreeMap<String, (String, Option<String>)>,
+}
+
+pub(super) fn old_texts(run: &Run<'_>) -> Result<Arc<Texts>, CheckError> {
+    let mut held = run.old.0.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(texts) = &*held {
+        return Ok(Arc::clone(texts));
+    }
+    let paths: Vec<String> = run.changes.iter().map(|one| one.path.clone()).collect();
+    let mut held_there = BTreeMap::new();
+    for part in paths.chunks(500) {
+        held_there.extend(git::texts_at(run.root, run.base, part)?);
+    }
+    let is_new = |path: &&String| !held_there.contains_key(*path);
+    let fresh: BTreeSet<&str> = paths.iter().filter(is_new).map(String::as_str).collect();
+    let is_moved = !fresh.is_empty() && run.changes.iter().any(|change| change.deleted);
+    let moved = if is_moved {
+        git::renamed(run.root, run.base, run.tree, &fresh)?
+    } else {
+        BTreeMap::new()
+    };
+    let texts = Arc::new(Texts {
+        held: held_there,
+        moved,
+    });
+    *held = Some(Arc::clone(&texts));
+    Ok(texts)
 }
 
 /// The project as it was: the changed files hold their old text, and the rest leads to the files of now.
@@ -88,15 +125,18 @@ impl Before {
         }
         let changed: BTreeSet<&str> = run.changes.iter().map(|one| one.path.as_str()).collect();
         let own: BTreeSet<&str> = wanted.intersection(&changed).copied().collect();
-        let mut old = git::before(run.root, run.base, &own)?;
+        let old = old_texts(run)?;
         let mut files = BTreeMap::new();
         for file in wanted {
             let Some(now) = text_of(run.root, file) else {
                 continue;
             };
-            let was = if own.contains(file) {
-                old.remove(*file)
-                    .and_then(|(path, text)| Some((path, text?)))
+            let was = if let Some(bytes) = old.held.get(*file) {
+                let text = String::from_utf8(bytes.clone()).ok();
+                text.map(|text| ((*file).to_owned(), text))
+            } else if own.contains(file) {
+                let moved = old.moved.get(*file);
+                moved.and_then(|(path, text)| Some((path.clone(), text.clone()?)))
             } else {
                 Some(((*file).to_owned(), now.clone()))
             };
@@ -117,11 +157,8 @@ impl Before {
         let folder = PrivateFolder::create(&git::temp_dir(), "hard-eng-before").map_err(io)?;
         let root = folder.path().canonicalize().map_err(io)?;
         fill(run, &root, &changed)?;
-        let paths: Vec<String> = changed.iter().map(|path| (*path).to_owned()).collect();
-        for part in paths.chunks(500) {
-            for (path, bytes) in git::texts_at(run.root, run.base, part)? {
-                put(&root, &path, &bytes)?;
-            }
+        for (path, bytes) in &old.held {
+            put(&root, path, bytes)?;
         }
         Ok(Some(Before {
             _folder: folder,
