@@ -632,7 +632,8 @@ fn parse_check(text: &str) -> Result<Parsed, String> {
     let mut errors = 0;
     let mut complete = false;
     let mut has_breakdown = false;
-    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+    let said = crate::old_types::of_tool(text).lines();
+    for line in said.filter(|line| !line.trim().is_empty()) {
         if let Some((true, location)) = tsc_diagnostic(line)? {
             errors += 1;
             complete = false;
@@ -666,6 +667,47 @@ fn parse_check(text: &str) -> Result<Parsed, String> {
         return Err("the type check has no complete summary".into());
     }
     Ok(parsed)
+}
+
+/// The errors of the type check that name a line, each with its own line of the report.
+pub(crate) fn type_errors(text: &str) -> Vec<(&str, Location)> {
+    let one = |line| match tsc_diagnostic(line) {
+        Ok(Some((true, Some(at)))) => Some((line, at)),
+        _ => None,
+    };
+    text.lines().filter_map(one).collect()
+}
+
+/// The report of one run of the type check without these errors, with a summary that fits the rest.
+pub(crate) fn without_type_errors(text: &str, gone: &BTreeSet<&str>) -> String {
+    let (mut errors, mut left) = (0, 0);
+    let (mut is_gone, mut is_over) = (false, false);
+    let mut kept = String::new();
+    for line in text.lines() {
+        if let Ok(Some((is_error, _))) = tsc_diagnostic(line) {
+            is_gone = is_error && gone.contains(line);
+            errors += usize::from(is_error);
+            left += usize::from(is_error && !is_gone);
+        } else if check_summary(line, errors) {
+            is_over = true;
+            let checked = line.split_once(", checked ").map(|(_, checked)| checked);
+            let own = checked.map(|checked| match left {
+                0 => format!("✓ No type errors in {checked}\n"),
+                1 => format!("Found 1 error, checked {checked}\n"),
+                _ => format!("Found {left} errors, checked {checked}\n"),
+            });
+            kept.push_str(&own.unwrap_or_else(|| format!("{line}\n")));
+            continue;
+        } else if !line.starts_with(char::is_whitespace) {
+            // A note of the compiler about its errors.
+            is_gone = left == 0;
+        }
+        if !is_gone && !is_over {
+            kept.push_str(line);
+            kept.push('\n');
+        }
+    }
+    kept
 }
 
 #[derive(Default)]

@@ -941,6 +941,7 @@ fn attempt(
     notes.extend(context.format.notes());
     notes.extend(crate::old_format::note(&context.dir.join(FORMAT_REPORT)));
     notes.extend(crate::old_lint::note(&context.dir.join(LINT_REPORT)));
+    notes.extend(crate::old_types::note(&context.dir.join(TYPE_REPORT)));
     let (label, end) = match refusal {
         Some(cause) => ledger.refused(cause),
         None => ledger.finish(options, &context.tree),
@@ -2251,9 +2252,9 @@ const OUTSIDE: &str =
     "is outside the project or in .git, but the type job reads it. Move the file into the project.";
 const LIST_ONLY: &str = "--listFilesOnly";
 
-fn project_args(context: &Context<'_>, file: &str, own_report: &str) -> Vec<OsString> {
+fn project_args(root: &Path, file: &str, own_report: &str) -> Vec<OsString> {
     let mut args = os(TYPE_ARGS);
-    args.push(context.root.join(file).into_os_string());
+    args.push(root.join(file).into_os_string());
     args.extend(tsc::job_flags(own_report).into_iter().map(OsString::from));
     args
 }
@@ -2391,6 +2392,97 @@ fn refusal(file: String, why: String) -> Location {
     }
 }
 
+/// Takes the findings out that the base commit has on the same lines, and gives back what names them.
+fn without_old_types(
+    context: &Context<'_>,
+    lease: &Booking<'_>,
+    top: &Path,
+    compiled: &mut [Compiled],
+) -> Result<Option<String>, CheckError> {
+    let is_trusted = |run: &Compiled| !matches!(run.verdict, Outcome::Invalid(_));
+    if context.base == git::EMPTY_TREE || !compiled.iter().all(is_trusted) {
+        return Ok(None);
+    }
+    let mut found: Vec<&mut Compiled> = compiled
+        .iter_mut()
+        .filter(|run| matches!(run.verdict, Outcome::Findings { .. }))
+        .collect();
+    if found.is_empty() {
+        return Ok(None);
+    }
+    let settings: Vec<String> = found.iter().map(|run| run.file.clone()).collect();
+    let settings: Vec<&str> = settings.iter().map(String::as_str).collect();
+    // Before the first reading of the installed files has ended, no lookup is worth the wait.
+    let disk = context.disk.get().and_then(|disk| disk.as_ref().ok());
+    let run = crate::old_types::Run {
+        root: &context.root,
+        base: &context.base,
+        changes: &context.changes,
+        bun: &context.bun.path()?,
+        settings: &settings,
+        packages: &context.head_packages,
+        tidied: &|files| context.reformatted.tidied(files),
+        store: context.store.zip(disk.map(key::Disk::digest)),
+    };
+    let mut reports: Vec<&mut String> = found.iter_mut().map(|run| &mut run.text).collect();
+    let old = crate::old_types::leave_old(
+        &run,
+        &mut reports,
+        |install| lease.output(install),
+        |root, file| base_types(context, lease, (root, top), file),
+    )?;
+    for run in found {
+        if old.is_some() && report::type_errors(&run.text).is_empty() {
+            let alone = context.dir.join(format!("js-types.{}.txt", unique()));
+            fs::write(&alone, &run.text).map_err(io)?;
+            if report::read(&Format::BunCheck, Some(0), &alone) == Outcome::Pass {
+                run.code = Some(0);
+            }
+        }
+    }
+    Ok(old)
+}
+
+/// The report of one settings file of the base commit in its checkout `root`. None when it is not known
+/// or when a link leads the compiler to a source of now.
+fn base_types(
+    context: &Context<'_>,
+    lease: &Booking<'_>,
+    (root, top): (&Path, &Path),
+    file: &str,
+) -> Result<Option<String>, CheckError> {
+    let Ok(shown) = tsc::settings(root, file) else {
+        return Ok(None);
+    };
+    let start = |more: Option<&str>| {
+        let mut command = work::tool_command(&context.bun.path()?, root);
+        command
+            .args(project_args(root, file, &shown))
+            .args(more)
+            .arg(format!("--threads={}", lease.workers));
+        lease.output(command).map_err(work::bun_error)
+    };
+    let listing = start(Some(LIST_ONLY))?;
+    let files = git::strict_text(&listing.stdout, "the compiler's file list")?;
+    let is_of_now = |file: &str| {
+        let inside = Path::new(file).strip_prefix(top);
+        inside.is_ok_and(|inside| !inside.iter().any(|part| part == "node_modules"))
+    };
+    if listing.status.code() != Some(0) || files.lines().any(is_of_now) {
+        return Ok(None);
+    }
+    let output = start(None)?;
+    let mut text = git::strict_text(&output.stdout, "the compiler's output")?.to_owned();
+    text.push_str(git::strict_text(
+        &output.stderr,
+        "the compiler's summary",
+    )?);
+    let alone = context.dir.join(format!("js-types.base.{}.txt", unique()));
+    fs::write(&alone, &text).map_err(io)?;
+    let verdict = report::read(&Format::BunCheck, output.status.code(), &alone);
+    Ok((!matches!(verdict, Outcome::Invalid(_))).then_some(text))
+}
+
 fn types_job(
     context: &Context<'_>,
     inputs: &mut BTreeSet<String>,
@@ -2469,7 +2561,7 @@ fn types_job(
         let mut listed = String::new();
         let mut cannot_list = false;
         for (file, shown) in &projects.found {
-            let mut args = project_args(context, file, shown);
+            let mut args = project_args(&context.root, file, shown);
             args.push(LIST.into());
             let run = exec(context, lease, &args)?;
             let output = git::strict_text(&run.stdout, "the compiler's output")?.to_owned();
@@ -2480,7 +2572,7 @@ fn types_job(
             let verdict = report::read(&Format::BunCheck, run.code, &alone);
             let mut files = files;
             if run.code != Some(0) || matches!(verdict, Outcome::Invalid(_)) {
-                let mut args = project_args(context, file, shown);
+                let mut args = project_args(&context.root, file, shown);
                 args.push(OsString::from(LIST_ONLY));
                 let listing = exec(context, lease, &args)?;
                 if listing.code != Some(0) {
@@ -2567,6 +2659,7 @@ fn types_job(
         });
     }
 
+    let old = without_old_types(context, lease, &top, &mut compiled)?;
     let mut combined = Vec::new();
     let mut code = Some(0);
     for run in &compiled {
@@ -2585,6 +2678,7 @@ fn types_job(
             code = run.code;
         }
     }
+    combined.extend_from_slice(old.unwrap_or_default().as_bytes());
     fs::write(&evidence, &combined).map_err(io)?;
     let mut inputs = context
         .changes

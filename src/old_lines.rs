@@ -11,7 +11,7 @@ use std::fs;
 use std::path::Path;
 
 /// How many of the findings to name, so a person can look at them.
-const NAMED: usize = 3;
+pub(crate) const NAMED: usize = 3;
 
 /// A file, a line of it, a rule and what the finding says.
 type Key<'a> = (&'a str, u32, &'a str, &'a str);

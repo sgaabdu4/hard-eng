@@ -473,7 +473,7 @@ fn at_base(
 
 /// The installed packages of the project, in the checkout of the base. A link between two packages of
 /// the project keeps its text, so there it leads to the package of the base.
-fn link_modules(from: &Path, to: &Path) -> Result<(), CheckError> {
+pub(crate) fn link_modules(from: &Path, to: &Path) -> Result<(), CheckError> {
     let entries = match fs::read_dir(from) {
         Ok(entries) => entries,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
