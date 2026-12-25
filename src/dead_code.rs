@@ -74,22 +74,24 @@ pub(crate) struct Run {
     pub(crate) store: Option<Store>,
     /// The key of the record, when it can be named.
     pub(crate) key: Option<String>,
-    /// The digest of what is installed.
+    /// The digest of what is installed, for Dart only what stands outside the repository.
     pub(crate) installed: Option<String>,
+    /// A turn end has no time for this tool, so only a stored result answers.
+    pub(crate) is_stored_only: bool,
 }
 
 /// The job beside the other ones. It is never left behind: the end of the value waits for it.
-pub(crate) struct Beside(Option<JoinHandle<Result<Answer, CheckError>>>);
+pub(crate) struct Beside(Option<JoinHandle<Result<Option<Answer>, CheckError>>>);
 
 impl Beside {
     pub(crate) fn start(due: Run) -> Beside {
-        Beside(Some(std::thread::spawn(move || run(&due))))
+        Beside(Some(std::thread::spawn(move || stored_or_run(&due))))
     }
 
     pub(crate) fn answer(mut self) -> Result<Option<Answer>, CheckError> {
         let failed = |_| CheckError("the job for dead code stopped".to_owned());
         let job = self.0.take();
-        job.map(|job| job.join().map_err(failed)?).transpose()
+        job.map_or(Ok(None), |job| job.join().map_err(failed)?)
     }
 }
 
@@ -118,21 +120,34 @@ pub(crate) fn reads_dart(changes: &[Change], packages: &BTreeSet<String>) -> boo
         })
 }
 
+fn stored_or_run(due: &Run) -> Result<Option<Answer>, CheckError> {
+    match stored(due)? {
+        None if !due.is_stored_only => run(due).map(Some),
+        answer => Ok(answer),
+    }
+}
+
+fn stored(run: &Run) -> Result<Option<Answer>, CheckError> {
+    let (Some(store), Some(key)) = (&run.store, &run.key) else {
+        return Ok(None);
+    };
+    let Lookup::Report(report) = store.lookup(key) else {
+        return Ok(None);
+    };
+    let job = placed(run, &report)?;
+    if matches!(job.outcome, Outcome::Invalid(_)) {
+        return Ok(None);
+    }
+    let note = note_of(run.language.job(), &report);
+    Ok(Some(Answer::Done {
+        job,
+        hit: true,
+        note,
+    }))
+}
+
 fn run(run: &Run) -> Result<Answer, CheckError> {
     let (name, tool) = (run.language.job(), run.language.tool());
-    if let (Some(store), Some(key)) = (&run.store, &run.key)
-        && let Lookup::Report(report) = store.lookup(key)
-    {
-        let job = placed(run, &report)?;
-        if !matches!(job.outcome, Outcome::Invalid(_)) {
-            let note = note_of(name, &report);
-            return Ok(Answer::Done {
-                job,
-                hit: true,
-                note,
-            });
-        }
-    }
     let program = match supply::program(tool) {
         Ok(program) => program,
         Err(said) => {
@@ -343,19 +358,39 @@ fn old_note(name: &str, body: &Value) -> Option<String> {
     }
 }
 
+/// The package lists and the Dart files that Git does not hold. An edit of a listed file changes none of them, so the answer for the base stays.
+fn dart_unlisted(run: &Run) -> Result<String, CheckError> {
+    let mut found = Vec::new();
+    for package in run.packages.iter().map(String::as_str).chain([""]) {
+        let list = run.root.join(package).join(dart_decimate::PACKAGE_LIST);
+        found.push((package.to_owned(), std::fs::read(list).unwrap_or_default()));
+    }
+    for file in git::ignored_paths(&run.root, "*.dart")? {
+        let bytes = std::fs::read(run.root.join(&file)).unwrap_or_default();
+        found.push((file, bytes));
+    }
+    let named = found.iter().map(|(file, bytes)| (file, sha256_hex(bytes)));
+    let named: Vec<_> = named.collect();
+    Ok(sha256_hex(format!("{named:?}").as_bytes()))
+}
+
 /// The findings of the base, from the store when they were asked for before.
 fn at_base(
     run: &Run,
     layers: &str,
     start: impl Fn(&Path, &BTreeSet<String>) -> Result<Result<Marked, String>, CheckError>,
 ) -> Result<Result<Marked, String>, CheckError> {
+    let unlisted = match run.language {
+        Language::Script => String::new(),
+        Language::Dart | Language::DartRules => dart_unlisted(run)?,
+    };
     let key = run.installed.as_ref().map(|installed| {
         let build = env!("PROGRAM_BUILD");
         let name = run.language.job();
         let lints = &run.lints;
         sha256_hex(
             format!(
-                "{name} of a base 2 {build} {} {installed} {lints:?}{layers}",
+                "{name} of a base 2 {build} {} {installed} {unlisted} {lints:?}{layers}",
                 run.base
             )
             .as_bytes(),

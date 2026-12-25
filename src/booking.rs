@@ -38,6 +38,15 @@ pub(crate) fn has_waited() -> bool {
     HAS_WAITED.load(Ordering::Relaxed)
 }
 
+/// A job whose tool is one process takes no more memory on a machine with more processors.
+const ONE_PROCESS: [&str; 5] = [
+    jobs::COVERED,
+    jobs::ANALYZE,
+    jobs::DART_FORMAT,
+    jobs::DART_DEAD_CODE,
+    jobs::DART_LINT,
+];
+
 #[derive(Clone, Copy)]
 struct Facts {
     hard: u64,
@@ -244,7 +253,7 @@ impl Scheduler {
                         None => first_run(facts, guesses, used),
                     };
                     facts.cpus = most;
-                    if matches!(job, jobs::COVERED | jobs::ANALYZE | jobs::DART_FORMAT) {
+                    if ONE_PROCESS.contains(&job) {
                         facts.cpus = 1;
                     }
                     let decision = decide(facts, cost, used);

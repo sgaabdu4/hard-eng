@@ -38,7 +38,7 @@ const SKIPPED: [&str; 6] = [
 const NOT_READ: &str = "Dart Decimate does not read a folder of this name, so nothing here is checked. Give the folder another name";
 const LAYER: &str = "dart-decimate/boundary-violation";
 const NO_LAYER: &str = "boundary-coverage";
-const PACKAGE_LIST: &str = ".dart_tool/package_config.json";
+pub(crate) const PACKAGE_LIST: &str = ".dart_tool/package_config.json";
 
 #[derive(Deserialize)]
 struct Refusal {

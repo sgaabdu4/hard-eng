@@ -1592,6 +1592,9 @@ fn slow_app(name: &str) -> Result<(PathBuf, Session, PathBuf, PathBuf), Box<dyn 
     Ok((root, session, ran, flag))
 }
 
+/// No turn end starts the search for dead Dart code.
+const ONLY_OWED: &str = "hard-eng check passes. Still owed: dart-dead-code. ";
+
 fn starts(ran: &Path) -> usize {
     fs::read_to_string(ran).map_or(0, |text| text.lines().count())
 }
@@ -1635,7 +1638,7 @@ fn a_changed_file_starts_a_check_that_was_out_of_time_again() -> Tested {
     fs::write(&flag, "")?;
     assert!(session.told()?.starts_with(NOT_AGAIN));
     write(&root, "test/main.dart", "void main() {  }\n")?;
-    assert_eq!(session.turn_end()?, Value::Null);
+    assert!(session.told()?.starts_with(ONLY_OWED));
     assert_eq!(starts(&ran), 2);
     Ok(())
 }
@@ -1657,7 +1660,7 @@ fn a_check_that_only_waited_for_memory_is_tried_again() -> Tested {
     assert!(session.told()?.starts_with(OUT_OF_TIME));
     assert_eq!(starts(&ran), 0);
     drop(guard);
-    assert_eq!(session.turn_end()?, Value::Null);
+    assert!(session.told()?.starts_with(ONLY_OWED));
     assert_eq!(starts(&ran), 1);
     Ok(())
 }

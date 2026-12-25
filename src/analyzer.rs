@@ -462,6 +462,8 @@ fn plugins(roots: &[PathBuf]) -> Result<Option<String>, CheckError> {
     for root in roots {
         names.extend(Packages::plugins(root, &git::repository(root)?));
     }
+    // The job `dart-lint` judges by these rules.
+    names.remove(crate::dart_lints::TOOL);
     let word = if names.len() == 1 {
         "plugin"
     } else {
