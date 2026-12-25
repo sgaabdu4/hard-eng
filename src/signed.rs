@@ -98,8 +98,14 @@ fn repair(why: &str, from: &str) -> String {
     }
 }
 
+/// The line of a check on the commits after `base`, when one is refused.
+pub(crate) fn line(root: &Path, base: &str) -> Result<Option<String>, GitError> {
+    let why = in_checkout(root, (base != git::EMPTY_TREE).then_some(base))?;
+    Ok(why.map(|why| format!("hard-eng check: {why}, then run the check again.")))
+}
+
 /// Why the commits of the files in `root` are refused.
-pub(crate) fn in_checkout(root: &Path, base: Option<&str>) -> Result<Option<String>, GitError> {
+fn in_checkout(root: &Path, base: Option<&str>) -> Result<Option<String>, GitError> {
     if base.is_none() && !git::has_commit(root)? {
         return Ok(None);
     }
