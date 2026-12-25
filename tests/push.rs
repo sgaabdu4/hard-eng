@@ -642,6 +642,20 @@ fn a_commit_that_names_claude_is_refused_where_the_settings_turn_that_off() -> F
         git(&project.root, &["reset", "-q", "--hard", &head])?;
     }
 
+    let folder = "Say it\n\nIt lies in /Users/annelise/work/shop.";
+    git(&project.root, &["commit", "-q", "--amend", "-m", folder])?;
+    let words = ["names in line 3 of its message the folder of a person's home"];
+    has(&project.push("feature")?, false, &words);
+    has(&project.run("check")?, false, &words);
+    for free in [
+        "Say it in ~/work",
+        "Say it at example.com/home/shop",
+        "Say it in /home/user/x",
+    ] {
+        git(&project.root, &["commit", "-q", "--amend", "-m", free])?;
+        has(&project.push("feature")?, true, &["only documents changed"]);
+    }
+
     for name in ["GIT_AUTHOR_EMAIL", "GIT_COMMITTER_EMAIL"] {
         git(&project.root, &["reset", "-q", "--hard", &base])?;
         let made = project
@@ -655,6 +669,76 @@ fn a_commit_that_names_claude_is_refused_where_the_settings_turn_that_off() -> F
             false,
             &["has Claude as its author or committer"],
         );
+    }
+    Ok(())
+}
+
+/// The told step works from a machine whose own name in Git is Claude.
+#[test]
+fn the_told_step_repairs_the_last_commit_and_an_older_one() -> Fine {
+    let mut project = plain("push-names-claude-repair")?;
+    project.compiled_rules()?;
+    write(&project.root, ".claude/settings.json", LINES_OFF)?;
+    project.commit_all("settings")?;
+    let base = project.publish_main()?;
+    let step = |words: &[&str], editor: &str| -> Fine {
+        let mut command = project.command("git")?;
+        for name in [
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
+        ] {
+            command.env_remove(name);
+        }
+        let reword = "sed -i.bak -e '1s/^pick/reword/'";
+        command
+            .env("GIT_SEQUENCE_EDITOR", reword)
+            .env("GIT_EDITOR", editor);
+        has(&command.args(words).output()?, true, &[]);
+        Ok(())
+    };
+    let drop_the_line = "sed -i.bak -e /^Co-Authored-By/d";
+    let command = "git commit --amend --no-edit --reset-author";
+    let older = base.as_str();
+    for (message, is_last, repair) in [
+        (
+            "Say it",
+            true,
+            vec!["commit", "--amend", "--no-edit", "--reset-author"],
+        ),
+        ("Say it", false, vec!["rebase", older, "--exec", command]),
+        (TRAILER, true, vec!["commit", "--amend"]),
+        (TRAILER, false, vec!["rebase", "-i", older]),
+    ] {
+        git(&project.root, &["reset", "-q", "--hard", &base])?;
+        step(&["config", "user.name", "Claude"], "true")?;
+        let is_author = message != TRAILER;
+        let email = if is_author {
+            "noreply@anthropic.com"
+        } else {
+            "person@example.com"
+        };
+        step(&["config", "user.email", email], "true")?;
+        write(&project.root, "docs/first.md", "First\n")?;
+        step(&["add", "docs"], "true")?;
+        step(&["commit", "-q", "-m", message], "true")?;
+        if !is_last {
+            step(&["config", "user.email", "person@example.com"], "true")?;
+            write(&project.root, "docs/later.md", "Later\n")?;
+            step(&["add", "docs"], "true")?;
+            step(&["commit", "-q", "-m", "Later"], "true")?;
+        }
+        let refused = project.push("feature")?;
+        has(
+            &refused,
+            false,
+            &["`git config user.email` give the person"],
+        );
+        step(&["config", "user.name", "Person"], "true")?;
+        step(&["config", "user.email", "person@example.com"], "true")?;
+        step(&repair, drop_the_line)?;
+        has(&project.push("feature")?, true, &[]);
     }
     Ok(())
 }

@@ -250,7 +250,7 @@ fn settle_request(
     ];
     settled
         .unsettled
-        .extend(named.into_iter().flatten().map(Reason::NamesClaude));
+        .extend(named.into_iter().flatten().map(Reason::Worded));
     Ok(settled)
 }
 
