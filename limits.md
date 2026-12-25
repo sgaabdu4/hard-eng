@@ -344,6 +344,18 @@ The others have limits:
 - `react/rules-of-hooks` refuses a hook in the `render` function of a Storybook story. Put the body into a component.
 - `react/use-memo` refuses a function that is not written in place, such as `useCallback(debounce(save, 300), [])`. `react/static-components` refuses a component that a function gives back while the page renders.
 
+## Limits of the rules of the branches
+
+- The command reads the rules of the two branches only. It does not read rules of tags, of `hotfix/*` or of other branches.
+- A required check is known by its name. A check with the right name from another workflow or job of the same source passes, and the command does not read which workflows exist on the host.
+- GitHub takes a `skipped` or `neutral` required check as passed. A job of a workflow that a condition skips therefore stops no merge.
+- The `release source` job is read from the pull request's own merge commit, so a pull request that changes that workflow file changes its own check. `decide` leaves such a pull request to a person; the merge button does not.
+- `gh api` cannot type a ruleset rule that has more than one setting. The printed repair therefore puts required checks and the pull request rule into the classic protection. When a branch has classic protection with no required checks, the step is told in words.
+- The printed commands were checked for the body that `gh` builds, not sent to the host.
+- A pull request rule counts also when it asks for no approval.
+- Only the repository role with the id 5 counts as admin, so a custom role with the rights of an admin in a bypass list is a fault. The id of GitHub Actions is the one of github.com.
+- The program builds its own https client, so it does not run behind a proxy that has its own certificate.
+
 ## Merge limits
 
 - The host has no merge call that names an expected base commit. The base branch can move between the last read and the merge. The program finds this only after the merge, from the tree of the merged commit.
@@ -352,7 +364,9 @@ The others have limits:
 - An exit of 1 covers a merge that did not happen, one that happened with another tree and one with an unknown result. Only the text tells them apart.
 - The program does not use a merge queue. When the host refuses the merge for a queue or a branch rule, the program prints the host's words.
 - The delivery target of a project (stop at an open pull request, or merge) is not read yet. Who runs `merge` decides it.
-- `merge` reads no approval and no open review thread of the host. A branch rule of the host must ask for them.
+- `merge` reads no approval and no open review thread of the host. A branch rule of the host must ask for them. The REST API gives the comments of a review, and not whether a thread is resolved, so an open thread cannot be named before the merge request.
+- A token with a right to bypass passes a rule that the host does not report as `blocked`. `merge` cannot name such a rule before the request. `branch-rules` names a ruleset that the token can bypass and `enforce_admins` that is off.
+- The host names for a run each open pull request of its head commit, not the one that started it. When two requests share a head, `decide` takes the newest run that names the asked one, and only its records show the base that it ran for. Two bases at one commit cannot be told apart.
 - The review rounds, the stored proofs and the answers of the person are files in the data folder of one machine. Another program of the same user can write each of them, so they stop a mistake and not a forger. Their digests show damage only.
 - No CI job carries a review. The records of the host jobs come from a run on the host, and a review runs on a developer machine, so an artifact of it would hold only what that machine says. A workflow that runs `decide` therefore sees `review-missing` for each change that is not small, and `proof-missing` for each regression row that was not run on that machine. Run `decide`, `merge` and `batch` on the machine that holds the review.
 - An open must-fix point is known by the branch that was reviewed and by its commits. When a head is rewritten and also gets another branch name, the point is not seen, and the head then counts as not reviewed. A small change can land that way.
@@ -371,6 +385,8 @@ The others have limits:
 - One page of 100 push runs of the base branch is read. It must reach the run of the merged commit, else the command refuses by name. The changed files of a pull request are read up to 30 pages, and their count must be the one that the host names, so a pull request over 3000 files cannot be judged after a failed run.
 - A later commit is checked for a revert against each first parent of the merged commit within the number of commits of the pull request. A path that a later change set back to an older content in that range also counts as back.
 - A revert of a part of a file is not seen.
+- A push that brought several commits counts for the paths of its last one only, so `delivered` can say `failed` for a change that such a push judged whole. A later run that covers each path of the pull request does not say that a test in another file, which the pull request broke, ran again.
+- `delivered` checks an issue only for a closing word on a line of its own. A closing word inside a sentence, and two numbers on one line, are not checked. It does not wait for the host to close an issue.
 - A commit that was pushed together with others has no push run of its own. Its command says `waiting`.
 - `merge` proves `review-only-owner` only for a ruleset. A rule of the classic branch protection, and a repository where another person can write and still cannot approve, give `blocked`.
 - The host can answer the merge of a token with a bypass right before it has worked out a block. `merge` refuses `blocked` and `unknown`, and it cannot see a rule that the host does not report there.
@@ -537,6 +553,8 @@ The others have limits:
 - The rule on question cards knows English phrases and no meaning. Another wording passes, and an ordinary question can match. A card is refused each time, until its words change or `hard-eng ask` stores its question. A card whose offer stands in backticks inside a longer question passes.
 - The words of the last message are not read. An agent that promises to look again later, with nothing set to wake its session, is not stopped. A list of phrases was tried on messages that its writer had not seen: it found 0 of 60 empty promises and stopped 1 of 160 honest messages.
 - A guess that is written as a fact, a task that ends before what the person asked for, and work that stops while other work is open are not found: no field of the client says it.
+- Before the first push, "no branch of `origin`" means none that this clone knows. In a clone that never fetched a remote with branches, the turn end judges the whole tree.
+- The session start reads only whether the pre-push hook holds the line of Hard Eng. It does not run the hook, and it says nothing for a project folder with no remote.
 - The turn end needs a remote with the name `origin`. `check` reads a JavaScript workspace or a Dart package. In another project, also in a single JavaScript package, the turn end checks nothing and says so once for each state of the files. A change that takes the check of a project away blocks once in a session.
 - A test counts the Git programs that each hook starts, in a clone and in a linked worktree. It does not count opened files or the time, and no command measures a hook of two versions against each other.
 - When the state of a session cannot be stored, the turn end blocks only when the client says that no Stop hook has made this turn go on yet.
@@ -992,15 +1010,17 @@ The others have limits:
 
 - The scan of the history reads every commit since the base at each push, so a secret that was pushed once is refused until no commit of the branch holds it. A secret in the name of a file, in the target of a symbolic link, in a submodule or in a commit message is not found.
 - Tags and other refs that are no branch are not judged, also when they bring new commits.
-- A `proto/` branch gets no rule at the push but the secret scan, and `decide` and `merge` do not refuse its head yet.
+- A `proto/` branch gets no rule at the push but the secret scan. `decide` and `merge` refuse its head.
 - `git push --no-verify` skips the hook, and a clone with no hook runs none. The push hook is no guard on the server.
 - The push reads the records of the default records folder. A `check` or `verify` with `--records` does not count for it.
-- A stored result counts only for the same `PATH`, `HOME` and `TMPDIR`. So a push from a program with another `PATH`, such as a desktop Git client or an agent, is refused until `check` and `verify` run there.
-- A file that only the global ignore list of Git hides makes the files differ from `HEAD`, so the push is refused. Name it in `.gitignore`.
+- A stored result stands for the pushed files. It does not say that the tests would still pass with the ignored files, the tools on `PATH` and the installed packages of now; the run on GitHub judges the pushed files alone.
+- Beside each record, `.<job>.build` tells which build wrote it. A copy of the records folder without the hidden files gives the push no pass.
+- Where the files differ from `HEAD` and Git of the person sees no change, as with Git LFS, `check` still counts such files as changed, and the results are those for the files as the program reads them. `.DS_Store`, `Thumbs.db` and `desktop.ini` may stand beside the pushed files. Any other file that only the own ignore list of the person hides refuses the push. A file that `.gitignore` or `.git/info/exclude` hides counts as ignored, so the push does not name it.
+- An old key of the base is no finding at the push, but `check` still names it when a commit moved it to another file or changed its line and a later commit changed that back. Then the push refuses too, until these commits are joined.
+- `base_branch` counts at the push when `hard-eng.json` of the default branch of `origin` names it. While that file has no field, the named branch itself must hold it, at `origin`.
 - The default branch is what this clone knows. The push fetches nothing, so an old state of it can give an older base. A remote that was never fetched, pushed with new branches only, counts as a remote with no branch.
-- The time of the push grows with the files of the project folder, the installed ones too, because the keys of the results read them.
 - A clone made with `--filter` lacks old versions of files. When the history needs one, the push is refused with the text of Git and no next step: push from a full clone. The same holds for a file name that is not UTF-8 in any commit of the branch: a new history without that name is needed.
-- Some stored results, such as the coverage of a change that no test reaches, name only the version of the program, which is `0.0.0` in each build. After a change of the program, a push still accepts these passes of the build before, for the same files.
+- A secret counts as old when a file of the base commit holds its text, in any place. A finding of a rule that looks for two parts, a database address that only the program finds, a secret in a packed file and a text under 8 characters are refused as before.
 - More than 100 commits are refused for the default branch too, also when each job has a stored pass.
 - Install judges the hook when it runs. A later change of the hook, of its mode or of `core.hooksPath` is seen by the next `hard-eng install` only. The options of the `#!` line are not judged.
 - A push that is killed can leave the temporary file of the hook line, which holds names of refs and ids of commits.
@@ -1050,6 +1070,91 @@ The others have limits:
 - Events of users and teams are not compared with writes.
 - Code of a function whose `path` leads out of the folder of its config is judged only when the change touches the config.
 - A write that looped before the change stays old when an event is added that watches the same table with the same method.
+## GitLab limits
+
+- No real GitLab was tried. The reply forms follow docs.gitlab.com and a stand-in server, and the zip form of a real runner's artifact was not seen.
+- The variables of the project, its groups and the instance are not read. Neither are variables that a person gives one job when they start or retry it by hand.
+- `ci_config_path`, templates and the settings of the project are read at the time of the decision, not as at the start of the pipeline.
+- The merged configuration of GitLab is judged for what sets a variable, takes files of other jobs or waits for a person (`hard-eng pipeline`). What the script of a job runs is not: a job named `check` that runs another command is refused only because it leaves no record.
+- A child pipeline configuration is compared by its own file only. What that file includes is not followed. A child pipeline cannot supply a record.
+- Every `include` with `rules` or a variable is refused, because the lint reads with no merge request.
+- `extends` is accepted in the merged configuration, because docs.gitlab.com says that the full configuration shows it merged into the job and the example of the lint keeps the key. No live answer was seen.
+- `batch` and `delivered` do not read GitLab. A `decide` that runs inside the pipeline it judges sees that pipeline as not finished.
+
+## Limits of the written GitLab pipeline
+
+- No real GitLab ran it. A test runs its script lines in `sh` with a stand-in for the program that installs Bun alone, and the keywords follow docs.gitlab.com.
+- It is for a runner with a Docker image on `linux-x64`. A shell runner keeps its home folder between jobs, and nothing in the text cleans it.
+- A project of another language than TypeScript or JavaScript can need another image with its own tools.
+- A job that is cancelled or times out can leave no cache and no record.
+- The write refuses any other `.gitlab-ci.yml` and never merges into it.
+
+## GitLab merge limits
+
+- No real GitLab merged anything. The answers follow docs.gitlab.com and a stand-in server.
+- The request names the head commit and no target commit, so the target branch can move between the last read and the merge. The program finds this only after the merge.
+- A merge request or a project that is set to remove the source branch still does that.
+- The protected branch rules of the project are not read, so a refusal for a missing right is told from the status of the host alone.
+- `delivered` does not read GitLab, so the pipeline of the target branch on the merged commit is not followed.
+
+## Limits of the GitLab pipeline reader
+
+- `hard-eng pipeline` reads the local `.gitlab-ci.yml` alone. A pipeline with `include`, `extends` or `!reference` is refused, because only GitLab resolves them.
+- It judges the jobs `check` and `verify`. A cache that another job writes is not judged, and `inherit` is not read, so a default counts even where a job turns it off.
+- Each script is read as Bash, so what a PowerShell runner does is not seen. What a called script or a program sets is not seen, also in `curl … | sh`.
+- The runner configuration and the variables in the settings of GitLab are not read.
+- No result was compared with a live GitLab.
+- `declare -p NAME` and `unset NAME` count as setting `NAME`.
+- What `find -exec`, `doas env`, `su -c`, `mksh -c` or `exec {NAME}>file` sets is not seen. A `coproc` before `(` or `[[` is not followed.
+- A text that holds more than 100 shell texts of `eval`, `trap`, `env -S` or a shell is unread.
+
+## Fold limits
+
+- The paths of a regression row are read from the nearest folder above its criteria file that holds its test and its fixes. A row that no such folder holds stops the fold, also a row that nobody changed.
+- Only regression rows hold boundaries. No rule asks that a criteria file or another test stands in a commit before its code, so fold can join them.
+- The default branch is the one that `refs/remotes/<remote>/HEAD` names. With a remote and no such name, only `main` and `master` are refused.
+- Without `origin/HEAD`, a `--base` after the commit of a criteria file hides its rows, and fold can join across the boundary that their proof needs.
+- A pushed branch needs a forced push after a fold. Fold does not fetch, so `git fetch` first, or a commit of another person is not seen.
+- A tag, another local branch and a note stay on the old commit. The output names them.
+- A part that Git reads as trailers, such as a last line `Note: …` of a body, moves to the end with the trailers.
+- Without a branch log, fold cannot tell its own older commits in the upstream from those of another person, and refuses.
+- The count that fold reports is the lowest it found, not a proved minimum.
+- A branch that holds a merge of another branch is folded only after that merge, with the merge commit as `--base`.
+- In a branch that is to land in another branch than the default one, the regression rows that a join brought from the default branch are new to that base. `hard-eng plan --moment verify` judges them again on a history with a merge and refuses them, and a stored review holds only when one reviewed change alone gives the tree of the join.
+
+## Limits of the text of a request
+
+- The measure counts words. It does not judge if a text is clear or true. No list of stock words is checked, because it would stop correct text: that judgment belongs to an evaluation with a model.
+- A sentence ends at `.`, `?` or `!` before a space. The dot of a known short form such as `e.g.` or `Dec.` ends none, so a sentence that ends with one counts with the next. A short form that is not on the list ends a sentence.
+- A line break joins two lines of a paragraph, except before a line that starts with a label such as `Undo:` or with an issue line.
+- Inline code and the text of a link are not counted as words.
+- A path that starts with `~` is not refused, because it names no person.
+- The guard does not read `gh api --input`, a GitLab API call, a host tool that opens a pull request without the shell, or a text that another program builds.
+- The guard judges an edit that names no `--base` as one into another branch than the default, so a closing word needs `--base <branch>` there.
+- The guard sees a file that the same command writes only by a redirect or `tee`. A target whose name it cannot know, such as `> "$LOG"` with no value in the command, counts as the body file.
+- A `cd` in the body of a function leaves the folder unknown for each command after it, also when nothing calls the function.
+- `gh pr create --fill` takes its body from the commits, and the guard does not judge it.
+- A `createPullRequest` or `updatePullRequest` of `gh api graphql`, and a change of a request such as `gh api -X PATCH …/pulls/5 -f body=…`, pass unjudged.
+- `hard-eng request check` knows the closing words of GitHub only. The guard also refuses `Closing`, `Fixing`, `Resolving` and `Implements` for `glab`.
+- A remote that has another name for the same repository, such as after a rename, makes `-R` count as another repository.
+- A local picture path passes when the file exists, but the host does not show it until the picture is uploaded.
+- No check reads the replies on review threads, so a resolved thread of a bot with no fix and no reason is not seen.
+- A criteria file names no list of the files that a step may change, so a request that changes other files is not refused.
+- `request write` takes a bare `#N` of 6 or 8 digits as a colour. It reads no closing word before a full address, and it knows only `not`, `never` and `n't` as a denial.
+- The guard follows a `cd` only to a literal folder that is there before the command runs. After `pushd` or `popd`, a `cd` in a loop, or a `cd` that may not have run, a relative path is unread. A `cd` inside a sourced file is not seen.
+- The request of another repository that only a `cd` names is judged by the rules of this project.
+- A file that the same command changes with `cp`, `mv`, `sed -i` or another program is judged as it stands before the command.
+- An edit that needs a closing word takes `--base`, which also sets the base of the request, so name the base that it has.
+- A project whose only remote is not `origin` has no known default branch, so a closing word is refused there.
+- `-d` before `--help` counts as a draft.
+- `hot-fix #4` and “The fix: #4 of the list” count as closing words.
+- A home folder counts from the name on: `/home/<name>/<file>`. The name alone passes, because `/home/settings` is a usual web route. A longer route needs its host in front.
+- `request closes` reads only lines that name one issue on their own. A word inside a sentence and `Refs #1, #2` give no line, and no commit message is read.
+- `request closes` gives `Closes` also for a request that says `Refs #N`, so an issue that a request solves only in part stands in the list too. Take such a line out before the release.
+- `request closes` does not see that a later commit of the same release took a request back, nor a sentence that breaks its line right before `fix #4`.
+- A request whose options come from an array, from `"$@"` or from an unknown variable, as in `gh pr create "${A[@]}"`, is not judged by the guard.
+- `request write` gives a closing line for “no longer fixes #35”, for “cannot close #24” and for the message of a revert that repeats `fixes #55`.
+- `request closes` gets nothing for a commit that was pushed with no request. It prints the count of such commits. A release of more than 250 commits is refused, because the host lists no more. A number that no issue has refuses the whole list.
 
 ## Limits of old files in the data folder
 

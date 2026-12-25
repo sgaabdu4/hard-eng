@@ -383,6 +383,18 @@ A function that runs on events of a table or bucket and writes to it starts itse
 - No text and no entry clears the finding, because a guard in the code covers only the paths that its author thought of. Write to a separate source that the events of the function do not watch.
 - A write that the base has too is old, until the change touches its line. An event that the change adds makes new findings in code that did not change.
 
+## A GitLab pipeline
+
+`hard-eng pipeline` reads `.gitlab-ci.yml` and refuses what would change the result of the jobs `check` and `verify`: a variable such as `PATH`, `CI` or `HARD_ENG_*` (`forbidden-variable`), files of an earlier job (`job-input`), `when: manual` (`manual-job`), and a part that it cannot read (`pipeline-unread`). Each of the two jobs needs `needs: []` or `dependencies: []`.
+
+`hard-eng pipeline --write` writes `.gitlab-ci.yml` where the project has none. An equal file gives `unchanged`. Another file stays as it is: the command exits 1 and prints the text to take over. It needs `.he/fetch.sh` and `.he/hard-eng.lock` (see [The pinned program of a project](#the-pinned-program-of-a-project)).
+
+- The jobs `check` and `verify` run in merge request pipelines, with the whole history and the base of the merge request, as `decide --gitlab` needs. Each keeps its records as an artifact, also when it fails. Each stops after one hour and is cancelled for a newer pipeline.
+- Each change runs the same tools, a change of documents too.
+- The downloaded tools are kept in a cache with the key from `.he/hard-eng.lock`. Another branch can write a cache, so it holds only the tool folder: each tool is checked against the hashes of the program before it starts, and a changed one is downloaded again. No result, record or list of faults is cached.
+- No job needs a token, and no download reads one.
+- The image is `buildpack-deps:trixie-scm`, which has `git`, `curl` and `gzip`. The jobs install the packages of the root with `bun install --frozen-lockfile --ignore-scripts`.
+
 ### The server lists of the clients
 
 Claude Code reads the MCP servers of a project from `.mcp.json`, Codex from `.codex/config.toml` and Antigravity from `.agents/mcp_config.json`. When a change touches one of them or `.claude/settings.json`, the job `own-rules` compares all that the project has. A finding that the base has too is old.
@@ -529,6 +541,8 @@ The program holds the version of Bun that it uses. `tests/bun_forms.rs` states w
 
 One form is supported: GitHub Actions on github.com, and a pull request whose head branch is in the same repository as its base. A fork, another host, another event or a host address that is not `https://api.github.com` is refused by name.
 
+For a merge request of GitLab, add `--gitlab <https url of the instance>`, give the project path as `--repo`, and set `GITLAB_TOKEN` (scope `read_api`). The host is never taken from a remote, because the token would follow it. Only a merge request pipeline on the source head counts, and a changed pipeline file goes to a person.
+
 - The host is the witness. A check job counts only when the host's own records say that the job of the workflow `.github/workflows/ci.yml`, in the newest attempt of the run for the pull request's head commit, ended in `success`. A record file's own claim about its writer is never proof.
 - The job list is the program's own: `hard-eng jobs` rules, applied to the base commit and the changed paths. The program reads the head commit as data (git writes its files to a scratch folder, nothing runs there) and never starts code of the pull request.
 - A record is evidence for the subject and the findings only. Its artifact is `records-<host job>-<attempt>` of that run, and the decision reads `<job>.json`. For `dart-analyze` it also requires exactly one clean `dart-analyze.report.json` beside that record. An artifact of an earlier attempt is ignored, and a re-run must run every job, because a job that the newest attempt carries over from an earlier one is `older-attempt`. The record must name this run and attempt as its writer, its tree must be the head commit's tree, its base must be the pull request's base commit, and its result must be success.
@@ -536,7 +550,7 @@ One form is supported: GitHub Actions on github.com, and a pull request whose he
 - The program reads the pull request twice, at the start and the end. A head or base that changed between the reads is refused.
 - A pull request that reaches no project file has its own result: `no check job is expected for these paths`, exit 0, when its review and its proofs hold. It is not a pass of any check and not a failure of the pull request. The slice judges the project only, so this repository's own `gate` job is outside the expected list. A moved head or base, a fork and a changed workflow file are still refused first.
 - To compute the expected list the program makes a scratch git worktree of the head commit, with hooks and the user's and system's git settings off. It reads from it the file names, the `package.json` and `bunfig.toml` files, the workspace folders and the diff against the base, and it starts nothing in it. The worktree is removed at the end.
-- Only the newest run of the trusted workflow for the head commit counts. A job that the newest attempt does not list is `job-missing`, so a re-run must run every job.
+- Only the newest run of the trusted workflow for the head commit counts, among the runs for which the host names this pull request or none. A run that names only other pull requests is left out. When the newest one names none, it is `run-names-no-request`: it can be the run of a request with another base. A job that the newest attempt does not list is `job-missing`, so a re-run must run every job.
 - A run that has not ended is refused with `run-not-finished`, unless `--wait` is given. `--wait <seconds>` asks again every 10 seconds until the run ends or the time is over.
 - `--root` may be a folder inside the repository; the project is that folder. The repository must hold the head commit (`git fetch origin refs/pull/<number>/head`).
 
@@ -665,26 +679,51 @@ A refusal names a cause only when the host proves it, and `merge` never uses an 
 - `review-only-owner`: a rule of the base branch asks for an approving review, and the author is the only account that can write to the repository.
 - `blocked`: the host says that a rule is not met, and the program does not know which. It does not ask for the merge, because a token with a right to bypass would pass the rule.
 - `not-computed`: the host has not yet worked out if the pull request can be merged. Run the command again.
+- `state-unknown`: the host gives a state of the pull request that the program does not know. It does not ask for the merge.
 - Each other refusal of the host is printed with its words, and the line says that the cause is not proved.
 
 A read of the host that gets a status from 500 to 599 is asked one more time after half a second. The merge is never sent twice.
 
 A merge ends with the exact `hard-eng delivered` command, because the run of the base branch is still to come.
 
+## Merging on GitLab
+
+`hard-eng merge --repo <group>/<project> --pr <number> --method rebase|merge|squash --gitlab <url>` merges one merge request that `decide --gitlab` allows. `GITLAB_TOKEN` needs the scope `api`.
+
+- The project's settings decide which method it takes. `merge` needs `merge_method` `merge` or `rebase_merge`, `rebase` needs `ff`, and `squash` needs a `squash_option` other than `never`. With `squash_option` `always` only `squash` is taken. Another method is refused before the request: `method-not-allowed`.
+- Before the request, a draft, a merge status other than `mergeable` and a target branch that is not at the judged base commit are refused.
+- It asks for the merge one time, with the judged head commit as `sha`. It sets no automatic merge and does not ask to remove the source branch.
+- It exits 0 only when the merge request is merged, the target branch holds the merged commit, and that commit has the tree of the judged head.
+
 ## After the merge
 
 `hard-eng delivered --repo <owner>/<name> --pr <number> [--root <dir>] [--wait <seconds>]` answers one question: did the base branch pass with this merged pull request in it? It changes nothing on the host. It exits 0 only on a pass. Else it exits 1 and names the state: `waiting`, `failed` or `cancelled`.
 
 - A pull request that is not merged is refused with the next step.
+- After a passing run of a request into the default branch, each issue of a closing line of its body must be closed (`issues-open`). A closing line is a closing word and an issue number on a line of its own. An issue that cannot be read is a refusal. The token then also needs `issues: read`. A body that closes nothing adds no read.
 - Only a run of `.github/workflows/ci.yml` with the event `push`, on the base branch of the pull request, counts, and the newest attempt of the newest such run. A run of another pull request or event on the same commit is neither proof nor failure. A release pull request into the default branch is judged the same way, by the push runs of that branch.
 - A run passes when it succeeded and its host jobs `check` and `verify` succeeded. A skipped host job passes only when the job `stage` of the same run succeeded, because the workflow skips it only when `stage` said `covered` or `nothing`. The line says what the pass rests on.
 - No run, a queued run and a running run are `waiting`, never a failure.
-- A cancelled or failed run of the merged commit is told at once. Then the later commits of the base branch that hold the merged commit are judged in order, and the first one that passed stands for it. A failed later commit is printed and does not end the search.
+- A cancelled or failed run of the merged commit is told at once. Then the later commits of the base branch that hold the merged commit are judged in order, and a passing run counts for the paths that its commit changes against its first parent, because the run of a push judges the change of that push only. The pull request passes when passing runs of later commits cover each path that it changed. A failed later commit is printed and does not end the search. A path counts only while it has the content that the passing run judged. When some paths stay open they are named (`narrow`), with the commands that judge the whole change.
 - A later commit where each path of the pull request is back to its content before the merge does not count (`reverted`). Paths that are partly back are named (`partly-back`).
 - A later commit must be in the checkout. Else the line gives the `git fetch` to run. The command fetches nothing.
 - `--wait <seconds>` asks again every 10 seconds. It prints one line at the start and one when the reason changes. It does not wait when no run can change the answer, such as a cancelled run with no newer run.
 
 The token in `GITHUB_TOKEN` needs the rights `pull-requests: read` and `actions: read`.
+
+## Rules of the branches
+
+`hard-eng branch-rules --repo <owner>/<name> [--base <branch>]` says whether the host itself holds the rules, also for somebody who uses the merge button and no `hard-eng`. It only reads. It exits 0 only when every rule holds on every judged branch.
+
+- It judges the default branch, and the work base when that is another branch. The work base is `--base`, or `develop` when the host has it. The first line names the judged branches.
+- It reads both ways that protect a branch: the rulesets that apply (an `evaluate` or `disabled` one does not count) and the classic branch protection. A rule that either holds counts.
+- Each fault has its own word: `pull-request-not-required`, `force-push-allowed`, `deletion-allowed`, `check-not-required`, `check-any-source` (required with no named source, so each person with write access can set it), `check-other-source` (required from an app that is not GitHub Actions) and `rules-bypassed` (a ruleset lets a repository role below admin go around it).
+- The required checks are the host jobs `check` and `verify` of the workflow. When there is a work base, the default branch also requires `release source`. The command prints that small job when the check is not required.
+- Every other entry of a bypass list, and `enforce_admins` off, are a `note` that names it, not a fault, because the owner can be the only person.
+- `not-checked` names a read that failed, a cut list or an unknown reply, and it is never a pass. `rules-unavailable` says that the plan of a private repository has no rules.
+- For each fault that is known it prints a `gh api` command that adds the rule. A person runs it, because the guard refuses it from an agent.
+
+The token in `GITHUB_TOKEN` needs `metadata: read`, and `administration: read` for the classic protection. The bypass list of a ruleset needs write access to it.
 
 ## Finished worktrees
 
@@ -806,6 +845,31 @@ Measured in December 2026 with the release build, on a 4 core Linux machine (loa
 The answer names who stays and who is set aside, with the jobs or the paths and with whom. A cause that is not proved is told as possible. The last step is a `git commit-tree` command that makes one commit of the joined tree, with the base and the kept heads as parents. A person pushes it as a new branch and opens one pull request for it.
 
 The exit is 0 only when the decision is complete and at least one pull request stays, 1 when there is no such answer, and 2 for a wrong command line. The token in `GITHUB_TOKEN` needs the rights `contents: read`, `pull-requests: read` and `actions: read`.
+
+## Joining commits
+
+`hard-eng fold --base <commit> [--max <count>] [--root <dir>]` joins neighbouring commits of the current branch since the merge base until at most `--max` stay (default 79). It runs only when you ask.
+
+With `--preview` it prints how many commits it would leave and what holds commits apart, and moves no ref and writes no reflog. It writes the commits that it tries as objects with no name, which Git removes later.
+
+- No commit changes place. Only the boundaries between neighbours go. Two boundaries always stay: a change of author name or email, and the one before the first commit that changes a `fixes` file of a regression row after its test came in. The rows are those of each criteria file that the branch adds or edits, counted from where it left the default branch of origin when that is before `--base`. The proof of the row runs on the tree there.
+- Which boundaries go: of those that may go, it removes one at a time the boundary whose two neighbour groups share the largest part of their files, and of equals the one whose groups hold the fewest commits, then the oldest.
+- A joined commit holds every subject and body in order and each trailer one time, and the author and committer lines of its last member. Its line ends are LF. When Git would read the last subject as a trailer, the message ends with `(commits joined by hard-eng fold)`. The same input gives the same commits.
+- Before the branch moves, the new head has the old tree, and each boundary that stays has the tree of its old commit. The branch then moves one time, with `git update-ref` against the old head, and the output gives the command that goes back. Files that are not committed do not change.
+- A stored review holds after the join. A stored regression proof does not: run `hard-eng plan --moment verify` again.
+- It refuses, and changes nothing: a detached HEAD, a merge, rebase, cherry-pick, revert or bisect in progress, the default branch of a remote, a merge commit in the range, a commit that another remote branch than the own upstream holds (the own upstream has the name of this branch), an own upstream with commits that the branch never had, a commit with another header than tree, parent, author and committer, and `--max 0`.
+- A signed commit that is written new loses its signature, and the output counts them: a signature cannot move to a new commit, fold signs nothing, and where each commit is signed a refusal would leave no fold at all.
+- When `--max` cannot be reached, it folds to the lowest count and names what holds the commits apart. The exit is 0 when at most 100 commits stay, else 1 with the step that splits the branch.
+
+## Text of a request
+
+The program writes the text of a pull request and judges it. `--base` is the branch that the request goes into.
+
+- `hard-eng request write --base <branch> [--root <dir>]` prints a body. The summary takes the `outcome` of up to 5 criteria files that the committed branch adds or edits, and `Undo:` their `undo`. Each issue number of the commit messages gets a line: `Closes #N` when a commit closes it and the base is the default branch of `origin`, `Refs #N` when a commit closes it and the base is another branch, and `See #N` when a commit only names it. A bare number of a merge commit gets none. What `check` would refuse in the printed body is told on the error output. A line with `FILL IN:` is for the writer.
+- `hard-eng request check --base <branch> --file <body> [--root <dir>]` names each fault at once, with its line and the next step. The first block is `## Summary` with 1 to 5 bullets. A body has at most 6,000 visible characters and a line at most 600. A sentence has at most 20 words and a paragraph at most 4 sentences. Code, quotes, tables, lists, headings, links, `<details>` and Mermaid are not measured, and a line that only names one issue behind a closing word, `Refs` or `See` is no sentence. A closing word before an issue number needs the default branch as base. A path of a home folder, an unfilled `FILL IN:` line and a picture with a local path and no file are refused.
+- `hard-eng request closes https://github.com/<owner>/<name>/pull/<number>` prints the closing lines of a release, a request into the default branch. It reads the commits of the request and the merged requests that brought them. Each `Refs #N` line and closing word on a line of its own in their bodies gives one `Closes #N`, in order of the numbers. `See #N` and an open box give none. Code, quotes, comments, headings, tables, other repositories and numbers of pull requests are left out. A list that is not read whole is refused. It only reads, and `GITHUB_TOKEN` needs `pull-requests: read` and `issues: read`. A person or an agent adds the lines to the body of the release.
+- The guard judges the body with the same rules before `gh pr create`, `gh pr edit`, `glab mr create`, `glab mr update` or a `gh api` call that creates a pull request. It reads a literal body, a file, `$(cat <file>)` and a quoted here-document. It follows a `cd` to a literal folder, and it reads `$PWD` as the folder of the shell. Stdin, any other variable, a file that the same command writes and a relative path in an unknown folder are refused. `--draft` is refused. A command with `-R` for another repository is not judged. In a project with no remote only the draft rule acts.
+- `request::measure` is the sentence measure, with the limits as input, for other callers.
 
 ## Planning and proof
 
@@ -1007,19 +1071,20 @@ The same command works on a push to a release branch, with that branch as `--bas
 
 - A deleted ref, and a ref that is no branch, is not judged. A branch is known by its name on the remote. A commit that goes to many branches is judged one time.
 - The base is the commit that the branch shares with the default branch of the remote, as this clone knows it. A remote with no branch is judged against the empty tree, so the whole project is judged. When the default branch is not known, the push is refused with the Git commands that make it known.
-- More than 100 commits since the base are refused, with their count. A remote with no branch has no such limit.
+- For the remote `origin`, a `base_branch` that `hard-eng.json` of its default branch names takes the place of the default branch: a task is judged against it, and a push of that branch itself against its own tip. While the default branch names none, as before the first release, a branch of `origin` that names itself in its own file counts, when the pushed branch names it too. A push to the default branch is judged against the default branch. A name that only the pushed commits hold does not count.
+- More than 100 commits since the base are refused, with their count and the command that joins them (see [Joining commits](#joining-commits)). From 80 on the push names that command. A remote with no branch has no such limit.
 - A change of documents only passes after the secret scan of its added lines. A document is a `.md` file that is no instruction file and lies in no package. When the top of the repository is itself a package, only a `.md` file at the top or in `docs/` is one. A file that an instruction file takes in is none, directly or through another such file: by `@path` in its text, by `mdc:path` in a rule of Cursor, or as the target of a link such as `AGENTS.md`. The name counts from the folder of the file and from the top, in either case of its letters.
-- Each other change needs a stored pass of each job that `check` and `verify` owe for it. The pushed commit has to be `HEAD`, and the files have to be those of `HEAD`. A refusal names the reason and the next command.
+- Each other change needs a stored pass of each job that `check` and `verify` owe for it: a passed record for the same tree and the same base, written by the same build of the program in a run whose results count. The settings version of `hard-eng.json` is held by the tree and the build. Ignored files, `PATH` and installed packages can have changed since, because they are not pushed. The pushed commit has to be `HEAD`, and the files have to be those of `HEAD`, or Git with the settings of the person sees no change, as with the filter of Git LFS. A refusal names the reason and the next command.
 - Beside this, each criteria file of the change that `hard-eng decide` would refuse gets a line `not proved yet` with its reason and the command that proves it. The line stops no push, because a branch can go up before its work is done. One stored proof is enough, for the base branch of `hard-eng.json` or the default branch, at its newest commit or at the shared one. No checkout is made for it, so nothing is told while the files on the disk are not the ones of the pushed commit.
 - A branch `proto/<name>` needs no stored result: only the secret scan of its added lines runs. Only the first part `proto` does this, so `fix/proto-x` gets every rule.
-- Each branch gets the secret scan of its history too. Only the lines that `HEAD` adds in the project folder are left out, and only beside a stored pass of the secret job, which read them. So a secret that a later commit removes, or that lies outside the project folder, is found on every branch. Each commit is read against its parent, and a merge against all its parents. Where the scanner or its rules are missing, the push is refused with the command that gets them.
+- Each branch gets the secret scan of its history too. Only the lines that `HEAD` adds in the project folder are left out, and only beside a stored pass of the secret job, which read them. So a secret that a later commit removes, or that lies outside the project folder, is found on every branch. A secret that a file of the base commit holds already, not only as a piece of a longer text, is no finding. Each commit is read against its parent, and a merge against all its parents. Where the scanner or its rules are missing, the push is refused with the command that gets them.
 
 `hard-eng install` writes the hook:
 
 - The file is the `pre-push` in the folder of `core.hooksPath`, or in the hooks folder of Git. With husky it is `.husky/pre-push`. Install never changes `core.hooksPath`.
 - Install writes one line, marked `# hard-eng pre-push`. The line starts `.he/hard-eng` of the project, or `hard-eng` on the `PATH`, and stops the push when there is neither. It gives the lines of refs to `hard-eng push`, and gives the same lines to the commands below it.
 - A new hook is `#!/bin/sh` and that line. A hook that Git tracks gets the line below its `#!` line, and its other lines stay. A hook of your own that Git does not track is refused with the line to add. An older line of Hard Eng is replaced.
-- Install refuses, and changes no file, for a hook that is not executable or is no POSIX shell script, a line below other commands, a link on the way to the file, and a hooks folder outside the repository that does not hold the line. Above the line only a comment, `set` with plain options, `export` and `PATH=` may stand, each with a plain value: no second command, `$(...)`, redirection, single quote or backslash. A hook outside the repository that holds the line is judged in the same way.
+- Install refuses, and changes no file, for a hook that is not executable or is no POSIX shell script, a line below other commands, a link on the way to the file, and a hooks folder outside the repository that does not hold the line, and then it names the folder and the file that sets it. Above the line only a comment, `set` with plain options, `export` and `PATH=` may stand, each with a plain value: no second command, `$(...)`, redirection, single quote or backslash. A hook outside the repository that holds the line is judged in the same way.
 - The output names the written hook and says whether to commit it, or that no commit holds it.
 - A project folder that Git ignores, or with no `.git` in it or above it, gets no hook.
 - The hook is written like the other files of [Install](#install): a temporary file, one more read, then a rename.
@@ -1093,6 +1158,8 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 
 **Base branch.** The optional field `base_branch` in `hard-eng.json` names it, for example `{"schema_version": 1, "base_branch": "main"}`. Without the field it is the branch that `refs/remotes/origin/HEAD` names. The base commit is the merge base of `HEAD` and `origin/<base branch>`. A turn end takes in its place the commit that the session started at, when the branch held commits of its own then and `HEAD` still has that commit after them: a helper is not blocked for the commits of the branch that it was made from. The first turn end of a session that passes like this tells the person so, with the command that judges the whole branch. After a rebase or a rewrite that loses that commit, or a merge of a newer base branch, the merge base counts again. When the base commit is not known, the turn end blocks with the steps that make it known. A project without the remote `origin` gets that block once in a session, because only the person can know the address. A file with only `base_branch` is no deploy map: `units` and `impact` still ask for one.
 
+**Before the first push.** When `origin` is there and no branch of it is known here, a turn end judges against the empty tree, as `hard-eng push` does for an empty remote.
+
 **Turn end.** The hook runs the same code as `hard-eng check --base <commit> --root <project>` in its own process. A pass gives no answer, except one line for the person when `js-test`, `changed-lines-covered` or `test-rules` is owed and has no passed record for the same files and base. The line names the jobs and the `hard-eng verify` command, once in a session until the jobs or the base change or the tests have passed. A failure blocks the turn end, and the reason is the lines of the check. The same failure on the same files does not block a second time in one session: the client then shows the person one line that the check still fails. A change of a file, another base or another finding blocks again. In a project of a kind that `check` does not know, the client shows the person that nothing was checked, and nothing blocks. When the project was of a known kind at the base commit, that is said as a block once, and after it to the person at each turn end of the session. The state is one small file for each session in the `turn-ends` folder of the data folder. A pass removes it, and the next block of any session removes files older than 7 days.
 
 **Question cards.** A card of the question tool that offers to skip, waive or turn off a check, a test, a review, a hook or a guard is refused, unless `hard-eng ask` stored its question. The question and the labels are read, and each sentence of a description that starts with the skip. A card that only names such a skip inside backticks, with other words around it, passes; `--no-verify` is refused also there. A card of a helper is refused with the step to report the question to the session that started it.
@@ -1104,6 +1171,8 @@ Codex skips a new or changed project hook until the person trusts it in `/hooks`
 **Not judged.** A turn end checks nothing when the tree is the one that was stored at the start of the session. The first such turn end of a session tells the person that Hard Eng saw no change in the folder and checked nothing, with the command for work in another folder or clone; a later one gives no answer. `SessionStart` stores it, with the commit of `HEAD`, in the `turn-starts` folder when `source` is `startup` or `clear`; in Antigravity, at each start. With no stored start, each turn end is judged. A session that goes on without one, as after `resume`, stores only the commit, so that a later push of its commits to the base branch hides nothing. When a rebase is not finished, or the index holds conflicts that are not resolved, nothing is checked and the person is told so once. When `background_tasks` names a `subagent`, `workflow` or `teammate`, a failure is told to the person and does not block, because the helper can be in the middle of an edit. After it, a failure blocks by the rule above.
 
 **Session start.** The agent gets one line with the base branch. When the last stored result is a failure on the same tree, the line also has the count of its findings and the command that shows them. It runs no check and no update.
+
+In a clone with a remote whose pre-push hook does not run `hard-eng`, the line says so with the step `hard-eng install`, and where install would refuse, the line has its reason. It writes nothing.
 
 **Guard.** The guard reads a command with the Bash grammar and looks at the program that each simple command starts, never at words in an argument, a search pattern or the text of a here-document. It looks in lists, pipes, subshells, substitutions, loops and functions, through `env`, `command`, `exec`, `nohup`, `time`, `timeout`, `nice`, `sudo`, `xargs`, `setsid`, `stdbuf`, `ionice` and `caffeinate`, in the last words of a program that it does not know, and in literal text that a shell or `eval` runs or that `echo` or `printf` pipes into a shell. It refuses:
 
