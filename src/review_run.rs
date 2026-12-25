@@ -3,6 +3,7 @@ mod error_text;
 mod form;
 mod joined;
 mod part;
+mod renamed;
 mod size;
 mod stored;
 mod written;
@@ -11,6 +12,7 @@ pub(crate) use stored::{Stored, is_documents_since, stored};
 
 use cases::{Case, ShownBy, told_case};
 use part::{MOST_SHOWN, Part, part};
+use renamed::Other;
 use stored::{Elsewhere, Held};
 pub(crate) use written::between as written_by_install;
 use written::{without, written};
@@ -472,10 +474,13 @@ struct Life {
     history: History,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     cases: Vec<Case>,
+    /// The branch that has these rounds, until a round under this branch name comes after them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
 }
 
 /// One read round: the head and the base commit that it was given, and where its diff started.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Round {
     head: String,
@@ -702,8 +707,13 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
         Ok(place) => (place, None),
         Err(ended) => (record.lives.len(), ended),
     };
-    let life = record.lives.get(place).cloned();
-    let left_out = change.left_out(&record.lives, place);
+    let own = record.lives.get(place).cloned();
+    let other = match own {
+        Some(_) => Other::default(),
+        None => renamed::other(&change)?,
+    };
+    let life = own.or(other.life);
+    let left_out = change.left_out(&record.lives, place) + &other.open;
     match &args.act {
         Act::Show => {
             if let Some(life) = &life
@@ -782,7 +792,11 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             }
             waits(find_first::unchecked(root, start, head))?;
             let own = written(&change, args)?;
-            let text = brief(&change, &objects, life.as_ref(), ended, &left_out, &own)?;
+            let mut before = ended.map_or_else(String::new, |why| {
+                format!("Earlier rounds under this branch name do not count: {why}.\n\n")
+            });
+            before.push_str(&other.why);
+            let text = brief(&change, &objects, life.as_ref(), &before, &left_out, &own)?;
             let Change {
                 top, branch, head, ..
             } = &change;
@@ -831,6 +845,7 @@ fn run(args: &Args, bun: impl FnOnce() -> Result<Tool, String>) -> Result<(Strin
             if let Err(fault) = life.history.add(Entry::Read(reply)) {
                 return bad_reply(file, &at_finding(&fault, &points));
             }
+            life.from = None;
             life.rounds.push(Round {
                 head: change.head.clone(),
                 base: change.base.clone(),
@@ -1278,7 +1293,7 @@ fn brief(
     change: &Change,
     objects: &ObjectGit,
     life: Option<&Life>,
-    ended: Option<String>,
+    before: &str,
     left_out: &str,
     own: &[String],
 ) -> Result<String, Refusal> {
@@ -1313,13 +1328,17 @@ Write a file name from the top folder as in the list of changed files. In a name
 
 "
     );
-    if let Some(why) = ended {
-        line(
-            &mut out,
-            &format!("Earlier rounds under this branch name do not count: {why}.\n"),
-        );
-    }
+    out.push_str(before);
     if let Some(life) = life.filter(|life| !life.rounds.is_empty()) {
+        if let (Some(from), Some(Round { head: read, .. })) = (&life.from, life.rounds.last()) {
+            line(
+                &mut out,
+                &format!(
+                    "The rounds of the branch {} go on here, because HEAD holds their last read head {read}.\n",
+                    data(from)
+                ),
+            );
+        }
         told_open(&mut out, life, change)?;
     }
     let (Part::Whole { why } | Part::New { why, .. }) = &part;

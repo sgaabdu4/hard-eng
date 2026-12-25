@@ -1115,6 +1115,68 @@ fn an_open_point_does_not_come_back_after_a_clean_round_of_new_work() -> Tested 
 }
 
 #[test]
+fn work_under_a_new_branch_name_goes_on_with_the_rounds_of_the_old_name() -> Tested {
+    let lab = read_once("review-new-name", "c.ts")?;
+    let read = lab.head()?;
+    lab.git(&["switch", "-q", "-c", "other"])?;
+    lab.commit("c.ts", "right\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    let told = format!(
+        "The rounds of the branch work go on here, because HEAD holds their last read head {read}.\n"
+    );
+    assert!(brief.out.contains(&told), "{brief:?}");
+    let point = "\nPoint 1 (must fix) c.ts:1\n";
+    assert!(brief.out.contains(point), "{brief:?}");
+    assert!(!brief.out.contains("+a long line"), "{brief:?}");
+    let said = lab.follow_with(&brief, NONE)?;
+    said.is(0, "clean");
+    assert!(said.out.contains("Round: 2\n"), "{said:?}");
+    // The rounds of `other` go on from those of `work`, so only they fit a third name.
+    let read = lab.head()?;
+    lab.git(&["switch", "-q", "-c", "third"])?;
+    lab.review(&[])?.is(0, "clean");
+    lab.commit("d.ts", "plain\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(3);
+    let told = format!(
+        "The rounds of the branch other go on here, because HEAD holds their last read head {read}.\n"
+    );
+    assert!(brief.out.contains(&told), "{brief:?}");
+    lab.git(&["switch", "-q", "work"])?;
+    let old = lab.review(&[])?;
+    old.is(1, "repair");
+    assert!(old.out.contains(point), "{old:?}");
+    // A decline under the new name counts there alone.
+    lab.git(&["switch", "-q", "-c", "fourth"])?;
+    lab.commit("d.ts", "plain\n")?;
+    lab.review(&["--decline", "1", "--reason", "Old."])?
+        .is(1, "new round needed");
+    assert!(!lab.review(&[])?.out.contains(point));
+    lab.git(&["switch", "-q", "work"])?;
+    assert_eq!(lab.review(&[])?.out, old.out);
+    Ok(())
+}
+
+#[test]
+fn rounds_of_two_other_branches_start_a_first_round_that_names_both() -> Tested {
+    let lab = Lab::new("review-two-names")?;
+    lab.reply(&must_fix("a.txt"))?.is(1, "repair");
+    lab.git(&["switch", "-q", "-c", "second", "main"])?;
+    lab.commit("b.txt", "b\n")?;
+    lab.reply(NONE)?.is(0, "clean");
+    lab.git(&["switch", "-q", "-c", "both"])?;
+    lab.git(&["merge", "-q", "-m", "join", "work"])?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    let named = "\nThe branches second and work have rounds that read a part of this change, and none of them goes on here, because more than one fits.\n";
+    assert!(brief.out.contains(named), "{brief:?}");
+    let open = "\nThe rounds of the branch work have an open must-fix point.\n  must fix: a.txt:1\n  claim: It is wrong.\nReport one of these as a new finding";
+    assert!(brief.out.contains(open), "{brief:?}");
+    Ok(())
+}
+
+#[test]
 fn a_rewritten_branch_with_no_log_of_its_past_has_round_one() -> Tested {
     let lab = Lab::new("review-no-log")?;
     lab.reply(NONE)?.is(0, "clean");
@@ -1169,7 +1231,7 @@ fn a_read_head_that_shares_no_commit_with_the_base_gives_round_one() -> Tested {
 }
 
 #[test]
-fn the_rounds_belong_to_one_branch_of_one_repository() -> Tested {
+fn the_rounds_belong_to_one_repository_and_go_on_under_a_new_branch_name() -> Tested {
     let lab = Lab::new("review-owner")?;
     lab.reply(NONE)?.is(0, "clean");
     let copy = lab.replies.join("copy");
@@ -1180,7 +1242,7 @@ fn the_rounds_belong_to_one_branch_of_one_repository() -> Tested {
     lab.git(&["switch", "-q", "-c", "other"])?;
     lab.review(&[])?.is(0, "clean");
     lab.commit("b.txt", "b\n")?;
-    lab.review(&[])?.is_brief(1);
+    lab.review(&[])?.is_brief(2);
     let tree = lab.replies.join("tree");
     let tree = hard_eng::git::path_text(&tree)?;
     lab.git(&["worktree", "add", "-q", tree, "work"])?;
@@ -2590,12 +2652,14 @@ fn a_commit_of_documents_needs_no_new_round_on_a_new_branch_or_after_a_squash() 
     lab.git(&["reset", "-q", "--soft", "main"])?;
     lab.git(&["commit", "-q", "-m", "one commit"])?;
     documents(&lab)?;
-    // An open round holds nothing on another branch.
+    // An open round holds nothing on another branch, and its point is asked there.
     let lab = Lab::new("review-documents-renamed-open")?;
     lab.reply(&must_fix("a.txt"))?.is(1, "repair");
     lab.git(&["switch", "-q", "-c", "other"])?;
     lab.commit("notes.md", "a note\n")?;
-    lab.review(&[])?.is_brief(1);
+    let brief = lab.review(&[])?;
+    brief.is_brief(2);
+    assert!(brief.out.contains("\nPoint 1 (must fix) a.txt:1\n"));
     Ok(())
 }
 
@@ -3123,6 +3187,20 @@ fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested
     lab.reply_on_part(first, NONE)?.is(0, "clean");
     lab.git(&["cherry-pick", "work-part-1"])?;
     lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn the_rounds_of_a_part_do_not_go_on_under_the_name_of_its_branch() -> Tested {
+    let lab = large("review-parts-names")?;
+    let found = parts(&lab.review(&[])?)?;
+    let first = found.first().ok_or("no part")?;
+    lab.reply_on_part(first, NONE)?.is(0, "clean");
+    lab.git(&["reset", "-q", "--hard", "work-part-1"])?;
+    lab.commit("b.txt", "b\n")?;
+    let brief = lab.review(&[])?;
+    brief.is_brief(1);
+    assert!(!brief.out.contains("The rounds of the branch"), "{brief:?}");
     Ok(())
 }
 
