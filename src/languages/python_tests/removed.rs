@@ -20,6 +20,8 @@ const ONLY: &str = "HARD_ENG_PYTEST_ONLY";
 const TOLD: &str =
     "these removed tests fail against the new code, and they ran no changed line of code";
 const WENT: &str = "these removed tests fail against the new code, because the change took away the lines with the text that they ask for";
+/// The most tests that run alone.
+const ALONE: usize = 20;
 /// The word of `stop` in the plug-in.
 const STOPPED: &str = "does not end";
 const UNSTARTED: &str = "these removed tests are not judged, because they do not start in a copy of the project with only the files that Git has";
@@ -632,6 +634,13 @@ impl Removed {
             ..Removed::default()
         }
     }
+
+    fn join(&mut self, other: Removed) {
+        self.findings.extend(other.findings);
+        let notes = [self.note.take(), other.note];
+        let notes: Vec<String> = notes.into_iter().flatten().collect();
+        self.note = Some(notes.join("\n")).filter(|note| !note.is_empty());
+    }
 }
 
 fn place_of(case: &Case) -> String {
@@ -769,6 +778,7 @@ pub(super) fn judge(
             ..Removed::default()
         });
     }
+    let again = failing.len();
     // A test that fails now and then fails by chance, so it has to fail twice.
     head = match start("removed-failing", &changed.root, &failing)? {
         Ok(said) => said,
@@ -799,40 +809,61 @@ pub(super) fn judge(
             by.extend(outer);
         }
     }
-    let changed = changed_blocks(loaded, &own, &before);
+    let blocks = changed_blocks(loaded, &own, &before);
     let asks = |case: &Case, one: &Changed| {
         let texts = quoted(&case.text);
         texts.iter().any(|(_, text)| one.went.contains(text))
     };
-    let (gone, failing): (Vec<Case>, Vec<Case>) = failing
-        .into_iter()
-        .partition(|case| changed.iter().any(|one| asks(case, one)));
-    let mut told = Removed::default();
-    for (cases, is_gone) in [(failing, false), (gone, true)] {
-        if cases.is_empty() {
-            continue;
-        }
-        let counts = |one: &&Changed| !is_gone || !cases.iter().any(|case| asks(case, one));
-        let blocks: Vec<Block> = changed
-            .iter()
-            .filter(counts)
-            .map(|one| one.block.clone())
-            .collect();
-        let names = || cases.iter().map(place_of).collect::<Vec<_>>().join(", ");
-        match judge_broken(&blocks, &ran, &stays, &new) {
-            Broken::Found(why) => told
-                .findings
-                .extend(cases.iter().map(|case| finding(case, &why))),
-            Broken::Told => {
-                let why = if is_gone { WENT } else { TOLD };
-                let note = format!("{why}: {}", names());
-                told.note = Some(match told.note {
-                    Some(before) => format!("{before}\n{note}"),
-                    None => note,
-                });
+    let tell = |cases: &[Case], ran: &Lines| {
+        let is_gone = |case: &&Case| blocks.iter().any(|one| asks(case, one));
+        let (gone, failing): (Vec<&Case>, Vec<&Case>) = cases.iter().partition(is_gone);
+        let mut told = Removed::default();
+        for (cases, is_gone) in [(failing, false), (gone, true)] {
+            if cases.is_empty() {
+                continue;
             }
-            Broken::Meant => {}
+            let counts = |one: &&Changed| !is_gone || !cases.iter().any(|case| asks(case, one));
+            let wanted: Vec<Block> = blocks
+                .iter()
+                .filter(counts)
+                .map(|one| one.block.clone())
+                .collect();
+            let names = || {
+                cases
+                    .iter()
+                    .map(|case| place_of(case))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            match judge_broken(&wanted, ran, &stays, &new) {
+                Broken::Found(why) => told
+                    .findings
+                    .extend(cases.iter().map(|case| finding(case, &why))),
+                Broken::Told => {
+                    let why = if is_gone { WENT } else { TOLD };
+                    told.join(Removed {
+                        note: Some(format!("{why}: {}", names())),
+                        ..Removed::default()
+                    });
+                }
+                Broken::Meant => {}
+            }
         }
+        told
+    };
+    let all = tell(&failing, &ran);
+    if all.findings.is_empty() || again == 1 || failing.len() > ALONE {
+        return Ok(all);
+    }
+    // The lines of all together do not say which test ran them, so each one that is held back runs alone.
+    let mut told = Removed::default();
+    for case in &failing {
+        let case = std::slice::from_ref(case);
+        let ran = match start("removed-alone", &changed.root, case)? {
+            Ok(said) => said.lines,
+            Err(_) => return Ok(all),
+        };
+        told.join(tell(case, &ran));
     }
     Ok(told)
 }
