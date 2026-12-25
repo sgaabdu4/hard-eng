@@ -20,6 +20,8 @@ const GIT_TOP: &str = "\"$(git rev-parse --show-toplevel)/";
 /// The name of the group of events that Antigravity shows for Hard Eng.
 const NAME: &str = "hard-eng";
 const SHORT: u32 = 10;
+/// The first hook of a project with its own program can be the fetch of that program, which is about 14 MB.
+const WITH_FETCH: u32 = 120;
 
 fn turn_end_seconds() -> String {
     (hook::DART_LIMIT * 2).as_secs().to_string()
@@ -51,12 +53,31 @@ fn handler(command: &str, seconds: String) -> CstInputValue {
     json!({ "type": "command", "command": command, "timeout": (CstInputValue::Number(seconds)) })
 }
 
+/// The guard of Claude Code. When the program is missing, crashes or gives no answer in time, the client
+/// refuses the call. A client before 2.1.295 takes no note of `onFailure`.
+fn guard_handler(command: &str) -> CstInputValue {
+    let seconds = if is_pinned(command) {
+        WITH_FETCH
+    } else {
+        SHORT
+    };
+    json!({
+        "type": "command",
+        "command": command,
+        "timeout": (CstInputValue::Number(seconds.to_string())),
+        "onFailure": "block"
+    })
+}
+
 /// The events of one file, each with its tool. Only Claude Code has the question tool.
 fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInputValue)> {
     let short = || handler(command, SHORT.to_string());
-    let tools = match name {
-        CLAUDE => "Bash|Monitor|PowerShell|AskUserQuestion|Artifact",
-        _ => "Bash",
+    let (tools, guard) = match name {
+        CLAUDE => (
+            "Bash|Monitor|PowerShell|AskUserQuestion|Artifact",
+            guard_handler(command),
+        ),
+        _ => ("Bash", short()),
     };
     vec![
         ("SessionStart", "", json!({ "hooks": [(short())] })),
@@ -64,7 +85,7 @@ fn wanted(name: &str, command: &str) -> Vec<(&'static str, &'static str, CstInpu
         (
             "PreToolUse",
             "Bash",
-            json!({ "matcher": (tools), "hooks": [(short())] }),
+            json!({ "matcher": (tools), "hooks": [guard] }),
         ),
         (
             "Stop",
