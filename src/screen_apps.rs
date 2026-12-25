@@ -4,7 +4,7 @@ use crate::git;
 use crate::screen::is_route;
 use crate::screen_frame::Project;
 use crate::screen_owed::{self, Owed};
-use crate::screen_run::{self, Plan};
+use crate::screen_run::{self, Plan, UNPROVED};
 use crate::work::{CheckError, Tool, io};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -473,7 +473,7 @@ pub(crate) fn command(words: &[&str], bun: impl FnOnce() -> Result<Tool, String>
     }
     if let Some(reason) = &asked.unnamed {
         println!(
-            "screen: not proved: the pages of this app cannot be named ({reason}), so a page that no --route names can have changed with no picture"
+            "{UNPROVED}the pages of this app cannot be named ({reason}), so a page that no --route names can have changed with no picture"
         );
     }
     if let Err(error) = screen_run::tool_ready() {

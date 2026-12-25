@@ -10,6 +10,7 @@ use crate::record::Evidence;
 use crate::report::{Location, Outcome};
 use crate::screen_frame::LEFT_OUT;
 use crate::screen_owed::{self, Before};
+use crate::screen_run::UNPROVED;
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::unjudged::START;
@@ -24,7 +25,7 @@ use std::process::Command;
 
 const EVIDENCE: &str = "screens.txt";
 /// The lines of `screen` that pass and still say what no picture shows.
-const OPEN: [&str; 2] = ["screen: not judged: ", "screen: not proved: "];
+const OPEN: [&str; 2] = ["screen: not judged: ", UNPROVED];
 
 /// The entries of `hard-eng.json` whose app has a page that the change can alter.
 pub(crate) struct Due {
