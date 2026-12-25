@@ -1,7 +1,7 @@
 use crate::git;
 use crate::graph;
 use crate::key::Disk;
-use crate::report::{self, Format, Outcome};
+use crate::report::{self, Format, Location, Outcome};
 use crate::store::{Lookup, Store};
 use crate::tools::sha256_hex;
 use crate::work::{self, CheckError, Job, io};
@@ -527,11 +527,36 @@ pub(crate) struct Analyzed {
     pub(crate) is_moved: bool,
 }
 
+/// What the analyzer names for an import with no file behind it.
+const MISSING: &str = "uri_does_not_exist";
+
 struct Part {
     job: Job,
     is_hit: bool,
     is_moved: bool,
     unused: Option<String>,
+}
+
+/// The package with no resolved packages from which an import cannot be found. Its hundreds of findings have this one cause.
+fn unresolved(project: &Path, outcome: &Outcome) -> Result<Option<String>, CheckError> {
+    let Outcome::Findings { locations, .. } = outcome else {
+        return Ok(None);
+    };
+    let is_import = |place: &&Location| place.rule.as_deref() == Some(MISSING);
+    let mut lost = locations.iter().filter(is_import).peekable();
+    if lost.peek().is_none() {
+        return Ok(None);
+    }
+    let packages = crate::dart_jobs::packages(project)?;
+    let owners = lost.filter_map(|place| graph::owner(packages.iter(), &place.file));
+    let owners: BTreeSet<&String> = owners.collect();
+    for dir in owners {
+        let has_list = crate::dart_format::has_list(&project.join(dir));
+        if !has_list && !crate::dart_jobs::is_member(project, dir)? {
+            return Ok(Some(graph::shown(dir).to_owned()));
+        }
+    }
+    Ok(None)
 }
 
 fn analyze(project: &Path, root: &Path, sdk: &Sdk, cache: &Path) -> Result<Output, CheckError> {
@@ -639,6 +664,10 @@ impl Run<'_> {
             && let Some(line) = said.lines().map(str::trim).find(|line| !line.is_empty())
         {
             why.push_str(&format!(": {line}"));
+        }
+        if let Some(place) = unresolved(self.project, &outcome)? {
+            let why = format!("{place} {}", crate::dart_test::UNRESOLVED);
+            return Ok(part(Outcome::Invalid(why), false, false, None));
         }
         let mut refusal = None;
         let mut seen = BTreeSet::new();

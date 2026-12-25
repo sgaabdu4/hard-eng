@@ -29,7 +29,7 @@ fn written(path: &Path) -> Option<SystemTime> {
     path.metadata().ok()?.modified().ok()
 }
 
-fn is_member(root: &Path, dir: &str) -> Result<bool, CheckError> {
+pub(crate) fn is_member(root: &Path, dir: &str) -> Result<bool, CheckError> {
     let spec = read_manifest(root, dir)?;
     Ok(spec.get("resolution").and_then(Value::as_str) == Some("workspace"))
 }
@@ -76,7 +76,9 @@ impl Scope {
         let files = self.packages.iter().map(String::as_str).chain([place]);
         let files = files.flat_map(|dir| own.clone().map(move |name| root.join(dir).join(name)));
         let read = |file: PathBuf| fs::read(file).ok().map(|bytes| sha256_hex(&bytes));
-        let parts: Vec<Option<String>> = files.map(read).collect();
+        let outside = analyzer::outside_packages(&root.join(place)).into_iter();
+        let outside = outside.map(|(_, folder)| folder.join(PUBSPEC));
+        let parts: Vec<Option<String>> = files.chain(outside).map(read).collect();
         let folder = root.join(place);
         let named = PUB_VARIABLES.map(std::env::var_os);
         let version = sdk.version()?;
