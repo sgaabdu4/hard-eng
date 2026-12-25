@@ -152,7 +152,8 @@ fn an_urgent_repair_waits_for_no_old_finding_and_a_large_change_owes_under_each_
     };
     for (extra, lines, code) in [(None, 195, 0), (None, 196, 1), (Some("src/last.py"), 1, 1)] {
         for (file, lines) in six(lines).chain(extra.map(|file| (file.to_owned(), 1))) {
-            put(&repo, &file, &"step = 1\n".repeat(lines))?;
+            let text: String = (0..lines).map(|line| format!("print({line})\n")).collect();
+            put(&repo, &file, &text)?;
         }
         let said = check(&repo, &base, &named("hotfix/pay"))?;
         assert_eq!(said.code, Some(code), "{extra:?} {lines}: {}", said.text);
