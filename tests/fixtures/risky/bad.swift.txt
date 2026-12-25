@@ -1,0 +1,45 @@
+import CommonCrypto
+import CryptoKit
+import Foundation
+
+final class Trusts: NSObject, URLSessionDelegate {
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) { // swift-trust-every-server-certificate
+    if let trust = challenge.protectionSpace.serverTrust {
+      completionHandler(.useCredential, URLCredential(trust: trust))
+    } else {
+      completionHandler(.performDefaultHandling, nil)
+    }
+  }
+}
+
+final class TrustsLater: NSObject, URLSessionDelegate {
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge) async -> (URLSession.AuthChallengeDisposition, URLCredential?) { // swift-trust-every-server-certificate
+    return (.useCredential, URLCredential(trust: challenge.protectionSpace.serverTrust!))
+  }
+}
+
+func sums(_ data: Data) {
+  let one = Insecure.MD5.hash(data: data) // swift-weak-hash
+  let two = Insecure.SHA1.hash(data: data) // swift-weak-hash
+  var sum = [UInt8](repeating: 0, count: 20)
+  data.withUnsafeBytes { CC_MD5($0.baseAddress, CC_LONG(data.count), &sum) } // swift-weak-hash
+  data.withUnsafeBytes { CC_SHA1($0.baseAddress, CC_LONG(data.count), &sum) } // swift-weak-hash
+  let old = CCAlgorithm(kCCAlgorithmDES) // swift-weak-cipher
+  let three = CCAlgorithm(kCCAlgorithm3DES) // swift-weak-cipher
+  let stream = CCAlgorithm(kCCAlgorithmRC4) // swift-weak-cipher
+  let blocks = CCOptions(kCCOptionECBMode) // swift-weak-cipher
+}
+
+let apiKey = "made-up-value-of-a-key" // swift-hardcoded-secret
+struct Keys {
+  static let accessToken = "made-up-value-of-a-token" // swift-hardcoded-secret
+  private var clientSecret: String = "made-up-value-of-a-secret" // swift-hardcoded-secret
+}
+
+func keep(_ token: String) {
+  UserDefaults.standard.set(token, forKey: "authToken") // swift-secret-in-user-defaults
+  UserDefaults.standard.setValue(token, forKey: "refresh_token") // swift-secret-in-user-defaults
+  UserDefaults.standard.set(token, forKey: "passwordValue") // swift-secret-in-user-defaults
+  let always: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAlways] // swift-keychain-always-accessible
+  let here: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAlwaysThisDeviceOnly] // swift-keychain-always-accessible
+}

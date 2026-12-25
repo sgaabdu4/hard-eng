@@ -1,0 +1,22 @@
+import 'dart:io';
+
+class Open extends HttpOverrides {
+  @override
+  HttpClient createHttpClient(SecurityContext? context) {
+    return super.createHttpClient(context) // dart-accept-invalid-certificate
+      ..connectionTimeout = const Duration(seconds: 5)
+      ..badCertificateCallback = (X509Certificate cert, String host, int port) => true;
+  }
+}
+
+Future<void> open(HttpClient client, String name) async {
+  client.badCertificateCallback = (cert, host, port) => true; // dart-accept-invalid-certificate
+  client.badCertificateCallback = (X509Certificate cert, String host, int port) => true; // dart-accept-invalid-certificate
+  client.badCertificateCallback = ((cert, host, port) => true); // dart-accept-invalid-certificate
+  client.badCertificateCallback = (cert, host, port) { return true; }; // dart-accept-invalid-certificate
+  await SecureSocket.connect('shop.example', 443, onBadCertificate: (cert) => true); // dart-accept-invalid-certificate
+  await SecureSocket.connect('shop.example', 443, onBadCertificate: (cert) { return true; }); // dart-accept-invalid-certificate
+  await Process.run('ls $name', [], runInShell: true); // dart-shell-process
+  Process.runSync('ls', [name], runInShell: true); // dart-shell-process
+  await Process.start('ls', [name], runInShell: true, workingDirectory: '/'); // dart-shell-process
+}

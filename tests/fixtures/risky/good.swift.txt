@@ -1,0 +1,28 @@
+import CryptoKit
+import Foundation
+
+final class Asks: NSObject, URLSessionDelegate {
+  func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge, completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+    guard let trust = challenge.protectionSpace.serverTrust, SecTrustEvaluateWithError(trust, nil) else {
+      completionHandler(.cancelAuthenticationChallenge, nil)
+      return
+    }
+    completionHandler(.useCredential, URLCredential(trust: trust))
+  }
+}
+
+// Insecure.MD5 and kCCAlgorithmDES are broken.
+let passwordFieldIdentifier = "login.password.field"
+let apiKeyName = "NAME_OF_THE_API_KEY"
+let secretsUrl = "https://shop.example/secrets"
+let apiKey = ProcessInfo.processInfo.environment["API_KEY"]
+let token = "short"
+
+func keep(_ seen: Bool, _ count: Int, _ data: Data) {
+  UserDefaults.standard.set(seen, forKey: "hasSeenIntro")
+  UserDefaults.standard.set(seen, forKey: "passwordHintShown")
+  UserDefaults.standard.set(count, forKey: "maxTokens")
+  UserDefaults.standard.set(count, forKey: "tokenCount")
+  let sum = SHA256.hash(data: data)
+  let item: [String: Any] = [kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock]
+}

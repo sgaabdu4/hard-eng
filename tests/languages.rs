@@ -1127,6 +1127,90 @@ fn only_a_part_of_the_address_of_a_route_is_a_value_of_the_request() -> Tested {
 }
 
 #[test]
+fn a_flutter_app_that_trusts_each_certificate_or_starts_a_shell_is_a_finding() -> Tested {
+    let repo = project("lang-risky-dart", &[])?;
+    let bad = include_str!("fixtures/risky/bad.dart.txt");
+    assert_eq!(risky(&repo, "lib/open.dart", bad)?, marked(bad));
+    let good = include_str!("fixtures/risky/good.dart.txt");
+    assert_eq!(risky(&repo, "lib/open.dart", good)?, Vec::<String>::new());
+    for test in ["test/open.dart", "integration_test/open.dart"] {
+        assert_eq!(risky(&repo, test, bad)?, Vec::<String>::new(), "{test}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_iphone_app_with_open_trust_weak_ciphers_or_a_secret_in_the_open_is_a_finding() -> Tested {
+    let repo = project("lang-risky-swift", &[])?;
+    let bad = include_str!("fixtures/risky/bad.swift.txt");
+    assert_eq!(risky(&repo, "ios/Runner/Open.swift", bad)?, marked(bad));
+    let good = include_str!("fixtures/risky/good.swift.txt");
+    assert_eq!(
+        risky(&repo, "ios/Runner/Open.swift", good)?,
+        Vec::<String>::new()
+    );
+    for test in ["ios/RunnerTests/Open.swift", "Tests/ShopTests/Open.swift"] {
+        assert_eq!(risky(&repo, test, bad)?, Vec::<String>::new(), "{test}");
+    }
+    Ok(())
+}
+
+#[test]
+fn an_iphone_app_that_allows_plain_http_is_a_finding_and_a_local_network_is_none() -> Tested {
+    let repo = project("lang-risky-plist", &[])?;
+    let list = |keys: &str| {
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<plist version=\"1.0\">\n<dict>\n<key>NSAppTransportSecurity</key>\n<dict>\n{keys}</dict>\n</dict>\n</plist>\n"
+        )
+    };
+    let wanted = vec!["6 swift-ats-allows-insecure-loads".to_owned()];
+    for key in [
+        "NSAllowsArbitraryLoads",
+        "NSAllowsArbitraryLoadsInWebContent",
+        "NSAllowsArbitraryLoadsForMedia",
+        "NSExceptionAllowsInsecureHTTPLoads",
+    ] {
+        let text = list(&format!("<key>{key}</key>\n<true/>\n"));
+        assert_eq!(
+            risky(&repo, "ios/Runner/Info.plist", &text)?,
+            wanted,
+            "{key}"
+        );
+        let text = list(&format!("<key>{key}</key>\n<false/>\n"));
+        let found = risky(&repo, "ios/Runner/Info.plist", &text)?;
+        assert_eq!(found, Vec::<String>::new(), "{key}");
+    }
+    let local = list("<key>NSAllowsLocalNetworking</key>\n<true/>\n");
+    let found = risky(&repo, "ios/Runner/Info.plist", &local)?;
+    assert_eq!(found, Vec::<String>::new());
+    Ok(())
+}
+
+#[test]
+fn app_code_with_no_word_of_a_security_rule_owes_no_scan() -> Tested {
+    let repo = project("lang-risky-quiet", &[])?;
+    let quiet = [
+        ("lib/twice.dart", "int twice(int one) => one * 2;\n"),
+        ("ios/Runner/Size.swift", "let size = 1\n"),
+        ("ios/Runner/Info.plist", "<plist version=\"1.0\"></plist>\n"),
+    ];
+    for (path, text) in quiet {
+        write(&repo.root, path, text)?;
+    }
+    let owed = || -> Result<String, Box<dyn Error>> {
+        let out = run(&repo, "verify")?;
+        Ok(String::from_utf8([out.stdout, out.stderr].concat())?)
+    };
+    let heard = owed()?;
+    assert!(heard.contains("secrets (no-record)"), "{heard}");
+    assert!(!heard.contains("risky-code"), "{heard}");
+    let open = "final open = 'badCertificateCallback';\n";
+    write(&repo.root, "lib/twice.dart", open)?;
+    has(&owed()?, &["risky-code (no-record)"]);
+    Ok(())
+}
+
+#[test]
 fn a_request_in_python_is_followed_to_a_shell_a_redirect_and_a_page() -> Tested {
     let repo = project("lang-followed-python", &[])?;
     let bad = include_str!("fixtures/risky/bad.py.txt");
