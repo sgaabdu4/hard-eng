@@ -26,7 +26,7 @@
     name: apple
     needs: apple-plan
     if: ${{ !cancelled() && needs.apple-plan.result == 'success' && needs.apple-plan.outputs.mac == 'true' }}
-    runs-on: ${{ vars.CI_MACOS_RUNS_ON && fromJSON(vars.CI_MACOS_RUNS_ON) || 'macos-latest' }}
+    runs-on: ${{ github.event.repository.private && vars.CI_MACOS_RUNS_ON && fromJSON(vars.CI_MACOS_RUNS_ON) || 'macos-latest' }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

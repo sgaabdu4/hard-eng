@@ -106,11 +106,14 @@ pub(super) fn plan(root: &Path, hooks_path: HooksPath<'_>) -> Result<Vec<PushHoo
             }
         }
     }
-    folders.extend(folder(&top, set, &common, &line, &mark)?);
-    let hooks = folders.into_iter();
-    hooks
-        .map(|folder| hook_in(folder, &top, &common, (&line, &mark)))
-        .collect()
+    let held = |folder| hook_in(folder, &top, &common, (&line, &mark));
+    // Git runs no hook of such a folder here, so one that cannot take the line stops nothing.
+    let mut hooks: Vec<PushHook> = folders.into_iter().flat_map(&held).collect();
+    let run = folder(&top, set, &common, &line, &mark)?;
+    if let Some(folder) = run {
+        hooks.push(held(folder)?);
+    }
+    Ok(hooks)
 }
 
 fn hook_in(

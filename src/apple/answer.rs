@@ -1,7 +1,8 @@
 //! What `verify` on the hosted machine makes of the job on the Mac.
 
+use super::Asked;
 use crate::jobs;
-use crate::report::Outcome;
+use crate::report::{Location, Outcome};
 use crate::work::{CheckError, Job, io};
 use std::fs;
 use std::path::Path;
@@ -27,22 +28,43 @@ fn outcome(result: Option<&str>) -> Outcome {
 }
 
 /// The job that carries the answer of the Mac, or none on a machine of a person, where no Mac was asked.
-pub(crate) fn job(dir: &Path) -> Result<Option<Job>, CheckError> {
+/// Code that lost what judges it is a finding on each machine.
+pub(crate) fn job(asked: &Asked, dir: &Path) -> Result<Option<Job>, CheckError> {
+    if !asked.lost.is_empty() {
+        let line = |one: &Location| {
+            let message = one.message.as_deref().unwrap_or_default();
+            format!("{}: {message}\n", one.file)
+        };
+        let text: String = asked.lost.iter().map(line).collect();
+        let outcome = Outcome::Findings {
+            count: asked.lost.len(),
+            locations: asked.lost.clone(),
+        };
+        return written(dir, &text, outcome).map(Some);
+    }
+    if asked.reached.is_empty() {
+        return Ok(None);
+    }
     let result = std::env::var(VARIABLE).ok();
     let is_hosted = std::env::var_os("GITHUB_ACTIONS").is_some_and(|value| value == "true");
     if result.is_none() && !is_hosted {
         return Ok(None);
     }
-    let evidence = dir.join(EVIDENCE);
     let text = result.as_deref().unwrap_or("no result");
-    fs::write(&evidence, format!("job apple: {text}\n")).map_err(io)?;
-    Ok(Some(Job {
+    let text = format!("job apple: {text}\n");
+    written(dir, &text, outcome(result.as_deref())).map(Some)
+}
+
+fn written(dir: &Path, text: &str, outcome: Outcome) -> Result<Job, CheckError> {
+    let evidence = dir.join(EVIDENCE);
+    fs::write(&evidence, text).map_err(io)?;
+    Ok(Job {
         name: jobs::APPLE,
-        outcome: outcome(result.as_deref()),
+        outcome,
         skipped: false,
         evidence,
         inputs: String::new(),
-    }))
+    })
 }
 
 #[cfg(test)]

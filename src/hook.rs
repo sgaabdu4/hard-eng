@@ -118,16 +118,11 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             };
             guard::refusal_in(command, &place, Some(&event.cwd))
                 .or_else(|| {
-                    let root = guard::pushes(command)
-                        .then(|| project(&event).ok())
-                        .flatten()?;
-                    root.join(install::pin::LOCK).is_file().then_some(())?;
-                    match install::push_hook_gap(&root, true)? {
-                        PushHookGap::Written(_) => None,
-                        PushHookGap::Open(why) => {
-                            Some(format!("{why} {}", install_step(&event, &root)))
-                        }
-                    }
+                    let folders = command
+                        .contains("push")
+                        .then(|| guard::pushed_from(command, &event.cwd));
+                    let mut folders = folders.into_iter().flatten();
+                    folders.find_map(|folder| unchecked_push(&event, &folder))
                 })
                 .map(Reply::Deny)
         }
@@ -183,6 +178,27 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
     }
 }
 
+/// Why a push from this folder is not checked, where the project pins its program and the hook cannot be written.
+fn unchecked_push(event: &Event, folder: &Path) -> Option<String> {
+    let root = if *folder == event.cwd {
+        project(event).ok()?
+    } else {
+        nearest(&[real(folder).ok()?]).ok()?
+    };
+    root.join(install::pin::LOCK).is_file().then_some(())?;
+    match install::push_hook_gap(&root, true)? {
+        PushHookGap::Written(_) => None,
+        PushHookGap::Open(why, next) => Some(format!("{why} {}", next_step(event, &root, next))),
+    }
+}
+
+fn next_step(event: &Event, root: &Path, next: Option<String>) -> String {
+    next.map_or_else(
+        || install_step(event, root),
+        |next| format!("Next step: {next}."),
+    )
+}
+
 fn install_step(event: &Event, root: &Path) -> String {
     let is_here = real(&event.cwd).is_ok_and(|cwd| cwd == root);
     let named = (!is_here).then(|| format!(" --root {}", git::shell_word(root)));
@@ -231,7 +247,7 @@ fn session_start(event: &Event, is_new: bool) -> Option<String> {
         });
     let gap = gap.map(|gap| match gap {
         PushHookGap::Written(told) => format!(" {told}"),
-        PushHookGap::Open(why) => format!(" {why} {}", install_step(event, &root)),
+        PushHookGap::Open(why, _) => format!(" {why} {}", install_step(event, &root)),
     });
     Some(format!(
         "Hard Eng: the base branch {base}.{}{}{}{}",
