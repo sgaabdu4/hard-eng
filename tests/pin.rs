@@ -1360,7 +1360,18 @@ fn a_push_of_an_agent_stops_where_the_hook_cannot_be_written() -> Tested {
     for part in ["\"deny\"", "pre-push hook of your own", "Next step: "] {
         assert!(told.contains(part), "{told}");
     }
-    assert_eq!(project.guard("git push origin change --dry-run")?, "");
+    assert!(
+        !told.contains("install"),
+        "it refuses that hook too: {told}"
+    );
+    for other in [
+        "git push origin change --dry-run",
+        "git stash push -m one",
+        "git log push",
+        "git checkout push",
+    ] {
+        assert_eq!(project.guard(other)?, "", "{other}");
+    }
     assert_eq!(project.read(HOOK)?, own);
     Ok(())
 }
@@ -1391,5 +1402,46 @@ fn install_also_writes_the_hook_into_the_hooks_folder_that_the_project_tracks() 
     let told = project.session_start()?;
     assert!(told.contains("Commit .githooks/pre-push"), "{told}");
     assert!(project.read(TRACKED_HOOK)?.contains(MARK));
+    Ok(())
+}
+
+#[test]
+fn a_push_that_starts_in_another_folder_gets_the_hook_of_its_project() -> Tested {
+    let project = Project::cloned("pin-clone-other")?;
+    let root = hard_eng::git::path_text(&project.root)?.to_owned();
+    let elsewhere = project.root.with_file_name("elsewhere");
+    fs::create_dir_all(&elsewhere)?;
+    for command in [
+        format!("git -C '{root}' push"),
+        format!("cd '{root}' && git push"),
+        format!("cd '{root}' && bash -c 'git push'"),
+    ] {
+        let told = project.hook(
+            "PreToolUse",
+            &serde_json::json!({
+                "cwd": elsewhere,
+                "tool_name": "Bash",
+                "tool_input": { "command": command },
+            }),
+        )?;
+        assert_eq!(told, "", "{command}");
+        assert!(project.root.join(HOOK).exists(), "{command}");
+        fs::remove_file(project.root.join(HOOK))?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_tracked_hook_that_git_does_not_run_stops_nothing() -> Tested {
+    let project = Project::new("pin-clone-python")?;
+    let own = "#!/usr/bin/env python3\nprint(1)\n";
+    write(&project.root, TRACKED_HOOK, own)?;
+    let mode = fs::Permissions::from_mode(0o755);
+    fs::set_permissions(project.root.join(TRACKED_HOOK), mode)?;
+    project.git(&["add", "-A"])?;
+    project.installed()?;
+    assert!(project.read(HOOK)?.contains(MARK));
+    assert_eq!(project.read(TRACKED_HOOK)?, own);
+    assert_eq!(project.guard("git push origin change")?, "");
     Ok(())
 }
