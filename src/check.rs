@@ -882,6 +882,8 @@ fn attempt(
             _ => Some(BTreeSet::new()),
         };
         match context.look_again(read.as_ref())? {
+            // No job counts beside a refusal, so another run would only say less.
+            Look::Back if refusal.is_some() => {}
             Look::Back if may_start_early => {
                 ledger.begin_again();
                 return attempt(options, by, store, ledger, false);
