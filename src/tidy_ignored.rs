@@ -1,5 +1,5 @@
 //! Which ignored files a tool or the main checkout can give again.
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -54,6 +54,9 @@ const PLACEHOLDERS: [&str; 3] = [".gitignore", ".gitkeep", ".keep"];
 /// How many names a line holds.
 pub(crate) const NAMED: usize = 3;
 
+/// The scripts by hand of each tool folder that was looked at.
+type Scripts = HashMap<PathBuf, Vec<PathBuf>>;
+
 pub(crate) struct Places<'a> {
     pub(crate) tree: &'a Path,
     pub(crate) main: Option<&'a Path>,
@@ -66,14 +69,21 @@ impl Places<'_> {
     pub(crate) fn lost(&self, entries: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
         let sources = source_folders(&tidy_git::tracked(self.tree)?);
         let mut found = Vec::new();
+        let mut scripts = Scripts::new();
         for entry in entries {
             let name: PathBuf = entry.components().collect();
-            self.look(&name, &sources, &mut found);
+            self.look(&name, &sources, &mut scripts, &mut found);
         }
         Ok(found)
     }
 
-    fn look(&self, name: &Path, sources: &HashSet<PathBuf>, found: &mut Vec<PathBuf>) {
+    fn look(
+        &self,
+        name: &Path,
+        sources: &HashSet<PathBuf>,
+        scripts: &mut Scripts,
+        found: &mut Vec<PathBuf>,
+    ) {
         if found.len() >= NAMED {
             return;
         }
@@ -85,7 +95,12 @@ impl Places<'_> {
         let has_tool = |folder: &Path| tidy_doubt::has_its_tool(self.tree, folder);
         match is_made(name, kind.is_dir(), sources, &has_tool) {
             Some(Made::File) => return,
-            Some(Made::Below(folder)) => return self.look_for_own(&folder, name, found),
+            Some(Made::Below(folder)) => {
+                let hand = scripts
+                    .entry(folder.clone())
+                    .or_insert_with(|| tidy_doubt::hand_scripts(self.tree, &folder));
+                return self.look_for_own(&folder, hand, name, found);
+            }
             None => {}
         }
         if kind.is_dir() {
@@ -94,7 +109,7 @@ impl Places<'_> {
                 return;
             };
             for inner in names {
-                self.look(&inner, sources, found);
+                self.look(&inner, sources, scripts, found);
             }
             return;
         }
@@ -109,11 +124,9 @@ impl Places<'_> {
     }
 
     /// What of `name`, in the tool folder `folder`, can be a file of a person.
-    fn look_for_own(&self, folder: &Path, name: &Path, found: &mut Vec<PathBuf>) {
-        for script in tidy_doubt::hand_scripts(self.tree, folder) {
-            if script.starts_with(name) {
-                self.keep(&script, found);
-            }
+    fn look_for_own(&self, folder: &Path, hand: &[PathBuf], name: &Path, found: &mut Vec<PathBuf>) {
+        for script in hand.iter().filter(|script| script.starts_with(name)) {
+            self.keep(script, found);
         }
         let installed = name
             .ancestors()
