@@ -280,13 +280,22 @@ fn a_native_screen_asks_for_no_browser_picture() -> Fine {
     )?;
     repo.write("lib/model.dart", "class Model {}\n")?;
     repo.write("ios/HomeView.swift", "import SwiftUI\nstruct HomeView {}\n")?;
+    repo.write(
+        "mac/RowView.swift",
+        "import AppKit\nfinal class RowView: NSStackView {}\n",
+    )?;
     repo.write("ios/Model.swift", "import Foundation\n")?;
     repo.write("android/Home.kt", "@Composable\nfun Home() {}\n")?;
     repo.write("android/Model.kt", "class Model\n")?;
     let owed = repo.owed("")?;
     assert!(owed.pages.is_empty() && owed.all.is_none(), "{owed:?}");
     let reason = "a native screen, no browser picture is asked for it";
-    let expected = ["android/Home.kt", "ios/HomeView.swift", "lib/home.dart"];
+    let expected = [
+        "android/Home.kt",
+        "ios/HomeView.swift",
+        "lib/home.dart",
+        "mac/RowView.swift",
+    ];
     assert_eq!(
         owed.not_judged,
         expected.map(|file| format!("{file}: {reason}"))

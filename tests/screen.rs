@@ -1,6 +1,6 @@
 use hard_eng::screen::{
     CaptureFacts, Cause, Check, Facts, Fault, Field, Finding, FindingField, Judged, Part, Place,
-    Print, Refused, Screens, Side, Why, judge,
+    Print, Refused, RequestKind, Screens, Side, Why, judge,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
@@ -137,6 +137,25 @@ fn causes(
 
 fn refusals(facts: &Facts) -> Vec<Refused> {
     Screens::new(facts).err().unwrap_or_default()
+}
+
+/// A page that asks who is signed in gets 401 when nobody is: no fault on a page that is new, and one where the base got its answer.
+#[test]
+fn a_question_that_only_a_signed_in_person_gets_answered_blocks_only_where_the_base_had_no_fault()
+-> Result<(), Vec<Refused>> {
+    let question = Fault::FailedRequest {
+        digest: "a".repeat(64),
+        kind: RequestKind::SignedOut,
+        status: 401,
+    };
+    let head = [capture("/a", &[(SCRIPT, question)])];
+    let told = judged(&with_common(&head, &[], &[]))?;
+    assert!(!told.blocks());
+    assert_eq!(told.told().len(), 1);
+    let new = causes(&head, &[capture("/a", &[])], &[])?;
+    assert_eq!(new, vec![Cause::CleanAtBase]);
+    assert!(causes(&head, &head, &[])?.is_empty());
+    Ok(())
 }
 
 #[test]
@@ -526,7 +545,7 @@ fn each_bad_capture_field_is_named_at_its_place() {
             vec![(Field::Route, Why::Form)],
         ),
         (
-            bad(&|one| one.route = "/a?b".into()),
+            bad(&|one| one.route = "/a?".into()),
             vec![(Field::Route, Why::Form)],
         ),
         (
@@ -695,7 +714,7 @@ fn a_route_can_end_with_a_slash() {
     for good in ["/", "/about", "/about/", "/a/b/", "/a%3Fnext=/"] {
         assert_eq!(of(good), vec![], "{good}");
     }
-    for bad in ["", "//", "/a//", "about/", "/a?b/", "/../", "/a%2F"] {
+    for bad in ["", "//", "/a//", "about/", "/a?", "/a?b c", "/../", "/a%2F"] {
         let expected = at(Side::Head, 0, Field::Route, Why::Form);
         assert_eq!(of(bad), vec![expected], "{bad}");
     }

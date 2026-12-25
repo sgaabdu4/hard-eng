@@ -39,12 +39,12 @@ program=
 session=$2; shift 5
 script=
 if [ "$1" = eval ]; then
-  case "$(cat)" in *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
+  case "$(cat)" in *'"moment"'*) script=flow ;; *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
 fi
 echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
 ls -ld "$AGENT_BROWSER_SOCKET_DIR" | cut -c1-10 >> "$here/modes"
 [ -d "$AGENT_BROWSER_SOCKET_DIR" ] || exit 3
-grep -q hard-eng "$AGENT_BROWSER_INIT_SCRIPTS" || exit 3
+grep -q hard-eng "${AGENT_BROWSER_INIT_SCRIPTS%%,*}" || exit 3
 # Without this word the tool writes a text beside the answer for a page that offers tools (#1481).
 [ "$AGENT_BROWSER_NO_WEBMCP" = 1 ] || exit 3
 echo "$session $program$* $script" | sed 's/ $//' >> "$here/calls"
@@ -71,6 +71,7 @@ fi
 case "$1 $2" in
   "open about:blank") rm -f "$here/$session.dead"; echo "$ok" ;;
   open\ *) go "$(echo "$2" | sed 's|.*:\([0-9]*\)/\(.*\)|\1-\2|')"; echo "$ok" ;;
+  "set media") echo "$ok" ;;
   set\ *) echo "$3" > "$here/$session.width"; echo "$ok" ;;
   wait\ --load* | stream\ *) echo "$ok" ;;
   reload*)
@@ -107,6 +108,7 @@ case "$1 $2" in
         [ -e "$here/open" ] && open=1 || open=0
         echo '{"success":true,"data":{"result":"{\"status\":'"$(cat "$here/status" 2>/dev/null || echo 200)"',\"origin\":\"'"$origin"'\",\"open\":'"$open"',\"kept\":\"'"$n"'\"}"}}'; exit ;;
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
+      flow) echo '{"success":true,"data":{"result":"{\\"found\\":[],\\"sign\\":false,\\"view\\":\\"\\",\\"waiting\\":0,\\"failures\\":0}"}}'; exit ;;
     esac
     sed "s/:390}/:$(cat "$here/$session.width")}/" "$file"
     if [ "$1" = eval ] && [ -e "$file.now" ]; then
@@ -174,8 +176,8 @@ impl Tool {
         let path = path.split(['~', '+']).next().unwrap_or_default();
         let host = if name.starts_with("4100") { BASE } else { HEAD };
         let page = serde_json::json!({
-            "status": status, "origin": host.trim_end_matches('/'), "path": format!("/{path}"), "width": 390, "isBlank": false, "look": look.repeat(64), "shared": [],
-            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow, "objects": [], "refused": [],
+            "status": status, "origin": host.trim_end_matches('/'), "path": format!("/{path}"), "width": 390, "isBlank": false, "isCanvas": false, "look": look.repeat(64), "shared": [],
+            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow, "layout": [], "objects": [], "refused": [],
         });
         for (call, data) in [
             (
@@ -205,10 +207,17 @@ fn plan(routes: &[&'static str]) -> Result<Plan, String> {
 
 #[test]
 fn a_good_command_is_read() {
-    assert_eq!(refused(&words(&["/", "/a/b"], &["390", "1280"])), vec![]);
+    assert_eq!(
+        refused(&words(
+            &["/", "/a/b", "/a?b", "/a?c=%20d", "/#/users"],
+            &["390", "1280"]
+        )),
+        vec![]
+    );
     let mut with_browser = words(&["/"], &["200"]);
     with_browser.extend(["--browser", "/opt/chrome"]);
     assert_eq!(refused(&with_browser), vec![]);
+    assert_eq!(refused(&words(&["/"], &[])), vec![]);
 }
 
 #[test]
@@ -219,12 +228,11 @@ fn each_bad_word_is_named() {
             BadWord::Missing("--base"),
             BadWord::Missing("--head"),
             BadWord::Missing("--route"),
-            BadWord::Missing("--width"),
         ]
     );
     assert_eq!(
         refused(&words(
-            &["/", "a", "/a?b", "/"],
+            &["/", "a", "/a?", "/"],
             &["390", "199", "4001", "x"]
         )),
         vec![
@@ -756,8 +764,10 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         tool.page(name, 200, &[])?;
         tool.state(&format!("{name}~menu"), "b", &[])?;
     }
+    let [base, head] = ["1", "2"].map(|letter| letter.repeat(64));
     let mut words = words(&["/a"], &["1280"]);
-    words.extend(["--browser", "/opt/chrome"]);
+    words.extend(["--browser", "/opt/chrome", "--steps-keep-data"]);
+    words.extend(["--base-digest", &base, "--head-digest", &head]);
     words.extend(OPEN);
     let plan = plan_of(&words)?;
     assert!(run(&plan, &tool.path(), None).is_ok());
@@ -787,10 +797,32 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
     ];
     let steps = ["click menu", "wait --load networkidle", "network requests"];
     let dead = ["eval --stdin settle", "eval --stdin page"];
-    let expected = [
+    let media = [
+        "set media light reduced-motion",
+        "eval --stdin flow",
+        "set media light",
+    ];
+    // The state is opened once more with its requests for data held, and read before, during and after each step.
+    let quiet = "wait --fn window.hardEngFlow.isQuiet()";
+    let held = [
+        "wait --fn window.hardEngFlow.isQuiet() && (window.hardEngFlow.waiting() > 0 || performance.now() > 1500)",
+        "eval --stdin page",
+        quiet,
+        "eval --stdin page",
+        "eval --stdin page",
+        "eval --stdin flow",
+        "click menu",
+        "wait 100",
+        "eval --stdin flow",
+        "eval --stdin page",
+        quiet,
+        "eval --stdin flow",
+        "eval --stdin page",
+        "eval --stdin flow",
+    ];
+    let plain = [&show[..], &end, &media].concat();
+    let state = [
         &show[..],
-        &end,
-        &show,
         &["eval --stdin block"],
         &steps,
         &dead,
@@ -801,9 +833,14 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         &show,
         &steps,
         &end,
-        &["close"],
+        &media,
+        // Its requests are held, so none of them is waited for.
+        &show[..show.len() - 1],
+        &held,
     ]
     .concat();
+    // With digests each screen is measured two times, to see that it is the same.
+    let expected = [&plain[..], &plain, &state, &state, &["close"]].concat();
     assert_eq!(own, expected);
     for call in own.into_iter().filter(|call| *call != "close") {
         fs::write(tool.folder.path().join("fail"), format!("^{call} *$"))?;
@@ -1012,6 +1049,23 @@ fn a_browser_that_lacks_a_library_or_a_sandbox_is_told_by_name() -> Fine {
             assert!(one.to_string().contains(wanted), "{one}");
         }
         assert!(tool.calls()?.ends_with(" close\n"));
+    }
+    Ok(())
+}
+
+/// #1130: the call and the start of its answer tell where the bytes come from.
+#[test]
+fn an_answer_that_is_no_text_is_told_with_its_call_and_its_start() -> Fine {
+    let tool = Tool::new()?;
+    write_program(&tool.path(), "#!/bin/sh\nprintf 'PNG \\317\\372 raw'\n")?;
+    let Err(Stopped::NotMeasured(missed)) = run(&plan(&["/a"])?, &tool.path(), None) else {
+        return Err("a pass".into());
+    };
+    assert_eq!(missed.len(), 2);
+    for one in missed {
+        let line = one.to_string();
+        assert!(line.contains("open about:blank"), "{line}");
+        assert!(line.contains(r"PNG \xcf\xfa raw"), "{line}");
     }
     Ok(())
 }

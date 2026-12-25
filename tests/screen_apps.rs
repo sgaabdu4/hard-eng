@@ -1336,3 +1336,15 @@ fn a_lost_part_of_one_app_is_asked_for_that_app() -> Tested {
     told.says(1, &[], &["the footer is gone", asked]);
     Ok(())
 }
+
+/// #1764: the form that starts both apps reads the ends of the width range too.
+#[test]
+fn with_no_width_the_form_that_starts_both_apps_resizes_to_the_ends() -> Tested {
+    let project = Project::plain("sa-ends")?;
+    let base = project.head()?;
+    project.commit(&[("style.css", ".box { width: 350px }\n")])?;
+    project
+        .run(&form(&base, &["--setting", "MARK", "--route", "/c.html"]))?
+        .says(1, &[], &["new: /c.html", "after a resize to 320 px"]);
+    Ok(())
+}
