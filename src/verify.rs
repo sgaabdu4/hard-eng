@@ -646,6 +646,8 @@ impl Dart<'_> {
             dir: stamp.dir,
             tree: stamp.tree,
             added: &added,
+            base: &loaded.base,
+            changes: &loaded.changes,
             store,
             disk: &read,
         })?;

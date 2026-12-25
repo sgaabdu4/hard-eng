@@ -363,20 +363,10 @@ fn without_moved(
     added: &git::Added,
     blamed: &BTreeSet<&str>,
 ) -> Result<Option<git::Added>, CheckError> {
-    let moved = |wanted| git::moved_texts(&loaded.root, &loaded.base, &loaded.changes, wanted);
-    let olds = moved(blamed)?;
+    let olds =
+        git::moved_texts_beside_their_tests(&loaded.root, &loaded.base, &loaded.changes, blamed)?;
     if olds.is_empty() {
         return Ok(None);
-    }
-    // The old place can have had a test, so a test that went away with the move takes nothing off.
-    let is_test = |change: &&git::Change| crate::verify::is_test_file(&change.path);
-    let tests = loaded.changes.iter().filter(is_test);
-    let (gone, left): (Vec<_>, Vec<_>) = tests.partition(|change| change.deleted);
-    if !gone.is_empty() {
-        let left = left.iter().map(|change| change.path.as_str()).collect();
-        if moved(&left)?.len() < gone.len() {
-            return Ok(None);
-        }
     }
     let new: BTreeMap<&str, BTreeSet<u32>> = olds
         .iter()
