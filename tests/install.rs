@@ -1,3 +1,4 @@
+mod named;
 mod scratch;
 mod support;
 mod ws;
@@ -30,8 +31,8 @@ fn owned(body: &str) -> String {
 const RECORD: &str = "This codebase is yours: what it's for and how it's built are your call, and you'll keep building on it.";
 
 fn usage_line() -> Result<String, Box<dyn Error>> {
-    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng")).output()?;
-    Ok(String::from_utf8(out.stderr)?)
+    let [everyday, whole, ..] = hard_eng::cli::usages();
+    Ok(format!("{everyday} | {whole}"))
 }
 
 fn required(form: &str) -> String {
@@ -259,7 +260,7 @@ fn tree_beside_hooks(root: &Path) -> Result<BTreeMap<PathBuf, Entry>, Box<dyn Er
 }
 
 fn install(root: &Path) -> Result<Output, Box<dyn Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    Ok(named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .args(["install", "--root"])
         .arg(root)
         .output()?)
@@ -371,7 +372,7 @@ fn install_creates_agents_md_as_the_marked_block_alone() -> Tested {
         "hard-eng install: wrote AGENTS.md, .claude/settings.json, .codex/hooks.json, .agents/hooks.json\nCommit the files that it wrote, so that each clone and each worktree has them.\nCodex skips the new hooks until the person trusts them. Ask the person to open /hooks in Codex in this project.\n"
     );
     let here = scratch::scratch("install-new-here")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let out = named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .arg("install")
         .current_dir(&here)
         .output()?;
@@ -703,7 +704,7 @@ fn following_the_link_advice_and_the_printed_command_installs() -> Tested {
 fn a_refusal_without_a_root_prints_the_plain_command() -> Tested {
     let root = scratch::scratch("install-plain-retry")?;
     fs::write(root.join("AGENTS.md"), b"own \xff line\n")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let out = named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .arg("install")
         .current_dir(&root)
         .output()?;
@@ -1110,7 +1111,7 @@ fn the_printed_retry_for_a_root_with_a_space_installs_there_through_sh() -> Test
     fs::create_dir_all(&root)?;
     fs::create_dir_all(base.join("$my dir"))?;
     fs::write(root.join("AGENTS.md"), b"own \xff line\n")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let out = named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .args(["install", "--root", "my dir"])
         .current_dir(&base)
         .output()?;
@@ -1132,7 +1133,7 @@ fn the_printed_retry_for_a_root_with_a_space_installs_there_through_sh() -> Test
 fn a_root_that_is_not_a_folder_prints_the_root_as_given_in_the_retry() -> Tested {
     let base = scratch::scratch("install-root-retry")?;
     support::write(&base, "it's here", "a file\n")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let out = named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .args(["install", "--root", "it's here"])
         .current_dir(&base)
         .output()?;
@@ -1738,7 +1739,7 @@ fn an_edit_made_while_install_runs_is_kept_and_install_refuses() -> Tested {
     support::write(&root, "AGENTS.md", "own line\n")?;
     let large = "own override text\n".repeat(1 << 20);
     support::write(&root, "AGENTS.override.md", &large)?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let mut child = named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .args(["install", "--root"])
         .arg(&root)
         .stderr(std::process::Stdio::piped())
@@ -2487,7 +2488,7 @@ fn an_edit_to_a_hook_file_while_install_runs_is_kept_and_install_refuses() -> Te
     let root = scratch::scratch("install-hooks-changed-midway")?;
     support::write(&root, "AGENTS.override.md", &"own text\n".repeat(1 << 21))?;
     support::write(&root, ".claude/settings.json", "{}\n")?;
-    let mut child = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let mut child = named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .args(["install", "--root"])
         .arg(&root)
         .stderr(std::process::Stdio::piped())
@@ -2902,7 +2903,7 @@ fn large_override(root: &Path) -> Result<String, Box<dyn Error>> {
 
 #[cfg(target_os = "linux")]
 fn spawn_install(root: &Path) -> Result<std::process::Child, Box<dyn Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    Ok(named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .args(["install", "--root"])
         .arg(root)
         .stdout(std::process::Stdio::piped())
@@ -3369,7 +3370,7 @@ fn a_printed_command_that_never_ends_fails_within_its_limit() -> Tested {
 #[test]
 fn an_empty_root_is_refused_without_a_retry_of_the_same_command() -> Tested {
     let here = scratch::scratch("install-empty-root")?;
-    let out = Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    let out = named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .args(["install", "--root", ""])
         .current_dir(&here)
         .output()?;

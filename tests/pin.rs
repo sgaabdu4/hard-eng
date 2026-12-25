@@ -1,4 +1,5 @@
 mod command;
+mod named;
 mod scratch;
 mod support;
 
@@ -73,7 +74,7 @@ impl Project {
     }
 
     fn command(&self, program: impl AsRef<std::ffi::OsStr>) -> Command {
-        let mut command = Command::new(program);
+        let mut command = named::named(program);
         command
             .current_dir(&self.root)
             .env("PATH", PATH)
