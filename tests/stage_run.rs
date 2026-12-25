@@ -5127,9 +5127,11 @@ fn the_stage_command_with_keep_outside_actions_says_none_and_writes_no_step_outp
 
 #[test]
 fn a_wrong_flag_gives_the_usage_on_stderr_alone_and_exit_2() -> Result<(), Box<dyn Error>> {
+    use std::os::unix::process::CommandExt;
     let dir = scratch::scratch("stage-run-usage")?;
     let output = dir.join("output");
     let out = hard_eng::work::tool_command(Path::new(env!("CARGO_BIN_EXE_hard-eng")), &dir)
+        .arg0("hard-eng")
         .args(["stage", "--root", "proj", "--base", B40, "--base-branch"])
         .args([BRANCH, "--bogus", "x"])
         .env("GITHUB_OUTPUT", &output)

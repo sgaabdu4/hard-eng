@@ -178,6 +178,8 @@ mod plan_run;
 mod planted;
 #[path = "../planted_run.rs"]
 mod planted_run;
+#[path = "../printed.rs"]
+mod printed;
 #[path = "../private_names.rs"]
 mod private_names;
 #[path = "../proved.rs"]

@@ -156,16 +156,20 @@ fn version_prints_the_package_version() -> Result<(), Box<dyn Error>> {
 fn unknown_argument_exits_with_the_usage_code() -> Result<(), Box<dyn Error>> {
     let out = command::program()?.arg("--no-such-flag").output()?;
     assert_eq!(out.status.code(), Some(2));
-    assert!(String::from_utf8(out.stderr)?.starts_with("usage: "));
+    let text = String::from_utf8(out.stderr)?;
+    assert!(
+        text.starts_with("hard-eng: there is no command --no-such-flag."),
+        "{text}"
+    );
     Ok(())
 }
 
 #[test]
 fn the_usage_names_the_commands_for_a_whole_project() -> Result<(), Box<dyn Error>> {
-    let out = command::program()?.output()?;
-    let usage = String::from_utf8(out.stderr)?;
     for name in ["whole", "setup"] {
-        let form = format!(" | {name} [--root <dir>] [--records <dir>]");
+        let out = command::program()?.args(["help", name]).output()?;
+        let usage = String::from_utf8(out.stdout)?;
+        let form = format!("  hard-eng {name} [--root <dir>] [--records <dir>]");
         assert!(usage.contains(&form), "{usage}");
     }
     Ok(())

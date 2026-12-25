@@ -1,3 +1,4 @@
+mod named;
 mod scratch;
 
 use hard_eng::cli::usages;
@@ -23,7 +24,7 @@ type Tested = Result<(), Box<dyn Error>>;
 const MOST_LINE: usize = 600;
 
 fn read(words: &[&str], at: &Path) -> Result<Output, Box<dyn Error>> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_hard-eng"))
+    Ok(named::named(env!("CARGO_BIN_EXE_hard-eng"))
         .arg("read")
         .args(words)
         .current_dir(at)
@@ -398,7 +399,7 @@ fn an_own_file_that_is_a_pipe_or_far_too_long_is_refused_and_not_read() -> Teste
     let root = project("guides-pipe")?;
     let file = root.join(".agents/guides/plan.md");
     mkfifo(&file, Mode::S_IRUSR | Mode::S_IWUSR)?;
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hard-eng"));
+    let mut command = named::named(env!("CARGO_BIN_EXE_hard-eng"));
     command.args(["read", "plan"]).current_dir(&root);
     let said = refused(ended(command)?)?;
     assert!(said.contains("plan.md is not a plain file"), "{said}");

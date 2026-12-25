@@ -457,9 +457,8 @@ fn every_job_has_a_host_and_a_declared_need() -> Result<(), String> {
 
 #[test]
 fn commands_match_binary_usage_and_include_the_given_base() -> Result<(), Box<dyn Error>> {
-    let output = Command::new(env!("CARGO_BIN_EXE_hard-eng")).output()?;
-    assert_eq!(output.status.code(), Some(2));
-    let usage = String::from_utf8(output.stderr)?;
+    let [everyday, whole, ..] = hard_eng::cli::usages();
+    let usage = format!("{everyday} | {whole}");
     let forms = usage
         .strip_prefix("usage: hard-eng ")
         .ok_or("missing usage")?;
