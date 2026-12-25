@@ -211,6 +211,7 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
         "files.pythonhosted.org",
         "github.com",
         "files.pythonhosted.org",
+        "registry.npmjs.org",
         "github.com",
         "github.com",
         "github.com",
@@ -218,7 +219,7 @@ fn a_named_certificate_is_trusted_and_a_wrong_sha_256_is_still_refused()
     ]
     .map(|host| format!("CONNECT {host}:443 HTTP/1.1"));
     assert_eq!(proxy.seen()?, asked);
-    assert!(text.ends_with("Missing: actionlint, agent-browser, bun, coverage, dart-decimate, fallow, flutter_skill_lints, iniconfig, kingfisher, opengrep, osv-scanner, packaging, pluggy, pygments, pyrefly, pytest, ruff, semgrep-rules, shellcheck, zizmor. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
+    assert!(text.ends_with("Missing: actionlint, agent-browser, bun, coverage, dart-decimate, fallow, flutter_skill_lints, iniconfig, kingfisher, opengrep, osv-scanner, packaging, pluggy, pygments, pyrefly, pytest, react-doctor, ruff, semgrep-rules, shellcheck, zizmor. Fix each line above, then run hard-eng tools install again.\n"), "{text}");
     assert!(!data.join("hard-eng/tools").exists());
     Ok(())
 }
@@ -241,7 +242,7 @@ fn an_issuer_that_the_machine_does_not_name_is_refused() -> Result<(), Box<dyn E
         );
         assert!(!data.join("hard-eng/tools").exists(), "{certificates:?}");
     }
-    assert_eq!(proxy.seen()?.len(), 60);
+    assert_eq!(proxy.seen()?.len(), 63);
     Ok(())
 }
 

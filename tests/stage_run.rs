@@ -4211,7 +4211,7 @@ fn base_workflow() -> Value {
     let tools = json!({
         "name": "Install the pinned tools",
         "env": {"COMMAND": "${{ github.job }}"},
-        "run": "if [ \"$COMMAND\" = check ]; then cargo run --locked -- tools install; else for tool in bun agent-browser dart-decimate fallow flutter_skill_lints; do cargo run --locked -- tools install \"$tool\"; done; fi"
+        "run": "if [ \"$COMMAND\" = check ]; then cargo run --locked -- tools install; else for tool in bun agent-browser dart-decimate fallow flutter_skill_lints react-doctor; do cargo run --locked -- tools install \"$tool\"; done; fi"
     });
     let download = json!({
         "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
@@ -4404,7 +4404,7 @@ fn base_workflow() -> Value {
                     },
                     {
                         "name": "Install the tools that the tests start",
-                        "run": "for tool in bun agent-browser dart-decimate fallow flutter_skill_lints ruff pyrefly actionlint zizmor shellcheck opengrep semgrep-rules coverage iniconfig packaging pluggy pygments pytest; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
+                        "run": "for tool in bun agent-browser dart-decimate fallow flutter_skill_lints react-doctor ruff pyrefly actionlint zizmor shellcheck opengrep semgrep-rules coverage iniconfig packaging pluggy pygments pytest; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
                     },
                     {
                         "name": "Install the fixture's locked packages",
