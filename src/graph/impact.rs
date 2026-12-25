@@ -596,3 +596,36 @@ pub(crate) fn impact(root: &Path, base: &str) -> Result<Value, CheckError> {
         "units":units,"unresolved":unknown,"all":pick.is_all()
     }))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn loaded(source: &str) -> Option<Vec<String>> {
+        let mut found = Vec::new();
+        visit(source, script_grammar("a.tsx"), |node| {
+            found.extend(script_spec(source, node)?.map(str::to_owned));
+            Some(())
+        })?;
+        Some(found)
+    }
+
+    #[test]
+    fn a_bare_and_in_jsx_hides_no_import_and_one_in_code_is_no_part_of_a_name() {
+        let read = |source: &str| loaded(source).unwrap_or_else(|| vec!["not read".to_owned()]);
+        let text = "const a = <a href=\"b?c&d=1\">b & c</a>;\nimport(\"./e\");";
+        assert_eq!(read(text), ["./e"]);
+        for call in ["import", "require"] {
+            let beside = format!("const a = <a href=\"&nbsp;&\">b</a>;\nc &&{call}(\"./e\");");
+            let next = format!("const a = <a href=\"&nbsp;&\">b</a>\n&{call}(\"./e\");");
+            for source in [beside, next] {
+                let found = read(&source);
+                assert!(
+                    found == ["./e"] || found == ["not read"],
+                    "{source}: {found:?}"
+                );
+            }
+        }
+        assert_eq!(read("const a = & 1;\nimport(\"./e\");"), ["not read"]);
+    }
+}
