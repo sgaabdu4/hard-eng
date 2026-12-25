@@ -260,7 +260,7 @@ pub(crate) fn prefix(root: &Path) -> String {
         .unwrap_or_default()
 }
 
-pub(crate) fn layers_in(
+fn layers_in(
     place: &Place<'_>,
     file: &str,
     bytes_of: &mut dyn FnMut(&str) -> std::io::Result<Vec<u8>>,
