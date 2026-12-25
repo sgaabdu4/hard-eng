@@ -35,8 +35,15 @@ const METHODS: [&str; 23] = [
     "textSearch",
 ];
 
-/// The tables and views, each with the columns that a row gives. `None` when the types do not list them.
-type Tables = BTreeMap<String, Option<BTreeSet<String>>>;
+/// The calls that ask a table. Behind another one, `from` names a bucket or something of another kit.
+const ASKS: [&str; 5] = ["delete", "insert", SELECT, "update", "upsert"];
+
+#[derive(Default)]
+pub(super) struct Tables {
+    /// The tables and views, each with the columns that a row gives. `None` when the types do not list them.
+    all: BTreeMap<String, Option<BTreeSet<String>>>,
+    schemas: BTreeSet<String>,
+}
 
 pub(super) fn has_types(text: &str) -> bool {
     text.lines().any(|line| line == TYPES)
@@ -102,7 +109,7 @@ fn properties<'t>(node: Node<'t>, text: &str) -> Vec<(String, Option<Node<'t>>)>
 
 /// `None` when no file holds a table.
 pub(super) fn tables(schemas: &Texts) -> Option<Tables> {
-    let mut all = Tables::new();
+    let mut tables = Tables::default();
     for (file, text) in schemas {
         let Some(tree) = parsed(file, text) else {
             continue;
@@ -113,27 +120,38 @@ pub(super) fn tables(schemas: &Texts) -> Option<Tables> {
             let value = alias.child_by_field_name("value")?;
             (said(name, text) == "Database").then_some(value)
         });
-        let lists = database
-            .flat_map(|value| properties(value, text))
-            .filter_map(|(_, schema)| schema)
-            .flat_map(|schema| properties(schema, text))
-            .filter(|(name, _)| name == "Tables" || name == "Views")
-            .filter_map(|(_, list)| list);
-        for (table, held) in lists.flat_map(|list| properties(list, text)) {
+        let schemas = database.flat_map(|value| properties(value, text));
+        let mut lists = Vec::new();
+        for (name, schema) in schemas.filter_map(|(name, schema)| Some((name, schema?))) {
+            let held = properties(schema, text).into_iter();
+            let held: Vec<_> = held
+                .filter(|(name, _)| name == "Tables" || name == "Views")
+                .filter_map(|(_, list)| list)
+                .flat_map(|list| properties(list, text))
+                .collect();
+            if !held.is_empty() {
+                tables.schemas.insert(name);
+            }
+            lists.extend(held);
+        }
+        for (table, held) in lists {
             let parts = held.map(|held| properties(held, text)).unwrap_or_default();
             let row = parts
                 .into_iter()
                 .find_map(|(name, row)| row.filter(|_| name == "Row"));
             let columns = row.map(|row| properties(row, text).into_iter().map(|(name, _)| name));
             // Two schemas can hold a table of the same name.
-            let kept = all.entry(table).or_insert_with(|| Some(BTreeSet::new()));
+            let kept = tables
+                .all
+                .entry(table)
+                .or_insert_with(|| Some(BTreeSet::new()));
             match (kept.as_mut(), columns) {
                 (Some(kept), Some(columns)) => kept.extend(columns),
                 _ => *kept = None,
             }
         }
     }
-    (!all.is_empty()).then_some(all)
+    (!tables.all.is_empty()).then_some(tables)
 }
 
 fn is_plain(name: &str) -> bool {
@@ -141,10 +159,10 @@ fn is_plain(name: &str) -> bool {
     name.starts_with(|sign: char| sign.is_alphabetic() || sign == '_') && name.chars().all(is_sign)
 }
 
-/// The columns that a `select` names. An embedded table, a count and each other form is passed over.
-fn selected(select: &str) -> Vec<&str> {
+/// The parts of a `select`, split at each comma that stands in no brackets.
+fn parts(select: &str) -> impl Iterator<Item = &str> {
     let mut depth = 0_usize;
-    let parts = select.split(|sign| {
+    let parts = select.split(move |sign| {
         match sign {
             '(' => depth += 1,
             ')' => depth = depth.saturating_sub(1),
@@ -152,15 +170,35 @@ fn selected(select: &str) -> Vec<&str> {
         }
         sign == ',' && depth == 0
     });
-    parts
+    parts.map(str::trim)
+}
+
+/// The alias of a part, and what it stands for.
+fn unnamed(part: &str) -> (Option<&str>, &str) {
+    part.split_once(':')
+        .filter(|(alias, rest)| is_plain(alias) && !rest.starts_with(':'))
+        .map_or((None, part), |(alias, rest)| (Some(alias), rest))
+}
+
+/// The columns that a `select` names. An embedded table and each other form is passed over, and so is `count`, the older form of `count()`.
+fn selected(select: &str) -> Vec<&str> {
+    parts(select)
         .filter(|part| !part.contains('('))
-        .filter_map(|part| {
-            let part = part.trim();
-            let named = part
-                .split_once(':')
-                .filter(|(alias, rest)| is_plain(alias) && !rest.starts_with(':'));
-            column(named.map_or(part, |(_, name)| name))
+        .filter_map(|part| column(unnamed(part).1))
+        .filter(|name| *name != "count")
+        .collect()
+}
+
+/// The embedded tables of a `select`, each with its alias. A filter can name them.
+fn embedded(select: &str) -> Vec<&str> {
+    let parts = parts(select).filter(|part| part.contains('('));
+    parts
+        .flat_map(|part| {
+            let (alias, table) = unnamed(part.trim_start_matches("..."));
+            [alias, table.split(['(', '!']).next()]
         })
+        .flatten()
+        .map(str::trim)
         .collect()
 }
 
@@ -196,8 +234,14 @@ fn called<'t>(call: Node<'t>) -> Option<(Node<'t>, Node<'t>)> {
     ))
 }
 
+struct Asked<'t> {
+    client: &'t str,
+    at: Node<'t>,
+    table: &'t str,
+}
+
 /// The table that this call asks for: `client.from('table')`.
-fn asked<'t>(call: Node<'t>, text: &'t str) -> Option<(Node<'t>, &'t str)> {
+fn asked<'t>(call: Node<'t>, text: &'t str) -> Option<Asked<'t>> {
     let (object, method) = called(call)?;
     let client = match object.kind() {
         "member_expression" => object.child_by_field_name("property")?,
@@ -208,8 +252,46 @@ fn asked<'t>(call: Node<'t>, text: &'t str) -> Option<(Node<'t>, &'t str)> {
     let [table] = arguments.as_slice() else {
         return None;
     };
-    let table = literal(*table, text).filter(|table| is_plain(table))?;
-    (said(method, text) == FROM && is_client(said(client, text))).then_some((method, table))
+    let at = *table;
+    let table = literal(at, text).filter(|table| is_plain(table))?;
+    let client = said(client, text);
+    (said(method, text) == FROM && is_client(client)).then_some(Asked { client, at, table })
+}
+
+/// The names of this file that hold a client of a schema that the types do not hold, such as `const api = db.schema('private')`.
+fn other_clients<'t>(root: Node<'_>, text: &'t str, tables: &Tables) -> BTreeSet<&'t str> {
+    let is_other =
+        |name: Node<'_>| literal(name, text).is_none_or(|name| !tables.schemas.contains(name));
+    let mut names = BTreeSet::new();
+    for (kind, name, value) in [
+        ("variable_declarator", "name", "value"),
+        ("public_field_definition", "name", "value"),
+        ("field_definition", "property", "value"),
+        ("assignment_expression", "left", "right"),
+    ] {
+        for node in of_kind(root, kind) {
+            let (Some(name), Some(value)) = (
+                node.child_by_field_name(name),
+                node.child_by_field_name(value),
+            ) else {
+                continue;
+            };
+            let has_call = of_kind(value, "call_expression").into_iter().any(|call| {
+                called(call).is_some_and(|(_, method)| said(method, text) == "schema")
+                    && arguments(call).first().is_some_and(|name| is_other(*name))
+            });
+            let has_option = of_kind(value, "pair").into_iter().any(|pair| {
+                let key = pair.child_by_field_name("key");
+                key.is_some_and(|key| said(key, text) == "schema")
+                    && pair.child_by_field_name("value").is_some_and(is_other)
+            });
+            if has_call || has_option {
+                let name = name.child_by_field_name("property").unwrap_or(name);
+                names.insert(said(name, text));
+            }
+        }
+    }
+    names
 }
 
 /// The calls that follow in the same chain.
@@ -241,12 +323,19 @@ pub(super) fn judged(file: &str, text: &str, tables: &Tables) -> Vec<Found> {
             said,
         });
     };
+    let others = other_clients(tree.root_node(), text, tables);
     for call in of_kind(tree.root_node(), "call_expression") {
-        let Some((at, table)) = asked(call, text) else {
+        let Some(Asked { client, at, table }) = asked(call, text) else {
             continue;
         };
+        let calls = chained(call);
+        let first = calls.first().and_then(|call| called(*call));
+        let is_query = first.is_none_or(|(_, method)| ASKS.contains(&said(method, text)));
+        if !is_query || others.contains(client) {
+            continue;
+        }
         let shown = plain::one_line(table);
-        let Some(columns) = tables.get(table) else {
+        let Some(columns) = tables.all.get(table) else {
             let said =
                 format!(".from names `{shown}`, a table that the generated types do not hold");
             add(at, NO_TABLE, said);
@@ -255,27 +344,48 @@ pub(super) fn judged(file: &str, text: &str, tables: &Tables) -> Vec<Found> {
         let Some(columns) = columns else {
             continue;
         };
-        for next in chained(call) {
-            let Some((_, method)) = called(next) else {
-                continue;
-            };
-            let named = said(method, text);
-            let arguments = arguments(next);
+        let calls: Vec<_> = calls
+            .into_iter()
+            .filter_map(|call| Some((called(call)?.1, arguments(call))))
+            .collect();
+        let selects = calls
+            .iter()
+            .filter(|(method, _)| said(*method, text) == SELECT);
+        let selects: Vec<_> = selects
+            .filter_map(|(_, arguments)| arguments.first())
+            .map(|select| literal(*select, text))
+            .collect();
+        let rows: BTreeSet<&str> = selects
+            .iter()
+            .flatten()
+            .flat_map(|it| embedded(it))
+            .collect();
+        // A `select` that cannot be read here can embed each table.
+        let is_row = |name: &str| {
+            rows.contains(name) || selects.contains(&None) && tables.all.contains_key(name)
+        };
+        for (method, arguments) in &calls {
+            let named = said(*method, text);
             let Some((first, rest)) = arguments.split_first() else {
                 continue;
             };
             // The order of an embedded table names a column of that table.
-            let is_other = rest.iter().any(|node| {
-                ["referencedTable", "foreignTable"]
-                    .iter()
-                    .any(|key| said(*node, text).contains(key))
-            });
-            let Some(first) = literal(*first, text).filter(|_| !is_other) else {
+            let is_other = named == "order"
+                && rest.iter().any(|node| {
+                    let options = said(*node, text);
+                    node.kind() != "object"
+                        || options.contains("referencedTable")
+                        || options.contains("foreignTable")
+                });
+            let Some(asked) = literal(*first, text).filter(|_| !is_other) else {
                 continue;
             };
-            let names = match named {
-                SELECT => selected(first),
-                _ if METHODS.contains(&named) => column(first).into_iter().collect(),
+            let names: Vec<_> = match named {
+                SELECT => selected(asked),
+                _ if METHODS.contains(&named) => column(asked)
+                    .into_iter()
+                    .filter(|name| !is_row(name))
+                    .collect(),
                 _ => continue,
             };
             for name in names.into_iter().filter(|name| !columns.contains(*name)) {
@@ -283,7 +393,7 @@ pub(super) fn judged(file: &str, text: &str, tables: &Tables) -> Vec<Found> {
                 let said = format!(
                     ".{named} names `{name}`, a column that the generated types of `{shown}` do not hold"
                 );
-                add(method, UNKNOWN, said);
+                add(*first, UNKNOWN, said);
             }
         }
     }
