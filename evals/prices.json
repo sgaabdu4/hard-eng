@@ -1,0 +1,14 @@
+{
+  "note": "An estimate for planning, not a bill. The cap of a start counts what the runs really report.",
+  "model": "claude-sonnet-5-6",
+  "price_source": "https://platform.claude.com/docs/en/about-claude/pricing",
+  "price_date": "2026-12-24",
+  "usd_per_million_tokens": {"input": 2.0, "cache_write": 2.5, "cache_read": 0.1, "output": 10.0},
+  "token_source": "first result of 24 December 2026: one run each of ten small tasks; the context at the end of a run and its tool calls",
+  "token_date": "2026-12-24",
+  "per_run": {
+    "plain": {"context_tokens": 61000, "requests": 7, "output_tokens": 3000},
+    "released": {"context_tokens": 105000, "requests": 15, "output_tokens": 7000},
+    "rebuild": {"context_tokens": 64000, "requests": 7, "output_tokens": 3000}
+  }
+}
