@@ -11,6 +11,7 @@ use crate::guard;
 use crate::install::{self, PushHookGap, START};
 use crate::live_data;
 use crate::live_run;
+use crate::others;
 use crate::project::Project;
 use crate::push::{self, RemoteHead};
 use crate::question_card;
@@ -692,8 +693,20 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         began = held(&found);
     }
     let merge_base = found.merge_base;
-    let whole = began.is_some().then(|| merge_base.clone());
-    let base = began.unwrap_or(merge_base);
+    let mut whole = began
+        .is_some()
+        .then(|| narrowed_line(OF_THE_START, &merge_base));
+    let mut base = began.unwrap_or_else(|| merge_base.clone());
+    // A branch that the session switched to, or commits that it pulled.
+    let since = start
+        .written()
+        .filter(|_| began_commit.is_some() && began_tree != RESUMED);
+    if let Some(since) = since
+        && let Some(newest) = others::newest(&root, &base, &found.head, since)
+    {
+        whole = Some(narrowed_line(OF_OTHERS, &merge_base));
+        base = newest;
+    }
     progress.note(&root, Some(&base));
     let subject = Subject {
         root: &root,
@@ -722,7 +735,7 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
         Ok(summary) if summary.passed => {
             repeat::passed(&root);
             let mut lines = state::unheard(&event.session, &summary.lines);
-            lines.extend(whole.and_then(|whole| narrowed(&event.session, &whole)));
+            lines.extend(whole.and_then(|whole| narrowed(&event.session, whole)));
             let branch = found.branch.as_deref();
             lines.extend(branch.and_then(|branch| based(&event.session, &root, branch)));
             let told = Slot::owed(&event.session);
@@ -772,12 +785,21 @@ fn unfinished(what: &str, unknown: &str, found: &[String], command: &str) -> Str
     format!("hard-eng check {what}{had}{gap}Next step: run `{command}`.")
 }
 
+const OF_THE_START: &str =
+    "what changed since the start of this session, not the commits that the branch held then";
+const OF_OTHERS: &str =
+    "the work of this session, not the commits of the branch that came from the remote";
+
+fn narrowed_line(what: &str, whole: &str) -> String {
+    format!(
+        "Hard Eng judged only {what}. Next step: `hard-eng check --base {whole}` judges the whole branch."
+    )
+}
+
 /// Said once, so that a pass is not read as one of the whole branch.
-fn narrowed(session: &str, whole: &str) -> Option<String> {
+fn narrowed(session: &str, line: String) -> Option<String> {
     let told = Slot::narrowed(session);
-    (told.read().is_none() && told.keep("told")).then(|| {
-        format!("Hard Eng judged only what changed since the start of this session, not the commits that the branch held then. Next step: `hard-eng check --base {whole}` judges the whole branch.")
-    })
+    (told.read().is_none() && told.keep("told")).then_some(line)
 }
 
 /// Said once, so that a change that names its own base is not read as judged whole.
