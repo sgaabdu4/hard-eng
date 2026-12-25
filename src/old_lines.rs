@@ -1,6 +1,6 @@
 //! Findings that a change did not bring, for each job that judges a whole file: they are counted
 //! and told, and they stop nothing.
-mod places;
+pub(crate) mod places;
 
 use crate::git::{self, Change};
 use crate::report::Location;

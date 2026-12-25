@@ -1,3 +1,4 @@
+use super::before::leave_old;
 use super::{
     Files, Run, Told, Tools, actions, agrees, report, started_files, switch_offs, text_of,
 };
@@ -116,9 +117,35 @@ pub(super) fn judge(
         .filter(|path| is_workflow(path) || is_action(path));
     let own = own.filter(|path| git::is_project_file(run.root, path));
     let audited: Vec<String> = own.cloned().collect();
+    let mut told = programs(run, tools, &workflows, &audited)?;
+    if told.fault.is_some() {
+        return Ok(told);
+    }
+    leave_old(run, &mut told, |run, before| {
+        let known = |paths: &[String]| -> Vec<String> {
+            let files = paths.iter().filter_map(|path| before.files.get(path));
+            files.map(|was| was.path.clone()).collect()
+        };
+        let run = before.run(run);
+        Ok(programs(&run, tools, &known(&workflows), &known(&audited))?.findings)
+    })?;
+    told.findings
+        .extend(switch_offs::added_in_steps(run, files)?);
+    let lost = files.judged.iter();
+    told.findings
+        .extend(lost.flat_map(|path| started_files::of(run.root, path)));
+    Ok(told)
+}
+
+fn programs(
+    run: &Run<'_>,
+    tools: &Tools<'_, '_>,
+    workflows: &[String],
+    audited: &[String],
+) -> Result<Told, CheckError> {
     let mut told = Told::default();
     if !workflows.is_empty() {
-        match lint(run, &workflows, tools)? {
+        match lint(run, workflows, tools)? {
             Ok((found, raw)) => {
                 told.findings = found;
                 told.reports = raw;
@@ -136,11 +163,6 @@ pub(super) fn judge(
             Err(why) => return Ok(Told::fault(why)),
         }
     }
-    told.findings
-        .extend(switch_offs::added_in_steps(run, files)?);
-    let lost = files.judged.iter();
-    told.findings
-        .extend(lost.flat_map(|path| started_files::of(run.root, path)));
     if audited.is_empty() {
         return Ok(told);
     }
@@ -148,7 +170,7 @@ pub(super) fn judge(
         .findings
         .iter()
         .any(|one| one.rule.as_deref() == Some(SYNTAX));
-    match audit(run, &audited, tools)? {
+    match audit(run, audited, tools)? {
         Ok((found, raw)) => {
             told.findings.extend(found);
             told.reports.push(raw);

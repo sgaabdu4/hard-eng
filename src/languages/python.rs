@@ -1,13 +1,15 @@
+use super::before::{Before, Was, leave_old};
 use super::{Files, Run, Told, Tools, agrees, python_version, report, switch_offs, text_of};
 use crate::git;
 use crate::report::Location;
-use crate::work::{self, CheckError, TempFolder, io, path_args};
+use crate::work::{self, CheckError, io, path_args};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 
 pub(super) const TOOL: &str = "ruff";
 const SOURCES: [&str; 3] = ["py", "pyi", "pyw"];
@@ -19,6 +21,7 @@ const OLDER_MANIFEST: &str = "setup.cfg";
 const LINT_SETTINGS: [&str; 2] = ["ruff.toml", ".ruff.toml"];
 /// The pins of asdf and mise, one tool in a line.
 const TOOL_PINS: &str = ".tool-versions";
+const UNFORMATTED: &str = "unformatted";
 pub(super) const IMPORT_ORDER: &str = "I001";
 /// Tools whose settings belong to a project: they install it, build it or say where its imports start.
 const OWNERS: [&str; 8] = [
@@ -405,12 +408,12 @@ struct Place {
 
 fn judge(
     run: &Run<'_>,
-    files: &Files,
+    files: &[String],
     tools: &Tools<'_, '_>,
     command: &[&str],
 ) -> Result<Told, CheckError> {
     let job = command.first().copied().unwrap_or_default();
-    let starts = match starts(run.root, run.dir, job, &files.judged)? {
+    let starts = match starts(run.root, run.dir, job, files)? {
         Ok(starts) => starts,
         Err(why) => return Ok(Told::fault(why)),
     };
@@ -450,13 +453,178 @@ fn judge(
     Ok(told)
 }
 
+/// Starts Ruff in a folder.
+type Ruff<'a> = &'a dyn Fn(&Path, Vec<OsString>) -> Result<Output, CheckError>;
+
+fn write_all(
+    run: &Run<'_>,
+    ruff: Ruff<'_>,
+    (job, step): (&str, &[&str]),
+    files: &[String],
+) -> Result<Result<(), String>, CheckError> {
+    let starts = match starts(run.root, run.dir, job, files)? {
+        Ok(starts) => starts,
+        Err(why) => return Ok(Err(why)),
+    };
+    for start in starts {
+        let output = ruff(&start.folder, start.args(step))?;
+        if !output.status.success() {
+            let said = [output.stdout, output.stderr].concat();
+            let said = crate::check::escaped_output(&said);
+            return Ok(Err(said.trim_end().to_owned()));
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// The texts of the copy after `step`, by their path there. A file that Ruff cannot read stays as it is.
+fn after(
+    run: &Run<'_>,
+    before: &Before,
+    ruff: Ruff<'_>,
+    (job, step): (&str, &[&str]),
+    texts: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, CheckError> {
+    for (path, text) in texts {
+        before.write(path, text)?;
+    }
+    let paths: Vec<String> = texts.keys().cloned().collect();
+    let _ = write_all(&before.run(run), ruff, (job, step), &paths)?;
+    let read = |path: String| Some((text_of(&before.root, &path)?, path));
+    let found = paths.into_iter().filter_map(read);
+    Ok(found.map(|(text, path)| (path, text)).collect())
+}
+
+fn old_texts(before: &Before) -> BTreeMap<String, String> {
+    let files = before.files.values();
+    files
+        .filter(|was| was.is_changed && is_source(&was.path))
+        .map(|was| (was.path.clone(), was.text.clone()))
+        .collect()
+}
+
+/// A change can hold the format of the file or of a part of it too. Then the old text in that form is the one to ask.
+pub(super) fn follow_format(
+    run: &Run<'_>,
+    before: &mut Before,
+    tools: &Tools<'_, '_>,
+    job: &str,
+) -> Result<(), CheckError> {
+    let ruff = |folder: &Path, args: Vec<OsString>| in_tools(tools, folder, args);
+    let step: (&str, &[&str]) = (job, &["format"]);
+    let tidy = after(run, before, &ruff, step, &old_texts(before))?;
+    let mut mixed = BTreeMap::new();
+    for was in before.files.values() {
+        if let Some(tidy) = tidy.get(&was.path) {
+            let text = git::blended(&was.text, tidy, &was.now);
+            mixed.insert(was.path.clone(), text);
+        }
+    }
+    let read = after(run, before, &ruff, step, &mixed)?;
+    for was in before.files.values_mut().filter(|was| was.is_changed) {
+        let added = |text: &str| git::inserted_lines(text, &was.now).len();
+        // A mixture that is no more the same code has another text in the format.
+        let is_right = read.get(&was.path) == tidy.get(&was.path);
+        if let Some(text) = mixed.remove(&was.path).filter(|_| is_right) {
+            was.text = text;
+        } else if let Some(text) = tidy.get(&was.path)
+            && added(text) < added(&was.text)
+        {
+            was.text.clone_from(text);
+        }
+    }
+    for was in before.files.values().filter(|was| was.is_changed) {
+        before.write(&was.path, &was.text)?;
+    }
+    Ok(())
+}
+
+fn in_tools(
+    tools: &Tools<'_, '_>,
+    folder: &Path,
+    args: Vec<OsString>,
+) -> Result<Output, CheckError> {
+    let mut program = tools.command(TOOL, folder)?;
+    program.args(args);
+    tools.output(TOOL, program)
+}
+
+/// The changed lines that miss the format, for each file that missed it before the change too.
+fn unformatted(
+    run: &Run<'_>,
+    before: &Before,
+    ruff: Ruff<'_>,
+) -> Result<BTreeMap<String, Vec<u32>>, CheckError> {
+    const STEP: (&str, &[&str]) = ("format-before", &["format"]);
+    let old = after(run, before, ruff, STEP, &old_texts(before))?;
+    let loose = before.files.iter().filter_map(|(file, was)| {
+        let tidy = old.get(&was.path)?;
+        (*tidy != was.text).then_some((file, was, tidy))
+    });
+    let loose: Vec<(&String, &Was, &String)> = loose.collect();
+    let now = loose
+        .iter()
+        .map(|(_, was, _)| (was.path.clone(), was.now.clone()));
+    let now = after(run, before, ruff, STEP, &now.collect())?;
+    let mut found = BTreeMap::new();
+    for (file, was, old_tidy) in loose {
+        let tidy = now.get(&was.path).unwrap_or(&was.now);
+        // A file with an indent of its own keeps it on a changed line.
+        let has_own_indent =
+            missed(&was.text, old_tidy, false) != missed(&was.text, old_tidy, true);
+        let missed = missed(&was.now, tidy, has_own_indent);
+        let changed = git::inserted_lines(&was.text, &was.now);
+        found.insert(
+            file.clone(),
+            changed.intersection(&missed).copied().collect(),
+        );
+    }
+    Ok(found)
+}
+
+/// The lines with a text that the format has otherwise.
+fn missed(text: &str, tidy: &str, any_indent: bool) -> BTreeSet<u32> {
+    let plain = |text: &str| {
+        let lines = text.lines().map(|line| match any_indent {
+            true => line.trim_start(),
+            false => line,
+        });
+        lines.map(|line| format!("{line}\n")).collect::<String>()
+    };
+    let mut found = git::inserted_lines(&plain(tidy), &plain(text));
+    let is_empty = |line: &str| line.trim().is_empty();
+    for (line, number) in text.lines().zip(1..) {
+        if is_empty(line) {
+            found.remove(&number);
+        }
+    }
+    found
+}
+
 pub(super) fn format(
     run: &Run<'_>,
     files: &Files,
     tools: &mut Tools<'_, '_>,
 ) -> Result<Told, CheckError> {
     let command = ["format", "--check", "--output-format", "json"];
-    let mut told = judge(run, files, tools, &command)?;
+    let mut told = judge(run, &files.judged, tools, &command)?;
+    let named: BTreeSet<&str> = told.findings.iter().map(|one| one.file.as_str()).collect();
+    if let Some(before) = Before::of(run, &named)? {
+        let ruff = |folder: &Path, args: Vec<OsString>| in_tools(tools, folder, args);
+        let mut own = unformatted(run, &before, &ruff)?;
+        for mut one in std::mem::take(&mut told.findings) {
+            // A file that cannot be read has the rule of its syntax.
+            let is_format = one.rule.as_deref() == Some(UNFORMATTED);
+            match own.remove(&one.file).filter(|_| is_format) {
+                Some(lines) if lines.is_empty() => told.old.push(one),
+                Some(lines) => {
+                    one.line = lines.first().copied();
+                    told.findings.push(one);
+                }
+                None => told.findings.push(one),
+            }
+        }
+    }
     told.findings
         .extend(switch_offs::added(run, files, &switch_offs::PYTHON_FORMAT)?);
     Ok(told)
@@ -474,39 +642,89 @@ pub(super) fn lint(
         "--output-format",
         "json",
     ];
-    let mut told = judge(run, files, tools, &command)?;
+    let mut told = judge(run, &files.judged, tools, &command)?;
+    leave_old(run, &mut told, |run, before| {
+        follow_format(run, before, tools, "lint-before")?;
+        Ok(judge(&before.run(run), &before.paths(), tools, &command)?.findings)
+    })?;
     told.findings
         .extend(switch_offs::added(run, files, &switch_offs::PYTHON)?);
     Ok(told)
 }
 
+/// From the last line up, so that no line above moves. One start can also write the lines above that belong to the same statement.
+fn format_lines(
+    run: &Run<'_>,
+    ruff: Ruff<'_>,
+    file: &String,
+    lines: &[u32],
+) -> Result<Result<(), String>, CheckError> {
+    let mut end = u32::MAX;
+    for line in lines.iter().rev().filter(|line| **line > 0) {
+        if *line >= end {
+            continue;
+        }
+        let range = format!("--range={line}-{}", line + 1);
+        let before = text_of(run.root, file).unwrap_or_default();
+        let step = ("format", &["format", range.as_str()][..]);
+        if let Err(why) = write_all(run, ruff, step, std::slice::from_ref(file))? {
+            return Ok(Err(why));
+        }
+        let now = text_of(run.root, file).unwrap_or_default();
+        end = *line;
+        let mut both = before.lines().zip(now.lines()).zip(1..);
+        if let Some((_, first)) = both.find(|((old, new), _)| old != new) {
+            end = end.min(first);
+        }
+    }
+    Ok(Ok(()))
+}
+
+/// Writes the format of whole files, and of the changed lines only in a file that missed it before.
 pub(super) fn write_format(
+    run: &Run<'_>,
     program: &Path,
-    root: &Path,
     files: &[String],
 ) -> Result<Result<String, String>, CheckError> {
-    let place = TempFolder::create("hard-eng-format")?;
-    let starts = match starts(root, place.path(), "format", files)? {
-        Ok(starts) => starts,
-        Err(why) => return Ok(Err(why)),
+    let ruff = |folder: &Path, args: Vec<OsString>| {
+        let mut command = work::tool_command(program, folder);
+        command.args(args).output().map_err(io)
     };
-    let read = |file: &String| git::read_project_file(root, file);
-    let before: Vec<_> = files.iter().map(read).collect();
-    for start in starts {
-        for step in [&SORT_IMPORTS[..], &["format"]] {
-            let mut command = work::tool_command(program, &start.folder);
-            command.args(start.args(step));
-            let output = command.output().map_err(io)?;
-            if !output.status.success() {
-                let said = [output.stdout, output.stderr].concat();
-                let said = crate::check::escaped_output(&said);
-                return Ok(Err(said.trim_end().to_owned()));
-            }
+    let read = |file: &String| git::read_project_file(run.root, file);
+    let texts: Vec<_> = files.iter().map(read).collect();
+    let named: BTreeSet<&str> = files.iter().map(String::as_str).collect();
+    let mut loose = BTreeMap::new();
+    let mut unsorted = BTreeSet::new();
+    if let Some(before) = Before::of(run, &named)? {
+        loose = unformatted(run, &before, &ruff)?;
+        let old = old_texts(&before);
+        let sorted = after(run, &before, &ruff, ("sort-before", &SORT_IMPORTS), &old)?;
+        let is_unsorted = |was: &Was| sorted.get(&was.path) != old.get(&was.path);
+        let all = before.files.iter().filter(|(_, was)| is_unsorted(was));
+        unsorted.extend(all.map(|(file, _)| file.clone()));
+    }
+    let of = |is_wanted: &dyn Fn(&String) -> bool| -> Vec<String> {
+        files
+            .iter()
+            .filter(|file| is_wanted(file))
+            .cloned()
+            .collect()
+    };
+    let whole = of(&|file| !loose.contains_key(file));
+    let sorted = of(&|file| !loose.contains_key(file) || !unsorted.contains(file));
+    for (file, lines) in &loose {
+        if let Err(why) = format_lines(run, &ruff, file, lines)? {
+            return Ok(Err(why));
+        }
+    }
+    for (step, files) in [(&SORT_IMPORTS[..], &sorted), (&["format"], &whole)] {
+        if let Err(why) = write_all(run, &ruff, ("format", step), files)? {
+            return Ok(Err(why));
         }
     }
     let changed = files
         .iter()
-        .zip(before)
+        .zip(texts)
         .filter(|(file, before)| read(file) != *before)
         .count();
     Ok(Ok(format!(
