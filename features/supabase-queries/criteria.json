@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "outcome": "A query of the Supabase client that asks for a table or column which the database lacks stops before it lands.",
+  "scope": "The rule for query columns also reads TypeScript and JavaScript queries of a Supabase client and compares them with the generated types. Functions, filters in one text and Dart are not judged.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "missing-is-refused",
+      "text": "A query of a table or column that the generated types lack is refused.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/query_columns.rs",
+        "test": "a_query_of_a_table_or_column_that_the_generated_types_lack_is_refused"
+      }
+    },
+    {
+      "id": "usual-passes",
+      "text": "A query that the types hold, or that cannot be read, passes.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/query_columns.rs",
+        "test": "a_query_that_the_generated_types_hold_or_that_cannot_be_read_passes"
+      }
+    },
+    {
+      "id": "removed-column",
+      "text": "New types stop the code that still asks for what they lost.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/query_columns.rs",
+        "test": "new_types_stop_the_code_that_asks_for_what_they_lost"
+      }
+    }
+  ]
+}
