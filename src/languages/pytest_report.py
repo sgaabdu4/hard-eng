@@ -3,6 +3,7 @@
 import json
 import os
 import resource
+import runpy
 import signal
 from pathlib import Path
 
@@ -75,8 +76,11 @@ DJANGO = []
 
 
 def start_django():
-    if not os.environ.get("HARD_ENG_DJANGO"):
+    manage = os.environ.get("HARD_ENG_DJANGO")
+    if not manage:
         return
+    # It can read a file with values that the settings need.
+    runpy.run_path(manage, run_name="manage")
     import django
     from django.conf import settings
     from django.test.utils import get_runner
@@ -99,11 +103,14 @@ def make_databases(items):
     items.sort(key=empties)
     wanted = set()
     for item in items:
-        named = getattr(getattr(item, "cls", None), "databases", ())
-        wanted.update(connections if named == "__all__" else named)
+        used = getattr(getattr(item, "cls", None), "databases", ())
+        wanted.update(connections if used == "__all__" else used)
     for name in wanted:
         one = connections[name]
-        if one.vendor != "sqlite":
+        named = one.settings_dict["TEST"].get("NAME")
+        if one.vendor == "sqlite" and named:
+            one.settings_dict["TEST"]["NAME"] = f"{named}.{os.getpid()}"
+        elif one.vendor != "sqlite":
             one.settings_dict["TEST"]["NAME"] = f"{one.creation._get_test_db_name()}_{os.getpid()}"
     if wanted:
         DJANGO[0][1] = DJANGO[0][0].setup_databases(aliases=wanted)
