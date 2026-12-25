@@ -65,6 +65,10 @@ fn owner(is_there: impl Fn(&str) -> bool, path: &str) -> Option<String> {
     for folder in above.filter_map(Path::to_str) {
         if is_functions(folder) {
             functions = Some(folder.to_owned());
+            // Supabase takes this list also when settings stand above.
+            if is_there(&join(folder, IMPORTS)) {
+                return functions;
+            }
         }
         let is_package = functions.is_none() && is_there(&join(folder, "package.json"));
         let has_settings = CONFIGS.iter().any(|name| is_there(&join(folder, name)));
@@ -87,9 +91,52 @@ pub(crate) fn is_of_deno(root: &Path, path: &str) -> bool {
     owner_in(root, path).is_some()
 }
 
-pub(super) fn is_input(root: &Path, path: &str) -> bool {
+/// Settings of Deno beside a `package.json` count for functions below and for the parts of a workspace, and for no other code.
+fn runs_code(root: &Path, folder: &str) -> bool {
+    let is_there = |name: &str| root.join(folder).join(name).exists();
+    let is_above = folder == "supabase" || folder.ends_with("/supabase");
+    let is_workspace = || {
+        CONFIGS.iter().any(|name| {
+            let bytes = git::read_project_file(root, &join(folder, name)).unwrap_or_default();
+            let text = String::from_utf8(bytes).unwrap_or_default();
+            plain::object(&text).is_ok_and(|held| held.contains_key("workspace"))
+        })
+    };
+    !is_there("package.json")
+        || is_there(FUNCTIONS)
+        || is_above && is_there("functions")
+        || is_workspace()
+}
+
+/// The file holds settings of Deno, and Deno runs code there. Other programs use some of these names too.
+fn is_settings(root: &Path, path: &str) -> bool {
     let name = name_of(path);
-    is_of_deno(root, path) || CONFIGS.contains(&name) || name == LOCK || name == IMPORTS
+    let is_config = CONFIGS.contains(&name);
+    if !(is_config || name == LOCK || name == IMPORTS)
+        || has_modules_folder(path)
+        || super::is_in_pack(path)
+    {
+        return false;
+    }
+    let mut above = Path::new(path).ancestors().skip(1).filter_map(Path::to_str);
+    if above.clone().any(is_functions) {
+        return true;
+    }
+    let has_config = |folder: &&str| {
+        let mut all = CONFIGS.iter();
+        all.any(|name| root.join(folder).join(name).is_file())
+    };
+    // A deleted settings file still tells which folder it was for.
+    let folder = if is_config {
+        above.next()
+    } else {
+        above.find(has_config)
+    };
+    folder.is_some_and(|folder| runs_code(root, folder))
+}
+
+pub(super) fn is_input(root: &Path, path: &str) -> bool {
+    is_of_deno(root, path) || is_settings(root, path)
 }
 
 /// The names that `deno test` takes, and those of other test tools, so that no such file is passed over.
