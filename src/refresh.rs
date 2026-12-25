@@ -1,8 +1,7 @@
 use crate::git;
-use crate::packages::{self, Lock, Package, Scanner, Stored};
+use crate::packages::{self, List, Lock, Package, Scanner, Stored};
 use crate::registry;
 use crate::supply;
-use crate::work::CheckError;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -31,7 +30,7 @@ pub(crate) fn command(words: &[&str]) -> ExitCode {
     let root = PathBuf::from(root.unwrap_or("."));
     let done = match base {
         Some(base) => for_change(&root, base),
-        None => new_list(),
+        None => new_lists(List::ALL),
     };
     match done {
         Ok(lines) => {
@@ -52,14 +51,16 @@ fn usage() -> ExitCode {
     ExitCode::from(2)
 }
 
-fn new_list() -> Result<Vec<String>, String> {
+fn new_lists(wanted: impl IntoIterator<Item = List>) -> Result<Vec<String>, String> {
     let program = supply::program("osv-scanner")
         .map_err(|why| format!("{why}. Next step: run hard-eng tools install osv-scanner."))?;
     let scanner = Scanner {
         program: &program,
         list: &supply::list_folder()?,
     };
-    packages::refresh(&scanner, SystemTime::now())?;
+    for list in wanted {
+        packages::refresh(&scanner, list, SystemTime::now())?;
+    }
     Ok(vec!["the list of known faults is stored".to_owned()])
 }
 
@@ -72,18 +73,28 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
     let base = git::resolve(&root, base).map_err(failed)?;
     let changes = git::changes(&root, &base).map_err(failed)?;
     let has_change = supply::has_package_file(&changes);
-    if !has_change && !needs_list(&root, &base).map_err(|error| error.to_string())? {
+    let files = git::tree_files(&root, ".").map_err(failed)?;
+    let mut lists = supply::lists(&root, &changes, &files);
+    // The question about old findings can judge the base commit too.
+    if crate::old::runs_whole(&root, &base).map_err(|error| error.to_string())? {
+        let was = git::files_at(&root, &base, ".").map_err(failed)?;
+        lists.extend(supply::lists(&root, &[], &was));
+    }
+    if lists.is_empty() {
         return Ok(vec![
-            "the change touches no lock file and no package file, so its check needs no fault list"
-                .to_owned(),
+            "the project has no lock file, so its check needs no fault list".to_owned(),
         ]);
     }
     let list = supply::list_folder()?;
-    let mut lines = match packages::stored(&list, SystemTime::now()) {
-        Stored::Fresh(_) if packages::usable(&list, SystemTime::now()).is_ok() => {
-            vec!["the stored list of known faults is less than 24 hours old".to_owned()]
-        }
-        _ => new_list()?,
+    let now = SystemTime::now();
+    lists.retain(|one| {
+        !matches!(packages::stored(&list, *one, now), Stored::Fresh(_))
+            || packages::usable(&list, *one, now).is_err()
+    });
+    let mut lines = if lists.is_empty() {
+        vec!["the stored list of known faults is less than 24 hours old".to_owned()]
+    } else {
+        new_lists(lists)?
     };
     if !has_change {
         return Ok(lines);
@@ -116,16 +127,6 @@ fn for_change(root: &Path, base: &str) -> Result<Vec<String>, String> {
         lines.push(format!("{count} release {word} stored"));
     }
     Ok(lines)
-}
-
-/// The question about old findings can judge all files, on the base commit or here.
-fn needs_list(root: &Path, base: &str) -> Result<bool, CheckError> {
-    let own = git::changes(root, git::EMPTY_TREE)?;
-    let has_packages = supply::has_package_file(&own) || {
-        let was = git::files_at(root, base, ".")?;
-        was.iter().any(|file| supply::is_of_packages(file))
-    };
-    Ok(has_packages && crate::old::runs_whole(root, base)?)
 }
 
 /// The number of new packages with no stored release time, and why one got none. `None`: there is

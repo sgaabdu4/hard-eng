@@ -111,6 +111,7 @@ mod old_format;
 mod old_lines;
 mod old_lint;
 pub mod origin;
+mod other_locks;
 pub mod owed;
 mod own_format;
 mod own_git;
