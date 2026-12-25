@@ -82,7 +82,7 @@ pub(crate) fn is_read(path: &str) -> bool {
     language(path).is_some() && !has_modules_folder(path) && !is_test(path)
 }
 
-fn is_test(path: &str) -> bool {
+pub(crate) fn is_test(path: &str) -> bool {
     let (folders, name) = path.rsplit_once('/').unwrap_or(("", path));
     let stem = name.rsplit_once('.').map_or(name, |(stem, _)| stem);
     folders.split('/').any(|folder| has(TEST_FOLDERS, folder))

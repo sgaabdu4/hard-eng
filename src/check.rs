@@ -2194,6 +2194,8 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .copied()
         .filter(|line| !is_rules(&line.path))
         .collect();
+    let (root, base) = (&context.root, &context.base);
+    let lost = crate::lost_checks::findings(root, base, &context.changes, &context.listed)?;
     let findings: Vec<serde_json::Value> = switch_off::switch_offs(&context.root, &scripts)
         .into_iter()
         .chain(ignored)
@@ -2201,6 +2203,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .chain(retries.iter().copied().map(found("test-retry")))
         .chain(markers.iter().map(found("left-over-conflict-marker")))
         .chain(unknown)
+        .chain(lost.iter().cloned())
         .collect();
     let evidence = context.dir.join("switch-offs-added.evidence.json");
     let body =
@@ -2221,6 +2224,7 @@ fn switch_off_job(context: &Context<'_>, all: &git::Added) -> Result<Job, CheckE
         .chain(&markers)
         .chain(retries.iter().copied())
         .map(|line| format!("{}:{}:{}", line.path, line.line, line.text))
+        .chain(lost.iter().map(ToString::to_string))
         .collect();
     Ok(Job {
         name: NAME,
