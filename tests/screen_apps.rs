@@ -1521,9 +1521,13 @@ fn a_lost_part_of_one_app_is_asked_for_that_app() -> Tested {
 
 impl Project {
     fn look(&self, base: &str, more: &[&str]) -> Result<Told, Box<dyn Error>> {
-        let words = [&["look", "--base", base], more].concat();
-        let out = self.program_in(&self.root, &words)?.output()?;
+        let told = self.command(&[&["look", "--base", base], more].concat())?;
         self.nothing_is_left()?;
+        Ok(told)
+    }
+
+    fn command(&self, words: &[&str]) -> Result<Told, Box<dyn Error>> {
+        let out = self.program_in(&self.root, words)?.output()?;
         Ok(Told {
             code: out.status.code(),
             out: String::from_utf8(out.stdout)?,
@@ -1558,6 +1562,116 @@ fn pictures(brief: &Told, line: &str) -> Result<Vec<PathBuf>, Box<dyn Error>> {
     let found = brief.out.lines().find_map(|one| one.strip_prefix(line));
     let files = found.ok_or_else(|| format!("no {line:?} in:\n{}", brief.out))?;
     Ok(files.split(' ').map(PathBuf::from).collect())
+}
+
+/// Stores a reply to the review of the present commit, with the two marks of its brief.
+fn review(project: &Project, base: &str, findings: &str) -> Result<Told, Box<dyn Error>> {
+    let brief = project.command(&["review", "--base", base])?;
+    let after = |mark: &str, end: char| {
+        let (_, rest) = brief.out.split_once(mark)?;
+        rest.split_once(end).map(|(word, _)| word.to_owned())
+    };
+    let diff = after("{\"diff\":\"", '"').ok_or("no diff in the brief")?;
+    let end = after("\nEnd mark: ", '\n').ok_or("no end mark in the brief")?;
+    let reply = project.top.path().join("review.json");
+    let text = format!(r#"{{"diff":"{diff}","end":"{end}","findings":{findings}}}"#);
+    fs::write(&reply, text)?;
+    let file = reply.to_str().ok_or("no name")?;
+    project.command(&["review", "--base", base, "--reply", file])
+}
+
+const WRONG: &str = r#"[{"place":{"file":"a.html"},"kind":"must_fix","claim":"The total is wrong.","trigger":"Open the page.","remedy":"Show the real total."}]"#;
+
+/// #1958: both readers judge the same commit, and one repair answers both.
+#[test]
+fn the_review_and_the_look_are_both_read_before_the_first_repair() -> Tested {
+    let project = Project::plain("sa-both")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let row = |last: &str| {
+        let lines: String = (0..25).map(|line| format!("<p>row {line}</p>\n")).collect();
+        page(
+            "",
+            &format!("<p>Your order for the week</p><p>{last}</p>\n{lines}"),
+        )
+    };
+    project.commit(&[("a.html", &row("Save Send Copy Print Share"))])?;
+    let look = format!("hard-eng look --base {base}");
+    let told = review(&project, &base, WRONG)?;
+    told.says(
+        1,
+        &["hard-eng review: repair", "repair nothing yet", &look],
+        &[],
+    );
+
+    // The repair comes too early: the screens of this change were never looked at.
+    project.commit(&[("a.html", &row("Save Send Copy Print"))])?;
+    let early = project.command(&["review", "--base", &base])?;
+    early.says(1, &[], &["had no look yet", &look]);
+    let brief = project.look(&base, &[])?;
+    let shows = "Your order for the week";
+    let told = project.reads(&base, &brief, shows, CROWDED)?;
+    told.says(1, &["hard-eng look: repair"], &[]);
+    assert!(!told.out.contains("repair nothing yet"), "{}", told.out);
+    let next = project.command(&["review", "--base", &base])?;
+    next.says(0, &["Review brief: round 2 of "], &[]);
+    Ok(())
+}
+
+#[test]
+fn a_look_with_points_names_the_review_that_is_still_owed() -> Tested {
+    let project = Project::plain("sa-lf")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    let row = |last: &str| {
+        let lines: String = (0..25).map(|line| format!("<p>row {line}</p>\n")).collect();
+        page(
+            "",
+            &format!("<p>Your order for the week</p><p>{last}</p>\n{lines}"),
+        )
+    };
+    project.commit(&[("a.html", &row("Save Send Copy Print Share"))])?;
+    let brief = project.look(&base, &[])?;
+    let shows = "Your order for the week";
+    let told = project.reads(&base, &brief, shows, CROWDED)?;
+    let step = format!("hard-eng review --base {base}");
+    told.says(
+        1,
+        &["hard-eng look: repair", "repair nothing yet", &step],
+        &[],
+    );
+
+    project.commit(&[("a.html", &row("Save"))])?;
+    project
+        .look(&base, &[])?
+        .says(1, &[], &["had no review yet", &step]);
+    // The brief is printed, so a reader that cannot answer does not lock the look.
+    project.command(&["review", "--base", &base])?;
+    project
+        .look(&base, &[])?
+        .says(0, &["1 screen of HEAD"], &[]);
+    Ok(())
+}
+
+/// A look that this machine cannot take does not lock the review.
+#[test]
+fn a_look_that_was_tried_and_could_not_be_taken_lets_the_next_review_start() -> Tested {
+    let project = Project::plain("sa-tried")?;
+    let base = project.commit(&[("hard-eng.json", &one_app(".", "server.ts"))])?;
+    project.commit(&[("a.html", &page("", "<p>first</p>"))])?;
+    review(&project, &base, WRONG)?.says(1, &["repair nothing yet"], &[]);
+    project.commit(&[
+        ("a.html", &page("", "<p>second</p>")),
+        ("server.ts", "throw new Error('no key');\n"),
+    ])?;
+    project
+        .command(&["review", "--base", &base])?
+        .says(1, &[], &["had no look yet"]);
+    project
+        .look(&base, &[])?
+        .says(1, &[], &["are not ready for a look"]);
+    project
+        .command(&["review", "--base", &base])?
+        .says(0, &["Review brief: round 2 of "], &[]);
+    Ok(())
 }
 
 const CROWDED: &str = r#","points":[{"rule":"crowded","place":"the row of buttons","claim":"five equal buttons hide the one to press","remedy":"keep Save filled and the others plain"}]"#;
