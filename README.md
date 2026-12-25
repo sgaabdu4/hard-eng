@@ -1551,7 +1551,7 @@ It judges the whole project and needs no test result. The program gives it setti
 
 - Each JavaScript and TypeScript file was read. A file that Fallow leaves out is the finding `fallow/not-read`.
 - The two reports of the same run hold the same findings.
-- Fallow names no file that it could not read and no part that it had to guess. If it does, the check is not proved, and the answer names the file and the next step. A folder with a `package.json` that no workspace holds, such as the package of a supplier, an example or a template, is no such part: it is judged as a package of its own.
+- Fallow names no file that it could not read and no part that it had to guess. If it does, the check is not proved, and the answer names the file and the next step. A folder outside the workspaces whose `package.json` has a `name`, such as the package of a supplier, an example or a template, is no such part: it is judged as a package of its own.
 
 Some things of a project can still hide a finding from Fallow, so each is a finding itself: the text `fallow-ignore` or `@expected-unused` in a file that Fallow reads, a plugin (`fallow-plugin-*` in the root, or a file in `.fallow/plugins`) and an `.ignore` file that hides a source file. A comment that raises a limit has no effect. A generated file has only one finding: that nothing uses it. `check` names each changed file of this kind. The files that a tool wrote are found as in the other checks, by their header, their name or `.gitattributes`.
 

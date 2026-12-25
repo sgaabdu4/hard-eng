@@ -4,7 +4,7 @@ pub(crate) mod started;
 
 use crate::foreign;
 use crate::git;
-use crate::graph::DEPENDENCY_SECTIONS;
+use crate::graph::{self, DEPENDENCY_SECTIONS};
 use crate::layers::Layers;
 use crate::report::{Location, Outcome};
 use crate::tools::sha256_hex;
@@ -653,19 +653,32 @@ pub(crate) fn settings(
     Ok(settings.to_string())
 }
 
-/// Each folder above the files with a manifest. One that the workspaces do not name, such as the package of a supplier
-/// or an example, is a package of its own for Fallow too, so nobody must add it to the workspaces.
+/// Each folder above the files with a named manifest that is in no package of the project, such as the package of a
+/// supplier or an example. It is a package of its own for Fallow too, so nobody must add it to the workspaces. Files
+/// beside a manifest with no name belong to the package above: the entry files of a package are never unused.
 fn own_packages(root: &Path, files: &BTreeSet<String>) -> BTreeSet<String> {
+    let packages = graph::packages(root);
     let folders: BTreeSet<&str> = files
         .iter()
         .flat_map(|file| Path::new(file).ancestors().skip(1))
         .filter_map(Path::to_str)
         .filter(|folder| !folder.is_empty())
         .collect();
-    let has_manifest =
-        |folder: &&str| git::is_project_file(root, &format!("{folder}/package.json"));
-    let own = folders.into_iter().filter(has_manifest);
-    own.map(str::to_owned).collect()
+    let mut own = BTreeSet::new();
+    // A folder comes before those in it.
+    for folder in folders {
+        let is_in = |packages: &BTreeSet<String>| graph::owner(packages.iter(), folder).is_some();
+        if !is_in(&packages) && !is_in(&own) && has_name(root, folder) {
+            own.insert(folder.to_owned());
+        }
+    }
+    own
+}
+
+fn has_name(root: &Path, folder: &str) -> bool {
+    git::read_project_file(root, &format!("{folder}/package.json"))
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .is_some_and(|manifest| manifest["name"].is_string())
 }
 
 /// A pattern for this path alone.
