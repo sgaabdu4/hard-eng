@@ -23,6 +23,9 @@ pub struct Project {
     /// Commands that the hosted machine runs after it installed the packages, such as a code generator.
     #[serde(default)]
     pub prepare: Vec<String>,
+    /// Repository variables, never secrets, that each command of `prepare` gets.
+    #[serde(default)]
+    pub prepare_variables: Vec<String>,
     /// The one SDK version that the hosted machine installs for the Dart packages.
     #[serde(default, deserialize_with = "flutter")]
     pub flutter: Option<String>,
@@ -274,6 +277,29 @@ impl Project {
         Project::from_json(&value.to_string())
     }
 
+    fn check_variables(&self) -> Result<(), ProjectError> {
+        let is_name = |name: &str| {
+            let mut bytes = name.bytes();
+            bytes.next().is_some_and(|first| first.is_ascii_uppercase())
+                && bytes.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+                && !name.starts_with("GITHUB_")
+                && !name.starts_with("RUNNER_")
+        };
+        let mut seen = BTreeSet::new();
+        let mut names = self.prepare_variables.iter();
+        if let Some(name) = names.find(|name| !is_name(name) || !seen.insert(*name)) {
+            return Err(ProjectError(format!(
+                "prepare_variables holds {name:?}, and each entry is the name of a repository variable, once, such as API_URL: capital letters, digits and _, with no GITHUB_ or RUNNER_ at its start"
+            )));
+        }
+        if !self.prepare_variables.is_empty() && self.prepare.is_empty() {
+            return Err(ProjectError(
+                "prepare_variables needs commands in prepare, because only those steps get the variables".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn from_json(text: &str) -> Result<Project, ProjectError> {
         let project: Project =
             serde_json::from_str(text).map_err(|error| ProjectError(error.to_string()))?;
@@ -298,6 +324,7 @@ impl Project {
                 "prepare holds {line:?}, and each entry is one command on one line with no GitHub expression"
             )));
         }
+        project.check_variables()?;
         if project.flutter.is_some() && project.dart.is_some() {
             return Err(ProjectError(
                 "it names both flutter and dart, and a Flutter SDK holds its own Dart, so name one"

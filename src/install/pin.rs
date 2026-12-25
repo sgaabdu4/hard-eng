@@ -321,9 +321,16 @@ fn workflow(root: &Path, builds: &Builds) -> Result<(Vec<Target>, Option<String>
         steps.push_str(&step("Install the Python packages of the project", lines));
     }
     // One step for each command, so that each starts in the top folder and none hides the failure of another.
-    for command in own.map_or_else(Vec::new, |project| project.prepare) {
+    let (commands, variables) = own.map_or_else(Default::default, |project| {
+        (project.prepare, project.prepare_variables)
+    });
+    for command in commands {
         let lines = [BUN_ON_PATH.to_owned(), command];
-        steps.push_str(&step("Prepare the project", lines.into_iter()));
+        steps.push_str(&step_with(
+            "Prepare the project",
+            &variables,
+            lines.into_iter(),
+        ));
     }
     files.push(owned_workflow(root, &base, &steps)?);
     Ok((files, None))
@@ -336,9 +343,21 @@ fn settings(base: &str) -> String {
 
 /// One step of the workflow. A line that fails ends it.
 pub(super) fn step(name: &str, lines: impl Iterator<Item = String>) -> String {
+    step_with(name, &[], lines)
+}
+
+/// A step that gets these repository variables in its environment.
+fn step_with(name: &str, variables: &[String], lines: impl Iterator<Item = String>) -> String {
     let lines = lines.map(|line| format!("          {line}\n"));
+    let mut env: String = variables
+        .iter()
+        .map(|name| format!("          {name}: ${{{{ vars.{name} }}}}\n"))
+        .collect();
+    if !env.is_empty() {
+        env.insert_str(0, "        env:\n");
+    }
     format!(
-        "      - name: {name}\n        shell: bash\n        run: |\n{}",
+        "      - name: {name}\n        shell: bash\n{env}        run: |\n{}",
         lines.collect::<String>()
     )
 }
