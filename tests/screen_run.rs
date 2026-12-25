@@ -5,6 +5,7 @@ use hard_eng::screen_state::BadState;
 use hard_eng::screen_store::{Kept, Sources};
 use hard_eng::store::Store;
 use hard_eng::work::TempFolder;
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -39,12 +40,12 @@ program=
 session=$2; shift 5
 script=
 if [ "$1" = eval ]; then
-  case "$(cat)" in *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
+  case "$(cat)" in *'.ready()'*) script=ready ;; *'.late()'*) script=late ;; *'"visit"'*) script=visit ;; *'"moment"'*) script=flow ;; *'"still"'*) script=settle ;; *'kept.writes'*) script=saved ;; *'"blocked"'*) script=block ;; *) script=page ;; esac
 fi
 echo "$session $AGENT_BROWSER_SOCKET_DIR" >> "$here/sockets"
 ls -ld "$AGENT_BROWSER_SOCKET_DIR" | cut -c1-10 >> "$here/modes"
 [ -d "$AGENT_BROWSER_SOCKET_DIR" ] || exit 3
-grep -q hard-eng "$AGENT_BROWSER_INIT_SCRIPTS" || exit 3
+grep -q hard-eng "${AGENT_BROWSER_INIT_SCRIPTS%%,*}" || exit 3
 # Without this word the tool writes a text beside the answer for a page that offers tools (#1481).
 [ "$AGENT_BROWSER_NO_WEBMCP" = 1 ] || exit 3
 echo "$session $program$* $script" | sed 's/ $//' >> "$here/calls"
@@ -71,6 +72,7 @@ fi
 case "$1 $2" in
   "open about:blank") rm -f "$here/$session.dead"; echo "$ok" ;;
   open\ *) go "$(echo "$2" | sed 's|.*:\([0-9]*\)/\(.*\)|\1-\2|')"; echo "$ok" ;;
+  "set media") echo "$ok" ;;
   set\ *) echo "$3" > "$here/$session.width"; echo "$ok" ;;
   wait\ --load* | stream\ *) echo "$ok" ;;
   reload*)
@@ -107,6 +109,10 @@ case "$1 $2" in
         [ -e "$here/open" ] && open=1 || open=0
         echo '{"success":true,"data":{"result":"{\"status\":'"$(cat "$here/status" 2>/dev/null || echo 200)"',\"origin\":\"'"$origin"'\",\"open\":'"$open"',\"kept\":\"'"$n"'\"}"}}'; exit ;;
       block) touch "$here/$session.dead"; echo "$ok"; exit ;;
+      ready) echo '{"success":true,"data":{"result":"ready"}}'; exit ;;
+      late) echo '{"success":true,"data":{"result":"false"}}'; exit ;;
+      visit) echo '{"success":true,"data":{"result":"{\\"kind\\":\\"visit\\",\\"status\\":200,\\"at\\":\\"\\",\\"headings\\":[],\\"password\\":false}"}}'; exit ;;
+      flow) echo '{"success":true,"data":{"result":"{\\"found\\":[],\\"signs\\":{},\\"view\\":\\"\\",\\"waiting\\":0,\\"failures\\":0}"}}'; exit ;;
     esac
     sed "s/:390}/:$(cat "$here/$session.width")}/" "$file"
     if [ "$1" = eval ] && [ -e "$file.now" ]; then
@@ -174,8 +180,8 @@ impl Tool {
         let path = path.split(['~', '+']).next().unwrap_or_default();
         let host = if name.starts_with("4100") { BASE } else { HEAD };
         let page = serde_json::json!({
-            "status": status, "origin": host.trim_end_matches('/'), "path": format!("/{path}"), "width": 390, "isBlank": false, "look": look.repeat(64), "shared": [],
-            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow, "objects": [], "refused": [],
+            "status": status, "origin": host.trim_end_matches('/'), "path": format!("/{path}"), "width": 390, "isBlank": false, "isCanvas": false, "look": look.repeat(64), "shared": [],
+            "parts": {"footer": {"print": {"digest": print.repeat(64)}, "elements": ["a-1", "a-2"]}}, "places": [], "overflow": overflow, "layout": [], "objects": [], "refused": [],
         });
         for (call, data) in [
             (
@@ -205,10 +211,17 @@ fn plan(routes: &[&'static str]) -> Result<Plan, String> {
 
 #[test]
 fn a_good_command_is_read() {
-    assert_eq!(refused(&words(&["/", "/a/b"], &["390", "1280"])), vec![]);
+    assert_eq!(
+        refused(&words(
+            &["/", "/a/b", "/a?b", "/a?c=%20d", "/#/users"],
+            &["390", "1280"]
+        )),
+        vec![]
+    );
     let mut with_browser = words(&["/"], &["200"]);
     with_browser.extend(["--browser", "/opt/chrome"]);
     assert_eq!(refused(&with_browser), vec![]);
+    assert_eq!(refused(&words(&["/"], &[])), vec![]);
 }
 
 #[test]
@@ -219,12 +232,11 @@ fn each_bad_word_is_named() {
             BadWord::Missing("--base"),
             BadWord::Missing("--head"),
             BadWord::Missing("--route"),
-            BadWord::Missing("--width"),
         ]
     );
     assert_eq!(
         refused(&words(
-            &["/", "a", "/a?b", "/"],
+            &["/", "a", "/a?", "/"],
             &["390", "199", "4001", "x"]
         )),
         vec![
@@ -676,8 +688,9 @@ fn a_click_that_changes_only_the_look_of_the_pointed_element_is_not_a_state() ->
     assert_eq!(run(&plan, &tool.path(), None), dead);
     tool.state("4200-a+", "c", &[])?;
     assert!(run(&plan, &tool.path(), None).is_ok());
+    // The click goes to a view that looks like the plain page, so it is not dead.
     tool.state("4200-a~menu", "a", &[])?;
-    assert_eq!(run(&plan, &tool.path(), None), dead);
+    assert!(run(&plan, &tool.path(), None).is_ok());
     tool.state("4200-a~menu", "b", &[])?;
     let store = Store::new(tool.folder.path().join("store"));
     let kept = Kept::new(&store, sources(["1", "2", "3", "4", "7"])).ok_or("a bad source")?;
@@ -756,28 +769,34 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         tool.page(name, 200, &[])?;
         tool.state(&format!("{name}~menu"), "b", &[])?;
     }
+    let [base, head] = ["1", "2"].map(|letter| letter.repeat(64));
     let mut words = words(&["/a"], &["1280"]);
-    words.extend(["--browser", "/opt/chrome"]);
+    words.extend(["--browser", "/opt/chrome", "--steps-keep-data"]);
+    words.extend(["--base-digest", &base, "--head-digest", &head]);
     words.extend(OPEN);
     let plan = plan_of(&words)?;
     assert!(run(&plan, &tool.path(), None).is_ok());
     let start = "he-head-0 [/opt/chrome] ";
     let calls = tool.calls()?;
-    let own: Vec<&str> = calls
+    let mut own: Vec<&str> = calls
         .lines()
         .filter_map(|line| line.strip_prefix(start))
         .collect();
+    // The requests are read until no new one came for some time.
+    own.dedup_by(|one, before| one == before && *one == "network requests");
     let show = [
         "close",
         "open about:blank",
         "stream disable",
         "set viewport 1280 900",
         "open http://localhost:4200/a",
-        "wait --load networkidle",
+        "wait --load load",
         "network requests",
+        "eval --stdin visit",
     ];
     let end = [
         "eval --stdin settle",
+        "eval --stdin late",
         "eval --stdin page",
         "a11y --tags wcag2aa,wcag22aa",
         "eval --stdin page",
@@ -785,12 +804,45 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         "errors",
         "network requests",
     ];
-    let steps = ["click menu", "wait --load networkidle", "network requests"];
+    let steps = [
+        "eval --stdin ready",
+        "click menu",
+        "wait --load load",
+        "network requests",
+    ];
     let dead = ["eval --stdin settle", "eval --stdin page"];
-    let expected = [
+    let media = [
+        "set media light reduced-motion",
+        "eval --stdin flow",
+        "set media light",
+    ];
+    // The state is opened once more with its requests for data held, and read before, during and after each step.
+    let quiet = "wait --fn window.hardEngFlow.isQuiet()";
+    let held = [
+        "eval --stdin visit",
+        "wait --fn window.hardEngFlow.isQuiet() && (window.hardEngFlow.waiting() > 0 || performance.now() > 1500)",
+        "eval --stdin page",
+        quiet,
+        "eval --stdin visit",
+        "eval --stdin page",
+        "eval --stdin page",
+        "eval --stdin flow",
+        "eval --stdin ready",
+        "click menu",
+        "wait 100",
+        "eval --stdin flow",
+        "eval --stdin page",
+        quiet,
+        "eval --stdin flow",
+        "eval --stdin page",
+        "eval --stdin flow",
+    ];
+    // The headings of the first opening are read again when its timers have run.
+    let again = ["eval --stdin ready", "eval --stdin visit"];
+    let plain = [&show[..], &again, &end, &media].concat();
+    let state = [
         &show[..],
-        &end,
-        &show,
+        &again,
         &["eval --stdin block"],
         &steps,
         &dead,
@@ -801,11 +853,17 @@ fn one_screen_takes_these_calls_and_a_failure_of_any_of_them_is_never_a_pass() -
         &show,
         &steps,
         &end,
-        &["close"],
+        &media,
+        // Its requests for data are held, so only the others are waited for.
+        &show[..show.len() - 1],
+        &held,
     ]
     .concat();
+    // With digests each screen is measured two times, to see that it is the same.
+    let expected = [&plain[..], &plain, &state, &state, &["close"]].concat();
     assert_eq!(own, expected);
-    for call in own.into_iter().filter(|call| *call != "close") {
+    let each: BTreeSet<&str> = own.into_iter().collect();
+    for call in each.into_iter().filter(|call| *call != "close") {
         fs::write(tool.folder.path().join("fail"), format!("^{call} *$"))?;
         assert!(run(&plan, &tool.path(), None).is_err(), "{call}");
     }
@@ -862,7 +920,12 @@ fn a_damaged_or_unstable_capture_is_never_used() -> Fine {
     let page = fs::read_to_string(tool.folder.path().join("4200-a.eval"))?;
     let other = page.replace(&"a".repeat(64), &"c".repeat(64));
     assert_ne!(page, other);
-    fs::write(tool.folder.path().join("4200-a.eval.next"), other)?;
+    let file = |end: &str| tool.folder.path().join(format!("4200-a.eval.next{end}"));
+    fs::write(file(""), other)?;
+    fs::write(
+        file(".next"),
+        page.replace(&"a".repeat(64), &"d".repeat(64)),
+    )?;
     assert_eq!(
         run(&one, &tool.path(), Some(&kept)),
         Err(Stopped::NotMeasured(vec![NotMeasured {
@@ -874,40 +937,44 @@ fn a_damaged_or_unstable_capture_is_never_used() -> Fine {
         }]))
     );
     let count = || tool.calls().map(|calls| calls.matches(" a11y").count());
-    assert_eq!(count()?, 4);
+    assert_eq!(count()?, 5);
     assert!(run(&one, &tool.path(), Some(&kept)).is_ok());
-    assert_eq!(count()?, 6);
+    assert_eq!(count()?, 7);
     for entry in fs::read_dir(&folder)? {
         for file in fs::read_dir(entry?.path())? {
             fs::write(file?.path(), "{}")?;
         }
     }
     assert!(run(&one, &tool.path(), Some(&kept)).is_ok());
-    assert_eq!(count()?, 10);
+    assert_eq!(count()?, 11);
     Ok(())
 }
 
 #[test]
-fn two_captures_with_one_look_and_other_faults_are_not_the_same() -> Fine {
-    let tool = Tool::new()?;
-    tool.page("4100-a", 200, &[])?;
-    let file = |name: &str| tool.folder.path().join(name);
-    tool.page("4200-a", 200, &[("a-1", 7)])?;
-    fs::rename(file("4200-a.eval"), file("4200-a.eval.next"))?;
-    tool.page("4200-a", 200, &[])?;
-    let next = fs::read(file("4200-a.eval.next"))?;
+fn two_of_three_captures_that_agree_count_and_three_that_differ_are_no_pass() -> Fine {
     let kept = kept_words(false);
-    let mut all = words(&["/a"], &["390"]);
-    let mut own: Vec<&str> = kept.iter().map(String::as_str).collect();
-    own.splice(0..0, all.drain(..));
-    fs::write(file("4200-a.eval.next"), next)?;
-    let Err(Stopped::NotMeasured(missed)) = run(&plan_of(&own)?, &tool.path(), None) else {
-        return Err("a pass".into());
+    let mut own = words(&["/a"], &["390"]);
+    own.extend(kept.iter().map(String::as_str));
+    let plan = plan_of(&own)?;
+    let told = |takes: [&[(&str, u32)]; 3]| -> Result<_, Box<dyn std::error::Error>> {
+        let tool = Tool::new()?;
+        tool.page("4100-a", 200, &[])?;
+        let file = |end: &str| tool.folder.path().join(format!("4200-a.eval{end}"));
+        for (faults, end) in takes.into_iter().rev().zip([".next.next", ".next", ""]) {
+            tool.page("4200-a", 200, faults)?;
+            if !end.is_empty() {
+                fs::rename(file(""), file(end))?;
+            }
+        }
+        Ok(run(&plan, &tool.path(), None))
     };
-    assert_eq!(
-        missed.first().map(|one| one.why.clone()),
-        Some(Why::Unstable(vec![]))
-    );
+    let (clean, wide): (&[_], &[_]) = (&[], &[("a-1", 7)]);
+    let seen = told([wide, clean, wide])?.map(|told| told.new_lines().len());
+    assert_eq!(seen, Ok(1));
+    let seen = told([clean, wide, clean])?.map(|told| told.new_lines().len());
+    assert_eq!(seen, Ok(0));
+    let causes = causes(told([clean, wide, &[("a-1", 9)]])?)?;
+    assert_eq!(causes, [Why::Unstable(vec![])]);
     Ok(())
 }
 
@@ -1012,6 +1079,23 @@ fn a_browser_that_lacks_a_library_or_a_sandbox_is_told_by_name() -> Fine {
             assert!(one.to_string().contains(wanted), "{one}");
         }
         assert!(tool.calls()?.ends_with(" close\n"));
+    }
+    Ok(())
+}
+
+/// #1130: the call and the start of its answer tell where the bytes come from.
+#[test]
+fn an_answer_that_is_no_text_is_told_with_its_call_and_its_start() -> Fine {
+    let tool = Tool::new()?;
+    write_program(&tool.path(), "#!/bin/sh\nprintf 'PNG \\317\\372 raw'\n")?;
+    let Err(Stopped::NotMeasured(missed)) = run(&plan(&["/a"])?, &tool.path(), None) else {
+        return Err("a pass".into());
+    };
+    assert_eq!(missed.len(), 2);
+    for one in missed {
+        let line = one.to_string();
+        assert!(line.contains("open about:blank"), "{line}");
+        assert!(line.contains(r"PNG \xcf\xfa raw"), "{line}");
     }
     Ok(())
 }

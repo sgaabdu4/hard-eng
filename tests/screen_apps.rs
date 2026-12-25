@@ -1611,3 +1611,15 @@ fn a_look_where_the_app_cannot_run_names_the_question_for_the_person() -> Tested
     project.look(&base, &[])?.says(1, &[], &[&way_on]);
     Ok(())
 }
+
+/// #1764: the form that starts both apps reads the ends of the width range too.
+#[test]
+fn with_no_width_the_form_that_starts_both_apps_resizes_to_the_ends() -> Tested {
+    let project = Project::plain("sa-ends")?;
+    let base = project.head()?;
+    project.commit(&[("style.css", ".box { width: 350px }\n")])?;
+    project
+        .run(&form(&base, &["--setting", "MARK", "--route", "/c.html"]))?
+        .says(1, &[], &["new: /c.html", "after a resize to 320 px"]);
+    Ok(())
+}

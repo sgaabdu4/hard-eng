@@ -1,17 +1,18 @@
 //! Runs the screen command in a real browser on small pages: a clean page and one with a planted fault for each row.
+mod browser_file;
 mod command;
 mod copied;
+mod screen_app;
 
+use browser_file::browser_file;
 use command::program;
 use copied::copy_tree;
 use hard_eng::screen_page::Unread;
 use hard_eng::screen_run::{Outcome, Plan, Stopped, Why, run};
-use hard_eng::tools;
 use hard_eng::work::TempFolder;
+use screen_app::{Reply, browser, data_home, tool};
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::{BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
@@ -30,16 +31,7 @@ enum Page {
 
 /// An app of this test. It lives until the test ends.
 fn serve(pages: Pages) -> Result<String, std::io::Error> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let origin = format!("http://{}", listener.local_addr()?);
-    let pages = Arc::new(pages);
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let pages = Arc::clone(&pages);
-            std::thread::spawn(move || answer(stream, &pages));
-        }
-    });
-    Ok(origin)
+    screen_app::serve(move |path| reply(&pages, path))
 }
 
 #[derive(Default)]
@@ -51,40 +43,25 @@ struct Crowd {
 
 /// An app that holds each page for a while, and until as many pages as wanted were asked for at one time.
 fn slow(pages: Pages) -> Result<(String, Arc<Crowd>), std::io::Error> {
-    let listener = TcpListener::bind("127.0.0.1:0")?;
-    let origin = format!("http://{}", listener.local_addr()?);
-    let (pages, crowd) = (Arc::new(pages), Arc::new(Crowd::default()));
+    let crowd = Arc::new(Crowd::default());
     let told = Arc::clone(&crowd);
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let (pages, crowd) = (Arc::clone(&pages), Arc::clone(&crowd));
-            std::thread::spawn(move || {
-                let now = crowd.busy.fetch_add(1, Ordering::SeqCst) + 1;
-                crowd.most.fetch_max(now, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(300));
-                let last = Instant::now() + Duration::from_secs(15);
-                while crowd.most.load(Ordering::SeqCst) < crowd.wanted.load(Ordering::SeqCst)
-                    && Instant::now() < last
-                {
-                    std::thread::sleep(Duration::from_millis(20));
-                }
-                crowd.busy.fetch_sub(1, Ordering::SeqCst);
-                answer(stream, &pages)
-            });
+    let origin = screen_app::serve(move |path| {
+        let now = crowd.busy.fetch_add(1, Ordering::SeqCst) + 1;
+        crowd.most.fetch_max(now, Ordering::SeqCst);
+        std::thread::sleep(Duration::from_millis(300));
+        let last = Instant::now() + Duration::from_secs(15);
+        while crowd.most.load(Ordering::SeqCst) < crowd.wanted.load(Ordering::SeqCst)
+            && Instant::now() < last
+        {
+            std::thread::sleep(Duration::from_millis(20));
         }
-    });
+        crowd.busy.fetch_sub(1, Ordering::SeqCst);
+        reply(&pages, path)
+    })?;
     Ok((origin, told))
 }
 
-fn answer(mut stream: TcpStream, pages: &Pages) -> Result<(), std::io::Error> {
-    let mut reader = BufReader::new(stream.try_clone()?);
-    let mut first = String::new();
-    reader.read_line(&mut first)?;
-    let mut line = String::new();
-    while reader.read_line(&mut line)? > 2 {
-        line.clear();
-    }
-    let path = first.split(' ').nth(1).unwrap_or_default();
+fn reply(pages: &Pages, path: &str) -> Reply {
     // Longer than the time for which a page counts as quiet.
     let wait = match path.split('?').next().unwrap_or_default() {
         "/slower.txt" => 2500,
@@ -92,27 +69,24 @@ fn answer(mut stream: TcpStream, pages: &Pages) -> Result<(), std::io::Error> {
         _ if path.starts_with("/slow") => 800,
         _ => 0,
     };
-    std::thread::sleep(std::time::Duration::from_millis(wait));
-    let kind = match path.rsplit_once('.') {
-        Some((_, "js")) => "text/javascript",
-        Some((_, "txt")) => "text/plain",
-        _ => "text/html",
-    };
-    let (status, more, body) = match pages.get(path) {
-        Some(Page::Shown(body)) if path == "/reported" => {
-            let only = "Content-Security-Policy-Report-Only: script-src 'none'\r\n";
-            ("200 OK", only.to_owned(), body.as_str())
-        }
-        Some(Page::Shown(body)) => ("200 OK", String::new(), body.as_str()),
-        Some(Page::Moved(to)) => ("302 Found", format!("Location: {to}\r\n"), ""),
-        Some(Page::Missing(body)) => ("404 Not Found", String::new(), body.as_str()),
-        None => ("404 Not Found", String::new(), "none"),
-    };
-    write!(
-        stream,
-        "HTTP/1.1 {status}\r\nContent-Type: {kind}; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n{more}\r\n{body}",
-        body.len()
-    )
+    std::thread::sleep(Duration::from_millis(wait));
+    match pages.get(path) {
+        Some(Page::Shown(body)) if path == "/reported" => Reply {
+            headers: "Content-Security-Policy-Report-Only: script-src 'none'\r\n".into(),
+            ..Reply::ok(body)
+        },
+        Some(Page::Shown(body)) => Reply::ok(body),
+        Some(Page::Moved(to)) => Reply {
+            status: "302 Found",
+            headers: format!("Location: {to}\r\n"),
+            body: String::new(),
+        },
+        Some(Page::Missing(body)) => Reply {
+            status: "404 Not Found",
+            ..Reply::ok(body)
+        },
+        None => Reply::none(),
+    }
 }
 
 fn html(body: &str) -> Page {
@@ -126,33 +100,6 @@ body {{ margin: 0; font: 16px sans-serif }} .wide {{ width: 600px; height: 40px 
 @keyframes slide {{ from {{ transform: translateX(0) }} to {{ transform: translateX(300px) }} }}
 </style></head><body><p>text</p>{body}</body></html>"
     ))
-}
-
-fn data_home() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    Ok(match std::env::var_os("HARD_ENG_TEST_DATA_HOME") {
-        Some(home) => PathBuf::from(home).join("hard-eng"),
-        None => tools::data_dir_from_env()?,
-    })
-}
-
-fn tool() -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let platform = tools::platform().ok_or("no platform")?;
-    let lock = tools::embedded_lock()?;
-    Ok(tools::binary_path(
-        &lock,
-        "agent-browser",
-        platform,
-        &data_home()?,
-    )?)
-}
-
-/// A browser for a machine where the tool finds none that starts.
-fn browser() -> Result<Vec<String>, String> {
-    match std::env::var("HARD_ENG_TEST_BROWSER") {
-        Ok(file) => Ok(vec!["--browser".into(), file]),
-        Err(std::env::VarError::NotPresent) => Ok(vec![]),
-        Err(error) => Err(error.to_string()),
-    }
 }
 
 fn plan(base: &str, head: &str, more: &[&str]) -> Result<Plan, String> {
@@ -758,23 +705,21 @@ fn the_command_tells_the_result_in_its_exit_code() -> Fine {
         assert_eq!(found, Some(code), "{text}");
         assert!(text.contains(part), "{text}");
     }
+    // Nothing listens at the discard port.
+    let out = program()?
+        .current_dir(&near)
+        .env("XDG_DATA_HOME", data.path())
+        .args(["screen", "--base", &base, "--head", "http://127.0.0.1:9"])
+        .args(["--width", "390", "--route", "/a", "--route", "/b"])
+        .arg("--browser")
+        .arg(&browser)
+        .output()?;
+    let text = String::from_utf8(out.stderr)?;
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    let told = "head: nothing listens at http://127.0.0.1:9";
+    assert_eq!(text.matches(told).count(), 1, "{text}");
+    assert_eq!(text.lines().count(), 2, "{text}");
     Ok(())
-}
-
-/// A browser that a program beside other files can start.
-fn browser_file() -> Result<PathBuf, String> {
-    if let [_, file] = browser()?.as_slice() {
-        return Ok(file.into());
-    }
-    [
-        "/usr/bin/google-chrome",
-        "/usr/bin/chromium",
-        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    ]
-    .into_iter()
-    .map(PathBuf::from)
-    .find(|file| file.is_file())
-    .ok_or_else(|| "no browser is known; give one in HARD_ENG_TEST_BROWSER".into())
 }
 
 /// A browser in a folder of its own with no link in it, so that its folder has a digest on each machine.
@@ -934,8 +879,8 @@ fn a_page_with_random_values_or_a_memory_gives_the_same_capture_each_time() -> F
 /// #1438
 #[test]
 fn a_page_that_never_stops_changing_is_no_capture() -> Fine {
-    let busy =
-        "<p id=p>0</p><script>setInterval(()=>{p.textContent=1+Number(p.textContent)},1)</script>";
+    // Timers of a page are stopped, and messages are not.
+    let busy = "<p id=p>0</p><script>const line=new MessageChannel();line.port1.onmessage=()=>{p.textContent=1+Number(p.textContent);line.port2.postMessage(0)};line.port2.postMessage(0)</script>";
     let rows = [("/busy", "<p>a</p>".to_owned(), busy.to_owned())];
     let told = compared(&rows).err().ok_or("a pass")?.to_string();
     assert!(told.contains("PageChanges"), "{told}");
@@ -1447,9 +1392,16 @@ fn the_answer_names_what_moved_the_old_faults_and_a_page_that_can_be_an_error_vi
     ] {
         assert!(text.contains(part), "no {part:?} in\n{text}");
     }
+    // The failed request is said once.
+    assert_eq!(
+        text.matches("a request for data fails").count(),
+        1,
+        "{text}"
+    );
+    assert!(!text.contains("a data request failed"), "{text}");
     let text = told(&["--see", "p"])?;
     assert!(
-        !text.contains("not proved") && !text.contains("old: "),
+        !text.contains("not proved") && !text.lines().any(|line| line.starts_with("old: ")),
         "{text}"
     );
     Ok(())
