@@ -244,6 +244,33 @@ fn only_the_changed_lines_count_when_the_file_has_other_uncovered_lines()
 }
 
 #[test]
+fn the_start_of_a_script_owes_no_test_and_other_logic_in_it_does() -> Result<(), Box<dyn Error>> {
+    let mut repo = ready("verify-start-block")?;
+    let file = "packages/shared/src/total.ts";
+    let script = |body: &str| {
+        format!(
+            "export function total(list: number[]) {{\n  return list.length;\n}}\n\nif (import.meta.main) {{\n  {body}\n}}\n"
+        )
+    };
+    let test = "import { expect, test } from \"bun:test\";\nimport { total } from \"./total\";\n\ntest(\"total\", () => {\n  expect(total([1, 2])).toBe(2);\n});\n";
+    put(&repo.root, "packages/shared/src/total.test.ts", test)?;
+    let judged = |repo: &Repo, body: &str, is_free: bool| -> Result<(), Box<dyn Error>> {
+        put(&repo.root, file, &script(body))?;
+        let out = repo.run("verify")?;
+        let said = text(&out.stdout) + &text(&out.stderr);
+        assert_eq!(out.status.success(), is_free, "{said}");
+        assert_eq!(said.contains("total.ts:6 no test"), !is_free, "{said}");
+        Ok(())
+    };
+    judged(&repo, "console.log(total([1, 2]) + 1);", false)?;
+    judged(&repo, "console.log(total([1, 2]));", true)?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-q", "-m", "script"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    judged(&repo, "console.log(total([3]));", true)
+}
+
+#[test]
 fn a_changed_source_file_that_no_test_loads_is_refused() -> Result<(), Box<dyn Error>> {
     let repo = ready("covered-orphan")?;
     fs::write(
