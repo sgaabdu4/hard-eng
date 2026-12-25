@@ -9,7 +9,7 @@ pub(crate) fn unmerged(cwd: &Path, base: Option<&str>, script: &Script) -> Optio
     match script {
         Script::Inline => Some("its code stands in the command, so nobody has reviewed it".into()),
         Script::Hidden => Some("the name of its script is built at run time".into()),
-        Script::Module => differs(cwd, base).err(),
+        Script::Module(_) => differs(cwd, base).err(),
         Script::File { folder, path } => {
             let folder = cwd.join(folder);
             let judged = differs(&folder, base).and_then(|top| is_kept(&top, &folder.join(path)));
