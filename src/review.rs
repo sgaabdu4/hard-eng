@@ -552,6 +552,11 @@ impl History {
         })
     }
 
+    /// Each entry of the other history stands at the start of this one.
+    pub(crate) fn goes_on_from(&self, other: &History) -> bool {
+        self.entries.starts_with(&other.entries)
+    }
+
     /// How many rounds have a must-fix point that no reason declined.
     pub(crate) fn blocked_rounds(&self) -> usize {
         let blocked = |round: &&[Numbered]| self.points(round).iter().any(Point::blocks);
