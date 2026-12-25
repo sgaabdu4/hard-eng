@@ -107,9 +107,10 @@ def test_a_plan_path_that_is_not_utf8_refuses_a_production_run(
 ) -> None:
     sibling, exclude, kept = live_data_sibling(session, "odd-plan")
     shutil.rmtree(sibling / "features")
-    folder = os.fsencode(sibling / "features") + b"/\xff"
-    os.makedirs(folder)
-    Path(os.fsdecode(folder), "PLAN.md").write_text("plan\n")
+    name = os.fsdecode(b"features/\xff/PLAN.md")
+    held = signed_git(sibling, "rev-parse", "HEAD:README.md")
+    signed_git(sibling, "update-index", "--add", "--cacheinfo", f"100644,{held},{name}")
+    signed_git(sibling, "update-index", "--skip-worktree", name)
     try:
         done = guard_run(session, "npm run report", sibling, hook_setup(tmp_path))
     finally:
