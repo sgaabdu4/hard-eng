@@ -30,12 +30,12 @@ fn counted_report(violations: &[Value], incomplete: &[Value], passes: usize) -> 
 
 fn page(change: impl Fn(&mut Value)) -> String {
     let mut page = json!({
-        "status": 200, "origin": ORIGIN, "path": "/a", "width": 390, "isBlank": false, "look": "d".repeat(64), "shared": ["footer"],
+        "status": 200, "origin": ORIGIN, "path": "/a", "width": 390, "isBlank": false, "isCanvas": false, "look": "d".repeat(64), "shared": ["footer"],
         "parts": {
             "page": {"print": "ownContent", "elements": ["body-1"]},
             "footer": {"print": {"digest": "e".repeat(64)}, "elements": ["a-1", "a-2"]},
         },
-        "places": [], "overflow": [], "objects": [], "refused": [],
+        "places": [], "overflow": [], "layout": [], "objects": [], "refused": [],
     });
     change(&mut page);
     told(&json!({"origin": ORIGIN, "result": page.to_string()}))
@@ -62,12 +62,23 @@ fn requests(all: &[Value]) -> String {
 }
 
 fn read(audit: &str, page: &str, console: &str, errors: &str) -> Result<CaptureFacts, Vec<Unread>> {
+    read_as("/a", audit, page, console, errors)
+}
+
+fn read_as(
+    path: &str,
+    audit: &str,
+    page: &str,
+    console: &str,
+    errors: &str,
+) -> Result<CaptureFacts, Vec<Unread>> {
     let asked = Asked {
         origin: ORIGIN,
-        route: "/a",
-        path: "/a",
+        route: path,
+        path,
         state: None,
         width: 390,
+        is_signed: false,
     };
     let answers = Answers {
         page,
@@ -357,6 +368,13 @@ fn a_page_that_is_not_the_asked_page_is_refused() {
         Err(vec![Unread::PageMoved])
     );
     assert_eq!(read_page(&|page| page["path"] = json!("/a/")), Ok(()));
+    // An app can take the end slash off a path that has a query.
+    for (shown, is_same) in [("/a?b=1", true), ("/a/?b=1", true), ("/a?b=2", false)] {
+        let page = page(|page| page["path"] = json!(shown));
+        let (audit, console, errors) = (report(&[], &[]), console(&[]), errors(&[]));
+        let found = read_as("/a/?b=1", &audit, &page, &console, &errors);
+        assert_eq!(found.is_ok(), is_same, "{shown}: {found:?}");
+    }
     assert_eq!(
         read_page(&|page| page["parts"]["a b"] = json!({"print": "hidden", "elements": []})),
         Err(vec![Unread::ElementName])
@@ -518,7 +536,7 @@ fn a_part_keeps_what_the_page_script_tells_of_it() {
 
 #[test]
 fn a_request_that_failed_is_a_fault_with_its_kind_and_result() -> Result<(), Vec<Unread>> {
-    let faults = |all: &[Value]| {
+    let faults = |all: &[Value], is_signed: bool| {
         let (page, console, errors) = (page(|_| {}), console(&[]), errors(&[]));
         let answers = Answers {
             page: &page,
@@ -532,6 +550,7 @@ fn a_request_that_failed_is_a_fault_with_its_kind_and_result() -> Result<(), Vec
             path: "/a",
             state: None,
             width: 390,
+            is_signed,
         };
         let audit = Audit::read(&report(&[], &[])).map_err(|why| vec![why])?;
         let facts = capture(&asked, audit, &answers)?.facts;
@@ -594,7 +613,7 @@ fn a_request_that_failed_is_a_fault_with_its_kind_and_result() -> Result<(), Vec
         ("Script", json!({"status": 304}), None),
         ("Fetch", json!({}), None),
     ] {
-        let found: Vec<_> = faults(&[one(kind, &more)])?
+        let found: Vec<_> = faults(&[one(kind, &more)], false)?
             .into_iter()
             .map(|fault| match fault {
                 Fault::FailedRequest { kind, status, .. } => Some((kind, status)),
@@ -608,8 +627,24 @@ fn a_request_that_failed_is_a_fault_with_its_kind_and_result() -> Result<(), Vec
     later["url"] = json!(format!("{ORIGIN}/x?at=2"));
     let mut other = later.clone();
     other["url"] = json!(format!("{ORIGIN}/y"));
-    assert_eq!(faults(&[one("Fetch", &lost)])?, faults(&[later.clone()])?);
-    assert_ne!(faults(&[later])?, faults(&[other])?);
+    assert_eq!(
+        faults(&[one("Fetch", &lost)], false)?,
+        faults(&[later.clone()], false)?
+    );
+    assert_ne!(faults(&[later], false)?, faults(&[other], false)?);
+    // An app that asks who is signed in gets 401 when nobody is.
+    for (kind, status, is_signed, expected) in [
+        ("Fetch", 401, false, RequestKind::SignedOut),
+        ("Fetch", 401, true, RequestKind::Data),
+        ("Fetch", 403, false, RequestKind::Data),
+        ("Script", 401, false, RequestKind::Script),
+    ] {
+        let found = faults(&[one(kind, &json!({"status": status}))], is_signed)?;
+        assert!(
+            matches!(found.as_slice(), [Fault::FailedRequest { kind, .. }] if *kind == expected),
+            "{kind} {status} {is_signed}: {found:?}"
+        );
+    }
     Ok(())
 }
 
@@ -638,6 +673,7 @@ fn a_file_that_the_page_refuses_is_told_once_for_each_address_and_each_place()
         path: "/a",
         state: None,
         width: 390,
+        is_signed: false,
     };
     let count = |refused: Value| -> Result<usize, Vec<Unread>> {
         let page = page(|page| page["refused"] = refused.clone());

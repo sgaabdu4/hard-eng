@@ -77,7 +77,14 @@ fn a_new_page_is_compared_only_with_two_pages_of_its_section_that_agree() {
         ("/state/a", None, 390, framed),
         ("/state/b", Some("open"), 390, framed),
     ]);
-    for route in ["/new", "/blog/b", "/blog/b/"] {
+    // A query names no other section, also when it holds a slash.
+    for route in [
+        "/new",
+        "/blog/b",
+        "/blog/b/",
+        "/blog/b?from=/shop/a",
+        "/blog/b/?tab=1",
+    ] {
         let line = format!("({route:?}, None, 390) Footer");
         assert_eq!(told(&base, &new(route)), [line], "{route}");
     }

@@ -1,6 +1,6 @@
 use hard_eng::screen::{
     CaptureFacts, Cause, Check, Facts, Fault, Field, Finding, FindingField, Judged, Part, Place,
-    Print, Refused, Screens, Side, Why, judge,
+    Print, Refused, RequestKind, Screens, Side, Why, judge,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::slice::from_ref;
@@ -139,6 +139,25 @@ fn refusals(facts: &Facts) -> Vec<Refused> {
     Screens::new(facts).err().unwrap_or_default()
 }
 
+/// A page that asks who is signed in gets 401 when nobody is: no fault on a page that is new, and one where the base got its answer.
+#[test]
+fn a_question_that_only_a_signed_in_person_gets_answered_blocks_only_where_the_base_had_no_fault()
+-> Result<(), Vec<Refused>> {
+    let question = Fault::FailedRequest {
+        digest: "a".repeat(64),
+        kind: RequestKind::SignedOut,
+        status: 401,
+    };
+    let head = [capture("/a", &[(SCRIPT, question)])];
+    let told = judged(&with_common(&head, &[], &[]))?;
+    assert!(!told.blocks());
+    assert_eq!(told.told().len(), 1);
+    let new = causes(&head, &[capture("/a", &[])], &[])?;
+    assert_eq!(new, vec![Cause::CleanAtBase]);
+    assert!(causes(&head, &head, &[])?.is_empty());
+    Ok(())
+}
+
 #[test]
 fn a_finding_that_the_base_capture_records_is_old() -> Result<(), Vec<Refused>> {
     for fault in [
@@ -235,6 +254,64 @@ fn a_finding_of_an_element_that_only_got_another_name_is_old_one_time_for_each_t
     let mut moved = shown(&[], &[("form", overflow(&new, 9))]);
     moved.measured.insert("form".into(), part(&[&new]));
     assert_eq!(causes(&[moved], from_ref(&base), &[]), one);
+}
+
+/// Equal elements are numbered in their order, so a good one that comes first moves every number.
+#[test]
+fn faults_of_equal_elements_are_matched_by_their_harm_whatever_their_numbers() {
+    let q = named("input", 'a');
+    let [one, two, three] = [q.clone(), format!("{q}-2"), format!("{q}-3")];
+    let shown = |elements: &[&str], findings: &[(&str, u32)]| {
+        let faults: Vec<(&str, Fault)> = findings
+            .iter()
+            .map(|(element, pixels)| ("main", overflow(element, *pixels)))
+            .collect();
+        let mut capture = capture("/a", &faults);
+        capture.measured.insert("main".into(), part(elements));
+        capture
+    };
+    let all = [one.as_str(), &two, &three];
+    for [first, second] in [[3, 6], [6, 3]] {
+        let base = [shown(&all[..2], &[(&one, first), (&two, second)])];
+        let head = [shown(&all, &[(&two, first), (&three, second)])];
+        assert_eq!(causes(&head, &base, &[]), Ok(vec![]), "{first} {second}");
+    }
+    let base = [shown(&all[..2], &[(&two, 3)])];
+    let worse = [shown(&all[..2], &[(&two, 4)])];
+    assert_eq!(causes(&worse, &base, &[]), Ok(vec![Cause::WorseThanBase]));
+    // One base fault stands for one head fault, also for one of an element with another name.
+    let other = named("input", 'b');
+    let head = [shown(&[&one, &other], &[(&one, 3), (&other, 3)])];
+    assert_eq!(causes(&head, &base, &[]), Ok(vec![Cause::NotAtBase]));
+}
+
+/// A label on a part, a new part before it or `div` turned into `main` gives the part another name.
+#[test]
+fn a_finding_of_an_element_whose_part_only_got_another_name_is_old() {
+    let field = named("input", 'a');
+    let shown = |parts: &[(&str, &[&str])], findings: &[(&str, Fault)]| {
+        let mut capture = capture("/a", findings);
+        for (name, elements) in parts {
+            capture.measured.insert((*name).into(), part(elements));
+        }
+        capture
+    };
+    let fault = || overflow(&field, 9);
+    let base = [shown(&[("nav", &[&field])], &[("nav", fault())])];
+    let renamed = shown(&[("main", &[&field])], &[("main", fault())]);
+    assert_eq!(causes(&[renamed], &base, &[]), Ok(vec![]));
+    let pushed = [("nav", &[][..]), ("nav-2", &[field.as_str()][..])];
+    let pushed = shown(&pushed, &[("nav-2", fault())]);
+    assert_eq!(causes(&[pushed], &base, &[]), Ok(vec![]));
+    // The element is still in its part, so the other one is a second one.
+    let both = [
+        ("nav", &[field.as_str()][..]),
+        ("main", &[field.as_str()][..]),
+    ];
+    let both = shown(&both, &[("nav", fault()), ("main", fault())]);
+    assert_eq!(causes(&[both], &base, &[]), Ok(vec![Cause::NotAtBase]));
+    let worse = shown(&[("main", &[&field])], &[("main", overflow(&field, 10))]);
+    assert_eq!(causes(&[worse], &base, &[]), Ok(vec![Cause::NotAtBase]));
 }
 
 #[test]
@@ -526,7 +603,7 @@ fn each_bad_capture_field_is_named_at_its_place() {
             vec![(Field::Route, Why::Form)],
         ),
         (
-            bad(&|one| one.route = "/a?b".into()),
+            bad(&|one| one.route = "/a?".into()),
             vec![(Field::Route, Why::Form)],
         ),
         (
@@ -695,7 +772,7 @@ fn a_route_can_end_with_a_slash() {
     for good in ["/", "/about", "/about/", "/a/b/", "/a%3Fnext=/"] {
         assert_eq!(of(good), vec![], "{good}");
     }
-    for bad in ["", "//", "/a//", "about/", "/a?b/", "/../", "/a%2F"] {
+    for bad in ["", "//", "/a//", "about/", "/a?", "/a?b c", "/../", "/a%2F"] {
         let expected = at(Side::Head, 0, Field::Route, Why::Form);
         assert_eq!(of(bad), vec![expected], "{bad}");
     }
