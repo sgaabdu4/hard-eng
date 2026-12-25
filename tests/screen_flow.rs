@@ -173,7 +173,7 @@ fn a_heading_whose_visible_words_change_is_new() -> Fine {
     ];
     let pages = STAY.iter().chain(&CHANGE);
     let pages = pages.map(|(route, doc)| (*route, (*doc).to_owned()));
-    let lines = compared(pages.collect(), &[])?.new_lines();
+    let lines = compared_at("390", pages.collect(), &[])?.new_lines();
     for (route, _) in STAY {
         let changed: Vec<_> = of(&lines, route)
             .into_iter()
@@ -204,7 +204,7 @@ fn each_loading_view_of_a_chain_is_judged_and_a_long_chain_is_told() -> Fine {
     let long = page(&format!(
         "<main><h1>Plots</h1><div id=rows aria-busy=true>{BONES}</div></main><script type=module>let data; for (const step of [1, 2, 3, 4, 5]) data = await (await fetch(`/step-${{step}}.json`)).json(); {SHOW}</script>"
     ));
-    let told = compared(vec![("/chain", chain), ("/long", long)], &[])?;
+    let told = compared_at("390", vec![("/chain", chain), ("/long", long)], &[])?;
     let lines = told.new_lines();
     assert!(
         of(&lines, "/chain")
@@ -231,7 +231,7 @@ const DRAWN: &str = "<svg width=300 height=60 aria-hidden=true><rect width=300 h
 fn what_appears_after_a_failed_data_request_is_told_and_not_judged() -> Fine {
     let script = "<script type=module>const reply = await fetch('/missing'); if (!reply.ok) { rows.innerHTML = '<p>The plots could not load.</p>'; rows.removeAttribute('aria-busy'); title.insertAdjacentHTML('afterend', '<button>Try again</button>'); }</script>";
     let search = "<input id=title aria-label=search style='height:44px'>";
-    let told = compared(vec![("/failed", list(search, BONES, script))], &[])?;
+    let told = compared_at("390", vec![("/failed", list(search, BONES, script))], &[])?;
     let lines = told.new_lines();
     assert!(
         !lines
@@ -307,7 +307,7 @@ fn motion_that_reduced_motion_does_not_stop_is_new() -> Fine {
 fn a_page_that_is_only_a_canvas_is_not_checked_and_never_a_pass() -> Fine {
     let app =
         "<canvas width=390 height=900 style='display:block;width:100vw;height:100vh'></canvas>";
-    let told = compared(vec![("/app", page(app))], &[]);
+    let told = compared_at("390", vec![("/app", page(app))], &[]);
     let why = told.err().map(|why| why.to_string());
     assert!(
         why.as_ref().is_some_and(|why| why.contains("CanvasApp")),
@@ -399,7 +399,7 @@ fn a_state_with_a_secret_and_a_wait_is_taken_step_by_step() -> Fine {
         "<main><h1>Plots</h1><input id=note aria-label=note style='height:44px'><div id=rows></div></main><script>note.oninput = async () => { await fetch('/reset/' + note.value); rows.innerHTML = '<p id=done>done</p>'; };</script>",
     );
     let pages = vec![("/search", search), ("/reset", reset)];
-    let told = compared(pages, &[("/search", &state), ("/reset", &state)])?;
+    let told = compared_at("390", pages, &[("/search", &state), ("/reset", &state)])?;
     let lines = told.new_lines();
     assert!(
         matches!(&lines[..], [line] if line.contains("its address is /reset/SCREEN_NOTE")),
@@ -470,7 +470,7 @@ fn a_late_control_is_new_only_when_it_moves_or_covers_what_stood_there() -> Fine
     let mut pages: Vec<(&'static str, String)> =
         good.iter().map(|one| (one.0, one.1.to_owned())).collect();
     pages.extend([("/pushes", pushes.to_owned()), ("/covers", covers)]);
-    let lines = compared(pages, &[])?.new_lines();
+    let lines = compared_at("390", pages, &[])?.new_lines();
     for (route, _) in good {
         assert!(of(&lines, route).is_empty(), "{:?}", of(&lines, route));
     }
@@ -716,7 +716,8 @@ fn what_a_script_brings_later_is_judged_or_told() -> Fine {
             "<main><p id=p>Three beds are open to all who garden.</p></main><script>let n = 0; const tick = () => {{ n += 1; p.style.opacity = Math.min(n / 120, {end}); if (n < 120) requestAnimationFrame(tick); }}; tick();</script>"
         ))
     };
-    let told = compared(
+    let told = compared_at(
+        "390",
         vec![
             ("/splash", splash),
             ("/waits", waits),
@@ -889,7 +890,7 @@ fn a_page_that_a_usual_library_draws_is_measured_and_clean() -> Fine {
         ("/w.js", "postMessage(1)".to_owned()),
         ("/group", group),
     ];
-    let told = compared(pages, &[("/group", steps)])?;
+    let told = compared_at("390", pages, &[("/group", steps)])?;
     assert_eq!(told.new_lines(), Vec::<String>::new());
 
     let opened = Arc::new(AtomicUsize::new(0));

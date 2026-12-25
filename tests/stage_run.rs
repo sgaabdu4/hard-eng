@@ -4380,7 +4380,7 @@ fn base_workflow() -> Value {
                 "strategy": {
                     "fail-fast": false,
                     "matrix": {
-                        "part": [1, 2, 3, 4, 5, 6]
+                        "part": [1, 2, 3, 4, 5, 6, 7, 8]
                     }
                 },
                 "steps": [
@@ -4423,7 +4423,7 @@ fn base_workflow() -> Value {
                             "RULE_CHANGES": "${{ runner.temp }}/rule-changes",
                             "HARD_ENG_TEST_BROWSER": "/opt/google/chrome/chrome"
                         },
-                        "run": "./gate.sh tests ${{ matrix.part }}/6 \"$RUNNER_TEMP/programs\""
+                        "run": "./gate.sh tests ${{ matrix.part }}/8 \"$RUNNER_TEMP/programs\""
                     },
                     {
                         "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",

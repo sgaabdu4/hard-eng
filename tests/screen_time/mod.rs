@@ -50,13 +50,6 @@ pub fn kept_data() -> Result<Vec<String>, Box<dyn std::error::Error>> {
 }
 
 /// The base shows one plain line on each route. `steps` belong to the route before them.
-pub fn compared(
-    pages: Vec<(&'static str, String)>,
-    steps: &[(&'static str, &[&str])],
-) -> Result<Outcome, Box<dyn std::error::Error>> {
-    compared_at("390", pages, steps)
-}
-
 pub fn compared_at(
     width: &str,
     pages: Vec<(&'static str, String)>,
