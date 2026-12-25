@@ -1168,6 +1168,7 @@ Before the checks, the workflow gets the project ready:
 - With a `package.json` in the root it installs the packages with the pinned Bun.
 - For each Python project it installs uv, and then the packages from `uv.lock`, `requirements.txt`, `poetry.lock` or `pyproject.toml`.
 - `"prepare": ["bun run generate"]` in `hard-eng.json` names more commands, such as a code generator. Each is a step of its own after the packages. It starts in the top folder with the pinned Bun on the `PATH`, and the first that fails ends the job. Each entry is one line, with no `${{`. Run `.he/hard-eng install` after a change of this field.
+- `"prepare_variables": ["API_URL"]` names repository variables (`vars`, never secrets) that each step of `prepare` gets under the same name, such as for a file that Git ignores and a command writes. A name is in capital letters, digits and `_`, with no `GITHUB_` or `RUNNER_` at its start, and the field needs `prepare`.
 
 The job `own-rules` compares these files when a change touches one of them. `pinned-program-files` blocks when `.he/hard-eng`, `.he/fetch.sh` or the workflow is not what `install` of the pinned program writes, when one of them or the lock file is gone, or when Git holds `.he/hard-eng` without its execute bit. A new lock file asks for all of them, so a version never lands without its files. On a disk where Git does not read the execute bit (`core.fileMode=false`), install names the command that sets it.
 
