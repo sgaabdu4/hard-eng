@@ -200,12 +200,15 @@
     element ??= found && document.body;
     return places.has(element) ? { ...places.get(element), way: way(element) } : null;
   };
-  /** True when the page itself keeps each person from the element: it is inert, or an open window holds it back. */
+  /** True when the page itself keeps each person from the element: it is inert, or an open window or list holds it back. */
   const isBehind = (path) => {
     const element = reach(path, document);
     const modal = layout.openWindows().at(-1);
     const holders = [];
     for (let at = element; at; at = above(at)) holders.push(at);
+    // An open list that holds the focus hides the page behind it only from a screen reader, and no key leads there.
+    const list = document.activeElement?.closest("[role=menu], [role=listbox], [role=dialog], [role=alertdialog]");
+    if (list && holders.some((one) => one.matches("[aria-hidden=true]") && !one.contains(list))) return true;
     return holders.some((one) => one.matches("[inert]")) || (modal !== undefined && !holders.includes(modal) && !element.contains(modal));
   };
   const place = (target) => {
