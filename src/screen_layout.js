@@ -191,18 +191,28 @@
       return `${holderIds.get(holder)} ${at}`;
     };
     const put = (map, key, edge) => (map.get(key) ?? map.set(key, []).get(key)).push(edge);
+    // Only an edge at the height of the item can be near it, so that a long column of boxes stays cheap.
+    const BAND = 200;
+    const bandsOf = ({ top, bottom }) => {
+      const first = Math.floor(top / BAND);
+      return Array.from({ length: Math.floor(bottom / BAND) - first + 1 }, (_, at) => first + at);
+    };
     for (const edge of edges()) {
       put(owned, edge.owner, edge);
-      if (edge.isUpright) put(besides, keyOf(above(edge.owner), `${edge.side} ${Math.round(edge.rect[edge.side])}`), edge);
+      if (!edge.isUpright) continue;
+      const line = `${edge.side} ${Math.round(edge.rect[edge.side])}`;
+      for (const band of bandsOf(edge.rect)) put(besides, keyOf(above(edge.owner), `${line} ${band}`), edge);
     }
-    const near = (element) => {
+    const near = (element, bands) => {
       const all = new Set();
       for (let at = element; at; at = above(at)) {
         for (const edge of owned.get(at) ?? []) all.add(edge);
         const rect = box(at);
         for (const off of [-1, 0, 1]) {
-          for (const edge of besides.get(keyOf(above(at), `right ${Math.round(rect.left) + off}`)) ?? []) all.add(edge);
-          for (const edge of besides.get(keyOf(above(at), `left ${Math.round(rect.right) + off}`)) ?? []) all.add(edge);
+          for (const band of bands) {
+            for (const edge of besides.get(keyOf(above(at), `right ${Math.round(rect.left) + off} ${band}`)) ?? []) all.add(edge);
+            for (const edge of besides.get(keyOf(above(at), `left ${Math.round(rect.right) + off} ${band}`)) ?? []) all.add(edge);
+          }
         }
       }
       return all;
@@ -226,7 +236,7 @@
       const rect = one.kind === "text" ? shownPart(one.element, one.rect) : one.rect;
       const item = { ...one, rect };
       if (item.kind === "media" || !rect || !isWhole(item)) continue;
-      for (const edge of near(item.element)) {
+      for (const edge of near(item.element, bandsOf(item.rect))) {
         if (!crosses(item.rect, edge) || (item.kind === "control" && !edge.isUpright)) continue;
         let gap;
         let outer = edge.owner;

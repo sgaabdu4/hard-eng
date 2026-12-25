@@ -1086,7 +1086,13 @@ fn the_measure_time_grows_in_line_with_the_page() -> Fine {
             .and_then(|(_, rest)| rest.split_once(';'));
         Ok(told.ok_or_else(|| answer.clone())?.0.parse()?)
     };
-    let times = time("/small").and_then(|small| Ok((small, time("/large")?)));
+    // The pages take turns, so that a busy moment of the machine does not fall on one of them alone.
+    let times = (0..3).try_fold((f64::MAX, f64::MAX), |(small, large), _| {
+        Ok::<_, Box<dyn std::error::Error>>((
+            small.min(time("/small")?),
+            large.min(time("/large")?),
+        ))
+    });
     call(&["close"], "")?;
     std::fs::remove_dir_all(&sockets)?;
     let (small, large) = times?;
