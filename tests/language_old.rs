@@ -6,8 +6,13 @@ mod scratch;
 mod support;
 
 use language_repo::{Repo, git, has, project, said, workflow};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fs;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, SystemTime};
 use support::write;
 
 type Tested = Result<(), Box<dyn Error>>;
@@ -321,5 +326,142 @@ fn the_imports_that_a_change_adds_move_no_line_of_the_format() -> Tested {
         "import bisect\nimport json\n\nprint(json, bisect)\nONE = { 'a':1 }\nTWO = {\"b\": 2}\n";
     assert_eq!(fs::read_to_string(repo.root.join("tool.py"))?, text);
     said(&repo, "check", 0)?;
+    Ok(())
+}
+
+/// The bytes and the time of the last write of each file and folder, without those of Git.
+type Held = BTreeMap<PathBuf, (Option<Vec<u8>>, SystemTime)>;
+
+fn held(root: &Path) -> Result<Held, Box<dyn Error>> {
+    let mut found = Held::new();
+    let mut left = vec![root.to_path_buf()];
+    while let Some(folder) = left.pop() {
+        for entry in fs::read_dir(&folder)? {
+            let place = entry?.path();
+            if place.ends_with(".git") {
+                continue;
+            }
+            let about = fs::symlink_metadata(&place)?;
+            let bytes = about.is_file().then(|| fs::read(&place)).transpose()?;
+            if about.is_dir() {
+                left.push(place.clone());
+            }
+            found.insert(place, (bytes, about.modified()?));
+        }
+    }
+    Ok(found)
+}
+
+/// Old faults in each language, in changed files and in files that the change does not touch.
+fn mixed(name: &str) -> Result<Repo, Box<dyn Error>> {
+    let far = "from lib import size\n\nWIDE: int = size( )\nNAME: int = \"a\"\n";
+    let files = [
+        MANIFEST,
+        ("lib.py", "def size() -> int:\n    return 1\n"),
+        ("pkg/far.py", far),
+        ("tool.py", SCRIPT),
+        ("run/tool.sh", "#!/bin/bash\ncat $1\necho one\n"),
+        (".github/workflows/tests.yml", WORKFLOW),
+        (".github/workflows/other.yml", WORKFLOW),
+    ];
+    let repo = project(name, &files)?;
+    edit(&repo, "tool.py", "MORE = 1", "MORE = 2")?;
+    edit(&repo, "lib.py", "return 1", "return 2")?;
+    edit(&repo, "run/tool.sh", "echo one", "echo two")?;
+    edit(
+        &repo,
+        ".github/workflows/tests.yml",
+        "echo two",
+        "echo three",
+    )?;
+    Ok(repo)
+}
+
+#[test]
+fn a_check_and_a_turn_end_change_no_file_of_the_project_and_no_time() -> Tested {
+    let repo = mixed("old-times")?;
+    let before = held(&repo.root)?;
+    has(&said(&repo, "check", 0)?, &["py-lint: 6 old", "2 old"]);
+    assert_eq!(held(&repo.root)?, before, "check");
+    write(
+        &repo.root,
+        "lib.py",
+        "def size() -> str:\n    return \"1\"\n",
+    )?;
+    write(&repo.root, "AGENTS.md", &hard_eng::install::marked_block())?;
+    let main = "refs/remotes/origin/main";
+    git(&repo.root, &["remote", "add", "origin", "../remote.git"])?;
+    git(&repo.root, &["update-ref", main, &repo.base])?;
+    git(
+        &repo.root,
+        &["symbolic-ref", "refs/remotes/origin/HEAD", main],
+    )?;
+    let before = held(&repo.root)?;
+    let mut child = command::program()?
+        .arg("hook")
+        .current_dir(&repo.root)
+        .env("CLAUDE_PROJECT_DIR", &repo.root)
+        .env("XDG_DATA_HOME", &repo.data)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let input = serde_json::json!({
+        "session_id": "one",
+        "transcript_path": "/transcripts/one.jsonl",
+        "cwd": repo.root,
+        "permission_mode": "default",
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "last_assistant_message": "Done.",
+        "background_tasks": [],
+        "session_crons": [],
+    });
+    let mut stdin = child.stdin.take().ok_or("stdin")?;
+    stdin.write_all(input.to_string().as_bytes())?;
+    drop(stdin);
+    let out = child.wait_with_output()?;
+    let heard = String::from_utf8([out.stdout, out.stderr].concat())?;
+    has(&heard, &["pkg/far.py:3 bad-assignment"]);
+    assert_eq!(held(&repo.root)?, before, "turn end");
+    Ok(())
+}
+
+#[test]
+fn a_check_that_is_killed_in_the_middle_leaves_the_project_as_it_was() -> Tested {
+    let repo = mixed("old-killed")?;
+    let before = held(&repo.root)?;
+    let mut stopped = 0;
+    for step in 1..=12 {
+        let mut run = command::program()?
+            .args(["check", "--base", &repo.base, "--records"])
+            .arg(repo.records.join(step.to_string()))
+            .env("XDG_DATA_HOME", &repo.data)
+            .current_dir(&repo.root)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()?;
+        std::thread::sleep(Duration::from_millis(60 * step));
+        stopped += usize::from(run.try_wait()?.is_none());
+        run.kill()?;
+        run.wait()?;
+        // A program that the check started can live a moment longer.
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(held(&repo.root)?, before, "killed after step {step}");
+    }
+    assert!(stopped > 3, "{stopped} runs were killed before their end");
+    Ok(())
+}
+
+#[test]
+fn an_old_long_line_stays_old_beside_lines_like_those_of_its_format() -> Tested {
+    let long = "        self.report.fail(\"contract\", \"department_memberships\", identifier, \"a cause that is long enough\")\n";
+    let wide = "        self.report.fail(\n            \"contract\",\n            \"departments\",\n            identifier,\n        )\n";
+    let text = format!(
+        "class Tool:\n    def one(self, identifier: str) -> None:\n{long}{wide}{long}{wide}\n\nMORE = 1\n"
+    );
+    let repo = project("old-long-line", &[MANIFEST, ("tool.py", &text)])?;
+    edit(&repo, "tool.py", "MORE = 1", "MORE = 2")?;
+    has(&said(&repo, "check", 0)?, &["py-types: 4 old findings"]);
     Ok(())
 }
