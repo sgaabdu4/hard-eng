@@ -971,6 +971,45 @@ fn a_pass_counts_for_its_files_its_base_and_its_entry_only() -> Tested {
     Ok(())
 }
 
+/// #1438: a pass over a page whose data fails in both apps says that the picture can be the error view.
+#[test]
+fn a_pass_with_a_page_whose_data_fails_is_told_by_verify() -> Tested {
+    let loads = |address: &str, text: &str| {
+        page(
+            "",
+            &format!("{text}<script>fetch('{address}').then(() => {{}})</script>"),
+        )
+    };
+    let files = |text: &str| {
+        [
+            ("index.html", loads("/index.html", text)),
+            ("jobs.html", loads("/none", text)),
+            ("news.html", loads("/none", text)),
+            ("team.html", loads("/none", text)),
+            ("terms.html", loads("/none", text)),
+        ]
+    };
+    let entry = one_app(".", "server.ts");
+    let before = files("a");
+    let mut first = vec![("hard-eng.json", entry.as_str()), ("server.ts", SERVER)];
+    first.extend(before.iter().map(|(path, text)| (*path, text.as_str())));
+    let project = Project::new("sa-data", &first)?;
+    let base = project.head()?;
+    let after = files("b");
+    let after: Vec<(&str, &str)> = after
+        .iter()
+        .map(|(path, text)| (*path, text.as_str()))
+        .collect();
+    project.commit(&after)?;
+    let line = "not judged by screens: /jobs.html at 390 px, /news.html at 390 px, /team.html at 390 px and 1 more screen: a request for data fails in both apps, so this can be the error view. Give the route a --see with an element of the full view";
+    for _ in 0..2 {
+        let told = project.verify(&base, "a")?;
+        told.says(0, &[line], &[]);
+        assert!(!told.out.contains("/index.html at"), "{}", told.out);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_commit_in_the_middle_of_the_job_gives_no_pass() -> Tested {
     let slow = SERVER.replace("if (mark) await", "await Bun.sleep(1500);\nif (mark) await");
