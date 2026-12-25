@@ -1203,6 +1203,21 @@ fn a_python_test_that_loses_rows_in_any_form_is_removed() -> Tested {
             test("", "ids=[\"a\"], argvalues=[1]"),
             6,
         ),
+        (
+            test("", "{\"a\": 1, \"b\": -1}.values()"),
+            test("", "{\"a\": 1}.values()"),
+            6,
+        ),
+        (
+            test("", "{\"a\": [1, 2, -1]}[\"a\"]"),
+            test("", "{\"a\": [1, 2]}[\"a\"]"),
+            6,
+        ),
+        (
+            test("", "[a + b for a, b in zip([1, -1], [0, 0])]"),
+            test("", "[a + b for a, b in zip([1], [0])]"),
+            6,
+        ),
     ];
     let mut repo = project("py-removed-rows", &[])?;
     let start = repo.base.clone();
@@ -1553,6 +1568,80 @@ fn a_gone_name_a_same_title_or_a_comment_does_not_free_a_removed_python_test() -
 }
 
 #[test]
+fn a_removed_python_test_of_code_that_still_calls_a_function_the_old_way_is_a_finding() -> Tested {
+    let rate = |takes: &str, name: &str, given: &str| {
+        format!(
+            "def {name}(kind: str{takes}) -> int:\n    return 2 if kind == \"vip\" else 1\n\n\ndef price(one: int) -> int:\n    return one * {given}\n"
+        )
+    };
+    let test = |name: &str, asks: &str| {
+        format!("from shop import {name}\n\n\ndef test_{name}() -> None:\n    assert {asks}\n")
+    };
+    let price = test("price", "price(2) == 4");
+    let files = [
+        ("shop.py", rate("", "rate", "rate(\"vip\")")),
+        ("test_price.py", price),
+        ("test_rate.py", test("rate", "rate(\"a\") == 1")),
+        (
+            "test_word.py",
+            "def test_word() -> None:\n    assert \"rate\"\n".to_owned(),
+        ),
+    ];
+    let files = files.each_ref().map(|(path, text)| (*path, text.as_str()));
+    let repo = project("py-removed-caller", &files)?;
+    let year = ", year: int";
+    let new = "rate(\"vip\", 1) + rate(\"a\", 1) == 3";
+    let change_to = |code: &str, name: &str, asks: &str| {
+        change(
+            &repo,
+            &[
+                ("shop.py", Some(code)),
+                ("test_new.py", Some(&test(name, asks))),
+            ],
+        )
+    };
+    change(&repo, &[("test_price.py", None), ("test_rate.py", None)])?;
+    change_to(&rate(year, "rate", "rate(\"vip\")"), "rate", new)?;
+    let heard = verify(&repo, 1)?;
+    has(&heard, &["test_price.py:4 removed-test: test_price"]);
+    assert!(!heard.contains("test_rate.py"), "{heard}");
+    let fee = "fee(\"vip\") + fee(\"a\") == 3";
+    change_to(&rate("", "fee", "rate(\"vip\")"), "fee", fee)?;
+    let heard = verify(&repo, 1)?;
+    has(&heard, &["test_price.py:4 removed-test: test_price"]);
+    assert!(!heard.contains("test_rate.py"), "{heard}");
+    Ok(())
+}
+
+#[test]
+fn the_finding_of_a_removed_python_test_names_no_deleted_helper() -> Tested {
+    let files = [
+        ("money.py", MONEY),
+        ("extra.py", "def give(one: int) -> int:\n    return one\n"),
+        (
+            "test_minus.py",
+            "from extra import give\nfrom money import add\n\n\ndef test_minus() -> None:\n    assert add(give(-1), -1) == -2\n",
+        ),
+    ];
+    let repo = project("py-removed-helper", &files)?;
+    change(
+        &repo,
+        &[
+            ("money.py", Some(BROKEN)),
+            ("extra.py", None),
+            ("test_minus.py", None),
+        ],
+    )?;
+    let heard = verify(&repo, 1)?;
+    has(
+        &heard,
+        &["test_minus.py:5 removed-test: test_minus", "money.py:"],
+    );
+    assert!(!heard.contains("extra.py"), "{heard}");
+    Ok(())
+}
+
+#[test]
 fn removed_python_tests_that_start_in_no_copy_are_named_and_stop_nothing() -> Tested {
     let shared = "import pytest\n\nfrom money import add\n\n\n@pytest.fixture\ndef two() -> int:\n    return add(1, 1)\n";
     let old =
@@ -1846,6 +1935,16 @@ fn an_edited_row_of_a_python_test_is_a_new_row_also_with_a_value_that_another_ro
             "0",
         ),
         (two("10"), two("\"pro\""), "\"pro\""),
+        (
+            one("{\"a\": (\"free\", 0), \"b\": (\"pro\", 10)}.values()"),
+            one("{\"a\": (\"free\", 0), \"b\": (\"pro\", 0)}.values()"),
+            "0",
+        ),
+        (
+            one("zip([\"free\", \"pro\"], [0, 10], strict=True)"),
+            one("zip([\"free\", \"pro\"], [0, 0], strict=True)"),
+            "0",
+        ),
     ];
     let mut repo = project("py-edited-rows", &[])?;
     let start = repo.base.clone();
@@ -1879,12 +1978,21 @@ fn the_start_of_a_python_script_needs_no_test_when_it_only_calls_one_function() 
         "    # Starts it.\n    asyncio.run(later())\n",
         "    sys.stdout.write(str(main(words=[sys.argv[0], \"b\", -1])))\n",
         "    sys.exit(\n        main(\n            sys.argv[1],\n        )\n    )\n",
+        "    main(\"a\" 'b')\n",
+        "    main({\"a\": 1, \"b\": sys.argv})\n",
+        "    main({1, 2})\n",
+        "    main(...)\n",
+        "    \"\"\"Starts it.\"\"\"\n    main()\n",
     ];
     let mut starts: Vec<(String, Vec<u32>)> = free
         .iter()
         .map(|body| (format!("{named}{body}"), Vec::new()))
         .collect();
-    starts.push(("if '__main__' == __name__: main()\n".to_owned(), Vec::new()));
+    let others = [
+        "if '__main__' == __name__: main()\n",
+        "if (__name__ == \"__main__\"):\n    main()\n",
+    ];
+    starts.extend(others.map(|start| (start.to_owned(), Vec::new())));
     let owed = [
         ("    words = sys.argv\n    main(words)\n", vec![14, 15]),
         ("    main(1 if sys.argv else 2)\n", vec![14]),
@@ -1895,6 +2003,11 @@ fn the_start_of_a_python_script_needs_no_test_when_it_only_calls_one_function() 
         ("    main(*sys.argv)\n", vec![14]),
         ("    if sys.argv:\n        main()\n", vec![14, 15]),
         ("    raise ValueError(main())\n", vec![14]),
+        ("    main({**sys.modules})\n", vec![14]),
+        ("    main({\"a\": 1 if sys.argv else 2})\n", vec![14]),
+        ("    main(\"a\" f\"{sys.argv}\")\n", vec![14]),
+        ("    main\n", vec![14]),
+        ("    main()\nelse:\n    main()\n", vec![14]),
     ];
     starts.extend(
         owed.into_iter()
