@@ -1,6 +1,7 @@
 //! What stays and what goes in the folders of tools, case by case.
-use super::safe::{keeps, world};
+use super::safe::{keeps, made_at, world};
 use super::tidy_world::{Tested, World};
+use std::os::unix::fs::symlink;
 
 #[test]
 fn a_repository_in_a_tool_folder_keeps_the_worktree() -> Tested {
@@ -164,5 +165,42 @@ fn a_worktree_that_changes_while_its_containers_go_is_told_its_volumes() -> Test
     let out = world.tidy()?;
     out.kept(done, "its containers are already removed")?;
     out.kept(done, "`docker volume rm wt-done_data`")?;
+    Ok(())
+}
+
+#[test]
+fn a_data_file_and_the_scripts_of_packages_say_nothing_of_the_age_of_a_build() -> Tested {
+    let (world, trees) = world("tidy-rest-ages", &["package.json"], &["data", "packages"])?;
+    let [data, packages] = &trees[..] else {
+        return Err("not two worktrees".into());
+    };
+    made_at(data, "build/a.db", 10_800)?;
+    made_at(data, "build/deploy.sh", 7_200)?;
+    made_at(data, "build/out.o", 60)?;
+    made_at(packages, "build/node_modules/pkg/index.js", 7_200)?;
+    made_at(packages, "build/out.o", 60)?;
+    let out = world.tidy()?;
+    out.kept(data, "build/deploy.sh")?;
+    out.gone(packages)?;
+    Ok(())
+}
+
+#[test]
+fn a_link_with_the_name_of_data_and_a_file_deep_in_a_package_say_nothing() -> Tested {
+    let (world, trees) = world("tidy-rest-deep", &["package.json"], &["link", "deep"])?;
+    let [link, deep] = &trees[..] else {
+        return Err("not two worktrees".into());
+    };
+    world.write(&world.main, ".git/info/exclude", "build/\n")?;
+    let outside = world.top.join("own.db");
+    std::fs::write(&outside, "outside\n")?;
+    std::fs::create_dir(link.join("build"))?;
+    symlink(&outside, link.join("build/linked.db"))?;
+    // Nothing ignores this folder itself, so Git names the one ignored file deep in it.
+    world.write(deep, ".venv/pkg/deep/.env", "of a package\n")?;
+    let out = world.tidy()?;
+    out.gone(link)?;
+    out.gone(deep)?;
+    assert_eq!(std::fs::read_to_string(&outside)?, "outside\n");
     Ok(())
 }

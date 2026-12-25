@@ -31,7 +31,7 @@ pub fn world(
     Ok((world, trees))
 }
 
-fn made_at(tree: &Path, name: &str, seconds_ago: u64) -> Tested {
+pub fn made_at(tree: &Path, name: &str, seconds_ago: u64) -> Tested {
     let path = tree.join(name);
     fs::create_dir_all(path.parent().ok_or("no folder")?)?;
     fs::write(&path, "made\n")?;
