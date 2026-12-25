@@ -189,6 +189,7 @@ pub struct Pull {
     pub state: String,
     pub head: PullSide,
     pub base: PullSide,
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]

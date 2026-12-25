@@ -5,7 +5,7 @@ mod ws;
 
 use hard_eng::install::{START, marked_block};
 use hard_eng::jobs;
-use serde_json::Value;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -1922,12 +1922,23 @@ fn for_client(name: &str, text: &str) -> String {
     )
 }
 
+const NO_LINES_OF_CLAUDE: &str = r#",
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  }
+}
+"#;
+
 fn new_hooks(name: &str) -> String {
     let start = NEW_HOOKS.strip_suffix("\n  }\n}\n").unwrap_or_default();
     let mut text = format!("{start}{NEW_CALLS}");
     if name == ".claude/settings.json" {
         let start = text.strip_suffix("\n  }\n}\n").unwrap_or_default();
         text = format!("{start}{NEW_FAILED_CALLS}");
+        let start = text.strip_suffix("\n}\n").unwrap_or_default();
+        text = format!("{start}{NO_LINES_OF_CLAUDE}");
     }
     for_client(name, &text)
 }
@@ -1976,6 +1987,17 @@ fn a_hook_file_of_the_earlier_form_gets_the_new_events_and_keeps_the_rest() -> T
         assert_eq!(now, wanted, "{name}");
     }
     assert_eq!(installed(&root)?, "hard-eng install: unchanged\n");
+    Ok(())
+}
+
+#[test]
+fn install_keeps_a_text_of_the_project_for_its_commits() -> Tested {
+    let root = scratch::scratch("install-attribution")?;
+    let own = "{\n  \"attribution\": {\n    \"commit\": \"By the team\"\n  }\n}\n";
+    support::write(&root, ".claude/settings.json", own)?;
+    installed(&root)?;
+    let now: Value = serde_json::from_str(&read(&root, ".claude/settings.json")?)?;
+    assert_eq!(now["attribution"], json!({"commit": "By the team"}));
     Ok(())
 }
 
@@ -2085,9 +2107,11 @@ const OWN_STOP: &str = r#"            {
                 ]
             }"#;
 
+const NO_LINES: &str = ",\n    \"attribution\": {\n        \"commit\": \"\",\n        \"pr\": \"\",\n        \"sessionUrl\": false\n    }\n}";
+
 fn settings(guards: &[&str], stops: &[&str]) -> String {
     format!(
-        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"UserPromptSubmit\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [\n            {{\"hooks\": []}},\n{OWN_CALLS}\n        ],\n        \"PostToolUseFailure\": [\n{OWN_FAILED_CALLS}\n        ]\n    }},\n    \"limit\": 1.50\n}}",
+        "{{\n    \"permissions\": {{ \"allow\": [\"Bash(ls:*)\"],   \"deny\": [] }},\n    \"hooks\": {{\n        \"PreToolUse\": [\n{}\n        ],\n        \"Stop\": [\n{}\n        ],\n        \"SessionStart\": [\n{OWN_START}\n        ],\n        \"UserPromptSubmit\": [\n{OWN_START}\n        ],\n        \"PostToolUse\": [\n            {{\"hooks\": []}},\n{OWN_CALLS}\n        ],\n        \"PostToolUseFailure\": [\n{OWN_FAILED_CALLS}\n        ]\n    }},\n    \"limit\": 1.50{NO_LINES}",
         guards.join(",\n"),
         stops.join(",\n"),
     )
@@ -2228,15 +2252,22 @@ fn install_keeps_each_other_byte_of_a_hook_file_and_leaves_one_group_of_its_own(
     let root = scratch::scratch("install-hooks-kept")?;
     for (case, guards, stops, wanted_guards, wanted_stops) in rows {
         for (name, line) in HOOK_FILES.iter().zip(["\n", "\r\n"]) {
-            let text = for_client(name, &settings(&guards, &stops));
+            let mut text = for_client(name, &settings(&guards, &stops));
+            if case == "no group" {
+                text = text.replace(NO_LINES, "\n}");
+            }
             support::write(&root, name, &text.replace('\n', line))?;
         }
         installed(&root)?;
         let wanted = settings(&wanted_guards, &wanted_stops);
         for (name, line) in HOOK_FILES.iter().zip(["\n", "\r\n"]) {
+            let mut wanted = for_client(name, &wanted);
+            if case == "no group" && name != &".claude/settings.json" {
+                wanted = wanted.replace(NO_LINES, "\n}");
+            }
             assert_eq!(
                 read(&root, name)?,
-                for_client(name, &wanted).replace('\n', line),
+                wanted.replace('\n', line),
                 "{case}: {name}"
             );
         }
