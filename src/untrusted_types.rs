@@ -11,6 +11,22 @@ const TEXT: &str = include_str!("../text/untrusted-input.d.ts");
 const OLD: &str = ".hooks/untrusted-input.d.ts";
 const NEW: &str = "untrusted-input.d.ts";
 
+/// The file as the program or its old version wrote it. A formatter of the project changes only its spaces.
+pub(crate) fn is_own(path: &str, text: &str) -> bool {
+    let plain = |text: &str| {
+        text.split_ascii_whitespace()
+            .flat_map(str::chars)
+            .collect::<String>()
+    };
+    path == OLD || path == NEW && plain(text) == plain(TEXT)
+}
+
+/// The place of the file, when it lies there as the program wrote it.
+pub(crate) fn place(root: &Path) -> Option<&'static str> {
+    let text = String::from_utf8(git::read_project_file(root, NEW)?).ok()?;
+    is_own(NEW, &text).then_some(NEW)
+}
+
 /// Puts the file into the top folder of the project, and names it there in each settings file that reads it.
 pub(crate) fn repair(
     root: &Path,
