@@ -278,6 +278,13 @@ fn a_query_of_a_table_or_column_that_the_generated_types_lack_is_refused() -> Te
             "column",
             "total",
         ),
+        // The line is that of the name.
+        (
+            "db.from('orders').delete().eq(\n  'state',\n  1,\n);",
+            2,
+            "column",
+            "state",
+        ),
         // Only what a row gives can be asked for.
         ("db.from('orders').select('draft');", 1, "column", "draft"),
         (
@@ -332,6 +339,16 @@ fn a_query_that_the_generated_types_hold_or_that_cannot_be_read_passes() -> Test
         "db.from('orders').select('sta' + 'te'); db.from('ord' + kind);",
         "db.storage.from('photos').upload(path, file); Buffer.from('text'); Array.from('abc');",
         "client.schema('other').from('things').select('state');",
+        // A filter for the rows that have an embedded one.
+        "db.from('orders').select('*, people(*)').not('people', 'is', null);",
+        "db.from('orders').select('id, buyer:people!inner(id)').is('buyer', null).eq('people', 1);",
+        "db.from('orders').select(FIELDS).not('people', 'is', null);",
+        "db.from('orders').select('count'); db.from('orders').select('total:count', { head: true });",
+        "db.from('orders').select('id').order('fullName', options);",
+        "const bucket = db.storage; bucket.from('avatars').list(); storageClient.from('avatars').upload(path, file);",
+        "const api = db.schema('private'); api.from('jobs').select('at');",
+        "const api = createClient(url, key, { db: { schema: 'private' } }); api.from('jobs').select('at');",
+        "class Jobs { api = db.schema(NAME); all() { return this.api.from('jobs').select('at'); } }",
         "const code = \"db.from('order')\"; // db.from('order')",
         "const { data } = await db.from('orders').select('id')\nconst on = list.contains('active')\nconst b = rows.filter('open')",
         "const names = (await db.from('orders').select('id')).data.filter('open');",
@@ -346,6 +363,47 @@ fn a_query_that_the_generated_types_hold_or_that_cannot_be_read_passes() -> Test
     fs::remove_file(project.root.join(TYPES_FILE))?;
     project.write(file, "db.from('order');\n")?;
     assert!(found(&project)?.is_empty(), "no table is known");
+    Ok(())
+}
+
+#[test]
+fn a_query_beside_a_form_that_passes_is_still_refused() -> Tested {
+    let project = typed("query-typed-beside", &[])?;
+    let file = "src/orders.ts";
+    for (text, rule, name) in [
+        (
+            "db.from('orders').select('id, people(*)').not('person', 'is', null);",
+            "column",
+            "person",
+        ),
+        (
+            "db.from('orders').select('id').not('people', 'is', null);",
+            "column",
+            "people",
+        ),
+        (
+            "db.from('orders').select('id').eq('count', 1);",
+            "column",
+            "count",
+        ),
+        ("db.from('order').upsert({});", "table", "order"),
+        ("const all = db.from('order');", "table", "order"),
+        (
+            "const api = db.schema('public'); api.from('jobs').select('id');",
+            "table",
+            "jobs",
+        ),
+        (
+            "const api = db.schema('private'); db.from('jobs').select('id');",
+            "table",
+            "jobs",
+        ),
+    ] {
+        project.clean()?;
+        project.write(file, &format!("{text}\n"))?;
+        let wanted = format!("{file}:1 query-unknown-{rule} {name}");
+        assert_eq!(found(&project)?, [wanted], "{text}");
+    }
     Ok(())
 }
 
