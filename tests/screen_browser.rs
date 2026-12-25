@@ -854,6 +854,38 @@ fn one_changed_byte_beside_the_browser_voids_each_stored_capture() -> Fine {
     Ok(())
 }
 
+/// The browser lists the variables of a page in an order that changes with each load, and one that no style uses shows nothing.
+#[test]
+fn a_variable_of_a_style_counts_only_by_what_it_changes_on_the_page() -> Fine {
+    let names: Vec<String> = (0..120).map(|at| format!("--v{at}")).collect();
+    let page = |more: &str, colour: &str| {
+        let values: String = names.iter().map(|name| format!("{name}:1px;")).collect();
+        let uses = names.iter().rev().enumerate();
+        let uses: String = uses
+            .map(|(at, name)| format!(".u{at}{{margin:var({name})}}"))
+            .collect();
+        html(&format!(
+            "<style>:root{{{values}--ink:{colour};{more}}}{uses}p{{color:var(--ink)}}</style><p>a</p>"
+        ))
+    };
+    let base = page("", "#111");
+    let base = serve(BTreeMap::from([
+        ("/same", base.clone()),
+        ("/unused", base.clone()),
+        ("/used", base),
+    ]))?;
+    let head = serve(BTreeMap::from([
+        ("/same", page("", "#111")),
+        ("/unused", page("--new:2px", "#111")),
+        ("/used", page("", "#400")),
+    ]))?;
+    let words = ["--route", "/same", "--route", "/unused", "--route", "/used"];
+    let told =
+        run(&plan(&base, &head, &words)?, &tool()?, None).map_err(|why| format!("{why:?}"))?;
+    assert_eq!(told.changed, [("/used".to_owned(), None, 390)]);
+    Ok(())
+}
+
 /// #1457, #1435, #1480: each opening of a page is a new browser with the same random values.
 #[test]
 fn a_page_with_random_values_or_a_memory_gives_the_same_capture_each_time() -> Fine {
