@@ -1101,7 +1101,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A larger `size` of an Appwrite column is no finding. Appwrite CLI versions before 26 delete such a column on a push and make it again, so its values go.
 - When a column of the base table has no `key`, a new required column of that table is named and does not block, because it may be the same column.
 - A standalone Dart app gets only the analyzer, so its config files and migrations are not read.
-- Only SQL files and Appwrite config files are read. A migration written in code, for example with Django, Rails, Alembic, Knex or TypeORM, is not judged, and neither is a schema file of an ORM such as `schema.prisma`. SQL outside the folders of migrations, such as a `schema.sql`, is not read.
+- Only SQL files and Appwrite config files are read. A migration written in code, for example with Django, Rails, Alembic, Knex or TypeORM, is not judged, and neither is a schema file of an ORM such as `schema.prisma`. SQL outside the folders of migrations, such as a `schema.sql`, is read only for open tables, access rules and keys.
 - A `drizzle` folder with no `meta/_journal.json` is named and not judged, also when it holds a folder for each migration. A `wrangler` file that names the folder makes it judged.
 - Migrations of SQL Server are not judged. They are known by `provider = "sqlserver"` in `migration_lock.toml`, or by a name `[dbo].` in a changed file. Each new file there is named. An edit of an old one is still a finding.
 - In a folder `db/migration` only the Flyway files `V<version>__<words>.sql` are read. A repeatable `R__` file runs again after each edit and is not judged.
@@ -1119,6 +1119,15 @@ An option of the rule leaves out correct code where it can. These findings are l
 - Each edit of a migration that the base holds is a finding, also of a comment. A file in a folder `migrations` is a migration, also when it is made for a test.
 - A change that only deletes a file of `includes` gets no finding. The Appwrite CLI cannot read such a config.
 - A statement of more than 50,000 tokens is not parsed.
+
+## Limits of open tables and access rules
+
+- The SQL files under one folder `supabase`, `migrations`, `migration` or `drizzle` count as one database, and so do the other SQL files of one folder. What a person changes in the dashboard of Supabase is not seen.
+- Only Supabase with a config file is judged for open tables and views. What a policy allows is not judged, so `using (true)` passes, and neither are the rights of a function, `GRANT` and the buckets of the storage.
+- A `DO` block is read as if each of its statements runs. For a statement that it builds from strings, the names come from the strings of the block. A loop over `pg_tables` and its like counts for each table of the schema that the block names.
+- An event trigger that turns row level security on counts for each table made after it, in each schema.
+- The words of `SQLite` are known by the settings of Prisma, drizzle and `wrangler`, by `sqlite` in a path, or by `PRAGMA`, `AUTOINCREMENT` and `ROWID`. A folder with none of them is read as PostgreSQL. SQL Server is not judged.
+- A renamed table with an old finding stays old. A view or a policy that a change writes again in other words is judged as new.
 
 ## Limits of the setup
 
@@ -1498,7 +1507,6 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `--escaped` does not check that the fault was in the file of `--file`, that the file of `--now-by` is a test or that it finds the fault. A rule of the Dart analyzer and a TypeScript code are no known rule. No command asks for `--escaped` yet.
 - The records are files of one user. Another program of this user can write them, and the digest shows damage only.
 
-<<<<<<< HEAD
 ## Limits of the web guides
 
 - The search compares words, with common endings cut off. It knows no meaning and no synonym, but for two: what `pop-up` and `sidebar` find is followed by the guides of `dialog popover` and of `navigation drawer`. A word that stands only in the text of a guide finds nothing. `reorder a list` puts the guide for a changing sort order first and not the drag guide, and `view transition` puts the guide for transitions in one document below five other transition guides.
@@ -1539,7 +1547,6 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A key or token is known only when it is the board's or the tracker's own, or has a well-known form. The content of an attached file is not read.
 - An empty list from Trello is a right answer, so one sent by mistake reads as nothing new. `check` reads ten minutes back; a clock that is further ahead loses comments.
 - Nothing runs on macOS in the gate, so the macOS forms of `date` are untested.
-=======
 
 ## Recording and address limits
 
@@ -1559,4 +1566,3 @@ An option of the rule leaves out correct code where it can. These findings are l
 - The list of predefined variables of GitLab is a copy of its reference of December 2026. A newer one counts as possibly secret until the list holds it. So do the short tokens of a runner and a trigger, `KUBECONFIG`, `CHAT_INPUT`, the trigger payloads and the variables of integrations and Auto DevOps.
 - A condition that only the run can tell, such as one on the branch, is named and not judged.
 - An address is read line by line. A value that is split over lines, built from parts or written with no `http://` is not seen. A comment at the end of a line is left out only after a space.
->>>>>>> d13fa32ea (Describe the recording and address rules and what they do not judge)
