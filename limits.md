@@ -936,7 +936,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - Counted on 29 real projects in December 2026, two more rules were not written:
   - A deploy to production at each merge. Eight of the projects have no second branch and deploy from `main` on purpose, and the rule would refuse all of them. It needs a choice for each project first.
   - A missing value in the settings of an environment. Nine projects have such files, and no value is missing in one. The other 20 have none, and nothing here asks for them.
-- `verify` runs no Playwright test. It finds one by its import of `test`, directly or by relative paths. A test that gets `test` through a path alias or another workspace package still goes to Bun, which fails on it. A helper of browser tests, such as a page object, still needs covered lines.
+- `verify` runs no Playwright test. It finds one by its import of `test`, directly or by relative paths. A test that gets `test` through a path alias or another workspace package still goes to Bun, which fails on it. A helper of browser tests, such as a page object, owes no covered lines only when it lies in a test folder and relative imports lead from it to a browser test. Then no job tells that a line of it is never used, also when a unit test loads another part of the same file. An import through an alias counts as a use when its last names fit the file, so a file of the product with such an import keeps the helper judged.
 
 ## Limits of the old findings
 
