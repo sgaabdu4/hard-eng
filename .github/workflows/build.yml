@@ -47,6 +47,9 @@ jobs:
           version=$(target/release/hard-eng --version | cut -d ' ' -f 2)
           release/pack.sh target/release/hard-eng "$PLATFORM" "$ADDRESS/hard-eng-$version" packed
           cat "packed/hard-eng-$PLATFORM.lock"
+      - name: Collect the licenses of the packages
+        if: matrix.platform == 'linux-x64'
+        run: release/licenses.sh packed/hard-eng-licenses.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: hard-eng-${{ matrix.platform }}
@@ -143,4 +146,4 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "$GITHUB_REF_NAME" \
             --notes "Get the program with fetch.sh and hard-eng.lock, as the README says under Get the program." \
-            packed/*.gz packed/hard-eng.lock release/fetch.sh
+            packed/*.gz packed/hard-eng.lock packed/hard-eng-licenses.txt release/fetch.sh
