@@ -190,6 +190,7 @@ mod supply;
 mod switch_off;
 mod taken_proofs;
 pub mod test_calls;
+mod test_retries;
 pub mod test_rules;
 mod tidy;
 mod tidy_compose;
