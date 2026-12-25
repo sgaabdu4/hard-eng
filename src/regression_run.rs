@@ -74,6 +74,14 @@ impl History {
         })
     }
 
+    /// The oldest commit after the base in which this file holds the test. None when the base holds it too.
+    pub(crate) fn first_with(&self, name: &str, file: &str) -> Option<String> {
+        let holds = |holders: &Holders| holders.get(name).is_some_and(|files| files.contains(file));
+        let mut commits = self.commits.iter().filter(|_| !holds(&self.before));
+        let first = commits.find(|commit| holds(&commit.holders))?;
+        Some(first.id.clone())
+    }
+
     /// The line of commits that the test came along. At a merge it goes on with the first parent that holds the
     /// test, so each step is a commit and one of its real parents. A parent that the base holds counts as the base.
     pub(crate) fn of(
