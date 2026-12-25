@@ -1,30 +1,43 @@
 #!/bin/sh
-# Stands in for the pinned vulnerability scanner. Its list is a text file with one line for each fault: package@version id kind.
-list=$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/npm/all.zip
+# Stands in for the pinned vulnerability scanner. Its list is a text file with one line for each fault: package@version id kind day.
+case " $* " in
+*" --lockfile=requirements.txt "*) system=PyPI bad=jinja2@2.4.1 ;;
+*" --lockfile=pubspec.lock "*) system=Pub bad=http@0.13.2 ;;
+*) system=npm bad=flatmap-stream@0.1.1 ;;
+esac
+list=$OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY/osv-scalibr/$system/all.zip
+packages() {
+    case $system in
+    PyPI) sed 's/==/@/' requirements.txt ;;
+    Pub) grep -o '"name":"[^"]*"\|"version":"[^"]*"' pubspec.lock | cut -d '"' -f 4 | paste -d @ - - ;;
+    *) grep -o '\["[^"]*@[0-9][^"]*"' bun.lock | tr -d '["' ;;
+    esac
+}
 case " $* " in
 *" --download-offline-databases "*)
     mkdir -p "$(dirname "$list")"
-    printf 'flatmap-stream@0.1.1 MAL-0000-1 CWE-506\n' > "$list"
+    printf '%s MAL-0000-1 CWE-506\n' "$bad" > "$list"
     ;;
 esac
 [ -s "$list" ] || exit 127
-grep -o '\["[^"]*@[0-9][^"]*"' bun.lock | tr -d '["' | awk -v list="$list" '
+packages | awk -v list="$list" -v system_name="$system" '
 BEGIN {
     while ((getline line < list) > 0) {
         split(line, part, " ")
         id[part[1]] = id[part[1]] " " part[2]
         kind[part[2]] = part[3]
+        day[part[2]] = part[4]
     }
     printf "{\"results\":[{\"packages\":["
 }
 {
     at = match($0, /@[0-9]/)
     name = substr($0, 1, at - 1)
-    printf "%s{\"package\":{\"name\":\"%s\",\"version\":\"%s\",\"ecosystem\":\"npm\"},\"vulnerabilities\":[", (n++ ? "," : ""), name, substr($0, at + 1)
+    printf "%s{\"package\":{\"name\":\"%s\",\"version\":\"%s\",\"ecosystem\":\"%s\"},\"vulnerabilities\":[", (n++ ? "," : ""), name, substr($0, at + 1), system_name
     count = split(id[$0], ids, " ")
     for (i = 1; i <= count; i++) {
         found = 1
-        printf "%s{\"id\":\"%s\",\"database_specific\":{\"severity\":\"HIGH\",\"cwe_ids\":[\"%s\"]},\"affected\":[{\"package\":{\"name\":\"%s\",\"ecosystem\":\"npm\"},\"ranges\":[{\"events\":[{\"introduced\":\"0\"},{\"fixed\":\"99.0.0\"}]}]}]}", (i > 1 ? "," : ""), ids[i], kind[ids[i]], name
+        printf "%s{\"id\":\"%s\",%s\"database_specific\":{\"severity\":\"HIGH\",\"cwe_ids\":[\"%s\"]},\"affected\":[{\"package\":{\"name\":\"%s\",\"ecosystem\":\"%s\"},\"ranges\":[{\"events\":[{\"introduced\":\"0\"},{\"fixed\":\"99.0.0\"}]}]}]}", (i > 1 ? "," : ""), ids[i], (day[ids[i]] ? "\"published\":\"" day[ids[i]] "T00:00:00Z\"," : ""), kind[ids[i]], name, system_name
     }
     printf "]}"
 }
