@@ -1181,6 +1181,8 @@ pub(crate) fn entry_words(root: &Path, app: &str, is_named: bool) -> Option<Vec<
     let start = if is_there("next") {
         let word = if is_export { "dev" } else { "start" };
         format!("next {word} --port {{port}}")
+    } else if is_there("@react-router/dev") && script("start") {
+        "bun run start".into()
     } else if let Some(tool) = ["astro", "vite"].into_iter().find(|name| is_there(name)) {
         format!("{tool} preview --host 127.0.0.1 --port {{port}}")
     } else if script("start") {

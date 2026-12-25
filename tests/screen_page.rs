@@ -318,6 +318,32 @@ fn an_answer_of_another_form_is_refused() {
 }
 
 #[test]
+fn another_rule_of_the_audit_counts_one_time_for_an_element_and_only_when_it_is_decided()
+-> Result<(), Vec<Unread>> {
+    let twice = rule("button-name", &[("a", "x"), ("b", "x")]);
+    let open = rule("link-name", &[("c", "x")]);
+    let page = page(|page| {
+        page["places"] = json!(vec![
+            json!({"part": "footer", "element": "a-1", "way": WAY});
+            2
+        ]);
+    });
+    let facts = read(
+        &report(&[twice], &[open]),
+        &page,
+        &console(&[]),
+        &errors(&[]),
+    )?;
+    let found: Vec<Fault> = facts.findings.into_iter().map(|one| one.fault).collect();
+    let once = Fault::Audit {
+        element: a1(),
+        rule: "button-name".into(),
+    };
+    assert_eq!(found, vec![once]);
+    Ok(())
+}
+
+#[test]
 fn a_page_that_is_not_the_asked_page_is_refused() {
     let read_page = |change: &dyn Fn(&mut Value)| {
         read(

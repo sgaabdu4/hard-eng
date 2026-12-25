@@ -2290,7 +2290,13 @@ fn fault_text(fault: &Fault) -> String {
             format!("the audit cannot decide the {check} of {element}")
         }
         Fault::Audit { element, rule } => {
-            format!("{element} breaks the accessibility rule {rule}")
+            let step = match rule.as_str() {
+                "scrollable-region-focusable" => {
+                    ": no key can scroll this box; give it role=\"region\", an aria-label and tabIndex={0}"
+                }
+                _ => "",
+            };
+            format!("{element} breaks the accessibility rule {rule}{step}")
         }
         Fault::ConsoleError { digest } => format!("a console error with the digest {digest}"),
         Fault::FailedRequest {

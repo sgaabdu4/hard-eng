@@ -180,6 +180,7 @@ fn named_option_forms() -> Value {
                 "*Select", "*Slider", "*Switch", "*TextArea", "*Textarea", "*Toggle"
             ]
         }],
+        "jsx_a11y/no-noninteractive-tabindex": ["error", { "roles": ["region", "tabpanel"] }],
         "react/jsx-no-target-blank": ["error", { "allowReferrer": true }],
         "react/no-unstable-nested-components": ["error", { "allowAsProps": true }],
         "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
@@ -243,7 +244,7 @@ fn flagged(dir: &Path, rule: &str, file: &str, source: &str) -> Result<bool, Box
 #[test]
 fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
 -> Result<(), Box<dyn Error>> {
-    let cases: [(&str, &str, &str, &str); 9] = [
+    let cases: [(&str, &str, &str, &str); 10] = [
         (
             "eqeqeq",
             "a.ts",
@@ -285,6 +286,12 @@ fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
             "a.tsx",
             "export const a = <label>Mail <MailIcon /></label>;\n",
             "export const a = <label><Form.Input /><b><b><b><b>Mail</b></b></b></b></label>;\n",
+        ),
+        (
+            "jsx_a11y/no-noninteractive-tabindex",
+            "a.tsx",
+            "export const a = <div tabIndex={0}>x</div>;\n",
+            "export const a = <div role=\"region\" aria-label=\"Sums\" tabIndex={0}>x</div>;\n",
         ),
         (
             "typescript/consistent-type-imports",

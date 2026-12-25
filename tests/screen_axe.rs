@@ -41,8 +41,9 @@ const NO_NAME: &str = "<button><svg width=20 height=20 aria-hidden=true></svg></
 const IN_FRAME: &str = "<iframe title=pay width=300 height=80 srcdoc=\"<!doctype html><html lang=en><title>pay</title><main><button style='width:44px;height:44px'></button></main>\"></iframe>";
 const IN_SHADOW: &str =
     "<div id=h></div><script>h.attachShadow({mode:'open'}).innerHTML='<button></button>'</script>";
+const TABLE: &str = "<div style='overflow:auto'><table style='width:900px'><tr><td>one</td><td>two</td></tr></table></div>";
 /// The rule, its route and the body that breaks it.
-const PLANTED: [(&str, &str, &str); 13] = [
+const PLANTED: [(&str, &str, &str); 14] = [
     ("button-name", "/button", NO_NAME),
     ("button-name", "/frame", IN_FRAME),
     ("button-name", "/shadow", IN_SHADOW),
@@ -83,6 +84,7 @@ const PLANTED: [(&str, &str, &str); 13] = [
         "/svg",
         "<svg role=img width=40 height=40><path d='M0 0h9v9z'/></svg>",
     ),
+    ("scrollable-region-focusable", "/scroll", TABLE),
     (
         "meta-refresh",
         "/refresh",
@@ -149,6 +151,17 @@ fn what_no_person_can_reach_or_the_project_does_not_own_is_no_finding() -> Fine 
             format!(
                 "{NO_NAME}<dialog id=d aria-label=ask><p>Delete it?</p><button>Yes</button></dialog><script>d.showModal()</script>"
             ),
+        ),
+        (
+            "/behind-role",
+            format!(
+                "{NO_NAME}<div role=dialog aria-modal=true aria-label=ask style='position:fixed;inset:0;background:#fff'><button>Yes</button></div>"
+            ),
+        ),
+        // tests/lint_rules.rs holds that the lint accepts the same box.
+        (
+            "/region",
+            TABLE.replace("<div", "<div role=region aria-label=Sums tabindex=0"),
         ),
         ("/inert", format!("<div inert>{NO_NAME}</div>")),
         (

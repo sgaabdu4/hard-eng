@@ -30,7 +30,7 @@ const OPEN: [&str; 2] = ["screen: not judged: ", UNPROVED];
 /// The entries of `hard-eng.json` whose app has a page that the change can alter.
 pub(crate) struct Due {
     entries: Vec<Entry>,
-    /// The changed apps that need an entry first, each with what to add.
+    /// One changed file of each app that needs an entry first, and what to do.
     unnamed: Vec<(String, String)>,
     key: String,
 }
@@ -355,9 +355,9 @@ impl<'a> Look<'a> {
             {
                 let entry = serde_json::json!({"app": app, "words": words});
                 found.stops.push((
-                    app.to_owned(),
+                    drawn.clone(),
                     format!(
-                        "{drawn} changes a screen, and no entry of hard-eng.json starts this app, so no check looked at it. Next step: add the entry that a line below gives"
+                        "changes a screen of the app {app}, and no entry of hard-eng.json starts this app, so no check looked at it. Next step: add the entry that a line below gives"
                     ),
                 ));
                 found.lines.push(format!(
@@ -464,15 +464,18 @@ impl Due {
             let places: Vec<Location> = self
                 .unnamed
                 .iter()
-                .map(|(app, what)| Location {
-                    file: app.clone(),
+                .map(|(path, what)| Location {
+                    file: path.clone(),
                     line: None,
                     rule: None,
                     message: Some(what.clone()),
                 })
                 .collect();
-            let lines: Vec<&str> = self.unnamed.iter().map(|(_, what)| what.as_str()).collect();
-            fs::write(&evidence, lines.join("\n") + "\n").map_err(io)?;
+            let lines = self.unnamed.iter();
+            let lines: String = lines
+                .map(|(path, what)| format!("{path} {what}\n"))
+                .collect();
+            fs::write(&evidence, lines).map_err(io)?;
             let found = Outcome::Findings {
                 count: places.len(),
                 locations: places,
