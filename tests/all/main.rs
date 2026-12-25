@@ -16,6 +16,8 @@ mod blocked;
 mod blocked_tell;
 #[path = "../blocked_write.rs"]
 mod blocked_write;
+#[path = "../board.rs"]
+mod board;
 #[path = "../branch_rules.rs"]
 mod branch_rules;
 #[path = "../browser_helpers.rs"]
