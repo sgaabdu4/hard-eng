@@ -55,8 +55,15 @@ const QUIET: [&str; 38] = [
 /// A file of `lib/` that names one of these helps tests.
 const TESTERS: [&str; 3] = ["package:flutter_test/", "package:matcher/", "package:test"];
 
-/// A font that one test loads stays for all other tests of its process, and the size of each text changes.
-const FONTS: [&str; 3] = ["FontLoader", "loadAppFonts", "loadFontFromList"];
+/// A font that one test loads stays for all other tests of its process, and the size of each text changes. A port
+/// name and a variable of the environment stay too.
+const SHARED: [&str; 5] = [
+    "FontLoader",
+    "loadAppFonts",
+    "loadFontFromList",
+    "IsolateNameServer",
+    "setenv",
+];
 /// They make a part of the built app that each test loads.
 const HOOKS: [&str; 2] = ["hook/build.dart", "hook/link.dart"];
 
@@ -282,9 +289,9 @@ impl<'a> Near<'a> {
             });
             let is_config = super::name(file) == CONFIG;
             let is_test_code = !file.starts_with("lib/") && !file.contains("/lib/");
-            let has_font = FONTS.iter().any(|word| text.contains(word));
+            let has_shared = SHARED.iter().any(|word| text.contains(word));
             let has_picture = is_test_code && text.to_ascii_lowercase().contains("golden");
-            sets_folder || !is_config && (has_font || has_picture)
+            sets_folder || !is_config && (has_shared || has_picture)
         };
         let files = self.loaded.ids.iter();
         let causes = files.filter(|(file, _)| changes(file)).map(|(_, id)| *id);
