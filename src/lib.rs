@@ -112,6 +112,7 @@ pub mod owed;
 mod own_format;
 mod own_git;
 mod own_rules;
+mod own_scripts;
 pub mod packages;
 mod pin;
 mod pin_arrive;

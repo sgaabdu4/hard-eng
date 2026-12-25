@@ -116,7 +116,7 @@ jobs:
         env:
           COMMAND: ${{ github.job }}
         run: .he/hard-eng "$COMMAND" --base "$BASE_SHA" --records "$RUNNER_TEMP/records"
-      - name: Keep the records
+@SCRIPTS@      - name: Keep the records
         if: success()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

@@ -292,11 +292,6 @@ impl Project {
                 "prepare_variables holds {name:?}, and each entry is the name of a repository variable, once, such as API_URL: capital letters, digits and _, with no GITHUB_ or RUNNER_ at its start"
             )));
         }
-        if !self.prepare_variables.is_empty() && self.prepare.is_empty() {
-            return Err(ProjectError(
-                "prepare_variables needs commands in prepare, because only those steps get the variables".into(),
-            ));
-        }
         Ok(())
     }
 
