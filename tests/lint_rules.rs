@@ -173,9 +173,18 @@ fn named_option_forms() -> Value {
             "variables": false,
             "allowNamedExports": true
         }],
+        "jsx_a11y/label-has-associated-control": ["error", {
+            "depth": 25,
+            "controlComponents": [
+                "*Checkbox", "*Combobox", "*Control", "*Field", "*Input", "*Picker", "*Radio",
+                "*Select", "*Slider", "*Switch", "*TextArea", "*Textarea", "*Toggle"
+            ]
+        }],
         "react/jsx-no-target-blank": ["error", { "allowReferrer": true }],
         "react/no-unstable-nested-components": ["error", { "allowAsProps": true }],
-        "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }]
+        "typescript/consistent-type-assertions": ["error", { "assertionStyle": "never" }],
+        "typescript/consistent-type-imports": ["error", { "disallowTypeAnnotations": false }],
+        "typescript/no-empty-object-type": ["error", { "allowInterfaces": "with-single-extends" }]
     })
 }
 
@@ -234,7 +243,7 @@ fn flagged(dir: &Path, rule: &str, file: &str, source: &str) -> Result<bool, Box
 #[test]
 fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
 -> Result<(), Box<dyn Error>> {
-    let cases: [(&str, &str, &str, &str); 6] = [
+    let cases: [(&str, &str, &str, &str); 9] = [
         (
             "eqeqeq",
             "a.ts",
@@ -270,6 +279,24 @@ fn each_rule_with_options_flags_its_bad_example_and_passes_its_good_one()
             "a.ts",
             "export const cast = {} as Record<string, number>;\n",
             "export const literal = [1] as const;\nexport const angle = <const>[\"x\"];\n",
+        ),
+        (
+            "jsx_a11y/label-has-associated-control",
+            "a.tsx",
+            "export const a = <label>Mail <MailIcon /></label>;\n",
+            "export const a = <label><Form.Input /><b><b><b><b>Mail</b></b></b></b></label>;\n",
+        ),
+        (
+            "typescript/consistent-type-imports",
+            "a.ts",
+            "import { User } from \"./user\";\nexport type Users = User[];\n",
+            "export type Users = import(\"./user\").User[];\n",
+        ),
+        (
+            "typescript/no-empty-object-type",
+            "a.ts",
+            "export interface Nothing {}\n",
+            "export interface Admin extends User {}\n",
         ),
     ];
     let named = names(&named_option_forms());

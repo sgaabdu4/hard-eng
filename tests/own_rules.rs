@@ -243,6 +243,508 @@ fn a_clock_in_a_test_of_the_whole_product_and_a_wait_in_a_poll_are_free_and_othe
     assert_own(&repo, &wanted, false)
 }
 
+#[test]
+fn a_write_that_prepares_data_or_is_the_step_under_proof_is_free_and_one_past_the_page_is_not()
+-> Fine {
+    let repo = ready("own-writes")?;
+    let cases: &[(&str, &[usize])] = &[
+        // A test route, or this machine before the first page.
+        (
+            "  await page.goto(\"/\");\n  await request.post(`${host}/v1/test/seed`, { data: rows });\n",
+            &[],
+        ),
+        (
+            "  await page.request.post(`${host}/v1/rows`);\n  await page.goto(\"/\");\n",
+            &[],
+        ),
+        (
+            "  await page.goto(\"/\");\n  await request.post(`${host}/v1/rows`);\n",
+            &[6],
+        ),
+        (
+            "  await page.goto(\"/\");\n  await request.post(\"/integrations/test\");\n",
+            &[6],
+        ),
+        (
+            "  await page.request.post(\"https://shop.example/v1/rows\");\n",
+            &[5],
+        ),
+        // The reply is what the test asserts.
+        (
+            "  await page.goto(\"/connect\");\n  const token = await test.step(\"token\", async () => {\n    const reply = await request.post(\"/oauth/token\");\n    return reply.text();\n  });\n  expect(token).toBeTruthy();\n",
+            &[],
+        ),
+        (
+            "  await page.goto(\"/connect\");\n  await page.click(\"button\");\n  const reply = await request.post(\"/mcp\");\n  const { tools } = await reply.json();\n  expect(tools).toHaveLength(2);\n",
+            &[],
+        ),
+        (
+            "  await page.goto(\"/connect\");\n  expect((await request.post(\"/mcp\")).status()).toBe(401);\n",
+            &[],
+        ),
+        // The step under proof goes past the page.
+        (
+            "  await page.goto(\"/people\");\n  const reply = await request.post(\"/people\");\n  expect(reply.ok()).toBe(true);\n  await expect(page.getByText(\"Ann\")).toBeVisible();\n",
+            &[6],
+        ),
+        (
+            "  await page.goto(\"/people\");\n  await page.getByLabel(\"Name\").fill(\"Ann\");\n  const reply = await request.post(\"/people\");\n  expect(reply.status()).toBe(201);\n",
+            &[7],
+        ),
+        (
+            "  await page.goto(\"/people\");\n  const reply = await request.post(\"/people\");\n  await reply.json();\n  expect(1).toBe(1);\n",
+            &[6],
+        ),
+        (
+            "  await page.goto(\"/people\");\n  const done = await test.step(\"save\", async () => {\n    await request.post(\"/people\");\n    return true;\n  });\n  expect(done).toBe(true);\n",
+            &[7],
+        ),
+    ];
+    let mut wanted = Vec::new();
+    let head = "import { expect, test } from \"@playwright/test\";\n";
+    let post =
+        "  await page.request.post(\"http://localhost:3000/orders\");\n  await page.reload();\n";
+    let hidden = [
+        format!(
+            "{head}test.beforeEach(({{ page }}) => page.goto(\"/\"));\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!("{head}\ntest(\"a\", async ({{ shop, page }}) => {{\n{post}}});\n"),
+        format!(
+            "{head}test(\"a\", async ({{ shop, page }}) => {{\n  await shop.open();\n  const reply = await page.request.post(\"https://shop.example/orders\");\n  expect(reply.ok()).toBe(true);\n}});\n"
+        ),
+        format!(
+            "{head}\ntest(\"a\", async ({{ page, request }}) => {{\n  await page.goto(\"/\");\n  await request.post(\"http://localhost:3000/test/../orders\");\n}});\n"
+        ),
+        format!(
+            "{head}test(\"a\", async ({{ page, request }}) => {{\n  await page.goto(\"/\");\n  const [, rows] = await Promise.all([request.post(\"/orders\"), db.count()]);\n  expect(rows).toBe(1);\n}});\n"
+        ),
+        format!(
+            "{head}test(\"a\", async ({{ page, request }}) => {{\n  await page.goto(\"/\");\n  await expect(async () => await request.post(\"/orders\")).toPass();\n}});\n"
+        ),
+        format!(
+            "import {{ test as base }} from \"@playwright/test\";\nconst test = base.extend({{ page: async ({{ page }}, use) => {{ await page.click(\"a\"); await use(page); }} }});\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!(
+            "{head}const more = test.extend({{ opened: [async ({{ page }}, use) => use(page.click(\"a\")), {{ auto: true }}] }});\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!(
+            "import {{ expect }} from \"@playwright/test\";\nimport {{ test }} from \"./signed-in\";\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!(
+            "import {{ expect, test as base }} from \"@playwright/test\";\nimport {{ test }} from \"../signed-in\";\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!(
+            "import {{ expect, test as base, mergeTests }} from \"@playwright/test\";\nconst test = mergeTests(base, more);\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!(
+            "import {{ expect, test as base }} from \"@playwright/test\";\nconst test = withLogin(base);\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!(
+            "import {{ expect, test as base }} from \"@playwright/test\";\nconst test = base[\"extend\"]({{}});\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!(
+            "{head}const run = (test) =>\n  test(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+        format!(
+            "import {{ expect }} from \"@playwright/test\";\n\ntest(\"a\", async ({{ page }}) => {{\n{post}}});\n"
+        ),
+    ];
+    for (number, (text, line)) in hidden
+        .iter()
+        .zip([4, 4, 4, 5, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4, 4])
+        .enumerate()
+    {
+        let path = format!("tests/e2e/hidden-{number}.e2e.ts");
+        put(&repo, &path, text)?;
+        wanted.push(at(&path, line, "e2e-writes-through-ui"));
+    }
+    let free = format!(
+        "{head}test(\"a\", async ({{ page, request }}) => {{\n  await page.goto(\"/\");\n  const [reply] = await Promise.all([request.post(\"/orders\"), db.count()]);\n  expect(reply.status()).toBe(201);\n}});\n"
+    );
+    put(&repo, "tests/e2e/free.e2e.ts", free)?;
+    let options = format!(
+        "{head}test(\"a\", async ({{ page, viewport, isMobile }}, testInfo) => {{\n{post}}});\n"
+    );
+    put(&repo, "tests/e2e/options.e2e.ts", options)?;
+    let spellings = [
+        (
+            "const { test, expect } = require(\"@playwright/test\");",
+            "test",
+        ),
+        ("const test = require(\"@playwright/test\").test;", "test"),
+        ("const pw = require(\"@playwright/test\");", "pw.test"),
+        ("import test from \"@playwright/test\";", "test"),
+        ("import * as pw from \"@playwright/test\";", "pw.test"),
+        ("import { test as it } from \"@playwright/test\";", "it"),
+        (
+            "import { expect, test } from \"@playwright/test\";\nexpect.extend({ toBeSaved });",
+            "test",
+        ),
+    ];
+    for (number, (top, name)) in spellings.iter().enumerate() {
+        let text = format!("{top}\n{name}(\"a\", async ({{ page }}) => {{\n{post}}});\n");
+        put(&repo, &format!("tests/e2e/spelled-{number}.e2e.js"), text)?;
+    }
+    for (number, (body, lines)) in cases.iter().enumerate() {
+        let path = format!("tests/e2e/write-{number}.e2e.ts");
+        let text = format!(
+            "import {{ expect, test }} from \"@playwright/test\";\n\nconst host = \"http://127.0.0.1:8790\";\ntest(\"saves\", async ({{ page, request }}) => {{\n{body}}});\n"
+        );
+        put(&repo, &path, text)?;
+        wanted.extend(
+            lines
+                .iter()
+                .map(|line| at(&path, *line, "e2e-writes-through-ui")),
+        );
+    }
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_timer_that_is_the_upper_limit_of_other_work_is_free_and_a_wait_of_a_fixed_length_is_not()
+-> Fine {
+    let repo = ready("own-limits")?;
+    let cases: &[(&str, &[usize])] = &[
+        (
+            "export const limited = (work) =>\n  Promise.race([work, new Promise((r) => setTimeout(r, 5000))]);\n",
+            &[],
+        ),
+        (
+            "const late = new Promise((r) => setTimeout(() => r(null), 5000));\nawait Promise.race([work, late.then(() => null)]);\n",
+            &[],
+        ),
+        (
+            "const limit = (ms) => new Promise((r) => setTimeout(r, ms));\nawait Promise.race([work, limit(5000)]);\n",
+            &[],
+        ),
+        (
+            "await new Promise((done) => {\n  const timer = setTimeout(done, 5000);\n  child.once(\"exit\", () => {\n    clearTimeout(timer);\n    done();\n  });\n});\n",
+            &[],
+        ),
+        (
+            "await new Promise((done) => {\n  setTimeout(done, 5000);\n  image.onerror = done;\n});\n",
+            &[],
+        ),
+        (
+            "await new Promise((done, fail) => {\n  setTimeout(() => fail(new Error(\"late\")), 5000);\n  child.once(\"exit\", done);\n});\n",
+            &[],
+        ),
+        ("await new Promise((r) => setTimeout(r, 300));\n", &[2]),
+        (
+            "const late = new Promise((r) => setTimeout(r, 300));\nawait late;\nawait Promise.race([work, late]);\n",
+            &[2],
+        ),
+        (
+            "await Promise.race([new Promise((r) => setTimeout(r, 300))]);\n",
+            &[2],
+        ),
+        (
+            "await Promise.all([work, new Promise((r) => setTimeout(r, 300))]);\n",
+            &[2],
+        ),
+        (
+            "await new Promise((done, fail) => {\n  setTimeout(done, 300);\n  child.once(\"error\", fail);\n});\n",
+            &[3],
+        ),
+        (
+            "const pause = (ms) => new Promise((r) => setTimeout(r, ms));\nawait pause(300);\n",
+            &[2],
+        ),
+        (
+            "await new Promise((done) => {\n  socket.once(\"open\", () => {\n    setTimeout(() => done(), 500);\n  });\n});\n",
+            &[4],
+        ),
+        (
+            "await new Promise((done) => {\n  image.onload = () => setTimeout(() => done(), 500);\n});\nawait new Promise((done) => {\n  work.then(() => setTimeout(() => done(), 500));\n});\n",
+            &[3, 6],
+        ),
+        (
+            "await new Promise((done) => {\n  socket.addEventListener(\"open\", () => {\n    setTimeout(done, 1000);\n  });\n  socket.addEventListener(\"error\", done);\n});\n",
+            &[4],
+        ),
+        (
+            "await new Promise((done) => {\n  image.onerror = done;\n  image.onload = () => setTimeout(done, 500);\n});\n",
+            &[4],
+        ),
+        (
+            "await new Promise((done) => {\n  work().then(() => { setTimeout(done, 500); });\n  work().then(null, done);\n});\n",
+            &[3],
+        ),
+        (
+            "await new Promise((done) => {\n  setTimeout(() => {\n    socket.on(\"x\", done);\n    done();\n  }, 500);\n});\n",
+            &[3],
+        ),
+        (
+            "await new Promise((_, fail) => setTimeout(fail, 300)).catch(() => {});\nawait new Promise((_, fail) => setTimeout(fail, 300)).then(null, () => {});\n",
+            &[2, 3],
+        ),
+        (
+            "const pause = (ms) => new Promise((r) => setTimeout(r, ms));\nawait Promise.race([pause(300), pause(500)]);\n",
+            &[2],
+        ),
+        (
+            "async function nap() {\n  await sleep(9);\n}\nawait Promise.race([nap(), new Promise((r) => setTimeout(r, 300))]);\n",
+            &[3, 5],
+        ),
+        (
+            "await Promise.race([new Promise(() => {}), new Promise((r) => setTimeout(r, 300))]);\n",
+            &[2],
+        ),
+        (
+            "const load = () => fetch(\"/a\");\nawait Promise.race([load(), new Promise((_, fail) => setTimeout(fail, 300))]);\n",
+            &[],
+        ),
+    ];
+    let mut wanted = Vec::new();
+    for (number, (body, lines)) in cases.iter().enumerate() {
+        let path = format!("scripts/e2e/limit-{number}.mjs");
+        put(
+            &repo,
+            &path,
+            format!("import \"@playwright/test\";\n{body}"),
+        )?;
+        wanted.extend(
+            lines
+                .iter()
+                .map(|line| at(&path, *line, "fixed-waits-tests")),
+        );
+    }
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_clock_that_measures_a_span_or_fills_an_unread_field_is_free_and_one_that_is_asserted_is_not()
+-> Fine {
+    let repo = ready("own-clock-use")?;
+    let web: &[(&str, &[usize])] = &[
+        (
+            "const began = Date.now();\nawait work();\nexpect(Date.now() - began).toBeLessThan(5000);\n",
+            &[],
+        ),
+        (
+            "const began = new Date();\nawait work();\nconst end = new Date();\nexpect(end.getTime() - began.getTime()).toBeLessThan(5000);\n",
+            &[],
+        ),
+        (
+            "const row = { text: \"a\", at: new Date().toISOString() };\nexpect(row.text).toBe(\"a\");\n",
+            &[],
+        ),
+        (
+            "const at = Date.now() - 1000;\nconst rows = [{ text: \"a\", meta: { at, size: 1 } }];\nexpect(rows).toHaveLength;\n",
+            &[1],
+        ),
+        (
+            "const at = Date.now() - 1000;\nconst rows = [{ text: \"a\", meta: { at, size: 1 } }];\nexpect(rows[0].text).toBe(\"a\");\nexpect(rows[0].meta.size).toBe(1);\nexpect(rows.length).toBe(1);\n",
+            &[],
+        ),
+        (
+            "const row = { at: Date.now(), isOld: function () { return this.at < 5; } };\nexpect(row.isOld()).toBe(false);\n",
+            &[1],
+        ),
+        ("expect(new Date().getFullYear() - 1990).toBe(36);\n", &[1]),
+        (
+            "const now = Date.now();\nexpect(now - row.savedAt).toBeLessThan(5);\n",
+            &[1],
+        ),
+        (
+            "const row = { text: \"a\", at: new Date() };\nexpect(row.at).toBeTruthy();\n",
+            &[1],
+        ),
+        (
+            "const row = { text: \"a\", at: new Date() };\nexpect(show(row)).toBe(\"a, today\");\n",
+            &[1],
+        ),
+        (
+            "const row = { text: \"a\", at: new Date() };\nconst copy = { ...row };\nexpect(row.text).toBe(copy.text);\n",
+            &[1],
+        ),
+        (
+            "expect(show({ text: \"a\", at: new Date() })).toBe(\"a, today\");\n",
+            &[1],
+        ),
+        (
+            "let began = Date.now();\nbegan = saved;\nexpect(Date.now() - began).toBe(0);\n",
+            &[1, 3],
+        ),
+    ];
+    let dart: &[(&str, &[usize])] = &[
+        (
+            "final began = DateTime.now();\nwork();\nexpect(DateTime.now().difference(began).inSeconds, lessThan(5));\n",
+            &[],
+        ),
+        (
+            "final note = Note(text: 'a', at: DateTime.now());\nexpect(note.text, 'a');\n",
+            &[],
+        ),
+        (
+            "final note = Note.on(DateTime.now(), text: 'a');\nexpect(note.text, 'a');\n",
+            &[],
+        ),
+        (
+            "final note = Note(text: 'a', at: DateTime.now());\nexpect(note.at, isNotNull);\n",
+            &[1],
+        ),
+        (
+            "final note = Note(text: 'a', at: DateTime.now());\nexpect(note.isOld, isFalse);\n",
+            &[1],
+        ),
+        (
+            "final note = Note(text: 'a', at: DateTime.now());\nexpect('$note', 'a');\n",
+            &[1],
+        ),
+        (
+            "final note = Note(text: 'a', at: DateTime.now());\nexpect('${note.at}', 'a');\n",
+            &[1],
+        ),
+        (
+            "final now = DateTime.now();\nexpect(now.difference(saved).inSeconds, 0);\n",
+            &[1],
+        ),
+        (
+            "final trial = Trial(endsAt: DateTime.now(), isOver: () => false);\nexpect(trial.isOver(), false);\n",
+            &[1],
+        ),
+        ("expect(DateTime.now().year, 2026);\n", &[1]),
+    ];
+    let mut wanted = Vec::new();
+    let mut add = |path: String, head: &str, body: &str, lines: &[usize]| {
+        put(
+            &repo,
+            &path,
+            format!(
+                "{head}{body}}});{}\n",
+                if head.contains("main") { "}" } else { "" }
+            ),
+        )?;
+        let above = head.lines().count();
+        wanted.extend(
+            lines
+                .iter()
+                .map(|line| at(&path, line + above, "real-clock-tests")),
+        );
+        Fine::Ok(())
+    };
+    for (number, (body, lines)) in web.iter().enumerate() {
+        let head = "import { expect, test } from \"bun:test\";\ntest(\"a\", async () => {\n";
+        add(format!("tests/clock-{number}.test.ts"), head, body, lines)?;
+    }
+    for (number, (body, lines)) in dart.iter().enumerate() {
+        let head = "void main() {\ntest('a', () {\n";
+        add(
+            format!("app/test/clock_{number}_test.dart"),
+            head,
+            body,
+            lines,
+        )?;
+    }
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_read_of_the_sign_in_claims_in_an_sql_text_is_free_and_one_of_a_column_is_not() -> Fine {
+    let repo = ready("own-claims")?;
+    let texts = [
+        ("auth.jwt() ->> 'sub'", false),
+        ("(select auth.jwt()) -> 'app_metadata' ->> 'role'", false),
+        ("((auth.jwt())::jsonb -> 'app_metadata') ->> 'role'", false),
+        (
+            "select 1 from jsonb_array_elements(auth.jwt() -> 'amr') e where e ->> 'method' = 'mfa'",
+            false,
+        ),
+        ("settings ->> 'a'", true),
+        ("auth.jwt() ->> 'sub' = settings ->> 'a'", true),
+        (
+            "select 1 from jsonb_array_elements(settings -> 'amr') e where e ->> 'method' = 'mfa'",
+            true,
+        ),
+        (
+            "select 1 from jsonb_array_elements(auth.jwt() -> 'amr') e where settings ->> 'a' = 'b'",
+            true,
+        ),
+        (
+            "select 1 from jsonb_array_elements(auth.jwt() -> 'amr') e; select e ->> 'a' from events e",
+            true,
+        ),
+        ("claims(auth.jwt()) ->> 'a'", true),
+        (
+            "exists (select 1 from jsonb_array_elements(auth.jwt() -> 'a') row where row ->> 'x' = '1') and row ->> 'q' = '1'",
+            true,
+        ),
+    ];
+    let mut wanted = Vec::new();
+    let lines = |head: &str, mark: &str, end: &str| -> String {
+        let each = texts.iter().enumerate();
+        each.map(|(at, (sql, _))| format!("{head}a{at} = {mark}{sql}{mark}{end}\n"))
+            .collect()
+    };
+    for (path, body) in [
+        (
+            "packages/shared/src/policy.ts",
+            lines("export const ", "\"", ";"),
+        ),
+        (
+            "packages/shared/src/shape.ts",
+            lines("export const ", "`", ";"),
+        ),
+        ("app/lib/policy.dart", lines("const ", "\"", ";")),
+        ("tools/policy.py", lines("", "\"", "")),
+    ] {
+        put(&repo, path, body)?;
+        let bad = texts.iter().enumerate().filter(|(_, (_, is_bad))| *is_bad);
+        wanted.extend(bad.map(|(line, _)| at(path, line + 1, "hot-path-json-column")));
+    }
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_line_with_claims_keeps_its_finding_for_a_column_or_a_column_type_beside_them() -> Fine {
+    let repo = ready("own-claims-beside")?;
+    let claim = "sql`auth.jwt() ->> 'x'`";
+    put(
+        &repo,
+        "packages/shared/src/beside.ts",
+        format!("export const a = [{claim}, sql`settings ->> 'a'`];\n"),
+    )?;
+    let typed = [
+        ("word.ts", "jsonb", "jsonb"),
+        ("alias.ts", "jsonb as j", "j"),
+    ];
+    let mut wanted = vec![at(
+        "packages/shared/src/beside.ts",
+        1,
+        "hot-path-json-column",
+    )];
+    for (name, import, call) in typed {
+        let path = format!("packages/shared/src/{name}");
+        let text = format!(
+            "import {{ {import} }} from \"drizzle-orm/pg-core\";\nexport const t = {{ a: {call}(\"a\"), b: {claim} }};\n"
+        );
+        put(&repo, &path, text)?;
+        wanted.push(at(&path, 2, "hot-path-json-column"));
+    }
+    let half = "export const b = sql`auth.jwt() ->> 'x'`;\nexport const c = (;\n";
+    put(&repo, "packages/shared/src/half.ts", half)?;
+    wanted.push(at("packages/shared/src/half.ts", 1, "hot-path-json-column"));
+    wanted.push("own-rules: packages/shared/src/half.ts not fully read (line 2)".to_owned());
+    assert_own(&repo, &wanted, false)
+}
+
+#[test]
+fn a_dart_loop_that_asks_and_then_pauses_has_no_finding() -> Fine {
+    let repo = ready("own-dart-poll")?;
+    let poll = "Future<void> poll(Future<bool> Function() done, Duration wait) async {\n  while (!await done()) {\n    await Future<void>.delayed(wait);\n  }\n}\n";
+    put(&repo, "app/lib/poll.dart", poll)?;
+    put(&repo, "app/integration_test/poll.dart", poll)?;
+    let fixed = "Future<void> poll(Future<bool> Function() done) async {\n  while (!await done()) {\n    await Future<void>.delayed(const Duration(milliseconds: 50));\n  }\n  await Future<void>.delayed(const Duration(milliseconds: 50));\n}\n";
+    put(&repo, "app/integration_test/fixed.dart", fixed)?;
+    let wanted = [at(
+        "app/integration_test/fixed.dart",
+        5,
+        "fixed-waits-tests",
+    )];
+    assert_own(&repo, &wanted, false)
+}
+
 const VALID: &str = "import re\n\ndef valid(text):\n    return re.match(\"a+\", text)\n";
 
 fn at(path: &str, line: usize, rule: &str) -> String {
@@ -1147,7 +1649,7 @@ fn a_test_that_waits_or_reads_the_real_clock_is_reported_in_the_test_files_of_a_
     put(
         &repo,
         "packages/shared/src/clock.test.ts",
-        "import { expect, test } from \"bun:test\";\n\ntest(\"ends\", () => {\n  const start = Date.now();\n  expect(Date.now() - start).toBeLessThan(900);\n});\n",
+        "import { expect, test } from \"bun:test\";\n\ntest(\"ends\", () => {\n  const start = Date.now();\n  expect(Date.now()).toBeGreaterThan(start);\n});\n",
     )?;
     put(
         &repo,

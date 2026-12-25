@@ -1,3 +1,4 @@
+mod alarms;
 mod data;
 mod faults;
 mod isolated;
@@ -995,6 +996,226 @@ fn a_conditional_skip_or_todo_form_is_refused_by_the_switch_off_rule() -> Result
         );
         assert!(errors.contains(&expected), "{errors}");
     }
+    Ok(())
+}
+
+#[test]
+fn only_a_call_on_a_test_function_switches_a_test_off() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-product-words")?;
+    let folder = repo.root.join("packages/shared/src");
+    let product = "type Control = { only: (id: string) => void; skip: (id: string) => void };\n\nexport function leaveOut(ctl: Control, context: Control, id: string): void {\n  ctl.skip(id);\n  ctl.only(id);\n  context.skip(id);\n}\n\nexport const form = \"test.skip(\";\n";
+    let forms = [
+        "import { test as base } from \"bun:test\";",
+        "import { signedIn } from \"./signed-in\";",
+        "const own = base;",
+        "test.only(\"a\", () => {});",
+        "it.skip.each([1])(\"b\", () => {});",
+        "describe.skipIf(true)(\"c\", () => {});",
+        "own.skip(\"d\", () => {});",
+        "test.describe.only(\"e\", () => {});",
+        "signedIn.skip(\"f\", () => {});",
+        "test(\"g\", (t) => t.skip(\"later\"));",
+        "test(\"h\", ({ ctl }) => ctl.skip(\"row\"));",
+        "test",
+        "  .skip(\"i\", () => {});",
+        "Deno.test.only(\"j\", () => {});",
+        "context.skip(\"k\", () => {});",
+    ];
+    fs::write(folder.join("people.ts"), product)?;
+    fs::write(folder.join("forms.test.ts"), forms.join("\n") + "\n")?;
+    fs::write(folder.join("broken.test.ts"), "test.skip(\"a\", (\n")?;
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr) + &text(&out.stdout);
+    let mut found: Vec<&str> = errors
+        .lines()
+        .filter(|line| line.contains("(switch-offs-added)"))
+        .filter_map(|line| line.split_once(" switch-off: "))
+        .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
+        .collect();
+    found.sort_by_key(|place| (place.len(), *place));
+    let mut wanted: Vec<String> = [4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15]
+        .map(|line| format!("forms.test.ts:{line}"))
+        .to_vec();
+    wanted.push("broken.test.ts:1".to_owned());
+    wanted.sort_by_key(|place| (place.len(), place.clone()));
+    assert_eq!(found, wanted, "{errors}");
+    Ok(())
+}
+
+#[test]
+fn a_switch_off_is_left_out_only_when_its_object_is_known_to_be_no_test()
+-> Result<(), Box<dyn Error>> {
+    let repo = ready("check-unknown-skips")?;
+    let folder = repo.root.join("packages/shared/src");
+    let off = [
+        "import { signedIn as test } from \"./fx\";",
+        "import authed from \"./authed\";",
+        "import * as fx from \"./fx\";",
+        "import t from \"node:test\";",
+        "import { other } from \"./fx\";",
+        "test.skip(true, \"later\");",
+        "test.skip(({ browserName }) => !browserName, \"later\");",
+        "test.skip(name, () => {});",
+        "authed.skip(\"a\", () => {});",
+        "fx.authed.skip(\"a\", () => {});",
+        "t.skip(\"a\", () => {});",
+        "const n = require(\"node:test\"); n.skip(\"why\");",
+        "const { test: m } = v; m.skip(\"a\", () => {});",
+        "beforeEach((ctx) => { ctx.skip(); });",
+        "before(function () { this.skip(); });",
+        "function body(ctx) { ctx.skip(); }",
+        "const c = ctx; c.skip();",
+        "function needsDb(t: TestContext) { t.skip(\"no db\"); }",
+        "specify.skip(\"a\", body);",
+        "(x ? test : it).skip(\"a\", body);",
+        "(own ?? test).skip(\"a\", body);",
+        "let u; u = test; u.skip(\"a\", body);",
+        "const both = mergeTests(a, b); both.skip(\"a\", body);",
+        "const base = Object.assign(test, {}); base.skip(\"a\", body);",
+        "other.skip(\"a\", body);",
+        "other.skip(ci); other(title, buys);",
+        "tests.signedIn.skip(ci);",
+        "const own = make(); own.skip();",
+        "for (const row of rows) own(row.name, run);",
+        "const shop = make(shopTest); shop.skip(ci);",
+        "const grown = signedIn.extend({}); grown.skip(ci);",
+        "const two = make(); two.skip(\"a\", body);",
+        "const work = make(); work.skip(() => {});",
+        "const late = make(); late.skipIf(ci)(\"a\", body);",
+        "const pair = make(); function off({ pair }) { pair.skip(\"no db\"); }",
+        "const run = make(); function no(run) { run.skip(\"no db\"); }",
+        "const kit = make(); kit.describe(\"a\", body); kit.skip(ci);",
+        "function far() { const away = make(); } away.skip(ci);",
+        "const note = make(); { const { note } = v; note.skip(ci); }",
+        "import { it as base } from \"bun:test\"; const outer = wrap(base); outer.skip(ci);",
+        "let mixed; mixed = make(); mixed = test; mixed.skip(ci);",
+        "let kept; kept = make(); [kept] = rows; kept.skip(ci);",
+        "const later = await test; later.skip(ci);",
+        "const held = store.getStore() as TestContext; held.skip(\"no db\");",
+        "const typed = make({ user: 1 }) as typeof it; typed.skip(ci);",
+        "const api = make() as unknown as TestFn; api.skip(ci);",
+        "const sat = make() satisfies TestAPI; sat.skip(ci);",
+        "let ran: TestContext; beforeEach(() => { ran = current(); }); it(\"a\", () => { ran.skip(); });",
+        "const noted: TestContext = current(); noted.skip();",
+        "const called = make(); called!.skip(ci); called!(title, buys);",
+        "let empty: Player | null = null; empty!.skip();",
+        "let bare; bare.skip(ci);",
+        "let filled = make(); filled ??= test; filled.skip(ci);",
+    ];
+    let helper = [
+        "type Ctx = TestContext;",
+        "interface More extends TestContext {}",
+        "export function one(ctx: Ctx) { ctx.skip(\"no db\"); }",
+        "export function two(ctx: More) { ctx.skip(\"no db\"); }",
+        "export function three({ ctx, db }: { ctx: TestContext; db?: string }) { if (!db) ctx.skip(\"no db\"); }",
+    ];
+    let helpers = [
+        (
+            "kit.ts",
+            "import { shopTest } from \"./fixtures\";\nshopTest.skip(ci);\n",
+        ),
+        (
+            "kit2.ts",
+            "import { expect } from \"@playwright/test\";\nshop.skip(ci);\n",
+        ),
+        (
+            "kit3.ts",
+            "const { shop } = require(\"./db-test\");\nshop.skip(ci);\n",
+        ),
+        ("kit4.ts", "export const shop = make(it);\nshop.skip(ci);\n"),
+        (
+            "e2e/kit5.ts",
+            "\nexport function need(ctx) { ctx.skip(\"no db\"); }\n",
+        ),
+        (
+            "kit6.ts",
+            "import type { Kit } from \"./kit\";\nexport const need = (test: Kit) => test.skip(ci);\n",
+        ),
+        (
+            "kit7.ts",
+            "for (const it of rows) it.go(); it(\"a\", body);\nshop.skip(ci);\n",
+        ),
+        (
+            "db-need.ts",
+            "import type { TestContext } from \"node:test\";\nconst at = store.getStore() as TestContext; at.skip(\"no db\");\n",
+        ),
+    ];
+    let product = [
+        "import { queue } from \"./queue\";",
+        "type Control = { skip: (id: string) => void };",
+        "export function run(ctl: Control, id: string) { ctl.skip(id); }",
+        "export const Row = ({ ctl, row }: Props) => <b onClick={() => void ctl.skip(row.id)} />;",
+        "export function Rows() { const ctl = useRows(); return () => ctl.skip(\"a\"); }",
+        "export const next = () => queue.skip(2);",
+        "export class Deck { turn(n: number) { this.skip(n); } }",
+        "User.find().sort({ a: 1 }).skip((page - 1) * size).limit(size);",
+        "this.repo.createQueryBuilder(\"u\").skip(page * 20);",
+        "queue.skip(-10); queue.skip({ id: 1 }); queue.skip(id, \"later\");",
+        "export function Tour() { const tour = useTour(); return <b onClick={() => tour.skip()} />; }",
+        "export const Stop = ({ player }: Props) => <b onClick={() => player.skip()} />;",
+        "tracks.forEach((track) => track.skip(\"a\", () => {}));",
+        "names.filter((test) => /a/.test(test.name)); names.map((it) => it.name); api.current?.skip(5);",
+        "export function Lab() { const test = useLab(); return <b>{test.name}</b>; }",
+    ];
+    let declared = [
+        "for (const test of tests) { log(test.name); } rows.skip(5);",
+        "const { test, player } = useLab(); log(test.id); player.skip();",
+        "const [suite, setSuite] = useState(\"\"); log(suite); player.skip();",
+        "function test(v: string) { return v; } test(\"a\"); rows.skip(n);",
+        "import { test } from \"./ab\"; rows.skip(test.offset);",
+        "import describe from \"./ab\"; rows.skip(describe.offset);",
+        "try { go(); } catch (it) { log(it); } rows.skip(5);",
+    ];
+    let own = [
+        "import { expect, test } from \"bun:test\";",
+        "const ctl = { skip: (id: string) => id };",
+        "const deck = new Deck(3);",
+        "const queue = createQueue();",
+        "test(\"a\", () => { ctl.skip(\"a\"); });",
+        "test(\"b\", () => { deck.skip(); });",
+        "test(\"c\", () => { expect(queue.skip(2)).toBe(1); });",
+        "let late: Player; beforeEach(() => { late = new Player(); }); test(\"d\", () => { late.skip(); });",
+        "test(\"e\", async () => { const made = await createPlayer(); made.skip(); });",
+        "test(\"f\", () => { const cast = createPlayer() as Player; cast.skip(); });",
+        "test(\"g\", () => { const muted = new Player({ onSkip: jest.fn() }); muted.skip(); });",
+        "test(\"h\", () => { const spied = makePlayer(jest.spyOn(api, \"go\")); spied.skip(); });",
+        "test(\"i\", async () => { const one = (await createPlayer()) as Player; one.skip(); });",
+        "const two = ({ skip: () => 1 }) as Player; test(\"j\", () => { two.skip(); });",
+        "test(\"k\", () => { const three = createPlayer()!; three.skip(); });",
+        "let four: Player | null = null; beforeEach(() => { four = new Player(); }); afterEach(() => { four = undefined; });",
+        "test(\"l\", () => { four!.skip(); });",
+        "test(\"m\", () => { const five = createPlayer(); (five).skip(); });",
+    ];
+    fs::write(folder.join("off.test.ts"), off.join("\n") + "\n")?;
+    fs::write(folder.join("product.tsx"), product.join("\n") + "\n")?;
+    fs::write(folder.join("own.test.ts"), own.join("\n") + "\n")?;
+    fs::write(folder.join("helper.ts"), helper.join("\n") + "\n")?;
+    for (number, body) in declared.iter().enumerate() {
+        fs::write(
+            folder.join(format!("declared{number}.ts")),
+            format!("{body}\n"),
+        )?;
+    }
+    fs::create_dir(folder.join("e2e"))?;
+    for (name, body) in helpers {
+        fs::write(folder.join(name), body)?;
+    }
+    let out = repo.run("check")?;
+    let errors = text(&out.stderr) + &text(&out.stdout);
+    let found: std::collections::BTreeSet<&str> = errors
+        .lines()
+        .filter(|line| line.contains("(switch-offs-added)"))
+        .filter_map(|line| line.split_once(" switch-off: "))
+        .filter_map(|(place, _)| place.strip_prefix("packages/shared/src/"))
+        .collect();
+    let wanted: Vec<String> = (6..=off.len())
+        .filter(|line| *line != 29)
+        .map(|line| format!("off.test.ts:{line}"))
+        .chain((3..=helper.len()).map(|line| format!("helper.ts:{line}")))
+        .chain(helpers.map(|(name, _)| format!("{name}:2")))
+        .collect();
+    let wanted = wanted.iter().map(String::as_str).collect();
+    assert_eq!(found, wanted, "{errors}");
     Ok(())
 }
 
@@ -2606,6 +2827,8 @@ fn a_failing_or_fixme_form_and_a_no_check_comment_in_any_letter_case_switch_off(
         "assert.fail(\"no\"); expect.fail(); unit.fail(); const failingOnes = result.failingTests;",
     ];
     fs::write(folder.join("forms.test.ts"), forms.join("\n") + "\n")?;
+    let product = "type Control = { failing: (id: string) => void; fixme: (id: string) => void };\n\nexport function mark(ctl: Control, id: string): void {\n  ctl.failing(id);\n  ctl.fixme(id);\n}\n";
+    fs::write(folder.join("people.ts"), product)?;
     let loud =
         "// @TS-NoCheck\nexport const size: number = 1;\n// @TS-IGNORE\nreport.failing(2);\n";
     fs::write(folder.join("loud.ts"), loud)?;
@@ -2650,6 +2873,26 @@ fn an_added_conflict_marker_blocks_but_not_in_a_fenced_block_or_a_fixture_folder
     .map(|place| format!("{place} left-over-conflict-marker"))
     .to_vec();
     assert_eq!(switched(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
+fn a_header_that_the_change_gives_an_old_dart_file_switches_no_switch_off_scan_off()
+-> Result<(), Box<dyn Error>> {
+    let mut repo = ready("check-claimed-dart")?;
+    let folder = repo.root.join("lib");
+    fs::create_dir_all(&folder)?;
+    fs::write(folder.join("old.dart"), "const size = 1;\n")?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "base"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    let header = "// GENERATED CODE - DO NOT MODIFY BY HAND\n// ignore_for_file: type=lint\n";
+    fs::write(
+        folder.join("old.dart"),
+        format!("{header}const size = 1;\n"),
+    )?;
+    fs::write(folder.join("new.dart"), header)?;
+    assert_eq!(switched(&repo)?, ["lib/old.dart:2 switch-off"]);
     Ok(())
 }
 
