@@ -209,6 +209,18 @@ fn ignored<'a>(root: &Path, names: &[&'a str]) -> Result<Option<&'a str>, Instal
     Ok(None)
 }
 
+/// One line for each of these files that Git ignores and does not hold, so that no plain commit takes it.
+pub(super) fn never_committed(root: &Path, names: &[&str]) -> Result<Vec<String>, InstallError> {
+    let mut lines = Vec::new();
+    for name in names {
+        if ignored(root, &[name])?.is_some() {
+            let (why, step) = (why_ignored(name), step_for_ignored(name));
+            lines.push(format!("{why}. Next step: {step}"));
+        }
+    }
+    Ok(lines)
+}
+
 fn why_ignored(name: &str) -> String {
     format!("Git ignores {name}, so no other clone would get it")
 }

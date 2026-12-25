@@ -171,6 +171,12 @@ fn apply(root: &Path) -> Result<Outcome, InstallError> {
         Some(pin) => (Some(pin.files), pin.open),
         None => (None, None),
     };
+    let shared = FILES
+        .into_iter()
+        .filter(|name| *name != "AGENTS.override.md");
+    let hidden = pin::never_committed(root, &shared.collect::<Vec<_>>())?;
+    let lines: Vec<String> = open.into_iter().chain(hidden).collect();
+    let open = (!lines.is_empty()).then(|| lines.join(".\n"));
     let from_top = pinned.is_some().then(|| pin::from_top(root)).transpose()?;
     let mut files = Vec::new();
     for name in FILES {

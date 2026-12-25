@@ -1152,7 +1152,7 @@ sh <release>/fetch.sh .he/hard-eng.lock /tmp/hard-eng-first/hard-eng
 /tmp/hard-eng-first/hard-eng install
 ```
 
-Commit what it wrote. With the lock file in place, install also writes:
+Commit what it wrote. When Git ignores `AGENTS.md`, `.claude/settings.json`, `.codex/hooks.json` or `.agents/hooks.json` and does not hold it, install still writes it and names it, because no plain commit takes it. With the lock file in place, install also writes:
 
 - `.he/hard-eng`, a short `sh` script that starts the pinned program with its arguments. `.he/hard-eng check --base <commit>` works in a fresh clone and in each worktree. The program itself lies once for the user account, in `programs/<SHA-256>/hard-eng` of the data folder, so the project keeps no binary and a second start reads no network. The first start fetches it with `.he/fetch.sh`, which install writes too. A wrong archive or a broken lock file starts nothing.
 - The agent hooks and the pre-push hook start this script, so `hard-eng` need not be on the `PATH`. Hooks that named the program on the `PATH` change to it, in their place.
