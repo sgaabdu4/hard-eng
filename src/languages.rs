@@ -2,6 +2,9 @@
 
 mod actions;
 mod before;
+mod deno;
+pub(crate) use deno::is_of_deno;
+mod deno_tests;
 mod python;
 mod python_circles;
 mod python_code;
@@ -141,7 +144,7 @@ struct Kind {
     start: fn(&Run<'_>, &Files, &mut Tools<'_, '_>) -> Result<Told, CheckError>,
 }
 
-const KINDS: [Kind; 7] = [
+const KINDS: [Kind; 8] = [
     Kind {
         job: jobs::PY_FORMAT,
         reach: Reach::File,
@@ -173,6 +176,14 @@ const KINDS: [Kind; 7] = [
         is_wanted: python_whole::is_input,
         known: |_, _| None,
         start: python_whole::judge,
+    },
+    Kind {
+        job: jobs::DENO_TYPES,
+        reach: Reach::Whole,
+        tools: &[deno::TOOL],
+        is_wanted: deno::is_input,
+        known: |_, _| None,
+        start: deno::judge,
     },
     Kind {
         job: jobs::WORKFLOWS,
@@ -579,6 +590,7 @@ fn answer_of(
 pub(crate) fn wanted_tests(loaded: &Loaded) -> Vec<&'static str> {
     let mut wanted = python_tests::wanted(loaded);
     wanted.extend((!matches!(apple::due(loaded), Ok(None))).then_some(jobs::APPLE));
+    wanted.extend(deno_tests::wanted(loaded));
     wanted
 }
 
@@ -590,13 +602,17 @@ pub(crate) fn untested(loaded: &Loaded) -> BTreeSet<String> {
 /// Runs the tests of the languages in this module.
 pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<python_tests::Verified, CheckError> {
     let mut verified = python_tests::Verified::default();
+    if wanted_tests(loaded).is_empty() {
+        return Ok(verified);
+    }
+    let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
     if !python_tests::wanted(loaded).is_empty() {
-        let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
         verified = python_tests::run(loaded, dir, &added)?;
     }
     if let Some(asked) = apple::due(loaded)? {
         verified.jobs.extend(apple::job(asked, dir)?);
     }
+    verified.jobs.extend(deno_tests::run(loaded, dir, &added)?);
     Ok(verified)
 }
 

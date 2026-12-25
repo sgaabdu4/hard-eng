@@ -4403,7 +4403,7 @@ fn base_workflow() -> Value {
                     },
                     {
                         "name": "Install the tools that the tests start",
-                        "run": "for tool in bun agent-browser dart-decimate fallow flutter_skill_lints ruff pyrefly actionlint zizmor shellcheck opengrep semgrep-rules click coverage deptry iniconfig jscpd packaging pluggy pygments pytest requirements-parser vulture; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
+                        "run": "for tool in bun agent-browser dart-decimate fallow flutter_skill_lints ruff pyrefly actionlint zizmor shellcheck opengrep semgrep-rules click coverage deno deptry iniconfig jscpd packaging pluggy pygments pytest requirements-parser vulture; do \"$CARGO_TARGET_DIR/debug/hard-eng\" tools install \"$tool\"; done"
                     },
                     {
                         "name": "Install the fixture's locked packages",

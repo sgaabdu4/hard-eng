@@ -281,6 +281,7 @@ pub(crate) fn unowned(
         .iter()
         .map(|change| change.path.as_str())
         .filter(|path| is_own_source(root, path) && !is_foreign(root, path))
+        .filter(|path| !languages::is_of_deno(root, path))
         .filter(|path| graph::owner(packages.iter(), path).is_none())
         .collect();
     let shown = places("changed", &files)?;

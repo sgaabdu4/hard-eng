@@ -92,6 +92,8 @@ pub struct Scope {
     is_format_only: bool,
     /// Playwright runs these files, so no start of Bun gets them.
     pub(crate) played: BTreeSet<String>,
+    /// Deno runs these files, so no start of Bun gets them.
+    of_deno: BTreeSet<String>,
 }
 
 impl Scope {
@@ -149,6 +151,7 @@ fn is_counted_test(root: &Path, package: &str, file: &str) -> bool {
         && !has_modules_folder(file)
         && !work::has_dot_folder(package, file)
         && !foreign::is_foreign(root, file)
+        && !languages::is_of_deno(root, file)
 }
 
 pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
@@ -158,10 +161,14 @@ pub fn scope(loaded: &work::Loaded) -> Result<Scope, CheckError> {
         stray: BTreeSet::new(),
         is_format_only: false,
         played: BTreeSet::new(),
+        of_deno: BTreeSet::new(),
     };
     if !loaded.has_package {
         return Ok(found);
     }
+    let is_of_deno =
+        |file: &&String| is_test_file(file) && languages::is_of_deno(&loaded.root, file);
+    found.of_deno = loaded.listed.iter().filter(is_of_deno).cloned().collect();
     let played = loaded.played(loaded.listed.iter().filter(|file| is_test_file(file)));
     let played_before = OnceCell::new();
     found.stray = stray(loaded, &played);
@@ -745,7 +752,7 @@ fn moved_by_tests(options: &Options, ledger: &work::RunLedger) -> Summary {
     Summary {
         passed: false,
         lines: vec![
-            "hard-eng verify: a file changed while the tests of Python ran, so nothing is recorded. Next step: let the tests write only into temporary folders, then run hard-eng verify again.".to_owned(),
+            "hard-eng verify: a file changed while the tests ran, so nothing is recorded. Next step: let the tests write only into temporary folders, then run hard-eng verify again.".to_owned(),
             ledger.stopped_line(options),
         ],
     }
@@ -1754,6 +1761,7 @@ fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<Str
     let mut shared: (Vec<String>, BTreeSet<String>) = (Vec::new(), BTreeSet::new());
     let mut plans: Vec<Plan> = Vec::new();
     let mut owners = BTreeSet::new();
+    let left = scope.played.union(&scope.of_deno).cloned().collect();
     for (package, files) in owned {
         owners.insert(package.clone());
         let own_file = format!("{package}/{BUNFIG}");
@@ -1761,7 +1769,7 @@ fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<Str
             plans.push(Plan {
                 folder: package.clone(),
                 paths: vec!["./".to_owned()],
-                left_to_playwright: ignored(&scope.played, package),
+                left_to_playwright: ignored(&left, package),
                 expected: files,
             });
         } else {
@@ -1778,7 +1786,7 @@ fn plan_starts(loaded: &work::Loaded, scope: &Scope) -> (Vec<Plan>, BTreeSet<Str
             Plan {
                 folder: String::new(),
                 paths: shared.0,
-                left_to_playwright: ignored(&scope.played, graph::ONE_PACKAGE),
+                left_to_playwright: ignored(&left, graph::ONE_PACKAGE),
                 expected: shared.1,
             },
         );

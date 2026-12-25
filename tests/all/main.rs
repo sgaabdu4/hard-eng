@@ -64,6 +64,8 @@ mod decide_gitlab;
 mod delicate;
 #[path = "../delivered.rs"]
 mod delivered;
+#[path = "../deno.rs"]
+mod deno;
 #[path = "../deploy_branches.rs"]
 mod deploy_branches;
 #[path = "../deploy_change.rs"]
