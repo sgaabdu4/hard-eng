@@ -2473,10 +2473,7 @@ fn base_types(
     }
     let output = start(None)?;
     let mut text = git::strict_text(&output.stdout, "the compiler's output")?.to_owned();
-    text.push_str(git::strict_text(
-        &output.stderr,
-        "the compiler's summary",
-    )?);
+    text.push_str(git::strict_text(&output.stderr, "the compiler's summary")?);
     let alone = context.dir.join(format!("js-types.base.{}.txt", unique()));
     fs::write(&alone, &text).map_err(io)?;
     let verdict = report::read(&Format::BunCheck, output.status.code(), &alone);

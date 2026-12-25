@@ -10,7 +10,6 @@ const TWO: &str = "export const size: number = \"a\";\nexport const width: numbe
 const NOTE: &str = "js-types: 1 old finding on lines that this change did not add, with the same finding there on the base commit: packages/shared/src/old.ts:";
 const TEXT: &str = "packages/shared/src/text.ts";
 const INVOICE: &str = "packages/app-one/src/invoice.ts";
-const SUMMARY: &str = "packages/consumer/src/summary.ts";
 
 fn commit(repo: &mut Repo) -> Fine {
     git(&repo.root, &["add", "-A"])?;
@@ -38,7 +37,10 @@ fn an_old_error_stops_no_change_in_its_package_also_from_a_stored_result() -> Fi
     for size in [8, 8, 8, 9] {
         repo.append(TEXT, &format!("export const size{size} = {size};\n"))?;
         let (passed, said) = check(&repo)?;
-        assert!(passed && said.contains(&format!("{NOTE}1 TS2322")), "{said}");
+        assert!(
+            passed && said.contains(&format!("{NOTE}1 TS2322")),
+            "{said}"
+        );
         git(&repo.root, &["checkout", "-q", TEXT])?;
     }
     Ok(())
@@ -51,9 +53,18 @@ fn an_old_error_in_the_changed_file_is_old_on_its_own_line_only() -> Fine {
     for (now, passes) in [
         (format!("export const more = 1;\n{TWO}"), true),
         (format!("{TWO}{line}"), false),
-        (TWO.replace("width: number = 2", "width: number = \"a\""), false),
+        (
+            TWO.replace("width: number = 2", "width: number = \"a\""),
+            false,
+        ),
         (TWO.replace("size", "sizes"), false),
-        (TWO.replace("\"a\"", "2").replace("= 2;\nexport const width: number = 2", "= 2;\nexport const width: number = \"a\""), false),
+        (
+            TWO.replace("\"a\"", "2").replace(
+                "= 2;\nexport const width: number = 2",
+                "= 2;\nexport const width: number = \"a\"",
+            ),
+            false,
+        ),
     ] {
         fs::write(repo.root.join(OLD), &now)?;
         let (passed, said) = check(&repo)?;
@@ -69,9 +80,10 @@ fn an_error_that_the_change_causes_in_another_file_stops_it() -> Fine {
     let invoice = fs::read_to_string(repo.root.join(INVOICE))?;
     let other = invoice.replace("amount: number", "amount: string");
     assert_ne!(invoice, other);
-    let link = repo.root.join("packages/consumer/node_modules/@fixture/app-one");
+    let link = repo
+        .root
+        .join("packages/consumer/node_modules/@fixture/app-one");
     let tests = "packages/consumer/src/summary.test.ts:";
-    let _ = SUMMARY;
     for is_whole_path in [false, true] {
         if is_whole_path {
             fs::remove_file(&link)?;
@@ -91,8 +103,65 @@ fn an_error_of_changed_type_settings_stops_the_change() -> Fine {
     commit(&mut repo)?;
     let file = "tsconfig.base.json";
     let settings = fs::read_to_string(repo.root.join(file))?;
-    fs::write(repo.root.join(file), settings.replace("\"types\": [\"bun\"]", "\"types\": []"))?;
+    fs::write(
+        repo.root.join(file),
+        settings.replace("\"types\": [\"bun\"]", "\"types\": []"),
+    )?;
     let (passed, said) = check(&repo)?;
     assert!(!passed && said.contains(&format!("{OLD}:1")), "{said}");
+    Ok(())
+}
+
+/// The base commit gets the packages of its own lock file.
+#[test]
+fn an_old_error_stays_old_when_the_change_touches_a_package_file() -> Fine {
+    let repo = project("types-packages")?;
+    let file = "packages/app-one/package.json";
+    let other = |text: String| text.replace("\"version\": \"1.0.0\"", "\"version\": \"1.0.1\"");
+    let before = fs::read_to_string(repo.root.join(file))?;
+    repo.edit(file, other)?;
+    assert_ne!(before, fs::read_to_string(repo.root.join(file))?);
+    repo.append(TEXT, "export const size = 8;\n")?;
+    let (_, said) = check(&repo)?;
+    assert!(said.contains(&format!("{NOTE}1 TS2322")), "{said}");
+    Ok(())
+}
+
+#[test]
+fn an_old_error_of_a_file_that_the_change_brings_into_the_format_is_old() -> Fine {
+    let mut repo = project("types-reformat")?;
+    let wide = "\n\nexport const size: number  =  \"a\"\nexport const width: number  =  2\n";
+    fs::write(repo.root.join(OLD), wide)?;
+    commit(&mut repo)?;
+    fs::write(repo.root.join(OLD), TWO)?;
+    let (passed, said) = check(&repo)?;
+    assert!(
+        passed && said.contains(&format!("{NOTE}1 TS2322")),
+        "{said}"
+    );
+    Ok(())
+}
+
+/// Git ignores the file, so the checkout of the base commit gets the one of now.
+#[test]
+fn an_error_that_the_change_brings_beside_a_written_file_stops_it() -> Fine {
+    let mut repo = project("types-written")?;
+    fs::write(repo.root.join(".gitignore"), "node_modules\nmade.ts\n")?;
+    let made = "packages/shared/src/made.ts";
+    fs::write(repo.root.join(made), "export const made: number = 1;\n")?;
+    let user = "packages/shared/src/user.ts";
+    let old = "import { made } from \"./made\";\nexport const text: string = made;\n";
+    fs::write(repo.root.join(user), old)?;
+    commit(&mut repo)?;
+    repo.append(TEXT, "export const size = 8;\n")?;
+    let (passed, said) = check(&repo)?;
+    assert!(
+        passed && said.contains("js-types: 2 old findings"),
+        "{said}"
+    );
+    repo.append(user, "export const more: string = made;\n")?;
+    let (passed, said) = check(&repo)?;
+    let is_right = said.contains(&format!("{user}:3")) && said.contains("js-types: 2 old findings");
+    assert!(!passed && is_right, "{said}");
     Ok(())
 }

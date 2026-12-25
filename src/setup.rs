@@ -155,7 +155,7 @@ fn judged(
     };
     if !left.is_empty() {
         lines.push(format!(
-            "{} of js-types {} left. Each one stops the first change in its package, so repair them first:",
+            "{} of js-types {} left. Each one stops the request that brings new type settings, so repair them first:",
             counted(left.len(), "finding"),
             if left.len() == 1 { "is" } else { "are" }
         ));

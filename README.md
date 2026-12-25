@@ -370,7 +370,7 @@ A reformat of old code is no change of it. So the commit of `setup` passes `chec
 - A job that finds something in a changed JavaScript or TypeScript file asks for the base text of that file as the pinned `bun fmt` writes it, with the arguments of `js-format`. When the file is closer to this text than to the base text, it holds the format. A line of it then counts as added only when it also differs from the formatted base. Of lines with one text, as many count as the comparison with the formatted base has.
 - This holds for `changed-lines-covered`, `switch-offs-added`, `own-rules` and `secrets`. `own-rules` also takes the findings of the formatted base as old. `secrets` reads the files one more time when it has a finding in such a file.
 - `js-lint` judges whole files. A file whose bytes are those of its formatted base has no change of its own, so its findings are left out, and `check` says `js-lint: <count> with no change but the format, <count> left out`. With one other change the lint judges the whole file.
-- `js-types` judges a package, and each of its findings stays.
+- `js-types` judges a package whole. When it finds an error, it compiles the base commit too, with the base text in the standard format, and an error that stood on the same line stops nothing.
 - A run with no such finding starts no format tool for this. A run with one starts it for the files that a job asks about, and for each file one time.
 
 ## Python, shell scripts, workflow files and risky code in check

@@ -74,7 +74,11 @@ pub(crate) fn leave_old(
     let mut end = OLD.to_owned();
     for at in old.iter().filter_map(|number| places.get(*number)) {
         let (line, rule) = (at.line.unwrap_or_default(), at.rule.as_deref());
-        end.push_str(&format!("{}:{line} {}\n", at.file, rule.unwrap_or_default()));
+        end.push_str(&format!(
+            "{}:{line} {}\n",
+            at.file,
+            rule.unwrap_or_default()
+        ));
     }
     Ok(Some(end))
 }
