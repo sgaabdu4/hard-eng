@@ -187,11 +187,25 @@ impl Project {
         Ok(pull)
     }
 
+    /// A criteria file of the pull request, with a row that asks for no run.
+    fn plan(&self, number: u64) -> Tested {
+        let proof = json!({"kind": "rule", "rule": "hot-path-regex-in-function"});
+        let plan = json!({
+            "schema_version": 1, "outcome": "The sum is right", "scope": "sum", "undo": "revert",
+            "criteria": [{"id": "sum", "text": "No call compiles a pattern again", "proof": proof}],
+        });
+        let file = format!("features/pull-{number}/criteria.json");
+        self.write(&[(&file, &plan.to_string())])
+    }
+
     /// A judged pull request with no review.
     fn unread(&self, number: u64, files: Files) -> Result<Pull, Box<dyn Error>> {
         let base = &self.base;
         let root = &self.root;
         git(root, &["checkout", "-q", "--detach", base])?;
+        if !files.is_empty() {
+            self.plan(number)?;
+        }
         let head = self.commit(files)?;
         let listed = program()?
             .args(["jobs", "--base", base])
