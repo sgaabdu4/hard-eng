@@ -3,8 +3,8 @@
 `<commit>` is the base: `origin/<base branch>`. Exit 0 is a pass; a job named as owed or not judged did not pass.
 
 While you work:
-- `hard-eng check --base <commit>`: at turn end: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell. JavaScript, TypeScript, Python, Dart, but no packages of Python and Dart. Design: screens in hard-eng.json. A workspace needs installed packages and a tsconfig.json in each TypeScript package reached.
-- `hard-eng verify --base <commit>`: runs the tests that the change reaches (JavaScript, TypeScript, Python, Dart); names untested changed lines and what it cannot run. A workspace needs installed packages.
+- `hard-eng check --base <commit>`: at turn end: format, lint, types, switch-offs, rules, secrets, packages, dead code, design, workflows, shell. JavaScript, TypeScript, Deno, Python, Dart, but no packages of Python and Dart. Design: screens in hard-eng.json. A workspace needs installed packages and a tsconfig.json in each TypeScript package reached.
+- `hard-eng verify --base <commit>`: runs the tests that the change reaches (JavaScript, TypeScript, Deno, Python, Dart); names untested changed lines and what it cannot run. A workspace needs installed packages.
 - `hard-eng faults --base <commit>`: in a workspace: plants small faults in changed JavaScript and TypeScript lines, names each that no test notices.
 - `hard-eng format --base <commit>`: formats the changed JavaScript, TypeScript, Python and Dart files.
 - `hard-eng plan --base <commit> --file <criteria> --moment <moment>`: judges the criteria file; `plan` its form, `verify` its tests.

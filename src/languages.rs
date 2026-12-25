@@ -2,6 +2,9 @@
 
 mod actions;
 mod before;
+mod deno;
+pub(crate) use deno::is_of_deno;
+mod deno_tests;
 mod python;
 mod python_circles;
 mod python_code;
@@ -140,7 +143,7 @@ struct Kind {
     start: fn(&Run<'_>, &Files, &mut Tools<'_, '_>) -> Result<Told, CheckError>,
 }
 
-const KINDS: [Kind; 7] = [
+const KINDS: [Kind; 8] = [
     Kind {
         job: jobs::PY_FORMAT,
         reach: Reach::File,
@@ -172,6 +175,14 @@ const KINDS: [Kind; 7] = [
         is_wanted: python_whole::is_input,
         known: |_, _| None,
         start: python_whole::judge,
+    },
+    Kind {
+        job: jobs::DENO_TYPES,
+        reach: Reach::Whole,
+        tools: &[deno::TOOL],
+        is_wanted: deno::is_input,
+        known: |_, _| None,
+        start: deno::judge,
     },
     Kind {
         job: jobs::WORKFLOWS,
@@ -576,7 +587,9 @@ fn answer_of(
 
 /// The jobs of `verify` that this change needs.
 pub(crate) fn wanted_tests(loaded: &Loaded) -> Vec<&'static str> {
-    python_tests::wanted(loaded)
+    let mut wanted = python_tests::wanted(loaded);
+    wanted.extend(deno_tests::wanted(loaded));
+    wanted
 }
 
 /// The changed Python files that no job of `verify` reads.
@@ -590,7 +603,9 @@ pub(crate) fn verify(loaded: &Loaded, dir: &Path) -> Result<python_tests::Verifi
         return Ok(python_tests::Verified::default());
     }
     let added = git::added_lines(&loaded.root, &loaded.base, &loaded.changes)?;
-    python_tests::run(loaded, dir, &added)
+    let mut verified = python_tests::run(loaded, dir, &added)?;
+    verified.jobs.extend(deno_tests::run(loaded, dir, &added)?);
+    Ok(verified)
 }
 
 /// `hard-eng format` repairs a finding of this job.

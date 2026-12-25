@@ -356,6 +356,7 @@ fn coverage_sources(
     for change in &loaded.changes {
         let path = &change.path;
         let is_foreign = crate::foreign::is_foreign(&loaded.root, path);
+        let is_foreign = is_foreign || crate::languages::is_of_deno(&loaded.root, path);
         if change.deleted || is_foreign || !crate::covered::counted(&packages, path) {
             continue;
         }

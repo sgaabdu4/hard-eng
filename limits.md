@@ -913,6 +913,10 @@ An option of the rule leaves out correct code where it can. These findings are l
 - `py-whole` knows a name only as a word. A function with the name of another one that is used counts as used, and one that is reached only by a name put together at run time, such as `getattr(self, f"_run_{kind}")`, counts as unused.
 - `py-whole` judges no list of packages in `setup.py` or `setup.cfg`. A test that uses a package needs no entry for it in the list, because deptry leaves the folder `tests` out.
 - `py-whole` finds no circle that goes through an `__init__.py`.
+- `deno-types` sees a change of a file that Deno imports from outside its folder only when the change also touches a file that Deno runs. The next change there tells the fault.
+- A package from a private index needs the sign-in of the machine. `deno-types` and `deno-test` do not pass a token from the environment on.
+- A test of Deno with another name, such as `pay-test.ts`, is not run, as `deno test` does not find it.
+- `deno-test` has no stored result yet, so each `verify` runs the tests of a reached folder again.
 - `py-whole` needs about 5 seconds for a project of 450 Python files and about 1 second for one of 45, measured on 4 cores.
 - `py-types` starts for a changed `requirements.txt`, but not for a change that only touches a list with another name, such as `requirements/prod.txt`.
 - A change that only moves a submodule to another commit starts no `py-types`. With a changed Python file beside it, the job reads the new commit.
