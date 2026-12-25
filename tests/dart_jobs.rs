@@ -1511,3 +1511,100 @@ fn a_test_with_a_package_that_can_start_a_program_or_read_a_file_always_starts()
     assert!(words.trim_end().ends_with(four), "{words}");
     Ok(())
 }
+
+const LOOSE: &str = "int first(int a, int b) { return a + b; }\n\nString never(String name,\n    int count) {\n  if (count > 1) { return name; }\n      return \"x$name\";\n}\n";
+const TIDY: &str = "int first(int a, int b) {\n  return b + a;\n}\n\nString never(String name, int count) {\n  if (count > 1) {\n    return name;\n  }\n  return \"x$name\";\n}\n";
+
+#[test]
+fn a_dart_line_that_only_the_format_moved_owes_no_test_and_a_changed_one_does() -> Fine {
+    let base = [APP, &[("lib/old.dart", LOOSE)]].concat();
+    let project = Project::new("dart-jobs-moved", &base, &[("lib/old.dart", TIDY)])?;
+    let lcov = "SF:lib/old.dart\nDA:1,1\nDA:2,1\nDA:5,0\nDA:6,0\nDA:7,0\nDA:9,0\nend_of_record\n";
+    project.tests("project", "test/a_test.dart", true, lcov)?;
+    project.run("verify", 0)?;
+    for (from, to) in [
+        ("\"x$name\"", "\"x $name\""),
+        ("\"x$name", "\" x$name"),
+        ("count > 1", "count > 2"),
+    ] {
+        write(&project.root, "lib/old.dart", &TIDY.replace(from, to))?;
+        let said = project.run("verify", 1)?;
+        assert!(
+            said.contains("no test reaches this line (dart-lines-covered)"),
+            "{to}: {said}"
+        );
+    }
+    Ok(())
+}
+
+const USER: &str = "int age = 3;\n\nint older(int by) {\n  return age + by;\n}\n\nint younger(int by) => age - by;\n";
+const HOME: &str =
+    "import 'package:own/user.dart';\n\nString home() {\n  return 'Hello ${older(1)}';\n}\n";
+
+fn untested(name: &str) -> Result<Project, Box<dyn Error>> {
+    let more = [("lib/user.dart", USER), ("lib/home.dart", HOME)];
+    let project = Project::new(name, &[APP, &more].concat(), &[])?;
+    let lcov = "SF:lib/user.dart\nDA:3,1\nDA:4,1\nDA:7,1\nend_of_record\nSF:lib/person.dart\nDA:3,1\nDA:4,1\nDA:7,1\nend_of_record\n";
+    project.tests("project", "test/a_test.dart", true, lcov)?;
+    Ok(project)
+}
+
+#[test]
+fn an_untested_dart_file_owes_nothing_for_directives_comments_annotations_and_renames() -> Fine {
+    let project = untested("dart-jobs-quiet")?;
+    let root = &project.root;
+    let home = |from: &str, to: &str| write(root, "lib/home.dart", &HOME.replace(from, to));
+    for (from, to) in [
+        (
+            "\nString",
+            "\n/// The greeting.\n@pragma('vm:entry-point')\nString",
+        ),
+        (
+            "\n\nString",
+            "\nimport 'dart:math';\nexport 'user.dart';\n\nString",
+        ),
+    ] {
+        home(from, to)?;
+        project.run("verify", 0)?;
+    }
+    let part = "part of 'user.dart';\n\n/* A greeting. */\n";
+    write(root, "lib/piece.dart", part)?;
+    home("\n\nString", "\npart 'piece.dart';\n\nString")?;
+    write(root, "lib/named.dart", "library;\n\nexport 'user.dart';\n")?;
+    project.run("verify", 0)?;
+    fs::remove_file(root.join("lib/piece.dart"))?;
+    fs::remove_file(root.join("lib/named.dart"))?;
+    home("", "")?;
+    fs::rename(root.join("lib/home.dart"), root.join("lib/start.dart"))?;
+    project.run("verify", 0)?;
+    fs::rename(root.join("lib/start.dart"), root.join("lib/home.dart"))?;
+    fs::remove_file(root.join("lib/user.dart"))?;
+    write(root, "lib/person.dart", &USER.replace("older", "aged"))?;
+    let moved = HOME.replace("user.dart", "person.dart");
+    write(root, "lib/home.dart", &moved.replace("older", "aged"))?;
+    project.run("verify", 0)?;
+    Ok(())
+}
+
+#[test]
+fn an_untested_dart_file_owes_a_test_for_a_changed_value_or_another_call() -> Fine {
+    let project = untested("dart-jobs-real")?;
+    let root = &project.root;
+    for (from, to) in [
+        ("Hello", "Hello "),
+        ("older(1)", "older(2)"),
+        ("older(1)", "younger(1)"),
+        ("older(1)", "-older(1)"),
+        ("older(1)", "other(1)"),
+    ] {
+        write(root, "lib/home.dart", &HOME.replace(from, to))?;
+        let said = project.run("verify", 1)?;
+        assert!(said.contains("lib/home.dart"), "{to}: {said}");
+    }
+    write(root, "lib/home.dart", &HOME.replace("older", "younger"))?;
+    let gone = USER.replace("int older(int by) {\n  return age + by;\n}\n\n", "");
+    write(root, "lib/user.dart", &gone)?;
+    let said = project.run("verify", 1)?;
+    assert!(said.contains("lib/home.dart"), "a swap: {said}");
+    Ok(())
+}
