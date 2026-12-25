@@ -1849,8 +1849,8 @@ fn a_test_table_key_outside_the_supported_ones_is_refused_by_name() -> Result<()
         ("test.rerunEach = 2\n", "rerunEach"),
         ("test = { rerunEach = 2 }\n", "rerunEach"),
         (
-            "[test]\npreload = [\"./setup.ts\"]\nroot = \"src\"\n",
-            "key root",
+            "[test]\npreload = [\"./setup.ts\"]\nunknown = \"src\"\n",
+            "key unknown",
         ),
         ("test = 1\n", "not a table"),
         ("[test]\npreload = [\"./a.ts\"\n", "cannot be checked"),
