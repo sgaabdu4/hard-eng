@@ -231,30 +231,34 @@ fn a_script_that_is_older_than_the_build_or_stands_alone_keeps_the_worktree() ->
     let (world, trees) = world(
         "tidy-safe-scripts",
         &["package.json"],
-        &["older", "alone", "made"],
+        &["older", "alone", "made", "typed"],
     )?;
-    let [older, alone, made] = &trees[..] else {
-        return Err("not three worktrees".into());
+    let [older, alone, made, typed] = &trees[..] else {
+        return Err("not four worktrees".into());
     };
     made_at(older, "build/deploy.sh", 7_200)?;
     made_at(older, "build/app/out.o", 60)?;
     made_at(alone, "dist/webpack.config.js", 0)?;
     made_at(alone, "dist/tools/run.py", 0)?;
-    // A source map or a type file beside a script is the mark of the tool that wrote it.
+    // A source map is a file of the build, so a script of the same age is not older than it.
     made_at(made, "dist/app.js", 7_200)?;
     made_at(made, "dist/app.js.map", 7_200)?;
-    made_at(made, "dist/lib.mjs", 7_200)?;
-    made_at(made, "dist/lib.d.ts", 7_200)?;
-    made_at(made, "dist/only.d.ts", 7_200)?;
     // Written by the same build.
     made_at(made, "build/first.sh", 62)?;
     made_at(made, "build/out.o", 60)?;
     made_at(made, "build/last.cjs", 0)?;
+    made_at(alone, "dist/x.py", 0)?;
+    made_at(alone, "dist/y.py", 0)?;
+    // A type file, and the script beside it, are of the tool that wrote them.
+    made_at(typed, "dist/lib.js", 0)?;
+    made_at(typed, "dist/lib.d.ts", 0)?;
     let out = world.tidy()?;
     out.kept(older, "build/deploy.sh")?;
     out.kept(alone, "dist/tools/run.py")?;
     out.kept(alone, "dist/webpack.config.js")?;
+    assert!(!out.out.contains("dist/y.py"), "{}", out.all);
     out.gone(made)?;
+    out.gone(typed)?;
     Ok(())
 }
 

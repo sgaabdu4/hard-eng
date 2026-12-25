@@ -26,7 +26,6 @@ const DATA: [&str; 17] = [
 ];
 const MORE_DATA: [&str; 3] = ["realm", "safetensors", "symbols"];
 const SCRIPTS: [&str; 6] = ["cjs", "js", "mjs", "py", "sh", "ts"];
-const TYPES: [&str; 3] = ["d.cts", "d.mts", "d.ts"];
 /// The files of one build are written close together.
 const ONE_BUILD: Duration = Duration::from_secs(10);
 
@@ -120,18 +119,10 @@ fn is_script(path: &Path) -> bool {
     SCRIPTS.iter().any(|one| end == one.as_bytes())
 }
 
-/// A tool writes a type file, or a source map or a type file beside its script.
+/// A type file, and a script with one beside it, are written by a tool.
 fn is_built(path: &Path) -> bool {
     let name = path.file_name().map(lower).unwrap_or_default();
-    if TYPES
-        .iter()
-        .any(|end| name.ends_with(format!(".{end}").as_bytes()))
-    {
-        return true;
-    }
-    let mut map = path.as_os_str().to_owned();
-    map.push(".map");
-    Path::new(&map).is_file() || TYPES.iter().any(|end| path.with_extension(end).is_file())
+    name.ends_with(b".d.ts") || path.with_extension("d.ts").is_file()
 }
 
 #[derive(Default)]

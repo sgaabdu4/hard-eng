@@ -910,7 +910,7 @@ What counts as made again:
 - A file in a folder that a tool fills, such as `node_modules`, `.venv`, `.next`, `__pycache__`, `build`, `dist`, `target` or `coverage`. Such a name does not count for a folder that holds tracked files other than `.gitkeep`, `.keep` or `.gitignore`.
 - `build`, `dist`, `target`, `coverage`, `.cache`, `Pods`, `DerivedData` and `test-results` count only with a file of their tool beside them, such as `package.json`, `Cargo.toml`, `pubspec.yaml`, `build.gradle` or `Podfile`.
 - Even in such a folder, a file that can be a person's keeps the worktree: a key or key store, a database, `.env`, `.env.*` or `*.env` (not `.env.example`), a notebook, a model, a dump or `.bak`, `.dSYM` and `.symbols`, a `.mp4` or `.mov` that is not below `test-results` or `playwright-report`, and a file in an `uploads` folder of `.next`. In `node_modules`, `.venv`, `Pods`, `.dart_tool` and `.gradle` only the top of the folder is asked, because packages bring such files.
-- In `build` and `dist`, a script (`.sh`, `.py`, `.js`, `.ts`, `.mjs`, `.cjs`) keeps the worktree when it is older than each file that the build wrote, or when the folder holds no such file. A script with its source map or type file beside it is one that the build wrote.
+- In `build` and `dist`, a script (`.sh`, `.py`, `.js`, `.ts`, `.mjs`, `.cjs`) keeps the worktree when it is older than each file that the build wrote, or when the folder holds no such file. A type file `.d.ts`, and a script with one beside it, are of the build.
 
 A worktree on another long branch, such as `develop` after it was merged into the base, goes too, with its local branch. `origin` keeps what was pushed, and `git worktree lock` keeps the worktree.
 
