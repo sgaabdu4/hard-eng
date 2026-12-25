@@ -1250,12 +1250,18 @@ const NAMES: &str = "<h2 style='left:16px;top:14px;width:113px;height:28px;font-
 fn the_unseen_names_of_a_page_on_a_canvas_have_no_size_or_width() -> Fine {
     let field = "<input aria-label='Order number' style='left:16px;top:220px;width:358px;height:48px;font-size:13px'>";
     let good = canvas_with_names(&format!("{NAMES}{field}"));
+    let back = "<flt-semantics role=button tabindex=0 style='left:300px;top:80px;width:48px;height:48px;overflow:hidden'>Back</flt-semantics>";
+    let one = canvas_with_names(&format!("{NAMES}{back}"));
+    assert_clean(&["390"], &[("/orders/7", &one)])?;
     let outcome = compared(&["390"], &[("/orders", &good)])?;
     assert_eq!(outcome.new_lines(), Vec::<String>::new());
     assert_eq!(
         outcome.told_lines(),
         ["contrast not checked for 3 texts at /orders at 390 px"]
     );
+    // On any other page a part that a filter makes clear can still make the page scroll sideways.
+    let wide = "<p>Your orders</p><div style='filter:opacity(0);width:900px;height:40px'></div>";
+    assert_planted(&["390"], &[("/wide", wide, "px too wide")])?;
     // What a screen reader and a finger meet is still judged.
     let bare = "<input style='left:16px;top:220px;width:358px;height:48px'>";
     let small = "<flt-semantics role=button tabindex=0 aria-label=Edit style='left:200px;top:80px;width:12px;height:12px'></flt-semantics><flt-semantics role=button tabindex=0 aria-label=Add style='left:212px;top:80px;width:12px;height:12px'></flt-semantics>";
