@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
 pub(crate) const LAYOUT_SCRIPT: &str = include_str!("screen_layout.js");
+/// More measures of the same page, named inside the layout script.
+pub(crate) const BOXES_SCRIPT: &str = include_str!("screen_boxes.js");
 
 /// A measure of the standing page. The amount of each is larger when the fault is worse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -49,6 +51,14 @@ pub enum Rule {
     FoldHeader,
     TwoWindows,
     LowAction,
+    NestedScroll,
+    LostEnd,
+    LostText,
+    NoCue,
+    Touching,
+    SmallText,
+    WrappedLabel,
+    LateMedia,
     /// Neither the audit nor the page script can tell the contrast of the text.
     ContrastUnchecked,
     BarMoved,
@@ -165,6 +175,25 @@ pub(crate) fn text(rule: Rule, element: &str, amount: u32) -> String {
         Rule::ControlCut => {
             format!("{element} is cut off by a box that does not scroll, by {amount} px")
         }
+        Rule::NestedScroll => format!(
+            "{element} scrolls inside a box that scrolls the same way, and is {amount} px long there"
+        ),
+        Rule::LostEnd => {
+            format!("the last {amount} px of {element} can never be scrolled into view")
+        }
+        Rule::LostText if element == "screen" => {
+            format!("the page does not scroll, and {amount} px of its text are below the window")
+        }
+        Rule::LostText => format!("{element} cuts off {amount} px of its text and does not scroll"),
+        Rule::NoCue => format!(
+            "{element} opens something and looks like plain text, as do {amount} rows of its list"
+        ),
+        Rule::Touching => format!("{element} touches the drawn block above it"),
+        Rule::SmallText => format!("{element} has text of {} px, less than the least size, 11 px", 11_u32.saturating_sub(amount)),
+        Rule::WrappedLabel => format!("{element} is a button whose words break into {amount} lines"),
+        Rule::LateMedia => format!(
+            "{element} has no size of its own, so what stands around it moves by up to {amount} px when it comes"
+        ),
         Rule::ContrastUnchecked => format!("contrast not checked for {element}"),
         Rule::BarMoved => format!("{element} moves by {amount} px when the view changes"),
         Rule::WidthJump => "the page changes its width when the view changes, because one view has a scroll bar and the other has none; set scrollbar-gutter: stable on the root element".to_owned(),
