@@ -377,7 +377,7 @@ fn what_the_project_wrote_into_a_piece_of_the_older_version_stays_and_is_named()
         "{rules}"
     );
     for word in [
-        ".github/workflows/hard-eng.yml: this project wrote into it: `sh deploy.sh`",
+        ".github/workflows/hard-eng.yml: it differs from the older version, first at `sh deploy.sh`",
         "first `- Never call the bank.`",
         "- app: ./run.sh",
         "- app: deno task y",
@@ -388,11 +388,95 @@ fn what_the_project_wrote_into_a_piece_of_the_older_version_stays_and_is_named()
     Ok(())
 }
 
+/// A step is not the only thing that a project adds to a workflow of the older version.
+#[test]
+fn a_workflow_of_the_older_version_with_an_own_setting_stays_and_is_named() -> Fine {
+    let root = old_project("own-settings")?;
+    let job = |more: &str| PR_TEXT.replace("    steps:", &format!("{more}    steps:"));
+    let step = |more: &str| format!("{PR_TEXT}        {more}\n");
+    let on = |more: &str| PR_TEXT.replace("on: pull_request", more);
+    let stays = [
+        (
+            "env",
+            job("    env:\n      DATABASE_URL: db\n"),
+            "DATABASE_URL: db",
+        ),
+        (
+            "with",
+            step("with:\n          lfs: true"),
+            "steps.with.lfs: true",
+        ),
+        (
+            "on",
+            on("on:\n  schedule:\n    - cron: 0 1 * * *"),
+            "on.schedule.cron: 0 1 * * *",
+        ),
+        (
+            "services",
+            job("    services:\n      db:\n        image: postgres:17\n"),
+            "services.db.image: postgres:17",
+        ),
+    ];
+    // The older version wrote these two for each project.
+    let goes = [
+        ("tools", job("    env:\n      EXTRA_SDK_TOOLS: dart@3\n")),
+        ("branches", on("on:\n  push:\n    branches: [trunk]")),
+    ];
+    let place = |name: &str| format!(".github/workflows/{name}.yml");
+    let all = stays.iter().map(|(name, text, _)| (name, text));
+    for (name, text) in all.chain(goes.iter().map(|(name, text)| (name, text))) {
+        write(&root, &place(name), text)?;
+    }
+    commit(&root, "Own settings")?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    for (name, text, first) in &stays {
+        let left = fs::read_to_string(root.join(place(name)));
+        assert_eq!(left.ok().as_ref(), Some(text), "{name}: {told}");
+        assert!(told.contains(first), "{first} in: {told}");
+    }
+    for (name, _) in &goes {
+        assert!(!root.join(place(name)).exists(), "{name}: {told}");
+    }
+    Ok(())
+}
+
+/// The older version is back then, so its launcher stands where the own hook was.
+#[test]
+fn the_step_for_an_own_push_hook_names_the_file_that_holds_it() -> Fine {
+    let root = old_project("own-push")?;
+    let own = root.join(".git/hooks/pre-push.project");
+    fs::write(&own, "#!/bin/sh\ntrue\n")?;
+    fs::set_permissions(&own, fs::Permissions::from_mode(0o755))?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(1), "{told}");
+    let (_, step) = told
+        .split_once("the second line of .git/hooks/pre-push.project:\n")
+        .ok_or_else(|| told.clone())?;
+    let line = step.lines().next().unwrap_or_default();
+    let with_line = format!("#!/bin/sh\n{line}\ntrue\n");
+    fs::write(&own, &with_line)?;
+    let out = install(&root, &["--replace-old"])?;
+    let told = said(&out)?;
+    assert_eq!(out.status.code(), Some(0), "{told}");
+    let push = fs::read_to_string(root.join(".git/hooks/pre-push"))?;
+    assert_eq!(push, with_line, "{told}");
+    assert!(!own.exists(), "{told}");
+    Ok(())
+}
+
 #[test]
 fn the_older_version_is_back_when_this_one_cannot_be_installed() -> Fine {
     let root = old_project("way-back")?;
     write(&root, "CLAUDE.md", "My own rules.\n")?;
+    write(&root, ".gitignore", "/.claude/settings.json\n")?;
+    git(&root, &["rm", "-q", "--cached", ".claude/settings.json"])?;
     commit(&root, "Own rules")?;
+    // Git is told to look away from this file, so its open work is seen by nobody.
+    git(&root, &["update-index", "--assume-unchanged", "README.md"])?;
+    write(&root, "README.md", "Half a text\n")?;
     let hooks = || -> Result<Vec<(PathBuf, String)>, Box<dyn Error>> {
         let mut all = Vec::new();
         for entry in fs::read_dir(root.join(".git/hooks"))? {
@@ -413,6 +497,12 @@ fn the_older_version_is_back_when_this_one_cannot_be_installed() -> Fine {
     );
     assert_eq!(git(&root, &["status", "--porcelain"])?, "", "{told}");
     assert_eq!(hooks()?, before);
+    for (name, text) in [
+        ("README.md", "Half a text\n"),
+        (".claude/settings.json", SETTINGS),
+    ] {
+        assert_eq!(fs::read_to_string(root.join(name))?, text, "{name}");
+    }
     Ok(())
 }
 
