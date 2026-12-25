@@ -221,6 +221,11 @@ fn a_file_that_is_not_there_or_has_no_resolved_packages_is_refused_by_name() -> 
 #[test]
 fn an_include_that_a_package_cannot_resolve_stops_only_a_project_with_its_own_format() -> Fine {
     let root = scratch("dart-format-include")?;
+    let made = hard_eng::work::tool_command(Path::new("git"), &root)
+        .args(["init", "-q"])
+        .arg(&root)
+        .status()?;
+    assert!(made.success());
     let list = r#"{"configVersion":2,"packages":[{"name":"top","rootUri":"../","packageUri":"lib/"},{"name":"kit","rootUri":"../kit","packageUri":"lib/"}]}"#;
     write(&root, "pubspec.yaml", "name: top\n")?;
     write(&root, ".dart_tool/package_config.json", list)?;

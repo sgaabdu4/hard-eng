@@ -1305,6 +1305,7 @@ fn the_error_view_is_judged_after_the_last_try_and_a_missing_one_is_told() -> Fi
             "setTimeout(ask",
             "{d.textContent='trying again';setTimeout(ask",
         )
+        .replace("1000", "3000")
         .replace(";else", "}else");
     let state = "const r=new XMLHttpRequest();r.open('GET','/a.txt');r.onreadystatechange=()=>{if(r.readyState===4)r.status===0?fail():d.textContent='full'};r.send()";
     let never = "fetch('/a.txt').then(()=>{d.textContent='full'},()=>{})";

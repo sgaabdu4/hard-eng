@@ -741,7 +741,7 @@ fn git_probe(repo: &ws::Repo, action: &str) -> Result<String, Box<dyn Error>> {
         &format!(
             r#"echo "$*" >> "$0.log"
 case " $* " in
-  *" ls-tree "*) if test -e "$0.settings"; then cp "$0.settings" bunfig.toml; fi ;;
+  *" ls-tree "*) if test -e "$0.settings" && ! cmp -s "$0.settings" bunfig.toml; then cp "$0.settings" bunfig.toml; fi ;;
   *" add -A "*) if test -e "$0.add"; then {action}; else touch "$0.add"; fi ;;
 esac
 exec '{}' "$@""#,
