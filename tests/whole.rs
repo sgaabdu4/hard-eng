@@ -333,6 +333,7 @@ fn a_file_that_no_job_reads_or_that_a_job_leaves_out_is_named_and_counted() -> F
         "not judged: 1 file with no types job, a setting that a tool reads: packages/shared/vite.config.ts",
         "not judged: 1 file with no analyzer, no Dart package owns it: tools/a.dart",
         "not judged: 1 file with no format, written by a tool or marked: packages/shared/src/brand.ts",
+        "not judged: 1 file with no lint, written by a tool: packages/shared/src/brand.ts",
     ] {
         assert!(told.has(note), "{note}: {}", told.said);
     }
