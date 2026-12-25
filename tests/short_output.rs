@@ -103,6 +103,12 @@ fn each_own_rule_has_words_that_fit_on_a_line() -> Fine {
     let ids = hard_eng::rules::Engine::embedded()?.ids();
     assert!(ids.len() > 30);
     for id in ids.iter().map(String::as_str).chain([
+        "doc-link",
+        "doc-not-named",
+        "doc-removed-name",
+        "skill-form",
+        "ui-faint-text",
+        "ui-font-family",
         "switch-off",
         "unread-file",
         "unread-syntax",

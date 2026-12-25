@@ -717,7 +717,7 @@ fn a_command_resolves_only_the_tools_it_starts() -> Result<(), Box<dyn Error>> {
     )?;
     assert!(out.status.success(), "{}", text(&out.stderr));
 
-    fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+    fs::write(repo.root.join("SUPPORT.md"), "words, not code\n")?;
     let data = data::data_with("check-lazy-data", &["bun"])?;
     let out = repo.run_with_env(
         "check",
@@ -2836,6 +2836,51 @@ fn a_failing_or_fixme_form_and_a_no_check_comment_in_any_letter_case_switch_off(
         .map(|line| format!("packages/shared/src/forms.test.ts:{line} switch-off"))
         .collect();
     wanted.push("packages/shared/src/loud.ts:1 switch-off".to_owned());
+    wanted.sort();
+    assert_eq!(switched(&repo)?, wanted);
+    Ok(())
+}
+
+#[test]
+fn failing_counts_only_on_a_chain_that_starts_at_a_test_function() -> Result<(), Box<dyn Error>> {
+    let repo = ready("check-failing-chain")?;
+    let folder = repo.root.join("packages/shared/src");
+    let product = [
+        "import { expect, test } from \"bun:test\";",
+        "import { report, tally } from \"./tally\";",
+        "const summary = tally();",
+        "test(\"a\", () => {",
+        "  expect(tally().failing).toBe(2);",
+        "  expect(summary.failing).toBe(2);",
+        "  expect(report.runs.failing[\"x\"]).toBe(1);",
+        "  expect(report[\"failing\"]).toBe(1);",
+        "  const { failing } = summary;",
+        "  report?.failing(failing);",
+        "});",
+        "// a comment about test.failing",
+    ];
+    fs::write(folder.join("product.test.ts"), product.join("\n") + "\n")?;
+    let runner = [
+        "import { test as check } from \"bun:test\";",
+        "import * as runner from \"vitest\";",
+        "import { scenario } from \"./fixtures\";",
+        "const known = check;",
+        "const mine = known.extend({});",
+        "const { it: single } = require(\"node:test\");",
+        "check.failing(\"a\", f);",
+        "known.failing(\"b\", f);",
+        "mine.concurrent.failing(\"c\", f);",
+        "runner.test.failing(\"d\", f);",
+        "scenario.failing(\"e\", f);",
+        "single[\"failing\"](\"f\", f);",
+        "const { failing: turned } = mine;",
+        "describe",
+        "  .failing(\"g\", f);",
+    ];
+    fs::write(folder.join("runner.test.ts"), runner.join("\n") + "\n")?;
+    let mut wanted: Vec<String> = [7, 8, 9, 10, 11, 12, 13, 15]
+        .map(|line| format!("packages/shared/src/runner.test.ts:{line} switch-off"))
+        .to_vec();
     wanted.sort();
     assert_eq!(switched(&repo)?, wanted);
     Ok(())

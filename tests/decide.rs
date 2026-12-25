@@ -949,7 +949,7 @@ fn a_run_path_with_a_ref_suffix_is_not_the_supported_workflow_path() -> Result<(
 fn records_that_the_real_commands_write_in_actions_pass_the_decision() -> Result<(), Box<dyn Error>>
 {
     let case = case_from(ready("decide-real")?, "", |repo| {
-        fs::write(repo.root.join("NOTES.md"), "words, not code\n")?;
+        fs::write(repo.root.join("SUPPORT.md"), "words, not code\n")?;
         Ok(())
     })?;
     let workflow_ref = format!("{REPO}/{WORKFLOW}@refs/pull/7/merge");

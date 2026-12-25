@@ -959,7 +959,7 @@ fn printed_commands_finish_in_both_orders_for_each_change() -> Fine {
         ("source", 11),
         ("test", 9),
         ("no-tests", 9),
-        ("notes", 5),
+        ("notes", 6),
         ("settings", 7),
     ] {
         for host in ["check", "verify"] {
