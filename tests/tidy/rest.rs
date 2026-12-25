@@ -127,6 +127,8 @@ fn a_database_of_a_cache_goes_only_with_the_proof_of_its_tool() -> Tested {
         "ga/.cache/caches-lmdb/lock.mdb",
         "py/.mypy_cache/3.13/cache.db",
         "py/.mypy_cache/3.13/cache.2.db",
+        "py/.mypy_cache/3.13/cache.db-wal",
+        "ng/.angular/cache/20.1.0/app/angular-compiler.db-lock",
     ] {
         world.write(tree, name, "made\n")?;
     }
