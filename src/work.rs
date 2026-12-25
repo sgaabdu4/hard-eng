@@ -174,6 +174,8 @@ pub struct Loaded {
     pub tool_configs: BTreeSet<String>,
     names_playwright: OnceLock<bool>,
     untested: OnceLock<crate::covered::Untested>,
+    /// What the change asks of the Swift code, worked out once.
+    pub(crate) apple: OnceLock<Option<crate::apple::Asked>>,
     pub(crate) dart: crate::dart_jobs::Scope,
 }
 
@@ -339,6 +341,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
             untyped: Vec::new(),
             names_playwright: OnceLock::new(),
             untested: OnceLock::new(),
+            apple: OnceLock::new(),
             dart,
         });
     }
@@ -380,6 +383,7 @@ pub fn load(root: &Path, base: &str) -> Result<Loaded, CheckError> {
         untyped,
         names_playwright: OnceLock::new(),
         untested: OnceLock::new(),
+        apple: OnceLock::new(),
         dart,
     })
 }
