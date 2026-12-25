@@ -1398,7 +1398,7 @@ impl Reuse {
                 _ => {}
             }
         }
-        booking::run(&loaded.root, jobs::TEST, naming.owners, |lease| {
+        booking::run_tests(&loaded.root, jobs::TEST, naming.owners, |lease| {
             let ran = run_tests(naming.options, loaded, dir, plans, lease)?;
             let tested = test_job(loaded, dir, scope, Some(&ran), self.key())?;
             if tested.outcome != Outcome::Pass

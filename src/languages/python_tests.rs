@@ -803,7 +803,7 @@ pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>
         message: Some(LOST.to_owned()),
     }));
     let with_tests = projects.iter().filter(|one| !one.tests.is_empty());
-    booking::run(run.root, jobs::PY_TEST, folders, |lease| {
+    booking::run_tests(run.root, jobs::PY_TEST, folders, |lease| {
         for (number, project) in with_tests.enumerate() {
             let ran = run_project(run, project, number, &changed, lease)?;
             tested.findings.extend(ran.told.findings);
