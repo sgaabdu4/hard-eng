@@ -1,0 +1,447 @@
+//! `deno-test` runs the tests of the code that Deno runs, and `deno-lines-covered` asks that a test reaches each new line of it.
+
+use super::deno::{self, Unit, View, faults_of, no_answer, wrong_lock};
+use super::python_code::moved;
+use super::{Told, answer_of};
+use crate::booking::{self, Booking};
+use crate::git::{self, Added};
+use crate::graph::{join, shown};
+use crate::jobs;
+use crate::plain;
+use crate::report::{self, CaseEnd, LcovError, Location};
+use crate::supply;
+use crate::test_rules::statement_lines;
+use crate::tsc;
+use crate::work::{self, CheckError, Job, Loaded, io};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The rights of a test. A project that names some in its task `test` gets no others.
+const RIGHTS: [&str; 6] = [
+    "--allow-",
+    "--deny-",
+    "--env-file",
+    "--permission-set",
+    "--unstable",
+    "-P",
+];
+const SHORT_RIGHTS: [&str; 7] = ["-A", "-E", "-N", "-R", "-S", "-W", "-I"];
+
+struct Project {
+    unit: Unit,
+    tests: Vec<String>,
+    /// A test file of the base, when the folder has code and no test any more.
+    lost: Option<String>,
+}
+
+fn projects(loaded: &Loaded) -> Vec<Project> {
+    let view = View {
+        listed: loaded
+            .listed
+            .iter()
+            .filter(|path| git::is_project_file(&loaded.root, path))
+            .cloned()
+            .collect(),
+        read: &|path| git::read_project_file(&loaded.root, path),
+    };
+    let is_reached = |unit: &Unit| {
+        loaded.changes.iter().any(|change| {
+            let is_gone = change.deleted && deno::is_input(&loaded.root, &change.path);
+            is_gone
+                || unit.reads(&change.path)
+                || !change.path.ends_with(".md")
+                    && !unit.folder.is_empty()
+                    && Path::new(&change.path).starts_with(&unit.folder)
+        })
+    };
+    let project = |unit: Unit| {
+        let tests: Vec<String> = unit
+            .files
+            .iter()
+            .filter(|path| deno::is_test(path))
+            .cloned()
+            .collect();
+        let is_lost = |path: &&String| {
+            deno::is_test(path)
+                && deno::owner_in(&loaded.root, path).as_ref() == Some(&unit.folder)
+                && !loaded.listed.contains(*path)
+        };
+        let lost = tests
+            .is_empty()
+            .then(|| loaded.base_files.iter().find(is_lost).cloned());
+        Project {
+            lost: lost.flatten(),
+            tests,
+            unit,
+        }
+    };
+    let units = view.units().into_iter();
+    units.filter(is_reached).map(project).collect()
+}
+
+fn changed_code(loaded: &Loaded) -> Vec<String> {
+    let left = loaded.changes.iter().filter(|change| !change.deleted);
+    let paths = left.map(|change| &change.path).filter(|path| {
+        let bytes = || git::read_project_file(&loaded.root, path).unwrap_or_default();
+        deno::is_of_deno(&loaded.root, path)
+            && !deno::is_test(path)
+            && !loaded.text(path).unwrap_or_default().contains("Deno.test(")
+            && git::is_project_file(&loaded.root, path)
+            && !super::is_generated(&loaded.root, path)
+            && statement_lines(path, &bytes()) > 0
+    });
+    paths.cloned().collect()
+}
+
+/// The jobs of `verify` that this change needs.
+pub(super) fn wanted(loaded: &Loaded) -> Vec<&'static str> {
+    let is_one = |change: &git::Change| deno::is_input(&loaded.root, &change.path);
+    if !loaded.changes.iter().any(is_one) {
+        return Vec::new();
+    }
+    let has_tests = projects(loaded)
+        .iter()
+        .any(|one| !one.tests.is_empty() || one.lost.is_some());
+    let all = [
+        (jobs::DENO_TEST, has_tests),
+        (jobs::DENO_COVERED, !changed_code(loaded).is_empty()),
+    ];
+    let needed = all.into_iter().filter(|(_, needed)| *needed);
+    needed.map(|(job, _)| job).collect()
+}
+
+/// The rights that the settings of the project give its tests, or all rights when they name none.
+fn rights(settings: Option<&str>) -> Vec<String> {
+    let held = settings.and_then(|text| plain::object(text).ok());
+    let held = held.map(Value::Object).unwrap_or_default();
+    let task = &held["tasks"]["test"];
+    let task = task.as_str().or_else(|| task["command"].as_str());
+    let words = task.and_then(|task| task.trim().strip_prefix("deno test"));
+    let is_right = |word: &&str| {
+        SHORT_RIGHTS.contains(word) || RIGHTS.iter().any(|start| word.starts_with(start))
+    };
+    let named: Vec<String> = words
+        .into_iter()
+        .flat_map(str::split_whitespace)
+        .filter(is_right)
+        .map(str::to_owned)
+        .collect();
+    if !named.is_empty() {
+        return named;
+    }
+    let has_own =
+        !held["test"]["permissions"].is_null() || !held["permissions"]["default"].is_null();
+    vec![if has_own { "-P" } else { "-A" }.to_owned()]
+}
+
+fn start_of(text: &str) -> &str {
+    let mut lines = text.lines().map(str::trim);
+    lines.find(|line| !line.is_empty()).unwrap_or(text)
+}
+
+struct Verify<'a> {
+    loaded: &'a Loaded,
+    dir: &'a Path,
+    program: PathBuf,
+}
+
+impl Verify<'_> {
+    fn command(&self, unit: &Unit) -> std::process::Command {
+        let root = &self.loaded.root;
+        let mut command = deno::command(&self.program, &root.join(&unit.folder));
+        command.envs(work::TEST_ENV);
+        // The packages of another program above are none of this code.
+        if !root.join(&unit.folder).join("package.json").is_file() {
+            command.env("DENO_NO_PACKAGE_JSON", "1");
+        }
+        command
+    }
+
+    /// The findings, and the cover when a test ran.
+    fn run(
+        &self,
+        project: &Project,
+        number: usize,
+        lease: &Booking<'_>,
+    ) -> Result<(Told, Option<Vec<u8>>), CheckError> {
+        let (root, unit) = (&self.loaded.root, &project.unit);
+        let dir = self.dir.join(format!("deno-test-{number}"));
+        if dir.is_dir() {
+            fs::remove_dir_all(&dir).map_err(io)?;
+        }
+        fs::create_dir_all(&dir).map_err(io)?;
+        let (junit, cover) = (dir.join("junit.xml"), dir.join("cover"));
+        let flag = |name: &str, path: &Path| {
+            let mut flag = OsString::from(name);
+            flag.push(path);
+            flag
+        };
+        let settings = unit
+            .settings
+            .as_ref()
+            .and_then(|path| self.loaded.text(path));
+        let start = |unit: &Unit| {
+            let mut command = self.command(unit);
+            command
+                .args(["test", "--no-check"])
+                .args(rights(settings.as_deref()))
+                .args(unit.flags(root))
+                .arg(flag("--junit-path=", &junit))
+                .arg(flag("--coverage=", &cover))
+                .args(unit.inside(&project.tests));
+            lease.output(command).map_err(io)
+        };
+        let mut output = start(unit)?;
+        // `deno-types` tells the fault of the lock file.
+        if wrong_lock(unit, &deno::text_of(&output)).is_some() {
+            output = start(&unit.unlocked())?;
+        }
+        let said = deno::text_of(&output);
+        fs::write(dir.join("output.txt"), &said).map_err(io)?;
+        let mut told = Told::default();
+        let report = fs::read_to_string(&junit).unwrap_or_default();
+        let cases = if report.contains("<testcase") {
+            match report::junit_ended(&report) {
+                Ok(cases) => cases,
+                Err(why) => {
+                    return Ok((Told::fault(format!("the report of deno test: {why}")), None));
+                }
+            }
+        } else {
+            Vec::new()
+        };
+        let mut ran = BTreeSet::new();
+        for case in cases {
+            let name = case.suite.trim_start_matches("./");
+            let file = join(&unit.folder, name);
+            ran.insert(file.clone());
+            let (rule, message) = match case.end {
+                CaseEnd::Passed => continue,
+                CaseEnd::Skipped => ("test-skipped", format!("{} is switched off", case.name)),
+                CaseEnd::Failed(_) => (
+                    "test-failed",
+                    format!(
+                        "{}: {}",
+                        case.name,
+                        start_of(&case.said.unwrap_or_default())
+                    ),
+                ),
+            };
+            let place = Location {
+                file,
+                line: case.line,
+                rule: Some(rule.to_owned()),
+                message: Some(message),
+            };
+            if rule == "test-failed" || self.is_changed(&place.file) {
+                told.findings.push(place);
+            } else {
+                told.old.push(place);
+            }
+        }
+        let has_failed = told
+            .findings
+            .iter()
+            .any(|one| one.rule.as_deref() == Some("test-failed"));
+        if !output.status.success() && !has_failed {
+            let found = faults_of(root, &said);
+            if found.is_empty() && !said.contains("No test modules found") {
+                return Ok((Told::fault(no_answer(unit, &said)), None));
+            }
+            told.findings.extend(found);
+        }
+        if told.findings.is_empty() {
+            for file in project.tests.iter().filter(|file| !ran.contains(*file)) {
+                let place = Location {
+                    file: file.clone(),
+                    line: None,
+                    rule: Some("test-not-run".to_owned()),
+                    message: Some("Deno ran no test of this file".to_owned()),
+                };
+                if self.is_changed(file) {
+                    told.findings.push(place);
+                } else {
+                    told.old.push(place);
+                }
+            }
+        }
+        Ok((told, self.cover(unit, &cover, lease)?))
+    }
+
+    fn is_changed(&self, file: &str) -> bool {
+        self.loaded.changes.iter().any(|change| change.path == file)
+    }
+
+    fn cover(
+        &self,
+        unit: &Unit,
+        cover: &Path,
+        lease: &Booking<'_>,
+    ) -> Result<Option<Vec<u8>>, CheckError> {
+        if !cover.is_dir() {
+            return Ok(None);
+        }
+        let mut command = self.command(unit);
+        command.args(["coverage", "--lcov", "--quiet"]).arg(cover);
+        let output = lease.output(command).map_err(io)?;
+        Ok(output.status.success().then_some(output.stdout))
+    }
+}
+
+/// A line that only names, closes or explains something. No run reaches it by itself.
+fn is_code(line: &str) -> bool {
+    let line = line.trim();
+    let starts = [
+        "//",
+        "/*",
+        "*",
+        "import ",
+        "export type ",
+        "export interface ",
+        "type ",
+        "interface ",
+    ];
+    line.contains(char::is_alphanumeric) && !starts.iter().any(|start| line.starts_with(start))
+}
+
+fn uncovered(
+    loaded: &Loaded,
+    added: &Added,
+    changed: &[String],
+    covers: &[(String, Vec<u8>)],
+) -> Result<Told, CheckError> {
+    let parts = covers
+        .iter()
+        .map(|(folder, text)| (folder.as_str(), text.as_slice()));
+    let records = match report::lcov_files(&loaded.root, parts, &changed.iter().cloned().collect())
+    {
+        Ok(records) | Err(LcovError::Missing { records, .. }) => records,
+        Err(LcovError::Invalid(why)) => {
+            return Ok(Told::fault(format!(
+                "the cover of Deno cannot be trusted: {why}"
+            )));
+        }
+    };
+    let mut hits: BTreeMap<String, BTreeMap<u32, u64>> = BTreeMap::new();
+    for record in records {
+        if let Some(path) = record.project_path {
+            let known = hits.entry(path).or_default();
+            for (line, count) in record.lines {
+                *known.entry(line).or_default() += count;
+            }
+        }
+    }
+    let moved = moved(loaded, changed, tsc::is_source)?;
+    let mut told = Told::default();
+    let mut tell = |file: &String, line: u32, message: &str| {
+        told.findings.push(Location {
+            file: file.clone(),
+            line: Some(line),
+            rule: Some("not-covered".to_owned()),
+            message: Some(message.to_owned()),
+        });
+    };
+    for file in changed {
+        if added.unknown.contains(file) {
+            tell(file, 1, "git cannot show the changed lines of this file");
+            continue;
+        }
+        let new = added.lines.iter().filter(|line| {
+            let is_own = moved.get(file).is_none_or(|new| new.contains(&line.line));
+            line.path == *file && is_own && is_code(&line.text)
+        });
+        match hits.get(file) {
+            Some(hits) => {
+                for line in new.filter(|line| hits.get(&line.line) == Some(&0)) {
+                    tell(file, line.line, "no test reaches this line");
+                }
+            }
+            None => {
+                if let Some(line) = new.into_iter().next() {
+                    tell(file, line.line, "no test loads this file");
+                }
+            }
+        }
+    }
+    Ok(told)
+}
+
+/// The jobs of `verify` for the code of Deno that the change reaches.
+pub(super) fn run(loaded: &Loaded, dir: &Path, added: &Added) -> Result<Vec<Job>, CheckError> {
+    let wanted = wanted(loaded);
+    if wanted.is_empty() {
+        return Ok(Vec::new());
+    }
+    let projects = projects(loaded);
+    let changed = changed_code(loaded);
+    let mut tested = Told::default();
+    let mut covers = Vec::new();
+    match supply::installed(deno::TOOL) {
+        Err(said) => {
+            tested.fault = Some(format!(
+                "{said}. Next step: run hard-eng tools install {}",
+                deno::TOOL
+            ));
+        }
+        Ok(program) => {
+            let run = &Verify {
+                loaded,
+                dir,
+                program,
+            };
+            let lost = projects.iter().filter_map(|one| one.lost.clone());
+            tested.findings.extend(lost.map(|file| Location {
+                file,
+                line: None,
+                rule: Some("test-lost".to_owned()),
+                message: Some("this folder had tests at the base and has none now".to_owned()),
+            }));
+            let folders: BTreeSet<&str> = projects
+                .iter()
+                .map(|one| one.unit.folder.as_str())
+                .collect();
+            booking::run_tests(&loaded.root, jobs::DENO_TEST, folders, |lease| {
+                let with_tests = projects.iter().filter(|one| !one.tests.is_empty());
+                for (number, project) in with_tests.enumerate() {
+                    let (told, cover) = run.run(project, number, lease)?;
+                    tested.findings.extend(told.findings);
+                    tested.old.extend(told.old);
+                    let named = |why| format!("{}: {why}", shown(&project.unit.folder));
+                    tested.fault = tested.fault.take().or(told.fault.map(named));
+                    covers.extend(cover.map(|cover| (project.unit.folder.clone(), cover)));
+                }
+                Ok(())
+            })?;
+        }
+    }
+    let mut done = Vec::new();
+    if wanted.contains(&jobs::DENO_TEST) {
+        let files: Vec<String> = projects.iter().flat_map(|one| one.tests.clone()).collect();
+        done.push(answer_of(
+            &loaded.root,
+            dir,
+            jobs::DENO_TEST,
+            &tested,
+            &files,
+        )?);
+    }
+    if wanted.contains(&jobs::DENO_COVERED) {
+        let told = match &tested.fault {
+            Some(why) => Told::fault(format!(
+                "the test run is not proven, so no line is judged: {why}"
+            )),
+            None => uncovered(loaded, added, &changed, &covers)?,
+        };
+        done.push(answer_of(
+            &loaded.root,
+            dir,
+            jobs::DENO_COVERED,
+            &told,
+            &changed,
+        )?);
+    }
+    Ok(done)
+}

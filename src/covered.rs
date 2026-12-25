@@ -189,6 +189,7 @@ pub(crate) fn owes(loaded: &Loaded, packages: &BTreeSet<&str>, path: &str) -> bo
     counted(packages, path)
         && !is_declaration
         && !is_foreign
+        && !crate::languages::is_of_deno(&loaded.root, path)
         && !loaded.tool_configs.contains(path)
         && !loaded
             .untested()

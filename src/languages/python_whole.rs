@@ -80,11 +80,11 @@ pub(super) fn is_input(_: &Path, path: &str) -> bool {
 }
 
 /// One fault, and the name that it has in each version of the file.
-struct Fault {
-    place: Location,
-    name: String,
+pub(super) struct Fault {
+    pub(super) place: Location,
+    pub(super) name: String,
     /// The project whose list is wrong. It is one fault, whichever of its files uses the package.
-    owner: Option<String>,
+    pub(super) owner: Option<String>,
 }
 
 struct Copy {
@@ -714,7 +714,7 @@ fn ask(
 }
 
 /// The faults that the base has less often in the same file, those on lines of the change first.
-fn new_faults(
+pub(super) fn new_faults(
     found: Vec<Fault>,
     known: &[Fault],
     added: &BTreeSet<(&str, u32)>,

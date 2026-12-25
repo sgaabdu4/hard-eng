@@ -4,7 +4,7 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const STRICT_FLAGS: [&str; 9] = [
+pub(crate) const STRICT_FLAGS: [&str; 9] = [
     "alwaysStrict",
     "noImplicitAny",
     "noImplicitThis",

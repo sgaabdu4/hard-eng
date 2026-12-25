@@ -427,6 +427,7 @@ fn production_files<'a>(
             .filter(|file| {
                 verify::owns(&loaded.head_packages, package, file)
                     && !foreign::is_foreign(&loaded.root, file)
+                    && !crate::languages::is_of_deno(&loaded.root, file)
                     && covered::counted(&one, file)
                     && !settings.contains(*file)
             })

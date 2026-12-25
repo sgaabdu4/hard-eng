@@ -28,6 +28,9 @@ pub const PY_FORMAT: &str = "py-format";
 pub const PY_LINT: &str = "py-lint";
 pub const PY_TYPES: &str = "py-types";
 pub const PY_WHOLE: &str = "py-whole";
+pub const DENO_TYPES: &str = "deno-types";
+pub const DENO_TEST: &str = "deno-test";
+pub const DENO_COVERED: &str = "deno-lines-covered";
 pub const PY_TEST: &str = "py-test";
 pub const PY_COVERED: &str = "py-covered";
 pub const WORKFLOWS: &str = "workflows";
@@ -46,7 +49,7 @@ pub const SCREENS: &str = "screens";
 /// The answer of the job on a Mac.
 pub const APPLE: &str = "apple";
 
-pub const ALL: [&str; 28] = [
+pub const ALL: [&str; 32] = [
     FORMAT,
     LINT,
     SWITCH_OFFS,
@@ -61,6 +64,9 @@ pub const ALL: [&str; 28] = [
     PY_WHOLE,
     PY_TEST,
     PY_COVERED,
+    DENO_TYPES,
+    DENO_TEST,
+    DENO_COVERED,
     WORKFLOWS,
     SHELL,
     RISKY_CODE,
@@ -85,10 +91,10 @@ pub const STAGE_HOST: &str = "stage";
 pub fn host_job(job: &str) -> Option<&'static str> {
     match job {
         FORMAT | LINT | SWITCH_OFFS | OWN_RULES | TYPES | SECRETS | PACKAGES | DEAD_CODE
-        | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | PY_WHOLE | WORKFLOWS | SHELL
-        | RISKY_CODE | DART_FORMAT | DART_DEAD_CODE | DART_LINT => Some(CHECK_HOST),
-        TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED | SCREENS
-        | APPLE => Some(VERIFY_HOST),
+        | ANALYZE | DESIGN | PY_FORMAT | PY_LINT | PY_TYPES | PY_WHOLE | DENO_TYPES | WORKFLOWS
+        | SHELL | RISKY_CODE | DART_FORMAT | DART_DEAD_CODE | DART_LINT => Some(CHECK_HOST),
+        TEST | COVERED | TEST_RULES | DART_TEST | DART_COVERED | PY_TEST | PY_COVERED
+        | DENO_TEST | DENO_COVERED | SCREENS | APPLE => Some(VERIFY_HOST),
         _ => None,
     }
 }
@@ -159,6 +165,7 @@ pub(crate) fn planned(
         (PY_LINT, others.contains(&PY_LINT)),
         (PY_TYPES, others.contains(&PY_TYPES)),
         (PY_WHOLE, others.contains(&PY_WHOLE)),
+        (DENO_TYPES, others.contains(&DENO_TYPES)),
         (WORKFLOWS, others.contains(&WORKFLOWS)),
         (SHELL, others.contains(&SHELL)),
         (RISKY_CODE, others.contains(&RISKY_CODE)),
@@ -177,6 +184,8 @@ pub(crate) fn planned(
         (DART_COVERED, has_dart_source),
         (PY_TEST, tested.contains(&PY_TEST)),
         (PY_COVERED, tested.contains(&PY_COVERED)),
+        (DENO_TEST, tested.contains(&DENO_TEST)),
+        (DENO_COVERED, tested.contains(&DENO_COVERED)),
         (APPLE, tested.contains(&APPLE)),
     ];
     wanted
@@ -198,6 +207,7 @@ pub fn needs(job: &str) -> Option<&'static str> {
         COVERED | TEST_RULES => Some(TEST),
         DART_COVERED => Some(DART_TEST),
         PY_COVERED => Some(PY_TEST),
+        DENO_COVERED => Some(DENO_TEST),
         _ => None,
     }
 }

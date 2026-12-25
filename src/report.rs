@@ -686,6 +686,7 @@ struct Suite {
 struct Case {
     /// The names of the suites around it, below the one of the file.
     groups: Vec<String>,
+    suite: String,
     name: String,
     file: Option<String>,
     line: Option<u32>,
@@ -772,8 +773,11 @@ impl JunitState {
                     return Err("a test case is outside a suite".into());
                 }
                 let attrs = attributes(start)?;
+                let suite = self.suites.iter().find(|suite| !suite.root);
+                let suite = suite.map(|suite| suite.name.clone()).unwrap_or_default();
                 let around = self.suites.iter().filter(|suite| !suite.root).skip(1);
                 self.case = Some(Case {
+                    suite,
                     groups: around.map(|suite| suite.name.clone()).collect(),
                     name: attrs
                         .get("name")
@@ -876,6 +880,9 @@ pub enum CaseEnd {
 pub(crate) struct Ended {
     pub(crate) file: Option<String>,
     pub(crate) groups: Vec<String>,
+    /// The outermost suite, which Deno names by its file.
+    pub(crate) suite: String,
+    pub(crate) said: Option<String>,
     pub(crate) name: String,
     /// The line of the title of the test call.
     pub(crate) line: Option<u32>,
@@ -899,6 +906,8 @@ pub(crate) fn junit_ended(text: &str) -> Result<Vec<Ended>, String> {
         end: end(&case),
         file: case.file,
         groups: case.groups,
+        suite: case.suite,
+        said: case.said,
         name: case.name,
         line: case.line,
     };
