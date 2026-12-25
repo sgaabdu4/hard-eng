@@ -1733,38 +1733,67 @@ fn the_unreadable_and_root_refusals_are_followed_to_a_pass() -> Tested {
     Ok(())
 }
 
+const TRIES: u32 = 6;
+
+fn has_first_temp(root: &Path) -> Result<bool, Box<dyn Error>> {
+    Ok(fs::read_dir(root)?.filter_map(Result::ok).any(|entry| {
+        let name = entry.file_name();
+        name.as_encoded_bytes().starts_with(b".AGENTS.md.hard-eng-")
+    }))
+}
+
+/// Edits a file while install writes its temporary files. On a busy machine this test can wake up only after
+/// install has ended. Then the edit was not made in time and says nothing, so a new project is tried.
+fn edited_midway(
+    case: &str,
+    plant: impl Fn(&Path) -> Tested,
+    edit: impl Fn(&Path) -> Tested,
+) -> Result<(PathBuf, Output), Box<dyn Error>> {
+    for turn in 0..TRIES {
+        let root = scratch::scratch(&format!("{case}-{turn}"))?;
+        plant(&root)?;
+        let mut child = named::named(env!("CARGO_BIN_EXE_hard-eng"))
+            .args(["install", "--root"])
+            .arg(&root)
+            .stderr(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()?;
+        let mut is_seen = false;
+        while !is_seen && child.try_wait()?.is_none() {
+            is_seen = has_first_temp(&root)?;
+        }
+        let mut is_in_time = false;
+        if is_seen {
+            edit(&root)?;
+            // Install moves this file into place first, so no file was moved before the edit.
+            is_in_time = has_first_temp(&root)?;
+        }
+        let out = child.wait_with_output()?;
+        if is_in_time {
+            return Ok((root, out));
+        }
+    }
+    Err(format!("{case}: no edit was in time in {TRIES} tries").into())
+}
+
 #[test]
 fn an_edit_made_while_install_runs_is_kept_and_install_refuses() -> Tested {
-    let root = scratch::scratch("install-changed-midway")?;
-    support::write(&root, "AGENTS.md", "own line\n")?;
     let large = "own override text\n".repeat(1 << 20);
-    support::write(&root, "AGENTS.override.md", &large)?;
-    let mut child = named::named(env!("CARGO_BIN_EXE_hard-eng"))
-        .args(["install", "--root"])
-        .arg(&root)
-        .stderr(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .spawn()?;
-    let appended = loop {
-        let temp = fs::read_dir(&root)?.filter_map(Result::ok).any(|entry| {
-            entry
-                .file_name()
-                .as_encoded_bytes()
-                .starts_with(b".AGENTS.md.hard-eng-")
-        });
-        if temp {
+    let (root, out) = edited_midway(
+        "install-changed-midway",
+        |root| {
+            support::write(root, "AGENTS.md", "own line\n")?;
+            support::write(root, "AGENTS.override.md", &large)?;
+            Ok(())
+        },
+        |root| {
             let mut file = fs::OpenOptions::new()
                 .append(true)
                 .open(root.join("AGENTS.md"))?;
             std::io::Write::write_all(&mut file, b"appended during install\n")?;
-            break true;
-        }
-        if child.try_wait()?.is_some() {
-            break false;
-        }
-    };
-    let out = child.wait_with_output()?;
-    assert!(appended, "install ended before its temporary file was seen");
+            Ok(())
+        },
+    )?;
     let said = String::from_utf8(out.stderr)?;
     assert_eq!(out.status.code(), Some(1), "{said}");
     assert!(
@@ -2485,26 +2514,20 @@ fn a_rewritten_hook_file_keeps_its_mode_and_a_failed_write_removes_a_new_folder(
 
 #[test]
 fn an_edit_to_a_hook_file_while_install_runs_is_kept_and_install_refuses() -> Tested {
-    let root = scratch::scratch("install-hooks-changed-midway")?;
-    support::write(&root, "AGENTS.override.md", &"own text\n".repeat(1 << 21))?;
-    support::write(&root, ".claude/settings.json", "{}\n")?;
-    let mut child = named::named(env!("CARGO_BIN_EXE_hard-eng"))
-        .args(["install", "--root"])
-        .arg(&root)
-        .stderr(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::null())
-        .spawn()?;
-    let mut edited = false;
-    while !edited && child.try_wait()?.is_none() {
-        edited = fs::read_dir(&root)?.filter_map(Result::ok).any(|entry| {
-            let name = entry.file_name();
-            name.as_encoded_bytes().starts_with(b".AGENTS.md.hard-eng-")
-        });
-    }
-    support::write(&root, ".claude/settings.json", "{\"model\": \"own\"}\n")?;
-    let out = child.wait_with_output()?;
+    let large = "own text\n".repeat(1 << 21);
+    let (root, out) = edited_midway(
+        "install-hooks-changed-midway",
+        |root| {
+            support::write(root, "AGENTS.override.md", &large)?;
+            support::write(root, ".claude/settings.json", "{}\n")?;
+            Ok(())
+        },
+        |root| {
+            support::write(root, ".claude/settings.json", "{\"model\": \"own\"}\n")?;
+            Ok(())
+        },
+    )?;
     let said = String::from_utf8(out.stderr)?;
-    assert!(edited, "install ended before its temporary file was seen");
     assert_eq!(out.status.code(), Some(1), "{said}");
     assert!(
         said.contains(".claude/settings.json changed while install ran, so install did not write it. AGENTS.md, AGENTS.override.md is already written"),
