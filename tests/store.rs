@@ -3551,6 +3551,7 @@ cat "$HOME/answer"
             fs::remove_dir_all(records)?;
         }
     }
-    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 26);
+    // Each of the eight bad reports is asked for a second time with an empty analyzer folder.
+    assert_eq!(fs::read_to_string(home.join("starts"))?.lines().count(), 34);
     Ok(())
 }
