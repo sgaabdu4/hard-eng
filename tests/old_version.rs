@@ -264,7 +264,8 @@ fn a_command_that_checks_licences_is_named_whole_as_not_replaced() -> Fine {
         let command = format!("{scan} {flag}{list}");
         let told = told_of(name, &command)?;
         for part in [
-            "This version checks no licences of packages",
+            "This version does not: a package with a licence that you do not allow would pass.",
+            "Known holes are still checked.",
             "Next step: ",
             &format!("- .: {command}\n"),
         ] {
