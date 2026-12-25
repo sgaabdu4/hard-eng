@@ -1,3 +1,4 @@
+use super::form::form;
 use crate::git;
 use crate::graph;
 use crate::test_calls::{MODIFIERS, literal, parsed};
@@ -244,9 +245,10 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
     let title = literal(title_node, source)
         .or_else(|| source.get(title_node.byte_range()))?
         .to_owned();
-    let body: String = parts.map(|part| tokens(source, part)).collect();
+    let name = form(source, title_node);
+    let body: String = parts.map(|part| form(source, part)).collect();
     let rows = table.map_or_else(Vec::new, |table| rows(source, table));
-    let table = table.map_or_else(String::new, |table| tokens(source, table));
+    let table = table.map_or_else(String::new, |table| form(source, table));
     let mut uses = BTreeSet::new();
     walk(node, |inner| {
         if matches!(inner.kind(), "identifier" | "shorthand_property_identifier") {
@@ -255,7 +257,7 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
     });
     Some(Case {
         file: file.to_owned(),
-        key: format!("{title}\u{1}{table}"),
+        key: format!("{name}{table}"),
         groups: groups(source, node),
         title,
         body,
@@ -272,12 +274,12 @@ fn case(file: &str, source: &str, node: Node<'_>) -> Option<Case> {
 fn rows(source: &str, table: Node<'_>) -> Vec<String> {
     let whole = table.named_child(0).filter(|one| one.kind() == "array");
     let Some(array) = whole else {
-        return vec![tokens(source, table)];
+        return vec![form(source, table)];
     };
     let mut cursor = array.walk();
     let rows = array.named_children(&mut cursor);
     rows.filter(|row| row.kind() != "comment")
-        .map(|row| tokens(source, row))
+        .map(|row| form(source, row))
         .collect()
 }
 
@@ -287,9 +289,9 @@ fn groups(source: &str, node: Node<'_>) -> String {
         .filter(|one| one.kind() == "call_expression")
         .filter_map(|one| {
             let title = one.child_by_field_name("arguments")?.named_child(0)?;
-            source.get(title.byte_range())
+            Some(form(source, title))
         });
-    titles.flat_map(|title| [title, "\u{1}"]).collect()
+    titles.collect()
 }
 
 /// The `each` table of the callee of a test call. `None`: no test call.
@@ -328,22 +330,6 @@ pub(super) fn walk<'tree>(node: Node<'tree>, mut visit: impl FnMut(Node<'tree>))
         let mut cursor = node.walk();
         waiting.extend(node.children(&mut cursor));
     }
-}
-
-/// Only the words of the code, so that a move to another depth changes nothing.
-fn tokens(source: &str, node: Node<'_>) -> String {
-    let mut leaves = Vec::new();
-    walk(node, |inner| {
-        if inner.child_count() == 0 && inner.kind() != "comment" {
-            leaves.push(inner.byte_range());
-        }
-    });
-    leaves.sort_by_key(|range| range.start);
-    leaves
-        .into_iter()
-        .filter_map(|range| source.get(range))
-        .flat_map(|leaf| [leaf, "\u{1}"])
-        .collect()
 }
 
 /// Keeps the number of lines, so that each other case stays on its line.
