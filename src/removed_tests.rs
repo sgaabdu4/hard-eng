@@ -216,6 +216,11 @@ struct Failing {
     ran: Lines,
 }
 
+/// A round with the time of the first tests that caught nothing, at most as long again.
+fn round(asked_twice: Duration) -> Duration {
+    ROUND + asked_twice.min(ROUND)
+}
+
 struct Unjudged(String);
 
 impl<'a> Judge<'a> {
@@ -807,8 +812,7 @@ impl<'a> Judge<'a> {
         let started = Instant::now();
         self.asked_twice = Duration::ZERO;
         for (number, (file, fault, case)) in caught.into_iter().enumerate() {
-            let limit = ROUND + self.asked_twice.min(ROUND);
-            if number > 0 && started.elapsed() > limit {
+            if number > 0 && started.elapsed() > round(self.asked_twice) {
                 self.left += 1;
                 continue;
             }
@@ -898,5 +902,18 @@ impl<'a> Judge<'a> {
             return unjudged("they fail after the faults also without one");
         }
         Ok(Ok((found, left)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, ROUND, round};
+
+    #[test]
+    fn the_time_of_first_tests_that_caught_nothing_makes_a_round_longer_up_to_twice() {
+        let second = Duration::from_secs(1);
+        assert_eq!(round(Duration::ZERO), ROUND);
+        assert_eq!(round(second), ROUND + second);
+        assert_eq!(round(ROUND * 3), ROUND * 2);
     }
 }
