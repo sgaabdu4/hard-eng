@@ -11,6 +11,7 @@ use crate::booking::{self, Booking};
 use crate::git::{self, Added, AddedLine, Change};
 use crate::graph::{join, shown};
 use crate::jobs;
+use crate::named_files::Readers;
 use crate::report::{self, LcovError, Location};
 use crate::supply;
 use crate::tsc;
@@ -62,6 +63,7 @@ struct Project {
     is_from_root: bool,
     /// The modules at the root that its code imports.
     shared: BTreeSet<String>,
+    sources: Vec<String>,
 }
 
 fn all_projects(loaded: &Loaded) -> Vec<Project> {
@@ -99,6 +101,7 @@ fn all_projects(loaded: &Loaded) -> Vec<Project> {
                 lost,
                 is_from_root,
                 shared: shared.unwrap_or_default(),
+                sources: files.clone(),
             });
         }
     }
@@ -129,9 +132,18 @@ fn can_reach(root: &Path, project: &Project, path: &str) -> bool {
 fn reached(loaded: &Loaded) -> Vec<Project> {
     let root = &loaded.root;
     let all = all_projects(loaded);
+    let changed: Vec<&str> = loaded.changes.iter().map(|one| one.path.as_str()).collect();
+    let is_named = |one: &Project| {
+        let readers = Readers {
+            root,
+            folder: &one.folder,
+            files: one.sources.iter().collect(),
+        };
+        !readers.of(&changed).is_empty()
+    };
     let is_reached = |one: &Project| {
         let mut paths = loaded.changes.iter().map(|change| change.path.as_str());
-        paths.any(|path| can_reach(root, one, path))
+        paths.any(|path| can_reach(root, one, path)) || is_named(one)
     };
     let joined: BTreeSet<String> = all
         .iter()
