@@ -201,20 +201,28 @@ fn fresh(root: &Path, into: &Path, add: &[&str]) -> Result<(), CheckError> {
     )))
 }
 
-/// Puts the lock file in its place and lets the program that it names write its files.
-fn written(project: &Path, lock: &str) -> Result<String, CheckError> {
-    fs::write(project.join(LOCK), lock).map_err(io)?;
-    let mut install = Command::new("sh");
-    install.args([PROGRAM, "install"]).current_dir(project);
+/// A start of the program that the lock file of this folder names.
+fn of_new(project: &Path, word: &str) -> Result<Result<Output, String>, CheckError> {
+    let mut command = Command::new("sh");
+    command.args([PROGRAM, word]).current_dir(project);
     for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"] {
-        install.env_remove(name);
+        command.env_remove(name);
     }
-    let out = done(install)?.map_err(|why| {
-        CheckError(format!(
-            "`{PROGRAM} install` of the new version failed on the base commit, so nothing is kept. Next step: repair what it says here on the base branch, then run this command again.\n{why}"
-        ))
-    })?;
-    Ok(git::escaped(&out.stdout))
+    done(command)
+}
+
+/// Puts the lock file in its place and lets the program that it names write its files. The inner
+/// error is what the new version refuses in the project, which only a change beside the new lock
+/// file can repair.
+fn written(project: &Path, lock: &str) -> Result<Result<String, String>, CheckError> {
+    fs::write(project.join(LOCK), lock).map_err(io)?;
+    match of_new(project, "install")? {
+        Ok(out) => Ok(Ok(git::escaped(&out.stdout))),
+        Err(why) if of_new(project, "--version")?.is_ok() => Ok(Err(why)),
+        Err(why) => Err(CheckError(format!(
+            "the program of the new version cannot start here, so nothing is kept. Next step: repair what it says here, then run this command again.\n{why}"
+        ))),
+    }
 }
 
 /// The hooks that ran are not always those of the new folder: Git copies the settings of a worktree.
@@ -274,7 +282,7 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
     let prefix = git::prefix(&root)?;
     let add = ["worktree", "add", "--quiet", "--detach", folder, &tip];
     let made = fresh(&root, &into, &add).and_then(|()| {
-        let said = written(&into.join(prefix), &lock)?;
+        let said = written(&into.join(&prefix), &lock)?;
         for words in [
             &["add", "--all"][..],
             &["switch", "--quiet", "--create", &branch],
@@ -295,12 +303,18 @@ fn arrive(asked: &Asked) -> Result<Vec<String>, CheckError> {
             return Err(why);
         }
     };
+    let place = shell_word(&into);
+    let installed = installed.map_err(|why| {
+        let project = shell_word(&into.join(&prefix));
+        CheckError(format!(
+            "`{PROGRAM} install` of the new version refuses something in the project, so there is no commit yet. The branch {branch} in {place} holds origin/{base} with the new lock file. Next step: cd {project}, repair there what it says here, run {PROGRAM} install, and make one commit of all of it. Then {PROGRAM} pin --base origin/{base}, git push -u origin {branch}, and open a request into {base}. The repair comes with the new version, because the version before it can refuse the repaired file.\n{why}"
+        ))
+    })?;
     let title = branch.split_once("-into-").map_or(&*branch, |(one, _)| one);
     let message = format!(
         "Move Hard Eng to {}",
         title.strip_prefix(TAG).unwrap_or(title)
     );
-    let place = shell_word(&into);
     git_done(&into, &["commit", "--quiet", "--message", &message])?.map_err(|why| {
         CheckError(format!(
             "the commit was refused. The files of the new version are ready in {place}, on the branch {branch}.{} Next step: repair what it says here, then commit in that folder. A hook that needs more than a fresh checkout is a fault of the project, so repair it on the base branch. Never go around the hook.\n{why}",
