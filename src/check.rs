@@ -367,21 +367,18 @@ pub(crate) fn run_checks(
         _ => None,
     };
     let mut summary = attempt(options, &(writer, in_ci), store.as_ref(), ledger, true)?;
-    // A turn end starts no Git program for this: the push judges the same commits.
-    if !options.tools.is_turn_end {
-        let root = &options.root;
-        let base = (options.base != git::EMPTY_TREE).then_some(options.base.as_str());
-        if let Some(why) = signed::in_checkout(root, base)? {
-            summary.passed = false;
-            const PASS: &str = "hard-eng check: pass";
-            if let Some(line) = summary.lines.first_mut()
-                && let Some(rest) = line.strip_prefix(PASS)
-            {
-                *line = format!("hard-eng check: ran{rest}");
-            }
-            let line = format!("hard-eng check: {why}, then run the check again.");
-            summary.lines.insert(0, line);
+    // A turn end asks for itself, because its stored answer does not know the words of a commit.
+    if !options.tools.is_turn_end
+        && let Some(line) = signed::line(&options.root, &options.base)?
+    {
+        summary.passed = false;
+        const PASS: &str = "hard-eng check: pass";
+        if let Some(line) = summary.lines.first_mut()
+            && let Some(rest) = line.strip_prefix(PASS)
+        {
+            *line = format!("hard-eng check: ran{rest}");
         }
+        summary.lines.insert(0, line);
     }
     Ok(summary)
 }

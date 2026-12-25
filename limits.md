@@ -469,7 +469,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 
 - The names of Claude are looked for in the text of a request only when `decide` or a command that uses it runs. A service that adds its own line to each text it sends keeps such a request refused until the line is taken out on the page of the host.
 - Of the names of an AI, only the ones that Claude Code writes are known. `claude[bot]`, or the name of another AI as author or co-author, passes.
-- The turn end does not look at who made the commits. `hard-eng check` and the push hook do.
+- The turn end reads the names and words only of the commits that the session made. For older ones of the branch, `hard-eng check` and the push hook do it.
 - The host has no merge call that names an expected base commit. The base branch can move between the last read and the merge. The program finds this only after the merge, from the tree of the merged commit.
 - The tree of the merged commit is compared, not its commits. A squash or a rebase makes new commits, and no check reads their text.
 - A request that ended with no clear answer can still be finished by the host after the program read the pull request. The line `merge-not-seen` says so. The same is true for a refusal because another merge of the pull request is in progress.

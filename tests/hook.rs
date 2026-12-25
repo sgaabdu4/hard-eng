@@ -2326,6 +2326,46 @@ fn tests_that_passed_for_the_whole_branch_are_not_owed_by_a_session_that_goes_on
 }
 
 #[test]
+fn a_commit_that_the_push_refuses_for_its_words_blocks_the_turn_end_that_made_it() -> Tested {
+    let repo = workspace("hook-signed")?;
+    let root = &repo.root;
+    let off = "{\"attribution\": {\"commit\": \"\", \"pr\": \"\"}}\n";
+    write(root, ".claude/settings.json", off)?;
+    git(root, &["add", "-A"])?;
+    git(root, &["commit", "-q", "-m", "settings"])?;
+    name_the_base(root)?;
+    git(root, &["switch", "-q", "-c", "task"])?;
+    let line = "Co-Authored-By: Claude <noreply@anthropic.com>";
+    let words = format!("Say it\n\n{line}");
+    repo.append(LIST, "\nexport const before = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", &words])?;
+
+    let session = Session::new(Client::Claude, root, &repo.xdg);
+    session.start("startup")?;
+    repo.append(MONEY, "\nexport const own = 1;\n")?;
+    let reply = session.turn_end()?;
+    assert_eq!(reply["decision"], Value::Null, "from before: {reply}");
+
+    git(root, &["commit", "-q", "-a", "-m", &words])?;
+    let id = git(root, &["rev-parse", "HEAD"])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(id.get(..12).ok_or("an id")?), "{reason}");
+    assert!(reason.contains(line), "{reason}");
+    assert!(reason.contains("git commit --amend"), "{reason}");
+    assert!(!reason.contains("(1 more such"), "{reason}");
+    assert!(session.told()?.contains("still fails"), "blocks once");
+    git(root, &["commit", "-q", "--amend", "-m", "Say it"])?;
+    assert_eq!(session.turn_end()?, Value::Null, "after the named step");
+
+    repo.append(MONEY, "\nexport const   both = 1;\n")?;
+    git(root, &["commit", "-q", "-a", "-m", &words])?;
+    let reason = session.blocked()?;
+    assert!(reason.contains(line), "beside a finding: {reason}");
+    assert!(reason.contains("money.ts format"), "{reason}");
+    Ok(())
+}
+
+#[test]
 fn a_fault_that_a_merge_of_the_base_brings_is_no_work_of_the_session() -> Tested {
     let repo = workspace("hook-merged-base")?;
     let root = &repo.root;

@@ -16,6 +16,7 @@ use crate::project::Project;
 use crate::push::{self, RemoteHead};
 use crate::question_card;
 use crate::service_call;
+use crate::signed;
 use crate::start;
 use crate::tools::sha256_hex;
 use crate::versions;
@@ -732,6 +733,23 @@ fn failure(event: &Event, check: Check, progress: &Progress) -> Option<Failure> 
             answer: Answer::TellEachTime,
         });
     }
+    // Without a commit after the base no Git program starts.
+    let refused = if found.head == base {
+        Ok(None)
+    } else {
+        signed::line(&root, &base).map_err(|error| stepped(&error.0))
+    };
+    let judged = judged.and_then(|mut summary| {
+        match refused? {
+            Some(line) if summary.passed => {
+                summary.passed = false;
+                summary.lines = vec![line];
+            }
+            // The causes of a failure are read up to the first line that is no finding.
+            line => summary.lines.extend(line),
+        }
+        Ok(summary)
+    });
     let (lines, kind) = match judged {
         Ok(summary) if summary.passed => {
             repeat::passed(&root);
