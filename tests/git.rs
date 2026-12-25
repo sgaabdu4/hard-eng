@@ -325,6 +325,54 @@ fn an_edit_of_the_same_size_in_the_same_second_as_the_index_still_changes_the_ha
     Ok(())
 }
 
+/// The bytes, the time and the number of a file. Git writes its index as a new file.
+fn seen(file: &Path) -> std::io::Result<(Vec<u8>, i64, i64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let found = fs::metadata(file)?;
+    let (seconds, nanos) = (found.mtime(), found.mtime_nsec());
+    Ok((fs::read(file)?, seconds, nanos, found.ino()))
+}
+
+#[test]
+fn the_list_of_changes_leaves_the_index_as_it_is_when_a_file_only_has_a_new_time()
+-> Result<(), Box<dyn Error>> {
+    let root = repo("git-index-kept")?;
+    let base = resolve(&root, "HEAD")?;
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let index = root.join(".git/index");
+    let touch = |path: &Path| {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)?
+            .set_modified(old)
+    };
+    touch(&root.join("a.ts"))?;
+    let before = seen(&index)?;
+    assert_eq!(changes(&root, &base)?, []);
+    for mode in [Mode::ChangedLines("HEAD"), Mode::WholeFile] {
+        select(&root, mode)?;
+    }
+    assert!(seen(&index)? == before, "the index was written again");
+    // The usual command writes it, so this case can see a write.
+    git(&root, &["diff"])?;
+    assert!(seen(&index)? != before);
+
+    // The lock of another Git that writes just now stops nothing and stays.
+    let lock = root.join(".git/index.lock");
+    fs::write(&lock, "of another")?;
+    write(&root, "a.ts", "one\n")?;
+    touch(&root.join("dir/b.ts"))?;
+    assert_eq!(changes(&root, &base)?.len(), 1);
+    assert_eq!(fs::read(&lock)?, b"of another");
+    fs::remove_file(&lock)?;
+
+    // A clone with no index has no staged file.
+    fs::remove_file(&index)?;
+    assert!(!changes(&root, &base)?.is_empty());
+    assert!(!index.exists());
+    Ok(())
+}
+
 #[test]
 fn changes_list_edited_deleted_and_untracked_files() -> Result<(), Box<dyn Error>> {
     let root = repo("git-changes")?;

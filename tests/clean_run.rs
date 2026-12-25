@@ -10,7 +10,7 @@ use std::os::unix::fs::symlink;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use ws::{Repo, git, ready, text};
 
 type Tested = Result<(), Box<dyn Error>>;
@@ -502,5 +502,35 @@ fn the_next_start_removes_the_data_folder_of_a_killed_test_run_and_of_no_live_on
     assert_eq!(after, before, "the folder of a live test run is removed");
     check(&repo, &temp)?;
     assert_eq!(data()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// Another Git may write at the same time, and a killed run must leave no lock of Git behind.
+#[test]
+fn no_command_that_only_reads_writes_the_index_of_the_project() -> Tested {
+    use std::os::unix::fs::MetadataExt;
+    let repo = ready("index-kept")?;
+    let index = repo.root.join(".git/index");
+    let seen = || -> std::io::Result<_> {
+        let found = fs::metadata(&index)?;
+        let time = (found.mtime(), found.mtime_nsec());
+        Ok((time, found.ino(), fs::read(&index)?))
+    };
+    repo.append("packages/shared/src/money.ts", "\n")?;
+    let file = repo.root.join("package.json");
+    for (round, command) in ["check", "verify", "check", "decide"]
+        .into_iter()
+        .enumerate()
+    {
+        let time = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000 + round as u64);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&file)?
+            .set_modified(time)?;
+        let before = seen()?;
+        repo.run(command)?;
+        assert!(seen()? == before, "{command} wrote the index");
+        assert!(!index.with_added_extension("lock").exists());
+    }
     Ok(())
 }
