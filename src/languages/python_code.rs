@@ -215,6 +215,84 @@ fn arms(top: &Node<'_>, lines: &BTreeMap<u32, u32>) -> BTreeMap<u32, Arm> {
     found
 }
 
+fn inner<'r>(node: &Node<'r>) -> Vec<Node<'r>> {
+    let parts = node.children();
+    parts
+        .filter(|one| one.is_named() && one.kind() != "comment")
+        .collect()
+}
+
+/// `if __name__ == "__main__":`, which holds only when Python starts the file itself, never in a test that loads it.
+fn is_start(node: &Node<'_>) -> bool {
+    let Some(asked) = node
+        .field("condition")
+        .filter(|_| node.kind() == "if_statement")
+    else {
+        return false;
+    };
+    let is_name = |one: &Node<'_>| one.text() == "__name__";
+    let is_main = |one: &Node<'_>| {
+        one.kind() == "string" && one.text().trim_matches(['"', '\'']) == "__main__"
+    };
+    let is_equal = asked.children().any(|one| one.text() == "==");
+    let sides = inner(&asked);
+    asked.kind() == "comparison_operator"
+        && is_equal
+        && matches!(sides.as_slice(), [one, other]
+            if is_name(one) && is_main(other) || is_main(one) && is_name(other))
+}
+
+/// The parts of a start that need a test. One call that hands on what is there needs none, and all other code belongs in a function.
+fn started<'r>(node: &Node<'r>) -> Vec<Node<'r>> {
+    let parts = node.children();
+    let parts: Vec<Node<'r>> = parts
+        .filter(|one| ["block", "elif_clause", "else_clause"].contains(&one.kind().as_ref()))
+        .collect();
+    if let [body] = parts.as_slice()
+        && let [only] = inner(body).as_slice()
+        && let [value] = inner(only).as_slice()
+    {
+        let is_exit = || {
+            let called = value.field("function");
+            called.is_some_and(|called| called.text() == "SystemExit")
+        };
+        let is_statement = match only.kind().as_ref() {
+            "expression_statement" => true,
+            "raise_statement" => is_exit(),
+            _ => false,
+        };
+        let awaited = Some(value.clone()).filter(|one| one.kind() == "await");
+        let call = awaited.and_then(|one| inner(&one).pop());
+        let is_call = call.as_ref().unwrap_or(value).kind() == "call";
+        if is_statement && is_call && hands_on(value) {
+            return Vec::new();
+        }
+    }
+    parts
+}
+
+/// A value with no logic in it: `main(sys.argv[1:])`.
+fn hands_on(node: &Node<'_>) -> bool {
+    match node.kind().as_ref() {
+        "identifier" | "integer" | "float" | "true" | "false" | "none" => true,
+        "string" => !node.dfs().any(|part| part.kind() == "interpolation"),
+        "unary_operator" => node
+            .field("argument")
+            .is_some_and(|one| ["integer", "float"].contains(&one.kind().as_ref())),
+        "keyword_argument" => node.field("value").is_some_and(|one| hands_on(&one)),
+        "argument_list"
+        | "attribute"
+        | "await"
+        | "call"
+        | "list"
+        | "parenthesized_expression"
+        | "slice"
+        | "subscript"
+        | "tuple" => inner(node).iter().all(hands_on),
+        _ => false,
+    }
+}
+
 pub(super) fn code_of(root: &Path, path: &str) -> Option<Code> {
     let tree = AstGrep::new(text_of(root, path)?, SupportLang::Python);
     let top = tree.root();
@@ -222,7 +300,13 @@ pub(super) fn code_of(root: &Path, path: &str) -> Option<Code> {
     let mut lines = BTreeMap::new();
     let owed = |one: &Node<'_>| migration.is_none_or(|migration| !is_step(migration, one));
     for child in top.children().filter(owed) {
-        add(&child, 1, &mut lines);
+        if is_start(&child) {
+            for part in started(&child) {
+                add(&part, 1, &mut lines);
+            }
+        } else {
+            add(&child, 1, &mut lines);
+        }
     }
     Some(Code {
         arms: arms(&top, &lines),
