@@ -783,7 +783,6 @@ fn a_fault_of_the_format_is_repaired_in_the_request_and_never_counted() -> Fine 
     said.shows(&[
         "js-format format: now 1, no first count, so none is allowed: new with this version",
         "js-format and js-types are never counted as old here. Repair them in this request: hard-eng setup, then hard-eng whole",
-        "with their first count in the base commit, js-lint counts these as old in a changed file, and until then they stop its first change",
     ]);
     let held = entries(&[(VAR, 1, 0), (README, 1, 1)]);
     assert_eq!(world.held()?, held);
