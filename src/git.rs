@@ -2698,6 +2698,13 @@ pub(crate) fn has_remote_branches(root: &Path, remote: &str) -> Result<bool, Git
     Ok(!out.is_empty())
 }
 
+/// Whether a branch of any remote, as it is known here, holds the commit.
+pub(crate) fn is_on_a_remote(root: &Path, commit: &str) -> Result<bool, GitError> {
+    let holds = format!("--contains={commit}");
+    let args = ["for-each-ref", "--count=1", &holds, "refs/remotes/"];
+    Ok(!git(root, &args, None)?.is_empty())
+}
+
 /// The names of the variables with which Git points a child at a repository.
 pub(crate) fn local_vars(root: &Path) -> Result<Vec<String>, GitError> {
     let mut command = person_git(&trusted_git(root)?, root);

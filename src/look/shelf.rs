@@ -21,6 +21,9 @@ pub(super) struct State {
     format: u32,
     pub taken: Vec<Taken>,
     pub looks: Vec<Look>,
+    /// The starts of the diffs whose pictures could not be taken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tried: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -42,6 +45,13 @@ impl State {
         self.taken.drain(..more);
         let more = self.looks.len().saturating_sub(MOST_LOOKS);
         self.looks.drain(..more);
+    }
+
+    pub fn could_not_take(&mut self, start: &str) {
+        self.tried.retain(|one| one != start);
+        self.tried.push(start.to_owned());
+        let more = self.tried.len().saturating_sub(MOST_TAKEN);
+        self.tried.drain(..more);
     }
 
     pub fn next_number(&self) -> u32 {

@@ -11,6 +11,7 @@ pub(crate) use written::between as written_by_install;
 use written::{without, written};
 
 use crate::blocked_write;
+use crate::find_first;
 use crate::forms;
 use crate::git::{self, GitError, MergeBaseError, ObjectGit, shell_word, shown};
 use crate::hidden_errors;
@@ -24,6 +25,7 @@ use crate::review::{
 use crate::review_lines::{Commit, Fault, RoundLines, round_lines};
 use crate::store::Store;
 use crate::tools::{data_dir_from_env, sha256_hex};
+use crate::work::CheckError;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -666,6 +668,22 @@ fn run(args: &Args) -> Result<(String, bool), Refusal> {
                 Elsewhere::Open(rounds) => told_rounds(&mut left_out, &rounds, &change),
                 _ => {}
             }
+            let waits = |found: Result<Option<String>, CheckError>| match found {
+                Ok(None) => Ok(()),
+                Ok(Some(why)) => Err(Refusal(why)),
+                Err(error) => Err(Refusal(error.0)),
+            };
+            let Change {
+                root,
+                asked,
+                start,
+                head,
+                ..
+            } = &change;
+            if is_open {
+                waits(find_first::look_before(root, asked, head))?;
+            }
+            waits(find_first::unchecked(root, start, head))?;
             let own = written(&change, args)?;
             let text = brief(&change, &objects, life.as_ref(), ended, &left_out, &own)?;
             let Change {
@@ -908,6 +926,11 @@ fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, boo
             ),
         ),
     };
+    let beside = if is_read && decided.step != Step::Clean {
+        find_first::look_beside(&change.root, &change.asked, &change.head)
+    } else {
+        String::new()
+    };
     let mut out = format!(
         "hard-eng review: {word}\nHead: {}\nRound: {}\nDiff: {}\n",
         change.head,
@@ -945,7 +968,7 @@ fn decision(life: &Life, change: &Change, left_out: &str) -> Result<(String, boo
             ),
         );
     }
-    line(&mut out, &format!("Next step: {next}"));
+    line(&mut out, &format!("Next step: {beside}{next}"));
     Ok((out, clean))
 }
 

@@ -255,7 +255,12 @@ fn point_line(point: &Point) -> String {
 }
 
 /// The result, or the brief for the screens that need a look, and whether the exit is 0.
-pub(super) fn answer(change: &Change, shelf: &Shelf, taken: &Taken) -> (String, bool) {
+pub(super) fn answer(
+    change: &Change,
+    shelf: &Shelf,
+    taken: &Taken,
+    review: impl FnOnce() -> String,
+) -> (String, bool) {
     let mut out = String::new();
     let state = &shelf.state;
     let mut open = Vec::new();
@@ -281,8 +286,10 @@ pub(super) fn answer(change: &Change, shelf: &Shelf, taken: &Taken) -> (String, 
         } else {
             let _ = writeln!(
                 out,
-                "Next step: repair all of these in one commit, and then run `{}` again. It asks only for the screens that then look different. A point that is wrong or against a decision of the person ends with `{} --decline <point> --reason <text>`.",
-                change.again, change.again
+                "Next step: {}repair all of these in one commit, and then run `{}` again. It asks only for the screens that then look different. A point that is wrong or against a decision of the person ends with `{} --decline <point> --reason <text>`.",
+                review(),
+                change.again,
+                change.again
             );
         }
         return (out, false);

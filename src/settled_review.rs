@@ -129,6 +129,18 @@ pub(crate) fn settle(
     Ok(settled)
 }
 
+/// Whether the change needs a review and no round of any branch has read it.
+pub(crate) fn is_unread(
+    root: &Path,
+    base: &str,
+    start: &str,
+    head: &str,
+) -> Result<bool, CheckError> {
+    let found = stored(root, start, head).map_err(CheckError)?;
+    let place = Place { root, base, head };
+    Ok(found == Stored::Missing && place.standing(start, &found)?.is_none())
+}
+
 struct Place<'a> {
     root: &'a Path,
     base: &'a str,
