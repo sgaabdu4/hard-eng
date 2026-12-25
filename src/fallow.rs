@@ -1,3 +1,7 @@
+pub(crate) mod aged;
+mod needed;
+pub(crate) mod started;
+
 use crate::foreign;
 use crate::git;
 use crate::graph::DEPENDENCY_SECTIONS;
@@ -45,8 +49,13 @@ const NO_HISTORY: &str = r#"{ "schema": "fallow-churn/v1", "events": [] }"#;
 const ADVICE: &str = "fallow/refactoring-target";
 const COMPLEX: &str = "fallow/high-";
 const COPY: &str = "fallow/code-duplication";
-const UNUSED_FILE: &str = "fallow/unused-file";
+pub(crate) const UNUSED_FILE: &str = "fallow/unused-file";
 const UNUSED_MEMBER: &str = "fallow/unused-class-member";
+const UNUSED_PACKAGES: [&str; 3] = [
+    "fallow/unused-dependency",
+    "fallow/unused-dev-dependency",
+    "fallow/unused-optional-dependency",
+];
 /// Each of these texts takes a finding away, and no setting stops that.
 const MARKS: [&str; 2] = ["fallow-ignore", "@expected-unused"];
 const PLUGIN_START: &str = "fallow-plugin-";
@@ -106,6 +115,10 @@ fn add_plain(marked: &mut Marked, places: impl IntoIterator<Item = Place>, words
             words.to_owned(),
         );
     }
+}
+
+fn is_of_package(rule: &str) -> bool {
+    UNUSED_PACKAGES.contains(&rule)
 }
 
 #[derive(Deserialize)]
@@ -496,72 +509,6 @@ fn findings(
     Ok(marked)
 }
 
-/// The places of `now` that `before` does not have. `from` gives the older path of a file, and `more` how many times more a file holds a copied text than before.
-pub(crate) fn fresh(
-    now: &Marked,
-    before: &Marked,
-    from: impl Fn(&str) -> String,
-    mut more: impl FnMut(&str, &str) -> Result<usize, CheckError>,
-) -> Result<Places, CheckError> {
-    type Group<'a> = BTreeMap<(String, &'a str), Vec<(&'a Place, &'a Mark)>>;
-    let mut olds: Group<'_> = BTreeMap::new();
-    for (place, told) in before {
-        let key = (place.0.clone(), place.2.as_str());
-        let marks = told.marks.iter().map(|mark| (place, mark));
-        olds.entry(key).or_default().extend(marks);
-    }
-    let mut news: Group<'_> = BTreeMap::new();
-    for (place, told) in now {
-        let key = (from(&place.0), place.2.as_str());
-        let marks = told.marks.iter().map(|mark| (place, mark));
-        news.entry(key).or_default().extend(marks);
-    }
-    let mut fresh = Places::new();
-    for (key, marks) in news {
-        let olds = olds.get(&key).into_iter().flatten().map(|(_, mark)| *mark);
-        let mut held: Vec<&Mark> = olds.collect();
-        let mut copies: BTreeMap<(&str, &str), Vec<&Place>> = BTreeMap::new();
-        for (place, mark) in marks {
-            // One old copy can now be in several pieces or in another group, so a copy is counted by its text.
-            if let Mark::Copied(text) = mark {
-                copies.entry((&place.0, text)).or_default().push(place);
-                continue;
-            }
-            let covering = held.iter().enumerate();
-            let covering = covering.filter(|(_, old)| covers(old, mark));
-            let Some((at, _)) = covering.min_by_key(|(_, old)| **old) else {
-                fresh.insert(place.clone());
-                continue;
-            };
-            held.swap_remove(at);
-        }
-        for ((file, text), places) in copies {
-            let more = more(file, text)?;
-            fresh.extend(places.into_iter().rev().take(more).cloned());
-        }
-    }
-    Ok(fresh)
-}
-
-fn covers(old: &Mark, now: &Mark) -> bool {
-    match (old, now) {
-        (Mark::Said(old), Mark::Said(now)) => old == now,
-        (
-            Mark::Complex {
-                function: old,
-                cyclomatic: most,
-                cognitive: deepest,
-            },
-            Mark::Complex {
-                function,
-                cyclomatic,
-                cognitive,
-            },
-        ) => old == function && cyclomatic <= most && cognitive <= deepest,
-        _ => false,
-    }
-}
-
 /// Fallow does not see the use of a class member through a name with no known type. So a member
 /// is unused only when no file reads its name from any value.
 fn drop_read_members(
@@ -670,22 +617,35 @@ fn names(folder: &Path) -> Result<Vec<String>, CheckError> {
 }
 
 /// The settings with each folder of the files that lies in a hidden folder, because Fallow leaves
-/// hidden folders out by their name. A folder beside it stays out, as that of a skill.
-pub(crate) fn settings(text: &str, files: &BTreeSet<String>) -> Result<String, CheckError> {
+/// hidden folders out by their name. A folder beside it stays out, as that of a skill. `starts` are
+/// the files that a text starts.
+pub(crate) fn settings(
+    text: &str,
+    files: &BTreeSet<String>,
+    starts: &BTreeSet<String>,
+) -> Result<String, CheckError> {
     let bad = |error: serde_json::Error| CheckError(format!("the settings of Fallow: {error}"));
     let mut settings: Value = serde_json::from_str(text).map_err(bad)?;
     let folders: BTreeSet<String> = files
         .iter()
         .filter_map(|file| hidden_folder(file))
-        .map(|folder| folder.replace(['*', '?', '[', ']', '{', '}', '!', '\\'], "?"))
+        .map(literal)
         .collect();
     if let Some(patterns) = settings["ignorePatterns"].as_array_mut() {
         patterns.extend(folders.iter().map(|name| format!("!{name}/*").into()));
     }
     // A text that Fallow does not read starts the scripts of such a folder.
-    let starts: Vec<String> = folders.iter().map(|name| format!("{name}/*")).collect();
+    let folders = folders.iter().map(|name| format!("{name}/*"));
+    let starts: Vec<String> = folders
+        .chain(starts.iter().map(|file| literal(file)))
+        .collect();
     settings["entry"] = starts.into();
     Ok(settings.to_string())
+}
+
+/// A pattern for this path alone.
+fn literal(path: &str) -> String {
+    path.replace(['*', '?', '[', ']', '{', '}', '!', '\\'], "?")
 }
 
 fn hidden_folder(file: &str) -> Option<&str> {
@@ -729,10 +689,16 @@ pub fn run(
     output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Outcome, CheckError> {
     let layers = Layers::read(root, sources);
-    Ok(marked(fallow, root, (sources, generated), &layers, output)?
-        .map_or_else(Outcome::Invalid, |marked| {
-            outcome(marked.into_keys().collect())
-        }))
+    Ok(marked(
+        fallow,
+        root,
+        (sources, generated),
+        (&layers, &BTreeSet::new()),
+        output,
+    )?
+    .map_or_else(Outcome::Invalid, |marked| {
+        outcome(marked.into_keys().collect())
+    }))
 }
 
 /// The findings with what a comparison needs. The inner error is a run that is not proved.
@@ -740,7 +706,7 @@ pub(crate) fn marked(
     fallow: &Path,
     root: &Path,
     (sources, generated): (&BTreeSet<String>, &BTreeSet<String>),
-    layers: &Layers,
+    (layers, starts): (&Layers, &BTreeSet<String>),
     mut output: impl FnMut(Command) -> std::io::Result<Output>,
 ) -> Result<Result<Marked, String>, CheckError> {
     let sources: BTreeSet<String> = sources
@@ -766,7 +732,7 @@ pub(crate) fn marked(
     if let Some(setting) = layers_setting {
         own_settings["boundaries"] = setting;
     }
-    let read = self::settings(&own_settings.to_string(), &sources)?;
+    let read = self::settings(&own_settings.to_string(), &sources, starts)?;
     fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
     let listed = output(list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
@@ -807,6 +773,7 @@ pub(crate) fn marked(
                 .filter(|file| !generated.contains(*file) && !root.join(file).is_symlink())
                 .collect();
             drop_read_members(root, &read, &mut places)?;
+            needed::drop_needed(root, &mut places);
             places.extend(hiding(root, &read, &unread)?);
             Ok(places)
         }

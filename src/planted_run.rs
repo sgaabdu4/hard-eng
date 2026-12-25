@@ -3,10 +3,11 @@ use crate::git::{self, TreeHasher};
 use crate::graph;
 use crate::jobs;
 use crate::planted::{self, CAP, Fault};
-use crate::prepared::Prepared;
+use crate::prepared::{Copies, Prepared};
 use crate::report::{self, CaseEnd, Ended};
 use crate::verify::{self, BUN_FLAGS, is_test_file};
 use crate::work::{self, CheckError, TempFolder, io};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -26,6 +27,10 @@ pub(crate) struct Bench<'a> {
     bun: &'a work::Tool,
     lease: &'a Booking<'a>,
     reports: TempFolder,
+    /// The project has more ignored source files than a copy gets.
+    is_partial: bool,
+    /// Which tests Playwright runs is read from the text of each one, so they are looked up one time.
+    tests: OnceCell<BTreeSet<String>>,
     /// Dropped after the copy, so a signal ends the program only when the copy is removed.
     _cleanup: Hashing,
 }
@@ -121,6 +126,9 @@ pub(crate) fn with_copy<T>(
         let commit = git::unnamed_commit(root, &tree, None)?;
         let program = bun.fresh_path()?;
         let prepared = Prepared::new(root, &commit, &program, |install| lease.output(install))?;
+        // Git ignores the code that a generator writes, and tests import it.
+        let copies = Copies::read(root, &BTreeSet::from([commit.as_str()]))?;
+        copies.write(prepared.root())?;
         let root = fs::canonicalize(prepared.root()).map_err(io)?;
         let loaded = work::load(&root, &commit)?;
         work(&Bench {
@@ -129,6 +137,8 @@ pub(crate) fn with_copy<T>(
             loaded,
             bun,
             lease,
+            is_partial: copies.none_because.is_some(),
+            tests: OnceCell::new(),
             reports: TempFolder::create("hard-eng-faults")?,
             _cleanup: cleanup,
         })
@@ -204,7 +214,11 @@ impl Bench<'_> {
         String::from_utf8(git::read_project_file(self.prepared.root(), file)?).ok()
     }
 
-    pub(crate) fn tests(&self) -> BTreeSet<String> {
+    pub(crate) fn tests(&self) -> &BTreeSet<String> {
+        self.tests.get_or_init(|| self.all_tests())
+    }
+
+    fn all_tests(&self) -> BTreeSet<String> {
         let played = self
             .loaded
             .played(self.loaded.listed.iter().filter(|file| is_test_file(file)));
@@ -230,10 +244,14 @@ impl Bench<'_> {
         let tests = self.tests();
         let found: BTreeSet<String> = edges
             .consumers(targets)
-            .intersection(&tests)
+            .intersection(tests)
             .cloned()
             .collect();
-        if found.is_empty() { tests } else { found }
+        if found.is_empty() {
+            tests.clone()
+        } else {
+            found
+        }
     }
 
     pub(crate) fn edges(&self) -> graph::Edges {
@@ -371,6 +389,9 @@ impl Bench<'_> {
         let started = Instant::now();
         let tested = self.run(tests, Limit::NONE, false)?;
         Ok(match tested.fault() {
+            Some(why) if self.is_partial => Err(format!(
+                "{why}. The copy has none of the source files that Git ignores, because they are too many"
+            )),
             Some(why) => Err(why),
             None => {
                 let limit = Limit {

@@ -243,7 +243,7 @@ pub fn run(
     }
     let own = TempFolder::create("hard-eng-risk")?;
     let settings = own.path().join("fallow.json");
-    let read = fallow::settings(SETTINGS, &judged)?;
+    let read = fallow::settings(SETTINGS, &judged, &BTreeSet::new())?;
     fs::write(&settings, foreign::unread_by_fallow(root, &read)?).map_err(io)?;
     let listed = output(fallow::list_files(fallow, root, &settings)).map_err(io)?;
     if !listed.status.success() {
