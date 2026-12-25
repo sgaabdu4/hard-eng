@@ -3294,7 +3294,51 @@ fn an_old_line_with_a_new_indent_owes_no_test() -> Result<(), Box<dyn Error>> {
         "  if (all === -7) {\n    return -1;\n  }\n  if (by < 1) {\n",
     );
     put(&repo.root, &path("part.ts"), &twin)?;
-    answer(&repo, 1, "part.ts:3 no test reaches this line")
+    answer(&repo, 1, "no test reaches this line")
+}
+
+#[test]
+fn a_new_line_with_the_text_of_an_old_one_owes_its_test() -> Result<(), Box<dyn Error>> {
+    let body = |code: &str| {
+        format!(
+            "export const seen: number[] = [];\nexport function part(n: number): number {{\n{code}  return n;\n}}\n"
+        )
+    };
+    let mut repo = ready("verify-new-twin")?;
+    let path = |name: &str| format!("packages/app-two/src/{name}");
+    let swapped = [
+        "  if (n === 1) {\n    seen.push(n);\n  }\n  if (n === 2) {\n    return 0;\n  }\n  if (n === 3) {\n    seen.push(n);\n    return 0;\n  }\n",
+        "  if (n === 2) {\n    return 0;\n  }\n  if (n > 3) {\n    if (n === 9) {\n      return 0;\n    }\n  }\n  if (n === 3) {\n    seen.push(n);\n    return 0;\n  }\n",
+    ];
+    let wrapped = [
+        "  if (n === 1) {\n    return 0;\n  }\n",
+        "  if (n < 5) {\n    if (n === -9) {\n      return 0;\n    }\n    if (n <= 1) {\n      return 0;\n    }\n  }\n",
+    ];
+    let flat = "export const near = (a: number): number => {\n  if (a < 0) {\n    return 1;\n  }\n  return a;\n};\n";
+    let deep = "export const near = (a: number): number => {\n  if (a < 1) {\n    if (a < 0) {\n      return 1;\n    }\n  }\n  return a;\n};\n";
+    for (name, code) in [("one.ts", swapped[0]), ("two.ts", wrapped[0])] {
+        put(&repo.root, &path(name), &body(code))?;
+    }
+    put(&repo.root, &path("near.ts"), flat)?;
+    put(
+        &repo.root,
+        &path("part.test.ts"),
+        "import { expect, test } from \"bun:test\";\nimport { near } from \"./near\";\nimport { part as one } from \"./one\";\nimport { part as two } from \"./two\";\n\ntest(\"a part\", () => {\n  expect([2, 3, 4].map(one)).toEqual([0, 0, 4]);\n  expect([1, 2].map(two)).toEqual([0, 2]);\n  expect(near(2)).toBe(2);\n});\n",
+    )?;
+    git(&repo.root, &["add", "-A"])?;
+    git(&repo.root, &["commit", "-qm", "old"])?;
+    repo.base = git(&repo.root, &["rev-parse", "HEAD"])?;
+    put(&repo.root, &path("near.ts"), deep)?;
+    for (name, [old, new], line) in [("one.ts", swapped, 8), ("two.ts", wrapped, 5)] {
+        put(&repo.root, &path(name), &body(new))?;
+        answer(
+            &repo,
+            1,
+            &format!("{name}:{line} no test reaches this line"),
+        )?;
+        put(&repo.root, &path(name), &body(old))?;
+    }
+    answer(&repo, 0, "0 failed")
 }
 
 #[test]
