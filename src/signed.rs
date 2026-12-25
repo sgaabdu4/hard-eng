@@ -1,6 +1,8 @@
-//! Commits and requests that name Claude as their author, where `.claude/settings.json` turns that off.
+//! What the commits and the text of a request may not say: Claude as their author, where
+//! `.claude/settings.json` turns that off, and the folder of a person.
 
 use crate::git::{self, GitError};
+use crate::private_text::line_with_a_home;
 use serde_json::Value;
 use std::path::Path;
 
@@ -29,77 +31,95 @@ fn line_of_claude(text: &str) -> Option<&str> {
     text.lines().find(is_of_claude).map(str::trim)
 }
 
-/// The commits after `base` that name Claude, each with the reason. One that is on the default branch or the
-/// named base branch of `origin` has landed, and nobody can word it again.
-fn commits(root: &Path, base: Option<&str>, head: &str) -> Result<Vec<String>, GitError> {
-    let mut found = Vec::new();
+const AUTHOR: &str = "has Claude as its author or committer";
+const HOME: &str = "the folder of a person's home, which holds a name. Write the path from the project folder, or with `~`";
+
+/// Why each commit after `base` is refused. One that is on the default branch or the named base branch of
+/// `origin` has landed, and nobody can word it again.
+fn refused(
+    root: &Path,
+    (base, head): (Option<&str>, &str),
+    settings: &dyn Fn() -> Result<Option<Vec<u8>>, GitError>,
+) -> Result<Option<String>, GitError> {
+    let mut named = Vec::new();
+    let mut homes = Vec::new();
     for commit in git::signatures(root, base, head)? {
-        let told = if commit
-            .emails
-            .iter()
-            .any(|email| email.eq_ignore_ascii_case(CLAUDE))
-        {
-            "has Claude as its author or committer".to_owned()
-        } else if let Some(line) = line_of_claude(&commit.message) {
-            format!("has the line {line:?}")
+        let is_of_claude = |email: &String| email.eq_ignore_ascii_case(CLAUDE);
+        let why = if commit.emails.iter().any(is_of_claude) {
+            Some(AUTHOR.to_owned())
         } else {
-            continue;
+            line_of_claude(&commit.message).map(|line| format!("has the line {line:?}"))
         };
-        found.push((commit.id, told));
+        if let Some(why) = why {
+            named.push((commit.id, format!("{why}, and {SETTINGS} turns that off")));
+        } else if let Some(line) = line_with_a_home(&commit.message) {
+            homes.push((
+                commit.id,
+                format!("names in line {line} of its message {HOME}"),
+            ));
+        }
     }
-    if found.is_empty() {
-        return Ok(Vec::new());
+    // The usual push has no such commit, and then starts Git once.
+    if !named.is_empty() && !is_off(settings()?.as_deref(), "commit") {
+        named.clear();
+    }
+    named.extend(homes);
+    if named.is_empty() {
+        return Ok(None);
     }
     let new = git::unlanded(root, base, head)?;
-    Ok(found
-        .into_iter()
-        .filter(|(id, _)| new.contains(id))
-        .map(|(id, told)| format!("commit {} {told}", id.get(..12).unwrap_or(&id)))
-        .collect())
+    named.retain(|(id, _)| new.contains(id));
+    let Some((id, why)) = named.first() else {
+        return Ok(None);
+    };
+    let more = match named.len() - 1 {
+        0 => String::new(),
+        more => format!(" ({more} more such commits)"),
+    };
+    let id = id.get(..12).unwrap_or(id);
+    let from = base.map_or("--root", |base| base.get(..12).unwrap_or(base));
+    Ok(Some(format!(
+        "commit {id} {why}{more}. Next step: see that `git config user.name` and `git config user.email` give the person, not Claude, and set them where they do not. {}",
+        repair(why, from)
+    )))
 }
 
-fn told(found: &[String], base: Option<&str>) -> Option<String> {
-    let first = found.first()?;
-    let more = match found.len() - 1 {
-        0 => String::new(),
-        more => format!(", and {more} more"),
-    };
-    let from = base.map_or("--root".to_owned(), |base| {
-        base.get(..12).unwrap_or(base).to_owned()
-    });
-    Some(format!(
-        "{first}{more}, and {SETTINGS} turns that off. Next step: word each such commit again with no name of Claude, the last one with `git commit --amend --reset-author`, an older one in `git rebase {from}`"
-    ))
+/// The commands that repair such commits when they are the last ones, and when others follow.
+fn repair(why: &str, from: &str) -> String {
+    if why.starts_with(AUTHOR) {
+        let command = "git commit --amend --no-edit --reset-author";
+        format!(
+            "Then run `{command}` for the last commit, or `git rebase {from} --exec '{command}'` to give each commit of the branch that name"
+        )
+    } else {
+        format!(
+            "Then word the last commit again with `git commit --amend`, or an older one with `git rebase -i {from}` and the word `reword` in its line"
+        )
+    }
 }
 
 /// Why the commits of the files in `root` are refused.
 pub(crate) fn in_checkout(root: &Path, base: Option<&str>) -> Result<Option<String>, GitError> {
-    let settings = std::fs::read(root.join(SETTINGS)).ok();
-    if !is_off(settings.as_deref(), "commit") {
-        return Ok(None);
-    }
-    Ok(told(&commits(root, base, "HEAD")?, base))
+    refused(root, (base, "HEAD"), &|| {
+        Ok(std::fs::read(root.join(SETTINGS)).ok())
+    })
 }
 
 /// Why the commits up to `head` are refused, by the settings of that commit.
 pub(crate) fn at(root: &Path, base: Option<&str>, head: &str) -> Result<Option<String>, GitError> {
-    // The usual push has no such commit, and then starts Git once.
-    let found = commits(root, base, head)?;
-    if found.is_empty() || !is_off(git::file_at(root, head, SETTINGS)?.as_deref(), "commit") {
-        return Ok(None);
-    }
-    Ok(told(&found, base))
+    refused(root, (base, head), &|| git::file_at(root, head, SETTINGS))
 }
 
 /// Why the text of a request is refused.
 pub(crate) fn in_request(root: &Path, head: &str, text: &str) -> Result<Option<String>, GitError> {
-    let Some(line) = line_of_claude(text) else {
-        return Ok(None);
-    };
-    let settings = git::file_at(root, head, SETTINGS)?;
-    Ok(is_off(settings.as_deref(), "pr").then(|| {
-        format!(
-            "the text of the request has the line {line:?}, and {SETTINGS} turns that off. Next step: take the line out of the text"
-        )
+    if let Some(line) = line_of_claude(text)
+        && is_off(git::file_at(root, head, SETTINGS)?.as_deref(), "pr")
+    {
+        return Ok(Some(format!(
+            "the text of the request has the line {line:?}, and {SETTINGS} turns that off. Next step: open the request on the page of the host, edit its text there and delete that line. A cloud session can add the line again to each text that it sends, so do not send the text from there"
+        )));
+    }
+    Ok(line_with_a_home(text).map(|line| {
+        format!("line {line} of the text of the request names {HOME}. Next step: edit that text")
     }))
 }

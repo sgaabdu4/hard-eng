@@ -184,19 +184,21 @@ fn a_request_that_names_claude_is_refused_where_the_settings_turn_that_off()
         ask(case, &start(world)?, &[])
     };
     let unnamed = |answer: &Answer| {
-        assert!(!answer.err.contains("names-claude: "), "{}", answer.err);
+        assert!(!answer.err.contains("text-refused: "), "{}", answer.err);
         assert!(answer.err.contains("review-missing"), "{}", answer.err);
     };
     let off = "{\"attribution\": {\"commit\": \"\", \"pr\": \"\"}}\n";
     let case = case_with("decide-names-claude", off, "settings")?;
-    refused(&told(&case, FOOTER)?, "names-claude", None);
+    refused(&told(&case, FOOTER)?, "text-refused", None);
+    let answer = told(&case, "Adds it from /Users/annelise/work/shop.")?;
+    refused(&answer, "text-refused", None);
     unnamed(&told(&case, "Adds no `Generated with [Claude Code](x)`.")?);
     let own = "{\"attribution\": {\"commit\": \"By the team\"}}\n";
     let case = case_with("decide-names-claude-own", own, "settings")?;
     unnamed(&told(&case, FOOTER)?);
     let trailer = "settings\n\nCo-Authored-By: Claude <noreply@anthropic.com>";
     let case = case_with("decide-names-claude-commit", off, trailer)?;
-    refused(&told(&case, "Adds it.")?, "names-claude", None);
+    refused(&told(&case, "Adds it.")?, "text-refused", None);
     Ok(())
 }
 
