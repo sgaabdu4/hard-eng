@@ -193,14 +193,25 @@
     return false;
   };
   const find = (path) => {
-    const element = reach(path, document);
+    const found = reach(path, document);
+    // The audit also names the root and what stands in the head, which no part holds.
+    const isOutside = found && !document.body?.contains(found) && found.getRootNode() === document;
+    const element = isOutside ? document.body : found;
     return places.has(element) ? { ...places.get(element), way: way(element) } : null;
+  };
+  /** True when the page itself keeps each person from the element: it is inert, or an open window holds it back. */
+  const isBehind = (path) => {
+    const element = reach(path, document);
+    const modal = layout.openWindows().at(-1);
+    const holders = [];
+    for (let at = element; at; at = above(at)) holders.push(at);
+    return holders.some((one) => one.matches("[inert]")) || (modal !== undefined && !holders.includes(modal) && !element.contains(modal));
   };
   const place = (target) => {
     const [first, ...inner] = target;
     const outer = find(first);
-    if (!outer || inner.length === 0) return outer && { ...outer, contrast: layout.contrast(reach(first, document)) };
-    return { ...outer, element: `${outer.element}-in-${digest(JSON.stringify(inner))}`, isForeign: isForeign(target), contrast: -1 };
+    if (!outer || inner.length === 0) return outer && { ...outer, isBehind: isBehind(first), contrast: layout.contrast(reach(first, document)) };
+    return { ...outer, isBehind: isBehind(first), element: `${outer.element}-in-${digest(JSON.stringify(inner))}`, isForeign: isForeign(target), contrast: -1 };
   };
 
   const pageWidth = document.documentElement.clientWidth;

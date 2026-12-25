@@ -1097,5 +1097,5 @@
       rule();
     }
   }
-  return { found: [...found.values()], contrast, withClicks };
+  return { found: [...found.values()], contrast, withClicks, openWindows };
 }

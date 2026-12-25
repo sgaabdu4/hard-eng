@@ -10,7 +10,8 @@ use crate::work::{self, CheckError};
 use ast_grep_core::tree_sitter::LanguageExt;
 use ast_grep_language::SupportLang;
 use names::Packages;
-use native::{NATIVE, NATIVE_ENDINGS, is_native};
+pub(crate) use native::NATIVE;
+use native::{NATIVE_ENDINGS, is_native};
 use serde_json::Value;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -92,6 +93,8 @@ pub struct Owed {
     pub not_judged: Vec<String>,
     /// Why every page is owed. With no page in `pages`, the pages of this app cannot be named.
     pub all: Option<String>,
+    /// A changed file that draws a part of a page.
+    pub drawn: Option<String>,
     /// Each page of the app at HEAD: a route that one of these fits better covers no other page.
     pub every: BTreeSet<String>,
 }
@@ -116,6 +119,29 @@ impl Owed {
             .filter(|page| !covered.contains(&page.route))
             .collect()
     }
+}
+
+/// A file that can draw, by its ending: a style, a page or a part with markup. A helper, a test and a story draw nothing that a person sees.
+const DRAWS: &str = "css scss sass less tsx jsx vue svelte astro html mdx";
+
+/// Whether a changed file draws something at HEAD or at the base.
+fn draws(root: &Path, from: &str, path: &str) -> bool {
+    let (stem, ending) = path.rsplit_once('.').unwrap_or((path, ""));
+    let is_apart = crate::verify::is_test_file(path)
+        || stem.ends_with(".stories")
+        || path.split('/').any(|part| has(TEST_FOLDERS, part));
+    if is_apart || !has(DRAWS, ending) {
+        return false;
+    }
+    if !matches!(ending, "tsx" | "jsx") {
+        return true;
+    }
+    let has_markup = |bytes: Option<Vec<u8>>| {
+        let text = bytes.and_then(|bytes| String::from_utf8(bytes).ok());
+        text.is_some_and(|text| text.contains("</") || text.contains("/>"))
+    };
+    has_markup(git::read_project_file(root, path))
+        || has_markup(git::file_at(root, from, path).ok().flatten())
 }
 
 fn segments(route: &str) -> Vec<&str> {
@@ -1135,6 +1161,57 @@ pub(crate) fn web_app(root: &Path, app: &str, files: &Paths) -> Option<Option<St
     }
 }
 
+/// The words of an entry that builds and starts the app, read from its own `package.json`. None: nothing there says how it starts.
+pub(crate) fn entry_words(root: &Path, app: &str, is_named: bool) -> Option<Vec<String>> {
+    let manifest = json(git::read_project_file(root, &join(app, "package.json")))?;
+    let named = dependencies(&manifest);
+    let is_there = |name: &str| named.iter().any(|one| one == name);
+    if ["expo", "react-native"].into_iter().any(is_there) {
+        return None;
+    }
+    let script = |name: &str| manifest["scripts"][name].is_string();
+    let config = ["js", "mjs", "ts", "cjs"].iter().find_map(|end| {
+        let bytes = git::read_project_file(root, &join(app, &format!("next.config.{end}")))?;
+        String::from_utf8(bytes).ok()
+    });
+    let is_export = config.is_some_and(|text| {
+        text.split_once("output:")
+            .is_some_and(|(_, rest)| rest.trim_start().get(1..7) == Some("export"))
+    });
+    let start = if is_there("next") {
+        let word = if is_export { "dev" } else { "start" };
+        format!("next {word} --port {{port}}")
+    } else if let Some(tool) = ["astro", "vite"].into_iter().find(|name| is_there(name)) {
+        format!("{tool} preview --host 127.0.0.1 --port {{port}}")
+    } else if script("start") {
+        "bun run start".into()
+    } else {
+        return None;
+    };
+    let mut words = Vec::new();
+    if script("build") && !start.starts_with("next dev") {
+        words.extend(["--build".to_owned(), "bun run build".to_owned()]);
+    }
+    words.extend([START.to_owned(), start]);
+    if !is_named {
+        words.extend(["--route".to_owned(), "/".to_owned()]);
+    }
+    Some(words)
+}
+
+/// The changed files that draw a screen of a native app.
+pub(crate) fn native_screens<'a>(
+    root: &Path,
+    paths: impl Iterator<Item = &'a str>,
+) -> Vec<&'a str> {
+    let is_one = |path: &&str| {
+        NATIVE_ENDINGS.split(' ').any(|end| path.ends_with(end))
+            && !path.split('/').any(|part| has(TEST_FOLDERS, part))
+            && git::read_project_file(root, path).is_some_and(|source| is_native(path, &source))
+    };
+    paths.filter(is_one).collect()
+}
+
 /// The files of the base, checked out one time for all apps of a run.
 pub(crate) type Before = OnceCell<DetachedCheckout>;
 
@@ -1284,6 +1361,12 @@ pub(crate) fn owed_since(
     let data = changed.iter().filter(|path| gives_data(app, path));
     owed.not_judged
         .extend(data.map(|path| format!("{path}: {DATA}")));
+    let drawing: Paths = changed
+        .iter()
+        .filter(|path| draws(&root, &from, path))
+        .cloned()
+        .collect();
+    let in_app = drawing.iter().find(|path| Path::new(path).starts_with(app));
     let files: Paths = git::tree_paths(&root, ".")?.into_iter().collect();
     // With no page to name, a change that is more than native code and text owes each page.
     let is_apart = changed.iter().all(|path| {
@@ -1297,6 +1380,7 @@ pub(crate) fn owed_since(
         Ok(framework) => framework,
         Err(reason) => {
             owed.all = (!is_apart).then_some(reason);
+            owed.drawn = in_app.cloned();
             return Ok(owed);
         }
     };
@@ -1394,6 +1478,7 @@ pub(crate) fn owed_since(
     for (at, files, pages) in &states {
         let mut tree = Tree::new(at, app, framework, files);
         let wide = tree.used(&pages.wide);
+        owed.drawn = owed.drawn.or_else(|| tree.hit(&wide, &drawing, &[]));
         if let Some(file) = tree.hit(&wide, &changed, &[]) {
             wide_cause.get_or_insert_with(|| format!("{file}: it acts on every page"));
         }
@@ -1404,6 +1489,7 @@ pub(crate) fn owed_since(
             }
             let used = tree.used(entries);
             tied.extend(public.iter().filter(|file| tree.ties(&used, file)).cloned());
+            owed.drawn = owed.drawn.or_else(|| tree.hit(&used, &drawing, &[]));
             unused.retain(|file| tree.hit(&used, &Paths::from([file.clone()]), &[]).is_none());
             if let Some(file) = tree.hit(&used, &changed, &folders) {
                 because.entry(route.clone()).or_insert(file);

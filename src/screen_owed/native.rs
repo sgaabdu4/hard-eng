@@ -5,7 +5,7 @@ use ast_grep_core::tree_sitter::LanguageExt;
 use ast_grep_language::SupportLang;
 
 pub(super) const NATIVE_ENDINGS: &str = ".dart .swift .kt";
-pub(super) const NATIVE: &str = "a native screen, no browser picture is asked for it";
+pub(crate) const NATIVE: &str = "a native screen, no browser picture is asked for it";
 
 /// Whether a file of a native app draws a screen.
 pub(super) fn is_native(path: &str, source: &[u8]) -> bool {

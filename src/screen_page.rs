@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-pub const AUDIT_TAGS: &str = "wcag2aa,wcag22aa";
+pub const AUDIT_TAGS: &str = "wcag2a,wcag2aa,wcag21a,wcag21aa,wcag22aa";
 pub(crate) const PAGE_SCRIPT: &str = include_str!("screen_page.js");
 /// Waits for the fonts and stops each animation where its element is visible, so that two captures of one page are the same.
 pub(crate) const SETTLE_SCRIPT: &str = include_str!("screen_settle.js");
@@ -41,7 +41,7 @@ pub(crate) fn start_script(state: Option<&str>, path: &str) -> String {
 }
 
 pub(crate) const SAVED_SCRIPT: &str = include_str!("screen_saved.js");
-/// The audit runs one rule for each `Check`.
+/// The audit runs more than the one rule for each `Check`.
 const AUDIT_RULES: usize = 2;
 const CONTRAST_RULE: &str = "color-contrast";
 const TOUCH_RULE: &str = "target-size";
@@ -272,7 +272,7 @@ struct NodeData {
     failure_summary: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Measure {
     Contrast(u32),
     TouchSize(u32),
@@ -280,6 +280,8 @@ enum Measure {
     Undecided(Check),
     /// A contrast that is told and does not block.
     Unchecked,
+    /// The name of another rule of the audit.
+    Broken(String),
 }
 
 impl Measure {
@@ -290,7 +292,7 @@ impl Measure {
             (Measure::Undecided(Check::Contrast), Some(read)) => {
                 Some(u32::try_from(read).map_or(Measure::Unchecked, Measure::Contrast))
             }
-            _ => Some(self),
+            (measure, _) => Some(measure),
         }
     }
 
@@ -300,6 +302,7 @@ impl Measure {
             Measure::TouchSize(pixels) => Fault::TouchSize { element, pixels },
             Measure::TouchSpace(pixels) => Fault::TouchSpace { element, pixels },
             Measure::Undecided(check) => Fault::Undecided { element, check },
+            Measure::Broken(rule) => Fault::Audit { element, rule },
             Measure::Unchecked => Fault::Layout {
                 element,
                 rule: Rule::ContrastUnchecked,
@@ -310,11 +313,13 @@ impl Measure {
     }
 }
 
-/// The contrast and touch faults of an axe-core report, each with the address of its element.
+/// The faults of an axe-core report, each with the address of its element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Audit(Vec<(Vec<Value>, Vec<Measure>)>);
 
 type Listed = (Vec<Value>, Vec<Measure>);
+/// A rule, and true for its undecided elements.
+type ListKey = (bool, String);
 
 /// One list of the report: the violations or the undecided elements of one rule.
 #[derive(Debug, Default)]
@@ -324,11 +329,22 @@ struct RuleList {
     last: Option<String>,
 }
 
+impl RuleList {
+    /// The list grows no more. Contrast and touch must be whole. Another rule keeps what it has, so its old faults never stop the measure.
+    fn end(&mut self, (_, rule): &ListKey) -> Result<(), Unread> {
+        if check_of(rule).is_some() {
+            return Err(Unread::AuditIsShort);
+        }
+        self.count = self.found.len();
+        Ok(())
+    }
+}
+
 /// The browser tool names the first ten elements of each list in the order of the page, and gives the count of all. So a longer list is read in parts, each with the elements after the last one that is named.
 #[derive(Debug)]
 pub struct AuditParts {
-    lists: BTreeMap<(bool, Check), RuleList>,
-    asked: Option<(bool, Check)>,
+    lists: BTreeMap<ListKey, RuleList>,
+    asked: Option<ListKey>,
 }
 
 impl AuditParts {
@@ -339,22 +355,22 @@ impl AuditParts {
 
     /// The elements of the next part as a CSS selector, or none when each list is whole.
     pub fn next_part(&mut self) -> Result<Option<String>, Unread> {
-        let short = self
-            .lists
-            .iter()
-            .find(|(_, list)| list.found.len() != list.count);
-        let Some((&key, list)) = short else {
-            return Ok(None);
-        };
-        if list.found.len() > list.count {
-            return Err(Unread::AuditIsShort);
+        for (key, list) in &mut self.lists {
+            if list.found.len() == list.count {
+                continue;
+            }
+            // No selector goes into a frame or a shadow tree, so the next part begins after an element of the page itself.
+            match &list.last {
+                Some(last) if list.found.len() < list.count => {
+                    self.asked = Some(key.clone());
+                    return Ok(Some(format!(
+                        ":has(:is({last})) ~ *, :is({last}) ~ *, :is({last}) > *"
+                    )));
+                }
+                _ => list.end(key)?,
+            }
         }
-        self.asked = Some(key);
-        // No selector goes into a frame or a shadow tree, so the next part begins after an element of the page itself.
-        let last = list.last.as_deref().ok_or(Unread::AuditIsShort)?;
-        Ok(Some(format!(
-            ":has(:is({last})) ~ *, :is({last}) ~ *, :is({last}) > *"
-        )))
+        Ok(None)
     }
 
     /// The answer to a batch that audits only the elements of `next_part`.
@@ -363,13 +379,20 @@ impl AuditParts {
             serde_json::from_str(text).map_err(|_| Unread::AnswerForm)?;
         let [answer]: [Answer<Value>; 1] = answers.try_into().map_err(|_| Unread::AnswerForm)?;
         let told = answer.error.as_ref().and_then(Value::as_str);
-        if told.is_some_and(|told| told.starts_with(NO_ELEMENT)) {
-            return Err(Unread::AuditIsShort);
-        }
+        let is_end = told.is_some_and(|told| told.starts_with(NO_ELEMENT));
         let asked = self.asked.take().ok_or(Unread::AuditIsShort)?;
         let mut grows = false;
-        for (key, part) in lists(data_of(answer)?)? {
-            let list = self.lists.get_mut(&key).ok_or(Unread::AuditIsShort)?;
+        let parts = if is_end {
+            BTreeMap::new()
+        } else {
+            lists(data_of(answer)?)?
+        };
+        for (key, part) in parts {
+            let Some(list) = self.lists.get_mut(&key) else {
+                // A rule can judge an element in another way when it sees only a part of the page.
+                check_of(&key.1).map_or(Ok(()), |_| Err(Unread::AuditIsShort))?;
+                continue;
+            };
             for one in part.found {
                 if list.found.iter().all(|(target, _)| *target != one.0) {
                     list.found.push(one);
@@ -380,7 +403,10 @@ impl AuditParts {
                 list.last = part.last;
             }
         }
-        grows.then_some(()).ok_or(Unread::AuditIsShort)
+        match self.lists.get_mut(&asked) {
+            Some(list) if !grows => list.end(&asked),
+            _ => Ok(()),
+        }
     }
 
     pub fn whole(self) -> Result<Audit, Unread> {
@@ -395,26 +421,29 @@ impl AuditParts {
     }
 }
 
-fn lists(audit: AuditData) -> Result<BTreeMap<(bool, Check), RuleList>, Unread> {
+fn lists(audit: AuditData) -> Result<BTreeMap<ListKey, RuleList>, Unread> {
     if audit.counts.values().sum::<usize>() < AUDIT_RULES {
         return Err(Unread::AuditIsEmpty);
     }
     let mut lists = BTreeMap::new();
     for (rules, is_undecided) in [(audit.violations, false), (audit.incomplete, true)] {
         for rule in rules {
-            let Some(check) = check_of(&rule.id) else {
+            let check = check_of(&rule.id);
+            if check.is_none() && is_undecided {
                 continue;
-            };
-            let list: &mut RuleList = lists.entry((is_undecided, check)).or_default();
+            }
+            let list: &mut RuleList = lists.entry((is_undecided, rule.id.clone())).or_default();
             list.count += rule.node_count;
             for node in rule.nodes {
                 if node.target.is_empty() {
                     return Err(Unread::AnswerForm);
                 }
-                let measures = if is_undecided {
-                    vec![Measure::Undecided(check)]
-                } else {
-                    measures(check, node.failure_summary.as_deref().unwrap_or_default())?
+                let measures = match check {
+                    None => vec![Measure::Broken(rule.id.clone())],
+                    Some(check) if is_undecided => vec![Measure::Undecided(check)],
+                    Some(check) => {
+                        measures(check, node.failure_summary.as_deref().unwrap_or_default())?
+                    }
                 };
                 if let [Value::String(target)] = node.target.as_slice() {
                     list.last = Some(target.clone());
@@ -630,6 +659,9 @@ struct PlaceData {
     /// The element is in a frame of another site.
     #[serde(default, rename = "isForeign")]
     is_foreign: bool,
+    /// The element is inert, or an open window holds it back.
+    #[serde(default, rename = "isBehind")]
+    is_behind: bool,
     /// What code reads of the contrast: 0 is good, a ratio times 100 is bad, and -1 means that it cannot tell.
     #[serde(default)]
     contrast: Option<i32>,
@@ -969,10 +1001,19 @@ pub fn capture(
         let decided = measures
             .into_iter()
             .filter_map(|one| one.decided(place.contrast));
-        findings.extend(decided.map(|measure| Finding {
-            part: place.part.clone(),
-            fault: measure.fault(place.element.clone()),
-        }));
+        for measure in decided {
+            if place.is_behind && matches!(measure, Measure::Broken(_)) {
+                continue;
+            }
+            let one = Finding {
+                part: place.part.clone(),
+                fault: measure.fault(place.element.clone()),
+            };
+            // What stands outside of the body has the name of the body, so two of them can be one.
+            if !findings.iter().any(|old| one.is_same(old)) {
+                findings.push(one);
+            }
+        }
     }
     for one in page.overflow {
         ways.insert(place_key(&one.part, &one.element), one.way);
