@@ -470,8 +470,6 @@ fn plugins(roots: &[PathBuf], ruled: &BTreeSet<PathBuf>) -> Result<Option<String
             names.extend(found);
         }
     }
-    // The job `dart-lint` judges by these rules.
-    names.remove(crate::dart_lints::TOOL);
     let word = if names.len() == 1 {
         "plugin"
     } else {
