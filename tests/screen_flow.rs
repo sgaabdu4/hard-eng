@@ -1,6 +1,7 @@
 //! The page in time in a real browser: the loading view while the data requests are held, the view after them, the view
 //! when they fail, and what comes with a sign-in. For each measure a planted page that fails and near-miss pages that pass.
 mod browser_file;
+mod own;
 mod screen_app;
 mod screen_time;
 
@@ -375,13 +376,24 @@ fn the_loading_view_of_a_page_behind_a_sign_in_is_judged() -> Fine {
     Ok(())
 }
 
+/// The test starts itself again with the secret, because a secret comes from a variable of the process.
 /// A secret is filled by a script of its own, and a step that waits for an element cannot wait while its data is held.
 #[test]
 fn a_state_with_a_secret_and_a_wait_is_taken_step_by_step() -> Fine {
+    if std::env::var_os("SCREEN_NOTE").is_none() {
+        let test = "a_state_with_a_secret_and_a_wait_is_taken_step_by_step";
+        let out = std::process::Command::new(std::env::current_exe()?)
+            .args(["--exact", &own::name(module_path!(), test)])
+            .env("SCREEN_NOTE", "north-field")
+            .output()?;
+        let told = String::from_utf8(out.stdout)?;
+        assert!(out.status.success() && told.contains("1 passed"), "{told}");
+        return Ok(());
+    }
     let search = page(
         "<main><h1>Plots</h1><input id=note aria-label=note style='height:44px'><div id=rows></div></main><script>note.oninput = async () => { const data = await (await fetch('/rows.json')).json(); rows.innerHTML = data.map((row) => `<p>${row}</p>`).join('') + '<p id=done>done</p>'; };</script>",
     );
-    let state = ["--fill-secret", "#note", "CARGO_PKG_NAME", "--see", "#done"];
+    let state = ["--fill-secret", "#note", "SCREEN_NOTE", "--see", "#done"];
     // The address of a failed request is told without the secret that the page puts into it.
     let reset = page(
         "<main><h1>Plots</h1><input id=note aria-label=note style='height:44px'><div id=rows></div></main><script>note.oninput = async () => { await fetch('/reset/' + note.value); rows.innerHTML = '<p id=done>done</p>'; };</script>",
@@ -390,7 +402,7 @@ fn a_state_with_a_secret_and_a_wait_is_taken_step_by_step() -> Fine {
     let told = compared(pages, &[("/search", &state), ("/reset", &state)])?;
     let lines = told.new_lines();
     assert!(
-        matches!(&lines[..], [line] if line.contains("its address is /reset/CARGO_PKG_NAME")),
+        matches!(&lines[..], [line] if line.contains("its address is /reset/SCREEN_NOTE")),
         "{lines:?}"
     );
     Ok(())
