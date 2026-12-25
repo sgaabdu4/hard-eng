@@ -384,6 +384,7 @@ impl Bench<'_> {
                 &output,
                 report,
                 &BTreeSet::new(),
+                &|_| true,
             ) {
                 Ok((findings, _)) => findings,
                 Err(why) => return Ok(Err(why)),
