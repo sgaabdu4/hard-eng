@@ -19,7 +19,7 @@ from conftest import (
     git,
     init,
 )
-from debt_rules import never_recorded, rule_key
+from debt_rules import rule_key
 from gitleaks_entries import validate_entries
 from requirement_registry import registry_entries
 from switch_off_forms import RETRY_FORMS, SWITCHES
@@ -972,7 +972,7 @@ def test_exact_and_generator_suffix_marks_still_hide_generated_output(
     )
 
 
-def test_check_fails_the_project_and_the_finding_is_never_old_debt(
+def test_check_fails_the_project_and_a_deploy_the_base_lacks_is_never_old_debt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("GITHUB_EVENT_PATH", raising=False)
@@ -985,6 +985,8 @@ def test_check_fails_the_project_and_the_finding_is_never_old_debt(
     with pytest.raises(ValueError, match="CI production deploy"):
         validate_whole_project(root)
     # Imported after the check so this file still loads on the tree before the fix.
+    from debt_rules import new_deploy
     from release_deploys import RELEASE_HEADER
 
-    assert never_recorded(rule_key(RELEASE_HEADER), "any hit")
+    head = git(root, "rev-parse", "HEAD")
+    assert new_deploy(root, head, rule_key(RELEASE_HEADER), "any hit")
