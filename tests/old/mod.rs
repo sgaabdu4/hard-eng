@@ -208,7 +208,8 @@ fn a_second_equal_line_is_a_second_finding_and_no_first_count_rises() -> Fine {
 }
 
 /// `dart format` of a stand-in that finds each file well formed.
-const FORMATTED: &str = r#"if [ "$2" = format ]; then
+const FORMATTED: &str = r#"[ "$2" != pub ] || exit 0
+if [ "$2" = format ]; then
   for file in "$@"; do
     [ ! -f "$file" ] || printf '{"path":"%s","source":"%s"}\n' "$file" "$(awk '{ printf "%s\\n", $0 }' "$file")"
   done
