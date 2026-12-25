@@ -92,7 +92,7 @@ TOOL_VERSIONS: dict[str, str] = {
     "shellcheck": "0.12.0",
     "skylos": "5.13.0",
     "stryker": "10.2.0",
-    "supabase": "3.7.0",
+    "supabase": "3.8.0",
     "trivy": "0.77.0",
     "tsc": "7.1.2",
     "tsgo": "7.0.0-dev.20260707.2",
