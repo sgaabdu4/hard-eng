@@ -3030,6 +3030,22 @@ fn a_change_too_large_for_one_review_is_read_in_parts_that_count_together() -> T
 }
 
 #[test]
+fn parts_count_together_when_a_later_one_removes_a_file_of_an_earlier_one() -> Tested {
+    let lab = Lab::new("review-size-removed")?;
+    write(&lab.root, "src/draft.ts", &code("draft", 40))?;
+    lab.commit("src/one.ts", &code("one", 300))?;
+    fs::remove_file(lab.root.join("src/draft.ts"))?;
+    lab.commit("src/two.ts", &code("two", 300))?;
+    let found = parts(&lab.review(&[])?)?;
+    assert_eq!(found.len(), 2);
+    for part in &found {
+        lab.reply_on_part(part, NONE)?.is(0, "clean");
+    }
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
 fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested {
     let lab = large("review-parts-open")?;
     let found = parts(&lab.review(&[])?)?;
@@ -3039,7 +3055,9 @@ fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested
     lab.reply_on_part(first, &must_fix("src/one/a.ts"))?
         .is(1, "repair");
     lab.reply_on_part(second, NONE)?.is(0, "clean");
-    lab.review(&[])?.refuses("600 new lines");
+    let said = lab.review(&[])?;
+    said.refuses("branch work-part-1 has an open must-fix point. Finish it there first.");
+    assert!(parts(&said)?.is_empty(), "{said:?}");
     // A second look at the same part under another name does not hide the open point.
     let folder = hard_eng::git::path_text(&first.folder)?;
     lab.git(&["-C", folder, "switch", "-q", "-c", "another-name"])?;
@@ -3050,6 +3068,31 @@ fn an_open_point_of_a_part_blocks_the_whole_until_its_repair_is_read() -> Tested
     lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "repair"])?;
     lab.reply_on_part(first, NONE)?.is(0, "clean");
     lab.git(&["cherry-pick", "work-part-1"])?;
+    lab.review(&[])?.is(0, "clean");
+    Ok(())
+}
+
+#[test]
+fn a_part_that_was_read_and_repaired_is_not_in_the_next_list() -> Tested {
+    let lab = large("review-parts-left")?;
+    lab.commit("src/five.ts", &code("five", 350))?;
+    let found = parts(&lab.review(&[])?)?;
+    let [first, second, third] = &found[..] else {
+        return Err("not three parts".into());
+    };
+    lab.reply_on_part(first, &must_fix("src/one/a.ts"))?
+        .is(1, "repair");
+    write(&first.folder, "src/one/a.ts", &code("mended", 150))?;
+    let folder = hard_eng::git::path_text(&first.folder)?;
+    lab.git(&["-C", folder, "commit", "-q", "-a", "-m", "repair"])?;
+    lab.reply_on_part(first, NONE)?.is(0, "clean");
+    lab.git(&["cherry-pick", "work-part-1"])?;
+    let left = parts(&lab.review(&[])?)?;
+    let told: Vec<&str> = left.iter().map(|part| part.told.as_str()).collect();
+    assert_eq!(told.len(), 2, "{told:?}");
+    assert!(told[0].starts_with("2, 300 new lines"), "{told:?}");
+    lab.reply_on_part(second, NONE)?.is(0, "clean");
+    lab.reply_on_part(third, NONE)?.is(0, "clean");
     lab.review(&[])?.is(0, "clean");
     Ok(())
 }
