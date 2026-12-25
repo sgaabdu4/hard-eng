@@ -3121,13 +3121,18 @@ fn a_test_in_no_package_whose_folder_only_got_the_format_is_no_finding()
 -> Result<(), Box<dyn Error>> {
     let mut repo = ready("verify-stray-format")?;
     let script = "export const run = 1;\n";
-    let test = "import { expect, test } from \"bun:test\";\n\ntest(\"one\", () => expect(1).toBe(1));\n";
+    let test =
+        "import { expect, test } from \"bun:test\";\n\ntest(\"one\", () => expect(1).toBe(1));\n";
     let files = [
         ("scripts/lib/run.mjs", script),
         ("scripts/test/run.test.mjs", test),
     ];
     for (file, text) in files {
-        put(&repo.root, file, &text.replace(" from ", "  from  ").replace(" = ", "  =  "))?;
+        put(
+            &repo.root,
+            file,
+            &text.replace(" from ", "  from  ").replace(" = ", "  =  "),
+        )?;
     }
     git(&repo.root, &["add", "-A"])?;
     git(&repo.root, &["commit", "-q", "-m", "scripts"])?;
@@ -3138,13 +3143,20 @@ fn a_test_in_no_package_whose_folder_only_got_the_format_is_no_finding()
     let finding = "scripts/test/run.test.mjs this test file lies in no package";
     // The jobs that a merge waits for hold this one, so it needs its record.
     let judge = |repo: &Repo, code: i32| -> Result<(), Box<dyn Error>> {
+        if repo.records.exists() {
+            fs::remove_dir_all(&repo.records)?;
+        }
         let out = repo.run("verify")?;
         let said = text(&out.stdout) + &text(&out.stderr);
         assert_eq!(out.status.code(), Some(code), "{said}");
         assert_eq!(said.contains(finding), code == 1, "{said}");
         let records = repo.records(&["js-test"])?;
         let record = records.get("js-test").ok_or("no js-test record")?;
-        let wanted = if code == 0 { Outcome::Success } else { Outcome::Failure };
+        let wanted = if code == 0 {
+            Outcome::Success
+        } else {
+            Outcome::Failure
+        };
         assert_eq!(record.result, wanted);
         Ok(())
     };
