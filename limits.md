@@ -1169,6 +1169,7 @@ An option of the rule leaves out correct code where it can. These findings are l
 - A request that moves the program owes nothing, also when it changes other files. `pin` gives the number of those files. A person must see that they are only the repairs of this version.
 - The stored run of the base commit is trusted. When the packages, the list of known faults or the Dart SDK changed since then, run `hard-eng whole` again in a checkout of that commit.
 - The job `packages` counts the known faults of the list on each machine. Two machines with lists of other days can give other counts for it, and an SDK of another version can do that for `dart-analyze`.
+- No job checks the licences of packages, so a new package with a licence that the project does not allow passes. `install --replace-old` names each `osv-scanner` command of the older version that had a list of allowed licences, and the project has to run it in a workflow of its own.
 - A `js-types` finding cannot be split by line. It stays for `hard-eng setup` and for a repair by hand.
 - A new finding of the request is seen only by its count for each rule. A repair of an old one and a new one of the same rule give the same number. `check` judges the added lines.
 - The request that renames the project folder cannot move the program too. `pin` takes a lock file that the request takes away as that of the old folder, so a request that deletes one project and adds another with a different program is refused as well. Two requests pass.
