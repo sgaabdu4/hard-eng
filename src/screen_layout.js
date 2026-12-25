@@ -824,17 +824,18 @@
     }
   };
 
+  /** A button near the box that shows the rest of it. */
+  const opensMore = (holder, control) =>
+    (holder.nextElementSibling?.matches("button, [role=button]") ?? false) ||
+    [holder, holder.parentElement].some(
+      (around) =>
+        around &&
+        [...around.querySelectorAll("a, button, [role=button]")].some(
+          (one) => one !== control && (one.hasAttribute("aria-expanded") || /\b(more|show|expand|all)\b/i.test(one.textContent)),
+        ),
+    );
+
   const cutControls = () => {
-    const isButton = (element) => element?.matches("button, [role=button]") ?? false;
-    const opensMore = (holder, control) =>
-      isButton(holder.nextElementSibling) ||
-      [holder, holder.parentElement].some(
-        (around) =>
-          around &&
-          [...around.querySelectorAll("a, button, [role=button]")].some(
-            (one) => one !== control && (one.hasAttribute("aria-expanded") || /\b(more|show|expand|all)\b/i.test(one.textContent)),
-          ),
-      );
     for (const control of shown) {
       if (!control.matches(CONTROLS) || (control.localName === "a" && control.querySelector(MEDIA))) continue;
       if (control.closest(`[aria-hidden=true], [inert], details, ${POPUPS}`)) continue;
@@ -1093,7 +1094,9 @@
   };
 
   if (document.body) {
-    for (const rule of [scrollBoxes, flush, barOffset, bars, longLines, narrowColumn, deadScroll, wayBack, hiddenSizes, smallFields, unload, layoutMotion, adriftHeadings, covered, stuckHidden, openMenus, edgeText, noImages, cutControls, windows, foldHeaders]) {
+    const tools = { shown, ink, add, above, style, box, holds, isSeen, hasArea, isBoxed, fills, drawsSide, textRects, clippers, innerBox, isPlaced, opensMore, referred, pageWidth, CONTROLS, MEDIA, POPUPS };
+    const boxRules = (MORE_RULES)(tools);
+    for (const rule of [scrollBoxes, flush, barOffset, bars, longLines, narrowColumn, deadScroll, wayBack, hiddenSizes, smallFields, unload, layoutMotion, adriftHeadings, covered, stuckHidden, openMenus, edgeText, noImages, cutControls, windows, foldHeaders, ...boxRules]) {
       rule();
     }
   }

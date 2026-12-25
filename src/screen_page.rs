@@ -2,7 +2,7 @@ use crate::forms::{is_digest, is_name};
 use crate::screen::{
     CaptureFacts, Check, Fault, Finding, Part, Print, RequestKind, Rule, is_route,
 };
-use crate::screen_layout::LAYOUT_SCRIPT;
+use crate::screen_layout::{BOXES_SCRIPT, LAYOUT_SCRIPT};
 use crate::screen_moved::Shapes;
 use crate::tools::sha256_hex;
 use serde::de::DeserializeOwned;
@@ -499,6 +499,7 @@ fn page_script(targets: &str, is_listed: bool) -> String {
     // The targets hold text of the page, so they come last.
     PAGE_SCRIPT
         .replace("LAYOUT", LAYOUT_SCRIPT.trim_end())
+        .replace("MORE_RULES", BOXES_SCRIPT.trim_end())
         .replace("IS_LISTED", if is_listed { "true" } else { "false" })
         .replace("TARGETS", targets)
 }
