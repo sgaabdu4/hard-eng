@@ -1272,6 +1272,18 @@ fn a_contrast_that_the_audit_cannot_decide_is_computed_where_code_can() -> Fine 
 }
 
 #[test]
+fn the_way_to_an_element_with_the_id_undefined_names_its_place() -> Fine {
+    let wide = "<main style='padding:16px'><p>one</p><div id=undefined style='width:3000px;white-space:nowrap'>one very wide row of words</div></main>";
+    let lines = compared(&["1280"], &[("/wide", wide)])?.new_lines();
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(
+        lines[0].contains("find it with body > main:nth-child(1) > div:nth-child(2)"),
+        "{lines:?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn one_fault_is_one_line_that_lists_its_widths() -> Fine {
     let wide = "<main style='padding:16px'><div style='width:3000px;white-space:nowrap'>one very wide row of words</div></main>";
     let long = format!(
