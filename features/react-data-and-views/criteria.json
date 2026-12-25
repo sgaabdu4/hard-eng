@@ -1,0 +1,80 @@
+{
+  "schema_version": 1,
+  "outcome": "A change to a React package is refused when it brings a new fault that React Doctor knows. A person who merges a changed screen is told when a page can be its error view because its data failed, and a safe database view is not refused because a dump writes its option in quotes.",
+  "scope": "The job react judges packages that name react, and only what a change touches or reaches. verify repeats the hint of the screens job, one line for each cause with three screens at most. The rule for open views reads an option in quotes, and a dump among the migrations is judged. The other rules for tables and screens stay as they are.",
+  "undo": "Revert the commits of this branch. No stored data and no setting outside Git changes.",
+  "criteria": [
+    {
+      "id": "failed-data-is-told",
+      "text": "verify says for a page whose data fails in both apps that it can be the error view.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/screen_apps.rs",
+        "test": "a_pass_with_a_page_whose_data_fails_is_told_by_verify"
+      }
+    },
+    {
+      "id": "quoted-option-passes",
+      "text": "A view whose option for the rights of the reader stands in quotes passes, and one with the rights of its owner still stops.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/open_tables.rs",
+        "test": "the_option_of_a_view_may_stand_in_quotes_as_a_dump_writes_it"
+      }
+    },
+    {
+      "id": "dump-is-judged",
+      "text": "A dump that lies among the migrations is judged, and one beside them is not.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/schema/open_tables.rs",
+        "test": "a_dump_among_the_migrations_is_judged_and_one_beside_them_is_not"
+      }
+    },
+    {
+      "id": "react-new-fault",
+      "text": "A new React fault is named, and an old one is only counted.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/react.rs",
+        "test": "a_new_fault_is_named_and_an_old_one_is_counted"
+      }
+    },
+    {
+      "id": "react-only-react",
+      "text": "Only a package that names react is judged.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/react.rs",
+        "test": "only_a_package_that_names_react_is_judged"
+      }
+    },
+    {
+      "id": "react-other-file",
+      "text": "A fault that a changed layout makes in its page is named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/react.rs",
+        "test": "a_fault_that_a_layout_makes_in_its_page_is_named"
+      }
+    },
+    {
+      "id": "react-project-unchanged",
+      "text": "The check never changes a file of the project.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/react.rs",
+        "test": "a_comment_of_a_linter_is_never_changed_in_the_project"
+      }
+    },
+    {
+      "id": "react-large-file",
+      "text": "A very large old file stops no change and is named.",
+      "proof": {
+        "kind": "test",
+        "file": "tests/react.rs",
+        "test": "a_very_large_old_file_stops_no_change_and_is_named"
+      }
+    }
+  ]
+}
