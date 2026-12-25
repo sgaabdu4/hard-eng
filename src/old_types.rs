@@ -22,6 +22,9 @@ const INSTALLS: [&str; 3] = ["package.json", "bun.lock", "bun.lockb"];
 /// A finding as the store keeps it: file, line, rule and words.
 type Kept = (String, u32, String, String);
 
+/// The text of each file by its path.
+type Texts = BTreeMap<String, String>;
+
 pub(crate) struct Run<'a> {
     pub root: &'a Path,
     pub base: &'a str,
@@ -32,7 +35,7 @@ pub(crate) struct Run<'a> {
     /// The folders that can hold installed packages.
     pub packages: &'a BTreeSet<String>,
     /// The base text, as the format tool writes it, of a file that the change only brought into the format.
-    pub tidied: &'a dyn Fn(&BTreeSet<&str>) -> Result<BTreeMap<String, String>, CheckError>,
+    pub tidied: &'a dyn Fn(&BTreeSet<&str>) -> Result<Texts, CheckError>,
     /// The store, with the digest of what Git does not hold.
     pub store: Option<(&'a Store, &'a str)>,
 }
@@ -86,7 +89,7 @@ pub(crate) fn leave_old(
 /// The findings of the base commit, from the store when they were asked for before.
 fn at_base(
     run: &Run<'_>,
-    tidied: &BTreeMap<String, String>,
+    tidied: &Texts,
     install: impl FnOnce(Command) -> std::io::Result<Output>,
     compile: impl Fn(&Path, &str) -> Result<Option<String>, CheckError>,
 ) -> Result<Option<Vec<Location>>, CheckError> {
@@ -166,7 +169,7 @@ fn findings(
     run: &Run<'_>,
     root: &Path,
     copies: &Copies,
-    tidied: &BTreeMap<String, String>,
+    tidied: &Texts,
     compile: &impl Fn(&Path, &str) -> Result<Option<String>, CheckError>,
 ) -> Result<Vec<Location>, CheckError> {
     copies.write(root)?;

@@ -91,7 +91,11 @@ fn an_error_that_the_change_causes_in_another_file_stops_it() -> Fine {
         }
         fs::write(repo.root.join(INVOICE), &other)?;
         let (passed, said) = check(&repo)?;
-        assert!(!passed && said.contains(tests), "{is_whole_path}: {said}");
+        let is_named = |line: &str| line.starts_with(tests) && line.ends_with("(js-types)");
+        assert!(
+            !passed && said.lines().any(is_named),
+            "{is_whole_path}: {said}"
+        );
     }
     Ok(())
 }
@@ -163,5 +167,28 @@ fn an_error_that_the_change_brings_beside_a_written_file_stops_it() -> Fine {
     let (passed, said) = check(&repo)?;
     let is_right = said.contains(&format!("{user}:3")) && said.contains("js-types: 2 old findings");
     assert!(!passed && is_right, "{said}");
+    Ok(())
+}
+
+/// The compiler names the file of a type with its whole path, and the base commit lies in another folder.
+#[test]
+fn an_old_error_whose_words_name_a_file_is_old() -> Fine {
+    let mut repo = project("types-path")?;
+    fs::remove_file(repo.root.join(OLD))?;
+    let folder = repo.root.join("packages/shared/src");
+    fs::write(
+        folder.join("a.ts"),
+        "export interface Size {\n  readonly a: number;\n}\n",
+    )?;
+    fs::write(
+        folder.join("b.ts"),
+        "export interface Size {\n  readonly b: number;\n}\n",
+    )?;
+    let both = "import type { Size as A } from \"./a\";\nimport type { Size as B } from \"./b\";\n\nexport const same = (one: A): B => one;\n";
+    fs::write(repo.root.join(OLD), both)?;
+    commit(&mut repo)?;
+    repo.append(TEXT, "export const size = 8;\n")?;
+    let (passed, said) = check(&repo)?;
+    assert!(passed && said.contains(NOTE), "{said}");
     Ok(())
 }
