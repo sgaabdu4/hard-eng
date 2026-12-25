@@ -244,7 +244,7 @@ fn stored_passes_let_the_push_go_and_no_test_starts() -> Fine {
 /// The exact count of Git starts of a push whose results are stored, and the most the processor time
 /// of the program itself in ticks of 10 ms. A higher number makes every push slower, so it needs a reason.
 #[cfg(target_os = "linux")]
-const MOST: (usize, u64) = (83, 30);
+const MOST: (usize, u64) = (66, 30);
 
 #[cfg(target_os = "linux")]
 #[test]
