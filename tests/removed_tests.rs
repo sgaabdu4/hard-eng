@@ -21,6 +21,8 @@ const BULK: &str = "test(\"bulk price\", () => expect(price(11)).toBe(1));\n";
 const EDGE: &str = "test(\"edge price\", () => expect(price(10)).toBe(2));\n";
 const LOOSE: &str = "test(\"some price\", () => expect(price(3)).toBeDefined());\n";
 
+type Files<'a> = &'a [(&'a str, &'a str)];
+
 const BUN: &str = "REMOVED_TESTS_BUN";
 
 /// Booking refuses the shared data folder, so the test runs again with its own. `true`: done there.
@@ -1099,6 +1101,136 @@ fn a_case_of_a_function_that_moves_behind_an_index_is_removed() -> Fine {
         let found = judged(&project)?;
         assert_eq!(found.len(), 1, "{index}: {found:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn a_case_of_a_function_that_an_index_gives_another_name_is_removed() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let other = "export const other = 1;\n";
+    let named = PRICE.replace("price", "priceOf");
+    let base = format!("{PRICE}{other}");
+    let default = PRICE.replace("export function", "export default function");
+    let passing = format!("export {{ price }} from \"./impl\";\n{other}");
+    let there = file(&[BULK]).replace("./price", "./index");
+    let cases: [(&str, &str, Files<'_>); 7] = [
+        (
+            "default",
+            &base,
+            &[
+                ("src/price/rate.ts", &default),
+                (
+                    "src/price/index.ts",
+                    "export { default as price } from \"./rate\";\n",
+                ),
+            ],
+        ),
+        (
+            "name",
+            &base,
+            &[
+                ("src/price/rate.ts", &named),
+                (
+                    "src/price/index.ts",
+                    "export { priceOf as price } from \"./rate\";\n",
+                ),
+            ],
+        ),
+        (
+            "inner",
+            &base,
+            &[
+                ("src/price/rate.ts", PRICE),
+                (
+                    "src/price/index.ts",
+                    "import { price as inner } from \"./rate\";\nexport { inner as price };\n",
+                ),
+            ],
+        ),
+        (
+            "constant",
+            &base,
+            &[
+                ("src/price/rate.ts", PRICE),
+                (
+                    "src/price/index.ts",
+                    "import { price as inner } from \"./rate\";\nexport const price = inner;\n",
+                ),
+            ],
+        ),
+        (
+            "two",
+            &base,
+            &[
+                ("src/price/rate.ts", &named),
+                (
+                    "src/price/index.ts",
+                    "export { priceOf as price } from \"./rate\";\n",
+                ),
+                (
+                    "src/all.ts",
+                    "export { priceOf as price } from \"./price/rate\";\n",
+                ),
+            ],
+        ),
+        (
+            "line",
+            &passing,
+            &[("src/price/index.ts", "export { price } from \"../impl\";\n")],
+        ),
+        (
+            "no-line",
+            &passing,
+            &[("src/price/index.ts", "export const more = 1;\n")],
+        ),
+    ];
+    for (name, old, new) in cases {
+        let project = Project::new(
+            &format!("removed-index-{name}"),
+            &[
+                ("src/impl.ts", PRICE),
+                ("src/price.ts", old),
+                ("src/price.test.ts", &file(&[BULK, EDGE])),
+            ],
+        )?;
+        project.write("src/price.ts", other)?;
+        std::fs::remove_file(project.root.join("src/price.test.ts"))?;
+        for (file, body) in new {
+            project.write(file, body)?;
+        }
+        let there = if name == "no-line" {
+            there.replace("./index", "../impl")
+        } else {
+            there.clone()
+        };
+        project.write("src/price/rate.test.ts", &there)?;
+        let found = judged(&project)?;
+        assert_eq!(found.len(), 1, "{name}: {found:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_removed_case_that_neither_the_changed_nor_another_test_file_replaces_is_found() -> Fine {
+    if ran_apart()? {
+        return Ok(());
+    }
+    let project = Project::new(
+        "removed-near-and-far",
+        &[
+            ("src/price.ts", PRICE),
+            ("src/price.test.ts", &file(&[BULK, EDGE])),
+            ("src/far.test.ts", &file(&[LOOSE])),
+        ],
+    )?;
+    project.write("src/price.test.ts", &file(&[BULK]))?;
+    let message = "edge price: no test that stays catches src/price.ts:2:16 `>` becomes `>=`";
+    assert_eq!(
+        judged(&project)?,
+        [finding("src/price.test.ts", 4, message)]
+    );
     Ok(())
 }
 
