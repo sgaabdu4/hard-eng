@@ -467,8 +467,18 @@ fn joined(message: Option<&str>, advice: Option<&str>) -> Option<String> {
     Some(format!("{message}{stop} {advice}"))
 }
 
+/// The last line of the format tool, for this number of files with another format.
+pub(crate) fn format_summary(count: usize, expected: usize) -> String {
+    match count {
+        0 if expected == 1 => "1 file is formatted.".into(),
+        0 => format!("All {expected} files are formatted."),
+        1 => "1 file needs formatting. Run bun fmt to fix it.".into(),
+        n => format!("{n} files need formatting. Run bun fmt to fix them."),
+    }
+}
+
 fn parse_format(text: &str, expected: usize) -> Result<Parsed, String> {
-    let mut lines = text.lines();
+    let mut lines = crate::old_format::of_tool(text).lines();
     let summary = lines.next_back().ok_or("missing format summary")?;
     let locations: Vec<_> = lines
         .map(|file| Location {
@@ -482,13 +492,7 @@ fn parse_format(text: &str, expected: usize) -> Result<Parsed, String> {
         })
         .collect();
     let count = locations.len();
-    let wanted = match count {
-        0 if expected == 1 => "1 file is formatted.".into(),
-        0 => format!("All {expected} files are formatted."),
-        1 => "1 file needs formatting. Run bun fmt to fix it.".into(),
-        n => format!("{n} files need formatting. Run bun fmt to fix them."),
-    };
-    if expected == 0 || count > expected || summary != wanted {
+    if expected == 0 || count > expected || summary != format_summary(count, expected) {
         return Err(format!("incomplete format report: {summary}"));
     }
     Ok(Parsed { count, locations })

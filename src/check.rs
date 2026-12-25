@@ -15,7 +15,7 @@ use crate::origin;
 use crate::own_format::Split;
 use crate::own_rules;
 use crate::record::{Evidence, Writer};
-use crate::reformatted::Reformatted;
+use crate::reformatted::{self, Reformatted};
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Location, Outcome};
 use crate::store::{Lookup, Store};
 use crate::supply::Answer;
@@ -924,6 +924,7 @@ fn attempt(
         }
     }
     notes.extend(context.format.notes());
+    notes.extend(crate::old_format::note(&context.dir.join(FORMAT_REPORT)));
     notes.extend(crate::old_lint::note(&context.dir.join(LINT_REPORT)));
     let (label, end) = match refusal {
         Some(cause) => ledger.refused(cause),
@@ -1629,10 +1630,27 @@ fn format_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckEr
         });
     }
     let run = exec(context, lease, &format_args(FORMAT_MODE, files))?;
-    fs::write(&evidence, [run.stdout, run.stderr].concat()).map_err(io)?;
+    let said = [run.stdout, run.stderr].concat();
+    fs::write(&evidence, &said).map_err(io)?;
+    let format = Format::BunFmt(files.len());
+    let mut outcome = report::read(&format, run.code, &evidence);
+    if let Outcome::Findings { locations, .. } = &outcome
+        && context.base != git::EMPTY_TREE
+    {
+        let tidy = |texts: &reformatted::Texts| Ok(reformatted::formatted(context.bun, texts)?.0);
+        let (root, base, changes) = (&context.root, &context.base, &context.changes);
+        let old = crate::old_format::old_files(root, base, changes, locations, tidy)?;
+        if !old.is_empty() {
+            let is_left = old.len() < locations.len();
+            let said = String::from_utf8_lossy(&said);
+            let left = crate::old_format::without(&said, &old, files.len());
+            fs::write(&evidence, left).map_err(io)?;
+            outcome = report::read(&format, Some(i32::from(is_left)), &evidence);
+        }
+    }
     Ok(Job {
         name: NAME,
-        outcome: report::read(&Format::BunFmt(files.len()), run.code, &evidence),
+        outcome,
         skipped: false,
         inputs: identity(
             &context.root,
@@ -1678,14 +1696,16 @@ fn lint_job(context: &Context<'_>, lease: &Booking<'_>) -> Result<Job, CheckErro
     if kept.is_some() && run.code == Some(1) && !matches!(outcome, Outcome::Findings { .. }) {
         outcome = report::read(&format, Some(0), &evidence);
     }
-    // Without first counts nothing would ever ask for the old ones, so each finding stops.
     if let Outcome::Findings { locations, .. } = &outcome
-        && git::file_at(&context.root, &context.base, crate::old::FILE)?.is_some()
+        && context.base != git::EMPTY_TREE
         && let Some(left) = crate::old_lint::without_old(
             &context.root,
             &context.base,
             &context.changes,
             (&fs::read(&evidence).map_err(io)?, locations),
+            &context
+                .reformatted
+                .tidied(&locations.iter().map(|at| at.file.as_str()).collect())?,
             |folder, files| base_lint(context, lease, folder, files),
         )?
     {
@@ -1773,8 +1793,12 @@ fn base_lint(
     let report = context.dir.join("js-lint.base.json");
     // A finding that this job leaves out on the base commit is none there.
     let read = |file: &str| {
-        let found = git::file_at(&context.root, &context.base, file);
-        found.ok().flatten()
+        let of_base = || {
+            git::file_at(&context.root, &context.base, file)
+                .ok()
+                .flatten()
+        };
+        git::read_project_file(folder, file).or_else(of_base)
     };
     let kept = lint_wrong::without_wrong(&read, &output.stdout);
     fs::write(&report, kept.as_ref().unwrap_or(&output.stdout)).map_err(io)?;

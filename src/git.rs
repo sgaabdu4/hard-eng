@@ -1474,6 +1474,30 @@ pub(crate) fn text_lines(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// The lines of a text that another form of it does not hold. Where the other form only has a line
+/// more, these are the lines on both sides of it.
+pub(crate) fn other_lines(text: &str, form: &str) -> BTreeSet<u32> {
+    let (text, form) = (text.replace("\r\n", "\n"), form.replace("\r\n", "\n"));
+    let text: Vec<_> = text.split_inclusive('\n').collect();
+    let form: Vec<_> = form.split_inclusive('\n').collect();
+    let mut found = BTreeSet::new();
+    for op in similar::TextDiff::from_slices(&text, &form).ops() {
+        let here = op.old_range();
+        match op.tag() {
+            similar::DiffTag::Equal => {}
+            similar::DiffTag::Insert => {
+                let sides = [here.start, here.start + 1].into_iter();
+                found.extend(sides.filter(|line| (1..=text.len()).contains(line)));
+            }
+            similar::DiffTag::Delete | similar::DiffTag::Replace => {
+                found.extend(here.map(|index| index + 1));
+            }
+        }
+    }
+    let lines = found.into_iter();
+    lines.filter_map(|line| u32::try_from(line).ok()).collect()
+}
+
 /// The lines that the head has and the base has not, with their number.
 pub(crate) fn inserted(base: &str, head: &str) -> Vec<(u32, String)> {
     let base: Vec<_> = base.split_inclusive('\n').collect();
