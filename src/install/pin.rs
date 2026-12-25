@@ -48,6 +48,8 @@ pub(crate) fn start_pinned(words: &[&str]) -> Option<ExitCode> {
         .windows(2)
         .find(|pair| pair.first() == Some(&"--root"));
     let root = Path::new(named.and_then(|pair| pair.get(1)).unwrap_or(&"."));
+    // With no launcher the project is not set up yet, and nothing could fetch the other program.
+    fs::symlink_metadata(root.join(PROGRAM)).ok()?;
     let lock = fs::read_to_string(root.join(LOCK)).ok()?;
     let builds = builds(&lock).ok()?;
     let pinned = builds.get(platform()?)?.program.as_str();

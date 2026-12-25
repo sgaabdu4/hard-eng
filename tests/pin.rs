@@ -620,6 +620,13 @@ fn another_version_gives_the_command_to_the_pinned_one() -> Tested {
     write(&project.root, LOCK, &lock_of(&"0".repeat(64), &digest))?;
     let check = ["check", "--base", "HEAD", "--root", "."];
     let out = project.command(PROGRAM).args(check).output()?;
+    assert!(
+        !said(&out).contains("names another version"),
+        "{}",
+        said(&out)
+    );
+    executable(&project.root.join(LAUNCHER), b"")?;
+    let out = project.command(PROGRAM).args(check).output()?;
     assert_eq!(out.status.code(), Some(1), "{}", said(&out));
     for part in [
         "names another version",
