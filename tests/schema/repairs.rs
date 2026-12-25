@@ -68,7 +68,7 @@ fn a_table_that_a_relation_still_points_at_may_not_go() -> Fine {
     Ok(())
 }
 
-const PG_DUMP: &str = "--\n-- PostgreSQL database dump\n--\n\n\\restrict abc\n\nSET client_encoding = 'UTF8';\n\nCREATE TABLE public.zz (\n    zz_nick text\n);\n";
+const PG_DUMP: &str = "--\n-- PostgreSQL database dump\n--\n\n\\restrict abc\n\nSET client_encoding = 'UTF8';\n\nCREATE TABLE public.zz (\n    zz_nick text\n);\nALTER TABLE ONLY public.zz ADD CONSTRAINT zz_pkey PRIMARY KEY (zz_nick);\n";
 const MY_DUMP: &str = "-- MySQL dump 10.13  Distrib 8.4.0\n--\nDROP TABLE IF EXISTS `zz`;\nCREATE TABLE `zz` (\n  `zz_nick` text\n);\n";
 const LITE_DUMP: &str = "CREATE TABLE IF NOT EXISTS \"schema_migrations\" (version varchar(128) primary key);\nCREATE TABLE zz (zz_nick text);\n-- Dbmate schema migrations\nINSERT INTO \"schema_migrations\" (version) VALUES\n  ('1');\n";
 
@@ -97,7 +97,7 @@ fn a_dump_of_the_database_that_a_tool_wrote_is_no_use_and_other_sql_is() -> Fine
         let_through(&repo, "the column zz.zz_nick")?;
         fs::remove_file(repo.root.join(path))?;
     }
-    let by_hand = "CREATE TABLE zz (zz_nick text);\n";
+    let by_hand = "CREATE TABLE zz (zz_nick text PRIMARY KEY);\n";
     let with_rows = format!("{PG_DUMP}\nINSERT INTO public.zz (zz_nick) VALUES ('a');\n");
     let with_copy = format!("{PG_DUMP}\nCOPY public.zz (zz_nick) FROM stdin;\na\n\\.\n");
     let unclosed = format!("{PG_DUMP}\nSELECT 'open;\n");

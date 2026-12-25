@@ -16,7 +16,7 @@ fn rollback_files_run_after_the_others_and_in_falling_order() -> Fine {
     )?;
     commit(&mut repo)?;
     let files = [
-        ("1.up.sql", "CREATE TABLE a (i int);"),
+        ("1.up.sql", "CREATE TABLE a (i int PRIMARY KEY);"),
         ("1.down.sql", "DROP TABLE a;"),
         (
             "2.up.sql",
