@@ -530,7 +530,7 @@ impl Old {
         }
         if !self.licences.is_empty() {
             said.push_str(&format!(
-                "\nThis version checks no licences of packages, so nothing does the work of these commands any more. Next step: when you need the check, run each one in a workflow of your own:{}",
+                "\nThe older version also checked the licences of packages with the commands below. This version does not: a package with a licence that you do not allow would pass. Known holes are still checked. Next step: to keep the licence check, run each command in a workflow of your own, with osv-scanner installed, in the folder before the colon (`.` is the top of the project):{}",
                 listed(&self.licences)
             ));
         }
