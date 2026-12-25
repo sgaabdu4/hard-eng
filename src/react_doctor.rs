@@ -13,6 +13,8 @@ use std::process::{Command, Output};
 
 pub const VERSION: &str = "0.9.23";
 pub(crate) const TOOL: &str = "react-doctor";
+/// The part of React Doctor that asks for the scores of the packages.
+const SCORES: &str = "socket";
 const LAUNCHER: &str = include_str!("react_doctor.mjs");
 const MANIFEST: &str = "package.json";
 const TABLES: [&str; 4] = [
@@ -261,13 +263,24 @@ pub(crate) fn marked(
                 if !files.contains(&file) || generated.contains(&file) {
                     continue;
                 }
-                let place = (file, Some(one.line), format!("{}/{}", one.plugin, one.rule));
-                let mark = Mark::Said(without_numbers(&one.message));
+                // The score of a package has no line.
+                let line = Some(one.line.max(1));
+                let place = (file, line, format!("{}/{}", one.plugin, one.rule));
+                let mark = Mark::Said(stays(&one));
                 add(&mut marked, place, mark, one.message);
             }
         }
     }
     Ok(Ok(marked))
+}
+
+/// The part of the words that the same fault has on another day. The score of a package can move, so only its name counts.
+fn stays(finding: &Finding) -> String {
+    if finding.plugin == SCORES {
+        let name = finding.message.split('`').nth(1);
+        return name.unwrap_or(&finding.message).to_owned();
+    }
+    without_numbers(&finding.message)
 }
 
 /// An old finding stays old when a number in its words changes, such as a count of lines.
@@ -322,6 +335,28 @@ fn read(
         }
     }
     Ok(report.diagnostics)
+}
+
+#[test]
+fn a_moved_score_of_the_same_package_does_not_make_a_finding_new() {
+    let of = |message: &str| {
+        stays(&Finding {
+            file_path: MANIFEST.to_owned(),
+            plugin: SCORES.to_owned(),
+            rule: "low-supply-chain-score".to_owned(),
+            message: message.to_owned(),
+            line: 0,
+        })
+    };
+    let old = of("`one@3.3.6` scored 25/100 on the vulnerability axis (minimum 50)");
+    assert_eq!(
+        old,
+        of("`one@3.3.6` scored 41/100 on the quality axis (minimum 50)")
+    );
+    assert_ne!(
+        old,
+        of("`two@3.3.6` scored 25/100 on the vulnerability axis (minimum 50)")
+    );
 }
 
 #[test]
