@@ -1,4 +1,5 @@
 mod command;
+mod dart_sdk;
 mod scratch;
 
 use hard_eng::tools::{platform, sha256_hex};
@@ -801,6 +802,79 @@ fn the_base_commit_is_judged_with_the_generated_files_and_the_python_packages_of
     Ok(())
 }
 
+/// Its answers follow the files of the folder that it judges.
+const APP_SDK: &str = r#"if [ "$1" = pub ]; then
+  ! grep -qs broken pubspec.lock || exit 65
+  mkdir -p .dart_tool
+  echo '{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/","languageVersion":"3.0"}]}' > .dart_tool/package_config.json
+  exit 0
+fi
+if grep -qs broken analysis_options.yaml; then
+  echo 'timed out'
+  exit 1
+fi
+if grep -q 'call()' lib/a.dart; then
+  echo '{"version":1,"diagnostics":[{"code":"undefined_function","location":{"file":"lib/a.dart","range":{"start":{"line":2}}}}]}'
+  exit 3
+fi
+echo '{"version":1,"diagnostics":[]}'
+"#;
+
+const CONFIG: &str = r#"{"configVersion":2,"packages":[{"name":"app","rootUri":"../","packageUri":"lib/","languageVersion":"3.0"}]}"#;
+const SOURCE: &str = "lib/a.dart";
+const OPTIONS: &str = "analysis_options.yaml";
+const PUB_LOCK: &str = "pubspec.lock";
+
+/// A Dart app with ten old waits, in a request that moves the program. The host judges it.
+fn dart_request(name: &str, more: &[(&str, &str)]) -> Result<World, Box<dyn Error>> {
+    let (old, rows) = (waits(10), entries(&[(WAITS, 10, 0)]));
+    let base = [
+        ("pubspec.yaml", "name: app\n"),
+        (SOURCE, "void main() {}\n"),
+        (".gitignore", ".dart_tool/\n"),
+        (PAGES, &old),
+        (FILE, &rows),
+    ];
+    let mut world = World::new(name, &[&base, more].concat())?;
+    world.put(".dart_tool/package_config.json", CONFIG)?;
+    let sdk = world.root.with_file_name("sdk");
+    dart_sdk::dart(&sdk.join("bin/dart"), APP_SDK)?;
+    fs::write(sdk.join("version"), "3.14.2")?;
+    let path = hard_eng::git::path_text(&sdk.join("bin"))?.to_owned();
+    world.env = vec![
+        ("PATH".into(), format!("{path}:/usr/bin:/bin")),
+        ("CI".into(), "true".into()),
+    ];
+    world.put(LOCK, &newer()?)?;
+    world.run(&["install"])?.ends(0);
+    Ok(world)
+}
+
+impl World {
+    fn check(&self) -> Result<Said, Box<dyn Error>> {
+        self.run(&["check", "--base", "HEAD"])
+    }
+}
+
+#[test]
+fn a_new_version_and_the_dart_repair_that_it_asks_for_pass_as_one_request() -> Fine {
+    let world = dart_request("pin-dart-one", &[(SOURCE, "void main() {\n  call();\n}\n")])?;
+    let said = world.check()?;
+    said.ends(1);
+    said.shows(&["lib/a.dart:2 undefined_function (dart-analyze)"]);
+    world.put(SOURCE, "void main() {}\n")?;
+    world.check()?.ends(0);
+    let said = world.pin(&[])?;
+    said.ends(0);
+    said.shows(&[
+        "dart-analyze undefined_function: now 1, no first count, so none is allowed: new with this version",
+        "repaired in this request, by the stored run of the present files",
+    ]);
+    world.old()?.ends(0);
+    assert_eq!(world.held()?, entries(&[(WAITS, 10, 0)]));
+    Ok(())
+}
+
 #[test]
 fn a_link_in_the_python_packages_is_never_written_through() -> Fine {
     let files = [
@@ -818,6 +892,53 @@ fn a_link_in_the_python_packages_is_never_written_through() -> Fine {
         .pin(&[])?
         .shows(&["hard-eng pin: judges that commit with the Python packages of now, because Git holds none of its own"]);
     assert_eq!(fs::read_to_string(&beside)?, "own text\n");
+    Ok(())
+}
+
+#[test]
+fn a_base_that_the_new_version_cannot_judge_does_not_stop_the_request_that_repairs_it() -> Fine {
+    const TOLD: &str = "old findings: this version cannot judge the base commit, so no first count rises, and a finding above the first counts must go in this request";
+    const STARTER: &str = "# app\n\nA new Flutter project.\n";
+    for (name, file, bad, good) in [
+        (
+            "pin-dart-lock",
+            PUB_LOCK,
+            "# broken\npackages: {}\n",
+            "packages: {}\n",
+        ),
+        ("pin-dart-options", OPTIONS, "# broken\n", "# whole\n"),
+    ] {
+        let world = dart_request(name, &[(file, bad), ("README.md", STARTER)])?;
+        if file == OPTIONS {
+            world.check()?.ends(1);
+        }
+        world.put(file, good)?;
+        let said = world.check()?;
+        said.ends(1);
+        said.shows(&[
+            "missing starter-readme: it is not known if 1 finding in the present files is old",
+        ]);
+
+        world.put("README.md", "# app\n")?;
+        let said = world.check()?;
+        said.ends(0);
+        said.shows(&[TOLD]);
+
+        world.put(PAGES, &waits(11))?;
+        world.check()?.ends(1);
+        world.put(PAGES, &waits(10))?;
+        for rows in [
+            entries(&[(WAITS, 11, 0)]),
+            entries(&[(README, 1, 0), (WAITS, 10, 0)]),
+        ] {
+            world.put(FILE, &rows)?;
+            let said = world.check()?;
+            said.ends(1);
+            said.shows(&[
+                "hard-eng.old.json is not that of the base commit with what this version finds there",
+            ]);
+        }
+    }
     Ok(())
 }
 
