@@ -10,6 +10,7 @@ pub mod escapes;
 pub mod folders;
 pub mod guards;
 pub mod longer;
+pub mod open_tables;
 pub mod repairs;
 pub mod statements;
 pub mod types;

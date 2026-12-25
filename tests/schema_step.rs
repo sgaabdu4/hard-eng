@@ -193,7 +193,7 @@ fn a_new_migration_that_loses_data_or_breaks_old_code_fails_with_its_line() -> F
 
     let good = "CREATE TEMP TABLE scratch (id int);\n\
         DROP TABLE scratch;\n\
-        CREATE TABLE notes (id int);\n\
+        CREATE TABLE notes (id int PRIMARY KEY);\n\
         ALTER TABLE notes ADD COLUMN body text NOT NULL;\n\
         DELETE FROM carts WHERE total = 0;\n\
         DROP INDEX carts_total;\n\
@@ -251,7 +251,7 @@ fn a_rollback_file_that_drops_what_the_change_made_is_no_finding() -> Fine {
             "db/migrations/0002_tags.down.sql",
         ),
     ] {
-        put(&repo, up, "CREATE TABLE notes (id int);\n")?;
+        put(&repo, up, "CREATE TABLE notes (id int PRIMARY KEY);\n")?;
         put(&repo, down, "DROP TABLE notes;\n")?;
     }
     assert_found(&repo, &[])?;
@@ -267,9 +267,9 @@ fn a_migration_that_the_base_holds_may_not_be_edited_renamed_or_deleted() -> Fin
     let mut repo = ready("schema-old")?;
     let one = format!("{SQL}/0001_users.sql");
     let two = format!("{SQL}/0002_logs.sql");
-    let body = "CREATE TABLE users (id int);\nDROP TABLE legacy;\n";
+    let body = "CREATE TABLE users (id int PRIMARY KEY);\nDROP TABLE legacy;\n";
     put(&repo, &one, body)?;
-    put(&repo, &two, "CREATE TABLE logs (id int);\n")?;
+    put(&repo, &two, "CREATE TABLE logs (id int PRIMARY KEY);\n")?;
     commit(&mut repo)?;
 
     put(&repo, &format!("{SQL}/0003_more.sql"), "SELECT 1;\n")?;
@@ -290,7 +290,7 @@ fn a_migration_that_the_base_holds_may_not_be_edited_renamed_or_deleted() -> Fin
     assert_found(&repo, &[&gone])?;
 
     let moved = format!("{SQL}/0002_events.sql");
-    put(&repo, &moved, "CREATE TABLE logs (id int);\n")?;
+    put(&repo, &moved, "CREATE TABLE logs (id int PRIMARY KEY);\n")?;
     assert_found(&repo, &[&gone])?;
     Ok(())
 }
@@ -359,7 +359,7 @@ fn a_drizzle_folder_with_no_journal_is_named_and_the_folder_of_a_d1_binding_is_r
     );
     fs::remove_file(repo.root.join(loose))?;
 
-    let tables = "CREATE TABLE \"Users\" (id integer);\nDROP TABLE users;\n";
+    let tables = "CREATE TABLE \"Users\" (id integer PRIMARY KEY);\nDROP TABLE users;\n";
     put(&repo, "api/migrations/0001.sql", tables)?;
     put(
         &repo,

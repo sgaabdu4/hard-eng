@@ -176,6 +176,7 @@ CREATE FUNCTION priv.named() RETURNS text LANGUAGE sql AS 'select nick from publ
 #[test]
 fn a_name_with_the_table_of_the_definition_in_front_is_not_the_column_of_another_table() -> Fine {
     let posts = "CREATE TABLE posts (id int, nick text);
+ALTER TABLE posts ENABLE ROW LEVEL SECURITY;
 CREATE POLICY own ON posts USING (posts.nick = current_user);
 ";
     let repo = base("other-table", &[("1.sql", TABLE), ("2.sql", posts)])?;
