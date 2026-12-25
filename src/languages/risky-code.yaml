@@ -41,14 +41,17 @@ rules:
       - &route
         patterns:
           - pattern-either:
-              - pattern-inside: "export async function $METHOD($FIRST, { params }, ...) { ... }"
-              - pattern-inside: "export async function $METHOD($FIRST, { params }: $TYPE, ...) { ... }"
-              - pattern-inside: "export function $METHOD($FIRST, { params }: $TYPE, ...) { ... }"
-              - pattern-inside: "export async function $METHOD($FIRST, { params: { ..., $PART, ... } }: $TYPE, ...) { ... }"
-              - pattern-inside: "export function $METHOD($FIRST, { params: { ..., $PART, ... } }: $TYPE, ...) { ... }"
-          - pattern-either:
-              - pattern: params
-              - pattern: $PART
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: "export async function $METHOD($FIRST, { params }, ...) { ... }"
+                      - pattern-inside: "export async function $METHOD($FIRST, { params }: $TYPE, ...) { ... }"
+                      - pattern-inside: "export function $METHOD($FIRST, { params }: $TYPE, ...) { ... }"
+                  - pattern: params
+              - patterns:
+                  - pattern-either:
+                      - pattern-inside: "export async function $METHOD($FIRST, { params: { ..., $PART, ... } }: $TYPE, ...) { ... }"
+                      - pattern-inside: "export function $METHOD($FIRST, { params: { ..., $PART, ... } }: $TYPE, ...) { ... }"
+                  - pattern: $PART
           - metavariable-regex:
               metavariable: $METHOD
               regex: ^(GET|POST|PUT|PATCH|DELETE)$
