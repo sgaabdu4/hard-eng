@@ -642,8 +642,9 @@ fn a_commit_that_names_claude_is_refused_where_the_settings_turn_that_off() -> F
         git(&project.root, &["reset", "-q", "--hard", &head])?;
     }
 
-    let folder = "Say it\n\nIt lies in /Users/annelise/work/shop.";
-    git(&project.root, &["commit", "-q", "--amend", "-m", folder])?;
+    let home = ["", "Users", "annelise", "shop"].join("/");
+    let folder = format!("Say it\n\nIt lies in {home}.");
+    git(&project.root, &["commit", "-q", "--amend", "-m", &folder])?;
     let words = ["names in line 3 of its message the folder of a person's home"];
     has(&project.push("feature")?, false, &words);
     has(&project.run("check")?, false, &words);
