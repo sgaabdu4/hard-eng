@@ -51,6 +51,8 @@ const FINDERS: [&str; 10] = [
     "*_test",
     "*test",
 ];
+/// What stands behind the program in the workflow that `install` writes.
+const VARIABLE: &str = "$COMMAND";
 const SHELL_FINDERS: [&str; 7] = [
     "bats", "*.bats", "*.sh", "test_*", "test*", "*_test", "*test",
 ];
@@ -151,7 +153,11 @@ pub(crate) fn job(root: &Path, changes: &[Change]) -> Outcome {
             .iter()
             .any(|(path, text)| finds_tests(path, text, finders))
     };
-    let (python, shell) = (is_found(&FINDERS), is_found(&SHELL_FINDERS));
+    let is_verified = commands
+        .iter()
+        .any(|(path, text)| starts_verify(path, text));
+    let python = is_verified || is_found(&FINDERS);
+    let shell = is_found(&SHELL_FINDERS);
     let unrun = tests.iter().copied().filter(|test| {
         let has_finder = if test.ends_with(".py") { python } else { shell };
         !has_finder && !is_named(test)
@@ -237,15 +243,42 @@ fn can_name_a_test(path: &str) -> bool {
     COMMANDS.contains(&name) || !name.contains('.') || endings.iter().any(|one| name.ends_with(one))
 }
 
+/// Whether each line of the file can be a command.
+fn holds_commands(path: &str, text: &str) -> bool {
+    let (_, name) = split(path);
+    COMMANDS.contains(&name)
+        || !name.contains('.')
+        || [".mk", ".sh", ".yaml", ".yml"]
+            .iter()
+            .any(|one| name.ends_with(one))
+        || (name == "pyproject.toml" && TASKS.iter().any(|task| text.contains(task)))
+}
+
+/// Whether the file starts `hard-eng verify`, whose job `py-test` finds the Python tests itself.
+/// The workflow that `install` writes has the name of the command in a variable.
+fn starts_verify(path: &str, text: &str) -> bool {
+    let names_it = |line: &str| {
+        let words: Vec<&str> = line
+            .split_whitespace()
+            .map(|word| word.trim_matches(['"', '\'', '`', ',']))
+            .collect();
+        words.windows(2).any(|pair| {
+            matches!(pair, [program, command] if split(program).1 == "hard-eng"
+                && (*command == "verify" || *command == VARIABLE && has_word(text, "verify")))
+        })
+    };
+    holds_commands(path, text)
+        && text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('#'))
+            .any(names_it)
+}
+
 /// Whether the file holds a command that finds test files with no name of one.
 fn finds_tests(path: &str, text: &str, finders: &[&str]) -> bool {
     let (_, name) = split(path);
     let ends = |endings: &[&str]| endings.iter().any(|one| name.ends_with(one));
-    let is_command = COMMANDS.contains(&name)
-        || !name.contains('.')
-        || ends(&[".mk", ".sh", ".yaml", ".yml"])
-        || (name == "pyproject.toml" && TASKS.iter().any(|task| text.contains(task)));
-    if is_command {
+    if holds_commands(path, text) {
         return finders.iter().any(|finder| has_word(text, finder));
     }
     name != "setup.py" && ends(&[".js", ".mjs", ".py", ".rb", ".ts"]) && starts_one(text, finders)
