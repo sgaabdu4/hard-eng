@@ -103,6 +103,59 @@ fn has_header(comments: &str) -> bool {
     })
 }
 
+/// `supabase gen types` writes no header. Its file starts with these two exports, and a table has a `Row`.
+fn is_of_supabase(name: &str, text: &str) -> bool {
+    let mut words = name.split(['.', '-', '_']);
+    let mut exports = text.lines().filter(|line| line.starts_with("export "));
+    name.ends_with(".ts")
+        && words.any(|word| matches!(word, "database" | "db" | "supabase"))
+        && text.trim_start().starts_with("export type Json =")
+        && exports.nth(1).is_some_and(|line| {
+            line.starts_with("export type Database = {")
+                || line.starts_with("export interface Database {")
+        })
+        && text.lines().any(|line| line.trim().starts_with("Row: {"))
+        && is_all_of_supabase(text)
+}
+
+/// Each name that `supabase gen types` declares.
+const SUPABASE: [&str; 11] = [
+    "CompositeTypes",
+    "Constants",
+    "Database",
+    "DatabaseWithoutInternals",
+    "DefaultSchema",
+    "Enums",
+    "Json",
+    "PublicSchema",
+    "Tables",
+    "TablesInsert",
+    "TablesUpdate",
+];
+
+/// Whether each line at the left edge starts or ends a type of the tool, so no person added code.
+fn is_all_of_supabase(text: &str) -> bool {
+    let mut in_values = false;
+    text.lines().all(|line| {
+        let is_edge = line.starts_with(|first: char| !first.is_whitespace());
+        let line = line.trim();
+        let is_one = line.split_once(';').is_none_or(|(_, rest)| rest.is_empty());
+        if !is_edge {
+            // The only values are lists of names.
+            return !in_values || is_one && !line.contains(['(', '`', '=']);
+        }
+        let own = line.strip_prefix("export ").unwrap_or(line);
+        let kinds = ["type ", "interface ", "const "];
+        let Some(own) = kinds.iter().find_map(|kind| own.strip_prefix(kind)) else {
+            let is_end = matches!(line.trim_end_matches(';'), "}" | "} as const" | ")");
+            return is_end || !in_values && is_one && line.starts_with(['>', '|', '}']);
+        };
+        let name = own.split(|letter: char| !letter.is_alphanumeric()).next();
+        in_values = name == Some("Constants");
+        is_one && name.is_some_and(|name| SUPABASE.contains(&name))
+    })
+}
+
 /// True for a source file with the name of a tool's output.
 pub(crate) fn has_generated_name(path: &str) -> bool {
     NAMES.iter().any(|end| path.ends_with(end))
@@ -111,7 +164,7 @@ pub(crate) fn has_generated_name(path: &str) -> bool {
 /// True for a file with the name of a tool's output, or with a tool's words in the comments above its first code.
 pub fn is_generated(path: &str, text: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
-    if has_generated_name(name) || LOCKS.contains(&name) {
+    if has_generated_name(name) || LOCKS.contains(&name) || is_of_supabase(name, text) {
         return true;
     }
     let Some(language) = language(path) else {

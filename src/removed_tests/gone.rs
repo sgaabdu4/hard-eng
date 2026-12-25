@@ -109,10 +109,19 @@ pub(super) fn support(loaded: &work::Loaded, now: &BTreeSet<String>, base: &Edge
     }
 }
 
-pub(super) fn shim(old: &str, new: &str, source: Option<&str>) -> Option<String> {
-    let mut from: Vec<&str> = old.split('/').collect();
+/// The files that a relative import can mean. A file goes before the index of a folder with its name.
+fn meant(files: &Paths, file: &str, spec: &str) -> Option<Paths> {
+    let all = graph::relative(files, file, spec)?;
+    let is_index = |path: &String| work::base_name(path).starts_with("index.");
+    let (indexes, own): (Paths, Paths) = all.into_iter().partition(is_index);
+    Some(if own.is_empty() { indexes } else { own })
+}
+
+/// The path from one file to another, as an import writes it.
+fn path_to(file: &str, module: &str) -> Option<String> {
+    let mut from: Vec<&str> = file.split('/').collect();
     from.pop();
-    let to: Vec<&str> = new.split('/').collect();
+    let to: Vec<&str> = module.split('/').collect();
     let shared = from
         .iter()
         .zip(&to)
@@ -120,11 +129,15 @@ pub(super) fn shim(old: &str, new: &str, source: Option<&str>) -> Option<String>
         .count();
     let up = "../".repeat(from.len() - shared);
     let down = to.get(shared..)?.join("/");
-    let spec = if up.is_empty() {
+    Some(if up.is_empty() {
         format!("./{down}")
     } else {
         format!("{up}{down}")
-    };
+    })
+}
+
+pub(super) fn shim(old: &str, new: &str, source: Option<&str>) -> Option<String> {
+    let spec = path_to(old, new)?;
     let all = format!("export * from \"{spec}\";\n");
     let has_default = source?.contains("export default");
     Some(if has_default {
@@ -149,14 +162,25 @@ fn value_import<'a, 'tree>(
     Some((spec, clause))
 }
 
+/// What an import still brings.
+#[derive(Default)]
+struct Brought {
+    kept: Vec<String>,
+    lost: Vec<String>,
+    /// The specifier of each name that another module exports now, and that module.
+    moved: Vec<(String, String)>,
+}
+
 fn bindings(
     source: &str,
     clause: Node<'_>,
     is_gone: &dyn Fn(&str) -> bool,
     is_no_module: bool,
-) -> (Vec<String>, Vec<String>) {
+    arrived: &Arrived,
+) -> Brought {
     let text = |node: Node<'_>| source.get(node.byte_range()).unwrap_or_default().to_owned();
     let (mut kept, mut lost, mut named) = (Vec::new(), Vec::new(), Vec::new());
+    let mut moved = Vec::new();
     let mut cursor = clause.walk();
     for part in clause.named_children(&mut cursor) {
         match part.kind() {
@@ -172,10 +196,13 @@ fn bindings(
                     let Some(name) = one.child_by_field_name("name") else {
                         continue;
                     };
-                    if is_gone(&text(name)) {
-                        lost.push(text(one.child_by_field_name("alias").unwrap_or(name)));
-                    } else {
+                    let name_there = text(name);
+                    if !is_gone(&name_there) {
                         named.push(text(one));
+                    } else if let Some(module) = arrived.get(&name_there) {
+                        moved.push((text(one), module.clone()));
+                    } else {
+                        lost.push(text(one.child_by_field_name("alias").unwrap_or(name)));
                     }
                 }
             }
@@ -185,7 +212,92 @@ fn bindings(
     if !named.is_empty() {
         kept.push(format!("{{ {} }}", named.join(", ")));
     }
-    (kept, lost)
+    Brought { kept, lost, moved }
+}
+
+/// The one module that exports each name since the change.
+pub(super) type Arrived = BTreeMap<String, String>;
+
+/// The exported names that the module declares. An index only passes on those of other modules.
+fn own_names(file: &str, source: &str) -> Option<Names> {
+    let tree = parsed(file, source).ok()?;
+    let imported = links(&Paths::new(), file, source);
+    let mut names = Names::new();
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for statement in root.named_children(&mut cursor) {
+        let is_own = statement.child_by_field_name("source").is_none();
+        if is_own && statement.kind() == "export_statement" {
+            exported(source, statement, &mut names)?;
+        }
+    }
+    names.retain(|name| !imported.contains_key(name));
+    Some(names)
+}
+
+/// The names that a changed module exports and did not at the base. A name that two modules got leads nowhere.
+pub(super) fn arrived<'f>(
+    files: impl Iterator<Item = &'f str>,
+    before: &dyn Fn(&str) -> Option<String>,
+    now: &dyn Fn(&str) -> Option<String>,
+) -> Arrived {
+    let mut found: BTreeMap<String, Paths> = BTreeMap::new();
+    for file in files.filter(|file| is_code(file)) {
+        let names = |text: Option<String>| own_names(file, &text?);
+        let old = names(before(file)).unwrap_or_default();
+        for name in names(now(file)).unwrap_or_default().difference(&old) {
+            found
+                .entry(name.clone())
+                .or_default()
+                .insert(file.to_owned());
+        }
+    }
+    let one = |(name, files): (String, Paths)| {
+        let is_one = files.len() == 1 && name != "default";
+        files
+            .into_iter()
+            .next()
+            .filter(|_| is_one)
+            .map(|file| (name, file))
+    };
+    found.into_iter().filter_map(one).collect()
+}
+
+/// The module and the name there of each imported name. A module of the project is its path.
+pub(super) fn links(files: &Paths, file: &str, source: &str) -> BTreeMap<String, (String, String)> {
+    let mut found = BTreeMap::new();
+    let Ok(tree) = parsed(file, source) else {
+        return found;
+    };
+    let text = |node: Node<'_>| source.get(node.byte_range()).unwrap_or_default().to_owned();
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    for statement in root.named_children(&mut cursor) {
+        let Some((spec, Some(clause))) = value_import(source, statement) else {
+            continue;
+        };
+        let module = meant(files, file, spec).and_then(|all| all.into_iter().next());
+        let module = module.unwrap_or_else(|| spec.to_owned());
+        walk(clause, |node| {
+            let (local, name) = match node.kind() {
+                "import_specifier" => {
+                    let Some(name) = node.child_by_field_name("name") else {
+                        return;
+                    };
+                    let local = node.child_by_field_name("alias").unwrap_or(name);
+                    (text(local), text(name))
+                }
+                "namespace_import" => match node.named_child(0) {
+                    Some(local) => (text(local), "*".to_owned()),
+                    None => return,
+                },
+                "identifier" if node.parent() == Some(clause) => (text(node), "default".to_owned()),
+                _ => return,
+            };
+            found.insert(local, (module.clone(), name));
+        });
+    }
+    found
 }
 
 /// `Some(false)`: all names of the module that it names. `None`: the program cannot tell.
@@ -244,6 +356,7 @@ pub(super) fn without_gone_imports(
     read: &dyn Fn(&str) -> Option<String>,
     file: &str,
     source: &str,
+    arrived: &Arrived,
 ) -> (String, BTreeSet<String>) {
     let mut gone = BTreeSet::new();
     let Ok(tree) = parsed(file, source) else {
@@ -256,7 +369,7 @@ pub(super) fn without_gone_imports(
         let Some((spec, clause)) = value_import(source, statement) else {
             continue;
         };
-        let Some(targets) = graph::relative(universe, file, spec) else {
+        let Some(targets) = meant(universe, file, spec) else {
             continue;
         };
         let exports = targets.iter().try_fold(Names::new(), |mut all, target| {
@@ -266,13 +379,19 @@ pub(super) fn without_gone_imports(
         let is_gone = |name: &str| {
             targets.is_empty() || exports.as_ref().is_some_and(|known| !known.contains(name))
         };
-        let (kept, lost) = clause.map_or_else(Default::default, |clause| {
-            bindings(source, clause, &is_gone, targets.is_empty())
+        let brought = clause.map_or_else(Brought::default, |clause| {
+            bindings(source, clause, &is_gone, targets.is_empty(), arrived)
         });
-        if lost.is_empty() && !targets.is_empty() {
+        let Brought { kept, lost, moved } = brought;
+        if lost.is_empty() && moved.is_empty() && !targets.is_empty() {
             continue;
         }
         gone.extend(lost);
+        let with_moved = moved.into_iter().filter_map(|(one, module)| {
+            let spec = path_to(file, &module)?;
+            Some(format!(" import {{ {one} }} from \"{spec}\";"))
+        });
+        let with_moved: String = with_moved.collect();
         let with = if targets.is_empty() {
             String::new()
         } else {
@@ -281,9 +400,22 @@ pub(super) fn without_gone_imports(
                 .map(|one| format!(" import {one} from \"{spec}\";"))
                 .fold(side, |all, one| all + &one)
         };
-        edits.push((statement.byte_range(), with));
+        edits.push((statement.byte_range(), with + &with_moved));
     }
     (replaced(source, edits), gone)
+}
+
+/// The names that the file itself exports. `None`: the program cannot tell.
+pub(crate) fn exported_names(file: &str, source: &str) -> Option<Names> {
+    let tree = parsed(file, source).ok()?;
+    let mut names = Names::new();
+    let root = tree.root_node();
+    let mut cursor = root.walk();
+    let statements = root.named_children(&mut cursor);
+    for statement in statements.filter(|one| one.kind() == "export_statement") {
+        exported(source, statement, &mut names)?;
+    }
+    Some(names)
 }
 
 /// `None`: the program cannot tell.
@@ -313,7 +445,7 @@ fn exports(
             .and_then(|node| literal(node, &text));
         let listed = exported(&text, statement, &mut names)?;
         if let (false, Some(spec)) = (listed, from) {
-            let targets = graph::relative(universe, module, spec)?;
+            let targets = meant(universe, module, spec)?;
             if targets.is_empty() {
                 return None;
             }
