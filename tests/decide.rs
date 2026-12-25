@@ -3332,13 +3332,17 @@ fn more_code(repo: &Repo) -> Result<(), Box<dyn Error>> {
             ("packages/shared/src/gone.test.ts", "// a test\n"),
             ("packages/shared/messages/en.json", "{ \"a\": \"b\" }\n"),
             ("packages/shared/messages/run.sh", "echo a\n"),
+            (
+                "packages/shared/supabase/config.toml",
+                "verify_jwt = true\n",
+            ),
         ],
     )
 }
 
 #[test]
 fn a_big_change_with_no_plan_is_refused_and_says_what_makes_it_big() -> Result<(), Box<dyn Error>> {
-    let cases: [(&str, Change, &str); 6] = [
+    let cases: [(&str, Change, &str); 7] = [
         (
             "new",
             |repo| write_all(repo, &[("packages/shared/src/more.ts", "// more\n")]),
@@ -3368,12 +3372,26 @@ fn a_big_change_with_no_plan_is_refused_and_says_what_makes_it_big() -> Result<(
             "it adds, deletes or renames",
         ),
         (
-            "removal-and-more",
+            "removal",
             |repo| {
-                fs::remove_file(repo.root.join("packages/shared/src/gone.ts"))?;
-                repo.append(MONEY, &"// more\n".repeat(21))
+                Ok(fs::remove_file(
+                    repo.root.join("packages/shared/src/gone.ts"),
+                )?)
             },
             "it adds, deletes or renames",
+        ),
+        (
+            "supabase",
+            |repo| {
+                write_all(
+                    repo,
+                    &[(
+                        "packages/shared/supabase/config.toml",
+                        "verify_jwt = false\n",
+                    )],
+                )
+            },
+            "it changes packages/shared/supabase/config.toml",
         ),
     ];
     for (name, change, why) in cases {
@@ -3389,7 +3407,7 @@ fn a_big_change_with_no_plan_is_refused_and_says_what_makes_it_big() -> Result<(
 
 #[test]
 fn usual_work_that_is_not_big_needs_no_plan() -> Result<(), Box<dyn Error>> {
-    let cases: [(&str, Change); 7] = [
+    let cases: [(&str, Change); 6] = [
         ("tested", |repo| {
             repo.append(MONEY, "// more\n")?;
             repo.edit("packages/shared/src/gone.test.ts", |text| {
@@ -3405,11 +3423,6 @@ fn usual_work_that_is_not_big_needs_no_plan() -> Result<(), Box<dyn Error>> {
             )
         }),
         ("versions", |repo| bump(repo, "", "1.4.6")),
-        ("removal", |repo| {
-            fs::remove_file(repo.root.join("packages/shared/src/gone.ts"))?;
-            fs::remove_file(repo.root.join("packages/shared/src/gone.test.ts"))?;
-            repo.append(MONEY, "// more\n")
-        }),
         ("script", |repo| {
             write_all(repo, &[("packages/shared/messages/run.sh", "echo b\n")])
         }),
@@ -3476,21 +3489,20 @@ fn a_release_of_landed_work_needs_no_plan_of_its_own() -> Result<(), Box<dyn Err
     Ok(())
 }
 
-/// `check` as a run of the host starts it for this event.
+/// A command as a run of the host starts it for this event.
 fn hosted(
     case: &Case,
+    command: &str,
     event: &str,
     default: &str,
 ) -> Result<(Option<i32>, String), Box<dyn Error>> {
-    let folder = scratch::scratch("decide-hosted-check")?;
-    fs::create_dir_all(&folder)?;
-    let payload = folder.join("event.json");
+    let payload = case.repo.root.with_file_name("event.json");
     let body = json!({ "repository": { "default_branch": default } });
     fs::write(&payload, body.to_string())?;
     git(&case.repo.root, &["checkout", "-q", "--detach", &case.head])?;
     let workflow_ref = format!("{REPO}/{WORKFLOW}@refs/pull/7/merge");
     let out = program()?
-        .args(["check", "--base", &case.repo.base])
+        .args([command, "--base", &case.repo.base])
         .envs([
             ("GITHUB_ACTIONS", "true"),
             ("GITHUB_EVENT_NAME", event),
@@ -3514,22 +3526,51 @@ fn the_check_of_a_request_on_the_host_refuses_a_big_change_with_no_plan()
     let case = case_from(ready("decide-plan-hosted")?, "", |repo| {
         write_all(repo, &[("notes.toml", &"a = 1\n".repeat(30))])
     })?;
-    let (code, said) = hosted(&case, "pull_request", "main")?;
+    let (code, said) = hosted(&case, "check", "pull_request", "main")?;
     assert_eq!(code, Some(1), "{said}");
     let line = said.lines().find(|line| line.starts_with(PLAN));
     let line = line.ok_or(said.clone())?;
     assert!(line.contains("notes.toml"), "{line}");
     // The work of a push has landed, and what is on the default branch had a request of its own.
-    let (code, said) = hosted(&case, "push", "main")?;
+    let (code, said) = hosted(&case, "check", "push", "main")?;
     assert_eq!(code, Some(0), "{said}");
     let root = &case.repo.root;
     git(
         root,
         &["update-ref", "refs/remotes/origin/main", &case.head],
     )?;
-    let (code, said) = hosted(&case, "pull_request", "main")?;
+    let (code, said) = hosted(&case, "check", "pull_request", "main")?;
     assert_eq!(code, Some(0), "{said}");
-    let (code, _) = hosted(&case, "pull_request", "other")?;
+    let (code, _) = hosted(&case, "check", "pull_request", "other")?;
     assert_eq!(code, Some(1));
+    Ok(())
+}
+
+#[test]
+fn a_run_of_the_host_proves_the_regression_rows_of_a_request_itself() -> Result<(), Box<dyn Error>>
+{
+    for (name, first, proved) in [
+        ("decide-host-proof", "-", true),
+        ("decide-host-none", "+", false),
+    ] {
+        let case = regression(name, first)?;
+        fs::create_dir_all(case.repo.root.join("node_modules"))?;
+        let (code, said) = hosted(&case, "verify", "pull_request", "main")?;
+        assert_eq!(
+            said.contains(&format!("proof: the criteria file {CRITERIA} holds")),
+            proved,
+            "{said}"
+        );
+        let refused = said
+            .lines()
+            .any(|line| line.starts_with("proof-failed: ") && line.contains(CRITERIA));
+        assert_eq!(refused, !proved, "{said}");
+        assert!(proved || code == Some(1), "{said}");
+        let (_, said) = hosted(&case, "verify", "push", "main")?;
+        assert!(
+            !said.contains("proof: ") && !said.contains("proof-failed"),
+            "{said}"
+        );
+    }
     Ok(())
 }
