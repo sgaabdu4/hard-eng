@@ -496,10 +496,10 @@ fn a_dart_package_with_no_resolved_packages_is_told_the_step() -> Fine {
 
 #[test]
 fn resolved_packages_that_do_not_fit_the_manifest_or_the_lock_stop_each_dart_job() -> Fine {
-    let project = Project::new("dart-jobs-stale", APP, &[("lib/a.dart", CODE)])?;
-    let root = &project.root;
+    let mut project = Project::new("dart-jobs-stale", APP, &[("lib/a.dart", CODE)])?;
+    let root = &project.root.clone();
     project.tests("project", "test/a_test.dart", true, COVERED)?;
-    let stops = |why: &str| -> Fine {
+    let stops = |project: &Project, why: &str| -> Fine {
         for (command, jobs) in [
             ("check", ["dart-analyze", "dart-format"]),
             ("verify", ["dart-test", "dart-lines-covered"]),
@@ -514,24 +514,24 @@ fn resolved_packages_that_do_not_fit_the_manifest_or_the_lock_stop_each_dart_job
         assert!(project.starts()?.is_empty(), "no tool judges other code");
         Ok(())
     };
-    let passes = || -> Fine {
+    let passes = |project: &Project| -> Fine {
         project.run("check", 0)?;
         project.run("verify", 0)?;
         project.starts().map(drop)
     };
     let refused = project.home().join("pub");
     fs::write(&refused, "Unable to satisfy.\n")?;
-    passes()?;
+    passes(&project)?;
     let manifest = "name: own\ndependencies:\n  dep: any\n";
     write(root, "pubspec.yaml", manifest)?;
-    stops("Unable to satisfy.")?;
+    stops(&project, "Unable to satisfy.")?;
     fs::remove_file(&refused)?;
-    passes()?;
+    passes(&project)?;
     fs::write(&refused, "Asked again.\n")?;
     write(root, "lib/a.dart", "int a = 2;\n")?;
-    passes()?;
+    passes(&project)?;
     write(root, "pubspec.yaml", &format!("{manifest}  more: any\n"))?;
-    stops("Asked again.")?;
+    stops(&project, "Asked again.")?;
     write(root, "pubspec.yaml", manifest)?;
     fs::remove_file(&refused)?;
     let lock = |version: &str| {
@@ -544,11 +544,21 @@ fn resolved_packages_that_do_not_fit_the_manifest_or_the_lock_stop_each_dart_job
     let list = CONFIG.replace("}]", &format!("}},{dep}]"));
     write(root, ".dart_tool/package_config.json", &list)?;
     write(root, "pubspec.lock", &lock("1.0.0"))?;
-    passes()?;
+    // A new package asks for the list of known faults, so the base holds this one.
+    git(root, &["add", "pubspec.yaml", "pubspec.lock"])?;
+    git(root, &["commit", "-q", "-m", "packages"])?;
+    project.base = git(root, &["rev-parse", "HEAD"])?;
+    passes(&project)?;
     write(root, "pubspec.lock", &lock("2.0.0"))?;
-    stops("pubspec.lock names dep 2.0.0, which is not resolved")?;
+    stops(
+        &project,
+        "pubspec.lock names dep 2.0.0, which is not resolved",
+    )?;
     write(root, "pubspec.lock", "packages: {}\n")?;
-    stops("dep is resolved, but pubspec.lock does not name it")
+    stops(
+        &project,
+        "dep is resolved, but pubspec.lock does not name it",
+    )
 }
 
 #[test]
