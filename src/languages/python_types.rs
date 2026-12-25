@@ -1,4 +1,4 @@
-use super::before::{Before, put};
+use super::before::{Before, old_texts, put};
 use super::python::{
     MANIFEST, follow_format, is_source, lowest, manifest, names_version, projects, takes_from,
     takes_from_root,
@@ -14,7 +14,7 @@ use crate::report::Location;
 use crate::work::{self, CheckError, has_modules_folder, io, path_args};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -570,14 +570,10 @@ fn lists_change(run: &Run<'_>) -> Result<bool, CheckError> {
         .filter(|path| changes_modules(run.root, path))
         .cloned()
         .collect();
-    let mut old: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-    for part in lists.chunks(500) {
-        old.extend(git::texts_at(run.root, run.base, part)?);
-    }
+    let old = old_texts(run)?;
     Ok(lists.iter().any(|path| {
-        let was = old
-            .remove(path)
-            .and_then(|text| String::from_utf8(text).ok());
+        let was = old.held.get(path);
+        let was = was.and_then(|text| String::from_utf8(text.clone()).ok());
         let was = was.and_then(|text| packages_in(path, &text));
         let now = text_of(run.root, path).and_then(|text| packages_in(path, &text));
         was != now
@@ -592,7 +588,7 @@ fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     }
     let is_link = |path: &&String| run.root.join(path).is_symlink() && can_be_module(path);
     let links: BTreeSet<&String> = run.listed.iter().filter(is_link).collect();
-    let old_links = git::links_at(run.root, run.base)?;
+    let (old_links, submodules) = git::links_and_submodules_at(run.root, run.base)?;
     let old_links: BTreeSet<&String> = old_links
         .iter()
         .filter(|path| can_be_module(path))
@@ -600,7 +596,6 @@ fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     if links != old_links || changed().any(|path| links.contains(path)) {
         return Ok(None);
     }
-    let submodules = git::submodules_at(run.root, run.base)?;
     let is_repository = |path: &String| {
         let below = format!("{path}/");
         run.root.join(path).is_dir() && !changed().any(|one| one.starts_with(&below))
@@ -613,12 +608,9 @@ fn before(run: &Run<'_>) -> Result<Option<PrivateFolder>, CheckError> {
     let same = run.files(|path| is_source(path) && !has_modules_folder(path));
     let same = same.into_iter().filter(|path| !changed.contains(path));
     let same = same.filter_map(|path| Some((git::read_project_file(run.root, &path)?, path)));
-    let own: Vec<String> = changed
-        .iter()
-        .filter(|path| is_source(path))
-        .map(|path| (*path).clone())
-        .collect();
-    let old = git::texts_at(run.root, run.base, &own)?.into_iter();
+    let texts = old_texts(run)?;
+    let old = texts.held.iter().filter(|(path, _)| is_source(path));
+    let old = old.map(|(path, bytes)| (path.clone(), bytes.clone()));
     // Code that a tool writes and that Git ignores, and the code of submodules, is the same before and after.
     let mut others = git::ignored_files(run.root)?;
     for submodule in &submodules {

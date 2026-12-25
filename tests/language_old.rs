@@ -465,3 +465,56 @@ fn an_old_long_line_stays_old_beside_lines_like_those_of_its_format() -> Tested 
     has(&said(&repo, "check", 0)?, &["py-types: 4 old findings"]);
     Ok(())
 }
+
+/// The Git processes of one check of the project.
+fn starts(repo: &Repo) -> Result<usize, Box<dyn Error>> {
+    use std::os::unix::fs::PermissionsExt;
+    let top = repo.root.parent().ok_or("no parent")?;
+    let (bin, log) = (top.join("counted-git"), top.join("git.log"));
+    fs::create_dir_all(&bin)?;
+    let old = std::env::var("PATH")?;
+    let program = bin.join("git");
+    let text = format!(
+        "#!/bin/sh\necho start >> '{}'\nPATH='{old}' exec git \"$@\"\n",
+        hard_eng::git::path_text(&log)?
+    );
+    fs::write(&program, text)?;
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755))?;
+    fs::write(&log, "")?;
+    let path = format!("{}:{old}", hard_eng::git::path_text(&bin)?);
+    let records = top.join("counted-records");
+    let out = command::program()?
+        .args(["check", "--base", &repo.base, "--records"])
+        .arg(records)
+        .current_dir(&repo.root)
+        .env("PATH", path)
+        .output()?;
+    let told = String::from_utf8([out.stdout, out.stderr].concat())?;
+    assert!(out.status.success(), "{told}");
+    Ok(fs::read_to_string(&log)?.lines().count())
+}
+
+#[test]
+fn the_old_files_are_read_one_time_for_all_jobs_and_for_all_files() -> Tested {
+    // An unused import for py-lint, a wrong type for py-types, and a line that is not in the format.
+    const OLD: &str = "import os\n\n\nSIZE: int = 'a'\n";
+    const CLEAN: &str = "SIZE: int = 1\n";
+    let mut counts = BTreeMap::new();
+    for (files, text) in [(1, OLD), (20, OLD), (1, CLEAN)] {
+        let is_old = text == OLD;
+        let mut repo = project(&format!("old-git-starts-{files}-{is_old}"), &[MANIFEST])?;
+        for number in 0..files {
+            write(&repo.root, &format!("tools/part_{number}.py"), text)?;
+        }
+        based(&mut repo)?;
+        for number in 0..files {
+            let more = format!("{text}LIMIT = 1\n");
+            write(&repo.root, &format!("tools/part_{number}.py"), &more)?;
+        }
+        counts.insert((is_old, files), starts(&repo)?);
+    }
+    assert_eq!(counts[&(true, 1)], counts[&(true, 20)], "{counts:?}");
+    // The list and the texts of the base commit, its links, and the files that Git ignores.
+    assert_eq!(counts[&(true, 1)], counts[&(false, 1)] + 4, "{counts:?}");
+    Ok(())
+}
