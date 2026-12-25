@@ -19,6 +19,8 @@ use std::fs;
 use std::io::Error;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
 use std::time::SystemTime;
 
 const SECRETS_TOOL: &str = "kingfisher";
@@ -38,7 +40,6 @@ pub(crate) struct Run<'a> {
     pub(crate) key: Option<String>,
     pub(crate) changes: &'a [Change],
     pub(crate) passed: &'a [Passed],
-    pub(crate) expected: &'a [jobs::Expected],
     /// The project folder as it was named, for the commands that are shown.
     pub(crate) named_root: &'a Path,
     pub(crate) is_turn_end: bool,
@@ -235,42 +236,135 @@ pub(crate) fn is_due(root: &Path, store: Option<&Store>) -> bool {
         && program(PACKAGES_TOOL).is_ok()
 }
 
-type Start<'a> = &'a (dyn Fn(&Run<'_>) -> Result<Result<Answer, Owed>, CheckError> + 'a);
+/// What the jobs read, held by their own threads.
+pub(crate) struct Own {
+    pub(crate) root: PathBuf,
+    pub(crate) dir: PathBuf,
+    pub(crate) base: String,
+    pub(crate) added: Arc<Added>,
+    pub(crate) store: Option<Store>,
+    pub(crate) key: Option<String>,
+    pub(crate) changes: Vec<Change>,
+    pub(crate) passed: Vec<Passed>,
+    pub(crate) expected: Vec<jobs::Expected>,
+    pub(crate) named_root: PathBuf,
+    pub(crate) is_turn_end: bool,
+}
 
-/// `keep` stores the report of the secrets job.
-pub(crate) fn run(
-    run: &Run<'_>,
-    reformatted: &Reformatted<'_>,
-    keep: &dyn Fn(&[u8]),
-) -> Result<Vec<Answer>, CheckError> {
-    let answer = |name: &'static str, start: Start<'_>| {
-        let is_expected = run.expected.iter().any(|item| item.job == name);
-        is_expected.then(|| {
-            let answer: Result<_, CheckError> = start(run);
-            answer.map(|answer| {
-                answer.unwrap_or_else(|owed| Answer::Owed {
+impl Own {
+    fn run(&self) -> Run<'_> {
+        Run {
+            root: &self.root,
+            dir: &self.dir,
+            base: &self.base,
+            added: &self.added,
+            store: self.store.as_ref(),
+            key: self.key.clone(),
+            changes: &self.changes,
+            passed: &self.passed,
+            named_root: &self.named_root,
+            is_turn_end: self.is_turn_end,
+        }
+    }
+}
+
+type Given<T> = Result<Result<T, Owed>, CheckError>;
+
+/// A job beside the other ones. No return leaves it behind.
+struct Beside<T>(Option<JoinHandle<Given<T>>>);
+
+impl<T: Send + 'static> Beside<T> {
+    fn start(own: &Arc<Own>, name: &str, job: fn(&Run<'_>) -> Given<T>) -> Self {
+        let is_expected = own.expected.iter().any(|item| item.job == name);
+        Beside(is_expected.then(|| {
+            let own = Arc::clone(own);
+            thread::spawn(move || job(&own.run()))
+        }))
+    }
+}
+
+impl<T> Beside<T> {
+    fn ended(&mut self, name: &str) -> Option<Given<T>> {
+        let stopped = |_| Err(CheckError(format!("{name}: the job stopped")));
+        self.0.take().map(|job| job.join().unwrap_or_else(stopped))
+    }
+}
+
+impl<T> Drop for Beside<T> {
+    fn drop(&mut self) {
+        if let Some(job) = self.0.take() {
+            let _ = job.join();
+        }
+    }
+}
+
+/// The jobs `secrets` and `packages` beside the other ones.
+pub(crate) struct Started {
+    own: Arc<Own>,
+    secrets: Beside<Secrets>,
+    packages: Beside<Answer>,
+}
+
+impl Started {
+    pub(crate) fn new(own: Own) -> Started {
+        let own = Arc::new(own);
+        Started {
+            secrets: Beside::start(&own, jobs::SECRETS, first_scan_of_secrets),
+            packages: Beside::start(&own, jobs::PACKAGES, packages_job),
+            own,
+        }
+    }
+
+    pub(crate) fn has_packages(&self) -> bool {
+        self.packages.0.is_some()
+    }
+
+    /// `keep` stores the report of the secrets job.
+    pub(crate) fn ended(
+        mut self,
+        reformatted: &Reformatted<'_>,
+        keep: &dyn Fn(&Started, &[u8]),
+    ) -> Result<Vec<Answer>, CheckError> {
+        let answer = |name, given: Given<Answer>| {
+            given.map(|given| {
+                given.unwrap_or_else(|owed| Answer::Owed {
                     name,
                     why: owed.why,
                     said: owed.said,
                     command: owed.command,
                 })
             })
-        })
-    };
-    let (secrets, packages) = std::thread::scope(|scope| {
-        let packages = scope.spawn(|| answer(jobs::PACKAGES, &packages_job));
-        let secrets = answer(jobs::SECRETS, &|run| secrets_job(run, reformatted, keep));
-        let stopped = |_| Some(Err(CheckError("the check of the packages stopped".into())));
-        (secrets, packages.join().unwrap_or_else(stopped))
-    });
-    secrets.into_iter().chain(packages).collect()
+        };
+        let secrets = self.secrets.ended(jobs::SECRETS).map(|given| {
+            let given = given.and_then(|given| match given {
+                Ok(Secrets::Stored(answer)) => Ok(Ok(answer)),
+                Ok(Secrets::Read(scan)) => {
+                    let keep = |report: &[u8]| keep(&self, report);
+                    judged(&self.own.run(), scan, reformatted, &keep).map(Ok)
+                }
+                Err(owed) => Ok(Err(owed)),
+            });
+            answer(jobs::SECRETS, given)
+        });
+        let packages = self.packages.ended(jobs::PACKAGES);
+        let packages = packages.map(|given| answer(jobs::PACKAGES, given));
+        secrets.into_iter().chain(packages).collect()
+    }
 }
 
-fn secrets_job(
-    run: &Run<'_>,
-    reformatted: &Reformatted<'_>,
-    keep: &dyn Fn(&[u8]),
-) -> Result<Result<Answer, Owed>, CheckError> {
+enum Secrets {
+    Stored(Answer),
+    Read(Scan),
+}
+
+struct Scan {
+    scanner: SecretScanner,
+    earlier: Vec<git::Earlier>,
+    outcome: Outcome,
+    files: usize,
+}
+
+fn first_scan_of_secrets(run: &Run<'_>) -> Given<Secrets> {
     let name = jobs::SECRETS;
     if let (Some(store), Some(key)) = (run.store, &run.key)
         && let Lookup::Report(report) = store.lookup(key)
@@ -278,7 +372,7 @@ fn secrets_job(
         let job = placed(run, name, SECRETS_REPORT, &report)?;
         if !matches!(job.outcome, Outcome::Invalid(_)) {
             let (hit, note) = (true, None);
-            return Ok(Ok(Answer::Done { job, hit, note }));
+            return Ok(Ok(Secrets::Stored(Answer::Done { job, hit, note })));
         }
     }
     let scanner = match SecretScanner::find(run.is_turn_end, Proof::of(run.is_turn_end))? {
@@ -286,8 +380,28 @@ fn secrets_job(
         Err(owed) => return Ok(Err(owed)),
     };
     let earlier = git::earlier(run.root, run.base, run.passed, run.changes)?;
-    let scan = |added: &Added| scanner.scan(run.root, run.root, (added, &earlier));
-    let (mut outcome, mut files, _) = scan(run.added)?;
+    let (outcome, files, _) = scanner.scan(run.root, run.root, (run.added, &earlier))?;
+    Ok(Ok(Secrets::Read(Scan {
+        scanner,
+        earlier,
+        outcome,
+        files,
+    })))
+}
+
+fn judged(
+    run: &Run<'_>,
+    scan: Scan,
+    reformatted: &Reformatted<'_>,
+    keep: &dyn Fn(&[u8]),
+) -> Result<Answer, CheckError> {
+    let name = jobs::SECRETS;
+    let Scan {
+        scanner,
+        earlier,
+        mut outcome,
+        mut files,
+    } = scan;
     // A line that only the format changed brings no secret, so those files are read once more.
     if let Outcome::Findings { locations, .. } = &outcome {
         let placed = locations.iter().filter(|place| place.line.is_some());
@@ -295,7 +409,7 @@ fn secrets_job(
         if let Some(narrowed) = reformatted.narrowed(run.added, &named)?
             && narrowed.added != *run.added
         {
-            (outcome, files, _) = scan(&narrowed.added)?;
+            (outcome, files, _) = scanner.scan(run.root, run.root, (&narrowed.added, &earlier))?;
         }
     }
     let (note, hit) = (None, false);
@@ -325,7 +439,7 @@ fn secrets_job(
             job
         }
     };
-    Ok(Ok(Answer::Done { job, hit, note }))
+    Ok(Answer::Done { job, hit, note })
 }
 
 /// The pinned secret scanner with the folder of its compiled rules.

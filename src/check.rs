@@ -486,6 +486,24 @@ fn attempt(
         first_rules_key = own_rules_key(&context);
         refusal = refusal.or_else(|| context.fault());
     }
+    let mut secrets_key = (!is_first)
+        .then(|| own_key(&context, jobs::SECRETS))
+        .flatten();
+    let supply = crate::supply::Started::new(crate::supply::Own {
+        root: context.root.clone(),
+        dir: context.dir.clone(),
+        base: context.base.clone(),
+        added: added.clone(),
+        store: store.cloned(),
+        key: secrets_key
+            .as_deref()
+            .map(|key| secrets_report(key, &commits)),
+        changes: context.changes.clone(),
+        passed: commits.clone(),
+        expected: expected.clone(),
+        named_root: options.root.clone(),
+        is_turn_end: options.tools.is_turn_end,
+    });
     let dead_key = |context: &Context<'_>, language: Language| {
         let key = own_key(context, language.job())?;
         match language {
@@ -684,14 +702,13 @@ fn attempt(
         lines.extend(describe(&job));
         finished.push((job, false, None));
     }
-    let mut secrets_key = (!is_first)
-        .then(|| own_key(&context, jobs::SECRETS))
-        .flatten();
     // On the first run the key of the secrets waits for the reading that runs beside the jobs.
-    let has_packages = expected.iter().any(|item| item.job == jobs::PACKAGES);
-    let keep = |report: &[u8]| {
+    let keep = |supply: &crate::supply::Started, report: &[u8]| {
         // With no other job left, the end of this run reads the files anyway and stores the report.
-        if !has_packages && others.is_over() && beside.iter().all(dead_code::Beside::is_over) {
+        if !supply.has_packages()
+            && others.is_over()
+            && beside.iter().all(dead_code::Beside::is_over)
+        {
             return;
         }
         let key = if is_first && context.fault().is_none() {
@@ -717,22 +734,7 @@ fn attempt(
             let _ = store.save_report(&secrets_report(&key, &commits), report);
         }
     };
-    let supply = crate::supply::Run {
-        root: &context.root,
-        dir: &context.dir,
-        base: &context.base,
-        added: &added,
-        store,
-        key: secrets_key
-            .as_deref()
-            .map(|key| secrets_report(key, &commits)),
-        changes: &context.changes,
-        passed: &commits,
-        expected: &expected,
-        named_root: &options.root,
-        is_turn_end: options.tools.is_turn_end,
-    };
-    let answers = crate::supply::run(&supply, &context.reformatted, &keep);
+    let answers = supply.ended(&context.reformatted, &keep);
     let others = others.ended();
     if is_first {
         // A file moved while the jobs ran, so nobody knows which bytes they saw.
