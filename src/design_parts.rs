@@ -93,7 +93,38 @@ pub(crate) fn line(node: Node<'_>) -> u32 {
     u32::try_from(node.start_position().row + 1).unwrap_or(u32::MAX)
 }
 
-/// Whether the path is one of a test, of a story or of types only, which hold no part of the design.
+/// Endings of the Dart files that a generator writes.
+const WRITTEN: [&str; 5] = [
+    ".g.dart",
+    ".freezed.dart",
+    ".gr.dart",
+    ".mocks.dart",
+    ".config.dart",
+];
+
+/// Whether the file helps the tests or shows the app to its makers. Below the folder of the source such a folder is a page with that name.
+fn is_beside_the_app(path: &str) -> bool {
+    let folders = path.rsplit_once('/').map_or("", |(folders, _)| folders);
+    let (sources, beside): (&[&str], &[&str]) = if path.ends_with(".dart") {
+        let beside = &[
+            "test",
+            "integration_test",
+            "test_driver",
+            "example",
+            "widgetbook",
+        ];
+        (&["lib"], beside)
+    } else {
+        let sources = &["src", "app", "pages", "routes", "components"];
+        (sources, &["test", "tests", "e2e"])
+    };
+    let mut named = folders
+        .split('/')
+        .filter(|part| sources.contains(part) || beside.contains(part));
+    named.next().is_some_and(|first| beside.contains(&first))
+}
+
+/// Whether the path is one of a test, of a story, of a generator or of types only, which hold no part of the design.
 pub(crate) fn is_aside(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     is_test_file(path)
@@ -104,6 +135,8 @@ pub(crate) fn is_aside(path: &str) -> bool {
         || name.contains(".figma.")
         || matches!(name.split('.').next(), Some("test-utils" | "test_utils"))
         || name.ends_with(".d.ts")
+        || WRITTEN.iter().any(|ending| name.ends_with(ending))
+        || is_beside_the_app(path)
         || path
             .split('/')
             .any(|part| matches!(part, "__tests__" | "__mocks__" | "__fixtures__"))
