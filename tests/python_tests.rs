@@ -1196,6 +1196,12 @@ fn a_python_test_that_loses_rows_in_any_form_is_removed() -> Tested {
         (test("", "[1, 2, -1]"), test("", "[1, 3]"), 6),
         (test("", "(1, 2, -1)"), test("", "(1, 2)"), 6),
         (named("[1, 2, -1]"), named("[1, 2]"), 8),
+        (test("", "[1, 2, -1]"), test("", "[1, 2, 2]"), 6),
+        (
+            test("", "ids=[\"a\", \"b\"], argvalues=[1, -1]"),
+            test("", "ids=[\"a\"], argvalues=[1]"),
+            6,
+        ),
     ];
     let mut repo = project("py-removed-rows", &[])?;
     let start = repo.base.clone();
@@ -1791,5 +1797,72 @@ fn a_part_of_a_long_statement_that_never_ran_is_a_finding() -> Tested {
     let more = "    assert OPS[\"half\"](2) == 2\n    assert price(2, True) == 2\n";
     write(&repo.root, "test_ops.py", &format!("{test}{more}"))?;
     has(&verify(&repo, 0)?, &["(2 jobs)"]);
+    Ok(())
+}
+
+#[test]
+fn an_edited_row_of_a_python_test_is_a_new_row_also_with_a_value_that_another_row_has() -> Tested {
+    let code = |last: &str| {
+        format!(
+            "{MONEY}\n\ndef price(plan: str) -> object:\n    if plan == \"free\":\n        return 0\n    return {last}\n"
+        )
+    };
+    let test = |marks: &str| {
+        format!(
+            "import pytest\n\nfrom money import price\n\nFREE = [(\"free\", 0)]\n\n\n{marks}def test_price(plan: str, cost: object) -> None:\n    assert price(plan) == cost\n"
+        )
+    };
+    let one = |rows: &str| {
+        test(&format!(
+            "@pytest.mark.parametrize((\"plan\", \"cost\"), {rows})\n"
+        ))
+    };
+    let two = |costs: &str| {
+        test(&format!(
+            "@pytest.mark.parametrize(\"plan\", [\"pro\", \"team\"])\n@pytest.mark.parametrize(\"cost\", [{costs}])\n"
+        ))
+    };
+    let free = "(\"free\", 0)";
+    let cases = [
+        (
+            one(&format!("[{free}, (\"pro\", 10)]")),
+            one(&format!("[{free}, (\"pro\", 0)]")),
+            "0",
+        ),
+        (
+            one("[(\"free\", False), (\"pro\", True)]"),
+            one("[(\"free\", False), (\"pro\", False)]"),
+            "False",
+        ),
+        (
+            one("[*FREE, (\"pro\", 10)]"),
+            one("[*FREE, (\"pro\", 0)]"),
+            "0",
+        ),
+        (
+            one("FREE + [(\"pro\", 10)]"),
+            one("FREE + [(\"pro\", 0)]"),
+            "0",
+        ),
+        (two("10"), two("\"pro\""), "\"pro\""),
+    ];
+    let mut repo = project("py-edited-rows", &[])?;
+    let start = repo.base.clone();
+    for (old, now, last) in cases {
+        git(&repo.root, &["reset", "-q", "--hard", &start])?;
+        let before = if old.contains("True") { "True" } else { "10" };
+        write(&repo.root, "money.py", &code(before))?;
+        write(&repo.root, "test_price.py", &old)?;
+        commit(&mut repo)?;
+        let files = [
+            ("money.py", Some(code(last))),
+            ("test_price.py", Some(now.clone())),
+        ];
+        for (file, text) in &files {
+            change(&repo, &[(file, text.as_deref())])?;
+        }
+        let heard = verify(&repo, 0).map_err(|why| format!("{now}: {why}"))?;
+        assert!(!heard.contains("removed-test"), "{now}: {heard}");
+    }
     Ok(())
 }
