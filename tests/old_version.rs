@@ -266,7 +266,55 @@ fn another_clone_loses_the_older_git_hooks_with_a_plain_install() -> Fine {
     assert!(told.contains("- .git/hooks/post-merge"), "{told}");
     assert!(!root.join(".git/hooks/post-merge").exists());
     let push = fs::read_to_string(root.join(".git/hooks/pre-push"))?;
-    assert!(!push.contains(".hooks"), "{push}");
+    assert_ne!(push, LAUNCHER);
     assert_eq!(git(&root, &["status", "--porcelain"])?, "");
+    Ok(())
+}
+
+#[test]
+fn a_push_from_a_branch_with_the_older_version_starts_that_version() -> Fine {
+    let root = old_project("both")?;
+    let judge = "import sys\nprint('old', sys.argv[1:], sys.stdin.read())\nsys.exit('stop' in open('README.md').read())\n";
+    write(&root, ".hooks/hard-eng.py", judge)?;
+    commit(&root, "The older version answers")?;
+    git(&root, &["branch", "earlier"])?;
+    let remote = root.with_file_name("remote.git");
+    fs::create_dir(&remote)?;
+    git(&remote, &["init", "-q", "--bare"])?;
+    git(
+        &root,
+        &[
+            "remote",
+            "add",
+            "origin",
+            hard_eng::git::path_text(&remote)?,
+        ],
+    )?;
+    let out = install(&root, &["--replace-old"])?;
+    assert_eq!(out.status.code(), Some(0), "{}", said(&out)?);
+    commit(&root, "Move")?;
+    git(&root, &["checkout", "-q", "earlier"])?;
+    let push = || {
+        hard_eng::work::tool_command(Path::new("git"), &root)
+            .args(["push", "origin", "earlier"])
+            .output()
+    };
+    let out = push()?;
+    let told = said(&out)?;
+    assert!(out.status.success(), "{told}");
+    assert!(
+        told.contains("old ['pre-push'] refs/heads/earlier"),
+        "{told}"
+    );
+    write(&root, "README.md", "stop\n")?;
+    commit(&root, "Bad")?;
+    let out = push()?;
+    let told = said(&out)?;
+    assert!(!out.status.success(), "{told}");
+    assert!(told.contains("old ['pre-push']"), "{told}");
+    // With the lock file of this version there, a left script of the older one judges nothing.
+    write(&root, ".he/hard-eng.lock", "one\n")?;
+    let told = said(&push()?)?;
+    assert!(!told.contains("old ["), "{told}");
     Ok(())
 }
