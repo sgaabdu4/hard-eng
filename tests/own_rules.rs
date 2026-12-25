@@ -1367,6 +1367,7 @@ fn a_file_that_is_no_longer_marked_as_written_by_a_tool_keeps_its_old_findings()
 }
 
 /// Counts the Git processes of one check with a `git` that writes a line and starts the real one.
+/// Those that hash the tree are left out: how often a check does it depends on which job ends first.
 fn git_runs(repo: &Repo) -> Result<(usize, Ran), Box<dyn Error>> {
     use std::os::unix::fs::PermissionsExt;
     let top = repo.root.parent().ok_or("no parent")?;
@@ -1391,7 +1392,13 @@ fn git_runs(repo: &Repo) -> Result<(usize, Ran), Box<dyn Error>> {
         said: text(&out.stdout) + &text(&out.stderr),
         result: None,
     };
-    Ok((fs::read_to_string(&log)?.lines().count(), ran))
+    let log = fs::read_to_string(&log)?;
+    let hashes_tree = |line: &&str| {
+        [" add -A -- .", " ls-files -v -z", " write-tree"]
+            .iter()
+            .any(|end| line.ends_with(end))
+    };
+    Ok((log.lines().filter(|line| !hashes_tree(line)).count(), ran))
 }
 
 #[test]
