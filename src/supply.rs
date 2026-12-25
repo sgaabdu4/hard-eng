@@ -7,6 +7,7 @@ use crate::packages::{self, Advisory, Lock, Package, Scanner, Stored};
 use crate::reformatted::Reformatted;
 use crate::registry;
 use crate::report::{self, Format, JsonPlaces, JsonSpec, JsonType, Outcome};
+use crate::rule_cache;
 use crate::secrets;
 use crate::store::{Lookup, Store};
 use crate::tools::{self, sha256_hex};
@@ -183,7 +184,8 @@ pub(crate) fn installed(name: &str) -> Result<PathBuf, String> {
 /// Work that an installed tool needs one time on a machine.
 pub(crate) fn prepare(name: &str, program: &Path) -> Result<(), String> {
     if name == SECRETS_TOOL {
-        return secrets::compile_rules(program);
+        let data = tools::data_dir_from_env().map_err(|error| error.to_string())?;
+        return secrets::compile_rules(program, &data);
     }
     Ok(())
 }
@@ -331,7 +333,7 @@ impl SecretScanner {
         };
         let data = tools::data_dir_from_env().map_err(|error| CheckError(error.to_string()))?;
         let rules = secrets::rules_folder(&data, &program);
-        if needs_rules && !secrets::has_rules(&rules) {
+        if needs_rules && !rule_cache::has_rules(&rules) {
             return Ok(Err(Owed {
                 why: Why::NoRules,
                 said: "the secret scanner has no compiled rules on this machine, and they take about a minute".into(),
@@ -361,7 +363,8 @@ impl SecretScanner {
                 || first_scan::rules(&self.program, Some(&self.rules), output),
                 |folder, args| {
                     let mut command = work::tool_command(&self.program, folder);
-                    command.args(args).arg(secrets::rules_flag(&self.rules));
+                    let rules = rule_cache::folder(&self.rules, folder)?;
+                    command.args(args).arg(rule_cache::flag(&rules));
                     Ok(output(command)?.status.code())
                 },
             ))

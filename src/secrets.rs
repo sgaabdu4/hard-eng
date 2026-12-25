@@ -6,6 +6,7 @@ use crate::plain;
 use crate::private::PrivateFolder;
 use crate::private_text;
 use crate::report::{Location, Outcome};
+use crate::rule_cache;
 use crate::tools::sha256_hex;
 use crate::work;
 use flate2::read::{GzDecoder, MultiGzDecoder};
@@ -517,7 +518,7 @@ fn places(
         let start = address::offset(line, region.start_column)?;
         let end = address::offset(line, region.end_column)?;
         let is_one_line = region.start_line == region.end_line;
-        Some(is_one_line && named_value::is_no_secret(line, start, end, is_test_code(path)))
+        Some(is_one_line && named_value::is_no_secret(line, (start, end), path, is_test_code(path)))
     };
     let mut read: BTreeMap<&str, Option<String>> = BTreeMap::new();
     let mut before = BTreeSet::new();
@@ -648,6 +649,8 @@ fn has_firebase_name(path: &str) -> bool {
         "google-services.json",
         "GoogleService-Info.plist",
         "firebase_options.dart",
+        // The worker for push messages lies in the folder of the finished files, so no build fills it in.
+        "firebase-messaging-sw.js",
     ]
     .contains(&name)
 }
@@ -707,30 +710,11 @@ pub fn rules_folder(data: &Path, scanner: &Path) -> PathBuf {
     data.join("secret-rules").join(key)
 }
 
-/// The scanner compiles its rules at its first start, for about a minute.
-pub(crate) fn has_rules(folder: &Path) -> bool {
-    fs::read_dir(folder).is_ok_and(|entries| {
-        let mut names = entries.flatten().map(|entry| entry.file_name());
-        names.any(|name| {
-            Path::new(&name)
-                .extension()
-                .is_some_and(|end| end == "vscdb")
-        })
-    })
-}
-
-pub(crate) fn rules_flag(folder: &Path) -> OsString {
-    let mut flag = OsString::from("--rule-cache-dir=");
-    flag.push(folder);
-    flag
-}
-
-/// Lets the scanner compile its rules, with one small file to read.
-pub(crate) fn compile_rules(scanner: &Path) -> Result<(), String> {
-    let data = crate::tools::data_dir_from_env().map_err(|error| error.to_string())?;
-    let folder = rules_folder(&data, scanner);
-    let first = first_scan::rules(scanner, Some(&folder), output)?;
-    if has_rules(&folder) {
+/// Lets the scanner compile its rules for this data folder, with one small file to read.
+pub fn compile_rules(scanner: &Path, data: &Path) -> Result<(), String> {
+    let kept = rules_folder(data, scanner);
+    let first = first_scan::rules(scanner, Some(&kept), output)?;
+    if rule_cache::has_rules(&kept) {
         return Ok(());
     }
     let temp = PrivateFolder::create(&git::temp_dir(), "hard-eng-rules")
@@ -738,18 +722,23 @@ pub(crate) fn compile_rules(scanner: &Path) -> Result<(), String> {
     write(temp.path(), RULES_FILE, RULES.as_bytes())?;
     write(temp.path(), first_scan::RULES_FILE, &first)?;
     write(temp.path(), "n/0", b"a\n")?;
+    let folder = rule_cache::folder(&kept, temp.path())?;
     // Both scans use the same compiled patterns. The second start is short, and it compiles them
     // too if a scanner ever tells the two sets apart.
     for own in [&ALL_RULES[..], &first_scan::FLAGS] {
         let mut command = work::tool_command(scanner, temp.path());
         command.args(FLAGS).args(own).arg(OWN_RULES);
-        within(command.arg("./n").arg(rules_flag(&folder)), TIME_LIMIT)?;
+        within(
+            command.arg("./n").arg(rule_cache::flag(&folder)),
+            TIME_LIMIT,
+        )?;
     }
-    if has_rules(&folder) {
+    rule_cache::keep(&folder, &kept)?;
+    if rule_cache::has_rules(&kept) {
         return Ok(());
     }
     Err(format!(
-        "the scanner left no compiled rules in {}",
+        "the scanner left no compiled rules in {}. It takes only a folder in which no other account can write, and the same for each folder above it. Next step: take that right from others there, or name another folder in TMPDIR",
         git::shown(&folder)
     ))
 }
@@ -969,7 +958,7 @@ fn copy_changes(
             }
         }
         if can_hold_a_key(path) {
-            let copy = read_as_is(format!("{path}\n").as_bytes());
+            let copy = read_as_is(name_lines(path).as_bytes());
             write(folder, &format!("n/{}", files.len()), &copy)?;
             files.push(File {
                 path: path.to_owned(),
@@ -987,11 +976,31 @@ fn copy_changes(
     Ok((files, own))
 }
 
-/// A key has at least 16 letters and digits in one piece, and it has a digit.
+/// A key has at least 16 letters and digits in one piece. It has a digit, or it is long and mixes
+/// large and small letters.
 fn can_hold_a_key(path: &str) -> bool {
     let is_part = |one: char| one.is_ascii_alphanumeric() || one == '_' || one == '-';
-    path.split(|one| !is_part(one))
-        .any(|part| part.len() >= 16 && part.contains(|one: char| one.is_ascii_digit()))
+    path.split(|one| !is_part(one)).any(|part| {
+        let has = |is: fn(&u8) -> bool| part.as_bytes().iter().any(is);
+        let is_mixed = has(u8::is_ascii_uppercase) && has(u8::is_ascii_lowercase);
+        part.len() >= 16 && has(u8::is_ascii_digit) || part.len() >= 30 && is_mixed
+    })
+}
+
+/// The path, and each part of it on a line of its own, with and without its ending: many rules want
+/// a line end or a blank behind the key, and a key can hold a dot.
+fn name_lines(path: &str) -> String {
+    let parts = path.split('/').filter(|part| can_hold_a_key(part));
+    let stems = parts
+        .clone()
+        .flat_map(|part| [part.split_once('.'), part.rsplit_once('.')])
+        .flatten()
+        .map(|(stem, _)| stem)
+        .filter(|stem| can_hold_a_key(stem));
+    let mut lines: Vec<&str> = std::iter::once(path).chain(parts).chain(stems).collect();
+    lines.sort_unstable();
+    lines.dedup();
+    lines.iter().flat_map(|line| [line, "\n"]).collect()
 }
 
 /// Kingfisher drops such an address when its own database code cannot read a parameter of it.

@@ -85,6 +85,19 @@ fn is_public_push_key(value: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))
 }
 
+/// The hash of a package, as a tool writes it in a lock file: in hex digits, or in base64 for 32, 48
+/// or 64 bytes. `Podfile.lock`, `deno.lock` and `go.sum` have it beside the name of the package, and
+/// a package can be named `auth`.
+fn is_sum(path: &str, value: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or_default();
+    let value = value.strip_prefix("h1:").unwrap_or(value);
+    let is_sign = |byte: u8| byte.is_ascii_alphanumeric() || b"+/".contains(&byte);
+    let signs = value.trim_end_matches('=');
+    let is_base64 = [(43, 44), (64, 64), (86, 88)].contains(&(signs.len(), value.len()))
+        && signs.bytes().all(is_sign);
+    ["Podfile.lock", "deno.lock", "go.sum"].contains(&name) && (is_id(value) || is_base64)
+}
+
 /// The words of a name in small letters: `authUserId`, `AUTH_USER_ID` and `auth-user-id` have three.
 fn words(name: &str) -> Vec<String> {
     let mut words = vec![String::new()];
@@ -125,7 +138,12 @@ fn names_an_id(name: &str) -> bool {
 
 /// Whether the value from `start` to `end` of the line is an ID, a hash or a public key, and no secret. A test makes
 /// up a UUID for a key too.
-pub(crate) fn is_no_secret(line: &str, start: usize, end: usize, is_test: bool) -> bool {
+pub(crate) fn is_no_secret(
+    line: &str,
+    (start, end): (usize, usize),
+    path: &str,
+    is_test: bool,
+) -> bool {
     let (Some(front), Some(value)) = (line.get(..start), line.get(start..end)) else {
         return false;
     };
@@ -133,5 +151,6 @@ pub(crate) fn is_no_secret(line: &str, start: usize, end: usize, is_test: bool) 
     let name = front.trim_end_matches(|one| !is_word(one));
     let name = name.rsplit(|one| !is_word(one)).next().unwrap_or_default();
     is_public_push_key(value)
+        || is_sum(path, value)
         || is_id(value) && (names_an_id(name) || is_test && value.contains('-'))
 }
