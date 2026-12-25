@@ -706,6 +706,18 @@ impl Collected<'_> {
     }
 }
 
+/// Whether a line of the file names a test, a class of tests or a value with the name of a test.
+fn defines_test(text: &str) -> bool {
+    text.lines().map(str::trim_start).any(|line| {
+        let line = line.strip_prefix("async ").unwrap_or(line);
+        line.starts_with("test")
+            || line
+                .strip_prefix("def ")
+                .is_some_and(|name| name.starts_with("test") || name.starts_with("runTest"))
+            || line.starts_with("class ") && line.contains("Test")
+    })
+}
+
 fn read(
     root: &Path,
     folder: &str,
@@ -713,6 +725,7 @@ fn read(
     output: &Output,
     report: &Path,
     used: &BTreeSet<String>,
+    has_test: &dyn Fn(&str) -> bool,
 ) -> Result<(Vec<Location>, Value), String> {
     let place = shown(folder);
     let text = fs::read(report)
@@ -755,7 +768,7 @@ fn read(
     let is_told = |file: &String| findings.iter().any(|one| one.file == *file);
     let silent: Vec<&String> = files
         .iter()
-        .filter(|file| !ran.contains(*file) && !is_told(file))
+        .filter(|file| !ran.contains(*file) && !is_told(file) && has_test(file))
         .collect();
     findings.extend(silent.into_iter().map(|file| Location {
         file: file.clone(),
@@ -763,7 +776,9 @@ fn read(
         rule: Some("test-not-run".to_owned()),
         message: Some("pytest ran no test of this file".to_owned()),
     }));
-    if found.exit == 0 || !findings.is_empty() {
+    // 5: pytest found no test, which is right when no file has one.
+    let is_empty = found.exit == 5 && !files.iter().any(|file| has_test(file));
+    if found.exit == 0 || is_empty || !findings.is_empty() {
         return Ok((findings, raw));
     }
     Err(format!(
@@ -843,13 +858,33 @@ fn run_project(
         .iter()
         .flat_map(|report| report.used.iter().cloned());
     let used: BTreeSet<String> = used.collect();
+    // A file of data can have the name of a test. One that lost all its tests still counts as a test.
+    let has_test = |file: &str| {
+        let now = git::read_project_file(run.root, file);
+        let old = || {
+            git::file_at(run.root, &run.loaded.base, file)
+                .ok()
+                .flatten()
+        };
+        let is_one =
+            |bytes: Vec<u8>| String::from_utf8(bytes).map_or(true, |text| defines_test(&text));
+        now.is_none_or(is_one) || old().is_some_and(is_one)
+    };
     let mut told = Told::default();
     let mut log = Vec::new();
     for ((files, report), output) in starts.iter().zip(ended) {
         let output = output.map_err(|error| CheckError(format!("the tests of Python: {error}")))?;
         log.extend_from_slice(&output.stdout);
         log.extend_from_slice(&output.stderr);
-        match read(run.root, &project.folder, files, &output, report, &used) {
+        match read(
+            run.root,
+            &project.folder,
+            files,
+            &output,
+            report,
+            &used,
+            &has_test,
+        ) {
             Ok((findings, raw)) => {
                 told.findings.extend(findings);
                 told.reports.push(raw);

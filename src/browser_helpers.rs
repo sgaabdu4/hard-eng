@@ -47,9 +47,10 @@ pub(crate) fn found(loaded: &Loaded, changed: &BTreeSet<String>) -> BTreeSet<Str
         .collect()
 }
 
-/// `files` without those in a test folder that no code of the product uses.
+/// `files` without those in a test folder that no code of the product uses. A package whose own folder has the name of one is
+/// no such folder, because no test is asked for here.
 pub(crate) fn without_test_scripts(loaded: &Loaded, files: &[String]) -> Vec<String> {
-    let is_script = |file: &&String| is_in_test_folder(loaded, file);
+    let is_script = |file: &&String| inside(loaded, file).1 == Some(true);
     if !files.iter().any(|file| is_script(&file)) {
         return files.to_vec();
     }
@@ -59,17 +60,24 @@ pub(crate) fn without_test_scripts(loaded: &Loaded, files: &[String]) -> Vec<Str
 }
 
 fn is_in_test_folder(loaded: &Loaded, file: &str) -> bool {
+    let (package, is_inside) = inside(loaded, file);
+    let is_test_package = || package.split('/').any(is_test_name);
+    is_inside.unwrap_or_else(is_test_package)
+}
+
+/// The package of the file, and whether the first folder below it with a known name is one of tests.
+fn inside<'l>(loaded: &'l Loaded, file: &str) -> (&'l str, Option<bool>) {
     let package = graph::owner(loaded.head_packages.iter(), file).map_or("", String::as_str);
     let inside = file.strip_prefix(package).unwrap_or(file);
     let folders = inside.rsplit_once('/').map_or("", |(folders, _)| folders);
-    let first = folders
+    let known = folders
         .split('/')
-        .find(|part| FOLDERS.contains(part) || part.ends_with("-e2e") || ROUTES.contains(part));
-    let is_test_package = || {
-        let mut parts = package.split('/');
-        parts.any(|part| FOLDERS.contains(&part) || part.ends_with("-e2e"))
-    };
-    first.map_or_else(is_test_package, |part| !ROUTES.contains(&part))
+        .find(|part| is_test_name(part) || ROUTES.contains(part));
+    (package, known.map(|part| !ROUTES.contains(&part)))
+}
+
+fn is_test_name(folder: &str) -> bool {
+    FOLDERS.contains(&folder) || folder.ends_with("-e2e")
 }
 
 fn is_browser_config(file: &str) -> bool {
