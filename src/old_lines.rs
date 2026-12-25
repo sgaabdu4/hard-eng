@@ -303,6 +303,30 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_the_change_writes_a_second_time_is_not_old() {
+        let was = "function one() {\n  let count = 1;\n  return count;\n}\n";
+        let line = "  let count = 1;\n";
+        let is = was.replace(line, &line.repeat(2));
+        assert_eq!(old((was, &[at(2)]), (was, &[at(2)])).len(), 1);
+        assert!(old((was, &[at(2)]), (&is, &[at(2), at(3)])).is_empty());
+    }
+
+    #[test]
+    fn an_equal_block_more_in_an_edited_row_is_not_old() {
+        let block = "<div\n>\n</div>\n";
+        let row = |count: usize, tag: &str| format!("<{tag}>\n{}</{tag}>\n", block.repeat(count));
+        let places = |count: usize| -> Vec<Location> {
+            (0..count).map(|number| at(2 + 3 * number)).collect()
+        };
+        let (three, four) = (places(3), places(4));
+        assert_eq!(
+            old((&row(3, "ul"), &three), (&row(3, "ol"), &three)).len(),
+            3
+        );
+        assert!(old((&row(3, "ul"), &three), (&row(4, "ol"), &four)).is_empty());
+    }
+
+    #[test]
     fn a_second_equal_finding_on_one_line_is_not_old() {
         let line = "a(b, b);\n";
         assert_eq!(old((line, &[at(1)]), (line, &[at(1)])).len(), 1);
