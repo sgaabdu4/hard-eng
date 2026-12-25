@@ -421,6 +421,19 @@ fn a_file_beside_the_migrations_repairs_none_of_them_and_is_judged_too() -> Fine
 }
 
 #[test]
+fn a_dump_among_the_migrations_is_judged_and_one_beside_them_is_not() -> Fine {
+    let repo = supabase("dumped", "select 1;\n")?;
+    let dump = "--\n-- PostgreSQL database dump\n--\n".to_owned() + &table("notes");
+    put(&repo, "db/structure.sql", &dump)?;
+    assert_found(&repo, &[])?;
+    put(&repo, NEW, &dump)?;
+    assert_found(&repo, &[&format!("{NEW}:4 database-open-table")])?;
+    put(&repo, NEW, &(dump + &on("notes")))?;
+    assert_found(&repo, &[])?;
+    Ok(())
+}
+
+#[test]
 fn a_folder_that_moves_brings_no_old_finding_back() -> Fine {
     let mut repo = ready("moved-tables")?;
     let text = "create table old (a int);\n";
