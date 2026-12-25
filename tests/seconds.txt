@@ -55,6 +55,7 @@
 3 batch_git
 3 install
 3 lint_rules
+5 lost_checks
 3 planted
 3 planted_run
 3 removed_tests
