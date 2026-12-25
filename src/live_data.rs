@@ -56,6 +56,22 @@ fn is_kept(top: &Path, script: &Path) -> Result<(), String> {
     }
 }
 
+/// If the folder has this file of production values, and not as a commit holds it. Values that the
+/// base branch holds are public, such as those of a web build.
+pub(crate) fn is_live(folder: &Path, name: &str, bases: &dyn Fn() -> Vec<String>) -> bool {
+    let Ok(now) = fs::read(folder.join(name)) else {
+        return folder.join(name).is_file();
+    };
+    let at = |rev: &str| git::file_at(folder, rev, name).ok().flatten();
+    let bases = bases();
+    let is_public = !bases.is_empty()
+        && at("HEAD").is_some_and(|held| held == now)
+        && bases
+            .iter()
+            .all(|base| at(&format!("refs/remotes/origin/{base}")).is_some());
+    !is_public
+}
+
 /// The folder and the text of each script of a package that the name can mean.
 pub(crate) fn packaged(cwd: &Path, wanted: &Packed) -> Vec<(String, String)> {
     let folder = cwd.join(&wanted.folder);

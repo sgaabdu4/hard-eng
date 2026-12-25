@@ -66,18 +66,19 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
             command,
             in_background,
         } => {
+            let bases = || {
+                let Ok(root) = project(&event) else {
+                    return Vec::new();
+                };
+                let named = base_branch(&root).ok().flatten();
+                let other = named.as_ref().and_then(|named| other_base(&root, named));
+                named
+                    .into_iter()
+                    .chain(other.map(|(_, name)| name))
+                    .collect()
+            };
             let place = guard::Place {
-                base: &|| {
-                    let Ok(root) = project(&event) else {
-                        return Vec::new();
-                    };
-                    let named = base_branch(&root).ok().flatten();
-                    let other = named.as_ref().and_then(|named| other_base(&root, named));
-                    named
-                        .into_iter()
-                        .chain(other.map(|(_, name)| name))
-                        .collect()
-                },
+                base: &bases,
                 is_whole: &|path| {
                     let holds = |root: PathBuf| {
                         fs::canonicalize(path).is_ok_and(|path| root.starts_with(path))
@@ -95,7 +96,7 @@ fn answer(event: Event, check: Check) -> Option<Reply> {
                 },
                 in_background: *in_background,
                 packaged: &|wanted| live_data::packaged(&event.cwd, wanted),
-                has: &|folder, name| event.cwd.join(folder).join(name).is_file(),
+                has: &|folder, name| live_data::is_live(&event.cwd.join(folder), name, &bases),
                 unmerged: &|base, script| live_data::unmerged(&event.cwd, base, script),
             };
             guard::refusal_in(command, &place, Some(&event.cwd)).map(Reply::Deny)
